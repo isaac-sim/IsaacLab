@@ -210,14 +210,14 @@ class NewtonCollisionPipelineCfg:
 
     Resolution order:
 
-    1. If provided, use this value.
-    2. Else if ``model.rigid_contact_max > 0``, use the model value.
-    3. Else estimate automatically from model shape and pair metadata.
+    1. MuJoCo Warp uses its solver contact capacity, or this value if larger.
+    2. Other solvers use this value when provided, then ``model.rigid_contact_max`` when not ``None``,
+       otherwise Newton's estimate from the model shape and pair metadata.
 
     An explicit value is also set on the model before solver construction, so solvers that
     size contact scratch at construction use the same capacity as the collision pipeline.
 
-    Defaults to ``None`` (auto-estimate, same as Newton's default).
+    Defaults to ``None`` (solver capacity for MuJoCo Warp, otherwise Newton's default).
     """
 
     max_triangle_pairs: int | None = None
@@ -227,7 +227,7 @@ class NewtonCollisionPipelineCfg:
     If ``None``, Newton estimates it from the model, so it grows with the number of worlds.
     Set it explicitly to choose the memory budget, or when overflow warnings appear.
 
-    Defaults to ``None`` (auto-estimate, same as Newton's default).
+    Defaults to ``None`` (solver capacity for MuJoCo Warp, otherwise Newton's default).
     """
 
     soft_contact_max: int | None = None
