@@ -40,8 +40,8 @@ class PinkIKControllerCfg:
     """
 
     mesh_path: str | None = None
-    """Path to the mesh files associated with the robot. These files are also loaded by Pinocchio's
-    ``robot_wrapper.BuildFromURDF``.
+    """Local directory that Pinocchio's ``robot_wrapper.BuildFromURDF`` searches for the URDF's ``package://``
+    and relative mesh references.
     """
 
     num_hand_joints: int = 0

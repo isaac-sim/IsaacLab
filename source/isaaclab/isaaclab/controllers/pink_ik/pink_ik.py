@@ -99,7 +99,8 @@ class PinkIKController:
                 )
             else:
                 urdf_path = retrieve_file_path(cfg.urdf_path) if cfg.urdf_path else cfg.urdf_path
-                mesh_path = retrieve_file_path(cfg.mesh_path) if cfg.mesh_path else cfg.mesh_path
+                # A package directory that Pinocchio searches itself; retrieve_file_path only resolves files.
+                mesh_path = cfg.mesh_path
 
             if urdf_path is None:
                 raise ValueError("Either urdf_path or usd_path must be provided in the controller configuration")

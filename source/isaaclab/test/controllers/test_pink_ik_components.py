@@ -72,6 +72,34 @@ def test_concurrent_controller_conversion_preserves_model(monkeypatch, tmp_path,
         assert second.result(timeout=10).pink_configuration.full_model.name == "second"
 
 
+def test_controller_resolves_meshes_from_mesh_directory(tmp_path):
+    """The controller hands ``mesh_path`` to Pinocchio as the directory resolving ``package://`` meshes."""
+    from isaaclab.assets import ArticulationCfg
+    from isaaclab.controllers.pink_ik import PinkIKController, PinkIKControllerCfg
+
+    mesh = tmp_path / "robot" / "meshes" / "triangle.obj"
+    mesh.parent.mkdir(parents=True)
+    mesh.write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+    urdf = tmp_path / "robot.urdf"
+    urdf.write_text(
+        (Path(__file__).parent / "urdfs/test_urdf_two_link_robot.urdf")
+        .read_text()
+        .replace(
+            '<link name="link_2"/>',
+            '<link name="link_2"><visual><geometry>'
+            '<mesh filename="package://robot/meshes/triangle.obj"/></geometry></visual></link>',
+        )
+    )
+    cfg = PinkIKControllerCfg(
+        urdf_path=str(urdf),
+        mesh_path=str(tmp_path),
+        joint_names=["joint_1", "joint_2"],
+        all_joint_names=["joint_1", "joint_2"],
+    )
+    controller = PinkIKController(cfg, ArticulationCfg(), "cpu", [0, 1])
+    assert controller.pink_configuration.robot_wrapper.visual_model.ngeoms == 1
+
+
 class TestPinkKinematicsConfiguration:
     """Test suite for PinkKinematicsConfiguration class."""
 
@@ -245,6 +273,25 @@ class TestPinkKinematicsConfiguration:
 
         # Transforms should be different
         assert not np.allclose(transform_1.homogeneous, transform_2.homogeneous)
+
+    def test_floating_root_matches_fixed_base(self, urdf_path, pink_config, controlled_joint_names, tmp_path):
+        """A floating root joint, as the USD exporter writes for floating-base robots, yields the fixed-base model."""
+        floating_urdf = tmp_path / "floating.urdf"
+        floating_urdf.write_text(
+            urdf_path.read_text().replace('name="universe" type="fixed"', 'name="floating_base" type="floating"')
+        )
+        floating = PinkKinematicsConfiguration(
+            urdf_path=str(floating_urdf), controlled_joint_names=controlled_joint_names
+        )
+        assert floating.all_joint_names_pinocchio_order == pink_config.all_joint_names_pinocchio_order
+
+        q = np.array([0.3, -0.7])
+        floating.update(q)
+        pink_config.update(q)
+        np.testing.assert_allclose(
+            floating.get_transform_frame_to_world("link_2").homogeneous,
+            pink_config.get_transform_frame_to_world("link_2").homogeneous,
+        )
 
     def test_error_handling_invalid_urdf(self, mesh_path, controlled_joint_names):
         """Test error handling with invalid URDF path."""

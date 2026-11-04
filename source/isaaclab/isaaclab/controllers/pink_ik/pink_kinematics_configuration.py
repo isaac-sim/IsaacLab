@@ -61,6 +61,17 @@ class PinkKinematicsConfiguration(Configuration):
             self.robot_wrapper = RobotWrapper.BuildFromURDF(urdf_path, mesh_path)
         else:
             self.robot_wrapper = RobotWrapper.BuildFromURDF(urdf_path)
+        # Targets are expressed in the robot base frame, so a floating root joint (the USD exporter's
+        # ``floating_base``) is locked at identity; it has no matching articulation joint.
+        model = self.robot_wrapper.model
+        if model.njoints > 1 and model.joints[1].shortname() == "JointModelFreeFlyer":
+            model, (collision_model, visual_model) = pin.buildReducedModel(
+                model,
+                [self.robot_wrapper.collision_model, self.robot_wrapper.visual_model],
+                [1],
+                pin.neutral(model),
+            )
+            self.robot_wrapper = RobotWrapper(model, collision_model, visual_model)
         self.full_model = self.robot_wrapper.model
         self.full_data = self.robot_wrapper.data
         self.full_q = self.robot_wrapper.q0
