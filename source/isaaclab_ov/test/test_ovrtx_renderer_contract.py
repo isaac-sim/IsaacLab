@@ -2170,9 +2170,10 @@ def test_ovrtx_process_frame_reads_authored_camera_render_vars(monkeypatch, use_
 
     monkeypatch.setattr(OVRTXRenderer, "_map_render_var_to_dlpack", fake_map)
     outputs = {
-        "rgba": ("LdrColor", 4, wp.uint8),
-        "albedo": ("DiffuseAlbedoSD", 4, wp.uint8),
-        "depth": ("DistanceToImagePlaneSD", 1, wp.float32),
+        "rgba": ("LdrColor", 4, wp.uint8, 1),
+        "simple_shading_full_mdl": ("LdrColor", 3, wp.uint8, 1),
+        "albedo": ("DiffuseAlbedoSD", 4, wp.uint8, 2),
+        "depth": ("DistanceToImagePlaneSD", 1, wp.float32, 3),
     }
 
     for camera_id in range(2):
