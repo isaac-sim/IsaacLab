@@ -20,7 +20,13 @@ from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
 from isaaclab_newton.physics import NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_ov.renderers import OVRTXRendererCfg
+from isaaclab_ov.renderers import (
+    OVRTXRendererCfg,
+    RtxMinimalShadingMode,
+    RtxRenderMode,
+    apply_minimal_shading_mode,
+    apply_render_mode,
+)
 from isaaclab_visualizers.kit import KitBackendCfg
 
 from isaaclab.app import SimulationLauncher, launch_simulation, validate_launch

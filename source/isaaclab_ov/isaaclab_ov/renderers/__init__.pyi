@@ -5,6 +5,10 @@
 
 __all__ = [
     "OVRTXLidarCfg",
+    "apply_render_mode",
+    "apply_minimal_shading_mode",
+    "RtxMinimalShadingMode",
+    "RtxRenderMode",
     "OVRTXRenderer",
     "OVRTXRendererCfg",
     "OVRTXBackendCfg",

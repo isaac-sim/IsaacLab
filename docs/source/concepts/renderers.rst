@@ -182,7 +182,7 @@ Minimal mode, which disables indirect lighting and offers three levels of materi
 Use ``apply_render_mode(camera_cfg, RtxRenderMode.MINIMAL)`` and
 ``apply_minimal_shading_mode(camera_cfg, RtxMinimalShadingMode.DIFFUSE_MDL)`` to set per-camera
 render-product attributes. Import the helpers and enums from ``isaaclab_ov.renderers`` or
-``isaaclab_physx.renderers``. Shading levels are ``CONSTANT_DIFFUSE``, ``DIFFUSE_MDL``, and
+``isaaclab_isaacsim.renderers``. Shading levels are ``CONSTANT_DIFFUSE``, ``DIFFUSE_MDL``, and
 ``FULL_MDL`` (default). These helpers update ``camera_cfg.render_settings``; cameras can retain
 one shared renderer while using different execution and shading modes.
 Ordinary outputs respect these settings. In Minimal mode, ``rgb`` returns the image produced by
@@ -200,7 +200,7 @@ casts shadows. Isaac RTX retains Kit's Minimal shadow settings. HDR outputs and 
 tracing and cannot be combined with a simple-shading shortcut. See
 :doc:`../how-to/configure_rendering` for configuration examples and shortcut precedence.
 
-RTX Minimal uses the first distant light in the scene and hard shadows. See
+RTX Minimal uses the first distant light in the scene. See
 the :ovrtx-docs:`OVRTX Minimal mode <sensors/cameras/render_modes/minimal.rst>` and
 `RTX Minimal renderer <https://docs.omniverse.nvidia.com/materials-and-rendering/latest/rtx-renderer_minimal.html>`_
 documentation for the renderer-level settings and limitations.

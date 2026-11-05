@@ -2197,11 +2197,12 @@ def test_ovrtx_process_frame_reads_authored_camera_render_vars(monkeypatch, use_
         frame = types.SimpleNamespace(end_time=1.0, render_vars={})
         buffers = {}
         expected = {}
-        for index, (output, (source, channels, dtype)) in enumerate(outputs.items(), start=1):
+        for output, (source, channels, dtype, index) in outputs.items():
             expected[output] = [10 * camera_id + index + 20 * env for env in range(num_envs)]
-            frame.render_vars[keys[source]] = _tiled_image(
-                product.num_rows, product.num_cols, expected[output], dtype, channels
-            )
+            if keys[source] not in frame.render_vars:
+                frame.render_vars[keys[source]] = _tiled_image(
+                    product.num_rows, product.num_cols, expected[output], dtype, channels
+                )
             buffers[output] = wp.zeros((num_envs, 8, 16, channels), dtype=dtype, device="cpu")
         frames = [frame]
         if camera_id == 1:

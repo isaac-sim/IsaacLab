@@ -16,7 +16,7 @@ from pxr import Sdf, Usd
 
 from isaaclab.renderers._rtx_renderer_cfg import _RTX_MINIMAL_MODE_ATTR, _RTX_RENDER_MODE_ATTR, _resolve_rtx_render_mode
 
-from isaaclab_ov.renderers import RtxRenderMode
+from .ovrtx_renderer_cfg import RtxRenderMode
 
 if TYPE_CHECKING:
     from isaaclab.renderers.camera_render_spec import CameraRenderSpec
@@ -146,7 +146,9 @@ def build_render_product_as_string(
     """
     data_types = list(spec.cfg.data_types)
     render_var_configs = get_render_var_configs(data_types, render_data.render_scope_name)
-    render_mode, minimal_mode = _resolve_rtx_render_mode(spec.cfg.render_settings, data_types)
+    render_mode, minimal_mode = _resolve_rtx_render_mode(
+        spec.cfg.render_settings, data_types + [key for cfg in spec.cfg.tensor_processors for key in cfg.inputs]
+    )
 
     background_color = spec.cfg.background_color
     if background_color is None:
@@ -224,6 +226,8 @@ def Scope "{render_data.render_scope_name}"
     for product in render_data.products:
         prim = stage.GetPrimAtPath(product.path)
         for name, (type_name, value) in spec.cfg.render_settings.items():
+            if name in (_RTX_RENDER_MODE_ATTR, _RTX_MINIMAL_MODE_ATTR):
+                continue
             prim.CreateAttribute(name, getattr(Sdf.ValueTypeNames, type_name)).Set(value)
     return stage.GetRootLayer().ExportToString()
 

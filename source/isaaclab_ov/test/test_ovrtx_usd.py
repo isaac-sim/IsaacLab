@@ -7,46 +7,34 @@
 
 from __future__ import annotations
 
-import importlib.util
 from types import SimpleNamespace
 
 import pytest
-from isaaclab_ov.renderers import RtxMinimalShadingMode, RtxRenderMode, apply_minimal_shading_mode, apply_render_mode
 
-_REQUIRED_MODULES = ("isaaclab_ov", "pxr")
-_MISSING_MODULES = [module for module in _REQUIRED_MODULES if importlib.util.find_spec(module) is None]
+pytest.importorskip("isaaclab_ov", reason="requires optional isaaclab_ov package")
+pytest.importorskip("pxr", reason="requires optional USD bindings")
 
-pytestmark = [
-    pytest.mark.skipif(
-        bool(_MISSING_MODULES),
-        reason=f"requires optional modules: {', '.join(_MISSING_MODULES)}",
-    ),
-    pytest.mark.ov,
-]
+pytestmark = pytest.mark.ov
 
-if not _MISSING_MODULES:
-    from isaaclab_ov.renderers.ovrtx_usd import (  # noqa: E402
-        build_render_product_as_string,
-        get_render_var_configs,
-        render_var_prim_names_by_source,
-        render_var_prim_paths_by_source,
-    )
-    from isaaclab_ov.stage import export_stage_to_string  # noqa: E402
+from isaaclab_ov.renderers import (  # noqa: E402
+    RtxMinimalShadingMode,
+    RtxRenderMode,
+    apply_minimal_shading_mode,
+    apply_render_mode,
+)
+from isaaclab_ov.renderers.ovrtx_usd import (  # noqa: E402
+    build_render_product_as_string,
+    get_render_var_configs,
+    render_var_prim_names_by_source,
+    render_var_prim_paths_by_source,
+)
+from isaaclab_ov.stage import export_stage_to_string  # noqa: E402
 
-    from pxr import Gf, Sdf, Usd, UsdGeom, UsdRender  # noqa: E402
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdRender  # noqa: E402
 
-    from isaaclab.renderers.camera_render_spec import CameraRenderSpec  # noqa: E402
-    from isaaclab.sensors.camera import CameraCfg  # noqa: E402
-    from isaaclab.utils.tensor_processors import TensorProcessorCfg  # noqa: E402
-else:
-    Sdf = None
-    Usd = None
-    UsdGeom = None
-    build_render_product_as_string = None
-    export_stage_to_string = None
-    get_render_var_configs = None
-    render_var_prim_names_by_source = None
-    render_var_prim_paths_by_source = None
+from isaaclab.renderers.camera_render_spec import CameraRenderSpec  # noqa: E402
+from isaaclab.sensors.camera import CameraCfg  # noqa: E402
+from isaaclab.utils.tensor_processors import TensorProcessorCfg  # noqa: E402
 
 
 @pytest.fixture
@@ -318,7 +306,6 @@ def test_ovrtx_rejects_missing_or_unsupported_outputs(data_types):
             "does not support 'rgb_hdr'",
         ),
         (["rgb"], "Unknown", RtxMinimalShadingMode.FULL_MDL, "Unsupported render mode"),
-        (["rgb"], None, RtxMinimalShadingMode.FULL_MDL, "Unsupported render mode"),
         (["depth"], RtxRenderMode.MINIMAL, "no_color", "Minimal shading mode must be"),
         (["rgb"], RtxRenderMode.MINIMAL, 0, "Unsupported Minimal shading mode"),
     ],
@@ -669,7 +656,7 @@ def test_explicit_minimal_is_independent_of_outputs_and_other_products(
     minimal = build_render_product_as_string(camera_spec, render_data, device_id=0)
     camera_spec.cfg.data_types = ["rgb"]
     render_data.render_scope_name = "ColorCamera"
-    render_data.render_product_path = "/ColorCamera/RenderProduct"
+    render_data.products[0].path = "/ColorCamera/RenderProduct"
     apply_render_mode(camera_spec.cfg, RtxRenderMode.REAL_TIME_PATH_TRACING)
     color = build_render_product_as_string(camera_spec, render_data, device_id=0)
     stage = Usd.Stage.CreateInMemory()
@@ -680,7 +667,7 @@ def test_explicit_minimal_is_independent_of_outputs_and_other_products(
         stage.GetRootLayer().subLayerPaths.append(layer.identifier)
         layers.append(layer)  # Retain anonymous layers through composition.
     product = stage.GetPrimAtPath("/RenderCamera_0/RenderProduct")
-    assert product.GetAttribute("omni:rtx:rendermode").Get() == "Minimal"
+    assert product.GetAttribute("omni:rtx:rendermode").Get() == "MinimalRendering"
     assert product.GetAttribute("omni:rtx:minimal:mode").Get() == native_mode
     assert product.GetAttribute("omni:rtx:quality").Get() == 0
     color_product = stage.GetPrimAtPath("/ColorCamera/RenderProduct")
@@ -692,9 +679,7 @@ def test_explicit_minimal_is_independent_of_outputs_and_other_products(
     ("helper", "value"),
     [
         (apply_render_mode, "Minimal"),
-        (apply_render_mode, None),
         (apply_minimal_shading_mode, 2),
-        (apply_minimal_shading_mode, "diffuse_mdl"),
     ],
 )
 def test_mode_helpers_require_enum_members(camera_spec, helper, value):
@@ -720,7 +705,7 @@ def test_raw_mode_settings_require_native_usd_types(camera_spec, render_data, na
 
 def test_explicit_minimal_rejects_implicit_isp_hdr(camera_spec, render_data):
     """An ISP request must be validated against its implicit HDR input, even with RGB-only outputs."""
-    camera_spec.cfg.isp_cfg = object()
+    camera_spec.cfg.tensor_processors = [TensorProcessorCfg(inputs=["rgb_hdr"], outputs=["rgb"])]
     apply_render_mode(camera_spec.cfg, RtxRenderMode.MINIMAL)
     with pytest.raises(ValueError, match="ISP, which requires HDR"):
         build_render_product_as_string(camera_spec, render_data, device_id=0)

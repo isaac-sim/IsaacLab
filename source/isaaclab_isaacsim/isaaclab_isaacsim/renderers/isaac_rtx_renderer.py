@@ -29,8 +29,6 @@ from isaaclab.sim.utils import enable_extension
 from isaaclab.utils.warp.kernels import reshape_tiled_image
 from isaaclab.utils.warp.warp_math import clamp_depth_to_inf_wp, replace_inf_depth_wp
 
-from isaaclab_physx.renderers import RtxRenderMode
-
 from .fabric import FabricBackendCfg
 from .isaac_rtx_renderer_utils import (
     apply_isaac_rtx_determinism_settings,
@@ -48,7 +46,7 @@ if TYPE_CHECKING:
     from isaaclab.sensors.camera.camera_data import CameraData
     from isaaclab.utils.warp import ProxyArray
 
-from .isaac_rtx_renderer_cfg import SIMPLE_SHADING_MODES, IsaacRtxRendererCfg
+from .isaac_rtx_renderer_cfg import SIMPLE_SHADING_MODES, IsaacRtxRendererCfg, RtxRenderMode
 
 # RTX simple-shading constants.
 #
@@ -392,14 +390,8 @@ class IsaacRtxRenderer(BaseRenderer):
                 "omni:rtx:gaussian:skipTonemapping:enabled", Sdf.ValueTypeNames.Bool
             ).Set(False)
 
-        # Annotator attachment may resynchronize process-wide RTX settings onto the product.
-        if simple_shading_mode is not None:
-            self._apply_simple_shading_settings(
-                stage,
-                rp.path,
-                simple_shading_mode,
-                enable_minimal_render_mode=not needs_color_render,
-            )
+        # Annotator attachment may resynchronize global settings; author per-product overrides last.
+        self._apply_render_mode_settings(stage, rp.path, render_mode, shading_mode, spec.cfg.render_settings)
 
         return IsaacRtxRenderData(annotators=annotators, render_product=rp, spec=spec)
 
@@ -411,26 +403,7 @@ class IsaacRtxRenderer(BaseRenderer):
         shading_mode: int,
         render_settings: dict[str, tuple[str, Any]],
     ) -> None:
-        """Configure one render product for the requested simple-shading level.
-
-        Simple shading only becomes cheaper than a full render when the render product's render
-        mode is Minimal. Selecting a shading level while the product stays in
-        ``RealTimePathTracing`` still pays for the path-tracing pipeline on every frame.
-
-        The shading level is always authored per render product. Minimal render mode is enabled
-        only when the product has no regular color output, preserving existing ``rgb``, ``rgba``,
-        and ``rgb_hdr`` behavior for mixed requests. These values are not written through their
-        process-wide carb settings, so color cameras, the Kit viewport, and
-        :func:`~isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils.apply_isaac_rtx_determinism_settings`
-        keep path tracing, and so cameras requesting different shading levels do not overwrite
-        each other.
-
-        Args:
-            stage: Stage owning the render product.
-            render_product_path: Prim path of the render product to configure.
-            shading_mode: Minimal shading level, one of the values in :data:`SIMPLE_SHADING_MODES`.
-            enable_minimal_render_mode: Whether to switch the render product to RTX Minimal mode.
-        """
+        """Author execution and shading settings without changing other cameras or the viewport."""
         rp_prim = stage.GetPrimAtPath(render_product_path)
         if not rp_prim or not rp_prim.IsValid():
             raise RuntimeError(f"Cannot apply RTX render_mode: render product {render_product_path!r} is missing.")

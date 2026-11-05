@@ -103,7 +103,6 @@ from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
 )
 from isaaclab_ov.renderers.ovrtx_shader_cache import redirect_shader_cache
 from isaaclab_ov.renderers.ovrtx_usd import (
-    _RTX_MINIMAL_MODES,
     build_lidar_render_product_as_string,
     build_render_product_as_string,
     render_var_prim_paths_by_source,
@@ -1521,19 +1520,10 @@ class OVRTXRenderer(BaseRenderer):
         """Extract RGB, depth, albedo, and semantic from a single render frame into output_buffers."""
         ldr_color = frame.render_vars.get(render_data.render_var_keys[_LDR_COLOR_VAR])
         if ldr_color is not None:
-            buffer_key = None
-
+            buffer_keys = [dt for dt in _SIMPLE_SHADING_MODES if dt in output_buffers]
             if "rgba" in output_buffers:
-                buffer_key = "rgba"
-            else:
-                # The output buffers must contain only one simple shading data type at most after resolution of the data
-                # types during creation of the output buffers (OVRTXCameraRenderData._create_warp_buffers).
-                for dt in _RTX_MINIMAL_MODES:
-                    if dt in output_buffers:
-                        buffer_key = dt
-                        break
-
-            if buffer_key is not None:
+                buffer_keys.append("rgba")
+            if buffer_keys:
                 with self._map_render_var_to_dlpack(ldr_color) as tiled_data:
                     for buffer_key in buffer_keys:
                         self._launch_extract_all_tiles(render_data, tiled_data, output_buffers[buffer_key])

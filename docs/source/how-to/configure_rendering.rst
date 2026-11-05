@@ -128,7 +128,7 @@ Explicit RTX execution modes
 
 RTX execution and shading modes belong to each camera's render product. They are stored in
 ``CameraCfg.render_settings``, independently of the shared renderer configuration. Use the
-helpers and enums from ``isaaclab_ov.renderers`` or ``isaaclab_physx.renderers``:
+helpers and enums from ``isaaclab_ov.renderers`` or ``isaaclab_isaacsim.renderers``:
 
 .. code-block:: python
 

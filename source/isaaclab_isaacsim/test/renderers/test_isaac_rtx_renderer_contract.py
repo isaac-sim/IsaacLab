@@ -16,7 +16,7 @@ from unittest.mock import MagicMock, call, patch
 import numpy as np
 import pytest
 import warp as wp
-from isaaclab_physx.renderers import RtxMinimalShadingMode, RtxRenderMode, apply_minimal_shading_mode, apply_render_mode
+from isaaclab_isaacsim.renderers import RtxMinimalShadingMode, RtxRenderMode, apply_minimal_shading_mode, apply_render_mode
 
 from isaaclab.renderers import RenderBufferKind, RenderBufferSpec
 from isaaclab.scene_data import SceneDataFormat
@@ -56,11 +56,7 @@ def test_isaac_rtx_supported_output_types_include_rgb_hdr(monkeypatch):
 
     renderer = IsaacRtxRenderer.__new__(IsaacRtxRenderer)
     renderer.cfg = IsaacRtxRendererCfg()
-    with patch(
-        "isaaclab_isaacsim.renderers.isaac_rtx_renderer.get_isaac_sim_version",
-        return_value=version.parse(isaac_sim_version),
-    ):
-        specs = renderer.supported_output_types()
+    specs = renderer.supported_output_types()
 
     assert specs[RenderBufferKind.RGB_HDR] == RenderBufferSpec(3, wp.float32)
     supported_outputs = [
@@ -130,6 +126,8 @@ def test_create_render_data_uses_unique_sdf_safe_render_product_name(monkeypatch
             data_types=["rgb"],
             width=64,
             height=64,
+            isp_cfg=None,
+            render_settings={},
             colorize_semantic_segmentation=False,
             colorize_instance_segmentation=False,
             colorize_instance_id_segmentation=False,
@@ -259,6 +257,8 @@ def test_simple_shading_configures_its_render_product(
             data_types=data_types,
             width=64,
             height=64,
+            isp_cfg=None,
+            render_settings={},
             colorize_semantic_segmentation=False,
             colorize_instance_segmentation=False,
             colorize_instance_id_segmentation=False,

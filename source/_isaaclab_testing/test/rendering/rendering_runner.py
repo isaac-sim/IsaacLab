@@ -17,7 +17,13 @@ import warp as wp
 from golden_image import camera_output_image, compare_to_golden, read_golden_range
 from isaaclab_newton.physics import reset_mpm_solver_state
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
-from isaaclab_ov.renderers import OVRTXRendererCfg
+from isaaclab_ov.renderers import (
+    OVRTXRendererCfg,
+    RtxMinimalShadingMode,
+    RtxRenderMode,
+    apply_render_mode,
+    apply_minimal_shading_mode,
+)
 from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
 from newton import StateFlags
 from rendering_cases import RenderCase
@@ -197,6 +203,7 @@ def run_rendering_case(
             assert constant.count_nonzero() and color.count_nonzero() and full_mdl.count_nonzero()
             assert (constant != full_mdl).float().mean() > 0.01, "Cameras lost distinct Minimal shading levels"
             assert (constant != color).float().mean() > 0.01, "Minimal camera changed path-traced color output"
+            assert (color != full_mdl).float().mean() > 0.01, "Path-traced camera lost its distinct execution mode"
         if case.scene == "mpm":
             rgb = outputs["rgb"].to(torch.int16)
             tan = (rgb[..., 0] - rgb[..., 2] > 50) & (rgb[..., 1] - rgb[..., 2] > 20)
