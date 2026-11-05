@@ -86,12 +86,12 @@ def run_rendering_case(
         scene.cfg.minimal_probe = scene.cfg.camera.copy()
         scene.cfg.minimal_probe.prim_path = "{ENV_REGEX_NS}/MinimalProbe"
         scene.cfg.minimal_probe.data_types = ["rgb"]
-        scene.cfg.minimal_probe.renderer_cfg.render_mode = RtxRenderMode.MINIMAL
-        scene.cfg.minimal_probe.renderer_cfg.minimal_shading_mode = RtxMinimalShadingMode.CONSTANT_DIFFUSE
+        apply_render_mode(scene.cfg.minimal_probe, RtxRenderMode.MINIMAL)
+        apply_minimal_shading_mode(scene.cfg.minimal_probe, RtxMinimalShadingMode.CONSTANT_DIFFUSE)
         scene.cfg.color_probe = scene.cfg.camera.copy()
         scene.cfg.color_probe.prim_path = "{ENV_REGEX_NS}/ColorProbe"
         scene.cfg.color_probe.data_types = ["rgb"]
-        scene.cfg.color_probe.renderer_cfg.render_mode = RtxRenderMode.REAL_TIME_PATH_TRACING
+        apply_render_mode(scene.cfg.color_probe, RtxRenderMode.REAL_TIME_PATH_TRACING)
     with build_rendering_scene(
         scene.cfg,
         case.physics,
@@ -187,6 +187,8 @@ def run_rendering_case(
             runtime.render_camera()
             outputs, info = runtime.camera_outputs()
         if check_mode_isolation:
+            assert runtime.scene.sensors["minimal_probe"]._renderer is runtime.camera._renderer
+            assert runtime.scene.sensors["color_probe"]._renderer is runtime.camera._renderer
             constant = runtime.scene.sensors["minimal_probe"].data.output["rgb"].torch
             color = runtime.scene.sensors["color_probe"].data.output["rgb"].torch
             full_mdl = outputs["simple_shading_full_mdl"]
