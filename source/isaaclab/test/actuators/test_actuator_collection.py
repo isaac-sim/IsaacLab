@@ -276,6 +276,16 @@ class FakeActuatorControl(ActuatorControl):
         self.submitted = True
 
 
+class _FakeNewtonActuator:
+    """Newton-actuator stand-in."""
+
+    def __init__(self, drive, indices):
+        self.drive = drive
+        self.delay = None
+        self.clamping = []
+        self.indices = indices
+
+
 class NativeFakeActuatorControl(FakeActuatorControl):
     """Control object that handles actuator execution natively."""
 
@@ -298,12 +308,9 @@ class NativeFakeActuatorControl(FakeActuatorControl):
         return True
 
     def finalize_native_actuators(self, collection):
-        from isaaclab.actuators.newton.adapter import LightArticulationView, NewtonActuatorSelection
+        from isaaclab.actuators.newton.adapter import NewtonActuatorSelection
 
-        return NewtonActuatorSelection(
-            view=LightArticulationView(self.num_instances, self.num_joints, self.device),
-            actuators=[self.newton_actuator],
-        )
+        return NewtonActuatorSelection(actuators=[self.newton_actuator])
 
     @property
     def native_gains(self) -> dict[str, torch.Tensor]:
@@ -497,7 +504,7 @@ def test_articulation_control_projects_warp_joint_property_selectors():
 
 def test_native_explicit_groups_zero_solver_drives_and_build_no_lab_model(monkeypatch):
     """Zero the solver drives of a native explicit group and expose the Newton actuator."""
-    from isaaclab.actuators.newton.adapter import LightArticulationView, NewtonActuatorSelection
+    from isaaclab.actuators.newton.adapter import NewtonActuatorSelection
 
     articulation = FakeArticulation()
     articulation.data.joint_stiffness.torch.fill_(17.0)
@@ -519,10 +526,7 @@ def test_native_explicit_groups_zero_solver_drives_and_build_no_lab_model(monkey
     monkeypatch.setattr(
         control,
         "finalize_native_actuators",
-        lambda collection: NewtonActuatorSelection(
-            view=LightArticulationView(articulation.num_instances, articulation.num_joints, articulation.device),
-            actuators=[newton_actuator],
-        ),
+        lambda collection: NewtonActuatorSelection(actuators=[newton_actuator]),
     )
 
     collection = ActuatorCollection(
@@ -610,6 +614,54 @@ def test_native_group_parameters_route_through_the_collection_door(env_ids):
     torch.testing.assert_close(plain["plain"].stiffness, torch.full((2, 3), 11.0))
     with pytest.raises(ValueError, match=r"'plain' is not executed by Newton actuators"):
         read_group_parameter(plain, "plain", "drive", "kp")
+
+
+def test_native_group_parameters_index_shared_and_split_newton_actuators():
+    """Address the right storage entries when groups and Newton actuators do not line up."""
+    from isaaclab.actuators.newton.adapter import NewtonActuatorSelection
+
+    def actuator(dofs: list[int], kp: list[float]) -> _FakeNewtonActuator:
+        drive = SimpleNamespace(kp=wp.array(kp, dtype=wp.float32, device="cpu"))
+        return _FakeNewtonActuator(drive=drive, indices=wp.array(dofs, dtype=wp.uint32, device="cpu"))
+
+    # Model DOFs start at 4, stride 5 per environment, and are permuted against the public joint order.
+    joint_dofs = torch.tensor([[6, 4, 5], [11, 9, 10]])
+    outer = actuator([5, 6, 10, 11], [10.0, 11.0, 12.0, 13.0])  # joints 2 and 0
+    middle = actuator([9, 4], [20.0, 21.0])  # joint 1, environment 1 stored first
+    control = NativeFakeActuatorControl()
+    control.finalize_native_actuators = lambda collection: NewtonActuatorSelection(
+        actuators=[outer, middle], joint_dof_indices=joint_dofs
+    )
+    collection = ActuatorCollection(
+        {
+            "first": _ideal_cfg(["joint_0"], stiffness=1.0, damping=0.1, effort_limit=100.0),
+            "span": _ideal_cfg(["joint_1", "joint_2"], stiffness=1.0, damping=0.1, effort_limit=100.0),
+        },
+        control,
+    )
+
+    assert collection["first"] is outer
+    assert collection["span"] == (outer, middle)
+    torch.testing.assert_close(read_group_parameter(collection, "first", "drive", "kp"), torch.tensor([[11.0], [13.0]]))
+    torch.testing.assert_close(
+        read_group_parameter(collection, "span", "drive", "kp"), torch.tensor([[21.0, 10.0], [20.0, 12.0]])
+    )
+
+    write_group_parameter(
+        collection,
+        "span",
+        "drive",
+        "kp",
+        torch.tensor([[99.0]]),
+        env_ids=torch.tensor([1]),
+        joint_ids=torch.tensor([1]),
+    )
+    torch.testing.assert_close(wp.to_torch(outer.drive.kp), torch.tensor([10.0, 11.0, 99.0, 13.0]))
+    torch.testing.assert_close(wp.to_torch(middle.drive.kp), torch.tensor([20.0, 21.0]))
+
+    write_group_parameter(collection, "span", "drive", "kp", torch.tensor([[1.0, 2.0], [3.0, 4.0]]))
+    torch.testing.assert_close(wp.to_torch(outer.drive.kp), torch.tensor([2.0, 11.0, 4.0, 13.0]))
+    torch.testing.assert_close(wp.to_torch(middle.drive.kp), torch.tensor([3.0, 1.0]))
 
 
 def test_overlapping_groups_are_rejected():
