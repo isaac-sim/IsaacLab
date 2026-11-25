@@ -672,8 +672,9 @@ The profile can also be passed with ``-p``/``--profile`` before the command, so 
 container through its lifecycle only changes the last word: ``./docker/container.py -p kitless build``,
 then ``./docker/container.py -p kitless start``.
 Only one profile applies at a time, and the resulting image and container are both named
-``isaac-lab-<profile>``. Pass ``--suffix`` to append a name suffix when you want several variants of
-the same profile side by side. Do not use ``--suffix`` with cluster deployments, whose export
+``isaac-lab-<profile>``. Pass ``--suffix`` to append a name suffix when you want to keep several images
+of the same profile. Only one container per profile runs at a time, so stop it before starting the
+profile under another suffix. Do not use ``--suffix`` with cluster deployments, whose export
 commands expect the unsuffixed image name.
 
 For what each image actually contains and how to choose between them, see :ref:`docker-images`.
