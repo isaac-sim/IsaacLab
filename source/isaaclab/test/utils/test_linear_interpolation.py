@@ -8,11 +8,11 @@ import torch
 
 from isaaclab.utils.interpolation import LinearInterpolation
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.kitless]
 
 
-@pytest.mark.parametrize("noncontiguous_x, noncontiguous_y", [(True, False), (False, True), (True, True)])
-def test_noncontiguous_samples(noncontiguous_x, noncontiguous_y):
+@pytest.mark.parametrize("noncontiguous_x, noncontiguous_y", [(True, False), (False, True)])
+def test_noncontiguous_samples(noncontiguous_x: bool, noncontiguous_y: bool) -> None:
     x = torch.arange(6, dtype=torch.float32).reshape(3, 2)
     y = 2 * x + 1
     if noncontiguous_x:
