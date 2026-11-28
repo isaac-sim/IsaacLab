@@ -26,7 +26,8 @@ def class_to_dict(obj: object) -> dict[str, Any]:
     """Convert an object into dictionary recursively.
 
     Note:
-        Ignores all names starting with "__" (i.e. built-in methods).
+        Ignores string keys starting with "__" (i.e. built-in methods).
+        Non-string dictionary keys are preserved.
 
     Args:
         obj: An instance of a class to convert.
@@ -57,7 +58,7 @@ def class_to_dict(obj: object) -> dict[str, Any]:
     data = {}
     for key, value in obj_dict.items():
         # disregard builtin attributes
-        if key.startswith("__"):
+        if isinstance(key, str) and key.startswith("__"):
             continue
         # Keep lazy callable references as strings; don't force callable introspection.
         if isinstance(value, ResolvableString):
