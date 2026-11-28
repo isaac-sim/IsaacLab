@@ -8,7 +8,7 @@
 import collections.abc
 import hashlib
 import json
-from collections.abc import Iterable, Mapping, Sized
+from collections.abc import Iterable, Iterator, Mapping, Sized
 from enum import Enum
 from typing import Any
 
@@ -115,6 +115,10 @@ def update_class_from_dict(obj, data: dict[str, Any], _ns: str = "") -> None:
 
             # -- 2) iterable (list / tuple / etc.) ---------------------
             if isinstance(value, Iterable) and not isinstance(value, str):
+                # The mapping check below traverses the values. Snapshot one-shot
+                # iterators first so inspection cannot consume the replacement.
+                if isinstance(value, Iterator):
+                    value = list(value)
                 # ---- 2a) flat iterable → replace wholesale ----------
                 if all(not isinstance(el, Mapping) for el in value):
                     # class_to_dict serialized enum members as their values, so rebuild them
