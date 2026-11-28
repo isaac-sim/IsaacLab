@@ -222,14 +222,16 @@ def test_slice_conversion_leaves_tuple_subclasses_unchanged():
     assert restored["pair"] is data["pair"]
 
 
+@pytest.mark.kitless
 @pytest.mark.parametrize("container", [list, tuple])
-def test_update_class_from_dict_preserves_iterator_values(container):
+def test_update_class_from_dict_preserves_iterator_values(container: type[list] | type[tuple]) -> None:
     cfg = {"values": container([1, 2])}
     dict_utils.update_class_from_dict(cfg, {"values": iter([3, 4, 5])})
     assert cfg["values"] == container([3, 4, 5])
 
 
-def test_update_class_from_dict_merges_iterator_mappings():
+@pytest.mark.kitless
+def test_update_class_from_dict_merges_iterator_mappings() -> None:
     first = {"gain": 1}
     last = {"gain": 2}
     values = [first, "old", last]
@@ -241,14 +243,16 @@ def test_update_class_from_dict_merges_iterator_mappings():
     assert values[2] is last
 
 
-def test_update_class_from_dict_iterator_length_mismatch():
+@pytest.mark.kitless
+def test_update_class_from_dict_iterator_length_mismatch() -> None:
     cfg = {"values": [{"gain": 1}, {"gain": 2}]}
     with pytest.raises(ValueError, match="Incorrect length"):
         dict_utils.update_class_from_dict(cfg, {"values": iter([{"gain": 3}])})
     assert cfg["values"] == [{"gain": 1}, {"gain": 2}]
 
 
-def test_update_class_from_dict_restores_enum_iterator_values():
+@pytest.mark.kitless
+def test_update_class_from_dict_restores_enum_iterator_values() -> None:
     cfg = _EnumCfg()
     dict_utils.update_class_from_dict(cfg, {"scoops": iter(["strawberry", "chocolate"])})
     assert cfg.scoops == [_Flavors.STRAWBERRY, _Flavors.CHOCOLATE]
