@@ -570,8 +570,8 @@ class PhysicsCfg(PresetCfg):
         solver_cfg=MJWarpSolverCfg(
             solver="newton",
             integrator="implicitfast",
-            njmax=4096,
-            nconmax=4096,
+            njmax=2048,
+            nconmax=512,
             impratio=10.0,
             cone="elliptic",
             update_data_interval=2,
