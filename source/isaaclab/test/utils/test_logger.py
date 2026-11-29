@@ -279,6 +279,7 @@ def test_configure_logging_with_file():
         assert file_handler.stream is None
 
 
+@pytest.mark.kitless
 def test_configure_logging_preserves_existing_file(monkeypatch, tmp_path):
     """Reconfiguring with the same timestamp must not discard previously logged records."""
     fixed_time = datetime(2026, 1, 1, 12, 0, 0)
