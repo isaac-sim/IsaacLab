@@ -60,6 +60,7 @@ Guidelines for modifications:
 * Amr Mousa
 * Andrei Aristarkhov
 * Andrej Orsula
+* Angus Forbes
 * Anke Zhao
 * Anthony Clark
 * Anton Bjørndahl Mortensen
