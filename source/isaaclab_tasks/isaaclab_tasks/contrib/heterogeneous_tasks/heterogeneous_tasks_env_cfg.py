@@ -573,7 +573,7 @@ class PhysicsCfg(PresetCfg):
             njmax=2048,
             nconmax=512,
             impratio=10.0,
-            cone="elliptic",
+            cone="pyramidal",
             update_data_interval=2,
             iterations=100,
             ls_iterations=15,
