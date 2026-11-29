@@ -561,7 +561,10 @@ class TerminationsCfg:
 
 @configclass
 class PhysicsCfg(PresetCfg):
-    """Newton solver presets sharing the tabletop collision and mesh-swapping settings."""
+    """Newton solver presets for the tabletop scene.
+
+    Declare each solver preset independently instead of deriving it from another solver's preset.
+    """
 
     newton_mjwarp = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
@@ -587,8 +590,15 @@ class PhysicsCfg(PresetCfg):
         # SAH keeps dense mesh-overlap queries stable across reset-time asset changes.
         bvh_constructor_geometry="sah",
     )
-    newton_steel = newton_mjwarp.replace(
-        solver_cfg=SteelSolverCfg(enable_joint_limits=True, articulation_constraint_max=192)
+    newton_steel = NewtonCfg(
+        solver_cfg=SteelSolverCfg(enable_joint_limits=True, articulation_constraint_max=192),
+        collision_cfg=NewtonCollisionPipelineCfg(
+            broad_phase="sap", rigid_contact_max=1048576, max_triangle_pairs=33554432
+        ),
+        sdf_mesh_reduction=0.75,
+        num_substeps=4,
+        collision_decimation=1,
+        bvh_constructor_geometry="sah",
     )
     default = newton_mjwarp
 

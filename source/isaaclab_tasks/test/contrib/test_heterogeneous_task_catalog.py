@@ -27,6 +27,13 @@ def test_bounded_combinations_do_not_expand_the_object_product():
     assert not (root / "tasks.yaml").exists() and not hasattr(catalog, "TASKS")
     assert not (root.parents[3] / "isaaclab/isaaclab/managers/heterogeneous_task_manager.py").exists()
     tree = ast.parse(Path(catalog.__file__).read_text())
+    assert not any(
+        isinstance(node, ast.Attribute)
+        and node.attr == "replace"
+        and isinstance(node.value, ast.Name)
+        and node.value.id.startswith("newton_")
+        for node in ast.walk(tree)
+    ), "Declare solver presets independently instead of deriving one solver preset from another"
     assert not any(isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) for node in ast.walk(tree)), (
         "The scene must be declared through config composition, without factories or post-init rewriting"
     )
