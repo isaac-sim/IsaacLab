@@ -215,6 +215,7 @@ Guidelines for modifications:
 * Sergey Grizan
 * Shafeef Omar
 * Shane Reetz
+* Shaofeng Qin
 * Shaoshu Su
 * Shaurya Dewan
 * Shreya Boyane
