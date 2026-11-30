@@ -113,7 +113,8 @@ for linkages whose effective lever arm changes through their range of motion.
 
 **ActuatorNetMLP / ActuatorNetLSTM.** Learned torque models that use joint-position error and
 velocity history and clip output with the DC-motor envelope. ``network_file`` is a TorchScript
-checkpoint. See the :mod:`isaaclab.actuators` API reference for configuration details.
+checkpoint; the MLP's may also be an ONNX model, and the MLP runs its network with Warp-NN, so the network must use
+operators that Warp-NN supports. See the :mod:`isaaclab.actuators` API reference for configuration details.
 
 **BamActuatorCfg.** A parameter-identified model of a small voltage-controlled servo, described in
 :ref:`actuators-bam`. Unlike the PD models it takes no stiffness or damping: its position loop is
