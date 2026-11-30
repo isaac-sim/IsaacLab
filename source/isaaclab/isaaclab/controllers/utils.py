@@ -127,23 +127,6 @@ def change_revolute_to_fixed_regex(urdf_path: str, fixed_joints: list[str], verb
     change_revolute_to_fixed(urdf_path, matched_joints, verbose)
 
 
-def change_floating_to_fixed(urdf_path: str):
-    """Change floating joints to fixed joints in a URDF file.
-
-    The Isaac Sim URDF exporter roots a floating-base articulation at a ``world`` link through a floating joint.
-    Fixing that joint keeps the robot base at the world origin, as in a fixed-base export.
-
-    Args:
-        urdf_path: Path to the URDF file to modify.
-    """
-    tree = ET.parse(urdf_path)
-    floating_joints = [joint for joint in tree.iter("joint") if joint.get("type") == "floating"]
-    for joint in floating_joints:
-        joint.set("type", "fixed")
-    if floating_joints:
-        tree.write(urdf_path, encoding="unicode")
-
-
 def _isaac_path() -> str | None:
     """Return the Isaac Sim install directory, importing ``isaacsim`` to populate ``ISAAC_PATH`` if needed."""
     isaac_path = os.environ.get("ISAAC_PATH")

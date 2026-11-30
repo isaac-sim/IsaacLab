@@ -127,7 +127,9 @@ def test_franka_rmpflow_config_resolves_motion_generation_path():
 
 def test_pink_ik_controller_loads_floating_base_usd(tmp_path):
     """Test that Pink IK loads a floating-base USD with only its articulation joints."""
-    from pxr import Gf, Usd, UsdGeom, UsdPhysics
+    # The Windows uv installation does not provide the Pink IK dependencies.
+    pytest.importorskip("pink")
+    from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
     from isaaclab.assets import ArticulationCfg
     from isaaclab.controllers.pink_ik import PinkIKController, PinkIKControllerCfg
@@ -148,6 +150,9 @@ def test_pink_ik_controller_loads_floating_base_usd(tmp_path):
     hinge.CreateAxisAttr("Z")
     hinge.CreateLowerLimitAttr(-90.0)
     hinge.CreateUpperLimitAttr(90.0)
+    # URDF revolute joints require finite effort and velocity limits.
+    UsdPhysics.DriveAPI.Apply(hinge.GetPrim(), "angular").CreateMaxForceAttr(10.0)
+    hinge.GetPrim().CreateAttribute("newton:velocityLimit", Sdf.ValueTypeNames.Float).Set(100.0)
     # An articulation rooted at a body, not at a fixed joint, is floating-base.
     UsdPhysics.ArticulationRootAPI.Apply(stage.GetPrimAtPath("/Robot/base"))
     stage.GetRootLayer().Save()

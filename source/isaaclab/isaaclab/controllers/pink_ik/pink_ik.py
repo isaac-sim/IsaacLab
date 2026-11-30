@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
+import xml.etree.ElementTree as ET
 from contextlib import ExitStack
 from typing import TYPE_CHECKING, cast
 
@@ -42,6 +43,19 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _QP_SOLVER = "daqp"
+
+
+def _fix_floating_root_joint(urdf_path: str) -> None:
+    """Fix the floating root joint the URDF exporter adds for a floating-base articulation.
+
+    Pink IK targets are in the robot base frame, so the base stays at the world origin, as in a fixed-base export.
+    """
+    tree = ET.parse(urdf_path)
+    floating_joints = [joint for joint in tree.iter("joint") if joint.get("type") == "floating"]
+    for joint in floating_joints:
+        joint.set("type", "fixed")
+    if floating_joints:
+        tree.write(urdf_path, encoding="unicode")
 
 
 class PinkIKController:
@@ -97,8 +111,7 @@ class PinkIKController:
                 urdf_path, mesh_path = controller_utils.convert_usd_to_urdf(
                     cfg.usd_path, urdf_output_dir, force_conversion=True
                 )
-                # Pink IK targets are in the robot base frame, so fix the exporter's floating root joint.
-                controller_utils.change_floating_to_fixed(urdf_path)
+                _fix_floating_root_joint(urdf_path)
             else:
                 urdf_path = retrieve_file_path(cfg.urdf_path) if cfg.urdf_path else cfg.urdf_path
                 # mesh_path is a directory; retrieve_file_path resolves single files and raises FileNotFoundError.
