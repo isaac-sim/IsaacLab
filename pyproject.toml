@@ -86,8 +86,8 @@ dependencies = [
     "rsl-rl-lib-extras==6.0.0.2",
     "gitpython>=3.1.60",  # used by RL training and experiment logging
     # ----- newton (default physics engine) -----
-    # Pin the current Newton development revision until it is included in a release.
-    "newton[sim] @ git+https://github.com/newton-physics/newton.git@d31603ff5e8389d1d6b2a5daef6ea2cb074c26ff",
+    # Convex-hull MPM support: newton-physics/newton#5706; replace with its merged revision before landing.
+    "newton[sim] @ git+https://github.com/newton-physics/newton.git@4c6d8dd210d567e3c9d9a138150e8860a47dbd78",
     # Import and mesh-processing packages used by Newton, including the ones that honoring
     # USD-authored ``physics:approximation`` requires. Keep these explicit instead of selecting
     # newton[importers], whose standalone USD dependency would overlap with usd-exchange.
@@ -438,10 +438,11 @@ override-dependencies = [
     # Capture CloudXR requires >=17.3; override Isaac Sim 6.2's <15 and Viser 1.0's <17 caps.
     "websockets>=17.3",
     "numpy>=2",
-    "mujoco~=3.17.0",
-    "mujoco-warp~=3.17.0",
-    "newton[sim] @ git+https://github.com/newton-physics/newton.git@d31603ff5e8389d1d6b2a5daef6ea2cb074c26ff ; extra != 'optix'",
-    "newton[sim,optix] @ git+https://github.com/newton-physics/newton.git@d31603ff5e8389d1d6b2a5daef6ea2cb074c26ff ; extra == 'optix'",
+    "mujoco~=4.0.1",
+    "mujoco-core~=4.0.1",
+    "mujoco-warp~=4.0.1",
+    "newton[sim] @ git+https://github.com/newton-physics/newton.git@4c6d8dd210d567e3c9d9a138150e8860a47dbd78 ; extra != 'optix'",
+    "newton[sim,optix] @ git+https://github.com/newton-physics/newton.git@4c6d8dd210d567e3c9d9a138150e8860a47dbd78 ; extra == 'optix'",
     # Force the Newton-matched schemas over isaacsim's ==0.2.0 pin.
     "newton-usd-schemas>=0.5.0",
     # isaacsim-asset-isolated and isaacsim-robot-schema 6.2 pin usd-exchange ==2.3.0.

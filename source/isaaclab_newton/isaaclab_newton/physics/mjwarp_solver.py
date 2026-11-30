@@ -123,7 +123,6 @@ class MJWarpSolver(NewtonSolver):
             rigid_contact_max=solver.get_max_contact_count(),
             soft_contact_max=0,
             device=model.device,
-            requested_attributes=model.get_requested_contact_attributes(),
         )
 
     def mark_non_finite_worlds(self, state: State, faults: wp.array) -> None:

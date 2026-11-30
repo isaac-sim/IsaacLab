@@ -429,9 +429,8 @@ def test_mpm_solver_accepts_convex_hull_colliders():
     """Convex hulls keep their geometry type, and implicit MPM is constructed with them as colliders."""
     builder = ModelBuilder()
     register_builder_attributes(builder, MPMSolverCfg())
-    mesh = newton.Mesh(vertices=[(-1.0, -1.0, 0.0), (1.0, -1.0, 0.0), (0.0, 1.0, 0.0)], indices=[0, 1, 2])
-    shape = builder.add_shape_mesh(builder.add_body(), mesh=mesh)
-    builder.shape_type[shape] = newton.GeoType.CONVEX_MESH
+    mesh = newton.Mesh.create_box(1.0, 1.0, 0.05)
+    shape = builder.add_shape_convex_hull(builder.add_body(), mesh=mesh)
     builder.add_particles(
         pos=[(0.0, 0.0, 0.1)],
         vel=[(0.0, 0.0, 0.0)],
