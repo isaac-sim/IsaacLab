@@ -29,6 +29,15 @@ class LidarData:
         self._intensity = ProxyArray(wp.zeros((num_envs, num_rays), dtype=wp.float32, device=device))
         self._valid = ProxyArray(wp.zeros((num_envs, num_rays), dtype=wp.bool, device=device))
 
+    def clear(self) -> None:
+        """Reset every return to a miss.
+
+        Points become non-finite. Intensity and validity become zero.
+        """
+        self._points.warp.fill_(wp.vec3f(wp.inf))
+        self._intensity.warp.fill_(0.0)
+        self._valid.warp.fill_(False)
+
     @property
     def points(self) -> ProxyArray:
         """Cartesian XYZ positions in meters in the configured output frame.

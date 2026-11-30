@@ -469,22 +469,69 @@ def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
     publish.assert_called_once_with(lidar, native.step.return_value, data)
 
 
-def test_lidar_readback_propagates_cpu_map_failure(monkeypatch):
-    """A failed fallback map must reach the caller rather than publish an all-miss scan."""
+def test_lidar_output_readback(monkeypatch):
+    """Test the lidar output readback - OVRTXRenderer._publish_lidar_output."""
     from isaaclab.sensors import LidarData
 
+    def new_lidar_data():
+        lidar_data = LidarData(1, 1, "cpu")
+        lidar_data.points.torch.fill_(1.0)
+        lidar_data.intensity.torch.fill_(1.0)
+        lidar_data.valid.torch.fill_(True)
+        return lidar_data
+
+    def copy(point_cloud, _lidar_data, _device):
+        if point_cloud == "incomplete":
+            raise RuntimeError("buffer must be a raw resource")
+        copied.append(point_cloud)
+
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
-    renderer._warp_device = types.SimpleNamespace(stream=types.SimpleNamespace(cuda_stream=1))
+    monkeypatch.setattr(renderer, "_copy_mapped_lidar_point_cloud", copy)
+
     lidar = ovrtx_renderer_module.OVRTXLidarRenderData("Lidar", 0.1, ["/Lidar"])
-    cloud = MagicMock()
-    cloud.map.side_effect = [
-        RuntimeError("Failed to map CUDA point cloud"),
-        RuntimeError("Failed to map CPU point cloud"),
+    copied = []
+
+    # The newest complete lidar scan is returned.
+    frames = [
+        types.SimpleNamespace(end_time=0.3, render_vars={lidar.point_cloud_path: "newest"}),
+        types.SimpleNamespace(end_time=0.2, render_vars={lidar.point_cloud_path: "middle"}),
+        types.SimpleNamespace(end_time=0.1, render_vars={lidar.point_cloud_path: "oldest"}),
     ]
-    frame = types.SimpleNamespace(render_vars={lidar.point_cloud_path: cloud})
-    products = {lidar.render_product_path: types.SimpleNamespace(frames=[frame])}
-    with pytest.raises(RuntimeError, match="Failed to map CPU point cloud"):
-        renderer._publish_lidar_output(lidar, products, LidarData(1, 1, "cpu"))
+    products = {lidar.render_product_path: types.SimpleNamespace(frames=frames)}
+    renderer._publish_lidar_output(lidar, products, new_lidar_data())
+    assert copied == ["newest"]
+
+    # If the newest frame is incomplete, the middle frame is returned.
+    copied.clear()
+    frames[0].render_vars = {lidar.point_cloud_path: "incomplete"}
+    renderer._publish_lidar_output(lidar, products, new_lidar_data())
+    assert copied == ["middle"]
+
+    # If all frames are incomplete, the lidar data is cleared.
+    copied.clear()
+    for frame in frames[1:]:
+        frame.render_vars = {lidar.point_cloud_path: "incomplete"}
+    lidar_data = new_lidar_data()
+    renderer._publish_lidar_output(lidar, products, lidar_data)
+    assert copied == []
+    assert not torch.isfinite(lidar_data.points.torch).any()
+    assert lidar_data.intensity.torch.eq(0).all()
+    assert not lidar_data.valid.torch.any()
+
+    # If the lidar product is empty, the lidar data is cleared.
+    lidar_data = new_lidar_data()
+    renderer._publish_lidar_output(lidar, {lidar.render_product_path: types.SimpleNamespace(frames=[])}, lidar_data)
+    assert copied == []
+    assert not torch.isfinite(lidar_data.points.torch).any()
+    assert lidar_data.intensity.torch.eq(0).all()
+    assert not lidar_data.valid.torch.any()
+
+    # If the point cloud is missing in the lidar frames , an error is raised.
+    missing = {
+        lidar.render_product_path: types.SimpleNamespace(frames=[types.SimpleNamespace(end_time=0.1, render_vars={})])
+    }
+    with pytest.raises(KeyError):
+        renderer._publish_lidar_output(lidar, missing, new_lidar_data())
 
 
 @pytest.mark.parametrize("missing", ["product", "renderer", "backend"])

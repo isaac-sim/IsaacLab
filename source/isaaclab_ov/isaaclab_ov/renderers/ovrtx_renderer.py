@@ -948,7 +948,7 @@ class OVRTXRenderer(BaseRenderer):
         return render_data
 
     @contextlib.contextmanager
-    def _map_lidar_point_cloud(self, point_cloud, device: Device) -> Iterator[Any]:
+    def _map_lidar_point_cloud(self, point_cloud: RenderVarOutput, device: Device) -> Iterator[Any]:
         """Map a lidar point cloud for reads and release it after the consumer returns.
 
         CUDA maps wait for rendering on the consuming Warp stream, or on the host on Linux unless
@@ -1029,34 +1029,40 @@ class OVRTXRenderer(BaseRenderer):
     def _publish_lidar_output(
         self, render_data: OVRTXLidarRenderData, products: RenderProductSetOutputs, lidar_data: LidarData
     ) -> None:
-        """Split one lidar product's point cloud into ``lidar_data``.
+        """Copy the newest complete lidar scan into ``lidar_data``.
 
-        A missing frame or point-cloud variable raises. If the CUDA map is unavailable,
-        retry on the CPU and propagate any fallback readback error.
+        A step can return several frames when the render steps across multiple lidar frame boundaries. The newest
+        frame that contains complete lidar scan is published. When no frame contains a complete lidar scan, every
+        return is cleared to a miss.
         """
-        if render_data.render_product_path not in products or not products[render_data.render_product_path].frames:
-            raise RuntimeError(f"OVRTX returned no frame for lidar product {render_data.render_product_path!r}.")
+        markers = ["failed to map", "unpublish", "point cloud was empty", "raw resource"]
 
+        # The frame array does not promise an order, so sort by end_time and prioritize newer frames over older ones.
         frames = products[render_data.render_product_path].frames
-        frame = frames[-1]
-        point_cloud = frame.render_vars.get(render_data.point_cloud_path)
-        if point_cloud is None:
-            raise RuntimeError(
-                f"OVRTX lidar frame has no point cloud at {render_data.point_cloud_path!r}. "
-                f"Available render vars: {list(frame.render_vars)}."
-            )
+        frames.sort(key=lambda frame: frame.end_time, reverse=True)
 
-        try:
-            self._copy_mapped_lidar_point_cloud(point_cloud, lidar_data, Device.CUDA)
-        except Exception as exc:
-            message = str(exc).lower()
-            if not ("failed to map" in message or "unpublish" in message or "point cloud was empty" in message):
-                raise
+        for frame in frames:
+            # TODO: rework the exception handling on OVRTX 1.0 which won't return incomplete lidar scans.
+            try:
+                self._copy_mapped_lidar_point_cloud(
+                    frame.render_vars[render_data.point_cloud_path], lidar_data, Device.CUDA
+                )
+            except Exception as exc:
+                message = str(exc).lower()
+                if all(marker not in message for marker in markers):
+                    raise
 
-            logger.info("Retrying OvRTX lidar point-cloud readback on the CPU: %s", exc)
-            self._copy_mapped_lidar_point_cloud(point_cloud, lidar_data, Device.CPU)
+                continue
 
-    def _copy_mapped_lidar_point_cloud(self, point_cloud, lidar_data: LidarData, device: Device) -> None:
+            # A complete lidar scan was produced in this step. Return to break the loop.
+            return
+
+        # No complete lidar scan was produced in this step. Drop the previous data so it is not read as the new one.
+        lidar_data.clear()
+
+    def _copy_mapped_lidar_point_cloud(
+        self, point_cloud: RenderVarOutput, lidar_data: LidarData, device: Device
+    ) -> None:
         """Map one point cloud and copy it into the lidar buffers.
 
         A CUDA map that produces no coordinates raises so the caller can fall back to the CPU map.
