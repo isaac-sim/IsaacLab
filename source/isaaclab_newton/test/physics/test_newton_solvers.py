@@ -20,9 +20,12 @@ import warp as wp
 from isaaclab_newton.cloner import newton_physics_replicate
 from isaaclab_newton.physics import (
     FeatherstoneSolverCfg,
+    KaminoConstraintsCfg,
     KaminoDVICfg,
     KaminoDVISolverCfg,
     KaminoDynamicsCfg,
+    KaminoFKCfg,
+    KaminoMaterialsCfg,
     KaminoPADMMCfg,
     KaminoPADMMSolverCfg,
     KaminoSCCCfg,
@@ -410,6 +413,39 @@ def test_kamino_scc_cfg_forwards_its_fields():
     assert newton_cfg.dynamics_solver == "scc"
     _assert_forwarded(newton_cfg.scc, _KAMINO_SCC_FIELD_VALUES)
     _assert_forwarded(newton_cfg.dynamics, _KAMINO_DYNAMICS_FIELD_VALUES[:1])
+
+
+_KAMINO_TOP_LEVEL_FIELD_VALUES = [
+    ("integrator", "moreau"),
+    ("use_fk_solver", False),
+    ("rotation_correction", "continuous"),
+    ("angular_velocity_damping", 0.25),
+    ("collect_solver_info", True),
+    ("compute_solution_metrics", True),
+]
+
+_KAMINO_CONSTRAINTS_FIELD_VALUES = [("alpha", 0.2), ("beta", 0.02), ("gamma", 0.03), ("delta", 1.0e-5)]
+
+_KAMINO_FK_FIELD_VALUES = [("use_regularization", False), ("regularization_weight", 1.0e-4), ("tolerance", 1.0e-4)]
+
+_KAMINO_MATERIALS_FIELD_VALUES = [("friction_mix_mode", "max"), ("restitution_mix_mode", "multiply")]
+
+
+def test_kamino_cfg_forwards_its_top_level_and_nested_fields():
+    """The integrator, stabilization, FK, material-mixing, and damping settings reach Newton's config."""
+    solver_cfg = KaminoPADMMSolverCfg(
+        **dict(_KAMINO_TOP_LEVEL_FIELD_VALUES),
+        constraints=KaminoConstraintsCfg(**dict(_KAMINO_CONSTRAINTS_FIELD_VALUES)),
+        fk=KaminoFKCfg(**dict(_KAMINO_FK_FIELD_VALUES)),
+        materials=KaminoMaterialsCfg(**dict(_KAMINO_MATERIALS_FIELD_VALUES)),
+    )
+
+    newton_cfg = solver_cfg.to_solver_config()
+
+    _assert_forwarded(newton_cfg, _KAMINO_TOP_LEVEL_FIELD_VALUES)
+    _assert_forwarded(newton_cfg.constraints, _KAMINO_CONSTRAINTS_FIELD_VALUES)
+    _assert_forwarded(newton_cfg.fk, _KAMINO_FK_FIELD_VALUES)
+    _assert_forwarded(newton_cfg.materials, _KAMINO_MATERIALS_FIELD_VALUES)
 
 
 def test_kamino_dvi_cfg_warns_and_builds_scc() -> None:

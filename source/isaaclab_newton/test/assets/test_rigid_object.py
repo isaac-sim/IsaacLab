@@ -11,9 +11,9 @@
 Every environment holds a rigid-object cube and a three-cube collection, all locally spawned shapes. The cube
 also stands beside the collection as an unrelated rigid body, so the collection view must select exactly its
 configured bodies. Scene gravity is off; a test that needs gravity applies it to every world for its own duration.
-Configurations that fail initialization, VBD state publication, and the single-instance cases build their own
-scenes. Only one simulation context can be alive, so those tests come first and fail if selected after a
-shared-scene test.
+Configurations that fail initialization, VBD state publication, the single-instance cases, and the MJWarp and Kamino
+external-wrench response build their own scenes. Only one simulation context can be alive, so those tests come first
+and fail if selected after a shared-scene test.
 """
 
 from isaaclab_newton.physics import NewtonCfg
@@ -35,7 +35,7 @@ import torch
 import warp as wp
 from isaaclab_newton.assets import RigidObject, RigidObjectCollection
 from isaaclab_newton.cloner import newton_builder_world_hook
-from isaaclab_newton.physics import VBDSolverCfg
+from isaaclab_newton.physics import KaminoPADMMSolverCfg, VBDSolverCfg
 from newton import ModelFlags
 from newton_test_utils import env_origins, local_usd, newton_sim_cfg, spawn_assets, world_gravity
 
@@ -346,6 +346,46 @@ def test_files_with_differently_nested_bodies_share_one_view(tmp_path: Path) -> 
         assert rigid_object.body_names == ["Object"]
         # sequential cloning gives environment i the i-th file, so each row carries its own file's body
         assert rigid_object.data.body_mass.torch.flatten().tolist() == pytest.approx(masses)
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))
+@pytest.mark.parametrize("is_global", [True, False], ids=["world_frame", "body_frame"])
+@pytest.mark.parametrize("solver_cfg_cls", [None, KaminoPADMMSolverCfg], ids=["mjwarp", "kamino"])
+def test_external_wrench_matches_newton_euler(device: str, is_global: bool, solver_cfg_cls: type | None) -> None:
+    """A constant wrench at the COM of a free cube gives ``a = F / m`` and ``alpha = tau / I``.
+
+    The cube starts yawed by 90 degrees, so a body-frame input along body X acts along world Y. The torque also
+    acts about body X, which stays fixed in the world while the cube spins about it.
+    """
+    mass, size, num_steps = 1.0, 0.2, 20
+    inertia = mass * size**2 / 6.0  # solid cube about any axis through its center [kg m^2]
+    force_in, torque_in = 4.0, 0.01  # [N], [N m]
+    cube_cfg = _cube_cfg().replace(init_state=RigidObjectCfg.InitialStateCfg(rot=(0.0, 0.0, 2.0**-0.5, 2.0**-0.5)))
+    solver_cfg = solver_cfg_cls() if solver_cfg_cls is not None else None
+    with build_simulation_context(sim_cfg=newton_sim_cfg(device, solver_cfg=solver_cfg)) as sim:
+        cube = spawn_assets(sim, {"cube": cube_cfg}, num_envs=1)["cube"]
+        sim.reset()
+
+        forces = torch.tensor([[[force_in, 0.0, 0.0]]], device=device)
+        torques = torch.tensor([[[torque_in, 0.0, 0.0]]], device=device)
+        for _ in range(num_steps):
+            # Global wrenches act at a world point, so keep it on the moving COM.
+            positions = cube.data.body_com_pos_w.torch if is_global else None
+            cube.permanent_wrench_composer.set_forces_and_torques_index(
+                forces=forces, torques=torques, positions=positions, is_global=is_global
+            )
+            cube.write_data_to_sim()
+            sim.step()
+            cube.update(sim.cfg.dt)
+
+        t = num_steps * sim.get_physics_dt()
+        axis_w = torch.tensor([1.0, 0.0, 0.0] if is_global else [0.0, 1.0, 0.0], device=device)
+        torch.testing.assert_close(
+            cube.data.root_com_lin_vel_w.torch[0], axis_w * force_in / mass * t, atol=1e-4, rtol=1e-3
+        )
+        torch.testing.assert_close(
+            cube.data.root_com_ang_vel_w.torch[0], axis_w * torque_in / inertia * t, atol=1e-4, rtol=1e-3
+        )
 
 
 ##
