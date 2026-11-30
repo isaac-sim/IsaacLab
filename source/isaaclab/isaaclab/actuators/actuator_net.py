@@ -48,6 +48,16 @@ class _NetworkActuator(DCMotor):
         self._applied_effort = wp.zeros(effort_shape, dtype=wp.float32, device=self._device)
         self.computed_effort = wp.to_torch(self._computed_effort)
         self.applied_effort = wp.to_torch(self._applied_effort)
+        # Warp views of the motor limits the clip reads; the limits are written in place, so the views stay valid
+        self._motor_limits = tuple(
+            wp.from_torch(limit)
+            for limit in (
+                self._saturation_effort,
+                self._vel_at_effort_lim,
+                self.actuator_velocity_limit,
+                self.actuator_effort_limit,
+            )
+        )
 
     def _apply_torque(
         self, control_action: ArticulationActions, torque: wp.array, joint_vel: torch.Tensor, torque_scale: float
@@ -60,10 +70,7 @@ class _NetworkActuator(DCMotor):
                 torque.reshape((self._num_envs * self.num_joints,)),
                 wp.from_torch(joint_vel),
                 torque_scale,
-                wp.from_torch(self._saturation_effort),
-                wp.from_torch(self._vel_at_effort_lim),
-                wp.from_torch(self.actuator_velocity_limit),
-                wp.from_torch(self.actuator_effort_limit),
+                *self._motor_limits,
             ],
             outputs=[self._computed_effort, self._applied_effort],
             device=self._device,
@@ -124,11 +131,17 @@ class ActuatorNetLSTM(_NetworkActuator):
     def __init__(self, cfg: ActuatorNetLSTMCfg, *args, **kwargs):
         super().__init__(cfg, *args, **kwargs)
 
-        # load the network as an ONNX model and run it with Warp-NN, so that a CUDA graph can record the inference
         batch = self._num_envs * self.num_joints
+
+        def sample_inputs(module: torch.jit.ScriptModule) -> tuple:
+            # inputs that trace a TorchScript network for its ONNX export: one sample and zero states per row
+            state = torch.zeros(module.lstm.num_layers, batch, module.lstm.hidden_size, device=self._device)
+            return torch.zeros(batch, 1, 2, device=self._device), (state, state)
+
+        # load the network as an ONNX model and run it with Warp-NN, so that a CUDA graph can record the inference
         model = load_onnx_model(
             self.cfg.network_file,
-            lambda module: _lstm_sample_inputs(module, batch, self._device),
+            sample_inputs,
             device=self._device,
             input_names=["input", "h0", "c0"],
             output_names=["torque", "h1", "c1"],
@@ -144,6 +157,7 @@ class ActuatorNetLSTM(_NetworkActuator):
         self._cell_state = wp.zeros_like(self._hidden_state)
         buffers = (self._network_input, self._hidden_state, self._cell_state)
         self._network_inputs = {spec.name: buffer for spec, buffer in zip(self.network.inputs, buffers)}
+        # run the network once: Warp-NN allocates its outputs and loads its kernels, which a CUDA graph cannot record
         self.network.prepare(self._network_inputs)
         # Torch views of the buffers; the per-env views reshape without changing the memory layout
         self.sea_input = wp.to_torch(self._network_input)
@@ -152,6 +166,10 @@ class ActuatorNetLSTM(_NetworkActuator):
         layer_shape_per_env = (num_layers, self._num_envs, self.num_joints, hidden_dim)
         self.sea_hidden_state_per_env = self.sea_hidden_state.view(layer_shape_per_env)
         self.sea_cell_state_per_env = self.sea_cell_state.view(layer_shape_per_env)
+        # Warp views of the states per env, (layers, envs, joints * hidden), for the masked reset
+        self._states_per_env = tuple(
+            state.reshape((num_layers, self._num_envs, -1)) for state in (self._hidden_state, self._cell_state)
+        )
 
     """
     Operations.
@@ -159,16 +177,16 @@ class ActuatorNetLSTM(_NetworkActuator):
 
     def reset(self, env_ids: Sequence[int] | slice | None = None, env_mask: wp.array | None = None) -> None:
         # reset the hidden and cell states for the specified environments
-        for state in (self.sea_hidden_state_per_env, self.sea_cell_state_per_env):
-            if env_mask is not None:
-                values = wp.from_torch(state.flatten(2))
+        if env_mask is not None:
+            for state in self._states_per_env:
                 wp.launch(
-                    make_masked_fill(values.dtype, 3),
-                    dim=values.shape,
-                    inputs=[0.0, None, env_mask, values],
+                    make_masked_fill(state.dtype, 3),
+                    dim=state.shape,
+                    inputs=[0.0, None, env_mask, state],
                     device=self._device,
                 )
-            else:
+        else:
+            for state in (self.sea_hidden_state_per_env, self.sea_cell_state_per_env):
                 index_fill_(state, env_ids, 0.0, dim=1)
 
     def compute(
@@ -189,12 +207,6 @@ class ActuatorNetLSTM(_NetworkActuator):
         wp.copy(self._cell_state, cell_state)
         # clip the torque based on the motor limits
         return self._apply_torque(control_action, torque, joint_vel, 1.0)
-
-
-def _lstm_sample_inputs(module: torch.jit.ScriptModule, batch: int, device: str) -> tuple:
-    """Inputs that trace an LSTM actuator network for its ONNX export: one sample and zero states per row."""
-    state = torch.zeros(module.lstm.num_layers, batch, module.lstm.hidden_size, device=device)
-    return torch.zeros(batch, 1, 2, device=device), (state, state)
 
 
 @wp.kernel(enable_backward=False)
@@ -311,9 +323,10 @@ class ActuatorNetMLP(_NetworkActuator):
         self._joint_pos_error_history = wp.zeros(history_shape, dtype=wp.float32, device=self._device)
         self._joint_vel_history = wp.zeros(history_shape, dtype=wp.float32, device=self._device)
         self._history_indices = wp.array(indices, dtype=wp.int32, device=self._device)
-        # the network input, one row per (env, joint), and the network outputs it allocates once
+        # the network input, one row per (env, joint)
         input_shape = (self._num_envs * self.num_joints, 2 * len(indices))
         self._network_input = wp.zeros(input_shape, dtype=wp.float32, device=self._device)
+        # run the network once: Warp-NN allocates its outputs and loads its kernels, which a CUDA graph cannot record
         self.network.prepare({self._network_input_name: self._network_input})
 
     """
