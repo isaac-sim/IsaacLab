@@ -80,7 +80,9 @@ def test_controller_resolves_meshes_from_mesh_directory(tmp_path):
     mesh = tmp_path / "robot" / "meshes" / "triangle.obj"
     mesh.parent.mkdir(parents=True)
     mesh.write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
-    urdf = tmp_path / "robot.urdf"
+    # Keep the URDF outside mesh_path so that only mesh_path resolves the mesh.
+    urdf = tmp_path / "urdf" / "robot.urdf"
+    urdf.parent.mkdir()
     urdf.write_text(
         (Path(__file__).parent / "urdfs/test_urdf_two_link_robot.urdf")
         .read_text()
