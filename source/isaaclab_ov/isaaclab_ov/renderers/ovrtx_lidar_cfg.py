@@ -108,9 +108,10 @@ class OVRTXLidarCfg(LidarCfg):
     so each capture spans one scan period. For example, ``update_period=0.1`` gives 10 Hz. Zero is not
     an automatic-rate sentinel and is rejected.
 
-    With :attr:`instant_lidar` False, this rate sets the scan period. An explicit rate must fit a positive
-    whole number of scans into each capture interval; 10 Hz accepts a 0.2 s capture but rejects 0.15 s.
-    The firing pattern sets the ray times within the scan; :attr:`fire_time_ns` values are not rescaled.
+    With :attr:`instant_lidar` False, this rate sets the scan period. Each capture publishes the newest scan
+    that ended during it, and the data keeps the previous scan when none ended. For example, 10 Hz with 0.05 s
+    captures publishes on every second capture. The firing pattern sets the ray times within the scan;
+    :attr:`fire_time_ns` values are not rescaled.
 
     With :attr:`instant_lidar` True, each renderer frame is a complete snapshot, including when the
     capture interval is shorter than one scan period. The rate can still produce multiple frames

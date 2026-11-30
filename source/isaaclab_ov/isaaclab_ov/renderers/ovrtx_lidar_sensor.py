@@ -122,9 +122,6 @@ def _frame_rate(cfg: OVRTXLidarCfg, capture_interval: float) -> Gf.Vec2d:
     """Return the ``omni:sensor:frameRate`` value for captures that step the renderer by ``capture_interval``.
 
     The rate is ``(1e9, scan_ns)``, so the scan is a whole number of nanoseconds, the unit OvRTX times frames in.
-
-    Raises:
-        ValueError: If ``instant_lidar`` is False and the capture interval is not a whole number of scans.
     """
     scan_ns, _ = lidar_scan_and_step_ns(cfg, capture_interval)
     return Gf.Vec2d(1e9, scan_ns)

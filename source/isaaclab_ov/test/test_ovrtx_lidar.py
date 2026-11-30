@@ -110,29 +110,43 @@ def test_lidar_scan_slot_count(overrides, expected):
         (10.0, False, 0.1, (1e9, 100000000)),
         (10.0, False, 0.3, (1e9, 100000000)),
         (120.0, False, 1 / 60, (1e9, 8333333)),
+        (10.0, False, 0.05, (1e9, 100000000)),
+        (10.0, False, 1 / 120, (1e9, 99999996)),
         (10.0, True, 0.15, (1e9, 100000000)),
-        (10.0, False, 0.15, None),
-        (10.0, False, 0.05, None),
+        (10.0, False, 0.15, (1e9, 100000000)),
+        (10.0, False, 0.04, (1e9, 100000000)),
     ],
 )
-def test_lidar_frame_rate_spans_whole_scans(frame_rate, instant_lidar, capture_interval, expected):
-    """A scanned lidar must end each capture on a whole scan. An instant lidar accepts any capture interval."""
+def test_lidar_frame_rate_is_whole_nanoseconds(frame_rate, instant_lidar, capture_interval, expected):
+    """A scan nearly aligned with captures snaps to them. An unaligned scan keeps its configured length."""
     cfg = _lidar_cfg(frame_rate=frame_rate, instant_lidar=instant_lidar)
-    if expected is None:
-        with pytest.raises(ValueError, match="whole scans"):
-            _frame_rate(cfg, capture_interval)
-    else:
-        assert tuple(_frame_rate(cfg, capture_interval)) == pytest.approx(expected)
+    assert tuple(_frame_rate(cfg, capture_interval)) == pytest.approx(expected)
 
 
 @pytest.mark.parametrize(
     ("frame_rate", "expected"),
-    [(None, (16666667, 16666667)), (120.0, (8333333, 16666666))],
+    [(None, (16666667, 16666667)), (120.0, (8333333, 16666666)), (10.0, (100000002, 16666667))],
 )
 def test_lidar_capture_steps_whole_nanosecond_scans(frame_rate, expected):
-    """A 1/60 s capture steps the renderer by whole scans of whole nanoseconds, the unit OvRTX times frames in."""
+    """A 1/60 s capture and its scan align in whole nanoseconds, the unit OvRTX times frames in."""
     cfg = _lidar_cfg(frame_rate=frame_rate, instant_lidar=False)
     assert lidar_scan_and_step_ns(cfg, 1 / 60) == expected
+
+
+def test_lidar_publishes_the_newest_complete_scan():
+    """A capture publishes its newest one-scan frame, never a scan in progress, and none when no scan ended."""
+    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXLidarRenderData
+
+    def frame(start, end):
+        return SimpleNamespace(start_time=start, end_time=end)
+
+    scanned = OVRTXLidarRenderData("Lidar", 0.15, ["/Lidar"], scan_ns=100_000_000)
+    older, newer, partial = frame(0.1, 0.2), frame(0.2, 0.3), frame(0.3, 0.35)
+    assert scanned.newest_scan([older, newer]) is newer
+    assert scanned.newest_scan([older, partial]) is older
+    assert scanned.newest_scan([frame(0.21, 0.28)]) is None
+    instant = OVRTXLidarRenderData("Lidar", 0.15, ["/Lidar"])
+    assert instant.newest_scan([older, partial]) is partial
 
 
 def _lidar_without_runtime(*, num_envs: int, is_global: bool = False) -> OVRTXLidar:
@@ -267,6 +281,57 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
         assert not torch.isfinite(lidar.data.points.torch[0]).any()
         assert lidar.data.valid.torch[1].all()
         torch.testing.assert_close(lidar.data.points.torch[1], kept)
+
+
+@pytest.mark.integration
+@pytest.mark.rendering
+@pytest.mark.ov
+@pytest.mark.skipif(not wp.is_cuda_available(), reason="Tiled lidar capture requires CUDA.")
+def test_scanned_lidar_publishes_when_its_scan_ends():
+    """A scan of three physics steps returns misses until its first scan ends, then complete scans."""
+    from isaaclab_ov.physics import OvPhysxCfg
+
+    import isaaclab.sim as sim_utils
+    from isaaclab.assets import RigidObjectCfg
+    from isaaclab.scene import InteractiveSceneCfg
+    from isaaclab.utils import configclass, instantiate
+
+    with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=OvPhysxCfg())) as sim:
+        dt = sim.get_physics_dt()
+
+        @configclass
+        class SceneCfg(InteractiveSceneCfg):
+            target = RigidObjectCfg(
+                prim_path="{ENV_REGEX_NS}/Target",
+                spawn=sim_utils.CuboidCfg(
+                    size=(4.0, 4.0, 1.0),
+                    rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),
+                    collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+                    mass_props=sim_utils.MassCfg(mass=1.0),
+                ),
+            )
+            lidar = _lidar_cfg(
+                prim_path="{ENV_REGEX_NS}/Lidar",
+                scan_type="solidState",
+                azimuth_deg=[-8.0, 12.0],
+                elevation_deg=[-5.0, 10.0],
+                fire_time_ns=[0, 0],
+                channel_id=[0, 1],
+                instant_lidar=False,
+                frame_rate=1.0 / (3 * dt),
+                offset=OVRTXLidarCfg.OffsetCfg(pos=(0.2, 0.1, 3.0), rot=(0.0, 0.0, 0.5, math.sqrt(0.75))),
+            )
+
+        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0))
+        sim.register_interactive_scene(scene)
+        sim.reset()
+        valid = []
+        for _ in range(6):
+            sim.step()
+            scene.update(dt)
+            valid.append(bool(scene["lidar"].data.valid.torch.all()))
+        # Each physics step captures. The first scan ends on the third capture and stays until the next one ends.
+        assert valid == [False, False, True, True, True, True]
 
 
 @pytest.mark.integration
