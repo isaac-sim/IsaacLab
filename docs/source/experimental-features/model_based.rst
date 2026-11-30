@@ -99,8 +99,15 @@ Download your training dataset from its provider and follow its access and licen
 * `BONES-SEED <https://huggingface.co/datasets/bones-studio/seed>`_:
   request access with your own account, then download and extract ``g1.tar.gz``.
 
-Download the ``g1/`` directory from the LAFAN1 dataset page linked above and save it
-under ``data/lafan1_download/`` in the Isaac Lab repository:
+Download the LAFAN1 G1 reference motions from the Isaac Lab repository root:
+
+.. code-block:: bash
+
+   uvx --from huggingface-hub hf download lvhaidong/LAFAN1_Retargeting_Dataset \
+       --repo-type dataset --revision ce1572906efe6157840e8474d5a0d7aa87481e74 \
+       --include 'g1/*' --local-dir data/lafan1_download
+
+The reference motions are saved in the following directory:
 
 .. code-block:: text
 
