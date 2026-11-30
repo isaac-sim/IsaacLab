@@ -62,9 +62,12 @@ def class_to_dict(obj: object) -> dict[str, Any]:
         # Keep lazy callable references as strings; don't force callable introspection.
         if isinstance(value, ResolvableString):
             data[key] = str(value)
-        # check if attribute is callable -- function or class; a callable instance is dumped as its fields
+        # check if attribute is callable -- function or class
         elif callable(value) and hasattr(value, "__name__"):
             data[key] = callable_to_string(value)
+        # a callable instance is dumped as its type and fields
+        elif callable(value):
+            data[key] = {"_type": callable_to_string(type(value)), **class_to_dict(value)}
         # check if attribute is a dictionary
         elif hasattr(value, "__dict__") or isinstance(value, dict):
             data[key] = class_to_dict(value)

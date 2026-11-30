@@ -244,7 +244,9 @@ class ResetStateSampler:
 
         Their episode counts restart at zero and their success rate is ``success_rate`` until their next outcome,
         such as a score's target, so that a new state is drawn before its outcomes are known. Probabilities follow at
-        the next :meth:`reset`. Captured like :meth:`reset`.
+        the next :meth:`reset`. Captured like :meth:`reset`. Environments whose episodes started from a forgotten
+        entry stay assigned to it: pass ``valid=False`` for them at their next :meth:`reset`, so that the old
+        state's outcome is not credited to the new one.
 
         Args:
             state_indices: Dense int32 catalog positions, shape [N]. Invalid positions are skipped.

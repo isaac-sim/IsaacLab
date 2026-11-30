@@ -131,9 +131,12 @@ the internal streams untouched. The caller advances its seeds between resets, as
 To replace stored states while running, such as states recorded during training, write them with
 ``buffer.set_state(indices, values, mask=mask)``, the inverse of ``get_state``, and clear their outcomes
 with ``sampler.forget(indices, mask, success_rate=prior)``. A forgotten entry keeps ``prior`` as its
-success rate until its next outcome. Both can be captured. In ``sampler.reset(..., state_ids=ids)``, a
-request of -1 draws from the scores for that environment, so a captured reset can pin some
-environments and sample the others.
+success rate until its next outcome. Both can be captured. Environments whose episodes started from a
+replaced entry stay assigned to it: pass ``valid=False`` for them at their next reset, so that the old
+state's outcome is not credited to the new one. In
+``sampler.reset(..., state_ids=ids, sample_unrequested=True)``, a request of -1 draws from the scores for
+that environment, so a captured reset can pin some environments and sample the others. Without
+``sample_unrequested``, a request of -1 is invalid and keeps the environment's previous assignment.
 
 Configure useful practice
 --------------------------
@@ -262,8 +265,9 @@ which MDP2 commits. The outputs are the state: any writable scene fields.
   wrote, the task's default reset. Those episodes are not credited to any state.
 * ``record`` stores states that the worlds visit during training, see below.
 
-Place the event after the other reset events: it overwrites the outputs they wrote. An event whose
-outputs include a command runs after the commands resample, so that a restored goal stands. The
+Place the event after the other reset events: it overwrites the outputs they wrote. It restores
+scene fields where it is scheduled, so that later reset events and the commands that resample see
+them, and commands after the commands resample, so that a restored goal stands. The
 init hook warms every kernel, so the event is captured with the rest of the step.
 ``Isaac-Lift-KukaAllegro-MDP2`` uses 1024 reset states per object, grouped with
 :func:`~isaaclab_experimental.mdp2.mdp.reset_states.prototype_groups`, with the core Lift sampler settings.
