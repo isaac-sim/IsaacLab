@@ -232,11 +232,10 @@ class ActuatorNetMLP(DCMotor):
         # load the network as an ONNX model and run it with Warp-NN, so that a CUDA graph can record the inference
         model = load_onnx_model(
             self.cfg.network_file,
-            (torch.zeros(1, 2 * len(indices), device=self._device),),
+            (torch.zeros(self._num_envs * self.num_joints, 2 * len(indices), device=self._device),),
             device=self._device,
             input_names=["input"],
             output_names=["torque"],
-            dynamic_axes={"input": {0: "batch"}, "torque": {0: "batch"}},
         )
         self.network = OnnxRuntime(model, device=self._device)
         # an ONNX file keeps the input and output names it was exported with

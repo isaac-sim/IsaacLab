@@ -19,7 +19,6 @@ def load_onnx_model(
     device: str,
     input_names: list[str],
     output_names: list[str],
-    dynamic_axes: dict[str, dict[int, str]] | None = None,
 ) -> io.BytesIO:
     """Load a network file as an ONNX model.
 
@@ -28,11 +27,11 @@ def load_onnx_model(
 
     Args:
         model_path: Path to the network file, local or on the Nucleus server.
-        sample_inputs: Inputs that trace the TorchScript module for the export, on ``device``.
+        sample_inputs: Inputs that trace the TorchScript module for the export, on ``device``. The exported model
+            takes inputs of their shapes.
         device: Device to load the TorchScript module on.
         input_names: Names of the exported model's inputs.
         output_names: Names of the exported model's outputs.
-        dynamic_axes: Dynamic axes of the exported model's inputs and outputs, by name. Defaults to None.
 
     Returns:
         The ONNX model. An ``.onnx`` file keeps its own input and output names.
@@ -48,7 +47,6 @@ def load_onnx_model(
         model,
         input_names=input_names,
         output_names=output_names,
-        dynamic_axes=dynamic_axes,
         dynamo=False,
     )
     model.seek(0)
