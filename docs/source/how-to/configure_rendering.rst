@@ -123,12 +123,13 @@ Customize Isaac RTX
 Isaac RTX remains available for Isaac Sim workflows. The settings below are specific to
 that legacy renderer; use Newton Warp or OVRTX for new Newton and kit-less workloads.
 
-Explicit RTX execution modes
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+RTX render modes
+~~~~~~~~~~~~~~~~
 
-RTX execution and shading modes belong to each camera's render product. They are stored in
-``CameraCfg.render_settings``, independently of the shared renderer configuration. Use the
-helpers and enums from ``isaaclab_ov.renderers`` or ``isaaclab_isaacsim.renderers``:
+Each camera selects the render mode and shading level for its render product through
+``CameraCfg.render_settings``. Cameras that share a renderer can use different settings,
+and the Kit viewport keeps its own settings. Both ``isaaclab_ov.renderers`` and
+``isaaclab_isaacsim.renderers`` provide the helpers and enums used below.
 
 .. code-block:: python
 
@@ -146,11 +147,9 @@ helpers and enums from ``isaaclab_ov.renderers`` or ``isaaclab_isaacsim.renderer
    apply_minimal_shading_mode(camera_cfg, RtxMinimalShadingMode.DIFFUSE_MDL)
 
 The helpers update the camera's render settings in place and preserve unrelated attributes.
-They require enum members. Selecting a shading level does not change the execution mode.
-Cameras with equal renderer configurations share the same renderer, even when their execution
-and shading modes differ.
+They require enum members. Selecting a shading level leaves the render mode unchanged.
 
-The default execution mode is ``RtxRenderMode.REAL_TIME_PATH_TRACING``. In Minimal mode,
+The default render mode is ``RtxRenderMode.REAL_TIME_PATH_TRACING``. In Minimal mode,
 ``rgb`` returns the image produced by the selected shading level: ``CONSTANT_DIFFUSE`` uses
 constant diffuse shading, ``DIFFUSE_MDL`` evaluates textured diffuse materials, and ``FULL_MDL``
 evaluates full MDL materials (the default).
@@ -173,8 +172,6 @@ For example, requesting ``simple_shading_diffuse_mdl`` from a camera configured 
 path tracing with full MDL still renders in Minimal mode with diffuse MDL. The shortcut changes
 the effective render-product settings; it does not mutate the camera configuration object.
 Requesting different simple-shading modes from the same camera is rejected; use separate cameras.
-These shortcuts are supported directly, without a compatibility default or deprecation warning.
-Existing preset selectors continue to work.
 
 OVRTX reads these outputs from Minimal's ``LdrColor`` buffer. Isaac RTX uses its separate
 ``SimpleShadingSD`` AOV. RGB and a simple-shading output can share a camera, but that camera
@@ -185,12 +182,10 @@ HDR outputs and ISP require path tracing. They cannot be combined with a simple-
 because the shortcut always selects Minimal. Remove the shortcut and configure path tracing for
 HDR or ISP, or request a non-HDR output instead.
 
-Settings belong to each render product, so a shortcut does not overwrite other cameras or the Kit
-viewport. RTX Minimal uses the first ``DistantLight`` prim, ignores ``DomeLight`` prims, and may use
+RTX Minimal uses the first ``DistantLight`` prim, ignores ``DomeLight`` prims, and may use
 configured ambient lighting. OVRTX's ``enable_shadows`` (default False) controls hard shadows
 for all outputs in Minimal mode, including RGB. OVRTX path tracing always casts shadows.
-Isaac RTX retains Kit's Minimal shadow settings; the process-wide Isaac RTX quality settings
-remain separate from the per-camera execution mode.
+Isaac RTX uses Kit's Minimal shadow settings. Its quality settings apply process-wide.
 
 Render a foveated camera
 ------------------------
