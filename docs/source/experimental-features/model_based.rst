@@ -62,7 +62,7 @@ rollouts. Override individual options on the command line, for example:
 .. raw:: html
 
    <video controls playsinline preload="metadata" style="width: 100%; height: auto;" aria-label="SuperMimic reference and real G1">
-     <source src="https://github.com/Double7sBurger/IsaacLab/releases/download/g1-visual-locomotion-media/G1_Reference_vs_Real_3motions.mp4" type="video/mp4">
+     <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/9a75eb916950530105402bb21d698b84b82b3162/how_to/supermimic_reference_vs_real.mp4" type="video/mp4">
    </video>
 
 Platform and resources
@@ -99,6 +99,19 @@ Download your training dataset from its provider and follow its access and licen
 * `BONES-SEED <https://huggingface.co/datasets/bones-studio/seed>`_:
   request access with your own account, then download and extract ``g1.tar.gz``.
 
+Download the ``g1/`` directory from the LAFAN1 dataset page linked above and save it
+under ``data/lafan1_download/`` in the Isaac Lab repository:
+
+.. code-block:: text
+
+   data/lafan1_download/
+   └── g1/
+       ├── dance1_subject1.csv
+       ├── dance1_subject2.csv
+       └── ...
+
+Use ``data/lafan1_download/g1`` as the motion directory in the commands below.
+
 Training reads your local data without modifying it. For a custom robot description,
 follow :doc:`/source/how-to/import_new_asset` and preserve the floating base and the
 29 actuated joints. Headerless CSV/NPY and unnamed NPZ joint arrays must match the
@@ -124,10 +137,17 @@ order. The loader resamples CSV and NPY clips to the task's 50 Hz control rate.
   An optional ``fps`` field must be 50. Directories containing NPZ files select
   those files; otherwise CSV and NPY files are loaded.
 
+A root/joint NPZ with a different frame rate raises
+``ValueError: Reference clip <path> must be sampled at 50.0 Hz.``
+Resample the motion to 50 Hz before loading it; changing only its ``fps`` metadata
+or setting ``source_fps`` does not resample an NPZ.
+
 Full-body NPZ files are also accepted: provide ``fps``, ``joint_names``,
 ``body_names``, joint positions/velocities and ``body_pos_w``, ``body_quat_w``
 (WXYZ), ``body_lin_vel_w``, ``body_ang_vel_w``. Named channels are reordered to
 the robot and tracked-body order.
+A mismatched full-body NPZ frame rate raises
+``Motion FPS must match the policy rate; resample the reference before training.``
 
 For BONES-SEED CSV clips:
 
@@ -176,7 +196,7 @@ For LAFAN1 motions sampled at 30 Hz:
        --task Isaac-Motion-Tracking-G1 \
        --agent rsl_rl_supermimic_cfg_entry_point presets=state_obs \
        --num_envs 4096 --max_iterations 40000 \
-       env.commands.motion.motion_file=/data/lafan1_download/g1 \
+       env.commands.motion.motion_file=data/lafan1_download/g1 \
        env.commands.motion.source_fps=30
 
 Training writes checkpoints, TensorBoard metrics and the resolved configurations to
@@ -190,6 +210,12 @@ Outputs are saved under ``logs/rsl_rl/g1_motion_tracking/<timestamp>``:
 * ``model_*.pt``: actor, critic, world-model weights and optimizer states.
 * TensorBoard events with training losses, rewards and throughput.
 * Saved environment and agent configurations under ``params/``.
+
+Checkpoints are saved every 1,000 iterations (``agent.save_interval=1000``) and
+when training finishes. For a new run, ``model_0.pt`` is the first checkpoint;
+``--max_iterations 30`` also saves ``model_29.pt``, and 40,000 iterations end with
+``model_39999.pt``. Use the final checkpoint for playback or export. To change the
+save interval, add, for example, ``agent.save_interval=100``.
 
 One iteration advances every environment by one control step. For example,
 40,000 iterations with 4096 environments collect 163,840,000 transitions.
@@ -225,7 +251,7 @@ Play a checkpoint using the same task, agent preset and motion inputs as trainin
        --agent rsl_rl_supermimic_cfg_entry_point presets=state_obs \
        --checkpoint /path/to/run/model_39999.pt \
        --num_envs 1 --visualizer newton_gl --real-time \
-       env.commands.motion.motion_file=/data/lafan1_download/g1 \
+       env.commands.motion.motion_file=data/lafan1_download/g1 \
        env.commands.motion.source_fps=30
 
 To record 30 seconds, add ``--video newton_gl --video_length 1500`` and use
