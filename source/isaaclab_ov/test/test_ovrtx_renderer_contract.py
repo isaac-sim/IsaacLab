@@ -87,8 +87,14 @@ _SPLIT_CAMERA_POSITIONS = (
 # Tolerances (atol, rtol) of the color means. HDR color scales with the camera exposure, so its tolerance is relative.
 _SPLIT_COLOR_MEAN_TOLERANCES = {"rgb": (8.0, 0.0), "rgba": (8.0, 0.0), "rgb_hdr": (0.0, 0.05)}
 
-_RENDERING_DT = 0.025
-"""Simulated time between rendered frames reported by the fake simulation context [s]."""
+_PHYSICS_DT = 0.005
+"""Physics time step of the fake simulation context [s]."""
+
+_RENDER_INTERVAL = 5
+"""Physics steps per render of the fake simulation context."""
+
+_RENDERING_DT = _PHYSICS_DT * _RENDER_INTERVAL
+"""Simulated time between rendered frames of the fake simulation context [s]."""
 
 
 def _make_camera_cfg(data_types: list[str]) -> CameraCfg:
@@ -177,7 +183,12 @@ def _simulation_registry(monkeypatch):
     registry = []
     sim = types.SimpleNamespace(
         device="cpu",
-        cfg=types.SimpleNamespace(physics=types.SimpleNamespace(mesh_variant_source_root=None)),
+        cfg=types.SimpleNamespace(
+            dt=_PHYSICS_DT,
+            render_interval=_RENDER_INTERVAL,
+            physics=types.SimpleNamespace(mesh_variant_source_root=None),
+        ),
+        physics_step_count=0,
         _backend_registry=registry,
         _render_context=RenderContext(registry),
         backend_manager=types.SimpleNamespace(clone_context_type=None, backend=None, _clone_recipes=[]),
@@ -186,7 +197,8 @@ def _simulation_registry(monkeypatch):
         plan=None,
     )
     sim.render_context = sim._render_context
-    sim.get_rendering_dt = lambda: _RENDERING_DT
+    sim.get_physics_dt = lambda: sim.cfg.dt
+    sim.get_physics_step_count = lambda: sim.physics_step_count
     sim.get_clone_plan = lambda: sim.plan
     sim.get_scene_data_provider = lambda: types.SimpleNamespace(
         backend=types.SimpleNamespace(transform_paths=[]), get_geometry_points=lambda: {}
@@ -435,6 +447,19 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
     else:
         assert "ordinal" not in submissions[0]
         assert not published_ordinals
+
+
+def test_ovrtx_camera_step_is_the_simulated_time_since_the_previous_render():
+    """A camera read less often than it renders, for example by its update period, steps by the time since."""
+    renderer = _make_ovrtx_renderer_without_backend()
+
+    # The first render has no previous one, so it steps by the rendering time step.
+    assert renderer._camera_step_dt() == _RENDERING_DT
+    # A camera with a 100 ms update period renders 20 physics steps later.
+    renderer._sim.physics_step_count += 20
+    assert renderer._camera_step_dt() == pytest.approx(20 * _PHYSICS_DT)
+    # A second render in the same physics step steps by the rendering time step.
+    assert renderer._camera_step_dt() == _RENDERING_DT
 
 
 def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):

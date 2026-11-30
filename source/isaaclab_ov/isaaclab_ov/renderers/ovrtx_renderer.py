@@ -577,6 +577,8 @@ class OVRTXRenderer(BaseRenderer):
         self._device = str(self._warp_device)
         self._lidars: list[OVRTXLidarRenderData] = []
         self._camera_render_data: list[OVRTXCameraRenderData] = []
+        # Physics step count at the previous camera render, so the next render steps by the simulated time since.
+        self._camera_step_count: int | None = None
         self.meshes: dict[str, OVRTXMesh] = {}
         self.markers: dict[Any, OVRTXMarkers] = {}
         self.marker_groups: Iterable = ()
@@ -2056,12 +2058,26 @@ class OVRTXRenderer(BaseRenderer):
                         list(targets), name, np.repeat(value, len(targets), axis=0), semantic=info.semantic
                     )
 
+    def _camera_step_dt(self) -> float:
+        """Return the simulated time since the previous camera render [s].
+
+        Cameras render when a sensor is read, for example once per environment step or once per update period,
+        so the time between renders is the physics steps since the previous render. The first render, and a second
+        render in the same physics step, step by the physics time step times the render interval.
+        """
+        count = self._sim.get_physics_step_count()
+        dt = self._sim.get_physics_dt()
+        previous, self._camera_step_count = self._camera_step_count, count
+        if previous is None or count <= previous:
+            return dt * self._sim.cfg.render_interval
+        return (count - previous) * dt
+
     def _render_batch_once(self, render_data: Sequence[OVRTXCameraRenderData]) -> None:
         """Render one step with every registered render product, and read back the images of ``render_data``."""
         products = self.backend.render_products.copy()
         # OVRTX uses the step delta only for temporal effects such as motion blur and motion
         # vectors, so it must match the simulated time between rendered frames.
-        delta_time = self._sim.get_rendering_dt()
+        delta_time = self._camera_step_dt()
         material_writer = self._visual_material_writer_ref() if self._visual_material_writer_ref is not None else None
         try:
             if material_writer is not None:
