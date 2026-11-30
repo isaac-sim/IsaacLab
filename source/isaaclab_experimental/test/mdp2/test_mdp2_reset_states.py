@@ -322,6 +322,12 @@ def test_saved_states_load_in_later_runs_with_the_same_worlds(tmp_path):
     with pytest.raises(ValueError, match="other groups"):
         grouped(mdp.FromFile(path), [5, 5, 8, 8])
 
+    # States saved per world have no labels, which no labeled groups match.
+    _, state = build(Scene(num_worlds=4), source=mdp.FromTask(RESET_STATE_GENERATOR, num_states=3))
+    mdp.get_reset_states(state).save(path)
+    with pytest.raises(ValueError, match="other groups"):
+        grouped(mdp.FromFile(path), [5, 6, 7, 8])
+
 
 @wp.func
 def _sample_goal(world: int, command: wp.array(dtype=float), rng: wp.int32):
@@ -419,8 +425,21 @@ def test_backends_and_graph_replay_restore_and_record_the_same_states():
             },
             "the terminated and time_out inputs",
         ),
+        (
+            {
+                "source": mdp.FromTask(RESET_STATE_GENERATOR, num_states=2),
+                "sampler": ResetStateSamplerCfg(scores=[BetaSamplingScoreCfg(target=0.5)]),
+                "inputs": ENDED,
+            },
+            "needs the succeeded input",
+        ),
     ],
-    ids=["fill_misses_an_output", "shared_poses_without_origins", "crediting_without_ended_episodes"],
+    ids=[
+        "fill_misses_an_output",
+        "shared_poses_without_origins",
+        "crediting_without_ended_episodes",
+        "scores_without_outcomes",
+    ],
 )
 def test_invalid_reset_states_are_rejected_at_startup(params, message):
     with pytest.raises(ValueError, match=message):
@@ -439,3 +458,114 @@ def test_recording_runs_only_in_the_worlds_of_its_use():
         mdp2.evaluate(task_mdp, state, task_mdp.transition())
         after = reset_states.states["joint_pos"]
         assert (after[:2, 2, 0] == 0.3).all() and torch.equal(after[2:], before[2:]), backend
+
+
+@wp.func
+def _follow_joint(world: int, command: wp.array(dtype=float), joint_pos: wp.array2d(dtype=float)):
+    command[world] = joint_pos[world, 0]
+
+
+follow_joint = mdp2.Term(
+    torch=lambda mask, command, joint_pos: command.copy_(torch.where(mask, joint_pos[:, 0], command)),
+    warp=_follow_joint,
+)
+"""A command that takes the joint position when it resamples."""
+
+
+@wp.func
+def _object_at_joint(world: int, joint_pos: wp.array2d(dtype=float), object_pose_w: wp.array(dtype=wp.transformf)):
+    object_pose_w[world] = wp.transformf(wp.vec3(joint_pos[world, 0], 0.0, 0.0), wp.quat_identity())
+
+
+def _object_at_joint_torch(mask, joint_pos, object_pose_w):
+    object_pose_w[:, 0] = torch.where(mask, joint_pos[:, 0], object_pose_w[:, 0])
+
+
+object_at_joint = mdp2.Term(torch=_object_at_joint_torch, warp=_object_at_joint)
+"""A reset event that moves the object to the joint position along x."""
+
+
+def build_restoring_a_command(scene: Scene, backend: str, **params) -> tuple[mdp2.MDP, mdp2.MDPState, mdp2.TaskCfg]:
+    """Build a task that restores the joint position and the goal, then moves the object to the joint position, and
+    whose ``follow`` command takes the joint position when it resamples."""
+    restore = mdp2.Event(
+        mdp.reset_to_states,
+        inputs=params.pop("inputs", {}),
+        outputs={"joint_pos": robot.joint_pos, "goal": mdp2.commands.goal},
+        params=params,
+    )
+    task = mdp2.TaskCfg(
+        commands={
+            "goal": mdp2.Command(sample_goal),
+            "follow": mdp2.Command(follow_joint, inputs={"joint_pos": robot.joint_pos}),
+        },
+        events={
+            "reset": restore,
+            "object": mdp2.Event(
+                object_at_joint,
+                inputs={"joint_pos": robot.joint_pos},
+                outputs={"object_pose_w": target.root_link_pose_w},
+            ),
+        },
+    )
+    builder = mdp2.MDPBuilder(scene.schema)
+    builder.add_task(task)
+    task_mdp = builder.finalize(device=DEVICE, backend=backend)
+    state = task_mdp.state(scene, seed=3)
+    mdp2.startup(task_mdp, state)
+    return task_mdp, state, task
+
+
+def test_restored_commands_stand_over_the_resample_and_the_scene_restores_in_order():
+    """The scene restores before the later reset events and the commands that read it; the restored command stands."""
+    states = {"joint_pos": torch.tensor([[0.25]], device=DEVICE), "goal": torch.tensor([0.5], device=DEVICE)}
+    for backend in ("torch", "warp"):
+        scene = Scene(num_worlds=3)
+        task_mdp, state, _ = build_restoring_a_command(scene, backend, source=mdp.FromTensors(states), shared=True)
+        joint_pos(scene).fill_(9.0)  # the end of the previous episode
+        reset(task_mdp, state, [True, False, True])
+        assert joint_pos(scene).tolist() == [0.25, 9.0, 0.25], backend
+        assert scene.data("object", "root_link_pose_w").torch[:, 0].tolist() == [0.25, 0.0, 0.25], backend
+        assert state.arrays[mdp2.commands.follow].torch.tolist() == [0.25, 0.0, 0.25], backend
+        assert state.arrays[mdp2.commands.goal].torch.tolist() == [0.5, 0.0, 0.5], backend
+
+
+def test_reset_states_carry_over_to_an_updated_task():
+    """A task updated on the same scene keeps the reset states, which restore the commands of the new state."""
+    for backend in ("torch", "warp"):
+        scene = Scene(num_worlds=2)
+        record = mdp.RecordVisited(num_states=1, probability=1.0)
+        task_mdp, state, task = build_restoring_a_command(
+            scene,
+            backend,
+            source=mdp.FromTask(_GOAL_GENERATOR, num_states=2),
+            record=record,
+            inputs=ENDED,
+        )
+        reset_states = mdp.get_reset_states(state)
+        # The worlds record a visited state with its goal into their recorded slot.
+        joint_pos(scene).fill_(0.375)
+        state.arrays[mdp2.commands.goal].torch.fill_(1.75)
+        mdp2.evaluate(task_mdp, state, task_mdp.transition())
+
+        builder = mdp2.MDPBuilder(scene.schema)
+        builder.add_task(task)
+        updated = builder.finalize(device=DEVICE, backend=backend)
+        updated_state = updated.state(scene, seed=3)
+        mdp2.migrate(task_mdp, state, updated, updated_state)
+        assert mdp.get_reset_states(updated_state) is reset_states, backend
+
+        # Episodes go on and record, then the worlds reset to the recorded slot.
+        mdp2.evaluate(updated, updated_state, updated.transition())
+        reset_states.pin(torch.tensor([2, 2]))
+        joint_pos(scene).fill_(9.0)
+        reset(updated, updated_state, [True, True])
+        assert joint_pos(scene).tolist() == [0.375, 0.375], backend
+        assert updated_state.arrays[mdp2.commands.goal].torch.tolist() == [1.75, 1.75], backend
+
+
+_GOAL_GENERATOR = mdp2.TaskCfg(
+    commands={"goal": mdp2.Command(sample_goal)},
+    events={"draw": mdp2.Event(draw, outputs=outputs)},
+    terminations=RESET_STATE_GENERATOR.terminations,
+)

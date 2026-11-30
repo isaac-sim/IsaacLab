@@ -280,6 +280,27 @@ def test_play_mode_starts_the_curriculum_at_its_end():
     assert params["init_difficulty"] == params["max_difficulty"] and params["promotion_only"]
 
 
+def test_reset_state_sources_resolve_with_overrides_and_in_play_mode():
+    """The generation options override from the command line, and play mode keeps a source that does not generate."""
+    from isaaclab_experimental.mdp2 import mdp
+
+    from isaaclab_tasks.utils.hydra import resolve_task_config
+
+    overrides = [
+        f"env.task.events.reset.params.source.{name}={value}"
+        for name, value in (("num_states", 64), ("max_rolls", 17), ("oversample_factor", 1.0))
+    ]
+    cfg, _ = resolve_task_config("Isaac-Lift-KukaAllegro-MDP2", None, overrides=overrides)
+    source = cfg.task.events["reset"].params["source"]
+    assert (source.num_states, source.max_rolls, source.oversample_factor) == (64, 17, 1.0)
+
+    cfg = KukaAllegroLiftEnvCfg()
+    source = mdp.FromFile("reset_states.pt")
+    cfg.task.events["reset"].params["source"] = source
+    cfg.play_mode()
+    assert cfg.task.events["reset"].params["source"] is source
+
+
 def test_recorded_states_restore_through_the_simulation(scenario: SimpleNamespace):
     """A state recorded during a step is restored, through the scene's writers, when its slot is pinned."""
     env = scenario.env

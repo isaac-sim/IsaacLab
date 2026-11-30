@@ -134,7 +134,8 @@ def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState) 
     uses that both have, the commands, quantities, and progress, the episode lengths, and the last actions. So do the
     random streams of the uses that both have, and the values that both declare :class:`~.config.Tunable`, with those
     waiting for the next reset, as they may have been tuned; other reward weights and params are the new task's. The
-    init hooks of the uses that the previous MDP did not have, or whose params changed, run, as at startup.
+    host objects that the Python hooks of the uses that both have keep in their cache carry over too. The init hooks of
+    the uses that the previous MDP did not have, or whose params changed, run, as at startup.
     """
     for key, array in state.arrays.items():
         carried = isinstance(key, FieldSelector) and not key.scene or key == "revision"
@@ -153,11 +154,16 @@ def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState) 
             state.rng.torch[row] = previous_state.rng.torch[previous.streams.index(name)]
     _migrate_tuned(previous, previous_state, mdp, state)
 
-    # A use of several world configs has an op per params: one that the previous MDP had keeps its state.
-    uses = [(op.use, op.params) for op in previous.term_ops]
+    # A use of several world configs has an op per params: one that the previous MDP had keeps its state, with the
+    # host objects of its Python hooks, such as what its init hook built.
+    uses = [(op.use, op.params, op.name) for op in previous.term_ops]
     for op in mdp.term_ops:
-        if op.init is not None and (op.use, op.params) not in uses:
-            call_init(mdp, op, state, op.init)
+        name = next((old for use, params, old in uses if use == op.use and params == op.params), None)
+        if name is None:
+            if op.init is not None:
+                call_init(mdp, op, state, op.init)
+        elif op.name in state.caches:
+            state.caches[op.name].update(previous_state.caches.get(name, {}))
 
 
 def _migrate_tuned(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState) -> None:

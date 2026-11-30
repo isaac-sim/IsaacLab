@@ -497,11 +497,10 @@ class KukaAllegroLiftEnvCfg(MDP2RLEnvCfg):
         super().play_mode()
         adr = self.task.events["adr"]
         params = {**adr.params, "init_difficulty": adr.params["max_difficulty"], "promotion_only": True}
-        # As MDP1, a few reset states taken as harvested: they only supply the few worlds that play.
+        events = {"adr": replace(adr, params=params)}
         reset = self.task.events["reset"]
-        source = replace(reset.params["source"], num_states=32, oversample_factor=1.0)
-        events = {
-            "adr": replace(adr, params=params),
-            "reset": replace(reset, params={**reset.params, "source": source}),
-        }
+        if isinstance(reset.params["source"], mdp.FromTask):
+            # As MDP1, a few generated reset states taken as harvested: they only supply the few worlds that play.
+            source = replace(reset.params["source"], num_states=32, oversample_factor=1.0)
+            events["reset"] = replace(reset, params={**reset.params, "source": source})
         self.task = replace(self.task, events={**self.task.events, **events})

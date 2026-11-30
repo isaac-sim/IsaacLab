@@ -10,6 +10,8 @@
   during training, ``default_reset_probability`` keeps a fraction of the default resets, and ``get_reset_states``
   returns a ``ResetStates`` to inspect, pin, or save. Only episodes that ended, by the ``terminated`` and
   ``time_out`` inputs, are credited, not those reset by hand.
-* Added scheduling of reset events' ``update`` hooks once per step after the rewards, and ordering of reset events
-  that write commands after the commands resample, also when a task starts mid-episode, so that a restored command
-  stands.
+* Added scheduling of reset events' ``update`` hooks once per step after the rewards. ``reset_to_states`` restores
+  its scene outputs where it is scheduled and its command outputs in its ``reset`` hook, after the commands resample,
+  so that a restored command stands.
+* Added carrying the cache of the uses that both tasks have in :func:`~isaaclab_experimental.mdp2.migrate`, so that
+  host objects that an init hook built, such as reset states, survive a task update.

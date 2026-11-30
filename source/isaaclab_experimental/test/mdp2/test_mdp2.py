@@ -1270,11 +1270,6 @@ def test_command_updates_change_only_their_worlds():
 
 
 @wp.func
-def pin_command_warp(world: int, command: wp.array(dtype=float)):
-    command[world] = 7.0
-
-
-@wp.func
 def count_steps_warp(world: int, steps: wp.array(dtype=float)):
     steps[world] = steps[world] + 1.0
 
@@ -1283,40 +1278,24 @@ def count_steps_torch(steps, mask):
     steps.add_(1.0 if mask is None else mask.float())
 
 
-pin_command = mdp2.Term(
-    torch=mdp2.Implementation(compute=lambda mask, command: command.masked_fill_(mask, 7.0), update=count_steps_torch),
-    warp=mdp2.Implementation(compute=pin_command_warp, update=count_steps_warp),
+count_steps = mdp2.Term(
+    torch=mdp2.Implementation(compute=lambda mask: None, update=count_steps_torch),
+    warp=mdp2.Implementation(compute=lambda mask: None, update=count_steps_warp),
     state={"steps": mdp2.State(persistent=True)},
 )
-"""A reset event that sets a command to 7 and counts the steps it observes."""
+"""A reset event that counts the steps it observes."""
 
 
-def test_reset_events_that_write_commands_override_the_resample_and_observe_every_step():
+def test_reset_events_observe_every_step():
     for backend in ("torch", "warp"):
         scene = PointMassScene(num_worlds=2, device=DEVICE)
         builder = mdp2.MDPBuilder(scene.schema)
-        builder.add_command("count", mdp2.Command(drifting_count, params={"step": 0.0}))
-        builder.add_event("pin", mdp2.Event(pin_command, outputs={"command": mdp2.commands.count}))
+        builder.add_event("count", mdp2.Event(count_steps))
         mdp = builder.finalize(device=DEVICE, backend=backend)
         state, transition = mdp.state(scene), mdp.transition()
-
-        mdp2.reset(mdp, state, ProxyArray(wp.array([True, False], dtype=wp.bool, device=DEVICE)))
-        assert state.arrays[mdp2.commands.count].torch.tolist() == [7.0, 0.0]
         for _ in range(3):
             mdp2.evaluate(mdp, state, transition)
-        assert state.arrays[mdp2.term_state("events.pin", "steps")].torch.tolist() == [3.0, 3.0]
-
-    # A start event that writes its task's command also stands when the task starts mid-episode.
-    command = mdp2.FieldSelector("commands", "second.count", scene=False)
-    pin = mdp2.Event(pin_command, outputs={"command": command}, mode=mdp2.EventMode.START)
-    second = mdp2.TaskCfg(
-        commands={"count": mdp2.Command(drifting_count, params={"step": 0.0})},
-        events={"pin": pin},
-        done=mdp2.quantities.b,
-    )
-    sequence = mdp2.sequence(first=mdp2.TaskCfg(done=mdp2.quantities.a), second=second)
-    history = check_progress(mdp2.compose(mdp2.TaskCfg(quantities=above("a", "b")), sequence), [[0, 0], [1, 0], [1, 0]])
-    assert [step[str(command)].tolist() for step in history] == [[0.0], [7.0], [7.0]]
+        assert state.arrays[mdp2.term_state("events.count", "steps")].torch.tolist() == [3.0, 3.0]
 
 
 def test_library_commands():

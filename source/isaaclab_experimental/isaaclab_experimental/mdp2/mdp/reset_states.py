@@ -14,11 +14,11 @@ A :class:`ResetStates` composes three parts that are chosen independently:
 - the restore, which gathers the drawn states into the event's ``outputs``.
 
 The outputs are the state: any writable fields, such as ``robot.joint_pos`` and ``object.root_link_pose_w``, and
-commands, whose restored value then stands over the resample. A source is a callable ``source(ctx, groups) ->
-{output: tensor}`` that returns, per output, ``(num_groups, num_states, ...)`` states for each group of worlds, given
-the group of each world as ``groups``, ``(num_worlds,)``, or ``(num_states, ...)`` for one set that every world shares,
-given None. Reset states per world are a group per world. :func:`get_reset_states` returns the reset states of a use,
-to inspect, pin, or save them.
+commands, which are restored after the commands resample, so that their restored value stands. A source is a callable
+``source(ctx, groups) -> {output: tensor}`` that returns, per output, ``(num_groups, num_states, ...)`` states for each
+group of worlds, given the group of each world as ``groups``, ``(num_worlds,)``, or ``(num_states, ...)`` for one set
+that every world shares, given None. Reset states per world are a group per world. :func:`get_reset_states` returns
+the reset states of a use, to inspect, pin, or save them.
 """
 
 from __future__ import annotations
@@ -43,21 +43,22 @@ from ..runtime import evaluate, reset, startup
 from ..terms import Implementation, Term
 
 
-@dataclass(frozen=True)
+@dataclass
 class RecordVisited:
     """Record states that the worlds visit during training as extra reset states of their own.
 
     Each step, a world that did not terminate records its outputs with ``probability``, and only where the
     ``record_if`` input, if bound, is above 0.5. Records go to ``num_states`` extra slots per world, the oldest
-    replaced first; they start as copies of the source's states. A replaced slot forgets its outcomes and starts at the
-    success rate that the sampler's first score targets, so that new states are tried.
+    replaced first; they start as copies of the source's states, so that every slot can be drawn from the start, and
+    the copied states are drawn about twice as often until their copies are recorded over. A replaced slot forgets its
+    outcomes and starts at the success rate that the sampler's first score targets, so that new states are tried.
     """
 
     num_states: int
     probability: float
 
 
-@dataclass(frozen=True)
+@dataclass
 class FromTensors:
     """Reset states given as tensors, such as demonstrations.
 
@@ -72,7 +73,7 @@ class FromTensors:
         return {name: value.to(ctx.rng.device) for name, value in self.states.items()}
 
 
-@dataclass(frozen=True)
+@dataclass
 class FromFile:
     """Reset states that :meth:`ResetStates.save` wrote, such as a separate generation run."""
 
@@ -84,7 +85,8 @@ class FromFile:
         held, labels = saved["groups"], ctx.cache.get("group_labels")
         if (held is None) != (groups is None) or groups is not None and not torch.equal(held, groups):
             raise ValueError(f"{self.path} holds {_describe(held)}, but the event needs {_describe(groups)}.")
-        if labels is not None and not torch.equal(saved.get("labels", labels), labels):
+        held_labels = saved.get("labels")
+        if labels is not None and (held_labels is None or not torch.equal(held_labels, labels)):
             raise ValueError(f"{self.path} holds states of other groups, such as other objects, than the event's.")
         return saved["states"]
 
@@ -137,7 +139,7 @@ class StateGenerator:
         return self.state.arrays[selector].torch
 
 
-@dataclass(frozen=True)
+@dataclass
 class FromTask:
     """Generate reset states by rejection sampling the reset events of a generator ``task``.
 
@@ -236,6 +238,7 @@ class ResetStates:
         sampler: ResetStateSamplerCfg,
         *,
         groups: torch.Tensor | None,
+        commands: Collection[str],
         labels: torch.Tensor | None,
         origins: wp.array | None,
         poses: Collection[str],
@@ -250,6 +253,8 @@ class ResetStates:
         filled = next(iter(states.values())).shape[0 if shared else 1]
         recorded = 0 if record is None else record.num_states
         self.num_worlds, self.shared, self.size = num_worlds, shared, filled + recorded
+        # Commands are restored after they resample, the scene before, so that the later reset events see it.
+        self.commands = tuple(name for name in outputs if name in commands)
         self.groups = groups  # The group of each world, None if shared
         self.labels = labels  # The labels the groups were numbered from, such as prototype IDs, if given
         self._uniform = uniform  # Uniform draws use no outcome history
@@ -268,7 +273,10 @@ class ResetStates:
             rows[name] = wp.from_torch(
                 value.reshape(-1, *value.shape[1 if shared else 2 :]).contiguous(), dtype=outputs[name].dtype
             )
-        self.buffer = ResetStateBuffer(rows)
+        scene_rows = {name: value for name, value in rows.items() if name not in self.commands}
+        self.buffer = ResetStateBuffer(scene_rows) if scene_rows else None
+        command_rows = {name: rows[name] for name in self.commands}
+        self.command_buffer = ResetStateBuffer(command_rows) if command_rows else None
         self.sampler = ResetStateSampler(
             sampler,
             num_worlds,
@@ -280,7 +288,9 @@ class ResetStates:
         scores = [score for score in sampler.scores if isinstance(score, BetaSamplingScoreCfg)]
         self._prior = scores[0].target if scores else 0.0
 
-        self._outputs, self._origins = dict(outputs), origins
+        # Scene outputs stay bound; commands are the state's, which the hooks get.
+        self._outputs = {name: value for name, value in outputs.items() if name not in self.commands}
+        self._origins = origins
         # World-frame poses, which restore shifts by the origins: one per world, or more, such as of bodies.
         self._poses = {name: outputs[name] for name in poses}
         zeros = functools.partial(wp.zeros, num_worlds, device=device)
@@ -300,7 +310,8 @@ class ResetStates:
         """Copies of the stored states, ``(num_groups, size, ...)`` per output, ``(num_worlds, size, ...)`` for states
         per world, or ``(size, ...)`` if shared. Poses are relative to the environment origins when the use binds
         them."""
-        rows = {name: value.torch for name, value in self.buffer.states.items()}
+        buffers = [buffer for buffer in (self.buffer, self.command_buffer) if buffer is not None]
+        rows = {name: value.torch for buffer in buffers for name, value in buffer.states.items()}
         return (
             rows
             if self.shared
@@ -383,9 +394,15 @@ class ResetStates:
             [self.sampler.invalid_requests.warp, self._writes, self._restored, self._credit],
             device=mask.device,
         )
-        self.buffer.get_state(self.sampler.indices, out=self._outputs, mask=self._writes)
+        if self.buffer is not None:
+            self.buffer.get_state(self.sampler.indices, out=self._outputs, mask=self._writes)
         for pose in self._poses.values():
             _shift(self._writes, self._origins, pose, pose, 1.0)
+
+    def restore_commands(self, commands: Mapping[str, wp.array]) -> None:
+        """Write the restored commands, after the commands resample, in the worlds that :meth:`restore` restored."""
+        if self.command_buffer is not None:
+            self.command_buffer.get_state(self.sampler.indices, out=dict(commands), mask=self._writes)
 
     def step(
         self,
@@ -394,6 +411,7 @@ class ResetStates:
         terminated: wp.array,
         time_out: wp.array,
         record_if: wp.array | None,
+        commands: Mapping[str, wp.array],
     ) -> None:
         """Note the masked worlds whose episodes ended, and record the states of those selected into their oldest
         recorded slots."""
@@ -425,7 +443,10 @@ class ResetStates:
         for name, pose in self._poses.items():
             _shift(self._recording, self._origins, pose, self._record_values[name], -1.0)
         self.sampler.forget(self._record_rows, self._recording, success_rate=self._prior)
-        self.buffer.set_state(self._record_rows, self._record_values, mask=self._recording)
+        if self.buffer is not None:
+            self.buffer.set_state(self._record_rows, self._record_values, mask=self._recording)
+        if self.command_buffer is not None:
+            self.command_buffer.set_state(self._record_rows, dict(commands), mask=self._recording)
 
     def _per_slot(self, values: torch.Tensor) -> torch.Tensor:
         return values.clone() if self.shared else values.view(self.num_groups, self.size).clone()
@@ -462,6 +483,8 @@ def _init(
         )
     if record is not None and (shared or groups is not None or record.num_states < 1):
         raise ValueError("Recording needs reset states per world and at least one slot.")
+    if sampler is not None and sampler.scores and "succeeded" not in ctx.inputs:
+        raise ValueError("A sampler with scores needs the succeeded input, to score the states by their outcomes.")
     credits = sampler is not None and "succeeded" in ctx.inputs
     if (credits or record is not None) and not {"terminated", "time_out"} <= ctx.inputs.keys():
         raise ValueError(
@@ -500,6 +523,7 @@ def _init(
         outputs,
         sampler if sampler is not None else ResetStateSamplerCfg(history_length=1, scores=[]),
         groups=group,
+        commands={name for name in outputs if not ctx.selectors[name].scene},
         labels=labels,
         origins=None if origins is None else wp.from_torch(origins.contiguous(), dtype=wp.vec3f),
         poses=poses if origins is not None else (),
@@ -513,10 +537,12 @@ def _init(
     # of no worlds.
     nothing = wp.zeros(ctx.num_worlds, dtype=wp.bool, device=reset_states.sampler.device)
     rng, inputs = _as_warp(ctx.rng), ctx.inputs
+    commands = {name: outputs[name] for name in reset_states.commands}
     reset_states.restore(nothing, rng, _as_warp(inputs.get("succeeded")))
+    reset_states.restore_commands(commands)
     if reset_states.tracks_steps:
         ended = (_as_warp(inputs[name]) for name in ("terminated", "time_out"))
-        reset_states.step(nothing, rng, *ended, _as_warp(inputs.get("record_if")))
+        reset_states.step(nothing, rng, *ended, _as_warp(inputs.get("record_if")), commands)
 
 
 def _restore(
@@ -529,6 +555,11 @@ def _restore(
     cache["reset_states"].restore(_as_warp(mask), _as_warp(rng), _as_warp(succeeded))
 
 
+def _restore_commands(cache: dict[str, Any], **arguments: Any) -> None:
+    reset_states: ResetStates = cache["reset_states"]
+    reset_states.restore_commands({name: _as_warp(arguments[name]) for name in reset_states.commands})
+
+
 def _step(
     mask: wp.array | torch.Tensor | None,
     cache: dict[str, Any],
@@ -536,14 +567,15 @@ def _step(
     terminated: wp.array | torch.Tensor | None = None,
     time_out: wp.array | torch.Tensor | None = None,
     record_if: wp.array | torch.Tensor | None = None,
-    **_: Any,
+    **arguments: Any,
 ) -> None:
     reset_states: ResetStates = cache["reset_states"]
     if reset_states.tracks_steps:
-        reset_states.step(*map(_as_warp, (mask, rng, terminated, time_out, record_if)))
+        commands = {name: _as_warp(arguments[name]) for name in reset_states.commands}
+        reset_states.step(*map(_as_warp, (mask, rng, terminated, time_out, record_if)), commands)
 
 
-_hooks = Implementation(compute=_restore, update=_step)
+_hooks = Implementation(compute=_restore, update=_step, reset=_restore_commands)
 reset_to_states = Term(torch=_hooks, warp=_hooks, random=True, init=_init)
 """Reset the worlds to reset states drawn from a stored set, the MDP2 counterpart of MDP1's lift
 ``conditional_reset``.
@@ -562,14 +594,16 @@ Params:
   are not credited to any slot;
 - ``record``: :class:`RecordVisited`, to store states visited during training.
 
-Inputs: ``succeeded``, the ended episode's success, credited to the slot it started from when bound;
+Inputs: ``succeeded``, the ended episode's success, credited to the slot it started from, required by a sampler
+with scores;
 ``env_origins``, which stores the world-frame poses (scene fields ``*_w`` of transforms, such as
 ``root_link_pose_w``) relative to the environment origins, while local ones, such as ``default_root_pose``, stay;
 ``terminated`` and ``time_out`` (``mdp2.terminated``, ``mdp2.time_out``), required to credit or record, so that only
 ended episodes are credited, not those reset by hand mid-episode; and ``record_if``, a quantity above 0.5 where a state
 may be recorded.
 
-Place it after the other reset events: it overwrites the outputs they wrote. The states and the sampler's history
+Place it after the other reset events: it overwrites the outputs they wrote. Its commands are restored after the
+commands resample, so that they stand. The states and the sampler's history
 persist across episodes; :func:`get_reset_states` returns them.
 """
 
