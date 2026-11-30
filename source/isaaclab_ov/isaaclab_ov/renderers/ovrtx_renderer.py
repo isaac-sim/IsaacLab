@@ -1108,14 +1108,19 @@ class OVRTXRenderer(BaseRenderer):
     ) -> None:
         """Split the newest complete scan of one lidar product into ``lidar_data``.
 
-        A capture that ends no scan leaves ``lidar_data`` unchanged. A missing frame or point-cloud
-        variable raises. If the CUDA map is unavailable, retry on the CPU and propagate any fallback
-        readback error.
+        A capture that ends no scan leaves ``lidar_data`` unchanged, whether OvRTX returns the scan in
+        progress or no frame. A missing product, a missing frame of an instant lidar, or a missing
+        point-cloud variable raises. If the CUDA map is unavailable, retry on the CPU and propagate any
+        fallback readback error.
         """
-        if render_data.render_product_path not in products or not products[render_data.render_product_path].frames:
+        if render_data.render_product_path not in products:
+            raise RuntimeError(f"OVRTX returned no output for lidar product {render_data.render_product_path!r}.")
+
+        frames = products[render_data.render_product_path].frames
+        if not frames and render_data.scan_ns <= 0:
             raise RuntimeError(f"OVRTX returned no frame for lidar product {render_data.render_product_path!r}.")
 
-        frame = render_data.newest_scan(products[render_data.render_product_path].frames)
+        frame = render_data.newest_scan(frames)
         if frame is None:
             return
         point_cloud = frame.render_vars.get(render_data.point_cloud_path)
