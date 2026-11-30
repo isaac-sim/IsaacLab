@@ -425,8 +425,8 @@ def test_mpm_prepare_builder_makes_kinematic_bodies_massless():
 
 
 @pytest.mark.skipif(not wp.get_cuda_device_count(), reason="CUDA is unavailable")
-def test_mpm_prepare_builder_converts_convex_meshes_before_solver_construction():
-    """Convex meshes become triangle meshes before implicit MPM consumes the model."""
+def test_mpm_solver_accepts_convex_hull_colliders():
+    """Convex hulls keep their geometry type, and implicit MPM is constructed with them as colliders."""
     builder = ModelBuilder()
     register_builder_attributes(builder, MPMSolverCfg())
     mesh = newton.Mesh(vertices=[(-1.0, -1.0, 0.0), (1.0, -1.0, 0.0), (0.0, 1.0, 0.0)], indices=[0, 1, 2])
@@ -444,7 +444,7 @@ def test_mpm_prepare_builder_converts_convex_meshes_before_solver_construction()
     solver_cfg = MPMSolverCfg(max_iterations=2, voxel_size=0.05)
     solver = MPMSolver(solver_cfg, builder.finalize(device="cuda:0"), wp.DeterministicMode.NOT_GUARANTEED).native
 
-    assert builder.shape_type[shape] == newton.GeoType.MESH
+    assert builder.shape_type[shape] == newton.GeoType.CONVEX_MESH
     assert isinstance(solver, SolverImplicitMPM)
 
 
