@@ -126,7 +126,6 @@ if TYPE_CHECKING:
 
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 
-_RENDER_DELTA_TIME = 1.0 / 60.0
 _FAILED_FRAME_TEXT = "failed to produce a frame"
 _FAILED_FRAME_NOTE = (
     "One cause of a failed frame is a camera sensor with too many environments."
@@ -995,8 +994,6 @@ class OVRTXRenderer(BaseRenderer):
             raise RuntimeError(f"OvRTX lidar product {render_data.render_product_path!r} is not registered.")
 
         delta_time = render_data.sample_dt
-        if delta_time <= 0.0:
-            delta_time = _RENDER_DELTA_TIME
 
         # The first step initializes GPU transforms from authored poses and must not advance any
         # lidar clock. The capture itself includes only the lidar whose pose was just written.
