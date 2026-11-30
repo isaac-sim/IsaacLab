@@ -33,10 +33,8 @@ def lidar_scan_and_step_ns(cfg: OVRTXLidarCfg, capture_interval: float) -> tuple
 
     OvRTX times lidar frames in whole nanoseconds, so a scan or step that is not a whole number of nanoseconds
     can end a capture on a frame shorter than one scan. Without a configured rate, one scan spans one capture.
-    A scanned lidar steps the renderer by a whole number of scans, so each capture ends on a complete scan.
-
-    Raises:
-        ValueError: If ``instant_lidar`` is False and the capture interval is not a whole number of scans.
+    When a capture spans nearly a whole number of scans, or a scan nearly a whole number of captures, the longer
+    one is snapped to that multiple so the scans keep ending exactly on capture ends.
     """
     step_ns = round(capture_interval * 1e9)
     if cfg.frame_rate is None:
@@ -44,13 +42,15 @@ def lidar_scan_and_step_ns(cfg: OVRTXLidarCfg, capture_interval: float) -> tuple
     scan_ns = round(1e9 / cfg.frame_rate)
     if cfg.instant_lidar:
         return scan_ns, step_ns
-    scans = round(step_ns / scan_ns)
-    if scans < 1 or not math.isclose(step_ns, scans * scan_ns, rel_tol=1e-6):
-        raise ValueError(
-            f"Lidar with instant_lidar=False needs a capture interval of whole scans: {capture_interval} s"
-            f" capture, {cfg.frame_rate} Hz frame_rate."
-        )
-    return scan_ns, scans * scan_ns
+    if step_ns >= scan_ns:
+        scans = round(step_ns / scan_ns)
+        if math.isclose(step_ns, scans * scan_ns, rel_tol=1e-6):
+            return scan_ns, scans * scan_ns
+    else:
+        steps = round(scan_ns / step_ns)
+        if math.isclose(scan_ns, steps * step_ns, rel_tol=1e-6):
+            return steps * step_ns, step_ns
+    return scan_ns, step_ns
 
 
 def _as_torch(value, *, clone: bool = True) -> torch.Tensor:

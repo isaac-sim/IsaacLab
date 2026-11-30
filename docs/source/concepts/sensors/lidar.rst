@@ -123,21 +123,20 @@ and are not stretched to fill a longer scan.
    * - ``0.05``
      - ``10``
      - Complete snapshot per capture
-     - Rejected: capture ends halfway through a scan
+     - One 0.1 s scan every second capture; the previous scan stays in between
    * - ``0.2``
      - ``10``
      - Two renderer snapshots; return the last
      - Two 0.1 s scans; return the last
    * - ``0.15``
      - ``10``
-     - Allowed: complete snapshot in each renderer frame
-     - Rejected: capture spans 1.5 scans
+     - Complete snapshot in each renderer frame
+     - The newest scan that ended in the capture
 
-An explicit rate with ``instant_lidar=False`` must satisfy
-``capture_interval * frame_rate = 1, 2, 3, ...`` (within floating-point tolerance).
-Instant mode does not require this alignment, but ``frame_rate`` still affects renderer frame
-generation. In either mode Isaac Lab publishes only the last frame from the capture; it does not
-return all intermediate frames or combine their points.
+With ``instant_lidar=False``, each capture publishes the newest scan that ended during it. When no scan
+ended, as on the first of two 0.05 s captures of a 10 Hz scan, the data keeps the previous complete scan.
+A scan in progress is never published. In either mode Isaac Lab publishes one frame per capture; it does
+not return all intermediate frames or combine their points.
 
 Captures run on demand. Each capture submits one renderer step with the configured interval
 (``update_period`` or the physics timestep), rather than firing some rays on each intervening

@@ -542,7 +542,7 @@ class OVRTXCameraRenderData:
 class OVRTXLidarRenderData:
     """Native resources and capture interval for one tiled lidar."""
 
-    def __init__(self, scope: str, sample_dt: float, lidar_paths: list[str]):
+    def __init__(self, scope: str, sample_dt: float, lidar_paths: list[str], scan_ns: int = 0):
         self.lidar_paths = lidar_paths
         self.render_product_path = f"/{scope}/RenderProduct"
         self.point_cloud_path = f"/{scope}/Vars/PointCloud"
@@ -550,6 +550,21 @@ class OVRTXLidarRenderData:
         self.resources = contextlib.ExitStack()
         self.pose_writes = _AsyncWriteBuffers[wp.array]()
         self.sample_dt = sample_dt
+        self.scan_ns = scan_ns
+        """Scan length of a scanned lidar [ns], or 0 when every frame is a complete scan."""
+
+    def newest_scan(self, frames: Sequence[Any]) -> Any | None:
+        """Return the newest frame that holds a complete scan, or None when no scan ended.
+
+        OvRTX returns a capture's frames oldest first. Only the last frame can be a scan still in progress,
+        and a finished scan spans exactly one scan length.
+        """
+        if self.scan_ns <= 0:
+            return frames[-1]
+        for frame in reversed(frames):
+            if round((frame.end_time - frame.start_time) * 1e9) == self.scan_ns:
+                return frame
+        return None
 
     def cleanup(self) -> None:
         """Release the pose writes before releasing the binding."""
@@ -856,8 +871,8 @@ class OVRTXRenderer(BaseRenderer):
 
         scope = f"RenderLidar_{self.scene.next_camera_id}"
         update_period = float(cfg.update_period)
-        _, step_ns = lidar_scan_and_step_ns(cfg, update_period or self._sim.get_physics_dt())
-        render_data = OVRTXLidarRenderData(scope, step_ns / 1e9, lidar_paths)
+        scan_ns, step_ns = lidar_scan_and_step_ns(cfg, update_period or self._sim.get_physics_dt())
+        render_data = OVRTXLidarRenderData(scope, step_ns / 1e9, lidar_paths, 0 if cfg.instant_lidar else scan_ns)
         product_path = render_data.render_product_path
 
         usd = build_lidar_render_product_as_string(
@@ -1033,16 +1048,18 @@ class OVRTXRenderer(BaseRenderer):
     def _publish_lidar_output(
         self, render_data: OVRTXLidarRenderData, products: RenderProductSetOutputs, lidar_data: LidarData
     ) -> None:
-        """Split one lidar product's point cloud into ``lidar_data``.
+        """Split the newest complete scan of one lidar product into ``lidar_data``.
 
-        A missing frame or point-cloud variable raises. If the CUDA map is unavailable,
-        retry on the CPU and propagate any fallback readback error.
+        A capture that ends no scan leaves ``lidar_data`` unchanged. A missing frame or point-cloud
+        variable raises. If the CUDA map is unavailable, retry on the CPU and propagate any fallback
+        readback error.
         """
         if render_data.render_product_path not in products or not products[render_data.render_product_path].frames:
             raise RuntimeError(f"OVRTX returned no frame for lidar product {render_data.render_product_path!r}.")
 
-        frames = products[render_data.render_product_path].frames
-        frame = frames[-1]
+        frame = render_data.newest_scan(products[render_data.render_product_path].frames)
+        if frame is None:
+            return
         point_cloud = frame.render_vars.get(render_data.point_cloud_path)
         if point_cloud is None:
             raise RuntimeError(

@@ -501,6 +501,38 @@ def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
     publish.assert_called_once_with(lidar, native.step.return_value, data)
 
 
+def test_scanned_lidar_keeps_the_previous_scan_until_the_scan_ends(monkeypatch):
+    """A 10 Hz scan read every 0.05 s copies nothing on the first capture and the finished scan on the second."""
+    from isaaclab_ov.renderers import OVRTXLidarCfg
+
+    from isaaclab.sensors import LidarData
+
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
+    cfg = OVRTXLidarCfg(
+        prim_path="/Lidar",
+        update_period=0.05,
+        frame_rate=10.0,
+        instant_lidar=False,
+        azimuth_deg=[0.0],
+        elevation_deg=[0.0],
+        fire_time_ns=[0],
+        channel_id=[0],
+    )
+    lidar = renderer.create_lidar_render_data(cfg, [cfg.prim_path], 1)
+    copy = MagicMock()
+    monkeypatch.setattr(renderer, "_copy_mapped_lidar_point_cloud", copy)
+
+    def capture(start, end):
+        frame = types.SimpleNamespace(start_time=start, end_time=end, render_vars={lidar.point_cloud_path: end})
+        return {lidar.render_product_path: types.SimpleNamespace(frames=[frame])}
+
+    data = LidarData(1, 1, "cpu")
+    renderer._publish_lidar_output(lidar, capture(0.0, 0.05), data)
+    copy.assert_not_called()
+    renderer._publish_lidar_output(lidar, capture(0.0, 0.1), data)
+    copy.assert_called_once_with(0.1, data, ovrtx_renderer_module.Device.CUDA)
+
+
 def test_lidar_readback_propagates_cpu_map_failure(monkeypatch):
     """A failed fallback map must reach the caller rather than publish an all-miss scan."""
     from isaaclab.sensors import LidarData
