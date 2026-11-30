@@ -179,10 +179,10 @@ Minimal mode, which disables indirect lighting and offers three levels of materi
 - **Diffuse MDL** is Isaac Lab's stable name for textured diffuse shading.
 - **Full MDL** is Isaac Lab's stable name for diffuse, glossy, and emissive material evaluation.
 
-Use ``apply_render_mode(camera_cfg, RtxRenderMode.MINIMAL)`` and
-``apply_minimal_shading_mode(camera_cfg, RtxMinimalShadingMode.DIFFUSE_MDL)`` to set per-camera
-render-product attributes. Import the helpers and enums from ``isaaclab_ov.renderers`` or
-``isaaclab_isaacsim.renderers``. Shading levels are ``CONSTANT_DIFFUSE``, ``DIFFUSE_MDL``, and
+Use the ``apply_render_mode`` and ``apply_minimal_shading_mode`` static methods on
+``OVRTXRendererCfg`` or ``IsaacRtxRendererCfg`` to set per-camera render-product attributes.
+Import the renderer config and enums from the corresponding backend's ``renderers`` package.
+Shading levels are ``CONSTANT_DIFFUSE``, ``DIFFUSE_MDL``, and
 ``FULL_MDL`` (default). These helpers update ``camera_cfg.render_settings``; cameras can retain
 one shared renderer while using different execution and shading modes.
 Ordinary outputs respect these settings. In Minimal mode, ``rgb`` returns the image produced by

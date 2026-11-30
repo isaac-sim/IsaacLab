@@ -129,22 +129,17 @@ RTX render modes
 Each camera selects the render mode and shading level for its render product through
 ``CameraCfg.render_settings``. Cameras that share a renderer can use different settings,
 and the Kit viewport keeps its own settings. Both ``isaaclab_ov.renderers`` and
-``isaaclab_isaacsim.renderers`` provide the helpers and enums used below.
+``isaaclab_isaacsim.renderers`` export the enums. Use the static methods on ``OVRTXRendererCfg``
+or ``IsaacRtxRendererCfg``.
 
 .. code-block:: python
 
-   from isaaclab_ov.renderers import (
-       OVRTXRendererCfg,
-       RtxMinimalShadingMode,
-       RtxRenderMode,
-       apply_minimal_shading_mode,
-       apply_render_mode,
-   )
+   from isaaclab_ov.renderers import OVRTXRendererCfg, RtxMinimalShadingMode, RtxRenderMode
 
    camera_cfg.renderer_cfg = OVRTXRendererCfg(enable_shadows=True)
    camera_cfg.data_types = ["rgb", "depth"]
-   apply_render_mode(camera_cfg, RtxRenderMode.MINIMAL)
-   apply_minimal_shading_mode(camera_cfg, RtxMinimalShadingMode.DIFFUSE_MDL)
+   OVRTXRendererCfg.apply_render_mode(camera_cfg, RtxRenderMode.MINIMAL)
+   OVRTXRendererCfg.apply_minimal_shading_mode(camera_cfg, RtxMinimalShadingMode.DIFFUSE_MDL)
 
 The helpers update the camera's render settings in place and preserve unrelated attributes.
 They require enum members. Selecting a shading level leaves the render mode unchanged.

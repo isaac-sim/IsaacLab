@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+from collections.abc import Callable
 from dataclasses import MISSING
 from typing import TYPE_CHECKING, ClassVar, Literal
 
@@ -26,11 +27,9 @@ from isaaclab.sim import BackendCfg
 from isaaclab.utils import configclass
 
 if TYPE_CHECKING:
+    from isaaclab.sensors.camera import CameraCfg
+
     from .ovrtx_renderer import OVRTXBackend, OVRTXRenderer
-
-
-apply_render_mode = _apply_render_mode
-apply_minimal_shading_mode = _apply_minimal_shading_mode
 
 
 RtxRenderMode = _RtxRenderMode
@@ -157,6 +156,11 @@ class OVRTXRendererCfg(RendererCfg):
 
     motion_bvh: Literal["disable", "enable", "auto"] | None = None
     """Motion BVH mode for non-visual sensor pipelines."""
+
+    apply_render_mode: ClassVar[Callable[[CameraCfg, RtxRenderMode], None]] = staticmethod(_apply_render_mode)
+    apply_minimal_shading_mode: ClassVar[Callable[[CameraCfg, RtxMinimalShadingMode], None]] = staticmethod(
+        _apply_minimal_shading_mode
+    )
 
     def validate_config(self) -> None:
         """Check that each color of :attr:`semantic_segmentation_mapping` has four integer channels in [0, 255]."""

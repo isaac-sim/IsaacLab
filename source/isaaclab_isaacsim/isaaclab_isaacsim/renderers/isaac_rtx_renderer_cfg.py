@@ -17,7 +17,7 @@ from isaaclab.renderers._rtx_renderer_cfg import _SIMPLE_SHADING_MODES as SIMPLE
 from isaaclab.renderers._rtx_renderer_cfg import (
     _apply_minimal_shading_mode,
     _apply_render_mode,
-    _RtxMinimalShadingMode,
+    _RtxMinimalShadingMode,apply_render_mode
     _RtxRenderMode,
 )
 from isaaclab.renderers.renderer_cfg import RendererCfg
