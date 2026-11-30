@@ -35,6 +35,7 @@ Guidelines for modifications:
 * Matthew Trepte
 * Maximilian Krause
 * Mayank Mittal
+* Mehdi Ataei
 * Mike Yan Michelis
 * Mikhail Yurasov
 * Mustafa Haiderbhai
@@ -223,6 +224,7 @@ Guidelines for modifications:
 * Stefan Van de Mosselaer
 * Stephan Pleines
 * Sujal
+* Sylvester Kaczmarek
 * Tiffany Chen
 * Trushant Adeshara
 * Tsz Ki GAO
