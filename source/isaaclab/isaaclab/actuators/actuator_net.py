@@ -25,7 +25,7 @@ from ..utils import index_fill_
 from ..utils.io import load_onnx_model
 from ..utils.types import ArticulationActions
 from ..utils.warp.memory import make_masked_fill
-from .actuator_kernels import dc_motor_clip
+from .actuator_kernels import scale_and_clip_torque, update_mlp_history, write_lstm_input
 from .actuator_pd import DCMotor
 
 if TYPE_CHECKING:
@@ -64,7 +64,7 @@ class _NetworkActuator(DCMotor):
     ) -> ArticulationActions:
         """Scale the network torque, clip it to the motor limits, and return it as the joint efforts."""
         wp.launch(
-            _scale_and_clip_torque,
+            scale_and_clip_torque,
             dim=(self._num_envs, self.num_joints),
             inputs=[
                 torque.reshape((self._num_envs * self.num_joints,)),
@@ -79,37 +79,6 @@ class _NetworkActuator(DCMotor):
         control_action.joint_positions = None
         control_action.joint_velocities = None
         return control_action
-
-
-@wp.kernel(enable_backward=False)
-def _scale_and_clip_torque(
-    # input
-    torque: wp.array(dtype=wp.float32),
-    joint_vel: wp.array2d(dtype=wp.float32),
-    torque_scale: wp.float32,
-    saturation_effort: wp.array2d(dtype=wp.float32),
-    vel_at_effort_lim: wp.array2d(dtype=wp.float32),
-    velocity_limit: wp.array2d(dtype=wp.float32),
-    effort_limit: wp.array2d(dtype=wp.float32),
-    # output
-    computed_effort: wp.array2d(dtype=wp.float32),
-    applied_effort: wp.array2d(dtype=wp.float32),
-):
-    """Scale the network torque of each (env, joint) and clip it to the DC motor limits.
-
-    ``torque`` holds one value per (env, joint), row-major. Launch with ``dim=(num_envs, num_joints)``.
-    """
-    env_id, joint = wp.tid()
-    effort = torque[env_id * computed_effort.shape[1] + joint] * torque_scale
-    computed_effort[env_id, joint] = effort
-    applied_effort[env_id, joint] = dc_motor_clip(
-        effort,
-        joint_vel[env_id, joint],
-        saturation_effort[env_id, joint],
-        vel_at_effort_lim[env_id, joint],
-        velocity_limit[env_id, joint],
-        effort_limit[env_id, joint],
-    )
 
 
 class ActuatorNetLSTM(_NetworkActuator):
@@ -194,7 +163,7 @@ class ActuatorNetLSTM(_NetworkActuator):
     ) -> ArticulationActions:
         # write the network input
         wp.launch(
-            _write_lstm_input,
+            write_lstm_input,
             dim=(self._num_envs, self.num_joints),
             inputs=[wp.from_torch(control_action.joint_positions), wp.from_torch(joint_pos), wp.from_torch(joint_vel)],
             outputs=[self._network_input],
@@ -207,67 +176,6 @@ class ActuatorNetLSTM(_NetworkActuator):
         wp.copy(self._cell_state, cell_state)
         # clip the torque based on the motor limits
         return self._apply_torque(control_action, torque, joint_vel, 1.0)
-
-
-@wp.kernel(enable_backward=False)
-def _write_lstm_input(
-    # input
-    joint_pos_target: wp.array2d(dtype=wp.float32),
-    joint_pos: wp.array2d(dtype=wp.float32),
-    joint_vel: wp.array2d(dtype=wp.float32),
-    # output
-    network_input: wp.array3d(dtype=wp.float32),
-):
-    """Write the joint position error and velocity of each (env, joint) as its network input row.
-
-    Launch with ``dim=(num_envs, num_joints)``.
-    """
-    env_id, joint = wp.tid()
-    row = env_id * joint_pos.shape[1] + joint
-    network_input[row, 0, 0] = joint_pos_target[env_id, joint] - joint_pos[env_id, joint]
-    network_input[row, 0, 1] = joint_vel[env_id, joint]
-
-
-@wp.func
-def _push_newest(history: wp.array3d(dtype=wp.float32), env_id: int, joint: int, sample: wp.float32):
-    """Move the history of one (env, joint) back by one step and write ``sample`` as its newest entry."""
-    for t in range(history.shape[1] - 1):
-        k = history.shape[1] - 1 - t
-        history[env_id, k, joint] = history[env_id, k - 1, joint]
-    history[env_id, 0, joint] = sample
-
-
-@wp.kernel(enable_backward=False)
-def _update_mlp_history(
-    # input
-    joint_pos_target: wp.array2d(dtype=wp.float32),
-    joint_pos: wp.array2d(dtype=wp.float32),
-    joint_vel: wp.array2d(dtype=wp.float32),
-    history_indices: wp.array(dtype=wp.int32),
-    pos_scale: wp.float32,
-    vel_scale: wp.float32,
-    pos_first: bool,
-    # output
-    joint_pos_error_history: wp.array3d(dtype=wp.float32),
-    joint_vel_history: wp.array3d(dtype=wp.float32),
-    network_input: wp.array2d(dtype=wp.float32),
-):
-    """Record the newest joint position error and velocity, then write the scaled samples the network reads.
-
-    Each row of ``network_input`` belongs to one (env, joint): its position errors, then its velocities when
-    ``pos_first``, otherwise the reverse. Launch with ``dim=(num_envs, num_joints)``.
-    """
-    env_id, joint = wp.tid()
-    _push_newest(joint_pos_error_history, env_id, joint, joint_pos_target[env_id, joint] - joint_pos[env_id, joint])
-    _push_newest(joint_vel_history, env_id, joint, joint_vel[env_id, joint])
-    num_samples = history_indices.shape[0]
-    row = env_id * joint_pos.shape[1] + joint
-    pos_column = wp.where(pos_first, 0, num_samples)
-    vel_column = num_samples - pos_column
-    for i in range(num_samples):
-        index = history_indices[i]
-        network_input[row, pos_column + i] = pos_scale * joint_pos_error_history[env_id, index, joint]
-        network_input[row, vel_column + i] = vel_scale * joint_vel_history[env_id, index, joint]
 
 
 class ActuatorNetMLP(_NetworkActuator):
@@ -351,7 +259,7 @@ class ActuatorNetMLP(_NetworkActuator):
     ) -> ArticulationActions:
         # move history queue by 1, update top of history and write the scaled network input
         wp.launch(
-            _update_mlp_history,
+            update_mlp_history,
             dim=(self._num_envs, self.num_joints),
             inputs=[
                 wp.from_torch(control_action.joint_positions),
