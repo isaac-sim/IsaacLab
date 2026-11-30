@@ -6,6 +6,7 @@
 """ONNX I/O utilities."""
 
 import io
+from collections.abc import Callable
 
 import torch
 
@@ -14,7 +15,7 @@ from ..assets import read_file
 
 def load_onnx_model(
     model_path: str,
-    sample_inputs: tuple,
+    sample_inputs: tuple | Callable[[torch.jit.ScriptModule], tuple],
     *,
     device: str,
     input_names: list[str],
@@ -27,8 +28,8 @@ def load_onnx_model(
 
     Args:
         model_path: Path to the network file, local or on the Nucleus server.
-        sample_inputs: Inputs that trace the TorchScript module for the export, on ``device``. The exported model
-            takes inputs of their shapes.
+        sample_inputs: Inputs that trace the TorchScript module for the export, on ``device``, or a function that
+            returns them from the loaded module. The exported model takes inputs of their shapes.
         device: Device to load the TorchScript module on.
         input_names: Names of the exported model's inputs.
         output_names: Names of the exported model's outputs.
@@ -43,7 +44,7 @@ def load_onnx_model(
     model = io.BytesIO()
     torch.onnx.export(
         module,
-        sample_inputs,
+        sample_inputs(module) if callable(sample_inputs) else sample_inputs,
         model,
         input_names=input_names,
         output_names=output_names,

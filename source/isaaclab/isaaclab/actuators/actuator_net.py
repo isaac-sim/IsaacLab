@@ -15,14 +15,13 @@ Currently, the following models are supported:
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING
 
 import torch
 import warp as wp
 from warp_nn.runtime import OnnxRuntime
 
 from ..utils import index_fill_
-from ..utils.assets import read_file
 from ..utils.io import load_onnx_model
 from ..utils.types import ArticulationActions
 from ..utils.warp.memory import make_masked_fill
@@ -33,13 +32,87 @@ if TYPE_CHECKING:
     from .actuator_net_cfg import ActuatorNetLSTMCfg, ActuatorNetMLPCfg
 
 
-class ActuatorNetLSTM(DCMotor):
+class _NetworkActuator(DCMotor):
+    """A DC motor whose torque comes from a network that Warp-NN runs, so a Warp graph can record its compute.
+
+    The efforts are written by a Warp kernel into preallocated Warp buffers; the actuator's effort attributes are
+    Torch views of them.
+    """
+
+    def __init__(self, cfg: ActuatorNetLSTMCfg | ActuatorNetMLPCfg, *args, **kwargs):
+        if cfg.network_file is None:
+            raise ValueError("network_file must be provided for the Isaac Lab neural actuator model.")
+        super().__init__(cfg, *args, **kwargs)
+        effort_shape = (self._num_envs, self.num_joints)
+        self._computed_effort = wp.zeros(effort_shape, dtype=wp.float32, device=self._device)
+        self._applied_effort = wp.zeros(effort_shape, dtype=wp.float32, device=self._device)
+        self.computed_effort = wp.to_torch(self._computed_effort)
+        self.applied_effort = wp.to_torch(self._applied_effort)
+
+    def _apply_torque(
+        self, control_action: ArticulationActions, torque: wp.array, joint_vel: torch.Tensor, torque_scale: float
+    ) -> ArticulationActions:
+        """Scale the network torque, clip it to the motor limits, and return it as the joint efforts."""
+        wp.launch(
+            _scale_and_clip_torque,
+            dim=(self._num_envs, self.num_joints),
+            inputs=[
+                torque.reshape((self._num_envs * self.num_joints,)),
+                wp.from_torch(joint_vel),
+                torque_scale,
+                wp.from_torch(self._saturation_effort),
+                wp.from_torch(self._vel_at_effort_lim),
+                wp.from_torch(self.actuator_velocity_limit),
+                wp.from_torch(self.actuator_effort_limit),
+            ],
+            outputs=[self._computed_effort, self._applied_effort],
+            device=self._device,
+        )
+        control_action.joint_efforts = self.applied_effort
+        control_action.joint_positions = None
+        control_action.joint_velocities = None
+        return control_action
+
+
+@wp.kernel(enable_backward=False)
+def _scale_and_clip_torque(
+    # input
+    torque: wp.array(dtype=wp.float32),
+    joint_vel: wp.array2d(dtype=wp.float32),
+    torque_scale: wp.float32,
+    saturation_effort: wp.array2d(dtype=wp.float32),
+    vel_at_effort_lim: wp.array2d(dtype=wp.float32),
+    velocity_limit: wp.array2d(dtype=wp.float32),
+    effort_limit: wp.array2d(dtype=wp.float32),
+    # output
+    computed_effort: wp.array2d(dtype=wp.float32),
+    applied_effort: wp.array2d(dtype=wp.float32),
+):
+    """Scale the network torque of each (env, joint) and clip it to the DC motor limits.
+
+    ``torque`` holds one value per (env, joint), row-major. Launch with ``dim=(num_envs, num_joints)``.
+    """
+    env_id, joint = wp.tid()
+    effort = torque[env_id * computed_effort.shape[1] + joint] * torque_scale
+    computed_effort[env_id, joint] = effort
+    applied_effort[env_id, joint] = dc_motor_clip(
+        effort,
+        joint_vel[env_id, joint],
+        saturation_effort[env_id, joint],
+        vel_at_effort_lim[env_id, joint],
+        velocity_limit[env_id, joint],
+        effort_limit[env_id, joint],
+    )
+
+
+class ActuatorNetLSTM(_NetworkActuator):
     """Actuator model based on recurrent neural network (LSTM).
 
     Unlike the MLP implementation :cite:t:`hwangbo2019learning`, this class implements
     the learned model as a temporal neural network (LSTM) based on the work from
     :cite:t:`rudin2022learning`. This removes the need of storing a history as the
-    hidden states of the recurrent network captures the history.
+    hidden states of the recurrent network captures the history. The model is loaded
+    from an ONNX file, or from a TorchScript file exported to ONNX, and runs with Warp-NN.
 
     Note:
         Only the desired joint positions are used as inputs to the network.
@@ -48,27 +121,34 @@ class ActuatorNetLSTM(DCMotor):
     cfg: ActuatorNetLSTMCfg
     """The configuration of the actuator model."""
 
-    capturable: ClassVar[bool] = False  # Not checked in replayed graphs, so not inherited from DCMotor
-
     def __init__(self, cfg: ActuatorNetLSTMCfg, *args, **kwargs):
-        if cfg.network_file is None:
-            raise ValueError("network_file must be provided for the Isaac Lab neural actuator model.")
         super().__init__(cfg, *args, **kwargs)
 
-        # load the model from JIT file
-        file_bytes = read_file(self.cfg.network_file)
-        self.network = torch.jit.load(file_bytes, map_location=self._device).eval()
-
-        # extract number of lstm layers and hidden dim from the shape of weights
-        num_layers = len(self.network.lstm.state_dict()) // 4
-        hidden_dim = self.network.lstm.state_dict()["weight_hh_l0"].shape[1]
-        # create buffers for storing LSTM inputs
-        self.sea_input = torch.zeros(self._num_envs * self.num_joints, 1, 2, device=self._device)
-        self.sea_hidden_state = torch.zeros(
-            num_layers, self._num_envs * self.num_joints, hidden_dim, device=self._device
+        # load the network as an ONNX model and run it with Warp-NN, so that a CUDA graph can record the inference
+        batch = self._num_envs * self.num_joints
+        model = load_onnx_model(
+            self.cfg.network_file,
+            lambda module: _lstm_sample_inputs(module, batch, self._device),
+            device=self._device,
+            input_names=["input", "h0", "c0"],
+            output_names=["torque", "h1", "c1"],
         )
-        self.sea_cell_state = torch.zeros(num_layers, self._num_envs * self.num_joints, hidden_dim, device=self._device)
-        # reshape via views (doesn't change the actual memory layout)
+        self.network = OnnxRuntime(model, device=self._device)
+        # an ONNX file keeps the names it was exported with: the input, the hidden state, then the cell state
+        self._network_output_names = [spec.name for spec in self.network.outputs]
+
+        # create buffers for the network input and the LSTM states, one row per (env, joint)
+        num_layers, _, hidden_dim = self.network.inputs[1].shape
+        self._network_input = wp.zeros((batch, 1, 2), dtype=wp.float32, device=self._device)
+        self._hidden_state = wp.zeros((num_layers, batch, hidden_dim), dtype=wp.float32, device=self._device)
+        self._cell_state = wp.zeros_like(self._hidden_state)
+        buffers = (self._network_input, self._hidden_state, self._cell_state)
+        self._network_inputs = {spec.name: buffer for spec, buffer in zip(self.network.inputs, buffers)}
+        self.network.prepare(self._network_inputs)
+        # Torch views of the buffers; the per-env views reshape without changing the memory layout
+        self.sea_input = wp.to_torch(self._network_input)
+        self.sea_hidden_state = wp.to_torch(self._hidden_state)
+        self.sea_cell_state = wp.to_torch(self._cell_state)
         layer_shape_per_env = (num_layers, self._num_envs, self.num_joints, hidden_dim)
         self.sea_hidden_state_per_env = self.sea_hidden_state.view(layer_shape_per_env)
         self.sea_cell_state_per_env = self.sea_cell_state.view(layer_shape_per_env)
@@ -78,8 +158,9 @@ class ActuatorNetLSTM(DCMotor):
     """
 
     def reset(self, env_ids: Sequence[int] | slice | None = None, env_mask: wp.array | None = None) -> None:
-        if env_mask is not None:
-            for state in (self.sea_hidden_state_per_env, self.sea_cell_state_per_env):
+        # reset the hidden and cell states for the specified environments
+        for state in (self.sea_hidden_state_per_env, self.sea_cell_state_per_env):
+            if env_mask is not None:
                 values = wp.from_torch(state.flatten(2))
                 wp.launch(
                     make_masked_fill(values.dtype, 3),
@@ -87,34 +168,52 @@ class ActuatorNetLSTM(DCMotor):
                     inputs=[0.0, None, env_mask, values],
                     device=self._device,
                 )
-            return
-        # reset the hidden and cell states for the specified environments
-        with torch.no_grad():
-            index_fill_(self.sea_hidden_state_per_env, env_ids, 0.0, dim=1)
-            index_fill_(self.sea_cell_state_per_env, env_ids, 0.0, dim=1)
+            else:
+                index_fill_(state, env_ids, 0.0, dim=1)
 
     def compute(
         self, control_action: ArticulationActions, joint_pos: torch.Tensor, joint_vel: torch.Tensor
     ) -> ArticulationActions:
-        # compute network inputs
-        self.sea_input[:, 0, 0] = (control_action.joint_positions - joint_pos).flatten()
-        self.sea_input[:, 0, 1] = joint_vel.flatten()
+        # write the network input
+        wp.launch(
+            _write_lstm_input,
+            dim=(self._num_envs, self.num_joints),
+            inputs=[wp.from_torch(control_action.joint_positions), wp.from_torch(joint_pos), wp.from_torch(joint_vel)],
+            outputs=[self._network_input],
+            device=self._device,
+        )
+        # run network inference; its new states are the ones the next step reads
+        outputs = self.network(self._network_inputs)
+        torque, hidden_state, cell_state = (outputs[name] for name in self._network_output_names)
+        wp.copy(self._hidden_state, hidden_state)
+        wp.copy(self._cell_state, cell_state)
+        # clip the torque based on the motor limits
+        return self._apply_torque(control_action, torque, joint_vel, 1.0)
 
-        # run network inference
-        with torch.inference_mode():
-            torques, (self.sea_hidden_state[:], self.sea_cell_state[:]) = self.network(
-                self.sea_input, (self.sea_hidden_state, self.sea_cell_state)
-            )
-        self.computed_effort = torques.reshape(self._num_envs, self.num_joints)
 
-        # clip the computed effort based on the motor limits
-        self.applied_effort = self._clip_effort(self.computed_effort, joint_vel)
+def _lstm_sample_inputs(module: torch.jit.ScriptModule, batch: int, device: str) -> tuple:
+    """Inputs that trace an LSTM actuator network for its ONNX export: one sample and zero states per row."""
+    state = torch.zeros(module.lstm.num_layers, batch, module.lstm.hidden_size, device=device)
+    return torch.zeros(batch, 1, 2, device=device), (state, state)
 
-        # return torques
-        control_action.joint_efforts = self.applied_effort
-        control_action.joint_positions = None
-        control_action.joint_velocities = None
-        return control_action
+
+@wp.kernel(enable_backward=False)
+def _write_lstm_input(
+    # input
+    joint_pos_target: wp.array2d(dtype=wp.float32),
+    joint_pos: wp.array2d(dtype=wp.float32),
+    joint_vel: wp.array2d(dtype=wp.float32),
+    # output
+    network_input: wp.array3d(dtype=wp.float32),
+):
+    """Write the joint position error and velocity of each (env, joint) as its network input row.
+
+    Launch with ``dim=(num_envs, num_joints)``.
+    """
+    env_id, joint = wp.tid()
+    row = env_id * joint_pos.shape[1] + joint
+    network_input[row, 0, 0] = joint_pos_target[env_id, joint] - joint_pos[env_id, joint]
+    network_input[row, 0, 1] = joint_vel[env_id, joint]
 
 
 @wp.func
@@ -159,38 +258,7 @@ def _update_mlp_history(
         network_input[row, vel_column + i] = vel_scale * joint_vel_history[env_id, index, joint]
 
 
-@wp.kernel(enable_backward=False)
-def _scale_and_clip_mlp_torque(
-    # input
-    torque: wp.array(dtype=wp.float32),
-    joint_vel: wp.array2d(dtype=wp.float32),
-    torque_scale: wp.float32,
-    saturation_effort: wp.array2d(dtype=wp.float32),
-    vel_at_effort_lim: wp.array2d(dtype=wp.float32),
-    velocity_limit: wp.array2d(dtype=wp.float32),
-    effort_limit: wp.array2d(dtype=wp.float32),
-    # output
-    computed_effort: wp.array2d(dtype=wp.float32),
-    applied_effort: wp.array2d(dtype=wp.float32),
-):
-    """Scale the network torque of each (env, joint) and clip it to the DC motor limits.
-
-    ``torque`` holds one value per (env, joint), row-major. Launch with ``dim=(num_envs, num_joints)``.
-    """
-    env_id, joint = wp.tid()
-    effort = torque[env_id * computed_effort.shape[1] + joint] * torque_scale
-    computed_effort[env_id, joint] = effort
-    applied_effort[env_id, joint] = dc_motor_clip(
-        effort,
-        joint_vel[env_id, joint],
-        saturation_effort[env_id, joint],
-        vel_at_effort_lim[env_id, joint],
-        velocity_limit[env_id, joint],
-        effort_limit[env_id, joint],
-    )
-
-
-class ActuatorNetMLP(DCMotor):
+class ActuatorNetMLP(_NetworkActuator):
     """Actuator model based on multi-layer perceptron and joint history.
 
     Many times the analytical model is not sufficient to capture the actuator dynamics, the
@@ -213,8 +281,6 @@ class ActuatorNetMLP(DCMotor):
     """The configuration of the actuator model."""
 
     def __init__(self, cfg: ActuatorNetMLPCfg, *args, **kwargs):
-        if cfg.network_file is None:
-            raise ValueError("network_file must be provided for the Isaac Lab neural actuator model.")
         super().__init__(cfg, *args, **kwargs)
 
         history_length = max(self.cfg.input_idx) + 1
@@ -249,12 +315,6 @@ class ActuatorNetMLP(DCMotor):
         input_shape = (self._num_envs * self.num_joints, 2 * len(indices))
         self._network_input = wp.zeros(input_shape, dtype=wp.float32, device=self._device)
         self.network.prepare({self._network_input_name: self._network_input})
-        # the efforts are written by a Warp kernel; the actuator's effort attributes are Torch views of them
-        effort_shape = (self._num_envs, self.num_joints)
-        self._computed_effort = wp.zeros(effort_shape, dtype=wp.float32, device=self._device)
-        self._applied_effort = wp.zeros(effort_shape, dtype=wp.float32, device=self._device)
-        self.computed_effort = wp.to_torch(self._computed_effort)
-        self.applied_effort = wp.to_torch(self._applied_effort)
 
     """
     Operations.
@@ -295,24 +355,4 @@ class ActuatorNetMLP(DCMotor):
         # run network inference
         torque = self.network({self._network_input_name: self._network_input})[self._network_output_name]
         # scale the torque and clip it based on the motor limits
-        wp.launch(
-            _scale_and_clip_mlp_torque,
-            dim=(self._num_envs, self.num_joints),
-            inputs=[
-                torque.reshape((self._num_envs * self.num_joints,)),
-                wp.from_torch(joint_vel),
-                self.cfg.torque_scale,
-                wp.from_torch(self._saturation_effort),
-                wp.from_torch(self._vel_at_effort_lim),
-                wp.from_torch(self.actuator_velocity_limit),
-                wp.from_torch(self.actuator_effort_limit),
-            ],
-            outputs=[self._computed_effort, self._applied_effort],
-            device=self._device,
-        )
-
-        # return torques
-        control_action.joint_efforts = self.applied_effort
-        control_action.joint_positions = None
-        control_action.joint_velocities = None
-        return control_action
+        return self._apply_torque(control_action, torque, joint_vel, self.cfg.torque_scale)

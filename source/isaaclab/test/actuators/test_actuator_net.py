@@ -17,17 +17,20 @@ from isaaclab.utils.types import ArticulationActions
 pytestmark = pytest.mark.kitless
 
 
-class _ZeroTorqueLSTM(torch.nn.Module):
-    """LSTM-shaped network that requests no torque and keeps its state."""
+class _TorqueLSTM(torch.nn.Module):
+    """LSTM network shaped like the ANYdrive checkpoints: two LSTM layers and a linear torque head."""
 
     def __init__(self):
         super().__init__()
+        torch.manual_seed(0)
         self.lstm = torch.nn.LSTM(input_size=2, hidden_size=4, num_layers=2, batch_first=True)
+        self.linear = torch.nn.Linear(4, 1)
 
     def forward(
         self, x: torch.Tensor, hc: tuple[torch.Tensor, torch.Tensor]
     ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
-        return torch.zeros(x.shape[0], 1, device=x.device), hc
+        y, hc = self.lstm(x, hc)
+        return torch.squeeze(self.linear(y)), hc
 
 
 def _feature_torque_mlp(num_features: int) -> torch.nn.Linear:
@@ -39,20 +42,24 @@ def _feature_torque_mlp(num_features: int) -> torch.nn.Linear:
     return network
 
 
+def _export_onnx(network: torch.nn.Module, path):
+    """Export ``network`` to ONNX with names other than the ones the actuator exports TorchScript with."""
+    if isinstance(network, torch.nn.Linear):
+        sample, inputs, outputs = (torch.zeros(1, network.in_features),), ["obs"], ["act"]
+    else:
+        state = torch.zeros(network.lstm.num_layers, 1, network.lstm.hidden_size)
+        sample, inputs, outputs = (torch.zeros(1, 1, 2), (state, state)), ["obs", "h", "c"], ["act", "h_next", "c_next"]
+    # the LSTM states put their batch second, after the layers
+    axes = {name: {1 if name[0] in "hc" else 0: "batch"} for name in inputs + outputs}
+    torch.onnx.export(
+        network, sample, str(path), input_names=inputs, output_names=outputs, dynamic_axes=axes, dynamo=False
+    )
+
+
 def _actuator(cfg_class, network: torch.nn.Module, tmp_path, device: str, network_format: str = "pt", **cfg):
     network_file = tmp_path / f"network.{network_format}"
     if network_format == "onnx":
-        # names other than the ones the actuator exports TorchScript with
-        num_features = network.in_features
-        torch.onnx.export(
-            network,
-            (torch.zeros(1, num_features),),
-            str(network_file),
-            input_names=["obs"],
-            output_names=["act"],
-            dynamic_axes={"obs": {0: "batch"}, "act": {0: "batch"}},
-            dynamo=False,
-        )
+        _export_onnx(network, network_file)
     else:
         torch.jit.script(network).save(str(network_file))
     cfg = cfg_class(
@@ -82,7 +89,7 @@ def _assert_masked_zero(state: torch.Tensor, env_dim: int):
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_lstm_masked_reset_replays_from_a_cuda_graph(tmp_path, device):
-    actuator = _actuator(ActuatorNetLSTMCfg, _ZeroTorqueLSTM(), tmp_path, device)
+    actuator = _actuator(ActuatorNetLSTMCfg, _TorqueLSTM(), tmp_path, device)
     mask = wp.array([True, False, True], dtype=wp.bool, device=device)
     graph = _record_masked_reset(actuator, mask)
     for _ in range(3):
@@ -133,15 +140,26 @@ def test_mlp_masked_reset_replays_from_a_cuda_graph_while_the_history_moves(tmp_
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-def test_mlp_compute_replays_from_a_warp_graph(tmp_path, device):
+@pytest.mark.parametrize("model", ["mlp", "lstm"])
+def test_compute_replays_from_a_warp_graph(tmp_path, device, model):
     """A Warp graph records the whole torque computation, network and clip included, with no Torch work in it.
 
     The graph is recorded on Warp's own stream, apart from Torch's, so any Torch operation in ``compute`` would run
-    once at recording time instead of being replayed.
+    once at recording time instead of being replayed. The LSTM states carry over from one replay to the next.
     """
-    cfg = {"input_idx": [0, 1, 2], "pos_scale": 1.0, "vel_scale": 1.0, "torque_scale": 40.0, "input_order": "pos_vel"}
-    eager = _actuator(ActuatorNetMLPCfg, _feature_torque_mlp(6), tmp_path, device, **cfg)
-    recorded = _actuator(ActuatorNetMLPCfg, _feature_torque_mlp(6), tmp_path, device, **cfg)
+    if model == "mlp":
+        cfg_class, network = ActuatorNetMLPCfg, _feature_torque_mlp(6)
+        cfg = {
+            "input_idx": [0, 1, 2],
+            "pos_scale": 1.0,
+            "vel_scale": 1.0,
+            "torque_scale": 40.0,
+            "input_order": "pos_vel",
+        }
+    else:
+        cfg_class, network, cfg = ActuatorNetLSTMCfg, _TorqueLSTM(), {}
+    eager = _actuator(cfg_class, network, tmp_path, device, **cfg)
+    recorded = _actuator(cfg_class, network, tmp_path, device, **cfg)
     target, position, velocity = (torch.zeros(3, 2, device=device) for _ in range(3))
     torch.cuda.synchronize(device)
     with wp.ScopedCapture(device) as capture:
@@ -155,6 +173,34 @@ def test_mlp_compute_replays_from_a_warp_graph(tmp_path, device):
         wp.synchronize_device(device)
         torch.testing.assert_close(recorded.computed_effort, eager.computed_effort)
         torch.testing.assert_close(recorded.applied_effort, eager.applied_effort)
+
+
+@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("network_format", ["pt", "onnx"])
+def test_lstm_state_carries_across_steps(tmp_path, device, network_format):
+    """Computed torque follows the network with its hidden and cell states carried from step to step and zeroed by
+    partial resets, with a TorchScript or an ONNX network file; the applied torque is clipped as the Torch DC motor
+    clips it."""
+    network = _TorqueLSTM()
+    actuator = _actuator(ActuatorNetLSTMCfg, network, tmp_path, device, network_format)
+    network = network.to(device)
+    state = (torch.zeros(2, 6, 4, device=device), torch.zeros(2, 6, 4, device=device))
+    joints = torch.arange(6.0, device=device).reshape(3, 2)
+    for step in range(6):
+        if step == 3:
+            actuator.reset(env_ids=torch.tensor([0, 2], dtype=torch.int32, device=device))
+            for s in state:
+                s.view(2, 3, 2, 4)[:, [0, 2]] = 0.0
+        position = joints * 0.1 + step * 0.05
+        desired = position + joints * 0.03 + step * 0.07
+        velocity = joints * 0.2 - step * 0.03
+        x = torch.stack([(desired - position).flatten(), velocity.flatten()], dim=1).unsqueeze(1)
+        with torch.no_grad():
+            torque, state = network(x, state)
+        expected = torque.reshape(3, 2)
+        actuator.compute(ArticulationActions(joint_positions=desired), position, velocity)
+        torch.testing.assert_close(actuator.computed_effort, expected)
+        torch.testing.assert_close(actuator.applied_effort, DCMotor._clip_effort(actuator, expected, velocity))
 
 
 def test_mlp_rejects_invalid_history_before_loading_checkpoint(tmp_path):
