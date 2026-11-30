@@ -572,6 +572,35 @@ def test_reset_states_carry_over_to_an_updated_task():
         assert updated_state.arrays[mdp2.commands.goal].torch.tolist() == [1.75, 1.75], backend
 
 
+def test_split_reset_states_of_one_use_stay_with_their_outputs_in_an_updated_task():
+    """Branches of a split that share a reset event's name and params but reset different assets keep their own reset
+    states when the task is updated."""
+    for backend in ("torch", "warp"):
+        scene = Scene(num_worlds=2)
+        scene.schema.entities["other"] = scene.schema.entities["robot"]
+        scene._data["other", "joint_pos"] = ProxyArray(wp.zeros((2, 1), dtype=wp.float32, device=DEVICE))
+        params = {"source": mdp.FromTensors({"value": torch.tensor([[0.5]], device=DEVICE)}), "shared": True}
+
+        def resets(entity: mdp2.Entity) -> mdp2.TaskCfg:
+            event = mdp2.Event(mdp.reset_to_states, outputs={"value": entity.joint_pos}, params=params)
+            return mdp2.TaskCfg(events={"reset": event})
+
+        task = mdp2.split(a=resets(robot), b=resets(mdp2.Entity("other")))
+        mdps = []
+        for extra in ({}, {"unrelated": mdp2.Quantity(positive, inputs={"joint_pos": robot.joint_pos})}):
+            builder = mdp2.MDPBuilder(scene.schema)
+            builder.add_task(mdp2.compose(mdp2.TaskCfg(quantities=extra), task))
+            mdps.append(builder.finalize(device=DEVICE, backend=backend))
+        state = mdps[0].state(scene, seed=3)
+        mdp2.startup(mdps[0], state)
+        updated_state = mdps[1].state(scene, seed=3)
+        mdp2.migrate(mdps[0], state, mdps[1], updated_state)
+
+        reset(mdps[1], updated_state, [True, True])
+        assert joint_pos(scene).tolist() == [0.5, 0.0], backend
+        assert scene.data("other", "joint_pos").torch[:, 0].tolist() == [0.0, 0.5], backend
+
+
 _GOAL_GENERATOR = mdp2.TaskCfg(
     commands={"goal": mdp2.Command(sample_goal)},
     events={"draw": mdp2.Event(draw, outputs=outputs)},

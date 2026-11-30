@@ -13,7 +13,8 @@
 * Added scheduling of reset events' ``update`` hooks once per step after the rewards. ``reset_to_states`` restores
   its scene outputs where it is scheduled and its command outputs in its ``reset`` hook, after the commands resample,
   so that a restored command stands.
-* Added carrying the cache of the uses that both tasks have in :func:`~isaaclab_experimental.mdp2.migrate`, so that
-  host objects that an init hook built, such as reset states, survive a task update.
+* Added carrying the cache of the uses that both tasks have, with the same params, bound fields, and worlds, in
+  :func:`~isaaclab_experimental.mdp2.migrate`, so that host objects that an init hook built, such as reset states,
+  survive a task update.
 * Added scoping of event outputs to the commands of the task that defines the event, as for inputs, so that a
   subtask's ``reset_to_states`` restores the subtask's goal, taken from the generator's goal of the same name.
