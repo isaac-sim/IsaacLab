@@ -92,8 +92,11 @@ The three settings answer different questions:
 * ``update_period`` is the interval in simulation seconds at which Isaac Lab makes a capture due.
   Zero uses every physics step; it does not enable instant mode.
 * ``frame_rate`` is the renderer's scan frequency in Hz. The default ``None`` derives it from the
-  capture interval: ``1 / update_period``, or ``1 / physics_dt`` when ``update_period`` is zero.
-  For example, a 0.1 s capture interval gives 10 Hz. ``frame_rate=0`` is invalid.
+  capture interval: ``1 / update_period``, or ``1 / (sim.dt * sim.render_interval)`` when
+  ``update_period`` is zero. That rendering time step is one environment step when the render interval
+  equals the decimation, as a lazy lidar is read once per environment step. When they differ, set
+  ``update_period`` to the environment step. For example, a 0.1 s capture interval gives 10 Hz.
+  ``frame_rate=0`` is invalid.
 * ``instant_lidar=True`` (the default) traces a complete scan at a single renderer-frame timestamp,
   with zero firing-time offsets. With ``False``, the renderer follows the firing schedule within
   the scan period. Both modes use the same Isaac Lab capture scheduling.
@@ -115,7 +118,7 @@ and are not stretched to fill a longer scan.
    * - ``0``
      - ``None``
      - Snapshot each physics step
-     - One scan period equals the physics timestep
+     - One scan period equals the rendering time step
    * - ``0.1``
      - ``None``
      - Snapshot every 0.1 s
@@ -139,7 +142,7 @@ A scan in progress is never published. In either mode Isaac Lab publishes one fr
 not return all intermediate frames or combine their points.
 
 Captures run on demand. Each capture submits one renderer step with the configured interval
-(``update_period`` or the physics timestep), rather than firing some rays on each intervening
+(``update_period`` or the rendering time step), rather than firing some rays on each intervening
 Python-loop iteration. Physics-step alignment and how often data is read determine the observed
 capture cadence; the configured renderer interval is not recomputed from a delayed read.
 

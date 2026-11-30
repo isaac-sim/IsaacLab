@@ -104,9 +104,11 @@ class OVRTXLidarCfg(LidarCfg):
     frame_rate: float | None = None
     """Renderer scan frequency in Hz. Defaults to None. A specified value must be finite and positive.
 
-    None derives the rate from :attr:`update_period`, or the physics time step when that period is zero,
-    so each capture spans one scan period. For example, ``update_period=0.1`` gives 10 Hz. Zero is not
-    an automatic-rate sentinel and is rejected.
+    None derives the rate from :attr:`update_period`, or the rendering time step when that period is zero,
+    so each capture spans one scan period. The rendering time step is ``sim.dt * sim.render_interval``,
+    one environment step when the render interval equals the decimation; otherwise, set
+    :attr:`update_period` to the environment step. For example,
+    ``update_period=0.1`` gives 10 Hz. Zero is not an automatic-rate sentinel and is rejected.
 
     With :attr:`instant_lidar` False, this rate sets the scan period. Each capture publishes the newest scan
     that ended during it, and the data keeps the previous scan when none ended. For example, 10 Hz with 0.05 s
