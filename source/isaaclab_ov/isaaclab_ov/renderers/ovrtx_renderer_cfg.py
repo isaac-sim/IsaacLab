@@ -16,6 +16,8 @@ import warp as wp
 
 from isaaclab.renderers import RenderBufferKind, RenderBufferSpec
 from isaaclab.renderers._rtx_renderer_cfg import (
+    _apply_minimal_shading_mode,
+    _apply_render_mode,
     _RtxMinimalShadingMode,
     _RtxRenderMode,
 )
@@ -25,6 +27,10 @@ from isaaclab.utils import configclass
 
 if TYPE_CHECKING:
     from .ovrtx_renderer import OVRTXBackend, OVRTXRenderer
+
+
+apply_render_mode = _apply_render_mode
+apply_minimal_shading_mode = _apply_minimal_shading_mode
 
 
 RtxRenderMode = _RtxRenderMode

@@ -16,7 +16,7 @@ from unittest.mock import MagicMock, call, patch
 import numpy as np
 import pytest
 import warp as wp
-from isaaclab_isaacsim.renderers import RtxMinimalShadingMode, RtxRenderMode
+from isaaclab_isaacsim.renderers import RtxMinimalShadingMode, RtxRenderMode, apply_minimal_shading_mode, apply_render_mode
 
 from isaaclab.renderers import RenderBufferKind, RenderBufferSpec
 from isaaclab.scene_data import SceneDataFormat
@@ -267,8 +267,8 @@ def test_simple_shading_configures_its_render_product(
     renderer = rtx_renderer.IsaacRtxRenderer.__new__(rtx_renderer.IsaacRtxRenderer)
     renderer.cfg = IsaacRtxRendererCfg()
     spec.cfg.render_settings = {"omni:rtx:quality": ("Int", 0)}
-    spec.cfg.render_settings["omni:rtx:rendermode"] = ("Token", configured_mode.value)
-    spec.cfg.render_settings["omni:rtx:minimal:mode"] = ("Int", shading_mode.value)
+    apply_render_mode(spec.cfg, configured_mode)
+    apply_minimal_shading_mode(spec.cfg, shading_mode)
 
     with (
         patch.object(rtx_renderer, "get_settings_manager", return_value=settings),

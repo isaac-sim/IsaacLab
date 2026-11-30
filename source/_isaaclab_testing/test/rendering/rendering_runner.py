@@ -21,6 +21,8 @@ from isaaclab_ov.renderers import (
     OVRTXRendererCfg,
     RtxMinimalShadingMode,
     RtxRenderMode,
+    apply_render_mode,
+    apply_minimal_shading_mode,
 )
 from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
 from newton import StateFlags
@@ -92,18 +94,12 @@ def run_rendering_case(
         scene.cfg.minimal_probe = scene.cfg.camera.copy()
         scene.cfg.minimal_probe.prim_path = "{ENV_REGEX_NS}/MinimalProbe"
         scene.cfg.minimal_probe.data_types = ["rgb"]
-        scene.cfg.minimal_probe.render_settings["omni:rtx:rendermode"] = ("Token", RtxRenderMode.MINIMAL.value)
-        scene.cfg.minimal_probe.render_settings["omni:rtx:minimal:mode"] = (
-            "Int",
-            RtxMinimalShadingMode.CONSTANT_DIFFUSE.value,
-        )
+        apply_render_mode(scene.cfg.minimal_probe, RtxRenderMode.MINIMAL)
+        apply_minimal_shading_mode(scene.cfg.minimal_probe, RtxMinimalShadingMode.CONSTANT_DIFFUSE)
         scene.cfg.color_probe = scene.cfg.camera.copy()
         scene.cfg.color_probe.prim_path = "{ENV_REGEX_NS}/ColorProbe"
         scene.cfg.color_probe.data_types = ["rgb"]
-        scene.cfg.color_probe.render_settings["omni:rtx:rendermode"] = (
-            "Token",
-            RtxRenderMode.REAL_TIME_PATH_TRACING.value,
-        )
+        apply_render_mode(scene.cfg.color_probe, RtxRenderMode.REAL_TIME_PATH_TRACING)
     with build_rendering_scene(
         scene.cfg,
         case.physics,

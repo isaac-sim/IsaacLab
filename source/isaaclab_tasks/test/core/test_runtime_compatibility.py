@@ -24,6 +24,8 @@ from isaaclab_ov.renderers import (
     OVRTXRendererCfg,
     RtxMinimalShadingMode,
     RtxRenderMode,
+    apply_minimal_shading_mode,
+    apply_render_mode,
 )
 from isaaclab_visualizers.kit import KitBackendCfg
 
@@ -312,8 +314,8 @@ def test_livestream_rtx_injects_kit_before_auto_rtx_resolution(monkeypatch: pyte
     """Livestreaming should make ``presets=newton_mjwarp,rtx`` choose Isaac RTX."""
     env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=newton_mjwarp,rtx"])
     camera_cfg = env_cfg.scene.tiled_camera
-    camera_cfg.render_settings["omni:rtx:rendermode"] = ("Token", RtxRenderMode.MINIMAL.value)
-    camera_cfg.render_settings["omni:rtx:minimal:mode"] = ("Int", RtxMinimalShadingMode.DIFFUSE_MDL.value)
+    apply_render_mode(camera_cfg, RtxRenderMode.MINIMAL)
+    apply_minimal_shading_mode(camera_cfg, RtxMinimalShadingMode.DIFFUSE_MDL)
     settings = camera_cfg.render_settings.copy()
     launcher_args = argparse.Namespace(livestream=2, visualizer=None)
     received = {}

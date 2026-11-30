@@ -13,7 +13,10 @@ configuration modules instead of depending on this module.
 from __future__ import annotations
 
 from enum import IntEnum, StrEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ..sensors.camera.camera_cfg import CameraCfg
 
 
 class _RtxRenderMode(StrEnum):
@@ -47,6 +50,36 @@ _RTX_RENDER_MODE_ATTR = "omni:rtx:rendermode"
 _RTX_MINIMAL_MODE_ATTR = "omni:rtx:minimal:mode"
 
 
+def _apply_render_mode(camera_cfg: CameraCfg, mode: _RtxRenderMode) -> None:
+    """Set a camera's RTX execution mode without changing its shared renderer.
+
+    Args:
+        camera_cfg: Camera whose render-product settings are updated in place.
+        mode: Execution mode. Simple-shading outputs override this selection.
+
+    Raises:
+        ValueError: If mode is not a RtxRenderMode member.
+    """
+    if not isinstance(mode, _RtxRenderMode):
+        raise ValueError("mode must be a RtxRenderMode member.")
+    camera_cfg.render_settings[_RTX_RENDER_MODE_ATTR] = ("Token", mode.value)
+
+
+def _apply_minimal_shading_mode(camera_cfg: CameraCfg, mode: _RtxMinimalShadingMode) -> None:
+    """Set a camera's Minimal shading level, leaving its execution mode unchanged.
+
+    Args:
+        camera_cfg: Camera whose render-product settings are updated in place.
+        mode: Shading level. Simple-shading outputs override this selection.
+
+    Raises:
+        ValueError: If mode is not a RtxMinimalShadingMode member.
+    """
+    if not isinstance(mode, _RtxMinimalShadingMode):
+        raise ValueError("mode must be a RtxMinimalShadingMode member.")
+    camera_cfg.render_settings[_RTX_MINIMAL_MODE_ATTR] = ("Int", int(mode))
+
+
 _SIMPLE_SHADING_MODES = {
     "simple_shading_constant_diffuse": _RtxMinimalShadingMode.CONSTANT_DIFFUSE,
     "simple_shading_diffuse_mdl": _RtxMinimalShadingMode.DIFFUSE_MDL,
@@ -75,8 +108,12 @@ def _resolve_rtx_render_mode(
         ValueError: If a setting is invalid, different shading outputs are requested, or the
             effective mode cannot produce a requested output.
     """
-    mode_type, mode_value = render_settings.get(_RTX_RENDER_MODE_ATTR, ("Token", _RtxRenderMode.REAL_TIME_PATH_TRACING))
-    shading_type, shading_value = render_settings.get(_RTX_MINIMAL_MODE_ATTR, ("Int", _RtxMinimalShadingMode.FULL_MDL))
+    mode_type, mode_value = render_settings.get(
+        _RTX_RENDER_MODE_ATTR, ("Token", _RtxRenderMode.REAL_TIME_PATH_TRACING)
+    )
+    shading_type, shading_value = render_settings.get(
+        _RTX_MINIMAL_MODE_ATTR, ("Int", _RtxMinimalShadingMode.FULL_MDL)
+    )
     if mode_type != "Token":
         raise ValueError(f"{_RTX_RENDER_MODE_ATTR} requires USD type 'Token'.")
     if shading_type != "Int":

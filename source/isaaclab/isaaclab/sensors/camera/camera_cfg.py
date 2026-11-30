@@ -127,7 +127,7 @@ class CameraCfg(SensorBaseCfg):
 
     The selected renderer defines the supported setting names, type names, and values.
     These settings apply to this camera without changing the shared renderer configuration.
-    See the renderer's documentation for supported settings and enum values.
+    See the renderer's documentation for supported settings and configuration helpers.
     """
 
     update_latest_camera_pose: bool = False

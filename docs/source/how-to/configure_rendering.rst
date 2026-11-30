@@ -129,7 +129,7 @@ RTX render modes
 Each camera selects the render mode and shading level for its render product through
 ``CameraCfg.render_settings``. Cameras that share a renderer can use different settings,
 and the Kit viewport keeps its own settings. Both ``isaaclab_ov.renderers`` and
-``isaaclab_isaacsim.renderers`` export the render mode and shading level enums.
+``isaaclab_isaacsim.renderers`` provide the helpers and enums used below.
 
 .. code-block:: python
 
@@ -137,19 +137,24 @@ and the Kit viewport keeps its own settings. Both ``isaaclab_ov.renderers`` and
        OVRTXRendererCfg,
        RtxMinimalShadingMode,
        RtxRenderMode,
+       apply_minimal_shading_mode,
+       apply_render_mode,
    )
 
    camera_cfg.renderer_cfg = OVRTXRendererCfg(enable_shadows=True)
    camera_cfg.data_types = ["rgb", "depth"]
-   camera_cfg.render_settings["omni:rtx:rendermode"] = ("Token", RtxRenderMode.MINIMAL.value)
-   camera_cfg.render_settings["omni:rtx:minimal:mode"] = ("Int", RtxMinimalShadingMode.DIFFUSE_MDL.value)
+   apply_render_mode(camera_cfg, RtxRenderMode.MINIMAL)
+   apply_minimal_shading_mode(camera_cfg, RtxMinimalShadingMode.DIFFUSE_MDL)
+
+The helpers update the camera's render settings in place and preserve unrelated attributes.
+They require enum members. Selecting a shading level leaves the render mode unchanged.
 
 The default render mode is ``RtxRenderMode.REAL_TIME_PATH_TRACING``. In Minimal mode,
 ``rgb`` returns the image produced by the selected shading level: ``CONSTANT_DIFFUSE`` uses
 constant diffuse shading, ``DIFFUSE_MDL`` evaluates textured diffuse materials, and ``FULL_MDL``
 evaluates full MDL materials (the default).
 
-Set the USD attributes ``omni:rtx:rendermode`` (USD ``Token``) and
+The helpers store native values under ``omni:rtx:rendermode`` (USD ``Token``) and
 ``omni:rtx:minimal:mode`` (USD ``Int``). Serialized configurations can supply these entries in
 ``render_settings`` directly. Both backends validate these attributes before creating a product.
 
