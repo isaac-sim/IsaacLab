@@ -9,6 +9,7 @@ import ast
 from pathlib import Path
 
 import pytest
+from isaaclab_newton.physics import MJWarpSolverCfg, SteelSolverCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.cloner import make_clone_plan, make_valid_clone_combinations
@@ -26,6 +27,13 @@ def test_bounded_combinations_do_not_expand_the_object_product():
     assert not (root / "tasks.yaml").exists() and not hasattr(catalog, "TASKS")
     assert not (root.parents[3] / "isaaclab/isaaclab/managers/heterogeneous_task_manager.py").exists()
     tree = ast.parse(Path(catalog.__file__).read_text())
+    assert not any(
+        isinstance(node, ast.Attribute)
+        and node.attr == "replace"
+        and isinstance(node.value, ast.Name)
+        and node.value.id.startswith("newton_")
+        for node in ast.walk(tree)
+    ), "Declare solver presets independently instead of deriving one solver preset from another"
     assert not any(isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) for node in ast.walk(tree)), (
         "The scene must be declared through config composition, without factories or post-init rewriting"
     )
@@ -38,6 +46,11 @@ def test_bounded_combinations_do_not_expand_the_object_product():
     )
     cfg, _ = resolve_task_config("IsaacContrib-TableTop-PickPlace-Franka", "", overrides=[])
     assert type(cfg) is catalog.TabletopPickPlaceEnvCfg
+    assert isinstance(cfg.sim.physics.solver_cfg, MJWarpSolverCfg)
+    steel_cfg, _ = resolve_task_config("IsaacContrib-TableTop-PickPlace-Franka", "", overrides=["physics=newton_steel"])
+    assert isinstance(steel_cfg.sim.physics.solver_cfg, SteelSolverCfg)
+    assert steel_cfg.sim.physics.collision_cfg == cfg.sim.physics.collision_cfg
+    assert steel_cfg.sim.physics.bvh_constructor_geometry == "sah"
     assert len(catalog.ASSET_CATALOG) == 100
     assert set(cfg.tasks) == {"put_in_container", "put_on_tray"}
     assert cfg.events.place_objects.params["object_count"] == catalog.OBJECT_COUNT
