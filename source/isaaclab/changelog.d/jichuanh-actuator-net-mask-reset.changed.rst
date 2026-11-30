@@ -4,7 +4,8 @@
   file may be an ONNX model, read as it is, or a TorchScript module, exported to ONNX when the actuator loads; the
   network must use operators that Warp-NN supports. ``network`` is now the Warp-NN runtime instead of the TorchScript
   module. One Warp kernel updates the joint history and writes the network input, and another scales the torque and
-  clips it to the DC motor limits, so a Warp graph alone can record the whole torque computation.
+  clips it to the DC motor limits, so a Warp graph alone can record the whole torque computation. The actuator is
+  now :attr:`~isaaclab.actuators.ActuatorBase.capturable`.
 * Changed the ray-caster drift resampling on reset to draw from per-environment Warp random states, so a reset
   recorded in a CUDA graph resamples the drift of the selected environments on every replay. The states are seeded
   from the environment seed when the sensor initializes and again by every

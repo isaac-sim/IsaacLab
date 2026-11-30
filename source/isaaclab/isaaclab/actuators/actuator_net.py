@@ -212,8 +212,6 @@ class ActuatorNetMLP(DCMotor):
     cfg: ActuatorNetMLPCfg
     """The configuration of the actuator model."""
 
-    capturable: ClassVar[bool] = False  # The histories are assigned anew at every step, which a graph cannot follow
-
     def __init__(self, cfg: ActuatorNetMLPCfg, *args, **kwargs):
         if cfg.network_file is None:
             raise ValueError("network_file must be provided for the Isaac Lab neural actuator model.")
