@@ -192,8 +192,8 @@ class OVRTXLidar(SensorBase):
                 raise RuntimeError(f"Could not find a lidar prim at {spawn_target!r}.")
 
         sim_ctx = sim_utils.SimulationContext.instance()
-        # Each capture steps the renderer by this interval.
-        frame_rate = _frame_rate(self.cfg, self.cfg.update_period or sim_ctx.get_physics_dt())
+        # Each capture steps the renderer by this interval. A lazy lidar is read once per rendered step.
+        frame_rate = _frame_rate(self.cfg, self.cfg.update_period or sim_ctx.get_rendering_dt())
         for prim in lidar_prims:
             prim.CreateAttribute("omni:sensor:frameRate", Sdf.ValueTypeNames.Double2).Set(frame_rate)
 

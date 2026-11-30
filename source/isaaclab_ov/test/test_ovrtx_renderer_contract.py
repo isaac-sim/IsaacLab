@@ -501,6 +501,17 @@ def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
     publish.assert_called_once_with(lidar, native.step.return_value, data)
 
 
+def test_lidar_without_update_period_steps_by_the_rendering_dt(monkeypatch):
+    """A lidar due every step is read once per rendered step, so it steps the renderer by the rendering dt."""
+    from isaaclab_ov.renderers import OVRTXLidarCfg
+
+    monkeypatch.setattr(SimulationContext.instance(), "get_rendering_dt", lambda: 1 / 60, raising=False)
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
+    cfg = OVRTXLidarCfg(prim_path="/Lidar", azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0])
+    lidar = renderer.create_lidar_render_data(cfg, [cfg.prim_path], 1)
+    assert lidar.sample_dt == 16_666_667 / 1e9
+
+
 def test_scanned_lidar_keeps_the_previous_scan_until_the_scan_ends(monkeypatch):
     """A 10 Hz scan read every 0.05 s copies nothing on the first capture and the finished scan on the second."""
     from isaaclab_ov.renderers import OVRTXLidarCfg

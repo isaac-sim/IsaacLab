@@ -871,7 +871,7 @@ class OVRTXRenderer(BaseRenderer):
 
         scope = f"RenderLidar_{self.scene.next_camera_id}"
         update_period = float(cfg.update_period)
-        scan_ns, step_ns = lidar_scan_and_step_ns(cfg, update_period or self._sim.get_physics_dt())
+        scan_ns, step_ns = lidar_scan_and_step_ns(cfg, update_period or self._sim.get_rendering_dt())
         render_data = OVRTXLidarRenderData(scope, step_ns / 1e9, lidar_paths, 0 if cfg.instant_lidar else scan_ns)
         product_path = render_data.render_product_path
 
