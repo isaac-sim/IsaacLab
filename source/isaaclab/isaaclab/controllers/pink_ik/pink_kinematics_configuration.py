@@ -83,11 +83,10 @@ class PinkKinematicsConfiguration(Configuration):
         # Each joint position fills one entry of q and each joint velocity one entry of v, so every joint, controlled
         # or not, must have nq == nv == 1. A continuous joint is one DoF (nv == 1) but Pinocchio stores it as
         # (cos, sin) (nq == 2), so it cannot be updated from a joint position and is rejected here.
-        model = self.full_model
         unsupported = [
-            f"{model.names[i]} (nq={model.nqs[i]}, nv={model.nvs[i]})"
-            for i in range(1, model.njoints)
-            if model.nqs[i] != 1 or model.nvs[i] != 1
+            f"{self.full_model.names[i]} (nq={self.full_model.nqs[i]}, nv={self.full_model.nvs[i]})"
+            for i in range(1, self.full_model.njoints)
+            if self.full_model.nqs[i] != 1 or self.full_model.nvs[i] != 1
         ]
         if unsupported:
             raise ValueError(

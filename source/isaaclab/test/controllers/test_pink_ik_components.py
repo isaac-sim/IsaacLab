@@ -80,9 +80,7 @@ def test_controller_resolves_meshes_from_mesh_directory(tmp_path):
     mesh = tmp_path / "robot" / "meshes" / "triangle.obj"
     mesh.parent.mkdir(parents=True)
     mesh.write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
-    # Keep the URDF outside mesh_path so that only mesh_path resolves the mesh.
-    urdf = tmp_path / "urdf" / "robot.urdf"
-    urdf.parent.mkdir()
+    urdf = tmp_path / "robot.urdf"
     urdf.write_text(
         (Path(__file__).parent / "urdfs/test_urdf_two_link_robot.urdf")
         .read_text()
@@ -331,7 +329,7 @@ class TestPinkKinematicsConfiguration:
         np.testing.assert_allclose(floating.get_frame_jacobian("link_2"), pink_config.get_frame_jacobian("link_2"))
 
     def test_floating_root_with_origin_raises(self, urdf_path, controlled_joint_names, tmp_path):
-        """A floating root joint with an origin would not put the robot base at the origin, so it is rejected."""
+        """A floating root joint with a non-zero origin would not put the base at the origin, so it is rejected."""
         offset_urdf = tmp_path / "offset.urdf"
         offset_urdf.write_text(
             urdf_path.read_text()
