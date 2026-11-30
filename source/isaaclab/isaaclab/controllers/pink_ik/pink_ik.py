@@ -99,7 +99,7 @@ class PinkIKController:
                 )
             else:
                 urdf_path = retrieve_file_path(cfg.urdf_path) if cfg.urdf_path else cfg.urdf_path
-                # A package directory that Pinocchio searches itself; retrieve_file_path only resolves files.
+                # mesh_path is a directory; retrieve_file_path resolves single files and raises FileNotFoundError.
                 mesh_path = cfg.mesh_path
 
             if urdf_path is None:
