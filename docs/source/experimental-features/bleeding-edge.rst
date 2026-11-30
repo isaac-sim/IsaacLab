@@ -1,9 +1,31 @@
-Welcome to the bleeding edge!
-=============================
+Experimental Features
+=====================
 
 Experimental features let the community try new capabilities and provide feedback
 before they become part of the core packages. Expect APIs and behavior to change
 as these features develop.
+
+Feature Guides
+--------------
+
+These guides cover experimental capabilities across Isaac Lab, including training workflows,
+environment runtimes, and sensors. They are not limited to the ``isaaclab_contrib`` package.
+
+.. toctree::
+   :maxdepth: 1
+   :titlesonly:
+
+   model_based
+   mdp2
+   /source/concepts/warp_environments
+   ray
+   visuo_tactile_sensor
+   foveated_camera
+   rlinf_vla_posttraining
+   /source/features/imitation-learning/index
+
+The Warp environments guide documents the deprecated ``--frontend warp`` workflow;
+:doc:`mdp2` is its replacement.
 
 The ``isaaclab_contrib`` Package
 ---------------------------------
@@ -25,8 +47,8 @@ only the dependencies needed for the features you use:
    # matching root extra. --inexact keeps the existing environment untouched.
    uv sync --inexact --extra rlinf
 
-Current Contributions
----------------------
+Contrib Features
+----------------
 
 The following features are currently available in ``isaaclab_contrib``:
 
