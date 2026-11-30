@@ -163,3 +163,6 @@ def test_pink_ik_controller_loads_floating_base_usd(tmp_path):
     controller = PinkIKController(cfg, ArticulationCfg(), "cpu", [0])
 
     assert controller.pink_configuration.all_joint_names_pinocchio_order == ["hinge"]
+    # The export keeps its floating root for other consumers of the conversion output.
+    export_joints = ET.parse(tmp_path / "urdf" / "floating.urdf").iter("joint")
+    assert "floating" in {joint.get("type") for joint in export_joints}
