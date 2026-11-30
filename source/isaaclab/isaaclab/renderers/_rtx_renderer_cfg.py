@@ -62,7 +62,7 @@ def _apply_render_mode(camera_cfg: CameraCfg, mode: _RtxRenderMode) -> None:
     """
     if not isinstance(mode, _RtxRenderMode):
         raise ValueError("mode must be a RtxRenderMode member.")
-    camera_cfg.render_settings = {**camera_cfg.render_settings, _RTX_RENDER_MODE_ATTR: ("Token", mode.value)}
+    camera_cfg.render_settings[_RTX_RENDER_MODE_ATTR] = ("Token", mode.value)
 
 
 def _apply_minimal_shading_mode(camera_cfg: CameraCfg, mode: _RtxMinimalShadingMode) -> None:
@@ -77,7 +77,7 @@ def _apply_minimal_shading_mode(camera_cfg: CameraCfg, mode: _RtxMinimalShadingM
     """
     if not isinstance(mode, _RtxMinimalShadingMode):
         raise ValueError("mode must be a RtxMinimalShadingMode member.")
-    camera_cfg.render_settings = {**camera_cfg.render_settings, _RTX_MINIMAL_MODE_ATTR: ("Int", int(mode))}
+    camera_cfg.render_settings[_RTX_MINIMAL_MODE_ATTR] = ("Int", int(mode))
 
 
 _SIMPLE_SHADING_MODES = {
