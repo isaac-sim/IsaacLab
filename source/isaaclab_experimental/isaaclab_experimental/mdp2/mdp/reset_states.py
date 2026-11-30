@@ -23,6 +23,7 @@ the reset states of a use, to inspect, pin, or save them.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
@@ -133,10 +134,13 @@ class StateGenerator:
         return ~self.transition.terminated.torch
 
     def field(self, selector: Any) -> torch.Tensor:
-        """Return the proposed values of a field of the MDP, such as a command that the generator samples."""
-        if selector not in self.state.arrays:
-            raise ValueError(f"The generator task must define '{selector}', which the event restores.")
-        return self.state.arrays[selector].torch
+        """Return the proposed values of a field of the MDP, such as a command that the generator samples. A command
+        of a subtask, such as ``commands.pick.goal``, is the generator's command of the same name, ``commands.goal``."""
+        local = dataclasses.replace(selector, field=selector.field.rpartition(".")[2])
+        for key in (selector, local):
+            if key in self.state.arrays:
+                return self.state.arrays[key].torch
+        raise ValueError(f"The generator task must define '{local}', which the event restores.")
 
 
 @dataclass

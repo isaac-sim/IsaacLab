@@ -519,11 +519,19 @@ def build_restoring_a_command(scene: Scene, backend: str, **params) -> tuple[mdp
 def test_restored_commands_stand_over_the_resample_and_the_scene_restores_in_order():
     """The scene restores before the later reset events and the commands that read it; the restored command stands."""
     states = {"joint_pos": torch.tensor([[0.25]], device=DEVICE), "goal": torch.tensor([0.5], device=DEVICE)}
-    for backend in ("torch", "warp"):
+    for backend, capture in (("torch", False), ("warp", False), ("warp", True)):
+        if capture and not DEVICE.startswith("cuda"):
+            continue
         scene = Scene(num_worlds=3)
         task_mdp, state, _ = build_restoring_a_command(scene, backend, source=mdp.FromTensors(states), shared=True)
         joint_pos(scene).fill_(9.0)  # the end of the previous episode
-        reset(task_mdp, state, [True, False, True])
+        mask = [True, False, True]
+        if capture:
+            masks = ProxyArray(wp.array(mask, dtype=wp.bool, device=DEVICE))
+            actions = ProxyArray(wp.zeros((3, 0), dtype=wp.float32, device=DEVICE))
+            mdp2.CapturedMDP(task_mdp, state, task_mdp.transition(), actions, masks).reset()
+        else:
+            reset(task_mdp, state, mask)
         assert joint_pos(scene).tolist() == [0.25, 9.0, 0.25], backend
         assert scene.data("object", "root_link_pose_w").torch[:, 0].tolist() == [0.25, 0.0, 0.25], backend
         assert state.arrays[mdp2.commands.follow].torch.tolist() == [0.25, 0.0, 0.25], backend
@@ -569,3 +577,90 @@ _GOAL_GENERATOR = mdp2.TaskCfg(
     events={"draw": mdp2.Event(draw, outputs=outputs)},
     terminations=RESET_STATE_GENERATOR.terminations,
 )
+
+
+@wp.func
+def _never(world: int, joint_pos: wp.array2d(dtype=float)) -> float:
+    return 0.0
+
+
+never = mdp2.Term(torch=lambda joint_pos: torch.zeros_like(joint_pos[:, 0]), warp=_never)
+
+
+def test_stored_goals_restore_in_subtasks_and_when_their_task_starts():
+    """A subtask's event restores the subtask's goal from the generator's goal, at resets and, as a start event, when
+    the subtask starts mid-episode."""
+
+    def restore(mode: mdp2.EventMode) -> mdp2.Event:
+        return mdp2.Event(
+            mdp.reset_to_states,
+            outputs={"joint_pos": robot.joint_pos, "goal": mdp2.commands.goal},
+            params={"source": mdp.FromTask(_GOAL_GENERATOR, num_states=3)},
+            mode=mode,
+        )
+
+    commands = {"goal": mdp2.Command(sample_goal)}
+    picks = mdp2.compose(pick=mdp2.TaskCfg(commands=commands, events={"reset": restore(mdp2.EventMode.RESET)}))
+    # The second task starts when the joint is positive, and restores its goal as it starts.
+    second = mdp2.TaskCfg(
+        commands=commands, events={"reset": restore(mdp2.EventMode.START)}, done=mdp2.quantities.never
+    )
+    quantities = {
+        "positive": mdp2.Quantity(positive, inputs={"joint_pos": robot.joint_pos}),
+        "never": mdp2.Quantity(never, inputs={"joint_pos": robot.joint_pos}),
+    }
+    sequence = mdp2.compose(
+        mdp2.TaskCfg(quantities=quantities),
+        mdp2.sequence(first=mdp2.TaskCfg(done=mdp2.quantities.positive), second=second),
+    )
+    for backend in ("torch", "warp"):
+        for task, path in ((picks, "pick"), (sequence, "second")):
+            scene = Scene(num_worlds=4)
+            builder = mdp2.MDPBuilder(scene.schema)
+            builder.add_task(task)
+            task_mdp = builder.finalize(device=DEVICE, backend=backend)
+            state = task_mdp.state(scene, seed=3)
+            mdp2.startup(task_mdp, state)
+            reset_states = mdp.get_reset_states(state, f"events.{path}.reset")
+            reset(task_mdp, state, [True] * 4)
+            if path == "second":
+                joint_pos(scene).fill_(0.75)
+                mdp2.evaluate(task_mdp, state, task_mdp.transition())
+            assert (reset_states.started_from >= 0).all(), (backend, path)
+            restored = reset_states.states["goal"][torch.arange(4), reset_states.started_from]
+            goal = mdp2.FieldSelector("commands", f"{path}.goal", scene=False)
+            assert torch.equal(state.arrays[goal].torch, restored), (backend, path)
+
+
+def test_episodes_that_restore_a_goal_are_credited_with_their_progress():
+    """The outcome is read before the progress of the ended episode restarts, also when a goal is restored."""
+    states = {
+        "joint_pos": torch.tensor([[0.5], [-0.5]], device=DEVICE),
+        "goal": torch.tensor([1.5, 1.5], device=DEVICE),
+    }
+    sampler = ResetStateSamplerCfg(history_length=8, scores=[BetaSamplingScoreCfg(target=1.0)])
+    event = mdp2.Event(
+        mdp.reset_to_states,
+        inputs={"succeeded": mdp2.progress.done, **ENDED},
+        outputs={"joint_pos": robot.joint_pos, "goal": mdp2.commands.goal},
+        params={"source": mdp.FromTensors(states), "shared": True, "sampler": sampler},
+    )
+    task = mdp2.TaskCfg(
+        commands={"goal": mdp2.Command(sample_goal)},
+        quantities={"success": mdp2.Quantity(positive, inputs={"joint_pos": robot.joint_pos})},
+        terminations={"end": mdp2.Termination(always, inputs={"joint_pos": robot.joint_pos}, time_out=True)},
+        events={"reset": event},
+        done=mdp2.quantities.success,
+    )
+    for backend in ("torch", "warp"):
+        scene = Scene(num_worlds=16)
+        builder = mdp2.MDPBuilder(scene.schema)
+        builder.add_task(task)
+        task_mdp = builder.finalize(device=DEVICE, backend=backend)
+        state, transition = task_mdp.state(scene, seed=3), task_mdp.transition()
+        mdp2.startup(task_mdp, state)
+        for _ in range(6):
+            reset(task_mdp, state, [True] * 16)
+            mdp2.evaluate(task_mdp, state, transition)
+        success_rate = mdp.get_reset_states(state).success_rate.cpu().numpy()
+        np.testing.assert_allclose(success_rate, [1.0, 0.0], err_msg=backend)
