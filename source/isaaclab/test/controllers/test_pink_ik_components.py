@@ -274,25 +274,6 @@ class TestPinkKinematicsConfiguration:
         # Transforms should be different
         assert not np.allclose(transform_1.homogeneous, transform_2.homogeneous)
 
-    def test_floating_root_matches_fixed_base(self, urdf_path, pink_config, controlled_joint_names, tmp_path):
-        """A floating root joint, as the USD exporter writes for floating-base robots, yields the fixed-base model."""
-        floating_urdf = tmp_path / "floating.urdf"
-        floating_urdf.write_text(
-            urdf_path.read_text().replace('name="universe" type="fixed"', 'name="floating_base" type="floating"')
-        )
-        floating = PinkKinematicsConfiguration(
-            urdf_path=str(floating_urdf), controlled_joint_names=controlled_joint_names
-        )
-        assert floating.all_joint_names_pinocchio_order == pink_config.all_joint_names_pinocchio_order
-
-        q = np.array([0.3, -0.7])
-        floating.update(q)
-        pink_config.update(q)
-        np.testing.assert_allclose(
-            floating.get_transform_frame_to_world("link_2").homogeneous,
-            pink_config.get_transform_frame_to_world("link_2").homogeneous,
-        )
-
     def test_error_handling_invalid_urdf(self, mesh_path, controlled_joint_names):
         """Test error handling with invalid URDF path."""
         with pytest.raises(Exception):  # Should raise some exception for invalid URDF

@@ -67,9 +67,17 @@ def convert_usd_to_urdf(usd_path: str, output_path: str, force_conversion: bool 
 
 
 def _sanitize_urdf_for_pinocchio(urdf_path: str) -> None:
-    """Fill Pinocchio-required non-kinematic joint-limit fields in exported URDFs."""
+    """Adapt an exported URDF for Pinocchio.
+
+    Fills the non-kinematic joint-limit fields Pinocchio requires, and fixes the exporter's floating root joint:
+    Pink IK works in the robot base frame, so the base is fixed to the world as in a fixed-base export.
+    """
     tree = ET.parse(urdf_path)
     changed = False
+    for joint in tree.iter("joint"):
+        if joint.get("type") == "floating":
+            joint.set("type", "fixed")
+            changed = True
     for limit in tree.iter("limit"):
         for attr in ("effort", "velocity"):
             if limit.get(attr) in {None, "inf", "+inf", "-inf"}:

@@ -70,9 +70,11 @@ def test_convert_usd_to_urdf_uses_isaacsim_exporter(monkeypatch, tmp_path):
             converter_args.update(kwargs)
 
         def convert(self, output_path):
+            # The exporter roots a floating-base articulation at a world link through a floating joint.
             with open(output_path, "w") as file:
                 file.write(
-                    '<robot><joint name="j" type="revolute">'
+                    '<robot><link name="world"/><joint name="floating_base" type="floating">'
+                    '<parent link="world"/><child link="base"/></joint><joint name="j" type="revolute">'
                     '<limit lower="-inf" upper="inf" velocity="inf"/></joint></robot>'
                 )
 
@@ -90,7 +92,10 @@ def test_convert_usd_to_urdf_uses_isaacsim_exporter(monkeypatch, tmp_path):
         "visualize_collision_meshes": False,
     }
     assert (urdf_path, mesh_path) == (str(tmp_path / "urdf" / "gr1.urdf"), str(tmp_path / "meshes"))
-    limit = ET.parse(urdf_path).find("joint/limit")
+    urdf = ET.parse(urdf_path)
+    # Pink IK targets are in the robot base frame, so the floating root is fixed to the world.
+    assert urdf.find("joint[@name='floating_base']").attrib["type"] == "fixed"
+    limit = urdf.find("joint/limit")
     assert limit.attrib["lower"] == "-inf"
     assert limit.attrib["upper"] == "inf"
     assert limit.attrib["effort"] == "0."
