@@ -69,6 +69,23 @@ rollouts. Override individual options on the command line, for example:
      <source src="https://github.com/Double7sBurger/IsaacLab/releases/download/g1-visual-locomotion-media/G1_Reference_vs_Real_3motions.mp4" type="video/mp4">
    </video>
 
+Platform and resources
+----------------------
+
+The commands below use Bash on Linux and should be run from the Isaac Lab
+repository root in the same shell. Multi-GPU training requires Linux and NCCL;
+Windows is not supported for multi-GPU training (see :doc:`/source/features/multi_gpu`).
+The startup check below was validated on Linux x86_64 with one NVIDIA RTX PRO
+5000 Blackwell GPU (48 GB VRAM); this is a tested configuration, not a minimum.
+SuperMimic-specific validation on Windows 11 and DGX Spark has not been completed.
+
+Start with the 16-environment startup check below. The 4096-environment,
+40,000-iteration examples are training budgets, not minimum hardware requirements
+or a guarantee of convergence. GPU memory and runtime depend on the reference set,
+learner batch sizes and hardware; reduce ``--num_envs`` and learner batch sizes if
+needed. A reference runtime and peak-memory measurement for this full budget are
+not yet available.
+
 Inputs
 ------
 
@@ -76,17 +93,33 @@ Inputs
 * A motion file or directory of clips in CSV, NPY, or NPZ format.
 * The source frame rate and, for CSV files, the column mapping described below.
 
-Download the dataset from its provider and follow its access and license terms:
+The official `G1 USD <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/Robots/Unitree/G1/g1_29dof.usd>`_
+is available on the Isaac asset server. The task selects ``Physics=SimplifiedPhysX``
+and ``left_hand=right_hand=None`` for a floating-base robot with 29 actuated joints.
+Use its URL directly; Isaac Lab downloads the USD and its dependencies, so no URDF
+conversion is needed for this asset. Set the following paths once for the examples:
+
+.. code-block:: bash
+
+   ISAACLAB_ASSET_URL="https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab"
+   G1_USD_URL="${ISAACLAB_ASSET_URL}/Robots/Unitree/G1/g1_29dof.usd"
+   HIPHOP_URL="${ISAACLAB_ASSET_URL}/PretrainedCheckpoints/model_based/assets/hiphop.npz"
+   DANCE_CHECKPOINT_URL="${ISAACLAB_ASSET_URL}/PretrainedCheckpoints/rsl_rl/Isaac-Motion-Tracking-GenCoord-G1_newtonmjwarp_none_model_based.pt"
+
+Download additional datasets from their providers and follow their access and license terms:
 
 * `LAFAN1 Retargeting Dataset
   <https://huggingface.co/datasets/lvhaidong/LAFAN1_Retargeting_Dataset/tree/ce1572906efe6157840e8474d5a0d7aa87481e74>`_:
-  download ``g1/`` and ``robot_description/g1/``, including meshes.
+  download ``g1/`` for the reference motions. ``robot_description/g1/`` contains
+  the source robot description if you need to import a custom asset.
 * `BONES-SEED <https://huggingface.co/datasets/bones-studio/seed>`_:
   request access with your own account, then download and extract ``g1.tar.gz``.
 
-Training reads your local data without modifying it. If your robot description
-is in URDF format, follow :doc:`/source/how-to/import_new_asset` to import a
-floating-base USD asset.
+Training reads your local data without modifying it. For a custom robot description,
+follow :doc:`/source/how-to/import_new_asset` and preserve the floating base and the
+29 actuated joints. Headerless CSV/NPY and unnamed NPZ joint arrays must match the
+loaded articulation's joint order; use named columns or named NPZ channels when
+reordering is needed.
 
 Motion formats
 --------------
@@ -121,7 +154,7 @@ For BONES-SEED CSV clips:
        --agent rsl_rl_supermimic_cfg_entry_point presets=state_obs \
        --num_envs 4096 --max_iterations 40000 \
        env.commands.motion.motion_file=/data/bones-seed/g1 \
-       env.scene.robot.spawn.usd_path=/data/robots/g1/g1.usda \
+       "env.scene.robot.spawn.usd_path=${G1_USD_URL}" \
        env.commands.motion.source_fps=120 \
        env.commands.motion.csv.header=true \
        'env.commands.motion.csv.root_position=["root_translateX","root_translateY","root_translateZ"]' \
@@ -149,6 +182,25 @@ CSV settings.
 Train
 -----
 
+First check motion loading, simulation startup and checkpoint writing with the
+published reference clip:
+
+.. code-block:: bash
+
+   uv run --frozen isaaclab train --rl_library rsl_rl \
+       --task Isaac-Motion-Tracking-G1 \
+       --agent rsl_rl_supermimic_cfg_entry_point presets=state_obs \
+       --num_envs 16 --max_iterations 30 \
+       "env.commands.motion.motion_file=${HIPHOP_URL}" \
+       "env.scene.robot.spawn.usd_path=${G1_USD_URL}"
+
+This short check should finish all 30 iterations without errors and write a run
+folder. It checks startup, not learning quality: at this environment count, the
+default learner schedule may not perform an optimizer update within 30 iterations.
+For longer training, check that learning updates advance, reported losses and
+rewards remain finite, and throughput is nonzero. Reward values depend on the
+reference motions; there is no single reward threshold for this startup check.
+
 For LAFAN1 motions sampled at 30 Hz:
 
 .. code-block:: bash
@@ -158,7 +210,7 @@ For LAFAN1 motions sampled at 30 Hz:
        --agent rsl_rl_supermimic_cfg_entry_point presets=state_obs \
        --num_envs 4096 --max_iterations 40000 \
        env.commands.motion.motion_file=/data/lafan1_download/g1 \
-       env.scene.robot.spawn.usd_path=/data/robots/g1/g1.usda \
+       "env.scene.robot.spawn.usd_path=${G1_USD_URL}" \
        env.commands.motion.source_fps=30
 
 Training writes checkpoints, TensorBoard metrics and the resolved configurations to
@@ -189,7 +241,7 @@ Use ``train_multigpu`` with environment and learner batch sizes specified
        --task Isaac-Motion-Tracking-G1 \
        --agent rsl_rl_supermimic_cfg_entry_point presets=state_obs --num_envs 2048 \
        env.commands.motion.motion_file=/path/to/motions \
-       env.scene.robot.spawn.usd_path=/path/to/g1.usd \
+       "env.scene.robot.spawn.usd_path=${G1_USD_URL}" \
        agent.algorithm.world_model_cfg.batch_size=1024 agent.algorithm.policy_batch_size=2048
 
 Each GPU samples the reference set in its own environments and stores local replay data.
@@ -209,7 +261,7 @@ Play a checkpoint using the same task, agent preset and motion inputs as trainin
        --checkpoint /path/to/run/model_39999.pt \
        --num_envs 1 --visualizer newton_gl --real-time \
        env.commands.motion.motion_file=/data/lafan1_download/g1 \
-       env.scene.robot.spawn.usd_path=/data/robots/g1/g1.usda \
+       "env.scene.robot.spawn.usd_path=${G1_USD_URL}" \
        env.commands.motion.source_fps=30
 
 To record 30 seconds, add ``--video newton_gl --video_length 1500`` and use
@@ -220,15 +272,22 @@ Pretrained dance sample
 -----------------------
 
 The pretrained dance sample uses the BONES-SEED
-``dance_hiphop_box_step_R_fast_001__A318_M`` motion. Given the sample checkpoint,
-reference file, and matching USD asset, run:
+``dance_hiphop_box_step_R_fast_001__A318_M`` motion. Download the
+`checkpoint <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/PretrainedCheckpoints/rsl_rl/Isaac-Motion-Tracking-GenCoord-G1_newtonmjwarp_none_model_based.pt>`_,
+`hiphop.npz reference <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/PretrainedCheckpoints/model_based/assets/hiphop.npz>`_
+and the G1 USD linked above, or pass their URLs directly as shown below. This sample
+requires the ``model_based.pt`` checkpoint; the PPO motion-tracking checkpoint is
+not interchangeable with it.
+
+Using the variables from Inputs, run:
 
 .. code-block:: bash
 
    uv run --frozen isaaclab play --rl_library rsl_rl \
-       --checkpoint /path/to/dance/checkpoint.pt \
-       --motion_dir /path/to/dance/motion.npz \
-       --asset_path /path/to/dance/g1.usd \
+       --task Isaac-Motion-Tracking-GenCoord-G1 \
+       --checkpoint "${DANCE_CHECKPOINT_URL}" \
+       --motion_dir "${HIPHOP_URL}" \
+       --asset_path "${G1_USD_URL}" \
        --num_envs 1 --visualizer newton_gl --real-time
 
 The reference lasts 7.5 seconds and restarts at clip boundaries. The sample
@@ -246,6 +305,7 @@ Export a trained policy using its task, agent and motion settings:
        --agent rsl_rl_supermimic_cfg_entry_point presets=state_obs \
        --checkpoint /path/to/run/model_39999.pt \
        env.commands.motion.motion_file=/path/to/motion.npz \
+       "env.scene.robot.spawn.usd_path=${G1_USD_URL}" \
        --export_save_path exported
 
 Export the pretrained dance checkpoint and one reference clip to a LEAPP bundle:
@@ -254,8 +314,9 @@ Export the pretrained dance checkpoint and one reference clip to a LEAPP bundle:
 
    uv run --extra leapp isaaclab leapp export \
        --task Isaac-Motion-Tracking-GenCoord-G1 --rl_library rsl_rl \
-       --checkpoint /path/to/dance/checkpoint.pt \
-       --motion_dir /path/to/dance/hiphop.npz --export_save_path exported
+       --checkpoint "${DANCE_CHECKPOINT_URL}" \
+       --motion_dir "${HIPHOP_URL}" --asset_path "${G1_USD_URL}" \
+       --export_save_path exported
 
 Pass a local checkpoint path or URL and select one reference clip. For a newly
 trained policy, set ``env.commands.motion.motion_file``; for the dance sample,
