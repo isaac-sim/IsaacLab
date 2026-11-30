@@ -88,7 +88,6 @@ Inputs
 The official `G1 USD <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/Robots/Unitree/G1/g1_29dof.usd>`_
 is configured by ``Isaac-Motion-Tracking-G1`` and downloaded automatically.
 The task selects ``Physics=SimplifiedPhysX`` and ``left_hand=right_hand=None``.
-The training and playback commands use this default asset.
 
 Download your training dataset from its provider and follow its access and license terms:
 
@@ -220,9 +219,8 @@ Outputs are saved under ``logs/rsl_rl/g1_motion_tracking/<timestamp>``:
 
 Checkpoints are saved every 1,000 iterations (``agent.save_interval=1000``) and
 when training finishes. For a new run, ``model_0.pt`` is the first checkpoint;
-``--max_iterations 30`` also saves ``model_29.pt``, and 40,000 iterations end with
-``model_39999.pt``. Use the final checkpoint for playback or export. To change the
-save interval, add, for example, ``agent.save_interval=100``.
+``--max_iterations 30`` also saves ``model_29.pt``. Use the final checkpoint for
+playback or export. To change the save interval, add ``agent.save_interval=100``.
 
 One iteration advances every environment by one control step. For example,
 40,000 iterations with 4096 environments collect 163,840,000 transitions.
@@ -275,8 +273,6 @@ The pretrained dance sample uses the BONES-SEED
 and the G1 USD linked above, or pass their URLs directly as shown below. This sample
 requires the ``model_based.pt`` checkpoint; the PPO motion-tracking checkpoint is
 not interchangeable with it.
-
-Set the sample paths and play the checkpoint:
 
 .. code-block:: bash
 
