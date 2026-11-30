@@ -67,17 +67,9 @@ def convert_usd_to_urdf(usd_path: str, output_path: str, force_conversion: bool 
 
 
 def _sanitize_urdf_for_pinocchio(urdf_path: str) -> None:
-    """Adapt an exported URDF for Pinocchio.
-
-    Fills the non-kinematic joint-limit fields Pinocchio requires, and fixes the exporter's floating root joint:
-    Pink IK works in the robot base frame, so the base is fixed to the world as in a fixed-base export.
-    """
+    """Fill Pinocchio-required non-kinematic joint-limit fields in exported URDFs."""
     tree = ET.parse(urdf_path)
     changed = False
-    for joint in tree.iter("joint"):
-        if joint.get("type") == "floating":
-            joint.set("type", "fixed")
-            changed = True
     for limit in tree.iter("limit"):
         for attr in ("effort", "velocity"):
             if limit.get(attr) in {None, "inf", "+inf", "-inf"}:
@@ -133,6 +125,23 @@ def change_revolute_to_fixed_regex(urdf_path: str, fixed_joints: list[str], verb
     # convert the revolute joints that match any of the fixed joint patterns
     matched_joints = [joint for joint in revolute_joints if any(re.match(pattern, joint) for pattern in fixed_joints)]
     change_revolute_to_fixed(urdf_path, matched_joints, verbose)
+
+
+def change_floating_to_fixed(urdf_path: str):
+    """Change floating joints to fixed joints in a URDF file.
+
+    The Isaac Sim URDF exporter roots a floating-base articulation at a ``world`` link through a floating joint.
+    Fixing that joint keeps the robot base at the world origin, as in a fixed-base export.
+
+    Args:
+        urdf_path: Path to the URDF file to modify.
+    """
+    tree = ET.parse(urdf_path)
+    floating_joints = [joint for joint in tree.iter("joint") if joint.get("type") == "floating"]
+    for joint in floating_joints:
+        joint.set("type", "fixed")
+    if floating_joints:
+        tree.write(urdf_path, encoding="unicode")
 
 
 def _isaac_path() -> str | None:

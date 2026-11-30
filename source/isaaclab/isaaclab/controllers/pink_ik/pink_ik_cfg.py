@@ -41,7 +41,7 @@ class PinkIKControllerCfg:
 
     mesh_path: str | None = None
     """Local directory that Pinocchio's ``robot_wrapper.BuildFromURDF`` searches for the URDF's ``package://``
-    and relative mesh references.
+    and relative mesh references. Only used with ``urdf_path``; the ``usd_path`` conversion provides its own.
     """
 
     num_hand_joints: int = 0

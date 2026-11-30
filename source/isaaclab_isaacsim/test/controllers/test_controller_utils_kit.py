@@ -70,11 +70,9 @@ def test_convert_usd_to_urdf_uses_isaacsim_exporter(monkeypatch, tmp_path):
             converter_args.update(kwargs)
 
         def convert(self, output_path):
-            # The exporter roots a floating-base articulation at a world link through a floating joint.
             with open(output_path, "w") as file:
                 file.write(
-                    '<robot><link name="world"/><joint name="floating_base" type="floating">'
-                    '<parent link="world"/><child link="base"/></joint><joint name="j" type="revolute">'
+                    '<robot><joint name="j" type="revolute">'
                     '<limit lower="-inf" upper="inf" velocity="inf"/></joint></robot>'
                 )
 
@@ -92,10 +90,7 @@ def test_convert_usd_to_urdf_uses_isaacsim_exporter(monkeypatch, tmp_path):
         "visualize_collision_meshes": False,
     }
     assert (urdf_path, mesh_path) == (str(tmp_path / "urdf" / "gr1.urdf"), str(tmp_path / "meshes"))
-    urdf = ET.parse(urdf_path)
-    # Pink IK targets are in the robot base frame, so the floating root is fixed to the world.
-    assert urdf.find("joint[@name='floating_base']").attrib["type"] == "fixed"
-    limit = urdf.find("joint/limit")
+    limit = ET.parse(urdf_path).find("joint/limit")
     assert limit.attrib["lower"] == "-inf"
     assert limit.attrib["upper"] == "inf"
     assert limit.attrib["effort"] == "0."
@@ -128,3 +123,38 @@ def test_franka_rmpflow_config_resolves_motion_generation_path():
     assert os.path.isabs(resolved_path)
     assert os.path.exists(resolved_path)
     assert not extension_manager.is_extension_enabled("isaacsim.robot_motion.motion_generation")
+
+
+def test_pink_ik_controller_loads_floating_base_usd(tmp_path):
+    """Test that Pink IK loads a floating-base USD with only its articulation joints."""
+    from pxr import Gf, Usd, UsdGeom, UsdPhysics
+
+    from isaaclab.assets import ArticulationCfg
+    from isaaclab.controllers.pink_ik import PinkIKController, PinkIKControllerCfg
+
+    usd_path = str(tmp_path / "floating.usda")
+    stage = Usd.Stage.CreateNew(usd_path)
+    stage.SetDefaultPrim(UsdGeom.Xform.Define(stage, "/Robot").GetPrim())
+    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
+    for name in ("base", "tip"):
+        prim = UsdGeom.Xform.Define(stage, f"/Robot/{name}").GetPrim()
+        UsdPhysics.RigidBodyAPI.Apply(prim)
+        mass = UsdPhysics.MassAPI.Apply(prim)
+        mass.CreateMassAttr(1.0)
+        mass.CreateDiagonalInertiaAttr(Gf.Vec3f(0.01))
+    hinge = UsdPhysics.RevoluteJoint.Define(stage, "/Robot/hinge")
+    hinge.CreateBody0Rel().SetTargets(["/Robot/base"])
+    hinge.CreateBody1Rel().SetTargets(["/Robot/tip"])
+    hinge.CreateAxisAttr("Z")
+    hinge.CreateLowerLimitAttr(-90.0)
+    hinge.CreateUpperLimitAttr(90.0)
+    # An articulation rooted at a body, not at a fixed joint, is floating-base.
+    UsdPhysics.ArticulationRootAPI.Apply(stage.GetPrimAtPath("/Robot/base"))
+    stage.GetRootLayer().Save()
+
+    cfg = PinkIKControllerCfg(
+        usd_path=usd_path, urdf_output_dir=str(tmp_path), joint_names=["hinge"], all_joint_names=["hinge"]
+    )
+    controller = PinkIKController(cfg, ArticulationCfg(), "cpu", [0])
+
+    assert controller.pink_configuration.all_joint_names_pinocchio_order == ["hinge"]

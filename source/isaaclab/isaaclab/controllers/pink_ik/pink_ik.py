@@ -97,6 +97,8 @@ class PinkIKController:
                 urdf_path, mesh_path = controller_utils.convert_usd_to_urdf(
                     cfg.usd_path, urdf_output_dir, force_conversion=True
                 )
+                # Pink IK targets are in the robot base frame, so fix the exporter's floating root joint.
+                controller_utils.change_floating_to_fixed(urdf_path)
             else:
                 urdf_path = retrieve_file_path(cfg.urdf_path) if cfg.urdf_path else cfg.urdf_path
                 # mesh_path is a directory; retrieve_file_path resolves single files and raises FileNotFoundError.
