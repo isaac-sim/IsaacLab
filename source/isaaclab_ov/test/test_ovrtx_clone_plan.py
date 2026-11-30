@@ -44,9 +44,9 @@ if not _MISSING_MODULES:
     )
     from isaaclab_ov.renderers import OVRTXRendererCfg  # noqa: E402
     from isaaclab_ov.renderers import ovrtx_renderer as ovrtx_renderer_module  # noqa: E402
-    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXRenderer  # noqa: E402
+    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXRenderer, _resolve_env_light_partitions  # noqa: E402
 
-    from pxr import Gf, Sdf, Usd, UsdGeom, UsdShade  # noqa: E402
+    from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade  # noqa: E402
 else:
     OVRTXRenderer = None
     ovrtx_renderer_module = None
@@ -55,6 +55,7 @@ else:
     Sdf = None
     Usd = None
     UsdGeom = None
+    UsdLux = None
     UsdShade = None
 
 
@@ -94,6 +95,7 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
         population_env_paths=[],
         clone_positions=None,
         render_products=set(),
+        unrendered={},
         cfg=SimpleNamespace(read_gpu_transforms=False),
     )
     renderer.scene = renderer.backend
@@ -149,21 +151,21 @@ def _prepare_clones(renderer, plan, routed=None):
 @pytest.mark.parametrize(
     "use_ovstage, names, worlds, weights, copies",
     [
-        (False, ("",), ((0,),), (1,), [(0, "", [1, 2, 3])]),
-        (
+        pytest.param(False, ("",), ((0,),), (1,), [(0, "", [1, 2, 3])], id="environment-roots"),
+        pytest.param(
             True,
             ("/Robot", "/Object", "/Light", "/Robot/Camera"),
             ((3, 0, 2), (3, 0, 1)),
             (1, 3),
             [(0, "/Robot", [1, 2, 3]), (1, "/Object", [2, 3])],
+            id="nested-assets",
         ),
     ],
-    ids=["environment-roots", "nested-assets"],
 )
 def test_native_replication_applies_compositions_then_positions(
     monkeypatch, use_ovstage, names, worlds, weights, copies
 ):
-    """Both native APIs consume the same prepared copies without consulting the clone plan."""
+    """Native replication gates hierarchy preparation before copies and placement."""
     renderer = _make_ovrtx_renderer_without_backend()
     renderer._use_ovstage = use_ovstage
     positions = np.array([[0, 0, 0], [2, -1, 0.5], [-3, 4, 1.5], [5, 2, 0]], dtype=np.float32)
@@ -173,12 +175,17 @@ def test_native_replication_applies_compositions_then_positions(
     native = Mock()
     backend = renderer.backend
     if use_ovstage:
+        import ovstage
+
         paths = Mock()
         paths.create_path_list_from_strings.return_value = "env_paths"
         native.query_from_path_list.return_value = contextlib.nullcontext("env_query")
         monkeypatch.setattr("isaaclab_ov.stage.xform_tensor_from_numpy", lambda value: value)
         ovstage_replicate(
             native, paths, backend.clone_copies, backend.clone_env_paths, backend.clone_positions, ordinal=3
+        )
+        native.compute_hierarchy.assert_called_once_with(
+            input_ordinal=3, output_ordinal=3, model=ovstage.HierarchyComputationModel.CPU_INCREMENTAL
         )
         paths.create_path_list_from_strings.assert_called_once_with(backend.clone_env_paths)
         paths.destroy_path_list.assert_called_once_with("env_paths")
@@ -200,12 +207,26 @@ def test_native_replication_applies_compositions_then_positions(
         )
         for world, suffix, targets in copies
     ]
-    calls = [method[0] for method in native.method_calls if method[0] in {"clone", "clone_usd", "write_attribute"}]
-    assert calls == ["clone" if use_ovstage else "clone_usd"] * len(copies) + ["write_attribute"]
+    calls = [
+        method[0]
+        for method in native.method_calls
+        if method[0] in {"compute_hierarchy", "clone", "clone_usd", "write_attribute"}
+    ]
+    preparation = ["compute_hierarchy"] if use_ovstage else []
+    assert calls == preparation + ["clone" if use_ovstage else "clone_usd"] * len(copies) + ["write_attribute"]
     assert backend.clone_env_paths == [f"/World/envs/env_{world}" for world in range(4)]
     expected = np.tile(np.eye(4, dtype=np.float64), (4, 1, 1))
     expected[:, 3, :3] = positions
     np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("copies", [[], [("/World/Source", [])]], ids=["no-copies", "no-targets"])
+def test_ovstage_replication_skips_hierarchy_without_clones(copies):
+    """OVStage 0.4 does no hierarchy work when there are no clone destinations."""
+    native, paths = Mock(), Mock()
+    ovstage_replicate(native, paths, copies, [], ordinal=3)
+    native.compute_hierarchy.assert_not_called()
+    native.clone.assert_not_called()
 
 
 @pytest.mark.parametrize("env_template", ["/World/envs/env_{}", "/World/Instances/World_{}"])
@@ -268,6 +289,46 @@ def test_prepare_stage_writes_debug_dump_only_when_requested(tmp_path, monkeypat
     assert (output_dir / _OVRTX_STAGE_FILE).exists() is dump_enabled
 
 
+def test_resolve_env_light_partitions_maps_clones_and_skips_unsupported_sources(caplog):
+    """Resolve clone destinations while leaving shared, instanced, and missing sources alone."""
+    stage = Usd.Stage.CreateInMemory()
+    UsdGeom.Xform.Define(stage, "/World")
+    UsdGeom.Xform.Define(stage, "/World/envs")
+    UsdGeom.Xform.Define(stage, "/World/envs/env_0")
+    UsdLux.DomeLight.Define(stage, "/World/envs/env_0/Dome")
+    UsdLux.SphereLight.Define(stage, "/World/envs/env_0/Robot/Lamp")
+    UsdLux.DomeLight.Define(stage, "/World/SharedLight")
+    UsdGeom.Xform.Define(stage, "/LightPrototype")
+    UsdLux.RectLight.Define(stage, "/LightPrototype/Light")
+    fixture = UsdGeom.Xform.Define(stage, "/World/envs/env_0/Fixture").GetPrim()
+    fixture.GetReferences().AddInternalReference("/LightPrototype")
+    fixture.SetInstanceable(True)
+    assert stage.GetPrimAtPath("/World/envs/env_0/Fixture/Light").IsInstanceProxy()
+
+    env_paths = [f"/World/envs/env_{env_id}" for env_id in range(3)]
+    actual = _resolve_env_light_partitions(
+        stage,
+        env_paths,
+        copies=(
+            (env_paths[0], env_paths[1:]),
+            ("/Visuals/ContactSensor", ["/Visuals/ContactSensor_1"]),
+        ),
+    )
+
+    expected = {
+        f"/World/envs/env_{env_id}/{light_path}": f"env_{env_id}"
+        for light_path in ("Dome", "Robot/Lamp")
+        for env_id in range(3)
+    }
+    assert actual == expected
+    assert "/World/SharedLight" not in actual
+    assert "/World/envs/env_0/Fixture/Light" not in actual
+    assert caplog.messages == [
+        "Lights inside USD instances cannot be assigned to environment scene partitions and may affect other"
+        " environments."
+    ]
+
+
 def test_create_render_data_writes_combined_stage_on_the_simulation_device(tmp_path: Path, monkeypatch):
     """The debug stage retains the scene and camera product, pinned to the requested rendering device."""
     renderer = _make_ovrtx_renderer_without_backend()
@@ -299,6 +360,8 @@ def test_create_render_data_writes_combined_stage_on_the_simulation_device(tmp_p
     spec = _make_camera_render_spec(num_envs=1, device="cuda:1")
     render_data = renderer.create_render_data(spec)
     second_camera = renderer.create_render_data(spec)
+    (product,) = render_data.products
+    (second_product,) = second_camera.products
 
     combined_path = tmp_path / _OVRTX_STAGE_FILE
     combined_text = combined_path.read_text(encoding="utf-8")
@@ -307,16 +370,16 @@ def test_create_render_data_writes_combined_stage_on_the_simulation_device(tmp_p
     assert combined_layer.defaultPrim == "World"
     assert combined_layer.pseudoRoot.GetInfo("metersPerUnit") == 1.0
     assert combined_layer.GetPrimAtPath(spec.camera_prim_paths[0])
-    assert combined_layer.GetPrimAtPath(render_data.render_product_path).typeName == "RenderProduct"
-    assert combined_layer.GetPrimAtPath(second_camera.render_product_path).typeName == "RenderProduct"
-    assert combined_layer.GetAttributeAtPath(render_data.render_product_path + ".deviceIds").default == [1]
+    assert combined_layer.GetPrimAtPath(product.path).typeName == "RenderProduct"
+    assert combined_layer.GetPrimAtPath(second_product.path).typeName == "RenderProduct"
+    assert combined_layer.GetAttributeAtPath(product.path + ".deviceIds").default == [1]
     assert len(open_calls) == 1
     reference_text, reference_path = reference_calls[0]
     assert reference_path == "/RenderCamera_0"
     reference_layer = Sdf.Layer.CreateAnonymous("reference.usda")
     assert reference_layer.ImportFromString(reference_text)
     assert reference_layer.defaultPrim == render_data.render_scope_name
-    assert reference_layer.GetPrimAtPath(render_data.render_product_path).typeName == "RenderProduct"
+    assert reference_layer.GetPrimAtPath(product.path).typeName == "RenderProduct"
     with pytest.raises(ValueError, match="simulation device"):
         renderer.create_render_data(replace(spec, device="cpu"))
 
@@ -356,11 +419,12 @@ def test_create_render_data_binds_camera_after_cloning(monkeypatch, global_camer
     if global_camera:
         spec = replace(spec, camera_prim_paths=("/World/Camera",))
     render_data = renderer.create_render_data(spec)
+    (product,) = render_data.products
 
     assert call_order == ["open", "clone", "partitions", "rewrite_cameras"]
     assert write_array_calls == [
         (
-            [render_data.render_product_path],
+            [product.path],
             "camera",
             [["/World/Camera"] if global_camera else [f"/World/envs/env_{i}/Camera" for i in range(num_envs)]],
         )
@@ -408,7 +472,7 @@ def test_prepare_stage_exports_only_clone_sources_and_their_materials(monkeypatc
         monkeypatch.setattr(ovstage, "PathDictionary", lambda _: contextlib.nullcontext(paths))
         imported = Mock()
         monkeypatch.setattr(ovstage.population, "open_usd_from_string", imported)
-        cfg = OvstageBackendCfg(scene_key=renderer.cfg, population_domains=ovstage.PopulationDomain.ALL)
+        cfg = OvstageBackendCfg(scene_key=renderer.cfg, population_domains=ovstage.PopulationDomain.RENDERING)
         backend = OvstageBackend(cfg)
         sim = SimpleNamespace(_backend_registry=[(cfg, backend)])
         sim.get_backends = SimulationContext.get_backends.__get__(sim)
@@ -416,7 +480,7 @@ def test_prepare_stage_exports_only_clone_sources_and_their_materials(monkeypatc
         exported_usd = renderer.backend.renderer.open_usd_from_string.call_args.args[0]
         backend.populate(exported_usd)
         assert imported.call_args.args == (native, exported_usd)
-        assert imported.call_args.kwargs["domains"] == ovstage.PopulationDomain.ALL
+        assert imported.call_args.kwargs["domains"] == ovstage.PopulationDomain.RENDERING
         native.clone.assert_called_once_with(source, [env_template.format(i) + suffix for i in (1, 2)], ordinal=1)
         native.advance_write_floor.assert_called_once_with(ordinal=1)
         backend.close()
@@ -443,6 +507,51 @@ def test_prepare_stage_exports_only_clone_sources_and_their_materials(monkeypatc
                 assert UsdGeom.Xformable(root_prim).GetLocalTransformation().ExtractTranslation() == Gf.Vec3d(3, 0, 0)
         assert not exported.GetPrimAtPath(f"{root}/Robot")
         assert not exported.GetPrimAtPath(f"{root}/Object_env{env_id}_only")
+
+
+def test_deferred_render_copy_failure_requires_stage_reset(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reject a wrong ordinal before copying; a failed commit requires reset before replay."""
+    import ovstage
+    from isaaclab_ov import stage as stage_module
+
+    native, paths = Mock(), Mock()
+    monkeypatch.setattr(stage_module, "create_ovstage", lambda _: contextlib.nullcontext(native))
+    monkeypatch.setattr(ovstage, "PathDictionary", lambda _: contextlib.nullcontext(paths))
+    monkeypatch.setattr(stage_module, "populate_stage", lambda *args, **kwargs: None)
+    source = Usd.Stage.CreateInMemory()
+    UsdGeom.Cube.Define(source, "/World/env_0/Body")
+    backend = stage_module.OvstageBackend(stage_module.OvstageBackendCfg(defer_render_copies=True))
+    backend.clone_copies = [("/World/env_0", ["/World/env_1"])]
+    try:
+        backend.populate(source.ExportToString())
+        backend.commit()
+        with pytest.raises(RuntimeError, match="reserved render-copy ordinal"):
+            backend.complete_render_copies()
+        native.clone.assert_not_called()
+
+        backend.reset()
+        backend.populate(source.ExportToString())
+        native.advance_write_floor.return_value.wait.side_effect = RuntimeError("injected commit failure")
+        with pytest.raises(RuntimeError, match="injected commit failure"):
+            backend.complete_render_copies()
+        native.clone.assert_called_once()
+        assert backend.render_copies_pending
+        native.advance_write_floor.return_value.wait.side_effect = None
+        calls = list(native.mock_calls)
+        with pytest.raises(RuntimeError, match="reset"):
+            backend.complete_render_copies()
+        assert native.mock_calls == calls, "A failed copy must not be replayed onto partial native state"
+
+        backend.reset()
+        backend.populate(source.ExportToString())
+        backend.complete_render_copies()
+        assert not backend.render_copies_pending
+        assert backend.ordinal == 3
+        calls = list(native.mock_calls)
+        backend.complete_render_copies()
+        assert native.mock_calls == calls
+    finally:
+        backend.close()
 
 
 def test_clone_dependency_boundaries():

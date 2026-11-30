@@ -66,11 +66,12 @@ PER_TEST_STARTUP_TIMEOUTS = {
     "test_environments_newton.py": GIT_ASSET_STARTUP_TIMEOUT,
     "test_environments_ovphysx.py": GIT_ASSET_STARTUP_TIMEOUT,
     "test_multi_agent_environments.py": GIT_ASSET_STARTUP_TIMEOUT,
+    "test_usd_export.py": GIT_ASSET_STARTUP_TIMEOUT,  # the task round trips download task assets
 }
 """Per-test startup timeouts for cold external asset downloads."""
 
 PYTEST_WORKERS = {
-    # Standalone launches already use independent subprocesses; overlap four simulator startups.
+    # Keep standalone launches concurrent within the CI job's existing slot budget.
     "test_standalone_scripts.py": 4,
     # Contributed-environment smoke tests: environment runs of several seconds to 2 min each. The camera file
     # stays whole: its workers would each start the RTX renderer, and one environment dominates it.

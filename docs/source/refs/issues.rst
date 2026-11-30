@@ -13,6 +13,23 @@ apply to the others unless it says so.
    :depth: 2
 
 
+Kit runtime
+-----------
+
+Threading-related abort during shutdown
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Affects:** Isaac Sim 6.2.0 / Isaac Lab workflows using the Kit runtime,
+independent of the physics backend.
+
+The process can abort during shutdown with ``std::terminate`` in
+``carb::thread::recursive_shared_mutex::unlock``, called from
+``omni::usd::UsdContext::Impl::render``. This is a Kit threading issue.
+
+Keep Kit application initialization, updates, and shutdown on the same main thread;
+avoid pumping Kit updates or closing the application from a worker thread.
+
+
 PhysX backends
 --------------
 
@@ -169,6 +186,25 @@ its pose:
     for _ in range(12):
         sim.render()
 
+.. _known-issues-ovrtx-gaussian-cold-cache:
+
+Gaussian scenes can return near-black images with a cold OVRTX cache
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Affects:** ``renderer=ovrtx`` with OVRTX 0.6 / OVStage 0.3 on both scene readers.
+This issue is fixed in OVRTX 0.7.
+
+The Valiant Gaussian-splat scene can return near-black images when OVRTX's ``DerivedDataCache``
+is empty, even though the render product requests ``AllLoadingFinished`` and ``OnlyOnFirstRequest``.
+Rerunning with the populated cache can produce a valid image. Clearing only the downloaded asset
+or driver shader cache did not reproduce this failure when the derived-data cache remained warm.
+
+On Linux, this cache is under
+``${XDG_CACHE_HOME:-$HOME/.cache}/ovrtx/<ovrtx-version>/DerivedDataCache``; for example, OVRTX 0.6
+uses the ``0.6.0`` directory. Isaac Lab currently pins OVRTX 0.6, so the Valiant rendering tests
+remain marked as expected failures. There is no supported Isaac Lab configuration workaround
+for the affected version.
+
 .. _known-issues-scene-partition-count-cap:
 
 Scene partitioning is capped at 15625 partitions
@@ -212,13 +248,18 @@ memory. The threshold depends on the padded atlas dimensions and rendering setti
 no universal camera-count limit. See `Isaac Lab issue #8412`_ for affected configurations,
 reproduction steps, and fix status.
 
-As a workaround, reduce the camera resolution, camera count, or path-tracing SPP, and inspect
-images from all cameras before training. Reducing the camera count may leave the atlas dimensions
-unchanged because of tile padding. Path-tracing SPP is distinct from the direct-lighting
-``samples_per_pixel`` setting.
+Above the renderer buffer limit, the OVRTX renderer (``renderer=ovrtx``) fails the frame with an
+error. By default, it then renders the camera sensor in smaller groups of environments, and a
+warning names the group size.
 
-If RTX image quality is not required, the Newton Warp renderer (``renderer=newton_renderer``) does
-not render through Vulkan and is not subject to this limit.
+With other RTX renderers, or instead of smaller groups, reduce the image size, the number of
+environments, or path-tracing SPP. Then inspect images from all cameras before training. Fewer
+environments can leave the tiled image the same size because of tile padding. Path-tracing SPP is
+distinct from the direct-lighting ``samples_per_pixel`` setting.
+
+If RTX image quality is not required, the Newton Warp and Newton OptiX renderers
+(``renderer=newton_warp`` or ``renderer=newton_optix``) do not render through Vulkan and are not
+subject to this limit.
 
 Using instanceable assets for markers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

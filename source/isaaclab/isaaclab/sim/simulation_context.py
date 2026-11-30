@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import torch
 import warp as wp
-from isaaclab_physx.physics import PhysxCfg
+from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_visualizers.kit import KitBackendCfg
 
 from .. import cloner
@@ -31,7 +31,7 @@ from ..renderers.renderer_cfg import RendererCfg
 from ..scene_data import REQUIRES_STAGE_AND_MODEL, SceneDataProvider
 from ..utils import instantiate
 from ..utils.device import reserve_cuda_graph_memory
-from ..utils.images import sensor_key_for_gt_type
+from ..utils.images import resolve_display_channels, sensor_key_for_gt_type
 from ..utils.string import clear_resolve_matching_names_cache, string_to_callable
 from ..utils.version import has_kit
 from ..visualizers.base_visualizer import BaseVisualizer
@@ -153,7 +153,7 @@ class SimulationContext:
         stage_utils._context.stage = self.stage
 
         if use_isaac_sim:
-            from isaaclab_physx.app.kit_stage import KitStageBackendCfg  # noqa: PLC0415
+            from isaaclab_isaacsim.app.kit_stage import KitStageBackendCfg  # noqa: PLC0415
 
             # Kit extensions (PhysX views, articulations, the viewport) find the stage through Kit's USD context
             self.get_or_create_backend(KitStageBackendCfg(stage=self.stage))
@@ -436,12 +436,8 @@ class SimulationContext:
                         cameras.insert(0, SceneCameraCfg(prim_path=visualizer.cfg.streaming_sensor_prim_path))
                     else:
                         for camera in sensors.values():
-                            available = frozenset(camera.cfg.data_types)
-                            has_requested_channels = all(
-                                sensor_key_for_gt_type(gt, available, required=False) is not None
-                                for gt in visualizer.cfg.streaming_gt_types
-                            )
-                            if has_requested_channels:
+                            # A sensor without the requested channels still shows its own, such as depth only.
+                            if resolve_display_channels(visualizer.cfg.streaming_gt_types, camera.cfg.data_types):
                                 cameras.append(camera)
                 for index, source in enumerate(cameras):
                     if not isinstance(source, SceneCameraCfg):
@@ -547,7 +543,7 @@ class SimulationContext:
     @staticmethod
     def _requires_pre_capture_newton_init(cfg: Any) -> bool:
         """Return whether a config contributes Newton picking inputs to capture."""
-        return cfg.backend.visualizer_type == "newton_gl" and cfg.backend.enable_picking and not cfg.headless
+        return cfg.backend.visualizer_type == "newton" and cfg.backend.enable_picking and not cfg.headless
 
     def reset(self, soft: bool = False) -> None:
         """Reset the simulation.
@@ -590,6 +586,14 @@ class SimulationContext:
         """
         # Block while the GUI timeline is paused so the entire training loop freezes.
         # See: https://github.com/isaac-sim/IsaacLab/issues/4279
+        self._wait_while_paused()
+        self._physics_step_count += 1
+        self.backend_manager.step()
+        if render and self.is_rendering:
+            self.render()
+
+    def _wait_while_paused(self) -> None:
+        """Block while the timeline or a visualizer is paused, keeping the visualizers responsive."""
         self.backend_manager.wait_for_playing()
         visualizers_to_remove = []
         for viz in self._visualizers:
@@ -600,10 +604,20 @@ class SimulationContext:
                 logger.error("Error stepping visualizer '%s': %s", type(viz).__name__, exc)
                 visualizers_to_remove.append(viz)
         self._remove_visualizers(visualizers_to_remove)
-        self._physics_step_count += 1
-        self.backend_manager.step()
-        if render and self.is_rendering:
-            self.render()
+
+    def after_replay(self, num_steps: int) -> None:
+        """Do the host work of :meth:`step` for steps whose device work a CUDA graph replayed.
+
+        A replayed graph runs the physics steps it recorded, but not their host work: this blocks while the timeline
+        or a visualizer is paused, counts the steps, and lets the physics backend account for them, such as its
+        simulation time.
+
+        Args:
+            num_steps: Calls of :meth:`step` that the graph recorded.
+        """
+        self._wait_while_paused()
+        self._physics_step_count += num_steps
+        self.backend_manager.after_replay(num_steps)
 
     def render(self, mode: int | None = None, skip_app_pumping: bool = False) -> None:
         """Update visualizers and render the scene.

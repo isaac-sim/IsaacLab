@@ -117,14 +117,12 @@ def test_vbd_solver_force_input_capability():
     """
     physics = importlib.import_module("isaaclab_newton.physics")
     solver_cfg = physics.VBDSolverCfg(integrate_with_external_rigid_solver=True)
-    solver = physics.VBDSolver.build(solver_cfg, ModelBuilder().finalize(device="cpu"), NOT_GUARANTEED)
+    solver = physics.VBDSolver(solver_cfg, ModelBuilder().finalize(device="cpu"), NOT_GUARANTEED)
 
-    assert physics.VBDSolver.applies_body_forces(solver_cfg, solver) is False
+    assert solver.applies_body_forces() is False
 
 
-@pytest.mark.parametrize(
-    "overrides", [{}, {"rigid_compliant_alm": False, "friction_epsilon": 1.0e-3}], ids=["defaults", "legacy"]
-)
+@pytest.mark.parametrize("overrides", [{}, {"friction_epsilon": 1.0e-3}], ids=["defaults", "explicit"])
 def test_vbd_rigid_solver_controls(overrides):
     """VBD configuration preserves native defaults and forwards explicit controls."""
     physics = importlib.import_module("isaaclab_newton.physics")
@@ -132,9 +130,8 @@ def test_vbd_rigid_solver_controls(overrides):
     assert kwargs["rigid_body_contact_buffer_size"] == 64
     model = ModelBuilder().finalize(device="cpu")
     native_solver = SolverVBD(model, **overrides)
-    configured_solver = physics.VBDSolver.build(physics.VBDSolverCfg(**overrides), model, NOT_GUARANTEED)
+    configured_solver = physics.VBDSolver(physics.VBDSolverCfg(**overrides), model, NOT_GUARANTEED).native
     for name in (
-        "rigid_compliant_alm",
         "rigid_joint_linear_ke",
         "rigid_joint_angular_ke",
         "friction_epsilon",
@@ -162,9 +159,8 @@ def test_vbd_compliant_alm_cable_stiffness():
     builder.add_articulation([joint])
     builder.color()
     model = builder.finalize(device="cpu")
-    solver_cfg = physics.VBDSolverCfg(rigid_compliant_alm=True, rigid_body_contact_buffer_size=256)
-    solver = physics.VBDSolver.build(solver_cfg, model, NOT_GUARANTEED)
-    assert solver.rigid_compliant_alm is True
+    solver_cfg = physics.VBDSolverCfg(rigid_body_contact_buffer_size=256)
+    solver = physics.VBDSolver(solver_cfg, model, NOT_GUARANTEED).native
     assert solver.body_body_contact_indices.size == model.body_count * 256
 
     state_0, state_1 = model.state(), model.state()
@@ -195,11 +191,11 @@ def test_vbd_structural_joint_stiffness_under_load():
     model = builder.finalize(device="cpu")
     linear_ke, angular_ke = 1.0e3, 1.0e2
     solver_cfg = replace(
-        physics.VBDSolverCfg(rigid_compliant_alm=True, iterations=15),
+        physics.VBDSolverCfg(iterations=15),
         rigid_joint_linear_ke=linear_ke,
         rigid_joint_angular_ke=angular_ke,
     )
-    solver = physics.VBDSolver.build(solver_cfg, model, NOT_GUARANTEED)
+    solver = physics.VBDSolver(solver_cfg, model, NOT_GUARANTEED).native
     state_0, state_1, control = model.state(), model.state(), model.control()
     for _ in range(480):
         state_0.clear_forces()

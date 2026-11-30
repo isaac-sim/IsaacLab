@@ -24,12 +24,15 @@ from isaaclab_newton.physics import (
     KaminoDynamicsCfg,
     KaminoPADMMCfg,
     KaminoPADMMSolverCfg,
+    KaminoSCCCfg,
+    KaminoSCCSolverCfg,
     MJWarpSolver,
     MJWarpSolverCfg,
     MPMSolver,
     MPMSolverCfg,
     NewtonCfg,
     NewtonManager,
+    SteelSolverCfg,
     VBDSolver,
     VBDSolverCfg,
     XPBDSolverCfg,
@@ -37,6 +40,7 @@ from isaaclab_newton.physics import (
 from isaaclab_newton.physics.mpm_solver import _make_solver_config, implicit_mpm_solvers, mpm_supports_graph_capture
 from isaaclab_newton.physics.newton_builder import register_builder_attributes
 from isaaclab_newton.physics.newton_solver import solver_kwargs
+from isaaclab_newton.test.fixtures.mock_newton import solver_driver
 from newton import ModelBuilder
 from newton.solvers import SolverImplicitMPM, SolverMuJoCo, SolverXPBD
 
@@ -47,15 +51,29 @@ from isaaclab.test.utils import test_devices
 def _model_stub(state_attributes=()) -> SimpleNamespace:
     """Model stand-in carrying what solver construction reads before the Newton solver exists."""
     return SimpleNamespace(
-        get_requested_state_attributes=lambda: list(state_attributes), articulation_start=None, articulation_end=None
+        get_requested_state_attributes=lambda: list(state_attributes),
+        articulation_start=None,
+        articulation_end=None,
+        _has_body_variants=False,
     )
 
 
-def test_solver_kwargs_include_newton_deterministic_mode():
-    """Solver construction receives the mode configured on the outer Newton config."""
+def test_solver_kwargs_include_configured_options_and_newton_deterministic_mode():
+    """Solver construction receives the selected options and outer Newton determinism mode."""
     kwargs = solver_kwargs(SolverXPBD, XPBDSolverCfg(), wp.DeterministicMode.GPU_TO_GPU)
 
     assert kwargs["deterministic"] == wp.DeterministicMode.GPU_TO_GPU
+    steel_kwargs = solver_kwargs(newton.solvers.SolverSteel, SteelSolverCfg(), wp.DeterministicMode.GPU_TO_GPU)
+    assert steel_kwargs["friction_anchor_beta"] == 0.0
+    assert steel_kwargs["use_parallel_streams"] is False
+    parallel_kwargs = solver_kwargs(
+        newton.solvers.SolverSteel,
+        SteelSolverCfg(use_parallel_streams=True, parallel_tree=True),
+        wp.DeterministicMode.GPU_TO_GPU,
+    )
+    assert parallel_kwargs["use_parallel_streams"] is True
+    assert parallel_kwargs["parallel_tree"] is True
+    assert steel_kwargs["parallel_tree"] is False
 
 
 @pytest.mark.parametrize(
@@ -64,6 +82,7 @@ def test_solver_kwargs_include_newton_deterministic_mode():
         (MJWarpSolverCfg(), "mujoco:condim", ("kamino:max_solver_iterations", "mpm:young_modulus")),
         (KaminoPADMMSolverCfg(), "kamino:max_solver_iterations", ("mujoco:condim", "mpm:young_modulus")),
         (MPMSolverCfg(), "mpm:young_modulus", ("mujoco:condim", "kamino:max_solver_iterations")),
+        (SteelSolverCfg(), "steel:min_torsional_patch_radius", ("mujoco:condim", "kamino:max_solver_iterations")),
     ],
 )
 def test_solver_registers_only_its_builder_attributes(solver_cfg, active, inactive):
@@ -164,7 +183,7 @@ def test_mjwarp_authored_reset_imports_only_selected_worlds(device):
     qvel = wp.array(data.qvel, copy=False, device=device)
     qpos.fill_(1.25)
     qvel.fill_(-0.75)
-    reset = functools.partial(MJWarpSolver.reset, cfg, solver, state, world_mask)
+    reset = functools.partial(solver_driver(MJWarpSolver, cfg, solver).reset, state, world_mask)
     reset()  # Warm the reset kernels with an empty mask before capture.
     if not cfg.use_mujoco_cpu:
         with wp.ScopedCapture(device=device) as capture:
@@ -195,12 +214,12 @@ def test_mjwarp_determinism_disables_sensors_unless_a_sensor_needs_them(recorded
     """A guarantee builds MJWarp without its sensor stage, and refuses sensors that need that stage."""
     solver_cfg = MJWarpSolverCfg()
 
-    MJWarpSolver.build(solver_cfg, _model_stub(), wp.DeterministicMode.NOT_GUARANTEED)
-    MJWarpSolver.build(solver_cfg, _model_stub(), wp.DeterministicMode.RUN_TO_RUN)
-    MJWarpSolver.build(solver_cfg, _model_stub({"body_qdd"}), wp.DeterministicMode.NOT_GUARANTEED)
+    MJWarpSolver(solver_cfg, _model_stub(), wp.DeterministicMode.NOT_GUARANTEED)
+    MJWarpSolver(solver_cfg, _model_stub(), wp.DeterministicMode.RUN_TO_RUN)
+    MJWarpSolver(solver_cfg, _model_stub({"body_qdd"}), wp.DeterministicMode.NOT_GUARANTEED)
     for attr in ("body_qdd", "body_parent_f"):
         with pytest.raises(ValueError, match="does not support deterministic physics"):
-            MJWarpSolver.build(solver_cfg, _model_stub({attr}), wp.DeterministicMode.RUN_TO_RUN)
+            MJWarpSolver(solver_cfg, _model_stub({attr}), wp.DeterministicMode.RUN_TO_RUN)
 
     assert [kwargs["disable_sensors"] for kwargs in recorded_mujoco_kwargs] == [False, True, False]
     assert solver_cfg.disable_sensors is False
@@ -241,7 +260,7 @@ _KAMINO_PADMM_FIELD_VALUES = [
     ("contact_warmstart_method", "geom_pair_net_force"),
 ]
 
-_KAMINO_DVI_FIELD_VALUES = [
+_KAMINO_SCC_FIELD_VALUES = [
     ("tolerance", 1.0e-4),
     ("regularization", 1.0e-5),
     ("omega", 1.5),
@@ -286,18 +305,32 @@ def test_kamino_padmm_cfg_forwards_its_fields_and_not_isaac_lab_metadata():
     assert not any(hasattr(newton_cfg, name) for name in ("class_type", "solver_type", "max_contacts_per_world"))
 
 
-def test_kamino_dvi_cfg_forwards_its_fields():
-    """Every tunable DVI field, and disabled preconditioning, reaches Newton's config."""
-    solver_cfg = KaminoDVISolverCfg(
+def test_kamino_scc_cfg_forwards_its_fields():
+    """Every tunable SCC field, and disabled preconditioning, reaches Newton's config."""
+    solver_cfg = KaminoSCCSolverCfg(
         dynamics=KaminoDynamicsCfg(preconditioning=False),
-        dynamics_solver_cfg=KaminoDVICfg(**dict(_KAMINO_DVI_FIELD_VALUES)),
+        dynamics_solver_cfg=KaminoSCCCfg(**dict(_KAMINO_SCC_FIELD_VALUES)),
     )
 
     newton_cfg = solver_cfg.to_solver_config()
 
-    assert newton_cfg.dynamics_solver == "dvi"
-    _assert_forwarded(newton_cfg.dvi, _KAMINO_DVI_FIELD_VALUES)
+    assert newton_cfg.dynamics_solver == "scc"
+    _assert_forwarded(newton_cfg.scc, _KAMINO_SCC_FIELD_VALUES)
     _assert_forwarded(newton_cfg.dynamics, _KAMINO_DYNAMICS_FIELD_VALUES[:1])
+
+
+def test_kamino_dvi_cfg_warns_and_builds_scc() -> None:
+    """The legacy solver config warns with its replacement and still accepts DVI settings."""
+    with pytest.warns(
+        DeprecationWarning,
+        match=r"KaminoDVISolverCfg is deprecated and will be removed in a future release\. Use KaminoSCCSolverCfg",
+    ):
+        solver_cfg = KaminoDVISolverCfg(dynamics_solver_cfg=KaminoDVICfg(max_alternating_iterations=7))
+
+    newton_cfg = solver_cfg.to_solver_config()
+
+    assert newton_cfg.dynamics_solver == "scc"
+    assert newton_cfg.scc.max_alternating_iterations == 7
 
 
 @pytest.mark.parametrize(
@@ -309,7 +342,7 @@ def test_kamino_dvi_cfg_forwards_its_fields():
             id="padmm_adaptive_penalties_dense",
         ),
         pytest.param(
-            KaminoDVISolverCfg(dynamics=KaminoDynamicsCfg(preconditioning=True)), "preconditioning", id="dvi_precond"
+            KaminoSCCSolverCfg(dynamics=KaminoDynamicsCfg(preconditioning=True)), "preconditioning", id="scc_precond"
         ),
     ],
 )
@@ -409,7 +442,7 @@ def test_mpm_prepare_builder_converts_convex_meshes_before_solver_construction()
 
     MPMSolver.prepare_builder(MPMSolverCfg(), builder)
     solver_cfg = MPMSolverCfg(max_iterations=2, voxel_size=0.05)
-    solver = MPMSolver.build(solver_cfg, builder.finalize(device="cuda:0"), wp.DeterministicMode.NOT_GUARANTEED)
+    solver = MPMSolver(solver_cfg, builder.finalize(device="cuda:0"), wp.DeterministicMode.NOT_GUARANTEED).native
 
     assert builder.shape_type[shape] == newton.GeoType.MESH
     assert isinstance(solver, SolverImplicitMPM)
@@ -422,7 +455,9 @@ def test_mpm_step_projects_particles_out_of_colliders_only_when_configured(proje
         step=lambda *args: calls.append("step"), project_outside=lambda *args: calls.append("project")
     )
 
-    MPMSolver.step(MPMSolverCfg(project_outside_colliders=project_outside), solver, None, None, None, None, 0.01)
+    solver_driver(MPMSolver, MPMSolverCfg(project_outside_colliders=project_outside), solver).step(
+        None, None, None, None, 0.01, observables=None
+    )
 
     assert calls == (["step", "project"] if project_outside else ["step"])
 
@@ -433,7 +468,7 @@ def test_mpm_keeps_solver_history_on_automatic_resets():
     def reject_reset(*args, **kwargs):
         raise AssertionError("automatic resets must not clear implicit-MPM history")
 
-    MPMSolver.reset(MPMSolverCfg(), SimpleNamespace(reset=reject_reset), None, None)
+    solver_driver(MPMSolver, MPMSolverCfg(), SimpleNamespace(reset=reject_reset)).reset(None, None)
 
 
 @pytest.mark.parametrize(
@@ -469,8 +504,9 @@ def test_mpm_checks_sparse_grid_status_only_after_a_graph_replay():
     solver = object.__new__(SolverImplicitMPM)
     solver.check_sparse_grid_rebuild_status = lambda: calls.append("check")
 
-    MPMSolver.check_step(MPMSolverCfg(), solver, False, False)
-    MPMSolver.check_step(MPMSolverCfg(), solver, True, False)
+    driver = solver_driver(MPMSolver, MPMSolverCfg(), solver)
+    driver.check_step(False, False)
+    driver.check_step(True, False)
 
     assert calls == ["check"]
 
@@ -494,6 +530,6 @@ def test_vbd_rebuilds_its_particle_bvh_before_each_physics_step(particle_count):
     rebuilt = []
     solver = SimpleNamespace(model=SimpleNamespace(particle_count=particle_count), rebuild_bvh=rebuilt.append)
 
-    VBDSolver.pre_step(VBDSolverCfg(), solver, "state")
+    solver_driver(VBDSolver, VBDSolverCfg(), solver).pre_step("state")
 
     assert rebuilt == ["state"] * particle_count

@@ -46,6 +46,7 @@ import isaaclab.sim as sim_utils
 from isaaclab.actuators import (
     ActuatorBaseCfg,
     DCMotorCfg,
+    DelayedImplicitActuatorCfg,
     DelayedPDActuatorCfg,
     IdealPDActuatorCfg,
     ImplicitActuator,
@@ -53,7 +54,7 @@ from isaaclab.actuators import (
 )
 from isaaclab.actuators.actuator_net_cfg import ActuatorNetLSTMCfg, ActuatorNetMLPCfg
 from isaaclab.actuators.actuator_pd_cfg import RemotizedPDActuatorCfg
-from isaaclab.actuators.newton import read_group_parameter
+from isaaclab.actuators.newton import read_group_parameter, write_group_parameter
 from isaaclab.actuators.newton.kernels import sync_torque_telemetry
 from isaaclab.assets import ArticulationCfg
 from isaaclab.sim import SimulationContext, build_simulation_context
@@ -202,6 +203,19 @@ class _Island:
 def _islands(mlp_path: str | None = None, lstm_path: str | None = None) -> dict[str, _Island]:
     """Return the actuator islands, with the neural island when the network checkpoints are given."""
     islands = {
+        "delayed_implicit": _Island(
+            {
+                "all": DelayedImplicitActuatorCfg(
+                    joint_names_expr=[".*"],
+                    stiffness=40.0,
+                    damping=5.0,
+                    min_delay=2,
+                    max_delay=2,
+                )
+            },
+            usd="fixed_cartpole.usda",
+            newton_only=True,
+        ),
         "ideal": _Island(IDEAL_PD_ACTUATORS),
         "ideal_reordered": _Island(IDEAL_PD_ACTUATORS, joint_ordering=_LEG_REORDERED_JOINT_NAMES),
         "cartpole": _Island(CARTPOLE_EXPLICIT_ACTUATORS, usd="fixed_cartpole.usda"),
@@ -783,6 +797,32 @@ def test_decimated_remotized_pd_matches_lab_actuators(decimated_runs: dict) -> N
     _assert_equivalent(decimated_runs["lab"], decimated_runs["newton"])
 
 
+def test_delayed_implicit_keeps_physics_step_delay_beside_native_articulation(newton_run: _Run) -> None:
+    delayed = newton_run.articulations["delayed_implicit"]
+    delayed.reset()
+    manager = newton_run.sim.backend_manager
+    previous_decimation = manager._decimation
+    manager.set_decimation(4)
+    steps_per_call = 4 if manager.handles_decimation() else 1
+    samples = []
+    try:
+        for policy_step in range(4):
+            delayed.actuators.target_command.set_position_index(
+                value=torch.full_like(delayed.data.joint_pos.torch, float(policy_step))
+            )
+            for _ in range(4 // steps_per_call):
+                for articulation in newton_run.articulations.values():
+                    articulation.write_data_to_sim()
+                samples.append(delayed.actuators.output_command.position.torch[0, 0].clone())
+                newton_run.sim.step()
+                for articulation in newton_run.articulations.values():
+                    articulation.update(DT * steps_per_call)
+    finally:
+        manager.set_decimation(previous_decimation)
+    expected = torch.tensor([0.0] * 6 + [1.0] * 4 + [2.0] * 4 + [3.0] * 2, device=delayed.device)
+    torch.testing.assert_close(torch.stack(samples), expected)
+
+
 def test_dc_motor_clamp_binds(lab_run: dict, newton_run: _Run) -> None:
     """The saturating DC motor clamps on both paths, so the equivalence can detect missing clamping."""
     for result in (lab_run["results"]["dc_motor"], newton_run.results["dc_motor"]):
@@ -863,7 +903,7 @@ def test_write_data_to_sim_writes_joint_targets_in_backend_order(newton_run: _Ru
 
 
 def test_newton_native_actuator_gain_write_maps_public_joint_subset_to_backend(newton_run: _Run) -> None:
-    """Map selected public joint IDs to Newton-controller columns."""
+    """Map selected group-local joint IDs to Newton drive columns under a permuted public joint order."""
     articulation = newton_run.articulations["ideal_reordered"]
     assert articulation.joint_ordering is not None
     assert articulation.newton_actuator_adapter is not None
@@ -880,8 +920,9 @@ def test_newton_native_actuator_gain_write_maps_public_joint_subset_to_backend(n
     joint_ids = torch.tensor([1, 3, 4], device=articulation.device, dtype=torch.long)
     stiffness = torch.tensor([[101.0, 103.0, 104.0]], device=articulation.device)
 
-    with pytest.warns(DeprecationWarning, match="write_actuator_stiffness_to_sim"):
-        articulation.write_actuator_stiffness_to_sim(stiffness=stiffness, env_ids=env_ids, joint_ids=joint_ids)
+    write_group_parameter(
+        articulation.actuators, "legs", "drive", "kp", stiffness, env_ids=env_ids, joint_ids=joint_ids
+    )
 
     backend_joint_ids = torch.tensor(
         articulation.joint_ordering.user_to_backend_indices, device=articulation.device, dtype=torch.long
