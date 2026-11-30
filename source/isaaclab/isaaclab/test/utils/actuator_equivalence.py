@@ -216,9 +216,9 @@ def make_dummy_mlp_checkpoint(device: str = "cpu") -> str:
 class _DummyLSTM(torch.nn.Module):
     """Minimal LSTM network for actuator testing."""
 
-    def __init__(self):
+    def __init__(self, num_layers: int = 1):
         super().__init__()
-        self.lstm = torch.nn.LSTM(input_size=2, hidden_size=4, num_layers=1, batch_first=True)
+        self.lstm = torch.nn.LSTM(input_size=2, hidden_size=4, num_layers=num_layers, batch_first=True)
         self.fc = torch.nn.Linear(4, 1)
 
     def forward(
@@ -230,10 +230,10 @@ class _DummyLSTM(torch.nn.Module):
         return self.fc(out[:, -1, :]), hc_new
 
 
-def make_dummy_lstm_checkpoint(device: str = "cpu") -> str:
+def make_dummy_lstm_checkpoint(device: str = "cpu", num_layers: int = 1) -> str:
     """Create a minimal TorchScript LSTM checkpoint with metadata."""
     torch.manual_seed(42)
-    net = _DummyLSTM().to(device).eval()
+    net = _DummyLSTM(num_layers).to(device).eval()
     scripted = torch.jit.script(net)
 
     with tempfile.NamedTemporaryFile(suffix=".pt", delete=False) as tmp:

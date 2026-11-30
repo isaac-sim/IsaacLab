@@ -24,6 +24,7 @@ from newton.actuators import (
     DrivePD,
     parse_actuator_prim,
 )
+from torch.utils._pytree import tree_map
 
 from pxr import Sdf, Usd, UsdGeom, UsdPhysics
 
@@ -199,30 +200,35 @@ def test_from_usd_limits_torch_checkpoint_opt_in(monkeypatch, model_path, expect
 
 @pytest.mark.parametrize("kind", ["mlp", "lstm"])
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-def test_checkpoint_export_preserves_metadata_and_variable_batches(kind, device):
-    """Newton can move exported Lab checkpoints to CUDA and evaluate any environment count."""
-    path = make_dummy_mlp_checkpoint() if kind == "mlp" else make_dummy_lstm_checkpoint()
+def test_checkpoint_export_preserves_metadata_and_variable_batches(kind, device, capfd):
+    """Newton can move exported Lab checkpoints to CUDA and evaluate any environment count without warnings."""
+    path = make_dummy_mlp_checkpoint() if kind == "mlp" else make_dummy_lstm_checkpoint(num_layers=2)
     converted_path = None
     try:
         original = torch.jit.load(path).eval()
         converted_path = resave_checkpoint_with_metadata(path, {"model_type": kind, "torque_scale": 3.0})
         converted, metadata = load_checkpoint(converted_path)
-        original, converted = original.to(device), converted.to(device)
+        converted = converted.to(device)
         assert metadata["model_type"] == kind
         assert metadata["torque_scale"] == 3.0
         if kind == "mlp":
             assert metadata["input_idx"] == [0, 1, 2]
             assert metadata["vel_scale"] == 0.5
         else:
-            assert (metadata["num_layers"], metadata["hidden_size"]) == (1, 4)
+            assert (metadata["num_layers"], metadata["hidden_size"]) == (2, 4)
         for batch_size in (1, 3, 8):
             if kind == "mlp":
-                args = (torch.randn(batch_size, 6, device=device),)
+                args = (torch.randn(batch_size, 6),)
             else:
-                hidden = torch.randn(1, batch_size, 4, device=device)
+                hidden = torch.randn(2, batch_size, 4)
                 cell = torch.randn_like(hidden)
-                args = (torch.randn(batch_size, 1, 2, device=device), (hidden, cell))
-            torch.testing.assert_close(converted(*args), original(*args))
+                args = (torch.randn(batch_size, 1, 2), (hidden, cell))
+            capfd.readouterr()
+            actual = converted(*tree_map(lambda tensor: tensor.to(device), args))
+            # cuDNN prints this from C++ on every call when the LSTM weights are not one flattened buffer
+            assert "not part of single contiguous chunk" not in capfd.readouterr().err
+            # the reference runs on the CPU in float32: cuDNN rounds LSTMs through TF32 by default
+            torch.testing.assert_close(actual, original(*args), check_device=False)
     finally:
         Path(path).unlink()
         if converted_path is not None:

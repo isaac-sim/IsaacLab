@@ -658,6 +658,11 @@ def resave_checkpoint_with_metadata(original_path: str, metadata: dict[str, Any]
         if isinstance(tensor, torch.Tensor):
             delattr(graph, name)
             graph.register_buffer(name, tensor)
+    # cuDNN warns on every call that these separate weight buffers are not one flattened chunk; run LSTM cells instead.
+    for node in graph.graph.nodes:
+        if node.target is torch.ops.aten.lstm.input:
+            node.target = _run_lstm_by_cells
+    graph.recompile()
     # The converter specializes LSTM batches; export the graph with an explicit batch contract.
     program = torch.export.export(graph, inputs, dynamic_shapes=dynamic_shapes)
 
@@ -667,3 +672,33 @@ def resave_checkpoint_with_metadata(original_path: str, metadata: dict[str, Any]
     torch.export.save(program, tmp_path, extra_files=extra_out)
 
     return tmp_path
+
+
+def _run_lstm_by_cells(
+    x: torch.Tensor,
+    hx: list[torch.Tensor],
+    params: list[torch.Tensor],
+    has_biases: bool,
+    num_layers: int,
+    dropout: float,
+    train: bool,
+    bidirectional: bool,
+    batch_first: bool,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Evaluate ``aten.lstm.input`` with one ``aten.lstm_cell`` call per layer and time step."""
+    if not has_biases or bidirectional or train:
+        raise ValueError("Only unidirectional LSTMs with biases, in inference, can be exported as Newton actuators.")
+    sequence = x.transpose(0, 1) if batch_first else x
+    hidden, cell = [], []
+    for layer in range(num_layers):
+        w_ih, w_hh, b_ih, b_hh = params[4 * layer : 4 * layer + 4]
+        h, c = hx[0][layer], hx[1][layer]
+        outputs = []
+        for step in sequence.unbind(0):
+            h, c = torch.ops.aten.lstm_cell(step, [h, c], w_ih, w_hh, b_ih, b_hh)
+            outputs.append(h)
+        sequence = torch.stack(outputs)
+        hidden.append(h)
+        cell.append(c)
+    output = sequence.transpose(0, 1) if batch_first else sequence
+    return output, torch.stack(hidden), torch.stack(cell)
