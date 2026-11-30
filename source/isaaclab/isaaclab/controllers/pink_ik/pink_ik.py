@@ -17,7 +17,6 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
-import xml.etree.ElementTree as ET
 from contextlib import ExitStack
 from typing import TYPE_CHECKING, cast
 
@@ -43,23 +42,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _QP_SOLVER = "daqp"
-
-
-def _fixed_base_urdf(urdf_path: str) -> str:
-    """Return a URDF in which the floating root joint the URDF exporter adds for a floating-base articulation is fixed.
-
-    Pink IK targets are in the robot base frame, so the base stays at the world origin, as in a fixed-base export.
-    The fixed copy is written next to ``urdf_path``, so relative mesh paths still resolve and the export is unchanged.
-    """
-    tree = ET.parse(urdf_path)
-    floating_joints = [joint for joint in tree.iter("joint") if joint.get("type") == "floating"]
-    if not floating_joints:
-        return urdf_path
-    for joint in floating_joints:
-        joint.set("type", "fixed")
-    fixed_base_urdf_path = os.path.splitext(urdf_path)[0] + ".pink.urdf"
-    tree.write(fixed_base_urdf_path, encoding="unicode")
-    return fixed_base_urdf_path
 
 
 class PinkIKController:
@@ -115,7 +97,6 @@ class PinkIKController:
                 urdf_path, mesh_path = controller_utils.convert_usd_to_urdf(
                     cfg.usd_path, urdf_output_dir, force_conversion=True
                 )
-                urdf_path = _fixed_base_urdf(urdf_path)
             else:
                 urdf_path = retrieve_file_path(cfg.urdf_path) if cfg.urdf_path else cfg.urdf_path
                 # retrieve_file_path raises FileNotFoundError for a local directory, so pass that to Pinocchio as is.

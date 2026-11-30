@@ -61,6 +61,12 @@ class PinkKinematicsConfiguration(Configuration):
             self.robot_wrapper = RobotWrapper.BuildFromURDF(urdf_path, mesh_path)
         else:
             self.robot_wrapper = RobotWrapper.BuildFromURDF(urdf_path)
+        # The URDF exporter writes a floating root joint for a floating-base articulation. It has no articulation
+        # joint, and Pink IK targets are in the robot base frame, so it is locked at its neutral pose: the base at
+        # the origin.
+        model = self.robot_wrapper.model
+        if model.njoints > 1 and model.joints[1].shortname() == "JointModelFreeFlyer":
+            self.robot_wrapper = self.robot_wrapper.buildReducedRobot([1])
         self.full_model = self.robot_wrapper.model
         self.full_data = self.robot_wrapper.data
         self.full_q = self.robot_wrapper.q0

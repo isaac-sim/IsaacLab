@@ -312,6 +312,24 @@ class TestPinkKinematicsConfiguration:
         test_model.update(full_q)
         np.testing.assert_allclose(test_model.q, full_q[[all_names.index(controlled)]])
 
+    def test_floating_root_matches_fixed_base(self, urdf_path, pink_config, controlled_joint_names, tmp_path):
+        """A floating root joint, as the URDF exporter writes for floating-base robots, yields the fixed-base model."""
+        floating_urdf = tmp_path / "floating.urdf"
+        floating_urdf.write_text(
+            urdf_path.read_text().replace('name="universe" type="fixed"', 'name="floating_base" type="floating"')
+        )
+        floating = PinkKinematicsConfiguration(controlled_joint_names, str(floating_urdf))
+        assert floating.all_joint_names_pinocchio_order == pink_config.all_joint_names_pinocchio_order
+
+        q = np.array([0.3, -0.5])
+        floating.update(q)
+        pink_config.update(q)
+        np.testing.assert_allclose(
+            floating.get_transform_frame_to_world("link_2").homogeneous,
+            pink_config.get_transform_frame_to_world("link_2").homogeneous,
+        )
+        np.testing.assert_allclose(floating.get_frame_jacobian("link_2"), pink_config.get_frame_jacobian("link_2"))
+
 
 # The robot config only supplies ``disable_gravity``, which each row overrides, so one robot covers the branches.
 @pytest.mark.parametrize(
