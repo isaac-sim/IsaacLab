@@ -141,6 +141,15 @@ ended, as on the first of two 0.05 s captures of a 10 Hz scan, the data keeps th
 A scan in progress is never published. In either mode Isaac Lab publishes one frame per capture; it does
 not return all intermediate frames or combine their points.
 
+Use one setting for the scan rate. With ``instant_lidar=True``, each capture is a complete scan, so
+``update_period`` sets how often a new scan is taken and ``frame_rate`` can stay ``None``. With
+``instant_lidar=False``, a scan ends every ``1 / frame_rate`` seconds, so set ``frame_rate`` to the
+sensor's rate and keep ``update_period=0``, which steps the renderer every environment step.
+
+When a scan spans several captures, its points show the scene at the capture on which the scan ends,
+not at each ray's firing time. With ``instant_lidar=False``, a reset environment returns misses until
+the next scan ends.
+
 Captures run on demand. Each capture submits one renderer step with the configured interval
 (``update_period`` or the rendering time step), rather than firing some rays on each intervening
 Python-loop iteration. Physics-step alignment and how often data is read determine the observed
