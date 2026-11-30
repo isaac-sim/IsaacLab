@@ -139,16 +139,6 @@ class PinkKinematicsConfiguration(Configuration):
 
         Returns:
             Jacobian :math:`{}_B J_{WB}` of the frame.
-
-        When the robot model includes a floating base
-        (pin.JointModelFreeFlyer), the configuration vector :math:`q` consists
-        of:
-
-        - ``q[0:3]``: position in [m] of the floating base in the inertial
-          frame, formatted as :math:`[p_x, p_y, p_z]`.
-        - ``q[3:7]``: unit quaternion for the orientation of the floating base
-          in the inertial frame, formatted as :math:`[q_x, q_y, q_z, q_w]`.
-        - ``q[7:]``: joint angles in [rad].
         """
         if not self.full_model.existFrame(frame):
             raise FrameNotFound(frame, self.full_model.frames)
