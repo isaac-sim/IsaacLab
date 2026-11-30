@@ -42,7 +42,7 @@ pytestmark = [
 ]
 
 if not _MISSING_MODULES:
-    from isaaclab_ov.renderers import OVRTXBackendCfg, OVRTXRendererCfg  # noqa: E402
+    from isaaclab_ov.renderers import OVRTXBackendCfg, OVRTXRendererCfg, RtxRenderMode  # noqa: E402
     from isaaclab_ov.renderers import ovrtx_renderer as ovrtx_renderer_module  # noqa: E402
     from isaaclab_ov.renderers.ovrtx_renderer import (  # noqa: E402
         _DISABLE_LINUX_CUDA_CPU_SYNC_ENV,
@@ -198,19 +198,19 @@ def _simulation_registry(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "settings, with_physics, use_ovstage, shared_physics",
+    "settings, with_physics, use_ovstage, shared_physics, minimal_only",
     [
-        pytest.param((None, None), False, False, False, id="other-default"),
-        pytest.param((None, None), True, False, False, id="ovphysx-default"),
-        pytest.param(("1", None), False, True, False, id="other-ovstage"),
-        pytest.param(("1", None), True, True, False, id="ovphysx-render-only"),
-        pytest.param(("0", None), True, False, False, id="ovphysx-native"),
-        pytest.param((None, "1"), True, True, True, id="shared"),
-        pytest.param(("0", "1"), True, True, True, id="shared-override"),
+        pytest.param((None, None), False, False, False, False, id="other-default"),
+        pytest.param((None, None), True, False, False, True, id="ovphysx-default"),
+        pytest.param(("1", None), False, True, False, True, id="other-ovstage"),
+        pytest.param(("1", None), True, True, False, False, id="ovphysx-render-only"),
+        pytest.param(("0", None), True, False, False, False, id="ovphysx-native"),
+        pytest.param((None, "1"), True, True, True, True, id="shared"),
+        pytest.param(("0", "1"), True, True, True, False, id="shared-override"),
     ],
 )
 def test_ovrtx_renderer_config_enables_supported_runtime_options(
-    monkeypatch, tmp_path, settings, with_physics, use_ovstage, shared_physics
+    monkeypatch, tmp_path, settings, with_physics, use_ovstage, shared_physics, minimal_only
 ):
     """Preparation resolves routes before native allocation; registry ownership outlives borrowers."""
     from isaaclab_ov.cloner import OvPhysxReplicateContext, OvrtxReplicateContext, OvstageReplicateContext
@@ -220,6 +220,8 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     from isaaclab.cloner import make_clone_plan, replicate
 
     monkeypatch.setenv("ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS", "1")
+    # Recorded configurations must not become the process's retained native configuration for later tests.
+    monkeypatch.setattr(OVRTXBackend, "_retained_native_cfg", None)
     config_kwargs: dict[str, object] = {}
     destroyed, redirected, stage_releases = [], [], []
     dependency = tmp_path / "bin/plugins/libosdCPU.so.3.6.0"
@@ -232,10 +234,11 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     monkeypatch.setenv("OVRTX_SHADER_CACHE_PATH", str(tmp_path / "shader-cache"))
     monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", redirected.append)
 
-    class RecordingRendererConfig:
+    class RecordingRendererConfig(ovrtx_renderer_module.RendererConfig):
         def __init__(self, **kwargs):
             assert loaded, "The renderer must load its native dependencies without viewer setup."
             config_kwargs.update(kwargs)
+            super().__init__(**kwargs)
 
     monkeypatch.setattr(ovrtx_renderer_module, "RendererConfig", RecordingRendererConfig)
     monkeypatch.setattr(
@@ -274,7 +277,7 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
         routes = {OvPhysxReplicateContext: {0}, OvrtxReplicateContext: {1}}
         OvrtxReplicateContext.prepare(sim, routes)
         assert routes == {OvPhysxReplicateContext: {0}, OvrtxReplicateContext: {1}}
-    cfg = OVRTXRendererCfg()
+    cfg = OVRTXRendererCfg(_minimal_only=minimal_only)
     renderer = sim.get_or_create_backend(cfg)
     shared = sim.get_or_create_backend(replace(cfg))
     assert shared is renderer
@@ -306,6 +309,10 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     assert config_kwargs["read_gpu_transforms"] is True
     assert config_kwargs["suppress_deprecation_warnings"] is True
     assert config_kwargs["texture_streaming_mode"] is ovrtx_renderer_module.TextureStreamingMode.SYNCHRONOUS
+    # The launch decision reaches native startup unchanged on every route.
+    assert config_kwargs["enable_minimal"] is True
+    assert config_kwargs["enable_realtimepathtracing"] is (not minimal_only)
+    assert config_kwargs["enable_pathtracing"] is (not minimal_only)
     expected_contexts = {OvstageReplicateContext if use_ovstage else OvrtxReplicateContext}
     if with_physics:
         expected_contexts.add(OvPhysxReplicateContext)
@@ -352,6 +359,58 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     sim.close_backend(renderer)
     sim.close_backend(other)
     assert not sim._backend_registry
+
+
+def test_ovrtx_startup_mode_changes_wait_for_engines_to_close(monkeypatch):
+    """Native startup modes change only after every engine closes, by releasing the retained graphics first."""
+    sim = SimulationContext.instance()
+    events = []
+
+    def create(native_cfg):
+        events.append(("create", native_cfg))
+        return types.SimpleNamespace(destroy=lambda: events.append(("destroy", native_cfg)))
+
+    monkeypatch.setattr(OVRTXBackend, "_retained_native_cfg", None)
+    monkeypatch.setattr(ovrtx_renderer_module, "Renderer", create)
+    monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", lambda cfg: events.append(("redirect", cfg)))
+    all_modes = OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=True, device="cpu")
+    minimal = replace(all_modes, minimal_only=True)
+
+    first = sim.get_or_create_backend(all_modes, sim=sim)
+    # An engine with matching modes reuses the retained graphics.
+    second = sim.get_or_create_backend(replace(all_modes, log_level="warn"), sim=sim)
+    assert [event for event, _ in events] == ["redirect", "create"] * 2
+    events.clear()
+    with pytest.raises(ValueError, match="keeps its startup render modes"):
+        sim.get_or_create_backend(minimal, sim=sim)
+    assert not events
+
+    sim.close_backend(second)
+    sim.close_backend(first)
+    for requested, modes in ((minimal, (True, False, False)), (all_modes, (True, True, True))):
+        events.clear()
+        backend = sim.get_or_create_backend(requested, sim=sim)
+        assert [event for event, _ in events] == ["create", "destroy", "redirect", "create"]
+        (_, release), (_, released), (_, redirected), (_, created) = events
+        assert released is release
+        assert release.keep_system_alive is False
+        assert (release.enable_minimal, release.enable_realtimepathtracing, release.enable_pathtracing) == (None,) * 3
+        assert redirected is created
+        assert created.keep_system_alive is True
+        assert (created.enable_minimal, created.enable_realtimepathtracing, created.enable_pathtracing) == modes
+        sim.close_backend(backend)
+
+
+def test_minimal_only_engine_rejects_a_late_real_time_path_tracing_camera(monkeypatch):
+    """A late camera that needs a disabled mode fails at registration instead of rendering in Minimal."""
+    renderer, _ = _make_search_cameras(monkeypatch, use_ovstage=False, num_envs=1, cameras=[])
+    renderer.backend.cfg.minimal_only = True
+    cfg = replace(_make_camera_cfg(["rgb"]), prim_path="/World/envs/env_.*/Late")
+    paths = ("/World/envs/env_0/Late",)
+    with pytest.raises(ValueError, match="needs real-time path tracing"):
+        renderer.create_render_data(CameraRenderSpec(cfg, "cpu", 1, paths, 1))
+    OVRTXRendererCfg.apply_render_mode(cfg, RtxRenderMode.MINIMAL)
+    assert renderer.create_render_data(CameraRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
 
 
 # Each missing output runs with and without batching; ``use_ovstage`` only changes the ordinal bookkeeping.

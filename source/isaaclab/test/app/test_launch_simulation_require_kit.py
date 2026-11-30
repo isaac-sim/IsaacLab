@@ -23,6 +23,7 @@ import warnings
 
 import isaaclab_isaacsim.app as physx_app
 import pytest
+from isaaclab_ov.renderers import OVRTXLidarCfg, OVRTXRendererCfg, RtxRenderMode
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 import isaaclab.app.sim_launcher as sim_launcher
@@ -30,8 +31,10 @@ from isaaclab.app import SimulationLauncher, launch_simulation
 from isaaclab.physics import PhysicsCfg
 from isaaclab.renderers import RendererCfg
 from isaaclab.scene import InteractiveSceneCfg
+from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationCfg
-from isaaclab.visualizers import VisualizerCfg
+from isaaclab.utils.tensor_processors import TensorProcessorCfg
+from isaaclab.visualizers import VisualizerCfg, WindowCfg
 
 
 @pytest.fixture
@@ -319,3 +322,142 @@ def test_automatic_rtx_preserves_camera_palette_and_kit_settings(kit):
     assert renderer.semantic_segmentation_mapping == palette
     if kit:
         assert renderer.global_settings.antialiasing_mode == "DLAA"
+
+
+def _ovrtx_camera(*data_types, mode=None, processors=(), renderer=None, name="Camera") -> CameraCfg:
+    camera = CameraCfg(
+        prim_path=f"/World/{name}",
+        width=16,
+        height=16,
+        data_types=list(data_types),
+        renderer_cfg=OVRTXRendererCfg() if renderer is None else renderer,
+        tensor_processors=list(processors),
+    )
+    if mode is not None:
+        OVRTXRendererCfg.apply_render_mode(camera, mode)
+    return camera
+
+
+@pytest.mark.kitless
+@pytest.mark.parametrize(
+    "entries, minimal_only",
+    [
+        pytest.param(lambda: {"camera": _ovrtx_camera("rgb", mode=RtxRenderMode.MINIMAL)}, True, id="minimal-rgb"),
+        pytest.param(lambda: {"camera": _ovrtx_camera("simple_shading_constant_diffuse")}, True, id="shortcut"),
+        pytest.param(
+            lambda: {
+                "camera": _ovrtx_camera("rgb", "simple_shading_diffuse_mdl", mode=RtxRenderMode.REAL_TIME_PATH_TRACING)
+            },
+            True,
+            id="shortcut-precedence",
+        ),
+        pytest.param(lambda: {"camera": _ovrtx_camera("rgb")}, False, id="default-rgb"),
+        pytest.param(
+            lambda: {
+                "camera": _ovrtx_camera(
+                    "edges", processors=[TensorProcessorCfg(inputs=["simple_shading_full_mdl"], outputs=["edges"])]
+                )
+            },
+            True,
+            id="processor-input",
+        ),
+        pytest.param(
+            lambda: {
+                "camera": _ovrtx_camera(
+                    "processed",
+                    mode=RtxRenderMode.MINIMAL,
+                    processors=[
+                        TensorProcessorCfg(inputs=["rgb"], outputs=["rgb_hdr"]),
+                        TensorProcessorCfg(inputs=["rgb_hdr"], outputs=["processed"]),
+                    ],
+                )
+            },
+            True,
+            id="processor-produced-hdr",
+        ),
+        pytest.param(
+            lambda: {"a": _ovrtx_camera("simple_shading_full_mdl"), "b": _ovrtx_camera("rgb", name="B")},
+            False,
+            id="mixed",
+        ),
+        pytest.param(
+            lambda: {
+                "a": _ovrtx_camera("simple_shading_full_mdl"),
+                "b": _ovrtx_camera(
+                    "rgb", mode=RtxRenderMode.MINIMAL, renderer=OVRTXRendererCfg(enable_shadows=True), name="B"
+                ),
+            },
+            True,
+            id="renderer-per-camera",
+        ),
+        pytest.param(
+            lambda: {
+                "camera": _ovrtx_camera("simple_shading_full_mdl"),
+                "lidar": OVRTXLidarCfg(
+                    prim_path="/World/Lidar", azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
+                ),
+            },
+            False,
+            id="lidar",
+        ),
+        pytest.param(lambda: {"renderer": OVRTXRendererCfg()}, False, id="no-camera"),
+    ],
+)
+def test_ovrtx_starts_minimal_only_when_every_consumer_is_a_minimal_camera(entries, minimal_only):
+    """Every OVRTX renderer config records whether native startup can omit real-time path tracing and path tracing."""
+    scene = InteractiveSceneCfg(num_envs=1, env_spacing=1.0)
+    vars(scene).update(entries())
+    cfg = types.SimpleNamespace(sim=SimulationCfg(physics=sim_launcher.NewtonCfg(), device="cpu"), scene=scene)
+
+    configs, _ = sim_launcher.validate_launch(cfg, {"visualizer": []})
+
+    renderers = [node for node in configs if isinstance(node, OVRTXRendererCfg)]
+    assert renderers and all(renderer._minimal_only is minimal_only for renderer in renderers)
+
+
+@pytest.mark.kitless
+@pytest.mark.parametrize(
+    "with_scene, viewer_settings, minimal_only",
+    [
+        pytest.param(True, {}, False, id="declared"),
+        pytest.param(
+            True, {"omni:rtx:rendermode": ("Token", RtxRenderMode.MINIMAL.value)}, True, id="declared-minimal"
+        ),
+        pytest.param(False, {}, False, id="undeclared"),
+    ],
+)
+def test_ovrtx_minimal_only_startup_counts_the_newton_rtx_viewer_camera(
+    monkeypatch, with_scene, viewer_settings, minimal_only
+):
+    """The Newton window's RTX camera renders through OVRTX; without a scene it cannot be declared before startup."""
+    monkeypatch.setattr(WindowCfg, "fit_to_display", lambda self: (64, 64))
+    viewer = VisualizerCfg(backend=NewtonGLBackendCfg(rtx_camera=True, rtx_render_settings=viewer_settings))
+    camera = _ovrtx_camera("simple_shading_full_mdl")
+    sim = SimulationCfg(physics=sim_launcher.NewtonCfg(), device="cpu", visualizer_cfgs=viewer)
+    if with_scene:
+        scene = InteractiveSceneCfg(num_envs=1, env_spacing=1.0)
+        scene.camera = camera
+        cfg = types.SimpleNamespace(sim=sim, scene=scene)
+    else:
+        cfg = types.SimpleNamespace(sim=sim, camera=camera)
+
+    configs, _ = sim_launcher.validate_launch(cfg, {})
+
+    renderers = [node for node in configs if isinstance(node, OVRTXRendererCfg)]
+    assert len(renderers) == (2 if with_scene else 1)
+    assert all(renderer._minimal_only is minimal_only for renderer in renderers)
+
+
+@pytest.mark.kitless
+def test_ovrtx_startup_decision_follows_the_revalidated_configuration():
+    """Adding a real-time path tracing camera before launch clears an earlier Minimal-only decision."""
+    scene = InteractiveSceneCfg(num_envs=1, env_spacing=1.0)
+    scene.camera = _ovrtx_camera("simple_shading_full_mdl")
+    cfg = types.SimpleNamespace(sim=SimulationCfg(physics=sim_launcher.NewtonCfg(), device="cpu"), scene=scene)
+    sim_launcher.validate_launch(cfg, {"visualizer": []})
+    assert scene.camera.renderer_cfg._minimal_only
+
+    scene.extra = _ovrtx_camera("rgb", renderer=scene.camera.renderer_cfg, name="Extra")
+    sim_launcher.validate_launch(cfg, {"visualizer": []})
+
+    assert not scene.camera.renderer_cfg._minimal_only

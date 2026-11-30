@@ -32,9 +32,10 @@ from isaaclab_visualizers.viser import ViserBackendCfg
 
 from ..envs.utils.video_recorder_cfg import CAPTURE_VISUALIZER_TYPES, VideoRecorderCfg, parse_video_source
 from ..physics.physics_manager_cfg import PhysicsCfg, PhysxAutoCfg, _resolve_physx_auto_cfg
+from ..renderers._rtx_renderer_cfg import _resolve_rtx_render_mode, _RtxRenderMode
 from ..renderers.renderer_cfg import RendererCfg
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
-from ..sensors.camera.camera_cfg import CameraCfg
+from ..sensors.camera.camera_cfg import CameraCfg, _render_data_types
 from ..sim.simulation_cfg import SimulationCfg
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
 from ..utils.backend_utils import warn_kit_selector
@@ -207,6 +208,41 @@ def _declare_viewer_camera(
     visualizer.streaming_view = True  # The window lists scene cameras, including this one, as view sources.
     visualizer.backend.rtx_camera_path = f"/World/{name}"
     return name, visualizer, *declared
+
+
+def _ovrtx_minimal_only(
+    configs: tuple[Any, ...], scene_cfg: InteractiveSceneCfg | None, viewers: list[VisualizerCfg]
+) -> bool:
+    """Return whether OVRTX can start with only RTX Minimal available.
+
+    OVRTX fixes its available render modes when its first native renderer starts. Every configuration that uses
+    the OVRTX runtime must therefore be a renderer of declared cameras, and every such camera must render in
+    Minimal mode, counting viewer cameras and the renderer inputs of tensor processors.
+
+    Args:
+        configs: Resolved runtime configurations, including declared viewer cameras.
+        scene_cfg: Scene declaring viewer cameras, or None when the configuration has no scene.
+        viewers: Selected visualizers.
+    """
+    cameras = [
+        node for node in configs if isinstance(node, CameraCfg) and isinstance(node.renderer_cfg, OVRTXRendererCfg)
+    ]
+    consumers = [
+        node
+        for node in configs
+        if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg))
+        and node.launcher_type == OVRTXRendererCfg.launcher_type
+    ]
+    return (
+        bool(cameras)
+        and all(any(camera.renderer_cfg is consumer for camera in cameras) for consumer in consumers)
+        and all(
+            _resolve_rtx_render_mode(camera.render_settings, _render_data_types(camera))[0] == _RtxRenderMode.MINIMAL
+            for camera in cameras
+        )
+        # Without a scene, a requested viewer camera cannot be declared and may be created after startup.
+        and not (scene_cfg is None and any(_wants_rtx_viewer_camera(viewer) for viewer in viewers))
+    )
 
 
 def validate_launch(  # noqa: C901
@@ -437,6 +473,10 @@ def validate_launch(  # noqa: C901
                 f"({', '.join(kit_sources)}). Use Kit-compatible physics with IsaacRtxRendererCfg, "
                 "or remove the Kit requirements and use a kitless renderer/visualizer."
             )
+    minimal_only = _ovrtx_minimal_only(configs, scene_cfg, viewers)
+    for node in configs:
+        if isinstance(node, OVRTXRendererCfg):
+            node._minimal_only = minimal_only
     launcher_args["livestream"] = livestream
     launcher_args["enable_cameras"] |= any(
         isinstance(node, CameraCfg)

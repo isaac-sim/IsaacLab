@@ -200,6 +200,8 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
             routing.setdefault(OvstageReplicateContext, set()).update(routing.pop(OvrtxReplicateContext, ()))
             sim.clone_contexts.pop(OvrtxReplicateContext, None)
 
+        # Native render-mode availability is process-wide, so every engine receives one decision.
+        minimal_only = all(renderer.cfg._minimal_only for renderer in renderers)
         # Stage ownership is settled before native construction. Register the stage before its borrowers.
         for renderer in renderers:
             if renderer.backend is not None:
@@ -217,6 +219,7 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
                 read_gpu_transforms=read_gpu_transforms == "1",
                 motion_bvh=renderer.cfg.motion_bvh,
                 device=sim.device,
+                minimal_only=minimal_only,
             )
             if share_ovstage and any(other.cfg != backend_cfg for other in sim.get_backends(OVRTXBackendCfg)):
                 raise ValueError(
@@ -231,7 +234,7 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
                         defer_render_copies=share_ovstage,
                     )
                 )
-            renderer.backend = sim.get_or_create_backend(backend_cfg)
+            renderer.backend = sim.get_or_create_backend(backend_cfg, sim=sim)
             renderer.scene = scene if use_ovstage else renderer.backend
             renderer._use_ovstage = use_ovstage
             if renderer.cfg.async_rendering and use_ovstage:

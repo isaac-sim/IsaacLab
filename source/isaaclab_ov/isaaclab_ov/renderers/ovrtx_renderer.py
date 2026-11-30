@@ -35,7 +35,7 @@ from builtins import ExceptionGroup
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, TypeVar
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +72,7 @@ from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
 
 from isaaclab.markers.visualization_markers_cfg import VisualizationMarkersCfg
 from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
-from isaaclab.renderers._rtx_renderer_cfg import _SIMPLE_SHADING_MODES
+from isaaclab.renderers._rtx_renderer_cfg import _SIMPLE_SHADING_MODES, _resolve_rtx_render_mode
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sensors.camera.camera_data import CameraData
 from isaaclab.sim import PreviewSurfaceCfg, SimulationContext, use_stage
@@ -89,7 +89,7 @@ from isaaclab_ov.renderers.ovrtx_annotator_utils import (
     decode_stable_id_semantic_id_map,
 )
 from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud
-from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg
+from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg, RtxRenderMode
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     accumulate_mesh_normals,
     create_camera_transforms_kernel,
@@ -316,7 +316,14 @@ def _resolve_env_light_partitions(
 class OVRTXBackend:
     """Own one native renderer, independently of its camera products and optional OVStage."""
 
-    def __init__(self, cfg: OVRTXBackendCfg):
+    _retained_native_cfg: ClassVar[RendererConfig | None] = None
+    """Configuration of the last native renderer created in this process.
+
+    Its startup render modes stay fixed while any native renderer exists or ``keep_system_alive`` retains the
+    shared graphics resources after the last one is destroyed.
+    """
+
+    def __init__(self, cfg: OVRTXBackendCfg, *, sim: SimulationContext):
         self.cfg = cfg
         self.attached = False
         self.render_products: set[str] = set()
@@ -338,7 +345,11 @@ class OVRTXBackend:
             keep_system_alive=True,
             suppress_deprecation_warnings=True,
             texture_streaming_mode=TextureStreamingMode.SYNCHRONOUS,
+            enable_minimal=True,
+            enable_realtimepathtracing=not cfg.minimal_only,
+            enable_pathtracing=not cfg.minimal_only,
         )
+        self._release_retained_render_modes(native_cfg, sim)
         # Redirection may initialize the native library and must use the same settings.
         redirect_shader_cache(native_cfg)
         self.next_camera_id = 0
@@ -349,6 +360,7 @@ class OVRTXBackend:
             self.population_env_paths: list[str] = []
             self.clone_positions: np.ndarray | None = None
         self.renderer = Renderer(native_cfg)
+        OVRTXBackend._retained_native_cfg = native_cfg
 
     def detach(self) -> None:
         """Release the borrowed stage before it is rebuilt or destroyed."""
@@ -363,6 +375,43 @@ class OVRTXBackend:
             self.renderer.destroy()
             self.renderer = None
             self.attached = False
+
+    @classmethod
+    def _release_retained_render_modes(cls, native_cfg: RendererConfig, sim: SimulationContext) -> None:
+        """Release retained shared graphics resources when ``native_cfg`` requests other startup render modes.
+
+        Args:
+            native_cfg: Configuration of the native renderer about to be created.
+            sim: Simulation whose backend registry owns the Isaac Lab OVRTX engines.
+
+        Raises:
+            ValueError: If OVRTX engines of the simulation still use the shared graphics resources.
+        """
+        retained = cls._retained_native_cfg
+        if retained is None or _startup_render_modes(retained) == _startup_render_modes(native_cfg):
+            return
+        if sim.get_backends(OVRTXBackendCfg):
+            raise ValueError(
+                "OVRTX keeps its startup render modes while any OVRTX engine exists, and this simulation's engines"
+                " started with different modes. Declare every OVRTX camera in the configuration passed to"
+                " launch_simulation(), or close simulations that use OVRTX before starting one that needs other modes."
+            )
+        # Omitting the mode options inherits the retained modes; disabling keep-alive drops the retention, so
+        # destroying this renderer releases the shared graphics resources.
+        release_cfg = dataclasses.replace(
+            retained,
+            keep_system_alive=False,
+            enable_minimal=None,
+            enable_realtimepathtracing=None,
+            enable_pathtracing=None,
+        )
+        Renderer(release_cfg).destroy()
+        cls._retained_native_cfg = None
+
+
+def _startup_render_modes(native_cfg: RendererConfig) -> tuple[bool | None, bool | None, bool | None]:
+    """Return the Minimal, real-time path tracing, and path tracing availability that a native config requests."""
+    return native_cfg.enable_minimal, native_cfg.enable_realtimepathtracing, native_cfg.enable_pathtracing
 
 
 def _path_tracing_spp(data: OVRTXCameraRenderData) -> int:
@@ -1124,6 +1173,15 @@ class OVRTXRenderer(BaseRenderer):
         """Register the render products and bindings of a camera sensor in the prepared scene."""
         if str(wp.get_device(spec.device)) != self._device:
             raise ValueError("Cameras sharing an OVRTX renderer must use the simulation device.")
+        # A render product that requests a disabled mode would otherwise render in Minimal without an error.
+        if self.backend.cfg.minimal_only and (
+            _resolve_rtx_render_mode(spec.cfg.render_settings, spec.cfg.data_types)[0] != RtxRenderMode.MINIMAL
+        ):
+            raise ValueError(
+                f"Camera {spec.cfg.prim_path!r} needs real-time path tracing, but OVRTX started with only Minimal"
+                " rendering because every OVRTX camera declared at launch rendered in Minimal mode. Declare this"
+                " camera in the configuration passed to launch_simulation() so OVRTX starts with every mode."
+            )
         camera_paths = list(spec.camera_prim_paths)
         env_partitions = {Sdf.Path(path): f"env_{i}" for i, path in enumerate(self.scene.clone_env_paths)}
         source_root = next((root for root in Sdf.Path(camera_paths[0]).GetPrefixes() if root in env_partitions), None)

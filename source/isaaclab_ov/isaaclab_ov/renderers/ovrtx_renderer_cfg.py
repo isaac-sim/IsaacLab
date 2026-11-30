@@ -59,6 +59,12 @@ class OVRTXBackendCfg(BackendCfg):
     """Normalized simulation device: ``cpu`` or ``cuda:<index>``."""
     motion_bvh: Literal["disable", "enable", "auto"] | None = None
     """Motion BVH mode passed to the native engine."""
+    minimal_only: bool = False
+    """Whether native startup enables only RTX Minimal, leaving real-time path tracing and path tracing unavailable.
+
+    OVRTX fixes this availability for every engine in the process, so clone preparation passes one decision
+    to all of them.
+    """
 
 
 @configclass
@@ -156,6 +162,9 @@ class OVRTXRendererCfg(RendererCfg):
 
     motion_bvh: Literal["disable", "enable", "auto"] | None = None
     """Motion BVH mode for non-visual sensor pipelines."""
+
+    _minimal_only: bool = False
+    """Whether launch preparation found that every OVRTX consumer is a declared camera rendering in Minimal mode."""
 
     apply_render_mode: ClassVar[Callable[[CameraCfg, RtxRenderMode], None]] = staticmethod(_apply_render_mode)
     apply_minimal_shading_mode: ClassVar[Callable[[CameraCfg, RtxMinimalShadingMode], None]] = staticmethod(
