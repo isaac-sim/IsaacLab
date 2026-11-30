@@ -36,7 +36,10 @@ class OVRTXLidarCfg(LidarCfg):
     renderer_cfg: OVRTXRendererCfg = OVRTXRendererCfg(motion_bvh="auto")
 
     frame_rate: tuple[float, float] = (10.0, 1.0)
-    """USD ``omni:sensor:frameRate`` rational ``(numerator, denominator)``. Defaults to ``(10.0, 1.0)``."""
+    """USD ``omni:sensor:frameRate`` rational ``(numerator, denominator)``, in hertz. Defaults to ``(10.0, 1.0)``.
+
+    ``numerator / denominator`` is the number of scans per second. ``(10.0, 1.0)`` is 10 Hz, so one scan lasts 0.1 s.
+    """
 
     scan_type: Literal["rotary", "solidState"] = "rotary"
     """USD ``scanType`` token. Defaults to ``rotary``.
