@@ -330,6 +330,17 @@ class TestPinkKinematicsConfiguration:
         )
         np.testing.assert_allclose(floating.get_frame_jacobian("link_2"), pink_config.get_frame_jacobian("link_2"))
 
+    def test_floating_root_with_origin_raises(self, urdf_path, controlled_joint_names, tmp_path):
+        """A floating root joint with an origin would not put the robot base at the origin, so it is rejected."""
+        offset_urdf = tmp_path / "offset.urdf"
+        offset_urdf.write_text(
+            urdf_path.read_text()
+            .replace('name="universe" type="fixed"', 'name="floating_base" type="floating"')
+            .replace('xyz="0.0 0.0 0.0"', 'xyz="1.0 0.0 0.0"')
+        )
+        with pytest.raises(ValueError, match="origin on the floating root joint 'floating_base'"):
+            PinkKinematicsConfiguration(controlled_joint_names, str(offset_urdf))
+
 
 # The robot config only supplies ``disable_gravity``, which each row overrides, so one robot covers the branches.
 @pytest.mark.parametrize(
