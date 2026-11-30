@@ -687,8 +687,22 @@ def test_raw_mode_settings_require_native_usd_types(camera_spec, render_data, na
 
 
 def test_explicit_minimal_rejects_implicit_isp_hdr(camera_spec, render_data):
-    """An ISP request must be validated against its implicit HDR input, even with RGB-only outputs."""
+    """Minimal mode rejects HDR when the renderer must supply it to an ISP processor."""
+    camera_spec.cfg.data_types = ["rgb_hdr"]
     camera_spec.cfg.tensor_processors = [TensorProcessorCfg(inputs=["rgb_hdr"], outputs=["rgb"])]
     camera_spec.cfg.render_settings["omni:rtx:rendermode"] = ("Token", RtxRenderMode.MINIMAL.value)
     with pytest.raises(ValueError, match="ISP, which requires HDR"):
         build_render_product_as_string(camera_spec, render_data, device_id=0)
+
+
+def test_explicit_minimal_allows_processor_produced_hdr(camera_spec, render_data):
+    """A processor chain can consume RGB and pass HDR between processors in Minimal mode."""
+    camera_spec.cfg.tensor_processors = [
+        TensorProcessorCfg(inputs=["rgb"], outputs=["rgb_hdr"]),
+        TensorProcessorCfg(inputs=["rgb_hdr"], outputs=["processed_rgb"]),
+    ]
+    camera_spec.cfg.render_settings["omni:rtx:rendermode"] = ("Token", RtxRenderMode.MINIMAL.value)
+    usd = build_render_product_as_string(camera_spec, render_data, device_id=0)
+    layer = Sdf.Layer.CreateAnonymous(".usda")
+    assert layer.ImportFromString(usd)
+    assert layer.GetAttributeAtPath("/RenderCamera_0/RenderProduct.omni:rtx:rendermode").default == "MinimalRendering"

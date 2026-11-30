@@ -146,9 +146,7 @@ def build_render_product_as_string(
     """
     data_types = list(spec.cfg.data_types)
     render_var_configs = get_render_var_configs(data_types, render_data.render_scope_name)
-    render_mode, minimal_mode = _resolve_rtx_render_mode(
-        spec.cfg.render_settings, data_types + [key for cfg in spec.cfg.tensor_processors for key in cfg.inputs]
-    )
+    render_mode, minimal_mode = _resolve_rtx_render_mode(spec.cfg.render_settings, data_types)
 
     background_color = spec.cfg.background_color
     if background_color is None:
