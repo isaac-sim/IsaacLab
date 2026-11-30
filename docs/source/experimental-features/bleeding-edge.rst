@@ -1,5 +1,5 @@
-Experimental Features
-=====================
+Welcome to the bleeding edge!
+=============================
 
 Experimental features let the community try new capabilities and provide feedback
 before they become part of the core packages. Expect APIs and behavior to change
@@ -46,6 +46,8 @@ only the dependencies needed for the features you use:
    # Install optional dependencies (e.g., for RLinf VLA post-training) via the
    # matching root extra. --inexact keeps the existing environment untouched.
    uv sync --inexact --extra rlinf
+
+.. _current-contributions:
 
 Contrib Features
 ----------------
