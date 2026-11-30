@@ -341,6 +341,15 @@ class TestPinkKinematicsConfiguration:
         with pytest.raises(ValueError, match="origin on the floating root joint 'floating_base'"):
             PinkKinematicsConfiguration(controlled_joint_names, str(offset_urdf))
 
+    def test_multi_entry_joint_raises(self, urdf_path, tmp_path):
+        """A joint with more than one q entry, such as a continuous joint, is rejected even when not controlled."""
+        continuous_urdf = tmp_path / "continuous.urdf"
+        continuous_urdf.write_text(
+            urdf_path.read_text().replace('name="joint_1" type="revolute"', 'name="joint_1" type="continuous"')
+        )
+        with pytest.raises(ValueError, match=r"joint_1 \(nq=2, nv=1\)"):
+            PinkKinematicsConfiguration(["joint_2"], str(continuous_urdf))
+
 
 # The robot config only supplies ``disable_gravity``, which each row overrides, so one robot covers the branches.
 @pytest.mark.parametrize(

@@ -73,6 +73,17 @@ class PinkKinematicsConfiguration(Configuration):
         self.full_data = self.robot_wrapper.data
         self.full_q = self.robot_wrapper.q0
 
+        # Each joint position fills one entry of q. A joint with more entries, such as a continuous joint that
+        # Pinocchio stores as (cos, sin), cannot be updated from joint positions, so it is rejected here.
+        model = self.full_model
+        unsupported = [
+            f"{model.names[i]} (nq={model.nqs[i]}, nv={model.nvs[i]})"
+            for i in range(1, model.njoints)
+            if model.nqs[i] != 1 or model.nvs[i] != 1
+        ]
+        if unsupported:
+            raise ValueError(f"Pink IK supports only one-DoF joints besides the floating root, got: {unsupported}.")
+
         self._all_joint_names = self.full_model.names.tolist()[1:]
         # controlled_joint_indices: indices in all_joint_names for joints that are in controlled_joint_names,
         # preserving all_joint_names order
