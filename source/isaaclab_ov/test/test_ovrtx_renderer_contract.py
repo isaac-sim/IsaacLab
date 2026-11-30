@@ -513,7 +513,7 @@ def test_lidar_without_update_period_steps_by_the_rendering_dt(monkeypatch):
 
 
 def test_scanned_lidar_keeps_the_previous_scan_until_the_scan_ends(monkeypatch):
-    """A 10 Hz scan read every 0.05 s copies nothing on the first capture and the finished scan on the second."""
+    """A 10 Hz scan read every 0.05 s copies nothing until a scan ends, even when a capture returns no frame."""
     from isaaclab_ov.renderers import OVRTXLidarCfg
 
     from isaaclab.sensors import LidarData
@@ -540,8 +540,15 @@ def test_scanned_lidar_keeps_the_previous_scan_until_the_scan_ends(monkeypatch):
     data = LidarData(1, 1, "cpu")
     renderer._publish_lidar_output(lidar, capture(0.0, 0.05), data)
     copy.assert_not_called()
+    renderer._publish_lidar_output(lidar, {lidar.render_product_path: types.SimpleNamespace(frames=[])}, data)
+    copy.assert_not_called()
     renderer._publish_lidar_output(lidar, capture(0.0, 0.1), data)
     copy.assert_called_once_with(0.1, data, ovrtx_renderer_module.Device.CUDA)
+
+    # An instant lidar completes a scan on every capture, so a capture without a frame is an error.
+    instant = ovrtx_renderer_module.OVRTXLidarRenderData("Instant", 0.05, ["/Instant"])
+    with pytest.raises(RuntimeError, match="no frame"):
+        renderer._publish_lidar_output(instant, {instant.render_product_path: types.SimpleNamespace(frames=[])}, data)
 
 
 def test_lidar_readback_propagates_cpu_map_failure(monkeypatch):
