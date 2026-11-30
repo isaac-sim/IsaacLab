@@ -14,11 +14,11 @@ from typing import Any
 import numpy as np
 import torch
 import warp as wp
-from golden_image import camera_output_image, compare_to_golden
+from golden_image import camera_output_image, compare_to_golden, read_golden_range
 from isaaclab_newton.physics import reset_mpm_solver_state
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
-from isaaclab_physx.renderers import IsaacRtxRendererCfg
+from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
 from newton import StateFlags
 from rendering_cases import RenderCase
 from rendering_runtime import build_rendering_scene
@@ -88,6 +88,12 @@ def run_rendering_case(
         dt=scene.dt,
         on_scene_created=scene.on_scene_created,
     ) as runtime:
+        if case.renderer == "newton_warp":
+            # These references isolate geometry, materials and AOVs under Newton's original lighting.
+            # Scene-authored lighting has its own pixel-level contract in test_scene_lighting.py.
+            sensor = runtime.sim.get_or_create_backend(scene.cfg.camera.renderer_cfg).newton_sensor
+            sensor.set_ambient_light((0.2, 0.2, 0.225), (0.05, 0.05, 0.06))
+            sensor.create_default_light(enable_shadows=scene.cfg.camera.renderer_cfg.enable_shadows)
         if case.scene == "shadow_hand":
             # A static image tests the declared pose, not contacts during PhysX's initialization steps.
             cube = runtime.scene["object"]
@@ -139,10 +145,7 @@ def run_rendering_case(
                 robot.actuators.target_command.set_position_index(value=targets)
             render_interval = 2 if case.scene == "mpm" else 4
             runtime.step(render=(step + 1) % render_interval == 0)
-        if case.scene in ("rendering_scene", "kuka_materials") or (
-            case.scene == "gaussian_splats_valiant_1env" and case.renderer == "isaac_rtx"
-        ):
-            # Valiant's PPISP RGB can still be a flat shader warm-up frame while its depth is already populated.
+        if case.scene in ("rendering_scene", "kuka_materials"):
             runtime.stabilize_camera()
         if case.scene == "kuka_materials":
             before = runtime.camera.data.output["rgb"].torch.clone()
@@ -203,9 +206,15 @@ def run_rendering_case(
             artifact_label = "-".join(
                 part for part in (case.scene, artifact_namespace, golden_filename.removesuffix(".png")) if part
             )
+            golden_path = _GOLDEN_ROOT / case.scene / golden_filename
+            output = outputs[aov]
+            if not (torch.isfinite(output) & (output != 0)).any().item():
+                failures.append(f"{aov}: Camera output is empty or contains no finite nonzero values.")
+                continue
+            image = camera_output_image(output, aov, read_golden_range(golden_path))
             comparison = compare_to_golden(
-                camera_output_image(outputs[aov], aov),
-                _GOLDEN_ROOT / case.scene / golden_filename,
+                image,
+                golden_path,
                 label=artifact_label,
                 artifact_dir=_ARTIFACT_DIR,
                 max_diff_pct=image_max_diff_pct,
@@ -221,6 +230,13 @@ def run_rendering_case(
             if not comparison.passed:
                 failures.append(f"{aov}: {comparison.error}")
         assert not failures, "\n".join([f"{case.id} failed:", *failures])
+
+
+def run_kitless_rendering_case(stage_variant: str, case: RenderCase, request: Any, monkeypatch: Any) -> None:
+    """Apply the ``stage_variant`` setting and run one kitless rendering case."""
+    monkeypatch.delenv("ISAAC_LAB_SHARE_OVSTAGE", raising=False)
+    monkeypatch.setenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", str(int(stage_variant == "ovstage")))
+    run_rendering_case(case, request, golden_namespace=None, artifact_namespace=stage_variant)
 
 
 def validate_segmentation(

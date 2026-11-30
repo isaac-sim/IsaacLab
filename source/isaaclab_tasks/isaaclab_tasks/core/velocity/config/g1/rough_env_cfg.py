@@ -3,12 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Configurations for the Unitree G1 velocity-tracking environment on rough terrain.
-
-This module holds the two stages of the depth pipeline: a teacher whose actor reads a terrain
-height scan and the base linear velocity, and a student that replaces both with a chest-mounted
-depth camera and is distilled from the teacher in the teacher's own environment.
-"""
+"""Configuration for the Unitree G1 velocity-tracking environment on rough terrain."""
 
 from __future__ import annotations
 
@@ -16,8 +11,8 @@ import math
 from typing import TYPE_CHECKING
 
 import torch
+from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 from isaaclab_newton.sim.schemas import NewtonArticulationCfg
-from isaaclab_physx.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg
@@ -30,7 +25,7 @@ from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.sensors import CameraCfg, RayCasterCfg, patterns
 from isaaclab.sim import PinholeCameraCfg, SimulationCfg, UsdFileCfg
-from isaaclab.utils import configclass
+from isaaclab.utils import configclass, replace
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR, retrieve_file_path
 from isaaclab.utils.modifiers import ModifierCfg
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
@@ -40,9 +35,15 @@ from isaaclab_tasks.utils.presets import MultiBackendRendererCfg
 
 from ... import mdp, velocity_env_cfg
 from ...velocity_env_cfg import (
+    VELOCITY_SIM_CFG,
+    CurriculumCfg,
     LocomotionVelocityRoughEnvCfg,
+    MySceneCfg,
+    ObservationsCfg,
     RewardsCfg,
+    RoughPhysicsCfg,
 )
+from .flat_env_cfg import G1FlatEnvCfg
 from .terrains import G1_ROUGH_TERRAINS_CFG
 
 if TYPE_CHECKING:
@@ -57,7 +58,34 @@ DEPTH_OFFSET_ROT = (0.9150, 0.0, -0.4035, 0.0)
 
 
 @configclass
-class G1Rewards(RewardsCfg):
+class G1RoughEnvCfg(G1FlatEnvCfg):
+    """Configuration for the Unitree G1 velocity-tracking environment on rough terrain."""
+
+    sim: SimulationCfg = replace(VELOCITY_SIM_CFG, physics=RoughPhysicsCfg())
+    sim.physics.newton_mjwarp.solver_cfg.njmax = 300
+    scene: MySceneCfg = MySceneCfg(num_envs=4096, env_spacing=2.5)
+    scene.height_scanner.prim_path = "{ENV_REGEX_NS}/Robot/torso_link"
+    observations: ObservationsCfg = ObservationsCfg()
+    curriculum: CurriculumCfg = CurriculumCfg()
+
+    def __post_init__(self):
+        super().__post_init__()
+
+        # commands
+        self.commands.base_velocity.ranges.lin_vel_y = (-0.0, 0.0)
+        # rewards
+        self.rewards.track_ang_vel_z_exp.weight = 2.0
+        self.rewards.lin_vel_z_l2.weight = 0.0
+        self.rewards.dof_acc_l2.weight = -1.25e-7
+        self.rewards.feet_air_time.weight = 0.25
+        self.rewards.dof_torques_l2.weight = -1.5e-7
+        self.rewards.dof_torques_l2.params["asset_cfg"] = SceneEntityCfg(
+            "robot", joint_names=[".*_hip_.*", ".*_knee_joint", ".*_ankle_.*"]
+        )
+
+
+@configclass
+class G129DofRewards(RewardsCfg):
     """Reward terms for the G1 teacher and depth student."""
 
     termination_penalty = RewTerm(func=mdp.is_terminated, weight=-200.0)
@@ -299,6 +327,7 @@ class G1SceneCfg(velocity_env_cfg.MySceneCfg):
         prim_path="{ENV_REGEX_NS}/Robot",
         spawn=UsdFileCfg(
             usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1_29dof.usd",
+            variants={"Colliders": "minimal"},
             activate_contact_sensors=True,
             rigid_props=PhysxRigidBodyCfg(
                 disable_gravity=False,
@@ -369,6 +398,7 @@ class G1SceneCfg(velocity_env_cfg.MySceneCfg):
 
     height_scanner = RayCasterCfg(
         prim_path="{ENV_REGEX_NS}/Robot/torso_link",
+        update_period=0.02,
         offset=RayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 20.0)),
         ray_alignment="yaw",
         pattern_cfg=patterns.GridPatternCfg(resolution=0.1, size=[1.6, 1.0]),
@@ -487,7 +517,7 @@ class G1RoughTeacherEnvCfg(LocomotionVelocityRoughEnvCfg):
 
     seed = 42
     scene: G1SceneCfg = G1SceneCfg(num_envs=4096, env_spacing=2.5)
-    rewards: G1Rewards = G1Rewards()
+    rewards: G129DofRewards = G129DofRewards()
     events: G1EventsCfg = G1EventsCfg(asset_parameters=EventTerm(func=configure_asset_parameters, mode="prestartup"))
     curriculum: G1CurriculumCfg = G1CurriculumCfg()
     terminations: G1TerminationsCfg = G1TerminationsCfg()
@@ -495,7 +525,7 @@ class G1RoughTeacherEnvCfg(LocomotionVelocityRoughEnvCfg):
     actions: velocity_env_cfg.ActionsCfg = velocity_env_cfg.ActionsCfg()
     # Resolve the default from the asset at prestartup, retaining explicit config overrides.
     actions.joint_pos.scale = None
-    sim = SimulationCfg(physics=velocity_env_cfg.RoughPhysicsCfg())
+    sim = replace(VELOCITY_SIM_CFG, physics=velocity_env_cfg.RoughPhysicsCfg())
     sim.physics.newton_mjwarp.solver_cfg.njmax = 300
     commands = velocity_env_cfg.CommandsCfg()
     commands.base_velocity.vel_yaw_success_threshold = 0.8

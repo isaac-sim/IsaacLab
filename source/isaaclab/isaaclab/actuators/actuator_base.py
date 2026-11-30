@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, ClassVar
 
 import torch
+import warp as wp
 
 from ..utils import string as string_utils
 from ..utils.types import ArticulationActions
@@ -106,6 +107,15 @@ class ActuatorBase(ABC):
     """Flag indicating if the actuator is an implicit or explicit actuator model.
 
     If a class inherits from :class:`ImplicitActuator`, then this flag should be set to :obj:`True`.
+    """
+
+    capturable: ClassVar[bool] = False
+    """Whether :meth:`compute` and :meth:`reset` with an ``env_mask`` can be recorded into a CUDA graph and replayed.
+
+    They must then not synchronize with the host, nor draw from Torch's random generators, which cannot record their
+    draws when Torch joins the capture on the capturing stream. Environments that replay their steps as
+    graphs with Torch work inside them, such as MDP2's, accept only such actuators. Unlike
+    :attr:`~isaaclab.actuators.ActuatorCollection.is_graphable`, Torch models qualify.
     """
 
     computed_effort: torch.Tensor
@@ -236,11 +246,14 @@ class ActuatorBase(ABC):
     """
 
     @abstractmethod
-    def reset(self, env_ids: Sequence[int]):
+    def reset(self, env_ids: Sequence[int] | slice | None = None, env_mask: wp.array | None = None) -> None:
         """Reset the internals within the group.
 
         Args:
-            env_ids: List of environment IDs to reset.
+            env_ids: Environment indices or a slice to reset. Defaults to None, which resets all environments.
+            env_mask: Boolean mask of the environments to reset. Shape is (num_envs,). Takes precedence over
+                ``env_ids``; implementations must leave the unselected environments unchanged and must not
+                synchronize the device. Defaults to None.
         """
         raise NotImplementedError
 
