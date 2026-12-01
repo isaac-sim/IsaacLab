@@ -732,9 +732,14 @@ def test_ovrtx_render_batch_halves_envs_per_render_product_while_the_first_frame
     renderer, (camera,) = _make_search_cameras(monkeypatch, use_ovstage, 5, [("auto", 64)])
     renderer.cfg.async_rendering = asynchronous
     # The legacy path fails in its first step with zero time. The asynchronous mode fails in the wait for the operation.
-    renderer._needs_transform_initialization = not use_ovstage and not asynchronous
+    warmup = not use_ovstage and not asynchronous
+    renderer._needs_transform_initialization = warmup
     fail_all = False
     submissions = _install_step(renderer, lambda products: fail_all or len(products) < 3)
+    step_name = "step_async" if asynchronous else "step"
+    native_step = MagicMock(wraps=getattr(renderer.backend.renderer, step_name))
+    monkeypatch.setattr(renderer.backend.renderer, step_name, native_step)
+    renderer._sim.physics_step_count += 4
 
     with caplog.at_level(logging.WARNING):
         renderer.render_batch([camera])
@@ -746,8 +751,13 @@ def test_ovrtx_render_batch_halves_envs_per_render_product_while_the_first_frame
         {"/RenderCamera_1/RenderProduct_0", "/RenderCamera_1/RenderProduct_1"},
         {f"/RenderCamera_2/RenderProduct_{k}" for k in range(3)},
     ]
-    # On the legacy path, the working layout is stepped two times: first with zero time, then for the frame.
-    assert submissions == layouts + ([] if use_ovstage or asynchronous else [layouts[2]])
+    assert submissions == layouts + ([layouts[2]] if warmup else [])
+    deltas = [submission.kwargs["delta_time"] for submission in native_step.call_args_list]
+    elapsed = 4 * _PHYSICS_DT
+    if warmup:
+        assert deltas == pytest.approx([0.0, 0.0, 0.0, elapsed])
+    else:
+        assert deltas == pytest.approx([elapsed, 0.0, 0.0])
     assert [product.num_envs for product in camera.products] == [2, 2, 1]
     # The scene references the layer of the last layout at its scope. The layer defines the stepped render products,
     # and they render the RenderVar that the sensor reads its rgb output from.
