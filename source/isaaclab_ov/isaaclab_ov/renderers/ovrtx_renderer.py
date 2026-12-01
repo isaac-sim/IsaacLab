@@ -310,6 +310,8 @@ class OVRTXBackend:
         self.cfg = cfg
         self.attached = False
         self.render_products: set[str] = set()
+        # Whether camera products wait for loading on every capture, which deforming particles need.
+        self.wait_for_loading = False
         # Camera sensors of every renderer on this engine without a rendered frame, and their renderers.
         self.unrendered: dict[OVRTXCameraRenderData, OVRTXRenderer] = {}
         # Resolve the wheel's native dependency here, including callers without a viewer.
@@ -563,7 +565,6 @@ class OVRTXRenderer(BaseRenderer):
         self._transform_buffer = SceneDataFormat.TransposedMatrix44d()
         self._object_scales: wp.array | None = None
         self._geometry_paths: list[str] = []
-        self._has_particle_geometry = False
         self._visible_envs: np.ndarray | None = None
         self._hidden_marker_rows: torch.Tensor | None = None
         self._hidden_envs: wp.array | None = None
@@ -633,9 +634,10 @@ class OVRTXRenderer(BaseRenderer):
         self._setup_geometry_bindings()
         # Particle deformation can rebuild streamed geometry after the initial capture.
         # Check the authored prototypes too: native clones need not exist on the USD stage.
-        self._has_particle_geometry = bool(self._geometry_paths) and any(
+        if self._geometry_paths and any(
             prim.IsA(UsdGeom.Points) for prim in stage.Traverse(Usd.TraverseInstanceProxies())
-        )
+        ):
+            self._wait_for_loading()
         # OVRTX 0.7's GPU camera cache mixes tiled views and misses pose updates.
         # Disable only camera reads before registering products (and before attaching
         # an OVStage), retaining GPU instance transforms for large articulated scenes.
@@ -1537,6 +1539,9 @@ class OVRTXRenderer(BaseRenderer):
 
     def update_geometries(self) -> None:
         """Write changed SDP geometry to OVRTX."""
+        if self.geometry_callbacks:
+            # Callbacks can add particles after camera products exist, which the renderer cannot detect.
+            self._wait_for_loading()
         for callback in self.geometry_callbacks.values():
             callback(self)
         for marker in tuple(self.markers):
@@ -1812,7 +1817,7 @@ class OVRTXRenderer(BaseRenderer):
             render_data,
             device_id=self._warp_device.ordinal,
             enable_shadows=self.cfg.enable_shadows,
-            wait_for_streaming=self._has_particle_geometry,
+            wait_for_streaming=self.backend.wait_for_loading,
         )
         if self.cfg.temp_usd_dir is not None:
             _write_combined_stage(Path(self.cfg.temp_usd_dir), usd)
@@ -1836,6 +1841,21 @@ class OVRTXRenderer(BaseRenderer):
             self.backend.render_products.add(path)
             render_data.resources.callback(self.backend.render_products.discard, path)
 
+    def _wait_for_loading(self) -> None:
+        """Make every camera product of the engine, including later ones, wait for loading on every capture."""
+        if self.backend.wait_for_loading:
+            return
+        self.backend.wait_for_loading = True
+        if not self.backend.render_products:
+            return
+        paths = sorted(self.backend.render_products)
+        events = np.array([self.scene.paths.intern_token("AllLoadingFinished").raw_id], dtype=np.uint64)
+        with self.scene.query(paths) as query:
+            self.scene.stage.write_attribute(
+                query, "omni:rtx:waitForEvents", ordinal=self.scene.ordinal, tensors=[events] * len(paths),
+                is_array=True, semantic=ovstage.AttributeSemantic.TOKEN_ID,
+            ).wait()  # fmt: skip
+
     def _remove_usd_reference(self, reference: int) -> None:
         """Publish removal of a private USD reference at the shared stage's current ordinal."""
         ovstage.population.remove_usd(self.scene.stage, reference)
@@ -1858,7 +1878,6 @@ class OVRTXRenderer(BaseRenderer):
             self._object_scales = None
             self._transform_buffer = SceneDataFormat.TransposedMatrix44d()
             self._geometry_paths = []
-            self._has_particle_geometry = False
             self._geometry_timestamp = -1
             self._transforms_timestamp = -1
             self._output_id_color_buffers.clear()

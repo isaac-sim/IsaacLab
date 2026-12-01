@@ -123,6 +123,7 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
     renderer.scene.clone_env_paths = ["/World/envs/env_0", "/World/envs/env_1"]
     renderer.backend.attached = False
     renderer.backend.render_products = set()
+    renderer.backend.wait_for_loading = False
     renderer.backend.unrendered = {}
     cfg = OVRTXBackendCfg(scene_key=renderer.cfg, read_gpu_transforms=True, device="cpu")
     renderer.scene.stage = renderer.scene.paths = None
@@ -1444,6 +1445,111 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, geo
     # The default log level keeps native cloning quiet; lower levels print a warning per attribute of every cloned
     # environment, over a million lines at 8192 environments.
     assert "has no valid data" not in capfd.readouterr().out
+
+
+@pytest.mark.integration
+@pytest.mark.rendering
+def test_ovrtx_callback_particles_render_their_current_positions():
+    """Particles that a geometry callback adds after the first capture render at their current positions."""
+
+    import ovstage
+    from isaaclab_ov.stage import OVSTAGE_POINT_DTYPE
+
+    from pxr import Gf, Usd, UsdGeom, UsdLux
+
+    from isaaclab.cloner import make_clone_plan, replicate
+    from isaaclab.scene_data import SceneDataProvider
+
+    if not torch.cuda.is_available():
+        pytest.skip("OVRTX rendering requires CUDA")
+    SimulationContext.instance().device = "cuda:0"
+    env_template = "/Lab/Cells/Cell{}"
+    stage = Usd.Stage.CreateInMemory()
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
+    UsdGeom.Xform.Define(stage, env_template.format(0))
+    UsdLux.DomeLight.Define(stage, "/World/Light").CreateIntensityAttr(1000.0)
+    camera = UsdGeom.Camera.Define(stage, env_template.format(0) + "/cam")
+    camera.CreateProjectionAttr("orthographic")
+    camera.CreateHorizontalApertureAttr(20.0)
+    camera.CreateVerticalApertureAttr(20.0)
+    camera.AddTranslateOp().Set(Gf.Vec3d(0, 0, 5))
+
+    renderer = SimulationContext.instance().get_or_create_backend(OVRTXRendererCfg())
+    publication = types.SimpleNamespace(
+        transform_paths=[], geometry_timestamp=0, get_geometry_batches=lambda _format: []
+    )
+    renderer._sdp = SceneDataProvider(publication)
+    plan = make_clone_plan(
+        (AssetBaseCfg(prim_path=env_template.format("[^/]+"), cloning_contexts=renderer.cfg.cloning_contexts),),
+        ((0,),),
+        2,
+        positions=np.zeros((2, 3), dtype=np.float32),
+        env_template=env_template,
+    )
+    SimulationContext.instance().plan = plan
+    replicate(plan)
+    # Like the coffee demo, the callback owns its points and writes them into the shared scene every step.
+    points = wp.zeros(1, dtype=wp.vec3f, device="cuda:0")
+    queries = {}
+
+    def publish(renderer):
+        if not queries:
+            layer = Usd.Stage.CreateInMemory()
+            layer.SetDefaultPrim(UsdGeom.Xform.Define(layer, "/Particles").GetPrim())
+            grains = UsdGeom.Points.Define(layer, "/Particles/Grains")
+            grains.CreatePointsAttr([(0.0, 0.0, 0.0)])
+            grains.CreateWidthsAttr([1.0])
+            usd = layer.GetRootLayer().ExportToString()
+            ovstage.population.add_usd_reference_from_string(renderer.scene.stage, usd, "/Particles")
+            ovstage.population.apply_usd_changes(renderer.scene.stage, ordinal=renderer.scene.ordinal)
+            queries["grains"] = renderer.geometry_resources.enter_context(renderer.scene.query(["/Particles/Grains"]))
+        renderer.scene.stage.write_attribute(
+            queries["grains"],
+            "points",
+            ordinal=renderer.scene.ordinal,
+            tensors=[ovstage.make_dltensor(points, dtype=OVSTAGE_POINT_DTYPE)],
+            is_array=True,
+            semantic=ovstage.AttributeSemantic.POINT,
+            cuda_stream=wp.get_stream("cuda:0").cuda_stream or 1,
+        ).wait()
+
+    try:
+        renderer.prepare_stage(stage, 2)
+        cfg = _make_camera_cfg(["distance_to_image_plane"])
+        spec = CameraRenderSpec(
+            cfg=cfg,
+            device="cuda:0",
+            num_instances=2,
+            view_count=2,
+            camera_prim_paths=(env_template.format(0) + "/cam",),
+        )
+        rd = renderer.create_render_data(spec)
+        data = CameraData.allocate(
+            data_types=cfg.data_types,
+            height=cfg.height,
+            width=cfg.width,
+            num_views=2,
+            device="cuda:0",
+            supported_specs=renderer.supported_output_types(),
+        )
+        renderer.set_outputs(rd, data.output)
+        # The first capture is the only one that waits for loading unless the renderer knows about the particles.
+        renderer.update_geometries()
+        renderer.render(rd)
+        renderer.read_output(rd, data)
+        renderer.geometry_callbacks[publish] = publish
+        for height in (0.0, 1.0, 2.0, 3.0):
+            points.fill_(wp.vec3f(0.0, 0.0, height))
+            renderer.update_geometries()
+            renderer.render(rd)
+            renderer.read_output(rd, data)
+            depth = data.output["distance_to_image_plane"].torch[:, cfg.height // 2, cfg.width // 2, 0]
+            torch.testing.assert_close(depth, torch.full((2,), 4.5 - height, device="cuda:0"), atol=0.02, rtol=0)
+    finally:
+        renderer.close()
+        SimulationContext.instance().close_backend(renderer.backend)
+        SimulationContext.instance().close_backend(renderer.scene)
 
 
 def _assert_split_outputs_match(

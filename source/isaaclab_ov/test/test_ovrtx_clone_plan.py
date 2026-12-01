@@ -93,6 +93,7 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
         population_env_paths=[],
         clone_positions=None,
         render_products=set(),
+        wait_for_loading=False,
         unrendered={},
         cfg=SimpleNamespace(read_gpu_transforms=False),
     )
