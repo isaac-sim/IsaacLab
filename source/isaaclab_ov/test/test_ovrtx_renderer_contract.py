@@ -482,7 +482,7 @@ def test_lidar_output_readback(monkeypatch):
 
     def copy(point_cloud, _lidar_data, _device):
         if point_cloud == "incomplete":
-            raise RuntimeError("buffer must be a raw resource")
+            raise RuntimeError("Failed to map output")
         copied.append(point_cloud)
 
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
@@ -507,24 +507,25 @@ def test_lidar_output_readback(monkeypatch):
     renderer._publish_lidar_output(lidar, products, new_lidar_data())
     assert copied == ["middle"]
 
-    # If all frames are incomplete, the lidar data is cleared.
+    # A second incomplete frame is a real publish failure. The first is skipped, so nothing is copied
+    # and the previous returns stay in place.
     copied.clear()
-    for frame in frames[1:]:
-        frame.render_vars = {lidar.point_cloud_path: "incomplete"}
+    frames[1].render_vars = {lidar.point_cloud_path: "incomplete"}
     lidar_data = new_lidar_data()
-    renderer._publish_lidar_output(lidar, products, lidar_data)
+    with pytest.raises(RuntimeError, match="Failed to map output"):
+        renderer._publish_lidar_output(lidar, products, lidar_data)
     assert copied == []
-    assert not torch.isfinite(lidar_data.points.torch).any()
-    assert lidar_data.intensity.torch.eq(0).all()
-    assert not lidar_data.valid.torch.any()
+    assert lidar_data.points.torch.eq(1).all()
+    assert lidar_data.intensity.torch.eq(1).all()
+    assert lidar_data.valid.torch.all()
 
-    # If the lidar product is empty, the lidar data is cleared.
+    # If the lidar product is empty, the previous returns stay in place.
     lidar_data = new_lidar_data()
     renderer._publish_lidar_output(lidar, {lidar.render_product_path: types.SimpleNamespace(frames=[])}, lidar_data)
     assert copied == []
-    assert not torch.isfinite(lidar_data.points.torch).any()
-    assert lidar_data.intensity.torch.eq(0).all()
-    assert not lidar_data.valid.torch.any()
+    assert lidar_data.points.torch.eq(1).all()
+    assert lidar_data.intensity.torch.eq(1).all()
+    assert lidar_data.valid.torch.all()
 
     # If the point cloud is missing in the lidar frames , an error is raised.
     missing = {

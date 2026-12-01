@@ -34,8 +34,11 @@ import weakref
 from builtins import ExceptionGroup
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar
+
+from packaging.version import Version
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +129,13 @@ if TYPE_CHECKING:
 
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 
+try:
+    OVRTX_VERSION = Version(version("ovrtx"))
+except PackageNotFoundError:
+    # Documentation mocks the native runtime without installing its distribution.
+    OVRTX_VERSION = None
+
+_RENDER_DELTA_TIME = 1.0 / 60.0
 _FAILED_FRAME_TEXT = "failed to produce a frame"
 _FAILED_FRAME_NOTE = (
     "One cause of a failed frame is a camera sensor with too many environments."
@@ -1031,34 +1041,49 @@ class OVRTXRenderer(BaseRenderer):
     ) -> None:
         """Copy the newest complete lidar scan into ``lidar_data``.
 
-        A step can return several frames when the render steps across multiple lidar frame boundaries. The newest
-        frame that contains complete lidar scan is published. When no frame contains a complete lidar scan, every
-        return is cleared to a miss.
+        A step can return several frames when the render steps across multiple lidar frame boundaries.
+        When the product has no frames, the previous returns in ``lidar_data`` stay in place.
+
+        OVRTX 1.0 and newer do not return incomplete lidar scans, so the newest frame is copied directly and a
+        map failure propagates. Pre-1.0 ovrtx can return one incomplete scan, so the first ``Failed to map
+        output`` among the two newest frames is skipped and the older frame is tried. A second failure is raised:
+        the older frame is the one expected to be complete, and swallowing it would hide a real publish error.
+        When the only candidate frame is incomplete, the previous returns in ``lidar_data`` stay in place.
         """
-        markers = ["failed to map", "unpublish", "point cloud was empty", "raw resource"]
-
-        # The frame array does not promise an order, so sort by end_time and prioritize newer frames over older ones.
+        # The frame array does not promise an order.
         frames = products[render_data.render_product_path].frames
-        frames.sort(key=lambda frame: frame.end_time, reverse=True)
 
-        for frame in frames:
-            # TODO: rework the exception handling on OVRTX 1.0 which won't return incomplete lidar scans.
+        # ovrtx 1.0 and above will not return incomplete lidar scans.
+        if OVRTX_VERSION and OVRTX_VERSION.major >= 1:
+            if frames:
+                frame = max(frames, key=lambda frame: frame.end_time)
+                self._copy_mapped_lidar_point_cloud(
+                    frame.render_vars[render_data.point_cloud_path], lidar_data, Device.CUDA
+                )
+
+            return
+
+        # Pre-1.0 needs the two newest frames to allow one incomplete scan, so sort once. Pre-1.0 ovrtx can pair
+        # the in-progress frame with the previous complete frame, so the first "Failed to map output" skips to
+        # the older frame. A second one is a failure of the frame that should have been complete, and must
+        # propagate.
+        frames = sorted(frames, key=lambda frame: frame.end_time, reverse=True)
+        found_unpublished_output = False
+
+        for frame in frames[:2]:
             try:
                 self._copy_mapped_lidar_point_cloud(
                     frame.render_vars[render_data.point_cloud_path], lidar_data, Device.CUDA
                 )
+
+                # A complete lidar scan was produced in this step. Break the loop.
+                break
             except Exception as exc:
-                message = str(exc).lower()
-                if all(marker not in message for marker in markers):
-                    raise
+                if not found_unpublished_output and "Failed to map output" in str(exc):
+                    found_unpublished_output = True
+                    continue
 
-                continue
-
-            # A complete lidar scan was produced in this step. Return to break the loop.
-            return
-
-        # No complete lidar scan was produced in this step. Drop the previous data so it is not read as the new one.
-        lidar_data.clear()
+                raise
 
     def _copy_mapped_lidar_point_cloud(
         self, point_cloud: RenderVarOutput, lidar_data: LidarData, device: Device
