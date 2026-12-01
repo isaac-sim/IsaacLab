@@ -209,12 +209,45 @@ def _declare_viewer_camera(
     return name, visualizer, *declared
 
 
+def _keeps_selected_physics(existing: Any, selected: PhysicsCfg) -> bool:
+    """Return whether *existing* is already the backend *selected* names.
+
+    The ``physics`` launcher argument chooses a backend. It does not reset solver settings, GPU
+    buffer sizes, or other fields the caller set on a config of that same backend. Newton selectors
+    also name a solver (``newton_mjwarp`` versus ``newton_vbd``); a different solver is not the same
+    selection. A config of a different backend is still replaced.
+    """
+    if not isinstance(existing, type(selected)):
+        return False
+    if isinstance(selected, NewtonCfg):
+        return _same_newton_solver(existing, selected)
+    return True
+
+
+def _same_newton_solver(existing: NewtonCfg, selected: NewtonCfg) -> bool:
+    """Return whether two Newton configs will run the same solver.
+
+    An unset ``solver_cfg`` is the MJWarp default.
+    """
+    existing_solver = existing.solver_cfg
+    selected_solver = selected.solver_cfg
+    if existing_solver is None or selected_solver is None:
+        from isaaclab_newton.physics.mjwarp_solver_cfg import MJWarpSolverCfg
+
+        if existing_solver is None:
+            existing_solver = MJWarpSolverCfg()
+        if selected_solver is None:
+            selected_solver = MJWarpSolverCfg()
+    return isinstance(existing_solver, type(selected_solver))
+
+
 def validate_launch(  # noqa: C901
     cfg, launcher_args: argparse.Namespace | dict | None = None
 ) -> tuple[tuple[Any, ...], tuple[str, ...]]:
     """Prepare configured consumers and reject incompatible runtimes without starting them.
 
     Applies launcher selections and resolves automatic physics/renderer configurations in place.
+    A physics selector keeps caller-set fields on a config that already uses the selected backend.
     Task-run enumeration and :func:`launch_simulation` use this same preparation step.
 
     Args:
@@ -368,7 +401,12 @@ def validate_launch(  # noqa: C901
         if scene_cfg is not None and _wants_rtx_viewer_camera(visualizer):
             implicit_viewer_cameras.append(_declare_viewer_camera(scene_cfg, viewer_index, visualizer))
     configs = _walk_runtime_configs(cfg)
-    replacements = {id(node): physics for node in configs if isinstance(node, PhysicsCfg) and physics is not None}
+    # The selector names a backend. A config already of that backend keeps the caller's fields.
+    replacements = {
+        id(node): physics
+        for node in configs
+        if isinstance(node, PhysicsCfg) and physics is not None and not _keeps_selected_physics(node, physics)
+    }
     configs = tuple(replacements.get(id(node), node) for node in configs)
     # Decide the process runtime before resolving automatic physics and renderer backends.
     kit_sources = []
@@ -471,7 +509,9 @@ def launch_simulation(
             arguments added by :func:`add_launcher_args`, the following keys are read when a script
             contributes them:
 
-            * ``physics``: Backend selector applied to every physics config in *cfg*.
+            * ``physics``: Backend selector applied to every physics config in *cfg*. A config
+              already of that backend (and, for Newton, that solver) keeps the values the caller
+              set. A different backend is replaced.
             * ``require_kit``: Whether the caller needs Kit for a reason *cfg* cannot express, e.g.
               a tool that reaches a Kit-only extension API. This is additive -- it can only turn a
               kitless launch into a Kit one, never the reverse, so a config that already needs Kit

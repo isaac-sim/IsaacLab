@@ -288,6 +288,42 @@ def test_the_launcher_physics_selector_warns_for_isaac_sim_and_still_selects_it(
     assert isinstance(cfg.physics, PhysxCfg)
 
 
+def test_physics_selector_keeps_caller_fields_on_the_selected_backend():
+    """``--physics isaacsim_physx`` must not reset a PhysX config the caller already edited.
+
+    Selecting the backend the config already uses is not a request for default solver and buffer values.
+    """
+    from isaaclab_isaacsim.physics import PhysxCfg
+
+    cfg = SimulationCfg(physics=PhysxCfg(solver_type=0, gpu_max_rigid_contact_count=123456), device="cpu")
+    with pytest.warns(FutureWarning, match="'isaacsim_physx' runs on Isaac Sim"):
+        sim_launcher.validate_launch(cfg, {"physics": "isaacsim_physx"})
+    assert cfg.physics.solver_type == 0
+    assert cfg.physics.gpu_max_rigid_contact_count == 123456
+
+
+def test_physics_selector_still_switches_backend_and_newton_solver():
+    """A selector still replaces a different backend, and Newton still switches solver family."""
+    from isaaclab_isaacsim.physics import PhysxCfg
+    from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
+
+    cfg = SimulationCfg(physics=NewtonCfg(), device="cpu")
+    with pytest.warns(FutureWarning, match="'isaacsim_physx' runs on Isaac Sim"):
+        sim_launcher.validate_launch(cfg, {"physics": "isaacsim_physx"})
+    assert isinstance(cfg.physics, PhysxCfg)
+
+    cfg = SimulationCfg(physics=NewtonCfg(num_substeps=4), device="cpu")
+    sim_launcher.validate_launch(cfg, {"physics": "newton_vbd"})
+    assert isinstance(cfg.physics.solver_cfg, VBDSolverCfg)
+    assert cfg.physics.num_substeps == 1
+
+    tuned = NewtonCfg(solver_cfg=VBDSolverCfg(), num_substeps=4)
+    cfg = SimulationCfg(physics=tuned, device="cpu")
+    sim_launcher.validate_launch(cfg, {"physics": "newton_vbd"})
+    assert isinstance(cfg.physics.solver_cfg, VBDSolverCfg)
+    assert cfg.physics.num_substeps == 4
+
+
 @pytest.mark.kitless
 @pytest.mark.parametrize("kit", [False, True], ids=["ovphysx", "isaacsim-physx"])
 def test_automatic_rtx_preserves_camera_palette_and_kit_settings(kit):
