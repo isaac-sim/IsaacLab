@@ -21,7 +21,7 @@ queries, and attribute writes, with either Newton or OVPhysX physics. The render
 deprecated in OVRTX 0.4, is no longer used. ``ovrtx_replicate`` is deprecated; use
 :func:`~isaaclab_ov.cloner.ovstage_replicate` for native rendering copies.
 
-``ISAAC_LAB_OVRTX_USE_OVSTAGE`` is no longer read; remove it from launch scripts.
+``ISAAC_LAB_OVRTX_USE_OVSTAGE`` is ignored and warns when set; remove it from launch scripts.
 To share one OvStage with OVPhysX and OVRTX, set ``ISAAC_LAB_SHARE_OVSTAGE=1`` before creating
 the simulation. Sharing requires OVPhysX; otherwise rendering uses an independent OvStage.
 

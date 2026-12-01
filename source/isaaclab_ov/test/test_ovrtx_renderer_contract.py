@@ -274,9 +274,15 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(monkeypatch, tm
     sim.render_context.ensure_initialize()
     # Adding a consumer must retain the route selected before native construction.
     monkeypatch.setenv("ISAAC_LAB_SHARE_OVSTAGE", str(int(not shared_physics)))
-    # The deprecated async flag only warns; the consumer still renders synchronously.
-    with pytest.warns(DeprecationWarning, match="async_rendering is deprecated"):
+    # The deprecated options only warn; the consumer still renders synchronously through OvStage.
+    monkeypatch.setenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", "0")
+    with (
+        pytest.warns(FutureWarning, match="async_rendering is deprecated"),
+        pytest.warns(UserWarning, match="ISAAC_LAB_OVRTX_USE_OVSTAGE is ignored"),
+    ):
         other = sim.get_or_create_backend(replace(cfg, enable_shadows=True, async_rendering=True))
+    with pytest.warns(DeprecationWarning, match="drain_pending_renders is deprecated"):
+        assert other.drain_pending_renders() == []
     assert other.backend is not None
     assert (other.backend is renderer.backend) is shared_physics
     assert (other.scene is renderer.scene) is shared_physics
@@ -331,6 +337,14 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(monkeypatch, tm
     sim.close_backend(renderer)
     sim.close_backend(other)
     assert not sim._backend_registry
+
+
+def test_ovrtx_backend_warns_that_use_ovstage_is_deprecated(monkeypatch):
+    monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", MagicMock())
+    monkeypatch.setattr(ovrtx_renderer_module, "Renderer", MagicMock())
+    cfg = OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=True, device="cpu")
+    with pytest.warns(DeprecationWarning, match="use_ovstage is deprecated"):
+        ovrtx_renderer_module.OVRTXBackend(cfg)
 
 
 # Each missing output runs with and without batching.

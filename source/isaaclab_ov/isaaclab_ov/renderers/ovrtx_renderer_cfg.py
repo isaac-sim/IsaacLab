@@ -35,6 +35,11 @@ class OVRTXBackendCfg(BackendCfg):
     # FIXME: revert once OVRTX stops warning on every cloned attribute without data.
     log_level: str = "error"
     """Native renderer log level."""
+    use_ovstage: bool = True
+    """Deprecated. OVRTX always borrows a simulation-owned OvStage, so this option has no effect.
+
+    Setting this to False emits a :class:`DeprecationWarning`. The field will be removed in a future release.
+    """
     read_gpu_transforms: bool = MISSING
     """Whether OVRTX reads its GPU transform cache, resolved before native construction."""
     device: str = MISSING
@@ -69,7 +74,7 @@ class OVRTXRendererCfg(RendererCfg):
     async_rendering: bool = False
     """Deprecated. OVRTX renders synchronously through OvStage, so this option has no effect.
 
-    Setting this to True emits a :class:`DeprecationWarning`. The field will be removed in a future release.
+    Setting this to True emits a :class:`FutureWarning`. The field will be removed in a future release.
     """
 
     temp_usd_dir: str | None = None

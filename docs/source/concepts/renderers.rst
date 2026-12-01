@@ -405,8 +405,9 @@ before each render; camera outputs contain the current capture.
 
 The renderer-owned scene path, deprecated in OVRTX 0.4, and its asynchronous pipeline have been
 removed. :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.async_rendering` is deprecated and has no
-effect: setting it to ``True`` emits a :class:`DeprecationWarning` and still renders synchronously.
-Remove this override from existing configurations. Delayed-image ``capture`` metadata is no longer produced by OVRTX.
+effect: setting it to ``True`` emits a :class:`FutureWarning` and still renders synchronously.
+Remove this override from existing configurations. ``OVRTXRenderer.drain_pending_renders`` is deprecated
+and does nothing; remove its calls. OVRTX no longer produces delayed-image ``capture`` metadata.
 Use the camera's current pose and intrinsic fields with its rendered image.
 
 

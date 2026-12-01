@@ -176,6 +176,12 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
         if not renderers:
             routing.pop(OvrtxReplicateContext, None)
             return
+        if "ISAAC_LAB_OVRTX_USE_OVSTAGE" in os.environ:
+            warnings.warn(
+                "ISAAC_LAB_OVRTX_USE_OVSTAGE is ignored: OVRTX always renders through OvStage. Remove it.",
+                UserWarning,
+                stacklevel=2,
+            )
         initialized = next((renderer for renderer in renderers if renderer.backend is not None), None)
         if initialized is not None:
             share_ovstage = initialized.backend.cfg.scene_key is None
@@ -222,13 +228,6 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
             )
             renderer.backend = sim.get_or_create_backend(backend_cfg)
             renderer.scene = scene
-            if renderer.cfg.async_rendering:
-                warnings.warn(
-                    "OVRTXRendererCfg.async_rendering is deprecated and has no effect: OVRTX renders synchronously"
-                    " through OvStage. Remove the override; the field will be removed in a future release.",
-                    DeprecationWarning,
-                    stacklevel=2,
-                )
 
 
 class OvstageReplicateContext(cloner.ReplicateContext):
@@ -337,7 +336,7 @@ def ovrtx_replicate(
 ) -> None:
     """Apply prepared subtree copies and environment placement to a native OVRTX scene.
 
-    .. deprecated::
+    .. deprecated:: 3.2.0
         Isaac Lab no longer uses renderer-owned OVRTX scenes, and OVRTX deprecated their clone API in 0.4.
         Use :func:`ovstage_replicate`. This function will be removed in a future release.
 

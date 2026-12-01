@@ -29,6 +29,7 @@ import math
 import os
 import sys
 import tempfile
+import warnings
 import weakref
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
@@ -307,6 +308,13 @@ class OVRTXBackend:
     """Own one native renderer, independently of its camera products and OvStage."""
 
     def __init__(self, cfg: OVRTXBackendCfg):
+        if not cfg.use_ovstage:
+            warnings.warn(
+                "OVRTXBackendCfg.use_ovstage is deprecated and has no effect: OVRTX always renders through OvStage."
+                " Remove the argument; the field will be removed in a future release.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
         self.cfg = cfg
         self.attached = False
         self.render_products: set[str] = set()
@@ -549,6 +557,13 @@ class OVRTXRenderer(BaseRenderer):
 
     def __init__(self, cfg: OVRTXRendererCfg, *, sim: SimulationContext):
         super().__init__(cfg, sim=sim)
+        if cfg.async_rendering:
+            warnings.warn(
+                "OVRTXRendererCfg.async_rendering is deprecated and has no effect: OVRTX renders synchronously"
+                " through OvStage. Remove the override; the field will be removed in a future release.",
+                FutureWarning,
+                stacklevel=2,
+            )
         # A wrong value of the variable fails here, before the scene is built, and not at the first camera sensor.
         self._max_envs_per_render_product = _max_envs_per_render_product()
         self._warp_device = wp.get_device(self._sim.device)
@@ -1794,6 +1809,21 @@ class OVRTXRenderer(BaseRenderer):
         # the ordinal so a failed readback cannot leave later writes at the sealed floor.
         result = self.backend.renderer.step(render_products=products, delta_time=delta_time, ordinal=ordinal)
         self._process_render_products(render_data, result)
+
+    def drain_pending_renders(self, cameras: Sequence[OVRTXCameraRenderData] | None = None) -> list[Exception]:
+        """Return no errors, because every capture completes before :meth:`render` returns.
+
+        .. deprecated:: 3.2.0
+            OVRTX renders synchronously through OvStage. Remove the call; this method will be removed in a future
+            release.
+        """
+        warnings.warn(
+            "OVRTXRenderer.drain_pending_renders is deprecated and does nothing: OVRTX renders synchronously."
+            " Remove the call; the method will be removed in a future release.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return []
 
     def cleanup(self, render_data: OVRTXCameraRenderData | None) -> None:
         """Release the render data's buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.cleanup`.
