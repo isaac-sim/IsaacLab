@@ -755,8 +755,10 @@ def test_ovrtx_render_batch_halves_envs_per_render_product_while_the_first_frame
     deltas = [submission.kwargs["delta_time"] for submission in native_step.call_args_list]
     elapsed = 4 * _PHYSICS_DT
     if warmup:
+        # A failed zero-time warmup leaves the elapsed time to the timed step of the working layout.
         assert deltas == pytest.approx([0.0, 0.0, 0.0, elapsed])
     else:
+        # OVRTX advances its clock during a timed step whose frame fails, so the retries step by zero.
         assert deltas == pytest.approx([elapsed, 0.0, 0.0])
     assert [product.num_envs for product in camera.products] == [2, 2, 1]
     # The scene references the layer of the last layout at its scope. The layer defines the stepped render products,
