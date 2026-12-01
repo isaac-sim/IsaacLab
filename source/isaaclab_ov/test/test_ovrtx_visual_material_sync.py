@@ -122,7 +122,7 @@ class _PathRecorder:
 def _renderer(*, use_ovstage: bool = False):
     events: list[str] = []
     renderer = OVRTXRenderer.__new__(OVRTXRenderer)
-    renderer.backend = SimpleNamespace(render_products=set(), unrendered={})
+    renderer.backend = SimpleNamespace(render_products=set(), unrendered={}, lidars={}, pending_lidars=None)
     renderer.scene = renderer.backend
     renderer._initialized_scene = True
     renderer._needs_transform_initialization = False
@@ -253,6 +253,7 @@ def test_ovstage_drain_does_not_mask_publish_or_floor_failure(failure, expected_
     renderer._camera_render_data = [
         SimpleNamespace(render_product_paths=("/RenderCamera_0/Product",), first_frame_error=None)
     ]
+    renderer.backend.render_products = {"/RenderCamera_0/Product"}
 
     class Writer:
         def publish(self):

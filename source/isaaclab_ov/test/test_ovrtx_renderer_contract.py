@@ -126,6 +126,8 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
     renderer.backend.attached = False
     renderer.backend.render_products = set()
     renderer.backend.render_step_count = 0
+    renderer.backend.lidars = {}
+    renderer.backend.pending_lidars = None
     renderer.backend.unrendered = {}
     cfg = OVRTXBackendCfg(scene_key=renderer.cfg, use_ovstage=False, read_gpu_transforms=True, device="cpu")
     renderer.scene.stage = renderer.scene.paths = None
@@ -469,55 +471,6 @@ def test_ovrtx_render_step_is_the_simulated_time_since_the_previous_render():
     assert renderer._render_step_dt() == 0.0
 
 
-def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
-    """A lidar capture submits only the requested product at its own sampling interval."""
-    from isaaclab_ov.renderers import OVRTXLidarCfg
-
-    from isaaclab.sensors import LidarData
-
-    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
-    renderer._needs_transform_initialization = False
-    camera = _make_ovrtx_camera_render_data()
-    renderer._camera_render_data.append(camera)
-    renderer.backend.render_products.update(camera.render_product_paths)
-    cfg = OVRTXLidarCfg(
-        prim_path="/Lidar", update_period=0.1, azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
-    )
-    lidar = renderer.create_lidar_render_data(cfg, [cfg.prim_path], 1)
-    other = replace(cfg, prim_path="/OtherLidar", update_period=0.2)
-    renderer.create_lidar_render_data(other, [other.prim_path], 1)
-    native = renderer.backend.renderer
-    native.step.return_value = {_single_render_product(camera).path: types.SimpleNamespace(frames=[object()])}
-    monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
-    publish = MagicMock()
-    monkeypatch.setattr(renderer, "_publish_lidar_output", publish)
-
-    renderer.render(camera)
-    assert native.step.call_args.kwargs["render_products"] == set(camera.render_product_paths)
-
-    data = LidarData(1, 1, "cpu")
-    renderer.render_lidar(lidar, data)
-    native.step.assert_called_with(render_products={lidar.render_product_path}, delta_time=0.1)
-    publish.assert_called_once_with(lidar, native.step.return_value, data)
-
-
-def test_lidar_without_update_period_steps_by_the_render_interval(monkeypatch):
-    """A lidar due every step is read once per rendered step, so it steps by ``dt * render_interval``.
-
-    A visualizer's own rendering time step does not change the lidar step.
-    """
-    from isaaclab_ov.renderers import OVRTXLidarCfg
-
-    sim = SimulationContext.instance()
-    monkeypatch.setattr(sim.cfg, "dt", 1 / 120, raising=False)
-    monkeypatch.setattr(sim.cfg, "render_interval", 2, raising=False)
-    monkeypatch.setattr(sim, "get_rendering_dt", lambda: 1 / 30, raising=False)
-    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
-    cfg = OVRTXLidarCfg(prim_path="/Lidar", azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0])
-    lidar = renderer.create_lidar_render_data(cfg, [cfg.prim_path], 1)
-    assert lidar.sample_dt == 16_666_667 / 1e9
-
-
 def test_scanned_lidar_keeps_the_previous_scan_until_the_scan_ends(monkeypatch):
     """A 10 Hz scan read every 0.05 s copies nothing until a scan ends, even when a capture returns no frame."""
     from isaaclab_ov.renderers import OVRTXLidarCfg
@@ -552,7 +505,7 @@ def test_scanned_lidar_keeps_the_previous_scan_until_the_scan_ends(monkeypatch):
     copy.assert_called_once_with(0.1, data, ovrtx_renderer_module.Device.CUDA)
 
     # An instant lidar completes a scan on every capture, so a capture without a frame is an error.
-    instant = ovrtx_renderer_module.OVRTXLidarRenderData("Instant", 0.05, ["/Instant"])
+    instant = ovrtx_renderer_module.OVRTXLidarRenderData("Instant", ["/Instant"])
     with pytest.raises(RuntimeError, match="no frame"):
         renderer._publish_lidar_output(instant, {instant.render_product_path: types.SimpleNamespace(frames=[])}, data)
 
@@ -563,7 +516,7 @@ def test_lidar_readback_propagates_cpu_map_failure(monkeypatch):
 
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
     renderer._warp_device = types.SimpleNamespace(stream=types.SimpleNamespace(cuda_stream=1))
-    lidar = ovrtx_renderer_module.OVRTXLidarRenderData("Lidar", 0.1, ["/Lidar"])
+    lidar = ovrtx_renderer_module.OVRTXLidarRenderData("Lidar", ["/Lidar"])
     cloud = MagicMock()
     cloud.map.side_effect = [
         RuntimeError("Failed to map CUDA point cloud"),

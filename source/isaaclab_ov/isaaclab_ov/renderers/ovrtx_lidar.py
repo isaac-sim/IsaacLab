@@ -28,29 +28,17 @@ _COMPACTED = 2
 _SPHERICAL = 1
 
 
-def lidar_scan_and_step_ns(cfg: OVRTXLidarCfg, capture_interval: float) -> tuple[int, int]:
-    """Return the scan length and the renderer step of one capture, in whole nanoseconds.
+def lidar_scan_ns(cfg: OVRTXLidarCfg, capture_interval: float, physics_dt: float) -> int:
+    """Return the scan period in native nanoseconds, aligned to the shared physics clock when possible.
 
-    OvRTX times lidar frames in whole nanoseconds, so a scan or step that is not a whole number of nanoseconds
-    can end a capture on a frame shorter than one scan. Without a configured rate, one scan spans one capture.
-    When a capture spans nearly a whole number of scans, or a scan nearly a whole number of captures, the longer
-    one is snapped to that multiple so the scans keep ending exactly on capture ends.
+    The engine uses a whole-nanosecond physics step. A scan that spans a whole number of physics steps
+    must use the same rounded step, independently of which sensor advances the engine or how often it is read.
     """
-    step_ns = round(capture_interval * 1e9)
-    if cfg.frame_rate is None:
-        return step_ns, step_ns
-    scan_ns = round(1e9 / cfg.frame_rate)
-    if cfg.instant_lidar:
-        return scan_ns, step_ns
-    if step_ns >= scan_ns:
-        scans = round(step_ns / scan_ns)
-        if math.isclose(step_ns, scans * scan_ns, rel_tol=1e-6):
-            return scan_ns, scans * scan_ns
-    else:
-        steps = round(scan_ns / step_ns)
-        if math.isclose(scan_ns, steps * step_ns, rel_tol=1e-6):
-            return steps * step_ns, step_ns
-    return scan_ns, step_ns
+    period = capture_interval if cfg.frame_rate is None else 1.0 / cfg.frame_rate
+    steps = round(period / physics_dt)
+    if steps > 0 and math.isclose(period, steps * physics_dt, rel_tol=1e-6):
+        return steps * round(physics_dt * 1e9)
+    return round(period * 1e9)
 
 
 def _as_torch(value, *, clone: bool = True) -> torch.Tensor:

@@ -101,9 +101,9 @@ The three settings answer different questions:
   with zero firing-time offsets. With ``False``, the renderer follows the firing schedule within
   the scan period. Both modes use the same Isaac Lab capture scheduling.
 
-With ``frame_rate=None``, each capture spans exactly one scan period. Increasing ``update_period``
-therefore reduces the capture frequency and lengthens the scan period. Instant mode still produces
-snapshots. Scanned mode follows the configured firing pattern: rotary ticks are scheduled across
+With ``frame_rate=None``, the scan period matches the configured publication interval. Increasing
+``update_period`` therefore reduces the publication frequency and lengthens the scan period. Instant mode
+still produces snapshots. Scanned mode follows the configured firing pattern: rotary ticks are scheduled across
 the scan, while explicit ``fire_time_ns`` values remain offsets in nanoseconds within each tick
 and are not stretched to fill a longer scan.
 
@@ -136,24 +136,36 @@ and are not stretched to fill a longer scan.
      - Complete snapshot in each renderer frame
      - The newest scan that ended in the capture
 
-With ``instant_lidar=False``, each capture publishes the newest scan that ended during it. When no scan
-ended, as on the first of two 0.05 s captures of a 10 Hz scan, the data keeps the previous complete scan.
+With ``instant_lidar=False``, each read publishes the newest complete scan cached by the shared engine.
+When no scan ended, as on the first of two 0.05 s captures of a 10 Hz scan, the data keeps the previous complete scan.
 A scan in progress is never published. In either mode Isaac Lab publishes one frame per capture; it does
 not return all intermediate frames or combine their points.
 
 Use one setting for the scan rate. With ``instant_lidar=True``, each capture is a complete scan, so
-``update_period`` sets how often a new scan is taken and ``frame_rate`` can stay ``None``. With
+``update_period`` sets how often a new scan is published and ``frame_rate`` can stay ``None``. With
 ``instant_lidar=False``, a scan ends every ``1 / frame_rate`` seconds, so set ``frame_rate`` to the
 sensor's rate and keep ``update_period=0``, which steps the renderer every environment step.
 
-When a scan spans several captures, its points show the scene at the capture on which the scan ends,
-not at each ray's firing time. With ``instant_lidar=False``, a reset environment returns misses until
-the next scan ends.
+When a render step spans several physics steps, the integration supplies the latest scene state rather
+than reconstructing every intervening pose. With ``instant_lidar=False``, a reset environment returns
+misses until the next scan ends.
 
-Captures run on demand. Each capture submits one renderer step with the configured interval
-(``update_period`` or the rendering time step), rather than firing some rays on each intervening
-Python-loop iteration. Physics-step alignment and how often data is read determine the observed
-capture cadence; the configured renderer interval is not recomputed from a delayed read.
+The native engine has one clock shared by all of its cameras and lidars. The first sensor read after
+physics advances steps the engine by the elapsed physics steps; further reads in that physics step add
+no time. Every initialized lidar participates in each step, even a zero-time camera render, so removing
+a product cannot discard a scan in progress. Positive steps refresh all lidar poses. Completed scans are
+copied to private GPU buffers before another submission can replace the native output. A sensor publishes its cache when due, so other sensors' reads do not change
+its public buffers early. Cameras can therefore cause extra instantaneous lidar captures between reads.
+
+For example, a 20 Hz scanned lidar and a 50 Hz scanned lidar on one engine complete 4 and 10 scans over
+200 ms of physics, in either read order and with camera captures between their reads. The engine advances
+200 ms in total. Each physics step is rounded once to native nanoseconds; scan periods aligned to a whole
+number of physics steps use that same unit. This rounding changes time by at most 0.5 ns per physics step.
+
+A zero-time native step produces no lidar frames. Repeated reads and ``update(0, force_recompute=True)``
+reuse the latest complete scan without advancing the engine. Advance physics to capture changed poses.
+Partial resets clear both published and cached returns for the selected environments, including scans
+from an outstanding asynchronous camera render.
 
 For example, with a solid-state pattern ``fire_time_ns=[0, 25_000_000]`` and a 0.1 s scan period,
 scanned mode retains ray offsets of 0 and 25 ms. Instant mode gives both rays zero offsets at

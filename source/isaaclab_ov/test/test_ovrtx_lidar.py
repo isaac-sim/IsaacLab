@@ -15,7 +15,6 @@ import pytest
 import torch
 import warp as wp
 from isaaclab_ov.renderers import OVRTXLidarCfg
-from isaaclab_ov.renderers.ovrtx_lidar import lidar_scan_and_step_ns
 from isaaclab_ov.renderers.ovrtx_lidar_sensor import OVRTXLidar, _frame_rate
 
 from isaaclab.utils import validate
@@ -118,19 +117,9 @@ def test_lidar_scan_slot_count(overrides, expected):
     ],
 )
 def test_lidar_frame_rate_is_whole_nanoseconds(frame_rate, instant_lidar, capture_interval, expected):
-    """A scan nearly aligned with captures snaps to them. An unaligned scan keeps its configured length."""
+    """A scan aligned with physics uses the same native time unit; other rates round to nanoseconds."""
     cfg = _lidar_cfg(frame_rate=frame_rate, instant_lidar=instant_lidar)
-    assert tuple(_frame_rate(cfg, capture_interval)) == pytest.approx(expected)
-
-
-@pytest.mark.parametrize(
-    ("frame_rate", "expected"),
-    [(None, (16666667, 16666667)), (120.0, (8333333, 16666666)), (10.0, (100000002, 16666667))],
-)
-def test_lidar_capture_steps_whole_nanosecond_scans(frame_rate, expected):
-    """A 1/60 s capture and its scan align in whole nanoseconds, the unit OvRTX times frames in."""
-    cfg = _lidar_cfg(frame_rate=frame_rate, instant_lidar=False)
-    assert lidar_scan_and_step_ns(cfg, 1 / 60) == expected
+    assert tuple(_frame_rate(cfg, capture_interval, capture_interval)) == expected
 
 
 def test_lidar_publishes_the_newest_complete_scan():
@@ -140,12 +129,12 @@ def test_lidar_publishes_the_newest_complete_scan():
     def frame(start, end):
         return SimpleNamespace(start_time=start, end_time=end)
 
-    scanned = OVRTXLidarRenderData("Lidar", 0.15, ["/Lidar"], scan_ns=100_000_000)
+    scanned = OVRTXLidarRenderData("Lidar", ["/Lidar"], scan_ns=100_000_000)
     older, newer, partial = frame(0.1, 0.2), frame(0.2, 0.3), frame(0.3, 0.35)
     assert scanned.newest_scan([older, newer]) is newer
     assert scanned.newest_scan([older, partial]) is older
     assert scanned.newest_scan([frame(0.21, 0.28)]) is None
-    instant = OVRTXLidarRenderData("Lidar", 0.15, ["/Lidar"])
+    instant = OVRTXLidarRenderData("Lidar", ["/Lidar"])
     assert instant.newest_scan([older, partial]) is partial
 
 
@@ -394,3 +383,134 @@ def test_referenced_lidar_follows_authored_mount():
             data = scene["lidar"].data
             assert data.valid.torch.all()
             torch.testing.assert_close(data.points.torch[:, 0], pose[:, :3] + local_hit, atol=1e-3, rtol=0.0)
+
+
+@pytest.mark.integration
+@pytest.mark.rendering
+@pytest.mark.ov
+@pytest.mark.skipif(not wp.is_cuda_available(), reason="Shared sensor capture requires CUDA.")
+@pytest.mark.parametrize("mode", ["legacy", "async", "ovstage"])
+def test_camera_and_multirate_lidars_share_simulation_time(monkeypatch, mode):
+    """20 Hz and 50 Hz scans finish on time with either read order and camera steps between reads."""
+    from isaaclab_ov.physics import OvPhysxCfg
+    from isaaclab_ov.renderers import OVRTXRendererCfg
+
+    import isaaclab.sim as sim_utils
+    from isaaclab.assets import RigidObjectCfg
+    from isaaclab.scene import InteractiveSceneCfg
+    from isaaclab.sensors import CameraCfg
+    from isaaclab.utils import configclass, instantiate, replace
+
+    shared = mode == "ovstage"
+    monkeypatch.setenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", str(int(shared)))
+    monkeypatch.setenv("ISAAC_LAB_SHARE_OVSTAGE", str(int(shared)))
+    renderer_cfg = OVRTXRendererCfg(motion_bvh="auto", async_rendering=mode == "async")
+
+    @configclass
+    class SceneCfg(InteractiveSceneCfg):
+        target = RigidObjectCfg(
+            prim_path="{ENV_REGEX_NS}/Target",
+            spawn=sim_utils.CuboidCfg(
+                size=(4.0, 4.0, 1.0),
+                rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),
+                collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+                mass_props=sim_utils.MassCfg(mass=1.0),
+            ),
+        )
+        slow = _lidar_cfg(
+            prim_path="{ENV_REGEX_NS}/Target/Slow",
+            renderer_cfg=renderer_cfg,
+            update_period=0.05,
+            scan_type="solidState",
+            instant_lidar=False,
+            fire_time_ns=[49_999_999],
+            offset=OVRTXLidarCfg.OffsetCfg(pos=(0.0, 0.0, 3.0)),
+            output_frame_of_reference="SENSOR",
+        )
+        fast = replace(slow, prim_path="{ENV_REGEX_NS}/Target/Fast", update_period=0.02, fire_time_ns=[19_999_999])
+        # In shared OVStage, different renderer settings still use one native engine.
+        camera = CameraCfg(
+            prim_path="{ENV_REGEX_NS}/Camera",
+            renderer_cfg=replace(renderer_cfg, enable_shadows=True) if shared else renderer_cfg,
+            height=8,
+            width=16,
+            data_types=["rgb"],
+            spawn=sim_utils.PinholeCameraCfg(),
+            offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 5.0), convention="opengl"),
+        )
+
+    with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(dt=0.005, physics=OvPhysxCfg())) as sim:
+        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0))
+        sim.register_interactive_scene(scene)
+        sim.reset()
+        slow, fast, camera = scene["slow"], scene["fast"], scene["camera"]
+        assert slow._renderer.backend is fast._renderer.backend is camera._renderer.backend
+        target = scene["target"]
+        pose = target.data.root_link_pose_w.torch.clone()
+        scans = {slow._render_data: [], fast._render_data: []}
+        renderer = slow._renderer
+        publish = renderer._publish_lidar_output
+
+        def record_scan(data, products, output):
+            frames = products[data.render_product_path].frames
+            complete = data.newest_scan(frames)
+            if complete is not None:
+                scans[data].append(round(complete.end_time * 1000))
+            return publish(data, products, output)
+
+        monkeypatch.setattr(renderer, "_publish_lidar_output", record_scan)
+        counts = {"slow": 0, "fast": 0}
+        for step in range(1, 41):
+            # Move both the target and lidar parents. A camera-triggered scan must refresh lidar poses too.
+            pose[:, 2] = step * 0.01
+            target.write_root_pose_to_sim_index(root_pose=pose)
+            sim.step()
+            scene.update(0.005)
+            # Alternate the read order at the shared deadlines (100 and 200 ms).
+            if step <= 20:
+                published = slow._data.points.torch.clone()
+                assert camera.data.output["rgb"].shape == (2, 8, 16, 3)
+                torch.testing.assert_close(slow._data.points.torch, published)
+            order = (("slow", 10), ("fast", 4)) if step <= 20 else (("fast", 4), ("slow", 10))
+            for name, period in order:
+                if step % period:
+                    continue
+                data = scene[name].data
+                assert data.valid.torch.all(), (mode, name, step)
+                # The sensor and target move together. Allow one physics step's motion (1 cm) for
+                # native interpolation; a stale mount accumulates a larger range error before the read.
+                torch.testing.assert_close(
+                    torch.linalg.vector_norm(data.points.torch[:, 0], dim=-1),
+                    torch.full_like(pose[:, 2], 2.5),
+                    atol=0.011,
+                    rtol=0,
+                    msg=f"{mode}: {name} at step {step}",
+                )
+                counts[name] += 1
+            if step > 20:
+                assert camera.data.output["rgb"].shape == (2, 8, 16, 3)
+
+        assert counts == {"slow": 4, "fast": 10}
+        assert scans[slow._render_data] == [50, 100, 150, 200]
+        assert scans[fast._render_data] == list(range(20, 201, 20))
+        native = renderer.backend.renderer
+        products = renderer.backend.render_products | {data.render_product_path for data in renderer.backend.lidars}
+        kwargs = {"ordinal": renderer.scene.commit()} if shared else {}
+        result = native.step(products, 0.0, **kwargs)
+        assert result.simulation_end_time == pytest.approx(0.2, abs=1e-9)
+
+        # Leave a completed scan pending on the async path, then reset just one tile. A forced
+        # same-step publication must not restore that tile from the cache or advance the clock.
+        for _ in range(4):
+            sim.step()
+            scene.update(0.005)
+            camera.data
+        mask = wp.array([True, False], dtype=wp.bool, device=sim.device)
+        fast.reset(env_mask=mask)
+        fast.update(0.0, force_recompute=True)
+        assert not fast.data.valid.torch[0].any()
+        assert torch.isinf(fast.data.points.torch[0]).all()
+        assert fast.data.valid.torch[1].all()
+        kwargs = {"ordinal": renderer.scene.commit()} if shared else {}
+        result = native.step(products, 0.0, **kwargs)
+        assert result.simulation_end_time == pytest.approx(0.22, abs=1e-9)
