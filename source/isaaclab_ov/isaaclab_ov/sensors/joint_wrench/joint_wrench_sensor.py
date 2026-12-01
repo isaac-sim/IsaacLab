@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
+from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 import warp as wp
@@ -82,6 +83,11 @@ class JointWrenchSensor(BaseJointWrenchSensor):
     """
 
     @property
+    def initialize_event(self) -> Enum:
+        """Create bindings before shared-stage rendering copies expand the stage."""
+        return self._backend_manager.binding_init_event
+
+    @property
     def body_names(self) -> list[str]:
         """Ordered names of the bodies whose incoming joint wrench is reported."""
         return self._data._body_names
@@ -119,7 +125,7 @@ class JointWrenchSensor(BaseJointWrenchSensor):
     """
 
     def _initialize_impl(self) -> None:
-        """PHYSICS_READY callback: builds the tensor binding and allocates buffers."""
+        """Binding-ready callback: builds the tensor binding and allocates buffers."""
         super()._initialize_impl()
 
         physx_instance = self._backend_manager.get_physx_instance()
