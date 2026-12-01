@@ -59,6 +59,9 @@ rollouts. Override individual options on the command line, for example:
 * ``agent.algorithm.horizon=16`` for 16-step predicted policy rollouts.
 * ``--logger wandb --log_project_name PROJECT`` for W&B logging.
 
+For W&B logging, enable the ``wandb`` extra with ``uv run --frozen --extra wandb``
+in the training command. Sign in once with ``uv run --frozen --extra wandb wandb login``.
+
 .. raw:: html
 
    <video controls playsinline preload="metadata" style="width: 100%; height: auto;" aria-label="SuperMimic reference and real G1">
@@ -118,6 +121,35 @@ The reference motions are saved in the following directory:
 
 Use ``data/lafan1_download/g1`` as the motion directory in the commands below.
 
+After access to BONES-SEED is granted, sign in with the same Hugging Face account
+and download the G1 archive from the dataset repository:
+
+.. code-block:: bash
+
+   uvx --from huggingface-hub hf auth login
+   uvx --from huggingface-hub hf download bones-studio/seed g1.tar.gz \
+       --repo-type dataset --local-dir data/bones-seed
+   tar -xzf data/bones-seed/g1.tar.gz -C data/bones-seed
+
+The extracted CSV clips are organized by date:
+
+.. code-block:: text
+
+   data/bones-seed/
+   ├── g1.tar.gz
+   └── g1/
+       └── csv/
+           └── <date>/
+               ├── <motion>.csv
+               └── ...
+
+The loader searches subdirectories recursively. The full G1 dataset contains
+over 140,000 CSV clips; loading them before the first training iteration can take
+tens of minutes, depending on hardware and storage. To train on a smaller set,
+set ``env.commands.motion.motion_file=data/bones-seed/g1/csv/<date>`` to an
+extracted date directory, or select a single CSV file. Keep the CSV settings in
+the BONES-SEED command below.
+
 Training reads your local data without modifying it. For a custom robot description,
 follow :doc:`/source/how-to/import_new_asset` and preserve the floating base and the
 29 actuated joints. Headerless CSV/NPY and unnamed NPZ joint arrays must match the
@@ -141,19 +173,29 @@ order. The loader resamples CSV and NPY clips to the task's 50 Hz control rate.
   have shape ``(frames, 3)`` or ``(frames, 4)`` for quaternions. Units are
   meters, radians, and per-second velocities; root velocities use world axes.
   An optional ``fps`` field must be 50. Directories containing NPZ files select
-  those files; otherwise CSV and NPY files are loaded.
+  those files; otherwise CSV and NPY files are loaded. Every NPZ in a directory
+  must provide these root/joint fields.
 
 A root/joint NPZ with a different frame rate raises
 ``ValueError: Reference clip <path> must be sampled at 50.0 Hz.``
 Resample the motion to 50 Hz before loading it; changing only its ``fps`` metadata
 or setting ``source_fps`` does not resample an NPZ.
 
-Full-body NPZ files are also accepted: provide ``fps``, ``joint_names``,
+Full-body NPZ files are accepted as a **single file**, not as a directory:
+provide ``fps``, ``joint_names``,
 ``body_names``, joint positions/velocities and ``body_pos_w``, ``body_quat_w``
 (WXYZ), ``body_lin_vel_w``, ``body_ang_vel_w``. Named channels are reordered to
 the robot and tracked-body order.
 A mismatched full-body NPZ frame rate raises
 ``Motion FPS must match the policy rate; resample the reference before training.``
+
+Published examples are available for both NPZ layouts:
+
+* `hiphop.npz <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/PretrainedCheckpoints/model_based/assets/hiphop.npz>`_
+  contains root/joint arrays.
+* `g1_run.npz <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/Motions/G1/v1/g1_run.npz>`_
+  contains full-body arrays. Pass the file path or URL directly to
+  ``env.commands.motion.motion_file``.
 
 For BONES-SEED CSV clips:
 
@@ -163,7 +205,7 @@ For BONES-SEED CSV clips:
        --task Isaac-Motion-Tracking-G1 \
        --agent rsl_rl_supermimic_cfg_entry_point presets=state_obs \
        --num_envs 4096 --max_iterations 40000 \
-       env.commands.motion.motion_file=/data/bones-seed/g1 \
+       env.commands.motion.motion_file=data/bones-seed/g1 \
        env.commands.motion.source_fps=120 \
        env.commands.motion.csv.header=true \
        'env.commands.motion.csv.root_position=["root_translateX","root_translateY","root_translateZ"]' \
@@ -187,6 +229,21 @@ Optional ``root_linear_velocity``, ``root_angular_velocity``, and
 velocities use source world axes. Missing velocities are estimated within each
 clip. See :class:`isaaclab.utils.datasets.motion_loader.CsvMotionCfg` for all
 CSV settings.
+
+Dictionary overrides map target joint names to CSV column names or zero-based
+indices. In Bash, quote the entire override with single quotes and use double
+quotes around dictionary keys and string values. For example, append these
+overrides to a training command for a CSV with named columns:
+
+.. code-block:: bash
+
+   env.commands.motion.csv.header=true \
+       'env.commands.motion.csv.joint_column_template="{name}_pos"' \
+       'env.commands.motion.csv.joint_columns={"left_hip_pitch_joint":"left_hip_pitch_pos","right_hip_pitch_joint":"right_hip_pitch_pos"}'
+
+Unmapped position columns use ``joint_column_template``. Use the same quoted
+dictionary syntax for ``joint_velocity_columns``, with an entry for every target
+joint; omit it to estimate joint velocities from the poses.
 
 Train
 -----
