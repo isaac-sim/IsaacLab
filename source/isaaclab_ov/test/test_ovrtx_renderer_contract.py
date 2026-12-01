@@ -44,6 +44,7 @@ pytestmark = [
 if not _MISSING_MODULES:
     from isaaclab_ov.renderers import OVRTXBackendCfg, OVRTXRendererCfg, RtxRenderMode  # noqa: E402
     from isaaclab_ov.renderers import ovrtx_renderer as ovrtx_renderer_module  # noqa: E402
+    from isaaclab_ov.renderers import ovrtx_startup as ovrtx_startup_module  # noqa: E402
     from isaaclab_ov.renderers.ovrtx_renderer import (  # noqa: E402
         _DISABLE_LINUX_CUDA_CPU_SYNC_ENV,
         _MAX_ENVS_PER_RENDER_PRODUCT_ENV,
@@ -221,7 +222,7 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
 
     monkeypatch.setenv("ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS", "1")
     # Recorded configurations must not become the process's retained native configuration for later tests.
-    monkeypatch.setattr(OVRTXBackend, "_retained_native_cfg", None)
+    monkeypatch.setattr(ovrtx_startup_module, "_retained_native_cfg", None)
     config_kwargs: dict[str, object] = {}
     destroyed, redirected, stage_releases = [], [], []
     dependency = tmp_path / "bin/plugins/libosdCPU.so.3.6.0"
@@ -372,7 +373,8 @@ def test_ovrtx_startup_mode_changes_wait_for_engines_to_close(monkeypatch):
         events.append(("create", native_cfg))
         return types.SimpleNamespace(destroy=lambda: events.append(("destroy", native_cfg)))
 
-    monkeypatch.setattr(OVRTXBackend, "_retained_native_cfg", None)
+    monkeypatch.setattr(ovrtx_startup_module, "_retained_native_cfg", None)
+    monkeypatch.setattr(ovrtx_startup_module, "Renderer", create)
     monkeypatch.setattr(ovrtx_renderer_module, "Renderer", create)
     monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", lambda cfg: events.append(("redirect", cfg)))
     all_modes = OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=True, device="cpu")

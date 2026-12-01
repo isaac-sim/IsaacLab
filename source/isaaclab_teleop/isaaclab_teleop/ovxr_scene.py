@@ -34,6 +34,7 @@ import warp as wp
 os.environ["OVRTX_SKIP_USD_CHECK"] = "1"
 
 from isaaclab_ov.renderers.ovrtx_shader_cache import redirect_shader_cache
+from isaaclab_ov.renderers.ovrtx_startup import startup_render_modes
 from isaaclab_ov.stage import xform_tensor_from_warp
 from ovrtx import Renderer, RendererConfig, TextureStreamingMode
 
@@ -50,6 +51,7 @@ if TYPE_CHECKING:
 
     from isaaclab.renderers.base_renderer import VisualMaterialBatch
     from isaaclab.renderers.camera_render_spec import CameraRenderSpec
+    from isaaclab.sim import SimulationContext
 
     from .ovxr_renderer import OvxrRenderer, OvxrRendererCfg
 
@@ -125,7 +127,7 @@ class _OvxrEngine:
     startup; a later engine that resolves to another selection is rejected before native startup.
     """
 
-    def __init__(self, cfg: _OvxrEngineCfg):
+    def __init__(self, cfg: _OvxrEngineCfg, *, sim: SimulationContext):
         self.cfg = cfg
         self.attached = False
         self.render_products: set[str] = set()
@@ -153,6 +155,10 @@ class _OvxrEngine:
             keep_system_alive=True,
             suppress_deprecation_warnings=True,
             texture_streaming_mode=TextureStreamingMode.SYNCHRONOUS,
+            # Omitted modes would inherit those that a closed Minimal-only simulation retained.
+            enable_minimal=True,
+            enable_realtimepathtracing=True,
+            enable_pathtracing=True,
         )
         global _initial_gpu_selection
         with _initialization_lock:
@@ -179,9 +185,10 @@ class _OvxrEngine:
             # Cache redirection and failed renderer construction can retain native system state. Reserve
             # the selection before either call; keep_system_alive also preserves it after close.
             _initial_gpu_selection = selection
-            # Redirection may initialize the native library and must use the same settings.
-            redirect_shader_cache(native_cfg)
-            self.renderer = Renderer(native_cfg)
+            with startup_render_modes(native_cfg, sim):
+                # Redirection may initialize the native library and must use the same settings.
+                redirect_shader_cache(native_cfg)
+                self.renderer = Renderer(native_cfg)
 
     def detach(self) -> None:
         """Release the borrowed stage before it is rebuilt or destroyed."""
