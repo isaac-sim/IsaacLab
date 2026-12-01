@@ -30,6 +30,7 @@ import math
 import os
 import sys
 import tempfile
+import warnings
 import weakref
 from builtins import ExceptionGroup
 from collections import deque
@@ -317,7 +318,16 @@ def _resolve_env_light_partitions(
 class OVRTXBackend:
     """Own one native renderer, independently of its camera products and optional OVStage."""
 
-    def __init__(self, cfg: OVRTXBackendCfg, *, sim: SimulationContext):
+    def __init__(self, cfg: OVRTXBackendCfg, *, sim: SimulationContext | None = None):
+        if sim is None:
+            warnings.warn(
+                "Acquiring an OVRTXBackendCfg engine without sim is deprecated; pass the simulation as"
+                " SimulationContext.get_or_create_backend(cfg, sim=sim).",
+                DeprecationWarning,
+                # Attribute the warning to the get_or_create_backend() caller, past the registry's construction.
+                stacklevel=5,
+            )
+            sim = SimulationContext.instance()
         self.cfg = cfg
         self.attached = False
         self.render_products: set[str] = set()

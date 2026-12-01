@@ -35,7 +35,7 @@ _RENDER_MODE_OPTIONS = ("enable_minimal", "enable_realtimepathtracing", "enable_
 
 
 @contextlib.contextmanager
-def startup_render_modes(native_cfg: RendererConfig, sim: SimulationContext) -> Iterator[None]:
+def startup_render_modes(native_cfg: RendererConfig, sim: SimulationContext | None) -> Iterator[None]:
     """Prepare the startup render modes of a native renderer that an engine creates within this context.
 
     Retained shared graphics resources that started with other modes are released before the context runs, and
@@ -44,7 +44,7 @@ def startup_render_modes(native_cfg: RendererConfig, sim: SimulationContext) -> 
 
     Args:
         native_cfg: Configuration of the native renderer created within the context.
-        sim: Simulation whose backend registry owns the Isaac Lab OVRTX engines.
+        sim: Simulation whose backend registry owns the Isaac Lab OVRTX engines, or None without a simulation.
 
     Raises:
         ValueError: If OVRTX engines of the simulation still use the shared graphics resources.
@@ -54,7 +54,7 @@ def startup_render_modes(native_cfg: RendererConfig, sim: SimulationContext) -> 
     if retained is not None and any(
         getattr(retained, option) != getattr(native_cfg, option) for option in _RENDER_MODE_OPTIONS
     ):
-        if sim.get_backends(OVRTXBackendCfg):
+        if sim is not None and sim.get_backends(OVRTXBackendCfg):
             raise ValueError(
                 "OVRTX keeps its startup render modes while any OVRTX engine exists, and this simulation's engines"
                 " started with different modes. Declare every OVRTX camera, lidar, and OVXR renderer in the"
