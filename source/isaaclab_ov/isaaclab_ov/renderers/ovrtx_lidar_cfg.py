@@ -40,11 +40,11 @@ class OVRTXLidarCfg(LidarCfg):
 
     ``numerator / denominator`` is the number of scans per second. ``(10.0, 1.0)`` is 10 Hz, so one scan lasts 0.1 s.
 
-    With ``instant_lidar`` left false, rays are spread across that scan duration. A complete cloud is published only
-    when the scan closes. When the scan lasts longer than ``update_period``, the scan rate limits how often a new
-    complete cloud appears. A shorter update period simulates the sensor at a finer time resolution, but it does not
-    publish new complete scans any faster. When ``update_period`` is longer than one scan, clouds are published only
-    at that slower rate. One update can span more than one scan, and the newest complete scan is the one published.
+    With ``instant_lidar`` left false, rays are spread across that scan duration. The sensor simulation step that
+    closes the scan publishes that complete cloud. A step that closes no scan leaves the previous cloud in place.
+    A shorter simulation step simulates the lidar scan at a finer time resolution, while a new complete scan is still
+    published only as often as ``frame_rate``. A longer simulation step may span more than one scan, and the newest
+    complete scan is the one published.
     """
 
     scan_type: Literal["rotary", "solidState"] = "rotary"
@@ -99,7 +99,10 @@ class OVRTXLidarCfg(LidarCfg):
     """Native coordinate encoding. Both modes publish Cartesian XYZ positions in meters. Defaults to ``CARTESIAN``."""
 
     instant_lidar: bool = False
-    """If true, all rays are emitted at the frame timestamp. Defaults to False."""
+    """Whether one render step publishes a complete scan. Defaults to False.
+
+    If true, all rays are emitted at the frame timestamp.
+    """
 
     include_invalid_points: bool = True
     """Keep missed rays in their original slots. Tiled OvRTX lidar requires True.
