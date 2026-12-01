@@ -636,6 +636,39 @@ def test_progress_is_logged_over_the_episodes_that_ran():
         env.close()
 
 
+def test_repeating_tasks_record_each_time_they_were_done():
+    """Under an episode budget that runs a second episode in one world, a repeating task records a row per time it was
+    done, on the first and the last step of an episode too, joined to its episode's record: as many as its count, the
+    first at its done step. Worlds whose budget ran out keep stepping but record none."""
+    cfg = cartpole_cfg()
+    cfg.task.terminations["cart_out_of_bounds"] = None
+    every = mdp2.Term(torch=lambda episode_length, *, steps: (episode_length % steps == 1).float())
+    # Done on the first and the last of the 60 steps of an episode, the steps around a reset.
+    tick = mdp2.Quantity(every, inputs={"episode_length": mdp2.episode_length}, params={"steps": 59})
+    ticks = mdp2.TaskCfg(quantities={"tick": tick}, done=mdp2.quantities.tick, repeat=True, tracked=True)
+    cfg.task = mdp2.compose(cfg.task, ticks=ticks)
+    cfg.episode_budget = NUM_ENVS + 1
+    env = MDP2RLEnv(cfg)
+    try:
+        env.reset()
+        for _ in range(3 * env.max_episode_length):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+            if env.episodes_completed == cfg.episode_budget:
+                break
+        records, events = env.episode_records(), env.episode_events()["ticks"]
+        assert len(records["world"]) == cfg.episode_budget
+        episodes = [(int(w), int(e)) for w, e in zip(records["world"], records["episode"])]
+        assert (0, 1) in episodes
+        occurred = list(zip(events["world"].tolist(), events["episode"].tolist()))
+        assert set(occurred) == set(episodes)
+        for k, episode in enumerate(episodes):
+            steps = [s for o, s in zip(occurred, events["step"].tolist()) if o == episode]
+            assert steps == [1, env.max_episode_length]
+            assert len(steps) == records["progress/ticks/count"][k] and steps[0] == records["progress/ticks"][k]
+    finally:
+        env.close()
+
+
 def test_verify_capture_finds_python_state_that_the_graph_freezes():
     """The debug check passes a task whose captured steps are exact, and names a stage whose Python-side state the
     graph froze at capture."""

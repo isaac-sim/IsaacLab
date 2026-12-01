@@ -267,6 +267,9 @@ episode ended.
 - **Episode budget.** With ``episode_budget``, ``MDP2RLEnv`` runs that many episodes over its worlds, then stops them,
   and records each episode on the device: its world, length, how it ended, its ``Quantity(record=True)`` values, and
   the step at which each task was done. :meth:`~isaaclab_experimental.envs.MDP2RLEnv.episode_records` returns them.
+  :meth:`~isaaclab_experimental.envs.MDP2RLEnv.episode_events` returns, for each task that repeats, a row per time it
+  was done: its world, episode, and step, which join the episode's record. Its rows fit any run, as a task repeats at
+  most once per step, but they need a time limit.
 
 .. code-block:: python
 
@@ -342,7 +345,8 @@ Porting from Arena
    * - ``object_on_destination``
      - :data:`~isaaclab_experimental.mdp2.mdp.resting_on`, held with ``hold``
    * - tracked events
-     - a subtask with ``repeat=True, tracked=True``, counted as ``progress.<task>.count``
+     - a subtask with ``repeat=True, tracked=True``, counted as ``progress.<task>.count``, each time it was done in
+       ``env.episode_events()[<task>]``
    * - run-time variations and their JSONL records
      - :func:`~isaaclab_experimental.mdp2.mdp.variation`, with ``episode_budget`` records
    * - per-episode results

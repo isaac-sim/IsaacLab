@@ -670,6 +670,28 @@ class MDP2RLEnv(MDP2Env, gym.Env):
                 *(f"    {last}[{k}, world] = {column}" for k, column in enumerate(columns)),
                 *restarted,
             )
+        if self.cfg.episode_budget is not None and self._event_paths:
+            # A task that repeats occurred in an episode of the budget where its count rose since the last step.
+            ended = argument(self._ended, wp.array(dtype=wp.bool))
+            active = argument(self._active, wp.array(dtype=wp.bool))
+            episode = argument(self._episode_index, wp.array(dtype=wp.float32))
+            length = argument(self.state.episode_length, wp.array(dtype=self.state.episode_length.warp.dtype))
+            events = argument(self._events, wp.array3d(dtype=wp.int32))
+            totals = argument(self._num_events, wp.array(dtype=wp.int32))
+            last = argument(self._last_counts, wp.array2d(dtype=wp.int32))
+            lines = []
+            for k, path in enumerate(self._event_paths):
+                count = argument(self.state.arrays[mdp2.progress_field(path, "count")], wp.array(dtype=wp.int32))
+                lines += [
+                    f"if ({ended}[world] or {active}[world]) and {count}[world] > {last}[{k}, world]:",
+                    f"    row{k} = wp.atomic_add({totals}, {k}, 1)",
+                    f"    {events}[{k}, row{k}, 0] = world",
+                    # The budget counted the episodes that ended this step already.
+                    f"    {events}[{k}, row{k}, 1] = int({episode}[world]) - wp.where({ended}[world], 1, 0)",
+                    f"    {events}[{k}, row{k}, 2] = int({length}[world])",
+                    f"{last}[{k}, world] = wp.where({ended}[world], 0, {count}[world])",
+                ]
+            code.world(*lines)
         self._log_kernels = code.steps()
         self.extras["log"] = self._episode_log()
 
@@ -741,6 +763,21 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         rows = self._records[: self.episodes_completed]
         return {name: rows[:, k] for k, name in enumerate(self._record_columns)}
 
+    def episode_events(self) -> dict[str, dict[str, torch.Tensor]]:
+        """Return, for each task that repeats, a row per time it was done in an episode of the budget, as columns by
+        name: ``world``, ``episode`` and ``step``, which join the rows of :meth:`episode_records` on ``world`` and
+        ``episode``. Includes the episodes that still run. Rows are ordered by world, episode, then step. Waits for the
+        device.
+        """
+        events = {}
+        for k, path in enumerate(self._event_paths):
+            rows = self._events[k, : int(self._num_events[k])].long()
+            # The rows of one step land in any order.
+            key = (rows[:, 0] * (self._budget + 1) + rows[:, 1]) * (self._events.shape[1] + 1) + rows[:, 2]
+            rows = rows[key.argsort()]
+            events[path or "task"] = {name: rows[:, j] for j, name in enumerate(("world", "episode", "step"))}
+        return events
+
     def _init_episode_budget(self, budget: int) -> None:
         """Allocate the episode counters and the record buffer. The buffer has a spare last row, which the worlds
         that did not end write in the captured step."""
@@ -766,6 +803,14 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         repeats = list(dict.fromkeys(node.path for tree in self.mdp.tasks for node in tree.nodes if node.repeat))
         self._recorded += [self.state.arrays[mdp2.progress_field(path, "count")].torch for path in repeats]
         self._record_columns += [f"progress/{path or 'task'}/count" for path in repeats]
+        # A task that repeats is done at most once per step, so its rows fit the steps of the budget.
+        if repeats and not math.isfinite(self.max_episode_length):
+            raise ValueError("An episode budget needs a time limit to record the times that repeating tasks are done.")
+        capacity = budget * int(self.max_episode_length) if repeats else 0
+        self._event_paths = repeats
+        self._events = torch.zeros(len(repeats), capacity, 3, dtype=torch.int32, device=device)
+        self._num_events = torch.zeros(len(repeats), dtype=torch.int32, device=device)
+        self._last_counts = torch.zeros(len(repeats), self.num_envs, dtype=torch.int32, device=device)
         if self.state.revision is not None:
             self._recorded.append(self.state.revision.torch)
             self._record_columns.append("revision")
@@ -777,6 +822,8 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         self._started.fill_(min(self._budget, self.num_envs))
         self._completed.zero_()
         self._episode_index.zero_()
+        self._num_events.zero_()
+        self._last_counts.zero_()
         torch.lt(self._worlds, self._budget, out=self._active)
 
     def _spend_episode_budget(self) -> None:
