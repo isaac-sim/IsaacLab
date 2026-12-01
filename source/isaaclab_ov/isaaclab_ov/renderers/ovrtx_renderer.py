@@ -320,6 +320,9 @@ class OVRTXBackend:
         self.cfg = cfg
         self.attached = False
         self.render_products: set[str] = set()
+        # Physics step count at this engine's previous render step. Every renderer on the engine shares it, because
+        # the engine has one clock; it starts here, so the clock stays at the simulated time since its creation.
+        self.render_step_count = SimulationContext.instance().get_physics_step_count()
         # Camera sensors of every renderer on this engine without a rendered frame, and their renderers.
         self.unrendered: dict[OVRTXCameraRenderData, OVRTXRenderer] = {}
         # Resolve the wheel's native dependency here, including callers without a viewer.
@@ -577,9 +580,6 @@ class OVRTXRenderer(BaseRenderer):
         self._device = str(self._warp_device)
         self._lidars: list[OVRTXLidarRenderData] = []
         self._camera_render_data: list[OVRTXCameraRenderData] = []
-        # Physics step count at the previous render step, so the next one steps by the simulated time since.
-        # The renderer clock starts here, so it stays at the simulated time since the renderer was created.
-        self._render_step_count = self._sim.get_physics_step_count()
         self.meshes: dict[str, OVRTXMesh] = {}
         self.markers: dict[Any, OVRTXMarkers] = {}
         self.marker_groups: Iterable = ()
@@ -2060,16 +2060,17 @@ class OVRTXRenderer(BaseRenderer):
                     )
 
     def _render_step_dt(self) -> float:
-        """Return the simulated time since the previous render step [s].
+        """Return the simulated time since the engine's previous render step [s].
 
         A sensor renders when it is read, for example once per environment step or once per update period,
-        so the time between render steps is the physics steps since the previous one. The first render step
-        counts from the creation of the renderer, and a second render step in the same physics step, for example
-        for another camera, steps by zero, so the renderer clock stays at the simulation time. Cameras use it;
-        lidars keep their own step until they share this clock.
+        so the time between render steps is the physics steps since the previous one. The count belongs to the
+        engine, which renderers with different settings can share: the first render step counts from the creation
+        of the engine, and a second render step in the same physics step, for example for another camera, steps
+        by zero, so the engine clock stays at the simulation time. Cameras use it; lidars keep their own step until
+        they share this clock.
         """
         count = self._sim.get_physics_step_count()
-        previous, self._render_step_count = self._render_step_count, count
+        previous, self.backend.render_step_count = self.backend.render_step_count, count
         return (count - previous) * self._sim.get_physics_dt()
 
     def _render_batch_once(self, render_data: Sequence[OVRTXCameraRenderData]) -> None:

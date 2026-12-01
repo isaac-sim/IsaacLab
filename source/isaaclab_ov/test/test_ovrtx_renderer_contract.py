@@ -125,6 +125,7 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
     renderer.scene.clone_env_paths = ["/World/envs/env_0", "/World/envs/env_1"]
     renderer.backend.attached = False
     renderer.backend.render_products = set()
+    renderer.backend.render_step_count = 0
     renderer.backend.unrendered = {}
     cfg = OVRTXBackendCfg(scene_key=renderer.cfg, use_ovstage=False, read_gpu_transforms=True, device="cpu")
     renderer.scene.stage = renderer.scene.paths = None
@@ -445,16 +446,26 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
 
 
 def test_ovrtx_render_step_is_the_simulated_time_since_the_previous_render():
-    """A camera read less often than it renders, for example by its update period, steps by the time since."""
-    renderer = _make_ovrtx_renderer_without_backend()
+    """A camera read less often than it renders, for example by its update period, steps by the time since.
 
-    # The first render counts from the creation of the renderer.
+    Renderers with different settings can share one engine, which has one clock, so they share the count.
+    """
+    renderer = _make_ovrtx_renderer_without_backend()
+    other = OVRTXRenderer(OVRTXRendererCfg(enable_shadows=True), sim=SimulationContext.instance())
+    other.backend = renderer.backend
+
+    # The first render counts from the creation of the engine.
     renderer._sim.physics_step_count += 4
     assert renderer._render_step_dt() == pytest.approx(4 * _PHYSICS_DT)
     # A camera with a 100 ms update period renders 20 physics steps later.
     renderer._sim.physics_step_count += 20
     assert renderer._render_step_dt() == pytest.approx(20 * _PHYSICS_DT)
-    # A second render in the same physics step, for example for another camera, steps by zero.
+    # A second render in the same physics step, for another camera or another renderer on the engine, steps by zero.
+    assert renderer._render_step_dt() == 0.0
+    assert other._render_step_dt() == 0.0
+    # The other renderer also advances the engine for the first renderer.
+    renderer._sim.physics_step_count += 4
+    assert other._render_step_dt() == pytest.approx(4 * _PHYSICS_DT)
     assert renderer._render_step_dt() == 0.0
 
 
