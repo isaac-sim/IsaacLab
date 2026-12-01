@@ -16,7 +16,7 @@ git switch -c qa/3.1-internal-isaacsim FETCH_HEAD
 
 To apply only the QA changes to another base, use the patch commands listed in
 [the draft PR](https://github.com/isaac-sim/IsaacLab/pull/9137). The PR targets
-`main` until `release/3.1.0` exists. The QA changes affect only root dependency
+`release/3.1.0`. The QA changes affect only root dependency
 configuration and this README. The committed `uv.lock` stays at the base
 branch's versions; refresh it locally before installing or running QA.
 
