@@ -458,8 +458,8 @@ def test_ovrtx_render_step_is_the_simulated_time_since_the_previous_render():
     # A camera with a 100 ms update period renders 20 physics steps later.
     renderer._sim.physics_step_count += 20
     assert renderer._render_step_dt() == pytest.approx(20 * _PHYSICS_DT)
-    # A second render in the same physics step steps by the rendering time step.
-    assert renderer._render_step_dt() == _RENDERING_DT
+    # A second render in the same physics step, for example for another camera, steps by zero.
+    assert renderer._render_step_dt() == 0.0
 
 
 def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
@@ -2021,7 +2021,6 @@ def test_async_cameras_publish_independently_with_capture_metadata_and_reset(mon
     ordinal = 0
 
     def submit(render_products, delta_time):
-        assert delta_time == _RENDERING_DT
         operation = MagicMock()
         frames = [types.SimpleNamespace(end_time=float(ordinal), value=ordinal)]
         if batch:
