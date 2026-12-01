@@ -320,8 +320,8 @@ class OVRTXBackend:
         self.cfg = cfg
         self.attached = False
         self.render_products: set[str] = set()
-        # Physics step count at this engine's previous render step. Every renderer on the engine shares it, because
-        # the engine has one clock; it starts here, so the clock stays at the simulated time since its creation.
+        # Physics step count at this engine's previous camera render step. Every renderer on the engine shares it,
+        # because the engine has one clock. Lidar captures do not update it yet.
         self.render_step_count = SimulationContext.instance().get_physics_step_count()
         # Camera sensors of every renderer on this engine without a rendered frame, and their renderers.
         self.unrendered: dict[OVRTXCameraRenderData, OVRTXRenderer] = {}
@@ -2066,8 +2066,8 @@ class OVRTXRenderer(BaseRenderer):
         so the time between render steps is the physics steps since the previous one. The count belongs to the
         engine, which renderers with different settings can share: the first render step counts from the creation
         of the engine, and a second render step in the same physics step, for example for another camera, steps
-        by zero, so the engine clock stays at the simulation time. Cameras use it; lidars keep their own step until
-        they share this clock.
+        by zero, so camera render steps keep the engine clock at the simulation time. Lidars keep their own step and
+        do not update this count yet, so a lidar capture on the same engine moves its clock ahead of the simulation.
 
         Call when submitting the timed native step. Failed scene preparation or a failed zero-time warmup must
         leave the elapsed time available for the retry.
