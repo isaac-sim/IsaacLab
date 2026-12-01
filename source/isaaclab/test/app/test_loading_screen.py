@@ -24,6 +24,8 @@ from rich.text import Text
 
 from isaaclab.app import loading_screen
 
+pytestmark = pytest.mark.kitless
+
 _ALT_SCREEN_ON = "\x1b[?1049h"
 _ALT_SCREEN_OFF = "\x1b[?1049l"
 
@@ -44,24 +46,27 @@ def _render(display: RenderableType, width: int, color_system=None) -> str:
     return stream.getvalue()
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize(
-    ("encoding", "expected_title", "expected_description"),
-    [("cp932", "Isaac Lab ? train", "台車?"), ("utf-8", "Isaac Lab · train", "台車🙂")],
+    ("encoding", "columns", "drawn", "expected"),
+    [
+        ("cp932", 80, None, ("Isaac Lab ? train", "台車?")),
+        ("utf-8", 130, 0, ("Isaac Lab · train", "台車🙂", "██")),
+        ("cp1252", 100, -1, ("Isaac Lab · train", "???", "???????????????")),
+        ("cp1252", 130, 0, ("Isaac Lab · train", "???", "???????")),
+    ],
 )
-def test_summary_preserves_encodable_text_on_redirected_console(
-    monkeypatch: pytest.MonkeyPatch, encoding: str, expected_title: str, expected_description: str
-) -> None:
+def test_redirected_summary_preserves_encodable_text(monkeypatch, encoding, columns, drawn, expected):
     with TextIOWrapper(BytesIO(), encoding=encoding, errors="strict") as stream, monkeypatch.context() as patch:
         patch.setattr(sys, "stdout", stream)
-        patch.setenv("COLUMNS", "80")
-        screen = loading_screen.LoadingScreen(1, enabled=False, logo=False)
+        patch.setenv("COLUMNS", str(columns))
+        patch.setattr(loading_screen.random, "choice", lambda options: options[drawn])
+        screen = loading_screen.LoadingScreen(1, enabled=False, logo=drawn is not None)
 
         screen.summary("Isaac Lab · train", {"Task": "Isaac-Cartpole", "Description": "台車🙂"})
 
-        output = stream.buffer.getvalue().decode(encoding)
-        assert expected_title in output
-        assert expected_description in output
+        output = Text.from_ansi(stream.buffer.getvalue().decode(encoding)).plain
+        for text in expected:
+            assert text in output
         assert "Isaac-Cartpole" in output
         assert stream.encoding == encoding
         assert stream.errors == "strict"
