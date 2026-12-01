@@ -381,6 +381,13 @@ class MotionLibrary:
         for path in files:
             if path.suffix == ".npz":
                 with np.load(path, allow_pickle=False) as data:
+                    missing = [key for key in fields if key not in data]
+                    if missing:
+                        raise ValueError(
+                            f"Reference clip {path} is missing root/joint NPZ fields: {', '.join(missing)}."
+                            " Directories of NPZ clips require the root/joint layout."
+                            " To load a full-body NPZ, pass its file path directly to motion_file."
+                        )
                     clip = {key: torch.as_tensor(data[key], dtype=torch.float32, device=device) for key in fields}
                     if "joint_names" in data:
                         source_names = data["joint_names"].tolist()
