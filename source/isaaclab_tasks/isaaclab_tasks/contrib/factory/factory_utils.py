@@ -25,7 +25,7 @@ def get_deriv_gains(prop_gains, rot_deriv_scale=1.0):
 
 
 def wrap_yaw(angle):
-    """Ensure yaw stays within range."""
+    """Map yaw from [0, 2*pi) to [-125, 235] degrees so the span is not interrupted by the yaw joint limit."""
     return torch.where(angle > np.deg2rad(235), angle - 2 * np.pi, angle)
 
 
