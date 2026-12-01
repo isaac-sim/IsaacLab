@@ -123,10 +123,11 @@ class CameraCfg(SensorBaseCfg):
     """Height of the image in pixels."""
 
     render_settings: dict[str, tuple[str, Any]] = dict()
-    """Per-camera OVRTX render-product attributes, as ``{name: (USD type name, value)}``.
+    """Per-camera settings consumed by the renderer engine, as ``{name: (type_name, value)}``.
 
-    For example, ``{"omni:rtx:quality": ("Int", 0)}`` disables the path tracer convergence loop
-    for an interactive camera. These settings do not change the shared renderer configuration.
+    The selected renderer defines the supported setting names, type names, and values.
+    These settings apply to this camera without changing the shared renderer configuration.
+    See the renderer's documentation for supported settings and configuration helpers.
     """
 
     update_latest_camera_pose: bool = False
@@ -252,6 +253,9 @@ class CameraCfg(SensorBaseCfg):
     exposure."""
 
     def __post_init__(self):
+        self._forward_deprecated_renderer_fields()
+
+    def _forward_deprecated_renderer_fields(self) -> None:
         """Forward deprecated RTX-flavored fields onto :attr:`renderer_cfg`.
 
         Each deprecated field set to a non-default value emits a
@@ -259,6 +263,9 @@ class CameraCfg(SensorBaseCfg):
         when that cfg defines the same-named field.
         """
         renderer_type = getattr(self.renderer_cfg, "renderer_type", None)
+        if renderer_type == "auto_rtx":
+            # The launcher forwards these fields after choosing the concrete RTX runtime.
+            return
         if renderer_type == "default":
             from ...utils.backend_utils import get_default_renderer_cfg
 

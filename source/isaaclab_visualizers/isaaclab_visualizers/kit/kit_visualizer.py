@@ -27,6 +27,7 @@ from isaaclab.visualizers.base_visualizer import BaseVisualizer
 from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg
 
 from isaaclab_visualizers.desktop_entry import write_desktop_entry
+from isaaclab_visualizers.lidar_points import frame_visualizer_closeup
 
 from .kit_key_event_source import KitKeyEventSource
 
@@ -78,7 +79,6 @@ class KitVisualizer(BaseVisualizer):
         self._simulation_app = None
         self._viewport_window = None
         self._viewport_api = None
-        self._step_counter = 0
         self._hidden_env_visibilities: dict[str, str] = {}
         # PointInstancer prim path -> (had authored invisibleIds, previous value) for partial viz restore.
         self._point_instancer_invisible_ids_backup: dict[str, tuple[bool, object]] = {}
@@ -124,6 +124,8 @@ class KitVisualizer(BaseVisualizer):
             return
 
         super().initialize(sim, cameras=cameras)
+        if self.cfg.backend.origin_type == "world":
+            frame_visualizer_closeup(self, cameras)
         scene_data_provider = self._sim.get_scene_data_provider()
         num_envs = scene_data_provider.num_envs
 
@@ -194,7 +196,7 @@ class KitVisualizer(BaseVisualizer):
             return
         self._app_pumped_this_step = False
         self._sim_time += dt
-        self._step_counter += 1
+
         # Headless mode: skip the app update and camera panel refresh; rendering is
         # triggered on demand by render_rgb_array() / render_tiled_rgb_array().
         if self._runtime_headless:
