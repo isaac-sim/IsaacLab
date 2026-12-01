@@ -193,7 +193,7 @@ class OVRTXLidar(SensorBase):
 
         sim_ctx = sim_utils.SimulationContext.instance()
         # Each capture steps the renderer by this interval. A lazy lidar is read once per rendered step.
-        frame_rate = _frame_rate(self.cfg, self.cfg.update_period or sim_ctx.get_rendering_dt())
+        frame_rate = _frame_rate(self.cfg, self.cfg.update_period or sim_ctx.cfg.dt * sim_ctx.cfg.render_interval)
         for prim in lidar_prims:
             prim.CreateAttribute("omni:sensor:frameRate", Sdf.ValueTypeNames.Double2).Set(frame_rate)
 
