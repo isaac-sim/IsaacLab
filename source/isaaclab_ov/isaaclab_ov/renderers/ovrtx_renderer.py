@@ -340,7 +340,6 @@ class OVRTXBackend:
         )
         # Redirection may initialize the native library and must use the same settings.
         redirect_shader_cache(native_cfg)
-        self.next_camera_id = 0
         self.renderer = Renderer(native_cfg)
 
     def detach(self) -> None:
@@ -1854,7 +1853,7 @@ class OVRTXRenderer(BaseRenderer):
         reference = ovstage.population.add_usd_reference_from_string(self.scene.stage, usd, f"/{scope}")
         render_data.resources.callback(self._remove_usd_reference, reference)
         ovstage.population.apply_usd_changes(self.scene.stage, ordinal=self.scene.ordinal)
-        # USD references drop external camera targets; author the relationship in Fabric.
+        # USD references drop external camera targets; author the relationship through OvStage.
         for product in render_data.products:
             with self.scene.query([product.path]) as query:
                 self.scene.stage.write_attribute(
