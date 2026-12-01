@@ -90,12 +90,6 @@ _SPLIT_COLOR_MEAN_TOLERANCES = {"rgb": (8.0, 0.0), "rgba": (8.0, 0.0), "rgb_hdr"
 _PHYSICS_DT = 0.005
 """Physics time step of the fake simulation context [s]."""
 
-_RENDER_INTERVAL = 5
-"""Physics steps per render of the fake simulation context."""
-
-_RENDERING_DT = _PHYSICS_DT * _RENDER_INTERVAL
-"""Simulated time between rendered frames of the fake simulation context [s]."""
-
 
 def _make_camera_cfg(data_types: list[str]) -> CameraCfg:
     return CameraCfg(
@@ -185,7 +179,6 @@ def _simulation_registry(monkeypatch):
         device="cpu",
         cfg=types.SimpleNamespace(
             dt=_PHYSICS_DT,
-            render_interval=_RENDER_INTERVAL,
             physics=types.SimpleNamespace(mesh_variant_source_root=None),
         ),
         physics_step_count=0,
@@ -419,6 +412,8 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
     renderer.scene.stage = types.SimpleNamespace(advance_write_floor=advance_write_floor)
     monkeypatch.setattr(renderer, "_process_render_frames", lambda *args: processed.append(args))
 
+    # The cameras render once per environment step of 4 physics steps.
+    renderer._sim.physics_step_count += 4
     render = renderer.render_batch if batch else renderer.render
     request = cameras if batch else cameras[0]
     if missing_output is None:
@@ -433,8 +428,8 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
         assert not processed
 
     assert len(submissions) == 1
-    # Temporal effects advance by the simulated rendering interval, not a fixed frame rate.
-    assert submissions[0]["delta_time"] == _RENDERING_DT
+    # Temporal effects advance by the simulated time since the renderer was created, not a fixed frame rate.
+    assert submissions[0]["delta_time"] == pytest.approx(4 * _PHYSICS_DT)
     # Unrequested products are submitted too, and only the requested cameras are read back.
     assert submissions[0]["render_products"] == {
         *[path for camera in cameras for path in camera.render_product_paths],
@@ -453,8 +448,9 @@ def test_ovrtx_render_step_is_the_simulated_time_since_the_previous_render():
     """A camera read less often than it renders, for example by its update period, steps by the time since."""
     renderer = _make_ovrtx_renderer_without_backend()
 
-    # The first render has no previous one, so it steps by the rendering time step.
-    assert renderer._render_step_dt() == _RENDERING_DT
+    # The first render counts from the creation of the renderer.
+    renderer._sim.physics_step_count += 4
+    assert renderer._render_step_dt() == pytest.approx(4 * _PHYSICS_DT)
     # A camera with a 100 ms update period renders 20 physics steps later.
     renderer._sim.physics_step_count += 20
     assert renderer._render_step_dt() == pytest.approx(20 * _PHYSICS_DT)

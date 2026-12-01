@@ -578,7 +578,8 @@ class OVRTXRenderer(BaseRenderer):
         self._lidars: list[OVRTXLidarRenderData] = []
         self._camera_render_data: list[OVRTXCameraRenderData] = []
         # Physics step count at the previous render step, so the next one steps by the simulated time since.
-        self._render_step_count: int | None = None
+        # The renderer clock starts here, so it stays at the simulated time since the renderer was created.
+        self._render_step_count = self._sim.get_physics_step_count()
         self.meshes: dict[str, OVRTXMesh] = {}
         self.markers: dict[Any, OVRTXMarkers] = {}
         self.marker_groups: Iterable = ()
@@ -2062,17 +2063,14 @@ class OVRTXRenderer(BaseRenderer):
         """Return the simulated time since the previous render step [s].
 
         A sensor renders when it is read, for example once per environment step or once per update period,
-        so the time between render steps is the physics steps since the previous one. A second render step in the
-        same physics step, for example for another camera, steps by zero, so the renderer clock stays at the
-        simulation time. The first render step has no previous one and steps by the physics time step times the
-        render interval. Cameras use it; lidars keep their own step until they share this clock.
+        so the time between render steps is the physics steps since the previous one. The first render step
+        counts from the creation of the renderer, and a second render step in the same physics step, for example
+        for another camera, steps by zero, so the renderer clock stays at the simulation time. Cameras use it;
+        lidars keep their own step until they share this clock.
         """
         count = self._sim.get_physics_step_count()
-        dt = self._sim.get_physics_dt()
         previous, self._render_step_count = self._render_step_count, count
-        if previous is None:
-            return dt * self._sim.cfg.render_interval
-        return (count - previous) * dt
+        return (count - previous) * self._sim.get_physics_dt()
 
     def _render_batch_once(self, render_data: Sequence[OVRTXCameraRenderData]) -> None:
         """Render one step with every registered render product, and read back the images of ``render_data``."""
