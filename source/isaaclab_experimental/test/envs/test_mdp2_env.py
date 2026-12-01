@@ -617,7 +617,7 @@ def test_progress_is_logged_over_the_episodes_that_ran():
     cfg = cartpole_cfg()
     cfg.task.terminations["cart_out_of_bounds"] = None
     late = replace(stage(10**6), tracked=True)
-    cfg.task = mdp2.compose(cfg.task, warm=stage(3), hold=stage(6), late=late)
+    cfg.task = mdp2.compose(cfg.task, steps=mdp2.sequence(warm=stage(3), hold=stage(6)), late=late)
     cfg.episode_budget = 1
     env = MDP2RLEnv(cfg)
     try:
@@ -628,8 +628,8 @@ def test_progress_is_logged_over_the_episodes_that_ran():
                 break
         assert env.episodes_completed == 1
         log = extras["log"]
-        assert log["Progress/warm"] == 1.0 and log["Progress/hold"] == 1.0 and log["Progress/task"] == 1.0
-        assert log["Progress/late"] == 0.0
+        assert log["Progress/steps.warm"] == 1.0 and log["Progress/steps.hold"] == 1.0
+        assert log["Progress/task"] == 1.0 and log["Progress/late"] == 0.0
         records = env.episode_records()
         assert records["progress/late"].item() == -1 and records["progress/score"].item() == 1.0
     finally:

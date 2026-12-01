@@ -2283,6 +2283,29 @@ def test_tracked_tasks_keep_their_progress_out_of_their_parent():
     # Done without any drop.
     assert check_progress(task, [[1.0, 0.0]])[0]["done"].item()
 
+    # Arena's dropped object: lifted for 2 steps, then dropped for 2 steps, counted each time, beside the task.
+    drops = mdp2.sequence(
+        lifted=mdp2.Milestone(mdp2.quantities.lifted, hold=2), dropped=mdp2.Milestone(mdp2.quantities.dropped, hold=2)
+    )
+    task = mdp2.compose(
+        mdp2.TaskCfg(quantities=above("placed", "lifted", "dropped")),
+        place=mdp2.Milestone(mdp2.quantities.placed),
+        drops=dataclasses.replace(drops, repeat=True, tracked=True),
+    )
+    cycle = [[0.0, 1.0, 0.0]] * 2 + [[0.0, 0.0, 1.0]] * 3 + [[0.0, 0.0, 0.0]]
+    history = check_progress(task, cycle * 2)
+    assert [step["drops.count"].item() for step in history] == [0] * 3 + [1] * 6 + [2] * 3
+    assert not any(step["done"].item() or step["score"].item() for step in history)
+
+    # A task whose only completion is tracked has none of its own.
+    task = mdp2.compose(
+        mdp2.TaskCfg(quantities=above("dropped")),
+        drops=mdp2.Milestone(mdp2.quantities.dropped, repeat=True, tracked=True),
+    )
+    history = check_progress(task, [[1.0], [0.0], [1.0]])
+    assert [step["drops.count"].item() for step in history] == [1, 1, 2]
+    assert not any(step["done"].item() for step in history)
+
 
 def test_tasks_of_a_sequence_take_their_own_actions():
     """Each task of a sequence writes its actions while it runs. Actions of one name share their columns, so a policy
