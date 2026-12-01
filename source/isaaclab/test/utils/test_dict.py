@@ -155,20 +155,6 @@ def test_class_to_dict_serializes_enums_as_values():
     assert not isinstance(data["level"], dict)
 
 
-def test_class_to_dict_serializes_callable_instances_as_fields():
-    """A callable object without a name, such as a configured sampler, should serialize to its type and fields."""
-
-    class _Fill:
-        def __init__(self):
-            self.bank_size = 16
-
-        def __call__(self):
-            pass
-
-    fill = {"_type": dict_utils.callable_to_string(_Fill), "bank_size": 16}
-    assert dict_utils.class_to_dict({"fill": _Fill()}) == {"fill": fill}
-
-
 class _Source:
     """A callable config object without a name, such as a reset state source."""
 
@@ -180,9 +166,11 @@ class _Source:
 
 
 def test_callable_instances_round_trip_through_their_dump():
-    """A dumped callable instance updates the instance it was dumped from, and its ``_type`` must match it."""
+    """A callable instance dumps as its type and fields, which update the instance it was dumped from, and its
+    ``_type`` must match it."""
     cfg = {"source": _Source()}
     data = dict_utils.class_to_dict({"source": _Source("other.pt")})
+    assert data == {"source": {"_type": dict_utils.callable_to_string(_Source), "path": "other.pt"}}
 
     dict_utils.update_class_from_dict(cfg, data)
     assert isinstance(cfg["source"], _Source) and cfg["source"].path == "other.pt"
