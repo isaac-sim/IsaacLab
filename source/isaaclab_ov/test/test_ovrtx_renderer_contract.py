@@ -458,11 +458,17 @@ def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
     publish.assert_called_once_with(lidar, native.step.return_value, data)
 
 
-def test_lidar_without_update_period_steps_by_the_rendering_dt(monkeypatch):
-    """A lidar due every step is read once per rendered step, so it steps the renderer by the rendering dt."""
+def test_lidar_without_update_period_steps_by_the_render_interval(monkeypatch):
+    """A lidar due every step is read once per rendered step, so it steps by ``dt * render_interval``.
+
+    A visualizer's own rendering time step does not change the lidar step.
+    """
     from isaaclab_ov.renderers import OVRTXLidarCfg
 
-    monkeypatch.setattr(SimulationContext.instance(), "get_rendering_dt", lambda: 1 / 60, raising=False)
+    sim = SimulationContext.instance()
+    monkeypatch.setattr(sim.cfg, "dt", 1 / 120, raising=False)
+    monkeypatch.setattr(sim.cfg, "render_interval", 2, raising=False)
+    monkeypatch.setattr(sim, "get_rendering_dt", lambda: 1 / 30, raising=False)
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
     cfg = OVRTXLidarCfg(prim_path="/Lidar", azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0])
     lidar = renderer.create_lidar_render_data(cfg, [cfg.prim_path], 1)
