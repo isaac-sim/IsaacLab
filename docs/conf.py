@@ -587,6 +587,8 @@ _ovxr_how_to = "source/how-to/ovxr_teleoperation"
 # Sections of moved or consolidated pages and where they live now.
 isaaclab_doc_redirect_fragments = {
     "source/how-to/kitless_xr": {
+        "kitless-xr": _ovxr_how_to,
+        "installation": f"{_ovxr_how_to}#install-ovxr",
         "switching-a-kit-workflow-to-kitless": f"{_ovxr_how_to}#migrate-from-kit-xr",
         "live-teleoperation": f"{_ovxr_how_to}#run-bimanual-teleoperation",
         "mcap-replay": f"{_ovxr_how_to}#replay-an-mcap-capture",
@@ -596,6 +598,7 @@ isaaclab_doc_redirect_fragments = {
     },
     "source/how-to/kitless_xr_source": {
         "": f"{_ovxr_how_to}#install-ovxr",
+        "installing-kitless-xr": f"{_ovxr_how_to}#install-ovxr",
     },
     "source/concepts/schema_fragments": {
         "the-fragment-model": "source/concepts/schema_cfgs#add-backend-specific-settings",

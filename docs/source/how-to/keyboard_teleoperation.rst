@@ -183,7 +183,7 @@ can read without extra permissions. Try it on the Franka reach task:
 Isaac Lab supports the 3Dconnexion SpaceMouse Compact, SpaceMouse Wireless, SpaceNavigator, and
 SpaceNavigator for Notebooks.
 
-.. _isaac-teleop-spacemouse-permissions:
+.. _keyboard-teleoperation-spacemouse-permissions:
 
 SpaceMouse permissions
 ~~~~~~~~~~~~~~~~~~~~~~

@@ -104,10 +104,12 @@ the environment by quitting the script with Ctrl+C.
    --num_envs 1 \
    --teleop_device keyboard
 
+.. _isaac-teleop-spacemouse-permissions:
+
 For smoother and simultaneous multi-axis operation, we recommend using a SpaceMouse as the input device.
 Providing smoother demonstrations will make it easier for the policy to clone the behavior.
 To use a SpaceMouse, change ``--teleop_device`` to ``spacemouse``. See
-:ref:`keyboard-teleoperation-other-devices` for its controls and :ref:`isaac-teleop-spacemouse-permissions`
+:ref:`keyboard-teleoperation-other-devices` for its controls and :ref:`keyboard-teleoperation-spacemouse-permissions`
 if it is not detected.
 
 

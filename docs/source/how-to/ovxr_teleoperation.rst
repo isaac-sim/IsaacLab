@@ -1,6 +1,7 @@
 :orphan:
 
 .. _ovxr-teleoperation:
+.. _kitless-xr:
 
 Teleoperating with an XR Headset (OVXR)
 =======================================
@@ -84,12 +85,26 @@ the base, and the right thumbstick turns and sets hip height.
           --device cpu physics=ovphysx --ovxr
 
    ``--ovxr`` starts CloudXR with the ``cloudxrjs`` profile for Meta Quest 3, Pico 4 Ultra, and
-   browser clients. Add ``--cloudxr_env avp`` for Apple Vision Pro.
+   browser clients. Apple Vision Pro tracks hands rather than controllers: use the hand-tracking
+   task ``IsaacContrib-PickPlace-GR1T2-WaistEnabled-Abs`` and add ``--cloudxr_env avp``.
 
-#. Wait for the renderer to attach. The application logs progress every 30 s and then a line
-   reporting that the renderer is ready. The first start compiles shaders, and other rendering
-   processes on the same GPU slow attachment, so it can take several minutes. CloudXR starts after
-   attachment, so no client can connect before then. Ctrl+C takes effect only after attachment
+#. Wait for the renderer to attach. The first start compiles shaders, and other rendering
+   processes on the same GPU slow attachment, so it can take several minutes. A cold start prints:
+
+   .. code-block:: text
+
+      [INFO]: Starting the OVXR renderer. A first start compiles shaders and a busy GPU slows it; either can take several minutes and cannot be interrupted. Connect a client only after the renderer reports it is ready.
+      [INFO]: Preparing the OVXR Stage...
+      [INFO]: Still preparing the OVXR renderer (30 s).
+      ...
+      [_service] CloudXR runtime process started ...
+      [INFO]: OVXR renderer ready after 424 s. An XR client can connect once the CloudXR WSS proxy is listening.
+      [wss] WSS proxy listening on port 48322
+
+   Nothing else is printed between progress lines while shaders compile; the progress lines show
+   that the process is alive. A later start with a warm cache is ready in seconds and prints no
+   progress lines. If attachment fails or the application shuts down during startup, no ready line
+   appears. Connect once ``WSS proxy listening`` appears. Ctrl+C takes effect only after attachment
    completes.
 
 #. Connect your headset as described in :ref:`connect-xr-device`.

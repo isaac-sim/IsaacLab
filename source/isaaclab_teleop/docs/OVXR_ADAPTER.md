@@ -49,7 +49,7 @@ error and raises, so teardown destroys neither under a live render owner.
 The lease currently requires one environment, and the session renders on its own OVStage.
 Ownership transfer is single-use. Failed retirement must preserve resources;
 a failed drain is not successful shutdown. Importing `OvLibrariesXrSession` requires a Capture release with OVXR
-session support; see [Install OVXR](https://isaac-sim.github.io/IsaacLab/main/source/how-to/ovxr_teleoperation.html#install-ovxr). The
+session support; see [Install OVXR](../../../docs/source/how-to/ovxr_teleoperation.rst#install-ovxr). The
 `OvLibrariesXrCfg` dataclass lives in `isaaclab_teleop.ovxr_cfg` and imports
 without those packages.
 

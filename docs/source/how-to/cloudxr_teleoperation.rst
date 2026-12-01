@@ -82,6 +82,7 @@ To qualify a machine before setting up a session:
 
 
 .. _install-isaac-teleop:
+.. _install-isaac-capture:
 
 Prepare the Workstation
 -----------------------
@@ -163,8 +164,8 @@ hardware.
       (``auto-webrtc``), which is correct for these devices. Pico 4 Ultra requires Pico OS 15.4.4U
       or later and HTTPS mode.
 
-      #. Start a session as shown in :ref:`ovxr-teleoperation-live`. The CloudXR runtime and WSS
-         proxy start automatically.
+      #. Make sure a teleoperation session is running on the workstation, such as the one in
+         :ref:`ovxr-teleoperation-live`. The CloudXR runtime and WSS proxy start with the session.
 
       #. Open the browser on your headset and navigate to the hosted CloudXR.js client:
          `<https://nvidia.github.io/IsaacCapture/client/release-1.7.x/>`_.
@@ -259,6 +260,9 @@ hardware.
 
       .. rubric:: Teleoperate with Apple Vision Pro
 
+      #. Start the session on your workstation with the command above and wait for CloudXR to
+         start.
+
       #. Check connectivity from your Mac before wearing the headset:
 
          .. code:: bash
@@ -266,8 +270,6 @@ hardware.
             nc -vz <isaac-lab-ip> 48010
 
          The command reports ``Connection to <ip> port 48010 [tcp/*] succeeded!``.
-
-      #. Start the session on your workstation with the command above.
 
       #. Open the Isaac XR Teleop Sample Client on the Apple Vision Pro.
 
@@ -361,8 +363,6 @@ Prerequisites
 
         cd /path/to/IsaacCapture/src/plugins/manus
         ./install_manus.sh
-
-     The plugin is installed to ``<IsaacCapture>/install/plugins/manus/manus_hand_plugin``.
 
   #. Verify the build and glove tracking with the diagnostic tool, which opens a
      **MANUS Data Visualizer** window. Only one process can hold the Manus SDK connection, so stop

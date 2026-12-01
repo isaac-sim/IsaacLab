@@ -21,7 +21,7 @@ XR anchor synchronization, retargeting pipelines, and action-tensor generation.
   parameters when `retargeters_to_tune` is provided.
 - **XR camera feedback** -- selected scene cameras can be shown through Kit Scene UI using a
   feed-owned CUDA view of their existing RTX render product, with camera-buffer fallback.
-  The [OVXR path](https://isaac-sim.github.io/IsaacLab/main/source/how-to/ovxr_teleoperation.html) shows them as OpenXR quad layers; its desktop mirror
+  The [OVXR path](../../../docs/source/how-to/ovxr_teleoperation.rst) shows them as OpenXR quad layers; its desktop mirror
   shows eye images without those layers.
 
 ## Architecture
@@ -112,7 +112,7 @@ uv run --extra ovxr isaaclab teleop run \
 Kit XR (`--xr` with Isaac Sim) is deprecated.
 
 For OVXR teleoperation, installation, MCAP replay, camera panels and the
-optional desktop mirror, see the [OVXR teleoperation guide](https://isaac-sim.github.io/IsaacLab/main/source/how-to/ovxr_teleoperation.html).
+optional desktop mirror, see the [OVXR teleoperation guide](../../../docs/source/how-to/ovxr_teleoperation.rst).
 
 See [XR Camera Feedback](../../../docs/source/features/isaac_teleop.rst#xr-camera-feedback) for
 reference tasks, camera selection, layout, placement, renderer, disable, and OVXR behavior.
@@ -190,7 +190,7 @@ fixed-base G1 use this policy.
 MCAP records DeviceIO tracker/control input, not historical simulation scenes.
 Environment/control reset does not rewind MCAP input. `record_demos.py --ovxr` records HDF5
 demonstrations through OVXR, and `replay_demos.py` replays them on the kitless
-backend selected with `physics=`; see the [OVXR teleoperation guide](https://isaac-sim.github.io/IsaacLab/main/source/how-to/ovxr_teleoperation.html).
+backend selected with `physics=`; see the [OVXR teleoperation guide](../../../docs/source/how-to/ovxr_teleoperation.rst).
 PiP and mirror consume latest completed images rather than a history of simulation
 scenes; they are not lossless recorders or rolling-shutter playback.
 
