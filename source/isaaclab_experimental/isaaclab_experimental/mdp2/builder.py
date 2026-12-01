@@ -666,7 +666,15 @@ class MDPBuilder:
             done_dtype = None if layout is None else layout.dtype
         if task.hold < 1:
             errors.append(f"{name}: hold must be at least 1, got {task.hold}.")
-        completes = [child for child, subtask in task.subtasks.items() if _has_completion(subtask)]
+        if task.tracked and not path:
+            errors.append(f"{name}: only a subtask can be tracked.")
+        tracked = [child for child, subtask in task.subtasks.items() if subtask.tracked]
+        if tracked and task.mode is not TaskMode.TOGETHER:
+            mode = task.mode.name.lower()
+            errors.append(f"{name}: only subtasks that run together can be tracked, not {tracked} of a {mode}.")
+        completes = [
+            child for child, subtask in task.subtasks.items() if _has_completion(subtask) and not subtask.tracked
+        ]
         if task.mode is TaskMode.SEQUENCE and len(completes) != len(children):
             missing = sorted(set(task.subtasks) - set(completes))
             errors.append(f"{name}: every task of a sequence needs a completion, {missing} have none.")
@@ -693,6 +701,7 @@ class MDPBuilder:
             require=task.require,
             staged=staged,
             repeat=task.repeat,
+            tracked=task.tracked,
             weights=weights,
         )
 
@@ -1407,14 +1416,17 @@ def _scoped(cfg: object, scope: Mapping[FieldSelector, FieldSelector]) -> object
 
 
 def _has_completion(task: TaskCfg) -> bool:
-    return task.done is not None or any(_has_completion(subtask) for subtask in task.subtasks.values())
+    """Return whether a task has a completion: a done, or a subtask that has one and is not tracked."""
+    return task.done is not None or any(
+        _has_completion(subtask) and not subtask.tracked for subtask in task.subtasks.values()
+    )
 
 
 def _completes(nodes: tuple[TaskNode, ...]) -> set[str]:
-    """Return the paths of the tasks of a tree that have a completion."""
-    completes = set()
+    """Return the paths of the tasks of a tree that have a completion, of their own or from untracked subtasks."""
+    completes, tracked = set(), {node.path for node in nodes if node.tracked}
     for node in reversed(nodes):
-        if node.done is not None or any(child in completes for child in node.children):
+        if node.done is not None or any(child in completes and child not in tracked for child in node.children):
             completes.add(node.path)
     return completes
 

@@ -387,6 +387,9 @@ class TaskCfg:
     # Restart once done and its completion no longer holds, to count how often it happens in an episode, such as drops
     # of an object: its progress and uses restart, ``count`` counts the completions, and ``done`` stays true
     repeat: bool = False
+    # Keep the task's progress out of its parent's completion and score, for an event to watch rather than a goal, such
+    # as drops of an object. Only a subtask of a task that runs its subtasks together can be tracked
+    tracked: bool = False
 
     subtasks: dict[str, TaskCfg] = field(default_factory=dict)
     mode: TaskMode = TaskMode.TOGETHER
@@ -406,10 +409,11 @@ class Milestone(TaskCfg):
         score: float = 1.0,
         final: bool | None = None,
         repeat: bool = False,
+        tracked: bool = False,
         **fields: Any,
     ) -> None:
         # The other fields are those of a task, as ``dataclasses.replace`` passes them.
-        super().__init__(done=done, hold=hold, score=score, final=final, repeat=repeat, **fields)
+        super().__init__(done=done, hold=hold, score=score, final=final, repeat=repeat, tracked=tracked, **fields)
 
 
 PROGRESS_FIELDS = ("done", "holding", "active", "score", "done_at", "started_at", "stage", "count")
@@ -485,7 +489,7 @@ def compose(*tasks: TaskCfg, require: int | None = None, **subtasks: TaskCfg) ->
     elif cores:
         core = cores[0]
         composed.done, composed.hold, composed.score, composed.final = core.done, core.hold, core.score, core.final
-        composed.repeat = core.repeat
+        composed.repeat, composed.tracked = core.repeat, core.tracked
         composed.subtasks, composed.mode = dict(core.subtasks), core.mode
         composed.require, composed.worlds, composed.weights = core.require, core.worlds, core.weights
     if subtasks:

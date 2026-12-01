@@ -337,6 +337,7 @@ class MDP:
                 details += [f"final {node.final}"] if node.final is not None else []
                 details += ["staged"] if node.staged else []
                 details += ["repeat"] if node.repeat else []
+                details += ["tracked"] if node.tracked else []
                 lines.append(f"  {node.path or '(root)'}  {', '.join(details)}".rstrip())
 
         for phase, ops in self.ops.items():

@@ -613,10 +613,11 @@ def test_env_runs_the_tasks_of_a_sequence_in_turn_and_logs_their_progress():
 
 def test_progress_is_logged_over_the_episodes_that_ran():
     """Under an episode budget of one episode, the progress of each task is logged over that episode, not over every
-    world, most of which finished none."""
+    world, most of which finished none. A tracked task that is never done leaves the task's progress alone."""
     cfg = cartpole_cfg()
     cfg.task.terminations["cart_out_of_bounds"] = None
-    cfg.task = mdp2.compose(cfg.task, mdp2.sequence(warm=stage(3), hold=stage(6)))
+    late = replace(stage(10**6), tracked=True)
+    cfg.task = mdp2.compose(cfg.task, warm=stage(3), hold=stage(6), late=late)
     cfg.episode_budget = 1
     env = MDP2RLEnv(cfg)
     try:
@@ -628,6 +629,9 @@ def test_progress_is_logged_over_the_episodes_that_ran():
         assert env.episodes_completed == 1
         log = extras["log"]
         assert log["Progress/warm"] == 1.0 and log["Progress/hold"] == 1.0 and log["Progress/task"] == 1.0
+        assert log["Progress/late"] == 0.0
+        records = env.episode_records()
+        assert records["progress/late"].item() == -1 and records["progress/score"].item() == 1.0
     finally:
         env.close()
 

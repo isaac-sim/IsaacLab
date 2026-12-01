@@ -200,6 +200,7 @@ class TaskNode:
     # ancestors repeats
     staged: bool
     repeat: bool = False
+    tracked: bool = False  # Kept out of its parent's completion and score
     weights: tuple[float, ...] = ()  # Choice: the chance of each subtask
     stream: int | None = None  # Choice: row of MDPState.rng that draws the subtask
 
@@ -245,8 +246,10 @@ class TaskTree:
         return tuple(other for other in self.nodes if other.path.startswith(prefix) and other.path != node.path)
 
     def counted(self, node: TaskNode) -> tuple[TaskNode, ...]:
-        """Return the subtasks of a task that count towards its completion: those that have one."""
-        return tuple(self.node(child) for child in node.children if child in self.completes)
+        """Return the subtasks of a task that count towards its completion: those that have one and are not tracked."""
+        return tuple(
+            self.node(child) for child in node.children if child in self.completes and not self.node(child).tracked
+        )
 
 
 @dataclass(frozen=True)

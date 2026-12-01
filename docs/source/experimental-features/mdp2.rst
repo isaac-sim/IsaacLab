@@ -149,6 +149,17 @@ one:
   while any of these tasks runs, so their state and histories carry on; a use of all of them is one of the sequence.
 - **Repeats.** ``repeat=True`` counts a task's completions as ``mdp2.progress.<task>.count``, such as the drops of an
   object: once done, it restarts, with its subtasks and uses, when its completion no longer holds.
+- **Tracked tasks.** ``tracked=True`` keeps a subtask out of its parent's completion and score, for an event to watch
+  rather than a goal. It keeps its own progress, which the environment logs and records like any other, and only a
+  subtask that runs together with others can be tracked, so the task it watches becomes a named subtask too:
+
+  .. code-block:: python
+
+     TASK = mdp2.compose(
+         BASE,
+         place=mdp2.sequence(...),  # Done and scored as the task
+         drops=mdp2.Milestone(q.dropped, hold=10, repeat=True, tracked=True),  # Counted as progress.drops.count
+     )
 - **Names.** The uses of a subtask get its name as a prefix, as in ``rewards.grasp.grasp``, except in a split, whose
   subtasks run apart. A subtask reads its own fields by their names, as a task alone does, so each stage of a
   sequence can have its own ``reached``: its commands and quantities, the ``term_state`` and ``tunable`` values of its
@@ -331,7 +342,7 @@ Porting from Arena
    * - ``object_on_destination``
      - :data:`~isaaclab_experimental.mdp2.mdp.resting_on`, held with ``hold``
    * - tracked events
-     - ``repeat=True``, counted as ``progress.<task>.count``
+     - a subtask with ``repeat=True, tracked=True``, counted as ``progress.<task>.count``
    * - run-time variations and their JSONL records
      - :func:`~isaaclab_experimental.mdp2.mdp.variation`, with ``episode_budget`` records
    * - per-episode results

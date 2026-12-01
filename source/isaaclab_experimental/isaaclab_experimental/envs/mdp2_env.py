@@ -760,7 +760,7 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         completes = list(dict.fromkeys(path for tree in self.mdp.tasks for path in sorted(tree.completes)))
         self._recorded += [self.state.arrays[mdp2.progress_field(path, "done_at")].torch for path in completes]
         self._record_columns += [f"progress/{path or 'task'}" for path in completes]
-        if completes:
+        if "" in completes:  # Not for a task whose only completions are tracked
             self._recorded.append(self.state.arrays[mdp2.progress_field("", "score")].torch)
             self._record_columns.append("progress/score")
         repeats = list(dict.fromkeys(node.path for tree in self.mdp.tasks for node in tree.nodes if node.repeat))
