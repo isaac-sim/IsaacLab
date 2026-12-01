@@ -47,7 +47,10 @@ dependencies = [
     "pyglet>=2.1.6,<3",
     "transformers==5.10.4",
     "einops",
-    "warp-lang==1.19.0",
+    # Use the official CUDA 12 build: the CUDA 13.4 build fails to load conditional kernels on CI drivers.
+    "warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.19.0/warp_lang-1.19.0%2Bcu12-py3-none-manylinux_2_28_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.19.0/warp_lang-1.19.0%2Bcu12-py3-none-manylinux_2_34_aarch64.whl ; sys_platform == 'linux' and platform_machine == 'aarch64'",
+    "warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.19.0/warp_lang-1.19.0%2Bcu12-py3-none-win_amd64.whl ; sys_platform == 'win32'",
     "matplotlib>=3.10.3",
     # pillow: floor, not exact — an exact pin below Isaac Sim's prebundled version forces a
     # downgrade that deletes the prebundled copy other extensions symlink into (nvbugs 6410989).
@@ -258,7 +261,7 @@ ovphysx = "0.8.1.45833638316"
 ovrtx = "0.7.0.1794596436"
 ovstage = "0.4.0.1794520352"
 newton = "1.9.0.dev0"
-warp = "1.19.0"
+warp = "1.19.0+cu12"
 
 [tool.ruff]
 line-length = 120
@@ -440,6 +443,9 @@ override-dependencies = [
     # Capture CloudXR requires >=17.3; override Isaac Sim 6.2's <15 and Viser 1.0's <17 caps.
     "websockets>=17.3",
     "numpy>=2",
+    "warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.19.0/warp_lang-1.19.0%2Bcu12-py3-none-manylinux_2_28_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.19.0/warp_lang-1.19.0%2Bcu12-py3-none-manylinux_2_34_aarch64.whl ; sys_platform == 'linux' and platform_machine == 'aarch64'",
+    "warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.19.0/warp_lang-1.19.0%2Bcu12-py3-none-win_amd64.whl ; sys_platform == 'win32'",
     "mujoco~=4.0.1",
     "mujoco-core~=4.0.1",
     "mujoco-warp @ git+https://github.com/google-deepmind/mujoco_warp.git@cb2d638bc7037b1237a0ecd7846ba836baf9b772",

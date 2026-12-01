@@ -57,7 +57,7 @@ class MJWarpSolverCfg(NewtonSolverCfg):
     """Whether to disable MuJoCo Warp's internal sensor computation.
 
     A determinism guarantee (:attr:`NewtonCfg.deterministic_mode`) disables it automatically. Isaac Lab sensors use
-    Newton state directly and do not depend on MuJoCo Warp's internal sensor data.
+    Newton state and solver observables and do not depend on MuJoCo Warp's internal sensor data.
     """
 
     default_actuator_gear: float | None = None

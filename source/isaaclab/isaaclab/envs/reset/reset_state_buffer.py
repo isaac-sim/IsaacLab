@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import cache
 from typing import Any, TypeAlias
 
 import torch
@@ -64,7 +65,7 @@ class ResetStateBuffer:
             if repeated_ids is None:
                 repeated_ids = wp.zeros(num_states, dtype=wp.int32, device=device)
             result = wp.empty((num_states, *value.shape[1:]), dtype=value.dtype, device=device)
-            _gather(value, repeated_ids, None, result)
+            _copy_rows(value, repeated_ids, None, result, scatter=False)
             return result
 
         self._states = _map_state(states, copy_array)
@@ -124,7 +125,7 @@ class ResetStateBuffer:
             )
 
         for source, target in self._pair_fields(out, state_indices, "out"):
-            _gather(source, state_indices, mask, target)
+            _copy_rows(source, state_indices, mask, target, scatter=False)
         return out
 
     def set_state(
@@ -147,7 +148,7 @@ class ResetStateBuffer:
         state_indices = self._indices(state_indices, mask)
         mask = None if mask is None else _as_array(mask)
         for source, value in self._pair_fields(values, state_indices, "values"):
-            _scatter(value, state_indices, mask, source)
+            _copy_rows(value, state_indices, mask, source, scatter=True)
 
     def _indices(self, state_indices, mask) -> wp.array:
         state_indices = _as_array(state_indices)
@@ -206,80 +207,47 @@ def _as_array(value, dtype=None) -> wp.array:
     return value
 
 
-def _gather(source, ids, mask, target) -> None:
-    if target.size:
+def _copy_rows(source, ids, mask, target, *, scatter: bool) -> None:
+    shape = source.shape if scatter else target.shape
+    if source.size and target.size:
         wp.launch(
-            _gather_kernel,
-            target.shape,
-            [source, ids, mask, target],
-            device=source.device,
+            _make_copy_rows_kernel(source.ndim, scatter), shape, [source, ids, mask, target], device=source.device
         )
 
 
-def _scatter(values, ids, mask, target) -> None:
-    if values.size:
-        wp.launch(_scatter_kernel, values.shape, [values, ids, mask, target], device=values.device)
+@cache
+def _make_copy_rows_kernel(ndim: int, scatter: bool):
+    """Specialize indexed row copying by rank and direction while preserving strided views."""
 
+    @wp.kernel
+    def copy_rows_kernel(source: Any, ids: wp.array(dtype=Any), mask: wp.array(dtype=wp.bool), target: Any):
+        i, j, k, component = int(0), int(0), int(0), int(0)
+        if wp.static(ndim == 1):
+            i = wp.tid()
+        elif wp.static(ndim == 2):
+            i, j = wp.tid()
+        elif wp.static(ndim == 3):
+            i, j, k = wp.tid()
+        else:
+            i, j, k, component = wp.tid()
+        if mask and not mask[i]:
+            return
+        count = source.shape[0]
+        if wp.static(scatter):
+            count = target.shape[0]
+        index = wp.int64(ids[i])
+        if index < wp.int64(0) or index >= wp.int64(count):
+            return
+        source_row, target_row = int(index), i
+        if wp.static(scatter):
+            source_row, target_row = i, int(index)
+        if wp.static(ndim == 1):
+            target[target_row] = source[source_row]
+        elif wp.static(ndim == 2):
+            target[target_row, j] = source[source_row, j]
+        elif wp.static(ndim == 3):
+            target[target_row, j, k] = source[source_row, j, k]
+        else:
+            target[target_row, j, k, component] = source[source_row, j, k, component]
 
-@wp.kernel
-def _gather_kernel(
-    source: Any,
-    ids: wp.array(dtype=Any),
-    mask: wp.array(dtype=wp.bool),
-    target: Any,
-):
-    i, j, k, component = int(0), int(0), int(0), int(0)
-    if wp.static(len(source.shape) == 1):
-        i = wp.tid()
-    elif wp.static(len(source.shape) == 2):
-        i, j = wp.tid()
-    elif wp.static(len(source.shape) == 3):
-        i, j, k = wp.tid()
-    else:
-        i, j, k, component = wp.tid()
-    if mask and not mask[i]:
-        return
-    index = wp.int64(ids[i])
-    if index < wp.int64(0) or index >= wp.int64(source.shape[0]):
-        return
-    row = int(index)
-    if wp.static(len(source.shape) == 1):
-        target[i] = source[row]
-    elif wp.static(len(source.shape) == 2):
-        target[i, j] = source[row, j]
-    elif wp.static(len(source.shape) == 3):
-        target[i, j, k] = source[row, j, k]
-    else:
-        target[i, j, k, component] = source[row, j, k, component]
-
-
-@wp.kernel
-def _scatter_kernel(
-    values: Any,
-    ids: wp.array(dtype=Any),
-    mask: wp.array(dtype=wp.bool),
-    target: Any,
-):
-    i, j, k, component = int(0), int(0), int(0), int(0)
-    if wp.static(len(values.shape) == 1):
-        i = wp.tid()
-    elif wp.static(len(values.shape) == 2):
-        i, j = wp.tid()
-    elif wp.static(len(values.shape) == 3):
-        i, j, k = wp.tid()
-    else:
-        i, j, k, component = wp.tid()
-    if mask and not mask[i]:
-        return
-    index = wp.int64(ids[i])
-    if index < wp.int64(0) or index >= wp.int64(target.shape[0]):
-        return
-    row = int(index)
-    if wp.static(len(values.shape) == 1):
-        target[row] = values[i]
-    elif wp.static(len(values.shape) == 2):
-        target[row, j] = values[i, j]
-    elif wp.static(len(values.shape) == 3):
-        target[row, j, k] = values[i, j, k]
-    else:
-        target[row, j, k, component] = values[i, j, k, component]
+    return copy_rows_kernel

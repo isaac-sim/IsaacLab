@@ -28,7 +28,7 @@ import torch
 import warp as wp
 from newton import Model
 from newton._src.utils.selection import FrequencyLayout
-from newton.actuators import Actuator, ClampingBase, Delay, parse_actuator_prim
+from newton.actuators import Actuator, ClampingBase, InputProcessorDelay, parse_actuator_prim
 from newton.selection import ArticulationView
 
 from ...utils import index_fill_
@@ -469,7 +469,7 @@ def resolve_actuator_component(actuator: Actuator, component: str, attr: str) ->
     if component == "drive":
         owner = actuator.drive
     elif component == "delay":
-        owner = getattr(actuator, "delay", None)
+        owner = next((entry for entry in actuator.input_processors if isinstance(entry, InputProcessorDelay)), None)
     elif component == "clamping":
         matches = [entry for entry in (getattr(actuator, "clamping", None) or []) if hasattr(entry, attr)]
         if len(matches) > 1:
@@ -566,7 +566,7 @@ def _actuator_signature(
     clamping_key: list[tuple] = []
     has_delay = False
     for comp_cls, resolved in component_arguments:
-        if issubclass(comp_cls, Delay):
+        if issubclass(comp_cls, InputProcessorDelay):
             has_delay = True
         elif issubclass(comp_cls, ClampingBase):
             clamping_key.append((comp_cls, shared_key(comp_cls, resolved)))
@@ -696,17 +696,20 @@ def _create_actuators_from_usd(
             resolved
             for components in resolved_components
             for comp_cls, resolved in components
-            if issubclass(comp_cls, Delay)
+            if issubclass(comp_cls, InputProcessorDelay)
         ]
 
         delay = None
         if delay_arguments:
-            max_delay = max(int(arguments["delay_steps"]) for arguments in delay_arguments)
-            if max_delay > 0:
-                delay = Delay(
-                    **_tile_per_dof_arguments(delay_arguments, num_envs, wp.int32, wp_device),
-                    max_delay=max_delay,
-                )
+            delay = InputProcessorDelay(
+                **_tile_per_dof_arguments(
+                    [{"delay_steps": arguments["delay_steps"]} for arguments in delay_arguments],
+                    num_envs,
+                    wp.int32,
+                    wp_device,
+                ),
+                max_delay=max(arguments["max_delay"] for arguments in delay_arguments),
+            )
 
         clampings = []
         for component_index, (comp_cls, _) in enumerate(clamping_components[0]):
@@ -727,7 +730,7 @@ def _create_actuators_from_usd(
         actuator = Actuator(
             indices=indices,
             drive=drive,
-            delay=delay,
+            input_processors=[delay] if delay is not None else None,
             clamping=clampings if clampings else None,
             control_target_pos_attr="joint_target_pos",
             control_target_vel_attr="joint_target_vel",

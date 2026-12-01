@@ -740,7 +740,7 @@ class NewtonBackend:
         return sensor
 
     def add_imu_sensor(self, sites: list[int]) -> SensorIMU:
-        """Add an IMU sensor at sites; the ``body_qdd`` state attribute must be requested before finalization.
+        """Add an IMU sensor at sites; the ``body_qdd`` solver observable must be requested before initialization.
 
         Args:
             sites: Site index of each environment.
@@ -748,7 +748,7 @@ class NewtonBackend:
         Returns:
             The Newton sensor, updated at the end of every step.
         """
-        sensor = SensorIMU(self.model, sites=sites, request_state_attributes=False)
+        sensor = SensorIMU(self.model, sites=sites)
         self.imu_sensors.append(sensor)
         return sensor
 
@@ -1002,7 +1002,7 @@ class NewtonBackend:
     def _update_sensors(self) -> None:
         """Push the current state to IMU and contact sensors."""
         for sensor in self.imu_sensors:
-            sensor.update(self.state_0)
+            sensor.update(self.state_0, observables=self.solver_observables)
         if self.contact_sensors:
             for sensor in self.contact_sensors.values():
                 sensor.update(self.state_0, self.contacts, observables=self.contact_observables)

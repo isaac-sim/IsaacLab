@@ -1,4 +1,6 @@
-* **Breaking:** Updated Newton and MuJoCo Warp to upstream revisions with MuJoCo 4.0.1, Warp 1.19,
+* **Breaking:** Updated Newton and MuJoCo Warp to upstream revisions with MuJoCo 4.0.1, the CUDA 12 build of Warp 1.19,
   and Newton USD schemas 0.8. Removed ``NewtonManager.request_extended_contact_attribute``; use solver
-  observables or contact sensors for contact forces. Renamed ``NewtonCollisionPipelineCfg.soft_contact_margin``
+  observables or contact sensors for contact forces. Removed ``NewtonManager.request_extended_state_attribute``;
+  request ``body_qdd`` or ``body_parent_f`` through ``NewtonManager.request_solver_observables`` instead.
+  IMU, PVA, and joint-wrench readings now use those solver outputs, including with MuJoCo sensors disabled. Renamed ``NewtonCollisionPipelineCfg.soft_contact_margin``
   to ``soft_contact_gap`` to match Newton's detection-only gap setting.

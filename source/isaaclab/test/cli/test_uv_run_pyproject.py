@@ -208,11 +208,14 @@ def test_version_single_source_matches_literal_pins(source_checkout_root: Path):
     assert mjwarp_spec in dependencies
     assert mjwarp_spec in overrides
 
-    # warp-lang is a core dependency whose table value may be an exact pin
-    # ("1.2.3" -> ``==``) or a range (">=1.2.3" -> mirrored verbatim).
-    warp_value = versions["warp"]
-    warp_spec = f"warp-lang=={warp_value}" if warp_value[0].isdigit() else f"warp-lang{warp_value}"
-    assert warp_spec in dependencies
+    # The official CUDA 12 wheels keep conditional graph compilation compatible with CI drivers.
+    warp_pins = {requirement for requirement in dependencies if requirement.startswith("warp-lang @ ")}
+    assert warp_pins == {requirement for requirement in overrides if requirement.startswith("warp-lang @ ")}
+    warp_packages = [package for package in lock["package"] if package["name"] == "warp-lang"]
+    assert {package["version"] for package in warp_packages} == {versions["warp"]}
+    assert {package["source"]["url"] for package in warp_packages} == {
+        requirement.split(" @ ")[1].split(" ; ")[0] for requirement in warp_pins
+    }
 
 
 def test_public_ov_packages_use_public_pypi_index(source_checkout_root: Path):
