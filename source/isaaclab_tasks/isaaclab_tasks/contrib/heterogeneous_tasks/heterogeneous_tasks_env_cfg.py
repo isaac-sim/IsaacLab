@@ -9,7 +9,7 @@ import math
 from dataclasses import MISSING
 
 from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, SteelSolverCfg
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_newton.sim.schemas import MujocoCollisionCfg, NewtonArticulationCfg, NewtonSDFCollisionCfg
 
@@ -28,6 +28,8 @@ from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg, ContactSensorCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
+
+from isaaclab_tasks.utils import PresetCfg
 
 from isaaclab_assets.robots.franka import FRANKA_ROBOTIQ_GRIPPER_CFG
 
@@ -239,8 +241,8 @@ ASSET_NAMES = {
 }
 """Names for instructions where the catalog label does not tell assets apart: the bowls, by their color."""
 
-CONTACT_CFG = [sim_utils.UsdPhysicsCollisionCfg(), MujocoCollisionCfg(solref=(0.005, 1.0))]
-"""A 5 ms contact response for the gripper and props, resolved with contacts refreshed at each solver substep."""
+CONTACT_CFG = [sim_utils.UsdPhysicsCollisionCfg(), MujocoCollisionCfg(solref=(0.02, 1.0))]
+"""A 20 ms contact response for the gripper and props, resolved with contacts refreshed at each solver substep."""
 
 OBJECT_COLLISION_CFG = [
     sim_utils.UsdPhysicsMeshCollisionCfg(mesh_approximation_name="none"),
@@ -558,12 +560,57 @@ class TerminationsCfg:
 
 
 @configclass
+class PhysicsCfg(PresetCfg):
+    """Newton solver presets for the tabletop scene.
+
+    Declare each solver preset independently instead of deriving it from another solver's preset.
+    """
+
+    newton_mjwarp = NewtonCfg(
+        solver_cfg=MJWarpSolverCfg(
+            solver="newton",
+            integrator="implicitfast",
+            njmax=2048,
+            nconmax=512,
+            impratio=10.0,
+            cone="pyramidal",
+            update_data_interval=2,
+            iterations=100,
+            ls_iterations=15,
+            use_mujoco_contacts=False,
+            ccd_iterations=35,
+        ),
+        # Explicit shared budgets avoid estimates dominated by inactive variant shape slots.
+        collision_cfg=NewtonCollisionPipelineCfg(
+            broad_phase="sap", rigid_contact_max=1048576, max_triangle_pairs=33554432
+        ),
+        sdf_mesh_reduction=0.75,
+        num_substeps=4,
+        collision_decimation=1,
+        # SAH keeps dense mesh-overlap queries stable across reset-time asset changes.
+        bvh_constructor_geometry="sah",
+    )
+    newton_steel = NewtonCfg(
+        solver_cfg=SteelSolverCfg(enable_joint_limits=True, articulation_constraint_max=192),
+        collision_cfg=NewtonCollisionPipelineCfg(
+            broad_phase="sap", rigid_contact_max=1048576, max_triangle_pairs=33554432
+        ),
+        sdf_mesh_reduction=0.75,
+        num_substeps=4,
+        collision_decimation=1,
+        bvh_constructor_geometry="sah",
+    )
+    default = newton_mjwarp
+
+
+@configclass
 class TabletopPickPlaceEnvCfg(ManagerBasedRLEnvCfg):
     """Sample bounded object combinations; tasks become available from categories and geometric fit.
 
     ``OBJECTS_CFG`` declares the object collection before environment construction. Empty placeholders
     keep runtime views rectangular. Every reset samples the count, category and concrete assets anew.
     Any environment can select any task family; its composition includes a compatible object and receiver.
+    Select ``physics=newton_steel`` to use Steel instead of the default MJWarp solver.
     """
 
     scene: TabletopSceneCfg = TabletopSceneCfg(num_envs=1, env_spacing=10.0, lazy_sensor_update=True)
@@ -576,31 +623,7 @@ class TabletopPickPlaceEnvCfg(ManagerBasedRLEnvCfg):
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
         dt=1.0 / 120.0,
         render_interval=8,
-        # Newton preset of the Franka stack task, with sweep-and-prune broad phase.
-        physics=NewtonCfg(
-            solver_cfg=MJWarpSolverCfg(
-                solver="newton",
-                integrator="implicitfast",
-                njmax=4096,
-                nconmax=4096,
-                impratio=10.0,
-                cone="elliptic",
-                update_data_interval=2,
-                iterations=100,
-                ls_iterations=15,
-                use_mujoco_contacts=False,
-                ccd_iterations=35,
-            ),
-            # Explicit shared budgets avoid estimates dominated by inactive variant shape slots.
-            collision_cfg=NewtonCollisionPipelineCfg(
-                broad_phase="sap", rigid_contact_max=1048576, max_triangle_pairs=33554432
-            ),
-            sdf_mesh_reduction=0.75,
-            num_substeps=4,
-            collision_decimation=1,
-            # SAH keeps dense mesh-overlap queries stable across reset-time asset changes.
-            bvh_constructor_geometry="sah",
-        ),
+        physics=PhysicsCfg(),
     )
 
     tasks: dict[str, dict[str, str]] = {
