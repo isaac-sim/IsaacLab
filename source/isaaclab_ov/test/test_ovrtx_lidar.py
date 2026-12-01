@@ -365,6 +365,8 @@ def test_lidar_capture(update_period, instant_lidar, frame_rate):
         lidar_time = 0.0
         since_capture = 0.0
         closed_scan = False
+        # A step that does not close a scan leaves the last complete scan in place.
+        held_scan = None
         # Half a second of sim time, reading the lidar every step like an observation term.
         for step in range(math.ceil(0.5 / dt)):
             sim.step()
@@ -378,10 +380,22 @@ def test_lidar_capture(update_period, instant_lidar, frame_rate):
                 closed_scan = instant_lidar or math.floor((lidar_time + 1e-9) / scan_period) > math.floor(
                     (previous + 1e-9) / scan_period
                 )
+
             data = lidar.data
             detail = f"instant={instant_lidar} update_period={update_period} step={step} lidar_time={lidar_time}"
+
             if closed_scan:
                 assert data.valid.torch.all(), f"{detail} returned an incomplete scan"
                 assert torch.isfinite(data.points.torch).all(), f"{detail} returned a non-finite hit"
+                held_scan = (
+                    data.points.torch.clone(),
+                    data.intensity.torch.clone(),
+                    data.valid.torch.clone(),
+                )
+            elif held_scan is not None:
+                points, intensity, valid = held_scan
+                torch.testing.assert_close(data.points.torch, points, msg=f"{detail} changed a held scan")
+                torch.testing.assert_close(data.intensity.torch, intensity, msg=f"{detail} changed a held scan")
+                torch.testing.assert_close(data.valid.torch, valid, msg=f"{detail} changed a held scan")
             else:
                 assert not data.valid.torch.all(), f"{detail} published a finished scan early"
