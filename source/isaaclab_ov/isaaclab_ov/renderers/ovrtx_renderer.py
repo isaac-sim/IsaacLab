@@ -1064,7 +1064,7 @@ class OVRTXRenderer(BaseRenderer):
         render_data: OVRTXCameraRenderData,
         camera_data: CameraData | None = None,
     ) -> None:
-        """Publish the pixels of the render products of this sensor, and copy matching metadata when requested."""
+        """Copy the metadata of each output into ``camera_data``; :meth:`render` already wrote the pixels."""
         if camera_data is not None:
             assert camera_data.info is not None, "CameraData.info should be created in CameraData.allocate"
             for output_name in camera_data.info:
@@ -1630,7 +1630,7 @@ class OVRTXRenderer(BaseRenderer):
         ).wait()
 
     def render(self, render_data: OVRTXCameraRenderData) -> None:
-        """Submit one camera capture; :meth:`read_output` publishes the available image."""
+        """Render one camera and write its outputs; see :meth:`render_batch`."""
         self.render_batch((render_data,))
 
     def log_mesh(self, name: str, *args, **kwargs) -> None:

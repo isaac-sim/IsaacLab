@@ -363,8 +363,6 @@ capture renders every environment. The camera calls each processor with ``env_ma
 environments due for the capture, whose frame and timestamp advance. Stateful processors (frame stacking, temporal
 filters, video generation) use it to advance only those rows.
 
-OVRTX captures synchronously through OvStage, so its processors receive the mask for the current capture.
-
 Post-render image signal processing
 -----------------------------------
 

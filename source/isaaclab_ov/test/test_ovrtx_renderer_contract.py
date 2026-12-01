@@ -1341,7 +1341,7 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, geo
                 device="cuda:0",
                 num_instances=2,
                 view_count=2,
-                camera_prim_paths=tuple(env_template.format(i) + f"/cam{index}" for i in range(1)),
+                camera_prim_paths=(env_template.format(0) + f"/cam{index}",),
             )
             rd = renderer.create_render_data(spec)
             assert len(rd.products) == (2 if split else 1)
@@ -1750,7 +1750,7 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
         renderer._max_envs_per_render_product = max_envs
         camera_cfg = _make_camera_cfg(data_types)
         camera_cfg.height = camera_cfg.width = _SPLIT_IMAGE_SIZE
-        paths = tuple(env_template.format(i) + f"/cam{len(cameras)}" for i in range(1))
+        paths = (env_template.format(0) + f"/cam{len(cameras)}",)
         cameras.append(_add_live_camera(renderer, camera_cfg, paths, positions))
         return cameras[-1]
 
@@ -2418,8 +2418,7 @@ def test_ovrtx_cleanup_releases_only_the_given_render_data(monkeypatch, cleanup_
     assert renderer._initialized_scene is True
 
 
-@pytest.mark.parametrize("stage_mode", ["typed_handles"])
-def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_mode):
+def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch):
     """Distinct cameras, including a prototype-only wrist camera, bind every environment independently."""
 
     class Handle:

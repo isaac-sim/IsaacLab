@@ -104,12 +104,8 @@ _KITLESS_CASES = [
         background_color=(1.0, 1.0, 0.0),
     ),
 ]
-# Ovstage selects OVRTX's USD scene-reader path, independently of whether Newton or OVPhysX advances physics.
-KITLESS_CASES = tuple(
-    (stage, case)
-    for case in _KITLESS_CASES
-    for stage in (("ovstage",) if case.renderer == "ovrtx" else ("legacy",))
-)
+# OVRTX cases render through OvStage, independently of whether Newton or OVPhysX advances physics.
+KITLESS_CASES = tuple(("ovstage" if case.renderer == "ovrtx" else "legacy", case) for case in _KITLESS_CASES)
 
 
 @dataclass(frozen=True)
@@ -153,7 +149,7 @@ SPECIALIZED_KIT_CASES = tuple(
     for renderer in ("isaac_rtx", "newton_warp")
 )
 SPECIALIZED_KITLESS_CASES = tuple(
-    (stage, case)
+    ("ovstage" if case.renderer == "ovrtx" else "legacy", case)
     for scene, coverage in SPECIALIZED_SCENE_COVERAGE.items()
     for physics in coverage.kitless_physics
     for case in (
@@ -172,7 +168,6 @@ SPECIALIZED_KITLESS_CASES = tuple(
             scene=scene,
         ),
     )
-    for stage in (("ovstage",) if case.renderer == "ovrtx" else ("legacy",))
 )
 # Cable instance segmentation crashes native OVRTX (NVBUG#6463802); exercise its other channels.
 _CABLE_AOVS = (RenderBufferKind.RGB, RenderBufferKind.ALBEDO, RenderBufferKind.DEPTH, RenderBufferKind.NORMALS)
@@ -218,7 +213,7 @@ GAUSSIAN_KIT_CASES = (
 )
 # OVRTX 0.6 returns no finite splat depth, so these scenes are compared on color only.
 GAUSSIAN_KITLESS_CASES = tuple(
-    (stage, case)
+    ("ovstage", case)
     for case in (
         RenderCase(
             "newton",
@@ -233,7 +228,6 @@ GAUSSIAN_KITLESS_CASES = tuple(
             scene="gaussian_splats_raspberry_4envs",
         ),
     )
-    for stage in ("ovstage",)
 )
 KIT_RENDERING_CASES = (
     KIT_CASES
@@ -265,16 +259,13 @@ KITLESS_RENDERING_CASES = (
     + SPECIALIZED_KITLESS_CASES
     + GAUSSIAN_KITLESS_CASES
     + (
-        *((stage, RenderCase("newton", "ovrtx", _CABLE_AOVS, scene="franka_cable")) for stage in ("ovstage",)),
+        ("ovstage", RenderCase("newton", "ovrtx", _CABLE_AOVS, scene="franka_cable")),
         ("legacy", RenderCase("newton", "newton_warp", (RenderBufferKind.RGB,), scene="kuka_materials")),
         (
             "legacy",
             RenderCase("newton", "newton_warp", (RenderBufferKind.RGB, RenderBufferKind.DEPTH), scene="franka_cable"),
         ),
-        *(
-            (stage, RenderCase("newton", "ovrtx", (RenderBufferKind.RGB,), scene="kuka_materials"))
-            for stage in ("ovstage",)
-        ),
+        ("ovstage", RenderCase("newton", "ovrtx", (RenderBufferKind.RGB,), scene="kuka_materials")),
     )
 )
 

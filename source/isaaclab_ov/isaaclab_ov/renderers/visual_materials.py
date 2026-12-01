@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Device-only visual-material writes for OVRTX-owned scenes."""
+"""Device-only visual-material writes to the OvStage scene that OVRTX renders."""
 
 from __future__ import annotations
 

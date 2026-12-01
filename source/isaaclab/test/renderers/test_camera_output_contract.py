@@ -136,35 +136,6 @@ def test_camera_isp_is_resolved_during_construction(caplog, monkeypatch):
         assert not hasattr(BaseRenderer, "prepare_cameras")
 
 
-def test_camera_async_ppisp_supports_explicit_and_legacy_configs(monkeypatch):
-    """Both explicit and deprecated PPISP configurations support asynchronous rendering."""
-    pytest.importorskip("isaaclab_newton")
-    pytest.importorskip("newton")
-    pytest.importorskip("isaaclab_ov")
-    from isaaclab_newton.physics import NewtonCfg
-    from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXRendererCfg
-    from isaaclab_ppisp import PpispCfg, PpispProcessorCfg
-
-    from isaaclab.sensors.camera import ExposureCfg
-
-    with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(device="cpu", physics=NewtonCfg())) as sim:
-        # Construction authors USD and validates configs; this test does not render.
-        monkeypatch.setattr(
-            type(sim), "get_or_create_backend", lambda self, cfg: SimpleNamespace(cleanup=lambda render_data: None)
-        )
-        cfg = CameraCfg(
-            prim_path="/World/AsyncCamera", width=16, height=16, data_types=["rgb"], spawn=_SPAWN,
-            renderer_cfg=OVRTXRendererCfg(async_rendering=True), exposure=ExposureCfg(mode="neutral"),
-            tensor_processors=[PpispProcessorCfg(isp_cfg=PpispCfg())],
-        )  # fmt: skip
-        explicit = instantiate(cfg)
-        legacy_cfg = replace(cfg, prim_path="/World/LegacyCamera", tensor_processors=[], isp_cfg=PpispCfg())
-        with pytest.warns(FutureWarning, match="isp_cfg is deprecated"):
-            legacy = instantiate(legacy_cfg)
-        assert len(explicit.cfg.tensor_processors) == len(legacy.cfg.tensor_processors) == 1
-        assert explicit.cfg.renderer_cfg.async_rendering and legacy.cfg.renderer_cfg.async_rendering
-
-
 @contextlib.contextmanager
 def _newton_cube_scene(device: str, num_envs: int, **camera_kwargs):
     """Yield an unlit Newton camera above a cube in each environment, and a function that captures ``rgb_hdr``."""

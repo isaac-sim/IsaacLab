@@ -381,7 +381,7 @@ def test_create_render_data_writes_combined_stage_on_the_simulation_device(tmp_p
 
 @pytest.mark.parametrize("global_camera", [False, True])
 def test_create_render_data_binds_camera_after_cloning(monkeypatch, global_camera):
-    """Multi-environment initialization rewrites the RenderProduct cameras after cloning."""
+    """Multi-environment initialization rewrites the RenderProduct cameras after population clones the scene."""
     num_envs = 4
     renderer = _make_ovrtx_renderer_without_backend()
     plan = make_clone_plan(
@@ -394,7 +394,7 @@ def test_create_render_data_binds_camera_after_cloning(monkeypatch, global_camer
     call_order: list[str] = []
     write_array_calls: list[tuple[list[str], str, list[list[str]]]] = []
 
-    renderer.scene.populate = lambda _usd_string: call_order.extend(("open", "clone"))
+    renderer.scene.populate = lambda _usd_string: call_order.append("populate")
     _prepare_clones(renderer, plan)
 
     path_ids = {}
@@ -422,7 +422,7 @@ def test_create_render_data_binds_camera_after_cloning(monkeypatch, global_camer
     render_data = renderer.create_render_data(spec)
     (product,) = render_data.products
 
-    assert call_order == ["open", "clone", "partitions", "rewrite_cameras"]
+    assert call_order == ["populate", "partitions", "rewrite_cameras"]
     assert write_array_calls == [
         (
             [product.path],

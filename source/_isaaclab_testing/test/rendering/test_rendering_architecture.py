@@ -54,7 +54,7 @@ def test_case_and_golden_inventory() -> None:
     root = _SUITE / "golden_images/renderers"
     assert {path.relative_to(root) for path in root.rglob("*.png")} == expected
     subsets = tomllib.loads((_SOURCE.parent / ".github/test-subsets/postmerge-rendering.toml").read_text())
-    suite = _SUITE.relative_to(_SOURCE.parent).as_posix()
+    suite = _SUITE.relative_to(_SOURCE.parent)
     nodes = {f"{suite}/test_rendering_kit.py::test_rendering[{case}]" for case in kit_ids} | {
         f"{suite}/test_rendering_kitless_{case.physics}_{case.renderer}.py::test_rendering[{stage}-{case.id}]"
         for stage, case in KITLESS_RENDERING_CASES

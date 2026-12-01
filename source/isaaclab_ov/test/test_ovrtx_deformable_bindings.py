@@ -178,10 +178,15 @@ def test_update_transforms_consumes_sdp_matrices_once_per_publication(monkeypatc
         other, native = _make_renderer_without_backend()
         other._sdp = renderer._sdp
         other.scene = renderer.scene
-        other.scene.stage.write_attribute = lambda query, attribute, **kwargs: SimpleNamespace(wait=lambda: None)
+        published = []
+        other.scene.stage.write_attribute = lambda query, attribute, **kwargs: (
+            published.append(kwargs["tensors"]) or SimpleNamespace(wait=lambda: None)
+        )
         other._setup_xform_bindings(stage)
+        published.clear()
         other.update_transforms()
-        assert other._transform_buffer.matrices is matrices
+        # Both renderers publish the shared SDP buffer instead of copying it.
+        assert len(published) == 1 and published[0] is matrices
 
     renderer.scene.stage.write_attribute = lambda query, attribute, **kwargs: (
         writes.append((query, attribute, kwargs)) or SimpleNamespace(wait=lambda: None)
