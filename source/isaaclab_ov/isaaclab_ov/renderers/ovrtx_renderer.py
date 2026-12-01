@@ -584,7 +584,7 @@ class OVRTXRenderer(BaseRenderer):
         self._hidden_marker_rows: torch.Tensor | None = None
         self._hidden_envs: wp.array | None = None
         self._body_envs: wp.array | None = None
-        self._hidden_matrices: dict[int, wp.array] = {}
+        self._hidden_matrices: wp.array | None = None
         self._geometry_timestamp = -1
         self._initialized_scene = False
         # Flat scratch buffers for colorized segmentation, one per output, sized for the largest tiled image.
@@ -1512,11 +1512,11 @@ class OVRTXRenderer(BaseRenderer):
         if self._hidden_envs is None:
             return matrices
         body_envs = self._body_environment_ids()
-        # A published buffer may be shared with other consumers, so hidden poses are written to a copy. The copy is
-        # kept per source buffer so visibility overrides do not alter the shared SDP publication.
-        hidden = self._hidden_matrices.get(matrices.ptr)
-        if hidden is None or len(hidden) != len(matrices):
-            hidden = self._hidden_matrices[matrices.ptr] = wp.empty(len(matrices), dtype=wp.mat44d, device=self._device)
+        # A published buffer may be shared with other consumers, so hidden poses are written to a copy. The scene
+        # write waits for consumption, so the next update can reuse it.
+        if self._hidden_matrices is None or len(self._hidden_matrices) != len(matrices):
+            self._hidden_matrices = wp.empty(len(matrices), dtype=wp.mat44d, device=self._device)
+        hidden = self._hidden_matrices
         wp.launch(
             hide_environment_bodies_kernel,
             len(matrices),

@@ -93,18 +93,18 @@ def test_bodies_map_to_the_environment_that_contains_their_prim_path():
     assert renderer._body_environment_ids().numpy().tolist() == [0, 2, 3, 3, 3]
 
 
-def test_hidden_poses_use_one_buffer_per_source_buffer():
+def test_hidden_poses_reuse_one_copy_and_leave_the_sources_unchanged():
     renderer = _renderer(None)
     renderer._device = "cpu"
     renderer._body_envs = wp.array([0, 1], dtype=wp.int32, device="cpu")
-    renderer._hidden_matrices = {}
+    renderer._hidden_matrices = None
     renderer._hidden_envs = wp.array([1, 0, 0, 0], dtype=wp.uint8, device="cpu")
     renderer._sdp = SimpleNamespace(backend=SimpleNamespace(transform_paths=["a", "b"]))
     sources = [wp.zeros(2, dtype=wp.mat44d, device="cpu") for _ in range(2)]
 
-    first = [renderer._hide_environment_bodies(source, None) for source in sources]
-    again = [renderer._hide_environment_bodies(source, None) for source in sources]
+    hidden = [renderer._hide_environment_bodies(source, None) for source in sources]
 
-    # An asynchronous write may still read the previous frame's copy, so alternating sources must not share one.
-    assert first[0].ptr != first[1].ptr
-    assert [a.ptr for a in again] == [f.ptr for f in first]
+    # Scene writes wait for consumption, so every update reuses one copy; the shared publication keeps its poses.
+    assert hidden[0].ptr == hidden[1].ptr
+    assert hidden[1].numpy()[0].any() and not hidden[1].numpy()[1].any()
+    assert not any(source.numpy().any() for source in sources)
