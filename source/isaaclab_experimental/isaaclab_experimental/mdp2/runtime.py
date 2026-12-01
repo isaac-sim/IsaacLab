@@ -135,7 +135,8 @@ def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState) 
     random streams of the uses that both have, and the values that both declare :class:`~.config.Tunable`, with those
     waiting for the next reset, as they may have been tuned; other reward weights and params are the new task's. The
     host objects that the Python hooks of the uses that both have keep in their cache carry over too. The init hooks of
-    the uses that the previous MDP did not have, or whose params, bound fields, or worlds changed, run, as at startup.
+    the uses that the previous MDP did not have, or whose hooks, params, bound fields, or worlds changed, run, as at
+    startup.
     """
     for key, array in state.arrays.items():
         carried = isinstance(key, FieldSelector) and not key.scene or key == "revision"
@@ -154,10 +155,10 @@ def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState) 
             state.rng.torch[row] = previous_state.rng.torch[previous.streams.index(name)]
     _migrate_tuned(previous, previous_state, mdp, state)
 
-    # A use of several world configs has an op per params, bindings, and worlds: one that the previous MDP had keeps
-    # its state, with the host objects of its Python hooks, such as what its init hook built.
+    # A use of several world configs has an op per params, bindings, and worlds: one that the previous MDP had, with
+    # the same hooks, keeps its state, with the host objects of its Python hooks, such as what its init hook built.
     def bound(op: TermOp) -> tuple:
-        return op.use, op.params, op.inputs, op.writes, op.worlds
+        return op.use, op.params, op.inputs, op.writes, op.worlds, op.compute, op.update, op.reset, op.init
 
     uses = [(bound(op), op.name) for op in previous.term_ops]
     for op in mdp.term_ops:

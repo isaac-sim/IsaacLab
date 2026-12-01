@@ -59,7 +59,7 @@ class RecordVisited:
     probability: float
 
 
-@dataclass
+@dataclass(eq=False)
 class FromTensors:
     """Reset states given as tensors, such as demonstrations.
 
@@ -72,6 +72,19 @@ class FromTensors:
 
     def __call__(self, ctx: TermContext, groups: torch.Tensor | None) -> dict[str, torch.Tensor]:
         return {name: value.to(ctx.rng.device) for name, value in self.states.items()}
+
+    def __eq__(self, other: object) -> bool:
+        # Equal states, element by element, as the builder and migrate compare params.
+        if not isinstance(other, FromTensors):
+            return NotImplemented
+        mine, theirs = self.states, other.states
+        return mine.keys() == theirs.keys() and all(
+            mine[name].shape == theirs[name].shape
+            and mine[name].dtype == theirs[name].dtype
+            and mine[name].device == theirs[name].device
+            and torch.equal(mine[name], theirs[name])
+            for name in mine
+        )
 
 
 @dataclass

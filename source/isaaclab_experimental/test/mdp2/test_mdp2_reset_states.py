@@ -693,3 +693,70 @@ def test_episodes_that_restore_a_goal_are_credited_with_their_progress():
             mdp2.evaluate(task_mdp, state, transition)
         success_rate = mdp.get_reset_states(state).success_rate.cpu().numpy()
         np.testing.assert_allclose(success_rate, [1.0, 0.0], err_msg=backend)
+
+
+def _bank(value: float) -> mdp.FromTensors:
+    """Two reset states of one joint position, as a new tensor each time, so that equal banks are not the same object
+    and their comparison is not of single values."""
+    return mdp.FromTensors({"value": torch.tensor([[value], [value]], device=DEVICE)})
+
+
+def _split_banks(scene: Scene, backend: str, a: float, b: float) -> mdp2.MDP:
+    def resets(value: float) -> mdp2.TaskCfg:
+        event = mdp2.Event(
+            mdp.reset_to_states, outputs={"value": robot.joint_pos}, params={"source": _bank(value), "shared": True}
+        )
+        return mdp2.TaskCfg(events={"reset": event})
+
+    builder = mdp2.MDPBuilder(scene.schema)
+    builder.add_task(mdp2.split(worlds={"a": 2, "b": 2}, a=resets(a), b=resets(b)))
+    return builder.finalize(device=DEVICE, backend=backend)
+
+
+def _first_branch(task_mdp: mdp2.MDP) -> str:
+    """The op of the reset event in the split's first branch, worlds 0 and 1."""
+    return next(op.name for op in task_mdp.term_ops if op.use == "events.reset" and 0 in (op.worlds or (0,)))
+
+
+def test_split_tensor_banks_restore_their_own_states_and_update_when_replaced():
+    """Branches of a split whose reset events have different tensor banks build and restore their own states, and
+    replacing one bank in a running task restores the new states there while the other branch keeps its own."""
+    for backend in ("torch", "warp"):
+        scene = Scene(num_worlds=4)
+        task_mdp = _split_banks(scene, backend, 0.5, 0.25)
+        state = task_mdp.state(scene, seed=3)
+        mdp2.startup(task_mdp, state)
+        reset(task_mdp, state, [True] * 4)
+        assert joint_pos(scene).tolist() == [0.5, 0.5, 0.25, 0.25], backend
+        kept = mdp.get_reset_states(state, _first_branch(task_mdp))
+
+        updated = _split_banks(scene, backend, 0.5, 0.75)
+        updated_state = updated.state(scene, seed=3)
+        mdp2.migrate(task_mdp, state, updated, updated_state)
+        reset(updated, updated_state, [True] * 4)
+        assert joint_pos(scene).tolist() == [0.5, 0.5, 0.75, 0.75], backend
+        assert mdp.get_reset_states(updated_state, _first_branch(updated)) is kept, backend
+
+
+def _zero_joint(mask: torch.Tensor, value: torch.Tensor, **params) -> None:
+    value.masked_fill_(mask[:, None], 0.0)
+
+
+def test_a_reset_event_replaced_by_reset_to_states_under_its_name_builds_its_states():
+    """Replacing a running task's reset event by reset_to_states with the same name, bindings and params runs the new
+    event's init, so the next reset restores its states."""
+    for backend in ("torch", "warp"):
+        scene = Scene(num_worlds=2)
+        mdps = []
+        for term in (mdp2.Term(torch=_zero_joint), mdp.reset_to_states):
+            event = mdp2.Event(term, outputs={"value": robot.joint_pos}, params={"source": _bank(0.5), "shared": True})
+            builder = mdp2.MDPBuilder(scene.schema)
+            builder.add_task(mdp2.TaskCfg(events={"reset": event}))
+            mdps.append(builder.finalize(device=DEVICE, backend=backend))
+        state = mdps[0].state(scene, seed=3)
+        mdp2.startup(mdps[0], state)
+        updated_state = mdps[1].state(scene, seed=3)
+        mdp2.migrate(mdps[0], state, mdps[1], updated_state)
+
+        reset(mdps[1], updated_state, [True, True])
+        assert joint_pos(scene).tolist() == [0.5, 0.5], backend
