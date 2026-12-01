@@ -39,6 +39,12 @@ class OVRTXLidarCfg(LidarCfg):
     """USD ``omni:sensor:frameRate`` rational ``(numerator, denominator)``, in hertz. Defaults to ``(10.0, 1.0)``.
 
     ``numerator / denominator`` is the number of scans per second. ``(10.0, 1.0)`` is 10 Hz, so one scan lasts 0.1 s.
+
+    With ``instant_lidar`` left false, rays are spread across that scan duration. A complete cloud is published only
+    when the scan closes. When the scan lasts longer than ``update_period``, the scan rate limits how often a new
+    complete cloud appears. A shorter update period simulates the sensor at a finer time resolution, but it does not
+    publish new complete scans any faster. When ``update_period`` is longer than one scan, clouds are published only
+    at that slower rate. One update can span more than one scan, and the newest complete scan is the one published.
     """
 
     scan_type: Literal["rotary", "solidState"] = "rotary"
