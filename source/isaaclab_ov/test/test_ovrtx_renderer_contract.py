@@ -449,17 +449,17 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
         assert not published_ordinals
 
 
-def test_ovrtx_camera_step_is_the_simulated_time_since_the_previous_render():
+def test_ovrtx_render_step_is_the_simulated_time_since_the_previous_render():
     """A camera read less often than it renders, for example by its update period, steps by the time since."""
     renderer = _make_ovrtx_renderer_without_backend()
 
     # The first render has no previous one, so it steps by the rendering time step.
-    assert renderer._camera_step_dt() == _RENDERING_DT
+    assert renderer._render_step_dt() == _RENDERING_DT
     # A camera with a 100 ms update period renders 20 physics steps later.
     renderer._sim.physics_step_count += 20
-    assert renderer._camera_step_dt() == pytest.approx(20 * _PHYSICS_DT)
+    assert renderer._render_step_dt() == pytest.approx(20 * _PHYSICS_DT)
     # A second render in the same physics step steps by the rendering time step.
-    assert renderer._camera_step_dt() == _RENDERING_DT
+    assert renderer._render_step_dt() == _RENDERING_DT
 
 
 def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
