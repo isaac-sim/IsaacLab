@@ -208,6 +208,7 @@ intersphinx_mapping = {
     "gymnasium": ("https://gymnasium.farama.org/", None),
     # NOTE: pinned to /stable/ because /objects.inv at the root currently 404s
     "warp": ("https://nvidia.github.io/warp/stable/", None),
+    "omniverse": ("https://docs.omniverse.nvidia.com/dev-guide/latest", None),
 }
 
 # Usage: :ovrtx-docs:`Minimal mode <sensors/cameras/render_modes/minimal.rst>`
