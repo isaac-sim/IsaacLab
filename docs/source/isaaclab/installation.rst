@@ -443,7 +443,8 @@ have dedicated commands below.
    * - ``rerun`` / ``viser``
      - The corresponding visualizer.
    * - ``mimic`` / ``teleop``
-     - Isaac Lab Mimic / XR teleoperation. The wheel's ``mimic`` extra does not include Robomimic.
+     - Isaac Lab Mimic / teleoperation through Isaac Capture (keyboard, SpaceMouse, gamepad, and XR
+       input; see :ref:`isaac-teleop-feature`). The wheel's ``mimic`` extra does not include Robomimic.
    * - ``fovi``
      - The experimental :doc:`foveated camera </source/experimental-features/foveated_camera>`
        (``isaaclab_fovi``), with the `fovi <https://pypi.org/project/fovi/>`__ sampling library.
