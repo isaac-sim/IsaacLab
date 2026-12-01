@@ -325,6 +325,8 @@ class G1SceneCfg(velocity_env_cfg.MySceneCfg):
 
     robot = ArticulationCfg(
         prim_path="{ENV_REGEX_NS}/Robot",
+        # Published G1 checkpoints were trained on Newton MjWarp; keep that joint order on every backend.
+        joint_ordering="mjwarp",
         spawn=UsdFileCfg(
             usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1_29dof.usd",
             variants={"Colliders": "minimal"},
