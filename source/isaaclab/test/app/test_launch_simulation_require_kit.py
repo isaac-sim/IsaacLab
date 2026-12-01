@@ -20,6 +20,7 @@ import signal
 import sys
 import types
 import warnings
+from collections.abc import Sequence
 
 import isaaclab_isaacsim.app as physx_app
 import pytest
@@ -324,7 +325,13 @@ def test_automatic_rtx_preserves_camera_palette_and_kit_settings(kit):
         assert renderer.global_settings.antialiasing_mode == "DLAA"
 
 
-def _ovrtx_camera(*data_types, mode=None, processors=(), renderer=None, name="Camera") -> CameraCfg:
+def _ovrtx_camera(
+    *data_types: str,
+    mode: RtxRenderMode | None = None,
+    processors: Sequence[TensorProcessorCfg] = (),
+    renderer: OVRTXRendererCfg | None = None,
+    name: str = "Camera",
+) -> CameraCfg:
     camera = CameraCfg(
         prim_path=f"/World/{name}",
         width=16,
@@ -336,6 +343,19 @@ def _ovrtx_camera(*data_types, mode=None, processors=(), renderer=None, name="Ca
     if mode is not None:
         OVRTXRendererCfg.apply_render_mode(camera, mode)
     return camera
+
+
+def _ovrtx_lidar() -> OVRTXLidarCfg:
+    return OVRTXLidarCfg(
+        prim_path="/World/Lidar", azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
+    )
+
+
+def _lidar_sharing_the_camera_renderer() -> dict[str, CameraCfg | OVRTXLidarCfg]:
+    camera, lidar = _ovrtx_camera("simple_shading_full_mdl"), _ovrtx_lidar()
+    # Assignment shares the renderer object; passing it to the lidar's constructor would copy it.
+    lidar.renderer_cfg = camera.renderer_cfg
+    return {"camera": camera, "lidar": lidar}
 
 
 @pytest.mark.kitless
@@ -376,6 +396,17 @@ def _ovrtx_camera(*data_types, mode=None, processors=(), renderer=None, name="Ca
             id="processor-produced-hdr",
         ),
         pytest.param(
+            lambda: {
+                "camera": _ovrtx_camera(
+                    "rgb",
+                    mode=RtxRenderMode.MINIMAL,
+                    processors=[TensorProcessorCfg(inputs=["rgb_hdr"], outputs=["rgb"])],
+                )
+            },
+            False,
+            id="minimal-with-hdr-processor-input",
+        ),
+        pytest.param(
             lambda: {"a": _ovrtx_camera("simple_shading_full_mdl"), "b": _ovrtx_camera("rgb", name="B")},
             False,
             id="mixed",
@@ -391,15 +422,9 @@ def _ovrtx_camera(*data_types, mode=None, processors=(), renderer=None, name="Ca
             id="renderer-per-camera",
         ),
         pytest.param(
-            lambda: {
-                "camera": _ovrtx_camera("simple_shading_full_mdl"),
-                "lidar": OVRTXLidarCfg(
-                    prim_path="/World/Lidar", azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
-                ),
-            },
-            False,
-            id="lidar",
+            lambda: {"camera": _ovrtx_camera("simple_shading_full_mdl"), "lidar": _ovrtx_lidar()}, False, id="lidar"
         ),
+        pytest.param(_lidar_sharing_the_camera_renderer, False, id="lidar-sharing-the-camera-renderer"),
         pytest.param(lambda: {"renderer": OVRTXRendererCfg()}, False, id="no-camera"),
     ],
 )

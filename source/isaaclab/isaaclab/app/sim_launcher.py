@@ -36,6 +36,7 @@ from ..renderers._rtx_renderer_cfg import _resolve_rtx_render_mode, _RtxRenderMo
 from ..renderers.renderer_cfg import RendererCfg
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
 from ..sensors.camera.camera_cfg import CameraCfg, _render_data_types
+from ..sensors.sensor_base_cfg import SensorBaseCfg
 from ..sim.simulation_cfg import SimulationCfg
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
 from ..utils.backend_utils import warn_kit_selector
@@ -137,7 +138,7 @@ def _walk_runtime_configs(cfg: Any, replacements: dict[int, Any] | None = None) 
         if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)):
             configs.append(node)
             return node
-        if isinstance(node, (SimulationCfg, InteractiveSceneCfg, VisualizerCfg, CameraCfg, VideoRecorderCfg)):
+        if isinstance(node, (SimulationCfg, InteractiveSceneCfg, VisualizerCfg, SensorBaseCfg, VideoRecorderCfg)):
             configs.append(node)
         if isinstance(node, tuple):
             children = tuple(visit(child) for child in node)
@@ -210,22 +211,35 @@ def _declare_viewer_camera(
     return name, visualizer, *declared
 
 
+def _renders_minimal(camera: CameraCfg) -> bool:
+    """Return whether a camera's render settings, outputs, and processor inputs resolve to RTX Minimal."""
+    try:
+        mode, _ = _resolve_rtx_render_mode(camera.render_settings, _render_data_types(camera))
+    except ValueError:
+        # Camera creation may still drop a processor whose input Minimal cannot render, such as PPISP when the
+        # camera has no PPISP attributes, and it reports any conflict that remains.
+        return False
+    return mode == _RtxRenderMode.MINIMAL
+
+
 def _ovrtx_minimal_only(
     configs: tuple[Any, ...], scene_cfg: InteractiveSceneCfg | None, viewers: list[VisualizerCfg]
 ) -> bool:
     """Return whether OVRTX can start with only RTX Minimal available.
 
     OVRTX fixes its available render modes when its first native renderer starts. Every configuration that uses
-    the OVRTX runtime must therefore be a renderer of declared cameras, and every such camera must render in
-    Minimal mode, counting viewer cameras and the renderer inputs of tensor processors.
+    the OVRTX runtime must therefore be a renderer of declared cameras, only cameras may render with it, and every
+    such camera must render in Minimal mode, counting viewer cameras and the renderer inputs of tensor processors.
 
     Args:
         configs: Resolved runtime configurations, including declared viewer cameras.
         scene_cfg: Scene declaring viewer cameras, or None when the configuration has no scene.
         viewers: Selected visualizers.
     """
-    cameras = [
-        node for node in configs if isinstance(node, CameraCfg) and isinstance(node.renderer_cfg, OVRTXRendererCfg)
+    sensors = [
+        node
+        for node in configs
+        if isinstance(node, SensorBaseCfg) and isinstance(getattr(node, "renderer_cfg", None), OVRTXRendererCfg)
     ]
     consumers = [
         node
@@ -234,12 +248,11 @@ def _ovrtx_minimal_only(
         and node.launcher_type == OVRTXRendererCfg.launcher_type
     ]
     return (
-        bool(cameras)
-        and all(any(camera.renderer_cfg is consumer for camera in cameras) for consumer in consumers)
-        and all(
-            _resolve_rtx_render_mode(camera.render_settings, _render_data_types(camera))[0] == _RtxRenderMode.MINIMAL
-            for camera in cameras
-        )
+        bool(sensors)
+        # A lidar keeps every mode available, including when it shares a camera's renderer configuration.
+        and all(isinstance(sensor, CameraCfg) for sensor in sensors)
+        and all(any(sensor.renderer_cfg is consumer for sensor in sensors) for consumer in consumers)
+        and all(_renders_minimal(camera) for camera in sensors)
         # Without a scene, a requested viewer camera cannot be declared and may be created after startup.
         and not (scene_cfg is None and any(_wants_rtx_viewer_camera(viewer) for viewer in viewers))
     )

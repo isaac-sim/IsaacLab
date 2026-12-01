@@ -185,6 +185,8 @@ simple-shading outputs, and the renderer inputs of its tensor processors, includ
 visualizer's RTX camera. Every mode stays available when:
 
 * any OVRTX camera renders with real-time path tracing;
+* a Minimal camera's tensor processor reads an input that Minimal cannot render, such as PPISP's
+  HDR input, even when camera creation later drops a PPISP processor that found no camera attributes;
 * the configuration declares no OVRTX camera;
 * another OVRTX consumer is configured, such as an OVRTX lidar or an OVXR session; or
 * a Newton visualizer requests its RTX camera, but the configuration has no scene to declare it in.
