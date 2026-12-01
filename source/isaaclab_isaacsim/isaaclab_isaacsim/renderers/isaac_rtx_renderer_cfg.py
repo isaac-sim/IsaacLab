@@ -7,26 +7,35 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import field
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 import warp as wp
 
 from isaaclab.renderers import RenderBufferKind, RenderBufferSpec
+from isaaclab.renderers._rtx_renderer_cfg import _SIMPLE_SHADING_MODES as SIMPLE_SHADING_MODES
+from isaaclab.renderers._rtx_renderer_cfg import (
+    _apply_minimal_shading_mode,
+    _apply_render_mode,
+    _RtxMinimalShadingMode,
+    _RtxRenderMode,
+)
 from isaaclab.renderers.renderer_cfg import RendererCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.renderers import isaac_rtx_per_env_scene_partition_enabled
 
 if TYPE_CHECKING:
+    from isaaclab.sensors.camera import CameraCfg
+
     from .isaac_rtx_renderer import IsaacRtxRenderer
 
 
-SIMPLE_SHADING_MODES = {
-    "simple_shading_constant_diffuse": 1,
-    "simple_shading_diffuse_mdl": 2,
-    "simple_shading_full_mdl": 3,
-}
-"""RTX Minimal shading levels keyed by their public camera output names."""
+RtxRenderMode = _RtxRenderMode
+"""Execution modes for Isaac RTX render products."""
+
+RtxMinimalShadingMode = _RtxMinimalShadingMode
+"""Material evaluation modes for Isaac RTX Minimal rendering."""
 
 
 @configclass
@@ -210,6 +219,11 @@ class IsaacRtxRendererCfg(RendererCfg):
     - ``"zero"``: Values are clipped to zero.
     - ``"none"``: No clipping is applied. Values will be returned as ``inf``.
     """
+
+    apply_render_mode: ClassVar[Callable[[CameraCfg, RtxRenderMode], None]] = staticmethod(_apply_render_mode)
+    apply_minimal_shading_mode: ClassVar[Callable[[CameraCfg, RtxMinimalShadingMode], None]] = staticmethod(
+        _apply_minimal_shading_mode
+    )
 
     def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
         """Return the per-output layouts supported by current Isaac RTX releases."""
