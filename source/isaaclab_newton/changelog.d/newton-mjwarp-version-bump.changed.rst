@@ -4,3 +4,7 @@
   request ``body_qdd`` or ``body_parent_f`` through ``NewtonManager.request_solver_observables`` instead.
   IMU, PVA, and joint-wrench readings now use those solver outputs, including with MuJoCo sensors disabled. Renamed ``NewtonCollisionPipelineCfg.soft_contact_margin``
   to ``soft_contact_gap`` to match Newton's detection-only gap setting.
+* **Breaking:** Removed ``MJWarpSolverCfg.update_data_interval`` and the ignored ``ls_parallel`` option.
+  Newton synchronizes state on every solver step and infers world separation from the model. Remove
+  those options from task configurations; use ``ls_iterations`` to tune iterative line search.
+  MuJoCo CPU simulation now requires a single-world model instead of simulating only template world 0.

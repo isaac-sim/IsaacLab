@@ -89,12 +89,8 @@ class MJWarpSolver(NewtonSolver):
         """Construct MuJoCo Warp; a determinism guarantee disables its sensor stage, which cannot honor it."""
         deterministic = mode != wp.DeterministicMode.NOT_GUARANTEED
         kwargs = solver_kwargs(self.solver_class, self.cfg, mode)
-        # ls_parallel is deprecated in newton; forwarding it (even as False) emits a warning.
-        kwargs.pop("ls_parallel", None)
         if deterministic:
             kwargs["disable_sensors"] = True
-        if model._has_body_variants:
-            kwargs["separate_worlds"] = True
         return self.solver_class(model, **kwargs)
 
     def supports_capture(self) -> bool:
@@ -145,23 +141,13 @@ class MJWarpSolver(NewtonSolver):
             )
 
     def reset(self, state: State, world_mask: wp.array) -> None:
-        """Clear solver history and synchronize authored joint state for masked worlds.
+        """Clear solver history for masked worlds, preserving authored joint state.
 
         With ``flags=0`` MuJoCo zeroes only solver-owned buffers that persist across steps, leaving the authored joint
         state untouched; otherwise a NaN from one solve persists across resets through the warm start
-        (https://github.com/newton-physics/newton/issues/1266). Sparse or disabled imports require an explicit
-        synchronization before the next substep can overwrite the authored state. The native CPU backend owns
-        one ``MjData`` for template world 0, so other worlds' resets must leave its state and history untouched.
+        (https://github.com/newton-physics/newton/issues/1266). Newton imports the authored state on every step.
         """
-        solver = self.native
-        if solver.use_mujoco_cpu and not world_mask.numpy()[0]:
-            return
-        solver.reset(state, world_mask=world_mask, flags=0)
-        if self.cfg.update_data_interval != 1:
-            # Newton has no public masked import. With sleeping disabled,
-            # reset(flags=0) skips it, so reuse the pinned solver's conversion.
-            data = solver.mj_data if solver.use_mujoco_cpu else solver.mjw_data
-            solver._update_mjc_data(data, solver.model, state, world_mask=world_mask)
+        self.native.reset(state, world_mask=world_mask, flags=0)
 
     def check_step(self, captured: bool, debug: bool) -> None:
         """Log MuJoCo solver convergence statistics in debug mode."""
