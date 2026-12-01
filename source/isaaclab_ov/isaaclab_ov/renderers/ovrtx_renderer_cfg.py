@@ -9,18 +9,34 @@ from __future__ import annotations
 
 import os
 import tempfile
+from collections.abc import Callable
 from dataclasses import MISSING
 from typing import TYPE_CHECKING, ClassVar, Literal
 
 import warp as wp
 
 from isaaclab.renderers import RenderBufferKind, RenderBufferSpec
+from isaaclab.renderers._rtx_renderer_cfg import (
+    _apply_minimal_shading_mode,
+    _apply_render_mode,
+    _RtxMinimalShadingMode,
+    _RtxRenderMode,
+)
 from isaaclab.renderers.renderer_cfg import RendererCfg
 from isaaclab.sim import BackendCfg
 from isaaclab.utils import configclass
 
 if TYPE_CHECKING:
+    from isaaclab.sensors.camera import CameraCfg
+
     from .ovrtx_renderer import OVRTXBackend, OVRTXRenderer
+
+
+RtxRenderMode = _RtxRenderMode
+"""Execution modes for OVRTX render products."""
+
+RtxMinimalShadingMode = _RtxMinimalShadingMode
+"""Material evaluation modes for OVRTX Minimal rendering."""
 
 
 @configclass
@@ -99,11 +115,8 @@ class OVRTXRendererCfg(RendererCfg):
     Shadow rays cost render time that rarely changes what a policy learns, so they are turned off
     and opted back into for visually faithful renders.
 
-    Only the ``simple_shading_constant_diffuse``, ``simple_shading_diffuse_mdl`` and
-    ``simple_shading_full_mdl`` data types are affected, because those are the ones that put the
-    render product into RTX Minimal mode, whose ``omni:rtx:minimal:castShadows`` switch this drives.
-    OVRTX's path-traced modes offer no equivalent switch and always cast shadows, so this setting
-    does not change ``rgb`` and the other AOV outputs.
+    This drives ``omni:rtx:minimal:castShadows`` for every output in explicit Minimal mode,
+    including RGB. Path tracing always casts shadows and ignores this switch.
     """
 
     colorize_semantic_segmentation: bool = True
@@ -143,6 +156,11 @@ class OVRTXRendererCfg(RendererCfg):
 
     motion_bvh: Literal["disable", "enable", "auto"] | None = None
     """Motion BVH mode for non-visual sensor pipelines."""
+
+    apply_render_mode: ClassVar[Callable[[CameraCfg, RtxRenderMode], None]] = staticmethod(_apply_render_mode)
+    apply_minimal_shading_mode: ClassVar[Callable[[CameraCfg, RtxMinimalShadingMode], None]] = staticmethod(
+        _apply_minimal_shading_mode
+    )
 
     def validate_config(self) -> None:
         """Check that each color of :attr:`semantic_segmentation_mapping` has four integer channels in [0, 255]."""
