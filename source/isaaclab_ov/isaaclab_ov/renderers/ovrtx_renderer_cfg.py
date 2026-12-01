@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import tempfile
 from collections.abc import Callable
-from dataclasses import MISSING
+from dataclasses import MISSING, field
 from typing import TYPE_CHECKING, ClassVar, Literal
 
 import warp as wp
@@ -163,8 +163,11 @@ class OVRTXRendererCfg(RendererCfg):
     motion_bvh: Literal["disable", "enable", "auto"] | None = None
     """Motion BVH mode for non-visual sensor pipelines."""
 
-    _minimal_only: bool = False
-    """Whether launch preparation found that every OVRTX consumer is a declared camera rendering in Minimal mode."""
+    _minimal_only: bool = field(default=False, compare=False)
+    """Whether launch preparation found that every OVRTX consumer is a declared camera rendering in Minimal mode.
+
+    Excluded from comparison, so an otherwise equal configuration created after launch shares the same renderer.
+    """
 
     apply_render_mode: ClassVar[Callable[[CameraCfg, RtxRenderMode], None]] = staticmethod(_apply_render_mode)
     apply_minimal_shading_mode: ClassVar[Callable[[CameraCfg, RtxMinimalShadingMode], None]] = staticmethod(

@@ -189,8 +189,10 @@ visualizer's RTX camera. Every mode stays available when:
 * another OVRTX consumer is configured, such as an OVRTX lidar or an OVXR session; or
 * a Newton visualizer requests its RTX camera, but the configuration has no scene to declare it in.
 
-Declare every camera before launch. After a Minimal-only start, creating a camera that needs
-real-time path tracing raises an error, because OVRTX would otherwise render it in Minimal mode.
+Declare every camera and lidar before launch. After a Minimal-only start, cameras added later
+still register when they render in Minimal mode, including cameras with their own renderer
+configuration. A later camera that needs real-time path tracing raises an error, because OVRTX
+would otherwise render it in Minimal mode, and a later OVRTX lidar raises an error as well.
 
 OVRTX keeps its startup modes while any OVRTX renderer in the process exists, and Isaac Lab keeps
 OVRTX's shared graphics resources between simulations. When a later simulation needs different

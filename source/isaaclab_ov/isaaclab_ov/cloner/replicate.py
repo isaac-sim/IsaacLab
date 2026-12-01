@@ -200,8 +200,13 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
             routing.setdefault(OvstageReplicateContext, set()).update(routing.pop(OvrtxReplicateContext, ()))
             sim.clone_contexts.pop(OvrtxReplicateContext, None)
 
-        # Native render-mode availability is process-wide, so every engine receives one decision.
-        minimal_only = all(renderer.cfg._minimal_only for renderer in renderers)
+        # Native render-mode availability is process-wide, so every engine receives one decision, and
+        # renderers registered after startup keep the availability of the running engines.
+        minimal_only = (
+            initialized.backend.cfg.minimal_only
+            if initialized is not None
+            else all(renderer.cfg._minimal_only for renderer in renderers)
+        )
         # Stage ownership is settled before native construction. Register the stage before its borrowers.
         for renderer in renderers:
             if renderer.backend is not None:

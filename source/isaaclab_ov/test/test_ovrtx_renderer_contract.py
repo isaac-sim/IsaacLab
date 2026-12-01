@@ -279,7 +279,8 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
         assert routes == {OvPhysxReplicateContext: {0}, OvrtxReplicateContext: {1}}
     cfg = OVRTXRendererCfg(_minimal_only=minimal_only)
     renderer = sim.get_or_create_backend(cfg)
-    shared = sim.get_or_create_backend(replace(cfg))
+    # A configuration created without launch preparation shares the renderer when its settings are equal.
+    shared = sim.get_or_create_backend(OVRTXRendererCfg())
     assert shared is renderer
     assert renderer.backend is None
     assert renderer.scene is None
@@ -294,10 +295,11 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     sim.plan = make_clone_plan(assets, (tuple(range(len(assets))),), 2, positions=np.zeros((2, 3), dtype=np.float32))
     replicate(sim.plan)
     sim.render_context.ensure_initialize()
-    # Adding a consumer must retain the route selected before native construction.
+    # Adding a consumer must retain the route and startup modes selected before native construction.
     monkeypatch.setenv("ISAAC_LAB_SHARE_OVSTAGE", str(int(not shared_physics)))
-    other = sim.get_or_create_backend(replace(cfg, enable_shadows=True))
+    other = sim.get_or_create_backend(OVRTXRendererCfg(enable_shadows=True))
     assert other.backend is not None
+    assert other.backend.cfg.minimal_only is minimal_only
     assert (other.backend is renderer.backend) is shared_physics
     assert (other.scene is renderer.scene) is shared_physics
     assert loaded == [str(dependency)] * (1 if shared_physics else 2)
@@ -401,14 +403,21 @@ def test_ovrtx_startup_mode_changes_wait_for_engines_to_close(monkeypatch):
         sim.close_backend(backend)
 
 
-def test_minimal_only_engine_rejects_a_late_real_time_path_tracing_camera(monkeypatch):
-    """A late camera that needs a disabled mode fails at registration instead of rendering in Minimal."""
+def test_minimal_only_engine_accepts_only_late_minimal_cameras(monkeypatch):
+    """Late consumers that need a disabled mode fail at registration instead of rendering in Minimal."""
+    from isaaclab_ov.renderers import OVRTXLidarCfg
+
     renderer, _ = _make_search_cameras(monkeypatch, use_ovstage=False, num_envs=1, cameras=[])
     renderer.backend.cfg.minimal_only = True
     cfg = replace(_make_camera_cfg(["rgb"]), prim_path="/World/envs/env_.*/Late")
     paths = ("/World/envs/env_0/Late",)
     with pytest.raises(ValueError, match="needs real-time path tracing"):
         renderer.create_render_data(CameraRenderSpec(cfg, "cpu", 1, paths, 1))
+    lidar = OVRTXLidarCfg(
+        prim_path="/World/envs/env_0/Lidar", azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
+    )
+    with pytest.raises(ValueError, match="was added after OVRTX started with only Minimal"):
+        renderer.create_lidar_render_data(lidar, [lidar.prim_path], 1)
     OVRTXRendererCfg.apply_render_mode(cfg, RtxRenderMode.MINIMAL)
     assert renderer.create_render_data(CameraRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
 

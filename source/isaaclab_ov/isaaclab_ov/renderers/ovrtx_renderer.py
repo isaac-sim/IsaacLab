@@ -888,6 +888,12 @@ class OVRTXRenderer(BaseRenderer):
     ) -> OVRTXLidarRenderData:
         """Register a tiled lidar product with one prim per environment."""
         prim_path = cfg.prim_path
+        if self.backend.cfg.minimal_only:
+            raise ValueError(
+                f"OVRTX lidar {prim_path!r} was added after OVRTX started with only Minimal rendering. Lidars declared"
+                " in the configuration passed to launch_simulation() keep every OVRTX mode available; declare this"
+                " lidar there."
+            )
         if not lidar_paths:
             raise RuntimeError(f"OVRTX lidar '{prim_path}' expected {num_envs} prims in environment order, found 0.")
 
