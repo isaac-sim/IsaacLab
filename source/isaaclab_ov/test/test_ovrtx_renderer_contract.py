@@ -87,6 +87,9 @@ _SPLIT_CAMERA_POSITIONS = (
 # Tolerances (atol, rtol) of the color means. HDR color scales with the camera exposure, so its tolerance is relative.
 _SPLIT_COLOR_MEAN_TOLERANCES = {"rgb": (8.0, 0.0), "rgba": (8.0, 0.0), "rgb_hdr": (0.0, 0.05)}
 
+_RENDERING_DT = 0.025
+"""Simulated time between rendered frames reported by the fake simulation context [s]."""
+
 
 def _make_camera_cfg(data_types: list[str]) -> CameraCfg:
     return CameraCfg(
@@ -183,6 +186,7 @@ def _simulation_registry(monkeypatch):
         plan=None,
     )
     sim.render_context = sim._render_context
+    sim.get_rendering_dt = lambda: _RENDERING_DT
     sim.get_clone_plan = lambda: sim.plan
     sim.get_scene_data_provider = lambda: types.SimpleNamespace(
         backend=types.SimpleNamespace(transform_paths=[]), get_geometry_points=lambda: {}
@@ -417,6 +421,8 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
         assert not processed
 
     assert len(submissions) == 1
+    # Temporal effects advance by the simulated rendering interval, not a fixed frame rate.
+    assert submissions[0]["delta_time"] == _RENDERING_DT
     # Unrequested products are submitted too, and only the requested cameras are read back.
     assert submissions[0]["render_products"] == {
         *[path for camera in cameras for path in camera.render_product_paths],
@@ -1990,6 +1996,7 @@ def test_async_cameras_publish_independently_with_capture_metadata_and_reset(mon
     ordinal = 0
 
     def submit(render_products, delta_time):
+        assert delta_time == _RENDERING_DT
         operation = MagicMock()
         frames = [types.SimpleNamespace(end_time=float(ordinal), value=ordinal)]
         if batch:
@@ -2170,9 +2177,10 @@ def test_ovrtx_process_frame_reads_authored_camera_render_vars(monkeypatch, use_
 
     monkeypatch.setattr(OVRTXRenderer, "_map_render_var_to_dlpack", fake_map)
     outputs = {
-        "rgba": ("LdrColor", 4, wp.uint8),
-        "albedo": ("DiffuseAlbedoSD", 4, wp.uint8),
-        "depth": ("DistanceToImagePlaneSD", 1, wp.float32),
+        "rgba": ("LdrColor", 4, wp.uint8, 1),
+        "simple_shading_full_mdl": ("LdrColor", 3, wp.uint8, 1),
+        "albedo": ("DiffuseAlbedoSD", 4, wp.uint8, 2),
+        "depth": ("DistanceToImagePlaneSD", 1, wp.float32, 3),
     }
 
     for camera_id in range(2):
@@ -2196,11 +2204,12 @@ def test_ovrtx_process_frame_reads_authored_camera_render_vars(monkeypatch, use_
         frame = types.SimpleNamespace(end_time=1.0, render_vars={})
         buffers = {}
         expected = {}
-        for index, (output, (source, channels, dtype)) in enumerate(outputs.items(), start=1):
+        for output, (source, channels, dtype, index) in outputs.items():
             expected[output] = [10 * camera_id + index + 20 * env for env in range(num_envs)]
-            frame.render_vars[keys[source]] = _tiled_image(
-                product.num_rows, product.num_cols, expected[output], dtype, channels
-            )
+            if keys[source] not in frame.render_vars:
+                frame.render_vars[keys[source]] = _tiled_image(
+                    product.num_rows, product.num_cols, expected[output], dtype, channels
+                )
             buffers[output] = wp.zeros((num_envs, 8, 16, channels), dtype=dtype, device="cpu")
         frames = [frame]
         if camera_id == 1:
