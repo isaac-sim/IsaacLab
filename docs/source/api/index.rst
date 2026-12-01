@@ -280,6 +280,7 @@ The following public modules provide additional specialized APIs:
    lab/isaaclab.utils.leapp
    lab_experimental/isaaclab_experimental.deprecated.envs.mdp.actions
    lab_experimental/isaaclab_experimental.mdp2.mdp
+   lab_experimental/isaaclab_experimental.mdp2.contract
    lab_newton/isaaclab_newton.envs.mdp
    lab_newton/isaaclab_newton.sim.views
    lab_ov/isaaclab_ov.envs.mdp

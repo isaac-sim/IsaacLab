@@ -1,0 +1,69 @@
+{
+ "request": {
+  "seed": 1,
+  "pin": {},
+  "restrict": {},
+  "attempts": 64,
+  "strict": false,
+  "timeout": null,
+  "allowUncheckedConstraints": false
+ },
+ "executor": "usd-randomizer",
+ "executorVersion": "0.2.0",
+ "rngVersion": 1,
+ "contractVersion": 1,
+ "contractDigest": "blake2b:6b1718f1df7c20e3714647bf2d4aa66aae3788368b2cc9f422e077a10ccf593c",
+ "configurationDigest": "blake2b:6b9f8cf654dace62e1ed9d552cbb0a9b75da149078eff07ca9a0ef32bf3e932a",
+ "nominalDigest": "blake2b:21fe443b695183f1f853c66e06022598",
+ "schedule": {},
+ "produces": "all",
+ "profiles": [
+  {
+   "id": "core@1",
+   "digest": "blake2b:376049e22bfdfea681b32802b096b5209749f081640a79ede7b7ec2aeca6fa77"
+  },
+  {
+   "id": "layout@1",
+   "digest": "blake2b:53716447a8145ec86a2b2bc209865206a6ad91c1d58ffa8e48ea82037d5ee999",
+   "engine": "newton 1.8.0",
+   "dt": 0.016666666666666666
+  }
+ ],
+ "functions": {},
+ "handlings": {
+  "/Scene/DomainRandomization/Conditions/props_apart": "checked",
+  "/Scene/DomainRandomization/Conditions/props_stay": "checked",
+  "/Scene/DomainRandomization/Distributions/prop_pose": "applied",
+  "/Scene/DomainRandomization/Operators/place_props": "applied",
+  "/Scene/DomainRandomization/Operators/place_props.noClash": "checked",
+  "/Scene/DomainRandomization/Operators/prop_mass": "applied",
+  "/Scene/DomainRandomization/Operators/prop_mass/Distribution": "applied",
+  "/Scene/DomainRandomization/Operators/settle": "applied"
+ },
+ "status": "verified",
+ "constraints": {
+  "checked": {
+   "/Scene/DomainRandomization/Conditions/props_apart": 0,
+   "/Scene/DomainRandomization/Conditions/props_stay": 1,
+   "/Scene/DomainRandomization/Operators/place_props.noClash": 0
+  },
+  "unchecked": {}
+ },
+ "variation": {
+  "applied": [
+   "/Scene/DomainRandomization/Distributions/prop_pose",
+   "/Scene/DomainRandomization/Operators/place_props",
+   "/Scene/DomainRandomization/Operators/prop_mass",
+   "/Scene/DomainRandomization/Operators/prop_mass/Distribution",
+   "/Scene/DomainRandomization/Operators/settle"
+  ],
+  "ignored": {}
+ },
+ "notApplicable": [],
+ "sampling": "steered",
+ "attempts": 1,
+ "ignored": [],
+ "described": {},
+ "evidence": null,
+ "outputDigests": {}
+}
