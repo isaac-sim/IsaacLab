@@ -112,6 +112,14 @@ def update_class_from_dict(obj, data: dict[str, Any], _ns: str = "") -> None:
 
             # -- 1) nested mapping → recurse ---------------------------
             if isinstance(value, Mapping):
+                # class_to_dict tags a callable instance with its type, which must still be the instance's.
+                if "_type" in value and callable(obj_mem) and not hasattr(obj_mem, "__name__"):
+                    if value["_type"] != callable_to_string(type(obj_mem)):
+                        raise ValueError(
+                            f"[Config]: Incorrect _type under namespace: {key_ns}. Expected:"
+                            f" {callable_to_string(type(obj_mem))}, Received: {value['_type']}."
+                        )
+                    value = {name: item for name, item in value.items() if name != "_type"}
                 # recursively call if it is a dictionary
                 update_class_from_dict(obj_mem, value, _ns=key_ns)
                 continue
