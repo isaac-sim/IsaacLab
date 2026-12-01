@@ -160,19 +160,11 @@ Table of Contents
 
 
 .. toctree::
-   :maxdepth: 1
+   :maxdepth: 2
    :titlesonly:
    :caption: Experimental Features
 
-   source/experimental-features/model_based
    source/experimental-features/bleeding-edge
-   source/concepts/warp_environments
-   source/experimental-features/mdp2
-   source/experimental-features/ray
-   source/experimental-features/visuo_tactile_sensor
-   source/experimental-features/foveated_camera
-   source/experimental-features/rlinf_vla_posttraining
-   source/features/imitation-learning/index
 
 .. toctree::
    :maxdepth: 1
