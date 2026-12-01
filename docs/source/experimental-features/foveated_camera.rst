@@ -167,7 +167,7 @@ pan-tilt mount:
 
    rig = PAN_TILT_CFG
    eye = FoveatedCameraCfg(
-       prim_path="{ENV_REGEX_NS}/PanTilt/Geometry/world/pan_link/tilt_link/Eye",
+       prim_path="{ENV_REGEX_NS}/PanTilt/base/pan_link/tilt_link/Eye",
        offset=PAN_TILT_CAMERA_OFFSET,
        spawn=PinholeCameraCfg(),
    )
@@ -200,7 +200,7 @@ places two eyes 6.5 cm apart on the pan-tilt mount:
    from isaaclab_fovi.assets import PAN_TILT_STEREO_OFFSETS
    from isaaclab_fovi.mdp import BinocularGazeActionCfg
 
-   link = "{ENV_REGEX_NS}/PanTilt/Geometry/world/pan_link/tilt_link"
+   link = "{ENV_REGEX_NS}/PanTilt/base/pan_link/tilt_link"
    left_eye = eye.replace(prim_path=f"{link}/LeftEye", offset=PAN_TILT_STEREO_OFFSETS[0])
    right_eye = eye.replace(prim_path=f"{link}/RightEye", offset=PAN_TILT_STEREO_OFFSETS[1])
    gaze = BinocularGazeActionCfg(

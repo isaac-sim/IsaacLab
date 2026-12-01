@@ -8,7 +8,8 @@ __all__ = [
     "PAN_TILT_CFG",
     "PAN_TILT_STEREO_BASELINE",
     "PAN_TILT_STEREO_OFFSETS",
-    "PAN_TILT_USD_PATH",
+    "PanTiltCfg",
+    "spawn_pan_tilt",
 ]
 
 from .pan_tilt import (
@@ -16,5 +17,6 @@ from .pan_tilt import (
     PAN_TILT_CFG,
     PAN_TILT_STEREO_BASELINE,
     PAN_TILT_STEREO_OFFSETS,
-    PAN_TILT_USD_PATH,
+    PanTiltCfg,
+    spawn_pan_tilt,
 )

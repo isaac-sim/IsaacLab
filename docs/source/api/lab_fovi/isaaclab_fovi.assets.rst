@@ -3,6 +3,18 @@ isaaclab_fovi.assets
 
 .. automodule:: isaaclab_fovi.assets
 
+  .. rubric:: Classes
+
+  .. autosummary::
+
+    PanTiltCfg
+
+  .. rubric:: Functions
+
+  .. autosummary::
+
+    spawn_pan_tilt
+
   .. rubric:: Data
 
   .. autosummary::
@@ -11,7 +23,6 @@ isaaclab_fovi.assets
     PAN_TILT_CAMERA_OFFSET
     PAN_TILT_STEREO_OFFSETS
     PAN_TILT_STEREO_BASELINE
-    PAN_TILT_USD_PATH
 
 Pan-tilt mount
 --------------
@@ -27,5 +38,9 @@ Pan-tilt mount
 
 .. autodata:: PAN_TILT_STEREO_BASELINE
 
-.. autodata:: PAN_TILT_USD_PATH
-    :no-value:
+.. autoclass:: PanTiltCfg
+    :members:
+    :show-inheritance:
+    :exclude-members: __init__, func
+
+.. autofunction:: spawn_pan_tilt

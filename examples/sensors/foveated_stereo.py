@@ -87,9 +87,7 @@ def _object(prim: str, centre, half_size: float, colour) -> AssetBaseCfg:
     )
 
 
-EYE_PATHS = tuple(
-    f"{{ENV_REGEX_NS}}/PanTilt/Geometry/world/pan_link/tilt_link/{eye}" for eye in ("LeftEye", "RightEye")
-)
+EYE_PATHS = tuple(f"{{ENV_REGEX_NS}}/PanTilt/base/pan_link/tilt_link/{eye}" for eye in ("LeftEye", "RightEye"))
 """The eyes' prim paths (left, right), on the head's tilting link."""
 
 

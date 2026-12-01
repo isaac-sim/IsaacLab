@@ -304,7 +304,7 @@ def hybrid_gaze_turns_the_head_onto_the_fixation(backend: tuple):
     class SceneCfg(InteractiveSceneCfg):
         rig = PAN_TILT_CFG.replace(init_state=PAN_TILT_CFG.init_state.replace(pos=(0.0, 0.0, 0.5)))
         eye = FoveatedCameraCfg(
-            prim_path="{ENV_REGEX_NS}/PanTilt/Geometry/world/pan_link/tilt_link/Eye",
+            prim_path="{ENV_REGEX_NS}/PanTilt/base/pan_link/tilt_link/Eye",
             data_types=["distance_to_camera"],
             renderer_cfg=renderer_cfg(),
             spawn=sim_utils.PinholeCameraCfg(clipping_range=CLIPPING_RANGE),
@@ -392,7 +392,7 @@ def binocular_gaze_fixates_a_near_point_with_both_eyes(backend: tuple):
     from isaaclab.utils.math import quat_apply
 
     physics_cfg, renderer_cfg, _ = backend
-    link = "{ENV_REGEX_NS}/PanTilt/Geometry/world/pan_link/tilt_link"
+    link = "{ENV_REGEX_NS}/PanTilt/base/pan_link/tilt_link"
 
     def eye(name, offset):
         return FoveatedCameraCfg(
