@@ -9,7 +9,7 @@ import pytest
 import torch
 import warp as wp
 
-from isaaclab.actuators import ActuatorNetLSTMCfg, ActuatorNetMLPCfg, DCMotor
+from isaaclab.actuators import ActuatorNetLSTMCfg, ActuatorNetMLPCfg
 from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import instantiate
 from isaaclab.utils.types import ArticulationActions
@@ -42,13 +42,27 @@ def _feature_torque_mlp(num_features: int) -> torch.nn.Linear:
     return network
 
 
-def _export_onnx(network: torch.nn.Module, path):
-    """Export ``network`` to ONNX with names other than the ones the actuator exports TorchScript with."""
+class _IndexedHeadLSTM(_TorqueLSTM):
+    """The LSTM with a head that takes its time step by indexing, which exports to an operator Warp-NN lacks."""
+
+    def forward(
+        self, x: torch.Tensor, hc: tuple[torch.Tensor, torch.Tensor]
+    ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
+        y, hc = self.lstm(x, hc)
+        return self.linear(y[:, -1, :]).squeeze(-1), hc
+
+
+def _lstm_sample(network: torch.nn.Module, batch: int) -> tuple:
+    state = torch.zeros(network.lstm.num_layers, batch, network.lstm.hidden_size)
+    return torch.zeros(batch, 1, 2), (state, state)
+
+
+def _export_onnx(network: torch.nn.Module, path, lstm_names=(["input", "h0", "c0"], ["torque", "h1", "c1"])):
+    """Export ``network`` to ONNX: an MLP with names of its own, an LSTM with ``lstm_names``."""
     if isinstance(network, torch.nn.Linear):
-        sample, inputs, outputs = (torch.zeros(1, network.in_features),), ["obs"], ["act"]
+        sample, (inputs, outputs) = (torch.zeros(1, network.in_features),), (["obs"], ["act"])
     else:
-        state = torch.zeros(network.lstm.num_layers, 1, network.lstm.hidden_size)
-        sample, inputs, outputs = (torch.zeros(1, 1, 2), (state, state)), ["obs", "h", "c"], ["act", "h_next", "c_next"]
+        sample, (inputs, outputs) = _lstm_sample(network, batch=1), lstm_names
     # the LSTM states put their batch second, after the layers
     axes = {name: {1 if name[0] in "hc" else 0: "batch"} for name in inputs + outputs}
     torch.onnx.export(
@@ -57,9 +71,15 @@ def _export_onnx(network: torch.nn.Module, path):
 
 
 def _actuator(cfg_class, network: torch.nn.Module, tmp_path, device: str, network_format: str = "pt", **cfg):
-    network_file = tmp_path / f"network.{network_format}"
+    """Build the actuator from ``network`` saved as a scripted (``pt``) or ``traced`` TorchScript file, or as an ONNX
+    file with the names the actuator looks up (``onnx``) or with other names (``misnamed_onnx``)."""
+    network_file = tmp_path / ("network.onnx" if network_format.endswith("onnx") else "network.pt")
     if network_format == "onnx":
         _export_onnx(network, network_file)
+    elif network_format == "misnamed_onnx":
+        _export_onnx(network, network_file, (["obs", "h", "c"], ["act", "h_next", "c_next"]))
+    elif network_format == "traced":
+        torch.jit.trace(network, _lstm_sample(network, batch=2)).save(str(network_file))
     else:
         torch.jit.script(network).save(str(network_file))
     cfg = cfg_class(
@@ -71,6 +91,16 @@ def _actuator(cfg_class, network: torch.nn.Module, tmp_path, device: str, networ
         **cfg,
     )
     return instantiate(cfg, joint_names=["joint_0", "joint_1"], joint_ids=[0, 1], num_envs=3, device=device)
+
+
+def _dc_motor_clip(actuator, effort: torch.Tensor, joint_vel: torch.Tensor) -> torch.Tensor:
+    """The DC motor's torque-speed clip, written with Torch as a reference independent of the actuator's kernel."""
+    vel = joint_vel.clamp(-actuator._vel_at_effort_lim, actuator._vel_at_effort_lim)
+    top = actuator._saturation_effort * (1.0 - vel / actuator.actuator_velocity_limit)
+    bottom = actuator._saturation_effort * (-1.0 - vel / actuator.actuator_velocity_limit)
+    return effort.clamp(
+        bottom.clamp(min=-actuator.actuator_effort_limit), top.clamp(max=actuator.actuator_effort_limit)
+    )
 
 
 def _record_masked_reset(actuator, mask: wp.array) -> wp.Graph:
@@ -176,11 +206,11 @@ def test_compute_replays_from_a_warp_graph(tmp_path, device, model):
 
 
 @pytest.mark.parametrize("device", test_devices())
-@pytest.mark.parametrize("network_format", ["pt", "onnx"])
+@pytest.mark.parametrize("network_format", ["pt", "traced", "onnx"])
 def test_lstm_state_carries_across_steps(tmp_path, device, network_format):
     """Computed torque follows the network with its hidden and cell states carried from step to step and zeroed by
-    partial resets, with a TorchScript or an ONNX network file; the applied torque is clipped as the Torch DC motor
-    clips it."""
+    partial resets, with a scripted or traced TorchScript or an ONNX network file; the applied torque is clipped to
+    the DC motor's torque-speed curve."""
     network = _TorqueLSTM()
     actuator = _actuator(ActuatorNetLSTMCfg, network, tmp_path, device, network_format)
     network = network.to(device)
@@ -200,7 +230,20 @@ def test_lstm_state_carries_across_steps(tmp_path, device, network_format):
         expected = torque.reshape(3, 2)
         actuator.compute(ArticulationActions(joint_positions=desired), position, velocity)
         torch.testing.assert_close(actuator.computed_effort, expected)
-        torch.testing.assert_close(actuator.applied_effort, DCMotor._clip_effort(actuator, expected, velocity))
+        torch.testing.assert_close(actuator.applied_effort, _dc_motor_clip(actuator, expected, velocity))
+
+
+@pytest.mark.parametrize(
+    ("network", "network_format", "message"),
+    [(_IndexedHeadLSTM, "pt", "Gather"), (_TorqueLSTM, "misnamed_onnx", "must take the inputs")],
+    ids=["unsupported_operator", "misnamed_onnx"],
+)
+def test_lstm_rejects_a_network_it_cannot_run(tmp_path, network, network_format, message):
+    """A network with an operator Warp-NN does not support, or an ONNX file without the names the actuator looks up,
+    fails to load with an error that names the network file."""
+    with pytest.raises(ValueError, match=message) as error:
+        _actuator(ActuatorNetLSTMCfg, network(), tmp_path, "cpu", network_format)
+    assert str(tmp_path) in str(error.value)
 
 
 def test_mlp_rejects_invalid_history_before_loading_checkpoint(tmp_path):
@@ -227,7 +270,7 @@ def test_mlp_rejects_invalid_history_before_loading_checkpoint(tmp_path):
 )
 def test_mlp_history_keeps_its_window(tmp_path, device, input_idx, input_order, network_format):
     """Computed torque follows the selected zero-padded history across wraparound and partial resets, with a
-    TorchScript or an ONNX network file; the applied torque is clipped as the Torch DC motor clips it."""
+    TorchScript or an ONNX network file; the applied torque is clipped to the DC motor's torque-speed curve."""
     network = _feature_torque_mlp(2 * len(input_idx))
     actuator = _actuator(
         ActuatorNetMLPCfg,
@@ -276,6 +319,6 @@ def test_mlp_history_keeps_its_window(tmp_path, device, input_idx, input_order, 
         expected = network(features).detach().reshape(3, 2) * 20.0
         actuator.compute(ArticulationActions(joint_positions=desired), position, velocity)
         torch.testing.assert_close(actuator.computed_effort, expected)
-        torch.testing.assert_close(actuator.applied_effort, DCMotor._clip_effort(actuator, expected, velocity))
+        torch.testing.assert_close(actuator.applied_effort, _dc_motor_clip(actuator, expected, velocity))
         clipped |= not torch.equal(actuator.applied_effort, actuator.computed_effort)
     assert clipped

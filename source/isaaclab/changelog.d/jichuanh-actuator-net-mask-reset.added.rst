@@ -3,5 +3,5 @@
 * Added :func:`~isaaclab.utils.seed.add_seed_listener`, which calls a bound method with the seed on every
   :func:`~isaaclab.utils.seed.configure_seed`, so random states kept outside the global generators follow an
   explicit seed such as ``env.reset(seed=...)``.
-* Added :func:`~isaaclab.utils.io.load_onnx_model`, which loads a network file as an ONNX model: an ONNX file as it
-  is, or a TorchScript module exported to ONNX in memory.
+* Added :func:`~isaaclab.utils.io.load_onnx_model`, which reads an ONNX model file, and
+  :func:`~isaaclab.utils.io.export_torchscript_to_onnx`, which exports a TorchScript module to an ONNX model in memory.
