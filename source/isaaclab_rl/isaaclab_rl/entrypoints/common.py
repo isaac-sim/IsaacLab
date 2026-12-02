@@ -32,7 +32,7 @@ from isaaclab.app import LoadingScreen
 from isaaclab.envs import DirectMARLEnvCfg, DirectRLEnvCfg, ManagerBasedRLEnvCfg
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg, parse_video_source
 from isaaclab.renderers.renderer_cfg import RendererCfg
-from isaaclab.utils.assets import retrieve_file_path
+from isaaclab.utils.assets import get_asset_source, retrieve_file_path
 from isaaclab.utils.dict import print_dict
 from isaaclab.utils.images import make_camera_output_grid, normalize_camera_output_for_display
 from isaaclab.utils.io import dump_yaml
@@ -571,6 +571,18 @@ def close_env(env: gym.Env) -> None:
 """
 Checkpoints.
 """
+
+
+def checkpoint_log_dir(checkpoint_path: str, log_root: str, *, nested: bool = False) -> str:
+    """Choose a durable output directory for a checkpoint loaded by playback or export.
+
+    Local runs place outputs beside the checkpoint or above its backend-specific subdirectory.
+    A downloaded checkpoint has a leased path, so its outputs belong under the experiment log root.
+    """
+    if get_asset_source(checkpoint_path, leased_only=True):
+        return os.path.abspath(log_root)
+    parent = os.path.dirname(checkpoint_path)
+    return os.path.dirname(parent) if nested else parent
 
 
 def resolve_published_checkpoint(library: str, task: str, env_cfg: Any) -> str | None:

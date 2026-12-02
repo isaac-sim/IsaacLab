@@ -25,6 +25,7 @@ from ..common import (
     add_common_play_args,
     apply_env_overrides,
     apply_video_recording,
+    checkpoint_log_dir,
     create_isaaclab_env,
     enable_cameras_for_video,
     pre_launch_video_config,
@@ -54,7 +55,7 @@ def run(argv: list[str]) -> None:
         parser.error("Playback restores the saved configuration; use explicit relocation/device/seed options.")
     cfg, agent, checkpoint, checkpoint_path = load_legacy_task(args)
     apply_env_overrides(args, cfg)
-    output = str(Path(checkpoint_path).parent)
+    output = checkpoint_log_dir(checkpoint_path, "logs/model_based/Isaac-Motion-Tracking-G1")
     enable_cameras_for_video(args)
     pre_launch_video_config(cfg, args)
     with launch_simulation(cfg, args):

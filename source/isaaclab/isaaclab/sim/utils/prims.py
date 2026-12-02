@@ -12,13 +12,15 @@ import inspect
 import logging
 import math
 import re
+import weakref
 from collections.abc import Callable, Sequence
+from contextlib import ExitStack
 from typing import TYPE_CHECKING, Any, ParamSpec, overload
 
 import torch
 
 from ...utils import to_dict
-from ...utils.assets import retrieve_file_path
+from ...utils.assets import lease_file_path
 from ...utils.string import to_camel_case
 from .queries import (
     find_matching_prim_paths,
@@ -976,16 +978,19 @@ def add_usd_reference(
     from pxr import Ar  # noqa: PLC0415
 
     stage = get_current_stage() if stage is None else stage
-    with Ar.ResolverContextBinder(stage.GetPathResolverContext()):
-        usd_path = retrieve_file_path(usd_path)
-    prim = stage.GetPrimAtPath(prim_path)
-    if not prim.IsValid():
-        prim = stage.DefinePrim(prim_path, prim_type)
+    with ExitStack() as leases:
+        with Ar.ResolverContextBinder(stage.GetPathResolverContext()):
+            usd_path = leases.enter_context(lease_file_path(usd_path))
+        prim = stage.GetPrimAtPath(prim_path)
+        if not prim.IsValid():
+            prim = stage.DefinePrim(prim_path, prim_type)
 
-    if not prim.GetReferences().AddReference(usd_path):
-        raise RuntimeError(
-            f"Unable to add USD reference to the prim at path: {prim_path} from the USD file at path: {usd_path}"
-        )
+        if not prim.GetReferences().AddReference(usd_path):
+            raise RuntimeError(
+                f"Unable to add USD reference to the prim at path: {prim_path} from the USD file at path: {usd_path}"
+            )
+        # References and unloaded payloads may be opened long after prim creation.
+        weakref.finalize(stage, leases.pop_all().close)
     return prim
 
 
