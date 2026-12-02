@@ -217,8 +217,9 @@ Concretely, Isaac Lab offers:
 * **Imitation learning tooling** — ``isaaclab_mimic`` (deprecated) provides cuRobo-based planners
   and a dataset-generation pipeline for human demonstrations. Use
   `AutoData <https://isaac-sim.github.io/AutoData/main/>`__ for new data generation workflows.
-* **Teleoperation and XR** — ``isaaclab_teleop`` supports OpenXR, CloudXR, gamepads,
-  spacemouses, and Haply devices with retargeters for manipulators and humanoids.
+* **Teleoperation and XR** — ``isaaclab_teleop`` connects keyboards, SpaceMice, gamepads, XR
+  headsets (through OVXR and CloudXR), gloves, and leader arms to Isaac Lab through Isaac Capture,
+  with retargeters for manipulators and humanoids. Haply devices have a separate integration.
 * **Hydra configuration management** — hierarchical configs with command-line overrides and a
   preset system for multi-backend environment variants.
 * **RL library integrations** — wrappers for RSL-RL, skrl, Stable Baselines 3, and RL Games

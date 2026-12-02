@@ -7,9 +7,21 @@
 
 import os
 
+import torch
 import yaml
 
 from .. import to_dict
+
+
+class _Dumper(yaml.Dumper):
+    """Writes tensors, such as reset states given as tensors, as their shape and dtype rather than pickled, since
+    :func:`load_yaml` does not read pickled objects back."""
+
+
+_Dumper.add_multi_representer(
+    torch.Tensor,
+    lambda dumper, tensor: dumper.represent_str(f"tensor(shape={list(tensor.shape)}, dtype={tensor.dtype})"),
+)
 
 
 def load_yaml(filename: str) -> dict:
@@ -35,7 +47,8 @@ def dump_yaml(filename: str, data: dict | object, sort_keys: bool = False):
     """Saves data into a YAML file safely.
 
     Note:
-        The function creates any missing directory along the file's path.
+        The function creates any missing directory along the file's path. Tensors are written as their shape and
+        dtype.
 
     Args:
         filename: The path to save the file at.
@@ -54,4 +67,4 @@ def dump_yaml(filename: str, data: dict | object, sort_keys: bool = False):
         data = to_dict(data)
     # save data
     with open(filename, "w") as f:
-        yaml.dump(data, f, default_flow_style=False, sort_keys=sort_keys)
+        yaml.dump(data, f, Dumper=_Dumper, default_flow_style=False, sort_keys=sort_keys)
