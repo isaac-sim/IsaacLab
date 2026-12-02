@@ -469,7 +469,7 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
 
     monkeypatch.setattr(renderer, "_publish_lidar_output", keep)
     products = {*camera.render_product_paths, *(lidar.render_product_path for lidar in lidars)}
-    outputs = [LidarData(1, 1, "cpu") for _ in lidars]
+    outputs = [LidarData(1, cfg.num_rays(), "cpu") for _ in lidars]
 
     # A camera read takes the timed step for every product, after writing every lidar pose.
     sim.physics_step_count = 2
@@ -478,18 +478,18 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     assert prepared == lidars
     for lidar, output in zip(lidars, outputs):
         renderer.render_lidar(lidar, output)
-        assert output.intensity.torch.item() == 2
+        assert (output.intensity.torch == 2).all()
     assert native.step.call_count == 1
 
     # A lidar read takes the next timed step; the camera read after it in the same physics step steps by zero.
     sim.physics_step_count = 3
     renderer.render_lidar(lidars[1], outputs[1])
     native.step.assert_called_with(render_products=products, delta_time=_PHYSICS_DT)
-    assert outputs[1].intensity.torch.item() == 3
+    assert (outputs[1].intensity.torch == 3).all()
     renderer.render(camera)
     native.step.assert_called_with(render_products=products, delta_time=0.0)
     renderer.render_lidar(lidars[0], outputs[0])
-    assert outputs[0].intensity.torch.item() == 3
+    assert (outputs[0].intensity.torch == 3).all()
     assert native.step.call_count == 3
     assert prepared == lidars * 2
 
