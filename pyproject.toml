@@ -234,7 +234,7 @@ rlinf = [
     "pandas",
 ]
 leapp = [
-    "leapp==0.8.1",
+    "leapp @ git+https://github.com/nvidia-isaac/leapp.git@e43b3645edf66f34217ecafd26a11e56f7ac7870",
 ]
 # Foveated camera sensors.
 fovi = [

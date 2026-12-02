@@ -2132,7 +2132,7 @@ requires-dist = [
     { name = "jinja2" },
     { name = "junitparser", marker = "extra == 'test'" },
     { name = "lazy-loader", specifier = ">=0.4" },
-    { name = "leapp", marker = "extra == 'leapp'", specifier = "==0.8.1" },
+    { name = "leapp", marker = "extra == 'leapp'", git = "https://github.com/nvidia-isaac/leapp.git?rev=e43b3645edf66f34217ecafd26a11e56f7ac7870" },
     { name = "matplotlib", specifier = ">=3.10.3" },
     { name = "meshio", specifier = ">=5.3.5" },
     { name = "moviepy", marker = "extra == 'video'", specifier = ">=1.0.3,<2.0.0.dev0" },
@@ -3166,8 +3166,8 @@ wheels = [
 
 [[package]]
 name = "leapp"
-version = "0.8.1"
-source = { registry = "https://pypi.nvidia.com/" }
+version = "0.8.2"
+source = { git = "https://github.com/nvidia-isaac/leapp.git?rev=e43b3645edf66f34217ecafd26a11e56f7ac7870#e43b3645edf66f34217ecafd26a11e56f7ac7870" }
 dependencies = [
     { name = "fast-sugiyama" },
     { name = "onnx" },
@@ -3177,9 +3177,6 @@ dependencies = [
     { name = "pyyaml" },
     { name = "safetensors" },
     { name = "torch" },
-]
-wheels = [
-    { url = "https://pypi.nvidia.com/leapp/leapp-0.8.1-py3-none-any.whl", hash = "sha256:3b6456c890d41e50712c4fb739bbe4faf0c53305dc2bc75d477b67be9dde9a54" },
 ]
 
 [[package]]
