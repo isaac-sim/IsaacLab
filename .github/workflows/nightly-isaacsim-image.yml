@@ -54,7 +54,7 @@ jobs:
       # Reuse the isaaclab-bot App already used by nightly-changelog.yml.
       # Requesting the permissions explicitly makes a missing App permission
       # fail here with a focused error instead of later at push or PR creation.
-      - uses: actions/create-github-app-token@v3
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
         id: app-token
         with:
           client-id: ${{ secrets.CHANGELOG_APP_CLIENT_ID }}
@@ -63,7 +63,7 @@ jobs:
           permission-pull-requests: write
           permission-workflows: write
 
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
         with:
           ref: ${{ env.TARGET_BRANCH }}
           token: ${{ steps.app-token.outputs.token }}
@@ -193,6 +193,8 @@ jobs:
           short_digest=${digest_value:0:12}
           title="[CI] Bump Isaac Sim image to $short_digest"
           body_file="$RUNNER_TEMP/isaacsim-image-update.md"
+          # The body quotes Markdown in backticks, not command substitutions.
+          # shellcheck disable=SC2016
           {
             echo "# Description"
             echo

@@ -41,13 +41,15 @@ jobs:
   changes:
     name: Detect Changes
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       should_run: ${{ steps.detect.outputs.should_run }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
         with:
           sparse-checkout: .github/actions/detect-changes
           sparse-checkout-cone-mode: false
+          persist-credentials: false
       - id: detect
         uses: ./.github/actions/detect-changes
         with:
@@ -80,12 +82,12 @@ jobs:
       # anything built from unmerged code; pushes to protected branches also save.
       CACHE_MODE: ${{ github.event_name == 'push' && 'save' || 'restore' }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with:
+          persist-credentials: false
 
-      # v6.8.0, which the Linux workflows pin, crashes on exit on these runners once uv
-      # is in the tool cache (astral-sh/setup-uv#686).
       - name: Set up uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
         with:
           version: "0.12.9"
 
@@ -118,7 +120,7 @@ jobs:
 
       - name: Restore Warp kernel cache
         id: restore-warp
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         env:
           PATH: ${{ steps.cache-keys.outputs.archive-path }}
         with:
@@ -128,7 +130,7 @@ jobs:
 
       - name: Restore Kit shader cache
         id: restore-kit
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         env:
           PATH: ${{ steps.cache-keys.outputs.archive-path }}
         with:
@@ -138,7 +140,7 @@ jobs:
 
       - name: Restore OVRTX shader cache
         id: restore-kitless
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         env:
           PATH: ${{ steps.cache-keys.outputs.archive-path }}
         with:
@@ -180,7 +182,7 @@ jobs:
 
       - name: Save Warp kernel cache
         if: ${{ !cancelled() && steps.caches-growth.outputs.warp-changed == 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         env:
           PATH: ${{ steps.cache-keys.outputs.archive-path }}
         with:
@@ -189,7 +191,7 @@ jobs:
 
       - name: Save Kit shader cache
         if: ${{ !cancelled() && steps.caches-growth.outputs.kit-changed == 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         env:
           PATH: ${{ steps.cache-keys.outputs.archive-path }}
         with:
@@ -198,7 +200,7 @@ jobs:
 
       - name: Save OVRTX shader cache
         if: ${{ !cancelled() && steps.caches-growth.outputs.kitless-changed == 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         env:
           PATH: ${{ steps.cache-keys.outputs.archive-path }}
         with:
@@ -207,7 +209,7 @@ jobs:
 
       - name: Upload test reports
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: windows-ci-reports
           path: tests/

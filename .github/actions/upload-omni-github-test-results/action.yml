@@ -113,7 +113,7 @@ runs:
 
     - name: Upload omni-github test results
       if: always() && steps.convert.outputs.upload == 'true'
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:
         name: ${{ inputs.artifact-prefix }}--v1-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ job.check_run_id }}
         path: ${{ steps.convert.outputs.artifact_dir }}

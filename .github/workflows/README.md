@@ -44,11 +44,8 @@ built base wheel into a fresh environment outside the checkout. It reuses the
 installation suite's import, CLI, and packaged-resource
 probe on a Linux CPU runner. There is no separate Installation Tests workflow.
 
-This removes three GPU-runner jobs and their repeated fresh environments and
-wheel builds, at the cost of one base-wheel install in the existing CPU wheel job.
-It deliberately drops automatic validation of fresh ARM/Windows wheel installs,
-fresh Isaac Sim wheel installs, minimal workspace installs, and training from an
-installed wheel. Existing architecture jobs retain runtime and training coverage.
+Fresh ARM/Windows and Isaac Sim wheel installs, minimal workspace installs, and training from an installed wheel are
+not validated automatically.
 
 The isolated installation suite remains available for packaging and release work:
 
@@ -64,3 +61,22 @@ prepared environments, so keep the suite out of the general test orchestrator.
 When retiring the workflow, remove `Installation Tests (x86)`,
 `Installation Tests (ARM)`, and `Installation Tests (Windows)` from any required
 status-check rules that reference them.
+
+## CI images
+
+`build.yaml` builds the test images through `.github/actions/ecr-build-push-pull`: an image whose dependency inputs
+are unchanged is reused from ECR under its `deps-<hash>` tag, and a new one is built by BuildKit and pushed straight
+to ECR, after its `verify` stage asserts `docker/test/test_image_invariants.py`. Test jobs bind-mount the checkout
+over the image's source. See the action's README.
+
+## Conventions
+
+`actionlint` and `zizmor` run in pre-commit and enforce most of these:
+
+- Pin every third-party action to a full commit SHA with its version in a comment.
+- Give every workflow a top-level `permissions:` block, `contents: read` unless it needs more; grant writes per job.
+- Check out with `persist-credentials: false` unless a later step fetches or pushes with that token.
+- Set `timeout-minutes` on every job.
+- Pass `${{ }}` values to `run:` scripts through `env:`, never by expanding them in the script.
+- Use `uv` (`astral-sh/setup-uv`) for Python, not `actions/setup-python` and pip.
+- Suppress a zizmor finding only in `.github/zizmor.yml` or inline, with the reason it is safe.

@@ -15,11 +15,11 @@ on:
       - main
   workflow_dispatch:
 
+# The most any job in build.yaml asks for.
 permissions:
   contents: read
   actions: read
-  pull-requests: write
-  checks: write
+  pull-requests: read
   issues: read
 
 jobs:
@@ -29,4 +29,7 @@ jobs:
     with:
       config_ref: release/3.0.0
       ci_image_repository: isaac-lab-release-compat
-    secrets: inherit
+    secrets:
+      NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
+      ISAACLAB_BLOB_READ_URL: ${{ secrets.ISAACLAB_BLOB_READ_URL }}
+      ISAACLAB_BLOB_URL: ${{ secrets.ISAACLAB_BLOB_URL }}

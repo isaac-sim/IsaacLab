@@ -75,6 +75,16 @@ repos:
       - id: rst-backticks
       - id: rst-directive-colons
       - id: rst-inline-touching-normal
+  - repo: https://github.com/rhysd/actionlint
+    rev: v1.7.12
+    hooks:
+      - id: actionlint
+        # Shared image pins that the CI workflows read; not a workflow itself.
+        exclude: ^\.github/workflows/config\.yaml$
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: v1.33.1
+    hooks:
+      - id: zizmor
   - repo: local
     hooks:
       - id: check-changelog-fragments

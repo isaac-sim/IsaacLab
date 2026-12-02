@@ -32,10 +32,11 @@ jobs:
 
     steps:
       # Unconditionally triggered so the required check always reports; the build runs only for wheel inputs.
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
         with:
           sparse-checkout: .github/actions/detect-changes
           sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Detect wheel-relevant changes
         id: changes
         uses: ./.github/actions/detect-changes
@@ -59,27 +60,19 @@ jobs:
 
       - name: Checkout code
         if: steps.changes.outputs.should_run == 'true'
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
         with:
           fetch-depth: 1
           lfs: true
+          persist-credentials: false
 
-      - name: Setup Python
-        if: steps.changes.outputs.should_run == 'true'
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
-        with:
-          python-version: "3.12"
-          architecture: x64
-
-      # Wheel building, resolution, and installation share uv's cache.
+      # Pushes build the wheel QA installs, so they never restore a cache another run saved.
       - name: Set up uv
         if: steps.changes.outputs.should_run == 'true'
-        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
         with:
-          enable-cache: true
-          # Neither this job nor kitless-docker pins python-version, so both land
-          # on the same `-unknown-` cache key and only one can save. This job
-          # caches the wheel's full extras resolution; keep it separate.
+          python-version: "3.12"
+          enable-cache: ${{ github.event_name != 'push' }}
           cache-suffix: wheel-extras
 
       - name: Check workspace lock consistency
@@ -92,18 +85,12 @@ jobs:
           uv run --no-project --python 3.12 --with pytest python -m pytest -v
           source/isaaclab/test/install_ci/test_resolution.py
 
-      # Compose Docker-image-style metadata for the artifact. The artifact
-      # name is what QA sees in `gh run download`, so we make it scannable:
-      # isaaclab-<VERSION>-build<RUN_NUMBER>-<SHA7>. The wheel inside follows
-      # PEP 440 (VERSION+buildN.SHA7) since pip requires that format.
+      # QA finds the artifact by name (isaaclab-<VERSION>-build<RUN_NUMBER>-<SHA7>); the wheel inside carries the
+      # PEP 440 form, VERSION+buildN.SHA7.
       - name: Compute wheel metadata
         if: steps.changes.outputs.should_run == 'true'
         id: meta
-        run: |
-          set -euo pipefail
-          version=$(cat VERSION)
-          sha_slug="${GITHUB_SHA:0:7}"
-          echo "artifact_name=isaaclab-${version}-build${{ github.run_number }}-${sha_slug}" >> "$GITHUB_OUTPUT"
+        run: echo "artifact_name=isaaclab-$(cat VERSION)-build${GITHUB_RUN_NUMBER}-${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
 
       - name: Build wheel
         if: steps.changes.outputs.should_run == 'true'
@@ -125,7 +112,7 @@ jobs:
 
       - name: Upload wheel artifact
         if: steps.changes.outputs.should_run == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: ${{ steps.meta.outputs.artifact_name }}
           path: tools/wheel_builder/build/dist/isaaclab-*.whl
@@ -163,7 +150,6 @@ jobs:
 
           uv venv --python 3.12 /tmp/isaaclab-wheel-install
           source /tmp/isaaclab-wheel-install/bin/activate
-          bash "$GITHUB_WORKSPACE/.github/actions/_lib/with-python-package-retries.sh" uv pip install --upgrade pip
 
           wheel="$(find /tmp/isaaclab-wheel-artifact -name 'isaaclab-*.whl' -print -quit)"
           if [ -z "$wheel" ]; then

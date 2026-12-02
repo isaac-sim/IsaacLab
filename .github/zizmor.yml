@@ -1,0 +1,29 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+# Configuration for zizmor (https://docs.zizmor.sh), run by pre-commit. Every suppression says why it is safe.
+rules:
+  # Both authorize before acting and never check out or run the triggering PR's code: run-docker-ci only relabels a
+  # PR for an author or a collaborator with write access, and the backport runs automation from the base branch.
+  dangerous-triggers:
+    ignore:
+      - backport-release-3.0.yml
+      - run-docker-ci.yml
+  # These jobs push with the App token the checkout persists.
+  artipacked:
+    ignore:
+      - nightly-changelog.yml
+      - nightly-isaacsim-image.yml
+  # None of these caches feeds a release: they hold link-check results, a contract test's virtualenv, the PR docs
+  # preview build, and the wheel job's resolver cache, which pushes (the builds QA installs) turn off.
+  cache-poisoning:
+    ignore:
+      - build.yaml
+      - check-links.yml
+      - docs.yaml
+      - wheel.yml
+  # The `$/` self-repository syntax is newer than the self-hosted runners and actionlint this repository uses.
+  self-repository:
+    disable: true

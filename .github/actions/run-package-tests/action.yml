@@ -5,9 +5,8 @@
 
 name: 'Run Package Tests'
 description: >
-  Pulls the Docker image from ECR, runs pytest inside the container, uploads
-  results as an artifact, and fails fork PRs on test failures.
-  NOTE: The calling job must check out the code before using this action.
+  Pulls the CI image, runs the selected tests in it with tools/conftest.py, uploads the results, and fails
+  the job when a test failed. The calling job checks out the code first.
 
 inputs:
   image-tag:
@@ -163,18 +162,27 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Prepare Docker disk space
+    # A reused runner keeps earlier images, so a pull only fetches the layers that changed. Prune
+    # only when the disk is nearly full: an age-based prune deletes a still-current deps image,
+    # which keeps its original build date, and forces a full re-pull. A stopped container pins
+    # this job's image, which a runner without ECR (the ARM Spark) has just built locally.
+    - name: Free Docker disk space if needed
       shell: bash
       env:
-        CONTAINER_NAME: ${{ inputs.container-name }}
-        ISAACSIM_BASE_IMAGE: ${{ inputs.isaacsim-base-image }}
-        ISAACSIM_VERSION: ${{ inputs.isaacsim-version }}
+        IMAGE_TAG: ${{ inputs.image-tag }}
       run: |
-        bash .github/actions/run-package-tests/cleanup_docker_storage.sh \
-          "${ISAACSIM_BASE_IMAGE}:${ISAACSIM_VERSION}" \
-          "isaacsim-pin-${CONTAINER_NAME}-${{ github.run_id }}-${{ github.run_attempt }}-pre" \
-          "pre-test-cleanup" \
-          "true"
+        root="$(docker info --format '{{.DockerRootDir}}')"
+        used=$(df --output=pcent "${root}" | tail -n1 | tr -dc 0-9)
+        echo "Docker storage is ${used}% full"
+        if [ "${used}" -ge 80 ]; then
+          docker container prune --force
+          pin=$(docker create --pull=never "${IMAGE_TAG}" true 2>/dev/null || true)
+          docker image prune --all --force
+          docker builder prune --all --force
+          docker volume prune --force
+          [ -z "${pin}" ] || docker rm "${pin}" >/dev/null
+          df -h "${root}"
+        fi
 
     - name: Pull image from ECR
       uses: ./.github/actions/ecr-build-push-pull
@@ -185,6 +193,7 @@ runs:
         dockerfile-path: ${{ inputs.dockerfile-path }}
         cache-tag: ${{ inputs.cache-tag }}
         platform: ${{ inputs.platform }}
+        pull: 'true'
 
     - name: Resolve Warp cache key
       if: inputs.warp-cache != ''
@@ -197,7 +206,7 @@ runs:
     - name: Restore Warp kernel cache
       if: inputs.warp-cache != ''
       id: warp-cache-restore
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
       with:
         path: ${{ steps.warp-cache-key.outputs.host-dir }}
         key: ${{ steps.warp-cache-key.outputs.key }}
@@ -211,7 +220,7 @@ runs:
         MATCHED_KEY: ${{ steps.warp-cache-restore.outputs.cache-matched-key }}
         COLLECTION: ${{ steps.warp-cache-key.outputs.collection }}
         CACHE_MODE: ${{ inputs.warp-cache }}
-      run: |
+      run: |  # zizmor: ignore[github-env] -- writes cache bookkeeping, never event data
         set -euo pipefail
         mkdir -p "$HOST_DIR"
         if [ ! -w "$HOST_DIR" ]; then
@@ -335,19 +344,19 @@ runs:
         standalone-script-runtime-group: ${{ inputs.standalone-script-runtime-group }}
         allow-empty-selection: ${{ inputs.allow-empty-selection }}
 
+    # run-tests records failures in the report rather than its exit code.
     - name: Check Test Results
       if: always()
       shell: bash
       env:
         RESULT_FILE: "${{ inputs.result-file != '' && inputs.result-file || format('{0}-report.xml', github.job) }}"
       run: |
-        if [ -f "reports/$RESULT_FILE" ]; then
-          if grep -qE 'failures="[1-9][0-9]*"' "reports/$RESULT_FILE" || grep -qE 'errors="[1-9][0-9]*"' "reports/$RESULT_FILE"; then
-            echo "Tests failed for PR from fork. The test report is in the logs. Failing the job."
-            exit 1
-          fi
-        else
-          echo "No test results file found. This might indicate test execution failed."
+        if [ ! -f "reports/$RESULT_FILE" ]; then
+          echo "::error::No test report: the test run did not finish."
+          exit 1
+        fi
+        if grep -qE '(failures|errors)="[1-9][0-9]*"' "reports/$RESULT_FILE"; then
+          echo "::error::Tests failed; see the test summary and the report artifact."
           exit 1
         fi
 
@@ -415,7 +424,7 @@ runs:
     # mid-write on is never published.
     - name: Save Warp kernel cache
       if: '!cancelled() && inputs.warp-cache == ''save'' && steps.warp-cache-growth.outputs.empty != ''true'' && steps.warp-cache-growth.outputs.changed == ''true'''
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
       with:
         path: ${{ steps.warp-cache-key.outputs.host-dir }}
         key: ${{ steps.warp-cache-key.outputs.key }}
@@ -445,29 +454,6 @@ runs:
     - name: Cleanup wheelhouse artifacts
       if: always() && steps.extract-wheelhouse.outputs.wheelhouse_host_dir != ''
       shell: bash
-      run: rm -rf "${{ steps.extract-wheelhouse.outputs.wheelhouse_host_dir }}"
-
-    - name: Kill container on cancellation
-      if: cancelled()
-      shell: bash
       env:
-        CONTAINER_NAME: ${{ inputs.container-name }}
-      run: |
-        CONTAINER="${CONTAINER_NAME}-${{ github.run_id }}-${{ github.run_attempt }}"
-        echo "🟠 Workflow cancelled, force-killing container ${CONTAINER}..."
-        docker kill "${CONTAINER}" 2>/dev/null || true
-        docker rm -f "${CONTAINER}" 2>/dev/null || true
-
-    - name: Cleanup old Docker images
-      if: always()
-      shell: bash
-      env:
-        CONTAINER_NAME: ${{ inputs.container-name }}
-        ISAACSIM_BASE_IMAGE: ${{ inputs.isaacsim-base-image }}
-        ISAACSIM_VERSION: ${{ inputs.isaacsim-version }}
-      run: |
-        bash .github/actions/run-package-tests/cleanup_docker_storage.sh \
-          "${ISAACSIM_BASE_IMAGE}:${ISAACSIM_VERSION}" \
-          "isaacsim-pin-${CONTAINER_NAME}-${{ github.run_id }}-${{ github.run_attempt }}-post" \
-          "post-job-cleanup" \
-          "false"
+        WHEELHOUSE_HOST_DIR: ${{ steps.extract-wheelhouse.outputs.wheelhouse_host_dir }}
+      run: rm -rf "${WHEELHOUSE_HOST_DIR}"

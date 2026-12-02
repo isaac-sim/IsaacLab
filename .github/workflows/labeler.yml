@@ -4,8 +4,12 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 name: "Pull Request Labeler"
+# pull_request_target so fork PRs get labels too. Safe: the labeler reads only the changed file paths and never checks
+# out or runs PR code.
 on:
 - pull_request_target
+
+permissions: {}
 
 jobs:
   labeler:
@@ -13,5 +17,6 @@ jobs:
       contents: read
       pull-requests: write
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-    - uses: actions/labeler@v6
+    - uses: actions/labeler@b8dd2d9be0f68b860e7dae5dae7d772984eacd6d  # v6.2.0

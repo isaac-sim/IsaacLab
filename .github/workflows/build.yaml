@@ -41,6 +41,13 @@ on:
         required: false
         type: string
         default: 'isaac-lab-ci'
+    secrets:
+      NGC_API_KEY:
+        required: false
+      ISAACLAB_BLOB_READ_URL:
+        required: false
+      ISAACLAB_BLOB_URL:
+        required: false
 
 concurrency:
   # Scheduled (nightly) runs get their own group so a push to main cannot replace a pending nightly.
@@ -51,10 +58,6 @@ concurrency:
 
 permissions:
   contents: read
-  actions: read
-  pull-requests: write
-  checks: write
-  issues: read
 
 env:
   NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
@@ -63,6 +66,7 @@ jobs:
   changes:
     name: Detect Changes
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -75,7 +79,7 @@ jobs:
       id: activation
       continue-on-error: true
       timeout-minutes: 5
-      uses: actions/github-script@v9
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
       with:
         script: |
           // Label history preserves activation after run-ci removes its triggering label.
@@ -95,11 +99,12 @@ jobs:
               return;
             }
           }
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
       with:
         fetch-depth: 1
         sparse-checkout: .github/actions/detect-changes
         sparse-checkout-cone-mode: false
+        persist-credentials: false
     - id: detect
       uses: ./.github/actions/detect-changes
       with:
@@ -124,11 +129,16 @@ jobs:
   config:
     name: Load Config
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       isaacsim_image_name: ${{ steps.load.outputs.isaacsim_image_name }}
       isaacsim_image_tag: ${{ steps.load.outputs.isaacsim_image_tag }}
       isaaclab_image_name: ${{ steps.load.outputs.isaaclab_image_name }}
-      ovphysx_wheelhouse_image: ${{ steps.load.outputs.ovphysx_wheelhouse_image }}
+      # The OVPhysX wheelhouse image, for same-repository runs against the default branch only; empty otherwise.
+      ovphysx_wheelhouse_image: >-
+        ${{ ((github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch && github.event.pull_request.head.repo.full_name == github.repository)
+        || (github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch))
+        && steps.load.outputs.ovphysx_wheelhouse_image || '' }}
       ci_image_tag: ${{ steps.image_tag.outputs.ci_image_tag }}
       # Tier for every test job (markers as in TIER_MARKERS, tools/_selection.py): the nightly schedule runs the
       # nightly tier, a push to a protected branch the post-merge tier, pull requests and the merge queue the PR tier.
@@ -147,7 +157,7 @@ jobs:
         case "$EVENT_NAME" in
           schedule) tier=nightly; marker="nightly"; count=8 ;;
           push) tier=postmerge; marker="postmerge and not nightly"; count=5 ;;
-          *) tier=pr; marker="not nightly and not postmerge and not pr"; count=10 ;;
+          *) tier="pr"; marker="not nightly and not postmerge and not pr"; count=10 ;;
         esac
         shards="$(jq -cn --argjson n "$count" '[range($n) | {index: ., label: "\(. + 1)/\($n)"}]')"
         {
@@ -156,7 +166,7 @@ jobs:
           echo "shard_count=$count"
           echo "shards=$shards"
         } >> "$GITHUB_OUTPUT"
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
       with:
         ref: ${{ inputs.config_ref }}
         fetch-depth: 1
@@ -164,15 +174,18 @@ jobs:
           .github/workflows/config.yaml
           tools/performance_regression/
         sparse-checkout-cone-mode: false
+        persist-credentials: false
     - id: load
       run: |
         set -euo pipefail
         f=.github/workflows/config.yaml
-        echo "isaacsim_image_name=$(yq -r .isaacsim_image_name "$f")" >> "$GITHUB_OUTPUT"
-        echo "isaacsim_image_tag=$(yq -r .isaacsim_image_tag "$f")" >> "$GITHUB_OUTPUT"
-        echo "isaaclab_image_name=$(yq -r .isaaclab_image_name "$f")" >> "$GITHUB_OUTPUT"
-        echo "ovphysx_wheelhouse_image=$(yq -r '.ovphysx_wheelhouse_image // ""' "$f")" >> "$GITHUB_OUTPUT"
-        echo "config_hash=$(sha256sum "$f" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        {
+          echo "isaacsim_image_name=$(yq -r .isaacsim_image_name "$f")"
+          echo "isaacsim_image_tag=$(yq -r .isaacsim_image_tag "$f")"
+          echo "isaaclab_image_name=$(yq -r .isaaclab_image_name "$f")"
+          echo "ovphysx_wheelhouse_image=$(yq -r '.ovphysx_wheelhouse_image // ""' "$f")"
+          echo "config_hash=$(sha256sum "$f" | cut -d' ' -f1)"
+        } >> "$GITHUB_OUTPUT"
     # NOTE: the default ci_image_tag formula is intentionally duplicated in
     # arm-ci.yml's config job. Reusable x86 runs can select another repository
     # and append a referenced-config identity; the independent ARM image cannot.
@@ -189,32 +202,22 @@ jobs:
         CONFIG_HASH: ${{ steps.load.outputs.config_hash }}
       run: |
         set -euo pipefail
-
-        if [ "$EVENT_NAME" = "pull_request" ]; then
-          ref_component="pr-${PR_NUMBER}"
-        else
-          ref_component="$REF_NAME"
-        fi
-
-        sanitized_ref=$(echo "$ref_component" | sed 's/[^a-zA-Z0-9._-]/-/g')
-        config_suffix=""
-        if [ -n "$CONFIG_REF" ]; then
-          # A referenced config can advance independently of the tested source
-          # commit. Include its identity so a rerun never reuses a stale image.
-          config_suffix="-${CONFIG_HASH:0:12}"
-        fi
-        ci_image_tag="${CI_IMAGE_REPOSITORY}:${sanitized_ref}-${SHA}${config_suffix}"
-        echo "ci_image_tag=$ci_image_tag" >> "$GITHUB_OUTPUT"
-        echo "CI image tag: $ci_image_tag"
+        if [ "$EVENT_NAME" = "pull_request" ]; then ref="pr-${PR_NUMBER}"; else ref="$REF_NAME"; fi
+        # A referenced config advances independently of the tested commit, so its identity is part of the tag.
+        suffix="${CONFIG_REF:+-${CONFIG_HASH:0:12}}"
+        echo "ci_image_tag=${CI_IMAGE_REPOSITORY}:${ref//[^a-zA-Z0-9._-]/-}-${SHA}${suffix}" | tee -a "$GITHUB_OUTPUT"
 
   test-dockerfile-contract:
     name: dockerfile-contract
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+      with:
+        persist-credentials: false
 
     - name: Set up uv
-      uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
       with:
         enable-cache: true
 
@@ -235,6 +238,7 @@ jobs:
     name: Build Base Docker Image
     # Skipping every required check would let an untested PR merge.
     runs-on: ${{ fromJSON(needs.changes.outputs.activated == 'true' && '["self-hosted", "gpu"]' || '["ubuntu-latest"]') }}
+    timeout-minutes: 90
     needs: [changes, config]
     if: needs.changes.outputs.should_run == 'true'
     steps:
@@ -244,17 +248,13 @@ jobs:
         echo '::error::Docker CI has not been activated, or prior activation could not be verified. Apply a label or use the existing run-ci command. No GPU build or benchmark was started.'
         exit 1
     - name: Checkout Code
-      uses: actions/checkout@v6
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
 
-    - name: Set up uv
-      uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
-      with:
-        enable-cache: true
-
-    # Check for bundled files that break Isaac Sim imports (nvbugs 6343978).
+    # The verify stage asserts docker/test/test_image_invariants.py inside the image before it is pushed.
     - name: Build and push to ECR
       uses: ./.github/actions/ecr-build-push-pull
       with:
@@ -263,13 +263,12 @@ jobs:
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         dockerfile-path: docker/Dockerfile.base
         cache-tag: cache-base
-        verify-test-path: docker/test/test_image_invariants.py
-        # Build-only job: test jobs pull the image themselves.
-        pull-on-exact-hit: 'false'
+        verify-target: verify
 
   build-curobo:
     name: Build cuRobo Docker Image
     runs-on: [self-hosted, gpu]
+    timeout-minutes: 90
     needs: [changes, config]
     # Also runs on push so PRs find the cuRobo deps image already built.
     if: >-
@@ -277,10 +276,11 @@ jobs:
       needs.changes.outputs.should_run == 'true'
     steps:
     - name: Checkout Code
-      uses: actions/checkout@v6
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
 
     - name: Build and push to ECR
       uses: ./.github/actions/ecr-build-push-pull
@@ -290,8 +290,6 @@ jobs:
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         dockerfile-path: docker/Dockerfile.curobo
         cache-tag: cache-curobo
-        # Build-only job: test jobs pull the image themselves.
-        pull-on-exact-hit: 'false'
 
   # The general suite: every file no dedicated job below owns, in duration-balanced shards of the event's tier
   # (``config.outputs.test_marker``). ``tools/_selection.py`` plans the shards from ``tools/test_durations.json``,
@@ -307,13 +305,12 @@ jobs:
       fail-fast: false
       matrix:
         shard: ${{ fromJSON(needs.config.outputs.shards) }}
-    env:
-      USE_OVPHYSX_WHEELHOUSE: ${{ needs.config.outputs.ovphysx_wheelhouse_image != '' && ((github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch)) }}
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - name: Resolve OV runtime pins from pyproject
       uses: ./.github/actions/resolve-ov-pins
       id: ov_pins
@@ -329,9 +326,9 @@ jobs:
         test-k-expr: "not test_standalone_script_runs_cleanly"
         extra-pip-packages: >-
           leapp==0.8.1 torchrl>=0.13
-          ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && steps.ov_pins.outputs.ovrtx || format('{0} {1}', steps.ov_pins.outputs.ovrtx, steps.ov_pins.outputs.ovphysx) }}
-        wheelhouse-image: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && needs.config.outputs.ovphysx_wheelhouse_image || '' }}
-        wheelhouse-packages: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && 'ovphysx' || '' }}
+          ${{ needs.config.outputs.ovphysx_wheelhouse_image && steps.ov_pins.outputs.ovrtx || format('{0} {1}', steps.ov_pins.outputs.ovrtx, steps.ov_pins.outputs.ovphysx) }}
+        wheelhouse-image: ${{ needs.config.outputs.ovphysx_wheelhouse_image }}
+        wheelhouse-packages: ${{ needs.config.outputs.ovphysx_wheelhouse_image && 'ovphysx' || '' }}
         shard-index: ${{ matrix.shard.index }}
         shard-count: ${{ needs.config.outputs.shard_count }}
         warp-cache: restore
@@ -339,26 +336,12 @@ jobs:
         test-jobs: "4"
         container-name: isaac-lab-tests-${{ matrix.shard.index }}
 
-    # Reuse the image already pulled for tests to avoid another runner.
-    - name: Verify Base runtime user is non-root
-      if: matrix.shard.index == 0
-      shell: bash
-      run: |
-        set -euo pipefail
-        runtime_identity="$(docker run --rm --entrypoint bash "${{ needs.config.outputs.ci_image_tag }}" \
-          -lc 'printf "%s %s %s\n" "$(id -u)" "$(id -g)" "$(id -un 2>/dev/null || true)"')"
-        read -r runtime_uid runtime_gid runtime_user <<< "${runtime_identity}"
-        echo "Base runtime identity: uid=${runtime_uid} gid=${runtime_gid} user=${runtime_user}"
-        if [ "${runtime_uid}" = "0" ]; then
-          echo "::error::Base Docker image must not run as root by default."
-          exit 1
-        fi
-
   # The main/develop rulesets still require the check names of the per-package jobs the shards replaced. Each name
   # reports the shards' combined result. Delete this job once the rulesets require "Full Suite Gate" instead.
   required-check-names:
     name: ${{ matrix.check }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: [test-shards, test-contrib-environments]
     if: always()
     strategy:
@@ -397,10 +380,11 @@ jobs:
       github.event_name != 'push' &&
       needs.build.result == 'success'
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - uses: ./.github/actions/run-package-tests
       with:
         ci-marker: ${{ needs.config.outputs.test_marker }}
@@ -431,10 +415,11 @@ jobs:
       github.event_name != 'push' &&
       needs.build.result == 'success'
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - name: Resolve OVPhysX runtime pin from pyproject
       uses: ./.github/actions/resolve-ov-pins
       id: ov_pins
@@ -466,10 +451,11 @@ jobs:
       github.event_name != 'push' &&
       needs.build-curobo.result == 'success'
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - uses: ./.github/actions/run-package-tests
       with:
         ci-marker: ${{ needs.config.outputs.test_marker }}
@@ -485,15 +471,11 @@ jobs:
         container-name: isaac-lab-curobo-test
 
     - name: Verify cuRobo runtime user is non-root
-      shell: bash
+      env:
+        IMAGE: ${{ needs.config.outputs.ci_image_tag }}-curobo
       run: |
-        set -euo pipefail
-        runtime_identity="$(docker run --rm --entrypoint bash "${{ needs.config.outputs.ci_image_tag }}-curobo" \
-          -lc 'printf "%s %s %s\n" "$(id -u)" "$(id -g)" "$(id -un 2>/dev/null || true)"')"
-        read -r runtime_uid runtime_gid runtime_user <<< "${runtime_identity}"
-        echo "cuRobo runtime identity: uid=${runtime_uid} gid=${runtime_gid} user=${runtime_user}"
-        if [ "${runtime_uid}" = "0" ]; then
-          echo "::error::cuRobo Docker image must not run as root by default."
+        if [ "$(docker run --rm --entrypoint id "${IMAGE}" -u)" = 0 ]; then
+          echo "::error::The cuRobo image must not run as root by default."
           exit 1
         fi
 
@@ -514,10 +496,11 @@ jobs:
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.build.result == 'success'
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - uses: ./.github/actions/run-package-tests
       with:
         ci-marker: nightly
@@ -549,10 +532,11 @@ jobs:
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.build.result == 'success'
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - uses: ./.github/actions/run-package-tests
       with:
         ci-marker: nightly
@@ -573,10 +557,11 @@ jobs:
     needs: [build, config]
     if: needs.build.result == 'success'
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - uses: ./.github/actions/run-package-tests
       with:
         ci-marker: ${{ github.event_name != 'push' && needs.config.outputs.test_marker || '' }}
@@ -610,12 +595,12 @@ jobs:
     env:
       # Fail rather than skip the Newton OptiX golden test when OptiX is not importable.
       ISAACLAB_TEST_REQUIRE_OPTIX: "1"
-      USE_OVPHYSX_WHEELHOUSE: ${{ needs.config.outputs.ovphysx_wheelhouse_image != '' && ((github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch)) }}
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - name: Resolve OV runtime pins from pyproject
       uses: ./.github/actions/resolve-ov-pins
       id: ov_pins
@@ -631,9 +616,9 @@ jobs:
         # warp-optix matches newton[optix]; pyoptix is named so it lands in the --no-deps overlay.
         extra-uv-packages: "pytetwild[all]>=0.3.0,<0.4 warp-optix~=0.3.0 pyoptix==9.1.1"
         extra-pip-packages: >-
-          ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && steps.ov_pins.outputs.ovrtx || format('{0} {1}', steps.ov_pins.outputs.ovrtx, steps.ov_pins.outputs.ovphysx) }}
-        wheelhouse-image: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && needs.config.outputs.ovphysx_wheelhouse_image || '' }}
-        wheelhouse-packages: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && 'ovphysx' || '' }}
+          ${{ needs.config.outputs.ovphysx_wheelhouse_image && steps.ov_pins.outputs.ovrtx || format('{0} {1}', steps.ov_pins.outputs.ovrtx, steps.ov_pins.outputs.ovphysx) }}
+        wheelhouse-image: ${{ needs.config.outputs.ovphysx_wheelhouse_image }}
+        wheelhouse-packages: ${{ needs.config.outputs.ovphysx_wheelhouse_image && 'ovphysx' || '' }}
         include-files: >-
           test_rendering_kitless_newton_newton_warp.py,
           test_rendering_kitless_newton_ovrtx.py,
@@ -658,13 +643,12 @@ jobs:
     if: >-
       (github.event_name != 'pull_request' || github.event.label.name == 'ci:run-ovstage') &&
       needs.build.result == 'success'
-    env:
-      USE_OVPHYSX_WHEELHOUSE: ${{ needs.config.outputs.ovphysx_wheelhouse_image != '' && ((github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch)) }}
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - name: Resolve OV runtime pins from pyproject
       uses: ./.github/actions/resolve-ov-pins
       id: ov_pins
@@ -679,9 +663,9 @@ jobs:
         filter-pattern: "isaaclab"
         extra-uv-packages: "pytetwild[all]>=0.3.0,<0.4"
         extra-pip-packages: >-
-          ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && steps.ov_pins.outputs.ovrtx || format('{0} {1}', steps.ov_pins.outputs.ovrtx, steps.ov_pins.outputs.ovphysx) }}
-        wheelhouse-image: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && needs.config.outputs.ovphysx_wheelhouse_image || '' }}
-        wheelhouse-packages: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && 'ovphysx' || '' }}
+          ${{ needs.config.outputs.ovphysx_wheelhouse_image && steps.ov_pins.outputs.ovrtx || format('{0} {1}', steps.ov_pins.outputs.ovrtx, steps.ov_pins.outputs.ovphysx) }}
+        wheelhouse-image: ${{ needs.config.outputs.ovphysx_wheelhouse_image }}
+        wheelhouse-packages: ${{ needs.config.outputs.ovphysx_wheelhouse_image && 'ovphysx' || '' }}
         include-files: >-
           test_rendering_kitless_newton_ovrtx.py,
           test_rendering_kitless_ovphysx_ovrtx.py
@@ -706,10 +690,11 @@ jobs:
       !cancelled() && needs.build.result == 'success' && needs.config.result == 'success' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     # Row format: name|task|num_envs|bench_timeout_s|args
     - name: Define benchmark matrix
       run: |
@@ -732,7 +717,7 @@ jobs:
         echo "value=$version" >> "$GITHUB_OUTPUT"
 
     - name: Restore warm JIT cache
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
       with:
         path: ${{ github.workspace }}/jit-cache
         key: perf-jit-warp${{ steps.warp_version.outputs.value }}-${{ github.run_id }}
@@ -764,7 +749,7 @@ jobs:
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         dockerfile-path: docker/Dockerfile.base
         cache-tag: cache-base
-        pull-on-deps-hit: 'true'
+        pull: 'true'
 
     - name: Capture performance build provenance and source evidence
       id: source_capture
@@ -794,14 +779,14 @@ jobs:
 
     - name: Save warm JIT cache
       if: always() && github.event_name == 'schedule'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
       with:
         path: ${{ github.workspace }}/jit-cache
         key: perf-jit-warp${{ steps.warp_version.outputs.value }}-${{ github.run_id }}
 
     - name: Set up uv for performance comparisons
       if: always()
-      uses: astral-sh/setup-uv@v6
+      uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
       with:
         enable-cache: false
 
@@ -827,7 +812,7 @@ jobs:
         PERF_PYTHON: ${{ steps.store_venv.outputs.python }}
       run: |
         set -uo pipefail
-        while IFS='|' read -r leg task num_envs bench_timeout_s args; do
+        while IFS='|' read -r leg _; do
           gate_report="$GITHUB_STEP_SUMMARY"
           mapfile -t results < <(find "benchmark-output/${leg}" -type f -name 'benchmark_runtime_*.json' | sort)
           if [ "$(cat "benchmark-output/${leg}/status" 2>/dev/null)" != "ok" ] || [ "${#results[@]}" -ne 3 ]; then
@@ -854,7 +839,7 @@ jobs:
           echo "::warning::ISAACLAB_BLOB_URL is not set; no baselines recorded"
           exit 0
         fi
-        while IFS='|' read -r leg task num_envs bench_timeout_s args; do
+        while IFS='|' read -r leg _; do
           if [ "$(cat "benchmark-output/${leg}/status" 2>/dev/null)" != "ok" ]; then
             echo "::warning::${leg}: benchmark did not succeed; no baseline recorded"
             continue
@@ -874,7 +859,7 @@ jobs:
         done < "$PERF_CONTROLLER/benchmark-legs.tsv"
     - name: Upload performance results
       if: always()
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:
         name: performance-regression-${{ github.run_id }}-${{ github.run_attempt }}
         path: benchmark-output/
@@ -885,17 +870,18 @@ jobs:
   performance-regression-summary:
     name: performance-regression
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
-      checks: write
     needs: [performance-regression]
     if: always() && needs.performance-regression.result != 'skipped'
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
       with:
         fetch-depth: 1
-    - uses: astral-sh/setup-uv@v6
+        persist-credentials: false
+    - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
       with:
         enable-cache: false
     - name: Collect performance results
@@ -938,10 +924,11 @@ jobs:
       # and active release branches are the scopes that can serve future PRs.
       PUBLISHES_WARP_CACHE: ${{ github.ref_name == github.event.repository.default_branch || startsWith(github.ref_name, 'release/') }}
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
@@ -984,10 +971,11 @@ jobs:
     env:
       PUBLISHES_OVRTX_CACHE: ${{ github.ref_name == github.event.repository.default_branch || startsWith(github.ref_name, 'release/') }}
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - name: Resolve OV runtime pins from pyproject
       uses: ./.github/actions/resolve-ov-pins
       id: ov_pins
@@ -1023,6 +1011,7 @@ jobs:
   full-suite-gate:
     name: Full Suite Gate
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     if: always()
     needs:
       - build
@@ -1043,8 +1032,8 @@ jobs:
         RESULTS: ${{ toJSON(needs) }}
       run: |
         echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-        bad="$(echo "$RESULTS" | jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key')"
+        bad="$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key] | join(" ")')"
         if [ -n "$bad" ]; then
-          echo "::error::Failed or cancelled: $(echo $bad)"
+          echo "::error::Failed or cancelled: $bad"
           exit 1
         fi

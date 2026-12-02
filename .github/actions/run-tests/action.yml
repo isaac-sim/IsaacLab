@@ -172,7 +172,7 @@ runs:
       run: |
         echo "::warning::Job cancelled - force-killing container"
         docker kill "$CONTAINER_NAME" 2>/dev/null || true
-        docker rm -f "$CONTAINER_NAME" 2>/dev/null || true
+        docker rm -fv "$CONTAINER_NAME" 2>/dev/null || true
 
     - name: Write job summary
       if: always()
@@ -223,7 +223,7 @@ runs:
     - name: Upload test results
       if: always()
       id: upload-results
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:
         name: test-results-${{ inputs.container-name }}
         path: |
@@ -253,4 +253,4 @@ runs:
       run: |
         echo "🔵 Cleaning up Docker container..."
         docker kill "$CONTAINER_NAME" 2>/dev/null || true
-        docker rm -f "$CONTAINER_NAME" 2>/dev/null || true
+        docker rm -fv "$CONTAINER_NAME" 2>/dev/null || true

@@ -1,0 +1,16 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+# Configuration for actionlint (https://github.com/rhysd/actionlint), run by pre-commit.
+self-hosted-runner:
+  labels:
+    - gpu
+    - gpu-windows
+    - arm64
+    - multi-gpu
+config-variables:
+  - ACTIVE_RELEASE_BACKPORT_BRANCH
+  - NVIDIA_BACKPORT_FALLBACK_MODEL
+  - NVIDIA_BACKPORT_MODEL
