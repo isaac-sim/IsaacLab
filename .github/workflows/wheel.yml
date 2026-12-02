@@ -75,6 +75,7 @@ jobs:
         with:
           python-version: "3.12"
           enable-cache: ${{ github.event_name != 'push' }}
+          prune-cache: true
           cache-suffix: wheel-extras
 
       - name: Check workspace lock consistency

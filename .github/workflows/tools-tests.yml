@@ -44,6 +44,7 @@ jobs:
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
         with:
           enable-cache: true
+          prune-cache: true
           cache-dependency-glob: .github/workflows/tools-tests.yml
 
       # --noconftest: tools/conftest.py would otherwise take over the session and run the whole suite.

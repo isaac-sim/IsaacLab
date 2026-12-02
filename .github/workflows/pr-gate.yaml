@@ -115,6 +115,7 @@ jobs:
     - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
       with:
         enable-cache: true
+        prune-cache: true
         cache-dependency-glob: uv.lock
     # Base dependencies plus the test extra only. A pr test that needs more (Isaac Sim, OV, RL libraries) is
     # marked gpu and runs on the gpu job, which has the full environment.

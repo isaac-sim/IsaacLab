@@ -65,6 +65,7 @@ jobs:
       with:
         python-version: '3.12'
         enable-cache: true
+        prune-cache: true
 
     - name: Install dependencies with uv
       env:
