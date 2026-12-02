@@ -1399,6 +1399,8 @@ def _scoped(cfg: object, scope: Mapping[FieldSelector, FieldSelector]) -> object
     if not isinstance(cfg, TermCfg):
         return cfg
     changes = {"inputs": {arg: scope.get(selector, selector) for arg, selector in cfg.inputs.items()}}
+    if isinstance(cfg, Event):
+        changes["outputs"] = {arg: scope.get(selector, selector) for arg, selector in cfg.outputs.items()}
     if isinstance(cfg.when, FieldSelector):
         changes["when"] = scope.get(cfg.when, cfg.when)
     if isinstance(cfg, Observation) and cfg.noise is not None and cfg.noise.scale is not None:
