@@ -66,8 +66,10 @@ XR Camera Feedback
 .. autoclass:: XrCameraFeedSession
     :members:
 
-Kitless OVXR Session
---------------------
+OVXR Session
+------------
+
+See :ref:`ovxr-teleoperation` for the workflow.
 
 .. autoclass:: OvLibrariesXrCfg
     :members:
