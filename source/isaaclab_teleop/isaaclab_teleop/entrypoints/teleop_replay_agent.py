@@ -15,7 +15,7 @@ teleop script remains ``teleop_se3_agent.py``.
 OVXR viewer:
     ``--ovxr`` presents replay through an independently owned OVXR session while
     tracker and control input remain sourced from MCAP. See
-    ``source/isaaclab_teleop/docs/kitless_xr.md`` for installation and launch
+    ``docs/source/how-to/ovxr_teleoperation.rst`` for installation and launch
     instructions.
 
     Optional camera quads use ``--ovxr_camera_feed NAME`` with the same rate option
