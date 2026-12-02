@@ -412,6 +412,8 @@ def build_plan(
             *computed(ops[Phase.QUANTITIES]),
             *progress,
             *computed(ops[Phase.TERMINATIONS] + ops[Phase.REWARDS]),
+            # Reset events with an update hook observe every step, after its terminations and rewards.
+            *(Step(StepKind.UPDATE_STATE, op) for op in ops[Phase.RESET_EVENTS] if op.update is not None),
             *(Step(StepKind.COMPUTE_IF_DUE, op) for op in timed if op.phase is Phase.COMMANDS),
             # Commands with an update hook track something every step, like a heading.
             *(Step(StepKind.UPDATE_STATE, op) for op in ops[Phase.COMMANDS] if op.update is not None),
