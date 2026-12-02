@@ -211,11 +211,13 @@ places two eyes 6.5 cm apart on the pan-tilt mount:
 :class:`~mdp.binocular_gaze_teacher_labels` labels the actions that fixate a point with both eyes. Without an action
 term, :func:`~mdp.binocular_gaze_angles` turns a version and a vergence into each eye's gaze, as the action does.
 
-With ``--stereo``, the ``foveated-camera`` example looks at the scene above through two eyes 6.5 cm apart, which it
-moves with :func:`~mdp.binocular_gaze_angles`. Its viewer opens on a perspective view of the scene that draws each
-eye as an eyeball turned with its gaze, its line of sight and the point where they meet, and a window shows both eyes' cortical views. The side panel's
-sliders set the version and the vergence, a button glides both eyes onto the next object, and a checkbox hides or
-shows that overlay; I/J/K/L, or a drag in the eyes' window, turn the version, and U/O converge and diverge the eyes:
+With ``--stereo``, the ``foveated-camera`` example looks at the scene above through the two lenses, 6 cm apart, of a
+Galbot G1 from Nucleus, in hybrid binocular gaze: the teacher's labels move both retinas onto the fixation the controls
+set while the robot's neck turns after the version. Only the neck moves; every other joint holds a standing pose. Its
+viewer opens on a perspective view of the robot that draws each eye's line of sight and the point where they meet, and
+a window shows both eyes' cortical views. The side panel's sliders set the version and the vergence, a button glides
+the fixation onto the next object, and a checkbox hides or shows that overlay; I/J/K/L, or a drag in the eyes' window,
+turn the version, and U/O converge and diverge the eyes. On Newton, a foveation slider steps both eyes' CMF constant:
 
 .. code-block:: bash
 

@@ -13,12 +13,14 @@ Below the side panel's Camera Source selector, gaze sliders follow the gaze and 
 slider steps the CMF constant (cmf_a) through --cmf_a_values. Press H to show or hide the viewer controls.
 Use --target to choose where the retina looks at launch.
 
-With --stereo, two foveated eyes 6.5 cm apart move by binocular gaze: a version, their shared line of sight, and a
-vergence, the angle between their lines of sight. The viewer opens on a perspective view of the scene that draws each
-eye as an eyeball, its line of sight and the fixation point where they meet, and a window shows both eyes' cortical
-views. The side
-panel's sliders set the version and the vergence, a button glides both eyes onto the next object, and a checkbox hides
-or shows that overlay; I/J/K/L, or a drag in the eyes' window, turn the version, and U/O converge and diverge the eyes.
+With --stereo, the eyes are a Galbot G1's two lenses, 6 cm apart, in hybrid binocular gaze: a version, their shared
+line of sight, and a vergence, the angle between their lines of sight, move the retinas at once while the neck turns
+after the version. The teacher's labels step both toward the fixation the controls set. Only the neck moves; every
+other joint holds a standing pose. The viewer opens on a perspective view of the robot that draws each eye's line of
+sight and the fixation point where they meet, and a window shows both eyes' cortical views. The side panel's sliders
+set the version and the vergence, a button glides the fixation onto the next object, and a checkbox hides or shows
+that overlay; I/J/K/L, or a drag in the eyes' window, turn the version, and U/O converge and diverge the eyes. On
+Newton, a foveation slider steps both eyes' cmf_a through --cmf_a_values.
 The camera menu also shows each eye.
 
 .. code-block:: bash
@@ -39,7 +41,6 @@ import logging
 import math
 import time
 from collections.abc import Callable
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import gymnasium as gym
@@ -50,13 +51,14 @@ from isaaclab_fovi.sensors import FoveatedCameraCfg
 from isaaclab_fovi.sensors.native_grid import GRID_STYLE, native_grid_exit_uv
 from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
-from isaaclab_newton.physics import NewtonCfg, XPBDSolverCfg
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, XPBDSolverCfg
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
 
 import isaaclab.sim as sim_utils
+from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.app import add_launcher_args, launch_simulation
-from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
+from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
 from isaaclab.envs import ManagerBasedEnvCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.terrains import TerrainImporterCfg
@@ -67,9 +69,7 @@ from isaaclab.utils.math import (
     create_rotation_matrix_from_view,
     quat_apply,
     quat_apply_inverse,
-    quat_from_angle_axis,
     quat_from_matrix,
-    quat_mul,
 )
 from isaaclab.visualizers import PerspectiveCameraCfg, SceneCameraCfg, VisualizerCfg
 
@@ -122,8 +122,58 @@ COMPARISON_WINDOW = "Foveated camera"
 """Title of the window that shows the viewing sphere beside the foveated camera's cortical view."""
 STEREO_WINDOW = "Foveated eyes (left, right)"
 """Title of the window that shows both eyes' cortical views with --stereo."""
-STEREO_BASELINE = 0.065
-"""Distance between the two eyes with --stereo [m], about a human's."""
+GALBOT_G1_USD = f"{ISAAC_NUCLEUS_DIR}/Robots/Galbot/galbot_g1/galbot_g1.usda"
+"""The Galbot G1 humanoid, whose head carries the two eyes with --stereo."""
+GALBOT_HEAD_LINK = (
+    "OmniChassis/base_link/omni_chassis_base_link/omni_chassis_leg_mount_link/leg_base_link/leg_link1/leg_link2/"
+    "leg_link3/leg_link4/leg_link5/leg_end_effector_mount_link/torso_base_link/Head_Golf/torso_base_link/"
+    "torso_head_mount_link/head_base_link/head_link1/head_link2"
+)
+"""Path of the Galbot G1's head link below the robot prim."""
+GALBOT_BASE_LINK = "OmniChassis/base_link/omni_chassis_base_link/omni_chassis_leg_mount_link"
+"""Path of the Galbot G1's root link, the parent of its base and legs in its joints, below the robot prim."""
+GALBOT_BASELINE = 0.06
+"""Distance between the Galbot G1's two lenses [m]."""
+_GALBOT_EYE_TILT = math.radians(15.0)
+GALBOT_EYE_OFFSETS = tuple(
+    FoveatedCameraCfg.OffsetCfg(
+        pos=(0.098, -0.0493, side * GALBOT_BASELINE / 2),
+        # Optical +Z along the head's +X and optical +X along its -Z, tilted 15 degrees down toward its +Y.
+        rot=tuple(
+            value * math.sqrt(0.5)
+            for value in (
+                -math.sin(_GALBOT_EYE_TILT / 2),
+                math.cos(_GALBOT_EYE_TILT / 2),
+                math.sin(_GALBOT_EYE_TILT / 2),
+                math.cos(_GALBOT_EYE_TILT / 2),
+            )
+        ),
+        convention="ros",
+    )
+    for side in (1.0, -1.0)
+)
+"""Poses (left, right) of the eyes in the Galbot G1's head link: FOVI-Dex's estimates of its lenses from the head's
+mesh, not measured extrinsics, moved 1 cm forward to just outside this asset's face plate, which reaches 9.4 cm."""
+GALBOT_POSE = ((OFFSET[0], OFFSET[1] - 1.5, 0.0), (0.0, 0.0, math.sqrt(0.5), math.sqrt(0.5)))
+"""Position [m] and orientation (x, y, z, w) of the Galbot G1, which faces +X, turned to face the objects along +Y. From
+1.5 m behind the objects' centre its neck points the eyes within 2 degrees of every object."""
+GALBOT_NECK_JOINTS = ("head_joint1", "head_joint2")
+"""The neck's joints, pan and tilt: the robot's only joints that move."""
+_GALBOT_ARM = (1.036, -1.458, -0.514, 1.116, -0.103, 0.0, 0.014)
+GALBOT_BODY_POSE = {
+    # Standing tall on nearly straight legs; the middle joint makes up the other two, so the torso stays level.
+    "leg_joint1": math.radians(50.0),
+    "leg_joint2": math.radians(122.5),
+    "leg_joint3": math.radians(72.5),
+    # Upper arms at the sides, elbows bent to hold the hands at the waist, wrists straight; the arms mirror each
+    # other with the same angles.
+    **{f"{side}_arm_joint{i}": angle for side in ("left", "right") for i, angle in enumerate(_GALBOT_ARM, start=1)},
+}
+"""Angles [rad] at which the Galbot G1's other joints are frozen; joints not named hold the asset's pose."""
+GALBOT_JOINT_POS = {"head_joint1": 0.0, "head_joint2": 0.35}
+"""The neck's home pose: facing ahead and tilted down as in FOVI-Dex."""
+GALBOT_HEAD_SIGNS = (1.0, -1.0)
+"""Signs of ``head_joint1`` and ``head_joint2`` for a turn of the eyes to the left and up."""
 STEREO_STEER_DEG_PER_S = 15.0
 """How fast I/J/K/L turn the version with --stereo [deg/s]."""
 STEREO_VERGE_DEG_PER_S = 3.0
@@ -134,15 +184,6 @@ STEREO_VERGENCE_LIMIT = 25.0
 """Largest vergence with --stereo [deg]: the eyes fixate about 15 cm away."""
 STEREO_GLIDE_DEG_PER_S = (20.0, 5.0)
 """How fast the version and the vergence glide to the next object with --stereo [deg/s]; both arrive together."""
-EYEBALL_USD = str(Path(__file__).resolve().parents[1] / "assets" / "active_camera_eyeball.usda")
-"""FOVI-Dex's eyeball, about 24 mm across and facing +Z, which marks each eye with --stereo. It lives beside the
-examples until it is on Nucleus."""
-EYEBALL_SCALE = 2.0
-"""Scale of the drawn eyeballs: 48 mm across, which leaves a gap between eyes 65 mm apart."""
-EYEBALL_FRONT = 0.0127
-"""Distance from the eyeball's centre to the front of its cornea, as authored [m]."""
-EYEBALL_APERTURE_CLEARANCE = 0.002
-"""Gap between the drawn cornea and the camera it marks [m]."""
 
 
 def viewing_sphere_rays(screen: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -399,16 +440,69 @@ def camera_comparison(
     return prepare, compose
 
 
-def add_second_eye(scene_cfg: FoveatedSceneCfg) -> None:
-    """Split the eye into two, :data:`STEREO_BASELINE` apart across its optical axis, with the same lens and retina."""
-    offset = scene_cfg.eye.offset
-    mount = torch.tensor([offset.rot])
-    right = quat_apply(mount, torch.tensor([[1.0, 0.0, 0.0]]))[0]  # OpenGL cameras look along -Z with +X right.
-    centre = torch.tensor(offset.pos)
-    for name, side in (("eye", -0.5), ("right_eye", 0.5)):
-        pos = tuple((centre + side * STEREO_BASELINE * right).tolist())
-        prim = "{ENV_REGEX_NS}/LeftEye" if name == "eye" else "{ENV_REGEX_NS}/RightEye"
-        setattr(scene_cfg, name, scene_cfg.eye.replace(prim_path=prim, offset=offset.replace(pos=pos)))
+@sim_utils.clone
+def spawn_fixed_galbot(prim_path: str, cfg: sim_utils.UsdFileCfg, *args, **kwargs):
+    """Spawn the Galbot G1 with its base fixed to the world and every joint but the neck's frozen.
+
+    Its articulation root is the asset's top Xform, which is not a rigid body, so ``fix_root_link`` cannot fix it; a
+    fixed joint from the world to the root link, below that Xform, holds it instead. Each other moving joint becomes a
+    fixed joint with the same bodies, frozen at its angle in :data:`GALBOT_BODY_POSE`: the demo turns only the neck,
+    and the legs, arms, grippers and omni-wheels' nearly massless rollers would otherwise shake it.
+    """
+    from pxr import Gf, Usd, UsdPhysics
+
+    from isaaclab.sim.schemas.schemas import create_world_fixed_joint
+
+    prim = sim_utils.spawn_from_usd.__wrapped__(prim_path, cfg, *args, **kwargs)
+    stage = prim.GetStage()
+    create_world_fixed_joint(stage.GetPrimAtPath(f"{prim_path}/{GALBOT_BASE_LINK}"), stage)
+    for part in list(Usd.PrimRange(prim)):
+        if not part.IsA(UsdPhysics.Joint) or part.IsA(UsdPhysics.FixedJoint) or part.GetName() in GALBOT_NECK_JOINTS:
+            continue
+        joint = UsdPhysics.Joint(part)
+        frozen = UsdPhysics.FixedJoint.Define(
+            stage, part.GetPath().GetParentPath().AppendChild(f"{part.GetName()}_frozen")
+        )
+        frozen.CreateBody0Rel().SetTargets(joint.GetBody0Rel().GetTargets())
+        frozen.CreateBody1Rel().SetTargets(joint.GetBody1Rel().GetTargets())
+        for name in ("LocalPos0", "LocalPos1", "LocalRot1"):
+            getattr(frozen, f"Create{name}Attr")(getattr(joint, f"Get{name}Attr")().Get())
+        # A joint frozen at an angle keeps its first frame turned by that angle about the joint's axis.
+        rot0, angle = joint.GetLocalRot0Attr().Get(), GALBOT_BODY_POSE.get(part.GetName(), 0.0)
+        if angle:
+            imag = [0.0, 0.0, 0.0]
+            imag["XYZ".index(UsdPhysics.RevoluteJoint(part).GetAxisAttr().Get())] = math.sin(angle / 2)
+            rot0 = rot0 * Gf.Quatf(math.cos(angle / 2), Gf.Vec3f(*imag))
+        frozen.CreateLocalRot0Attr(rot0)
+        part.SetActive(False)
+    return prim
+
+
+def add_galbot_eyes(scene_cfg: FoveatedSceneCfg) -> None:
+    """Add the Galbot G1 and split the eye into two at its lenses, with the same lens and retina."""
+    position, orientation = GALBOT_POSE
+    scene_cfg.robot = ArticulationCfg(
+        prim_path="{ENV_REGEX_NS}/Galbot",
+        # Nothing touches the robot, and its base's rollers resting on the ground make the solver diverge.
+        spawn=sim_utils.UsdFileCfg(
+            func=spawn_fixed_galbot,
+            usd_path=GALBOT_G1_USD,
+            collision_props={"/.*": [sim_utils.UsdPhysicsCollisionCfg(collision_enabled=False)]},
+        ),
+        init_state=ArticulationCfg.InitialStateCfg(pos=position, rot=orientation, joint_pos=GALBOT_JOINT_POS),
+        # The USD's drive gains are far too stiff for the neck, which the gaze drives.
+        actuators={
+            "neck": ImplicitActuatorCfg(
+                joint_names_expr=list(GALBOT_NECK_JOINTS), stiffness=40.0, damping=4.0, armature=0.02
+            )
+        },
+    )
+    head = f"{{ENV_REGEX_NS}}/Galbot/{GALBOT_HEAD_LINK}"
+    for name, prim, offset in (
+        ("eye", "LeftEye", GALBOT_EYE_OFFSETS[0]),
+        ("right_eye", "RightEye", GALBOT_EYE_OFFSETS[1]),
+    ):
+        setattr(scene_cfg, name, scene_cfg.eye.replace(prim_path=f"{head}/{prim}", offset=offset))
 
 
 def ros_direction(angles_deg: torch.Tensor) -> torch.Tensor:
@@ -424,14 +518,24 @@ def ros_angles(direction: torch.Tensor) -> torch.Tensor:
 
 
 class StereoGaze:
-    """Binocular gaze without an action term: the version, the eyes' shared line of sight (tilt, pan), and the
-    vergence, the angle between their lines of sight. :func:`~isaaclab_fovi.mdp.binocular_gaze_angles` turns them into
-    each eye's gaze, as :class:`~isaaclab_fovi.mdp.BinocularGazeAction` does."""
+    """The fixation the eyes should take, as a version, their shared line of sight (tilt, pan), and a vergence, the
+    angle between their lines of sight, both from the eyes' mount with the head in its home pose.
+
+    The eyes do not turn here: :meth:`fixation` is the world point the version and the vergence pick, and the
+    binocular gaze action, led by its teacher, moves the eyes and, in hybrid gaze, the head onto it.
+    """
 
     def __init__(self, left: FoveatedCamera, right: FoveatedCamera) -> None:
         self.eyes = (left, right)
+        # Copies: the mounts are views of the cameras' buffers, which follow the head as it turns.
+        home_quat, home_positions = (value.clone() for value in self.mounts())
+        self.home_quat = home_quat
+        """The eyes' shared mount (x, y, z, w), ROS convention, shape (1, 4), with the head in its home pose."""
+        self.home_centre = home_positions.mean(0)
+        """The point between the eyes [m] with the head in its home pose."""
+        self.home_positions = home_positions
         self.version = torch.zeros(2)
-        """The shared line of sight (tilt, pan) [deg] from the eyes' optical axis."""
+        """The shared line of sight (tilt, pan) [deg] from the home mount's optical axis."""
         self.vergence = 0.0
         """The angle between the lines of sight [deg]; zero keeps them parallel."""
 
@@ -443,12 +547,21 @@ class StereoGaze:
         return quat, torch.stack((left.mount_pos_w.torch[0], right.mount_pos_w.torch[0]))
 
     def toward(self, point: torch.Tensor) -> tuple[torch.Tensor, float]:
-        """The version (tilt, pan) [deg] and the vergence [deg] that fixate a world point [m]: the version bisects the
-        eyes' lines of sight to it, and the vergence is their angle, as the binocular teacher labels them."""
-        quat, positions = self.mounts()
+        """The version (tilt, pan) [deg] and the vergence [deg] that fixate a world point [m] from the home pose: the
+        version bisects the eyes' lines of sight to it, and the vergence is their angle, as the binocular teacher
+        labels them."""
+        quat, positions = self.home_quat, self.home_positions
         sight = torch.nn.functional.normalize(quat_apply_inverse(quat.expand(2, -1), point.to(quat.device) - positions))
         vergence = math.degrees(math.acos(min(1.0, float((sight[0] * sight[1]).sum()))))
         return ros_angles(sight.sum(0)).cpu(), vergence
+
+    def fixation(self) -> torch.Tensor:
+        """The world point [m] the version and the vergence pick: along the version from between the eyes, as far as
+        two lines of sight from eyes :data:`GALBOT_BASELINE` apart meet at the vergence."""
+        half = math.radians(max(self.vergence, 0.05)) / 2
+        distance = min(GALBOT_BASELINE / 2 / math.tan(half), 20.0)
+        direction = quat_apply(self.home_quat, ros_direction(self.version.to(self.home_quat.device))[None])[0]
+        return self.home_centre + distance * direction
 
     def look_at(self, point: torch.Tensor) -> None:
         """Fixate a world point [m]."""
@@ -456,12 +569,11 @@ class StereoGaze:
         self.set(tuple(version.tolist()), vergence)
 
     def set(self, version: tuple[float, float] | None = None, vergence: float | None = None) -> None:
-        """Set the version (tilt, pan) [deg] or the vergence [deg], within their limits, and aim the eyes."""
+        """Set the version (tilt, pan) [deg] or the vergence [deg], within their limits."""
         if version is not None:
             self.version = torch.tensor(version, dtype=torch.float32).clamp(-STEREO_VERSION_LIMIT, STEREO_VERSION_LIMIT)
         if vergence is not None:
             self.vergence = min(max(vergence, 0.0), STEREO_VERGENCE_LIMIT)
-        self.aim()
 
     def steer(self, tilt_deg: float, pan_deg: float, vergence_deg: float = 0.0) -> bool:
         """Turn the version by (tilt, pan) [deg] and change the vergence [deg]; return whether either moved."""
@@ -469,20 +581,6 @@ class StereoGaze:
             return False
         self.set(tuple((self.version + torch.tensor((tilt_deg, pan_deg))).tolist()), self.vergence + vergence_deg)
         return True
-
-    def aim(self) -> None:
-        """Turn each eye's retina by the version and the vergence."""
-        # The gaze terms load USD, so they are imported once the simulation has launched.
-        from isaaclab_fovi.mdp import binocular_gaze_angles
-
-        quat, positions = self.mounts()
-        # The baseline from the left eye to the right in their camera frame; the eyes have no image roll.
-        baseline = quat_apply_inverse(quat, (positions[1] - positions[0])[None])[0]
-        left, right = binocular_gaze_angles(
-            self.version[None].to(quat.device), torch.tensor([self.vergence], device=quat.device), baseline.tolist()
-        )
-        for eye, angles in zip(self.eyes, (left, right)):
-            eye.set_gaze_angles(angles.expand(eye.gaze_angles.torch.shape[0], -1).contiguous())
 
 
 def lines_of_sight(
@@ -512,83 +610,6 @@ def lines_of_sight(
     return starts, ends, meeting
 
 
-def gaze_quat(angles_deg: torch.Tensor) -> torch.Tensor:
-    """Rotations (x, y, z, w) that turn a camera's ROS +Z onto its gaze (tilt, pan) [deg]: pan about +Y, then tilt."""
-    tilt, pan = angles_deg.deg2rad().unbind(-1)
-    x_axis = torch.zeros_like(angles_deg[..., :1]).expand(*angles_deg.shape[:-1], 3).clone()
-    y_axis = x_axis.clone()
-    x_axis[..., 0], y_axis[..., 1] = 1.0, 1.0
-    return quat_mul(quat_from_angle_axis(-pan, y_axis), quat_from_angle_axis(tilt, x_axis))
-
-
-class Eyeballs:
-    """Draw FOVI-Dex's eyeball at each eye in the Newton viewers, turned with that eye's gaze, as mesh instances. The
-    cornea sits just behind the camera it marks.
-
-    The asset's iris fibers and veins are curves, which the viewer could only draw as lines that surfaces do not hide,
-    so they would show through the eyeball; the iris keeps its base, collarette and limbal ring."""
-
-    def __init__(self, windows: list) -> None:
-        # USD comes from Kit when the selected backends start it, so it is imported once the simulation has launched.
-        from pxr import Usd, UsdGeom, UsdShade
-
-        self.windows = windows
-        self.meshes: list[tuple[str, tuple[float, float, float], float, float]] = []
-        """Each mesh's name, color, opacity and roughness."""
-        stage = Usd.Stage.Open(EYEBALL_USD)
-        for prim in stage.Traverse():
-            material = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()[0]
-            if not material or not prim.IsA(UsdGeom.Mesh):
-                continue
-            shader = material.ComputeSurfaceSource()[0]
-            mesh = UsdGeom.Mesh(prim)
-            counts, indices = mesh.GetFaceVertexCountsAttr().Get(), mesh.GetFaceVertexIndicesAttr().Get()
-            triangles, start = [], 0
-            for count in counts:
-                # A fan of triangles from each face's first vertex.
-                for k in range(start + 1, start + count - 1):
-                    triangles += [indices[start], indices[k], indices[k + 1]]
-                start += count
-            name = f"/foveated/eyeball/{prim.GetName()}"
-            points = [tuple(point) for point in mesh.GetPointsAttr().Get()]
-            for window in windows:
-                window.log_mesh(
-                    name,
-                    wp.array(points, dtype=wp.vec3, device=window.device),
-                    wp.array(triangles, dtype=wp.int32, device=window.device),
-                    hidden=True,
-                )
-            color = tuple(float(value) for value in shader.GetInput("diffuseColor").Get())
-            opacity, roughness = (float(shader.GetInput(key).Get()) for key in ("opacity", "roughness"))
-            self.meshes.append((name, color, opacity, roughness))
-        self._arrays = None  # The logged arrays stay alive until the next frame replaces them.
-
-    def draw(self, positions: torch.Tensor, gazes: torch.Tensor, mount: torch.Tensor) -> None:
-        """Draw an eyeball at each camera position [m], shape (2, 3), turned by its gaze (tilt, pan) [deg], shape
-        (2, 2), from the eyes' shared mount (x, y, z, w), ROS convention, shape (1, 4)."""
-        quats = quat_mul(mount.expand(len(positions), -1), gaze_quat(gazes))
-        forward = quat_apply(quats, positions.new_tensor((0.0, 0.0, 1.0)).expand(len(positions), -1))
-        centres = positions - forward * (EYEBALL_FRONT * EYEBALL_SCALE + EYEBALL_APERTURE_CLEARANCE)
-        count = len(positions)
-        poses = torch.cat((centres, quats), dim=-1).float().cpu().numpy()
-        self._arrays = []
-        for window in self.windows:
-            xforms = wp.array(poses, dtype=wp.transform, device=window.device)
-            scales = wp.array([wp.vec3(EYEBALL_SCALE)] * count, dtype=wp.vec3, device=window.device)
-            for name, color, opacity, roughness in self.meshes:
-                colors = wp.array([wp.vec3(*color)] * count, dtype=wp.vec3, device=window.device)
-                materials = wp.array([wp.vec4(roughness, 0.0, 0.0, 0.0)] * count, dtype=wp.vec4, device=window.device)
-                opacities = wp.array([opacity] * count, dtype=wp.float32, device=window.device)
-                window.log_instances(f"{name}/instances", name, xforms, scales, colors, materials, opacities=opacities)
-                self._arrays += [colors, materials, opacities]
-            self._arrays += [xforms, scales]
-
-    def hide(self) -> None:
-        for window in self.windows:
-            for name, *_ in self.meshes:
-                window.log_instances(f"{name}/instances", name, None, None, None, None, hidden=True)
-
-
 class StereoAnnotations:
     """Draw each eye's line of sight and, where they meet, the binocular fixation in the Newton viewers' perspective
     view."""
@@ -602,8 +623,6 @@ class StereoAnnotations:
         self.windows = [newton_window(visualizer) for visualizer in visualizers]
         self.visible = True
         """Whether the viewers show the overlay; the side panel's checkbox toggles it."""
-        self.eyeballs = Eyeballs(self.windows)
-        """The eyes have no geometry, so an eyeball marks each."""
         self._arrays = None  # The logged arrays stay alive until the next frame replaces them.
 
     def draw(self, eyes: tuple[FoveatedCamera, FoveatedCamera]) -> None:
@@ -611,11 +630,8 @@ class StereoAnnotations:
             for window in self.windows:
                 window.log_lines("/foveated/lines_of_sight", None, None, None, hidden=True)
                 window.log_points("/foveated/fixation", None, hidden=True)
-            self.eyeballs.hide()
             return
         starts, ends, meeting = lines_of_sight(eyes)
-        gazes = torch.stack([eye.gaze_angles.torch[0] for eye in eyes])
-        self.eyeballs.draw(starts, gazes, eyes[0].mount_quat_w_ros.torch[:1])
         colors = starts.new_tensor((self.COLOR, self.COLOR))
         point = (meeting if meeting is not None else ends.mean(0))[None]
         point_color = colors[:1]
@@ -742,22 +758,12 @@ def main() -> None:
                 ", ".join(sorted(visualizer_types - {"newton"})),
             )
         if args_cli.stereo:
-            add_second_eye(cfg.scene)
-            for visualizer_cfg in cfg.sim.visualizer_cfgs:
-                # The viewer opens on the scene, where it draws the lines of sight; its camera menu offers each eye.
-                visualizer_cfg.cameras = [
-                    # From beyond the objects, at about the eyes' height, so the eyes face it over the whole scene.
-                    PerspectiveCameraCfg(
-                        eye=(OFFSET[0] - 0.24, OFFSET[1] + 1.40, 0.37),
-                        lookat=(OFFSET[0] + 0.28, OFFSET[1] + 0.10, 0.31),
-                    ),
-                    SceneCameraCfg(prim_path="{ENV_REGEX_NS}/LeftEye"),
-                    SceneCameraCfg(prim_path="{ENV_REGEX_NS}/RightEye"),
-                ]
+            run_stereo(cfg)
+            return
         sim_utils.create_new_stage()
         sim = sim_utils.SimulationContext(cfg.sim)
         centres = _add_clutter(cfg.scene)
-        compare = "newton" in visualizer_types and not args_cli.stereo
+        compare = "newton" in visualizer_types
         if compare:
             cfg.scene.eye.mask_to_sensor_fov = True
             cfg.scene.overview = cfg.scene.eye.replace(
@@ -776,9 +782,6 @@ def main() -> None:
         sim.register_interactive_scene(scene)
         sim.reset()
         viewers = [v for v in sim.visualizers if v.cfg.backend.visualizer_type == "newton"]
-        if args_cli.stereo:
-            run_stereo(sim, scene, centres, viewers)
-            return
         camera = scene["eye"]
         angles = torch.zeros(scene.num_envs, 2, device=sim.device)
         if args_cli.target is not None:
@@ -926,6 +929,8 @@ class StereoSteering(GazeSteering):
         """The object the eyes glide to or last reached by the button, if any."""
         self._glide: tuple[torch.Tensor, float] | None = None
         """The version and the vergence the eyes glide to."""
+        self._start_cmf_a = float(stereo.eyes[0].cfg.cmf_a_deg)
+        """The eyes' starting CMF constant [deg], which stays a stop of the foveation slider."""
         for visualizer in visualizers:
             # The viewer offers no hook below its Camera Source selector that draws for every source, so the controls
             # follow its view controls, which end with that selector; without them they go in the side panel.
@@ -1005,14 +1010,127 @@ class StereoSteering(GazeSteering):
             imgui.same_line()
             imgui.text(f"{'->' if self._glide is not None else 'at'} {self.target.replace('_', ' ')}")
         _, self.annotations.visible = imgui.checkbox("Show gaze overlay", self.annotations.visible)
+        self._draw_foveation(imgui)
+
+    def _draw_foveation(self, imgui) -> None:
+        """Draw the CMF constant both eyes share: a slider over the foveation slider's stops where the renderer can
+        change the retina while it runs, and otherwise the fixed value."""
+        # The panel's controls load USD, so they are imported once the simulation has launched.
+        from isaaclab_fovi.sensors import ViewerGazeControls
+
+        eyes = self.stereo.eyes
+        current = float(eyes[0].cfg.cmf_a_deg)
+        if not eyes[0].supports_runtime_cmf_a:
+            imgui.text(f"Foveation: cmf_a {current:g} deg (fixed)")
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("Only the Newton Warp renderer changes the retina while it runs.")
+            return
+        values = sorted({float(value) for value in ViewerGazeControls.cmf_a_values} | {self._start_cmf_a, current})
+        changed, index = imgui.slider_int(
+            "Foveation", values.index(current), 0, len(values) - 1, f"cmf_a {current:g} deg"
+        )
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("Both eyes. Smaller cmf_a concentrates the samples at the fixation; larger spreads them.")
+        if changed and values[index] != current:
+            for eye in eyes:
+                eye.set_cmf_a(values[index])
+            self._redraw()
         if imgui.is_item_hovered():
             imgui.set_tooltip("Draw the eyes, their lines of sight and the fixation in the perspective view.")
         imgui.text("I/J/K/L: version   U/O: vergence")
 
 
-def run_stereo(sim, scene, centres: dict[str, tuple[float, float, float]], viewers: list[BaseVisualizer]) -> None:
-    """Look through both eyes: steer their version and vergence, show their cortical views and draw their lines of
-    sight."""
+def match_gltf_colors(sim: sim_utils.SimulationContext, visualizers: list[BaseVisualizer]) -> None:
+    """Give each Newton shape the base color of its glTF material, in every Newton model: the physics' on Newton, and
+    each Newton viewer's, which on PhysX is a model of its own.
+
+    Isaac Lab's Newton import takes shape colors from OmniPBR materials only, so shapes with glTF materials, as most of
+    the Galbot G1's are, keep Newton's palette. The viewers and the Newton cameras read the model's colors as they draw.
+    """
+    from pxr import UsdShade
+
+    owners = [sim.backend_manager, *visualizers]
+    models = [getattr(getattr(owner, "backend", None), "model", None) for owner in owners]
+    for model in {id(model): model for model in models if model is not None}.values():
+        if getattr(model, "shape_color", None) is None:
+            continue
+        colors = model.shape_color.numpy()
+        for index, label in enumerate(model.shape_label):
+            prim = sim.stage.GetPrimAtPath(label)
+            material = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()[0] if prim else None
+            shader = material.ComputeSurfaceSource("mdl")[0] if material else None
+            factor = shader.GetInput("base_color_factor") if shader else None
+            if factor and factor.Get() is not None:
+                # The factor is linear; the model holds sRGB.
+                colors[index] = [12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055 for c in factor.Get()]
+        model.shape_color.assign(colors)
+
+
+def run_stereo(cfg: FoveatedExampleCfg) -> None:
+    """Look through the Galbot G1's two eyes in hybrid binocular gaze: steer their fixation, show their cortical views
+    and draw their lines of sight."""
+    # The gaze terms and the environment load USD, so they are imported once the simulation has launched.
+    from isaaclab_fovi.mdp import BinocularGazeActionCfg, GazeRigCfg, binocular_gaze_state
+
+    from isaaclab.envs import ManagerBasedEnv
+    from isaaclab.envs.manager_based_env_cfg import DefaultEventManagerCfg
+    from isaaclab.managers import ObservationGroupCfg, ObservationTermCfg
+
+    add_galbot_eyes(cfg.scene)
+    centres = _add_clutter(cfg.scene)
+    for visualizer_cfg in cfg.sim.visualizer_cfgs:
+        # The viewer opens on the scene, where it draws the lines of sight; its camera menu offers each eye.
+        visualizer_cfg.cameras = [
+            # From beyond the objects and to one side, facing the robot's head over the scene.
+            PerspectiveCameraCfg(
+                eye=(OFFSET[0] + 2.3, OFFSET[1] + 1.1, 2.0), lookat=(OFFSET[0] - 0.1, OFFSET[1] - 0.3, 0.55)
+            ),
+            SceneCameraCfg(prim_path=cfg.scene.eye.prim_path),
+            SceneCameraCfg(prim_path=cfg.scene.right_eye.prim_path),
+        ]
+    # The head turns, so physics steps: at 120 Hz with a 30 Hz gaze action, without gravity, which would topple the
+    # free-standing robot. Newton's MuJoCo solver drives the head's joints.
+    cfg.decimation = 4
+    cfg.sim.dt = 1 / 120
+    cfg.sim.render_interval = 4
+    cfg.sim.gravity = (0.0, 0.0, 0.0)
+    if isinstance(cfg.sim.physics, NewtonCfg):
+        cfg.sim.physics = NewtonCfg(solver_cfg=MJWarpSolverCfg(), load_visual_shapes=True)
+
+    @configclass
+    class ActionsCfg:
+        gaze = BinocularGazeActionCfg(
+            asset_name="eye",
+            right_asset_name="right_eye",
+            mode="hybrid",
+            rig=GazeRigCfg(asset_name="robot", joint_names=GALBOT_NECK_JOINTS, joint_signs=GALBOT_HEAD_SIGNS),
+        )
+
+    @configclass
+    class ObservationsCfg:
+        @configclass
+        class PolicyCfg(ObservationGroupCfg):
+            gaze = ObservationTermCfg(func=binocular_gaze_state)
+
+        policy = PolicyCfg()
+
+    cfg.actions = ActionsCfg()
+    # A manager-based environment needs an observation group, which the example does not read, and its reset events.
+    cfg.observations = ObservationsCfg()
+    cfg.events = DefaultEventManagerCfg()
+    env = ManagerBasedEnv(cfg)
+    env.reset()
+    sim, scene = env.sim, env.scene
+    viewers = [v for v in sim.visualizers if v.cfg.backend.visualizer_type == "newton"]
+    match_gltf_colors(sim, viewers)
+    gaze = env.action_manager.get_term("gaze")
+    point = torch.zeros(env.num_envs, 3, device=env.device)
+    labels = torch.zeros(env.num_envs, 4, device=env.device)
+    point_wp, labels_wp = wp.from_torch(point, dtype=wp.vec3f), wp.from_torch(labels)
+    # Let the head settle in its home pose before the fixation's frame is read from it.
+    for _ in range(10):
+        env.step(torch.zeros(env.num_envs, 3, device=env.device))
+
     stereo = StereoGaze(scene["eye"], scene["right_eye"])
     # The objects in the scene's order, from left to right of the eyes.
     targets = {name: torch.tensor(centre, device=sim.device) + scene.env_origins[0] for name, centre in centres.items()}
@@ -1020,7 +1138,7 @@ def run_stereo(sim, scene, centres: dict[str, tuple[float, float, float]], viewe
         stereo.look_at(targets[args_cli.target])
     else:
         # Fixate 1 m straight ahead.
-        stereo.set((0.0, 0.0), math.degrees(2 * math.atan(STEREO_BASELINE / 2)))
+        stereo.set((0.0, 0.0), math.degrees(2 * math.atan(GALBOT_BASELINE / 2)))
     if viewers:
         annotations = StereoAnnotations(viewers)
         steering = StereoSteering(stereo, viewers, annotations, targets, args_cli.target)
@@ -1042,8 +1160,11 @@ def run_stereo(sim, scene, centres: dict[str, tuple[float, float, float]], viewe
             converge = int(viewer.is_key_down("u")) - int(viewer.is_key_down("o"))
             step = STEREO_STEER_DEG_PER_S * elapsed
             steering.steer(tilt * step, pan * step, converge * STEREO_VERGE_DEG_PER_S * elapsed, elapsed)
-        scene.update(sim.get_physics_dt())
-        sim.render()
+        # The teacher's labels step the eyes, and in hybrid gaze the head, toward the fixation; an unseen point holds
+        # them still.
+        point.copy_(stereo.fixation()[None])
+        gaze.teacher_labels(point_wp, labels_wp)
+        env.step(labels[:, :3] * labels[:, 3:])
         if viewers:
             annotations.draw(stereo.eyes)
             # Redraw the eyes' window only when what it shows changes; re-rendering a still view would show OVRTX's
