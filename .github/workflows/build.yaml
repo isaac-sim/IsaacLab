@@ -838,7 +838,8 @@ jobs:
           test_contrib_environments_kit_cameras.py
         warp-cache: restore
         ovrtx-shader-cache: restore
-        ovrtx-shader-cache-trees: kit
+        # Contributed camera tasks use both Kit RTX and standalone OVRTX.
+        ovrtx-shader-cache-trees: both
         # Keep the shared GPU to one two-worker test file at a time.
         test-jobs: "2"
         container-name: isaac-lab-contrib-environments-test
@@ -1528,12 +1529,15 @@ jobs:
         include-files: >-
           test_rendering_kit.py,
           test_rendering_kitless_newton_ovrtx.py,
-          test_rendering_kitless_ovphysx_ovrtx.py
+          test_rendering_kitless_ovphysx_ovrtx.py,
+          test_contrib_environments_kitless.py
         # Only the two RTX paths compile PSO blobs: isaacsim_rtx fills kit/ and
         # ovrtx fills kitless/. newton_warp would exercise the Warp rasterizer,
         # which populates neither tree. The nodes are pinned by exact ID rather
         # than a -k expression, so a parametrize-ID rename fails collection here
-        # instead of quietly leaving the warmer with nothing to run.
+        # instead of quietly leaving the warmer with nothing to run. Include
+        # task-specific shader variants from the contributed camera scenes
+        # migrated to standalone OVRTX.
         test-node-ids-file: .github/test-subsets/postmerge-rendering.toml
         test-node-ids-key: ovrtx-cache-warm
         ovrtx-shader-cache: ${{ env.PUBLISHES_OVRTX_CACHE == 'true' && 'save' || 'restore' }}
