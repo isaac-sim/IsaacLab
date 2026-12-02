@@ -321,9 +321,7 @@ API as headset optical tracking, so pair the gloves with a hand-tracking task su
 Prerequisites
 ~~~~~~~~~~~~~
 
-* **Manus gloves with a Manus SDK license**, paired with the MANUS Core application so they are
-  connected and calibrated. See the `MANUS Getting Started guide for Linux
-  <https://docs.manus-meta.com/3.1.1/Plugins/SDK/Linux/>`_.
+* **Manus gloves and dongle with a Manus SDK license.**
 
 * **The** ``manus_hand_plugin`` **plugin, built from Isaac Capture source.** The plugin streams glove
   data alongside the simulation. It is not shipped with Isaac Lab or the ``isaaccapture`` package; it
@@ -349,15 +347,8 @@ Prerequisites
         ./install_udev_rules.sh
         # then unplug and replug the Manus dongle
 
-  #. In the environment you build in, install ``clang-format-14``. The build enforces the format
-     check by default on Linux, and ``install_manus.sh`` does not install it:
-
-     .. code-block:: bash
-
-        sudo apt-get update
-        sudo apt-get install -y clang-format-14
-
-  #. Download the Manus SDK, then build and install the plugin and its diagnostic tool:
+  #. Download the Manus SDK and its dependencies, then build and install the plugin and its
+     diagnostic tool:
 
      .. code-block:: bash
 
