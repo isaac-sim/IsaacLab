@@ -941,7 +941,6 @@ def pre_launch_video_config(env_cfg: Any, args_cli: argparse.Namespace) -> None:
             "Video recording requires the standard torch frontend. "
             "Remove --video or switch to --frontend torch."
         )
-    # Fail before the simulation launches rather than deep inside environment creation.
     import_image_sequence_clip()
     if not env_cfg.video_recorders:
         env_cfg.video_recorders = [VideoRecorderCfg(source=args_cli.video, video_interval=2000)]

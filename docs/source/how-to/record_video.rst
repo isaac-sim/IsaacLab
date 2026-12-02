@@ -116,7 +116,7 @@ Example 1: Newton viewport
 
 .. code-block:: bash
 
-   uv run python scripts/tutorials/07_visualizers/run_video_recording.py \
+   uv run --extra video python scripts/tutorials/07_visualizers/run_video_recording.py \
        --example 1 --num_envs 4 --viz newton_rtx
 
 * Records the Newton interactive viewport using RTX
@@ -138,7 +138,7 @@ Example 2: Scene sensor, headless
 
 .. code-block:: bash
 
-   uv run python scripts/tutorials/07_visualizers/run_video_recording.py \
+   uv run --extra video python scripts/tutorials/07_visualizers/run_video_recording.py \
        --example 2 --num_envs 16
 
 .. raw:: html
@@ -172,7 +172,7 @@ Example 3: All sources simultaneously
 
 .. code-block:: bash
 
-   uv run python scripts/tutorials/07_visualizers/run_video_recording.py \
+   uv run --extra video python scripts/tutorials/07_visualizers/run_video_recording.py \
        --example 3 --num_envs 4 --viz newton_rtx
 
 Three independent clips are written to ``videos/recording_tutorial/example_3/``:

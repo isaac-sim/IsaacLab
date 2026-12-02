@@ -635,7 +635,14 @@ class LoadingScreen:
             return
         original = warnings.showwarning
 
-        def showwarning(message, category, filename, lineno, file=None, line=None):
+        def showwarning(
+            message: Warning | str,
+            category: type[Warning],
+            filename: str,
+            lineno: int,
+            file: IO[str] | None = None,
+            line: str | None = None,
+        ) -> None:
             # once the screen is closed a hook that could not be unhooked only passes warnings through
             if (
                 self._showwarning is showwarning
