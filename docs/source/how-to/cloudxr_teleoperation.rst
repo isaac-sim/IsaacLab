@@ -338,6 +338,8 @@ Prerequisites
         cd IsaacCapture
         git checkout release/1.7.x
 
+  #. Install the build tools and ``uv`` listed in the Isaac Capture `build prerequisites`_.
+
   #. On the host machine, outside any container, grant access to the Manus dongle. udev rules are
      processed by ``systemd-udevd``, which does not run inside Docker:
 
@@ -448,7 +450,8 @@ Lab's ``isaaccapture`` pin, obtain the `Haptikos Robotics API <https://github.co
 and copy its ``HaptikosCpp_API_Shared`` directory into ``src/plugins/haptikos``; the C++ API is
 required even without haptic feedback. See the
 `plugin's setup instructions <https://github.com/NVIDIA/IsaacCapture/tree/release/1.7.x/src/plugins/haptikos>`_
-for account and licensing requirements.
+for account and licensing requirements. Install the build tools and ``uv`` listed in the Isaac
+Capture `build prerequisites`_ first.
 
 .. code-block:: bash
 
@@ -613,5 +616,6 @@ In the Isaac Sim UI, set the XR panel to **System OpenXR Runtime** and click **S
 .. _`NVIDIA CloudXR`: https://developer.nvidia.com/cloudxr-sdk
 .. _`Isaac XR Teleop Sample Client`: https://github.com/isaac-sim/isaac-xr-teleop-sample-client-apple
 .. _`CloudXR Network Setup`: https://docs.nvidia.com/cloudxr-sdk/latest/requirement/network_setup.html
+.. _`build prerequisites`: https://nvidia.github.io/IsaacCapture/main/development/build_from_source/index.html#one-time-setup
 .. _`Manus plugin documentation`: https://nvidia.github.io/IsaacCapture/main/device/manus.html
 .. _`Wrist Positioning -- Controllers vs Optical Hand Tracking`: https://nvidia.github.io/IsaacCapture/main/device/manus.html#wrist-positioning-controllers-vs-optical-hand-tracking
