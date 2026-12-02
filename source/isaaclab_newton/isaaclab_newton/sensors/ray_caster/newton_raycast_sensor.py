@@ -14,8 +14,7 @@ from isaaclab.sensors.ray_caster.base_ray_caster import BaseRayCaster
 from isaaclab.utils.version import has_kit
 from isaaclab.utils.warp import ProxyArray
 
-from isaaclab_newton.physics import NewtonBuilderCfg, newton_backend
-
+from ...physics import NewtonBuilderCfg, newton_backend
 from .newton_raycast_sensor_cfg import NewtonRaycastSensorCfg
 from .newton_raycast_sensor_data import NewtonRaycastSensorData
 

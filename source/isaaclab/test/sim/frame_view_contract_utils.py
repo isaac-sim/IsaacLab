@@ -146,6 +146,26 @@ def test_world_tracks_parent_move(device, view_factory):
 
 
 @pytest.mark.parametrize("device", test_devices())
+def test_world_transforms_stay_in_place(device, view_factory):
+    """World transforms come back in one view-owned buffer, refreshed in place, and are guarded by writer scopes."""
+    bundle = view_factory(num_envs=2, device=device)
+    try:
+        first = bundle.view.get_world_transforms()
+        assert first.warp.dtype == wp.transformf and first.warp.shape == (bundle.view.count,)
+        new_parent_pos = torch.tensor([[5.0, 0.0, 0.0], [0.0, 5.0, 0.0]], device=device)
+        bundle.set_parent_pos(new_parent_pos, 2)
+        second = bundle.view.get_world_transforms()
+        assert second.warp.ptr == first.warp.ptr
+        offset = torch.tensor(CHILD_OFFSET, device=device)
+        torch.testing.assert_close(first.torch[:, :3], new_parent_pos + offset, atol=ATOL, rtol=0)
+        with bundle.view.xform_world_space_writer():
+            with pytest.raises(RuntimeError, match="get_world_transforms"):
+                bundle.view.get_world_transforms()
+    finally:
+        bundle.teardown()
+
+
+@pytest.mark.parametrize("device", test_devices())
 def test_indexed_get_returns_correct_subset(device, view_factory):
     """Indexed get (out-of-order) returns exact copies for both world and local."""
     bundle = view_factory(num_envs=5, device=device)

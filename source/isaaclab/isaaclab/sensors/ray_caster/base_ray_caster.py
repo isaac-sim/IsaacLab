@@ -172,7 +172,14 @@ class BaseRayCaster(SensorBase):
 
     def _initialize_pose_tracking(self) -> None:
         """Resolve the configured mount through the backend frame view."""
-        self._view = sim_utils.FrameView(self.cfg.prim_path, device=self._device)
+        try:
+            self._view = sim_utils.FrameView(self.cfg.prim_path, device=self._device)
+        except (RuntimeError, ValueError) as error:
+            raise RuntimeError(
+                f"{type(self).__name__} could not resolve its mount '{self.cfg.prim_path}': {error}"
+                " Ray casters spawn no prim and require an existing mount frame: set prim_path to that frame"
+                " (a rigid body, a static prim or the environment root) and place the sensor with offset."
+            ) from error
         self._offset_pos_wp = wp.zeros(self._view.count, dtype=wp.vec3f, device=self._device)
         self._offset_quat_wp = wp.full(self._view.count, wp.quatf(0.0, 0.0, 0.0, 1.0), device=self._device)
 

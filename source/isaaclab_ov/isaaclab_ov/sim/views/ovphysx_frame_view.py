@@ -325,17 +325,11 @@ class OvPhysxFrameView(BaseFrameView):
                             matches.append((group, index, matched))
         self._source_sites = []
         self._prims: list[Usd.Prim] = []
-        world_match = cloner.path.match(prim_path, plan.env_template) if plan is not None else None
-        if world_match is not None and not world_match.suffix:
-            env_ids = resolve_matching_names(
-                world_match.instance,
-                np.arange(len(plan.topology.world_prototype_layout)).astype(str),
-                raise_when_no_match=False,
-            )[0]
-            if len(env_ids):
-                source = sim_utils.find_first_matching_prim(plan.env_template.format("[^/]+"), stage=stage)
-                self._prims = [source]
-                self._source_sites = [(str(source.GetPath()), plan.env_template, source, env_ids)]
+        root_worlds = cloner.path.get_root_worlds(plan, prim_path) if plan is not None else None
+        if root_worlds is not None:
+            source = sim_utils.find_first_matching_prim(plan.env_template.format("[^/]+"), stage=stage)
+            self._prims = [source]
+            self._source_sites = [(str(source.GetPath()), plan.env_template, source, root_worlds)]
         elif matches:
             suffix = min((matched.suffix for _, _, matched in matches), key=len)
             for group, index, matched in matches:
@@ -389,7 +383,6 @@ class OvPhysxFrameView(BaseFrameView):
         identity_xform7 = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 
         self._contains_physics_frames = any(prim.HasAPI(UsdPhysics.RigidBodyAPI) for prim in self._prims)
-        self._is_body_view = all(prim.HasAPI(UsdPhysics.RigidBodyAPI) for prim in self._prims)
         sources = self._source_sites or [
             (str(prim.GetPath()), str(prim.GetPath()), prim, (-1,)) for prim in self._prims
         ]
@@ -459,11 +452,8 @@ class OvPhysxFrameView(BaseFrameView):
         self._body_count = len(body_paths)
         self._body_mapping = self._scene_data_provider.create_mapping(body_paths) if body_paths else None
         self._body_transforms = SceneDataFormat.Transform()
-        self._body_transforms.transforms = wp.empty(self._body_count, dtype=wp.transformf, device=self._device)
-        self._frame_mapping = (
-            self._scene_data_provider.create_mapping(self._synthetic_prim_paths) if self._is_body_view else None
-        )
-        self._frame_transforms = SceneDataFormat.Transform()
+        # Reads bind the shared publication; a view of static frames only reads none and keeps this empty array.
+        self._body_transforms.transforms = wp.empty(0, dtype=wp.transformf, device=self._device)
         path_to_row = {path: i for i, path in enumerate(body_paths)}
         site_bodies = [path_to_row[ap] if ap is not None else WORLD_BODY_INDEX for ap in per_prim_ancestor]
         parent_bodies = [path_to_row[pap] if pap is not None else WORLD_BODY_INDEX for pap in parent_ancestor]
@@ -478,9 +468,7 @@ class OvPhysxFrameView(BaseFrameView):
         )
 
         count = len(per_prim_ancestor)
-        self._world_transforms = ProxyArray(wp.zeros(count, dtype=wp.transformf, device=device))
-        self._pos_buf = wp.from_torch(self._world_transforms.torch[:, :3], dtype=wp.vec3f)
-        self._quat_buf = wp.from_torch(self._world_transforms.torch[:, 3:], dtype=wp.vec4f)
+        self._pos_buf, self._quat_buf = self._allocate_world_pose_buffers(count, device)
         self._local_pos_buf = wp.zeros(count, dtype=wp.vec3f, device=device)
         self._local_quat_buf = wp.zeros(count, dtype=wp.vec4f, device=device)
         self._pos_ta = ProxyArray(self._pos_buf)
@@ -597,17 +585,6 @@ class OvPhysxFrameView(BaseFrameView):
     # ------------------------------------------------------------------
     # Backend hooks
     # ------------------------------------------------------------------
-
-    def get_world_transforms(self) -> ProxyArray:
-        self._assert_no_active_writer("get_world_transforms")
-        self._require_initialized()
-        if self._is_body_view:
-            self._scene_data_provider.get_transforms(
-                self._frame_transforms, mapping=self._frame_mapping, count=self.count
-            )
-            return ProxyArray(self._frame_transforms.transforms)
-        self.get_world_poses()
-        return self._world_transforms
 
     def _get_world_poses_impl(self, indices: wp.array | None = None) -> tuple[ProxyArray, ProxyArray]:
         """Get world-space positions and orientations."""
