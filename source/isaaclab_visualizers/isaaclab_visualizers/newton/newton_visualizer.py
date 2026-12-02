@@ -665,13 +665,13 @@ class NewtonViewerGL(ViewerGL):
             tip("Length of the contact arrows")
             _, renderer.arrow_scale = imgui.slider_float("Contact Width", renderer.arrow_scale, 0.25, 5.0)
             tip("Width of the contact arrows")
-        _lidar_available = (not rtx) and self._lidar_available
+        _lidar_available = self._lidar_available  # these controls are only enabled in the OpenGL view
         self.show_lidar_hits = _imgui_optional_checkbox(
             imgui,
             "Show Lidar Hits",
             self.show_lidar_hits,
             _lidar_available,
-            "OpenGL only" if rtx else "No lidar sensors in this environment",
+            "No lidar sensors in this environment",
             "Copy and draw lidar hits",
         )
         _model = self.model
