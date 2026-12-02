@@ -613,7 +613,8 @@ def test_env_runs_the_tasks_of_a_sequence_in_turn_and_logs_their_progress():
 
 def test_progress_is_logged_over_the_episodes_that_ran():
     """Under an episode budget of one episode, the progress of each task is logged over that episode, not over every
-    world, most of which finished none. A tracked task that is never done leaves the task's progress alone."""
+    world, most of which finished none. A tracked task that is never done leaves the task's progress alone. Events are
+    recorded only on request."""
     cfg = cartpole_cfg()
     cfg.task.terminations["cart_out_of_bounds"] = None
     late = replace(stage(10**6), tracked=True)
@@ -632,6 +633,8 @@ def test_progress_is_logged_over_the_episodes_that_ran():
         assert log["Progress/task"] == 1.0 and log["Progress/late"] == 0.0
         records = env.episode_records()
         assert records["progress/late"].item() == -1 and records["progress/score"].item() == 1.0
+        with pytest.raises(RuntimeError, match="record_episode_events"):
+            env.episode_events()
     finally:
         env.close()
 
@@ -656,6 +659,7 @@ def test_repeating_tasks_record_each_time_they_were_done():
         cfg.task, ticks=on(1, repeat=True, tracked=True), cycle=replace(cycle, repeat=True, tracked=True)
     )
     cfg.episode_budget = NUM_ENVS + 1
+    cfg.record_episode_events = True
     env = MDP2RLEnv(cfg)
     try:
         env.reset()

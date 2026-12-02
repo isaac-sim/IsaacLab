@@ -764,10 +764,10 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         """Return, for each task that repeats, a row per time it was done in an episode of the budget, as columns by
         name: ``world``, ``episode`` and ``step``. Rows of completed episodes join their rows of :meth:`episode_records`
         on ``world`` and ``episode``; episodes that still run have rows but no record yet. Rows are ordered by world,
-        episode, then step. Needs a time limit, which bounds the rows. Waits for the device.
+        episode, then step. Needs ``record_episode_events``. Waits for the device.
         """
         if self._events is None:
-            raise RuntimeError("Recording the times that repeating tasks are done needs a time limit.")
+            raise RuntimeError("Set 'record_episode_events' to record the times that repeating tasks are done.")
         events = {}
         for k, path in enumerate(self._event_paths):
             rows = self._events[k, : int(self._num_events[k])].long()
@@ -805,7 +805,9 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         # A task that repeats is done at most once per step, so its rows fit the steps of the budget.
         self._event_paths = repeats
         self._events = self._num_events = None
-        if math.isfinite(self.max_episode_length):
+        if self.cfg.record_episode_events:
+            if not math.isfinite(self.max_episode_length):
+                raise ValueError("'record_episode_events' needs a time limit, which bounds the rows.")
             capacity = budget * int(self.max_episode_length)
             self._events = torch.empty(len(repeats), capacity, 3, dtype=torch.int32, device=device)
             self._num_events = torch.zeros(len(repeats), dtype=torch.int32, device=device)
