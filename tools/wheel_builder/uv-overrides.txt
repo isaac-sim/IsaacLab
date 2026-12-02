@@ -5,8 +5,8 @@ warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.20.0/warp_lang-1
 warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.20.0/warp_lang-1.20.0%2Bcu12-py3-none-win_amd64.whl ; sys_platform == 'win32'
 mujoco~=4.1.0
 mujoco-warp~=4.1.0
-newton[sim] @ git+https://github.com/newton-physics/newton.git@b5767ad39b52c1452b006c9fbed923dd5223fb0a ; extra != 'optix'
-newton[sim,optix] @ git+https://github.com/newton-physics/newton.git@b5767ad39b52c1452b006c9fbed923dd5223fb0a ; extra == 'optix'
+newton[sim] @ git+https://github.com/newton-physics/newton.git@14e63213378119beeed1b0502f8580b5bad4042f ; extra != 'optix'
+newton[sim,optix] @ git+https://github.com/newton-physics/newton.git@14e63213378119beeed1b0502f8580b5bad4042f ; extra == 'optix'
 newton-usd-schemas>=0.8.0
 usd-exchange==3.0.1
 usd-optimize~=1.3.1

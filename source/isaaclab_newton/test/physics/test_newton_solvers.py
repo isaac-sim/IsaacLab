@@ -253,7 +253,6 @@ _KAMINO_PADMM_FIELD_VALUES = [
     ("max_iterations", 13),
     ("primal_tolerance", 1.0e-5),
     ("dual_tolerance", 1.0e-5),
-    ("compl_tolerance", 1.0e-5),
     ("restart_tolerance", 0.5),
     ("rho_0", 0.5),
     ("rho_min", 1.0e-4),
@@ -299,6 +298,9 @@ def _assert_forwarded(config, field_values: list[tuple[str, object]]) -> None:
 
 def test_kamino_padmm_cfg_forwards_its_fields_and_not_isaac_lab_metadata():
     """Every tunable P-ADMM and dynamics field reaches Newton's config; Isaac Lab-only fields do not."""
+    with pytest.raises(TypeError, match="compl_tolerance"):
+        KaminoPADMMCfg(compl_tolerance=1.0e-5)
+
     solver_cfg = KaminoPADMMSolverCfg(
         sparse_jacobian=True,
         sparse_dynamics=True,

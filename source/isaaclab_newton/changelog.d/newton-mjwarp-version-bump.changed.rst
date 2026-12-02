@@ -10,3 +10,5 @@
   MuJoCo CPU simulation now requires a single-world model instead of simulating only template world 0.
 * **Breaking:** Removed ``MujocoCollisionCfg.solmix`` because MuJoCo 4.1 removed per-collider mixing weights.
   Equal-priority colliders use equal weights; use ``priority`` to prefer one collider's contact parameters.
+* **Breaking:** Removed ``KaminoPADMMCfg.compl_tolerance``. Newton's P-ADMM solver now converges
+  using only primal and dual residuals; remove the obsolete setting from task configurations.
