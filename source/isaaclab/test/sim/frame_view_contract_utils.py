@@ -146,26 +146,6 @@ def test_world_tracks_parent_move(device, view_factory):
 
 
 @pytest.mark.parametrize("device", test_devices())
-def test_world_transforms_stay_in_place(device, view_factory):
-    """World transforms come back in one view-owned buffer, refreshed in place, and are guarded by writer scopes."""
-    bundle = view_factory(num_envs=2, device=device)
-    try:
-        first = bundle.view.get_world_transforms()
-        assert first.warp.dtype == wp.transformf and first.warp.shape == (bundle.view.count,)
-        new_parent_pos = torch.tensor([[5.0, 0.0, 0.0], [0.0, 5.0, 0.0]], device=device)
-        bundle.set_parent_pos(new_parent_pos, 2)
-        second = bundle.view.get_world_transforms()
-        assert second.warp.ptr == first.warp.ptr
-        offset = torch.tensor(CHILD_OFFSET, device=device)
-        torch.testing.assert_close(first.torch[:, :3], new_parent_pos + offset, atol=ATOL, rtol=0)
-        with bundle.view.xform_world_space_writer():
-            with pytest.raises(RuntimeError, match="get_world_transforms"):
-                bundle.view.get_world_transforms()
-    finally:
-        bundle.teardown()
-
-
-@pytest.mark.parametrize("device", test_devices())
 def test_indexed_get_returns_correct_subset(device, view_factory):
     """Indexed get (out-of-order) returns exact copies for both world and local."""
     bundle = view_factory(num_envs=5, device=device)
@@ -228,21 +208,28 @@ def test_set_local_roundtrip(device, view_factory):
 def test_set_world_updates_local(device, view_factory):
     """After set_world_poses, get_local_poses reflects the new offset and the parent is unmoved.
 
-    Uses non-axis-aligned offsets to catch coordinate swap bugs.
+    Uses non-axis-aligned offsets to catch coordinate swap bugs and checks that packed poses refresh in place.
     """
     bundle = view_factory(num_envs=2, device=device)
     try:
+        transforms = bundle.view.get_world_transforms()
+        assert transforms.warp.dtype == wp.transformf and transforms.warp.shape == (bundle.view.count,)
         parent_pos = bundle.get_parent_pos(2, device)
         parent_before = parent_pos.clone()
         desired_offset = torch.tensor([[0.3, 0.7, 0.2], [0.8, 0.1, 0.6]], device=device)
         new_world = parent_pos + desired_offset
 
         with bundle.view.xform_world_space_writer() as w:
+            with pytest.raises(RuntimeError, match="get_world_transforms"):
+                bundle.view.get_world_transforms()
             w.set_poses(
                 _wp_vec3f(new_world.tolist(), device=device),
                 _wp_vec4f([[0.0, 0.0, 0.0, 1.0]] * 2, device=device),
             )
 
+        refreshed = bundle.view.get_world_transforms()
+        assert refreshed.warp.ptr == transforms.warp.ptr
+        torch.testing.assert_close(transforms.torch[:, :3], new_world, atol=ATOL, rtol=0)
         local_pos = _t(bundle.view.get_local_poses()[0])
         torch.testing.assert_close(local_pos, desired_offset, atol=ATOL, rtol=0)
         # set_world_poses must not modify the parent prim/body position
