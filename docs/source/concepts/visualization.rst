@@ -407,6 +407,11 @@ Visualizer Overview
          The Rerun visualizer is deprecated and will be removed in Isaac Lab 3.2. Use the Viser
          visualizer (``--viz viser``) instead. Creating the visualizer at launch emits a :class:`FutureWarning`.
 
+      .. note::
+
+         The Rerun viewer can show distortion in the corners of the view on some platforms, such as Windows.
+         Because Rerun is deprecated, this is a known limitation that will not be fixed.
+
       Like Viser, `Rerun <https://rerun.io/>`_ streams simulation state to a local web server, for
       remote monitoring, timeline playback, and recording to ``.rrd`` files.
 
