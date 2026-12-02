@@ -199,12 +199,11 @@ def test_version_single_source_matches_literal_pins(source_checkout_root: Path):
     assert f"{newton_spec} ; extra != 'optix'" in overrides
     assert f"{newton_spec.replace('[sim]', '[sim,optix]')} ; extra == 'optix'" in overrides
 
-    # Source and published-wheel installations must use the same published MuJoCo Warp release.
-    mjwarp = next(package for package in lock["package"] if package["name"] == "mujoco-warp")
-    assert "registry" in mjwarp["source"]
-    mjwarp_spec = f"mujoco-warp=={mjwarp['version']}"
-    assert mjwarp_spec in dependencies
-    assert mjwarp_spec in overrides
+    # Newton owns the MuJoCo Warp dependency. One override reconciles Isaac Sim's older exact pin.
+    assert any(package["name"] == "mujoco-warp" for package in newton["optional-dependencies"]["sim"])
+    assert not any(requirement.startswith("mujoco-warp") for requirement in dependencies)
+    mjwarp_overrides = [requirement for requirement in overrides if requirement.startswith("mujoco-warp")]
+    assert mjwarp_overrides == ["mujoco-warp~=4.1.0"]
 
     # The official CUDA 12 wheels keep conditional graph compilation compatible with CI drivers.
     warp_pins = {requirement for requirement in dependencies if requirement.startswith("warp-lang @ ")}

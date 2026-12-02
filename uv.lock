@@ -19,11 +19,10 @@ prerelease-mode = "allow"
 overrides = [
     { name = "fsspec", specifier = ">=2026.6.0" },
     { name = "mujoco", specifier = "~=4.1.0" },
-    { name = "mujoco-core", specifier = "~=4.1.0" },
     { name = "mujoco-usd-converter", specifier = "==0.7.0" },
-    { name = "mujoco-warp", specifier = "==4.1.0" },
-    { name = "newton", extras = ["sim"], marker = "extra != 'optix'", git = "https://github.com/newton-physics/newton.git?rev=28e273b326d48c3b3c2b2cadf42ddf79c06152d2" },
-    { name = "newton", extras = ["sim", "optix"], marker = "extra == 'optix'", git = "https://github.com/newton-physics/newton.git?rev=28e273b326d48c3b3c2b2cadf42ddf79c06152d2" },
+    { name = "mujoco-warp", specifier = "~=4.1.0" },
+    { name = "newton", extras = ["sim"], marker = "extra != 'optix'", git = "https://github.com/newton-physics/newton.git?rev=b5767ad39b52c1452b006c9fbed923dd5223fb0a" },
+    { name = "newton", extras = ["sim", "optix"], marker = "extra == 'optix'", git = "https://github.com/newton-physics/newton.git?rev=b5767ad39b52c1452b006c9fbed923dd5223fb0a" },
     { name = "newton-usd-schemas", specifier = ">=0.8.0" },
     { name = "numpy", specifier = ">=2" },
     { name = "packaging", specifier = ">=20,<27" },
@@ -1882,7 +1881,6 @@ dependencies = [
     { name = "lazy-loader" },
     { name = "matplotlib" },
     { name = "meshio" },
-    { name = "mujoco-warp" },
     { name = "newton", extra = ["sim"] },
     { name = "newton-usd-schemas" },
     { name = "numba" },
@@ -2141,10 +2139,9 @@ requires-dist = [
     { name = "matplotlib", specifier = ">=3.10.3" },
     { name = "meshio", specifier = ">=5.3.5" },
     { name = "moviepy", marker = "extra == 'video'", specifier = ">=1.0.3,<2.0.0.dev0" },
-    { name = "mujoco-warp", specifier = "==4.1.0" },
     { name = "myst-parser", marker = "extra == 'dev'" },
     { name = "newton", extras = ["optix"], marker = "extra == 'optix'" },
-    { name = "newton", extras = ["sim"], git = "https://github.com/newton-physics/newton.git?rev=28e273b326d48c3b3c2b2cadf42ddf79c06152d2" },
+    { name = "newton", extras = ["sim"], git = "https://github.com/newton-physics/newton.git?rev=b5767ad39b52c1452b006c9fbed923dd5223fb0a" },
     { name = "newton-neural", marker = "extra == 'newton-neural'", git = "https://github.com/newton-physics/newton-neural.git?rev=06da4d2a604f3dbb48127a9010c41511cdd37a32" },
     { name = "newton-usd-schemas", specifier = ">=0.8.0" },
     { name = "numba", specifier = ">=0.63.1" },
@@ -3614,7 +3611,7 @@ wheels = [
 [[package]]
 name = "newton"
 version = "1.9.0.dev0"
-source = { git = "https://github.com/newton-physics/newton.git?rev=28e273b326d48c3b3c2b2cadf42ddf79c06152d2#28e273b326d48c3b3c2b2cadf42ddf79c06152d2" }
+source = { git = "https://github.com/newton-physics/newton.git?rev=b5767ad39b52c1452b006c9fbed923dd5223fb0a#b5767ad39b52c1452b006c9fbed923dd5223fb0a" }
 dependencies = [
     { name = "warp-lang", version = "1.19.0+cu12", source = { url = "https://github.com/NVIDIA/warp/releases/download/v1.19.0/warp_lang-1.19.0%2Bcu12-py3-none-manylinux_2_28_x86_64.whl" }, marker = "platform_machine == 'x86_64' and sys_platform != 'win32'" },
     { name = "warp-lang", version = "1.19.0+cu12", source = { url = "https://github.com/NVIDIA/warp/releases/download/v1.19.0/warp_lang-1.19.0%2Bcu12-py3-none-manylinux_2_34_aarch64.whl" }, marker = "platform_machine != 'x86_64' and sys_platform != 'win32'" },

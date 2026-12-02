@@ -90,8 +90,7 @@ dependencies = [
     "gitpython>=3.1.60",  # used by RL training and experiment logging
     # ----- newton (default physics engine) -----
     # MuJoCo 4.1 support from newton-physics/newton#5750; replace once merged upstream.
-    "newton[sim] @ git+https://github.com/newton-physics/newton.git@28e273b326d48c3b3c2b2cadf42ddf79c06152d2",
-    "mujoco-warp==4.1.0",
+    "newton[sim] @ git+https://github.com/newton-physics/newton.git@b5767ad39b52c1452b006c9fbed923dd5223fb0a",
     # Import and mesh-processing packages used by Newton, including the ones that honoring
     # USD-authored ``physics:approximation`` requires. Keep these explicit instead of selecting
     # newton[importers], whose standalone USD dependency would overlap with usd-exchange.
@@ -445,11 +444,11 @@ override-dependencies = [
     "warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.19.0/warp_lang-1.19.0%2Bcu12-py3-none-manylinux_2_28_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64'",
     "warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.19.0/warp_lang-1.19.0%2Bcu12-py3-none-manylinux_2_34_aarch64.whl ; sys_platform == 'linux' and platform_machine == 'aarch64'",
     "warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.19.0/warp_lang-1.19.0%2Bcu12-py3-none-win_amd64.whl ; sys_platform == 'win32'",
+    # Isaac Sim 6.2 pins MuJoCo and MuJoCo Warp 3.12; align them with Newton 4.1.
     "mujoco~=4.1.0",
-    "mujoco-core~=4.1.0",
-    "mujoco-warp==4.1.0",
-    "newton[sim] @ git+https://github.com/newton-physics/newton.git@28e273b326d48c3b3c2b2cadf42ddf79c06152d2 ; extra != 'optix'",
-    "newton[sim,optix] @ git+https://github.com/newton-physics/newton.git@28e273b326d48c3b3c2b2cadf42ddf79c06152d2 ; extra == 'optix'",
+    "mujoco-warp~=4.1.0",
+    "newton[sim] @ git+https://github.com/newton-physics/newton.git@b5767ad39b52c1452b006c9fbed923dd5223fb0a ; extra != 'optix'",
+    "newton[sim,optix] @ git+https://github.com/newton-physics/newton.git@b5767ad39b52c1452b006c9fbed923dd5223fb0a ; extra == 'optix'",
     # Force the Newton-matched schemas over isaacsim's ==0.2.0 pin.
     "newton-usd-schemas>=0.8.0",
     # isaacsim-asset-isolated and isaacsim-robot-schema 6.2 pin usd-exchange ==2.3.0.
