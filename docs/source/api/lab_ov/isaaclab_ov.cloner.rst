@@ -129,10 +129,11 @@ CPU simulations populate all physics worlds before OVPhysX attachment and skip n
 Deferred render copies still populate any missing render-only prims at ordinal 2.
 
 On borrowed/shared physics stages, OVPhysX directly prepares registered assets, contact sensors,
-and joint-wrench sensors after native warmup and before deferred render copies. These consumers are
-therefore initialized before public ``PHYSICS_READY`` callbacks, independent of callback priority.
-This is internal runtime preparation, not a separate lifecycle event. Cameras and ordinary sensors
-retain their existing readiness subscriptions. Owned stages retain their original callback ordering.
+and joint-wrench sensors after native warmup and before deferred render copies. This internal
+runtime preparation completes before public ``PHYSICS_READY`` callbacks run. Applications continue
+to use ``PhysicsEvent.PHYSICS_READY`` with their existing callback priorities. Cameras and ordinary
+sensors retain their existing readiness subscriptions. Owned stages retain their original callback
+ordering.
 Direct planned paths keep native binding acquisition efficient, including late-created consumers on
 subsequent non-soft resets. The reserved render-copy ordinal is sealed before public callbacks run,
 so initialization and control writes cannot consume it.

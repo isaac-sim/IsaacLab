@@ -1,2 +1,2 @@
-* **Breaking:** Removed ``PhysicsManager.binding_init_event`` and ``SensorBase.initialize_event``.
-  Register asset and sensor initialization callbacks on ``PhysicsEvent.PHYSICS_READY`` instead.
+* Removed the unreleased internal binding-event plumbing from asset and sensor initialization.
+  Public ``PhysicsEvent.PHYSICS_READY`` subscriptions and callback priorities remained unchanged.

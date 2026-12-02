@@ -1,3 +1,3 @@
-* Preserved borrowed-stage asset and physics-sensor initialization before render copies and
-  public readiness callbacks through direct internal preparation, without a separate binding event
-  or changes to callback priorities. Owned-stage callback ordering remained unchanged.
+* Replaced the unreleased internal binding event with direct physics-consumer preparation on
+  borrowed stages, preserving initialization before render copies and public readiness callbacks.
+  Owned-stage callback ordering remained unchanged.
