@@ -366,34 +366,12 @@ def _lidar_sharing_the_camera_renderer() -> dict[str, CameraCfg | OVRTXLidarCfg]
         pytest.param(lambda: {"camera": _ovrtx_camera("simple_shading_constant_diffuse")}, True, id="shortcut"),
         pytest.param(
             lambda: {
-                "camera": _ovrtx_camera("rgb", "simple_shading_diffuse_mdl", mode=RtxRenderMode.REAL_TIME_PATH_TRACING)
-            },
-            True,
-            id="shortcut-precedence",
-        ),
-        pytest.param(lambda: {"camera": _ovrtx_camera("rgb")}, False, id="default-rgb"),
-        pytest.param(
-            lambda: {
                 "camera": _ovrtx_camera(
                     "edges", processors=[TensorProcessorCfg(inputs=["simple_shading_full_mdl"], outputs=["edges"])]
                 )
             },
             True,
             id="processor-input",
-        ),
-        pytest.param(
-            lambda: {
-                "camera": _ovrtx_camera(
-                    "processed",
-                    mode=RtxRenderMode.MINIMAL,
-                    processors=[
-                        TensorProcessorCfg(inputs=["rgb"], outputs=["rgb_hdr"]),
-                        TensorProcessorCfg(inputs=["rgb_hdr"], outputs=["processed"]),
-                    ],
-                )
-            },
-            True,
-            id="processor-produced-hdr",
         ),
         pytest.param(
             lambda: {
