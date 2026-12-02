@@ -649,7 +649,7 @@ def test_repeating_tasks_record_each_time_they_were_done():
     every = mdp2.Term(torch=lambda episode_length, *, step: (episode_length % 59 == step).float())
 
     def on(step: int, **flags) -> mdp2.TaskCfg:
-        """Done on the steps of an episode that are ``step`` modulo 59: of its 60 steps, the first and the last for 1."""
+        """Done on the steps of an episode that are ``step`` modulo 59: of its 60 steps, the first and last for 1."""
         at = mdp2.Quantity(every, inputs={"episode_length": mdp2.episode_length}, params={"step": step})
         return mdp2.TaskCfg(quantities={"at": at}, done=mdp2.quantities.at, **flags)
 
