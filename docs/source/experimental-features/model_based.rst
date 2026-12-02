@@ -88,7 +88,7 @@ Inputs
 * A motion file or directory of clips in CSV, NPY, or NPZ format.
 * The source frame rate and, for CSV files, the column mapping described below.
 
-The official `G1 USD <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/Robots/Unitree/G1/g1_29dof.usd>`_
+The official `G1 USD <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/Robots/Unitree/G1/g1_29dof.usd>`_
 is configured by ``Isaac-Motion-Tracking-G1`` and downloaded automatically.
 The task selects ``Physics=SimplifiedPhysX`` and ``left_hand=right_hand=None``.
 
@@ -191,7 +191,7 @@ A mismatched full-body NPZ frame rate raises
 
 Published examples are available for both NPZ layouts:
 
-* `hiphop.npz <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/PretrainedCheckpoints/model_based/assets/hiphop.npz>`_
+* `hiphop.npz <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/PretrainedCheckpoints/model_based/assets/hiphop.npz>`_
   contains root/joint arrays.
 * `g1_run.npz <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/Motions/G1/v1/g1_run.npz>`_
   contains full-body arrays. Pass the file path or URL directly to
@@ -325,15 +325,15 @@ Pretrained dance sample
 
 The pretrained dance sample uses the BONES-SEED
 ``dance_hiphop_box_step_R_fast_001__A318_M`` motion. Download the
-`checkpoint <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/PretrainedCheckpoints/rsl_rl/Isaac-Motion-Tracking-GenCoord-G1_newtonmjwarp_none_model_based.pt>`_,
-`hiphop.npz reference <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/PretrainedCheckpoints/model_based/assets/hiphop.npz>`_
+`checkpoint <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/PretrainedCheckpoints/rsl_rl/Isaac-Motion-Tracking-GenCoord-G1_newtonmjwarp_none_model_based.pt>`_,
+`hiphop.npz reference <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/PretrainedCheckpoints/model_based/assets/hiphop.npz>`_
 and the G1 USD linked above, or pass their URLs directly as shown below. This sample
 requires the ``model_based.pt`` checkpoint; the PPO motion-tracking checkpoint is
 not interchangeable with it.
 
 .. code-block:: bash
 
-   ISAACLAB_ASSET_URL="https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab"
+   ISAACLAB_ASSET_URL="https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab"
    G1_USD_URL="${ISAACLAB_ASSET_URL}/Robots/Unitree/G1/g1_29dof.usd"
    HIPHOP_URL="${ISAACLAB_ASSET_URL}/PretrainedCheckpoints/model_based/assets/hiphop.npz"
    DANCE_CHECKPOINT_URL="${ISAACLAB_ASSET_URL}/PretrainedCheckpoints/rsl_rl/Isaac-Motion-Tracking-GenCoord-G1_newtonmjwarp_none_model_based.pt"
