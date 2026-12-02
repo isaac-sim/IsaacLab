@@ -61,6 +61,7 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
         self._hdf5_file_stream = None
         self._hdf5_data_group = None
         self._demo_count = 0
+        self._next_demo_id = 0
         self._env_args = {}
 
     def open(self, file_path: str, mode: str = "r"):
@@ -70,6 +71,7 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
         self._hdf5_file_stream = _open_non_inheritable(file_path, mode)
         self._hdf5_data_group = self._hdf5_file_stream["data"]
         self._demo_count = len(self._hdf5_data_group)
+        self._next_demo_id = self._demo_count
 
     def create(self, file_path: str, env_name: str | None = None):
         """Create a new dataset file."""
@@ -89,6 +91,7 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
         self._hdf5_data_group = self._hdf5_file_stream.create_group("data")
         self._hdf5_data_group.attrs["total"] = 0
         self._demo_count = 0
+        self._next_demo_id = 0
 
         # set environment arguments
         # the environment type (we use gym environment type) is set to be compatible with robomimic
@@ -221,7 +224,7 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
 
         Args:
             episode: The episode data to add.
-            demo_id: Custom index for the episode. If None, uses default index.
+            demo_id: Custom index for the episode. If None, uses the next available automatic index.
             dataset_compression: Whether to gzip-compress the stored datasets at compression level 2.
                 Defaults to True. If False, datasets are written without compression.
         """
@@ -229,7 +232,13 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
         if episode.is_empty():
             return
 
-        episode_group_name = f"demo_{self._demo_count if demo_id is None else demo_id}"
+        if demo_id is None:
+            next_demo_id = self._next_demo_id
+            while f"demo_{next_demo_id}" in self._hdf5_data_group:
+                next_demo_id += 1
+            episode_group_name = f"demo_{next_demo_id}"
+        else:
+            episode_group_name = f"demo_{demo_id}"
         if episode_group_name in self._hdf5_data_group:
             raise ValueError(f"Episode group '{episode_group_name}' already exists in the dataset")
         h5_episode_group = self._hdf5_data_group.create_group(episode_group_name)
@@ -257,9 +266,9 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
             create_dataset_helper(h5_episode_group, key, value)
 
         self._hdf5_data_group.attrs["total"] += h5_episode_group.attrs["num_samples"]
-        # custom demo ids do not advance the default naming sequence
+        self._demo_count += 1
         if demo_id is None:
-            self._demo_count += 1
+            self._next_demo_id = next_demo_id + 1
 
     def flush(self):
         """Flush the episode data to disk."""

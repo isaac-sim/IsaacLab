@@ -5,6 +5,7 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import h5py
 import pytest
@@ -14,6 +15,37 @@ from isaaclab.test.utils import test_devices
 from isaaclab.utils.datasets import EpisodeData, HDF5DatasetFileHandler
 
 pytestmark = [pytest.mark.unit, pytest.mark.windows_ci]
+
+
+@pytest.mark.kitless
+def test_append_uses_free_demo_ids_after_custom_write(tmp_path: Path) -> None:
+    """Append an episode to a reopened file whose default ID is already taken."""
+    path = str(tmp_path / "mixed_ids.hdf5")
+    handler = HDF5DatasetFileHandler()
+    episode = EpisodeData()
+    episode.data = {"actions": torch.tensor([[2.0]])}
+    try:
+        handler.create(path)
+        handler.write_episode(episode, demo_id=2)
+        episode.data = {"actions": torch.tensor([[0.0]])}
+        handler.write_episode(episode)
+        count_before_reopen = handler.get_num_episodes()
+        handler.close()
+
+        handler.open(path, mode="r+")
+        episode.data = {"actions": torch.tensor([[3.0]])}
+        handler.write_episode(episode)
+
+        assert count_before_reopen == 2
+        assert handler.get_num_episodes() == 3
+        assert set(handler.get_episode_names()) == {"demo_0", "demo_2", "demo_3"}
+        original = handler.load_episode("demo_2", device="cpu")
+        assert original is not None
+        torch.testing.assert_close(original.data["actions"], torch.tensor([[2.0]]))
+        with pytest.raises(ValueError, match="demo_2.*already exists"):
+            handler.write_episode(episode, demo_id=2)
+    finally:
+        handler.close()
 
 
 def test_create_dataset_file(tmp_path, monkeypatch):
