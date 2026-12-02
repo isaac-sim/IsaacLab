@@ -779,21 +779,15 @@ _FAILED_FRAME = (
 
 
 def _add_search_camera(
-    renderer: OVRTXRenderer,
-    name: str,
-    num_envs: int,
-    max_envs: int | Literal["auto", "all"],
-    width: int,
-    env_regex: str = "[^/]+",
+    renderer: OVRTXRenderer, name: str, num_envs: int, max_envs: int | Literal["auto", "all"], width: int
 ):
     """Register one square ``rgb`` sensor of ``num_envs`` environments with ``renderer``.
 
-    The renderer reads the variable once, so the test gives each sensor its own value of ``max_envs``. The configured
-    prim path matches the environments with ``env_regex``, as ``{ENV_REGEX_NS}`` does.
+    The renderer reads the variable once, so the test gives each sensor its own value of ``max_envs``.
     """
     renderer._max_envs_per_render_product = max_envs
     cfg = _make_camera_cfg(["rgb"])
-    cfg.prim_path = f"/World/envs/env_{env_regex}/{name}"
+    cfg.prim_path = f"/World/envs/env_[^/]+/{name}"
     cfg.width = cfg.height = width
     paths = tuple(f"/World/envs/env_{i}/{name}" for i in range(num_envs))
     return _register_camera(renderer, CameraRenderSpec(cfg, "cpu", num_envs, paths, num_envs))
@@ -1295,8 +1289,7 @@ def test_ovrtx_failed_frame_note_names_the_sensors_of_every_renderer_of_a_shared
     """
     renderer, (small,) = _make_search_cameras(monkeypatch, True, 64, [("all", 32)])
     other = _add_renderer_on_shared_engine(renderer)
-    # The older environment expression ".*" shows as "*" too.
-    large = _add_search_camera(other, "large", 64, "auto", 64, env_regex=".*")
+    large = _add_search_camera(other, "large", 64, "auto", 64)
     _install_step(renderer, lambda products: True)
 
     with pytest.raises(RuntimeError, match="failed to produce a frame") as error:

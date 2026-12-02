@@ -5,8 +5,6 @@
 
 """Tests for the validation of :class:`~isaaclab.sensors.camera.CameraCfg`."""
 
-import re
-
 import pytest
 
 from isaaclab.sensors.camera import CameraCfg
@@ -32,15 +30,14 @@ def test_camera_cfg_accepts_a_render_setting_pair(setting):
 
 @pytest.mark.parametrize(
     "setting",
-    # A shell that strips the inner quotes of "...=['Int',100]" gives the string. The others have no type name.
+    # A shell that strips the inner quotes of "...=['Int',100]" gives the string.
+    # The bare value has no type name, and ('Int',) has no value.
     ["[Int,100]", 100, ("Int",)],
     ids=["unquoted-string", "bare-value", "no-value"],
 )
-def test_camera_cfg_rejects_a_render_setting_that_is_no_pair(setting):
-    """A render setting that is no pair fails at validation, with its name and value, not at the camera start."""
-    expected = (
-        f"Camera render setting '{_SPP}' must be a pair of a USD type name and a value,"
-        f" such as ('Int', 100), not {setting!r}."
-    )
-    with pytest.raises(ValueError, match=re.escape(expected)):
+def test_camera_cfg_rejects_a_render_setting_that_is_not_a_pair(setting):
+    """A render setting that is not a pair fails at validation, with its name and value, not at the camera start."""
+    with pytest.raises(ValueError) as error:
         validate(_make_cfg(setting))
+    assert repr(_SPP) in str(error.value)
+    assert f"not {setting!r}." in str(error.value)

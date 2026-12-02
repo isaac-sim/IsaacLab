@@ -287,8 +287,9 @@ class CameraCfg(SensorBaseCfg):
                 raise ValueError(
                     f"Camera render setting {name!r} must be a pair of a USD type name and a value,"
                     f" such as ('Int', 100), not {setting!r}."
-                    " On the command line, put double quotes around the override and single quotes around the type"
-                    f" name, such as \"...{name}=['Int',100]\"."
+                    " On the command line,"
+                    " put double quotes around the override and single quotes around the type name,"
+                    f" such as \"...{name}=['Int',100]\"."
                 )
         for processor_cfg in self.tensor_processors:
             # Import strings become callable lazily; any other string fails only at the first capture.
