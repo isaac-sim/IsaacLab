@@ -46,7 +46,7 @@ def test_carb_env_shim_installer_copies_shim_and_preserves_preloads(tmp_path: Pa
 
 @pytest.mark.parametrize("dockerfile_name", ["Dockerfile.base", "Dockerfile.kitless", "Dockerfile.curobo"])
 def test_dependency_cache_hash_tracks_docker_helpers_copied_into_the_image(dockerfile_name: str):
-    """Every ``docker/`` helper a Dockerfile COPYs must invalidate the dependency image cache."""
+    """Every ``docker/`` helper a Dockerfile copies must invalidate the dependency image cache."""
     dockerfile_text = (DOCKER_DIR / dockerfile_name).read_text(encoding="utf-8")
     copied = set(re.findall(r"^COPY\s+(docker/\S+)\s", dockerfile_text, re.MULTILINE))
     assert copied, f"{dockerfile_name} copies no docker/ helpers; update this test"

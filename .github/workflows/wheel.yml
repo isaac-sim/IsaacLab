@@ -32,14 +32,16 @@ jobs:
 
     steps:
       # Unconditionally triggered so the required check always reports; the build runs only for wheel inputs.
+      # The sparse checkout goes in a subdirectory: its partial-clone config would break the LFS checkout below.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
         with:
+          path: .detect-changes
           sparse-checkout: .github/actions/detect-changes
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Detect wheel-relevant changes
         id: changes
-        uses: ./.github/actions/detect-changes
+        uses: ./.detect-changes/.github/actions/detect-changes
         with:
           triggered-jobs-pr: Build Wheel
           patterns: |
