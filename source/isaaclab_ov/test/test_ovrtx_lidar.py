@@ -236,6 +236,86 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
 @pytest.mark.rendering
 @pytest.mark.ov
 @pytest.mark.skipif(not wp.is_cuda_available(), reason="Tiled lidar capture requires CUDA.")
+def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monkeypatch):
+    """Reads of a camera and two lidars on one engine, in any order, step its clock once per physics step."""
+    import ovrtx
+    from isaaclab_ov.physics import OvPhysxCfg
+
+    import isaaclab.sim as sim_utils
+    from isaaclab.assets import RigidObjectCfg
+    from isaaclab.scene import InteractiveSceneCfg
+    from isaaclab.sensors import CameraCfg
+    from isaaclab.utils import configclass, instantiate, replace
+
+    steps = []
+    native_step = ovrtx.Renderer.step
+
+    def record(self, **kwargs):
+        steps.append((kwargs["delta_time"], frozenset(kwargs["render_products"])))
+        return native_step(self, **kwargs)
+
+    monkeypatch.setattr(ovrtx.Renderer, "step", record)
+
+    @configclass
+    class SceneCfg(InteractiveSceneCfg):
+        target = RigidObjectCfg(
+            prim_path="{ENV_REGEX_NS}/Target",
+            spawn=sim_utils.CuboidCfg(
+                size=(4.0, 4.0, 1.0),
+                rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),
+                collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+                mass_props=sim_utils.MassCfg(mass=1.0),
+            ),
+        )
+        lidar = _lidar_cfg(
+            prim_path="{ENV_REGEX_NS}/Lidar",
+            scan_type="solidState",
+            azimuth_deg=[-8.0, 12.0],
+            elevation_deg=[-5.0, 10.0],
+            fire_time_ns=[0, 0],
+            channel_id=[0, 1],
+            offset=OVRTXLidarCfg.OffsetCfg(pos=(0.2, 0.1, 3.0), rot=(0.0, 0.0, 0.5, math.sqrt(0.75))),
+        )
+        other_lidar = replace(lidar, prim_path="{ENV_REGEX_NS}/OtherLidar")
+        # The lidars' renderer settings, so the camera renders on their engine.
+        camera = CameraCfg(
+            prim_path="{ENV_REGEX_NS}/Camera",
+            height=16,
+            width=16,
+            data_types=["rgb"],
+            spawn=sim_utils.PinholeCameraCfg(clipping_range=(0.1, 20.0)),
+            offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 6.0), rot=(0.0, 0.0, 0.0, 1.0), convention="opengl"),
+            renderer_cfg=lidar.renderer_cfg,
+        )
+
+    with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=OvPhysxCfg())) as sim:
+        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0))
+        sim.register_interactive_scene(scene)
+        sim.reset()
+        camera, lidars = scene["camera"], (scene["lidar"], scene["other_lidar"])
+        assert camera._renderer.backend is lidars[0]._renderer.backend is lidars[1]._renderer.backend
+        dt = sim.get_physics_dt()
+        orders = [(camera, *lidars), (lidars[1], camera, lidars[0]), (*lidars, camera)]
+        for order in orders:
+            sim.step()
+            scene.update(dt)
+            for sensor in order:
+                sensor.data
+            for lidar in lidars:
+                assert lidar.data.valid.torch.all()
+
+        timed = [(delta, products) for delta, products in steps if delta > 0.0]
+        assert [delta for delta, _ in timed] == pytest.approx([dt] * len(orders))
+        assert sum(delta for delta, _ in steps) == pytest.approx(len(orders) * dt)
+        expected = {lidar._render_data.render_product_path for lidar in lidars}
+        expected.update(camera._render_data.render_product_paths)
+        assert all(products == expected for _, products in steps)
+
+
+@pytest.mark.integration
+@pytest.mark.rendering
+@pytest.mark.ov
+@pytest.mark.skipif(not wp.is_cuda_available(), reason="Tiled lidar capture requires CUDA.")
 def test_referenced_lidar_follows_authored_mount():
     """A referenced lidar scans from its translated and tilted mount as the parent moves."""
     from isaaclab_ov.physics import OvPhysxCfg
@@ -361,7 +441,6 @@ def test_lidar_capture(update_period, instant_lidar, frame_rate):
         lidar = scene["lidar"]
         numerator, denominator = frame_rate
         scan_period = denominator / numerator
-        sample_dt = update_period if update_period > 0.0 else dt
         lidar_time = 0.0
         since_capture = 0.0
         closed_scan = False
@@ -375,7 +454,8 @@ def test_lidar_capture(update_period, instant_lidar, frame_rate):
             # Reset leaves the sensor unsampled, so the first positive step always captures.
             if lidar_time == 0.0 or since_capture >= update_period - 1e-6:
                 previous = lidar_time
-                lidar_time += sample_dt
+                # The engine clock follows physics, so a capture scans up to the current physics time.
+                lidar_time = (step + 1) * dt
                 since_capture = 0.0
                 closed_scan = instant_lidar or math.floor((lidar_time + 1e-9) / scan_period) > math.floor(
                     (previous + 1e-9) / scan_period
