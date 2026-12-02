@@ -35,7 +35,7 @@ SPRI is Louis Timbal-Duclaux's writing method (Situation, Problème, Résolution
    The ask always appears in the opening, inside Resolution or right after it, even if Information details it again.
 4. Pick the shape by length:
    - **Short message** (comment, chat, email, status update): four short paragraphs or sentences, S then P then R then I, no headings. The first sentence is the Situation. When the reader needs the point before opening the message, put the Resolution or the ask in the subject line.
-   - **Document** (issue, PR description, design note): a title that states the Resolution or the ask; an opening called "In 30 seconds" with one short paragraph or bullet for each of S, P, R, I; then one section per part, each opening with its own two-to-four-sentence SPRI before its details. Name sections by what they carry ("Why the reset drifts", "What we need from you") rather than by the bare labels. Long evidence (tables, logs, measurements) goes in Information or behind a link.
+   - **Document** (issue, PR description, design note): a title that states the Resolution or the ask; an opening called "In 30 seconds" with one bullet for each of S, P, R, I, each a single plain sentence of about 20 words, with no code names, numbers, or parentheses unless the reader cannot follow without them; then one section per part, each opening with its own two-to-four-sentence SPRI before its details. Name sections by what they carry ("Why the reset drifts", "What we need from you") rather than by the bare labels. Long evidence (tables, logs, measurements) goes in Information or behind a link.
 5. When a template applies (the [PR template](../../../.github/PULL_REQUEST_TEMPLATE.md), an issue template), keep its fields and put the 30-second SPRI in its summary or description field.
 
 See [examples](examples.md) for a short message and the opening of an issue written from the same notes.
@@ -45,6 +45,7 @@ See [examples](examples.md) for a short message and the opening of an issue writ
 Before sending, check:
 
 - Read only the first four sentences, or the "In 30 seconds" block. They state the situation, the problem, the answer, and the ask.
+- Each "In 30 seconds" bullet is one sentence a reader takes in at a glance. Detail that makes a bullet long moves to the sections below.
 - The first sentence is something the reader already accepts, not a headline of the problem and not the start of a chronology.
 - The Problem says what it costs the reader or their users.
 - Every number, date, owner, and `file:line` traces to the source facts or to a check you ran.
@@ -57,6 +58,7 @@ Common mistakes:
 | Opening with what happened, in order | Start from the shared Situation; history goes in Information, if at all. |
 | Situation uses internal names or a claim the reader could debate | Rewrite it in the reader's terms; move anything debatable to Problem. |
 | Resolution hedged or split across paragraphs | One direct answer; open questions go in Information. |
+| A 30-second opening packed with names, figures, and clauses | One plain sentence per part; the details go in the sections. |
 | The ask only at the end | Put it in the opening, then detail it in Information. |
 | A made-up deadline, owner, or figure so the opening looks complete | State that it is missing, or ask the user. |
 

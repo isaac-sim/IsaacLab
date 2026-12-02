@@ -16,9 +16,9 @@ The first sentence is the Situation. The ask is bold and sits in the opening, no
 >
 > **In 30 seconds**
 >
-> - The engine's `State` has no time field, so each library built on it keeps its own clock and resets it its own way.
-> - A float32 clock drifts on long runs: one downstream library was 0.4 s off after 3 hours, which fired scheduled disturbances late and desynchronized worlds reset at different times. Each wrapper fixing this alone gives several clocks that disagree.
-> - Proposal: `State.world_time`, float64, one value per world, reset by the engine with the world. One open question: does the engine or the caller advance it?
-> - We need a yes or no, and engine or caller, before the Dec 15 branch cut. We can send the minimal PR.
+> - Every library built on the engine keeps its own simulation clock, because the engine has none.
+> - These clocks drift on long runs and disagree with each other, so timed events fire late.
+> - We propose one high-precision clock per world, kept and reset by the engine.
+> - We need your yes or no, and who advances the clock, before the Dec 15 branch cut.
 
-The sections that follow ("Why a float32 clock drifts", "The proposal", "What we need from you") each open with a two-to-four-sentence SPRI before their details.
+The figures (0.4 s after 3 hours) and the field name go in the sections that follow: "Why a float32 clock drifts", "The proposal", and "What we need from you". Each opens with a two-to-four-sentence SPRI before its details.
