@@ -1,2 +1,2 @@
-* Initialize OVPhysX joint-wrench bindings before shared OVStage rendering copies are created,
-  reducing camera-task startup overhead.
+* Fixed shared-OVStage joint-wrench startup scaling by resolving native articulation selections
+  from clone-plan paths without a separate binding initialization event.

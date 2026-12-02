@@ -157,7 +157,7 @@ def test_data_before_init_is_none():
 
 @pytest.mark.parametrize("device,shared", [("cuda:0", True), ("cpu", False)])
 def test_initialization_and_shapes(sim, device, shared):
-    """Binding-ready consumers can use the initialized sensor before rendering copies."""
+    """Shared wrench state precedes public callbacks while owned priorities stay unchanged."""
     scene = InteractiveScene(_SingleJointSceneCfg(num_envs=2))
     robot: Articulation = scene["robot"]
     sensor: JointWrenchSensor = scene["wrench"]
@@ -166,11 +166,14 @@ def test_initialization_and_shapes(sim, device, shared):
 
         sim.get_or_create_backend(OvstageBackendCfg(populate_physics=True, defer_render_copies=True))
     ready = []
+    from isaaclab.physics import PhysicsEvent
+
     sim.backend_manager.register_callback(
-        lambda _: ready.append(sensor.is_initialized), sim.backend_manager.binding_init_event, order=100
+        lambda _: ready.append(sensor.is_initialized), PhysicsEvent.PHYSICS_READY, order=-1000
     )
     sim.reset()
-    assert ready == [True]
+    assert ready == [shared]
+    assert sensor.is_initialized
     sim.step()
     scene.update(sim.get_physics_dt())
 
