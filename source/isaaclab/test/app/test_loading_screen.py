@@ -7,13 +7,14 @@
 
 import builtins
 import errno
+import logging
 import os
 import select
 import subprocess
 import sys
 import textwrap
 import time
-from io import StringIO
+from io import BytesIO, StringIO, TextIOWrapper
 from unittest.mock import Mock
 
 import pytest
@@ -22,6 +23,8 @@ from rich.console import Console, RenderableType
 from rich.text import Text
 
 from isaaclab.app import loading_screen
+
+pytestmark = pytest.mark.kitless
 
 _ALT_SCREEN_ON = "\x1b[?1049h"
 _ALT_SCREEN_OFF = "\x1b[?1049l"
@@ -41,6 +44,32 @@ def _render(display: RenderableType, width: int, color_system=None) -> str:
         file=stream, width=width, color_system=color_system, force_terminal=color_system is not None, no_color=False
     ).print(display)
     return stream.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("encoding", "columns", "drawn", "expected"),
+    [
+        ("cp932", 80, None, ("Isaac Lab ? train", "台車?")),
+        ("utf-8", 130, 0, ("Isaac Lab · train", "台車🙂", "██")),
+        ("cp1252", 100, -1, ("Isaac Lab · train", "???", "???????????????")),
+        ("cp1252", 130, 0, ("Isaac Lab · train", "???", "???????")),
+    ],
+)
+def test_redirected_summary_preserves_encodable_text(monkeypatch, encoding, columns, drawn, expected):
+    with TextIOWrapper(BytesIO(), encoding=encoding, errors="strict") as stream, monkeypatch.context() as patch:
+        patch.setattr(sys, "stdout", stream)
+        patch.setenv("COLUMNS", str(columns))
+        patch.setattr(loading_screen.random, "choice", lambda options: options[drawn])
+        screen = loading_screen.LoadingScreen(1, enabled=False, logo=drawn is not None)
+
+        screen.summary("Isaac Lab · train", {"Task": "Isaac-Cartpole", "Description": "台車🙂"})
+
+        output = Text.from_ansi(stream.buffer.getvalue().decode(encoding)).plain
+        for text in expected:
+            assert text in output
+        assert "Isaac-Cartpole" in output
+        assert stream.encoding == encoding
+        assert stream.errors == "strict"
 
 
 @pytest.mark.parametrize(
@@ -243,20 +272,36 @@ def test_shutdown_restores_output_when_live_rendering_fails(monkeypatch: pytest.
     assert builtins.input is original_input
 
 
-def test_redirect_uses_stream_swapping_on_platforms_without_descriptor_redirection(monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.kitless
+def test_redirect_uses_stream_swapping_on_platforms_without_descriptor_redirection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     original_stdout = _OpenStringIO()
     original_stderr = _OpenStringIO()
     monkeypatch.setattr(loading_screen.sys, "platform", "win32")
     monkeypatch.setattr(loading_screen.sys, "stdout", original_stdout)
     monkeypatch.setattr(loading_screen.sys, "stderr", original_stderr)
+    logger = logging.getLogger("isaaclab.test_loading_screen")
     screen = loading_screen.LoadingScreen(1, enabled=True)
 
     screen._redirect()
     print("hidden output")
+    # handlers created during startup bind the spool in place of the console streams
+    out_handler = logging.StreamHandler(loading_screen.sys.stdout)
+    err_handler = logging.StreamHandler(loading_screen.sys.stderr)
+    logger.addHandler(out_handler)
+    logger.addHandler(err_handler)
     assert screen._saved_fds is None
     assert screen._saved_streams == (original_stdout, original_stderr)
 
-    assert screen._restore() == "hidden output\n"
+    try:
+        assert screen._restore() == "hidden output\n"
+        logger.warning("after startup")
+    finally:
+        logger.removeHandler(out_handler)
+        logger.removeHandler(err_handler)
     assert screen._console is original_stdout
     assert loading_screen.sys.stdout is original_stdout
     assert loading_screen.sys.stderr is original_stderr
+    assert original_stdout.getvalue() == "after startup\n"
+    assert original_stderr.getvalue() == "after startup\n"

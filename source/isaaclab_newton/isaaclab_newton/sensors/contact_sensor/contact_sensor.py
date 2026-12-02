@@ -502,7 +502,7 @@ class ContactSensor(BaseContactSensor):
         # Update history and air/contact time tracking
         wp.launch(
             update_contact_sensor_kernel,
-            dim=(self._num_envs, self._num_sensors),
+            dim=(self._num_envs, self._num_sensors, max(self._num_filter_objects, 1)),
             inputs=[
                 self._history_length,
                 self._num_filter_objects,
