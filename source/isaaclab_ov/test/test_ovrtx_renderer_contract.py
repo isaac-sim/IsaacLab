@@ -418,7 +418,7 @@ def test_minimal_only_engine_accepts_only_late_minimal_cameras(monkeypatch):
     lidar = OVRTXLidarCfg(
         prim_path="/World/envs/env_0/Lidar", azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
     )
-    with pytest.raises(ValueError, match="was added after OVRTX started with only Minimal"):
+    with pytest.raises(ValueError, match="was created after OVRTX started with only Minimal"):
         renderer.create_lidar_render_data(lidar, [lidar.prim_path], 1)
     OVRTXRendererCfg.apply_render_mode(cfg, RtxRenderMode.MINIMAL)
     assert renderer.create_render_data(CameraRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths

@@ -200,8 +200,7 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
             routing.setdefault(OvstageReplicateContext, set()).update(routing.pop(OvrtxReplicateContext, ()))
             sim.clone_contexts.pop(OvrtxReplicateContext, None)
 
-        # Native render-mode availability is process-wide, so every engine receives one decision, and
-        # renderers registered after startup keep the availability of the running engines.
+        # Render-mode availability is process-wide; later renderers keep the running engines' availability.
         minimal_only = (
             initialized.backend.cfg.minimal_only
             if initialized is not None

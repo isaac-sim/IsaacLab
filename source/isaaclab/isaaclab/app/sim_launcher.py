@@ -212,12 +212,11 @@ def _declare_viewer_camera(
 
 
 def _renders_minimal(camera: CameraCfg) -> bool:
-    """Return whether a camera's render settings, outputs, and processor inputs resolve to RTX Minimal."""
+    """Return whether a camera's render settings and renderer inputs resolve to RTX Minimal."""
     try:
         mode, _ = _resolve_rtx_render_mode(camera.render_settings, _render_data_types(camera))
     except ValueError:
-        # Camera creation may still drop a processor whose input Minimal cannot render, such as PPISP when the
-        # camera has no PPISP attributes, and it reports any conflict that remains.
+        # Camera creation may still drop the conflicting processor, such as PPISP without camera attributes.
         return False
     return mode == _RtxRenderMode.MINIMAL
 
@@ -225,17 +224,7 @@ def _renders_minimal(camera: CameraCfg) -> bool:
 def _ovrtx_minimal_only(
     configs: tuple[Any, ...], scene_cfg: InteractiveSceneCfg | None, viewers: list[VisualizerCfg]
 ) -> bool:
-    """Return whether OVRTX can start with only RTX Minimal available.
-
-    OVRTX fixes its available render modes when its first native renderer starts. Every configuration that uses
-    the OVRTX runtime must therefore be a renderer of declared cameras, only cameras may render with it, and every
-    such camera must render in Minimal mode, counting viewer cameras and the renderer inputs of tensor processors.
-
-    Args:
-        configs: Resolved runtime configurations, including declared viewer cameras.
-        scene_cfg: Scene declaring viewer cameras, or None when the configuration has no scene.
-        viewers: Selected visualizers.
-    """
+    """Return whether every OVRTX consumer is a declared camera that renders in Minimal, including viewer cameras."""
     sensors = [
         node
         for node in configs
@@ -249,11 +238,11 @@ def _ovrtx_minimal_only(
     ]
     return (
         bool(sensors)
-        # A lidar keeps every mode available, including when it shares a camera's renderer configuration.
+        # A lidar keeps every mode, including when it shares a camera's renderer configuration.
         and all(isinstance(sensor, CameraCfg) for sensor in sensors)
         and all(any(sensor.renderer_cfg is consumer for sensor in sensors) for consumer in consumers)
         and all(_renders_minimal(camera) for camera in sensors)
-        # Without a scene, a requested viewer camera cannot be declared and may be created after startup.
+        # Without a scene, a requested viewer camera cannot be declared before startup.
         and not (scene_cfg is None and any(_wants_rtx_viewer_camera(viewer) for viewer in viewers))
     )
 

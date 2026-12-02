@@ -848,9 +848,8 @@ class OVRTXRenderer(BaseRenderer):
         prim_path = cfg.prim_path
         if self.backend.cfg.minimal_only:
             raise ValueError(
-                f"OVRTX lidar {prim_path!r} was added after OVRTX started with only Minimal rendering. Lidars declared"
-                " in the configuration passed to launch_simulation() keep every OVRTX mode available; declare this"
-                " lidar there."
+                f"OVRTX lidar {prim_path!r} was created after OVRTX started with only Minimal rendering. Declare it in"
+                " the configuration passed to launch_simulation()."
             )
         if not lidar_paths:
             raise RuntimeError(f"OVRTX lidar '{prim_path}' expected {num_envs} prims in environment order, found 0.")
@@ -1137,14 +1136,13 @@ class OVRTXRenderer(BaseRenderer):
         """Register the render products and bindings of a camera sensor in the prepared scene."""
         if str(wp.get_device(spec.device)) != self._device:
             raise ValueError("Cameras sharing an OVRTX renderer must use the simulation device.")
-        # A render product that requests a disabled mode would otherwise render in Minimal without an error.
+        # OVRTX would otherwise render the product in Minimal, warning only in its native log.
         if self.backend.cfg.minimal_only and (
             _resolve_rtx_render_mode(spec.cfg.render_settings, spec.cfg.data_types)[0] != RtxRenderMode.MINIMAL
         ):
             raise ValueError(
                 f"Camera {spec.cfg.prim_path!r} needs real-time path tracing, but OVRTX started with only Minimal"
-                " rendering because every OVRTX camera declared at launch rendered in Minimal mode. Declare this"
-                " camera in the configuration passed to launch_simulation() so OVRTX starts with every mode."
+                " rendering. Declare it in the configuration passed to launch_simulation()."
             )
         camera_paths = list(spec.camera_prim_paths)
         env_partitions = {Sdf.Path(path): f"env_{i}" for i, path in enumerate(self.scene.clone_env_paths)}
