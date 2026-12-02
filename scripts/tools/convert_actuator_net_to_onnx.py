@@ -37,19 +37,15 @@ NAMES = {
 }
 
 
-def sample_inputs(kind: str, batch: int):
-    """Return a function that builds zero inputs of ``batch`` rows for a loaded TorchScript network."""
-
-    def build(module: torch.jit.ScriptModule) -> tuple:
-        if kind == "lstm":
-            weights = module.lstm.state_dict()
-            state = torch.zeros(len(weights) // 4, batch, weights["weight_hh_l0"].shape[1])
-            return torch.zeros(batch, 1, 2), (state, state)
-        # the first weight matrix is the first layer's, whose columns are the input features
-        num_features = next(value for value in module.state_dict().values() if value.ndim == 2).shape[1]
-        return (torch.zeros(batch, num_features),)
-
-    return build
+def sample_inputs(kind: str, module: torch.jit.ScriptModule, batch: int) -> tuple:
+    """Zero inputs of ``batch`` rows for the TorchScript network."""
+    if kind == "lstm":
+        weights = module.lstm.state_dict()
+        state = torch.zeros(len(weights) // 4, batch, weights["weight_hh_l0"].shape[1])
+        return torch.zeros(batch, 1, 2), (state, state)
+    # the first weight matrix is the first layer's, whose columns are the input features
+    num_features = next(value for value in module.state_dict().values() if value.ndim == 2).shape[1]
+    return (torch.zeros(batch, num_features),)
 
 
 def main():
@@ -61,10 +57,10 @@ def main():
 
     input_names, output_names = NAMES[args.kind]
     batch_axes = {name: {1 if name[0] in "hc" else 0: "batch"} for name in input_names + output_names}
+    module = torch.jit.load(read_file(args.checkpoint), map_location="cpu").eval()
     model = export_torchscript_to_onnx(
-        args.checkpoint,
-        sample_inputs(args.kind, batch=2),
-        device="cpu",
+        module,
+        sample_inputs(args.kind, module, batch=2),
         input_names=input_names,
         output_names=output_names,
         dynamic_axes=batch_axes,
@@ -73,8 +69,7 @@ def main():
         file.write(model.getvalue())
 
     # run the model with Warp-NN at another batch size and compare it with the TorchScript module
-    module = torch.jit.load(read_file(args.checkpoint), map_location="cpu").eval()
-    sample = sample_inputs(args.kind, batch=5)(module)
+    sample = sample_inputs(args.kind, module, batch=5)
     flat = [torch.randn_like(x) for x in ((sample[0], *sample[1]) if args.kind == "lstm" else sample)]
     with torch.no_grad():
         result = module(flat[0], (flat[1], flat[2])) if args.kind == "lstm" else module(flat[0])

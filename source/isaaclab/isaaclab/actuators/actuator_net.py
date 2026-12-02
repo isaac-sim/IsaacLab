@@ -14,8 +14,8 @@ Currently, the following models are supported:
 
 from __future__ import annotations
 
-import logging
-from collections.abc import Callable, Sequence
+import io
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import torch
@@ -23,6 +23,7 @@ import warp as wp
 from warp_nn.runtime import OnnxRuntime
 
 from ..utils import index_fill_
+from ..utils.assets import read_file
 from ..utils.io import export_torchscript_to_onnx, load_onnx_model
 from ..utils.types import ArticulationActions
 from ..utils.warp.memory import make_masked_fill
@@ -31,8 +32,6 @@ from .actuator_pd import DCMotor
 
 if TYPE_CHECKING:
     from .actuator_net_cfg import ActuatorNetLSTMCfg, ActuatorNetMLPCfg
-
-logger = logging.getLogger(__name__)
 
 
 class ActuatorNetBase(DCMotor):
@@ -49,39 +48,19 @@ class ActuatorNetBase(DCMotor):
         self._computed_effort = wp.zeros((self._num_envs, self.num_joints), dtype=wp.float32, device=self._device)
         self.computed_effort = wp.to_torch(self._computed_effort)
 
-    def _load_network(
-        self,
-        sample_inputs: Callable[[torch.jit.ScriptModule], tuple],
-        input_names: list[str],
-        output_names: list[str],
-    ) -> OnnxRuntime:
-        """Build the Warp-NN runtime of the network file.
-
-        An ONNX file is read as it is. A TorchScript file is exported to ONNX with ``input_names`` and
-        ``output_names``, for the batch of ``sample_inputs``, each time the actuator loads;
-        ``scripts/tools/convert_actuator_net_to_onnx.py`` exports it once instead.
+    def _warp_nn_runtime(self, model: io.BytesIO) -> OnnxRuntime:
+        """Build the Warp-NN runtime of the network, naming the network file if Warp-NN cannot run it.
 
         Raises:
             ValueError: If Warp-NN does not support an operator of the network.
         """
-        network_file = self.cfg.network_file
-        if network_file.endswith(".onnx"):
-            model = load_onnx_model(network_file)
-        else:
-            logger.warning(
-                f"Exporting the TorchScript network '{network_file}' to ONNX while the actuator loads. Convert it once"
-                " with scripts/tools/convert_actuator_net_to_onnx.py and set network_file to the ONNX file instead."
-            )
-            model = export_torchscript_to_onnx(
-                network_file, sample_inputs, device=self._device, input_names=input_names, output_names=output_names
-            )
         try:
             return OnnxRuntime(model, device=self._device)
         except NotImplementedError as error:
             raise ValueError(
-                f"Warp-NN cannot run the network in '{network_file}': {error}. Rewrite the operation and export the"
-                " network again; for example, an LSTM head that takes its time step by indexing (out[:, -1]) exports"
-                " to Gather, while out.squeeze(1) exports to Squeeze."
+                f"Warp-NN cannot run the network in '{self.cfg.network_file}': {error}. Rewrite the operation and"
+                " export the network again; for example, an LSTM head that takes its time step by indexing"
+                " (out[:, -1]) exports to Gather, while out.squeeze(1) exports to Squeeze."
             ) from error
 
     def _apply_torque(
@@ -126,17 +105,20 @@ class ActuatorNetLSTM(ActuatorNetBase):
         super().__init__(cfg, *args, **kwargs)
 
         batch = self._num_envs * self.num_joints
-
-        def sample_inputs(module: torch.jit.ScriptModule) -> tuple:
-            # one sample and zero states per row; the layer count and hidden size come from the weights, which a
-            # traced module keeps while it drops the LSTM's attributes
-            weights = module.lstm.state_dict()
-            state = torch.zeros(len(weights) // 4, batch, weights["weight_hh_l0"].shape[1], device=self._device)
-            return torch.zeros(batch, 1, 2, device=self._device), (state, state)
+        input_names, output_names = ["input", "h0", "c0"], ["torque", "h1", "c1"]
 
         # load the network as an ONNX model and run it with Warp-NN, so that a CUDA graph can record the inference
-        input_names, output_names = ["input", "h0", "c0"], ["torque", "h1", "c1"]
-        self.network = self._load_network(sample_inputs, input_names, output_names)
+        if cfg.network_file.endswith(".onnx"):
+            model = load_onnx_model(cfg.network_file)
+        else:
+            # export a TorchScript network for this batch: one sample and zero states per row; the layer count and
+            # hidden size come from the weights, which a traced module keeps while it drops the LSTM's attributes
+            module = torch.jit.load(read_file(cfg.network_file), map_location=self._device).eval()
+            weights = module.lstm.state_dict()
+            state = torch.zeros(len(weights) // 4, batch, weights["weight_hh_l0"].shape[1], device=self._device)
+            sample = (torch.zeros(batch, 1, 2, device=self._device), (state, state))
+            model = export_torchscript_to_onnx(module, sample, input_names=input_names, output_names=output_names)
+        self.network = self._warp_nn_runtime(model)
         # the inputs and outputs are looked up by name: the input, then the hidden and cell states and their updates
         found = [spec.name for spec in self.network.inputs], [spec.name for spec in self.network.outputs]
         if (set(found[0]), set(found[1])) != (set(input_names), set(output_names)):
@@ -239,9 +221,14 @@ class ActuatorNetMLP(ActuatorNetBase):
         input_shape = (self._num_envs * self.num_joints, 2 * len(indices))
 
         # load the network as an ONNX model and run it with Warp-NN, so that a CUDA graph can record the inference
-        self.network = self._load_network(
-            lambda module: (torch.zeros(input_shape, device=self._device),), ["input"], ["torque"]
-        )
+        if cfg.network_file.endswith(".onnx"):
+            model = load_onnx_model(cfg.network_file)
+        else:
+            # export a TorchScript network for this batch, one row per (env, joint)
+            module = torch.jit.load(read_file(cfg.network_file), map_location=self._device).eval()
+            sample = (torch.zeros(input_shape, device=self._device),)
+            model = export_torchscript_to_onnx(module, sample, input_names=["input"], output_names=["torque"])
+        self.network = self._warp_nn_runtime(model)
         # one input and one output, whatever an ONNX file names them
         if len(self.network.inputs) != 1 or len(self.network.outputs) != 1:
             raise ValueError(

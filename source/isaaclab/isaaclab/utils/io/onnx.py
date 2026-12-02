@@ -6,7 +6,6 @@
 """ONNX I/O utilities."""
 
 import io
-from collections.abc import Callable
 
 import torch
 
@@ -31,24 +30,22 @@ def load_onnx_model(model_path: str) -> io.BytesIO:
 
 
 def export_torchscript_to_onnx(
-    model_path: str,
-    sample_inputs: Callable[[torch.jit.ScriptModule], tuple],
+    module: torch.jit.ScriptModule,
+    sample_inputs: tuple,
     *,
-    device: str,
     input_names: list[str],
     output_names: list[str],
     dynamic_axes: dict[str, dict[int, str]] | None = None,
 ) -> io.BytesIO:
-    """Load a TorchScript module and export it to an ONNX model in memory.
+    """Export a TorchScript module to an ONNX model in memory.
 
     The module is exported with the TorchScript exporter, since the dynamo exporter does not accept TorchScript
     modules.
 
     Args:
-        model_path: Path to the TorchScript file, local or on the Nucleus server.
-        sample_inputs: Function that returns, from the loaded module, the inputs that trace it for the export, on
-            ``device``. The exported model takes inputs of their shapes, except along ``dynamic_axes``.
-        device: Device to load the module on.
+        module: The TorchScript module.
+        sample_inputs: Inputs that trace the module for the export, on its device. The exported model takes inputs of
+            their shapes, except along ``dynamic_axes``.
         input_names: Names of the exported model's inputs.
         output_names: Names of the exported model's outputs.
         dynamic_axes: Axes of the named inputs and outputs that take any size, as :func:`torch.onnx.export` takes
@@ -57,11 +54,10 @@ def export_torchscript_to_onnx(
     Returns:
         The ONNX model.
     """
-    module = torch.jit.load(read_file(model_path), map_location=device).eval()
     model = io.BytesIO()
     torch.onnx.export(
         module,
-        sample_inputs(module),
+        sample_inputs,
         model,
         input_names=input_names,
         output_names=output_names,
