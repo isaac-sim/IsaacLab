@@ -1,4 +1,4 @@
-* **Breaking:** Updated Newton for MuJoCo and MuJoCo Warp 4.1.0, with the CUDA 12 build of Warp 1.19
+* **Breaking:** Updated Newton for MuJoCo and MuJoCo Warp 4.1.0, with the CUDA 12 build of Warp 1.20
   and Newton USD schemas 0.8. Removed ``NewtonManager.request_extended_contact_attribute``; use solver
   observables or contact sensors for contact forces. Removed ``NewtonManager.request_extended_state_attribute``;
   request ``body_qdd`` or ``body_parent_f`` through ``NewtonManager.request_solver_observables`` instead.
