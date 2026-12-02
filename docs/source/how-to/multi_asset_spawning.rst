@@ -95,6 +95,9 @@ For USD assets, assign :class:`~sim.spawners.wrappers.MultiUsdFileCfg` to the
    :end-before: ##
    :dedent: 4
 
+SimReady props
+~~~~~~~~~~~~~~
+
 To spawn SimReady props found by a search, assign :class:`~sim.spawners.wrappers.SimReadyUsdFileCfg`, a
 :class:`~sim.spawners.wrappers.MultiUsdFileCfg` whose USD paths come from
 :func:`~utils.assets.search_simready_usd_paths`. The function queries the SimReady deployment of the
@@ -109,6 +112,14 @@ object preset of the lift environments uses it, for example in the Kuka-Allegro 
    :start-at: simready = sim_utils.SimReadyUsdFileCfg(
    :end-before: default = shapes
    :dedent: 4
+
+To train the Kuka-Allegro lift environment with SimReady props, or play its published policy:
+
+.. code-block:: bash
+
+   uv run isaaclab train --rl_library rsl_rl --task Isaac-Lift-KukaAllegro presets=simready
+   uv run isaaclab play --rl_library rsl_rl --task Isaac-Lift-KukaAllegro \
+       --checkpoint pretrained presets=simready
 
 Variant compatibility
 ~~~~~~~~~~~~~~~~~~~~~
