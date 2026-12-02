@@ -274,6 +274,8 @@ def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monke
             elevation_deg=[-5.0, 10.0],
             fire_time_ns=[0, 0],
             channel_id=[0, 1],
+            # Each timed step returns a complete scan, so every physics step can check the returns.
+            instant_lidar=True,
             offset=OVRTXLidarCfg.OffsetCfg(pos=(0.2, 0.1, 3.0), rot=(0.0, 0.0, 0.5, math.sqrt(0.75))),
         )
         other_lidar = replace(lidar, prim_path="{ENV_REGEX_NS}/OtherLidar")
