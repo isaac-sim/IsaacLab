@@ -28,7 +28,9 @@ class ViewerGazeControls:
     A window draws the controls while the camera is its camera source, so a camera the viewer cannot show, or another
     camera chosen in the window's camera menu, has none. The tilt and pan sliders show the first environment's gaze
     every frame, so they follow whatever sets it, such as a gaze action or a drag in the viewer. Moving one sets that
-    gaze in every environment; a gaze action that sets the gaze every step overrides them. The foveation slider steps
+    gaze in every environment; a gaze action that sets the gaze every step overrides them. A checkbox switches the
+    camera's debug visualization, an eyeball that the windows draw at the camera, turned with its gaze, and that shows
+    in the perspective view. The foveation slider steps
     through :attr:`cmf_a_values` and the camera's starting CMF constant where :meth:`FoveatedCamera.set_cmf_a` can
     change the retina, and otherwise shows the CMF constant and why it is fixed. A change in any window redraws the
     camera view of every window.
@@ -72,7 +74,7 @@ class ViewerGazeControls:
             imgui.pop_id()
 
     def _draw_controls(self, imgui: Any, camera: FoveatedCamera) -> None:
-        """Draw the gaze sliders, the center button and the foveation control."""
+        """Draw the gaze sliders, the center button, the eyeball checkbox and the foveation control."""
         tilt, pan = camera.gaze_angles.torch[0].tolist()
         tilt_changed, tilt = imgui.slider_float("Gaze tilt", tilt, -GAZE_LIMIT_DEG, GAZE_LIMIT_DEG, "%.1f deg")
         pan_changed, pan = imgui.slider_float("Gaze pan", pan, -GAZE_LIMIT_DEG, GAZE_LIMIT_DEG, "%.1f deg")
@@ -85,6 +87,11 @@ class ViewerGazeControls:
             gaze[:] = gaze.new_tensor((0.0, 0.0) if center else (tilt, pan))
             camera.set_gaze_angles(gaze)
             self._redraw()
+        changed, shown = imgui.checkbox("Show eyeball", camera.shows_eyeball)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("Draw an eyeball at the camera, turned with its gaze; the perspective view shows it.")
+        if changed:
+            camera.set_debug_vis(shown)
         self._draw_foveation(imgui, camera)
 
     def _draw_foveation(self, imgui: Any, camera: FoveatedCamera) -> None:

@@ -19,9 +19,11 @@ The Newton viewer shows the camera's image, the foveated camera's cortical view 
 a window that shows the fisheye on a curved viewing sphere beside that view: the green lens boundary follows the camera
 mount, and the blue gaze circle and sampling grid show the retina's coverage. Use WASD or the arrow keys to move the
 camera and Q/E to lower or raise it. Drag with the left mouse button, or press I/K and J/L, to steer the gaze. Below
-the side panel's Camera Source selector, gaze sliders follow the gaze and set it, and on Newton a foveation slider
-steps the CMF constant, through other stops with ``--cmf_a_values 0.2,2,20`` plus the camera's own. H shows or hides
-the viewer controls. Pass ``--target power_drill`` to start fixating the drill.
+the side panel's Camera Source selector, gaze sliders follow the gaze and set it, a checkbox draws an eyeball at the
+camera, turned with its gaze, in the perspective view, and on Newton a foveation slider steps the CMF constant, through
+other stops with ``--cmf_a_values 0.2,2,20`` plus the camera's own. H shows or hides the viewer controls. Every
+foveated camera has these controls in the Newton viewer; the eyeball is its debug visualization, which
+``debug_vis=True`` turns on from the start. Pass ``--target power_drill`` to start fixating the drill.
 
 .. figure:: ../_static/overview/sensors/foveated_camera_overview.jpg
    :alt: A retina behind a 180-degree fisheye lens on the viewing sphere, and its rendered images at two fixations.
@@ -211,17 +213,23 @@ places two eyes 6.5 cm apart on the pan-tilt mount:
 :class:`~mdp.binocular_gaze_teacher_labels` labels the actions that fixate a point with both eyes. Without an action
 term, :func:`~mdp.binocular_gaze_angles` turns a version and a vergence into each eye's gaze, as the action does.
 
-With ``--stereo``, the ``foveated-camera`` example looks at the scene above through the two lenses, 6 cm apart, of a
-Galbot G1 from Nucleus, in hybrid binocular gaze: the teacher's labels move both retinas onto the fixation the controls
-set while the robot's neck turns after the version. Only the neck moves; every other joint holds a standing pose. Its
-viewer opens on a perspective view of the robot that draws each eye's line of sight and the point where they meet, and
-a window shows both eyes' cortical views. The side panel's sliders set the version and the vergence, a button glides
-the fixation onto the next object, and a checkbox hides or shows that overlay; I/J/K/L, or a drag in the eyes' window,
-turn the version, and U/O converge and diverge the eyes. On Newton, a foveation slider steps both eyes' CMF constant:
+With ``--stereo``, the ``foveated-camera`` example looks at the scene above through two free eyes, 6.5 cm apart and
+each drawn as an eyeball, in software binocular gaze: the teacher's labels move both retinas onto the fixation the
+controls set. Its viewer opens on a perspective view that draws each eye's line of sight and the point where they meet,
+and a window shows both eyes' cortical views. The side panel's sliders set the version and the vergence, a button
+glides the fixation onto the next object, and checkboxes hide or show that overlay and the eyeballs; I/J/K/L, or a drag
+in the eyes' window, turn the version, and U/O converge and diverge the eyes. A slider moves the eyes apart, from 2 to
+30 cm, which changes their disparity while they keep the fixation. On Newton, a foveation slider steps both eyes' CMF
+constant.
+
+With ``--galbot`` as well, the eyes are the two lenses, 6 cm apart, of a Galbot G1 from Nucleus, in hybrid binocular
+gaze: the robot's neck turns after the version. Only the neck moves; every other joint holds a standing pose. The lenses
+are fixed on the head, so the eyes have no eyeballs and no separation slider:
 
 .. code-block:: bash
 
    uv run --extra fovi isaaclab example foveated-camera --stereo --target banana
+   uv run --extra fovi isaaclab example foveated-camera --stereo --galbot --target banana
 
 .. figure:: ../_static/overview/sensors/foveated_camera_binocular.jpg
    :alt: Left and right eye images at four fixations, with the version, head pan and vergence over time.

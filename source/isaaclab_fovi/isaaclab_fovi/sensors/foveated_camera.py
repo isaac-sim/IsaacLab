@@ -24,6 +24,7 @@ from isaaclab.utils.math import convert_camera_frame_orientation_convention, qua
 from isaaclab.utils.warp import ProxyArray
 
 from .calibrated_geometry import camera_model_from_spawn, retinal_directions
+from .eyeball import ViewerEyeball
 from .gaze_controls import add_viewer_gaze_controls
 from .gaze_kernels import (
     CameraParams,
@@ -166,6 +167,8 @@ class FoveatedCamera(Camera):
         """Retinas built for :meth:`set_cmf_a`, by CMF constant."""
         self.mount_turns = 0
         """How many times :meth:`set_world_poses` or :meth:`set_world_poses_from_view` has turned the camera's mount."""
+        self._eyeball: ViewerEyeball | None = None
+        """The eyeball the Newton viewer windows draw at the camera while it shows its debug visualization."""
         super().__init__(cfg)
         # Each Newton viewer window draws the controls while it shows this camera.
         add_viewer_gaze_controls(self)
@@ -256,6 +259,27 @@ class FoveatedCamera(Camera):
             # The prims hold the gaze, which the reported pose leaves out.
             mount.torch.copy_(self.get_world_poses(convention="ros")[1])
         return mount
+
+    @property
+    def shows_eyeball(self) -> bool:
+        """Whether the Newton viewer windows draw an eyeball at the camera, turned with its gaze: the camera's debug
+        visualization, which ``cfg.debug_vis`` and :meth:`set_debug_vis` switch."""
+        return self._is_visualizing
+
+    def _set_debug_vis_impl(self, debug_vis: bool) -> None:
+        """Create the eyeball that marks the camera in the Newton viewer windows, or hide it."""
+        if debug_vis and self._eyeball is None:
+            self._eyeball = ViewerEyeball(f"/isaaclab_fovi/eyeballs/{id(self)}")
+        elif not debug_vis and self._eyeball is not None:
+            self._eyeball.hide()
+
+    def _debug_vis_callback(self, event) -> None:
+        """Draw the eyeball at each environment's camera, turned with its gaze."""
+        if not self.is_initialized or self._eyeball is None:
+            return
+        mounts = self.update_mount().torch
+        frame = torch.tensor([[self.image_frame[i][j] for j in range(3)] for i in range(3)])
+        self._eyeball.draw(self.mount_pos_w.torch, mounts, self.gaze_angles.torch, frame)
 
     @property
     def supports_runtime_cmf_a(self) -> bool:
