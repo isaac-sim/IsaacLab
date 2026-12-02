@@ -21,7 +21,7 @@ from isaaclab.sim.utils.queries import find_first_matching_prim, get_all_matchin
 from isaaclab.utils.warp import memory as memory_kernels
 
 import isaaclab_ov.tensor_types as TT
-from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView, _expand_env_pattern
+from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView, expand_env_pattern
 
 from .joint_wrench_sensor_data import JointWrenchSensorData
 
@@ -137,7 +137,7 @@ class JointWrenchSensor(BaseJointWrenchSensor):
         pattern = re.sub(r"\{ENV_REGEX_NS\}", "*", root_prim_path_expr)
         pattern = path_expr_to_glob(pattern)
 
-        paths = _expand_env_pattern(pattern, self._sim.get_clone_plan())
+        paths = expand_env_pattern(pattern, self._sim.get_clone_plan())
         self._root_view = OvPhysxView(physx_instance, prim_paths=paths, device=self._device)
         self._wrench_binding = self._root_view.binding_for(TT.LINK_INCOMING_JOINT_FORCE)
         if self._wrench_binding.body_count == 0 or self._wrench_binding.count == 0:
