@@ -38,13 +38,11 @@ class _OvPhysxRayCasterMixin:
             prim.GetPath(), predicate=lambda ancestor: ancestor.HasAPI(UsdPhysics.RigidBodyAPI)
         )
         if body is None:
-            prims = sim_utils.find_matching_prims(sensor_expr)
-            self._static_view_transforms_wp = wp.array(
-                [(*pos, *quat) for pos, quat in map(sim_utils.resolve_prim_pose, prims)],
-                dtype=wp.transformf,
-                device=self._device,
-            )
-            self._view_count = len(prims)
+            view = sim_utils.FrameView(self.cfg.prim_path, device=self._device)
+            pos, quat = view.get_world_poses()
+            self._static_view_transforms_wp = wp.from_torch(torch.cat((pos.torch, quat.torch), -1)).view(wp.transformf)
+            self._view_count = view.count
+            view.close()
             offset_pos, offset_quat = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0)
         else:
             relative = prim.GetPath().MakeRelativePath(body.GetPath()).pathString

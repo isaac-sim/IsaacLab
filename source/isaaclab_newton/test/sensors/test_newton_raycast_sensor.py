@@ -239,6 +239,9 @@ class MultiMeshTargetSceneCfg(RaycastTestSceneCfg):
         pattern_cfg=GridPatternCfg(resolution=1.0, size=(0.0, 0.0)),
         ray_alignment="world",
     )
+    fixed_scanner = scanner.replace(
+        prim_path="{ENV_REGEX_NS}", offset=MultiMeshRayCasterCfg.OffsetCfg(pos=(3.0, 0.0, RAY_START_HEIGHT))
+    )
     tracked_scanner = scanner.replace(
         mesh_prim_paths=[MultiMeshRayCasterCfg.RaycastTargetCfg(prim_expr="{ENV_REGEX_NS}/Box")]
     )
@@ -256,6 +259,9 @@ def test_legacy_multi_mesh_tracks_cloned_targets(sim):
     hits = scene["scanner"].data.ray_hits_w.torch[:, 0]
     box_top = scene["box"].data.root_pos_w.torch + torch.tensor([0.0, 0.0, 0.5], device=sim.device)
     torch.testing.assert_close(hits, box_top, atol=1e-3, rtol=0)
+    fixed = scene["fixed_scanner"]
+    torch.testing.assert_close(fixed.data.ray_hits_w.torch[:, 0], box_top, atol=1e-3, rtol=0)
+    torch.testing.assert_close(fixed.data.pos_w.torch, scene.env_origins)
     tracked = scene["tracked_scanner"]
     torch.testing.assert_close(tracked.data.ray_hits_w.torch[:, 0], box_top, atol=1e-3, rtol=0)
 

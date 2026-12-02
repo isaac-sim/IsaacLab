@@ -12,7 +12,6 @@ import newton
 import numpy as np
 import warp as wp
 
-import isaaclab.sim as sim_utils
 from isaaclab import cloner
 from isaaclab.cloner.cloner_cfg import DEFAULT_ENV_TEMPLATE
 from isaaclab.scene_data import SceneDataFormat
@@ -90,17 +89,7 @@ class _NewtonRayCasterPoseMixin:
             self._sensor_site_label = self._backend_manager.register_site(None, wp.transform(), per_world=True)
             return
 
-        try:
-            body_expr, fixed_pos, fixed_quat = self._resolve_rigid_body_ancestor_expr()
-        except RuntimeError:
-            # Preserve support for sensor paths registered before their USD prim
-            # exists. Known camera/raycaster child names attach to their parent.
-            body_expr = self.cfg.prim_path
-            *parent_segments, leaf_segment = sim_utils.split_path_expr(body_expr)
-            if leaf_segment.lower() in ("camera", "raycaster"):
-                body_expr = "/".join(parent_segments)
-            fixed_pos = None
-            fixed_quat = None
+        body_expr, fixed_pos, fixed_quat = self._resolve_rigid_body_ancestor_expr()
 
         body_expr = _CONCRETE_ENV_NS.sub(_ENV_SLOT_NS + "/", body_expr.replace("{}", "[^/]+"))
         site_transform = wp.transform(fixed_pos or (0.0, 0.0, 0.0), fixed_quat or (0.0, 0.0, 0.0, 1.0))

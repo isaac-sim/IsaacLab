@@ -49,7 +49,9 @@ ATOL = 1e-5
 def test_ray_caster_binding_ownership(source_checkout_root):
     """Keep provider ownership centralized, indices persistent, and retired wrappers absent."""
     source = source_checkout_root / "source"
+    root = source / "isaaclab/isaaclab/sensors/ray_caster/base_ray_caster.py"
     consumers = (
+        root,
         source / "isaaclab/isaaclab/sensors/ray_caster/base_multi_mesh_ray_caster.py",
         source / "isaaclab_ov/isaaclab_ov/sensors/ray_caster/ray_caster.py",
         source / "isaaclab_newton/isaaclab_newton/sensors/ray_caster/newton_raycast_sensor.py",
@@ -65,9 +67,16 @@ def test_ray_caster_binding_ownership(source_checkout_root):
                     "_resolve_site_indices",
                     "_physx_body_glob",
                     "_initialize_static_pose_tracking",
+                    "mount_parent_expr",
+                    "resolve_mount_prims",
+                    "mount_environments",
+                    "static_mount_poses",
+                    "_world_site_transform",
                 }, path
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                assert node.func.attr not in {"instance", "get_scene_data_provider"}, path
+                assert node.func.attr != "instance", path
+                if path != root:
+                    assert node.func.attr != "get_scene_data_provider", path
             if isinstance(node, ast.Assign) and any(
                 isinstance(target, ast.Attribute) and target.attr == "_mesh_body_indices" for target in node.targets
             ):
@@ -75,7 +84,6 @@ def test_ray_caster_binding_ownership(source_checkout_root):
                     isinstance(value, ast.Constant) and value.value is None for value in ast.walk(node.value)
                 )
 
-    root = source / "isaaclab/isaaclab/sensors/ray_caster/base_ray_caster.py"
     lookups = [
         node
         for node in ast.walk(ast.parse(root.read_text()))
@@ -529,24 +537,27 @@ class TestComputeDistanceToImagePlaneToImageMaskedKernel:
         expected = 10.0 * math.sin(math.pi / 4)
         assert _to_numpy(dst)[0, 0, 0, 0] == pytest.approx(expected, abs=ATOL)
 
-    def test_inf_distance_is_clipped(self):
-        """Inf distance produces NaN through projection and is replaced by fill value."""
+    @pytest.mark.parametrize(("clip_depth", "expected"), [(False, float("inf")), (True, 0.0)])
+    def test_missed_ray_depth(self, clip_depth, expected):
+        """A missed ray of a rotated camera reads infinite depth, or the fill value when clipped."""
         env_mask = wp.array(np.array([True], dtype=np.bool_), dtype=wp.bool, device=DEVICE)
-        quat_w = wp.array(np.array([[0, 0, 0, 1]], dtype=np.float32), dtype=wp.quatf, device=DEVICE)
+        quat_w = wp.array(
+            np.array([_euler_to_quat_xyzw(0, math.pi / 4, 0)], dtype=np.float32), dtype=wp.quatf, device=DEVICE
+        )
         ray_distance = wp.array(np.array([[float("inf")]], dtype=np.float32), dtype=wp.float32, device=DEVICE)
-        ray_directions_w = wp.array(np.array([[[1.0, 0.0, 0.0]]], dtype=np.float32), dtype=wp.vec3f, device=DEVICE)
+        ray_directions_w = wp.array(np.array([[[0.0, 0.0, -1.0]]], dtype=np.float32), dtype=wp.vec3f, device=DEVICE)
         dst = wp.array(np.full((1, 1, 1, 1), -1.0, dtype=np.float32), dtype=wp.float32, device=DEVICE)
 
         wp.launch(
             compute_distance_to_image_plane_to_image_masked_kernel,
             dim=(1, 1),
-            inputs=[env_mask, quat_w, ray_distance, ray_directions_w, 1, True, 5.0, 0.0],
+            inputs=[env_mask, quat_w, ray_distance, ray_directions_w, 1, clip_depth, 5.0, 0.0],
             outputs=[dst],
             device=DEVICE,
         )
         wp.synchronize_device(DEVICE)
 
-        assert _to_numpy(dst)[0, 0, 0, 0] == pytest.approx(0.0, abs=ATOL)
+        assert _to_numpy(dst)[0, 0, 0, 0] == expected
 
 
 class TestCopyFloat2dToImage1DepthClippedMaskedKernel:

@@ -80,6 +80,9 @@ def test_world_attached_source_prim_expands_from_clone_plan(repeated):
 
         name = "WorldCamera_1/Frame" if repeated else "WorldCamera/Frame"
         view = FrameView(f"/World/envs/env_[^/]+/{name}", device=device)
+        roots = FrameView("/World/envs/env_[^/]+", device=device)
+        assert roots.count == scene.num_envs
+        torch.testing.assert_close(roots.get_world_poses()[0].torch, scene.env_origins)
 
         assert isinstance(view, OvPhysxFrameView)
         assert not stage.GetPrimAtPath(f"/World/envs/env_{target_env_ids[1]}").IsValid()

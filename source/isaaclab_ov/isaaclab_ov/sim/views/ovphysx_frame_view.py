@@ -325,7 +325,18 @@ class OvPhysxFrameView(BaseFrameView):
                             matches.append((group, index, matched))
         self._source_sites = []
         self._prims: list[Usd.Prim] = []
-        if matches:
+        world_match = cloner.path.match(prim_path, plan.env_template) if plan is not None else None
+        if world_match is not None and not world_match.suffix:
+            env_ids = resolve_matching_names(
+                world_match.instance,
+                np.arange(len(plan.topology.world_prototype_layout)).astype(str),
+                raise_when_no_match=False,
+            )[0]
+            if len(env_ids):
+                source = sim_utils.find_first_matching_prim(plan.env_template.format("[^/]+"), stage=stage)
+                self._prims = [source]
+                self._source_sites = [(str(source.GetPath()), plan.env_template, source, env_ids)]
+        elif matches:
             suffix = min((matched.suffix for _, _, matched in matches), key=len)
             for group, index, matched in matches:
                 if matched.suffix != suffix:
