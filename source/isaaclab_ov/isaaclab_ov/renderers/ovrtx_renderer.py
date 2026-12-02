@@ -371,7 +371,7 @@ def _path_tracing_spp(data: OVRTXCameraRenderData) -> int:
 
 
 def _camera_name(prim_path: str) -> str:
-    """Return the quoted prim path of a camera sensor for a message, with ``*`` for the name of the environment.
+    """Return the quoted prim path of a camera sensor for a message, with ``*`` for each ``.*``, ``[^/]*`` or ``[^/]+``.
 
     For example, the configured path ``/World/envs/env_[^/]+/Camera`` gives ``'/World/envs/env_*/Camera'``.
     """
@@ -2137,7 +2137,8 @@ class OVRTXRenderer(BaseRenderer):
         errors = self.drain_pending_renders()
         if errors:
             raise ExceptionGroup(
-                f"OVRTX renders failed before the renderer added the render products of camera {spec.cfg.prim_path}",
+                "OVRTX renders failed before the renderer added the render products of camera"
+                f" {_camera_name(spec.cfg.prim_path)}.",
                 errors,
             )
         if self.cfg.temp_usd_dir is not None:
