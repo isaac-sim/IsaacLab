@@ -357,7 +357,7 @@ class LoadingScreen:
         self._saved_fds: tuple[int, int] | None = None
         self._saved_streams: tuple[IO[str], IO[str]] | None = None
         self._spooled_streams: tuple[IO[str], IO[str]] | None = None
-        self._deprecations: list[str] = []
+        self._deprecations: list[tuple[str, type[Warning], str, int]] = []
         self._showwarning: Callable[..., None] | None = None
         self._original_showwarning: Callable[..., None] | None = None
         self._original_input: Callable[..., str] | None = None
@@ -518,10 +518,13 @@ class LoadingScreen:
                 try:
                     if replay:
                         self._write(hidden)
+                        self._deprecations.clear()
                     else:
-                        # the spool is dropped on success, but a deprecation must not go unseen
-                        for text in self._deprecations:
-                            self._write(f"[WARNING]: {text}\n")
+                        # the spool is dropped on success, but a deprecation must not go unseen; the restored
+                        # warning hook shows it as usual, with its category and location
+                        for message, category, filename, lineno in self._deprecations:
+                            warnings.showwarning(message, category, filename, lineno)
+                        self._deprecations.clear()
                         elapsed = time.monotonic() - self._started
                         lines = hidden.count("\n")
                         self._write(
@@ -628,13 +631,20 @@ class LoadingScreen:
 
     def _capture_deprecations(self) -> None:
         """Remember deprecation warnings raised while output is spooled, so a successful start can still show them."""
+        if self._showwarning is not None:
+            return
         original = warnings.showwarning
 
         def showwarning(message, category, filename, lineno, file=None, line=None):
-            if file is None and issubclass(category, (FutureWarning, DeprecationWarning)):
-                text = str(message)
-                if text not in self._deprecations:
-                    self._deprecations.append(text)
+            # once the screen is closed a hook that could not be unhooked only passes warnings through
+            if (
+                self._showwarning is showwarning
+                and file is None
+                and issubclass(category, (FutureWarning, DeprecationWarning))
+            ):
+                record = (str(message), category, filename, lineno)
+                if record not in self._deprecations:
+                    self._deprecations.append(record)
             original(message, category, filename, lineno, file, line)
 
         self._original_showwarning = original
@@ -644,6 +654,7 @@ class LoadingScreen:
     def _restore(self) -> str:
         """Restore redirected output and return the spooled text."""
         if self._showwarning is not None:
+            # leave a hook that something else installed on top of ours; it stops recording once unset below
             if warnings.showwarning is self._showwarning:
                 warnings.showwarning = self._original_showwarning
             self._showwarning = self._original_showwarning = None

@@ -2718,9 +2718,10 @@ plus the corresponding ``KitBackendCfg``, ``NewtonGLBackendCfg``,
 and translated once, preserving explicit per-view overrides. Both forms use the same runtime implementation.
 Deprecated declarations emit ``DeprecationWarning``; update the configuration at its declaration site.
 
-The Rerun visualizer (``--viz rerun``, ``RerunBackendCfg``) is deprecated in Isaac Lab 3.1 and will be removed in
-Isaac Lab 3.2. Creating it emits a ``FutureWarning``. Switch to the Viser visualizer, which is also web-based and
-supports recording and replay: use ``--viz viser`` or ``VisualizerCfg(backend=ViserBackendCfg())``.
+Separately from those adapters, the Rerun visualizer (``--viz rerun``, ``RerunBackendCfg``) is deprecated in
+Isaac Lab 3.1 and will be removed in Isaac Lab 3.2. Creating it emits a ``FutureWarning``. Switch to the Viser
+visualizer, which is also web-based and supports recording and replay: use ``--viz viser`` or
+``VisualizerCfg(backend=ViserBackendCfg())``.
 
 Old Kit declarations retain their 1280-by-720 default. New shared declarations use
 ``WindowCfg(size=(1920, 1080))`` by default, independent of backend; specify ``window.size`` to
@@ -2779,7 +2780,7 @@ if it lists one:
 
 .. code-block:: bash
 
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Direct --video viz:kit
+   uv run --extra video isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Direct --video viz:kit
 
 See :ref:`the --video sources <record_video_cli>`.
 

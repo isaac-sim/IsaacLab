@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import importlib.util
 import json
 import logging
 import os
@@ -31,7 +30,7 @@ from PIL import Image
 
 from isaaclab.app import LoadingScreen
 from isaaclab.envs import DirectMARLEnvCfg, DirectRLEnvCfg, ManagerBasedRLEnvCfg
-from isaaclab.envs.utils.video_recorder_cfg import VIDEO_EXTRA_MESSAGE, VideoRecorderCfg, parse_video_source
+from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg, import_image_sequence_clip, parse_video_source
 from isaaclab.renderers.renderer_cfg import RendererCfg
 from isaaclab.utils.assets import retrieve_file_path
 from isaaclab.utils.dict import print_dict
@@ -930,14 +929,11 @@ def pre_launch_video_config(env_cfg: Any, args_cli: argparse.Namespace) -> None:
         args_cli: Parsed command-line arguments.
 
     Raises:
-        ImportError: If recording is requested but ``moviepy`` (the ``video`` extra) is not installed.
+        ModuleNotFoundError: If recording is requested but ``moviepy`` (the ``video`` extra) is not installed.
         ValueError: If recording is requested with the warp frontend.
     """
     if not getattr(args_cli, "video", None):
         return
-    # Fail before the simulation launches rather than deep inside environment creation.
-    if importlib.util.find_spec("moviepy") is None:
-        raise ImportError(VIDEO_EXTRA_MESSAGE)
     frontend = getattr(args_cli, "frontend", "torch") or "torch"
     if frontend != "torch":
         raise ValueError(
@@ -945,6 +941,8 @@ def pre_launch_video_config(env_cfg: Any, args_cli: argparse.Namespace) -> None:
             "Video recording requires the standard torch frontend. "
             "Remove --video or switch to --frontend torch."
         )
+    # Fail before the simulation launches rather than deep inside environment creation.
+    import_image_sequence_clip()
     if not env_cfg.video_recorders:
         env_cfg.video_recorders = [VideoRecorderCfg(source=args_cli.video, video_interval=2000)]
 

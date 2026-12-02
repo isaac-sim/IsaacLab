@@ -771,7 +771,7 @@ capture source, e.g. ``--video viz:kit``:
 
       .. code-block:: bash
 
-          uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --video
+          uv run --extra video isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --video
 
 See :doc:`/source/how-to/record_video` for clip length, interval, and multi-source options.
 

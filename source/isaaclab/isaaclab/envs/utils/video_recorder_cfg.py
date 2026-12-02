@@ -15,9 +15,30 @@ CAPTURE_VISUALIZER_TYPES = ("kit", "newton")
 
 VIDEO_EXTRA_MESSAGE = (
     "Video recording needs the optional 'moviepy' package, which ships in the 'video' extra. "
-    "Run with `uv run --extra video isaaclab ...` (or `pip install 'isaaclab[video]'`), or drop --video."
+    "Install it with `uv run --extra video isaaclab ...`, `pip install 'isaaclab[video]'` or `pip install moviepy`, "
+    "or drop --video."
 )
 """Error raised when a video is requested but ``moviepy`` is not installed."""
+
+
+def import_image_sequence_clip() -> type:
+    """Import the ``moviepy`` clip class the recorder writes with.
+
+    Returns:
+        The ``ImageSequenceClip`` class.
+
+    Raises:
+        ModuleNotFoundError: If ``moviepy`` is not installed. The message names the ``video`` extra. A missing
+            dependency of ``moviepy`` propagates unchanged.
+    """
+    try:
+        from moviepy.video.io.ImageSequenceClip import ImageSequenceClip
+    except ModuleNotFoundError as exc:
+        if (exc.name or "").split(".")[0] != "moviepy":
+            raise
+        raise ModuleNotFoundError(VIDEO_EXTRA_MESSAGE, name="moviepy") from exc
+    return ImageSequenceClip
+
 
 SENSOR_CHANNELS = ("rgb", "depth", "segmentation", "normals")
 """Channels a ``sensor:<name>:<channel>`` source can record."""

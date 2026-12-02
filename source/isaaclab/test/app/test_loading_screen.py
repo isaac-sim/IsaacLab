@@ -308,25 +308,84 @@ def test_redirect_uses_stream_swapping_on_platforms_without_descriptor_redirecti
     assert original_stderr.getvalue() == "after startup\n"
 
 
+def _write_warnings_to_stderr(message, category, filename, lineno, file=None, line=None) -> None:
+    """Stand in for the default hook, which pytest replaces with a recorder."""
+    sys.stderr.write(f"{filename}:{lineno}: {category.__name__}: {message}\n")
+
+
 def test_deprecation_warnings_survive_a_successful_start(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A deprecation raised while startup output is spooled is printed when the screen closes."""
-    console = _OpenStringIO()
+    """A deprecation raised while startup output is spooled is shown through the restored hook on close."""
+    console, stderr = _OpenStringIO(), _OpenStringIO()
     monkeypatch.setattr(loading_screen.sys, "stdout", console)
-    monkeypatch.setattr(loading_screen.sys, "stderr", _OpenStringIO())
+    monkeypatch.setattr(loading_screen.sys, "stderr", stderr)
     screen = loading_screen.LoadingScreen(1, enabled=True, logo=False)
     monkeypatch.setattr(screen, "_redirect", screen._redirect_streams)
-    original_showwarning = warnings.showwarning
 
     with warnings.catch_warnings():
         warnings.simplefilter("always")
+        warnings.showwarning = _write_warnings_to_stderr
+        hook = warnings.showwarning
         with screen:
-            warnings.warn("old thing is deprecated", FutureWarning)
-            warnings.warn("old thing is deprecated", FutureWarning)  # repeats are printed once
-            with pytest.warns(UserWarning):
-                warnings.warn("not a deprecation", UserWarning)
+            for _ in range(2):
+                warnings.warn("old thing is deprecated", FutureWarning)  # repeats from one place are shown once
+            warnings.warn("not a deprecation", UserWarning)
             screen.close()
-    output = console.getvalue()
+        assert warnings.showwarning is hook  # restored before the block ends, which catch_warnings would mask
 
-    assert output.count("[WARNING]: old thing is deprecated") == 1
-    assert "not a deprecation" not in output
-    assert warnings.showwarning is original_showwarning
+    assert stderr.getvalue().count("FutureWarning: old thing is deprecated") == 1
+    assert "test_loading_screen.py" in stderr.getvalue()
+    assert "not a deprecation" not in stderr.getvalue()
+    assert "old thing is deprecated" not in console.getvalue()
+
+
+def test_deprecation_warnings_survive_on_the_descriptor_redirect_path(capfd: pytest.CaptureFixture[str]) -> None:
+    """The Linux path spools through file descriptors; the deprecation still reaches the console on close."""
+    screen = loading_screen.LoadingScreen(1, enabled=True, logo=False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("always")
+        warnings.showwarning = _write_warnings_to_stderr
+        screen._redirect()
+        warnings.warn("old thing is deprecated", FutureWarning)
+        screen._shut_down(replay=False)
+
+    assert "FutureWarning: old thing is deprecated" in capfd.readouterr().err
+
+
+def test_failed_startup_replays_the_spool_without_a_second_deprecation_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    console, stderr = _OpenStringIO(), _OpenStringIO()
+    monkeypatch.setattr(loading_screen.sys, "stdout", console)
+    monkeypatch.setattr(loading_screen.sys, "stderr", stderr)
+    screen = loading_screen.LoadingScreen(1, enabled=True, logo=False)
+    monkeypatch.setattr(screen, "_redirect", screen._redirect_streams)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("always")
+        warnings.showwarning = _write_warnings_to_stderr
+        with pytest.raises(RuntimeError):
+            with screen:
+                warnings.warn("old thing is deprecated", FutureWarning)
+                raise RuntimeError("startup failed")
+
+    shown = console.getvalue() + stderr.getvalue()
+    assert shown.count("old thing is deprecated") == 1  # replayed from the spool only
+
+
+def test_a_hook_installed_over_ours_stops_recording_after_close(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(loading_screen.sys, "stdout", _OpenStringIO())
+    monkeypatch.setattr(loading_screen.sys, "stderr", _OpenStringIO())
+    screen = loading_screen.LoadingScreen(1, enabled=True, logo=False)
+    monkeypatch.setattr(screen, "_redirect", screen._redirect_streams)
+
+    with warnings.catch_warnings():
+        warnings.showwarning = _write_warnings_to_stderr
+        with screen:
+            ours = warnings.showwarning
+
+            def other(*args, **kwargs) -> None:
+                ours(*args, **kwargs)  # something else wrapped the hook during startup
+
+            warnings.showwarning = other
+            screen.close()
+        other(FutureWarning("after close"), FutureWarning, "file.py", 1)
+
+    assert screen._deprecations == []
