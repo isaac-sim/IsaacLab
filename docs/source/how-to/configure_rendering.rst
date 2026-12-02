@@ -93,11 +93,52 @@ When defining a camera in Python, configure the renderer directly:
 Use ``render_order`` and the tile dimensions only after profiling a representative scene; they are
 implementation-level throughput controls, not visual-quality settings.
 
-RTX render modes
-----------------
+Customize OVRTX
+---------------
 
-With OVRTX and Isaac RTX, each camera selects the render mode and shading level for its render
-product through ``CameraCfg.render_settings``. Cameras that share a renderer can use different settings,
+OVRTX provides RTX Minimal and photo-real paths without Isaac Sim. Use the regular ``rgb`` output
+when material appearance, reflections, transparency, or the broader RTX output set matter. For
+training that only needs simplified color, select a ``simple_shading_*`` preset instead:
+
+.. code-block:: bash
+
+   uv run isaaclab train --rl_library rsl_rl \
+      --task Isaac-Cartpole-Camera \
+      physics=newton_mjwarp renderer=ovrtx \
+      presets=simple_shading_diffuse_mdl
+
+.. _ovrtx-minimal-only-startup:
+
+When every OVRTX consumer in the configuration passed to :func:`~isaaclab.app.launch_simulation`
+is a camera that renders in Minimal mode, OVRTX starts with only Minimal available. This avoids
+the memory that real-time path tracing and path tracing reserve even when no camera uses them.
+Declare rendering requirements before launch: a camera that needs real-time path tracing, or an
+OVRTX lidar, created after such a start raises an error, because startup disabled the modes it
+needs. A later simulation in the same process can use other modes after the earlier one closes.
+See OVRTX's :ovrtx-docs:`startup render mode availability <core/renderer_configuration.rst#startup-render-mode-availability>`
+for the native rules.
+
+In RTX Minimal mode, :class:`~isaaclab_ov.renderers.OVRTXRendererCfg.enable_shadows` controls
+directional-light shadow rays. They improve visual faithfulness but cost render time. Path-traced
+OVRTX outputs always cast shadows, so this option does not affect regular ``rgb`` or other AOVs.
+
+.. code-block:: python
+
+   from isaaclab_ov.renderers import OVRTXRendererCfg
+
+   renderer_cfg = OVRTXRendererCfg(enable_shadows=True)
+
+Customize Isaac RTX
+-------------------
+
+Isaac RTX remains available for Isaac Sim workflows. The settings below are specific to
+that legacy renderer; use Newton Warp or OVRTX for new Newton and kit-less workloads.
+
+RTX render modes
+~~~~~~~~~~~~~~~~
+
+Each camera selects the render mode and shading level for its render product through
+``CameraCfg.render_settings``. Cameras that share a renderer can use different settings,
 and the Kit viewport keeps its own settings. Both ``isaaclab_ov.renderers`` and
 ``isaaclab_isaacsim.renderers`` export the enums. Use the static methods on ``OVRTXRendererCfg``
 or ``IsaacRtxRendererCfg``.
@@ -141,77 +182,16 @@ Requesting different simple-shading modes from the same camera is rejected; use 
 OVRTX reads these outputs from Minimal's ``LdrColor`` buffer. Isaac RTX uses its separate
 ``SimpleShadingSD`` AOV. RGB and a simple-shading output can share a camera, but that camera
 uses Minimal mode for both. Use a separate path-tracing camera when full path-traced RGB is needed.
+Isaac RTX Minimal requires Isaac Sim 6.0 or newer.
 
 HDR outputs and ISP require path tracing. They cannot be combined with a simple-shading shortcut,
 because the shortcut always selects Minimal. Remove the shortcut and configure path tracing for
 HDR or ISP, or request a non-HDR output instead.
 
 RTX Minimal uses the first ``DistantLight`` prim, ignores ``DomeLight`` prims, and may use
-configured ambient lighting. Each renderer controls Minimal shadows separately, as described below.
-
-Customize OVRTX
----------------
-
-OVRTX provides RTX Minimal and photo-real paths without Isaac Sim. Use the regular ``rgb`` output
-when material appearance, reflections, transparency, or the broader RTX output set matter. For
-training that only needs simplified color, select a ``simple_shading_*`` preset instead:
-
-.. code-block:: bash
-
-   uv run isaaclab train --rl_library rsl_rl \
-      --task Isaac-Cartpole-Camera \
-      physics=newton_mjwarp renderer=ovrtx \
-      presets=simple_shading_diffuse_mdl
-
-In RTX Minimal mode, :class:`~isaaclab_ov.renderers.OVRTXRendererCfg.enable_shadows` controls
-directional-light shadow rays for every output, including ``rgb``. They improve visual faithfulness
-but cost render time. OVRTX path tracing always casts shadows, so this option does not affect
-outputs rendered with real-time path tracing.
-
-.. code-block:: python
-
-   from isaaclab_ov.renderers import OVRTXRendererCfg
-
-   renderer_cfg = OVRTXRendererCfg(enable_shadows=True)
-
-.. _ovrtx-minimal-only-startup:
-
-Minimal-only startup
-~~~~~~~~~~~~~~~~~~~~
-
-Selecting Minimal for a camera does not free the resources that real-time path tracing and path
-tracing reserve; only disabling those modes when OVRTX starts does. When every OVRTX camera in the
-configuration passed to :func:`~isaaclab.app.launch_simulation` renders in Minimal mode, launch
-preparation starts OVRTX with only Minimal available. It reads each camera's render settings,
-simple-shading outputs, and the renderer inputs of its tensor processors, including the Newton
-visualizer's RTX camera. Every mode stays available when:
-
-* any OVRTX camera renders with real-time path tracing;
-* a Minimal camera's tensor processor reads an input that Minimal cannot render, such as PPISP's
-  HDR input, even when camera creation later drops a PPISP processor that found no camera attributes;
-* the configuration declares no OVRTX camera;
-* another OVRTX consumer is configured, such as an OVRTX lidar or an OVXR session; or
-* a Newton visualizer requests its RTX camera, but the configuration has no scene to declare it in.
-
-Declare every camera and lidar before launch. After a Minimal-only start, cameras added later
-still register when they render in Minimal mode, including cameras with their own renderer
-configuration. A later camera that needs real-time path tracing raises an error, because OVRTX
-would otherwise render it in Minimal mode, and a later OVRTX lidar raises an error as well.
-
-OVRTX keeps its startup modes while any OVRTX renderer in the process exists, and Isaac Lab keeps
-OVRTX's shared graphics resources between simulations. When a later simulation needs different
-modes, Isaac Lab releases those resources and initializes OVRTX again, which takes longer than
-reusing them. Close every earlier simulation that uses OVRTX first. OVRTX renderers created
-outside Isaac Lab must also be destroyed, or OVRTX rejects the new configuration. See the
-:ovrtx-docs:`OVRTX renderer configuration <core/renderer_configuration.rst>` documentation for
-the native rules.
-
-Customize Isaac RTX
--------------------
-
-Isaac RTX remains available for Isaac Sim workflows; use Newton Warp or OVRTX for new Newton and
-kit-less workloads. Its Minimal mode requires Isaac Sim 6.0 or newer and uses Kit's Minimal shadow
-settings. Its quality settings apply process-wide; see `Overriding Specific Rendering Settings`_.
+configured ambient lighting. OVRTX's ``enable_shadows`` (default False) controls hard shadows
+for all outputs in Minimal mode, including RGB. OVRTX path tracing always casts shadows.
+Isaac RTX uses Kit's Minimal shadow settings. Its quality settings apply process-wide.
 
 Render a foveated camera
 ------------------------

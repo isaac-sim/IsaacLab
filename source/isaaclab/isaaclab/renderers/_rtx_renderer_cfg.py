@@ -51,14 +51,10 @@ _RTX_MINIMAL_MODE_ATTR = "omni:rtx:minimal:mode"
 
 
 def _apply_render_mode(camera_cfg: CameraCfg, mode: _RtxRenderMode) -> None:
-    """Set the RTX execution mode in a camera configuration.
-
-    Cameras created from the configuration use the mode; cameras that already exist, including other cameras
-    of the same renderer, keep theirs. OVRTX renders only the modes available when it started; see
-    :ref:`ovrtx-minimal-only-startup`.
+    """Set a camera's RTX execution mode without changing its shared renderer.
 
     Args:
-        camera_cfg: Camera configuration whose render-product settings are updated in place.
+        camera_cfg: Camera whose render-product settings are updated in place.
         mode: Execution mode. Simple-shading outputs override this selection.
 
     Raises:
@@ -70,12 +66,10 @@ def _apply_render_mode(camera_cfg: CameraCfg, mode: _RtxRenderMode) -> None:
 
 
 def _apply_minimal_shading_mode(camera_cfg: CameraCfg, mode: _RtxMinimalShadingMode) -> None:
-    """Set the Minimal shading level in a camera configuration, leaving its execution mode unchanged.
-
-    Cameras created from the configuration use the level; cameras that already exist keep theirs.
+    """Set a camera's Minimal shading level, leaving its execution mode unchanged.
 
     Args:
-        camera_cfg: Camera configuration whose render-product settings are updated in place.
+        camera_cfg: Camera whose render-product settings are updated in place.
         mode: Shading level. Simple-shading outputs override this selection.
 
     Raises:

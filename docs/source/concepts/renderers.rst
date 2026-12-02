@@ -183,11 +183,9 @@ Use the ``apply_render_mode`` and ``apply_minimal_shading_mode`` static methods 
 ``OVRTXRendererCfg`` or ``IsaacRtxRendererCfg`` to set per-camera render-product attributes.
 Import the renderer config and enums from the corresponding backend's ``renderers`` package.
 Shading levels are ``CONSTANT_DIFFUSE``, ``DIFFUSE_MDL``, and
-``FULL_MDL`` (default). These helpers update ``camera_cfg.render_settings``; cameras can share one
-renderer while using different execution and shading modes. With OVRTX, a camera can only use the
-modes available when OVRTX started: when every OVRTX camera declared at launch renders in Minimal
-mode, a camera added later cannot use real-time path tracing. See
-:ref:`Minimal-only startup <ovrtx-minimal-only-startup>`.
+``FULL_MDL`` (default). These helpers update ``camera_cfg.render_settings``; cameras can retain
+one shared renderer while using different execution and shading modes, provided those modes were
+enabled at startup (see :ref:`Minimal-only OVRTX startup <ovrtx-minimal-only-startup>`).
 Ordinary outputs respect these settings. In Minimal mode, ``rgb`` returns the image produced by
 the configured shading mode (``FULL_MDL`` by default).
 
