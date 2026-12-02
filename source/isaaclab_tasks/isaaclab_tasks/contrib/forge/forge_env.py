@@ -79,7 +79,7 @@ class ForgeEnv(FactoryEnv):
         self.noisy_fingertip_quat = quat_mul(
             self.fingertip_midpoint_quat, quat_from_angle_axis(rot_noise_angle, rot_noise_axis)
         )
-        # Zero z (idx 2) and w (idx 3) in XYZW format, preserving x=cos(yaw/2) and y=-sin(yaw/2).
+        # Zero z and w in XYZW format to project the downward-facing EE orientation onto yaw.
         self.noisy_fingertip_quat[:, 2:4].zero_()
         self.noisy_fingertip_quat = self.noisy_fingertip_quat * self.flip_quats.unsqueeze(-1)
 
