@@ -103,8 +103,8 @@ training that only needs simplified color, select a ``simple_shading_*`` preset 
 .. code-block:: bash
 
    uv run isaaclab train --rl_library rsl_rl \
-      --task Isaac-Cartpole-Camera \
-      physics=newton_mjwarp renderer=ovrtx \
+      --task Isaac-Cartpole-Camera --visualizer=none \
+      physics=newton_mjwarp renderer=ovrtx_minimal \
       presets=simple_shading_diffuse_mdl
 
 In RTX Minimal mode, :class:`~isaaclab_ov.renderers.OVRTXRendererCfg.enable_shadows` controls

@@ -143,6 +143,16 @@ a separate profiling directory per profile, groups physics calls by rendered fra
 and discards padding frames. Synchronization changes execution overlap, so use
 these runs for diagnosis rather than throughput comparisons.
 
+The Franka Cabinet render sweep also provides ``ovrtx_*_minimalonly`` profiles for all three
+Minimal shading levels. They select ``renderer=ovrtx_minimal`` and disable viewers. The existing
+``ovrtx_*_oldpipe`` and ``ovrtx_*_newpipe`` profiles keep their original startup configuration
+and only control the internal Minimal pipeline setting, so they remain usable as controls:
+
+.. code-block:: bash
+
+   BENCHMARK_MODE=render uv run --extra ovrtx python scripts/benchmarks/benchmark_renderer.py \
+       ovrtx_full_mdl_oldpipe ovrtx_full_mdl_newpipe ovrtx_full_mdl_minimalonly
+
 .. dropdown:: Canonical workstation output and provenance
 
    Headless runtime summary (output abbreviated):

@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 OVRTX_RENDERER = "ovrtx_renderer"
+OVRTX_MINIMAL_RENDERER = "ovrtx_minimal"
 NEWTON_RENDERER = "newton_warp"
 
 PROFILES = [
@@ -39,6 +40,14 @@ PROFILES = [
     }
     for tlas in ("lbvh", "sah")
     for blas in ("lbvh", "sah", "cubql")
+]
+PROFILES += [
+    {
+        "name": f"ovrtx_{shading}_minimalonly",
+        "preset": f"{OVRTX_MINIMAL_RENDERER},simple_shading_{shading}",
+        "settings": {"min-pipe": True},
+    }
+    for shading in ("constant_diffuse", "diffuse_mdl", "full_mdl")
 ]
 
 TASK_NAME = "Isaac-RenderBenchmark-Franka-Cabinet"
@@ -287,7 +296,7 @@ def run_profile(profile: dict, args: argparse.Namespace):
     preset: str = profile["preset"]
     renderer: str = preset.split(",")[0]
 
-    if renderer == OVRTX_RENDERER:
+    if renderer in (OVRTX_RENDERER, OVRTX_MINIMAL_RENDERER):
         env["LD_PRELOAD"] = os.path.join(
             site.getsitepackages()[0], "ovrtx/bin/plugins/omni.client.lib/libomniclient.so"
         )
@@ -322,6 +331,9 @@ def run_profile(profile: dict, args: argparse.Namespace):
         output_path,
         f"presets={preset}",
     ]
+    if renderer == OVRTX_MINIMAL_RENDERER:
+        # A viewer can introduce another camera that requires RT2.
+        cmd.append("--visualizer=none")
 
     with open(log_filename, "w") as file:
         process = subprocess.Popen(
