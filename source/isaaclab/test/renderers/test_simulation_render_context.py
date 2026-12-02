@@ -222,10 +222,12 @@ def test_render_into_camera_call_order_and_profile_output(sim, capsys, profile):
     assert renderer.mock_calls == [
         call.update_transforms(),
         call.update_geometries(),
+        call.update_time(0.0),
         call.render_batch([data]),
         call.read_output(data, camera),
         call.update_transforms(),
         call.update_geometries(),
+        call.update_time(0.0),
         call.render_batch([data]),
         call.read_output(data, camera),
     ]

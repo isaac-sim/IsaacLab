@@ -113,6 +113,13 @@ def _finished(result):
     return operation
 
 
+def _assert_stepped(native, products: set[str], delta_time: float) -> None:
+    """Check the latest native step. Its delta is a difference of simulated times, so compare it with a tolerance."""
+    kwargs = native.step_async.call_args.kwargs
+    assert kwargs["render_products"] == products
+    assert kwargs["delta_time"] == pytest.approx(delta_time)
+
+
 def _single_render_product(render_data: OVRTXCameraRenderData):
     """Return the render product of a sensor that must have exactly one."""
     assert len(render_data.products) == 1, f"Expected one render product, got {render_data.render_product_paths}"
@@ -479,7 +486,8 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     # A camera read takes the timed step for every product, after writing every lidar pose.
     renderer.update_time(2 * _PHYSICS_DT)
     renderer.render(camera)
-    native.step_async.assert_called_once_with(render_products=products, delta_time=2 * _PHYSICS_DT)
+    _assert_stepped(native, products, 2 * _PHYSICS_DT)
+    assert native.step_async.call_count == 1
     assert prepared == lidars
     for lidar, output in zip(lidars, outputs):
         renderer.render_lidar(lidar, output)
@@ -489,10 +497,10 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     # A lidar read takes the next timed step; the camera read after it in the same physics step steps by zero.
     renderer.update_time(3 * _PHYSICS_DT)
     renderer.render_lidar(lidars[1], outputs[1])
-    native.step_async.assert_called_with(render_products=products, delta_time=_PHYSICS_DT)
+    _assert_stepped(native, products, _PHYSICS_DT)
     assert (outputs[1].intensity.torch == 3).all()
     renderer.render(camera)
-    native.step_async.assert_called_with(render_products=products, delta_time=0.0)
+    _assert_stepped(native, products, 0.0)
     renderer.render_lidar(lidars[0], outputs[0])
     assert (outputs[0].intensity.torch == 3).all()
     assert native.step_async.call_count == 3
@@ -526,7 +534,7 @@ def test_step_claims_elapsed_time_once_submitted(monkeypatch):
     renderer._render_batch_once([camera])
 
     deltas = [call.kwargs["delta_time"] for call in native.step_async.call_args_list]
-    assert deltas == [3 * _PHYSICS_DT, 3 * _PHYSICS_DT, _PHYSICS_DT, 0.0]
+    assert deltas == pytest.approx([3 * _PHYSICS_DT, 3 * _PHYSICS_DT, _PHYSICS_DT, 0.0])
 
 
 def test_lidar_output_readback(monkeypatch):
@@ -2106,7 +2114,7 @@ def test_async_cameras_publish_independently_with_capture_metadata_and_reset(mon
 
     def submit(render_products, delta_time):
         # The first step of a capture advances by one physics step; the other cameras of the capture step by zero.
-        assert delta_time == (_PHYSICS_DT if not operations or operations[-1].ordinal != ordinal else 0.0)
+        assert delta_time == pytest.approx(_PHYSICS_DT if not operations or operations[-1].ordinal != ordinal else 0.0)
         operation = MagicMock()
         operation.ordinal = ordinal
         frames = [types.SimpleNamespace(end_time=float(ordinal), value=ordinal)]
