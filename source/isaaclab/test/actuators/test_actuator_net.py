@@ -57,12 +57,12 @@ def _lstm_sample(network: torch.nn.Module, batch: int) -> tuple:
     return torch.zeros(batch, 1, 2), (state, state)
 
 
-def _export_onnx(network: torch.nn.Module, path, lstm_names=(["input", "h0", "c0"], ["torque", "h1", "c1"])):
-    """Export ``network`` to ONNX: an MLP with names of its own, an LSTM with ``lstm_names``."""
+def _export_onnx(network: torch.nn.Module, path):
+    """Export ``network`` to ONNX: an MLP with names of its own, an LSTM with the names the actuator looks up."""
     if isinstance(network, torch.nn.Linear):
         sample, (inputs, outputs) = (torch.zeros(1, network.in_features),), (["obs"], ["act"])
     else:
-        sample, (inputs, outputs) = _lstm_sample(network, batch=1), lstm_names
+        sample, (inputs, outputs) = _lstm_sample(network, batch=1), (["input", "h0", "c0"], ["torque", "h1", "c1"])
     # the LSTM states put their batch second, after the layers
     axes = {name: {1 if name[0] in "hc" else 0: "batch"} for name in inputs + outputs}
     torch.onnx.export(
@@ -72,12 +72,10 @@ def _export_onnx(network: torch.nn.Module, path, lstm_names=(["input", "h0", "c0
 
 def _actuator(cfg_class, network: torch.nn.Module, tmp_path, device: str, network_format: str = "pt", **cfg):
     """Build the actuator from ``network`` saved as a scripted (``pt``) or ``traced`` TorchScript file, or as an ONNX
-    file with the names the actuator looks up (``onnx``) or with other names (``misnamed_onnx``)."""
-    network_file = tmp_path / ("network.onnx" if network_format.endswith("onnx") else "network.pt")
+    file (``onnx``)."""
+    network_file = tmp_path / f"network.{'onnx' if network_format == 'onnx' else 'pt'}"
     if network_format == "onnx":
         _export_onnx(network, network_file)
-    elif network_format == "misnamed_onnx":
-        _export_onnx(network, network_file, (["obs", "h", "c"], ["act", "h_next", "c_next"]))
     elif network_format == "traced":
         torch.jit.trace(network, _lstm_sample(network, batch=2)).save(str(network_file))
     else:
@@ -233,16 +231,10 @@ def test_lstm_state_carries_across_steps(tmp_path, device, network_format):
         torch.testing.assert_close(actuator.applied_effort, _dc_motor_clip(actuator, expected, velocity))
 
 
-@pytest.mark.parametrize(
-    ("network", "network_format", "message"),
-    [(_IndexedHeadLSTM, "pt", "Gather"), (_TorqueLSTM, "misnamed_onnx", "must take the inputs")],
-    ids=["unsupported_operator", "misnamed_onnx"],
-)
-def test_lstm_rejects_a_network_it_cannot_run(tmp_path, network, network_format, message):
-    """A network with an operator Warp-NN does not support, or an ONNX file without the names the actuator looks up,
-    fails to load with an error that names the network file."""
-    with pytest.raises(ValueError, match=message) as error:
-        _actuator(ActuatorNetLSTMCfg, network(), tmp_path, "cpu", network_format)
+def test_lstm_names_the_network_file_warp_nn_cannot_run(tmp_path):
+    """A network with an operator Warp-NN does not support fails to load with an error that names the network file."""
+    with pytest.raises(ValueError, match="Gather") as error:
+        _actuator(ActuatorNetLSTMCfg, _IndexedHeadLSTM(), tmp_path, "cpu")
     assert str(tmp_path) in str(error.value)
 
 

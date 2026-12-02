@@ -3,8 +3,7 @@
 * Changed :class:`~isaaclab.actuators.ActuatorNetLSTM` and :class:`~isaaclab.actuators.ActuatorNetMLP` to run their
   networks with Warp-NN, a new dependency. The network file may be an ONNX model whose inputs and outputs carry the
   names the actuator looks up (the LSTM's ``input``, ``h0`` and ``c0``, and ``torque``, ``h1`` and ``c1``; the MLP's
-  single input and output under any names), or a TorchScript module, which is exported to ONNX each time the actuator
-  loads; ``scripts/tools/convert_actuator_net_to_onnx.py`` exports it once. ``network`` is now the
+  single input and output under any names), or a TorchScript module, which is exported to ONNX when the actuator loads. ``network`` is now the
   Warp-NN runtime instead of the TorchScript module. Warp kernels write the network input (for the MLP, after
   updating the joint history) and scale the torque and clip it to the DC motor limits; the LSTM's hidden and cell
   states carry over in Warp buffers, whose Torch views keep the ``sea_*`` attributes. A Warp graph alone can therefore

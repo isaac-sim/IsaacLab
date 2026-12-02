@@ -35,7 +35,6 @@ def export_torchscript_to_onnx(
     *,
     input_names: list[str],
     output_names: list[str],
-    dynamic_axes: dict[str, dict[int, str]] | None = None,
 ) -> io.BytesIO:
     """Export a TorchScript module to an ONNX model in memory.
 
@@ -45,11 +44,9 @@ def export_torchscript_to_onnx(
     Args:
         module: The TorchScript module.
         sample_inputs: Inputs that trace the module for the export, on its device. The exported model takes inputs of
-            their shapes, except along ``dynamic_axes``.
+            their shapes.
         input_names: Names of the exported model's inputs.
         output_names: Names of the exported model's outputs.
-        dynamic_axes: Axes of the named inputs and outputs that take any size, as :func:`torch.onnx.export` takes
-            them. Defaults to None, in which case every axis keeps the size of the sample inputs.
 
     Returns:
         The ONNX model.
@@ -61,7 +58,6 @@ def export_torchscript_to_onnx(
         model,
         input_names=input_names,
         output_names=output_names,
-        dynamic_axes=dynamic_axes,
         dynamo=False,
     )
     model.seek(0)

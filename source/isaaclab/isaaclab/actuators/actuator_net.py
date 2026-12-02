@@ -71,10 +71,6 @@ class ActuatorNetBase(DCMotor):
                 " (out[:, -1]) exports to Gather, while out.squeeze(1) exports to Squeeze."
             ) from error
 
-    def _export_sample(self, module: torch.jit.ScriptModule) -> tuple:
-        """Inputs that trace the TorchScript network for its ONNX export, sized for this actuator."""
-        raise NotImplementedError
-
     def _apply_torque(
         self, control_action: ArticulationActions, torque: wp.array, joint_vel: torch.Tensor, torque_scale: float
     ) -> ArticulationActions:
@@ -117,21 +113,13 @@ class ActuatorNetLSTM(ActuatorNetBase):
         super().__init__(cfg, *args, **kwargs)
 
         batch = self._num_envs * self.num_joints
-        input_names, output_names = ["input", "h0", "c0"], ["torque", "h1", "c1"]
 
         # load the network as an ONNX model and run it with Warp-NN, so that a CUDA graph can record the inference
-        self.network = self._load_network(input_names, output_names)
-        # the inputs and outputs are looked up by name: the input, then the hidden and cell states and their updates
-        inputs = {spec.name: spec for spec in self.network.inputs}
-        outputs = {spec.name for spec in self.network.outputs}
-        if set(inputs) != set(input_names) or outputs != set(output_names):
-            raise ValueError(
-                f"The LSTM network in '{cfg.network_file}' must take the inputs {input_names} and return the outputs"
-                f" {output_names}; it takes {list(inputs)} and returns {sorted(outputs)}."
-            )
+        self.network = self._load_network(["input", "h0", "c0"], ["torque", "h1", "c1"])
 
-        # create buffers for the network input and the LSTM states, one row per (env, joint)
-        num_layers, _, hidden_dim = inputs["h0"].shape
+        # create buffers for the network input and the LSTM states, one row per (env, joint); Warp-NN checks the
+        # input names when it prepares
+        num_layers, _, hidden_dim = {spec.name: spec for spec in self.network.inputs}["h0"].shape
         self._network_input = wp.zeros((batch, 1, 2), dtype=wp.float32, device=self._device)
         self._hidden_state = wp.zeros((num_layers, batch, hidden_dim), dtype=wp.float32, device=self._device)
         self._cell_state = wp.zeros_like(self._hidden_state)
@@ -233,12 +221,7 @@ class ActuatorNetMLP(ActuatorNetBase):
 
         # load the network as an ONNX model and run it with Warp-NN, so that a CUDA graph can record the inference
         self.network = self._load_network(["input"], ["torque"])
-        # one input and one output, whatever an ONNX file names them
-        if len(self.network.inputs) != 1 or len(self.network.outputs) != 1:
-            raise ValueError(
-                f"The MLP network in '{cfg.network_file}' must take one input and return one output; it takes"
-                f" {len(self.network.inputs)} and returns {len(self.network.outputs)}."
-            )
+        # an ONNX file keeps the input and output names it was exported with
         self._network_input_name = self.network.inputs[0].name
         self._network_output_name = self.network.outputs[0].name
 

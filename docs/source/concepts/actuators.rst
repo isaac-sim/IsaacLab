@@ -114,8 +114,7 @@ for linkages whose effective lever arm changes through their range of motion.
 **ActuatorNetMLP / ActuatorNetLSTM.** Learned torque models that use joint-position error and
 velocity history and clip output with the DC-motor envelope. ``network_file`` is an ONNX model, or a
 TorchScript checkpoint exported to ONNX when the actuator loads; the network runs with Warp-NN, so it must use
-operators that Warp-NN supports. ``scripts/tools/convert_actuator_net_to_onnx.py`` exports a checkpoint to ONNX once.
-See the :mod:`isaaclab.actuators` API reference for configuration details.
+operators that Warp-NN supports. See the :mod:`isaaclab.actuators` API reference for configuration details.
 
 **BamActuatorCfg.** A parameter-identified model of a small voltage-controlled servo, described in
 :ref:`actuators-bam`. Unlike the PD models it takes no stiffness or damping: its position loop is
