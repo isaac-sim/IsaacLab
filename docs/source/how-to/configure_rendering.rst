@@ -174,6 +174,8 @@ outputs rendered with real-time path tracing.
 
    renderer_cfg = OVRTXRendererCfg(enable_shadows=True)
 
+.. _ovrtx-minimal-only-startup:
+
 Minimal-only startup
 ~~~~~~~~~~~~~~~~~~~~
 
