@@ -529,10 +529,11 @@ def _renamed(value: Any, entities: dict[str, str]) -> Any:
     return value
 
 
-def sequence(**subtasks: TaskCfg) -> TaskCfg:
+def sequence(*, repeat: bool = False, tracked: bool = False, **subtasks: TaskCfg) -> TaskCfg:
     """Run subtasks one after another, in the same worlds. A subtask starts at the step after the previous one is
-    done, and the task is done once the last one is, which keeps running until the episode ends."""
-    return TaskCfg(subtasks=dict(subtasks), mode=TaskMode.SEQUENCE)
+    done, and the task is done once the last one is, which keeps running until the episode ends. ``repeat`` and
+    ``tracked`` are those of :class:`TaskCfg`, such as for an event of several steps to count beside the task."""
+    return TaskCfg(subtasks=dict(subtasks), mode=TaskMode.SEQUENCE, repeat=repeat, tracked=tracked)
 
 
 def choice(weights: dict[str, float] | None = None, **subtasks: TaskCfg) -> TaskCfg:

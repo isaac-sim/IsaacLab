@@ -3,3 +3,5 @@
   completion and score, so watching an event does not change what counts as success.
 * Added :meth:`~isaaclab_experimental.envs.MDP2RLEnv.episode_events`, which returns, with an episode budget, a row per
   time each repeating task was done, with its world, episode, and step, such as each time an object dropped.
+* Added ``repeat`` and ``tracked`` to :func:`~isaaclab_experimental.mdp2.sequence`, for an event of several steps,
+  such as a lift then a drop.

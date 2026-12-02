@@ -158,7 +158,13 @@ one:
      TASK = mdp2.compose(
          BASE,
          place=mdp2.sequence(...),  # Done and scored as the task
-         drops=mdp2.Milestone(q.dropped, hold=10, repeat=True, tracked=True),  # Counted as progress.drops.count
+         drops=mdp2.sequence(  # Counted as progress.drops.count; each drop is a row of env.episode_events()["drops"]
+             lifted=mdp2.Milestone(q.lifted, hold=10),
+             dropped=mdp2.Milestone(q.dropped, hold=10),
+             repeat=True,
+             tracked=True,
+         ),
+         slips=mdp2.Milestone(q.slipped, repeat=True, tracked=True),  # An event of one condition
      )
 - **Names.** The uses of a subtask get its name as a prefix, as in ``rewards.grasp.grasp``, except in a split, whose
   subtasks run apart. A subtask reads its own fields by their names, as a task alone does, so each stage of a
