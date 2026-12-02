@@ -35,7 +35,7 @@ from isaaclab.utils.configclass import configclass
 from isaaclab.utils.math import create_rotation_matrix_from_view, quat_from_matrix
 
 DEVICE = resolve_test_sim_device()
-WARMUP_STEPS = 4
+WARMUP_STEPS = 2
 RESOLUTION = 32
 
 # The physical camera the retina looks through: a 640x480 pinhole.

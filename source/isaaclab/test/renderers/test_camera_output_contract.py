@@ -19,7 +19,6 @@ pytest.importorskip("isaaclab_isaacsim")
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import RigidObjectCfg
-from isaaclab.renderers import BaseRenderer
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors.camera import CameraCfg, CameraISPMode, TiledCameraCfg
 from isaaclab.sensors.camera.camera_data import CameraData, RenderBufferKind, RenderBufferSpec
@@ -131,9 +130,6 @@ def test_camera_isp_is_resolved_during_construction(caplog, monkeypatch):
         assert discovered_plain.cfg.exposure.mode == "default" and discovered_plain.cfg.tensor_processors == []
         assert plain.GetAttribute("exposure").Get() == 2.0
         assert all(not camera.is_initialized for camera in (authored, spawned, without_isp))
-        # Scene authoring belongs to camera construction, without a second renderer lifecycle.
-        assert not hasattr(BaseRenderer, "author_camera")
-        assert not hasattr(BaseRenderer, "prepare_cameras")
 
 
 def test_camera_async_ppisp_supports_explicit_and_legacy_configs(monkeypatch):
@@ -317,6 +313,16 @@ def test_camera_cfg_copy_does_not_reforward_deprecated_fields():
     assert clone(cfg).renderer_cfg.colorize_semantic_segmentation is True
 
 
+def test_tiled_camera_construction_warns_deprecated(monkeypatch):
+    """The public TiledCamera alias still warns before delegating to Camera."""
+    from isaaclab.sensors.camera import Camera, TiledCamera
+
+    monkeypatch.setattr(Camera, "__init__", lambda self, cfg: None)
+    monkeypatch.setattr(Camera, "__del__", lambda self: None)  # nothing was initialized to release
+    with pytest.warns(DeprecationWarning, match="TiledCamera is deprecated"):
+        TiledCamera(None)
+
+
 def test_tiled_camera_cfg_does_not_forward_deprecated_fields():
     """TiledCameraCfg skips CameraCfg's per-field forwarder."""
     with warnings.catch_warnings(record=True) as caught:
@@ -370,6 +376,7 @@ def test_newton_warp_supported_output_types_key_set():
     assert specs[RenderBufferKind.RGB_HDR] == RenderBufferSpec(3, wp.float32)
 
 
+@pytest.mark.pr
 def test_camera_cfg_rejects_outputs_unsupported_by_renderer():
     """Camera config validation rejects output types absent from the renderer contract and accepts supported ones."""
     pytest.importorskip("isaaclab_newton")
@@ -444,26 +451,6 @@ def test_newton_warp_segmentation_spec_follows_colorize_flags(colorize):
         assert specs[kind] == expected
 
 
-def test_newton_warp_wraps_requested_rgb_hdr_output():
-    """NewtonWarpRenderer wires requested RGB_HDR proxies to the Newton HDR output slot."""
-    pytest.importorskip("isaaclab_newton")
-    pytest.importorskip("newton")
-    wp.init()
-    from isaaclab_newton.renderers.newton_warp_renderer import RenderData
-
-    from isaaclab.utils.warp.proxy_array import ProxyArray
-
-    fake_model = SimpleNamespace(world_count=2, device="cpu")
-    camera_cfg = CameraCfg(width=4, height=3, prim_path="/World/Camera", spawn=_SPAWN)
-    render_data = RenderData(fake_model, SimpleNamespace(cfg=camera_cfg))
-    hdr_proxy = ProxyArray(wp.zeros((2, 3, 4, 3), dtype=wp.float32, device="cpu"))
-
-    render_data.set_outputs({str(RenderBufferKind.RGB_HDR): hdr_proxy})
-
-    assert render_data.outputs.hdr_color_image is not None
-    assert render_data.get_output(RenderBufferKind.RGB_HDR) is render_data.outputs.hdr_color_image
-
-
 def _make_camera_cfg(data_types: list[str]) -> CameraCfg:
     return CameraCfg(
         height=8,
@@ -474,6 +461,7 @@ def _make_camera_cfg(data_types: list[str]) -> CameraCfg:
     )
 
 
+@pytest.mark.pr
 def test_camera_data_allocates_supported_subset_and_aliases_rgb():
     """CameraData allocates the intersection of requested + supported and aliases rgb into rgba."""
     cfg = _make_camera_cfg(["rgb", "rgba", "depth", "instance_segmentation"])
@@ -495,19 +483,23 @@ def test_camera_data_allocates_supported_subset_and_aliases_rgb():
     assert data.output["rgb"].warp.ptr == data.output["rgba"].warp.ptr
     assert data.image_shape == (8, 16)
     assert data.info == {"rgba": None, "rgb": None, "depth": None}
-
-
-def test_camera_data_allocate_raises_on_unknown_name():
-    """An unknown data_types name raises ValueError naming the offender."""
-    supported_specs = {RenderBufferKind.RGBA: RenderBufferSpec(4, wp.uint8)}
-    with pytest.raises(ValueError) as exc_info:
+    # An unknown name is reported with the enum that lists the valid names.
+    with pytest.raises(ValueError, match=r"not_a_real_type(.|\n)*RenderBufferKind"):
         CameraData.allocate(
-            data_types=["not_a_real_type"],
-            height=4,
-            width=4,
-            num_views=1,
-            device="cpu",
-            supported_specs=supported_specs,
+            data_types=["not_a_real_type"], height=4, width=4, num_views=1, device="cpu", supported_specs=specs
         )
-    assert "not_a_real_type" in str(exc_info.value)
-    assert "RenderBufferKind" in str(exc_info.value)
+
+
+@pytest.mark.pr
+@pytest.mark.parametrize(
+    "module_name,cfg_name,required_output",
+    [
+        ("isaaclab_isaacsim.renderers", "IsaacRtxRendererCfg", RenderBufferKind.SIMPLE_SHADING_FULL_MDL),
+        ("isaaclab_newton.renderers", "NewtonWarpRendererCfg", RenderBufferKind.ALBEDO),
+        ("isaaclab_ov.renderers", "OVRTXRendererCfg", RenderBufferKind.SIMPLE_SHADING_FULL_MDL),
+    ],
+)
+def test_renderer_cfg_publishes_output_contract(module_name, cfg_name, required_output):
+    """Concrete renderer configs expose capabilities without resolving implementation classes."""
+    specs = getattr(pytest.importorskip(module_name), cfg_name)().supported_output_types()
+    assert required_output in specs

@@ -79,6 +79,8 @@ def test_newton_contract_is_backend_scoped_and_complete(config_type):
     newton_cfg = parse_env_cfg(task, device="cpu", num_envs=1, overrides=["physics=newton_mjwarp"])
     prepare_gr1t2_for_newton_mjwarp(newton_cfg)
 
+    # Newton drives the legs and head that Kit PhysX leaves to the asset defaults, with tuned gains per group:
+    # (stiffness, damping, armature, effort limit).
     expected = {
         "head": (80.0, 8.0, 0.03, 80.0),
         "trunk": (500.0, 50.0, 0.10, 250.0),
@@ -112,14 +114,7 @@ def test_newton_contract_is_backend_scoped_and_complete(config_type):
     assert not isinstance(default_cfg.scene.robot.spawn, gr1t2_env_cfg.GR1T2ConditionedUsdFileCfg)
     assert default_cfg.isaac_teleop.require_initial_bimanual_hand_tracking is False
 
-    assert set(default_cfg.scene.robot.actuators) == {
-        "trunk",
-        "right-arm",
-        "left-arm",
-        "right-hand",
-        "left-hand",
-    }
-    assert "legs" not in default_cfg.scene.robot.actuators
+    assert set(default_cfg.scene.robot.actuators) == {"trunk", "right-arm", "left-arm", "right-hand", "left-hand"}
 
 
 def test_newton_teleop_self_collision_matches_ovphysx_without_changing_asset_default():
@@ -208,8 +203,7 @@ def test_hand_physical_limits_are_widened_only_for_ovphysx(monkeypatch, backend,
         assert not original_cfg.actions.upper_body_ik.hand_joint_limits
 
 
-@pytest.mark.parametrize("config_type", [PickPlaceGR1T2EnvCfg, PickPlaceGR1T2WaistEnabledEnvCfg])
-def test_newton_wheel_wrapper_hulls_only_non_graspable_details(monkeypatch, config_type):
+def test_newton_wheel_wrapper_hulls_only_non_graspable_details(monkeypatch):
     stage = Usd.Stage.CreateInMemory()
 
     def spawn_wheel(prim_path, _cfg):
@@ -224,10 +218,8 @@ def test_newton_wheel_wrapper_hulls_only_non_graspable_details(monkeypatch, conf
             UsdPhysics.MeshCollisionAPI.Apply(mesh).CreateApproximationAttr().Set(UsdPhysics.Tokens.convexDecomposition)
         return root
 
-    cfg = config_type()
+    cfg = PickPlaceGR1T2EnvCfg()
     controlled_joints = list(cfg.actions.upper_body_ik.pink_controlled_joint_names)
-    if config_type is PickPlaceGR1T2WaistEnabledEnvCfg:
-        assert {"waist_yaw_joint", "waist_pitch_joint", "waist_roll_joint"} <= set(controlled_joints)
     cfg.sim.physics = NewtonCfg()
     spawn = cfg.scene.object.spawn
     spawn.func = spawn_wheel
@@ -250,11 +242,13 @@ def test_newton_wheel_wrapper_hulls_only_non_graspable_details(monkeypatch, conf
     gr1t2_env_cfg.condition_newton_steering_wheel_detail_collisions(cfg.scene.object)
     assert spawn.func is wrapped_spawn
     assert cfg.actions.upper_body_ik.pink_controlled_joint_names == controlled_joints
-    assert not isinstance(config_type().scene.object.spawn, SteeringWheelUsdFileCfg)
+    assert not isinstance(PickPlaceGR1T2EnvCfg().scene.object.spawn, SteeringWheelUsdFileCfg)
 
 
-@pytest.mark.parametrize("config_type", [PickPlaceGR1T2EnvCfg, PickPlaceGR1T2WaistEnabledEnvCfg])
-@pytest.mark.parametrize("backend", ["newton_mjwarp", "ovphysx"])
+@pytest.mark.parametrize(
+    ("config_type", "backend"),
+    [(PickPlaceGR1T2EnvCfg, "newton_mjwarp"), (PickPlaceGR1T2WaistEnabledEnvCfg, "ovphysx")],
+)
 def test_kinematics_model_loads_without_the_kit_exporter(config_type, backend):
     from isaaclab.controllers.pink_ik.pink_kinematics_configuration import PinkKinematicsConfiguration
 
@@ -287,15 +281,6 @@ def test_kinematics_model_loads_without_the_kit_exporter(config_type, backend):
             np.testing.assert_allclose(world_axis, [0.0, 0.0, 1.0], atol=1e-6)
 
 
-def test_bounded_pink_action_metadata_is_not_shared():
-    first = GR1T2BoundedPinkIKActionCfg()
-    second = GR1T2BoundedPinkIKActionCfg()
-
-    first.hand_joint_limits["joint"] = (-1.0, 1.0)
-
-    assert second.hand_joint_limits == {}
-
-
 def test_ik_guard_is_per_environment_and_holds_invalid_rows():
     current = torch.tensor([[0.0, 0.1], [0.25, -0.25], [-0.1, 0.1]])
     targets = torch.tensor([[1.0, -1.0], [float("nan"), 0.0], [-0.15, 0.15]])
@@ -320,30 +305,21 @@ def test_hand_constraints_apply_mimic_equation_and_bounds_without_mutating_input
     torch.testing.assert_close(targets, original)
 
 
-def test_hand_target_slew_clamps_discontinuity_against_previous_command():
-    state = _HandTargetSlewState(torch.zeros((1, 2)), max_step_rad=0.079)
+def test_hand_target_slew_clamps_jumps_passes_smooth_input_and_resets_per_env():
+    state = _HandTargetSlewState(torch.zeros((2, 2)), max_step_rad=0.079)
 
-    torch.testing.assert_close(state.condition(torch.tensor([[0.2, -0.2]])), torch.tensor([[0.2, -0.2]]))
-    torch.testing.assert_close(state.condition(torch.tensor([[0.6, -0.5]])), torch.tensor([[0.279, -0.279]]))
-
-
-def test_hand_target_slew_preserves_smooth_input_without_command_chasing():
-    state = _HandTargetSlewState(torch.zeros((1, 2)), max_step_rad=0.08)
-    state.condition(torch.tensor([[0.2, -0.2]]))
-
-    # The conditioner has no measured-state input: a smooth command passes exactly.
-    commanded = torch.tensor([[0.25, -0.24]])
+    torch.testing.assert_close(state.condition(torch.tensor([[0.2, -0.2]] * 2)), torch.tensor([[0.2, -0.2]] * 2))
+    # A discontinuity is clamped against the previous command, not the measured state.
+    torch.testing.assert_close(state.condition(torch.tensor([[0.6, -0.5]] * 2)), torch.tensor([[0.279, -0.279]] * 2))
+    # A smooth command passes exactly: the conditioner never chases its own clamped output.
+    commanded = torch.tensor([[0.33, -0.3]] * 2)
     torch.testing.assert_close(state.condition(commanded), commanded)
 
-
-def test_hand_target_slew_reset_clears_previous_command_history():
-    state = _HandTargetSlewState(torch.zeros((2, 1)), max_step_rad=0.08)
-    state.condition(torch.tensor([[0.2], [-0.2]]))
-    state.condition(torch.tensor([[0.6], [-0.6]]))
-
+    # Reset clears only the selected environment's history.
     state.reset([0])
-
-    torch.testing.assert_close(state.condition(torch.tensor([[0.7], [-0.7]])), torch.tensor([[0.7], [-0.36]]))
+    torch.testing.assert_close(
+        state.condition(torch.tensor([[0.9, -0.9]] * 2)), torch.tensor([[0.9, -0.9], [0.409, -0.379]])
+    )
 
 
 def test_robot_conditioning_authors_collision_offsets_and_deinstances_scopes():

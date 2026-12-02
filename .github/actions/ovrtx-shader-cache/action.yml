@@ -71,7 +71,7 @@ runs:
     - name: Restore OVRTX kit shader cache
       if: inputs.mode == 'restore' && inputs.trees != 'kitless'
       id: restore-kit
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
       with:
         path: ${{ steps.compute.outputs.kit-dir }}
         key: ${{ steps.compute.outputs.kit-key }}
@@ -80,7 +80,7 @@ runs:
     - name: Restore OVRTX kitless shader cache
       if: inputs.mode == 'restore' && inputs.trees != 'kit'
       id: restore-kitless
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
       with:
         path: ${{ steps.compute.outputs.kitless-dir }}
         key: ${{ steps.compute.outputs.kitless-key }}
@@ -124,7 +124,7 @@ runs:
         && steps.growth.outputs.kit-files != ''
         && steps.growth.outputs.kit-files != '0'
         && steps.growth.outputs.kit-changed == 'true'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
       with:
         path: ${{ steps.compute.outputs.kit-dir }}
         key: ${{ steps.compute.outputs.kit-key }}
@@ -135,7 +135,7 @@ runs:
         && steps.growth.outputs.kitless-files != ''
         && steps.growth.outputs.kitless-files != '0'
         && steps.growth.outputs.kitless-changed == 'true'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
       with:
         path: ${{ steps.compute.outputs.kitless-dir }}
         key: ${{ steps.compute.outputs.kitless-key }}

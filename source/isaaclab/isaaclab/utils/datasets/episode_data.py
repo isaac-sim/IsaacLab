@@ -20,7 +20,6 @@ class EpisodeData:
         self._data = {}
         self._next_action_index = 0
         self._next_state_index = 0
-        self._next_joint_target_index = 0
         self._seed = None
         self._env_id = None
         self._success = None
@@ -126,13 +125,6 @@ class EpisodeData:
         if "joint_targets" not in self._data:
             return None
         return _index_nested(self._data["joint_targets"], joint_target_index, keep_dim=False)
-
-    def get_next_joint_target(self) -> dict | torch.Tensor | None:
-        """Get the next joint target from the dataset."""
-        joint_target = self.get_joint_target(self._next_joint_target_index)
-        if joint_target is not None:
-            self._next_joint_target_index += 1
-        return joint_target
 
 
 def _index_nested(data: dict | torch.Tensor, index: int, keep_dim: bool) -> dict | torch.Tensor | None:

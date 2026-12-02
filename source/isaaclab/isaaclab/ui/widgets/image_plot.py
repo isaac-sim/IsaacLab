@@ -96,9 +96,6 @@ class ImagePlot(UIWidgetWrapper):
 
         super().__init__(plot_frame)
 
-    def setEnabled(self, enabled: bool):
-        self._enabled = enabled
-
     def update_image(self, image: np.ndarray):
         if not self._enabled:
             return
@@ -131,16 +128,6 @@ class ImagePlot(UIWidgetWrapper):
             image = np.dstack((image, np.full((height, width, 1), 255, dtype=np.uint8)))
 
         self._byte_provider.set_bytes_data(image.flatten().data, [width, height])
-
-    def update_min_max(self, image: np.ndarray):
-        if self._show_min_max and hasattr(self, "_min_max_label"):
-            non_inf = image[np.isfinite(image)].flatten()
-            if len(non_inf) > 0:
-                self._min_max_label.text = self._get_unit_description(
-                    np.min(non_inf), np.max(non_inf), np.median(non_inf)
-                )
-            else:
-                self._min_max_label.text = self._get_unit_description(0, 0)
 
     def _create_ui_widget(self):
         containing_frame = omni.ui.Frame(build_fn=self._build_widget)

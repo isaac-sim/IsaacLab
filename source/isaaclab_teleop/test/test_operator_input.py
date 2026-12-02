@@ -43,7 +43,9 @@ def _device(pressed_keys=(), step_result=None) -> IsaacTeleopDevice:
     return device
 
 
-@pytest.mark.parametrize(("code", "action"), [(KEY_B, "request_start"), (KEY_P, "request_stop"), (KEY_R, "reset")])
+@pytest.mark.parametrize(
+    ("code", "action"), [(KEY_B, "request_start"), (KEY_P, "request_stop"), (KEY_R, "reset"), (KEY_N, None)]
+)
 def test_control_keys(code, action):
     device = _device(pressed_keys=[code])
     device._handle_operator_input()
@@ -54,16 +56,15 @@ def test_control_keys(code, action):
         device.reset.assert_called_once_with(pause=True)
 
 
-def test_other_keys_do_nothing():
-    device = _device(pressed_keys=[KEY_N])
-    device._handle_operator_input()
-
-    device.request_start.assert_not_called()
+def test_spacemouse_right_button_resets_once_per_press():
+    device = _device()
+    # No step result, no SpaceMouse buttons, and the left button alone never reset.
+    for idle in (None, {"action": object()}, {"spacemouse_buttons": _Buttons(0)}):
+        device._session_lifecycle.last_step_result = idle
+        device._handle_operator_input()
     device.reset.assert_not_called()
 
-
-def test_spacemouse_right_button_resets_once_per_press():
-    device = _device(step_result={"spacemouse_buttons": _Buttons(1)})
+    device._session_lifecycle.last_step_result = {"spacemouse_buttons": _Buttons(1)}
     device._handle_operator_input()
     device._handle_operator_input()  # still held
     device.reset.assert_called_once_with(pause=True)
@@ -73,16 +74,3 @@ def test_spacemouse_right_button_resets_once_per_press():
     device._session_lifecycle.last_step_result = {"spacemouse_buttons": _Buttons(1)}
     device._handle_operator_input()
     assert device.reset.call_count == 2
-
-
-def test_spacemouse_left_button_does_not_reset():
-    device = _device(step_result={"spacemouse_buttons": _Buttons(0)})
-    device._handle_operator_input()
-    device.reset.assert_not_called()
-
-
-@pytest.mark.parametrize("step_result", [None, {"action": object()}])
-def test_without_spacemouse_buttons_nothing_resets(step_result):
-    device = _device(step_result=step_result)
-    device._handle_operator_input()
-    device.reset.assert_not_called()

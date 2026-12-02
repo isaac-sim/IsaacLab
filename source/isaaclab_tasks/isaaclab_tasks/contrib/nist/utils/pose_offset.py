@@ -57,18 +57,6 @@ class Offset:
         self._inv_quat_t = math_utils.quat_inv(self._quat_t)
         self._inv_pos_t = -math_utils.quat_apply(self._inv_quat_t, self._pos_t)
 
-    def pos_t(self, device: str | torch.device) -> torch.Tensor:
-        """Cached position tensor, shape (1, 3)."""
-        self._ensure_tensors(device)
-        assert self._pos_t is not None
-        return self._pos_t
-
-    def quat_t(self, device: str | torch.device) -> torch.Tensor:
-        """Cached quaternion tensor, shape (1, 4)."""
-        self._ensure_tensors(device)
-        assert self._quat_t is not None
-        return self._quat_t
-
     def apply(self, root: RigidObject | Articulation) -> tuple[torch.Tensor, torch.Tensor]:
         """Transform this offset into world frame using the asset's current root pose.
 

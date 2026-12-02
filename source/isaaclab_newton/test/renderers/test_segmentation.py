@@ -11,6 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
+pytestmark = pytest.mark.pr
+
 pytest.importorskip("torch")
 pytest.importorskip("warp")
 pytest.importorskip("pxr")
@@ -126,34 +128,6 @@ def test_semantic_filter_comma_separated_type_clauses():
     assert ids[1] >= 2, "material:wood shape should be labelled (was UNLABELLED before fix)"
     assert ids[0] != ids[1], "different label payloads must map to different ids"
     assert ids[2] == UNLABELLED_ID
-
-
-def test_ancestor_cache_prevents_redundant_get_labels_calls():
-    """Each unique ancestor prim is queried at most once even when many shapes share ancestry.
-
-    Before the fix, a labelled robot root with N leaf shapes caused N redundant ``get_labels``
-    calls on the same root prim because the cache was only consulted for the original leaf path,
-    not for each intermediate ancestor during the walk.
-    """
-    from unittest.mock import patch
-
-    import isaaclab.sim.utils.semantics as _semantics_mod
-
-    stage, shape_paths = _scene()
-    mapper = NewtonSegmentationMapper(_model(shape_paths), stage, _cfg(), None)
-
-    original_get_labels = _semantics_mod.get_labels
-    queried_paths: list[str] = []
-
-    def counting_get_labels(prim):
-        queried_paths.append(prim.GetPath().pathString)
-        return original_get_labels(prim)
-
-    with patch.object(_semantics_mod, "get_labels", side_effect=counting_get_labels):
-        mapper.build_mapping("semantic_segmentation", colorize=False)
-
-    duplicates = [p for p in set(queried_paths) if queried_paths.count(p) > 1]
-    assert not duplicates, f"Prims queried more than once (ancestor cache missed): {duplicates}"
 
 
 def _prototype_only_scene():

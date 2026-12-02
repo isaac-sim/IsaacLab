@@ -71,6 +71,7 @@ def check(include_worktree=False, base_ref="main"):
     return cli.cmd_check(argparse.Namespace(base_ref=base_ref, include_worktree=include_worktree))
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize(
     ("files", "status", "base_ref"),
     [
@@ -99,6 +100,7 @@ def test_check_requires_a_valid_fragment_for_a_changed_package(repo, files, stat
         assert check(base_ref="HEAD") == 0
 
 
+@pytest.mark.pr
 def test_check_rejects_editing_or_deleting_a_pending_fragment(repo, capsys):
     write(repo, {FRAGMENTS + "a.fixed.rst": "* Fixed x.\n", FRAGMENTS + "b.fixed.rst": "* Fixed y.\n"})
     commit(repo, "pending fragments")
@@ -111,12 +113,14 @@ def test_check_rejects_editing_or_deleting_a_pending_fragment(repo, capsys):
     assert FRAGMENTS + "a.fixed.rst" in errors and FRAGMENTS + "b.fixed.rst" in errors
 
 
+@pytest.mark.pr
 def test_check_ignores_changes_outside_packages(repo):
     write(repo, {"tools/script.py": "x = 1\n"})
     git(repo, "add", "-A")
     assert check(include_worktree=True) == 0
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize(
     "files",
     [
@@ -131,6 +135,7 @@ def test_check_requires_the_marker_and_current_lock_pins(repo, files):
     assert check(include_worktree=True) == 1
 
 
+@pytest.mark.pr
 def test_compile_refuses_to_overwrite_a_fragment_when_splitting(repo):
     write(repo, {FRAGMENTS + "a.rst": "Fixed\n^^^^^\n\n* Fixed x.\n", FRAGMENTS + "a.fixed.rst": "* Fixed y.\n"})
     with pytest.raises(ValueError):
@@ -162,6 +167,7 @@ def fake_tools(repo, monkeypatch, relocked, stray=False, lock_fails=False):
     monkeypatch.setattr(cli, "run", fake_run)
 
 
+@pytest.mark.pr
 def test_compile_stages_only_its_outputs(repo, monkeypatch):
     # ``other`` has only a leftover tier file: no release, and the file is dropped.
     write(repo, {FRAGMENTS + "a.fixed.rst": "* Fixed x.\n", "source/other/changelog.d/b.minor": ""})
@@ -178,6 +184,7 @@ def test_compile_stages_only_its_outputs(repo, monkeypatch):
     }
 
 
+@pytest.mark.pr
 def test_compile_refuses_a_dirty_checkout(repo, monkeypatch):
     write(repo, {FRAGMENTS + "a.fixed.rst": "* Fixed x.\n", "notes.txt": "local work"})
     run = cli.run
@@ -189,6 +196,7 @@ def test_compile_refuses_a_dirty_checkout(repo, monkeypatch):
 ROOT = '\n[[package]]\nname = "root"\nversion = "{}"\nsource = {{ virtual = "." }}\n'
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize(
     ("base", "relocked", "lock_fails", "package_without_fragments"),
     [

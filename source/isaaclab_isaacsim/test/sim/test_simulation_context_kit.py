@@ -26,7 +26,7 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.fixture(autouse=True)
-def test_setup_teardown():
+def _setup_teardown():
     """Setup and teardown for each test."""
     SimulationContext.clear_instance()
     sim_utils.create_new_stage()

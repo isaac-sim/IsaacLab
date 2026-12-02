@@ -18,10 +18,14 @@ import textwrap
 import unittest
 from pathlib import Path
 
+import pytest
+
 if __package__:
     from .source_revision import prepare_manifest
 else:
     from source_revision import prepare_manifest
+
+pytestmark = pytest.mark.pr
 
 LAUNCHER = Path(__file__).with_name("source_revision.py")
 TASK = Path("source/isaaclab_tasks/isaaclab_tasks/fixture_task.py")

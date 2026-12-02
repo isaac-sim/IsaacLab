@@ -206,24 +206,31 @@ def test_deformable_initialization(deformable_scene: _DeformableScene) -> None:
 
 @pytest.mark.isaacsim_ci
 def test_deformable_nodal_state_writes(deformable_scene: _DeformableScene) -> None:
-    """Partial nodal state writes reach only the selected environment of each real view."""
+    """Partial nodal state writes, by index or by mask, reach only the selected environment of each real view."""
     scene = deformable_scene
     device = scene.device
     env_ids = torch.tensor([1], dtype=torch.int32, device=device)
+    env_mask = wp.array([False, True], dtype=wp.bool, device=device)
     for deformable in (scene.volume, scene.surface):
-        initial_state = deformable.data.nodal_state_w.torch.clone()
-        state = initial_state[1:].clone()
-        state[:, 0, :3] += torch.tensor([0.01, 0.02, 0.03], device=device)
-        state[:, 0, 3] = 0.25
-        deformable.write_nodal_state_to_sim_index(state, env_ids=env_ids)
-        expected = torch.cat((initial_state[:1], state))
-        torch.testing.assert_close(deformable.data.nodal_state_w.torch, expected)
-        for getter, component in (
-            (deformable.root_view.get_simulation_nodal_positions, slice(0, 3)),
-            (deformable.root_view.get_simulation_nodal_velocities, slice(3, 6)),
-        ):
-            raw = wp.to_torch(getter()).to(device).reshape(expected[..., component].shape)
-            torch.testing.assert_close(raw, expected[..., component])
+        for by_mask in (False, True):
+            initial_state = deformable.data.nodal_state_w.torch.clone()
+            expected = initial_state.clone()
+            expected[1, 0, :3] += torch.tensor([0.01, 0.02, 0.03], device=device)
+            expected[1, 0, 3] = 0.25 if by_mask else 0.5
+            if by_mask:
+                # mask writes take full-size data; the unselected row must be ignored
+                state = expected.clone()
+                state[0] += 1.0
+                deformable.write_nodal_state_to_sim_mask(state, env_mask=env_mask)
+            else:
+                deformable.write_nodal_state_to_sim_index(expected[1:].clone(), env_ids=env_ids)
+            torch.testing.assert_close(deformable.data.nodal_state_w.torch, expected)
+            for getter, component in (
+                (deformable.root_view.get_simulation_nodal_positions, slice(0, 3)),
+                (deformable.root_view.get_simulation_nodal_velocities, slice(3, 6)),
+            ):
+                raw = wp.to_torch(getter()).to(device).reshape(expected[..., component].shape)
+                torch.testing.assert_close(raw, expected[..., component])
 
     # A transformed default state keeps its shape and moves its mean to the requested position.
     volume = scene.volume
@@ -242,28 +249,6 @@ def test_deformable_nodal_state_writes(deformable_scene: _DeformableScene) -> No
     volume.write_nodal_state_to_sim_index(nodal_state)
     raw_nodal_pos = wp.to_torch(volume.root_view.get_simulation_nodal_positions()).to(device)
     torch.testing.assert_close(raw_nodal_pos.reshape(nodal_pos.shape), nodal_pos)
-
-
-@pytest.mark.isaacsim_ci
-def test_deformable_nodal_state_mask_writes(deformable_scene: _DeformableScene) -> None:
-    """Mask writes take full-size data and reach only the environments the mask selects."""
-    scene = deformable_scene
-    device = scene.device
-    env_mask = wp.array([False, True], dtype=wp.bool, device=device)
-    for deformable in (scene.volume, scene.surface):
-        initial_state = deformable.data.nodal_state_w.torch.clone()
-        state = initial_state.clone()
-        state[:, 0, :3] += torch.tensor([0.01, 0.02, 0.03], device=device)
-        state[:, 0, 3] = 0.25
-        deformable.write_nodal_state_to_sim_mask(state, env_mask=env_mask)
-        expected = torch.cat((initial_state[:1], state[1:]))
-        torch.testing.assert_close(deformable.data.nodal_state_w.torch, expected)
-        for getter, component in (
-            (deformable.root_view.get_simulation_nodal_positions, slice(0, 3)),
-            (deformable.root_view.get_simulation_nodal_velocities, slice(3, 6)),
-        ):
-            raw = wp.to_torch(getter()).to(device).reshape(expected[..., component].shape)
-            torch.testing.assert_close(raw, expected[..., component])
 
 
 @pytest.mark.isaacsim_ci

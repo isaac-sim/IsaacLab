@@ -206,20 +206,6 @@ class PinkIKController:
             [pink_controlled_joint_names.index(isaac_lab_joint) for isaac_lab_joint in isaac_lab_controlled_joint_names]
         )
 
-    def update_null_space_joint_targets(self, curr_joint_pos: np.ndarray):
-        """Update the null space joint targets.
-
-        This method updates the target joint positions for null space posture tasks based on the current
-        joint configuration. This is useful for maintaining desired joint configurations when the primary
-        task allows redundancy.
-
-        Args:
-            curr_joint_pos: The current joint positions of shape (num_joints,).
-        """
-        for task in self._variable_input_tasks:
-            if isinstance(task, NullSpacePostureTask):
-                task.set_target(curr_joint_pos)
-
     def compute(
         self,
         curr_joint_pos: np.ndarray,

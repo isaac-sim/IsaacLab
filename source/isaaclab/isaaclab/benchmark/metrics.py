@@ -135,37 +135,6 @@ def success_rate_step_value(extras_log: dict) -> float | None:
     return None
 
 
-def check_convergence(
-    rewards: list[float],
-    threshold: float,
-    window_pct: float = 0.2,
-    cv_threshold: float = 20.0,
-) -> dict[str, float | bool]:
-    """Check whether training rewards have converged.
-
-    Passes when the trailing window mean exceeds *threshold* and the
-    coefficient of variation (CV) is below *cv_threshold*.
-
-    Args:
-        rewards: Per-iteration mean reward values.
-        threshold: Minimum reward to pass.
-        window_pct: Fraction of iterations for the trailing window.
-        cv_threshold: Maximum CV (%) for stable convergence.
-
-    Returns:
-        Dict with ``tail_mean``, ``cv``, and ``passed``.
-    """
-    if not rewards:
-        return {"tail_mean": 0.0, "cv": 999.9, "passed": False}
-    window = max(1, int(len(rewards) * window_pct))
-    tail = rewards[-window:]
-    tail_mean = statistics.mean(tail)
-    tail_std = statistics.stdev(tail) if len(tail) > 1 else 0.0
-    cv = (tail_std / abs(tail_mean) * 100) if tail_mean != 0 else 999.9
-    passed = tail_mean >= threshold and cv <= cv_threshold
-    return {"tail_mean": round(tail_mean, 2), "cv": round(cv, 1), "passed": passed}
-
-
 class SuccessRateTracker:
     """Accumulates a per-iteration success-rate metric and checks trailing-window convergence.
 

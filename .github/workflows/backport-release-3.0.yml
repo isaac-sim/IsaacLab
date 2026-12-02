@@ -49,24 +49,26 @@ jobs:
         # checkout treats GitHub's event ref as trusted; passing workflow_sha
         # explicitly can match a merged fork PR's merge_commit_sha and trip
         # the unsafe-checkout guard.
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
         with:
           path: automation
           persist-credentials: false
 
       - name: Read backport selection
         id: selection
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
           selected=$(python3 automation/.github/scripts/backport.py requested --event "$GITHUB_EVENT_PATH")
           echo "selected=$selected" >> "$GITHUB_OUTPUT"
           if [ "$selected" != "true" ]; then
-            echo "PR #${{ github.event.pull_request.number }} did not request an active-release backport."
+            echo "PR #${PR_NUMBER} did not request an active-release backport."
           fi
 
       - name: Check out release target
         if: steps.selection.outputs.selected == 'true'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
         with:
           ref: ${{ env.TARGET_BRANCH }}
           path: repository
@@ -147,7 +149,7 @@ jobs:
             "refs/remotes/origin/$TARGET_BRANCH" || true)
           existing_pr=$(gh api --method GET "repos/$REPOSITORY/pulls" \
             -f state=all \
-            -f head="${{ github.repository_owner }}:$BACKPORT_BRANCH" \
+            -f head="${GITHUB_REPOSITORY_OWNER}:$BACKPORT_BRANCH" \
             -f base="$TARGET_BRANCH" \
             --jq '.[0].html_url // empty')
           if [ -n "$already_backported" ]; then
@@ -186,9 +188,10 @@ jobs:
           git show --no-patch --format=%B "$SOURCE_SHA" > "$source_message"
           printf '\n(cherry picked from commit %s)\n' "$SOURCE_SHA" >> "$source_message"
           source_tree=$(git rev-parse "$SOURCE_SHA^{tree}")
-          export GIT_AUTHOR_NAME="$(git show --no-patch --format=%an "$SOURCE_SHA")"
-          export GIT_AUTHOR_EMAIL="$(git show --no-patch --format=%ae "$SOURCE_SHA")"
-          export GIT_AUTHOR_DATE="$(git show --no-patch --format=%aI "$SOURCE_SHA")"
+          GIT_AUTHOR_NAME="$(git show --no-patch --format=%an "$SOURCE_SHA")"
+          GIT_AUTHOR_EMAIL="$(git show --no-patch --format=%ae "$SOURCE_SHA")"
+          GIT_AUTHOR_DATE="$(git show --no-patch --format=%aI "$SOURCE_SHA")"
+          export GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_AUTHOR_DATE
           cherry_pick_head=$(git commit-tree "$source_tree" -p "$SOURCE_PARENT" < "$source_message")
           echo "cherry_pick_head=$cherry_pick_head" >> "$GITHUB_OUTPUT"
 
@@ -250,11 +253,11 @@ jobs:
             --model "$primary_model" \
             --model "$fallback_model"
 
-      - name: Set up Python for inferred-resolution checks
+      - name: Set up uv for inferred-resolution checks
         if: steps.cherry_pick.outputs.conflict == 'true'
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
         with:
-          python-version: "3.12"
+          enable-cache: false
 
       - name: Run pre-commit on inferred resolution
         if: steps.cherry_pick.outputs.conflict == 'true'
@@ -266,10 +269,10 @@ jobs:
           TARGET_SHA: ${{ steps.source.outputs.target_sha }}
         run: |
           set -euo pipefail
-          python -m pip install pre-commit==4.6.2
+          pre_commit=(uvx --python 3.12 pre-commit@4.6.2)
 
           set +e
-          pre-commit run --show-diff-on-failure --color=always --all-files
+          "${pre_commit[@]}" run --show-diff-on-failure --color=always --all-files
           pre_commit_status=$?
           set -e
 
@@ -281,7 +284,7 @@ jobs:
               --source_parent "$SOURCE_PARENT" \
               --source "$SOURCE_SHA" \
               --target "$TARGET_SHA"
-            pre-commit run --show-diff-on-failure --color=always --all-files
+            "${pre_commit[@]}" run --show-diff-on-failure --color=always --all-files
           fi
 
       - name: Validate and commit inferred resolution
@@ -317,7 +320,7 @@ jobs:
       - name: Create repository write token
         if: steps.selection.outputs.selected == 'true' && steps.source.outputs.skip != 'true'
         id: app_token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1  # v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
         with:
           client-id: ${{ secrets.CHANGELOG_APP_CLIENT_ID }}
           private-key: ${{ secrets.CHANGELOG_APP_PRIVATE_KEY }}

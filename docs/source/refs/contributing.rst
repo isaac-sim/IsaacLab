@@ -1125,14 +1125,25 @@ Use the same commands on Linux and Windows:
    # Run all tests in a particular file
    uv run python -m pytest source/isaaclab/test/utils/test_circular_buffer.py
 
-   # Run source-package tests through the repository test runner
-   uv run python tools/run_all_tests.py
+   # Run the PR-gate tier (every test marked ``pr``) in one process, as CI's PR gate does
+   uv run python -m pytest source scripts -m "pr and not gpu"
+
+   # Run the PR tier of the Docker suite through the CI orchestrator (one process per test file)
+   CI_MARKER="not nightly and not postmerge and not pr" uv run python -m pytest tools
 
    # Run tooling tests under tools/
    uv run isaaclab --test
 
 All of these commands exit with a nonzero code when tests fail, so a test
 failure fails the invoking shell or CI step as well.
+
+CI runs every test in exactly one tier, chosen by its markers:
+
+* ``pr``: fast tests that need no simulator at import; they run in one shared process on every pull request.
+* unmarked: the rest of the pull-request tier, run in parallel shards of about two minutes.
+* ``postmerge``: full environment sweeps and heavy renderers, run after every merge. Keep a representative case
+  of the same code path in the pull-request tier.
+* ``nightly``: heavy matrices, goldens, training, and every benchmark.
 
 Tools
 -----

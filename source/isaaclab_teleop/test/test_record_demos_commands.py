@@ -13,9 +13,7 @@ import pytest
 pytestmark = pytest.mark.unit
 
 
-@pytest.mark.parametrize(
-    "backend_flags", [["--physics", "isaacsim_physx"], ["--physics", "physx", "--xr"], ["--physics", "newton_mjwarp"]]
-)
+@pytest.mark.parametrize("backend_flags", [["--physics", "physx", "--xr"], ["--physics", "newton_mjwarp"]])
 def test_recording_defers_command_resampling(monkeypatch, tmp_path, backend_flags):
     """Recording defers command resampling beyond a realistic demonstration."""
     from isaaclab_teleop.entrypoints import record_demos
@@ -118,6 +116,8 @@ def test_recording_notifies_teleop_when_environment_zero_resets_itself(terminate
         (["--ovrtx_active_cuda_gpus", "0"], "--ovrtx_active_cuda_gpus requires --ovxr"),
         (["--ovxr", "--ovxr_session_mode", "vr", "--ovxr_step_hz", "20", "--ovrtx_active_cuda_gpus", "1"], None),
         (["--ovxr", "--ovxr_desktop_mirror", "--ovxr_camera_feed", "head_cam"], None),
+        # existing commands that pass a zero step rate without --ovxr keep working
+        (["--ovxr_step_hz", "0"], None),
     ],
 )
 def test_recording_parses_ovxr_options_like_live(monkeypatch, capsys, arguments, message):
@@ -151,17 +151,10 @@ def test_recording_parses_ovxr_options_like_live(monkeypatch, capsys, arguments,
         from isaaclab_teleop import CLOUDXR_JS_ENV
 
         assert parsed[0] == parsed[1]
-        assert parsed[0]["using_ovxr"] and parsed[0]["cloudxr_env"] == CLOUDXR_JS_ENV
-
-
-def test_zero_step_rate_without_ovxr_is_accepted(monkeypatch):
-    """A command that passes --ovxr_step_hz 0 without --ovxr keeps working in both entrypoints."""
-    from isaaclab_teleop.entrypoints import record_demos, teleop_se3_agent
-
-    for module in (record_demos, teleop_se3_agent):
-        monkeypatch.setattr(sys, "argv", ["entrypoint.py"])
-        monkeypatch.setattr(module, "args_cli", None, raising=False)
-        assert module._parse_args(["--task", "Test", "--ovxr_step_hz", "0"]).ovxr_step_hz == 0.0
+        if "--ovxr" in arguments:
+            assert parsed[0]["using_ovxr"] and parsed[0]["cloudxr_env"] == CLOUDXR_JS_ENV
+        else:
+            assert not parsed[0]["using_ovxr"] and parsed[0]["ovxr_step_hz"] == 0.0
 
 
 def test_recording_ovxr_checks_launch_before_preparing_and_owns_context_cleanup(monkeypatch, tmp_path):

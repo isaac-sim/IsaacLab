@@ -13,16 +13,20 @@ from pathlib import Path
 import pytest
 import tomllib
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.pr]
+
+
+@pytest.fixture(scope="module")
+def uv_lock(source_checkout_root: Path) -> dict:
+    """The parsed ``uv.lock``, loaded once for the module."""
+    with (source_checkout_root / "uv.lock").open("rb") as f:
+        return tomllib.load(f)
 
 
 @pytest.mark.parametrize("name", ["torch", "torchvision"])
-def test_resolved_torch_stack_supports_blackwell(source_checkout_root: Path, name: str):
+def test_resolved_torch_stack_supports_blackwell(uv_lock: dict, name: str):
     """All supported platforms use CUDA 13 wheels for Blackwell and DGX Spark."""
-    with (source_checkout_root / "uv.lock").open("rb") as f:
-        lock = tomllib.load(f)
-
-    packages = [package for package in lock["package"] if package["name"] == name]
+    packages = [package for package in uv_lock["package"] if package["name"] == name]
     assert packages
     assert all(package["version"].endswith("+cu130") for package in packages)
     assert all(package["source"]["registry"] == "https://download.pytorch.org/whl/cu130" for package in packages)
@@ -39,7 +43,7 @@ def _root_project(source_checkout_root: Path) -> dict:
         return tomllib.load(f)["project"]
 
 
-def test_resolved_environment_has_no_second_usd_provider(source_checkout_root: Path):
+def test_resolved_environment_has_no_second_usd_provider(source_checkout_root: Path, uv_lock: dict):
     """Isaac Lab must install only the USD provider shared with its importer dependencies.
 
     ``usd-core`` and ``usd-exchange`` each install a complete ``pxr`` into the same directory, so
@@ -51,13 +55,10 @@ def test_resolved_environment_has_no_second_usd_provider(source_checkout_root: P
     any of them would reinstate the overlap that the direct dependencies avoid. Checking the lock
     catches that, where checking ``pyproject.toml`` alone would not.
     """
-    with (source_checkout_root / "uv.lock").open("rb") as f:
-        lock = tomllib.load(f)
-
     direct_names = [_requirement_name(dep) for dep in _root_project(source_checkout_root)["dependencies"]]
     assert [name for name in direct_names if name in ("usd-core", "usd-exchange")] == ["usd-exchange"]
 
-    locked = {package["name"] for package in lock["package"]}
+    locked = {package["name"] for package in uv_lock["package"]}
 
     assert "usd-core" not in locked
     assert "usd-exchange" in locked

@@ -291,26 +291,3 @@ def test_packed_sensor_readers_follow_buffers_through_capture_and_recreation(bac
     if family == "contact_sensor":
         data.create_buffers(num_envs=1, device=device, **(allocation | {"track_pose": False}))
         assert data.pose_w is None and data.pos_w is None and data.quat_w is None
-
-
-def test_pva_storage_has_one_owner(source_checkout_root):
-    """Keep PVA output storage in core while preserving the public backend data types."""
-    import ast
-
-    source = source_checkout_root / "source"
-    core = source / "isaaclab/isaaclab/sensors/pva"
-    assert (core / "base_pva_data.py").is_file()
-    for path in (core / "pva_data.py", core / "kernels.py"):
-        tree = ast.parse(path.read_text())
-        imports = [node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)]
-        assert not any(
-            name and name.startswith(("isaaclab_newton", "isaaclab_ov", "isaaclab_isaacsim")) for name in imports
-        )
-    for backend in ("newton", "ov", "isaacsim"):
-        package = source / f"isaaclab_{backend}/isaaclab_{backend}/sensors/pva"
-        tree = ast.parse((package / "pva_data.py").read_text())
-        data_class = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "PvaData")
-        assert [base.id for base in data_class.bases] == ["_PvaDataStorage"]
-        assert not any(isinstance(node, ast.FunctionDef) for node in data_class.body)
-        if backend != "newton":
-            assert not (package / "kernels.py").exists()

@@ -1,0 +1,2228 @@
+{
+ "pr": {
+  "scripts/imitation_learning/locomanipulation_sdg/gr00t/test/test_policy_client.py": [
+   1.8,
+   1
+  ],
+  "scripts/neural/test/test_nerd_record.py": [
+   39.3,
+   5
+  ],
+  "scripts/neural/test/test_nerd_train.py": [
+   28.8,
+   2
+  ],
+  "scripts/tools/test/test_blender_obj.py": [
+   1.7,
+   2
+  ],
+  "scripts/tools/test/test_cosmos_prompt_gen.py": [
+   1.7,
+   2
+  ],
+  "scripts/tools/test/test_generate_franka_pour_reset_dataset.py": [
+   21.8,
+   4
+  ],
+  "scripts/tools/test/test_hdf5_to_mp4.py": [
+   2.1,
+   6
+  ],
+  "scripts/tools/test/test_mp4_to_hdf5.py": [
+   2.0,
+   6
+  ],
+  "scripts/tools/test/test_process_meshes_to_obj.py": [
+   1.7,
+   1
+  ],
+  "scripts/tools/test/test_train_and_publish_checkpoints.py": [
+   6.7,
+   12
+  ],
+  "source/_isaaclab_testing/test/rendering/test_golden_image.py": [
+   13.0,
+   20
+  ],
+  "source/_isaaclab_testing/test/rendering/test_rendering_kit.py": [
+   45.7,
+   4
+  ],
+  "source/_isaaclab_testing/test/rendering/test_rendering_kitless_newton_newton_warp.py": [
+   27.4,
+   3
+  ],
+  "source/_isaaclab_testing/test/rendering/test_rendering_kitless_newton_ovrtx.py": [
+   319.3,
+   9
+  ],
+  "source/_isaaclab_testing/test/rendering/test_rendering_kitless_ovphysx_newton_warp.py": [
+   17.6,
+   1
+  ],
+  "source/_isaaclab_testing/test/rendering/test_rendering_kitless_ovphysx_ovrtx.py": [
+   88.8,
+   3
+  ],
+  "source/_isaaclab_testing/test/rendering/test_visualizers_kit.py": [
+   39.7,
+   3
+  ],
+  "source/isaaclab/test/actuators/test_actuator_collection.py": [
+   8.2,
+   24
+  ],
+  "source/isaaclab/test/actuators/test_dc_motor.py": [
+   3.8,
+   2
+  ],
+  "source/isaaclab/test/actuators/test_ideal_pd_actuator.py": [
+   3.7,
+   9
+  ],
+  "source/isaaclab/test/actuators/test_newton_adapter.py": [
+   12.2,
+   23
+  ],
+  "source/isaaclab/test/app/test_launch_simulation_require_kit.py": [
+   6.6,
+   18
+  ],
+  "source/isaaclab/test/app/test_loading_screen.py": [
+   2.0,
+   13
+  ],
+  "source/isaaclab/test/app/test_logging_utils.py": [
+   1.7,
+   3
+  ],
+  "source/isaaclab/test/app/test_remote_greetings.py": [
+   1.8,
+   3
+  ],
+  "source/isaaclab/test/app/test_rtx_viewer_camera.py": [
+   4.0,
+   12
+  ],
+  "source/isaaclab/test/app/test_standalone_scripts.py": [
+   25.9,
+   35
+  ],
+  "source/isaaclab/test/assets/contract/test_articulation_contract.py": [
+   16.2,
+   365
+  ],
+  "source/isaaclab/test/assets/contract/test_rigid_object_contract.py": [
+   13.2,
+   211
+  ],
+  "source/isaaclab/test/assets/test_articulation_ordering.py": [
+   6.4,
+   36
+  ],
+  "source/isaaclab/test/assets/test_articulation_ordering_kernels.py": [
+   3.8,
+   17
+  ],
+  "source/isaaclab/test/assets/test_asset_selector_cache.py": [
+   5.8,
+   6
+  ],
+  "source/isaaclab/test/benchmark/test_benchmark_core.py": [
+   4.3,
+   6
+  ],
+  "source/isaaclab/test/benchmark/test_formatters.py": [
+   1.8,
+   6
+  ],
+  "source/isaaclab/test/cli/test_install.py": [
+   2.1,
+   6
+  ],
+  "source/isaaclab/test/cli/test_installed_workflow_entrypoints.py": [
+   6.5,
+   23
+  ],
+  "source/isaaclab/test/cli/test_junit_summary.py": [
+   1.8,
+   1
+  ],
+  "source/isaaclab/test/cli/test_leapp_entrypoint.py": [
+   4.9,
+   1
+  ],
+  "source/isaaclab/test/cli/test_list_envs.py": [
+   4.4,
+   1
+  ],
+  "source/isaaclab/test/cli/test_misc_commands.py": [
+   1.7,
+   10
+  ],
+  "source/isaaclab/test/cli/test_ovrtx_log.py": [
+   5.8,
+   5
+  ],
+  "source/isaaclab/test/cli/test_prebundles.py": [
+   1.8,
+   15
+  ],
+  "source/isaaclab/test/cli/test_teleop_entrypoints.py": [
+   7.4,
+   16
+  ],
+  "source/isaaclab/test/cli/test_template_generator.py": [
+   2.9,
+   16
+  ],
+  "source/isaaclab/test/cli/test_train_multigpu_command_building.py": [
+   4.1,
+   6
+  ],
+  "source/isaaclab/test/cli/test_uv_run_pyproject.py": [
+   1.8,
+   6
+  ],
+  "source/isaaclab/test/cli/test_wheel_builder_metadata.py": [
+   2.0,
+   11
+  ],
+  "source/isaaclab/test/cloner/test_clone_plan_algebra.py": [
+   6.8,
+   27
+  ],
+  "source/isaaclab/test/cloner/test_replicate_session.py": [
+   6.2,
+   15
+  ],
+  "source/isaaclab/test/cloner/test_usd_replicate.py": [
+   3.9,
+   3
+  ],
+  "source/isaaclab/test/controllers/test_differential_ik.py": [
+   21.0,
+   1
+  ],
+  "source/isaaclab/test/controllers/test_local_frame_task.py": [
+   2.7,
+   5
+  ],
+  "source/isaaclab/test/controllers/test_null_space_posture_task.py": [
+   4.8,
+   5
+  ],
+  "source/isaaclab/test/controllers/test_operational_space.py": [
+   31.2,
+   4
+  ],
+  "source/isaaclab/test/controllers/test_pink_ik.py": [
+   36.5,
+   1
+  ],
+  "source/isaaclab/test/controllers/test_pink_ik_components.py": [
+   9.3,
+   9
+  ],
+  "source/isaaclab/test/devices/test_device_constructors.py": [
+   3.8,
+   4
+  ],
+  "source/isaaclab/test/envs/test_action_state_recorder_term.py": [
+   13.3,
+   1
+  ],
+  "source/isaaclab/test/envs/test_camera_image_mdp.py": [
+   3.9,
+   17
+  ],
+  "source/isaaclab/test/envs/test_diffik_jacobian_aliasing.py": [
+   6.4,
+   7
+  ],
+  "source/isaaclab/test/envs/test_direct_marl_env.py": [
+   9.9,
+   1
+  ],
+  "source/isaaclab/test/envs/test_direct_marl_env_unit.py": [
+   6.4,
+   4
+  ],
+  "source/isaaclab/test/envs/test_direct_rl_env_unit.py": [
+   6.1,
+   3
+  ],
+  "source/isaaclab/test/envs/test_env_destructors.py": [
+   6.5,
+   14
+  ],
+  "source/isaaclab/test/envs/test_env_rendering_logic.py": [
+   21.7,
+   5
+  ],
+  "source/isaaclab/test/envs/test_event_requirements.py": [
+   8.5,
+   20
+  ],
+  "source/isaaclab/test/envs/test_gravity_observations.py": [
+   4.3,
+   1
+  ],
+  "source/isaaclab/test/envs/test_manager_based_env.py": [
+   11.3,
+   4
+  ],
+  "source/isaaclab/test/envs/test_manager_based_rl_env_unit.py": [
+   6.8,
+   3
+  ],
+  "source/isaaclab/test/envs/test_manual_success.py": [
+   4.2,
+   1
+  ],
+  "source/isaaclab/test/envs/test_marl_utils.py": [
+   6.1,
+   4
+  ],
+  "source/isaaclab/test/envs/test_modify_env_param_curr_term.py": [
+   13.3,
+   1
+  ],
+  "source/isaaclab/test/envs/test_modify_env_param_logic.py": [
+   4.1,
+   1
+  ],
+  "source/isaaclab/test/envs/test_null_command_term.py": [
+   3.9,
+   1
+  ],
+  "source/isaaclab/test/envs/test_reset_state_sampler.py": [
+   4.0,
+   9
+  ],
+  "source/isaaclab/test/envs/test_reset_states.py": [
+   4.3,
+   4
+  ],
+  "source/isaaclab/test/envs/test_root_state_events.py": [
+   3.9,
+   1
+  ],
+  "source/isaaclab/test/envs/test_scale_randomization.py": [
+   10.2,
+   1
+  ],
+  "source/isaaclab/test/envs/test_spaces_utils.py": [
+   3.6,
+   5
+  ],
+  "source/isaaclab/test/envs/test_video_recorder.py": [
+   6.5,
+   44
+  ],
+  "source/isaaclab/test/envs/test_viewer_cfg_deprecation.py": [
+   10.4,
+   8
+  ],
+  "source/isaaclab/test/managers/test_event_manager.py": [
+   6.5,
+   6
+  ],
+  "source/isaaclab/test/managers/test_manager_base.py": [
+   6.8,
+   6
+  ],
+  "source/isaaclab/test/managers/test_observation_manager.py": [
+   5.0,
+   34
+  ],
+  "source/isaaclab/test/managers/test_recorder_manager.py": [
+   3.9,
+   7
+  ],
+  "source/isaaclab/test/managers/test_recorder_manager_integration.py": [
+   9.4,
+   1
+  ],
+  "source/isaaclab/test/managers/test_reward_manager.py": [
+   3.6,
+   1
+  ],
+  "source/isaaclab/test/managers/test_scene_entity_cfg.py": [
+   4.0,
+   2
+  ],
+  "source/isaaclab/test/markers/test_vis_marker_registry.py": [
+   1.7,
+   2
+  ],
+  "source/isaaclab/test/markers/test_visualization_markers.py": [
+   16.1,
+   8
+  ],
+  "source/isaaclab/test/markers/test_visualization_markers_logic.py": [
+   10.6,
+   23
+  ],
+  "source/isaaclab/test/multi_gpu/test_multi_gpu_training_smoke.py": [
+   3.8,
+   1
+  ],
+  "source/isaaclab/test/renderers/test_camera_output_contract.py": [
+   22.1,
+   19
+  ],
+  "source/isaaclab/test/renderers/test_segmentation_colors.py": [
+   1.8,
+   2
+  ],
+  "source/isaaclab/test/renderers/test_visual_material_pipeline.py": [
+   6.9,
+   9
+  ],
+  "source/isaaclab/test/scene/test_interactive_scene.py": [
+   16.3,
+   6
+  ],
+  "source/isaaclab/test/scene/test_interactive_scene_logic.py": [
+   6.7,
+   2
+  ],
+  "source/isaaclab/test/scene/test_visual_material_scene.py": [
+   9.3,
+   1
+  ],
+  "source/isaaclab/test/scene_data/test_deformable_discovery.py": [
+   6.1,
+   6
+  ],
+  "source/isaaclab/test/scene_data/test_deformable_vis_remap.py": [
+   1.9,
+   2
+  ],
+  "source/isaaclab/test/scene_data/test_scene_data_geometry.py": [
+   4.4,
+   11
+  ],
+  "source/isaaclab/test/scene_data/test_scene_data_transforms.py": [
+   8.6,
+   14
+  ],
+  "source/isaaclab/test/sensors/test_camera.py": [
+   55.0,
+   16
+  ],
+  "source/isaaclab/test/sensors/test_camera_pose_write_across_backends.py": [
+   29.4,
+   4
+  ],
+  "source/isaaclab/test/sensors/test_camera_ppisp_gaussian_newton.py": [
+   28.5,
+   1
+  ],
+  "source/isaaclab/test/sensors/test_contact_sensor_visualization.py": [
+   3.8,
+   1
+  ],
+  "source/isaaclab/test/sensors/test_first_frame_textured_rendering.py": [
+   18.0,
+   2
+  ],
+  "source/isaaclab/test/sensors/test_multi_mesh_ray_caster.py": [
+   5.3,
+   7
+  ],
+  "source/isaaclab/test/sensors/test_multi_mesh_ray_caster_camera.py": [
+   22.5,
+   4
+  ],
+  "source/isaaclab/test/sensors/test_multi_tiled_camera.py": [
+   20.8,
+   3
+  ],
+  "source/isaaclab/test/sensors/test_opencv_distortion.py": [
+   7.0,
+   33
+  ],
+  "source/isaaclab/test/sensors/test_outdated_sensor.py": [
+   20.6,
+   1
+  ],
+  "source/isaaclab/test/sensors/test_ray_caster_camera.py": [
+   28.9,
+   9
+  ],
+  "source/isaaclab/test/sensors/test_ray_caster_integration.py": [
+   33.0,
+   9
+  ],
+  "source/isaaclab/test/sensors/test_ray_caster_patterns.py": [
+   4.4,
+   17
+  ],
+  "source/isaaclab/test/sensors/test_ray_caster_sensor.py": [
+   14.2,
+   4
+  ],
+  "source/isaaclab/test/sensors/test_sensor_base.py": [
+   20.0,
+   6
+  ],
+  "source/isaaclab/test/sensors/test_sensor_destructors.py": [
+   6.7,
+   2
+  ],
+  "source/isaaclab/test/sensors/test_shared_sensor_kernels.py": [
+   6.8,
+   10
+  ],
+  "source/isaaclab/test/sim/test_articulation_fragments.py": [
+   12.1,
+   22
+  ],
+  "source/isaaclab/test/sim/test_build_simulation_context_headless.py": [
+   8.5,
+   3
+  ],
+  "source/isaaclab/test/sim/test_cloner.py": [
+   9.4,
+   9
+  ],
+  "source/isaaclab/test/sim/test_collision_fragments.py": [
+   10.2,
+   11
+  ],
+  "source/isaaclab/test/sim/test_deformable_fragments.py": [
+   11.0,
+   11
+  ],
+  "source/isaaclab/test/sim/test_extension_utils.py": [
+   1.6,
+   2
+  ],
+  "source/isaaclab/test/sim/test_joint_drive_fragments.py": [
+   10.4,
+   15
+  ],
+  "source/isaaclab/test/sim/test_mass_fragments.py": [
+   7.8,
+   1
+  ],
+  "source/isaaclab/test/sim/test_material_fragments.py": [
+   11.6,
+   16
+  ],
+  "source/isaaclab/test/sim/test_mesh_collision_fragments.py": [
+   10.5,
+   12
+  ],
+  "source/isaaclab/test/sim/test_mesh_converter.py": [
+   11.1,
+   8
+  ],
+  "source/isaaclab/test/sim/test_mjcf_converter.py": [
+   28.9,
+   7
+  ],
+  "source/isaaclab/test/sim/test_move_rigid_body_to_root.py": [
+   6.5,
+   5
+  ],
+  "source/isaaclab/test/sim/test_newton_manager_visualization_state.py": [
+   10.4,
+   5
+  ],
+  "source/isaaclab/test/sim/test_newton_model_utils.py": [
+   2.0,
+   12
+  ],
+  "source/isaaclab/test/sim/test_physics_manager_lifecycle.py": [
+   5.8,
+   12
+  ],
+  "source/isaaclab/test/sim/test_rendering_kit_defaults.py": [
+   1.8,
+   1
+  ],
+  "source/isaaclab/test/sim/test_schema_fragment_parity.py": [
+   6.7,
+   5
+  ],
+  "source/isaaclab/test/sim/test_schema_fragments.py": [
+   9.1,
+   8
+  ],
+  "source/isaaclab/test/sim/test_schema_writer_nested_targets.py": [
+   11.5,
+   18
+  ],
+  "source/isaaclab/test/sim/test_schemas.py": [
+   15.5,
+   32
+  ],
+  "source/isaaclab/test/sim/test_schemas_deprecation.py": [
+   8.3,
+   55
+  ],
+  "source/isaaclab/test/sim/test_schemas_kitless_fixed_joint.py": [
+   6.3,
+   1
+  ],
+  "source/isaaclab/test/sim/test_schemas_shim.py": [
+   3.9,
+   7
+  ],
+  "source/isaaclab/test/sim/test_simulation_context.py": [
+   29.3,
+   20
+  ],
+  "source/isaaclab/test/sim/test_simulation_context_visualizers.py": [
+   11.9,
+   36
+  ],
+  "source/isaaclab/test/sim/test_simulation_render_config.py": [
+   3.8,
+   2
+  ],
+  "source/isaaclab/test/sim/test_spawn_cable.py": [
+   6.8,
+   16
+  ],
+  "source/isaaclab/test/sim/test_spawn_from_files.py": [
+   12.2,
+   8
+  ],
+  "source/isaaclab/test/sim/test_spawn_lights.py": [
+   7.8,
+   1
+  ],
+  "source/isaaclab/test/sim/test_spawn_materials.py": [
+   8.4,
+   3
+  ],
+  "source/isaaclab/test/sim/test_spawn_meshes.py": [
+   12.5,
+   16
+  ],
+  "source/isaaclab/test/sim/test_spawn_sensors.py": [
+   8.0,
+   1
+  ],
+  "source/isaaclab/test/sim/test_spawn_shapes.py": [
+   9.8,
+   10
+  ],
+  "source/isaaclab/test/sim/test_spawn_wrappers.py": [
+   9.8,
+   5
+  ],
+  "source/isaaclab/test/sim/test_tendon_fragments.py": [
+   11.0,
+   18
+  ],
+  "source/isaaclab/test/sim/test_tendon_fragments_codeless.py": [
+   6.4,
+   1
+  ],
+  "source/isaaclab/test/sim/test_urdf_converter.py": [
+   36.3,
+   17
+  ],
+  "source/isaaclab/test/sim/test_usd_export.py": [
+   6.5,
+   31
+  ],
+  "source/isaaclab/test/sim/test_utils_prims.py": [
+   6.8,
+   16
+  ],
+  "source/isaaclab/test/sim/test_utils_queries.py": [
+   14.3,
+   8
+  ],
+  "source/isaaclab/test/sim/test_utils_semantics.py": [
+   6.2,
+   5
+  ],
+  "source/isaaclab/test/sim/test_utils_stage.py": [
+   7.9,
+   11
+  ],
+  "source/isaaclab/test/sim/test_utils_transforms.py": [
+   6.7,
+   22
+  ],
+  "source/isaaclab/test/sim/test_views_xform_prim.py": [
+   6.9,
+   43
+  ],
+  "source/isaaclab/test/sim/test_visual_materials_kitless.py": [
+   6.9,
+   7
+  ],
+  "source/isaaclab/test/terrains/test_terrain_generator.py": [
+   10.4,
+   6
+  ],
+  "source/isaaclab/test/terrains/test_terrain_importer.py": [
+   10.8,
+   4
+  ],
+  "source/isaaclab/test/test_scripts_torcharray_patterns.py": [
+   2.3,
+   2
+  ],
+  "source/isaaclab/test/test_scripts_warp_backward_ordering.py": [
+   1.8,
+   4
+  ],
+  "source/isaaclab/test/utils/test_articulation_ordering.py": [
+   4.0,
+   1
+  ],
+  "source/isaaclab/test/utils/test_assets.py": [
+   3.2,
+   43
+  ],
+  "source/isaaclab/test/utils/test_backend_utils.py": [
+   6.1,
+   1
+  ],
+  "source/isaaclab/test/utils/test_circular_buffer.py": [
+   4.3,
+   14
+  ],
+  "source/isaaclab/test/utils/test_configclass.py": [
+   7.9,
+   31
+  ],
+  "source/isaaclab/test/utils/test_delay_buffer.py": [
+   4.1,
+   9
+  ],
+  "source/isaaclab/test/utils/test_device.py": [
+   4.1,
+   2
+  ],
+  "source/isaaclab/test/utils/test_device_selection.py": [
+   4.1,
+   15
+  ],
+  "source/isaaclab/test/utils/test_dict.py": [
+   4.0,
+   9
+  ],
+  "source/isaaclab/test/utils/test_hdf5_dataset_file_handler.py": [
+   3.7,
+   5
+  ],
+  "source/isaaclab/test/utils/test_images.py": [
+   5.6,
+   30
+  ],
+  "source/isaaclab/test/utils/test_images_fused_normalize.py": [
+   4.1,
+   23
+  ],
+  "source/isaaclab/test/utils/test_logger.py": [
+   1.7,
+   10
+  ],
+  "source/isaaclab/test/utils/test_math.py": [
+   6.9,
+   81
+  ],
+  "source/isaaclab/test/utils/test_noise.py": [
+   4.1,
+   11
+  ],
+  "source/isaaclab/test/utils/test_renderers.py": [
+   1.6,
+   3
+  ],
+  "source/isaaclab/test/utils/test_string.py": [
+   1.7,
+   9
+  ],
+  "source/isaaclab/test/utils/test_tensor_processors.py": [
+   5.9,
+   11
+  ],
+  "source/isaaclab/test/utils/test_timer.py": [
+   1.9,
+   9
+  ],
+  "source/isaaclab/test/utils/test_version.py": [
+   7.4,
+   1
+  ],
+  "source/isaaclab/test/utils/test_warp_index_kernel.py": [
+   3.7,
+   6
+  ],
+  "source/isaaclab/test/utils/test_warp_math.py": [
+   4.2,
+   6
+  ],
+  "source/isaaclab/test/utils/test_warp_memory.py": [
+   4.1,
+   12
+  ],
+  "source/isaaclab/test/utils/test_wrench_composer.py": [
+   4.3,
+   36
+  ],
+  "source/isaaclab/test/utils/test_wrench_composer_integration.py": [
+   9.5,
+   2
+  ],
+  "source/isaaclab/test/utils/test_yaml_io.py": [
+   3.7,
+   4
+  ],
+  "source/isaaclab/test/utils/warp/test_launch_cache.py": [
+   3.8,
+   1
+  ],
+  "source/isaaclab/test/utils/warp/test_particle_mesh.py": [
+   4.1,
+   13
+  ],
+  "source/isaaclab/test/utils/warp/test_particle_sampler.py": [
+   3.7,
+   4
+  ],
+  "source/isaaclab/test/utils/warp/test_proxy_array.py": [
+   4.1,
+   30
+  ],
+  "source/isaaclab/test/utils/warp/test_resolve_selection.py": [
+   3.9,
+   10
+  ],
+  "source/isaaclab/test/utils/warp/test_write_with_mask.py": [
+   4.0,
+   8
+  ],
+  "source/isaaclab_assets/test/test_gelsight.py": [
+   4.3,
+   2
+  ],
+  "source/isaaclab_assets/test/test_valid_configs.py": [
+   62.7,
+   1
+  ],
+  "source/isaaclab_contrib/test/assets/test_multirotor.py": [
+   11.9,
+   3
+  ],
+  "source/isaaclab_contrib/test/sensors/test_visuotactile_render.py": [
+   4.7,
+   3
+  ],
+  "source/isaaclab_contrib/test/sensors/test_visuotactile_sensor.py": [
+   39.7,
+   10
+  ],
+  "source/isaaclab_experimental/test/envs/mdp/test_actions_warp_parity.py": [
+   6.7,
+   3
+  ],
+  "source/isaaclab_experimental/test/envs/mdp/test_capture_safety.py": [
+   7.3,
+   10
+  ],
+  "source/isaaclab_experimental/test/envs/mdp/test_events_warp_parity.py": [
+   6.4,
+   5
+  ],
+  "source/isaaclab_experimental/test/envs/mdp/test_observations_warp_parity.py": [
+   6.9,
+   9
+  ],
+  "source/isaaclab_experimental/test/envs/mdp/test_rewards_warp_parity.py": [
+   7.1,
+   20
+  ],
+  "source/isaaclab_experimental/test/envs/mdp/test_terminations_warp_parity.py": [
+   7.0,
+   10
+  ],
+  "source/isaaclab_experimental/test/envs/test_frontend.py": [
+   6.8,
+   21
+  ],
+  "source/isaaclab_experimental/test/envs/test_frontend_cfg_conversion.py": [
+   23.0,
+   9
+  ],
+  "source/isaaclab_experimental/test/envs/test_mdp2_contact_terms.py": [
+   21.7,
+   2
+  ],
+  "source/isaaclab_experimental/test/envs/test_mdp2_terms.py": [
+   18.1,
+   10
+  ],
+  "source/isaaclab_experimental/test/mdp2/test_mdp2.py": [
+   7.9,
+   54
+  ],
+  "source/isaaclab_experimental/test/utils/test_manager_call_switch.py": [
+   4.1,
+   16
+  ],
+  "source/isaaclab_experimental/test/utils/test_warp_graph_cache.py": [
+   2.1,
+   3
+  ],
+  "source/isaaclab_fovi/test/test_active_gaze.py": [
+   4.4,
+   7
+  ],
+  "source/isaaclab_fovi/test/test_camera_cfg.py": [
+   9.7,
+   9
+  ],
+  "source/isaaclab_fovi/test/test_camera_gaze.py": [
+   14.1,
+   22
+  ],
+  "source/isaaclab_fovi/test/test_foveated_camera_render.py": [
+   32.4,
+   11
+  ],
+  "source/isaaclab_fovi/test/test_native_grid.py": [
+   7.2,
+   9
+  ],
+  "source/isaaclab_fovi/test/test_newton_buffers.py": [
+   8.8,
+   6
+  ],
+  "source/isaaclab_fovi/test/test_pooling.py": [
+   7.8,
+   5
+  ],
+  "source/isaaclab_fovi/test/test_rtx_camera.py": [
+   7.1,
+   11
+  ],
+  "source/isaaclab_isaacsim/test/app/test_app_launcher_shim.py": [
+   19.2,
+   3
+  ],
+  "source/isaaclab_isaacsim/test/app/test_kit_launcher_exit_status.py": [
+   13.1,
+   2
+  ],
+  "source/isaaclab_isaacsim/test/assets/test_articulation.py": [
+   21.0,
+   15
+  ],
+  "source/isaaclab_isaacsim/test/assets/test_deformable_object.py": [
+   9.3,
+   4
+  ],
+  "source/isaaclab_isaacsim/test/assets/test_newton_actuators_physx.py": [
+   17.7,
+   14
+  ],
+  "source/isaaclab_isaacsim/test/assets/test_rigid_object.py": [
+   15.0,
+   12
+  ],
+  "source/isaaclab_isaacsim/test/assets/test_surface_gripper.py": [
+   10.9,
+   1
+  ],
+  "source/isaaclab_isaacsim/test/assets/test_surface_gripper_view.py": [
+   5.9,
+   3
+  ],
+  "source/isaaclab_isaacsim/test/controllers/test_controller_utils_kit.py": [
+   7.6,
+   3
+  ],
+  "source/isaaclab_isaacsim/test/envs/test_events.py": [
+   13.0,
+   4
+  ],
+  "source/isaaclab_isaacsim/test/envs/test_manager_based_rl_env_ui.py": [
+   16.8,
+   2
+  ],
+  "source/isaaclab_isaacsim/test/envs/test_texture_randomization.py": [
+   20.6,
+   1
+  ],
+  "source/isaaclab_isaacsim/test/renderers/test_isaac_rtx_renderer_contract.py": [
+   6.6,
+   28
+  ],
+  "source/isaaclab_isaacsim/test/renderers/test_isaac_rtx_renderer_rigid_object_rendering.py": [
+   20.6,
+   1
+  ],
+  "source/isaaclab_isaacsim/test/renderers/test_isaac_rtx_renderer_scene_partitioning.py": [
+   21.8,
+   5
+  ],
+  "source/isaaclab_isaacsim/test/renderers/test_isaac_rtx_renderer_utils.py": [
+   3.8,
+   9
+  ],
+  "source/isaaclab_isaacsim/test/renderers/test_visual_material.py": [
+   3.6,
+   1
+  ],
+  "source/isaaclab_isaacsim/test/sensors/test_contact_sensor.py": [
+   36.1,
+   23
+  ],
+  "source/isaaclab_isaacsim/test/sensors/test_frame_transformer.py": [
+   27.0,
+   8
+  ],
+  "source/isaaclab_isaacsim/test/sensors/test_imu.py": [
+   39.4,
+   5
+  ],
+  "source/isaaclab_isaacsim/test/sensors/test_imu_pva_recorded_launch.py": [
+   7.6,
+   8
+  ],
+  "source/isaaclab_isaacsim/test/sensors/test_joint_wrench_sensor.py": [
+   22.0,
+   9
+  ],
+  "source/isaaclab_isaacsim/test/sensors/test_pva.py": [
+   42.2,
+   5
+  ],
+  "source/isaaclab_isaacsim/test/sensors/test_ray_caster_graph.py": [
+   8.6,
+   5
+  ],
+  "source/isaaclab_isaacsim/test/sim/test_cloner.py": [
+   19.1,
+   16
+  ],
+  "source/isaaclab_isaacsim/test/sim/test_mjcf_converter_extension.py": [
+   12.7,
+   1
+  ],
+  "source/isaaclab_isaacsim/test/sim/test_physx_scene_data_backend.py": [
+   7.8,
+   4
+  ],
+  "source/isaaclab_isaacsim/test/sim/test_simulation_context_kit.py": [
+   14.7,
+   5
+  ],
+  "source/isaaclab_isaacsim/test/sim/test_simulation_manager_ownership.py": [
+   7.8,
+   1
+  ],
+  "source/isaaclab_isaacsim/test/sim/test_simulation_stage_in_memory.py": [
+   16.9,
+   3
+  ],
+  "source/isaaclab_isaacsim/test/sim/test_spawn_materials.py": [
+   7.7,
+   1
+  ],
+  "source/isaaclab_isaacsim/test/sim/test_spawn_meshes.py": [
+   12.6,
+   2
+  ],
+  "source/isaaclab_isaacsim/test/sim/test_usd_export.py": [
+   43.2,
+   4
+  ],
+  "source/isaaclab_isaacsim/test/sim/test_views_xform_prim_fabric.py": [
+   22.0,
+   53
+  ],
+  "source/isaaclab_isaacsim/test/sim/test_views_xform_prim_isaacsim.py": [
+   8.1,
+   1
+  ],
+  "source/isaaclab_mimic/test/test_curobo_planner_franka.py": [
+   27.9,
+   2
+  ],
+  "source/isaaclab_mimic/test/test_generation_failure_cap.py": [
+   6.7,
+   7
+  ],
+  "source/isaaclab_mimic/test/test_locomanipulation_sdg_cfg.py": [
+   6.5,
+   1
+  ],
+  "source/isaaclab_mimic/test/test_mimic_humanoid_physics.py": [
+   7.6,
+   6
+  ],
+  "source/isaaclab_mimic/test/test_robomimic_train_runtime.py": [
+   4.7,
+   2
+  ],
+  "source/isaaclab_mimic/test/test_selection_strategy.py": [
+   6.9,
+   2
+  ],
+  "source/isaaclab_neural/test/test_configuration.py": [
+   4.0,
+   2
+  ],
+  "source/isaaclab_newton/test/actuators/test_bam_actuator.py": [
+   10.9,
+   13
+  ],
+  "source/isaaclab_newton/test/assets/test_articulation.py": [
+   30.5,
+   37
+  ],
+  "source/isaaclab_newton/test/assets/test_bam_actuator_mjwarp.py": [
+   26.2,
+   10
+  ],
+  "source/isaaclab_newton/test/assets/test_cable_object.py": [
+   30.9,
+   7
+  ],
+  "source/isaaclab_newton/test/assets/test_deformable_object.py": [
+   25.5,
+   6
+  ],
+  "source/isaaclab_newton/test/assets/test_mpm_object.py": [
+   15.7,
+   3
+  ],
+  "source/isaaclab_newton/test/assets/test_newton_actuators_newton.py": [
+   22.4,
+   20
+  ],
+  "source/isaaclab_newton/test/assets/test_rigid_object.py": [
+   28.4,
+   25
+  ],
+  "source/isaaclab_newton/test/assets/test_rigid_object_mesh_variants.py": [
+   19.8,
+   5
+  ],
+  "source/isaaclab_newton/test/assets/test_surface_gripper.py": [
+   18.7,
+   1
+  ],
+  "source/isaaclab_newton/test/cloner/test_collision_approximation.py": [
+   11.9,
+   13
+  ],
+  "source/isaaclab_newton/test/cloner/test_newton_replicate.py": [
+   13.5,
+   18
+  ],
+  "source/isaaclab_newton/test/controllers/test_conveyor.py": [
+   19.6,
+   2
+  ],
+  "source/isaaclab_newton/test/controllers/test_newton_controllers.py": [
+   11.0,
+   5
+  ],
+  "source/isaaclab_newton/test/controllers/test_newton_ik_solver.py": [
+   8.2,
+   2
+  ],
+  "source/isaaclab_newton/test/envs/test_events.py": [
+   25.2,
+   9
+  ],
+  "source/isaaclab_newton/test/physics/test_coupler.py": [
+   13.5,
+   50
+  ],
+  "source/isaaclab_newton/test/physics/test_coupler_runtime.py": [
+   12.6,
+   4
+  ],
+  "source/isaaclab_newton/test/physics/test_mpm_reset_mask_contract.py": [
+   11.5,
+   1
+  ],
+  "source/isaaclab_newton/test/physics/test_newton_fabric_body_sync.py": [
+   35.2,
+   10
+  ],
+  "source/isaaclab_newton/test/physics/test_newton_manager.py": [
+   85.0,
+   52
+  ],
+  "source/isaaclab_newton/test/physics/test_newton_solver_reset.py": [
+   15.6,
+   1
+  ],
+  "source/isaaclab_newton/test/physics/test_newton_solvers.py": [
+   19.6,
+   37
+  ],
+  "source/isaaclab_newton/test/physics/test_vbd_core.py": [
+   16.1,
+   8
+  ],
+  "source/isaaclab_newton/test/renderers/test_newton_warp_renderer_rigid_object_rendering.py": [
+   21.6,
+   1
+  ],
+  "source/isaaclab_newton/test/renderers/test_scene_lighting.py": [
+   15.1,
+   2
+  ],
+  "source/isaaclab_newton/test/renderers/test_visual_material.py": [
+   10.4,
+   4
+  ],
+  "source/isaaclab_newton/test/sensors/test_camera_opencv_distortion_newton.py": [
+   18.5,
+   1
+  ],
+  "source/isaaclab_newton/test/sensors/test_contact_sensor.py": [
+   55.1,
+   20
+  ],
+  "source/isaaclab_newton/test/sensors/test_frame_transformer.py": [
+   35.8,
+   3
+  ],
+  "source/isaaclab_newton/test/sensors/test_imu.py": [
+   16.7,
+   1
+  ],
+  "source/isaaclab_newton/test/sensors/test_joint_wrench_sensor.py": [
+   27.4,
+   7
+  ],
+  "source/isaaclab_newton/test/sensors/test_newton_raycast_sensor.py": [
+   28.9,
+   7
+  ],
+  "source/isaaclab_newton/test/sensors/test_pva.py": [
+   20.6,
+   4
+  ],
+  "source/isaaclab_newton/test/sensors/test_site_injection.py": [
+   31.8,
+   2
+  ],
+  "source/isaaclab_newton/test/sim/test_cable_usd_import.py": [
+   9.6,
+   2
+  ],
+  "source/isaaclab_newton/test/sim/test_mpm_spawners.py": [
+   17.1,
+   3
+  ],
+  "source/isaaclab_newton/test/sim/test_newton_schemas.py": [
+   11.5,
+   6
+  ],
+  "source/isaaclab_newton/test/sim/test_usd_export.py": [
+   31.7,
+   19
+  ],
+  "source/isaaclab_newton/test/sim/test_views_xform_prim_newton.py": [
+   31.5,
+   43
+  ],
+  "source/isaaclab_ov/test/assets/test_articulation.py": [
+   29.1,
+   65
+  ],
+  "source/isaaclab_ov/test/assets/test_deformable_object.py": [
+   22.0,
+   21
+  ],
+  "source/isaaclab_ov/test/assets/test_rigid_object.py": [
+   21.8,
+   21
+  ],
+  "source/isaaclab_ov/test/envs/test_events.py": [
+   12.4,
+   3
+  ],
+  "source/isaaclab_ov/test/physics/test_ovphysx_gravity.py": [
+   9.0,
+   1
+  ],
+  "source/isaaclab_ov/test/physics/test_ovphysx_joint_import.py": [
+   7.2,
+   2
+  ],
+  "source/isaaclab_ov/test/physics/test_ovphysx_manager_lifecycle.py": [
+   21.5,
+   32
+  ],
+  "source/isaaclab_ov/test/physics/test_ovphysx_scene_data_backend.py": [
+   6.7,
+   23
+  ],
+  "source/isaaclab_ov/test/sensors/test_contact_sensor.py": [
+   43.4,
+   30
+  ],
+  "source/isaaclab_ov/test/sensors/test_contact_sensor_kernels.py": [
+   4.2,
+   2
+  ],
+  "source/isaaclab_ov/test/sensors/test_frame_transformer.py": [
+   30.9,
+   5
+  ],
+  "source/isaaclab_ov/test/sensors/test_imu.py": [
+   27.2,
+   7
+  ],
+  "source/isaaclab_ov/test/sensors/test_joint_wrench_sensor.py": [
+   22.9,
+   7
+  ],
+  "source/isaaclab_ov/test/sensors/test_pva.py": [
+   16.4,
+   6
+  ],
+  "source/isaaclab_ov/test/sensors/test_ray_caster.py": [
+   15.0,
+   2
+  ],
+  "source/isaaclab_ov/test/sim/test_ovphysx_view.py": [
+   2.3,
+   49
+  ],
+  "source/isaaclab_ov/test/sim/test_usd_export.py": [
+   39.8,
+   6
+  ],
+  "source/isaaclab_ov/test/sim/test_views_xform_prim_ovphysx.py": [
+   38.4,
+   39
+  ],
+  "source/isaaclab_ov/test/test_cloner.py": [
+   6.5,
+   31
+  ],
+  "source/isaaclab_ov/test/test_ovrtx_annotator_utils.py": [
+   4.0,
+   14
+  ],
+  "source/isaaclab_ov/test/test_ovrtx_clone_plan.py": [
+   6.8,
+   19
+  ],
+  "source/isaaclab_ov/test/test_ovrtx_deformable_bindings.py": [
+   6.4,
+   6
+  ],
+  "source/isaaclab_ov/test/test_ovrtx_hidden_environments.py": [
+   6.7,
+   5
+  ],
+  "source/isaaclab_ov/test/test_ovrtx_lidar.py": [
+   13.2,
+   9
+  ],
+  "source/isaaclab_ov/test/test_ovrtx_renderer_kernels.py": [
+   4.2,
+   11
+  ],
+  "source/isaaclab_ov/test/test_ovrtx_renderer_unit.py": [
+   7.1,
+   99
+  ],
+  "source/isaaclab_ov/test/test_ovrtx_shader_cache_redirect.py": [
+   1.7,
+   5
+  ],
+  "source/isaaclab_ov/test/test_ovrtx_usd.py": [
+   6.6,
+   35
+  ],
+  "source/isaaclab_ov/test/test_ovrtx_visual_material_sync.py": [
+   6.8,
+   12
+  ],
+  "source/isaaclab_ppisp/test/test_ppisp.py": [
+   4.3,
+   18
+  ],
+  "source/isaaclab_ppisp/test/test_ppisp_kernels.py": [
+   4.6,
+   8
+  ],
+  "source/isaaclab_rl/test/export/test_leapp_export_flow.py": [
+   35.0,
+   9
+  ],
+  "source/isaaclab_rl/test/export/test_leapp_proxy.py": [
+   17.6,
+   37
+  ],
+  "source/isaaclab_rl/test/export/test_leapp_recurrent_state.py": [
+   9.3,
+   7
+  ],
+  "source/isaaclab_rl/test/export/test_leapp_selectors.py": [
+   6.4,
+   9
+  ],
+  "source/isaaclab_rl/test/export/test_sb3_leapp_export.py": [
+   6.9,
+   5
+  ],
+  "source/isaaclab_rl/test/test_apply_video_recording.py": [
+   6.9,
+   27
+  ],
+  "source/isaaclab_rl/test/test_checkpoint_manifest.py": [
+   5.3,
+   5
+  ],
+  "source/isaaclab_rl/test/test_entrypoints.py": [
+   19.1,
+   59
+  ],
+  "source/isaaclab_rl/test/test_entrypoints_common.py": [
+   7.9,
+   25
+  ],
+  "source/isaaclab_rl/test/test_multigpu_shutdown.py": [
+   6.1,
+   3
+  ],
+  "source/isaaclab_rl/test/test_policy_evaluation.py": [
+   6.7,
+   1
+  ],
+  "source/isaaclab_rl/test/test_pretrained_checkpoint.py": [
+   4.7,
+   19
+  ],
+  "source/isaaclab_rl/test/test_template_generator.py": [
+   17.3,
+   28
+  ],
+  "source/isaaclab_rl/test/test_typed_preset_cli_train_play.py": [
+   10.2,
+   10
+  ],
+  "source/isaaclab_rl/test/test_wandb.py": [
+   2.6,
+   9
+  ],
+  "source/isaaclab_rl/test/test_wrappers.py": [
+   29.4,
+   9
+  ],
+  "source/isaaclab_tasks/test/contrib/stack/test_so101_pose_ik.py": [
+   7.0,
+   3
+  ],
+  "source/isaaclab_tasks/test/contrib/stack/test_surface_gripper_task_cfg.py": [
+   4.5,
+   3
+  ],
+  "source/isaaclab_tasks/test/contrib/test_active_gaze_ppo.py": [
+   32.2,
+   5
+  ],
+  "source/isaaclab_tasks/test/contrib/test_agibot_place_env_cfg.py": [
+   4.3,
+   5
+  ],
+  "source/isaaclab_tasks/test/contrib/test_automate_soft_dtw.py": [
+   3.6,
+   3
+  ],
+  "source/isaaclab_tasks/test/contrib/test_common_packing_collisions.py": [
+   6.8,
+   2
+  ],
+  "source/isaaclab_tasks/test/contrib/test_dr_legs_env_cfg.py": [
+   7.1,
+   2
+  ],
+  "source/isaaclab_tasks/test/contrib/test_franka_pour_env_cfg.py": [
+   13.2,
+   13
+  ],
+  "source/isaaclab_tasks/test/contrib/test_franka_pour_reset_sampler.py": [
+   4.4,
+   2
+  ],
+  "source/isaaclab_tasks/test/contrib/test_g1_newton_actions.py": [
+   8.2,
+   18
+  ],
+  "source/isaaclab_tasks/test/contrib/test_gear_assembly_env_cfg.py": [
+   4.5,
+   2
+  ],
+  "source/isaaclab_tasks/test/contrib/test_gr1t2_bounded_pink_action.py": [
+   8.1,
+   16
+  ],
+  "source/isaaclab_tasks/test/contrib/test_heterogeneous_task_catalog.py": [
+   8.4,
+   1
+  ],
+  "source/isaaclab_tasks/test/contrib/test_humanoid_teleop_preparation.py": [
+   8.1,
+   29
+  ],
+  "source/isaaclab_tasks/test/contrib/test_multitask_manipulation_ppo.py": [
+   7.0,
+   1
+  ],
+  "source/isaaclab_tasks/test/contrib/test_nist_reset_monitor.py": [
+   4.3,
+   2
+  ],
+  "source/isaaclab_tasks/test/contrib/test_shoelace.py": [
+   11.4,
+   3
+  ],
+  "source/isaaclab_tasks/test/contrib/test_so101_teleop_pipeline.py": [
+   4.8,
+   1
+  ],
+  "source/isaaclab_tasks/test/contrib/test_teleop_task_assets.py": [
+   10.0,
+   6
+  ],
+  "source/isaaclab_tasks/test/contrib/test_ur10_particle_push_attachment.py": [
+   16.9,
+   1
+  ],
+  "source/isaaclab_tasks/test/contrib/test_ur10_particle_push_env_cfg.py": [
+   4.7,
+   5
+  ],
+  "source/isaaclab_tasks/test/core/test_agent_preset_composition.py": [
+   15.7,
+   13
+  ],
+  "source/isaaclab_tasks/test/core/test_anymal_symmetry.py": [
+   5.7,
+   3
+  ],
+  "source/isaaclab_tasks/test/core/test_cartpole_camera_presets.py": [
+   5.1,
+   4
+  ],
+  "source/isaaclab_tasks/test/core/test_dexterous_task_math.py": [
+   4.2,
+   3
+  ],
+  "source/isaaclab_tasks/test/core/test_direct_scene_ownership.py": [
+   3.6,
+   1
+  ],
+  "source/isaaclab_tasks/test/core/test_env_cfg_no_forbidden_imports.py": [
+   23.5,
+   3
+  ],
+  "source/isaaclab_tasks/test/core/test_environment_determinism.py": [
+   35.1,
+   2
+  ],
+  "source/isaaclab_tasks/test/core/test_environments_pr_smoke.py": [
+   22.4,
+   1
+  ],
+  "source/isaaclab_tasks/test/core/test_franka_cable_partition_bounds.py": [
+   28.8,
+   1
+  ],
+  "source/isaaclab_tasks/test/core/test_handover_env.py": [
+   25.7,
+   6
+  ],
+  "source/isaaclab_tasks/test/core/test_handover_env_cfg.py": [
+   4.4,
+   2
+  ],
+  "source/isaaclab_tasks/test/core/test_handover_physics_presets.py": [
+   4.2,
+   1
+  ],
+  "source/isaaclab_tasks/test/core/test_importer.py": [
+   4.1,
+   1
+  ],
+  "source/isaaclab_tasks/test/core/test_lazy_export_stubs.py": [
+   1.8,
+   1
+  ],
+  "source/isaaclab_tasks/test/core/test_lift_env_cfg.py": [
+   11.8,
+   19
+  ],
+  "source/isaaclab_tasks/test/core/test_lift_kuka_ovphysx_presets.py": [
+   4.7,
+   2
+  ],
+  "source/isaaclab_tasks/test/core/test_lift_reset.py": [
+   20.1,
+   1
+  ],
+  "source/isaaclab_tasks/test/core/test_multi_agent_environments.py": [
+   24.5,
+   1
+  ],
+  "source/isaaclab_tasks/test/core/test_newton_actuator_manager_authoring.py": [
+   16.7,
+   1
+  ],
+  "source/isaaclab_tasks/test/core/test_ovphysx_camera_presets.py": [
+   9.0,
+   3
+  ],
+  "source/isaaclab_tasks/test/core/test_parse_cfg.py": [
+   4.5,
+   6
+  ],
+  "source/isaaclab_tasks/test/core/test_pendulum_marl_cfg.py": [
+   4.5,
+   1
+  ],
+  "source/isaaclab_tasks/test/core/test_preset_cli.py": [
+   6.9,
+   13
+  ],
+  "source/isaaclab_tasks/test/core/test_preset_kit_decision.py": [
+   57.2,
+   8
+  ],
+  "source/isaaclab_tasks/test/core/test_reach_franka_presets.py": [
+   6.3,
+   31
+  ],
+  "source/isaaclab_tasks/test/core/test_registered_task_stages.py": [
+   24.9,
+   2
+  ],
+  "source/isaaclab_tasks/test/core/test_reorient_utils.py": [
+   4.3,
+   11
+  ],
+  "source/isaaclab_tasks/test/core/test_rl_device_separation.py": [
+   26.7,
+   3
+  ],
+  "source/isaaclab_tasks/test/core/test_shadow_hand_camera_presets.py": [
+   7.1,
+   13
+  ],
+  "source/isaaclab_tasks/test/core/test_sim_launcher_visualizer_intent.py": [
+   9.4,
+   12
+  ],
+  "source/isaaclab_tasks/test/core/test_visualizer_preset_names.py": [
+   5.2,
+   1
+  ],
+  "source/isaaclab_tasks/test/core/test_xr_camera_feed_presets.py": [
+   6.8,
+   7
+  ],
+  "source/isaaclab_tasks/test/neural/test_neural_workflows.py": [
+   11.6,
+   5
+  ],
+  "source/isaaclab_tasks/test/test_microduck_symmetry.py": [
+   5.4,
+   6
+  ],
+  "source/isaaclab_tasks/test/test_microduck_velocity.py": [
+   31.2,
+   4
+  ],
+  "source/isaaclab_tasks/test/test_rmpflow_reset_stability.py": [
+   20.3,
+   2
+  ],
+  "source/isaaclab_tasks/test/test_stage_comparison.py": [
+   1.8,
+   2
+  ],
+  "source/isaaclab_tasks_experimental/test/mdp2/test_lift_kuka_allegro.py": [
+   21.9,
+   4
+  ],
+  "source/isaaclab_teleop/test/test_check_cuda_peer.py": [
+   4.4,
+   5
+  ],
+  "source/isaaclab_teleop/test/test_cloudxr_lifecycle.py": [
+   10.6,
+   53
+  ],
+  "source/isaaclab_teleop/test/test_control_events.py": [
+   4.4,
+   36
+  ],
+  "source/isaaclab_teleop/test/test_device_selection.py": [
+   6.5,
+   14
+  ],
+  "source/isaaclab_teleop/test/test_entrypoints.py": [
+   6.9,
+   6
+  ],
+  "source/isaaclab_teleop/test/test_hand_debug_viz.py": [
+   5.2,
+   14
+  ],
+  "source/isaaclab_teleop/test/test_host_client_messaging.py": [
+   4.1,
+   12
+  ],
+  "source/isaaclab_teleop/test/test_host_reset_pipeline.py": [
+   4.0,
+   6
+  ],
+  "source/isaaclab_teleop/test/test_keyboard_session.py": [
+   4.5,
+   9
+  ],
+  "source/isaaclab_teleop/test/test_openxr_device_constructors.py": [
+   7.9,
+   2
+  ],
+  "source/isaaclab_teleop/test/test_operator_input.py": [
+   6.4,
+   5
+  ],
+  "source/isaaclab_teleop/test/test_ov_libraries_xr.py": [
+   10.0,
+   74
+  ],
+  "source/isaaclab_teleop/test/test_ovxr_camera_pose_refresh.py": [
+   6.2,
+   1
+  ],
+  "source/isaaclab_teleop/test/test_ovxr_marker_visibility.py": [
+   43.4,
+   1
+  ],
+  "source/isaaclab_teleop/test/test_ovxr_renderer.py": [
+   10.8,
+   81
+  ],
+  "source/isaaclab_teleop/test/test_ovxr_session.py": [
+   8.1,
+   15
+  ],
+  "source/isaaclab_teleop/test/test_oxr_device.py": [
+   10.7,
+   2
+  ],
+  "source/isaaclab_teleop/test/test_record_demos_commands.py": [
+   9.1,
+   28
+  ],
+  "source/isaaclab_teleop/test/test_replay_demos_loop_termination.py": [
+   4.1,
+   5
+  ],
+  "source/isaaclab_teleop/test/test_retargeters.py": [
+   6.3,
+   8
+  ],
+  "source/isaaclab_teleop/test/test_session_step_failure.py": [
+   4.2,
+   14
+  ],
+  "source/isaaclab_teleop/test/test_system_check.py": [
+   4.1,
+   42
+  ],
+  "source/isaaclab_teleop/test/test_target_frame_rebase.py": [
+   7.4,
+   11
+  ],
+  "source/isaaclab_teleop/test/test_teleop_entrypoint_units.py": [
+   9.3,
+   75
+  ],
+  "source/isaaclab_teleop/test/test_teleop_failure_exit.py": [
+   6.6,
+   16
+  ],
+  "source/isaaclab_teleop/test/test_teleop_replay_bootstrap.py": [
+   8.6,
+   39
+  ],
+  "source/isaaclab_teleop/test/test_teleop_scripts_smoke.py": [
+   35.7,
+   2
+  ],
+  "source/isaaclab_teleop/test/test_xr_anchor_manager.py": [
+   6.4,
+   1
+  ],
+  "source/isaaclab_teleop/test/test_xr_anchor_manager_contract.py": [
+   6.4,
+   11
+  ],
+  "source/isaaclab_teleop/test/test_xr_camera_feed.py": [
+   5.0,
+   54
+  ],
+  "source/isaaclab_teleop/test/test_xr_camera_feed_kit_scene_ui.py": [
+   4.2,
+   57
+  ],
+  "source/isaaclab_teleop/test/test_xr_camera_feed_kit_scene_ui_integration.py": [
+   16.1,
+   4
+  ],
+  "source/isaaclab_teleop/test/test_xr_visual_exclusions.py": [
+   4.1,
+   7
+  ],
+  "source/isaaclab_visualizers/test/test_key_event_sources.py": [
+   5.7,
+   21
+  ],
+  "source/isaaclab_visualizers/test/test_kit_visualizer_scene_partitioning.py": [
+   6.6,
+   15
+  ],
+  "source/isaaclab_visualizers/test/test_newton_gl_dynamic_mesh.py": [
+   10.4,
+   1
+  ],
+  "source/isaaclab_visualizers/test/test_newton_rtx_appearance.py": [
+   10.0,
+   20
+  ],
+  "source/isaaclab_visualizers/test/test_newton_task_views.py": [
+   10.3,
+   16
+  ],
+  "source/isaaclab_visualizers/test/test_newton_visualizer_adapter.py": [
+   27.5,
+   50
+  ],
+  "source/isaaclab_visualizers/test/test_newton_visualizer_viewer_release.py": [
+   9.8,
+   7
+  ],
+  "source/isaaclab_visualizers/test/test_rerun_viser_camera.py": [
+   9.8,
+   5
+  ],
+  "source/isaaclab_visualizers/test/test_visualizer_lidar_points.py": [
+   3.7,
+   2
+  ]
+ },
+ "postmerge": {
+  "source/_isaaclab_testing/test/rendering/test_visualizers_rtx.py": [
+   144.8,
+   4
+  ],
+  "source/isaaclab_experimental/test/envs/test_mdp2_env.py": [
+   97.3,
+   29
+  ],
+  "source/isaaclab_ov/test/test_ovrtx_renderer_contract.py": [
+   179.2,
+   5
+  ],
+  "source/isaaclab_ov/test/test_ovrtx_renderer_rigid_object_rendering.py": [
+   83.0,
+   2
+  ],
+  "source/isaaclab_tasks/test/contrib/test_franka_pour_spill.py": [
+   25.3,
+   1
+  ],
+  "source/isaaclab_tasks/test/contrib/test_g1_ovphysx.py": [
+   46.0,
+   2
+  ],
+  "source/isaaclab_tasks/test/core/test_environments_isaacsim_physx.py": [
+   225.5,
+   21
+  ],
+  "source/isaaclab_tasks/test/core/test_environments_newton.py": [
+   296.8,
+   25
+  ],
+  "source/isaaclab_tasks/test/core/test_environments_ovphysx.py": [
+   229.4,
+   20
+  ],
+  "source/isaaclab_tasks/test/neural/test_mjwarp_nerd_solver.py": [
+   36.9,
+   3
+  ],
+  "source/isaaclab_tasks/test/neural/test_nerd_solver.py": [
+   77.9,
+   6
+  ],
+  "source/isaaclab_tasks_experimental/test/mdp2/test_experimental_mdp2_environments.py": [
+   40.3,
+   7
+  ]
+ },
+ "nightly": {
+  "scripts/benchmarks/test/test_benchmark_renderer.py": [
+   1.8,
+   11
+  ],
+  "scripts/benchmarks/test/test_benchmark_smoke.py": [
+   191.0,
+   4
+  ],
+  "scripts/benchmarks/test/test_early_stop.py": [
+   4.0,
+   15
+  ],
+  "scripts/benchmarks/test/test_nsys_trace.py": [
+   15.3,
+   109
+  ],
+  "scripts/benchmarks/test/test_runtime_smoke.py": [
+   52.4,
+   3
+  ],
+  "scripts/benchmarks/test/test_startup_smoke.py": [
+   22.5,
+   1
+  ],
+  "scripts/benchmarks/test/test_training_adapters.py": [
+   6.8,
+   12
+  ],
+  "scripts/imitation_learning/locomanipulation_sdg/gr00t/test/test_policy_client.py": [
+   1.8,
+   1
+  ],
+  "source/_isaaclab_testing/test/rendering/test_visualizers_kit.py": [
+   102.1,
+   12
+  ],
+  "source/_isaaclab_testing/test/rendering/test_visualizers_rtx.py": [
+   62.7,
+   3
+  ],
+  "source/isaaclab/test/app/test_standalone_scripts.py": [
+   4.4,
+   335
+  ],
+  "source/isaaclab/test/benchmark/test_api.py": [
+   18.2,
+   27
+  ],
+  "source/isaaclab/test/benchmark/test_asset_suite_cli.py": [
+   3.7,
+   2
+  ],
+  "source/isaaclab/test/benchmark/test_asset_suite_definitions.py": [
+   4.1,
+   12
+  ],
+  "source/isaaclab/test/benchmark/test_asset_suite_dispatch.py": [
+   3.8,
+   8
+  ],
+  "source/isaaclab/test/benchmark/test_asset_suite_generator_semantics.py": [
+   4.0,
+   13
+  ],
+  "source/isaaclab/test/benchmark/test_asset_suite_runner.py": [
+   3.7,
+   2
+  ],
+  "source/isaaclab/test/benchmark/test_asset_suite_runtime_semantics.py": [
+   12.4,
+   12
+  ],
+  "source/isaaclab/test/benchmark/test_benchmark_cli.py": [
+   1.8,
+   2
+  ],
+  "source/isaaclab/test/benchmark/test_distributed.py": [
+   1.8,
+   8
+  ],
+  "source/isaaclab/test/benchmark/test_method_benchmark.py": [
+   3.8,
+   12
+  ],
+  "source/isaaclab/test/benchmark/test_metrics.py": [
+   3.7,
+   4
+  ],
+  "source/isaaclab/test/benchmark/test_micro.py": [
+   3.7,
+   9
+  ],
+  "source/isaaclab/test/benchmark/test_multigpu_launcher.py": [
+   4.1,
+   8
+  ],
+  "source/isaaclab/test/benchmark/test_profiling.py": [
+   1.8,
+   2
+  ],
+  "source/isaaclab/test/benchmark/test_ray_caster_workload.py": [
+   3.7,
+   1
+  ],
+  "source/isaaclab/test/benchmark/test_recorders.py": [
+   4.4,
+   9
+  ],
+  "source/isaaclab/test/benchmark/test_train_checkpoint_path.py": [
+   7.3,
+   7
+  ],
+  "source/isaaclab/test/cli/test_microbenchmark_entrypoint.py": [
+   1.7,
+   6
+  ],
+  "source/isaaclab/test/controllers/test_differential_ik.py": [
+   23.7,
+   1
+  ],
+  "source/isaaclab/test/controllers/test_operational_space.py": [
+   22.8,
+   1
+  ],
+  "source/isaaclab/test/controllers/test_pink_ik.py": [
+   139.6,
+   19
+  ],
+  "source/isaaclab/test/envs/test_manager_based_rl_env_obs_spaces_task_integration.py": [
+   44.8,
+   1
+  ],
+  "source/isaaclab/test/multi_gpu/test_multi_gpu_training_smoke.py": [
+   3.7,
+   14
+  ],
+  "source/isaaclab/test/performance/test_robot_load_performance.py": [
+   65.6,
+   4
+  ],
+  "source/isaaclab/test/sensors/test_camera_opencv_distortion_ovrtx.py": [
+   27.3,
+   1
+  ],
+  "source/isaaclab/test/sensors/test_camera_ppisp_gaussian.py": [
+   20.5,
+   2
+  ],
+  "source/isaaclab/test/sensors/test_camera_ppisp_gaussian_newton.py": [
+   23.9,
+   1
+  ],
+  "source/isaaclab/test/sim/test_default_ground_plane.py": [
+   4.2,
+   2
+  ],
+  "source/isaaclab/test/sim/test_mjcf_converter.py": [
+   16.2,
+   3
+  ],
+  "source/isaaclab/test/sim/test_schemas.py": [
+   9.0,
+   2
+  ],
+  "source/isaaclab/test/sim/test_urdf_converter.py": [
+   9.2,
+   1
+  ],
+  "source/isaaclab/test/sim/test_views_xform_prim.py": [
+   7.5,
+   1
+  ],
+  "source/isaaclab/test/utils/test_assets.py": [
+   1.7,
+   1
+  ],
+  "source/isaaclab_experimental/test/envs/test_mdp2_env.py": [
+   18.3,
+   1
+  ],
+  "source/isaaclab_fovi/test/test_foveated_camera_render_ovrtx.py": [
+   52.9,
+   3
+  ],
+  "source/isaaclab_isaacsim/test/app/test_kit_startup_performance.py": [
+   7.6,
+   1
+  ],
+  "source/isaaclab_isaacsim/test/app/test_non_headless_launch.py": [
+   14.6,
+   1
+  ],
+  "source/isaaclab_isaacsim/test/assets/test_surface_gripper.py": [
+   10.0,
+   1
+  ],
+  "source/isaaclab_isaacsim/test/renderers/test_isaac_rtx_renderer_rigid_object_rendering.py": [
+   17.0,
+   1
+  ],
+  "source/isaaclab_isaacsim/test/sensors/test_frame_transformer.py": [
+   16.0,
+   1
+  ],
+  "source/isaaclab_isaacsim/test/sim/test_usd_export.py": [
+   65.9,
+   5
+  ],
+  "source/isaaclab_isaacsim/test/sim/test_views_xform_prim_fabric.py": [
+   7.8,
+   2
+  ],
+  "source/isaaclab_mimic/test/test_curobo_planner_cube_stack.py": [
+   32.9,
+   1
+  ],
+  "source/isaaclab_mimic/test/test_generate_dataset.py": [
+   452.3,
+   4
+  ],
+  "source/isaaclab_mimic/test/test_generate_dataset_skillgen.py": [
+   63.8,
+   1
+  ],
+  "source/isaaclab_newton/test/assets/test_articulation.py": [
+   22.6,
+   1
+  ],
+  "source/isaaclab_newton/test/controllers/test_conveyor.py": [
+   20.6,
+   1
+  ],
+  "source/isaaclab_newton/test/physics/test_newton_manager.py": [
+   21.6,
+   2
+  ],
+  "source/isaaclab_newton/test/physics/test_newton_solvers.py": [
+   15.8,
+   1
+  ],
+  "source/isaaclab_newton/test/sim/test_usd_export.py": [
+   55.4,
+   8
+  ],
+  "source/isaaclab_ov/test/assets/test_articulation.py": [
+   11.9,
+   1
+  ],
+  "source/isaaclab_ov/test/assets/test_rigid_object.py": [
+   7.3,
+   1
+  ],
+  "source/isaaclab_ov/test/envs/test_events.py": [
+   11.7,
+   2
+  ],
+  "source/isaaclab_ov/test/sensors/test_contact_sensor.py": [
+   9.6,
+   2
+  ],
+  "source/isaaclab_ov/test/sensors/test_frame_transformer.py": [
+   16.0,
+   1
+  ],
+  "source/isaaclab_ov/test/sensors/test_imu.py": [
+   28.4,
+   2
+  ],
+  "source/isaaclab_ov/test/sensors/test_pva.py": [
+   7.7,
+   2
+  ],
+  "source/isaaclab_ov/test/sim/test_usd_export.py": [
+   51.9,
+   5
+  ],
+  "source/isaaclab_ov/test/test_ovrtx_lidar.py": [
+   14.4,
+   1
+  ],
+  "source/isaaclab_ov/test/test_ovrtx_renderer_contract.py": [
+   46.5,
+   1
+  ],
+  "source/isaaclab_tasks/test/benchmark/test_render_benchmark_cfg.py": [
+   6.8,
+   20
+  ],
+  "source/isaaclab_tasks/test/contrib/test_cartpole_lidar.py": [
+   26.9,
+   2
+  ],
+  "source/isaaclab_tasks/test/contrib/test_contrib_environments_kit.py": [
+   97.2,
+   7
+  ],
+  "source/isaaclab_tasks/test/contrib/test_contrib_environments_kit_cameras.py": [
+   163.8,
+   3
+  ],
+  "source/isaaclab_tasks/test/contrib/test_contrib_environments_kitless.py": [
+   709.1,
+   45
+  ],
+  "source/isaaclab_tasks/test/core/test_environment_determinism.py": [
+   33.4,
+   2
+  ],
+  "source/isaaclab_tasks/test/core/test_environments_isaacsim_physx.py": [
+   306.2,
+   24
+  ],
+  "source/isaaclab_tasks/test/core/test_environments_newton.py": [
+   251.6,
+   16
+  ],
+  "source/isaaclab_tasks/test/core/test_environments_ovphysx.py": [
+   170.6,
+   20
+  ],
+  "source/isaaclab_tasks/test/core/test_multi_agent_environments.py": [
+   27.6,
+   2
+  ],
+  "source/isaaclab_tasks/test/core/test_video_recording.py": [
+   33.1,
+   3
+  ],
+  "source/isaaclab_tasks/test/neural/test_nerd_solver.py": [
+   55.5,
+   1
+  ],
+  "source/isaaclab_tasks_experimental/test/mdp2/test_experimental_mdp2_environments.py": [
+   76.9,
+   14
+  ],
+  "source/isaaclab_teleop/test/test_ovrtx_transfer_native_harness.py": [
+   84.4,
+   6
+  ],
+  "source/isaaclab_teleop/test/test_teleop_scripts_smoke.py": [
+   39.8,
+   3
+  ]
+ }
+}

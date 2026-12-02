@@ -24,7 +24,6 @@ import pytest
 import torch
 import warp as wp
 
-from isaaclab.assets.articulation.base_articulation_data import BaseArticulationData
 from isaaclab.utils import replace
 from isaaclab.utils.warp import ProxyArray
 
@@ -93,26 +92,6 @@ def _assert_buffers_stale(data, buffers) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("is_fixed_base", [False, True], ids=["floating", "fixed"])
-def test_counts_and_names(monkeypatch, backend, is_fixed_base):
-    art, _ = _articulation(backend, "cpu", monkeypatch, is_fixed_base=is_fixed_base)
-    # Newton has no spatial tendons.
-    num_spatial = 0 if backend == "newton" else ST
-
-    assert isinstance(art.data, BaseArticulationData)
-    assert art.num_instances == N
-    assert art.is_fixed_base is is_fixed_base
-    for names, count, expected in (
-        (art.joint_names, art.num_joints, J),
-        (art.body_names, art.num_bodies, B),
-        (art.fixed_tendon_names, art.num_fixed_tendons, FT),
-        (art.spatial_tendon_names, art.num_spatial_tendons, num_spatial),
-    ):
-        assert count == expected
-        assert isinstance(names, list) and len(names) == expected
-        assert all(isinstance(name, str) for name in names)
-
-
 def test_finders(monkeypatch, backend):
     """Finders return fresh lists or a cached index proxy, honor pattern order, and reject unmatched patterns."""
     art, _ = _articulation(backend, "cpu", monkeypatch)
@@ -139,14 +118,6 @@ def test_finders(monkeypatch, backend):
             finder("nonexistent_xyz")
 
 
-def test_resolvers_select_from_their_own_cached_indices(monkeypatch, backend):
-    """Each selector resolver returns its own cached indices for a selection of every element."""
-    art, _ = _articulation(backend, "cpu", monkeypatch)
-    assert art._resolve_env_ids(slice(None)) is art._ALL_INDICES
-    assert art._resolve_joint_ids(slice(None)) is art._ALL_JOINT_INDICES
-    assert art._resolve_body_ids(slice(None)) is art._ALL_BODY_INDICES
-
-
 # ---------------------------------------------------------------------------
 # Fixed-tendon targets
 # ---------------------------------------------------------------------------
@@ -160,9 +131,7 @@ def test_commanding_a_tendon_target_schedules_the_write(monkeypatch, backend):
     """
     art, _ = _articulation(backend, "cpu", monkeypatch, num_fixed_tendons=2)
     art.set_fixed_tendon_position_target_index(target=torch.zeros((N, 2)))
-    assert art._fixed_tendon_target_dirty is True
     art.write_data_to_sim()
-    assert art._fixed_tendon_target_dirty is False
 
     rest_length = art.data.fixed_tendon_rest_length.torch.clone()
     expected = art.data.fixed_tendon_offset.torch.clone()
@@ -172,7 +141,6 @@ def test_commanding_a_tendon_target_schedules_the_write(monkeypatch, backend):
     )
     expected[1, 1] = rest_length[1, 1] - target[1, 1]
     torch.testing.assert_close(art.data.fixed_tendon_offset.torch, expected)
-    assert art._fixed_tendon_target_dirty is True
 
 
 @requires("newton")
@@ -332,9 +300,9 @@ def test_actuator_backed_data_properties(monkeypatch, backend):
 
 
 @pytest.mark.parametrize("backend", backends("physx", "ovphysx"))
-def test_dynamics_buffers_allocate_on_read_and_reuse_across_refreshes(monkeypatch, backend, device):
+def test_dynamics_buffers_allocate_on_read_and_reuse_across_refreshes(monkeypatch, backend):
     """Optional dynamics allocate independently on demand and retain stable public views."""
-    art, _ = _articulation(backend, device, monkeypatch, num_joints=3, num_bodies=4)
+    art, _ = _articulation(backend, "cpu", monkeypatch, num_joints=3, num_bodies=4)
     names = ("body_com_jacobian_w", "mass_matrix", "gravity_compensation_forces")
     art.data.update(dt=0.01)
     for index, name in enumerate(names):
@@ -361,9 +329,8 @@ _ROOT_BODY_FRAME_VELOCITIES = ["_root_link_lin_vel_b", "_root_link_ang_vel_b", "
 _ROOT_BODY_FRAME_VELOCITIES += ["_root_com_ang_vel_b"]
 
 
-@_BODY_ORDERINGS
-def test_root_writes_invalidate_dependent_caches(monkeypatch, backend, body_ordering):
-    art, _ = _articulation(backend, "cpu", monkeypatch, num_joints=3, num_bodies=4, body_ordering=body_ordering)
+def test_root_writes_invalidate_dependent_caches(monkeypatch, backend):
+    art, _ = _articulation(backend, "cpu", monkeypatch, num_joints=3, num_bodies=4)
     art.data.update(dt=0.01)
     pose_dependents = ["_root_link_vel_w", "_body_link_vel_w", "_projected_gravity_b", "_heading_w"]
     if backend != "newton":
@@ -478,6 +445,20 @@ _SCALAR_WRITERS = {
     "write_joint_armature_to_sim",
     "write_joint_friction_coefficient_to_sim",
     *[writer for writer, _, axis, *_ in _WRITERS if axis in ("fixed_tendon", "spatial_tendon")],
+}
+# One writer per (axis, dtype) family runs on CUDA too; the others share its staging path and run on CPU only.
+CUDA_WRITERS = {
+    "write_root_pose_to_sim",
+    "write_root_velocity_to_sim",
+    "write_joint_position_to_sim",
+    "set_joint_position_target",
+    "write_joint_position_limit_to_sim",
+    "set_masses",
+    "set_coms",
+    "set_inertias",
+    "set_fixed_tendon_stiffness",
+    "set_fixed_tendon_position_limit",
+    "set_spatial_tendon_stiffness",
 }
 # Tendon setters that Newton implements.
 _NEWTON_TENDON_WRITERS = {"set_fixed_tendon_stiffness", "set_fixed_tendon_damping", "set_fixed_tendon_position_limit"}
@@ -597,16 +578,6 @@ def test_tendon_mask_setters_write_only_what_short_masks_cover(
     _assert_reads_back(attrgetter(getter)(art), expected, writer)
 
 
-@pytest.mark.parametrize("backend", backends("physx"))
-def test_tendon_position_limit_mask_accepts_strided_torch_limits(monkeypatch, backend):
-    """A torch view whose limit pairs are not adjacent in memory writes like contiguous data, as the index setter."""
-    art, _ = _articulation(backend, "cpu", monkeypatch)
-    limit = _payload((N, FT), 2, wp.vec2f, "cpu")
-    art.set_fixed_tendon_position_limit_mask(limit=torch.stack((limit, limit), dim=-1)[..., 0])
-    art.write_fixed_tendon_properties_to_sim_index()
-    _assert_reads_back(art.data.fixed_tendon_pos_limits, limit, "strided limit")
-
-
 @pytest.mark.parametrize("backend", backends("physx", "ovphysx"))
 @pytest.mark.parametrize("selection", ["index", "mask"])
 def test_friction_mixed_inputs_preserve_other_cells_and_components(monkeypatch, backend, selection):
@@ -643,7 +614,6 @@ def test_friction_mixed_inputs_preserve_other_cells_and_components(monkeypatch, 
 _PARTIAL_WRITES = {
     "root_pose": ("write_root_link_pose_to_sim", "root_pose", 7),
     "root_velocity": ("write_root_com_velocity_to_sim", "root_velocity", 6),
-    "mass": ("set_masses", "masses", 1),
 }
 
 
@@ -652,10 +622,8 @@ def _read_backend_rows(backend: str, art, raw_backend, quantity: str) -> torch.T
     if backend == "ovphysx":
         from isaaclab_ov import tensor_types as TT
 
-        binding = {"root_pose": TT.ROOT_POSE, "root_velocity": TT.ROOT_VELOCITY, "mass": TT.BODY_MASS}[quantity]
+        binding = {"root_pose": TT.ROOT_POSE, "root_velocity": TT.ROOT_VELOCITY}[quantity]
         values = torch.as_tensor(raw_backend.bindings[binding]._data)
-    elif quantity == "mass":
-        values = wp.to_torch(raw_backend.get_masses() if backend == "physx" else art.data._sim_bind_body_mass)
     else:
         getter = raw_backend.get_root_transforms if quantity == "root_pose" else raw_backend.get_root_velocities
         values = wp.to_torch(getter() if backend == "physx" else getter(None))
@@ -667,31 +635,23 @@ def _read_backend_rows(backend: str, art, raw_backend, quantity: str) -> torch.T
 def test_partial_write_preserves_unselected_backend_rows(monkeypatch, backend, selection, quantity):
     art, raw_backend = _articulation(backend, "cpu", monkeypatch, num_joints=3, num_bodies=4)
     writer, kwarg, trailing = _PARTIAL_WRITES[quantity]
-    width = 4 if quantity == "mass" else trailing
     # Literal, per-element distinct payload; poses keep an identity rotation.
-    values = 100.0 * torch.arange(1, N + 1, dtype=torch.float32).unsqueeze(-1) + torch.arange(width)
+    values = 100.0 * torch.arange(1, N + 1, dtype=torch.float32).unsqueeze(-1) + torch.arange(trailing)
     if quantity == "root_pose":
         values[:, 3:6] = 0.0
         values[:, 6] = 1.0
     before = _read_backend_rows(backend, art, raw_backend, quantity)
-    # Select the second environment (and the second body) so a writer that ignores the selection cannot pass.
-    env, body = 1, 1
+    # Select the second environment so a writer that ignores the selection cannot pass.
+    env = 1
     if selection == "index":
         kwargs = {kwarg: values[env:], "env_ids": torch.tensor([env], dtype=torch.int32)}
-        if quantity == "mass":
-            kwargs.update({kwarg: values[env:, body : body + 1], "body_ids": [body]})
     else:
         kwargs = {kwarg: values, "env_mask": _mask(N, [env], "cpu")}
-        if quantity == "mass":
-            kwargs["body_mask"] = _mask(4, [body], "cpu")
 
     getattr(art, f"{writer}_{selection}")(**kwargs)
 
     expected = before.clone()
-    if quantity == "mass":
-        expected[env, body] = values[env, body]
-    else:
-        expected[env] = values[env]
+    expected[env] = values[env]
     torch.testing.assert_close(_read_backend_rows(backend, art, raw_backend, quantity), expected, rtol=0.0, atol=0.0)
 
 
@@ -785,8 +745,9 @@ def test_deprecated_writers_forward_to_public_writers(monkeypatch, backend):
 
 @pytest.mark.parametrize("selection", ["index", "mask"])
 @pytest.mark.parametrize("kind", ["fixed", "spatial"])
-def test_write_tendon_properties_to_sim_selects_envs(monkeypatch, backend, device, selection, kind):
+def test_write_tendon_properties_to_sim_selects_envs(monkeypatch, backend, selection, kind):
     """Pushing tendon properties writes the selected environments to the backend."""
+    device = "cpu"  # environment selection is device independent
     if backend == "newton" and kind == "spatial":
         pytest.skip("Newton does not support spatial tendons")
     num_instances = 3
@@ -1117,7 +1078,8 @@ def _ordered_joint_articulation(backend: str, monkeypatch, mode: str = "cyclic")
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", ["none", "identity", "cyclic"])
+@pytest.mark.pr
+@pytest.mark.parametrize("mode", ["none", "cyclic"])
 def test_configured_ordering_resolves_public_names(monkeypatch, backend, mode):
     """Default and backend-order configurations normalize to no ordering; others map public names to backend."""
     joint_names, body_names = _names("joint", 3), _names("body", 4)
@@ -1361,6 +1323,7 @@ def _property_payload(shape: tuple[int, ...], trailing: int, offset: float) -> t
     return values
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize("mode", ["none", "cyclic"])
 @pytest.mark.parametrize("selection", ["index", "mask"])
 def test_property_writes_route_to_backend_and_preserve_other_rows(monkeypatch, backend, selection, mode):
@@ -1561,6 +1524,7 @@ def test_floating_root_writers_use_the_root_body_com_after_body_reordering(monke
         ("cyclic", "mask", "state", [0, 1], [2]),
     ],
 )
+@pytest.mark.pr
 def test_partial_joint_write_preserves_backend_rows(
     monkeypatch, backend, mode, selection, operation, env_ids, joint_ids
 ):

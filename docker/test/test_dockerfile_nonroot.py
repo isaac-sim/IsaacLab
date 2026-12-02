@@ -14,6 +14,8 @@ from docker.utils import volume_mounts
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOCKER_DIR = REPO_ROOT / "docker"
 
+pytestmark = pytest.mark.pr
+
 
 # Source Dockerfiles only; generated wheel staging trees may contain duplicate copies.
 DOCKERFILES = sorted(
@@ -90,13 +92,7 @@ def test_kitless_dockerfile_installs_newton_rl_ov_and_visualizers_without_isaac_
     # dangling. The image must pin uv to the system interpreter.
     assert "ENV UV_PYTHON=/usr/bin/python3.12" in dockerfile_text
     assert "ENV UV_PYTHON_PREFERENCE=only-system" in dockerfile_text
-    assert "'isaacsim' not in names" in dockerfile_text
-    assert "'isaacsim-asset-isolated' in names" in dockerfile_text
-    assert "'ovphysx' in names" in dockerfile_text
-    assert "'ovrtx' in names" in dockerfile_text
-    assert "'viser' in names" in dockerfile_text
-    assert "'rerun-sdk' in names" in dockerfile_text
-    assert "libxrender1" in dockerfile_text
+    # A kit-less image must not ship an Isaac Sim runtime link that run_tests.sh would treat as real.
     assert 'test ! -e "${ISAACLAB_PATH}/_isaac_sim"' in dockerfile_text
     # volume_mounts.py parses docker-compose.yaml at runtime, so both must reach the image -
     # either named individually or via a whole-tree copy.
@@ -149,6 +145,14 @@ def test_compose_volume_targets_parse(monkeypatch):
     assert all(p.startswith("/") and "$" not in p for p in resolved), resolved
     assert "/isaac-sim/kit/cache" in resolved
     assert "/workspace/isaaclab/logs" in resolved
+
+    monkeypatch.setenv("DOCKER_USER_HOME", "/home/isaaclab")
+    kitless = volume_mounts.resolved_targets(DOCKER_DIR / "docker-compose.yaml", "x-kitless-isaac-lab-volumes")
+
+    assert kitless, "no resolved kit-less targets"
+    assert all(p.startswith("/") and "$" not in p for p in kitless), kitless
+    assert "/workspace/isaaclab/logs" in kitless
+    assert not any("isaac-sim" in p or "/kit/" in p for p in kitless), kitless
 
 
 @pytest.mark.parametrize(("dockerfile_name", "volumes_key"), NONROOT_VOLUME_DOCKERFILES.items())

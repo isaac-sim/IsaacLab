@@ -5,10 +5,6 @@
 
 """Tests for Newton and MuJoCo schema cfg classes in isaaclab_newton."""
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 import math
 
 import pytest
@@ -16,7 +12,6 @@ from isaaclab_newton.sim.schemas import (
     MujocoJointDrivePropertiesCfg,
     MujocoRigidBodyPropertiesCfg,
     NewtonArticulationRootPropertiesCfg,
-    NewtonJointDrivePropertiesCfg,
     NewtonMaterialPropertiesCfg,
     NewtonMeshCollisionPropertiesCfg,
     NewtonSDFCollisionPropertiesCfg,
@@ -26,19 +21,13 @@ from pxr import UsdPhysics
 
 import isaaclab.sim as sim_utils
 import isaaclab.sim.schemas as schemas
-from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.sim.spawners.materials import spawn_rigid_body_material
 
 
 @pytest.fixture
 def setup_sim():
-    """Fixture to set up and tear down the simulation context."""
-    sim_utils.create_new_stage()
-    sim = SimulationContext(SimulationCfg(dt=0.1))
-    yield sim
-    sim._disable_app_control_on_stop_handle = True
-    sim.stop()
-    sim.clear_instance()
+    """A fresh in-memory stage; schema authoring needs no simulation."""
+    yield sim_utils.create_new_stage()
 
 
 def _has_authored_api_schema(prim, schema_name: str) -> bool:
@@ -79,68 +68,24 @@ def test_mujoco_gravcomp_authored_only_when_set(setup_sim):
     attr = stage.GetPrimAtPath("/World/body_gc2").GetAttribute("mjc:gravcomp")
     assert not attr.IsValid(), "mjc:gravcomp should not be authored when gravcomp=None"
 
-
-# ---------------------------------------------------------------------------
-# MuJoCo joint actuator gravity comp
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.isaacsim_ci
-def test_mujoco_actuatorgravcomp_authored_only_when_set(setup_sim):
-    """actuatorgravcomp=True writes mjc:actuatorgravcomp on the joint prim; None leaves it unauthored."""
-    stage = sim_utils.get_current_stage()
+    # The legacy joint-drive wrapper authors actuatorgravcomp on the joint only when set, and routes the inherited
+    # angular velocity limit to the PhysX namespace in degrees/s.
     for prefix in ("/World/art_gc", "/World/art_gc2"):
         sim_utils.create_prim(prefix, prim_type="Xform")
-        sim_utils.create_prim(f"{prefix}/body0", prim_type="Cube")
-        sim_utils.create_prim(f"{prefix}/body1", prim_type="Cube")
         UsdPhysics.RevoluteJoint.Define(stage, f"{prefix}/joint0")
-
-    schemas.modify_joint_drive_properties("/World/art_gc", MujocoJointDrivePropertiesCfg(actuatorgravcomp=True))
-    attr = stage.GetPrimAtPath("/World/art_gc/joint0").GetAttribute("mjc:actuatorgravcomp")
-    assert attr.IsValid(), "mjc:actuatorgravcomp was not authored"
-    assert attr.Get() is True
-
+    schemas.modify_joint_drive_properties(
+        "/World/art_gc", MujocoJointDrivePropertiesCfg(actuatorgravcomp=True, max_joint_velocity=5.0)
+    )
+    joint = stage.GetPrimAtPath("/World/art_gc/joint0")
+    assert joint.GetAttribute("mjc:actuatorgravcomp").Get() is True
+    assert joint.GetAttribute("physxJoint:maxJointVelocity").Get() == pytest.approx(math.degrees(5.0))
     schemas.modify_joint_drive_properties("/World/art_gc2", MujocoJointDrivePropertiesCfg())
-    attr = stage.GetPrimAtPath("/World/art_gc2/joint0").GetAttribute("mjc:actuatorgravcomp")
-    assert not attr.IsValid(), "mjc:actuatorgravcomp should not be authored when None"
-
-
-@pytest.mark.isaacsim_ci
-@pytest.mark.parametrize("cfg_type", [NewtonJointDrivePropertiesCfg, MujocoJointDrivePropertiesCfg])
-def test_joint_drive_max_velocity_routes_to_physx_namespace(setup_sim, cfg_type):
-    """Inherited angular velocity limits must use the PhysX namespace and degrees/s."""
-    joint = UsdPhysics.RevoluteJoint.Define(sim_utils.get_current_stage(), "/World/joint")
-    schemas.modify_joint_drive_properties("/World/joint", cfg_type(max_joint_velocity=5.0))
-    assert joint.GetPrim().GetAttribute("physxJoint:maxJointVelocity").Get() == pytest.approx(math.degrees(5.0))
+    assert not stage.GetPrimAtPath("/World/art_gc2/joint0").GetAttribute("mjc:actuatorgravcomp").IsValid()
 
 
 # ---------------------------------------------------------------------------
 # Newton material
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.isaacsim_ci
-def test_newton_material_schema_applied_only_when_set(setup_sim):
-    """Newton material fields write newton:* attributes and apply NewtonMaterialAPI; all-None applies nothing."""
-    mat_cfg = NewtonMaterialPropertiesCfg(
-        torsional_friction=0.3,
-        rolling_friction=0.001,
-        contact_stiffness=1.0e4,
-        contact_damping=250.0,
-        contact_friction_gain=40.0,
-        contact_adhesion=0.02,
-    )
-    prim = spawn_rigid_body_material("/World/newton_mat", mat_cfg)
-    assert prim.GetAttribute("newton:torsionalFriction").Get() == pytest.approx(0.3)
-    assert prim.GetAttribute("newton:rollingFriction").Get() == pytest.approx(0.001)
-    assert prim.GetAttribute("newton:contactStiffness").Get() == pytest.approx(1.0e4)
-    assert prim.GetAttribute("newton:contactDamping").Get() == pytest.approx(250.0)
-    assert prim.GetAttribute("newton:contactFrictionGain").Get() == pytest.approx(40.0)
-    assert prim.GetAttribute("newton:contactAdhesion").Get() == pytest.approx(0.02)
-    assert "NewtonMaterialAPI" in prim.GetAppliedSchemas()
-
-    prim = spawn_rigid_body_material("/World/newton_mat2", NewtonMaterialPropertiesCfg())
-    assert "NewtonMaterialAPI" not in prim.GetAppliedSchemas()
 
 
 @pytest.mark.isaacsim_ci
@@ -192,6 +137,10 @@ def test_newton_material_fragment_authors_all_six_newton_attrs(setup_sim):
     for key, value in expected.items():
         assert resolver.get_value(prim, PrimType.MATERIAL, key) == pytest.approx(value)
 
+    # An all-None cfg applies nothing.
+    prim = spawn_rigid_body_material("/World/newton_mat_none", NewtonMaterialPropertiesCfg())
+    assert "NewtonMaterialAPI" not in prim.GetAppliedSchemas()
+
 
 # ---------------------------------------------------------------------------
 # Newton articulation root
@@ -220,17 +169,21 @@ def test_newton_articulation_root_schema_applied_only_when_set(setup_sim):
 
 
 # ---------------------------------------------------------------------------
-# Newton SDF collision
+# Newton collision cfgs -- per-declaring-class MRO routing keeps fields owned by
+# different classes in different namespaces, and applies each schema only when set.
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.isaacsim_ci
-def test_newton_sdf_collision_properties_written(setup_sim):
-    """SDF fields must write newton:* attributes and apply NewtonSDFCollisionAPI."""
-    stage = sim_utils.get_current_stage()
-    sim_utils.create_prim("/World/sdf_col", prim_type="Cube", translation=(6.0, 0.0, 0.5))
+def test_newton_collision_cfgs_route_fields_and_apply_schemas_only_when_set(setup_sim):
+    """SDF and mesh cfgs route inherited PhysX fields beside Newton's and apply each collision schema only when set."""
+    stage = setup_sim
+    paths = ("/World/sdf", "/World/sdf_base_only", "/World/sdf_none", "/World/mesh_mixed", "/World/mesh_plain")
+    for index, path in enumerate(paths):
+        sim_utils.create_prim(path, prim_type="Cube", translation=(float(index), 0.0, 0.5))
+
     schemas.define_collision_properties(
-        "/World/sdf_col",
+        "/World/sdf",
         NewtonSDFCollisionPropertiesCfg(
             contact_offset=0.02,
             sdf_max_resolution=64,
@@ -243,7 +196,7 @@ def test_newton_sdf_collision_properties_written(setup_sim):
             hydroelastic_stiffness=1.0e8,
         ),
     )
-    prim = stage.GetPrimAtPath("/World/sdf_col")
+    prim = stage.GetPrimAtPath("/World/sdf")
     assert prim.GetAttribute("physxCollision:contactOffset").Get() == pytest.approx(0.02)
     assert not prim.GetAttribute("physics:contactOffset").IsValid()
     assert prim.GetAttribute("newton:sdfMaxResolution").Get() == 64
@@ -254,43 +207,20 @@ def test_newton_sdf_collision_properties_written(setup_sim):
     assert prim.GetAttribute("newton:sdfPadding").Get() == pytest.approx(0.01)
     assert prim.GetAttribute("newton:hydroelasticEnabled").Get() is True
     assert prim.GetAttribute("newton:hydroelasticStiffness").Get() == pytest.approx(1.0e8)
-    applied = prim.GetAppliedSchemas()
     assert _has_authored_api_schema(prim, "NewtonSDFCollisionAPI")
-    assert "NewtonMeshCollisionAPI" not in applied
+    assert "NewtonMeshCollisionAPI" not in prim.GetAppliedSchemas()
 
-
-@pytest.mark.isaacsim_ci
-def test_newton_sdf_collision_schema_not_applied_without_sdf_fields(setup_sim):
-    """Base Newton collision fields or an all-None cfg must not apply NewtonSDFCollisionAPI."""
-    stage = sim_utils.get_current_stage()
-    sim_utils.create_prim("/World/sdf_base_only", prim_type="Cube", translation=(7.0, 0.0, 0.5))
-    schemas.define_collision_properties(
-        "/World/sdf_base_only",
-        NewtonSDFCollisionPropertiesCfg(contact_margin=0.005),
-    )
+    # Base Newton collision fields alone, or an all-None cfg, must not apply NewtonSDFCollisionAPI.
+    schemas.define_collision_properties("/World/sdf_base_only", NewtonSDFCollisionPropertiesCfg(contact_margin=0.005))
     prim = stage.GetPrimAtPath("/World/sdf_base_only")
     assert prim.GetAttribute("newton:contactMargin").Get() == pytest.approx(0.005)
     assert "NewtonCollisionAPI" in prim.GetAppliedSchemas()
     assert not _has_authored_api_schema(prim, "NewtonSDFCollisionAPI")
-
-    sim_utils.create_prim("/World/sdf_col2", prim_type="Cube", translation=(8.0, 0.0, 0.5))
-    schemas.define_collision_properties("/World/sdf_col2", NewtonSDFCollisionPropertiesCfg())
-    prim = stage.GetPrimAtPath("/World/sdf_col2")
+    schemas.define_collision_properties("/World/sdf_none", NewtonSDFCollisionPropertiesCfg())
+    prim = stage.GetPrimAtPath("/World/sdf_none")
     assert "NewtonCollisionAPI" not in prim.GetAppliedSchemas()
     assert not _has_authored_api_schema(prim, "NewtonSDFCollisionAPI")
 
-
-# ---------------------------------------------------------------------------
-# Multi-namespace mixed write — verify per-declaring-class MRO routing keeps
-# fields owned by different classes in different namespaces on the same prim.
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.isaacsim_ci
-def test_newton_mesh_collision_mixed_namespace_write(setup_sim):
-    """Mesh cfgs route inherited PhysX fields alongside both Newton collision schemas."""
-    stage = sim_utils.get_current_stage()
-    sim_utils.create_prim("/World/mesh_mixed", prim_type="Cube", translation=(9.0, 0.0, 0.5))
     schemas.define_mesh_collision_properties(
         "/World/mesh_mixed",
         NewtonMeshCollisionPropertiesCfg(
@@ -306,22 +236,17 @@ def test_newton_mesh_collision_mixed_namespace_write(setup_sim):
     assert prim.GetAttribute("physxCollision:restOffset").Get() == pytest.approx(0.01)
     assert not prim.GetAttribute("physics:contactOffset").IsValid()
     assert not prim.GetAttribute("physics:restOffset").IsValid()
-    # Both attributes share the newton namespace but are gated on different applied
-    # schemas (NewtonCollisionAPI for contact_margin, NewtonMeshCollisionAPI for
-    # max_hull_vertices); per-declaring-class routing applies the right schema for each.
+    # Both attributes share the newton namespace but are gated on different applied schemas (NewtonCollisionAPI for
+    # contact_margin, NewtonMeshCollisionAPI for max_hull_vertices).
     assert prim.GetAttribute("newton:contactMargin").Get() == pytest.approx(0.005)
     assert prim.GetAttribute("newton:maxHullVertices").Get() == 32
-    applied = prim.GetAppliedSchemas()
-    assert "NewtonCollisionAPI" in applied
-    assert "NewtonMeshCollisionAPI" in applied
+    assert {"NewtonCollisionAPI", "NewtonMeshCollisionAPI"} <= set(prim.GetAppliedSchemas())
 
     # Without max_hull_vertices the mesh collision schema stays unapplied.
-    sim_utils.create_prim("/World/mesh_col2", prim_type="Cube", translation=(5.0, 0.0, 0.5))
     schemas.define_mesh_collision_properties(
-        "/World/mesh_col2",
-        NewtonMeshCollisionPropertiesCfg(mesh_approximation_name="convexHull"),
+        "/World/mesh_plain", NewtonMeshCollisionPropertiesCfg(mesh_approximation_name="convexHull")
     )
-    assert "NewtonMeshCollisionAPI" not in stage.GetPrimAtPath("/World/mesh_col2").GetAppliedSchemas()
+    assert "NewtonMeshCollisionAPI" not in stage.GetPrimAtPath("/World/mesh_plain").GetAppliedSchemas()
 
 
 @pytest.mark.parametrize("kind", ["volume", "surface"])

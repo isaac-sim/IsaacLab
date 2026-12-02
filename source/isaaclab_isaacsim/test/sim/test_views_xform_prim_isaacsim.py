@@ -27,7 +27,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.isaacsim_ci]
 
 
 @pytest.fixture(autouse=True)
-def test_setup_teardown():
+def _setup_teardown():
     sim_utils.create_new_stage()
     yield
     sim_utils.clear_stage()

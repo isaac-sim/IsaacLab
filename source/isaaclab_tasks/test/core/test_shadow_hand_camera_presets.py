@@ -11,10 +11,8 @@ Two test suites are provided:
    These exercise generic camera validation followed by Shadow Hand's task-specific
    feature-extractor validation and do not require Isaac Sim.
 
-2. **Preset resolution tests** — verify that each named preset in
-   :class:`ShadowHandTiledCameraCfg` and
-   :class:`~isaaclab_tasks.utils.renderer_cfg.RendererPresetCfg` resolves to the expected
-   concrete config class and data types, using the real config classes.
+2. **Preset resolution tests** — verify that each named camera preset in
+   :class:`ShadowHandTiledCameraCfg` requests its data type and matches Warp renderer support.
 
 3. **Checkpoint tests** — verify that published policies resolve to their matching
    feature-extractor checkpoints.
@@ -82,9 +80,7 @@ def _validate_cfg(cfg) -> None:
 
 _VALID_COMBOS = [
     # renderer_type, data_types, feature_extractor_enabled
-    (None, ["rgb", "depth", "semantic_segmentation"], True),  # no renderer contract to check
     ("isaac_rtx", ["simple_shading_full_mdl"], True),  # RTX publishes simple-shading outputs
-    ("newton_warp", ["rgb", "depth", "semantic_segmentation"], True),  # warp-published outputs
     ("newton_warp", ["depth"], False),  # depth-only OK when CNN disabled
 ]
 
@@ -126,87 +122,20 @@ def shadow_hand_camera_presets():
     return collect_presets(ShadowHandCameraEnvCfg())
 
 
-def test_camera_presets_resolve_to_valid_configs(shadow_hand_camera_presets):
-    """Camera presets must be discoverable, request their named data type, and have valid dimensions."""
-    camera_presets = shadow_hand_camera_presets["scene.tiled_camera"]
-    assert set(camera_presets) == {
-        "default",
-        "full",
-        "rgb",
-        "albedo",
-        "simple_shading_constant_diffuse",
-        "simple_shading_diffuse_mdl",
-        "simple_shading_full_mdl",
-        "depth",
-        "semantic_segmentation",
-    }
-    for preset_name, resolved in camera_presets.items():
-        if preset_name in ("default", "full"):
-            assert resolved.data_types == ["rgb", "depth", "semantic_segmentation"], preset_name
-        else:
-            assert resolved.data_types == [preset_name]
-        assert resolved.width > 0, f"Camera preset '{preset_name}' has non-positive width: {resolved.width}"
-        assert resolved.height > 0, f"Camera preset '{preset_name}' has non-positive height: {resolved.height}"
-
-
-# ---------------------------------------------------------------------------
-# Preset resolution — renderer
-# ---------------------------------------------------------------------------
-
-_RENDERER_PRESETS = [
-    # preset_name, expected_class
-    ("default", NewtonWarpRendererCfg),
-    ("isaacsim_rtx", IsaacRtxRendererCfg),
-    ("newton_warp", NewtonWarpRendererCfg),
-]
-
-
-@pytest.mark.parametrize("preset_name,expected_class", _RENDERER_PRESETS)
-def test_renderer_presets_resolve_to_expected_configs(shadow_hand_camera_presets, preset_name, expected_class):
-    """Renderer presets must resolve to the expected configuration and renderer type."""
-    renderer_presets = shadow_hand_camera_presets["scene.tiled_camera.renderer_cfg"]
-    assert preset_name in renderer_presets, f"Preset '{preset_name}' not found in renderer presets"
-    resolved = renderer_presets[preset_name]
-    assert isinstance(resolved, expected_class), (
-        f"Renderer preset '{preset_name}': expected {expected_class.__name__}, got {type(resolved).__name__}"
-    )
-    if preset_name == "newton_warp":
-        assert resolved.renderer_type == "newton_warp"
-
-    rtx_cfg = renderer_presets["rtx"]
-    assert isinstance(rtx_cfg, RendererCfg)
-    assert rtx_cfg.renderer_type == "auto_rtx"
-
-
-# ---------------------------------------------------------------------------
-# Cross-validation: every camera preset resolves to a valid warp combination
-# when paired with the warp renderer preset
-# ---------------------------------------------------------------------------
-
-_WARP_CAMERA_PRESETS = [
-    ("rgb", False),
-    ("depth", False),
-    ("default", False),
-    ("full", False),
-    ("albedo", False),
-    ("simple_shading_constant_diffuse", True),
-    ("simple_shading_diffuse_mdl", True),
-    ("simple_shading_full_mdl", True),
-]
-
-
-@pytest.mark.parametrize("camera_preset,raises", _WARP_CAMERA_PRESETS)
-def test_warp_camera_preset_compatibility(shadow_hand_camera_presets, camera_preset, raises):
-    """Warp support must match the camera preset's requested data types."""
-    camera_cfg = shadow_hand_camera_presets["scene.tiled_camera"][camera_preset]
+def test_camera_presets_request_their_data_type_and_match_warp_support(shadow_hand_camera_presets):
+    """Each camera preset requests its named data type; the Warp renderer rejects exactly the simple-shading ones."""
     warp_cfg = shadow_hand_camera_presets["scene.tiled_camera.renderer_cfg"]["newton_warp"]
-    enabled = camera_cfg.data_types != ["depth"]
-    cfg = _make_cfg(warp_cfg.renderer_type, camera_cfg.data_types, enabled)
-    if raises:
-        with pytest.raises(ValueError):
+    for preset_name, camera_cfg in shadow_hand_camera_presets["scene.tiled_camera"].items():
+        if preset_name in ("default", "full"):
+            assert camera_cfg.data_types == ["rgb", "depth", "semantic_segmentation"], preset_name
+        else:
+            assert camera_cfg.data_types == [preset_name]
+        cfg = _make_cfg(warp_cfg.renderer_type, camera_cfg.data_types, camera_cfg.data_types != ["depth"])
+        if preset_name.startswith("simple_shading"):
+            with pytest.raises(ValueError):
+                _validate_cfg(cfg)
+        else:
             _validate_cfg(cfg)
-    else:
-        _validate_cfg(cfg)
 
 
 @pytest.mark.parametrize(

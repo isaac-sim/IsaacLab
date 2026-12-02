@@ -5,9 +5,8 @@
 
 name: 'Run Package Tests'
 description: >
-  Pulls the Docker image from ECR, runs pytest inside the container, uploads
-  results as an artifact, and fails fork PRs on test failures.
-  NOTE: The calling job must check out the code before using this action.
+  Pulls the CI image, runs the selected tests in it with tools/conftest.py, uploads the results, and fails
+  the job when a test failed. The calling job checks out the code first.
 
 inputs:
   image-tag:
@@ -28,7 +27,9 @@ inputs:
     default: 'cache-base'
     required: false
   ci-marker:
-    description: 'Optional pytest -m marker expression applied to every test file (e.g. arm_ci)'
+    description: >-
+      pytest -m expression applied to every test file: a tier of TIER_MARKERS in tools/_selection.py, or e.g. "arm_ci".
+      Files none of whose tests can match are not started at all (see tools/_selection.py).
     default: ''
     required: false
   platform:
@@ -56,9 +57,8 @@ inputs:
     required: false
   test-jobs:
     description: >-
-      Number of test-file slots tools/conftest.py runs at once. Each file still runs in
-      its own pytest process; files listed in tools/test_settings.py PYTEST_WORKERS split
-      across several slots with pytest-xdist. Empty or 1 runs files one by one.
+      Number of test-file slots tools/conftest.py runs at once (see tools/test_settings.py for files that
+      take several slots). Empty or 1 runs files one by one.
     default: ''
     required: false
   shard-index:
@@ -68,14 +68,6 @@ inputs:
   shard-count:
     description: 'Total number of shards'
     default: ''
-    required: false
-  curobo-only:
-    description: 'Run only cuRobo and SkillGen tests'
-    default: 'false'
-    required: false
-  quarantined-only:
-    description: 'Run only quarantined tests'
-    default: 'false'
     required: false
   include-files:
     description: 'Comma-separated list of specific test files to include'
@@ -143,6 +135,12 @@ inputs:
     description: 'Visualizer slice used when standalone-script-scope is set; default launches without --viz'
     default: 'default'
     required: false
+  allow-empty-selection:
+    description: >-
+      'true' lets the run select zero tests (e.g. a package with no tests in the nightly tier). Otherwise
+      tools/conftest.py fails a run that tested nothing, so a stale filter or -k expression cannot go green.
+    default: 'false'
+    required: false
   standalone-script-runtime-group:
     description: 'Run Kit-dependent or non-Kit standalone script cases'
     default: ''
@@ -164,45 +162,27 @@ outputs:
 runs:
   using: composite
   steps:
-    # Display some details on AWS instance we're running on
-    - name: AWS Instance Info
-      shell: bash
-      run: |
-        # get instance ID for debugging purposes (if running on EC2)
-        IMDS_TOKEN=$(curl -sf -X PUT "http://169.254.169.254/latest/api/token" \
-          -H "X-aws-ec2-metadata-token-ttl-seconds: 21600") || true
-        if [ -n "$IMDS_TOKEN" ]; then
-          INSTANCE_ID=$(curl -sf -H "X-aws-ec2-metadata-token: ${IMDS_TOKEN}" \
-            "http://169.254.169.254/latest/meta-data/instance-id") || true
-          INSTANCE_REGION=$(curl -sf -H "X-aws-ec2-metadata-token: ${IMDS_TOKEN}" \
-              "http://169.254.169.254/latest/meta-data/placement/region") || true
-          INSTANCE_TYPE=$(curl -sf -H "X-aws-ec2-metadata-token: ${IMDS_TOKEN}" \
-              "http://169.254.169.254/latest/meta-data/instance-type") || true
-          echo "⚪ Instance ID: ${INSTANCE_ID:-Not running on EC2}"
-          echo "⚪ Instance Region: ${INSTANCE_REGION:-Not running on EC2}"
-          echo "⚪ Instance Type: ${INSTANCE_TYPE:-Not running on EC2}"
-          echo "⚪ Connect: https://${INSTANCE_REGION}.console.aws.amazon.com/ec2-instance-connect/ssh/home?region=${INSTANCE_REGION}&connType=standard&instanceId=${INSTANCE_ID}&osUser=ubuntu&sshPort=22&addressFamily=ipv4"
-        else
-          echo "🟠 Could not obtain IMDS token, probably not running on EC2"
-        fi
-
-    - name: Prepare Docker disk space
+    # A reused runner keeps earlier images, so a pull only fetches the layers that changed. Prune
+    # only when the disk is nearly full: an age-based prune deletes a still-current deps image,
+    # which keeps its original build date, and forces a full re-pull. A stopped container pins
+    # this job's image, which a runner without ECR (the ARM Spark) has just built locally.
+    - name: Free Docker disk space if needed
       shell: bash
       env:
-        CONTAINER_NAME: ${{ inputs.container-name }}
-        ISAACSIM_BASE_IMAGE: ${{ inputs.isaacsim-base-image }}
-        ISAACSIM_VERSION: ${{ inputs.isaacsim-version }}
+        IMAGE_TAG: ${{ inputs.image-tag }}
       run: |
-        bash .github/actions/run-package-tests/cleanup_docker_storage.sh \
-          "${ISAACSIM_BASE_IMAGE}:${ISAACSIM_VERSION}" \
-          "isaacsim-pin-${CONTAINER_NAME}-${{ github.run_id }}-${{ github.run_attempt }}-pre" \
-          "pre-test-cleanup" \
-          "true"
-
-    - name: Record pull start time
-      id: pull-start
-      shell: bash
-      run: echo "time=$(date +%s)" >> "$GITHUB_OUTPUT"
+        root="$(docker info --format '{{.DockerRootDir}}')"
+        used=$(df --output=pcent "${root}" | tail -n1 | tr -dc 0-9)
+        echo "Docker storage is ${used}% full"
+        if [ "${used}" -ge 80 ]; then
+          docker container prune --force
+          pin=$(docker create --pull=never "${IMAGE_TAG}" true 2>/dev/null || true)
+          docker image prune --all --force
+          docker builder prune --all --force
+          docker volume prune --force
+          [ -z "${pin}" ] || docker rm "${pin}" >/dev/null
+          df -h "${root}"
+        fi
 
     - name: Pull image from ECR
       uses: ./.github/actions/ecr-build-push-pull
@@ -213,19 +193,7 @@ runs:
         dockerfile-path: ${{ inputs.dockerfile-path }}
         cache-tag: ${{ inputs.cache-tag }}
         platform: ${{ inputs.platform }}
-
-    - name: Report pull duration
-      if: always()
-      shell: bash
-      run: |
-        start_time="${{ steps.pull-start.outputs.time }}"
-        if [ -z "$start_time" ]; then
-          echo "🟠 Could not calculate pull duration (start time not recorded)" >> "$GITHUB_STEP_SUMMARY"
-          exit 0
-        fi
-        elapsed=$(( $(date +%s) - start_time ))
-        printf "🔵 Image pull took %dm %ds\n" $((elapsed/60)) $((elapsed%60))
-        echo "🔵 Docker Image Pulled in ${elapsed}s" >> "$GITHUB_STEP_SUMMARY"
+        pull: 'true'
 
     - name: Resolve Warp cache key
       if: inputs.warp-cache != ''
@@ -238,7 +206,7 @@ runs:
     - name: Restore Warp kernel cache
       if: inputs.warp-cache != ''
       id: warp-cache-restore
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
       with:
         path: ${{ steps.warp-cache-key.outputs.host-dir }}
         key: ${{ steps.warp-cache-key.outputs.key }}
@@ -252,7 +220,7 @@ runs:
         MATCHED_KEY: ${{ steps.warp-cache-restore.outputs.cache-matched-key }}
         COLLECTION: ${{ steps.warp-cache-key.outputs.collection }}
         CACHE_MODE: ${{ inputs.warp-cache }}
-      run: |
+      run: |  # zizmor: ignore[github-env] -- writes cache bookkeeping, never event data
         set -euo pipefail
         mkdir -p "$HOST_DIR"
         if [ ! -w "$HOST_DIR" ]; then
@@ -359,8 +327,6 @@ runs:
         test-jobs: ${{ inputs.test-jobs }}
         shard-index: ${{ inputs.shard-index }}
         shard-count: ${{ inputs.shard-count }}
-        curobo-only: ${{ inputs.curobo-only }}
-        quarantined-only: ${{ inputs.quarantined-only }}
         include-files: ${{ inputs.include-files }}
         test-node-ids-file: ${{ inputs.test-node-ids-file }}
         test-node-ids-key: ${{ inputs.test-node-ids-key }}
@@ -376,20 +342,21 @@ runs:
         standalone-script-scope: ${{ inputs.standalone-script-scope }}
         standalone-script-visualizer: ${{ inputs.standalone-script-visualizer }}
         standalone-script-runtime-group: ${{ inputs.standalone-script-runtime-group }}
+        allow-empty-selection: ${{ inputs.allow-empty-selection }}
 
+    # run-tests records failures in the report rather than its exit code.
     - name: Check Test Results
       if: always()
       shell: bash
       env:
         RESULT_FILE: "${{ inputs.result-file != '' && inputs.result-file || format('{0}-report.xml', github.job) }}"
       run: |
-        if [ -f "reports/$RESULT_FILE" ]; then
-          if grep -qE 'failures="[1-9][0-9]*"' "reports/$RESULT_FILE" || grep -qE 'errors="[1-9][0-9]*"' "reports/$RESULT_FILE"; then
-            echo "Tests failed for PR from fork. The test report is in the logs. Failing the job."
-            exit 1
-          fi
-        else
-          echo "No test results file found. This might indicate test execution failed."
+        if [ ! -f "reports/$RESULT_FILE" ]; then
+          echo "::error::No test report: the test run did not finish."
+          exit 1
+        fi
+        if grep -qE '(failures|errors)="[1-9][0-9]*"' "reports/$RESULT_FILE"; then
+          echo "::error::Tests failed; see the test summary and the report artifact."
           exit 1
         fi
 
@@ -457,7 +424,7 @@ runs:
     # mid-write on is never published.
     - name: Save Warp kernel cache
       if: '!cancelled() && inputs.warp-cache == ''save'' && steps.warp-cache-growth.outputs.empty != ''true'' && steps.warp-cache-growth.outputs.changed == ''true'''
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
       with:
         path: ${{ steps.warp-cache-key.outputs.host-dir }}
         key: ${{ steps.warp-cache-key.outputs.key }}
@@ -487,29 +454,6 @@ runs:
     - name: Cleanup wheelhouse artifacts
       if: always() && steps.extract-wheelhouse.outputs.wheelhouse_host_dir != ''
       shell: bash
-      run: rm -rf "${{ steps.extract-wheelhouse.outputs.wheelhouse_host_dir }}"
-
-    - name: Kill container on cancellation
-      if: cancelled()
-      shell: bash
       env:
-        CONTAINER_NAME: ${{ inputs.container-name }}
-      run: |
-        CONTAINER="${CONTAINER_NAME}-${{ github.run_id }}-${{ github.run_attempt }}"
-        echo "🟠 Workflow cancelled, force-killing container ${CONTAINER}..."
-        docker kill "${CONTAINER}" 2>/dev/null || true
-        docker rm -f "${CONTAINER}" 2>/dev/null || true
-
-    - name: Cleanup old Docker images
-      if: always()
-      shell: bash
-      env:
-        CONTAINER_NAME: ${{ inputs.container-name }}
-        ISAACSIM_BASE_IMAGE: ${{ inputs.isaacsim-base-image }}
-        ISAACSIM_VERSION: ${{ inputs.isaacsim-version }}
-      run: |
-        bash .github/actions/run-package-tests/cleanup_docker_storage.sh \
-          "${ISAACSIM_BASE_IMAGE}:${ISAACSIM_VERSION}" \
-          "isaacsim-pin-${CONTAINER_NAME}-${{ github.run_id }}-${{ github.run_attempt }}-post" \
-          "post-job-cleanup" \
-          "false"
+        WHEELHOUSE_HOST_DIR: ${{ steps.extract-wheelhouse.outputs.wheelhouse_host_dir }}
+      run: rm -rf "${WHEELHOUSE_HOST_DIR}"

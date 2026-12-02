@@ -25,7 +25,6 @@ from isaaclab.test.utils import launch_test_simulation
 
 launch_test_simulation(enable_cameras=True)
 
-import logging
 import os
 import tempfile
 
@@ -35,7 +34,8 @@ import torch
 import isaaclab.sim as sim_utils
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
 
-pytestmark = pytest.mark.isaacsim_ci
+# moviepy (the "video" extra) must be installed in the nightly image or this module skips.
+pytestmark = [pytest.mark.isaacsim_ci, pytest.mark.nightly]
 
 _CLIP = 20  # frames per clip
 _STEPS = 30  # env steps: enough for one full clip plus close() flush
@@ -178,12 +178,11 @@ def test_headless_kit_physx_recorders_share_visualizer():
             _assert_clip_has_content(os.path.join(output_dir, f"{prefix}_0000.mp4"), f"kit-physx-{prefix}")
 
 
-def test_newton_records_clip_and_warns_for_kit_capture(caplog):
-    """On Newton physics, source='viz:newton' writes a non-black clip and source='viz:kit' warns.
+def test_newton_records_clip_alongside_kit_capture():
+    """On Newton physics, source='viz:newton' writes a non-black clip while a 'viz:kit' recorder runs beside it.
 
     Newton GL renders asynchronously, so the motion check is skipped: consecutive render_rgb_array() calls may
-    return the same framebuffer. Kit capture needs cubric to see Newton transforms, so the recorder warns and
-    points to 'viz:newton' instead of failing.
+    return the same framebuffer. A Kit capture recorder on the same run must not break the Newton clip.
     """
     from isaaclab_visualizers.kit import KitBackendCfg
     from isaaclab_visualizers.newton import NewtonGLBackendCfg
@@ -198,9 +197,7 @@ def test_newton_records_clip_and_warns_for_kit_capture(caplog):
             _recorder_cfg(output_dir, "viz:kit", prefix="kit"),
             _recorder_cfg(output_dir, "viz:newton", prefix="newton"),
         ]
-        with caplog.at_level(logging.WARNING, logger="isaaclab.envs.utils.video_recorder"):
-            _run_cartpole(env_cfg)
-        assert any("source='viz:newton'" in r.message for r in caplog.records)
+        _run_cartpole(env_cfg)
         _assert_clip_nonblack(os.path.join(output_dir, "newton_0000.mp4"), "newton")
 
 

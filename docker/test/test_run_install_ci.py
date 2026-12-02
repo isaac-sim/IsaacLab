@@ -10,9 +10,13 @@ import importlib.util
 import subprocess
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNNER_PATH = REPO_ROOT / "tools" / "run_install_ci.py"
 CONTAINER_RESULTS_XML = "/tmp/isaaclab-installci-results.xml"
+
+pytestmark = pytest.mark.pr
 
 
 def _load_runner():

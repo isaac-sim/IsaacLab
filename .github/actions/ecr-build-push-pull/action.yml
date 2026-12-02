@@ -5,9 +5,10 @@
 
 name: 'ECR Build-Push-Pull'
 description: >
-  Builds a Docker image and pushes it to ECR, using ECR as the layer cache.
-  If the image already exists in ECR (same tag), pulls it instead of building.
-  Drop-in replacement for docker-build/action.yml with ECR-backed caching.
+  Makes `image-tag` exist in ECR, cheapest path first: the commit tag is already there; or an
+  image with the same dependency hash is, and is aliased registry-side; or BuildKit builds the
+  image and pushes it straight to ECR. With `pull: 'true'` the image is then pulled into the
+  local Docker store. Without an ECR URL, it builds locally with docker-build instead.
 
 inputs:
   image-tag:
@@ -29,184 +30,97 @@ inputs:
     required: false
   ecr-url:
     description: >
-      ECR repository URL (e.g. "123456789.dkr.ecr.us-west-2.amazonaws.com/my-repo").
-      Resolved in the following order:
-      1. ecr-url input, if provided.
-      2. ECR_CACHE_URL environment variable on the runner.
-      3. SSM parameter /github-runner/<instance-id>/ecr-cache-url.
-      4. If still empty, ECR cache is skipped and the image is built locally.
+      ECR repository URL (e.g. "123456789.dkr.ecr.us-west-2.amazonaws.com/my-repo"). Falls back
+      to the runner's ECR_CACHE_URL, then to the SSM parameter /github-runner/<instance-id>/ecr-cache-url.
     required: false
     default: ''
   cache-tag:
     description: Tag used for the ECR layer cache image (e.g. "cache-base", "cache-curobo").
     required: false
     default: 'cache'
-  verify-test-path:
+  verify-target:
     description: >
-      Path to a test file or directory asserted against a freshly built image, before it is
-      tagged or pushed. Tests run with IMAGE_TAG set; a failure fails the action with nothing
-      published, so the next run rebuilds instead of inheriting the bad image from the cache.
-
-      Not run on an exact-tag or deps-cache hit: those serve an image that already passed when it
-      was built.
+      Dockerfile stage that asserts invariants against the image (e.g. "verify"). Built before
+      the push, so an image that fails it is never published under the commit or deps tag.
     required: false
     default: ''
-  pull-on-deps-hit:
+  pull:
     description: >
-      Pull the image locally after a deps-cache hit. Needed by jobs that run
-      the image in later steps of the same job: the ECR login lives in a
-      temporary docker config that is removed when this action ends, so
-      steps after the action cannot pull.
-
-      Opt-in, unlike the exact-tag hit in step 4b which always pulls: a
-      deps-cache hit is common on dependency-stable branches, so pulling
-      unconditionally would download a multi-gigabyte image for the callers
-      that only need the tag pushed.
+      'true' pulls the image into the local Docker store, for jobs that `docker run` it. The ECR
+      login only lives until this action ends, so later steps cannot pull it themselves.
     required: false
     default: 'false'
+
+outputs:
+  image:
+    description: The image's ECR reference, empty when the runner has no ECR and it was built locally.
+    value: ${{ steps.ecr.outputs.image }}
+
 runs:
   using: composite
   steps:
-
-    ##### 1: Setup docker config + Login to nvcr.io #####
-
-    # Create a temp docker config with credsStore disabled before any login.
-    # The runner's credential store backend is broken ("not implemented") and
-    # causes all docker login calls to fail unless we bypass it upfront.
-    # The temp config is exported as DOCKER_CONFIG so all subsequent steps
-    # (including ECR login in step 3) inherit it automatically.
-
+    # Points DOCKER_CONFIG at a temp config (the runner's credential store is broken) and logs into nvcr.io.
     - name: Setup docker config and login to nvcr.io
       uses: ./.github/actions/_lib/setup-docker-config
       with:
         base-image-ref: ${{ inputs.isaacsim-base-image }}:${{ inputs.isaacsim-version }}
 
-    ##### 2: Resolve ECR URL #####
-
-    # Tries: explicit input >> ECR_CACHE_URL env var >> SSM parameter on EC2.
-    # Exports ECR_URL to GITHUB_ENV and sets output `available`.
-
-    - name: Resolve ECR URL
-      id: resolve-ecr
+    - name: Log into ECR
+      id: ecr
       shell: bash
       env:
+        IMAGE_TAG: ${{ inputs.image-tag }}
         INPUT_ECR_URL: ${{ inputs.ecr-url }}
+        CACHE_TAG: ${{ inputs.cache-tag }}
       run: |
-        ECR_URL="${INPUT_ECR_URL:-}"
-
-        if [ -z "${ECR_URL}" ]; then
-          echo "🔵 ecr-url input not set, trying ECR_CACHE_URL env var..."
-          ECR_URL="${ECR_CACHE_URL:-}"
-          [ -n "${ECR_URL}" ] && echo "🟢 Using ECR_CACHE_URL env var: ${ECR_URL}"
-        fi
-
-        if [ -z "${ECR_URL}" ]; then
-          echo "🔵 ECR_CACHE_URL env var not set, trying SSM..."
-          IMDS_TOKEN=$(curl -sf -X PUT "http://169.254.169.254/latest/api/token" \
-            -H "X-aws-ec2-metadata-token-ttl-seconds: 21600") || true
-          INSTANCE_ID=$(curl -sf -H "X-aws-ec2-metadata-token: ${IMDS_TOKEN}" \
-            "http://169.254.169.254/latest/meta-data/instance-id") || true
-          INSTANCE_REGION=$(curl -sf -H "X-aws-ec2-metadata-token: ${IMDS_TOKEN}" \
-            "http://169.254.169.254/latest/meta-data/placement/region") || true
-
-          if [ -n "${INSTANCE_ID}" ]; then
-            ECR_URL=$(aws ssm get-parameter \
-              --name "/github-runner/${INSTANCE_ID}/ecr-cache-url" \
-              --region "${INSTANCE_REGION}" \
-              --query 'Parameter.Value' --output text 2>/dev/null) || ECR_URL=""
-            if [ -n "${ECR_URL}" ]; then
-              echo "🟢 Resolved ECR URL from SSM (/github-runner/${INSTANCE_ID}/ecr-cache-url): ${ECR_URL}"
-            else
-              echo "🔵 SSM parameter not found for instance ${INSTANCE_ID}"
-            fi
-          else
-            echo "🔵 Not running on EC2 or IMDS unavailable, skipping SSM lookup"
+        set -euo pipefail
+        ecr_url="${INPUT_ECR_URL:-${ECR_CACHE_URL:-}}"
+        if [ -z "${ecr_url}" ]; then
+          token=$(curl -sf -X PUT http://169.254.169.254/latest/api/token \
+            -H "X-aws-ec2-metadata-token-ttl-seconds: 300") || true
+          instance=$(curl -sf -H "X-aws-ec2-metadata-token: ${token}" \
+            http://169.254.169.254/latest/meta-data/instance-id) || true
+          region=$(curl -sf -H "X-aws-ec2-metadata-token: ${token}" \
+            http://169.254.169.254/latest/meta-data/placement/region) || true
+          if [ -n "${instance}" ]; then
+            ecr_url=$(aws ssm get-parameter --name "/github-runner/${instance}/ecr-cache-url" \
+              --region "${region}" --query Parameter.Value --output text 2>/dev/null) || ecr_url=""
           fi
         fi
-
-        if [ -n "${ECR_URL}" ]; then
-          echo "ECR_URL=${ECR_URL}" >> "$GITHUB_ENV"
-          echo "available=true" >> "$GITHUB_OUTPUT"
-        else
-          echo "🟠 ECR URL cannot be resolved. Building locally without ECR cache."
+        if [ -z "${ecr_url}" ]; then
+          echo "🟠 No ECR URL on this runner; building in the local Docker store instead"
+          exit 0
         fi
 
-    ##### 3: Setup ECR authentication #####
-
-    # Validates the ECR URL, derives ECR image tags, and logs into ECR.
-    # DOCKER_CONFIG (with credsStore disabled) is already set by step 1.
-
-    - name: Setup ECR authentication
-      if: steps.resolve-ecr.outputs.available == 'true'
-      shell: bash
-      run: |
-        REGISTRY=$(echo "${ECR_URL}" | cut -d'/' -f1)
-        AWS_REGION=$(echo "${REGISTRY}" | sed 's/.*\.dkr\.ecr\.\(.*\)\.amazonaws\.com/\1/')
-
-        if [ "${AWS_REGION}" = "${REGISTRY}" ]; then
-          echo "🔴 Invalid ECR URL - cannot extract AWS region: ${ECR_URL}"
-          echo "🔴 Expected format: <account-id>.dkr.ecr.<region>.amazonaws.com/<repo>"
+        registry="${ecr_url%%/*}"
+        region=$(sed -n 's/.*\.dkr\.ecr\.\(.*\)\.amazonaws\.com$/\1/p' <<< "${registry}")
+        if [ -z "${region}" ]; then
+          echo "::error::Not an ECR URL: ${ecr_url} (expected <account>.dkr.ecr.<region>.amazonaws.com/<repo>)"
           exit 1
         fi
+        aws ecr get-login-password --region "${region}" | docker login --username AWS --password-stdin "${registry}"
+        {
+          echo "available=true"
+          echo "url=${ecr_url}"
+          echo "image=${ecr_url}:$(tr ':/' '--' <<< "${IMAGE_TAG}")"
+          echo "cache=${ecr_url}:${CACHE_TAG}"
+        } >> "$GITHUB_OUTPUT"
 
-        ECR_TAG=$(echo "${{ inputs.image-tag }}" | tr ':/' '--')
-        ECR_IMAGE="${ECR_URL}:${ECR_TAG}"
-        CACHE_IMAGE="${ECR_URL}:${{ inputs.cache-tag }}"
-
-        echo "ECR_IMAGE=${ECR_IMAGE}"     >> "$GITHUB_ENV"
-        echo "CACHE_IMAGE=${CACHE_IMAGE}" >> "$GITHUB_ENV"
-
-        echo "🔵 Logging into ECR registry..."
-        aws ecr get-login-password --region "${AWS_REGION}" | \
-          docker login --username AWS --password-stdin "${REGISTRY}"
-
-    ##### 4: Check if exact image exists in ECR #####
-
-    # Lightweight manifest check - fetches only the image manifest (~KB),
-    # not the actual layers.  If the exact per-commit image already exists
-    # in ECR, sets output `hit: true` to skip all subsequent build/push steps.
-
-    - name: Check exact image in ECR
-      id: pull-exact
-      if: steps.resolve-ecr.outputs.available == 'true'
+    - name: Check commit tag in ECR
+      id: exact
+      if: steps.ecr.outputs.available == 'true'
       shell: bash
+      env:
+        ECR_IMAGE: ${{ steps.ecr.outputs.image }}
       run: |
-        echo "🔵 Checking if commit-tagged image exists in ECR >> ${ECR_IMAGE}"
-        if docker manifest inspect "${ECR_IMAGE}" >/dev/null 2>&1; then
-          echo "🟢 Commit-tagged image found in ECR, skipping build!"
+        if docker buildx imagetools inspect "${ECR_IMAGE}" >/dev/null 2>&1; then
+          echo "🟢 ${ECR_IMAGE} already exists"
           echo "hit=true" >> "$GITHUB_OUTPUT"
-        else
-          echo "🟠 Image ${ECR_IMAGE} not found in ECR, will try deps-cache strategy..."
         fi
-
-    # Pull the image when the manifest check succeeded but the image is not
-    # available locally (test jobs need it for `docker run`).  Build jobs
-    # that only push to ECR will already have the image or don't need it.
-    - name: Pull exact image from ECR
-      if: steps.pull-exact.outputs.hit == 'true'
-      shell: bash
-      run: |
-        if docker image inspect "${{ inputs.image-tag }}" >/dev/null 2>&1; then
-          echo "🟢 Image already available locally, skipping pull"
-        else
-          echo "🔵 Pulling ${ECR_IMAGE} from ECR..."
-          docker pull "${ECR_IMAGE}"
-          docker tag "${ECR_IMAGE}" "${{ inputs.image-tag }}"
-          echo "🟢 Image pulled and tagged as ${{ inputs.image-tag }}"
-        fi
-
-    ##### 5: Check deps cache #####
-
-    # Hashes installation-relevant files + the base image digest to produce a stable
-    # deps-<hash> ECR tag. If the image exists in ECR, the build job succeeds
-    # immediately and test jobs pull the deps image with a source volume mount.
-
-    # Edit DEPS_FILES or DEPS_MANIFEST_PATTERN when install
-    # inputs change (new packages, new manifests, etc.).
 
     - name: Compute deps hash
       id: deps-hash
-      if: steps.resolve-ecr.outputs.available == 'true' && steps.pull-exact.outputs.hit != 'true'
+      if: steps.ecr.outputs.available == 'true' && steps.exact.outputs.hit != 'true'
       uses: ./.github/actions/_lib/compute-deps-hash
       with:
         dockerfile-path: ${{ inputs.dockerfile-path }}
@@ -214,40 +128,120 @@ runs:
         isaacsim-version: ${{ inputs.isaacsim-version }}
         platform: ${{ inputs.platform }}
 
+    # The deps image is only ever published by the push below, after the verify target passed, so
+    # aliasing it serves an image that was verified when it was built.
     - name: Check deps cache
-      id: deps-cache
-      if: steps.resolve-ecr.outputs.available == 'true' && steps.pull-exact.outputs.hit != 'true'
+      id: deps
+      if: steps.ecr.outputs.available == 'true' && steps.exact.outputs.hit != 'true'
       shell: bash
+      env:
+        ECR_IMAGE: ${{ steps.ecr.outputs.image }}
+        DEPS_IMAGE: ${{ steps.ecr.outputs.url }}:deps-${{ steps.deps-hash.outputs.hash }}
       run: |
-        DEPS_HASH="${{ steps.deps-hash.outputs.hash }}"
-        DEPS_ECR_IMAGE="${ECR_URL}:deps-${DEPS_HASH}"
-        echo "🔵 Deps hash: ${DEPS_HASH}"
-        echo "🔵 Checking if deps image ${DEPS_ECR_IMAGE} exists in ECR..."
-
-        # Lightweight manifest check - fetches only the image manifest (~KB),
-        # not the actual layers, so this completes in seconds.
-        if docker manifest inspect "${DEPS_ECR_IMAGE}" >/dev/null 2>&1; then
-          echo "🟢 Deps cache HIT!!! Image exists in ECR: ${DEPS_ECR_IMAGE}"
-          # Create a commit-tagged alias pointing to the same manifest (registry-side,
-          # no layer download). Test jobs will pull this tag normally.
-          echo "🔵 Tagging as commit image ${ECR_IMAGE}..."
-          docker buildx imagetools create -t "${ECR_IMAGE}" "${DEPS_ECR_IMAGE}"
-          echo "🟢 Tagged ${ECR_IMAGE} >> ${DEPS_ECR_IMAGE}"
-          echo "deps-cache-hit=true" >> "$GITHUB_OUTPUT"
+        set -euo pipefail
+        echo "image=${DEPS_IMAGE}" >> "$GITHUB_OUTPUT"
+        if docker buildx imagetools inspect "${DEPS_IMAGE}" >/dev/null 2>&1; then
+          echo "🟢 Deps cache hit: aliasing ${ECR_IMAGE} -> ${DEPS_IMAGE}"
+          docker buildx imagetools create -t "${ECR_IMAGE}" "${DEPS_IMAGE}"
         else
-          echo "🟠 Deps cache MISS 😿😿😿 (${DEPS_HASH}). Will build now. 🐢🐢🐢"
-          echo "publish-image=${DEPS_ECR_IMAGE}" >> "$GITHUB_OUTPUT"
+          echo "🟠 Deps cache miss: building ${DEPS_IMAGE}"
+          echo "miss=true" >> "$GITHUB_OUTPUT"
         fi
 
-    ##### 6: Full build (delegated to docker-build) #####
+    # Explicit even where they equal the Dockerfile defaults: older release branches declare them without one.
+    # Dockerfile.kitless builds from ubuntu, so the Isaac Sim arguments only feed its deps hash.
+    - name: Compose build arguments
+      id: args
+      if: steps.deps.outputs.miss == 'true'
+      shell: bash
+      env:
+        DOCKERFILE: ${{ inputs.dockerfile-path }}
+        BASE_IMAGE: ${{ inputs.isaacsim-base-image }}
+        BASE_VERSION: ${{ inputs.isaacsim-version }}
+      run: |
+        home=/root
+        if [ "${DOCKERFILE}" = docker/Dockerfile.kitless ]; then home=/home/isaaclab; fi
+        {
+          echo "build-args<<EOF"
+          echo "ISAACSIM_BASE_IMAGE_ARG=${BASE_IMAGE}"
+          echo "ISAACSIM_VERSION_ARG=${BASE_VERSION}"
+          echo "ISAACSIM_ROOT_PATH_ARG=/isaac-sim"
+          echo "ISAACLAB_PATH_ARG=/workspace/isaaclab"
+          echo "DOCKER_USER_HOME_ARG=${home}"
+          echo "EOF"
+        } >> "$GITHUB_OUTPUT"
 
-    # Runs when neither the exact image nor the deps cache was available.
-    # docker-build does the actual buildx invocation; we pass ECR layer-cache
-    # refs and the ECR-prefixed tag so the push steps below have something to
-    # push.
+    # Removed by the last step instead of the action's post-job cleanup, which would look for
+    # the builder in the temp DOCKER_CONFIG this action deletes and leak its container.
+    - name: Set up BuildKit
+      id: buildx
+      if: steps.deps.outputs.miss == 'true'
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+      with:
+        driver: docker-container
+        cleanup: false
 
-    - name: Full build
-      if: steps.pull-exact.outputs.hit != 'true' && steps.deps-cache.outputs.deps-cache-hit != 'true'
+    - name: Verify image
+      if: steps.deps.outputs.miss == 'true' && inputs.verify-target != ''
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+      env:
+        DOCKER_BUILD_SUMMARY: 'false'
+        DOCKER_BUILD_RECORD_UPLOAD: 'false'
+      with:
+        builder: ${{ steps.buildx.outputs.name }}
+        context: .
+        file: ${{ inputs.dockerfile-path }}
+        platforms: ${{ inputs.platform }}
+        target: ${{ inputs.verify-target }}
+        build-args: ${{ steps.args.outputs.build-args }}
+        provenance: false
+        cache-from: type=registry,ref=${{ steps.ecr.outputs.cache }}
+        outputs: type=cacheonly
+
+    # BuildKit pushes the layers itself: no `docker load` of a multi-GB tarball (about 9 minutes)
+    # and no second push. zstd, forced onto the Isaac Sim base layers too, decompresses faster than
+    # gzip on every pull; the cache reuses the image's blobs instead of uploading its own.
+    # Compression is not part of the deps hash: after changing it, change the hash too (e.g. by
+    # editing the Dockerfile), or deps-cache hits keep serving images with the old layers.
+    - name: Build and push
+      if: steps.deps.outputs.miss == 'true'
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+      env:
+        DOCKER_BUILD_SUMMARY: 'false'
+        DOCKER_BUILD_RECORD_UPLOAD: 'false'
+      with:
+        builder: ${{ steps.buildx.outputs.name }}
+        context: .
+        file: ${{ inputs.dockerfile-path }}
+        platforms: ${{ inputs.platform }}
+        build-args: ${{ steps.args.outputs.build-args }}
+        provenance: false
+        tags: |
+          ${{ steps.ecr.outputs.image }}
+          ${{ steps.deps.outputs.image }}
+        cache-from: type=registry,ref=${{ steps.ecr.outputs.cache }}
+        cache-to: type=registry,ref=${{ steps.ecr.outputs.cache }},mode=max,image-manifest=true,oci-mediatypes=true,compression=zstd,compression-level=3,force-compression=true
+        outputs: type=image,push=true,oci-mediatypes=true,compression=zstd,compression-level=3,force-compression=true
+
+    - name: Pull image
+      if: steps.ecr.outputs.available == 'true' && inputs.pull == 'true'
+      shell: bash
+      env:
+        IMAGE_TAG: ${{ inputs.image-tag }}
+        ECR_IMAGE: ${{ steps.ecr.outputs.image }}
+      run: |
+        set -euo pipefail
+        if docker image inspect "${IMAGE_TAG}" >/dev/null 2>&1; then
+          echo "🟢 ${IMAGE_TAG} is already in the local Docker store"
+          exit 0
+        fi
+        start=${SECONDS}
+        docker pull "${ECR_IMAGE}"
+        docker tag "${ECR_IMAGE}" "${IMAGE_TAG}"
+        echo "🔵 Pulled ${IMAGE_TAG} in $((SECONDS - start)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+    - name: Build locally
+      if: steps.ecr.outputs.available != 'true'
       uses: ./.github/actions/docker-build
       with:
         image-tag: ${{ inputs.image-tag }}
@@ -255,95 +249,17 @@ runs:
         isaacsim-version: ${{ inputs.isaacsim-version }}
         dockerfile-path: ${{ inputs.dockerfile-path }}
         platform: ${{ inputs.platform }}
-        cache-from: ${{ steps.resolve-ecr.outputs.available == 'true' && format('type=registry,ref={0}', env.CACHE_IMAGE) || '' }}
-        cache-to: ${{ steps.resolve-ecr.outputs.available == 'true' && format('type=registry,ref={0},mode=max', env.CACHE_IMAGE) || '' }}
-        deps-hash: ${{ steps.deps-hash.outputs.hash }}
+        verify-target: ${{ inputs.verify-target }}
 
-    # Assert against the image while it is only local: the push steps below publish under both
-    # the commit tag and the deps tag, and a deps-cache hit later serves that image without
-    # rebuilding it, so anything published unverified stays unverified.
-    - name: Verify freshly built image
-      if: >
-        inputs.verify-test-path != '' &&
-        steps.pull-exact.outputs.hit != 'true' &&
-        steps.deps-cache.outputs.deps-cache-hit != 'true'
-      shell: bash
-      env:
-        IMAGE_TAG: ${{ inputs.image-tag }}
-        TEST_PATH: ${{ inputs.verify-test-path }}
-      run: |
-        set -euo pipefail
-        uv run --no-project --with pytest \
-          python -m pytest -q "${TEST_PATH}"
-
-    - name: Tag built image with ECR-prefixed name
-      if: >
-        steps.resolve-ecr.outputs.available == 'true' &&
-        steps.pull-exact.outputs.hit != 'true' &&
-        steps.deps-cache.outputs.deps-cache-hit != 'true'
-      shell: bash
-      run: |
-        docker tag "${{ inputs.image-tag }}" "${ECR_IMAGE}"
-        echo "🟢 Tagged ${ECR_IMAGE}"
-
-    ##### 7: Push to ECR #####
-
-    # Pushes the per-commit ECR image after a successful full build.
-    # Skipped if the image was pulled in (4).
-
-    - name: Push to ECR
-      if: >
-        steps.resolve-ecr.outputs.available == 'true' &&
-        steps.pull-exact.outputs.hit != 'true' &&
-        steps.deps-cache.outputs.deps-cache-hit != 'true'
-      shell: bash
-      run: |
-        echo "🔵 Pushing ${ECR_IMAGE} to ECR..."
-        docker push "${ECR_IMAGE}"
-        echo "🟢 Pushed ${ECR_IMAGE}"
-
-    ##### 8: Push deps tag #####
-
-    # Tags the freshly built image as deps-<hash> so future runs with identical
-    # install inputs hit the fast path (step 5) instead of doing a full build.
-
-    - name: Push deps tag
-      if: steps.deps-cache.outputs.publish-image != ''
-      shell: bash
-      env:
-        DEPS_ECR_IMAGE: ${{ steps.deps-cache.outputs.publish-image }}
-      run: |
-        echo "🔵 Pushing deps image for future cache hits: ${DEPS_ECR_IMAGE}"
-        docker tag "${{ inputs.image-tag }}" "${DEPS_ECR_IMAGE}"
-        docker push "${DEPS_ECR_IMAGE}"
-
-    ##### 8b: Pull deps-cached image for same-job use #####
-
-    # On a deps-cache hit step 5 only aliases the commit tag registry-side.
-    # Jobs that docker-run the image in later steps opt in here, while the
-    # temporary docker config (and its ECR login) still exists.
-
-    - name: Pull deps-cached image
-      if: >
-        steps.deps-cache.outputs.deps-cache-hit == 'true' &&
-        inputs.pull-on-deps-hit == 'true'
-      shell: bash
-      run: |
-        if docker image inspect "${{ inputs.image-tag }}" >/dev/null 2>&1; then
-          echo "🟢 Image already available locally, skipping pull"
-        else
-          echo "🔵 Pulling ${ECR_IMAGE} from ECR..."
-          docker pull "${ECR_IMAGE}"
-          docker tag "${ECR_IMAGE}" "${{ inputs.image-tag }}"
-          echo "🟢 Image pulled and tagged as ${{ inputs.image-tag }}"
-        fi
-
-    ##### 9: Cleanup docker config #####
-
-    - name: Cleanup docker config
+    - name: Remove BuildKit builder and docker credentials
       if: always()
       shell: bash
+      env:
+        BUILDER: ${{ steps.buildx.outputs.name }}
       run: |
-        if [ -n "${DOCKER_CONFIG}" ] && [ -d "${DOCKER_CONFIG}" ]; then
+        if [ -n "${BUILDER}" ]; then
+          docker buildx rm "${BUILDER}" || true
+        fi
+        if [ -n "${DOCKER_CONFIG:-}" ] && [ "${DOCKER_CONFIG}" = "${SETUP_DOCKER_CONFIG_OWNED:-}" ]; then
           rm -rf "${DOCKER_CONFIG}"
         fi

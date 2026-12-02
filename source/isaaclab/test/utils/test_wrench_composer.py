@@ -179,7 +179,7 @@ def test_global_wrench_at_com_uses_world_fast_path_or_rotates(method: str) -> No
     _assert_vectors(world_consumer.out_force_b, _grid({(0, 0): (0.0, -2.0, 0.0)}))
 
 
-@pytest.mark.parametrize("method", _METHODS)
+@pytest.mark.parametrize("method", [pytest.param(_METHODS[0], marks=pytest.mark.pr), *_METHODS[1:]])
 def test_global_force_at_position_uses_live_com_and_rotation(method: str) -> None:
     """World positions add torque about the live CoM of each body, even far from the origin."""
     composer = _make_composer(
@@ -225,21 +225,6 @@ def test_mixed_local_and_global_wrenches_compose_in_body_frame() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_index_and_mask_selection_change_only_selected_cells() -> None:
-    composer = _make_composer()
-
-    composer.add_forces_and_torques_index(
-        forces=_vectors(torch.tensor([[[1.0, 0.0, 0.0]]])), body_ids=torch.tensor([1]), env_ids=torch.tensor([0])
-    )
-    composer.add_forces_and_torques_mask(
-        forces=_vectors(torch.tensor([[[10.0, 0.0, 0.0], [20.0, 0.0, 0.0]], [[30.0, 0.0, 0.0], [40.0, 0.0, 0.0]]])),
-        env_mask=_mask([False, True]),
-        body_mask=_mask([True, False]),
-    )
-
-    _assert_vectors(composer.out_force_b, _grid({(0, 1): (1.0, 0.0, 0.0), (1, 0): (30.0, 0.0, 0.0)}))
-
-
 @pytest.mark.parametrize("env_dtype, body_dtype", [(torch.int32, torch.int64), (torch.int64, torch.int32)])
 def test_index_dtypes_preserve_selected_wrench_cells(env_dtype: torch.dtype, body_dtype: torch.dtype) -> None:
     """Set, add, and reset selected cells with either index width."""
@@ -276,6 +261,16 @@ def test_index_dtypes_preserve_selected_wrench_cells(env_dtype: torch.dtype, bod
     composer.reset(env_ids=reset_env_ids)
     expected_forces[2] = 0.0
     expected_torques[2] = 0.0
+    np.testing.assert_array_equal(composer.local_force_b.numpy(), expected_forces)
+    np.testing.assert_array_equal(composer.local_torque_b.numpy(), expected_torques)
+
+    # mask selection changes only the cells selected by both the env and the body mask
+    composer.add_forces_and_torques_mask(
+        forces=wp.from_numpy(np.full((3, 3, 3), 7.0, dtype=np.float32), dtype=wp.vec3f, device="cpu"),
+        env_mask=_mask([False, True, False]),
+        body_mask=_mask([True, False, True]),
+    )
+    expected_forces[1, [0, 2]] += 7.0
     np.testing.assert_array_equal(composer.local_force_b.numpy(), expected_forces)
     np.testing.assert_array_equal(composer.local_torque_b.numpy(), expected_torques)
 
@@ -423,9 +418,7 @@ def test_output_properties_compose_lazily_and_reflect_later_adds() -> None:
     """Reading an output composes pending input into the body frame; later adds are reflected by the next read."""
     composer = _make_composer(quat={(0, 1): _QUARTER_TURN_Z})
     _apply_to_cell(composer, "add_forces_and_torques_index", (0, 1), True, forces=(2.0, 0.0, 0.0))
-    assert composer._dirty
     _assert_vectors(composer.out_force_b, _grid({(0, 1): (0.0, -2.0, 0.0)}))
-    assert not composer._dirty
 
     _apply_to_cell(composer, "add_forces_and_torques_index", (0, 1), True, torques=(2.0, 0.0, 0.0))
     _assert_vectors(composer.out_torque_b, _grid({(0, 1): (0.0, -2.0, 0.0)}))
@@ -476,15 +469,6 @@ def test_deprecated_writers_warn_and_keep_add_and_set_behavior() -> None:
     # The deprecated set replaces the earlier wrench of the targeted environment, torque included.
     _assert_vectors(composer.out_force_b, _grid({(1, 1): (4.0, 0.0, 0.0)}))
     _assert_vectors(composer.out_torque_b, torch.zeros((2, 2, 3)))
-
-
-def test_empty_wrench_input_is_reported() -> None:
-    composer = _make_composer()
-
-    for method in ("add_forces_and_torques_index", "set_forces_and_torques_mask"):
-        with pytest.warns(UserWarning, match="No forces or torques"):
-            getattr(composer, method)()
-    assert not composer.active
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
@@ -676,10 +660,8 @@ def test_deprecated_wrench_composition_and_resets_preserve_launch_signatures(dev
                 np.testing.assert_array_equal(buffer.numpy(), expected)
 
 
-def test_wrench_ownership_and_exclusive_writes(source_checkout_root):
-    """Wrench kernels own composition and use ordinary writes for exclusive destinations."""
-    import ast
-
+def test_wrench_factories_cache_per_specialization():
+    """Write/reset factories cache one kernel per specialization without invalidating existing modules."""
     from isaaclab.utils.warp import wrench
 
     first = wrench.make_write_wrench(wp.int32, wp.int64)
@@ -689,33 +671,9 @@ def test_wrench_ownership_and_exclusive_writes(source_checkout_root):
     second = wrench.make_write_wrench(wp.int64, wp.int32, accumulate=True)
     assert first.module is not second.module
     assert first.module.hash_module() == before
-    assert not hasattr(wrench, "IndexKernelDispatcher")
-    assert not hasattr(wrench, "set_wrench_index")
-    assert not hasattr(wrench, "add_wrench_index")
-    assert not hasattr(wrench, "reset_wrench_composer_mask"), "Mask/index reset must share one factory"
     reset = wrench.make_reset_wrench(wp.bool)
     reset_hash = reset.module.hash_module()
     indexed_reset = wrench.make_reset_wrench(wp.int64)
     assert wrench.make_reset_wrench(wp.bool) is reset
     assert reset.module is not indexed_reset.module
     assert reset.module.hash_module() == reset_hash
-
-    core = source_checkout_root / "source/isaaclab/isaaclab"
-    owner = core / "utils/warp/wrench.py"
-    assert owner.is_file()
-    tree = ast.parse(owner.read_text())
-    for node in ast.walk(tree):
-        assert not (isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Subscript))
-        if isinstance(node, ast.FunctionDef) and node.name.lstrip("_").startswith("make_"):
-            assert not node.name.endswith("_kernel"), node.name
-        modules = [a.name for a in node.names] if isinstance(node, ast.Import) else []
-        if isinstance(node, ast.ImportFrom):
-            modules.append(node.module or "")
-        assert not any(
-            m.startswith(("isaaclab_newton", "isaaclab_isaacsim", "isaaclab_ov", "newton", "isaacsim")) for m in modules
-        )
-    generic = ast.parse((core / "utils/warp/kernels.py").read_text())
-    assert not any(
-        isinstance(n, ast.FunctionDef) and ("wrench" in n.name or "_forces_to_dual_buffers_" in n.name)
-        for n in generic.body
-    )

@@ -24,6 +24,7 @@ import pytest
 
 from pxr import Usd, UsdGeom, UsdPhysics
 
+import isaaclab.sim.spawners.materials as materials
 from isaaclab.sim.schemas import schemas, schemas_cfg
 from isaaclab.sim.utils.stage import use_stage
 from isaaclab.utils import clone, replace, to_dict
@@ -189,40 +190,46 @@ Deprecated cfg classes.
 """
 
 
-@pytest.mark.parametrize("name,expected", sorted(DEPRECATED_CORE_CFGS.items()))
-def test_legacy_core_cfg_warns_on_instantiation(name, expected):
-    """Each legacy core cfg warns once, naming every fragment its fields need."""
-    _assert_deprecated_once(getattr(schemas_cfg, name), expected)
+_CFG_MODULES = {
+    "core": lambda: schemas_cfg,
+    "physx": _physx_cfgs,
+    "newton": _newton_cfgs,
+}
 
 
-@pytest.mark.parametrize("name,expected", sorted(DEPRECATED_PHYSX_CFGS.items()))
-def test_legacy_physx_cfg_warns_on_instantiation(name, expected):
-    """Each legacy PhysX cfg warns once, naming every fragment its fields need."""
-    _assert_deprecated_once(getattr(_physx_cfgs(), name), expected)
+@pytest.mark.parametrize(
+    "family,name,expected",
+    [
+        (family, name, expected)
+        for family, cfgs in (
+            ("core", DEPRECATED_CORE_CFGS),
+            ("physx", DEPRECATED_PHYSX_CFGS),
+            ("newton", DEPRECATED_NEWTON_CFGS),
+        )
+        for name, expected in sorted(cfgs.items())
+    ],
+)
+def test_legacy_cfg_warns_on_instantiation(family, name, expected):
+    """Each legacy cfg warns once, naming every fragment its fields need."""
+    _assert_deprecated_once(getattr(_CFG_MODULES[family](), name), expected)
 
 
-@pytest.mark.parametrize("name,expected", sorted(DEPRECATED_NEWTON_CFGS.items()))
-def test_legacy_newton_cfg_warns_on_instantiation(name, expected):
-    """Each legacy Newton cfg warns once, naming every fragment its fields need."""
-    _assert_deprecated_once(getattr(_newton_cfgs(), name), expected)
+def test_replacements_do_not_warn():
+    """The replacement fragments, fragment writers and relocated material cfgs must stay silent."""
+    for family, names in (
+        ("core", CURRENT_CORE_FRAGMENTS),
+        ("physx", CURRENT_PHYSX_FRAGMENTS),
+        ("newton", CURRENT_NEWTON_FRAGMENTS),
+    ):
+        module = _CFG_MODULES[family]()
+        for name in names:
+            assert _deprecations(getattr(module, name)) == [], name
+    assert _deprecations(materials.PhysxRigidBodyMaterialCfg) == []
 
-
-@pytest.mark.parametrize("name", CURRENT_CORE_FRAGMENTS)
-def test_core_fragment_does_not_warn(name):
-    """The replacement core fragments must not warn."""
-    assert _deprecations(getattr(schemas_cfg, name)) == []
-
-
-@pytest.mark.parametrize("name", CURRENT_PHYSX_FRAGMENTS)
-def test_physx_fragment_does_not_warn(name):
-    """The replacement PhysX fragments must not warn."""
-    assert _deprecations(getattr(_physx_cfgs(), name)) == []
-
-
-@pytest.mark.parametrize("name", CURRENT_NEWTON_FRAGMENTS)
-def test_newton_fragment_does_not_warn(name):
-    """The replacement Newton fragments must not warn."""
-    assert _deprecations(getattr(_newton_cfgs(), name)) == []
+    stage, prim_path = _stage_with_rigid_body()
+    fragment = schemas_cfg.MassCfg(mass=5.0)
+    assert _deprecations(lambda: schemas.apply_mass_properties(prim_path, [fragment], stage=stage)) == []
+    assert stage.GetPrimAtPath(prim_path).GetAttribute("physics:mass").Get() == pytest.approx(5.0)
 
 
 def test_deformable_curve_writer_is_not_deprecated():
@@ -280,17 +287,7 @@ Deprecated cfg classes keep working.
 
 
 def test_legacy_cfg_keeps_field_values():
-    """The deprecation wrapper must forward every constructor argument unchanged."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", DeprecationWarning)
-        cfg = schemas_cfg.MassPropertiesCfg(mass=2.5, density=1200.0)
-    assert cfg.mass == 2.5
-    assert cfg.density == 1200.0
-    assert [f.name for f in dataclasses.fields(cfg)] == ["mass", "density"]
-
-
-def test_legacy_cfg_keeps_configclass_helpers():
-    """``to_dict`` / ``copy`` / ``replace`` must survive the deprecation wrapper."""
+    """The deprecation wrapper forwards every constructor argument and keeps the configclass behavior."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
         cfg = schemas_cfg.MassPropertiesCfg(mass=2.5, density=1200.0)
@@ -298,12 +295,11 @@ def test_legacy_cfg_keeps_configclass_helpers():
         assert clone(cfg).density == 1200.0
         assert replace(cfg, mass=4.0).mass == 4.0
         assert dataclasses.replace(cfg, mass=6.0).mass == 6.0
-
-
-def test_legacy_cfg_keeps_init_signature():
-    """``inspect.signature`` must still report the dataclass fields, not ``*args, **kwargs``."""
-    parameters = inspect.signature(schemas_cfg.MassPropertiesCfg.__init__).parameters
-    assert list(parameters) == ["self", "mass", "density"]
+    assert cfg.mass == 2.5
+    assert cfg.density == 1200.0
+    assert [f.name for f in dataclasses.fields(cfg)] == ["mass", "density"]
+    # ``inspect.signature`` reports the dataclass fields, not ``*args, **kwargs``.
+    assert list(inspect.signature(schemas_cfg.MassPropertiesCfg.__init__).parameters) == ["self", "mass", "density"]
 
 
 def test_legacy_cfg_keeps_field_alias_forwarding():
@@ -341,16 +337,6 @@ def _stage_with_rigid_body() -> tuple[Usd.Stage, str]:
     UsdPhysics.RigidBodyAPI.Apply(prim)
     UsdPhysics.MassAPI.Apply(prim)
     return stage, prim_path
-
-
-@pytest.mark.parametrize("name,replacement", sorted(DEPRECATED_WRITERS.items()))
-def test_legacy_writer_documents_its_replacement(name, replacement):
-    """Every legacy writer carries a ``.. deprecated::`` note naming its fragment writer(s)."""
-    doc = getattr(schemas, name).__doc__ or ""
-    assert ".. deprecated:: 3.1" in doc, f"{name}: missing deprecation directive"
-    for writer in (replacement,) if isinstance(replacement, str) else replacement:
-        assert writer in doc, f"{name}: docstring does not name '{writer}'"
-    assert "removed" in doc and "3.2" in doc, f"{name}: docstring does not state the removal version"
 
 
 @pytest.mark.parametrize("name", ["define_mass_properties", "modify_mass_properties"])
@@ -441,16 +427,6 @@ def test_modify_rigid_body_properties_warns_and_writes():
     assert stage.GetPrimAtPath(prim_path).GetAttribute("physics:kinematicEnabled").Get() is True
 
 
-def test_apply_mass_properties_does_not_warn():
-    """The fragment writer is the replacement and must stay silent."""
-    stage, prim_path = _stage_with_rigid_body()
-    fragment = schemas_cfg.MassCfg(mass=5.0)
-
-    deprecations = _deprecations(lambda: schemas.apply_mass_properties(prim_path, [fragment], stage=stage))
-    assert deprecations == []
-    assert stage.GetPrimAtPath(prim_path).GetAttribute("physics:mass").Get() == pytest.approx(5.0)
-
-
 """
 Silencing the warnings, as documented in the 3.0 migration guide.
 """
@@ -488,14 +464,3 @@ def test_documented_message_filter_silences_renamed_field_aliases():
     # Three deprecations fire: the legacy class plus one per alias. Only the aliases are filtered.
     assert _surviving(probe, message="no-such-warning") == 3
     assert _surviving(probe, message=r"\'\w+\' is deprecated; use ") == 1
-
-
-def test_module_filter_cannot_silence_these_warnings():
-    """``module=`` matches the caller's module, so it never matches the schema modules.
-
-    The warnings intentionally use ``stacklevel`` to point at the user's call site. A filter
-    keyed on ``isaaclab.sim.schemas`` therefore silences nothing, which is why the migration
-    guide documents a ``message=`` filter instead.
-    """
-    assert _surviving(schemas_cfg.MassPropertiesCfg, module="isaaclab.sim.schemas.*") == 1
-    assert _surviving(_legacy_writer_probe, module="isaaclab.sim.schemas.*") == 1

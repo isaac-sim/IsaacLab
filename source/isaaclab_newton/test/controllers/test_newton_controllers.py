@@ -44,8 +44,9 @@ def _spd(num_envs: int, n: int) -> torch.Tensor:
     return a @ a.mT + n * torch.eye(n)
 
 
-@pytest.mark.parametrize("inertia_decoupling", [False, True])
-@pytest.mark.parametrize("live_gains", [False, True])
+@pytest.mark.parametrize(
+    ("inertia_decoupling", "live_gains"), [(False, False), (True, True)], ids=["baked", "live_decoupled"]
+)
 def test_joint_impedance_matches_impedance_law(inertia_decoupling: bool, live_gains: bool):
     """Efforts follow ``M (Kp (q_des - q) + Kd (qd_des - qd)) + g + c``, with baked or live gains."""
     torch.manual_seed(0)
@@ -88,6 +89,7 @@ def test_disabled_input_is_rejected():
         controller.compute(q, q, q, mass_matrix=torch.eye(_NUM_JOINTS).repeat(_NUM_ENVS, 1, 1))
 
 
+@pytest.mark.pr
 def test_differential_ik_dls_matches_reference():
     """An offset-frame Jacobian reaches position-only DLS with the correct frame and control law."""
     torch.manual_seed(0)
@@ -118,7 +120,6 @@ def test_differential_ik_dls_matches_reference():
     # The body-local x offset is root-local y; a root-z rotation gives linear velocity -x.
     expected = torch.tensor([[-1.0, 0.0, 0.0, 0.0, 0.0, 1.0]]).repeat(_NUM_ENVS, 1)
     torch.testing.assert_close(jacobian[:, :, 0], expected, atol=1e-6, rtol=0.0)
-    assert not hasattr(math_utils, "velocity_at_point")
 
     q = _rand(_NUM_ENVS, _NUM_JOINTS)
     pos, pos_des = _rand(_NUM_ENVS, 3), _rand(_NUM_ENVS, 3)

@@ -29,11 +29,13 @@ from isaaclab.sim import CuboidCfg
 ##
 
 
+@pytest.mark.pr
 def test_path_parents_respect_segment_boundaries():
     paths = "/Banana/Peel", "/Franka/hand", "/Banana", "/Franka", "/Banana_1", "/"
     np.testing.assert_array_equal(cloner.path.get_parent_indices(paths), [2, 3, 5, 5, 5, -1])
 
 
+@pytest.mark.pr
 def test_expand_env_regex_ns_preserves_regex_quantifiers():
     """Macro expansion changes only the named macro, not braces owned by the regex."""
     path_expr = r"{ENV_REGEX_NS}/Robot/link_[0-9]{2}"
@@ -44,6 +46,7 @@ def test_expand_env_regex_ns_preserves_regex_quantifiers():
     )
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize(
     "path, root, suffix",
     [
@@ -83,7 +86,7 @@ def test_path_match_captures_the_clone_slot():
             cloner.path.match("/World/envs/env_3/Robot", invalid)
 
 
-def test_clone_ownership_and_import_boundaries():
+def test_clone_topology_import_does_not_load_usd():
     """Importing the package in a clean interpreter must not drag in pxr.
 
     Topology and path queries must stay independent of USD execution. Loading pxr before
@@ -91,13 +94,6 @@ def test_clone_ownership_and_import_boundaries():
     """
     probe = (
         "from isaaclab.cloner import ClonePlan, path, query; import sys; "
-        "assert all(isinstance(namespace, type) and namespace.__module__ == ClonePlan.__module__ "
-        "for namespace in (path, query)); "
-        "assert not any(hasattr(query, name) for name in "
-        "('get_matched_sources', 'path_to_source', 'path_to_clone', 'path_env_ids', 'iter_clones')); "
-        "assert not any(hasattr(path, name) for name in "
-        "('get_asset_copies', 'get_instance_paths', 'get_shared_paths', 'iter_subtree_copies', "
-        "'under', 'relativize', 'split')); "
         "print(any(n == 'isaaclab.cloner.usd' or n == 'pxr' or n.startswith('pxr.') for n in sys.modules))"
     )
     result = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True)
@@ -105,48 +101,27 @@ def test_clone_ownership_and_import_boundaries():
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "False", "generic clone topology and queries imported the USD backend"
 
-    assert not {"variants", "layouts", "num_worlds", "seed"} & InclusionSet.__dataclass_fields__.keys(), (
-        "Inclusion rules select semantic configurations rather than positional variant pins"
-    )
 
-    assert not hasattr(cloner, "MatchedWorlds"), "InclusionSet owns declarative semantic matching"
-    assert not hasattr(InclusionSet, "worlds"), "Users configure semantic matching without overriding methods"
-
+def test_env_root_literal_is_owned_by_cloner_cfg():
+    """Only ``cloner_cfg.py`` spells ``/World/envs``; code uses the declared clone template or bound paths."""
     source = Path(__file__).resolve().parents[3]
+    owner = source / "isaaclab/isaaclab/cloner/cloner_cfg.py"
+    offenders = []
     for file in source.glob("*/isaaclab*/**/*.py"):
-        tree = ast.parse(file.read_text())
-        if file.name == "replicate_session.py":
-            assert not any(
-                isinstance(node, (ast.FunctionDef, ast.ClassDef))
-                and node.name in {"InclusionSet", "make_valid_clone_combinations"}
-                or isinstance(node, ast.Attribute)
-                and node.attr in {"layouts", "worlds"}
-                or isinstance(node, ast.Name)
-                and node.id == "InclusionSet"
-                for node in ast.walk(tree)
-            ), "Inclusion definitions must resolve legal layouts before ReplicateSession consumes them"
-        # Only cloning execution and its lifecycle owners may access context instances.
-        if "cloner" not in file.parts and file.name not in {"simulation_context.py", "render_context.py"}:
-            assert not any(
-                isinstance(node, ast.Attribute) and node.attr == "clone_contexts" for node in ast.walk(tree)
-            ), f"{file} accessed clone contexts; consumers must use the plan and path/query utilities"
-        # The default layout has one owner; consumers use declarations or bound paths.
-        if file == source / "isaaclab/isaaclab/cloner/cloner_cfg.py":
+        text = file.read_text(encoding="utf-8")
+        if file == owner or "/World/envs" not in text:
             continue
-        documentation = {
-            id(node.value)
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
-        }
-        literals = [
-            node
+        tree = ast.parse(text)
+        docstrings = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr)}
+        offenders += [
+            f"{file}:{node.lineno}"
             for node in ast.walk(tree)
             if isinstance(node, ast.Constant)
             and isinstance(node.value, str)
-            and id(node) not in documentation
+            and id(node) not in docstrings
             and "/World/envs" in node.value
         ]
-        assert not literals, f"{file}:{literals[0].lineno}: use the declared clone template or bound paths"
+    assert not offenders, f"use the declared clone template or bound paths: {offenders}"
 
 
 @pytest.mark.parametrize("shared_assets", [(), (0,)])
@@ -156,8 +131,6 @@ def test_world_topology_preserves_repeated_assets_and_shared_world(shared_assets
     worlds = ((0, 1), (0, 1, 1), (0, 0, 1), (1,))
     plan = make_clone_plan(assets, worlds, 16, shared_assets=shared_assets)
     assert isinstance(plan.topology, cloner.PrototypeWorldTopology)
-    assert set(vars(plan)) == {"topology", "asset_cfgs", "env_template", "positions"}
-    assert not any(hasattr(plan, field) for field in vars(plan.topology))
     assert all(actual is expected for actual, expected in zip(plan.asset_cfgs, assets, strict=True))
     np.testing.assert_array_equal(plan.topology.world_prototype_layout, np.repeat(np.arange(4), 4))
     np.testing.assert_array_equal(

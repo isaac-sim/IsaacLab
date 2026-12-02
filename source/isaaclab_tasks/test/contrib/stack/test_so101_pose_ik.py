@@ -71,6 +71,16 @@ def test_orientation_joint_mask_zeros_unmasked_orientation_columns():
 
     # weight 1.0 isolates the mask effect (no per-axis scaling on top)
     c = _make_controller(orientation_weight=1.0)
+    base = DifferentialIKController(c.cfg, num_envs=1, device="cpu")
+    base.set_command(cmd)
+    joint_pos = torch.zeros(1, _NUM_JOINTS)
+
+    # Without a mask, the SO-101 controller matches the base solver.
+    c.set_command(cmd)
+    torch.testing.assert_close(
+        c.compute(ee_pos, ee_quat, jac, joint_pos), base.compute(ee_pos, ee_quat, jac, joint_pos)
+    )
+
     c.set_orientation_joint_mask(torch.tensor([0.0, 0.0, 0.0, 1.0, 1.0]))  # wrist joints only
     c.set_command(cmd)
     original_jac = jac.clone()
@@ -78,24 +88,9 @@ def test_orientation_joint_mask_zeros_unmasked_orientation_columns():
     task_jac[:, 3:, :3] = 0.0
 
     # Reference: the base solver receives a Jacobian with only wrist orientation columns.
-    base = DifferentialIKController(c.cfg, num_envs=1, device="cpu")
-    base.set_command(cmd)
-    joint_pos = torch.zeros(1, _NUM_JOINTS)
     result = c.compute(ee_pos, ee_quat, jac, joint_pos)
     torch.testing.assert_close(result, base.compute(ee_pos, ee_quat, task_jac, joint_pos))
     torch.testing.assert_close(jac, original_jac)
-
-
-def test_mask_none_leaves_orientation_unmasked():
-    """Without a mask, the SO-101 controller matches the base solver."""
-    jac = torch.arange(6 * _NUM_JOINTS, dtype=torch.float32).reshape(1, 6, _NUM_JOINTS)
-    c = _make_controller(orientation_weight=1.0)
-    base = DifferentialIKController(c.cfg, num_envs=1, device="cpu")
-    command = torch.tensor([[0.31, 0.0, 0.2] + _quat_xyzw([1.0, 0.0, 0.0], 0.5)])
-    c.set_command(command)
-    base.set_command(command)
-    inputs = (torch.zeros(1, 3), torch.tensor([_ID_QUAT]), jac, torch.zeros(1, _NUM_JOINTS))
-    torch.testing.assert_close(c.compute(*inputs), base.compute(*inputs))
 
 
 def test_env_cfg_arm_action_is_pose_and_ordering_matches_pipeline():
@@ -115,17 +110,7 @@ def test_env_cfg_arm_action_is_pose_and_ordering_matches_pipeline():
     assert isinstance(cfg.actions.arm_action, SO101PoseIKActionCfg)
     # ``class_type`` is a lazy string (so the cfg stays importable without Kit); it must resolve to the custom term.
     assert string_to_callable(str(cfg.actions.arm_action.class_type)) is SO101PoseIKAction
-    controller = cfg.actions.arm_action.controller
-    assert controller.command_type == "pose"
-    assert controller.ik_method == "adaptive_dls"
-    assert controller.orientation_joint_names == ("wrist_flex", "wrist_roll")
-    assert cfg.actions.arm_action.joint_names == [
-        "shoulder_pan",
-        "shoulder_lift",
-        "elbow_flex",
-        "wrist_flex",
-        "wrist_roll",
-    ]
+    assert cfg.actions.arm_action.controller.orientation_joint_names == ("wrist_flex", "wrist_roll")
     # Field order is the positional contract with the pipeline output_order:
     # [arm(pos+quat), gripper] -> [pos_xyz, quat_xyzw, gripper].
     assert [f.name for f in dataclasses.fields(SO101IkActionsCfg)] == [

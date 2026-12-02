@@ -27,8 +27,6 @@ Tested Libraries:
         * Wrapper returns data on sim_device, Runner handles transfers to rl_device
     - RL Games: Dict observations, explicit rl_device parameter in wrapper
         * Wrapper transfers data from sim_device to rl_device
-    - Stable-Baselines3: Numpy arrays (CPU-only by design)
-        * Wrapper converts tensors to/from numpy on CPU
     - skrl: Dict observations, uses skrl.config.torch.device for RL device
         * Wrapper keeps observations on sim_device, only transfers actions
 
@@ -208,40 +206,6 @@ def _test_rl_games_device_separation(sim_device: str, rl_device: str):
     env.close()
 
 
-def _test_sb3_device_separation(sim_device: str):
-    """Helper function to test Stable-Baselines3 with specified device configuration.
-
-    Note: SB3 always converts to CPU/numpy, so we don't test rl_device parameter.
-
-    Args:
-        sim_device: Device for simulation (e.g., "cuda:0", "cpu")
-    """
-    import numpy as np
-
-    from isaaclab_rl.sb3 import Sb3VecEnvWrapper
-
-    env = _create_env(sim_device)
-    _verify_unwrapped_env(env, sim_device)
-
-    # Create wrapper
-    env = Sb3VecEnvWrapper(env)
-
-    # Test reset - SB3 should return numpy arrays
-    obs = env.reset()
-    assert isinstance(obs, np.ndarray), f"SB3 observations should be numpy arrays, got {type(obs)}"
-
-    # Test step with numpy action
-    action = 2 * np.random.rand(env.num_envs, *env.action_space.shape) - 1
-    obs, reward, done, info = env.step(action)
-
-    # Verify outputs are numpy arrays
-    assert isinstance(obs, np.ndarray), f"Observations should be numpy arrays, got {type(obs)}"
-    assert isinstance(reward, np.ndarray), f"Rewards should be numpy arrays, got {type(reward)}"
-    assert isinstance(done, np.ndarray), f"Dones should be numpy arrays, got {type(done)}"
-
-    env.close()
-
-
 def _test_skrl_device_separation(sim_device: str, rl_device: str):
     """Helper function to test skrl with specified device configuration.
 
@@ -316,19 +280,6 @@ def test_rl_games_device_separation_gpu_to_cpu():
         pytest.skip("RL Games not installed")
 
     _test_rl_games_device_separation(sim_device="cuda:0", rl_device="cpu")
-
-
-def test_sb3_device_separation_gpu():
-    """Test Stable-Baselines3 with GPU simulation.
-
-    Note: SB3 always converts to CPU/numpy, so only GPU simulation is tested.
-    """
-    try:
-        import isaaclab_rl.sb3  # noqa: F401
-    except ImportError:
-        pytest.skip("Stable-Baselines3 not installed")
-
-    _test_sb3_device_separation(sim_device="cuda:0")
 
 
 def test_skrl_device_separation_cpu_to_gpu():

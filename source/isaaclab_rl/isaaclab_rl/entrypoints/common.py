@@ -1022,20 +1022,6 @@ def _checkpoint_video_prefix(prefix: str, label: str) -> str:
     return f"{prefix}_{label}"
 
 
-def wrap_record_video(env: gym.Env, log_dir: str, args_cli: argparse.Namespace) -> gym.Env:
-    """Deprecated no-op kept for backwards compatibility.
-
-    Video recording is configured before the environment is created via :func:`apply_video_recording`
-    and driven inside ``env.step()``, so wrapping the environment afterwards has no effect.
-    """
-    if getattr(args_cli, "video", False):
-        logger.warning(
-            "wrap_record_video() is no longer functional; recording is now driven inside env.step(). "
-            "Call apply_video_recording(env_cfg, log_dir, args_cli) before creating the environment."
-        )
-    return env
-
-
 """
 Playback.
 """

@@ -24,6 +24,9 @@ from isaaclab.benchmark import (
 from isaaclab.benchmark.entrypoints import startup
 from isaaclab.benchmark.entrypoints.backends.rl_games.registry import register_scoped_rl_games_environment
 
+# Benchmark tests run in the nightly tier.
+pytestmark = pytest.mark.nightly
+
 
 def test_training_request_builds_complete_cli() -> None:
     request = BenchmarkTrainingRequest(
@@ -194,7 +197,11 @@ def test_play_backend_configures_video_before_environment_creation(
         )
 
 
-@pytest.mark.parametrize("workflow", ["runtime", "startup"])
+@pytest.mark.parametrize(
+    "workflow",
+    ["runtime", "startup"]
+    + [f"backends.{library}.benchmark_play_{library}" for library in ("rl_games", "rsl_rl", "sb3", "skrl")],
+)
 def test_task_workflow_help_does_not_require_task(workflow: str, monkeypatch, capsys) -> None:
     entrypoint = importlib.import_module(f"isaaclab.benchmark.entrypoints.{workflow}")
     monkeypatch.setattr(sys, "argv", ["isaaclab", "benchmark", workflow, "--help"])
@@ -240,13 +247,6 @@ def test_request_dispatches_to_library_module(monkeypatch) -> None:
     ]
 
 
-def test_success_check_rejects_unsupported_backend() -> None:
-    request = BenchmarkTrainingRequest(backend="sb3", task="Isaac-Cartpole-Direct", check_success=True)
-
-    with pytest.raises(ValueError, match="check_success is not supported"):
-        dispatch._request_argv(request)
-
-
 def test_startup_source_prefixes_include_installed_package_root() -> None:
     package_root = Path(isaaclab.__file__).resolve().parent
 
@@ -275,16 +275,10 @@ def test_rl_games_registry_cleanup_restores_previous_values() -> None:
     assert vecenv.vecenv_config["IsaacRlgWrapper"] == "previous-wrapper"
     assert env_configurations.configurations["rlgpu"] == "previous-environment"
 
-
-def test_rl_games_registry_cleanup_removes_new_values() -> None:
-    vecenv = SimpleNamespace(vecenv_config={})
-    vecenv.register = lambda name, value: vecenv.vecenv_config.__setitem__(name, value)
-    env_configurations = SimpleNamespace(configurations={})
-    env_configurations.register = lambda name, value: env_configurations.configurations.__setitem__(name, value)
-
-    restore = register_scoped_rl_games_environment(vecenv, env_configurations, object(), object())
-    restore()
-
+    # Without previous values, restoring removes the registrations.
+    vecenv.vecenv_config.clear()
+    env_configurations.configurations.clear()
+    register_scoped_rl_games_environment(vecenv, env_configurations, environment, factory)()
     assert "IsaacRlgWrapper" not in vecenv.vecenv_config
     assert "rlgpu" not in env_configurations.configurations
 

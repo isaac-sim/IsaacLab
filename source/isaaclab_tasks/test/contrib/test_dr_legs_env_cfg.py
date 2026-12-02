@@ -12,9 +12,7 @@ import torch
 
 from isaaclab.envs import ManagerBasedRLEnv
 
-import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.contrib.dr_legs.dr_legs_env import DrLegsRLEnv
-from isaaclab_tasks.utils.parse_cfg import parse_env_cfg
 
 
 @pytest.mark.parametrize(
@@ -31,6 +29,9 @@ def test_dr_legs_stability_profile_matches_physics_backend(
     expected_armature_randomization: bool,
 ):
     """Apply solver-specific safeguards only to the default Kamino backend."""
+    import isaaclab_tasks  # noqa: F401
+    from isaaclab_tasks.utils.parse_cfg import parse_env_cfg
+
     env_cfg = parse_env_cfg("IsaacContrib-DrLegs-Walk", overrides=overrides)
     pose_range = env_cfg.events.reset_base.params["pose_range"]
 
@@ -40,6 +41,7 @@ def test_dr_legs_stability_profile_matches_physics_backend(
     assert (env_cfg.events.randomize_joint_params is not None) is expected_armature_randomization
 
 
+@pytest.mark.pr
 def test_dr_legs_discards_non_finite_rewards(monkeypatch: pytest.MonkeyPatch):
     """Keep an invalid solver reward from reaching the trainer."""
     rewards = torch.tensor([float("nan"), float("inf"), float("-inf"), 1.0, float("nan")])

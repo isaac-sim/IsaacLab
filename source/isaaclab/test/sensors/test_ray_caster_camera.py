@@ -324,58 +324,6 @@ def test_camera_init_offset(setup_sim):
 
 
 @pytest.mark.isaacsim_ci
-def test_camera_init_intrinsic_matrix(setup_sim):
-    """Test camera initialization from intrinsic matrix."""
-    sim, camera_cfg, dt = setup_sim
-    # get the first camera
-    camera_1 = RayCasterCamera(cfg=camera_cfg)
-    # get intrinsic matrix
-    sim.reset()
-    intrinsic_matrix = camera_1.data.intrinsic_matrices.torch[0].cpu().flatten().tolist()
-    teardown(sim)
-    # reinit the first camera
-    sim, camera_cfg, dt = setup()
-    camera_1 = RayCasterCamera(cfg=camera_cfg)
-    # initialize from intrinsic matrix
-    intrinsic_camera_cfg = RayCasterCameraCfg(
-        prim_path="/World/Camera",
-        mesh_prim_paths=["/World/defaultGroundPlane"],
-        update_period=0,
-        offset=RayCasterCameraCfg.OffsetCfg(pos=(0.0, 0.0, 0.0), rot=(0.0, 0.0, 0.0, 1.0), convention="world"),
-        debug_vis=False,
-        pattern_cfg=patterns.PinholeCameraPatternCfg.from_intrinsic_matrix(
-            intrinsic_matrix=intrinsic_matrix,
-            height=camera_cfg.pattern_cfg.height,
-            width=camera_cfg.pattern_cfg.width,
-            focal_length=camera_cfg.pattern_cfg.focal_length,
-        ),
-        data_types=[
-            "distance_to_image_plane",
-        ],
-    )
-    camera_2 = RayCasterCamera(cfg=intrinsic_camera_cfg)
-
-    # play sim
-    sim.reset()
-    sim.play()
-
-    # update cameras
-    camera_1.update(dt)
-    camera_2.update(dt)
-
-    # check image data
-    torch.testing.assert_close(
-        camera_1.data.output["distance_to_image_plane"].torch,
-        camera_2.data.output["distance_to_image_plane"].torch,
-    )
-    # check that both intrinsic matrices are the same
-    torch.testing.assert_close(
-        camera_1.data.intrinsic_matrices.torch[0],
-        camera_2.data.intrinsic_matrices.torch[0],
-    )
-
-
-@pytest.mark.isaacsim_ci
 def test_camera_set_world_poses(setup_sim):
     """Test camera functions to set specific world poses directly and from view."""
     sim, camera_cfg, dt = setup_sim

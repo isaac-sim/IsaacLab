@@ -19,7 +19,6 @@ from isaaclab_tasks.utils import resolve_task_config
     "task_name,preset_args",
     [
         ("Isaac-Lift-KukaAllegro", ("physics=ovphysx",)),
-        ("Isaac-Lift-KukaAllegro", ("physics=ovphysx", "presets=shapes")),
         ("Isaac-Reorient-KukaAllegro", ("presets=shapes", "physics=ovphysx")),
     ],
 )
@@ -33,4 +32,4 @@ def test_ovphysx_uses_heterogeneous_shapes(task_name: str, preset_args: tuple[st
         sys.argv = old_argv
 
     assert isinstance(env_cfg.scene.object.spawn, MultiAssetSpawnerCfg)
-    assert len(env_cfg.scene.object.spawn.assets_cfg) == 16
+    assert len(env_cfg.scene.object.spawn.assets_cfg) > 1

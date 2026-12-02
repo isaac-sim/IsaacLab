@@ -17,21 +17,6 @@ if TYPE_CHECKING:
     from .commands import LetterTypingCommand
 
 
-def typing_mistake(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
-    """Terminate the episode when a wrong (or extra) key has been typed.
-
-    Fires as soon as the typed buffer extends past the correct prefix (``typed_len > prefix_len``),
-    i.e. the agent typed a key that does not continue the target word. Note this makes the backspace
-    recovery path unreachable - a single mistyped key ends the episode.
-
-    Args:
-        env: The environment instance.
-        command_name: Name of the :class:`LetterTypingCommand` term to read typing state from.
-    """
-    command: LetterTypingCommand = env.command_manager.get_term(command_name)  # type: ignore
-    return command.typed_len > command.prefix_len
-
-
 def typing_complete(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
     """Terminate the episode once the whole target word has been typed correctly.
 

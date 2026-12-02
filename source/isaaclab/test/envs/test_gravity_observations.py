@@ -14,12 +14,12 @@ import warp as wp
 
 from isaaclab.envs.mdp.observations import body_projected_gravity_b
 from isaaclab.managers import SceneEntityCfg
-from isaaclab.test.utils import test_devices
+from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils.warp import ProxyArray
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
 def test_body_projected_gravity_b_stacks_every_selected_body(device):
     """Each selected body receives its own environment's gravity, including integer selections."""
     num_envs = 2

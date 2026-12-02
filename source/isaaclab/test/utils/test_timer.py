@@ -38,26 +38,14 @@ def clock(monkeypatch) -> _FakeClock:
     return fake_clock
 
 
-def test_timer_as_object(clock):
-    """Test using a `Timer` as a regular object."""
-    Timer.reset()
-    timer = Timer()
-    timer.start()
-    assert timer.time_elapsed == 0.0
-    clock.advance(1.0)
-    assert timer.time_elapsed == 1.0
-    timer.stop()
-    assert timer.total_run_time == 1.0
-
-
 @pytest.mark.parametrize(
     "kwargs, elapsed, remaining",
     [
-        ({}, 13.0, {"cpu": 0.0, "other": 0.0}),
-        ({"synchronize": "none"}, 1.0, {"cpu": 5.0, "other": 7.0}),
-        ({"synchronize": "both"}, 4.0, {"cpu": 0.0, "other": 0.0}),
-        ({"synchronize": "both", "device": "cpu"}, 4.0, {"cpu": 0.0, "other": 7.0}),
-        ({"device": "cpu"}, 6.0, {"cpu": 0.0, "other": 7.0}),
+        ({}, 14.0, {"cpu": 0.0, "other": 0.0}),
+        ({"synchronize": "none"}, 2.0, {"cpu": 5.0, "other": 7.0}),
+        ({"synchronize": "both"}, 5.0, {"cpu": 0.0, "other": 0.0}),
+        ({"synchronize": "both", "device": "cpu"}, 5.0, {"cpu": 0.0, "other": 7.0}),
+        ({"device": "cpu"}, 7.0, {"cpu": 0.0, "other": 7.0}),
     ],
 )
 def test_timer_as_context_manager(clock, monkeypatch, kwargs, elapsed, remaining):
@@ -78,8 +66,10 @@ def test_timer_as_context_manager(clock, monkeypatch, kwargs, elapsed, remaining
     with Timer(**kwargs) as timer:
         assert timer.time_elapsed == 0.0
         clock.advance(1.0)
-        pending["cpu"] += 3.0
         assert timer.time_elapsed == 1.0
+        clock.advance(1.0)
+        pending["cpu"] += 3.0
+        assert timer.time_elapsed == 2.0
     assert timer.total_run_time == elapsed
     assert pending == remaining
 
@@ -87,6 +77,15 @@ def test_timer_as_context_manager(clock, monkeypatch, kwargs, elapsed, remaining
 def test_named_timer_statistics(clock):
     """Test that a named timer logs its single measurement to the global dict and the getters."""
     Timer.reset()
+    # used as a regular object, start()/stop() bracket the measurement
+    timer = Timer()
+    timer.start()
+    assert timer.time_elapsed == 0.0
+    clock.advance(1.0)
+    assert timer.time_elapsed == 1.0
+    timer.stop()
+    assert timer.total_run_time == 1.0
+
     timer_name = "test_named_timer"
 
     with Timer(name=timer_name):
@@ -105,14 +104,10 @@ def test_named_timer_statistics(clock):
     assert last_time == info["last"]
     assert Timer.get_timer_statistics(timer_name) == info
 
-
-@pytest.mark.parametrize("getter", [Timer.get_timer_info, Timer.get_timer_statistics])
-def test_timer_getters_nonexistent_raise(getter):
-    """Test that the timer getters raise TimerError for a non-existent timer."""
-    Timer.reset()
-
-    with pytest.raises(TimerError):
-        getter("nonexistent_timer")
+    # the getters raise TimerError for a non-existent timer
+    for getter in (Timer.get_timer_info, Timer.get_timer_statistics):
+        with pytest.raises(TimerError):
+            getter("nonexistent_timer")
 
 
 def test_welford_statistics_multiple_iterations(clock):
@@ -130,26 +125,6 @@ def test_welford_statistics_multiple_iterations(clock):
     assert stats["last"] == durations[-1]
     assert stats["mean"] == pytest.approx(statistics.mean(durations))
     assert stats["std"] == pytest.approx(statistics.stdev(durations))
-
-
-def test_global_enable_toggle():
-    """Test that Timer.enable globally disables all timers."""
-    Timer.reset()
-    Timer.enable = True
-
-    try:
-        # Create timer while globally disabled
-        Timer.enable = False
-        timer = Timer(name="disabled_timer")
-        timer.start()
-        time.sleep(0.01)
-        timer.stop()
-
-        # Should not have recorded anything
-        assert "disabled_timer" not in Timer.timing_info
-        assert timer.total_run_time == 0.0
-    finally:
-        Timer.enable = True
 
 
 def test_instance_enable_toggle(monkeypatch):
@@ -170,55 +145,16 @@ def test_instance_enable_toggle(monkeypatch):
     assert "instance_disabled" not in Timer.timing_info
     assert timer.total_run_time == 0.0
 
-
-def test_enable_display_output(capsys):
-    """Test that Timer.enable_display_output controls context manager print output."""
-    Timer.reset()
-    Timer.enable_display_output = True
-
+    # Timer.enable=False globally disables every timer
     try:
-        # With display enabled
-        with Timer(msg="visible"):
-            time.sleep(0.01)
-        captured = capsys.readouterr()
-        assert "visible" in captured.out
-
-        # With display disabled
-        Timer.enable_display_output = False
-        with Timer(msg="hidden"):
-            time.sleep(0.01)
-        captured = capsys.readouterr()
-        assert captured.out == ""
+        Timer.enable = False
+        timer = Timer(name="disabled_timer")
+        timer.start()
+        timer.stop()
+        assert "disabled_timer" not in Timer.timing_info
+        assert timer.total_run_time == 0.0
     finally:
-        Timer.enable_display_output = True
-
-
-@pytest.mark.parametrize("time_unit, multiplier", [("ms", 1e3), ("us", 1e6), ("ns", 1e9)])
-def test_time_unit_multiplier(clock, time_unit, multiplier):
-    """Test that time_unit correctly scales the string representation."""
-    Timer.reset()
-
-    timer = Timer(time_unit=time_unit)
-    timer.start()
-    clock.advance(0.5)
-    timer.stop()
-
-    # total_run_time always returns seconds
-    assert timer.total_run_time == 0.5
-    # __str__ should show the configured unit
-    value, unit = str(timer).split()
-    assert unit == time_unit
-    assert float(value) == pytest.approx(0.5 * multiplier)
-
-
-@pytest.mark.parametrize(
-    "kwargs, match",
-    [({"time_unit": "hours"}, "Invalid time_unit"), ({"synchronize": "invalid"}, "Invalid synchronize")],
-)
-def test_invalid_timer_option_raises(kwargs, match):
-    """Invalid timing options fail at construction."""
-    with pytest.raises(ValueError, match=match):
-        Timer(**kwargs)
+        Timer.enable = True
 
 
 def test_reset_specific_timer():

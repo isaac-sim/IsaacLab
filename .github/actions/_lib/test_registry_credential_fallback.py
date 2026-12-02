@@ -10,11 +10,11 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
-import re
 import shlex
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 _LIB_DIR = Path(__file__).resolve().parent
@@ -25,6 +25,8 @@ _STRIP_HELPER = _LIB_DIR / "setup-docker-config" / "strip_registry_auth.py"
 _ECR = "968945269301.dkr.ecr.us-west-2.amazonaws.com"
 _HUB = "https://index.docker.io/v1/"
 _DIGEST = "sha256:" + "a" * 64
+
+pytestmark = pytest.mark.pr
 
 
 def _load_helper():
@@ -295,67 +297,39 @@ def test_successful_read_ignores_stderr_noise(tmp_path: Path) -> None:
     assert hashes[1] != hashes[2]
 
 
-def test_dependency_cache(tmp_path: Path, subtests) -> None:
-    """Exercise the real cache/push shells with state left by an older base-side action."""
-    action = yaml.safe_load((_LIB_DIR.parent / "ecr-build-push-pull/action.yml").read_text())
-    steps = {step["name"]: step for step in action["runs"]["steps"]}
-    bin_dir = tmp_path / "bin"
-    trace = tmp_path / "docker-calls.log"
-    _write_stub_docker(
-        bin_dir,
-        'if [ "$1 $2" = "manifest inspect" ]; then [ "$CACHE" = deps ]; exit $?; fi',
-    )
-    for cache in ("exact", "deps", "miss"):
-        with subtests.test(dependency_cache=cache):
-            cache_path = tmp_path / cache
-            cache_path.mkdir(parents=True)
-            trace.unlink(missing_ok=True)
-            env = {
-                **os.environ,
-                "PATH": f"{bin_dir}:{os.environ['PATH']}",
-                "CACHE": cache,
-                "ECR_URL": "registry.example/lab",
-                "ECR_IMAGE": "registry.example/lab:PR",
-                "DEPS_ECR_IMAGE": "registry.example/lab:deps-BASE",
-                "PUSH_DEPS_IMAGE": "true",
-                "GITHUB_ENV": str(cache_path / "env"),
-                "GITHUB_OUTPUT": str(cache_path / "output"),
-            }
-            values = {"inputs.image-tag": "local:PR", "steps.deps-hash.outputs.hash": "PR"}
+def test_dependency_cache(tmp_path: Path) -> None:
+    """A deps hit aliases the commit tag registry-side; a miss builds and publishes under both tags."""
+    steps = {step["name"]: step for step in yaml.safe_load((_LIB_DIR.parent / "ecr-build-push-pull/action.yml").read_text())["runs"]["steps"]}
+    check = steps["Check deps cache"]["run"]
+    for cache in ("deps", "miss"):
+        out = tmp_path / cache / "output"
+        out.parent.mkdir()
+        bin_dir = tmp_path / cache / "bin"
+        _write_stub_docker(bin_dir, 'if [ "$1 $2 $3" = "buildx imagetools inspect" ]; then [ "$CACHE" = deps ]; exit $?; fi')
+        env = {
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "CACHE": cache,
+            "ECR_IMAGE": "registry.example/lab:PR",
+            "DEPS_IMAGE": "registry.example/lab:deps-HASH",
+            "GITHUB_OUTPUT": str(out),
+        }
+        subprocess.run(["bash", "-e", "-c", check], env=env, check=True, capture_output=True, text=True)
+        calls = (bin_dir.parent / "docker-calls.log").read_text().splitlines()
+        aliases = [line for line in calls if line.startswith("buildx imagetools create")]
+        outputs = dict(line.split("=", 1) for line in out.read_text().splitlines())
+        assert outputs["image"] == "registry.example/lab:deps-HASH"
+        if cache == "deps":
+            assert aliases == ["buildx imagetools create -t registry.example/lab:PR registry.example/lab:deps-HASH"]
+            assert "miss" not in outputs
+        else:
+            assert aliases == []
+            assert outputs["miss"] == "true"
 
-            def expand(text):
-                return re.sub(r"\$\{\{\s*([^}]+?)\s*}}", lambda match: values.get(match[1], ""), text)
-
-            def run(body):
-                result = subprocess.run(["bash", "-e", "-c", expand(body)], env=env, capture_output=True, text=True)
-                assert result.returncode == 0, result.stderr
-
-            if cache != "exact":
-                run(steps["Check deps cache"]["run"])
-            for file, destination, prefix in (("env", env, ""), ("output", values, "steps.deps-cache.outputs.")):
-                path = cache_path / file
-                if path.exists():
-                    for line in path.read_text().splitlines():
-                        key, value = line.split("=", 1)
-                        destination[prefix + key] = value
-            push = steps["Push deps tag"]
-            context = {**values, **{f"env.{key}": value for key, value in env.items()}}
-            condition = re.sub(
-                r"\b(?:env|steps)\.[\w.-]+",
-                lambda match: json.dumps(context.get(match[0], "")),
-                push["if"].strip().removeprefix("${{").removesuffix("}}"),
-            )
-            enabled = subprocess.check_output(["node", "-p", f"Boolean({condition})"], text=True).strip() == "true"
-            if enabled:
-                env.update({key: expand(value) for key, value in push.get("env", {}).items()})
-                run(push["run"])
-            commands = trace.read_text().splitlines() if trace.exists() else []
-            publications = [line for line in commands if line.startswith(("tag ", "push "))]
-            assert publications == (
-                ["tag local:PR registry.example/lab:deps-PR", "push registry.example/lab:deps-PR"]
-                if cache == "miss"
-                else []
-            )
+    build = steps["Build and push"]
+    assert build["if"] == steps["Set up BuildKit"]["if"] == "steps.deps.outputs.miss == 'true'"
+    assert build["with"]["tags"].splitlines() == ["${{ steps.ecr.outputs.image }}", "${{ steps.deps.outputs.image }}"]
+    assert "push=true" in build["with"]["outputs"]
 
 
 _PYPROJECT = '[project]\nname = "isaaclab"\nversion = "1.0.0"\ndependencies = ["torch==2.10.0"]\n'

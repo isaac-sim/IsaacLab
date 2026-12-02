@@ -36,20 +36,6 @@ def reach_success(
     )
 
 
-def lift_object_out_of_bounds(
-    env: ManagerBasedRLEnv,
-    object_cfg: SceneEntitySelectionCfg,
-    bounds: tuple[tuple[float, float], tuple[float, float], tuple[float, float]],
-) -> torch.Tensor:
-    """Terminate lift environments whose object leaves configured local bounds [m]."""
-    object_asset: RigidObject = env.scene[object_cfg.name]
-    position = object_asset.data.root_pos_w.torch - env.scene.env_origins[object_cfg.env_ids]
-    lower = position.new_tensor([axis[0] for axis in bounds])
-    upper = position.new_tensor([axis[1] for axis in bounds])
-    outside = torch.any((position < lower) | (position > upper), dim=-1)
-    return object_cfg.scatter_to_envs(outside)
-
-
 def lift_object_dropped(
     env: ManagerBasedRLEnv,
     object_cfg: SceneEntitySelectionCfg,

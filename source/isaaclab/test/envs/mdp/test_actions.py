@@ -33,7 +33,7 @@ from isaaclab.envs.mdp.actions.task_space_actions import (
 )
 from isaaclab.managers import ActionTerm, ActionTermCfg
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.pr]
 
 NUM_ENVS = 2
 JOINT_NAMES = [f"joint{i}" for i in range(7)]
@@ -197,17 +197,20 @@ def test_task_space_clip_with_joint_names_raises(
 @pytest.mark.parametrize(
     ("action_cls", "make_cfg"),
     [
-        (DifferentialInverseKinematicsAction, lambda clip: _diff_ik_cfg("pose", False, clip=clip)),
-        (RMPFlowAction, lambda clip: _rmpflow_cfg(False, clip=clip)),
+        (DifferentialInverseKinematicsAction, lambda: _diff_ik_cfg("pose", False, clip={"quat_.*": (-1.0, 1.0)})),
+        (RMPFlowAction, lambda: _rmpflow_cfg(False, clip={"quat_.*": (-1.0, 1.0)})),
+        # With both pose targets, the quaternion components are rejected under their block prefix as well.
+        (
+            OperationalSpaceControllerAction,
+            lambda: _osc_cfg(("pose_abs", "pose_rel"), "fixed", clip={"pose_abs_quat_.*": (-0.1, 0.1)}),
+        ),
     ],
-    ids=["diff_ik", "rmpflow"],
+    ids=["diff_ik", "rmpflow", "osc_prefixed"],
 )
-def test_task_space_clip_quaternion_raises(
-    action_cls: type[ActionTerm], make_cfg: Callable[[dict[str, tuple[float, float]]], ActionTermCfg]
-) -> None:
+def test_task_space_clip_quaternion_raises(action_cls: type[ActionTerm], make_cfg: Callable[[], ActionTermCfg]) -> None:
     """Clamping quaternion components does not give a valid orientation, so it is rejected."""
     with pytest.raises(ValueError, match="quaternion"):
-        action_cls(make_cfg({"quat_.*": (-1.0, 1.0)}), _make_env())
+        action_cls(make_cfg(), _make_env())
 
 
 def test_osc_action_names() -> None:
@@ -234,19 +237,15 @@ def test_osc_action_names_prefixed_when_ambiguous() -> None:
     assert len(set(action.action_names)) == action.action_dim
 
 
-def test_osc_clip_prefixed_quaternion_raises() -> None:
-    """The quaternion components are rejected under their block prefix as well."""
-    cfg = _osc_cfg(("pose_abs", "pose_rel"), "fixed", clip={"pose_abs_quat_.*": (-0.1, 0.1)})
-    with pytest.raises(ValueError, match="quaternion"):
-        OperationalSpaceControllerAction(cfg, _make_env())
-
-
 @pytest.mark.parametrize(
     ("clip", "expected_z", "expected_stiffness"),
     [
         ({"pos_z": (-0.01, 0.01), "stiffness_.*": (0.0, 100.0)}, [0.01, -0.01], [100.0, 0.0]),
         ({}, [1.0, -1.0], [500.0, 0.0]),
+        # A clip range outside the controller limits cannot move the gains past them.
+        ({"stiffness_.*": (600.0, 1000.0)}, [1.0, -1.0], [500.0, 500.0]),
     ],
+    ids=["clip_below_limits", "no_clip", "clip_outside_limits"],
 )
 def test_osc_clip_applies_to_processed_actions(
     clip: dict[str, tuple[float, float]], expected_z: list[float], expected_stiffness: list[float]
@@ -271,19 +270,6 @@ def test_osc_clip_applies_to_processed_actions(
     torch.testing.assert_close(processed[:, 6:12], torch.tensor(expected_stiffness)[:, None].expand(-1, 6))
     # Unclipped components retain their scaled values.
     torch.testing.assert_close(processed[:, :2], torch.tensor([[0.04, -0.06], [-0.08, 0.1]]))
-
-
-def test_osc_controller_limits_bound_clip() -> None:
-    """A clip range outside the controller limits cannot move the gains past them."""
-    cfg = _osc_cfg(("pose_rel",), "variable_kp", clip={"stiffness_.*": (600.0, 1000.0)})
-    action = OperationalSpaceControllerAction(cfg, _make_env())
-    raw = torch.zeros(NUM_ENVS, action.action_dim)
-    raw[0, 6:12] = 2000.0  # clipped to 1000, then limited to 500
-    raw[1, 6:12] = 0.0  # raised to 600 by the clip, then limited to 500
-
-    action._preprocess_actions(raw)
-
-    torch.testing.assert_close(action.processed_actions[:, 6:12], torch.full((NUM_ENVS, 6), 500.0))
 
 
 @pytest.mark.parametrize(

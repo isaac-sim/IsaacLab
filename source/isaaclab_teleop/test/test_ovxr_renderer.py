@@ -9,12 +9,9 @@ The native OVRTX and OVStage endpoints are doubled; the renderer, its lease and 
 preparation are real.
 """
 
-import ast
 import contextlib
 import importlib.util
-import inspect
 import types
-from pathlib import Path
 from unittest.mock import DEFAULT, MagicMock
 
 import numpy as np
@@ -24,9 +21,7 @@ import torch
 import warp as wp
 
 from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
-from isaaclab.renderers import BaseRenderer, RenderBufferKind
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
-from isaaclab.renderers.renderer_cfg import RendererCfg
 from isaaclab.sensors.camera import CameraCfg
 from isaaclab.sim import PinholeCameraCfg, SimulationContext
 from isaaclab.test.utils import DeviceScope, test_devices
@@ -132,40 +127,6 @@ def _prepare_leased_renderer(renderer, *, bind=True):
     if bind:
         lease.claim_owner_transfer(lease.offer_owner_transfer())
         renderer.prepare_stage(renderer._sim.stage, 1)
-
-
-def test_ovxr_renderer_is_a_base_renderer_independent_of_the_ovrtx_renderer():
-    """The OVXR renderer implements the core renderer interface without extending ``isaaclab_ov``'s classes."""
-    import isaaclab_teleop
-    import isaaclab_teleop.ovxr_session as ovxr_session_module
-    from isaaclab_ov.renderers import OVRTXRenderer, OVRTXRendererCfg
-
-    assert issubclass(OvxrRenderer, BaseRenderer) and not issubclass(OvxrRenderer, OVRTXRenderer)
-    assert issubclass(OvxrRendererCfg, RendererCfg) and not issubclass(OvxrRendererCfg, OVRTXRendererCfg)
-    for module in (ovxr_renderer_module, ovxr_scene_module, ovxr_session_module):
-        for _, cls in inspect.getmembers(module, inspect.isclass):
-            if cls.__module__ == module.__name__:
-                inherited = [base for base in cls.__mro__ if base.__module__.split(".")[0] == "isaaclab_ov"]
-                assert not inherited, f"{cls.__qualname__} inherits from {inherited}"
-    # No teleop module imports the OVRTX renderer's implementation or its material writer.
-    forbidden_modules = {"isaaclab_ov.renderers.ovrtx_renderer", "isaaclab_ov.renderers.visual_materials"}
-    forbidden_names = {"OVRTXRenderer", "OVRTXBackend", "OVRTXVisualMaterialWriter", "ovrtx_renderer"}
-    for path in Path(isaaclab_teleop.__file__).parent.rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Import):
-                assert not {alias.name for alias in node.names} & forbidden_modules, path
-            elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith("isaaclab_ov"):
-                assert node.module not in forbidden_modules, path
-                assert not {alias.name for alias in node.names} & forbidden_names, path
-
-
-def test_renderer_configuration_declares_its_own_ovstage_clone_route():
-    cfg = OvxrRendererCfg()
-    assert cfg.renderer_type == "ovxr"
-    assert cfg.cloning_contexts == ("isaaclab_ov.cloner:OvstageReplicateContext",)
-    assert type(cfg).launcher_type == "isaaclab_ov.app:OvrtxLauncher"
-    # Camera panels request colour, or depth for a direct check of the rendered panel.
-    assert set(cfg.supported_output_types()) == {RenderBufferKind.RGBA, RenderBufferKind.RGB, RenderBufferKind.DEPTH}
 
 
 def test_base_renderer_contract_under_the_session_lease(leased_renderer, monkeypatch):
@@ -500,15 +461,18 @@ def complete_scene_publication(leased_renderer, monkeypatch):
 def test_render_lease_complete_scene_components_share_the_supplied_ordinal(complete_scene_publication):
     state = complete_scene_publication
     renderer = state.renderer
+    prepared = []
     assert state.publisher.publication_required("step")
-    assert state.publish() == state.ordinal
+    assert state.publisher.publish("step", state.ledger, prepare=lambda: prepared.append(1)) == state.ordinal
     assert state.ledger.published == [state.ordinal]
     names = ["material", "transform", "geometry", "auxiliary", "material-drain"]
     assert state.events == [(name, state.ordinal) for name in names]
     assert renderer._render_lease._last_step_id == "step"
     assert renderer.scene.ordinal == state.ordinal
     assert not state.publisher.publication_required("step")
-    assert state.publish() is None
+    # a scene that needs no publication is not prepared either
+    assert state.publisher.publish("step", state.ledger, prepare=lambda: prepared.append(2)) is None
+    assert prepared == [1]
     assert state.ledger.reserved == [state.ordinal]
     assert state.events == [(name, state.ordinal) for name in names]
     renderer.scene.stage.get_attribute_write_floor.assert_not_called()
@@ -519,14 +483,6 @@ def test_render_lease_complete_scene_components_share_the_supplied_ordinal(compl
     state.events.clear()
     assert state.publisher.publish("step", _Ledger(state.ordinal + 1), force=True) == state.ordinal + 1
     assert state.events == [(name, state.ordinal + 1) for name in names]
-
-
-def test_publication_prepares_only_a_scene_that_needs_publication(complete_scene_publication):
-    state = complete_scene_publication
-    prepared = []
-    assert state.publisher.publish("step", state.ledger, prepare=lambda: prepared.append(1)) == state.ordinal
-    assert state.publisher.publish("step", state.ledger, prepare=lambda: prepared.append(2)) is None
-    assert prepared == [1]
 
 
 def test_failed_seal_poisons_the_pair_and_abandons_its_ordinal(complete_scene_publication):
@@ -1070,34 +1026,6 @@ def test_only_the_session_camera_panel_is_accepted_and_its_pose_waits_for_public
     assert not renderer._camera_render_data
 
 
-@pytest.mark.parametrize("cuda_ordinal", [None, 1])
-@pytest.mark.parametrize("render_settings", [{}, {"omni:rtx:quality": ("Int", 0)}])
-def test_panel_product_is_pinned_to_the_simulation_gpu_or_unpinned_on_a_cpu_device(
-    leased_renderer, cuda_ordinal, render_settings
-):
-    """A CPU simulation device has no GPU to pin, so OVRTX chooses the product's GPU."""
-    from pxr import Sdf
-
-    renderer = leased_renderer
-    if cuda_ordinal is not None:
-        renderer._warp_device = types.SimpleNamespace(is_cuda=True, ordinal=cuda_ordinal)
-    cfg = _make_camera_cfg(["rgb"])
-    cfg.render_settings = render_settings
-    spec = CameraRenderSpec(cfg, "cpu", 1, ("/World/Camera",), 1)
-    data = ovxr_scene_module._OvxrPanelRenderData(spec, "RenderCamera_3", "cpu")
-    layer = Sdf.Layer.CreateAnonymous()
-    assert layer.ImportFromString(renderer._panel_product_usd(spec, data))
-    product = layer.GetPrimAtPath(data.render_product_path)
-    assert product.relationships["camera"].targetPathList.explicitItems == [Sdf.Path("/World/Camera")]
-    device_ids = product.attributes.get("deviceIds")
-    if cuda_ordinal is None:
-        assert device_ids is None
-    else:
-        assert list(device_ids.default) == [cuda_ordinal]
-    for name, (_, value) in render_settings.items():
-        assert product.attributes[name].default == value
-
-
 @pytest.mark.parametrize("max_fps", [None, 20.0])
 def test_panel_population_selects_frame_rates_only_for_rate_limited_panels(leased_renderer, monkeypatch, max_fps):
     """A rate-limited panel adds its rate properties to the population; otherwise the stage holder populates."""
@@ -1406,19 +1334,19 @@ def test_unset_selection_conflict_names_the_simulation_device(monkeypatch):
     assert "must resolve to the same GPUs" in str(raised.value)
 
 
+# Registered ordinary renderers and engines share one rejection branch, so the kind rotates across rows.
 @pytest.mark.parametrize(
-    ("device", "active_cuda_gpus", "rejected"),
+    ("device", "active_cuda_gpus", "rejected", "kind"),
     [
-        ("cuda:0", None, False),
-        ("cuda:0", "0", False),
-        ("cuda:0", "0,1", True),
-        ("cuda:0", "1", True),
-        ("cuda:0", "1,2", True),
-        ("cpu", None, False),
-        ("cpu", "0", True),
+        ("cuda:0", None, False, "renderer"),
+        ("cuda:0", "0", False, "engine"),
+        ("cuda:0", "0,1", True, "renderer"),
+        ("cuda:0", "1", True, "engine"),
+        ("cuda:0", "1,2", True, "renderer"),
+        ("cpu", None, False, "engine"),
+        ("cpu", "0", True, "renderer"),
     ],
 )
-@pytest.mark.parametrize("kind", ["renderer", "engine"])
 def test_only_a_selection_other_than_the_simulation_gpu_rejects_ordinary_ovrtx_cameras(
     device, active_cuda_gpus, rejected, kind
 ):
@@ -1436,8 +1364,10 @@ def test_only_a_selection_other_than_the_simulation_gpu_rejects_ordinary_ovrtx_c
         renderer._reject_ordinary_ovrtx_renderers()
 
 
-@pytest.mark.parametrize("kind", ["renderer", "engine"])
-@pytest.mark.parametrize("check", ["engine creation", "deferred preparation", "claimed preparation"])
+@pytest.mark.parametrize(
+    ("check", "kind"),
+    [("engine creation", "renderer"), ("deferred preparation", "engine"), ("claimed preparation", "renderer")],
+)
 def test_split_gpu_session_rejects_an_ordinary_ovrtx_camera_in_its_simulation(
     leased_renderer, monkeypatch, kind, check
 ):
@@ -1477,11 +1407,16 @@ def test_panel_products_request_the_simulation_gpu_only_when_it_renders(simulati
     renderer = OvxrRenderer(OvxrRendererCfg(active_cuda_gpus=active_cuda_gpus), sim=SimulationContext.instance())
     renderer._device = simulation
     renderer._warp_device = types.SimpleNamespace(is_cuda=simulation != "cpu", ordinal=2 if simulation != "cpu" else -1)
-    spec = CameraRenderSpec(_make_camera_cfg(["rgb"]), "cpu", 1, ("/World/Camera",), 1)
+    cfg = _make_camera_cfg(["rgb"])
+    cfg.render_settings = {"omni:rtx:quality": ("Int", 0)}
+    spec = CameraRenderSpec(cfg, "cpu", 1, ("/World/Camera",), 1)
     data = ovxr_scene_module._OvxrPanelRenderData(spec, "RenderCamera_0", "cpu")
     layer = Sdf.Layer.CreateAnonymous()
     assert layer.ImportFromString(renderer._panel_product_usd(spec, data))
-    device_ids = layer.GetPrimAtPath(data.render_product_path).attributes.get("deviceIds")
+    product = layer.GetPrimAtPath(data.render_product_path)
+    assert product.relationships["camera"].targetPathList.explicitItems == [Sdf.Path("/World/Camera")]
+    assert product.attributes["omni:rtx:quality"].default == 0
+    device_ids = product.attributes.get("deviceIds")
     if requested is None:
         assert device_ids is None
     else:

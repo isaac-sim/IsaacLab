@@ -10,7 +10,6 @@ __all__ = [
     "AssemblyVariantContext",
     "assembly_variant_context",
     "select_assembly_variant",
-    "assembly_variant_one_hot",
     "reset_variant_fixed_asset_uniform",
     "reset_variant_board_under_fixed_asset",
     "reset_variant_held_asset_on_fixed_asset",
@@ -44,7 +43,6 @@ from isaaclab_tasks.contrib.nist.utils.variant_event_combinators import (
 from .assembly_variants import (
     AssemblyVariantContext,
     assembly_variant_context,
-    assembly_variant_one_hot,
     select_assembly_variant,
 )
 from .observations import (

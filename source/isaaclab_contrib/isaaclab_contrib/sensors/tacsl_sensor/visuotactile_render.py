@@ -71,27 +71,6 @@ def compute_tactile_shear_image(
     return imgs_tactile
 
 
-def compute_penetration_depth(
-    penetration_depth_img: np.ndarray, resolution: int = 5, depth_multiplier: float = 300.0
-) -> np.ndarray:
-    """Visualize the penetration depth.
-
-    Args:
-        penetration_depth_img: Image of penetration depth. Shape: (H, W).
-        resolution: Resolution for the upsampling; each pixel expands to a (res x res) block. Defaults to 5.
-        depth_multiplier: Multiplier for the depth values. Defaults to 300.0 (scales ~3.3mm to 1.0).
-            (e.g. typical Gelsight sensors have maximum penetration depths < 2.5mm,
-            see https://dspace.mit.edu/handle/1721.1/114627).
-
-    Returns:
-        Upsampled image visualizing the penetration depth. Shape: (H * resolution, W * resolution).
-    """
-    # penetration_depth_img_upsampled = penetration_depth.repeat(resolution, 0).repeat(resolution, 1)
-    penetration_depth_img_upsampled = np.kron(penetration_depth_img, np.ones((resolution, resolution)))
-    penetration_depth_img_upsampled = np.clip(penetration_depth_img_upsampled, 0.0, 1.0) * depth_multiplier
-    return penetration_depth_img_upsampled
-
-
 class GelsightRender:
     """Class to handle GelSight rendering using the Taxim example-based approach from :cite:t:`si2022taxim`.
 

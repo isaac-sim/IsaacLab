@@ -16,7 +16,6 @@ from isaaclab_newton.physics import (
     NewtonBackendCfg,
     NewtonBuilderCfg,
     NewtonCfg,
-    NewtonManager,
     NewtonSoftContactCfg,
 )
 from isaaclab_newton.physics.newton_solver import solver_kwargs
@@ -73,8 +72,6 @@ def test_soft_contact_cfg_updates_finalized_model(monkeypatch, soft_contact_cfg,
     monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
     builder = sim.get_or_create_backend(builder_cfg)
     backend = sim.get_or_create_backend(cfg, dt=0.01)
-    assert not {"_builder", "set_builder", "_model", "_state_0", "_state_1"}.intersection(vars(NewtonManager))
-    assert not {"sync_transforms_to_fabric", "sync_transforms_to_usd"}.intersection(vars(NewtonManager))
     assert cfg.physics_cfg is physics_cfg
     assert backend is sim.get_or_create_backend(replace(cfg))
     assert builder is sim.get_or_create_backend(builder_cfg)

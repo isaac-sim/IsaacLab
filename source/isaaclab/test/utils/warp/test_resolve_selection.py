@@ -18,7 +18,7 @@ def _all_ids(n: int, device: str) -> wp.array:
     return wp.array(list(range(n)), dtype=wp.int32, device=device)
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", [pytest.param(d, marks=pytest.mark.pr) if d == "cpu" else d for d in test_devices()])
 def test_resolve_ids(device):
     """Every selection resolves to device ids; a selection of every element is the shared constant itself.
 

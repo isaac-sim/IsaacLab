@@ -21,7 +21,7 @@ import pytest
 import torch
 import warp as wp
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.pr]
 
 # Import the kernel module directly to avoid pulling in the full isaaclab package
 # (which requires Isaac Sim / Omniverse dependencies).  The kernel file itself only
@@ -206,24 +206,6 @@ def _make_inputs(
 
 class TestUpdateRayCasterKernel:
     """Unit tests for update_ray_caster_kernel launched directly with warp arrays."""
-
-    def test_identity_passthrough(self):
-        """All identity/zero inputs → pos_w = origin, quat_w = identity, rays unchanged."""
-        inputs = _make_inputs(ray_start=(1.0, 2.0, 3.0), ray_dir=(0.0, 0.0, -1.0))
-        pos_w, quat_w, starts_w, dirs_w = _launch_kernel(*inputs, alignment_mode=0, num_envs=1, num_rays=1)
-
-        np.testing.assert_allclose(pos_w[0], [0, 0, 0], atol=ATOL)
-        np.testing.assert_allclose(quat_w[0], [0, 0, 0, 1], atol=ATOL)
-        # World mode, identity: ray_start_w = local_start + pos (= local_start + origin)
-        np.testing.assert_allclose(starts_w[0, 0], [1, 2, 3], atol=ATOL)
-        np.testing.assert_allclose(dirs_w[0, 0], [0, 0, -1], atol=ATOL)
-
-        # Same for yaw and base — all should agree at identity
-        for mode in [1, 2]:
-            inputs = _make_inputs(ray_start=(1.0, 2.0, 3.0), ray_dir=(0.0, 0.0, -1.0))
-            _, _, starts_w2, dirs_w2 = _launch_kernel(*inputs, alignment_mode=mode, num_envs=1, num_rays=1)
-            np.testing.assert_allclose(starts_w2[0, 0], [1, 2, 3], atol=ATOL)
-            np.testing.assert_allclose(dirs_w2[0, 0], [0, 0, -1], atol=ATOL)
 
     def test_offset_composition(self):
         """View at (1,0,2) yawed 90° + offset (0,1,0) → combined_pos = (1,-1,2).

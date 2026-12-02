@@ -22,13 +22,15 @@ from isaaclab.app import SimulationLauncher
 from isaaclab.sim import SimulationCfg
 from isaaclab.visualizers import VisualizerCfg, WindowCfg
 
-import isaaclab_tasks.utils as task_utils
 from isaaclab_tasks.utils import resolve_presets, resolve_task_config, setup_preset_cli
 from isaaclab_tasks.utils.hydra import register_task
 from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
 
+_SELECTIONS = ["kit", "newton", "newton_gl", "rerun", "viser", "none", "kit,newton_gl"]
 
-@pytest.mark.parametrize("selection", ["kit", "newton", "newton_gl", "rerun", "viser", "none", "kit,newton_gl"])
+
+# Each selection uses one CLI spelling, rotated across rows; test_preset_cli owns the spelling equivalence.
+@pytest.mark.parametrize("selection", _SELECTIONS)
 def test_visualizer_aliases_compose_the_same_task(selection, monkeypatch, recwarn):
     """All selector spellings compose cameras and viewers before runtime selection, without a deprecation warning."""
     monkeypatch.setattr(physx_app.KitLauncher, "__init__", SimulationLauncher.__init__)
@@ -39,7 +41,7 @@ def test_visualizer_aliases_compose_the_same_task(selection, monkeypatch, recwar
         ["--physics", "newton_mjwarp", "--renderer", "newton_warp", "--viz", selection],
         ["--physics=newton_mjwarp", "--renderer=newton_warp", "--visualizer", selection],
     )
-    for option in options:
+    for option in [options[_SELECTIONS.index(selection) % len(options)]]:
         parser = argparse.ArgumentParser()
         sim_launcher.add_launcher_args(parser)
         args, remaining = setup_preset_cli(parser, option)
@@ -59,9 +61,8 @@ def test_visualizer_aliases_compose_the_same_task(selection, monkeypatch, recwar
                     pass
 
 
-def test_visualizer_preset_preserves_custom_settings_and_validates_selection(monkeypatch):
-    """Preset selection preserves declared settings; physics aliases do not also select a viewer."""
-    assert not hasattr(task_utils, "launch_simulation")
+def test_task_visualizer_preset_keeps_declared_camera_settings():
+    """Selecting a viewer on a registered task keeps the task's declared viewer settings."""
     for task in (
         "Isaac-Reorient-Cube-Allegro",
         "Isaac-Reorient-Cube-Allegro-Direct",
@@ -70,6 +71,10 @@ def test_visualizer_preset_preserves_custom_settings_and_validates_selection(mon
         cfg, _ = resolve_task_config(task, "", play_mode=True, overrides=["visualizer=newton"])
         assert [viewer.backend.visualizer_type for viewer in cfg.sim.visualizer_cfgs] == ["newton"]
         assert all(viewer.focal_length == 35.0 for viewer in cfg.sim.visualizer_cfgs)
+
+
+def test_visualizer_preset_preserves_custom_settings_and_disables_cleanly():
+    """A selected viewer keeps its custom settings; ``default`` and ``none`` select no viewer."""
     cfg = SimulationCfg(
         physics=NewtonCfg(),
         device="cpu",
@@ -97,6 +102,9 @@ def test_visualizer_preset_preserves_custom_settings_and_validates_selection(mon
         with sim_launcher.launch_simulation(cfg, {"visualizer": "none", "livestream": 2}):
             pass
 
+
+def test_visualizer_preset_names_resolve_to_backends():
+    """Viewer names resolve to their backend and unknown names are rejected."""
     with pytest.raises(ValueError, match="Unknown preset"):
         resolve_presets(MultiBackendVisualizerCfg(), overrides={"": "missing"})
     rtx = resolve_presets(MultiBackendVisualizerCfg(), overrides={"": "newton_rtx"})
@@ -105,7 +113,10 @@ def test_visualizer_preset_preserves_custom_settings_and_validates_selection(mon
     assert isinstance(viewer, NewtonGLBackendCfg)
     assert isinstance(resolve_presets(MultiBackendVisualizerCfg(), overrides={"": "newton_gl"}), NewtonGLBackendCfg)
 
-    viewer = VisualizerCfg(max_visible_envs=3, backend=viewer)
+
+def test_register_task_selects_declared_viewers(monkeypatch):
+    """``visualizer=`` selects among the task's declared viewers and keeps each declaration's window."""
+    viewer = VisualizerCfg(max_visible_envs=3, backend=NewtonGLBackendCfg())
     other = VisualizerCfg(max_visible_envs=5, backend=NewtonGLBackendCfg())
     windows = [WindowCfg(size=(640, 480)), WindowCfg(size=(800, 600))]
     for declaration, overrides, expected in (

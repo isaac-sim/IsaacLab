@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import ast
 import contextlib
 import importlib.util
 from dataclasses import replace
@@ -409,10 +408,8 @@ def test_create_render_data_binds_camera_after_cloning(monkeypatch, global_camer
 
     renderer.backend.renderer.write_array_attribute = _write_array_attribute
     renderer.backend.renderer.bind_attribute = lambda **_kwargs: SimpleNamespace(unbind=lambda: None)
-    renderer.backend.renderer.write_attribute = (
-        lambda prim_paths=None, attribute_name=None, *args, **kwargs: call_order.append("partitions")
-        if attribute_name == "primvars:omni:scenePartition"
-        else None
+    renderer.backend.renderer.write_attribute = lambda prim_paths=None, attribute_name=None, *args, **kwargs: (
+        call_order.append("partitions") if attribute_name == "primvars:omni:scenePartition" else None
     )
     renderer.prepare_stage(_make_multi_env_stage(num_envs), num_envs)
     spec = _make_camera_render_spec(num_envs=1 if global_camera else num_envs)
@@ -552,32 +549,6 @@ def test_deferred_render_copy_failure_requires_stage_reset(monkeypatch: pytest.M
         assert native.mock_calls == calls
     finally:
         backend.close()
-
-
-def test_clone_dependency_boundaries():
-    """Contexts select routes without importing consumers; consumers do not reinterpret topology."""
-    import isaaclab_ov.cloner.replicate as clone_module
-    import isaaclab_ov.stage as stage_module
-
-    renderer_tree = ast.parse(Path(ovrtx_renderer_module.__file__).read_text())
-    assert not any(
-        isinstance(node, ast.Name)
-        and node.id in {"ClonePlan", "OvPhysxReplicateContext"}
-        or isinstance(node, ast.Attribute)
-        and node.attr == "clone_context_type"
-        for node in ast.walk(renderer_tree)
-    )
-    stage_tree = ast.parse(Path(stage_module.__file__).read_text())
-    assert not any(
-        isinstance(node, ast.ImportFrom) and node.module.startswith("isaaclab_ov.renderers")
-        for node in ast.walk(stage_tree)
-    )
-    clone_tree = ast.parse(Path(clone_module.__file__).read_text())
-    for function in (node for node in ast.walk(clone_tree) if isinstance(node, ast.FunctionDef)):
-        assert not any(
-            isinstance(node, ast.ImportFrom) and node.module == "isaaclab_ov.renderers.ovrtx_renderer"
-            for node in ast.walk(function)
-        )
 
 
 @pytest.mark.parametrize(

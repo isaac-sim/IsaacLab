@@ -105,6 +105,7 @@ def test_cable_collides_with_ground():
         cloner.replicate(plan)
         sim.reset()
 
+        # The cable falls 0.8 m in sqrt(2 * 0.8 / 9.81) = 0.40 s (40 steps); 80 more let it settle flat.
         contact_seen = False
         for _ in range(120):
             sim.step(render=False)
@@ -245,53 +246,6 @@ def test_interactive_scene_manages_newton_cables():
         assert torch.isfinite(cable.data.segment_velocity_w.torch).all()
 
 
-def test_cable_mask_writes_update_selected_environments():
-    sim_cfg = SimulationCfg(
-        device="cpu",
-        physics=NewtonCfg(
-            solver_cfg=VBDSolverCfg(iterations=2),
-            use_cuda_graph=False,
-        ),
-    )
-
-    with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        scene = InteractiveScene(_CableSceneCfg(num_envs=3, env_spacing=1.0))
-        sim.reset()
-        sim.backend_manager.forward()
-        scene.update(0.0)
-        cable = scene["cable"]
-
-        original_pose = cable.data.segment_pose_w.torch.clone()
-        original_velocity = cable.data.segment_velocity_w.torch.clone()
-        target_pose = original_pose.clone()
-        target_velocity = original_velocity.clone()
-        offsets = torch.tensor([0.1, 0.2, 0.3], device=sim.device).unsqueeze(1)
-        target_pose[..., 0] += offsets
-        target_velocity[..., 0] += 10.0 * offsets
-        env_mask = wp.array([True, False, True], dtype=wp.bool, device=sim.device)
-
-        cable.write_segment_pose_to_sim_mask(segment_pose=target_pose, env_mask=env_mask)
-        cable.write_segment_velocity_to_sim_mask(segment_velocity=target_velocity, env_mask=env_mask)
-
-        expected_pose = target_pose.clone()
-        expected_pose[1] = original_pose[1]
-        expected_velocity = target_velocity.clone()
-        expected_velocity[1] = original_velocity[1]
-        for state in (sim.backend_manager.backend.state_0, sim.backend_manager.backend.state_1):
-            state_pose, state_velocity = _expected_segment_state(cable, state, sim.backend_manager.backend.model)
-            torch.testing.assert_close(state_pose, expected_pose)
-            torch.testing.assert_close(state_velocity, expected_velocity)
-        torch.testing.assert_close(cable.data.segment_pose_w.torch, expected_pose)
-        torch.testing.assert_close(cable.data.segment_velocity_w.torch, expected_velocity)
-        assert torch.equal(cable.data.segment_pose_w.torch[1], original_pose[1])
-        assert torch.equal(cable.data.segment_velocity_w.torch[1], original_velocity[1])
-        assert wp.to_torch(sim.backend_manager.backend.world_mask).tolist() == [True, False, True, False]
-        other_env_mask = wp.array([False, True, False], dtype=wp.bool, device=sim.device)
-        sim.backend_manager.invalidate_body_state(env_mask=other_env_mask)
-        assert wp.to_torch(sim.backend_manager.backend.world_mask).tolist() == [True, True, True, False]
-        assert not wp.to_torch(sim.backend_manager.backend.fk_mask).any()
-
-
 def test_proxy_coupler_runs_cable_in_vbd_entry():
     solver_cfg = CouplerProxyCfg(
         entries=[
@@ -384,6 +338,9 @@ def test_cable_mask_writes_are_cuda_graph_capturable(device):
         torch.testing.assert_close(cable.data.segment_pose_w.torch, expected_pose)
         torch.testing.assert_close(cable.data.segment_velocity_w.torch, expected_velocity)
         assert wp.to_torch(sim.backend_manager.backend.world_mask).tolist() == [True, False, True, False]
+        other_env_mask = wp.array([False, True, False], dtype=wp.bool, device=device)
+        sim.backend_manager.invalidate_body_state(env_mask=other_env_mask)
+        assert wp.to_torch(sim.backend_manager.backend.world_mask).tolist() == [True, True, True, False]
         assert not wp.to_torch(sim.backend_manager.backend.fk_mask).any()
 
 
@@ -411,7 +368,7 @@ def test_cable_callback_does_not_retain_asset():
 
 @pytest.mark.parametrize("periodic", [False, True])
 def test_authored_cable_topology_and_state(tmp_path, periodic):
-    """Open and periodic USD cables retain all links through steps and indexed resets."""
+    """Open and periodic USD cables import every segment and link, including the closing link of a loop."""
     stage = sim_utils.create_new_stage()
     spawn_cfg = CableCfg(
         positions=((0.0, 0.0, 1.0), (0.2, 0.0, 1.0), (0.2, 0.2, 1.0), (0.0, 0.2, 1.0)),
@@ -449,6 +406,7 @@ def test_authored_cable_topology_and_state(tmp_path, periodic):
             assert len(edges) == num_segments - 1 + int(periodic)
             assert ((int(ids[-1]), int(ids[0])) in edges) == periodic
 
+        # The imported topology steps (a closed loop included) and survives an indexed reset.
         default_pose = cable.data.default_segment_pose_w.torch.clone()
         default_velocity = cable.data.default_segment_velocity_w.torch.clone()
         scene.reset()
@@ -464,8 +422,7 @@ def test_authored_cable_topology_and_state(tmp_path, periodic):
         torch.testing.assert_close(cable.data.segment_velocity_w.torch, expected_velocity)
 
         other_pose, other_velocity = expected_pose[1].clone(), expected_velocity[1].clone()
-        env_ids = torch.tensor([0], dtype=torch.long)
-        reset_scene_to_default(SimpleNamespace(scene=scene), env_ids)
+        reset_scene_to_default(SimpleNamespace(scene=scene), torch.tensor([0], dtype=torch.long))
         for state in (sim.backend_manager.backend.state_0, sim.backend_manager.backend.state_1):
             pose, velocity = _expected_segment_state(cable, state, model)
             torch.testing.assert_close(pose[0], default_pose[0])

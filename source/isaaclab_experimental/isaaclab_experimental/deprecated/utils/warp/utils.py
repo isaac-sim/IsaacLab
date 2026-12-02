@@ -8,23 +8,6 @@ from __future__ import annotations
 import warp as wp
 
 
-def warp_capturable(capturable: bool):
-    """Annotate an MDP term's CUDA-graph capturability.
-
-    No-wrapper decorator: sets ``_warp_capturable`` directly on the function
-    and returns it unchanged. Safe to stack with any other decorator in any order.
-
-    By default all MDP terms are assumed capturable (True). Use
-    ``@warp_capturable(False)`` on terms that call non-capturable external APIs.
-    """
-
-    def decorator(func):
-        func._warp_capturable = capturable
-        return func
-
-    return decorator
-
-
 def is_warp_capturable(func) -> bool:
     """Check if a term function is CUDA-graph-capturable.
 
@@ -92,19 +75,6 @@ class WarpCapturable:
 
         wrapper._warp_capturable = False
         return wrapper
-
-    @staticmethod
-    def is_capturable(func) -> bool:
-        """Check capturability annotation. Default: ``True``.
-
-        Checks ``__wrapped__`` for decorated functions to handle stacked decorators.
-        """
-        for f in (func, getattr(func, "__wrapped__", None)):
-            if f is not None:
-                val = getattr(f, "_warp_capturable", None)
-                if val is not None:
-                    return val
-        return True
 
 
 @wp.kernel

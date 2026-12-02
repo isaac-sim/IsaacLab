@@ -63,28 +63,9 @@ def get_closest_state_idx(ref_traj, curr_ee_pos):
     return min_dist_traj_idx, min_dist_step_idx, min_dist_per_env
 
 
-def get_reward_mask(ref_traj, curr_ee_pos, tolerance):
-    _, min_dist_step_idx, _ = get_closest_state_idx(ref_traj, curr_ee_pos)
-    selected_steps = torch.index_select(
-        ref_traj, dim=1, index=min_dist_step_idx
-    )  # selected_steps.shape = (num_trajs, num_envs, 3)
-
-    x_min = torch.amin(selected_steps[:, :, 0], dim=0) - tolerance
-    x_max = torch.amax(selected_steps[:, :, 0], dim=0) + tolerance
-    y_min = torch.amin(selected_steps[:, :, 1], dim=0) - tolerance
-    y_max = torch.amax(selected_steps[:, :, 1], dim=0) + tolerance
-
-    x_in_range = torch.logical_and(torch.lt(curr_ee_pos[:, 0], x_max), torch.gt(curr_ee_pos[:, 0], x_min))
-    y_in_range = torch.logical_and(torch.lt(curr_ee_pos[:, 1], y_max), torch.gt(curr_ee_pos[:, 1], y_min))
-    pos_in_range = torch.logical_and(x_in_range, y_in_range).int()
-
-    return pos_in_range
-
-
 def get_imitation_reward_from_dtw(ref_traj, curr_ee_pos, prev_ee_traj, criterion, device):
     """Get imitation reward based on dynamic time warping."""
 
-    soft_dtw = torch.zeros((curr_ee_pos.shape[0]), device=device)
     prev_ee_pos = prev_ee_traj[:, 0, :]  # select the first ee pos in robot traj
     min_dist_traj_idx, min_dist_step_idx, min_dist_per_env = get_closest_state_idx(ref_traj, prev_ee_pos)
 
@@ -114,28 +95,15 @@ def get_imitation_reward_from_dtw(ref_traj, curr_ee_pos, prev_ee_traj, criterion
         selected_traj_lengths[i] = traj_len
         max_selected_traj_len = max(max_selected_traj_len, traj_len)
 
-    if hasattr(criterion, "forward_with_lengths") and not getattr(criterion, "normalize", False):
-        padded_selected_trajs = torch.zeros(
-            (curr_ee_pos.shape[0], max_selected_traj_len, ref_traj.shape[-1]), dtype=ref_traj.dtype, device=device
-        )
-        for i, selected_traj in enumerate(selected_trajs):
-            padded_selected_trajs[i, : selected_traj.shape[0], :] = selected_traj
-        soft_dtw = criterion.forward_with_lengths(eef_traj, padded_selected_trajs, selected_traj_lengths)
-    else:
-        selected_trajs_by_len: dict[int, list[torch.Tensor]] = {}
-        env_ids_by_len: dict[int, list[int]] = {}
-        for i, selected_traj in enumerate(selected_trajs):
-            traj_len = selected_traj.shape[0]
-            selected_trajs_by_len.setdefault(traj_len, []).append(selected_traj)
-            env_ids_by_len.setdefault(traj_len, []).append(i)
-
-        for traj_len, selected_trajs_by_curr_len in selected_trajs_by_len.items():
-            env_ids = torch.tensor(env_ids_by_len[traj_len], dtype=torch.long, device=device)
-            soft_dtw[env_ids] = criterion(eef_traj[env_ids], torch.stack(selected_trajs_by_curr_len, dim=0))
+    padded_selected_trajs = torch.zeros(
+        (curr_ee_pos.shape[0], max_selected_traj_len, ref_traj.shape[-1]), dtype=ref_traj.dtype, device=device
+    )
+    for i, selected_traj in enumerate(selected_trajs):
+        padded_selected_trajs[i, : selected_traj.shape[0], :] = selected_traj
+    soft_dtw = criterion.forward_with_lengths(eef_traj, padded_selected_trajs, selected_traj_lengths)
 
     w_task_progress = 1 - (min_dist_step_idx / ref_traj.shape[1])
 
-    # imitation_rwd = torch.exp(-soft_dtw)
     imitation_rwd = 1 - torch.tanh(soft_dtw)
 
     return imitation_rwd * w_task_progress
@@ -254,39 +222,3 @@ def transform_points(src: wp.array(dtype=wp.vec3), dest: wp.array(dtype=wp.vec3)
 
 # Return interpenetration distances between query points (e.g., plug vertices in current pose)
 # and mesh surfaces (e.g., of socket mesh in current pose)
-@wp.kernel
-def get_interpen_dist(
-    queries: wp.array(dtype=wp.vec3),
-    mesh: wp.uint64,
-    interpen_dists: wp.array(dtype=wp.float32),
-):
-    tid = wp.tid()
-
-    # Declare arguments to wp.mesh_query_point() that will not be modified
-    q = queries[tid]  # query point
-    max_dist = 1.5  # max distance on mesh from query point
-
-    # Declare arguments to wp.mesh_query_point() that will be modified
-    sign = float(
-        0.0
-    )  # -1 if query point inside mesh; 0 if on mesh; +1 if outside mesh (NOTE: Mesh must be watertight!)
-    face_idx = int(0)  # index of closest face
-    face_u = float(0.0)  # barycentric u-coordinate of closest point
-    face_v = float(0.0)  # barycentric v-coordinate of closest point
-
-    # Get closest point on mesh to query point
-    closest_mesh_point_exists = wp.mesh_query_point(mesh, q, max_dist, sign, face_idx, face_u, face_v)
-
-    # If point exists within max_dist
-    if closest_mesh_point_exists:
-        # Get 3D position of point on mesh given face index and barycentric coordinates
-        p = wp.mesh_eval_position(mesh, face_idx, face_u, face_v)
-
-        # Get signed distance between query point and mesh point
-        delta = q - p
-        signed_dist = sign * wp.length(delta)
-
-        # If signed distance is negative
-        if signed_dist < 0.0:
-            # Store interpenetration distance
-            interpen_dists[tid] = signed_dist

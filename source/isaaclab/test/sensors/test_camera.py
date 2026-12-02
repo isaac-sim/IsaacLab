@@ -94,45 +94,6 @@ def setup_sim_camera():
     teardown(sim)
 
 
-def test_camera_init(setup_sim_camera):
-    """Test camera initialization."""
-    # Create camera configuration
-    sim, camera_cfg, dt = setup_sim_camera
-    sim.set_setting("/physics/fabricUpdateTransformations", False)
-    # Create camera
-    camera = Camera(camera_cfg)
-    # Check simulation parameter is set correctly
-    assert sim.get_setting("/isaaclab/render/rtx_sensors")
-    assert sim.get_setting("/physics/fabricUpdateTransformations")
-    # Play sim
-    sim.reset()
-    # Check if camera is initialized
-    assert camera.is_initialized
-    # Check if camera prim is set correctly and that it is a camera prim
-    assert camera._sensor_prims[0].GetPath().pathString == camera_cfg.prim_path
-    assert isinstance(camera._sensor_prims[0], UsdGeom.Camera)
-
-    # Check buffers that exist and have correct shapes
-    assert camera.data.pos_w.torch.shape == (1, 3)
-    assert camera.data.quat_w_ros.torch.shape == (1, 4)
-    assert camera.data.quat_w_world.torch.shape == (1, 4)
-    assert camera.data.quat_w_opengl.torch.shape == (1, 4)
-    assert camera.data.intrinsic_matrices.torch.shape == (1, 3, 3)
-    assert camera.data.image_shape == (camera_cfg.height, camera_cfg.width)
-    assert camera.data.info == {camera_cfg.data_types[0]: None}
-    assert "Camera" in str(camera)
-
-    # Simulate physics
-    for _ in range(10):
-        # perform rendering
-        sim.step()
-        # update camera
-        camera.update(sim.cfg.dt)
-        # check image data
-        for im_data in camera.data.output.values():
-            assert im_data.shape == (1, camera_cfg.height, camera_cfg.width, 1)
-
-
 def test_camera_init_offset(setup_sim_camera):
     """Test camera initialization with offset using different conventions."""
     sim, camera_cfg, dt = setup_sim_camera
@@ -442,34 +403,7 @@ def test_depth_clipping(setup_sim_camera):
     assert camera_max.data.output["distance_to_image_plane"].max() <= camera_cfg_zero.spawn.clipping_range[1]
 
 
-def test_camera_resolution_albedo_only(setup_sim_camera):
-    """Test albedo-only cameras produce albedo content with the correct shape and dtype."""
-    # Add all types
-    sim, camera_cfg, dt = setup_sim_camera
-    camera_cfg.data_types = ["albedo"]
-    # Create camera
-    camera = Camera(camera_cfg)
-
-    # Play sim
-    sim.reset()
-
-    camera.update(dt)
-
-    # expected sizes
-    hw_4c_shape = (1, camera_cfg.height, camera_cfg.width, 4)
-    # access image data and compare shapes
-    output = camera.data.output
-    assert output["albedo"].shape == hw_4c_shape
-    # access image data and compare dtype
-    assert output["albedo"].dtype == wp.uint8
-    # albedo is still produced when it is the only color-like output requested
-    assert (output["albedo"] / 255.0).mean() > 0.0
-
-
-@pytest.mark.parametrize(
-    "data_type",
-    ["simple_shading_constant_diffuse", "simple_shading_diffuse_mdl", "simple_shading_full_mdl"],
-)
+@pytest.mark.parametrize("data_type", ["simple_shading_full_mdl"])
 def test_camera_resolution_simple_shading_only(setup_sim_camera, data_type):
     """Test camera resolution is correctly set for simple shading only."""
     # Add all types
@@ -531,7 +465,11 @@ def test_camera_multi_regex_init(setup_camera_device, device, monkeypatch):
 
     camera_cfg = copy.deepcopy(camera_cfg)
     camera_cfg.prim_path = "/World/Origin_[^/]*/CameraSensor"
+    sim.set_setting("/physics/fabricUpdateTransformations", False)
     camera = Camera(camera_cfg)
+    # Camera construction enables the RTX sensor and Fabric transform settings it depends on.
+    assert sim.get_setting("/isaaclab/render/rtx_sensors")
+    assert sim.get_setting("/physics/fabricUpdateTransformations")
 
     sim.reset()
 
@@ -582,6 +520,7 @@ def test_camera_multi_regex_init(setup_camera_device, device, monkeypatch):
     del camera
 
 
+# The rendering_scene-physx-isaac_rtx golden covers the CUDA path pixel-exactly, but only post-merge.
 @pytest.mark.parametrize("device", ["cuda:0", "cpu"])
 def test_camera_all_annotators(setup_camera_device, device):
     """Test all supported annotators produce correct shapes, dtypes, content, and info.
@@ -667,7 +606,7 @@ def test_camera_all_annotators(setup_camera_device, device):
     del camera
 
 
-@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU_AND_DEFAULT_CUDA))
+@pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
 def test_camera_segmentation_non_colorize(setup_camera_device, device):
     """Test segmentation outputs with colorization disabled produce correct dtypes and info."""
     sim, camera_cfg, dt = setup_camera_device

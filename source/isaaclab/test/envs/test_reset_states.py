@@ -72,20 +72,16 @@ def test_empty_buffers_and_repeated_default_states() -> None:
         ResetStateBuffer({"pose": torch.zeros(2, 7)}, num_states=3)
 
 
-@pytest.mark.parametrize(
-    ("states", "message"),
-    [
+def test_buffer_rejects_malformed_trees() -> None:
+    """Invalid state trees are rejected at construction, malformed outputs before anything is written."""
+    for states, message in (
         ({"pose": torch.tensor(1.0)}, "leading row dimension"),
         ({"pose": "invalid"}, "leading row dimension"),
         ({"pose": torch.zeros(3, 7), "joint": {"position": torch.zeros(2, 4)}}, "share a leading row dimension"),
-    ],
-)
-def test_buffer_rejects_invalid_array_trees(states, message) -> None:
-    with pytest.raises(ValueError, match=message):
-        ResetStateBuffer(states)
+    ):
+        with pytest.raises(ValueError, match=message):
+            ResetStateBuffer(states)
 
-
-def test_buffer_rejects_malformed_output_before_writing() -> None:
     buffer = ResetStateBuffer({"first": torch.tensor([1, 2]), "nested": {"second": torch.tensor([3, 4])}})
     out = {"first": torch.tensor([-1]), "nested": None}
     with pytest.raises(ValueError, match="out must match the stored state tree"):

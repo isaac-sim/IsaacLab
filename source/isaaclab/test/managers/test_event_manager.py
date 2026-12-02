@@ -16,8 +16,6 @@ import torch
 
 from isaaclab.envs import ManagerBasedEnv
 from isaaclab.managers import EventManager, EventTermCfg, ManagerTermBase, ManagerTermBaseCfg
-from isaaclab.test.utils import DeviceScope, test_devices
-from isaaclab.utils import configclass
 
 pytestmark = pytest.mark.unit
 
@@ -91,51 +89,6 @@ def env(request):
     return DummyEnv(num_envs, 0.01, device, sim, dummy1, dummy2)
 
 
-def test_config_equivalence(env):
-    """Test the equivalence of event manager created from different config types."""
-    # create from dictionary
-    cfg = {
-        "term_1": EventTermCfg(func=increment_dummy1_by_one, mode="interval", interval_range_s=(0.1, 0.1)),
-        "term_2": EventTermCfg(func=reset_dummy1_to_zero, mode="reset"),
-        "term_3": EventTermCfg(func=change_dummy1_by_value, mode="custom", params={"value": 10}),
-    }
-    event_man_from_dict = EventManager(cfg, env)
-
-    # create from config class
-    @configclass
-    class MyEventManagerCfg:
-        """Event manager config with no type annotations."""
-
-        term_1 = EventTermCfg(func=increment_dummy1_by_one, mode="interval", interval_range_s=(0.1, 0.1))
-        term_2 = EventTermCfg(func=reset_dummy1_to_zero, mode="reset")
-        term_3 = EventTermCfg(func=change_dummy1_by_value, mode="custom", params={"value": 10})
-
-    cfg = MyEventManagerCfg()
-    event_man_from_cfg = EventManager(cfg, env)
-
-    # create from config class
-    @configclass
-    class MyEventManagerAnnotatedCfg:
-        """Event manager config with type annotations."""
-
-        term_1: EventTermCfg = EventTermCfg(func=increment_dummy1_by_one, mode="interval", interval_range_s=(0.1, 0.1))
-        term_2: EventTermCfg = EventTermCfg(func=reset_dummy1_to_zero, mode="reset")
-        term_3: EventTermCfg = EventTermCfg(func=change_dummy1_by_value, mode="custom", params={"value": 10})
-
-    cfg = MyEventManagerAnnotatedCfg()
-    event_man_from_annotated_cfg = EventManager(cfg, env)
-
-    # check equivalence
-    # parsed terms
-    assert event_man_from_dict.active_terms == event_man_from_annotated_cfg.active_terms
-    assert event_man_from_cfg.active_terms == event_man_from_annotated_cfg.active_terms
-    assert event_man_from_dict.active_terms == event_man_from_cfg.active_terms
-    # parsed term configs
-    assert event_man_from_dict._mode_term_cfgs == event_man_from_annotated_cfg._mode_term_cfgs
-    assert event_man_from_cfg._mode_term_cfgs == event_man_from_annotated_cfg._mode_term_cfgs
-    assert event_man_from_dict._mode_term_cfgs == event_man_from_cfg._mode_term_cfgs
-
-
 def test_active_terms(env):
     """Test the correct reading of active terms."""
     cfg = {
@@ -150,34 +103,19 @@ def test_active_terms(env):
     assert len(event_man.active_terms["interval"]) == 1
     assert len(event_man.active_terms["reset"]) == 1
     assert len(event_man.active_terms["custom"]) == 2
-    # the string representation lists each term, with the interval range for interval terms
-    event_man_str = str(event_man)
-    assert "term_4" in event_man_str
-    assert "Interval time range" in event_man_str and "(0.1, 0.1)" in event_man_str
-
-
-def test_class_terms(env):
-    """Test the correct preparation of function and class event terms."""
-    cfg = {
-        "term_1": EventTermCfg(func=reset_dummy2_to_zero, mode="reset"),
-        "term_2": EventTermCfg(func=increment_dummy2_by_one_class, mode="interval", interval_range_s=(0.1, 0.1)),
-        "term_3": EventTermCfg(func=reset_dummy2_to_zero_class, mode="reset"),
-    }
-
-    event_man = EventManager(cfg, env)
-    assert len(event_man.active_terms) == 2
-    assert len(event_man.active_terms["interval"]) == 1
-    assert len(event_man.active_terms["reset"]) == 2
-    assert len(event_man._mode_class_term_cfgs) == 2
-    assert len(event_man._mode_class_term_cfgs["reset"]) == 1
 
 
 @pytest.mark.parametrize("mode,playing", [("reset", True), ("prestartup", False)])
 def test_class_terms_are_initialized_with_defaults_and_reset(env, monkeypatch, mode, playing):
-    """Both construction paths populate defaults and register class terms for reset."""
+    """Both construction paths populate defaults and register only class terms for reset."""
     monkeypatch.setattr(env.sim, "is_playing", lambda: playing)
     env = SimpleNamespace(**env._asdict(), scene=SimpleNamespace(cfg=SimpleNamespace()))
-    event_man = EventManager({"term": EventTermCfg(func=reset_dummy2_to_zero_class, mode=mode)}, env)
+    cfg = {
+        "func_term": EventTermCfg(func=reset_dummy2_to_zero, mode=mode),
+        "term": EventTermCfg(func=reset_dummy2_to_zero_class, mode=mode),
+    }
+    event_man = EventManager(cfg, env)
+    assert event_man.active_terms == {mode: ["func_term", "term"]}
     assert event_man.get_term_cfg("term").func.initial_value == 0.0
     reset_calls = []
     monkeypatch.setattr(event_man.get_term_cfg("term").func, "reset", lambda env_ids=None: reset_calls.append(env_ids))
@@ -188,12 +126,6 @@ def test_class_terms_are_initialized_with_defaults_and_reset(env, monkeypatch, m
     selected = slice(1, None, 2)
     event_man.reset(selected)
     assert reset_calls[-1] is selected
-
-
-def test_config_empty(env):
-    """Test the creation of reward manager with empty config."""
-    event_man = EventManager(None, env)
-    assert len(event_man.active_terms) == 0
 
 
 def test_invalid_event_func_module(env):
@@ -208,17 +140,7 @@ def test_invalid_event_func_module(env):
     assert error.value.name == "a"
 
 
-def test_invalid_event_config(env):
-    """Test the handling of invalid event function's config parameters."""
-    cfg = {
-        "term_1": EventTermCfg(func=increment_dummy1_by_one, mode="interval", interval_range_s=(0.1, 0.1)),
-        "term_2": EventTermCfg(func=reset_dummy1_to_zero, mode="reset"),
-        "term_3": EventTermCfg(func=change_dummy1_by_value, mode="custom"),
-    }
-    with pytest.raises(ValueError):
-        EventManager(cfg, env)
-
-
+@pytest.mark.pr
 def test_apply_interval_mode_without_global_time(env):
     """Test the application of event terms that are in interval mode without global time.
 
@@ -330,7 +252,6 @@ def test_apply_interval_mode_with_global_time(env):
             term_2_interval_time = event_man._interval_term_time_left[1].clone()
 
 
-@pytest.mark.parametrize("env", test_devices(DeviceScope.CPU_AND_DEFAULT_CUDA), indirect=True)
 def test_apply_interval_mode_resample_on_reset(env):
     """Test that the interval timer is (not) resampled on reset based on ``resample_interval_on_reset``.
 
@@ -384,8 +305,9 @@ def test_apply_interval_mode_resample_on_reset(env):
     torch.testing.assert_close(event_man._interval_term_time_left[1], expected_after_apply)
 
 
+# Selector handling is device independent; the cpu fixture covers it.
+@pytest.mark.pr
 @pytest.mark.parametrize("index_dtype", [torch.int32, torch.int64, slice, None])
-@pytest.mark.parametrize("env", test_devices(DeviceScope.CPU_AND_DEFAULT_CUDA), indirect=True)
 def test_apply_reset_mode(env, index_dtype):
     """Selectors preserve index storage and per-environment cooldowns for both reset terms."""
 

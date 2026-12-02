@@ -9,3 +9,4 @@
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["test"]
+markers = ["pr: PR-gate tier (registered here because this directory is its own pytest rootdir)"]

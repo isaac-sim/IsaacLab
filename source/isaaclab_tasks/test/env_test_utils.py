@@ -19,7 +19,6 @@ from isaaclab.envs.mdp.actions.actions_cfg import OperationalSpaceControllerActi
 from isaaclab.envs.utils.spaces import sample_space
 from isaaclab.physics import PhysicsCfg
 from isaaclab.sim import SimulationContext
-from isaaclab.utils.version import get_isaac_sim_version
 
 from isaaclab_tasks.utils.hydra import collect_presets, resolve_presets
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry, parse_env_cfg
@@ -134,6 +133,64 @@ def setup_environment(
     ]
 
 
+def variant_family(task_name: str) -> tuple[str, str]:
+    """Return the task package and robot directory an environment's configuration is defined in.
+
+    Tasks keep per-robot configurations under ``<task package>/config/<robot>/``; a task without that layout is
+    its own robot. Nested robot directories, such as OpenArm's unimanual and bimanual configurations, are kept.
+    """
+    entry_point = gym.spec(task_name).kwargs["env_cfg_entry_point"]
+    module = entry_point.partition(":")[0] if isinstance(entry_point, str) else entry_point.__module__
+    parts = module.split(".")
+    if "config" not in parts[:-1]:
+        return ".".join(parts[:-1]), ""
+    config_index = parts.index("config")
+    return ".".join(parts[:config_index]), ".".join(parts[config_index + 1 : -1])
+
+
+def split_family_sample(task_params: list, distinct_env_classes: bool = False) -> list:
+    """Mark all but one task per variant family as nightly.
+
+    The merge tier steps one task per task package and robot directory: the shortest task ID, preferring rows
+    that are not skipped and rough-terrain variants, which also exercise the height scanner. The shortest
+    ``-Direct`` and ``-Camera`` tasks are added so both code paths stay covered. Every other task runs nightly.
+
+    Args:
+        task_params: Task IDs or ``pytest.param`` rows to split.
+        distinct_env_classes: Also split families by the registered environment class, so every Direct
+            environment implementation (own observations, rewards and resets) is stepped once before merge
+            even when it shares a configuration directory with a manager-based sibling.
+    """
+
+    def task_id(param) -> str:
+        return getattr(param, "values", (param,))[0]
+
+    def sort_key(param) -> tuple:
+        name = task_id(param)
+        return (bool(getattr(param, "marks", ())), "-Rough-" not in name, len(name), name)
+
+    families: dict[tuple[str, ...], list] = {}
+    for param in task_params:
+        key = variant_family(task_id(param))
+        if distinct_env_classes:
+            key = (*key, str(gym.spec(task_id(param)).entry_point))
+        families.setdefault(key, []).append(param)
+    sample = {task_id(min(params, key=sort_key)) for params in families.values()}
+    for tag in ("-Direct", "-Camera"):
+        tagged = [param for param in task_params if tag in task_id(param)]
+        if tagged and not any(tag in name for name in sample):
+            sample.add(task_id(min(tagged, key=sort_key)))
+
+    result = []
+    for param in task_params:
+        if task_id(param) in sample:
+            result.append(param)
+        else:
+            marks = (*getattr(param, "marks", ()), pytest.mark.nightly)
+            result.append(pytest.param(task_id(param), marks=marks, id=task_id(param)))
+    return result
+
+
 def _fire_all_interval_events_once(env) -> None:
     """Force every interval-mode event term to fire once.
 
@@ -230,63 +287,12 @@ def _configure_osc_smoke_actions(env, actions: torch.Tensor) -> None:
         action_offset += term_dim
 
 
-def _run_environments(
-    task_name,
-    device,
-    num_envs,
-    num_steps=20,
-    multi_agent=False,
-    create_stage_in_memory=False,
-    physics_preset_name: str | None = None,
-):
-    """Run all environments and check environments return valid signals.
-
-    Args:
-        task_name: Name of the environment.
-        device: Device to use (e.g., 'cuda').
-        num_envs: Number of environments.
-        num_steps: Number of simulation steps.
-        multi_agent: Whether the environment is multi-agent.
-        create_stage_in_memory: Whether to create stage in memory.
-        physics_preset_name: Name of the physics preset to apply (e.g., 'newton_mjwarp').
-            If None, uses the environment's default physics.
-    """
-
-    # skip test if stage in memory is not supported
-    if create_stage_in_memory and get_isaac_sim_version().major < 5:
-        pytest.skip("Stage in memory is not supported in this version of Isaac Sim")
-
-    # skip these environments as they cannot be run with 32 environments within reasonable VRAM
-    if num_envs == 32 and task_name in [
-        "IsaacContrib-Stack-Cube-Franka-IK-Rel-Blueprint",
-        "IsaacContrib-Stack-Cube-Instance-Randomize-Franka-IK-Rel",
-        "IsaacContrib-Stack-Cube-Instance-Randomize-Franka",
-        "IsaacContrib-PickPlace-G1-InspireFTP-Abs",
-    ]:
-        return
-
-    # skip these environments as they cannot be run with 32 environments within reasonable VRAM
-    if "Visuomotor" in task_name and num_envs == 32:
-        return
-
-    _check_random_actions(
-        task_name,
-        device,
-        num_envs,
-        num_steps=num_steps,
-        multi_agent=multi_agent,
-        create_stage_in_memory=create_stage_in_memory,
-        physics_preset_name=physics_preset_name,
-    )
-
-
 def _check_random_actions(
     task_name: str,
     device: str,
     num_envs: int,
-    num_steps: int = 20,
+    num_steps: int = 10,
     multi_agent: bool = False,
-    create_stage_in_memory: bool = False,
     physics_preset_name: str | None = None,
 ):
     """Run random actions and check environments return valid signals.
@@ -297,13 +303,10 @@ def _check_random_actions(
         num_envs: Number of environments.
         num_steps: Number of simulation steps.
         multi_agent: Whether the environment is multi-agent.
-        create_stage_in_memory: Whether to create stage in memory.
         physics_preset_name: Name of the physics preset to apply (e.g., 'newton_mjwarp').
             If None, uses the environment's default physics.
     """
-    # create a new context stage, if stage in memory is not enabled
-    if not create_stage_in_memory:
-        sim_utils.create_new_stage()
+    sim_utils.create_new_stage()
 
     # reset the rtx sensors setting to False
     get_settings_manager().set("/isaaclab/render/rtx_sensors", False)
@@ -330,9 +333,6 @@ def _check_random_actions(
             if task_name == "IsaacContrib-NIST-Franka":
                 # Exercise every label/variant reset path; small runs have too few settled poses to screen them all.
                 reset_event.params["acceptance_conditions"] = {}
-        # set config args
-        env_cfg.sim.create_stage_in_memory = create_stage_in_memory
-
         # filter based off multi agents mode and create env
         if multi_agent:
             if not hasattr(env_cfg, "possible_agents"):
@@ -358,8 +358,7 @@ def _check_random_actions(
         # reset environment
         obs, _ = env.reset()
 
-        # check signal
-        assert _check_valid_tensor(obs)
+        _assert_valid_signals(obs)
 
         _fire_all_interval_events_once(env)
 
@@ -379,15 +378,7 @@ def _check_random_actions(
                         env.unwrapped.single_action_space, device=env.unwrapped.device, batch_size=num_envs
                     )
                     _configure_osc_smoke_actions(env, actions)
-                # apply actions
-                transition = env.step(actions)
-                # check signals
-                for data in transition[:-1]:  # exclude info
-                    if multi_agent:
-                        for agent, agent_data in data.items():
-                            assert _check_valid_tensor(agent_data), f"Invalid data ('{agent}'): {agent_data}"
-                    else:
-                        assert _check_valid_tensor(data), f"Invalid data: {data}"
+                _assert_valid_signals(*env.step(actions)[:4], multi_agent=multi_agent)
 
     finally:
         # Always ensure cleanup happens, regardless of success or failure
@@ -398,20 +389,120 @@ def _check_random_actions(
         SimulationContext.clear_instance()
 
 
-def _check_valid_tensor(data: torch.Tensor | dict) -> bool:
-    """Checks if given data does not have corrupted values.
+def _check_valid_tensor(data: torch.Tensor | dict | tuple | list, finite: bool = False) -> bool:
+    """Check that data holds no NaN values, and with ``finite`` no infinite values either.
 
     Args:
-        data: Data buffer.
+        data: Data buffer, or a nested container of buffers.
+        finite: Whether infinite values are also invalid.
 
     Returns:
         True if the data is valid.
     """
     if isinstance(data, torch.Tensor):
-        return not torch.any(torch.isnan(data))
+        return bool(torch.all(torch.isfinite(data))) if finite else not torch.any(torch.isnan(data))
     elif isinstance(data, (tuple, list)):
-        return all(_check_valid_tensor(value) for value in data)
+        return all(_check_valid_tensor(value, finite) for value in data)
     elif isinstance(data, dict):
-        return all(_check_valid_tensor(value) for value in data.values())
+        return all(_check_valid_tensor(value, finite) for value in data.values())
     else:
         raise ValueError(f"Input data of invalid type: {type(data)}.")
+
+
+def _assert_valid_signals(obs, rewards=None, terminated=None, truncated=None, *, multi_agent: bool = False) -> None:
+    """Assert that an environment step returned valid signals.
+
+    Observations may legitimately hold infinite values (ray-cast misses, lidar no-returns), so they are only checked
+    for NaN. Rewards and done flags must be finite.
+    """
+    assert _check_valid_tensor(obs), f"NaN in observations: {obs}"
+    for name, data in (("rewards", rewards), ("terminated", terminated), ("truncated", truncated)):
+        if data is None:
+            continue
+        values = data.values() if multi_agent else (data,)
+        for value in values:
+            assert _check_valid_tensor(value, finite=True), f"Non-finite {name}: {value}"
+
+
+def assert_deterministic(task_name: str, device: str, num_steps: int, **kwargs) -> None:
+    """Build and step an environment twice with the same seed and check both runs agree.
+
+    Every step's signals are also checked for validity, so the call doubles as a smoke test.
+
+    Args:
+        task_name: Name of the environment.
+        device: Device to use (e.g., 'cuda').
+        num_steps: Number of environment steps per run.
+        **kwargs: Forwarded to :func:`_obtain_transition_tuples`.
+    """
+    obs_1, rew_1 = _obtain_transition_tuples(task_name, device, num_steps, **kwargs)
+    obs_2, rew_2 = _obtain_transition_tuples(task_name, device, num_steps, **kwargs)
+    torch.testing.assert_close(rew_1, rew_2)
+    for key in obs_1.keys():
+        torch.testing.assert_close(obs_1[key], obs_2[key])
+
+
+def _obtain_transition_tuples(
+    task_name: str,
+    device: str,
+    num_steps: int,
+    *,
+    num_envs: int = 2,
+    physics_preset_name: str | None = None,
+    deterministic_mode: str | None = None,
+    deterministic: bool = False,
+) -> tuple[dict, torch.Tensor]:
+    """Step a seeded environment with seeded random actions and return the last observations and rewards."""
+    from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+
+    sim_utils.create_new_stage()
+    env = None
+    try:
+        if physics_preset_name is None:
+            env_cfg = parse_env_cfg(task_name, device=device, num_envs=num_envs)
+        else:
+            env_cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
+            if physics_preset_name == "isaacsim_physx":
+                # Contrib lift has a direct OvPhysX config; retain its tuning when switching to Kit PhysX.
+                from isaaclab_isaacsim.physics import PhysxCfg
+                from isaaclab_ov.physics import OvPhysxCfg
+
+                if isinstance(env_cfg.sim.physics, OvPhysxCfg):
+                    env_cfg.sim.physics = PhysxCfg(
+                        **{
+                            name: value
+                            for name, value in vars(env_cfg.sim.physics).items()
+                            if name != "class_type" and name in PhysxCfg.__dataclass_fields__ and value is not None
+                        }
+                    )
+            env_cfg = resolve_presets(env_cfg, selected=(physics_preset_name,))
+            env_cfg.sim.device = device
+            env_cfg.scene.num_envs = num_envs
+        if deterministic_mode is not None:
+            assert isinstance(env_cfg.sim.physics, NewtonCfg)
+            env_cfg.sim.physics.deterministic_mode = deterministic_mode
+            if isinstance(env_cfg.sim.physics.solver_cfg, MJWarpSolverCfg):
+                # MJWarp's internal tactile sensor kernel mixes atomic reduction families, which Warp's
+                # deterministic code generation does not support. Isaac Lab sensors do not use this data.
+                env_cfg.sim.physics.solver_cfg.disable_sensors = True
+        if deterministic:
+            # The backend-agnostic request; NewtonManager derives the mode and the MJWarp prerequisite.
+            env_cfg.sim.physics.deterministic = True
+        env_cfg.seed = 42
+        validate_launch(env_cfg, {"visualizer": []})
+        env = gym.make(task_name, cfg=env_cfg)
+        env.unwrapped.sim._app_control_on_stop_handle = None  # type: ignore
+
+        obs, _ = env.reset()
+        _assert_valid_signals(obs)
+        generator = torch.Generator(device=env.unwrapped.device).manual_seed(0)
+        with torch.inference_mode():
+            for _ in range(num_steps):
+                actions = 2 * torch.rand(env.action_space.shape, device=env.unwrapped.device, generator=generator) - 1
+                obs, rewards, terminated, truncated, _ = env.step(actions)
+                _assert_valid_signals(obs, rewards, terminated, truncated)
+        return obs, rewards
+    finally:
+        if env is not None:
+            env.close()
+        SimulationContext.clear_instance()

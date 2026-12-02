@@ -15,6 +15,10 @@ import threading
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock
 
+# Registering launcher arguments imports ``isaacsim``, whose bootstrap exits once anything has loaded the pip
+# ``omni`` namespace first -- as importing the teleop device does. Entry points parse arguments before that
+# import; load the launcher up front so these tests hold that order whichever runs first.
+import isaaclab_isaacsim.app.kit_launcher  # noqa: F401
 import pytest
 
 
@@ -837,6 +841,7 @@ def test_required_hand_data_is_counted_before_the_batch_and_replayed_synchronous
     ("arguments", "message"),
     [
         (["--ovxr_camera_feed", "robot_pov_cam"], "--ovxr_camera_feed requires --ovxr"),
+        (["--ovxr_desktop_mirror"], "--ovxr_desktop_mirror requires --ovxr"),
         (["--ovxr", "--ovxr_camera_feed_fps", "0"], "--ovxr_camera_feed_fps must be finite and positive"),
         (["--ovxr", "--ovxr_camera_feed", "robot_pov_cam", "presets=rgb"], "takes camera names, not overrides"),
         (

@@ -16,6 +16,9 @@ from isaaclab.benchmark import dispatch
 from isaaclab.benchmark.entrypoints import multigpu
 from isaaclab.cli.multigpu import build_launch_command, parse_launcher_args
 
+# Benchmark tests run in the nightly tier.
+pytestmark = pytest.mark.nightly
+
 
 @pytest.fixture(autouse=True)
 def two_visible_gpus(monkeypatch: pytest.MonkeyPatch):
@@ -89,20 +92,7 @@ def test_dry_run_prints_a_shell_parsable_command(capsys: pytest.CaptureFixture[s
     assert "--foo=/bar --baz=1" in tokens
 
 
-def test_underscore_workflow_dispatches_to_multigpu_launcher(monkeypatch: pytest.MonkeyPatch):
-    """The canonical underscore suffix selects the requested multi-GPU workflow."""
-    received: list[tuple[str, list[str]]] = []
-    monkeypatch.setattr(
-        multigpu,
-        "run_multigpu_benchmark_cli",
-        lambda workflow, argv: received.append((workflow, argv)) or 0,
-    )
-
-    assert dispatch.run_benchmark_cli(["runtime_multigpu", "--task", "X"]) == 0
-    assert received == [("runtime", ["--task", "X"])]
-
-
-def test_hyphenated_workflow_warns_and_dispatches(monkeypatch: pytest.MonkeyPatch):
+def test_multigpu_workflow_suffixes_dispatch_to_the_launcher(monkeypatch: pytest.MonkeyPatch):
     """The former hyphen suffix remains available as a deprecated compatibility alias."""
     received: list[tuple[str, list[str]]] = []
     monkeypatch.setattr(
@@ -114,3 +104,6 @@ def test_hyphenated_workflow_warns_and_dispatches(monkeypatch: pytest.MonkeyPatc
     with pytest.warns(FutureWarning, match="'runtime-multigpu' is deprecated. Use 'runtime_multigpu' instead."):
         assert dispatch.run_benchmark_cli(["runtime-multigpu", "--task", "X"]) == 0
     assert received == [("runtime", ["--task", "X"])]
+    # The canonical underscore suffix selects the same workflow.
+    assert dispatch.run_benchmark_cli(["runtime_multigpu", "--task", "X"]) == 0
+    assert received == [("runtime", ["--task", "X"])] * 2

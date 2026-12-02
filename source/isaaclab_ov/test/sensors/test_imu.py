@@ -196,63 +196,6 @@ _DEVICES = ["cpu", "cuda:0"]
 
 
 @pytest.mark.parametrize("device", _DEVICES)
-def test_constant_velocity(sim_ctx, device):
-    """Test the IMU sensor with a constant velocity.
-
-    Expected behavior is that the linear acceleration is approximately the
-    same at every time step: in each step we set the same velocity, so the
-    finite-difference derivative settles to zero (plus the gravity bias).
-    """
-    _spawn_envs(NUM_ENVS)
-    balls = _spawn_balls(NUM_ENVS)
-    cubes = _spawn_cubes(NUM_ENVS)
-    imu_ball = _make_imu("/World/env_[^/]+/ball")
-    imu_cube = _make_imu("/World/env_[^/]+/cube")
-    sim_ctx.reset()
-
-    prev_lin_acc_ball = torch.zeros((NUM_ENVS, 3), dtype=torch.float32, device=device)
-    prev_lin_acc_cube = torch.zeros((NUM_ENVS, 3), dtype=torch.float32, device=device)
-
-    for idx in range(200):
-        # set velocity
-        velocity = torch.tensor([[1.0, 0.0, 0.0, 0.0, 0.0, 0.0]], dtype=torch.float32, device=device).repeat(
-            NUM_ENVS, 1
-        )
-        balls.write_root_velocity_to_sim(velocity)
-        cubes.write_root_velocity_to_sim(velocity)
-        # write data to sim
-        balls.write_data_to_sim()
-        cubes.write_data_to_sim()
-        # perform step
-        sim_ctx.step()
-        # read data from sim
-        dt = sim_ctx.get_physics_dt()
-        balls.update(dt)
-        cubes.update(dt)
-        imu_ball.update(dt, force_recompute=True)
-        imu_cube.update(dt, force_recompute=True)
-
-        if idx > 1:
-            # check the imu accelerations
-            torch.testing.assert_close(
-                imu_ball.data.lin_acc_b.torch,
-                prev_lin_acc_ball,
-                rtol=1e-3,
-                atol=1e-3,
-            )
-            torch.testing.assert_close(
-                imu_cube.data.lin_acc_b.torch,
-                prev_lin_acc_cube,
-                rtol=1e-3,
-                atol=1e-3,
-            )
-
-        # update previous values
-        prev_lin_acc_ball = imu_ball.data.lin_acc_b.torch.clone()
-        prev_lin_acc_cube = imu_cube.data.lin_acc_b.torch.clone()
-
-
-@pytest.mark.parametrize("device", _DEVICES)
 def test_constant_acceleration(sim_ctx, device):
     """A constant applied force yields the solver acceleration F/m.
 
@@ -318,17 +261,21 @@ def test_constant_acceleration(sim_ctx, device):
 # ===========================================================================
 
 
-@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("device", [pytest.param("cpu", marks=pytest.mark.nightly), "cuda:0"])
 def test_offset_calculation(sim_ctx, device):
-    """Test offset configuration argument.
+    """Test offset configuration argument, and constant-velocity readings of rigid bodies.
 
     Two IMUs on the anymal-C robot — one at ``base`` with a configured offset
     matching the location of ``imu_link``, and one directly at ``imu_link``
     (a non-physics child of the ``base`` rigid body) — should resolve the same
-    offset and produce identical readings.
+    offset and produce identical readings. In the same steps, a ball and a cube driven at a
+    constant velocity must report a constant linear acceleration.
     """
     _spawn_envs(NUM_ENVS)
     robot = _spawn_anymal(NUM_ENVS)
+    rigid_bodies = (_spawn_balls(NUM_ENVS), _spawn_cubes(NUM_ENVS))
+    rigid_imus = (_make_imu("/World/env_[^/]+/ball"), _make_imu("/World/env_[^/]+/cube"))
+    prev_rigid_lin_acc = [None, None]
     imu_robot_imu_link = _make_imu("/World/env_[^/]+/robot/base/imu_link")
     imu_robot_base = _make_imu(
         "/World/env_[^/]+/robot/base",
@@ -349,6 +296,7 @@ def test_offset_calculation(sim_ctx, device):
 
     dt = sim_ctx.get_physics_dt()
 
+    constant_velocity = torch.tensor([[1.0, 0.0, 0.0, 0.0, 0.0, 0.0]], device=device).repeat(NUM_ENVS, 1)
     for idx in range(500):
         # apply increasing root velocity
         velocity = torch.tensor([[0.05, 0.0, 0.0, 0.0, 0.0, 0.0]], dtype=torch.float32, device=device).repeat(
@@ -356,10 +304,20 @@ def test_offset_calculation(sim_ctx, device):
         ) * (idx + 1)
         robot.write_root_velocity_to_sim(velocity)
         robot.write_data_to_sim()
+        for body in rigid_bodies:
+            body.write_root_velocity_to_sim(constant_velocity)
+            body.write_data_to_sim()
         sim_ctx.step()
         robot.update(dt)
         imu_robot_imu_link.update(dt, force_recompute=True)
         imu_robot_base.update(dt, force_recompute=True)
+        for i, (body, imu) in enumerate(zip(rigid_bodies, rigid_imus)):
+            body.update(dt)
+            imu.update(dt, force_recompute=True)
+            # the finite-difference acceleration settles once the velocity is held constant
+            if idx > 1:
+                torch.testing.assert_close(imu.data.lin_acc_b.torch, prev_rigid_lin_acc[i], rtol=1e-3, atol=1e-3)
+            prev_rigid_lin_acc[i] = imu.data.lin_acc_b.torch.clone()
 
         # skip first step where initial velocity is zero
         if idx < 1:
@@ -439,7 +397,8 @@ def test_reset(sim_ctx, device):
     torch.testing.assert_close(lin_acc_after, torch.zeros_like(lin_acc_after))
 
 
-@pytest.mark.parametrize("device", _DEVICES)
+# The CPU host-buffer path of the #4970 stale-data regression runs nightly.
+@pytest.mark.parametrize("device", [pytest.param("cpu", marks=pytest.mark.nightly), "cuda:0"])
 def test_no_stale_data_after_scene_reset(sim_ctx, device):
     """Test ``scene.reset(env_ids)`` does not expose stale native velocity through ``imu.data``."""
     scene_cfg = _StaleResetSceneCfg(num_envs=1, env_spacing=2.0, lazy_sensor_update=False)

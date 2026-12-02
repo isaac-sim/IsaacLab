@@ -545,7 +545,7 @@ cuRobo Planner (GPU, collision-aware)
 
   * ``source/isaaclab_mimic/test/test_curobo_planner_cube_stack.py``
   * ``source/isaaclab_mimic/test/test_curobo_planner_franka.py``
-  * ``source/isaaclab_mimic/test/test_generate_dataset_skillgen.py``
+  * ``source/isaaclab_mimic/test/test_generate_dataset_skillgen.py`` (nightly)
 
 .. list-table::
    :widths: 50 50

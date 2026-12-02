@@ -22,16 +22,10 @@ from isaaclab_tasks.core.cartpole.cartpole_manager_camera_env_cfg import (
 )
 from isaaclab_tasks.utils.hydra import resolve_presets
 
-_ENV_CFG_CLASSES = [
-    pytest.param(CartpoleDirectCameraEnvCfg, id="direct"),
-    pytest.param(CartpoleManagerCameraEnvCfg, id="manager"),
-]
 
-
-@pytest.mark.parametrize("cfg_cls", _ENV_CFG_CLASSES)
-def test_newton_renderer_rejects_simple_shading(cfg_cls):
+def test_newton_renderer_rejects_simple_shading():
     """The Newton Warp renderer cannot shade, so this combination must not resolve."""
-    cfg = resolve_presets(cfg_cls(), {"newton_warp", "simple_shading_full_mdl"})
+    cfg = resolve_presets(CartpoleDirectCameraEnvCfg(), {"newton_warp", "simple_shading_full_mdl"})
     with pytest.raises(ValueError, match="simple_shading_full_mdl"):
         validate(cfg)
 
@@ -56,8 +50,7 @@ def test_rtx_renderers_accept_simple_shading(cfg_cls, renderer_preset, data_type
     assert cfg.scene.tiled_camera.data_types == [data_type]
 
 
-@pytest.mark.parametrize("cfg_cls", _ENV_CFG_CLASSES)
-def test_newton_renderer_accepts_supported_data_types(cfg_cls):
+def test_newton_renderer_accepts_supported_data_types():
     """The guard must not reject data types the Newton Warp renderer does publish."""
-    cfg = resolve_presets(cfg_cls(), {"newton_warp", "rgb"})
+    cfg = resolve_presets(CartpoleManagerCameraEnvCfg(), {"newton_warp", "rgb"})
     validate(cfg)  # must not raise

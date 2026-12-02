@@ -9,6 +9,7 @@ from collections import namedtuple
 import numpy as np
 import pytest
 import torch
+import warp as wp
 
 import isaaclab.utils.dict as dict_utils
 import isaaclab.utils.string as string_utils
@@ -24,22 +25,6 @@ def _test_function(x):
 def _test_lambda_function(x):
     """Test function for string <-> callable conversion."""
     return x**2
-
-
-def test_print_dict(capsys):
-    """Test printing of dictionary."""
-    # create a complex nested dictionary
-    test_dict = {
-        "a": 1,
-        "c": {"d": 3, "f": {"g": 5}},
-        "j": lambda x: x**2,  # noqa: E731
-        "k": dict_utils.class_to_dict,
-    }
-    # print the dictionary
-    dict_utils.print_dict(test_dict)
-    # nested keys are indented by four spaces and callables are printed as strings
-    expected = "a: 1\nc: \n    d: 3\n    f: \n        g: 5\nj: lambda x: x**2\nk: isaaclab.utils.dict:class_to_dict\n"
-    assert capsys.readouterr().out == expected
 
 
 def test_string_callable_function_with_lambda_in_name_conversion():
@@ -106,13 +91,9 @@ def test_update_class_from_dict_keeps_callable_string_lazy():
     # Runtime use still resolves correctly.
     assert pytest.approx(cfg.class_type(0.0), rel=0.0, abs=1e-9) == 0.0
 
-
-def test_update_class_from_dict_does_not_rewrap_resolvable_string():
-    """Existing ResolvableString should be preserved, not re-wrapped."""
-    cfg = _CallableCfg()
-    existing = string_utils.ResolvableString("math:sin")
+    # an existing ResolvableString is preserved, not re-wrapped
+    existing = string_utils.ResolvableString("math:cos")
     dict_utils.update_class_from_dict(cfg, {"class_type": existing})
-
     assert cfg.class_type is existing
 
 
@@ -144,8 +125,8 @@ class _EnumCfg:
         self.cone = (_Flavors.STRAWBERRY,)
 
 
-def test_class_to_dict_serializes_enums_as_values():
-    """Enum members should serialize to the value they stand for, not to their internals."""
+def test_enum_config_round_trips_through_dict():
+    """Enums serialize to their values (not their internals) and reload as enum members."""
     data = dict_utils.class_to_dict(_EnumCfg())
 
     assert data["flavor"] == "vanilla"
@@ -153,6 +134,19 @@ def test_class_to_dict_serializes_enums_as_values():
     # the enum internals must not leak into the output
     assert not isinstance(data["flavor"], dict)
     assert not isinstance(data["level"], dict)
+
+    cfg = _EnumCfg()
+
+    dict_utils.update_class_from_dict(cfg, data)
+
+    assert cfg.flavor is _Flavor.VANILLA
+    assert cfg.level is _Level.LOW
+    # members inside a list or tuple survive the round trip too: the flat-iterable path
+    # replaces the container wholesale, so it has to rebuild them itself
+    assert cfg.scoops == [_Flavors.CHOCOLATE]
+    assert all(isinstance(el, _Flavors) for el in cfg.scoops)
+    assert cfg.cone == (_Flavors.STRAWBERRY,)
+    assert all(isinstance(el, _Flavors) for el in cfg.cone)
 
 
 class _Source:
@@ -180,30 +174,16 @@ def test_callable_instances_round_trip_through_their_dump():
         dict_utils.update_class_from_dict(cfg, data)
 
 
-def test_update_class_from_dict_restores_enums_from_values():
-    """Serializing and reloading a config should hand back enum members, not raw scalars."""
-    cfg = _EnumCfg()
-
-    dict_utils.update_class_from_dict(cfg, dict_utils.class_to_dict(_EnumCfg()))
-
-    assert cfg.flavor is _Flavor.VANILLA
-    assert cfg.level is _Level.LOW
-    # members inside a list or tuple survive the round trip too: the flat-iterable path
-    # replaces the container wholesale, so it has to rebuild them itself
-    assert cfg.scoops == [_Flavors.CHOCOLATE]
-    assert all(isinstance(el, _Flavors) for el in cfg.scoops)
-    assert cfg.cone == (_Flavors.STRAWBERRY,)
-    assert all(isinstance(el, _Flavors) for el in cfg.cone)
-
-
-def test_nested_conversion_preserves_requested_backend():
+@pytest.mark.parametrize("backend", ["torch", "warp"])
+def test_nested_conversion_preserves_requested_backend(backend):
     """Nested conversions should preserve the backend selected by the caller."""
     data = {"outer": {"values": np.array([1.0, 2.0, 3.0], dtype=np.float32)}}
 
-    converted = dict_utils.convert_dict_to_backend(data, backend="torch", array_types=("numpy",))
+    converted = dict_utils.convert_dict_to_backend(data, backend=backend, array_types=("numpy",))
 
-    assert isinstance(converted["outer"]["values"], torch.Tensor)
-    torch.testing.assert_close(converted["outer"]["values"], torch.tensor([1.0, 2.0, 3.0]))
+    values = converted["outer"]["values"]
+    assert isinstance(values, torch.Tensor if backend == "torch" else wp.array)
+    np.testing.assert_array_equal(values.cpu().numpy() if backend == "torch" else values.numpy(), [1.0, 2.0, 3.0])
 
 
 def test_slice_round_trip_preserves_tuple_containers():

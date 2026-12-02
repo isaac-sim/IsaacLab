@@ -178,7 +178,7 @@ def summarize(samples: list[float]) -> dict:
     }
 
 
-def parse_frames(filename: str, scopes: dict[str, str] | None = None) -> list[dict[str, float]]:
+def parse_frames(filename: str) -> list[dict[str, float]]:
     """Read per-frame scope times [ms] from a run's structured profiling file, in order.
 
     A rendered frame is preceded by however many physics steps the task's decimation implies, so
@@ -187,26 +187,23 @@ def parse_frames(filename: str, scopes: dict[str, str] | None = None) -> list[di
 
     Args:
         filename: Path to the profiling JSON file written by the runtime benchmark.
-        scopes: Report scope name to timer name, defaulting to :data:`PROFILE_SCOPES`. Must contain
-            :data:`FRAME_SCOPE`.
 
     Returns:
-        One ``{scope: time_ms}`` dict per frame, each carrying every key in ``scopes``.
+        One ``{scope: time_ms}`` dict per frame, each carrying every key in :data:`PROFILE_SCOPES`.
 
     Raises:
         TypeError: A timing entry has an invalid type.
         ValueError: The profiling file does not contain valid ordered scope timings.
     """
-    scopes = PROFILE_SCOPES if scopes is None else scopes
     frames: list[dict[str, float]] = []
-    pending = dict.fromkeys(scopes, 0.0)
+    pending = dict.fromkeys(PROFILE_SCOPES, 0.0)
 
     with open(filename) as file:
         payload = json.load(file)
     if not isinstance(payload, dict) or not isinstance(payload.get("timings_ms"), list):
         raise ValueError("Expected a 'timings_ms' list of [scope, elapsed_ms] pairs.")
 
-    scope_names = {timer: name for name, timer in scopes.items()}
+    scope_names = {timer: name for name, timer in PROFILE_SCOPES.items()}
     for timer, elapsed_ms in payload["timings_ms"]:
         if type(elapsed_ms) not in (int, float) or not math.isfinite(elapsed_ms) or elapsed_ms < 0:
             raise ValueError("Expected a finite nonnegative time [ms].")
@@ -214,14 +211,14 @@ def parse_frames(filename: str, scopes: dict[str, str] | None = None) -> list[di
             continue
         if name == FRAME_SCOPE:
             frames.append(pending | {name: elapsed_ms})
-            pending = dict.fromkeys(scopes, 0.0)
+            pending = dict.fromkeys(PROFILE_SCOPES, 0.0)
         else:
             pending[name] += elapsed_ms
 
     return frames
 
 
-def parse_profile(filename: str, num_frames: int, scopes: dict[str, str] | None = None) -> dict | None:
+def parse_profile(filename: str, num_frames: int) -> dict | None:
     """Summarize per-frame times [ms] from a profiling JSON file, one entry per scope.
 
     Every backend is measured the same way: the wall time of :data:`RENDER_SCOPE`, collected once per
@@ -235,14 +232,12 @@ def parse_profile(filename: str, num_frames: int, scopes: dict[str, str] | None 
     Args:
         filename: Path to the profiling JSON file written by the runtime benchmark.
         num_frames: Number of frames to measure, after skipping :data:`FRAME_PADDING` warm-up frames.
-        scopes: Report scope name to timer name, defaulting to :data:`PROFILE_SCOPES`.
 
     Returns:
         The :data:`FRAME_SCOPE` statistics flat, a sub-dict per remaining scope, and a ``total``
         sub-dict summing all of them. ``None`` if the file holds no usable frames.
     """
-    scopes = PROFILE_SCOPES if scopes is None else scopes
-    frames = parse_frames(filename, scopes)
+    frames = parse_frames(filename)
 
     if not frames:
         log(f"No '{RENDER_SCOPE}' timings in {filename}; was ISAACLAB_RENDER_PROFILE set for this run?")
@@ -253,7 +248,7 @@ def parse_profile(filename: str, num_frames: int, scopes: dict[str, str] | None 
         return None
 
     results = {"size": len(out)} | summarize([frame[FRAME_SCOPE] for frame in out])
-    results |= {name: summarize([frame[name] for frame in out]) for name in scopes if name != FRAME_SCOPE}
+    results |= {name: summarize([frame[name] for frame in out]) for name in PROFILE_SCOPES if name != FRAME_SCOPE}
     return results | {"total": summarize([sum(frame.values()) for frame in out])}
 
 

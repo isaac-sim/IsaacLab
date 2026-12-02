@@ -71,11 +71,7 @@ class WarpGraphCache:
         self._results[stage] = result
         return result
 
-    def invalidate(self, stage: str | None = None) -> None:
-        """Drop cached graph(s). If *stage* is ``None``, drop all."""
-        if stage is None:
-            self._graphs.clear()
-            self._results.clear()
-        else:
-            self._graphs.pop(stage, None)
-            self._results.pop(stage, None)
+    def invalidate(self) -> None:
+        """Drop all cached graphs and results."""
+        self._graphs.clear()
+        self._results.clear()

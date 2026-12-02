@@ -213,7 +213,7 @@ def _family_writer(family: str):
     }[family]
 
 
-@pytest.mark.parametrize("family", ["rigid_body", "collision"])
+@pytest.mark.parametrize("family", ["rigid_body", "collision", "mass"])
 def test_family_fragments_create_on_every_matched_prim(family):
     """Creation applies the carrier API to every matched prim lacking it; the expression is trusted."""
     writer, api, fragment, attr, value = _family_writer(family)

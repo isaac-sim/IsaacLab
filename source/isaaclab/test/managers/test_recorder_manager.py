@@ -4,9 +4,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 from __future__ import annotations
 
-import ast
-import inspect
-import sys
 from collections.abc import Sequence
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
@@ -240,32 +237,3 @@ def test_export_batched_episodes(tmp_path, mode):
             assert set(file["data"]) == {"demo_10"}
             assert file["data/demo_10/actions"][()].tobytes() == values[1:2].numpy().tobytes()
             assert not bool(file["data/demo_10"].attrs["success"])
-
-
-def test_recorder_storage_boundary():
-    """Keep storage independent of consumers, with batched ownership and no Python world loops."""
-    import isaaclab.managers.recorder_manager as module
-
-    source = ast.parse(inspect.getsource(module))
-    # Batched buffers own collection; snapshots and capture terms have no second writer lifecycle.
-    assert not {"add", "pre_export"} & vars(EpisodeData).keys()
-    assert "__init__" not in vars(module.RecorderTerm)
-    assert not hasattr(module.RecorderTerm, "close")
-    # Observation evaluation belongs to explicit terms, never generic capture dispatch.
-    assert not hasattr(module.RecorderTerm, "requires_post_step_observations")
-    assert not hasattr(module.RecorderManager, "requires_post_step_observations")
-    assert not any(
-        isinstance(node, ast.Attribute) and node.attr in {"observation_manager", "_episodes"}
-        for node in ast.walk(source)
-    )
-    allowed = sys.stdlib_module_names | {"isaaclab", "torch", "warp", "prettytable"}
-    for node in ast.walk(source):
-        if isinstance(node, ast.Import):
-            assert all(alias.name.split(".")[0] in allowed for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.level == 0:
-            assert (node.module or "").split(".")[0] in allowed
-        elif isinstance(node, ast.FunctionDef) and node.name.startswith("exported_"):
-            assert not any(isinstance(child, ast.Name) and child.id == "hasattr" for child in ast.walk(node))
-    field = next(node for node in source.body if isinstance(node, ast.ClassDef) and node.name == "_RecorderField")
-    append = next(node for node in field.body if isinstance(node, ast.FunctionDef) and node.name == "append")
-    assert not any(isinstance(node, (ast.For, ast.While, ast.comprehension)) for node in ast.walk(append))

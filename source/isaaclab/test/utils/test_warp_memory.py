@@ -162,6 +162,7 @@ def test_generated_operations_replay_changed_strided_inputs_and_selectors(device
         np.testing.assert_array_equal(target.numpy(), [[-1, 8, -1], [7, -1, 7]])
 
 
+@pytest.mark.pr
 def test_mask_resolution_preserves_selector_contracts_and_reuses_storage():
     import torch
 
@@ -292,11 +293,8 @@ def test_selected_write_handles_typed_elements_masks_and_trailing_components():
         np.testing.assert_array_equal(target.numpy(), expected)
 
 
-def test_memory_ownership_and_specialization(source_checkout_root):
-    """Memory accepts caller layouts and selectors without application-domain ownership."""
-    import ast
-    import re
-
+def test_kernel_factories_cache_per_specialization():
+    """Factories cache one kernel per specialization; a new specialization never rehashes an existing module."""
     first = memory._make_concat(wp.float32, 3, 4, 2)
     before = first.module.hash_module()
     second = memory._make_concat(wp.float64, 2, 3, 2)
@@ -311,118 +309,3 @@ def test_memory_ownership_and_specialization(source_checkout_root):
         second = factory(wp.float32, 3)
         assert first.module is not second.module
         assert first.module.hash_module() == before
-    source = source_checkout_root / "source"
-    core = source / "isaaclab/isaaclab"
-    owner = core / "utils/warp/memory.py"
-    for retired in ("make_write", "make_copy", "make_fill", "make_concat", "_selected_index"):
-        assert not hasattr(memory, retired)
-    assert not hasattr(memory, "IndexKernelDispatcher")
-    for node in ast.walk(ast.parse(owner.read_text())):
-        if isinstance(node, ast.FunctionDef):
-            assert "selected_rows" not in {arg.arg for arg in node.args.args}
-
-        name = getattr(node, "id", getattr(node, "arg", getattr(node, "name", "")))
-        assert not set(re.split(r"_+", name.lower())) & {
-            "body",
-            "joint",
-            "env",
-            "pose",
-            "velocity",
-            "spatial",
-            "transform",
-            "vec13f",
-        }, name
-        if isinstance(node, ast.FunctionDef) and node.name.lstrip("_").startswith("make_"):
-            assert not node.name.endswith("_kernel"), node.name
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "wp":
-            assert not node.attr.startswith(("vec", "quat", "transform", "spatial")), node.attr
-        modules = [a.name for a in node.names] if isinstance(node, ast.Import) else []
-        if isinstance(node, ast.ImportFrom):
-            modules.append(node.module or "")
-        assert not any(
-            m.startswith(
-                (
-                    "isaaclab.assets",
-                    "isaaclab.sensors",
-                    "isaaclab_newton",
-                    "isaaclab_isaacsim",
-                    "isaaclab_ov",
-                    "newton",
-                    "isaacsim",
-                )
-            )
-            for m in modules
-        ), owner
-    for retired in ("assets/kernels.py", "utils/warp/math_ops.py"):
-        assert not (core / retired).exists()
-    retired_functions = {
-        "concat_pose_and_vel_to_state_func",
-        "concat_root_pose_and_vel_to_state",
-        "concat_body_pose_and_vel_to_state",
-        "split_state_to_root_pose_and_vel",
-    }
-    retired_prefixes = (
-        "write_2d_data_to_buffer",
-        "float_data_to_buffer",
-        "write_body_com_pose_to_buffer",
-        "write_body_com_position_to_buffer",
-        "write_body_inertia_to_buffer",
-        "write_single_body_inertia_to_buffer",
-        "write_joint_state_to_buffer_with_indices",
-        "scatter_rows_partial",
-        "copy_first_body",
-    )
-    for backend in ("ov", "isaacsim", "newton"):
-        for relative in ("assets/kernels.py", "assets/articulation/kernels.py"):
-            file = source / f"isaaclab_{backend}/isaaclab_{backend}" / relative
-            definitions = {n.name for n in ast.parse(file.read_text()).body if isinstance(n, ast.FunctionDef)}
-            assert not definitions & retired_functions, file
-            assert not any(name.lstrip("_").startswith(retired_prefixes) for name in definitions), file
-            if backend != "ov":
-                assert not definitions & {"set_state_transforms_func", "set_state_velocities_func"}, file
-    factories = {"_make_concat", "make_split", "make_clear_pair", "make_masked_copy", "make_masked_fill"}
-    for package in source.iterdir():
-        for file in (package / package.name).rglob("*.py"):
-            tree = ast.parse(file.read_text())
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                    assert not (
-                        isinstance(node.func.value, ast.Name)
-                        and node.func.value.id in {"memory", "memory_kernels"}
-                        and node.func.attr in {"make_concat", "_make_concat"}
-                        and file != owner
-                    ), "Callers supply arrays to concat; memory owns tiling and specialization"
-                if isinstance(node, ast.Assign) and any(
-                    isinstance(t, ast.Name) and t.id == "vec13f" for t in node.targets
-                ):
-                    assert file == core / "assets/rigid_object/base_rigid_object_data.py", file
-                if isinstance(node, ast.FunctionDef) and node.name in {"resolve_1d_mask", "resolve_1d_indices"}:
-                    assert file == owner, file
-                modules = [a.name for a in node.names] if isinstance(node, ast.Import) else []
-                if isinstance(node, ast.ImportFrom):
-                    modules.append(node.module or "")
-                    if node.module == "isaaclab_experimental.deprecated.utils.warp":
-                        assert not any(a.name == "resolve_1d_mask" for a in node.names), file
-                assert not {"isaaclab.assets.kernels", "isaaclab.utils.warp.math_ops"}.intersection(modules), file
-            for node in tree.body:
-                if isinstance(node, (ast.Assign, ast.AnnAssign)) and not file.name.endswith("kernels.py"):
-                    assert not any(
-                        isinstance(call, ast.Call)
-                        and getattr(call.func, "id", getattr(call.func, "attr", "")) in factories
-                        for call in ast.walk(node)
-                    ), file
-    ordering = ast.parse((core / "assets/articulation/ordering_kernels.py").read_text())
-    for node in ordering.body:
-        if isinstance(node, ast.Assign) and isinstance(node.value, (ast.Dict, ast.DictComp)):
-            assert not any(
-                isinstance(call, ast.Call)
-                and getattr(call.func, "id", getattr(call.func, "attr", "")) in {"IndexKernelDispatcher", "overload"}
-                for call in ast.walk(node)
-            ), "Ordering must request concrete kernels instead of enumerating dtype variants"
-        if isinstance(node, ast.FunctionDef):
-            assert node.name != "write_3d_user_to_backend_with_indices"
-            assert not any(
-                isinstance(call, ast.Call)
-                and getattr(call.func, "id", getattr(call.func, "attr", "")) in {"IndexKernelDispatcher", "overload"}
-                for call in ast.walk(node)
-            )

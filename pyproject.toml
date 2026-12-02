@@ -398,6 +398,10 @@ markers = [
     "smoke: tests for core installation, task, and RL functionality",
     "kitless: test must pass inside the Kit-less container, which has no Isaac Sim runtime",
     "ov: test runs or imports the OV libraries (ovphysx, ovrtx, ovstage)",
+    "pr: PR-gate tier; runs on every PR in one shared pytest process, so the module must not launch a simulator at import",
+    "postmerge: post-merge tier; runs on every push to a protected branch instead of on PRs (full sweeps, heavy renderers)",
+    "nightly: nightly tier; excluded from PR and merge runs (heavy matrices, goldens, standalone scripts, training)",
+    "gpu: test needs the GPU runner (a CUDA device, Isaac Sim, or extras beyond `test`); the PR gate runs it on its GPU job only. Rows parametrized on a cuda device get it automatically",
 ]
 
 # Add pypi.nvidia.com so that `uv pip install isaaclab[isaacsim]` works without --extra-index-url.

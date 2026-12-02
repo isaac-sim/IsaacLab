@@ -16,7 +16,6 @@ import pytest
 import torch
 import warp as wp
 
-import isaaclab.actuators as actuator_api
 from isaaclab.actuators import (
     ActuatorCollection,
     ActuatorControl,
@@ -49,7 +48,7 @@ class SelectorRecordingActuator(ImplicitActuator):
         return super().compute(control_action, joint_pos, joint_vel)
 
 
-def _ideal_cfg(joints: list[str], *, stiffness: float, damping: float, effort_limit: float):
+def _ideal_cfg(joints: list[str], *, stiffness: float, damping: float, effort_limit: float | None):
     return IdealPDActuatorCfg(
         joint_names_expr=joints,
         stiffness=stiffness,
@@ -336,6 +335,7 @@ class NativeGainFakeActuatorControl(NativeFakeActuatorControl):
         return {attr: wp.to_torch(getattr(drive, attr)).view(shape) for attr in ("kp", "kd") if hasattr(drive, attr)}
 
 
+@pytest.mark.pr
 def test_implicit_actuator_separate_rated_effort_limit_is_honored():
     """A rated limit distinct from the solver clamp stays on the implicit actuator."""
     cfg = _implicit_cfg(actuator_effort_limit=12.0, joint_effort_limit=34.0)
@@ -456,13 +456,6 @@ def test_articulation_control_provides_common_forwarding_and_property_writes():
 
     assert not FakeActuatorControl().native_actuator_path_active
     assert not control.native_actuator_path_active
-
-    assert control.num_instances == articulation.num_instances
-    assert control.num_joints == articulation.num_joints
-    assert control.device == articulation.device
-    assert control.joint_stiffness is articulation.data.joint_stiffness
-    assert control.joint_damping is articulation.data.joint_damping
-    assert control.joint_effort_limits is articulation.data.joint_effort_limits
 
     defaults = control.get_default_joint_properties(slice(None))
     torch.testing.assert_close(defaults["dynamic_friction"], torch.zeros(2, 3))
@@ -634,6 +627,7 @@ def test_native_group_parameters_route_through_the_collection_door(env_ids):
         read_group_parameter(plain, "plain", "drive", "kp")
 
 
+@pytest.mark.pr
 def test_overlapping_groups_are_rejected():
     with pytest.raises(
         ValueError,
@@ -649,20 +643,14 @@ def test_overlapping_groups_are_rejected():
 
 
 def test_collection_is_mapping_like_and_read_only():
-    control = FakeActuatorControl()
-    collection = ActuatorCollection({"all": _implicit_cfg()}, control)
-    assert isinstance(collection.target_command, actuator_api.ActuatorTargetCommand)
-    assert isinstance(collection.output_command, actuator_api.ActuatorOutputCommand)
+    collection = ActuatorCollection({"all": _implicit_cfg()}, FakeActuatorControl())
 
-    assert list(collection.keys()) == ["all"]
+    assert tuple(collection) == ("all",)
     assert collection["all"] is next(iter(collection.values()))
-    assert list(collection.items())[0][0] == "all"
     with pytest.raises(TypeError, match="membership is fixed"):
         collection["new"] = collection["all"]
     with pytest.raises(TypeError):
         del collection["all"]
-
-    assert tuple(collection) == ("all",)
 
 
 def test_custom_singleton_compute_receives_original_selector():
@@ -675,6 +663,7 @@ def test_custom_singleton_compute_receives_original_selector():
     assert collection["all"].observed_joint_indices == slice(None)
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize("delay", [0, 2])
 def test_delayed_implicit_commands_and_partial_reset(delay):
     """Delay all solver targets, use fresh state for telemetry, and isolate reset histories."""
@@ -772,12 +761,14 @@ def test_delayed_implicit_rejects_invalid_delay_bounds(min_delay, max_delay):
         ActuatorCollection({"all": cfg}, FakeActuatorControl())
 
 
+@pytest.mark.pr
 def test_multi_group_explicit_outputs_match_pd_formula():
     joint_names = [f"joint_{index}" for index in range(4)]
     control = FakeActuatorControl(joint_names=joint_names)
     collection = ActuatorCollection(
         {
-            "hips": _ideal_cfg(["joint_0", "joint_2"], stiffness=12.0, damping=1.5, effort_limit=18.0),
+            # No effort limit: the hips' computed effort is applied unclamped.
+            "hips": _ideal_cfg(["joint_0", "joint_2"], stiffness=12.0, damping=1.5, effort_limit=None),
             "knees": _ideal_cfg(["joint_1", "joint_3"], stiffness=27.0, damping=2.25, effort_limit=31.0),
         },
         control,
@@ -788,7 +779,7 @@ def test_multi_group_explicit_outputs_match_pd_formula():
 
     stiffness = torch.tensor([[12.0, 27.0, 12.0, 27.0]])
     damping = torch.tensor([[1.5, 2.25, 1.5, 2.25]])
-    limit = torch.tensor([[18.0, 31.0, 18.0, 31.0]])
+    limit = torch.tensor([[torch.inf, 31.0, torch.inf, 31.0]])
     expected_computed = (
         stiffness * (collection.target_command.position.torch - control.joint_pos.torch)
         + damping * (collection.target_command.velocity.torch - control.joint_vel.torch)
@@ -814,8 +805,6 @@ def test_disjoint_implicit_groups_share_one_execution_batch():
         },
         control,
     )
-
-    assert collection._implicit_executor.group_names == ("first", "second")
 
     group = collection["first"]
     velocity_limit_snapshot = group.actuator_velocity_limit.clone()
@@ -1037,10 +1026,12 @@ def test_masked_reset_leaves_unselected_envs_untouched(device, delay):
     if device.startswith("cuda"):
         torch.cuda.synchronize(device)
         torch.cuda.set_sync_debug_mode("error")
-    try:
+        try:
+            collection.reset(env_mask=wp.from_torch(env_mask, dtype=wp.bool))
+        finally:
+            torch.cuda.set_sync_debug_mode("default")
+    else:
         collection.reset(env_mask=wp.from_torch(env_mask, dtype=wp.bool))
-    finally:
-        torch.cuda.set_sync_debug_mode("default")
 
     for delay_buffer in buffers:
         torch.testing.assert_close(

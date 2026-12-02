@@ -39,7 +39,9 @@ def scene():
     )
 
 
-@pytest.mark.parametrize("device", test_devices())
+# One device row: the last available one (CUDA when present, otherwise CPU) exercises the move.
+@pytest.mark.pr
+@pytest.mark.parametrize("device", test_devices()[-1:])
 def test_finalize_moves_resolved_selections_to_device(scene, device):
     """Ordering, slices, and empty selections survive finalization and copies."""
     cfg = SceneEntityCfg(

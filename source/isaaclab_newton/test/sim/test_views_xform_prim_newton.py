@@ -88,6 +88,8 @@ def view_factory():
     """Newton factory: CameraMount child Xform at CHILD_OFFSET under each Cube body."""
 
     def factory(num_envs: int, device: str) -> ViewBundle:
+        if device == "cpu":
+            pytest.skip("Newton FrameView runs the same Warp kernels on CPU and CUDA; the contract runs on CUDA only")
         ctx = _sim_context(device, num_envs=num_envs)
         sim = ctx.__enter__()
         sim._app_control_on_stop_handle = None
@@ -144,7 +146,7 @@ def test_non_colliding_shapes_after_finalize(device):
     ctx.__exit__(None, None, None)
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_body_local_frame_resolves_from_body_labels_after_reset(device):
     """A body-local site created after reset resolves from the finalized Newton body labels.
 
@@ -326,7 +328,7 @@ def test_interleaved_clone_prototypes_preserve_frame_order(device: str) -> None:
 # ==================================================================
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_world_attached_pose_read_and_write(device):
     """A world-rooted frame returns its configured position and can be repositioned via set_world_poses."""
     ctx = _sim_context(device, num_envs=2)

@@ -3,10 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-# note: need to enable cameras to be able to make replicator core available
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation(enable_cameras=True)
 
 import math
 
@@ -424,6 +420,15 @@ def test_change_prim_property_create_new():
     assert prim.GetAttribute("customValue").GetTypeName() == Sdf.ValueTypeNames.Int
     assert prim.GetAttribute("customValue").Get() == 42
 
+    # an existing property is changed through a string or an Sdf.Path
+    for prop_path, value in (("/World/Test.customValue", 3), (Sdf.Path("/World/Test.customValue"), 4)):
+        assert sim_utils.change_prim_property(prop_path=prop_path, value=value, stage=stage) is True
+        assert prim.GetAttribute("customValue").Get() == value
+
+    # a non-existent prim is an error
+    with pytest.raises(ValueError, match="Prim does not exist"):
+        sim_utils.change_prim_property(prop_path="/World/NonExistent.property", value=1.0, stage=stage)
+
 
 def test_change_prim_property_clear_value():
     """Test change_prim_property() clears property value when value is None."""
@@ -446,44 +451,6 @@ def test_change_prim_property_clear_value():
     assert result is True
     # Note: After clearing, the attribute should go its default value
     assert prim.GetAttribute("size").Get() == 2.0
-
-
-@pytest.mark.parametrize(
-    "prop_path_input",
-    ["/World/Cube.size", Sdf.Path("/World/Cube.size")],
-    ids=["str_path", "sdf_path"],
-)
-def test_change_prim_property_path_types(prop_path_input):
-    """Test change_prim_property() with different path input types."""
-    # obtain stage handle
-    stage = sim_utils.get_current_stage()
-    # create a cube prim
-    prim = sim_utils.create_prim("/World/Cube", "Cube", stage=stage, attributes={"size": 1.0})
-
-    # change property using different path types
-    result = sim_utils.change_prim_property(
-        prop_path=prop_path_input,
-        value=3.0,
-        stage=stage,
-    )
-
-    # check that the change was successful
-    assert result is True
-    assert prim.GetAttribute("size").Get() == 3.0
-
-
-def test_change_prim_property_error_invalid_prim():
-    """Test change_prim_property() raises error for invalid prim path."""
-    # obtain stage handle
-    stage = sim_utils.get_current_stage()
-
-    # try to change property on non-existent prim
-    with pytest.raises(ValueError, match="Prim does not exist"):
-        sim_utils.change_prim_property(
-            prop_path="/World/NonExistent.property",
-            value=1.0,
-            stage=stage,
-        )
 
 
 def test_change_prim_property_error_missing_type():

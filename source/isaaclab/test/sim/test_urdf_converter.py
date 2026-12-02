@@ -247,52 +247,28 @@ def test_merge_fixed_joints_converter(sim_config, tmp_path):
 
 
 @pytest.mark.isaacsim_ci
-def test_fix_base_creates_fixed_joint(sim_config, tmp_path):
-    """Verify that fix_base=True creates a FixedJoint in the output USD."""
+@pytest.mark.parametrize("fix_base", [True, False])
+def test_fix_base_creates_world_fixed_joint(sim_config, tmp_path, fix_base):
+    """``fix_base`` decides whether the output anchors the root link to the world with a FixedJoint."""
     sim, config = sim_config
-    output_dir = os.path.join(str(tmp_path), "urdf_fix_base")
-    os.makedirs(output_dir, exist_ok=True)
-
-    config.fix_base = True
+    config.fix_base = fix_base
     config.force_usd_conversion = True
-    config.usd_dir = output_dir
+    config.usd_dir = str(tmp_path)
     urdf_converter = UrdfConverter(config)
 
     from pxr import Usd, UsdPhysics
 
     stage = Usd.Stage.Open(urdf_converter.usd_path)
-
-    # search for a FixedJoint in the output
-    fixed_joints = [p for p in stage.Traverse() if p.IsA(UsdPhysics.FixedJoint)]
-    assert len(fixed_joints) > 0, "Expected at least one FixedJoint from fix_base=True"
-
-    # the first FixedJoint should target a rigid body link via body1
-    fj = UsdPhysics.FixedJoint(fixed_joints[0])
-    body1_targets = fj.GetBody1Rel().GetTargets()
-    assert len(body1_targets) > 0, "FixedJoint should target a rigid body link via body1"
+    if fix_base:
+        fixed_joints = [UsdPhysics.FixedJoint(p) for p in stage.Traverse() if p.IsA(UsdPhysics.FixedJoint)]
+        assert fixed_joints, "Expected at least one FixedJoint from fix_base=True"
+        assert fixed_joints[0].GetBody1Rel().GetTargets(), "FixedJoint should target a rigid body link via body1"
+    else:
+        # the importer names the base-fixing joint ``fix_base_joint``
+        assert not [p for p in stage.Traverse() if p.GetName() == "fix_base_joint"]
 
 
-@pytest.mark.isaacsim_ci
-def test_no_fix_base(sim_config, tmp_path):
-    """Verify that fix_base=False does not create a fix_base_joint."""
-    sim, config = sim_config
-    output_dir = os.path.join(str(tmp_path), "urdf_no_fix_base")
-    os.makedirs(output_dir, exist_ok=True)
-
-    config.fix_base = False
-    config.force_usd_conversion = True
-    config.usd_dir = output_dir
-    urdf_converter = UrdfConverter(config)
-
-    from pxr import Usd
-
-    stage = Usd.Stage.Open(urdf_converter.usd_path)
-
-    # there should be no prim named "fix_base_joint"
-    fix_base_prims = [p for p in stage.Traverse() if p.GetName() == "fix_base_joint"]
-    assert len(fix_base_prims) == 0, "Expected no fix_base_joint when fix_base=False"
-
-
+@pytest.mark.nightly
 @pytest.mark.isaacsim_ci
 def test_collision_from_visuals(sim_config, tmp_path):
     """Verify that collision_from_visuals with a non-default collision type runs and produces valid output.

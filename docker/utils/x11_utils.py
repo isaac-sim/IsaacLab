@@ -95,7 +95,12 @@ def x11_check(statefile: StateFile) -> tuple[list[str], dict[str, str]] | None:
             "[INFO] It will fail if there is no display, or this script is being run via ssh without proper"
             " configuration."
         )
-        x11_answer = input("Would you like to enable it? (y/N) ")
+        try:
+            x11_answer = input("Would you like to enable it? (y/N) ")
+        except EOFError:
+            # Non-interactive (CI, scripts, no TTY): take the documented default.
+            x11_answer = ""
+            print()
 
         # parse the user's input
         if x11_answer.lower() == "y":

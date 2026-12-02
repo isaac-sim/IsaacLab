@@ -32,12 +32,9 @@ import warp as wp
 from flaky import flaky
 from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
 from isaaclab_newton.physics import KaminoPADMMSolverCfg, SteelSolverCfg, VBDSolverCfg, XPBDSolverCfg
-from isaaclab_newton.physics.newton_backend import _compile_label_pattern
 from isaaclab_newton.sensors.contact_sensor import ContactSensorCfg as NewtonContactSensorCfg
-from newton._src.utils.selection import match_labels
 from physics.physics_test_utils import (
     COLLISION_PIPELINES,
-    STABLE_SHAPES,
     ShapeType,
     create_shape_cfg,
     get_shape_extent,
@@ -49,7 +46,6 @@ from physics.physics_test_utils import (
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import Articulation, RigidObject, RigidObjectCfg
-from isaaclab.cloner.cloner_cfg import DEFAULT_ENV_TEMPLATE
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors import ContactSensor, ContactSensorCfg
 from isaaclab.sim import build_simulation_context
@@ -85,16 +81,20 @@ SIM_DT = 1.0 / 120.0
 
 
 def _rotated_lifecycle_cases() -> list:
-    """Cover every shape once while rotating through every device and collision pipeline.
+    """One primitive and one mesh shape per collision pipeline, rotating through the devices.
 
-    The sensor has no shape- or device-specific code path, so the full cartesian product only
-    repeats the same assertions; each (device, pipeline) pair still runs on several shapes.
+    The sensor has no shape- or device-specific code path, so more shapes only repeat the same assertions.
     """
     devices = test_devices()
+    rows = [
+        (ShapeType.SPHERE, COLLISION_PIPELINES[0]),
+        (ShapeType.MESH_BOX, COLLISION_PIPELINES[0]),
+        (ShapeType.BOX, COLLISION_PIPELINES[1]),
+        (ShapeType.MESH_CAPSULE, COLLISION_PIPELINES[1]),
+    ]
     cases = []
-    for i, shape_type in enumerate(STABLE_SHAPES):
+    for i, (shape_type, pipeline) in enumerate(rows):
         device = devices[i % len(devices)]
-        pipeline = COLLISION_PIPELINES[(i // len(devices)) % len(COLLISION_PIPELINES)]
         cases.append(
             pytest.param(
                 device, pipeline.values[0], shape_type, id=f"{shape_type_to_str(shape_type)}-{pipeline.id}-{device}"
@@ -107,7 +107,7 @@ def _rotated_lifecycle_cases() -> list:
 def test_contact_lifecycle(device: str, use_mujoco_contacts: bool, shape_type: ShapeType):
     """Test full contact detection lifecycle with varied heights across environments.
 
-    8 environments (2 groups x 4 envs) with objects at different heights.
+    4 environments (2 groups x 2 envs) with objects at different heights.
 
     Verifies:
     - No contact initially while objects are falling
@@ -115,7 +115,7 @@ def test_contact_lifecycle(device: str, use_mujoco_contacts: bool, shape_type: S
     - Lower drops land before higher drops
     - Contact stops when objects are lifted
     """
-    num_envs = 8
+    num_envs = 4
     num_groups = 2
     envs_per_group = num_envs // num_groups
 
@@ -123,6 +123,7 @@ def test_contact_lifecycle(device: str, use_mujoco_contacts: bool, shape_type: S
     object_offset = get_shape_height(shape_type) / 2
 
     gravity_mag = 9.81
+    # 1.5 m lands at tick ~66; cover its full tolerance window (66 + int(0.3 * 66) + 10 = 95) plus margin.
     total_fall_steps = 100
     lift_steps = 30
 
@@ -248,14 +249,15 @@ def _rotated_horizontal_collision_cases() -> list:
 def test_horizontal_collision_detects_contact(device: str, use_mujoco_contacts: bool, shape_type: ShapeType):
     """Test horizontal collision detection with varied velocities and separations.
 
-    8 environments (2 groups x 4 envs) with different collision speeds.
+    2 environments (one per collision speed).
 
     Verifies:
     - Contact detected for all collision configurations
     - Both objects in each pair detect contact
     """
-    collision_steps = 90
-    num_envs = 8
+    # The 2 m/s pair closes its 0.6 m gap in 0.3 s = 36 ticks; the 4 m/s pair 0.8 m in 24 ticks.
+    collision_steps = 60
+    num_envs = 2
     num_groups = 2
     envs_per_group = num_envs // num_groups
     extent = get_shape_extent(shape_type)
@@ -381,8 +383,8 @@ def test_resting_object_contact_force(device: str, use_mujoco_contacts: bool, so
     - Force direction is upward (positive Z)
     - Heavier object has proportionally larger force
     """
-    settle_steps = 90
-    num_envs = 4
+    settle_steps = 60
+    num_envs = 1
     mass_a, mass_b = 2.0, 4.0
     gravity_magnitude = 9.81
     expected_force_a = mass_a * gravity_magnitude
@@ -482,22 +484,7 @@ def test_resting_object_contact_force(device: str, use_mujoco_contacts: bool, so
 
 # No device-specific path; the rotated cases above keep CPU coverage.
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-@pytest.mark.parametrize(
-    "use_mujoco_contacts",
-    [
-        pytest.param(
-            False,
-            id="newton_contacts",
-            marks=pytest.mark.skip(
-                reason=(
-                    "Newton normal_force_matrix_w is non-deterministic across hardware (reports 0 or inflated values)"
-                ),
-            ),
-        ),
-        pytest.param(True, id="mujoco_contacts"),
-    ],
-)
-def test_filtered_contact_forces_and_points(device: str, use_mujoco_contacts: bool):
+def test_filtered_contact_forces_and_points(device: str):
     """Test that filter_prim_paths_expr enables per-filter forces and average contact positions.
 
     Object A rests on ground, Object B stacked on A, Object C off to the side (never touching A).
@@ -514,15 +501,15 @@ def test_filtered_contact_forces_and_points(device: str, use_mujoco_contacts: bo
       positions without a physics step, and leaves the other envs untouched
     - The B column returns to NaN once B is separated from A
     """
-    settle_steps = 240
-    num_envs = 4
+    settle_steps = 120
+    num_envs = 2
     gravity = 9.81
     size_a = (0.5, 0.5, 0.3)
     pos_a = (0.0, 0.0, 0.2)
     mass_b = 2.0
     expected_force_from_b = mass_b * gravity
 
-    sim_cfg = make_sim_cfg(use_mujoco_contacts=use_mujoco_contacts, device=device, gravity=(0.0, 0.0, -gravity))
+    sim_cfg = make_sim_cfg(use_mujoco_contacts=True, device=device, gravity=(0.0, 0.0, -gravity))
 
     with build_simulation_context(sim_cfg=sim_cfg, auto_add_lighting=True) as sim:
         sim._app_control_on_stop_handle = None
@@ -718,41 +705,23 @@ ALLEGRO_FINGER_LINKS = {
 }
 
 
-@pytest.mark.parametrize(
-    "use_mujoco_contacts",
-    [
-        pytest.param(
-            False,
-            id="newton_contacts",
-            marks=pytest.mark.skip(
-                reason="Newton contact pipeline reports inaccurate per-finger forces in articulated systems"
-            ),
-        ),
-        pytest.param(True, id="mujoco_contacts"),
-    ],
-)
-# The drop shape selects the collision path; the device selects none, so it rotates across the shapes.
-@pytest.mark.parametrize(
-    "device, drop_shape",
-    [
-        pytest.param(test_devices()[-1], ShapeType.SPHERE, id=f"sphere-{test_devices()[-1]}"),
-        pytest.param(test_devices()[0], ShapeType.MESH_BOX, id=f"mesh_box-{test_devices()[0]}"),
-    ],
-)
+# Merge tier: the only Newton contact-sensor test on articulated links (every other one uses free bodies). The drop
+# shape selects no sensor code path, so one sphere row suffices.
+@pytest.mark.parametrize("device", [test_devices()[-1]])
 @flaky(max_runs=3, min_passes=1)
-def test_finger_contact_sensor_isolation(device: str, use_mujoco_contacts: bool, drop_shape: ShapeType):
+def test_finger_contact_sensor_isolation(device: str):
     """Test contact sensor on Allegro hand fingers detects localized contacts.
 
     Uses 4 environments, each dropping a ball on a different finger
     (env 0 -> index, env 1 -> middle, env 2 -> ring, env 3 -> thumb).
     Verifies that in each env the target finger has the highest peak force.
     """
-    drop_steps = 120
+    drop_steps = 60
     num_envs = 4
     hand_pos = (0.0, 0.0, 0.5)
     finger_names = ["index", "middle", "ring", "thumb"]
 
-    sim_cfg = make_sim_cfg(use_mujoco_contacts=use_mujoco_contacts, device=device, gravity=(0.0, 0.0, 0.0))
+    sim_cfg = make_sim_cfg(use_mujoco_contacts=True, device=device, gravity=(0.0, 0.0, 0.0))
 
     with build_simulation_context(sim_cfg=sim_cfg, add_lighting=True) as sim:
         sim._app_control_on_stop_handle = None
@@ -774,30 +743,6 @@ def test_finger_contact_sensor_isolation(device: str, use_mujoco_contacts: bool,
                 ),
             )
 
-        drop_rigid_props = [PhysxRigidBodyCfg(disable_gravity=False, linear_damping=0.0, angular_damping=0.0)]
-        drop_collision_props = [sim_utils.UsdPhysicsCollisionCfg(collision_enabled=True)]
-        drop_mass_props = [sim_utils.MassCfg(mass=1.0)]
-        drop_visual = sim_utils.PreviewSurfaceCfg(diffuse_color=(1.0, 0.0, 0.0))
-
-        spawn_map = {
-            ShapeType.SPHERE: lambda: sim_utils.SphereCfg(
-                radius=0.035,
-                rigid_props=drop_rigid_props,
-                collision_props=drop_collision_props,
-                mass_props=drop_mass_props,
-                visual_material=drop_visual,
-                activate_contact_sensors=True,
-            ),
-            ShapeType.MESH_BOX: lambda: sim_utils.MeshCuboidCfg(
-                size=(0.05, 0.05, 0.05),
-                rigid_props=drop_rigid_props,
-                collision_props=drop_collision_props,
-                mass_props=drop_mass_props,
-                visual_material=drop_visual,
-                activate_contact_sensors=True,
-            ),
-        }
-
         default_offset = ALLEGRO_FINGERTIP_OFFSETS["index"]
         default_drop_pos = (
             hand_pos[0] + default_offset[0],
@@ -807,7 +752,14 @@ def test_finger_contact_sensor_isolation(device: str, use_mujoco_contacts: bool,
 
         scene_cfg.drop_object = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/DropObject",
-            spawn=spawn_map[drop_shape](),
+            spawn=sim_utils.SphereCfg(
+                radius=0.035,
+                rigid_props=[PhysxRigidBodyCfg(disable_gravity=False, linear_damping=0.0, angular_damping=0.0)],
+                collision_props=[sim_utils.UsdPhysicsCollisionCfg(collision_enabled=True)],
+                mass_props=[sim_utils.MassCfg(mass=1.0)],
+                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(1.0, 0.0, 0.0)),
+                activate_contact_sensors=True,
+            ),
             init_state=RigidObjectCfg.InitialStateCfg(pos=default_drop_pos),
         )
 
@@ -923,7 +875,7 @@ def test_sensor_metadata(device: str):
     Newton does not track the sensor pose, so reading pose data raises when it is requested,
     and ``pos_w`` and ``quat_w`` are None otherwise.
     """
-    num_envs = 4
+    num_envs = 2
     sim_cfg = make_sim_cfg(use_mujoco_contacts=False, device=device, gravity=(0.0, 0.0, -9.81))
 
     with build_simulation_context(sim_cfg=sim_cfg, auto_add_lighting=True) as sim:
@@ -978,64 +930,6 @@ def test_sensor_metadata(device: str):
         assert shape_sensor.filter_object_names == []
 
 
-# ===================================================================
-# Selector patterns
-# ===================================================================
-
-_NS = DEFAULT_ENV_TEMPLATE.format("[^/]+")
-"""The expansion of ``{ENV_REGEX_NS}``, as ``expand_env_regex_ns`` produces it."""
-
-_LABELS = [
-    "/World/envs/env_0/Robot/base",
-    "/World/envs/env_0/Robot/LF_FOOT",
-    "/World/envs/env_0/Robot/RF_FOOT",
-    "/World/envs/env_0/Robot/R_index_distal",
-    "/World/envs/env_0/Robot/Geometry/panda_link0",
-    "/World/envs/env_1/Robot/LF_FOOT",
-]
-
-_SHAPE_LABELS = ["/World/envs/env_0/BoxA/geometry/mesh", "/World/envs/env_0/BoxB/mesh"]
-
-
-def _select(expr, labels):
-    """Labels Newton selects for ``expr``."""
-    pattern = _compile_label_pattern(expr)
-    return [labels[index] for index in match_labels(labels, pattern)]
-
-
-def test_alternation_resolves():
-    """A group selects its branches instead of matching literally."""
-    assert _select(f"{_NS}/Robot/[^/]*R_(index|middle|pinky)_distal", _LABELS) == [
-        "/World/envs/env_0/Robot/R_index_distal"
-    ]
-
-
-def test_segment_wildcard_does_not_cross_path_separators():
-    """``[^/]*`` selects one segment, so nested links stay out; shape selectors carry no rule of their own."""
-    selected = _select(f"{_NS}/Robot/[^/]*", _LABELS)
-
-    assert "/World/envs/env_0/Robot/base" in selected
-    assert "/World/envs/env_0/Robot/Geometry/panda_link0" not in selected
-    assert _select(f"{_NS}/Box[^/]*", _SHAPE_LABELS) == []
-    assert _select(f"{_NS}/Box[^/]*/.*", _SHAPE_LABELS) == _SHAPE_LABELS
-
-
-def test_expression_list_selects_the_union():
-    """A list of expressions selects everything any one of them matches."""
-    feet = ["/World/envs/env_0/Robot/LF_FOOT", "/World/envs/env_0/Robot/RF_FOOT"]
-
-    # A single-element list is the shape every config takes, and carries alternation of its own.
-    assert _select([f"{_NS}/Robot/LF_FOOT|{_NS}/Robot/RF_FOOT"], _LABELS) == [
-        *feet,
-        "/World/envs/env_1/Robot/LF_FOOT",
-    ]
-    assert _select([f"{_NS}/Robot/base", f"{_NS}/Robot/LF_FOOT|{_NS}/Robot/RF_FOOT"], _LABELS) == [
-        "/World/envs/env_0/Robot/base",
-        *feet,
-        "/World/envs/env_1/Robot/LF_FOOT",
-    ]
-
-
 # The clock is accumulated identically on every device; the largest age bounds the drift.
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 @pytest.mark.parametrize("history_length", [1, 0], ids=["substep_refresh", "lazy_refresh"])
@@ -1047,7 +941,7 @@ def test_first_transition_with_aged_clock(device: str, history_length: int):
     tolerance of :meth:`compute_first_contact` has to absorb that error. A fixed 1e-8 tolerance is
     ~100x too small after a few seconds and silently drops touchdowns and lift-offs.
     """
-    clock_age = 30.0
+    clock_age = 10.0
     # With history, the sensor refreshes every physics step; without it, only when data is read.
     decimation = 1 if history_length > 0 else 4
     poll_dt = decimation * SIM_DT

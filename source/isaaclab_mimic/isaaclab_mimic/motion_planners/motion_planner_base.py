@@ -120,15 +120,3 @@ class MotionPlannerBase(ABC):
         This should clear any stored plan and reset the execution index or iterator.
         """
         raise NotImplementedError
-
-    def get_planner_info(self) -> dict[str, Any]:
-        """Get information about the planner.
-
-        Returns:
-            dict: Information about the planner (name, version, capabilities, etc.)
-        """
-        return {
-            "name": self.__class__.__name__,
-            "env_id": self.env_id,
-            "debug": self.debug,
-        }

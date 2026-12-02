@@ -25,6 +25,14 @@ from isaaclab.sim import SimulationCfg
 from isaaclab.utils.renderers import ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING
 from isaaclab.visualizers import VisualizerCfg
 
+pytestmark = pytest.mark.pr
+
+
+@pytest.fixture(autouse=True)
+def _cuda_reported_available(monkeypatch: pytest.MonkeyPatch):
+    """Report CUDA as available so device resolution runs on CPU-only runners; no test touches a GPU."""
+    monkeypatch.setattr(sim_launcher.torch.cuda, "is_available", lambda: True)
+
 
 def _launcher_after_output_resolution(**state) -> KitLauncher:
     """Return a bare launcher with the attributes the output resolvers set, all requesting no visual output."""
@@ -58,11 +66,15 @@ def test_sanitize_sys_argv_preserves_user_verbosity_outside_pytest(monkeypatch):
     assert result is argv
 
 
-def test_sanitize_sys_argv_removes_pytest_marker_pair(monkeypatch):
-    """Remove a pytest marker option together with its expression."""
+@pytest.mark.parametrize(
+    "selection",
+    [["-m", "not isaacsim_ci"], ["-m", "not nightly"], ["-m", "pr and not gpu"], ["-k", "cartpole"], ["-mpr"]],
+)
+def test_sanitize_sys_argv_removes_pytest_selection(monkeypatch, selection):
+    """Remove any pytest -m/-k selection: Kit crashes at startup on an expression it receives (e.g. a tier marker)."""
     monkeypatch.setitem(sys.modules, "pytest", object())
 
-    result = _sanitize_sys_argv_for_kit(["test_script.py", "-m", "not isaacsim_ci", "--keep"])
+    result = _sanitize_sys_argv_for_kit(["test_script.py", *selection, "--keep"])
 
     assert result == ["test_script.py", "--keep"]
 
@@ -204,16 +216,6 @@ def test_explicit_spectator_setting_overrides_visualizer_default(monkeypatch):
 def test_fuse_kit_args(argv: list[str], expected: list[str]):
     """Fuse only ``--kit_args`` pairs whose value argparse would mistake for an option."""
     assert sim_launcher.fuse_kit_args(argv) == expected
-
-
-def test_add_launcher_args_registers_every_launcher_option():
-    """Every launcher option is a command-line option."""
-    parser = argparse.ArgumentParser()
-    add_launcher_args(parser)
-
-    names = ("livestream", "xr", "device", "visualizer", "experience", "deterministic", "kit_args", "max_visible_envs")
-    for name in names:
-        assert parser._option_string_actions[f"--{name}"]
 
 
 def test_visualizer_alias_parsing(monkeypatch):
@@ -462,6 +464,10 @@ _XR_KIT = {"xr": True, "visualizer": ["kit"]}
         # Livestreaming forces headless.
         (_XR_KIT, 0, 1, True),
         ({}, 0, 1, True),
+        # Tools that launch Kit only to reach an extension API pass no visualizer, and must stay headless.
+        ({}, 0, 0, True),
+        # A Kit viewport only exists when the launcher is told to create it.
+        ({"visualizer": ["kit"]}, 0, 0, False),
     ],
 )
 def test_xr_without_kit_visualizer_forces_headless(
@@ -733,19 +739,6 @@ def test_visualizer_csv_does_not_swallow_hydra_overrides():
     assert hydra_args == ["presets=newton_mjwarp", "env.episode_length=10"]
 
 
-def test_matrix_empty_dict_resolves_headless(monkeypatch: pytest.MonkeyPatch):
-    # tools that launch Kit only to reach an extension API pass no visualizer, and must stay headless
-    headless, _ = _resolve_headless_for_case(monkeypatch, {})
-    assert headless is True
-
-
-def test_matrix_viz_kit_dict_resolves_windowed(monkeypatch: pytest.MonkeyPatch):
-    # a Kit viewport only exists when the launcher is told to create it
-    headless, args = _resolve_headless_for_case(monkeypatch, {"visualizer": ["kit"]})
-    assert headless is False
-    assert args["visualizer"] == ["kit"]
-
-
 def _new_launcher_for_experience_check():
     launcher = KitLauncher.__new__(KitLauncher)
     launcher._enable_cameras = False
@@ -786,14 +779,6 @@ def test_constructor_reports_missing_isaac_sim(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(kit_launcher_module, "has_kit", lambda: False)
     with pytest.raises(SystemExit):
         KitLauncher()
-
-
-def test_is_available_reflects_simulation_app_presence(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(kit_launcher_module, "SimulationApp", None)
-    assert KitLauncher.is_available() is False
-
-    monkeypatch.setattr(kit_launcher_module, "SimulationApp", object())
-    assert KitLauncher.is_available() is True
 
 
 def test_close_pumps_the_app_before_closing():

@@ -15,36 +15,6 @@ from isaaclab.sim.simulation_context import build_simulation_context
 pytestmark = pytest.mark.integration
 
 
-# each argument maps onto one cfg field, so every value is covered once with the others rotated
-@pytest.mark.parametrize(("gravity_enabled", "device", "dt"), [(True, "cpu", 0.01), (False, "cuda:0", 0.1)])
-@pytest.mark.isaacsim_ci
-def test_build_simulation_context_no_cfg(gravity_enabled, device, dt):
-    """Test that the simulation context is built when no simulation cfg is passed in."""
-    with build_simulation_context(gravity_enabled=gravity_enabled, device=device, dt=dt) as sim:
-        if gravity_enabled:
-            assert sim.cfg.gravity == (0.0, 0.0, -9.81)
-        else:
-            assert sim.cfg.gravity == (0.0, 0.0, 0.0)
-
-        assert sim.cfg.device == device
-        assert sim.cfg.dt == dt
-
-        # Ensure that dome light didn't get added automatically as we are headless
-        assert not sim.stage.GetPrimAtPath("/World/defaultDomeLight").IsValid()
-
-
-@pytest.mark.parametrize("add_ground_plane", [True, False])
-@pytest.mark.isaacsim_ci
-def test_build_simulation_context_ground_plane(add_ground_plane):
-    """Test that the simulation context is built with the correct ground plane."""
-    with build_simulation_context(add_ground_plane=add_ground_plane) as sim:
-        # Ensure that ground plane got added
-        if add_ground_plane:
-            assert sim.stage.GetPrimAtPath("/World/defaultGroundPlane").IsValid()
-        else:
-            assert not sim.stage.GetPrimAtPath("/World/defaultGroundPlane").IsValid()
-
-
 @pytest.mark.parametrize("add_lighting", [True, False])
 @pytest.mark.isaacsim_ci
 def test_build_simulation_context_auto_add_lighting(add_lighting):

@@ -10,10 +10,6 @@ Imports the shared contract tests and provides the USD-specific
 prim ordering, and xformOp standardization.
 """
 
-from isaaclab.test.utils import launch_test_simulation, resolve_test_sim_device
-
-launch_test_simulation()
-
 import pytest  # noqa: E402
 import torch  # noqa: E402
 import warp as wp  # noqa: E402
@@ -24,6 +20,7 @@ from pxr import Gf, UsdGeom  # noqa: E402
 
 import isaaclab.sim as sim_utils  # noqa: E402
 from isaaclab.sim.views import UsdFrameView as FrameView  # noqa: E402
+from isaaclab.test.utils import resolve_test_sim_device
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR  # noqa: E402
 
 pytestmark = [pytest.mark.integration, pytest.mark.isaacsim_ci]
@@ -278,6 +275,7 @@ def test_local_scale_inverts_parent_when_writing_world_scale(device):
 # ==================================================================
 
 
+@pytest.mark.nightly
 @pytest.mark.parametrize("device", USD_ONLY_DEVICES)
 def test_with_franka_robots(device):
     """Verify FrameView works with real Franka robot USD assets."""

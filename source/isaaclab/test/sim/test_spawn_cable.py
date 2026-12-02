@@ -118,19 +118,6 @@ def test_spawn_cable_rejects_invalid_positions_without_authoring(stage, position
     assert not stage.GetPrimAtPath("/World/Cable").IsValid()
 
 
-def test_spawn_cable_rejects_invalid_material_without_authoring(stage):
-    material = CableMaterialCfg(thickness=0.0)
-    cfg = CableCfg(
-        positions=((0.0, 0.0, 0.0), (0.1, 0.0, 0.0), (0.2, 0.0, 0.0)),
-        physics_material=material,
-    )
-
-    with pytest.raises(ValueError, match="thickness"):
-        cfg.func("/World/Cable", cfg)
-
-    assert not stage.GetPrimAtPath("/World/Cable").IsValid()
-
-
 @pytest.mark.parametrize(("field", "value"), _INVALID_CABLE_MATERIAL_VALUES)
 def test_spawn_cable_material_rejects_invalid_values_without_authoring(stage, field, value):
     material = CableMaterialCfg()
@@ -140,3 +127,10 @@ def test_spawn_cable_material_rejects_invalid_values_without_authoring(stage, fi
         material.func("/World/CableMaterial", material)
 
     assert not stage.GetPrimAtPath("/World/CableMaterial").IsValid()
+
+    # The cable spawner validates its material before authoring anything either.
+    cfg = CableCfg(positions=((0.0, 0.0, 0.0), (0.1, 0.0, 0.0), (0.2, 0.0, 0.0)), physics_material=material)
+    with pytest.raises(ValueError, match=field):
+        cfg.func("/World/Cable", cfg)
+
+    assert not stage.GetPrimAtPath("/World/Cable").IsValid()

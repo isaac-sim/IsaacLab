@@ -5,11 +5,6 @@
 
 """Tests for the Newton BVH ray-cast sensor."""
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
 import pytest
 import torch
 import warp as wp
@@ -278,6 +273,8 @@ def test_legacy_multi_mesh_tracks_cloned_targets(sim):
     torch.testing.assert_close(tracked.data.ray_hits_w.torch[:, 0], expected, atol=1e-3, rtol=0)
 
 
+# The graph path is covered by test_rays_hit_ground_plane and the shared-backend renderer test.
+@pytest.mark.parametrize("sim", [False], ids=["eager"], indirect=True)
 def test_bvh_refit_tracks_moving_geometry(sim):
     """Sliding a box under the sensor changes the hits, proving the BVH refits live.
 

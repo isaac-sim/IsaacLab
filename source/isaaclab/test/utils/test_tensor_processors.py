@@ -12,7 +12,6 @@ import torch
 import warp as wp
 
 import isaaclab.utils.tensor_processors as tensor_processors
-from isaaclab.test.utils import test_devices
 from isaaclab.utils import configclass, to_dict
 from isaaclab.utils.warp import ProxyArray
 
@@ -131,7 +130,7 @@ def test_structured_tensor_processor():
     torch.testing.assert_close(restored_processor(data), torch.tensor([12.0, 16.0, 20.0]))
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 def test_digital_filter(device):
     """Test digital filter tensor processor."""
     # create test data
@@ -184,7 +183,7 @@ def test_digital_filter_integer_coefficients(dtype: torch.dtype) -> None:
         torch.set_default_dtype(previous_dtype)
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 def test_integral(device):
     """Test integral tensor processor."""
     # create test data

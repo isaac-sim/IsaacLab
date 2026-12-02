@@ -361,7 +361,7 @@ def test_no_stale_data_after_scene_reset():
 
         sensor: Imu = scene["imu_cube"]
 
-        # The cube falls from z=2.0 and lands in ~60 steps at 100 Hz; 150 steps let it settle.
+        # The cube falls from z=2.0 and lands in ~60 steps at 100 Hz; 150 steps let the impact bounce settle.
         for _ in range(150):
             scene.write_data_to_sim()
             sim.step(render=False)

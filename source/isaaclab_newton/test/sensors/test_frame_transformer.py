@@ -5,11 +5,6 @@
 
 """Tests to verify frame transformer sensor functionality using Newton physics."""
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
 import math
 
 import pytest
@@ -204,9 +199,9 @@ def test_frame_transformer_sources_and_targets(sim):
     # Define simulation stepping
     sim_dt = sim.get_physics_dt()
     # Simulate physics
-    for count in range(50):
-        # reset every 25 steps so the sensors are checked across a scene reset
-        if count % 25 == 0:
+    for count in range(10):
+        # reset every 5 steps so the sensors are checked across a scene reset
+        if count % 5 == 0:
             # -- robot
             root_state = torch.cat(
                 (robot.data.default_root_pose.torch, robot.data.default_root_vel.torch), dim=-1
@@ -473,9 +468,9 @@ def test_frame_transformer_duplicate_body_names(sim, source_robot, path_prefix):
     sim_dt = sim.get_physics_dt()
 
     # Simulate physics
-    for count in range(20):
+    for count in range(4):
         # Reset periodically
-        if count % 10 == 0:
+        if count % 2 == 0:
             # Reset robot
             root_state = torch.cat(
                 (

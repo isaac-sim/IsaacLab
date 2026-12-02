@@ -5,12 +5,23 @@
 
 """Backend and device parameters shared by the asset contracts."""
 
+from pathlib import Path
+
 import pytest
 import warp as wp
 
 from isaaclab.test.utils import DeviceScope, test_devices
 
-from .backends import backends
+from .backends import backend_runtime, backends
+
+_HERE = Path(__file__).parent
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _backend_runtime():
+    """Launch Kit or stub the Kit-only modules for this module's contracts, and undo the stubs afterwards."""
+    with backend_runtime():
+        yield
 
 
 @pytest.fixture(params=backends())
@@ -26,11 +37,20 @@ def device(request: pytest.FixtureRequest) -> str:
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Deselect Newton CUDA cases: Newton's asset code has no CUDA-specific path, so the CPU case covers it."""
+    """Deselect redundant CUDA cases.
+
+    Newton's asset code has no CUDA-specific path, so its CPU case covers it. When a module lists ``CUDA_WRITERS``,
+    a ``writer`` or ``quantity`` row runs on CUDA only if listed there: a writer family shares one staging path.
+    """
     deselected = []
     for item in items:
         params = getattr(item, "callspec", None) and item.callspec.params
-        if params and params.get("backend") == "newton" and params.get("device", "cpu") != "cpu":
+        # This hook sees the whole session's items; only touch this package's CUDA cases.
+        if not params or params.get("device", "cpu") == "cpu" or item.path.parent != _HERE:
+            continue
+        cuda_writers = getattr(item.module, "CUDA_WRITERS", None)
+        writer = params.get("writer", params.get("quantity"))
+        if params.get("backend") == "newton" or (cuda_writers is not None and writer and writer not in cuda_writers):
             deselected.append(item)
     if deselected:
         config.hook.pytest_deselected(items=deselected)

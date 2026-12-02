@@ -161,7 +161,6 @@ class TerminationManager(ManagerBase):
 
         # torch tensor views (persistent)
         self._term_dones_tensor_view = wp.to_torch(self._term_dones_wp)
-        self._last_episode_dones_tensor_view = wp.to_torch(self._last_episode_dones_wp)
         self._truncated_tensor_view = wp.to_torch(self._truncated_wp)
         self._terminated_tensor_view = wp.to_torch(self._terminated_wp)
         self._dones_tensor_view = wp.to_torch(self._dones_wp)
@@ -278,11 +277,6 @@ class TerminationManager(ManagerBase):
             )
         for term_cfg in self._class_term_cfgs:
             term_cfg.func.reset(env_mask=env_mask)
-        return self._reset_extras
-
-    @property
-    def episode_termination_extras(self) -> dict[str, torch.Tensor]:
-        """Pre-allocated reset logging extras for termination terms."""
         return self._reset_extras
 
     def compute(self) -> torch.Tensor:

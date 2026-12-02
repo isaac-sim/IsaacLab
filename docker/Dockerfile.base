@@ -250,3 +250,12 @@ WORKDIR ${ISAACLAB_PATH}
 
 ENTRYPOINT []
 CMD ["bash"]
+
+# CI builds this stage before publishing an image: it asserts docker/test/test_image_invariants.py
+# inside the image, so a broken image fails the build without ever being exported or pushed.
+FROM base AS verify
+RUN --mount=type=bind,source=docker/test/test_image_invariants.py,target=/tmp/test_image_invariants.py \
+    ISAACLAB_TEST_IN_IMAGE=1 python -m pytest -q -p no:cacheprovider /tmp/test_image_invariants.py
+
+# The default target stays the runtime image.
+FROM base

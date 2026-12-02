@@ -102,17 +102,11 @@ def test_lru_evicts_oldest_entry_at_capacity():
     assert _find(asset, [0]) is oldest
     assert _find(asset, [1]) is not second_oldest
 
-
-def test_clear_releases_cached_entries():
-    asset = _make_asset()
-    first = _find(asset, [1, 4])
-
+    # clear() drops every entry, including its storage.
     asset._clear_selector_cache()
-    second = _find(asset, [1, 4])
-
-    assert first is not second
-    assert first.warp is not second.warp
-    assert first.warp.ptr != second.warp.ptr
+    cleared = _find(asset, [0])
+    assert cleared is not oldest
+    assert cleared.warp.ptr != oldest.warp.ptr
 
 
 def test_legacy_tensor_mode_is_int32_on_asset_device():

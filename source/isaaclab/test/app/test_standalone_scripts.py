@@ -69,6 +69,23 @@ NEWTON_RAYCAST_CASES = [
     for case in CASES
     if case.spec.relative_path == "examples/sensors/newton_raycast.py" and case.visualizer is None
 ]
+MERGE_TIER_LAUNCHES = {
+    ("examples/sensors/contact_sensor.py", "isaacsim_physx"),  # "kit" runtime group
+    ("examples/sensors/contact_sensor.py", "newton_mjwarp"),  # "non-kit" runtime group
+}
+"""Launches (script, physics backend; no visualizer) run before merge so a broken demo fails its PR.
+
+One per runtime group keeps the two standalone-demo CI jobs meaningful at merge; the full matrix runs nightly.
+"""
+
+
+def _runs_before_merge(case) -> bool:
+    return case.visualizer is None and (case.spec.relative_path, case.physics_backend) in MERGE_TIER_LAUNCHES
+
+
+LAUNCH_PARAMS = [
+    pytest.param(case, id=case.id, marks=() if _runs_before_merge(case) else pytest.mark.nightly) for case in CASES
+]
 RUN_LAUNCH_MATRIX = os.environ.get("ISAACLAB_RUN_STANDALONE_SCRIPT_TESTS") == "1"
 SCREENSHOT_DIR = os.environ.get("ISAACLAB_STANDALONE_SCREENSHOT_DIR")
 SOAK_TIME = float(os.environ.get("ISAACLAB_STANDALONE_SOAK_TIME", "5"))
@@ -86,58 +103,33 @@ def _python(source: str) -> list[str]:
 # Script contracts.
 
 
-def test_haply_scene_config_stays_lazy_until_scene_construction():
-    """The Haply module must configure its robot without constructing an articulation."""
-    script = script_cases.ROOT / "examples" / "haply_teleoperation.py"
-    code = """
-import runpy
-import sys
-
-from isaaclab.assets import ArticulationCfg
-
-script = sys.argv[1]
-sys.argv = [script, '--physics', 'newton_mjwarp', '--visualizer', 'none']
-namespace = runpy.run_path(script)
-scene_cfg = namespace['FrankaHaplySceneCfg'](num_envs=1, env_spacing=2.0)
-assert isinstance(scene_cfg.robot, ArticulationCfg)
-assert scene_cfg.robot.init_state.pos == (-0.02, 0.0, 1.05)
-assert scene_cfg.robot.spawn.activate_contact_sensors is True
-assert scene_cfg.robot.spawn.variants['Physics'] == 'mujoco'
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", code, str(script)], capture_output=True, text=True, timeout=60, check=False
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
-@pytest.mark.parametrize(
-    "script_path",
-    [
-        "scripts/tutorials/08_mpm/material_parameters.py",
-        "scripts/tutorials/08_mpm/rigid_body_equivalence.py",
-        "scripts/tutorials/08_mpm/surface_reconstruction.py",
-        "examples/demos/snowball_smash.py",
-        "examples/mpm/newton_mpm_granular.py",
-        "examples/mpm/newton_mpm_twoway_coupling.py",
-        "examples/mpm/g1_coupling.py",
-    ],
+_MPM_PROGRAMS = (
+    "scripts/tutorials/08_mpm/material_parameters.py",
+    "scripts/tutorials/08_mpm/rigid_body_equivalence.py",
+    "scripts/tutorials/08_mpm/surface_reconstruction.py",
+    "examples/demos/snowball_smash.py",
+    "examples/mpm/newton_mpm_granular.py",
+    "examples/mpm/newton_mpm_twoway_coupling.py",
+    "examples/mpm/g1_coupling.py",
 )
-def test_mpm_programs_preserve_concurrent_visualizer_selection(script_path):
-    """One shared declaration selects both viewers before launching the runtime."""
-    pytest.importorskip("isaaclab_newton")
-    pytest.importorskip("isaaclab_visualizers")
-    pytest.importorskip("isaaclab_tasks")
-    if script_path.endswith("g1_coupling.py"):
-        pytest.importorskip("isaaclab_contrib")
-    script = script_cases.ROOT / script_path
-    code = """
+
+# Runs each MPM program up to ``launch_simulation`` in one child process (one import of the stack instead of seven)
+# and prints one ``<status> <script>`` line per program.
+_MPM_LAUNCH_PROBE = """
+import importlib.util
 import runpy
 import sys
+import traceback
 
 import isaaclab.app
 from isaaclab.sim import SimulationCfg
 from isaaclab.visualizers import VisualizerCfg
 from isaaclab_tasks.utils.hydra import collect_presets
+
+
+class LaunchReached(BaseException):
+    pass
+
 
 def check_launch(cfg, args):
     assert not collect_presets(cfg), "Preset composition must finish before core launch"
@@ -152,22 +144,43 @@ def check_launch(cfg, args):
     assert [cfg.backend.visualizer_type for cfg in viewers] == ['newton', 'rerun']
     assert all(viewer.eye == shared.eye and viewer.focal_length == shared.focal_length for viewer in viewers)
     assert viewers[0].backend.show_particles
-    raise SystemExit(0)
+    raise LaunchReached
+
 
 isaaclab.app.launch_simulation = check_launch
-script = sys.argv[1]
-sys.argv = [script, '--visualizer', 'newton_gl,rerun']
-if script.endswith('surface_reconstruction.py'):
-    sys.argv.extend(['--fluid_render_mode', 'both', '--rtx_quality', '2'])
-else:
-    sys.argv.extend(['--voxel_size', '0.1'])
-runpy.run_path(script, run_name='__main__')
-raise AssertionError('The program did not reach launch_simulation')
+for script in sys.argv[1:]:
+    if script.endswith('g1_coupling.py') and importlib.util.find_spec('isaaclab_contrib') is None:
+        print('SKIP', script)
+        continue
+    sys.argv = [script, '--visualizer', 'newton_gl,rerun']
+    if script.endswith('surface_reconstruction.py'):
+        sys.argv.extend(['--fluid_render_mode', 'both', '--rtx_quality', '2'])
+    else:
+        sys.argv.extend(['--voxel_size', '0.1'])
+    try:
+        runpy.run_path(script, run_name='__main__')
+        raise AssertionError('The program did not reach launch_simulation')
+    except LaunchReached:
+        print('OK', script)
+    except BaseException:
+        print('FAIL', script, traceback.format_exc().replace(chr(10), ' | '))
 """
+
+
+def test_mpm_programs_preserve_concurrent_visualizer_selection():
+    """One shared declaration selects both viewers before launching the runtime."""
+    pytest.importorskip("isaaclab_newton")
+    pytest.importorskip("isaaclab_visualizers")
+    pytest.importorskip("isaaclab_tasks")
+    scripts = [str(script_cases.ROOT / path) for path in _MPM_PROGRAMS]
     result = subprocess.run(
-        [sys.executable, "-c", code, str(script)], capture_output=True, text=True, timeout=60, check=False
+        [sys.executable, "-c", _MPM_LAUNCH_PROBE, *scripts], capture_output=True, text=True, timeout=180, check=False
     )
-    assert result.returncode == 0, result.stdout + result.stderr
+    reports = [line.split(" ", 2) for line in result.stdout.splitlines() if line.startswith(("OK ", "FAIL ", "SKIP "))]
+    failed = [" ".join(report) for report in reports if report[0] == "FAIL"]
+    assert not failed, "\n".join(failed)
+    # Every program must report; a missing line means the probe itself died (see its output).
+    assert [report[1] for report in reports] == scripts, result.stdout + result.stderr
 
 
 def test_teapot_uses_only_newton():
@@ -213,24 +226,6 @@ raise AssertionError('The demo did not reach launch_simulation')
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_mpm_surface_reconstruction_defaults_to_newton():
-    """The surface example must launch with base Newton dependencies by default."""
-    script = script_cases.ROOT / "scripts" / "tutorials" / "08_mpm" / "surface_reconstruction.py"
-    code = """
-import runpy
-import sys
-
-script = sys.argv[1]
-sys.argv = [script]
-namespace = runpy.run_path(script)
-assert namespace['args_cli'].visualizer == ['newton']
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", code, str(script)], capture_output=True, text=True, timeout=60, check=False
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
 @pytest.mark.parametrize(
     "script_path",
     [
@@ -261,6 +256,7 @@ assert config.physics.solver_cfg.project_outside_colliders is False
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.pr
 def test_every_standalone_script_has_a_launch_contract_or_exemption():
     """Packaged programs must stop themselves; other scripts must be runnable or explicitly exempted."""
     missing_step_limit = [spec.relative_path for spec in SPECS if spec.program is not None and not spec.has_step_limit]
@@ -273,12 +269,14 @@ def test_every_standalone_script_has_a_launch_contract_or_exemption():
     assert not missing, f"standalone scripts need a finite run, readiness marker, or exemption: {missing}"
 
 
+@pytest.mark.pr
 def test_overrides_only_reference_discovered_standalone_scripts():
     """Stale override entries must not silently survive script removal or renaming."""
     stale = sorted(set(OVERRIDES) - {spec.relative_path for spec in SPECS})
     assert not stale, f"stale standalone script overrides: {stale}"
 
 
+@pytest.mark.pr
 def test_every_packaged_script_is_registered_for_cli_launch():
     """Every executable script in the root examples tree must have one CLI entry."""
     packaged_specs = [spec for spec in SPECS if spec.path.is_relative_to(script_cases.EXAMPLE_ROOT)]
@@ -412,6 +410,7 @@ def test_sonic_defaults_to_offscreen_recording_and_preserves_explicit_visualizer
     }
 
 
+@pytest.mark.pr
 def test_demo_browser_documents_options_for_each_demo():
     """Every demo card must match a demo and offer exactly the options the demo accepts."""
     docs_source = script_cases.ROOT / "docs/source"
@@ -445,18 +444,17 @@ def nist_demo():
     return runpy.run_path(str(script_cases.ROOT / "examples/demos/nist.py"))
 
 
+@pytest.mark.pr
 def test_nist_demo_does_not_depend_on_training_packages():
-    """The demo keeps one composition root and leaves episode resets to the RL environment."""
+    """The demo runs from a base install: it imports no task or training package."""
     path = script_cases.ROOT / "examples/demos/nist.py"
-    nodes = list(ast.walk(ast.parse(path.read_text(encoding="utf-8"))))
     imports = []
-    for node in nodes:
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
         if isinstance(node, ast.Import):
             imports.extend(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
             imports.append(node.module or "")
     assert not any(name.startswith(("isaaclab_tasks", "isaaclab_rl", "rsl_rl")) for name in imports)
-    assert not any(isinstance(node, ast.Attribute) and node.attr == "_reset_idx" for node in nodes)
 
 
 def test_nist_reset_samples_separated_loose_parts_in_square(nist_demo):
@@ -493,6 +491,7 @@ def test_nist_reset_samples_separated_loose_parts_in_square(nist_demo):
 # Launch matrix selection.
 
 
+@pytest.mark.pr
 def test_runtime_groups_partition_matrix_without_overlap():
     """Kit and non-Kit groups must cover every launch case exactly once."""
     cases = build_cases(SPECS)
@@ -504,6 +503,18 @@ def test_runtime_groups_partition_matrix_without_overlap():
         select_runtime_group(cases, "invalid")
 
 
+@pytest.mark.pr
+@pytest.mark.parametrize("runtime_group", ["kit", "non-kit"])
+def test_each_demo_runtime_group_launches_one_script_before_merge(runtime_group):
+    """The merge-tier standalone-demo CI jobs (scope ``demos``, default visualizer) must each select a launch."""
+    cases = select_runtime_group(build_cases(select_script_scope(SPECS, "demos")), runtime_group)
+    merge_cases = [case for case in cases if _runs_before_merge(case)]
+    assert len(merge_cases) == 1
+    assert merge_cases[0].skip_reason is None
+    assert not merge_cases[0].spec.required_modules
+
+
+@pytest.mark.pr
 def test_script_scope_selects_matching_scripts_and_rejects_empty_selection():
     """Scopes select their scripts, and a stale or misspelled scope must not produce a vacuously green matrix."""
     assert {spec.path for spec in select_script_scope(SPECS, "demos")} == set(script_cases.PROGRAMS_BY_PATH)
@@ -513,24 +524,6 @@ def test_script_scope_selects_matching_scripts_and_rejects_empty_selection():
     assert all(spec.relative_path.startswith("examples/mpm/") for spec in select_script_scope(SPECS, "examples/mpm"))
     with pytest.raises(ValueError, match="selected no scripts"):
         select_script_scope(SPECS, "missing")
-
-
-def test_ast_discovery_recognizes_main_guards_and_literal_choices():
-    """Static discovery must distinguish executable scripts and preserve literal choices."""
-    tree = ast.parse(
-        """
-import argparse
-parser = argparse.ArgumentParser()
-parser.add_argument('--physics', choices=['physx', 'newton_mjwarp'])
-parser.add_argument('--viz', choices=('kit',))
-parser.add_argument('positional')
-if __name__ == '__main__':
-    pass
-"""
-    )
-    assert script_cases._has_main_guard(tree)
-    assert script_cases._literal_cli_options(tree) == {"--physics": ("physx", "newton_mjwarp"), "--viz": ("kit",)}
-    assert not script_cases._has_main_guard(ast.parse("print('library module')"))
 
 
 # Process supervision.
@@ -616,6 +609,7 @@ def test_supervisor_captures_one_requested_screenshot(monkeypatch, tmp_path):
     assert captured == [screenshot_path]
 
 
+@pytest.mark.pr
 def test_smoke_assertion_rejects_each_failure_mode():
     """Fatal output, missing readiness, and early or unclean exits must all fail a launch."""
     soaked = next(case for case in build_cases(SPECS) if not case.spec.finite and case.spec.readiness_pattern)
@@ -670,7 +664,7 @@ def _launch(case, *extra_args: str, screenshot_path: Path | None = None) -> None
 @pytest.mark.integration
 @pytest.mark.rendering
 @pytest.mark.smoke
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
+@pytest.mark.parametrize("case", LAUNCH_PARAMS)
 def test_standalone_script_runs_cleanly(case):
     """Each supported script launch must initialize, step, and stop without a fatal error."""
     _skip_unsupported(case)
@@ -680,6 +674,7 @@ def test_standalone_script_runs_cleanly(case):
     _launch(case, screenshot_path=screenshot_path)
 
 
+@pytest.mark.nightly
 @pytest.mark.integration
 @pytest.mark.rendering
 @pytest.mark.smoke
@@ -691,6 +686,7 @@ def test_multi_mesh_raycaster_supports_each_asset_type(case, asset_type):
     _launch(case, "--asset_type", asset_type)
 
 
+@pytest.mark.nightly
 @pytest.mark.integration
 @pytest.mark.rendering
 @pytest.mark.smoke

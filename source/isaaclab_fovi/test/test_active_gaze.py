@@ -59,7 +59,7 @@ def test_teacher_labels_and_diagnostics_match_the_torch_reference(device, body_i
     c, s = math.cos(roll), math.sin(roll)
     frame = torch.tensor([[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]])
     generator = torch.Generator().manual_seed(5)
-    count = 4099
+    count = 1025  # more than one 256-thread CUDA block
     # Each camera has its own mount, as on a moving head.
     mount = torch.nn.functional.normalize(torch.randn(count, 4, generator=generator), dim=-1)
     positions = torch.randn(count, 3, generator=generator)

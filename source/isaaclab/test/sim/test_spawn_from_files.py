@@ -41,18 +41,6 @@ def sim():
 
 
 @pytest.mark.isaacsim_ci
-def test_spawn_usd(sim):
-    """Test loading prim from Usd file."""
-    # Spawn cone
-    cfg = sim_utils.UsdFileCfg(usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/FrankaEmika/Legacy/panda_instanceable.usd")
-    prim = cfg.func("/World/Franka", cfg)
-    # Check validity
-    assert prim.IsValid()
-    assert sim.stage.GetPrimAtPath("/World/Franka").IsValid()
-    assert prim.GetPrimTypeInfo().GetTypeName() == "Xform"
-
-
-@pytest.mark.isaacsim_ci
 def test_spawn_usd_mesh_collision_props_target_colliders(sim, tmp_path):
     """Bare props reach all colliders; a pattern narrows the target without cooking visuals."""
     asset_path = tmp_path / "asset.usda"

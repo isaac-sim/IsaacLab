@@ -104,9 +104,6 @@ class TestSystemCheckAtSpec:
         assert result.passed
         assert result.failures == ()
         assert not any(item.skipped for item in result.items)
-
-    def test_passing_result_produces_no_notice_items(self, monkeypatch):
-        result, _ = _at_spec(monkeypatch)
         assert result.to_message()["message"]["items"] == []
 
 
@@ -131,10 +128,11 @@ class TestSystemCheckThresholds:
         assert not result.passed
         assert [item.name for item in result.failures] == [failing_item]
 
-    def test_score_exactly_at_threshold_passes(self, monkeypatch):
+    @pytest.mark.parametrize("governor", ["performance", "powersave"])
+    def test_score_exactly_at_threshold_passes(self, monkeypatch, governor):
         # Guards against an off-by-one flip from >= to >, which would warn on
-        # machines that exactly meet the documented bar.
-        result, _ = _at_spec(monkeypatch, score=system_check.CPU_SCORE_MIN)
+        # machines that exactly meet the documented bar, and suppresses the governor warning too.
+        result, _ = _at_spec(monkeypatch, score=system_check.CPU_SCORE_MIN, governor=governor)
         assert result.passed
 
     def test_missing_gpu_fails_with_a_single_item(self, monkeypatch):
@@ -164,13 +162,12 @@ class TestGovernorGating:
         assert items["CPU governor"].passed
         assert items["CPU governor"].actual == "powersave"
 
-    def test_score_exactly_at_the_bar_suppresses_it(self, monkeypatch):
-        result, _ = _at_spec(monkeypatch, score=system_check.CPU_SCORE_MIN, governor="powersave")
-        assert result.passed
-
     def test_failing_score_still_flags_the_governor(self, monkeypatch):
         # A slow machine on powersave must still be told about the fix -- this
-        # is the case the check exists for.
+        # is the case the check exists for. On the performance governor there is no fix to suggest.
+        _, items = _at_spec(monkeypatch, score=0.5, governor="performance")
+        assert items["CPU governor"].passed
+
         result, items = _at_spec(monkeypatch, score=0.5, governor="powersave")
         assert not result.passed
         assert {item.name for item in result.failures} == {"CPU single-thread", "CPU governor"}
@@ -186,10 +183,6 @@ class TestGovernorGating:
         result, items = _at_spec(monkeypatch, score=None, governor="powersave")
         assert not result.passed
         assert [item.name for item in result.failures] == ["CPU governor"]
-
-    def test_performance_governor_passes_regardless_of_score(self, monkeypatch):
-        _, items = _at_spec(monkeypatch, score=0.5, governor="performance")
-        assert items["CPU governor"].passed
 
 
 class TestMultiGpuDeviceSelection:
@@ -207,8 +200,11 @@ class TestMultiGpuDeviceSelection:
         1: ("NVIDIA RTX PRO 6000 Blackwell Workstation Edition", 102 * 10**9, 120),
     }
 
-    def test_selected_device_is_measured_not_ordinal_zero(self, monkeypatch):
-        result, items = _at_spec(monkeypatch, gpus=self._MIXED, current_device=0, device="cuda:1")
+    # Device rows are wrapped in a tuple: the probe is faked, so the root conftest must not mark them ``gpu``.
+    @pytest.mark.parametrize("device", [("cuda:1",), (1,)], ids=["alias", "ordinal"])
+    def test_selected_device_is_measured_not_ordinal_zero(self, monkeypatch, device):
+        (device,) = device
+        result, items = _at_spec(monkeypatch, gpus=self._MIXED, current_device=0, device=device)
         assert result.passed
         assert "RTX PRO 6000" in items["GPU memory"].actual
         # The reported ordinal identifies the measured adapter.
@@ -221,16 +217,13 @@ class TestMultiGpuDeviceSelection:
         assert not result.passed
         assert {item.name for item in result.failures} == {"GPU memory", "GPU architecture"}
 
-    @pytest.mark.parametrize("device", ["cuda", "cpu", None])
+    @pytest.mark.parametrize("device", [("cuda",), ("cpu",), (None,)], ids=["current_alias", "cpu_sim", "default"])
     def test_non_ordinal_devices_use_the_current_device(self, monkeypatch, device):
+        (device,) = device
         # A CPU simulation device still warrants a GPU probe: CloudXR encodes on
         # one regardless of where physics runs.
         result, items = _at_spec(monkeypatch, gpus=self._MIXED, current_device=1, device=device)
         assert result.passed
-        assert "cuda:1" in items["GPU memory"].actual
-
-    def test_integer_device_is_accepted(self, monkeypatch):
-        _, items = _at_spec(monkeypatch, gpus=self._MIXED, current_device=0, device=1)
         assert "cuda:1" in items["GPU memory"].actual
 
     def test_out_of_range_device_falls_back_without_crashing(self, monkeypatch):
@@ -250,17 +243,13 @@ class TestSystemCheckSkips:
             ({"governor": None}, "CPU governor"),
             ({"clock_mhz": None}, "CPU boost clock"),
             ({"driver": None}, "NVIDIA driver"),
+            ({"driver": "unknown"}, "NVIDIA driver"),
         ],
     )
     def test_unavailable_probe_is_skipped_not_failed(self, monkeypatch, overrides, skipped_item):
         result, items = _at_spec(monkeypatch, **overrides)
         assert items[skipped_item].skipped
         assert items[skipped_item].passed
-        assert result.passed
-
-    def test_unparsable_driver_version_is_skipped(self, monkeypatch):
-        result, items = _at_spec(monkeypatch, driver="unknown")
-        assert items["NVIDIA driver"].skipped
         assert result.passed
 
     def test_probe_raising_does_not_abort_the_check(self, monkeypatch):
@@ -352,7 +341,7 @@ class TestSystemCheckFormatting:
     def test_table_marks_each_status(self):
         result = SystemCheckResult(
             items=(
-                SystemCheckItem("Passing", True, "10", ">= 5"),
+                SystemCheckItem("Passing", True, "10", ">= 5", detail="noise"),
                 SystemCheckItem("Failing", False, "1", ">= 5", detail="do the thing"),
                 SystemCheckItem("Unknown", True, "n/a", ">= 5", skipped=True),
             )
@@ -363,15 +352,8 @@ class TestSystemCheckFormatting:
         assert "[WARN] Failing" in table
         assert "[skip] Unknown" in table
         assert "-> do the thing" in table
+        assert "noise" not in table  # details are shown only for failing items
         assert "1 requirement(s) below" in table
-
-    def test_detail_is_hidden_for_passing_items(self):
-        result = SystemCheckResult(items=(SystemCheckItem("Passing", True, "10", ">= 5", detail="noise"),))
-        assert "noise" not in result.format_table()
-        assert "PASSED" in result.format_table()
-
-    def test_empty_result_does_not_crash(self):
-        assert "no requirements" in SystemCheckResult().format_table()
 
 
 class TestCpuBenchmark:

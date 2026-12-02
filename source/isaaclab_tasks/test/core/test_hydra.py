@@ -25,6 +25,8 @@ from isaaclab_tasks.utils.hydra import (
     resolve_presets,
 )
 
+pytestmark = pytest.mark.pr
+
 # =============================================================================
 # Leaf config classes (reused across all test sections)
 # =============================================================================
@@ -343,52 +345,27 @@ def class_presets():
 # =============================================================================
 
 
-def test_collect_presets_class_style():
-    """PresetCfg fields discovered at correct paths."""
-    presets = collect_presets(PresetCfgEnvCfg())
-    assert "backend" in presets
-    assert set(presets["backend"].keys()) == {"default", "newton_mjwarp"}
-    assert isinstance(presets["backend"]["default"], PhysxCfg)
-    assert isinstance(presets["backend"]["newton_mjwarp"], NewtonCfg)
-
-
-def test_legacy_newton_attribute_alias_warns():
-    """Python access to the legacy ``newton`` preset aliases to ``newton_mjwarp`` during deprecation."""
-    cfg = SimBackendCfg()
-    with pytest.warns(FutureWarning, match="Preset 'newton' is deprecated"):
-        assert cfg.newton is cfg.newton_mjwarp
-
-
-def test_legacy_kamino_attribute_alias_warns():
-    """Python access to the legacy ``kamino`` preset aliases to ``newton_kamino`` during deprecation."""
-
-    @configclass
-    class _SolverPresetsCfg(PresetCfg):
-        default: PhysxCfg = PhysxCfg()
-        newton_kamino: NewtonCfg = NewtonCfg()
-
-    cfg = _SolverPresetsCfg()
-    with pytest.warns(FutureWarning, match="Preset 'kamino' is deprecated"):
-        assert cfg.kamino is cfg.newton_kamino
-
-
 @pytest.mark.parametrize(
     "legacy_name,canonical_name",
     [
+        ("newton", "newton_mjwarp"),
+        ("kamino", "newton_kamino"),
         ("ovrtx_renderer", "ovrtx"),
         ("isaacsim_rtx_renderer", "isaacsim_rtx"),
     ],
 )
-def test_legacy_renderer_suffix_attribute_alias_warns(legacy_name, canonical_name):
-    """The suffixed renderer preset names alias to their ``_renderer``-less fields during deprecation."""
+def test_legacy_attribute_alias_warns(legacy_name, canonical_name):
+    """Python access to a legacy preset name aliases to its replacement field during deprecation."""
 
     @configclass
-    class _RendererPresetsCfg(PresetCfg):
+    class _LegacyPresetsCfg(PresetCfg):
         default: PhysxCfg = PhysxCfg()
+        newton_mjwarp: NewtonCfg = NewtonCfg()
+        newton_kamino: NewtonCfg = NewtonCfg()
         ovrtx: PhysxCfg = PhysxCfg()
         isaacsim_rtx: PhysxCfg = PhysxCfg()
 
-    cfg = _RendererPresetsCfg()
+    cfg = _LegacyPresetsCfg()
     with pytest.warns(FutureWarning, match=f"Preset '{legacy_name}' is deprecated"):
         assert getattr(cfg, legacy_name) is getattr(cfg, canonical_name)
 
@@ -430,15 +407,6 @@ def test_user_stacklevel_warning_origin_is_outside_hydra_module():
     )
 
 
-def test_collect_presets_root_level():
-    """Root-level PresetCfg collected at path=''."""
-    presets = collect_presets(RootAgentCfg())
-    assert "" in presets
-    assert set(presets[""].keys()) == {"default", "fast"}
-    assert isinstance(presets[""]["default"], SampleAgentCfg)
-    assert presets[""]["fast"].max_iterations == 100
-
-
 # =============================================================================
 # Tests: CLI overrides
 # =============================================================================
@@ -451,6 +419,8 @@ def test_register_task_mixed_overrides():
     env.range = preset(default=(0.6, 1.7), fast=(0.25, 2.5))
     agent = PresetCfgAgentCfg()
     agent.learning_rate = preset(default=3e-4, fast=1e-3)
+    assert isinstance(env.decimation, PresetCfg)
+    assert collect_presets(env)["decimation"] == {"default": 4, "fast": 8}
     overrides = [
         "presets=fast",
         "env.decimation=10",
@@ -466,6 +436,7 @@ def test_register_task_mixed_overrides():
     assert isinstance(agent_cfg.policy, FastPolicyCfg)
     assert isinstance(env_cfg.backend, NewtonCfg)
     assert env_cfg.backend.dt == 0.001
+    assert env_cfg.backend.substeps == 4
     assert env_cfg.decimation == 10
     assert env_cfg.range == (0.1, 0.9)
     assert agent_cfg.learning_rate == 1e-5
@@ -541,6 +512,10 @@ def test_resolve_task_config_replaces_task_without_migration_warnings(monkeypatc
             assert env_cfg.decimation == decimation
             assert agent_cfg.learning_rate == 3e-4
             assert sys.argv is original_argv
+        # without explicit overrides, plain ``env.*`` scalars are read from the command line
+        monkeypatch.setattr(sys, "argv", ["test", "env.decimation=12"])
+        env_cfg, _ = hydra_mod.resolve_task_config(task, "agent_cfg_entry_point")
+        assert env_cfg.decimation == 12
     finally:
         del gym.registry[task]
 
@@ -582,6 +557,9 @@ def test_presetcfg_global_broadcast(class_presets):
 
 def test_presetcfg_path_selection_others_default(class_presets):
     """Path preset on one field, others get auto-default."""
+    presets = collect_presets(class_presets[0])
+    assert set(presets["backend"].keys()) == {"default", "newton_mjwarp"}
+    assert isinstance(presets["backend"]["default"], PhysxCfg)
     env_cfg, agent_cfg = _apply(*class_presets, preset_sel=[("env", "backend", "newton_mjwarp")])
     assert isinstance(env_cfg.backend, NewtonCfg)
     assert env_cfg.backend.dt == 0.002
@@ -597,7 +575,8 @@ def test_root_presetcfg_auto_default():
 
 
 def test_root_presetcfg_cli_selection():
-    """Root-level PresetCfg resolved via path selection."""
+    """Root-level PresetCfg is collected at path '' and resolved via path selection."""
+    assert set(collect_presets(RootAgentCfg())[""].keys()) == {"default", "fast"}
     env_cfg, agent_cfg = _apply(SampleEnvCfg(), RootAgentCfg(), preset_sel=[("agent", "", "fast")])
     assert isinstance(agent_cfg, SampleAgentCfg)
     assert agent_cfg.max_iterations == 100
@@ -614,17 +593,6 @@ def test_root_presetcfg_global_preset():
 # =============================================================================
 # Tests: nested PresetCfg inside PresetCfg
 # =============================================================================
-
-
-def test_collect_nested_presetcfg():
-    """PresetCfg inside another PresetCfg's alternatives is discovered."""
-    presets = collect_presets(NestedPresetEnvCfg())
-    assert "scene" in presets
-    assert set(presets["scene"].keys()) == {"default", "wide_camera", "with_camera"}
-    assert "scene.camera" in presets
-    assert set(presets["scene.camera"].keys()) == {"small", "large", "default"}
-    assert isinstance(presets["scene.camera"]["small"], CameraSmallCfg)
-    assert isinstance(presets["scene.camera"]["large"], CameraLargeCfg)
 
 
 def test_nested_presetcfg_pruned_when_parent_has_none():
@@ -651,7 +619,10 @@ def test_nested_presetcfg_global_broadcast():
 
 
 def test_nested_presetcfg_path_selection():
-    """Path selection on nested PresetCfg resolves correctly."""
+    """Nested PresetCfg is collected inside its parent's alternatives and resolves by path selection."""
+    presets = collect_presets(NestedPresetEnvCfg())
+    assert set(presets["scene"].keys()) == {"default", "wide_camera", "with_camera"}
+    assert set(presets["scene.camera"].keys()) == {"small", "large", "default"}
     sel = [("env", "scene", "with_camera"), ("env", "scene.camera", "large")]
     env_cfg, _ = _apply(NestedPresetEnvCfg(), preset_sel=sel)
     assert isinstance(env_cfg.scene, BaseSceneCfg)
@@ -802,14 +773,6 @@ class ScalarPresetEnvCfg:
     actuator: ActuatorWithPresetCfg = ActuatorWithPresetCfg()
 
 
-def test_scalar_presetcfg_resolve_default():
-    """resolve_presets replaces scalar PresetCfg with its default value."""
-    cfg = ScalarPresetEnvCfg()
-    resolved = resolve_presets(cfg)
-    assert resolved.actuator.armature == 0.0
-    assert not isinstance(resolved.actuator.armature, PresetCfg)
-
-
 # =============================================================================
 # Tests: PresetCfg inside dict values (e.g., actuators["legs"].armature)
 # =============================================================================
@@ -831,19 +794,12 @@ class DictPresetEnvCfg:
     robot: RobotCfg = RobotCfg()
 
 
-def test_collect_presets_traverses_dict_values():
-    """collect_presets finds PresetCfg inside dict-held configclass values."""
-    cfg = DictPresetEnvCfg()
-    presets = collect_presets(cfg)
-    assert "robot.actuators.legs.armature" in presets
-    assert presets["robot.actuators.legs.armature"]["default"] == 0.0
-    assert presets["robot.actuators.legs.armature"]["newton_mjwarp"] == 0.01
-
-
 def test_resolve_presets_traverses_dict_values():
-    """resolve_presets resolves PresetCfg inside dict-held configclass values."""
-    cfg = DictPresetEnvCfg()
-    resolved = resolve_presets(cfg)
+    """resolve_presets replaces scalar PresetCfg with its default, also inside dict-held configclass values."""
+    resolved = resolve_presets(ScalarPresetEnvCfg())
+    assert resolved.actuator.armature == 0.0
+    assert not isinstance(resolved.actuator.armature, PresetCfg)
+    resolved = resolve_presets(DictPresetEnvCfg())
     assert resolved.robot.actuators["legs"].armature == 0.0
     assert not isinstance(resolved.robot.actuators["legs"].armature, PresetCfg)
 
@@ -867,7 +823,9 @@ def test_dict_preset_global_newton_mjwarp():
 
 
 def test_dict_preset_path_selection():
-    """Path selection replaces dict-held scalar PresetCfg."""
+    """Dict-held scalar PresetCfg is collected and replaced by path selection."""
+    presets = collect_presets(DictPresetEnvCfg())
+    assert presets["robot.actuators.legs.armature"] == {"default": 0.0, "newton_mjwarp": 0.01}
     env_cfg, _ = _apply(DictPresetEnvCfg(), preset_sel=[("env", "robot.actuators.legs.armature", "newton_mjwarp")])
     assert env_cfg.robot.actuators["legs"].armature == 0.01
     assert env_cfg.robot.actuators["legs"].stiffness == 40.0
@@ -876,17 +834,6 @@ def test_dict_preset_path_selection():
 # =============================================================================
 # Tests: rough terrain config regressions
 # =============================================================================
-
-
-def test_go2_rough_legacy_newton_alias_resolves_to_newton_mjwarp():
-    """Real-config alias path: ``presets=newton`` against an actual env cfg resolves to newton_mjwarp."""
-    from isaaclab_newton.physics import MJWarpSolverCfg
-
-    from isaaclab_tasks.core.velocity.config.go2.rough_env_cfg import UnitreeGo2RoughEnvCfg
-
-    with pytest.warns(FutureWarning, match="Preset 'newton' is deprecated"):
-        env_cfg, _ = _apply(UnitreeGo2RoughEnvCfg(), global_presets=["newton"])
-    assert isinstance(env_cfg.sim.physics.solver_cfg, MJWarpSolverCfg)
 
 
 def test_velocity_events_newton_mjwarp_keeps_base_com_randomization():
@@ -911,33 +858,6 @@ def test_velocity_events_newton_mjwarp_keeps_base_com_randomization():
 # =============================================================================
 
 
-def test_collect_presets_deep_nested_dicts():
-    """collect_presets discovers PresetCfg inside dict->dict->configclass->dict chains."""
-    cfg = DeepDictEnvCfg()
-    presets = collect_presets(cfg)
-    offset_path = "events.params.terms.step_one.params.offset"
-    fraction_path = "events.params.terms.step_one.params.fraction"
-    assert offset_path in presets, f"Expected '{offset_path}' in {list(presets.keys())}"
-    assert fraction_path in presets, f"Expected '{fraction_path}' in {list(presets.keys())}"
-    assert presets[offset_path]["task_a"] == (0.0, 0.0, 0.01)
-    assert presets[offset_path]["task_b"] == (0.02, 0.0, 0.005)
-    assert presets[fraction_path]["task_a"] == (0.05, 0.5)
-    assert presets[fraction_path]["task_b"] == (0.3, 1.0)
-
-
-def test_resolve_presets_deep_nested_dicts():
-    """resolve_presets resolves presets inside deeply nested dicts."""
-    cfg = DeepDictEnvCfg()
-    resolved = resolve_presets(cfg)
-    inner = resolved.events.params["terms"]["step_one"]
-    assert inner.params["offset"] == (0.0, 0.0, 0.01)
-    assert inner.params["fraction"] == (0.05, 0.5)
-    assert not isinstance(inner.params["offset"], PresetCfg)
-    assert not isinstance(inner.params["fraction"], PresetCfg)
-    assert inner.params["robot_cfg"].joint_names is None
-    assert not isinstance(inner.params["robot_cfg"].joint_names, PresetCfg)
-
-
 def test_deep_nested_dict_global_preset():
     """Global preset=task_b replaces deeply nested dict presets."""
     env_cfg, _ = _apply(DeepDictEnvCfg(), global_presets=["task_b"])
@@ -947,7 +867,10 @@ def test_deep_nested_dict_global_preset():
 
 
 def test_deep_nested_dict_path_selection():
-    """Path selection replaces a specific deeply nested dict preset."""
+    """Deeply nested dict presets are collected, and path selection replaces one of them."""
+    presets = collect_presets(DeepDictEnvCfg())
+    assert presets["events.params.terms.step_one.params.offset"]["task_b"] == (0.02, 0.0, 0.005)
+    assert presets["events.params.terms.step_one.params.fraction"]["task_b"] == (0.3, 1.0)
     sel = [("env", "events.params.terms.step_one.params.offset", "task_b")]
     env_cfg, _ = _apply(DeepDictEnvCfg(), preset_sel=sel)
     inner = env_cfg.events.params["terms"]["step_one"]
@@ -986,6 +909,11 @@ def test_resolve_preset_resolving_to_dict_walks_contents():
     Also verifies that PresetCfg(default=None) nested inside the resolved dict
     correctly resolves to None (not skipped).
     """
+    inner = resolve_presets(DeepDictEnvCfg()).events.params["terms"]["step_one"]
+    assert inner.params["offset"] == (0.0, 0.0, 0.01)
+    assert inner.params["fraction"] == (0.05, 0.5)
+    assert inner.params["robot_cfg"].joint_names is None
+
     cfg = PresetResolvesToDictEnvCfg()
     resolved = resolve_presets(cfg)
 
@@ -1024,9 +952,10 @@ def test_resolve_preset_uses_class_level_override():
     class EnvWithBody:
         events: TermWithBody = TermWithBody()
 
+    cfg = EnvWithBody()
     BodyNameCfg.default = "robot_specific_body"
 
-    cfg = EnvWithBody()
+    assert collect_presets(cfg)["events.params.cfg.joint_names"]["default"] == "robot_specific_body"
     resolved = resolve_presets(cfg)
     assert resolved.events.params["cfg"].joint_names == "robot_specific_body"
     assert not isinstance(resolved.events.params["cfg"].joint_names, PresetCfg)
@@ -1055,33 +984,6 @@ def test_resolve_presets_with_selected_name_in_deeply_nested_dict():
 # =============================================================================
 
 
-def test_preset_factory_creates_presetcfg():
-    """preset() returns a PresetCfg subclass instance with correct fields."""
-    p = preset(default=0.0, high=1.0, low=-1.0)
-    assert isinstance(p, PresetCfg)
-    assert p.default == 0.0
-    assert p.high == 1.0
-    assert p.low == -1.0
-
-
-def test_preset_factory_collectable():
-    """preset()-created instances are discovered by collect_presets."""
-
-    @configclass
-    class FactoryEnvCfg:
-        damping: object = None
-
-        def __post_init__(self):
-            if self.damping is None:
-                self.damping = preset(default=5.0, high=20.0)
-
-    cfg = FactoryEnvCfg()
-    presets = collect_presets(cfg)
-    assert "damping" in presets
-    assert presets["damping"]["default"] == 5.0
-    assert presets["damping"]["high"] == 20.0
-
-
 def test_preset_factory_requires_default():
     """preset() raises ValueError when 'default' is not provided."""
     with pytest.raises(ValueError, match="default"):
@@ -1093,30 +995,6 @@ def test_preset_factory_requires_default():
 # =============================================================================
 
 
-def test_collect_fields_prefers_class_attr_over_instance():
-    """Class-level attr mutations take priority over instance attrs in collection.
-
-    This mirrors the pattern where robot-specific modules (e.g., joint_pos_env_cfg.py)
-    mutate PresetCfg class attributes after instances are already created.
-    """
-
-    @configclass
-    class MutablePresetCfg(PresetCfg):
-        default: str = "original_default"
-        alt: str = "alternative"
-
-    instance = MutablePresetCfg()
-    assert instance.default == "original_default"
-
-    MutablePresetCfg.default = "robot_specific_default"
-
-    presets = collect_presets(instance)
-    assert "" in presets
-    assert presets[""]["default"] == "robot_specific_default"
-
-    MutablePresetCfg.default = "original_default"
-
-
 def test_collect_fields_includes_dynamic_class_attrs():
     """Fields added to PresetCfg class at runtime are discovered."""
 
@@ -1126,14 +1004,11 @@ def test_collect_fields_includes_dynamic_class_attrs():
         alt_a: str = "a"
 
     ExtensiblePresetCfg.alt_b = "b"
-
-    instance = ExtensiblePresetCfg()
-    presets = collect_presets(instance)
-    assert "" in presets
-    assert "alt_b" in presets[""]
-    assert presets[""]["alt_b"] == "b"
-
-    delattr(ExtensiblePresetCfg, "alt_b")
+    try:
+        presets = collect_presets(ExtensiblePresetCfg())
+        assert presets[""]["alt_b"] == "b"
+    finally:
+        delattr(ExtensiblePresetCfg, "alt_b")
 
 
 # =============================================================================
@@ -1216,41 +1091,34 @@ def test_legacy_and_current_alias_do_not_conflict(class_presets):
 
 
 # =============================================================================
-# Tests: _parse_val
+# Tests: scalar override parsing
 # =============================================================================
 
 
-def test_parse_val_types():
-    """_parse_val converts strings to correct Python types."""
-    from isaaclab_tasks.utils.hydra import _parse_val
+def test_register_task_parses_scalar_override_types():
+    """CLI scalar overrides are parsed into bool, None, int, float, or unquoted strings."""
 
-    assert _parse_val("true") is True
-    assert _parse_val("True") is True
-    assert _parse_val("false") is False
-    assert _parse_val("none") is None
-    assert _parse_val("null") is None
-    assert _parse_val("42") == 42
-    assert isinstance(_parse_val("42"), int)
-    assert _parse_val("3.14") == 3.14
-    assert isinstance(_parse_val("3.14"), float)
-    assert _parse_val("hello") == "hello"
-    assert _parse_val('"quoted"') == "quoted"
-    assert _parse_val("'single'") == "single"
+    @configclass
+    class ValueCfg:
+        flag: object = None
+        off: object = None
+        none: object = 0
+        count: object = None
+        ratio: object = None
+        word: object = None
+        quoted: object = None
+
+    overrides = ["flag=True", "off=false", "none=null", "count=42", "ratio=3.14", "word=hello", "quoted='single'"]
+    env_cfg, _, _ = _register(ValueCfg(), overrides=[f"env.{o}" for o in overrides])
+    assert env_cfg.flag is True and env_cfg.off is False and env_cfg.none is None
+    assert type(env_cfg.count) is int and env_cfg.count == 42
+    assert type(env_cfg.ratio) is float and env_cfg.ratio == 3.14
+    assert env_cfg.word == "hello" and env_cfg.quoted == "single"
 
 
 # =============================================================================
-# Tests: scalar override within preset path
+# Tests: scalar overrides on preset fields
 # =============================================================================
-
-
-def test_scalar_override_within_preset_path(class_presets):
-    """Scalar overrides within preset paths are applied on top of the preset."""
-    env_cfg, _ = _apply(
-        *class_presets, preset_sel=[("env", "backend", "newton_mjwarp")], preset_scalar=[("env.backend.dt", "0.001")]
-    )
-    assert isinstance(env_cfg.backend, NewtonCfg)
-    assert env_cfg.backend.dt == 0.001
-    assert env_cfg.backend.substeps == 4
 
 
 def test_scalar_override_kamino_solver_config():

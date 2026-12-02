@@ -33,14 +33,6 @@ def _stub_wandb_run(monkeypatch: pytest.MonkeyPatch, file_names: list[str]):
     return requested_runs, downloads
 
 
-def test_recognizes_wandb_checkpoint_references():
-    """Recognize wandb references without claiming ordinary checkpoint selectors."""
-    assert wandb_utils.is_wandb_checkpoint("https://wandb.ai/entity/project/runs/run-id")
-    assert wandb_utils.is_wandb_checkpoint("wandb:entity/project/run-id")
-    assert not wandb_utils.is_wandb_checkpoint("latest")
-    assert not wandb_utils.is_wandb_checkpoint(None)
-
-
 @pytest.mark.parametrize(
     ("reference", "expected_file"),
     [
@@ -50,7 +42,8 @@ def test_recognizes_wandb_checkpoint_references():
     ],
 )
 def test_resolves_checkpoint_reference(reference, expected_file, monkeypatch: pytest.MonkeyPatch, tmp_path):
-    """Parse supported references, select the checkpoint, and download it."""
+    """Recognize supported references (the CLI's gate to the resolver), select the checkpoint, and download it."""
+    assert wandb_utils.is_wandb_checkpoint(reference)
     requested_runs, downloads = _stub_wandb_run(monkeypatch, ["model_10.pt", "model_best.pt", "model_100.pt"])
 
     path = wandb_utils.resolve_wandb_checkpoint(reference, download_dir=str(tmp_path))
@@ -62,17 +55,23 @@ def test_resolves_checkpoint_reference(reference, expected_file, monkeypatch: py
 
 
 def test_rejects_unrecognized_checkpoint_reference():
-    """Reject paths that are not wandb run references."""
+    """Reject paths that are not wandb run references, without claiming ordinary checkpoint selectors."""
+    assert not wandb_utils.is_wandb_checkpoint("latest")
+    assert not wandb_utils.is_wandb_checkpoint(None)
     with pytest.raises(ValueError, match="not a recognized"):
         wandb_utils.resolve_wandb_checkpoint("logs/rsl_rl/run/model_100.pt")
 
 
-def test_resolves_wandb_entity_in_precedence_order(monkeypatch: pytest.MonkeyPatch):
+def test_resolves_wandb_entity_in_precedence_order(monkeypatch: pytest.MonkeyPatch, tmp_path):
     """Prefer an explicit entity, followed by the two supported environment variables."""
     monkeypatch.setenv("WANDB_ENTITY", "entity")
     monkeypatch.setenv("WANDB_USERNAME", "username")
     assert wandb_utils.resolve_wandb_entity("explicit") == "explicit"
     assert wandb_utils.resolve_wandb_entity() == "entity"
+    # callers that pass no entity get the configured one
+    requested_runs, _ = _stub_wandb_run(monkeypatch, ["model_1.pt"])
+    wandb_utils.get_model_checkpoint(run_id="run-id", project="project", download_dir=str(tmp_path))
+    assert requested_runs == ["entity/project/run-id"]
 
     monkeypatch.delenv("WANDB_ENTITY")
     assert wandb_utils.resolve_wandb_entity() == "username"
@@ -97,16 +96,6 @@ def test_announces_new_and_existing_runs(monkeypatch: pytest.MonkeyPatch, caplog
     wandb_utils.announce_new_run("project")
     assert os.environ["WANDB_RUN_ID"] == "existing-id"
     assert "wandb:<entity>/project/existing-id" in caplog.text
-
-
-def test_get_model_checkpoint_uses_environment_entity(monkeypatch: pytest.MonkeyPatch, tmp_path):
-    """Use the configured entity when a caller does not provide one."""
-    requested_runs, _ = _stub_wandb_run(monkeypatch, ["model_1.pt"])
-    monkeypatch.setenv("WANDB_ENTITY", "entity")
-
-    wandb_utils.get_model_checkpoint(run_id="run-id", project="project", download_dir=str(tmp_path))
-
-    assert requested_runs == ["entity/project/run-id"]
 
 
 @pytest.mark.parametrize(

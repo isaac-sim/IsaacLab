@@ -78,10 +78,6 @@ class randomize_gear_type(ManagerTermBase):
             self._current_gear_type[env_id] = chosen_gear
             self._current_gear_type_indices[env_id] = self.gear_type_map[chosen_gear]
 
-    def get_gear_type(self, env_id: int) -> str:
-        """Get the current gear type for a specific environment."""
-        return self._current_gear_type[env_id]
-
     def get_all_gear_types(self) -> list[str]:
         """Get current gear types for all environments."""
         return self._current_gear_type

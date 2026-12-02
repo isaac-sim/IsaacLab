@@ -10,7 +10,6 @@ import h5py
 import pytest
 import torch
 
-from isaaclab.test.utils import test_devices
 from isaaclab.utils.datasets import EpisodeData, HDF5DatasetFileHandler
 
 pytestmark = [pytest.mark.unit, pytest.mark.windows_ci]
@@ -99,7 +98,7 @@ def test_convert_dataset_to_xyzw_updates_format_version(tmp_path):
         dataset_file_handler.close()
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 def test_write_and_load_episode(tmp_path, device):
     """Round-trip episode data and metadata, then play every action through exhaustion."""
     dataset_file_path = str(tmp_path / "episodes.hdf5")

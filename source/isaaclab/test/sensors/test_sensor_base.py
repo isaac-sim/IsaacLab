@@ -183,27 +183,21 @@ def test_sensor_init(create_dummy_sensor, device, planned):
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
-def test_sensor_update_rate(create_dummy_sensor, device):
-    """Test that the update_rate configuration parameter works by checking the value of the data is old for an update
-    period of 2.
+def test_debug_vis_refreshes_sensor_once_per_dispatch(create_dummy_sensor, device):
+    """Debug visualization reads fresh sensor data once per marker dispatch, not per sensor update.
+
+    With an update period of two steps, the data count advances every other step.
     """
     sensor_cfg, sim, dt = create_dummy_sensor
     sensor_cfg.update_period = 2 * dt
     sensor_cfg.debug_vis = True
     sensor = DummyVisSensor(cfg=sensor_cfg)
-
-    # Play sim
     sim.step()
-
     sim.reset()
-
-    assert sensor.is_initialized
-    assert int(sensor.num_instances) == 5
     expected_value = 1
     for i in range(10):
         sim.step()
         sensor.update(dt=dt, force_recompute=True)
-        # count should he half of the number of steps
         torch.testing.assert_close(
             sensor.data.count,
             torch.tensor(expected_value, device=device, dtype=torch.int32).repeat(sensor.num_instances),
@@ -234,7 +228,7 @@ def test_sensor_reset(create_dummy_sensor, device):
     for i in range(5):
         sim.step()
         sensor.update(dt=dt)
-        # count should he half of the number of steps
+        # the count restarts after a reset
         torch.testing.assert_close(
             sensor.data.count,
             torch.tensor(i + 1, device=device, dtype=torch.int32).repeat(sensor.num_instances),
@@ -245,7 +239,7 @@ def test_sensor_reset(create_dummy_sensor, device):
     for j in range(5):
         sim.step()
         sensor.update(dt=dt)
-        # count should he half of the number of steps
+        # the count restarts after a reset
         torch.testing.assert_close(
             sensor.data.count,
             torch.tensor(j + 1, device=device, dtype=torch.int32).repeat(sensor.num_instances),
@@ -258,7 +252,7 @@ def test_sensor_reset(create_dummy_sensor, device):
     for k in range(5):
         sim.step()
         sensor.update(dt=dt)
-        # count should he half of the number of steps
+        # the count restarts after a reset
         torch.testing.assert_close(
             sensor.data.count[reset_ids],
             torch.tensor(k + 1, device=device, dtype=torch.int32).repeat(len(reset_ids)),

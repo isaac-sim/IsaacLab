@@ -83,26 +83,6 @@ def _apply_scale(out: wp.array(dtype=wp.float32, ndim=2), scale: wp.array(dtype=
         out[env_id, j] = out[env_id, j] * scale[j]
 
 
-def _resolve_scale_vector(value: Any, dim: int, device: str) -> torch.Tensor:
-    """Resolve scale into a (dim,) float32 tensor (defaults to ones)."""
-    if value is None:
-        return torch.ones((dim,), device=device, dtype=torch.float32)
-    if isinstance(value, torch.Tensor):
-        t = value.to(device=device, dtype=torch.float32)
-        if t.numel() == 1:
-            return t.reshape(1).repeat(dim)
-        if t.numel() == dim:
-            return t.reshape(dim)
-        raise ValueError(f"Expected scale tensor with numel=1 or numel={dim}, got {t.numel()}.")
-    if isinstance(value, (float, int)):
-        return torch.full((dim,), float(value), device=device, dtype=torch.float32)
-    if isinstance(value, (tuple, list)):
-        if len(value) != dim:
-            raise ValueError(f"Expected scale length {dim}, got {len(value)}.")
-        return torch.tensor(value, device=device, dtype=torch.float32)
-    raise TypeError(f"Unsupported scale type: {type(value)}")
-
-
 class ObservationManager(ManagerBase):
     """Manager for computing observation signals for a given world.
 

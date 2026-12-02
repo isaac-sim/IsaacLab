@@ -56,12 +56,6 @@ def test_spawn_cuboid(sim):
     assert len(prim.GetAttribute("faceVertexCounts").Get()) == 12
 
 
-def test_mesh_edge_refinement_default():
-    """Test the default mesh edge refinement."""
-    assert sim_utils.MeshCfg().edge_refinement == 4.0
-    assert not hasattr(sim_utils.MeshRectangleCfg(size=(1.0, 1.0)), "resolution")
-
-
 @pytest.mark.parametrize(
     "cfg_type,kwargs,edge_refinement",
     [

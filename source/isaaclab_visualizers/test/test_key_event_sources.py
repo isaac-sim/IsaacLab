@@ -164,6 +164,9 @@ def test_kit_hooks_keyboard_and_focus_once(kit):
     source.close()
     assert kit.keyboard_callbacks == kit.focus_callbacks == []
     assert (kit.unsubscribed, kit.observers_reset) == (1, 1)
+    # Closing releases held keys and the window.
+    assert recorder.focus_lost == 1
+    assert source._input is None and source._keyboard is None
 
 
 def test_kit_reports_physical_key_presses_and_releases(kit):
@@ -220,15 +223,6 @@ def test_kit_focus_hook_failure_rolls_back_the_keyboard_hook(kit):
     assert recorder.events == [("KeyW", True)]
 
 
-def test_kit_close_unhooks_and_releases_the_window(kit):
-    source = KitKeyEventSource(kit.window)
-    recorder, _ = _listen(source)
-    source.close()
-    assert kit.keyboard_callbacks == kit.focus_callbacks == []
-    assert recorder.focus_lost == 1
-    assert source._input is None and source._keyboard is None
-
-
 def test_kit_failed_focus_cleanup_still_closes_and_notifies(kit):
     source = KitKeyEventSource(kit.window)
     recorder, subscription = _listen(source)
@@ -240,26 +234,26 @@ def test_kit_failed_focus_cleanup_still_closes_and_notifies(kit):
     source.close()
 
 
-@pytest.mark.parametrize(
-    ("carb_name", "code"),
-    [
-        ("W", "KeyW"),
-        ("KEY_7", "Digit7"),
-        ("NUMPAD_3", "Numpad3"),
-        ("F12", "F12"),
-        ("DEL", "Delete"),
-        ("NUMPAD_DEL", "NumpadDecimal"),
-        ("LEFT_SHIFT", "ShiftLeft"),
-        ("RIGHT_SUPER", "MetaRight"),
-        ("APOSTROPHE", "Quote"),
-        ("GRAVE_ACCENT", "Backquote"),
-    ],
-)
-def test_kit_key_names_map_to_w3c_codes(kit, carb_name, code):
+_CARB_TO_W3C = [
+    ("W", "KeyW"),
+    ("KEY_7", "Digit7"),
+    ("NUMPAD_3", "Numpad3"),
+    ("F12", "F12"),
+    ("DEL", "Delete"),
+    ("NUMPAD_DEL", "NumpadDecimal"),
+    ("LEFT_SHIFT", "ShiftLeft"),
+    ("RIGHT_SUPER", "MetaRight"),
+    ("APOSTROPHE", "Quote"),
+    ("GRAVE_ACCENT", "Backquote"),
+]
+
+
+def test_kit_key_names_map_to_w3c_codes(kit):
     source = KitKeyEventSource(kit.window)
     recorder, _ = _listen(source)
-    kit.key(kit.KEY_PRESS, carb_name)
-    assert recorder.events == [(code, True)]
+    for carb_name, _ in _CARB_TO_W3C:
+        kit.key(kit.KEY_PRESS, carb_name)
+    assert recorder.events == [(code, True) for _, code in _CARB_TO_W3C]
 
 
 # ---------------------------------------------------------------------------
@@ -317,6 +311,9 @@ def test_newton_forwards_window_keys(keys):
     assert recorder.events == [("KeyW", True)]
     source.close()
     assert window._event_stack == [] and viewer.keyboard_frame_hook is None
+    # Closing releases held keys and the window.
+    assert recorder.focus_lost == 1
+    assert source._viewer is None and source._window is None
 
 
 def test_newton_ui_taking_the_keyboard_is_a_focus_loss_on_the_next_frame(keys):
@@ -392,35 +389,23 @@ def test_newton_failed_unhook_still_closes_and_notifies(keys):
     assert recorder.events == []
 
 
-def test_newton_close_unhooks_and_releases_the_window(keys):
-    window = _Window()
-    viewer = _newton_viewer(window, _FakeGui())
-    source = NewtonKeyEventSource(viewer)
-    recorder, _ = _listen(source)
+_PYGLET_TO_W3C = [
+    ("W", "KeyW"),
+    ("_7", "Digit7"),
+    ("NUM_3", "Numpad3"),
+    ("F12", "F12"),
+    ("RETURN", "Enter"),
+    ("LSHIFT", "ShiftLeft"),
+    ("RMETA", "MetaRight"),
+    ("BRACKETLEFT", "BracketLeft"),
+    ("APOSTROPHE", "Quote"),
+    ("GRAVE", "Backquote"),
+]
 
-    source.close()
-    assert window._event_stack == [] and viewer.keyboard_frame_hook is None
-    assert recorder.focus_lost == 1
-    assert source._viewer is None and source._window is None
 
-
-@pytest.mark.parametrize(
-    ("pyglet_name", "code"),
-    [
-        ("W", "KeyW"),
-        ("_7", "Digit7"),
-        ("NUM_3", "Numpad3"),
-        ("F12", "F12"),
-        ("RETURN", "Enter"),
-        ("LSHIFT", "ShiftLeft"),
-        ("RMETA", "MetaRight"),
-        ("BRACKETLEFT", "BracketLeft"),
-        ("APOSTROPHE", "Quote"),
-        ("GRAVE", "Backquote"),
-    ],
-)
-def test_pyglet_symbols_map_to_w3c_codes(keys, pyglet_name, code):
-    assert newton_key_event_source._pyglet_symbol_to_w3c()[getattr(keys, pyglet_name)] == code
+def test_pyglet_symbols_map_to_w3c_codes(keys):
+    table = newton_key_event_source._pyglet_symbol_to_w3c()
+    assert [table[getattr(keys, name)] for name, _ in _PYGLET_TO_W3C] == [code for _, code in _PYGLET_TO_W3C]
 
 
 # ---------------------------------------------------------------------------

@@ -6,6 +6,7 @@
 from types import SimpleNamespace
 
 import gymnasium as gym
+import pytest
 import torch
 
 from isaaclab.envs.utils.marl import multi_agent_to_single_agent
@@ -72,29 +73,26 @@ def test_multi_agent_to_single_agent_forwards_episode_lengths():
     assert source_env.episode_length_buf is wrapped_buffer
 
 
-def test_multi_agent_to_single_agent_exposes_latest_observations():
+@pytest.mark.parametrize(
+    ("state_as_observation", "reset_expected", "step_expected"),
+    [
+        (False, [[1.0, 2.0, 5.0], [3.0, 4.0, 6.0]], [[11.0, 12.0, 15.0], [13.0, 14.0, 16.0]]),
+        (True, [[7.0, 8.0], [9.0, 10.0]], None),
+    ],
+    ids=["concatenated_obs", "state_as_observation"],
+)
+def test_multi_agent_to_single_agent_exposes_latest_observations(state_as_observation, reset_expected, step_expected):
     """The public observation buffer should track the observations last returned by reset and step."""
-    env = multi_agent_to_single_agent(_FakeMultiAgentEnv())
+    env = multi_agent_to_single_agent(_FakeMultiAgentEnv(), state_as_observation=state_as_observation)
 
     reset_obs, _ = env.reset()
     torch.testing.assert_close(env.obs_buf["policy"], reset_obs["policy"])
-    torch.testing.assert_close(env.obs_buf["policy"], torch.tensor([[1.0, 2.0, 5.0], [3.0, 4.0, 6.0]]))
+    torch.testing.assert_close(env.obs_buf["policy"], torch.tensor(reset_expected))
 
     step_obs = env.step(torch.zeros(2, 2))[0]
     torch.testing.assert_close(env.obs_buf["policy"], step_obs["policy"])
-    torch.testing.assert_close(env.obs_buf["policy"], torch.tensor([[11.0, 12.0, 15.0], [13.0, 14.0, 16.0]]))
-
-
-def test_multi_agent_to_single_agent_state_observation_tracks_steps():
-    """The state-as-observation mode should also refresh the buffer on every transition."""
-    env = multi_agent_to_single_agent(_FakeMultiAgentEnv(), state_as_observation=True)
-
-    reset_obs, _ = env.reset()
-    torch.testing.assert_close(env.obs_buf["policy"], reset_obs["policy"])
-    torch.testing.assert_close(reset_obs["policy"], torch.tensor([[7.0, 8.0], [9.0, 10.0]]))
-
-    step_obs = env.step(torch.zeros(2, 2))[0]
-    torch.testing.assert_close(env.obs_buf["policy"], step_obs["policy"])
+    if step_expected is not None:
+        torch.testing.assert_close(env.obs_buf["policy"], torch.tensor(step_expected))
 
 
 def test_multi_agent_to_single_agent_concatenates_final_obs():
@@ -110,11 +108,7 @@ def test_multi_agent_to_single_agent_concatenates_final_obs():
     # the per-agent extras of the wrapped environment are left untouched
     assert "final_obs" not in source_env.extras
 
-
-def test_multi_agent_to_single_agent_omits_final_obs_when_unavailable():
-    """No ``final_obs`` entry without captured terminal observations or in the state-as-observation mode."""
-    env = multi_agent_to_single_agent(_FakeMultiAgentEnv())
-    assert "final_obs" not in env.step(torch.zeros(2, 2))[4]
-
+    # no ``final_obs`` entry without captured terminal observations or in the state-as-observation mode
+    assert "final_obs" not in multi_agent_to_single_agent(_FakeMultiAgentEnv()).step(torch.zeros(2, 2))[4]
     env = multi_agent_to_single_agent(_FakeMultiAgentEnv(compute_final_obs=True), state_as_observation=True)
     assert "final_obs" not in env.step(torch.zeros(2, 2))[4]

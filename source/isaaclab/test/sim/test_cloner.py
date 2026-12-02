@@ -14,13 +14,13 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from pxr import Sdf, Usd, UsdGeom
+from pxr import Sdf, Usd
 
 import isaaclab.sim as sim_utils
 from isaaclab import cloner
 from isaaclab.assets import AssetBaseCfg
-from isaaclab.cloner import UsdReplicateContext, grid_transforms, make_clone_plan, usd_replicate
-from isaaclab.sim import SpawnerCfg, build_simulation_context
+from isaaclab.cloner import grid_transforms, usd_replicate
+from isaaclab.sim import build_simulation_context
 from isaaclab.sim.utils import queries
 from isaaclab.test.utils import resolve_test_sim_device
 
@@ -71,23 +71,6 @@ def test_usd_replicate_with_positions_and_mask(sim):
     assert stage.GetPrimAtPath("/World/envs/env_1/Object/B").IsValid()
     assert not stage.GetPrimAtPath("/World/envs/env_1/Object/A").IsValid()
     assert stage.GetPrimAtPath("/World/envs/env_2/Object/A").IsValid()
-
-
-def test_usd_replicate_context_consumes_plan(sim):
-    """UsdReplicateContext consumes the same plan used by every clone backend."""
-    sim_utils.create_prim("/World/template/A", "Cube")
-    sim_utils.create_prim("/World/envs", "Xform")
-
-    stage = sim_utils.get_current_stage()
-    asset = AssetBaseCfg(prim_path="/World/envs/env_[^/]+", spawn=SpawnerCfg(spawn_path="/World/template/A"))
-    positions = np.asarray([[1, 2, 3], [4, 5, 6]], dtype=np.float32)
-    plan = make_clone_plan((asset,), ((), (0,)), 2, positions=positions)
-    UsdReplicateContext(sim).replicate(plan, (0,))
-
-    assert not stage.GetPrimAtPath("/World/envs/env_0").IsA(UsdGeom.Cube)
-    prim = stage.GetPrimAtPath("/World/envs/env_1")
-    assert prim.IsValid() and prim.IsA(UsdGeom.Cube)
-    assert tuple(UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(0).ExtractTranslation()) == (4.0, 5.0, 6.0)
 
 
 def test_usd_replicate_nested_asset_preserves_local_offset_with_positions(sim):

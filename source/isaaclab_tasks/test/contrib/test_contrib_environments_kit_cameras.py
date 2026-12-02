@@ -21,9 +21,13 @@ import isaaclab_tasks  # noqa: F401
 
 # Local imports should be imported last
 from contrib_env_test_utils import contrib_environment_params, num_envs  # isort: skip
-from env_test_utils import _run_environments  # isort: skip
+from env_test_utils import _check_random_actions  # isort: skip
+
+
+# Contributed environments are not core contracts: their smoke tests run nightly.
+pytestmark = pytest.mark.nightly
 
 
 @pytest.mark.parametrize("task_name", contrib_environment_params("kit_cameras"))
 def test_contrib_environments_kit_cameras(task_name):
-    _run_environments(task_name, device="cuda", num_envs=num_envs(task_name))
+    _check_random_actions(task_name, "cuda", num_envs(task_name))

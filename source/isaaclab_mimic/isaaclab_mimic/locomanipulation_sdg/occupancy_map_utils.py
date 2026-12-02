@@ -136,22 +136,6 @@ free_thresh: {free_thresh}
             free_thresh=ROS_FREESPACE_THRESH_DEFAULT,
         )
 
-    def save_ros(self, path: str):
-        """Save the occupancy map to a folder in ROS format.
-
-        This method saves both the ROS formatted PNG image, as well
-        as the corresponding YAML file.
-
-        Args:
-            path (str): The output path to save the occupancy map.
-        """
-        if not os.path.exists(path):
-            os.makedirs(path)
-        assert os.path.isdir(path)  # safety check
-        self.ros_image().save(os.path.join(path, self.ROS_IMAGE_FILENAME))
-        with open(os.path.join(path, self.ROS_YAML_FILENAME), "w", encoding="utf-8") as f:
-            f.write(self.ros_yaml())
-
     @staticmethod
     def from_ros_yaml(ros_yaml_path: str) -> "OccupancyMap":
         """Load an occupancy map from a ROS YAML file.
@@ -416,23 +400,6 @@ free_thresh: {free_thresh}
         buffer_distance_pixels = int(buffer_distance_meters / self.resolution)
         return self.buffered(buffer_distance_pixels)
 
-    def pixel_to_world(self, point: Point2d) -> Point2d:
-        """Convert a pixel coordinate to world coordinates.
-
-        Args:
-            point (Point2d): The pixel coordinate.
-
-        Returns:
-            Point2d: The world coordinate.
-        """
-        # currently doesn't handle rotations
-        bot_left = self.bottom_left_pixel_world_coords()
-        u = point.x / self.width_pixels()
-        v = 1.0 - point.y / self.height_pixels()
-        x_world = u * self.width_meters() + bot_left[0]
-        y_world = v * self.height_meters() + bot_left[1]
-        return Point2d(x=x_world, y=y_world)
-
     def pixel_to_world_numpy(self, points: np.ndarray) -> np.ndarray:
         """Convert an array of pixel coordinates to world coordinates.
 
@@ -481,24 +448,6 @@ free_thresh: {free_thresh}
         y_px = int(pixel[0, 1])
 
         return self.check_pixel_in_bounds(x_px, y_px)
-
-    def check_world_point_in_freespace(self, point: Point2d) -> bool:
-        """Check if a world coordinate is inside the freespace region of the occupancy map
-
-        Args:
-            point (Point2d): The world coordinate.
-
-        Returns:
-            bool: True if the world coordinate is inside the freespace region of the occupancy map.
-                False otherwise.
-        """
-        if not self.check_world_point_in_bounds(point):
-            return False
-        pixel = self.world_to_pixel_numpy(np.array([[point.x, point.y]]))
-        x_px = int(pixel[0, 0])
-        y_px = int(pixel[0, 1])
-        freespace = self.freespace_mask()
-        return bool(freespace[y_px, x_px])
 
     def check_pixel_in_bounds(self, x_px: int, y_px: int) -> bool:
         """Check if a pixel coordinate is inside the bounds of the occupancy map.
@@ -619,16 +568,6 @@ def transform_points(points: np.ndarray, transform: np.ndarray) -> np.ndarray:
     points = points.T
     points = points[:, :2]
     return points
-
-
-def make_rotate_transform(angle: float) -> np.ndarray:
-    """Create a 2D rotation transform."""
-    return np.array([[np.cos(angle), -np.sin(angle), 0.0], [np.sin(angle), np.cos(angle), 0.0], [0.0, 0.0, 1.0]])
-
-
-def make_translate_transform(dx: float, dy: float) -> np.ndarray:
-    """Create a 2D translation transform."""
-    return np.array([[1.0, 0.0, dx], [0.0, 1.0, dy], [0.0, 0.0, 1.0]])
 
 
 def transform_occupancy_map(omap: OccupancyMap, transform: np.ndarray) -> OccupancyMap:

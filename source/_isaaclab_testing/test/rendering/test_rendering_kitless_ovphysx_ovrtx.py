@@ -6,18 +6,13 @@
 """Golden scenes rendered by OVRTX without Kit while OVPhysX advances physics."""
 
 import pytest
-from rendering_cases import RenderCase, kitless_rendering_cases
+from rendering_cases import RenderCase, kitless_params
 from rendering_runner import run_kitless_rendering_case
 
 pytestmark = [pytest.mark.isaacsim_ci, pytest.mark.arm_ci, pytest.mark.ov]
 
-_CASES = [
-    pytest.param(stage, case, id=f"{stage}-{case.id}", marks=case.marks)
-    for stage, case in kitless_rendering_cases("ovphysx", "ovrtx")
-]
 
-
-@pytest.mark.parametrize("stage_variant,case", _CASES)
+@pytest.mark.parametrize("stage_variant,case", kitless_params(__file__, "ovphysx", "ovrtx"))
 def test_rendering(
     stage_variant: str, case: RenderCase, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:

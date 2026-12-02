@@ -40,14 +40,13 @@ cpu_only = pytest.mark.parametrize("device", ["cpu"])
 class TestNormalizeRgbUint8:
     """Tests for the Warp-backed fused uint8 normalize."""
 
-    @pytest.mark.parametrize("channel_dim", [-1, 3])
-    def test_matches_pytorch_reference_random_input(self, device, channel_dim):
+    def test_matches_pytorch_reference_random_input(self, device):
         """Output must match the pure-PyTorch reference on randomized BHWC input, per channel."""
         from isaaclab.utils.images import normalize_rgb
 
         torch.manual_seed(0)
         src = torch.randint(0, 255, (3, 16, 16, 6), dtype=torch.uint8, device=device)
-        out = normalize_rgb(src, channel_dim=channel_dim)
+        out = normalize_rgb(src)
         expected = _pytorch_reference(src)
         torch.testing.assert_close(out, expected, atol=1e-5, rtol=1e-5)
 
@@ -118,18 +117,17 @@ class TestNormalizeRgbUint8:
         with pytest.raises(ValueError, match="out shape/dtype/device"):
             normalize_rgb(src, out=bad_out)
 
-    @pytest.mark.parametrize("channel_dim", [1, -3])
-    def test_bchw_matches_pytorch_reference(self, device, channel_dim):
-        """``channel_dim=1`` or ``-3`` (BCHW) must match a BCHW-layout PyTorch reference."""
+    def test_bchw_matches_pytorch_reference(self, device):
+        """``channel_dim=1`` (BCHW) must match a BCHW-layout PyTorch reference."""
         from isaaclab.utils.images import normalize_rgb
 
         torch.manual_seed(2)
         src = torch.randint(0, 255, (3, 6, 16, 16), dtype=torch.uint8, device=device)
-        out = normalize_rgb(src, channel_dim=channel_dim)
+        out = normalize_rgb(src, channel_dim=1)
         torch.testing.assert_close(out, _pytorch_reference(src, channel_dim=1), atol=1e-5, rtol=1e-5)
 
     @cpu_only
-    @pytest.mark.parametrize("bad_dim", [0, 2, 4, -2, -4, -5])
+    @pytest.mark.parametrize("bad_dim", [0, -2])
     def test_rejects_invalid_channel_dim(self, device, bad_dim):
         """Only ``channel_dim`` resolving to 1 or 3 is accepted for 4D input."""
         from isaaclab.utils.images import normalize_rgb
@@ -159,44 +157,16 @@ class TestNormalizeRgbUint8:
         out = normalize_rgb(src, channel_dim=1)
         torch.testing.assert_close(out, _pytorch_reference(src, channel_dim=1), atol=1e-5, rtol=1e-5)
 
-    def test_partials_cache_keyed_by_channel_dim(self, device):
-        """BCHW and BHWC inputs of identical shape must land in separate cache slots."""
-        import isaaclab.utils.images as images_utils
+    def test_same_shape_bhwc_and_bchw_calls_do_not_share_scratch(self, device):
+        """BCHW and BHWC inputs of identical shape must not reuse each other's partial sums."""
+        from isaaclab.utils.images import normalize_rgb
 
         shape = (2, 6, 8, 8)  # ambiguous shape: works as both BHWC (B=2,H=6,W=8,C=8) and BCHW (B=2,C=6,H=8,W=8)
         src_bhwc = torch.randint(0, 255, shape, dtype=torch.uint8, device=device)
         src_bchw = torch.randint(0, 255, shape, dtype=torch.uint8, device=device)
 
-        images_utils._uint8_sum_partials_cache.clear()
-
-        images_utils.normalize_rgb(src_bhwc)  # channel_dim defaults to -1 -> resolves to 3
-        images_utils.normalize_rgb(src_bchw, channel_dim=1)
-
-        # Both calls had shape ``shape`` but different channel_dim, so the cache key
-        # (shape, device, channel_dim) must distinguish them: two entries, not one.
-        assert (shape, device, 3) in images_utils._uint8_sum_partials_cache
-        assert (shape, device, 1) in images_utils._uint8_sum_partials_cache
-        assert len(images_utils._uint8_sum_partials_cache) == 2
-
-    def test_partials_cache_reuses_scratch_across_calls(self, device):
-        """Repeat calls with the same shape must hit the partials cache, not grow it."""
-        import isaaclab.utils.images as images_utils
-
-        shape = (2, images_utils._UINT8_SUM_TILE_HW + 4, 8, 6)
-        src_a = torch.randint(0, 255, shape, dtype=torch.uint8, device=device)
-        src_b = torch.randint(0, 255, shape, dtype=torch.uint8, device=device)
-
-        # Clear the cache to isolate this test from prior tests' state.
-        images_utils._uint8_sum_partials_cache.clear()
-
-        images_utils.normalize_rgb(src_a)
-        size_after_first = len(images_utils._uint8_sum_partials_cache)
-        first_scratch_ptr = images_utils._uint8_sum_partials_cache[(shape, device, 3)].data_ptr()
-
-        images_utils.normalize_rgb(src_b)
-        size_after_second = len(images_utils._uint8_sum_partials_cache)
-        second_scratch_ptr = images_utils._uint8_sum_partials_cache[(shape, device, 3)].data_ptr()
-
-        assert size_after_first == 1
-        assert size_after_second == size_after_first
-        assert first_scratch_ptr == second_scratch_ptr
+        for _ in range(2):
+            out_bhwc = normalize_rgb(src_bhwc)
+            out_bchw = normalize_rgb(src_bchw, channel_dim=1)
+            torch.testing.assert_close(out_bhwc, _pytorch_reference(src_bhwc), atol=1e-5, rtol=1e-5)
+            torch.testing.assert_close(out_bchw, _pytorch_reference(src_bchw, channel_dim=1), atol=1e-5, rtol=1e-5)

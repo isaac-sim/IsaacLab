@@ -70,9 +70,9 @@ def source(tmp_path, monkeypatch):
         transport=remote._read_bytes,
     )
     source.read = Mock(
-        side_effect=lambda url, limit: json.dumps(source.manifest).encode()
-        if url.endswith("/manifest.json")
-        else source.blob
+        side_effect=lambda url, limit: (
+            json.dumps(source.manifest).encode() if url.endswith("/manifest.json") else source.blob
+        )
     )
     monkeypatch.setenv("XDG_CACHE_HOME", str(source.cache))
     monkeypatch.setattr(remote, "datetime", SimpleNamespace(now=lambda tz: source.now.astimezone(tz)))
@@ -103,6 +103,7 @@ def test_utc_calendar_and_catalog_safety(source, monkeypatch):
     assert source.read.call_count == 1
 
 
+@pytest.mark.pr
 def test_static_artwork_integrity_and_terminal_safety(source, monkeypatch):
     assert decode_greeting(source.blob, source.reference) == source.logos
     for reference in (source.reference._replace(sha256="0" * 64), source.reference._replace(size=1)):
@@ -181,7 +182,7 @@ def test_hugging_face_download_does_not_block_startup(source, monkeypatch):
     started = time.monotonic()
     try:
         loader = remote.RemoteGreetings()
-        assert time.monotonic() - started < 0.25
+        assert time.monotonic() - started < 1.0  # The fetch blocks for 2 s, so this only fails if startup waits on it.
         assert entered.wait(1) and loader.logos is None
     finally:
         release.set()

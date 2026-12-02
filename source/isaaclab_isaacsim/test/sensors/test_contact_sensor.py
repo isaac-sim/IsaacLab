@@ -369,11 +369,10 @@ def test_cube_contact_time(setup_simulation, device, terrain):
     ("device", "terrain", "track_contact_data"),
     [
         ("cuda:0", COBBLESTONE_TERRAIN_CFG, False),
-        ("cpu", FLAT_TERRAIN_CFG, False),
         ("cpu", FLAT_TERRAIN_CFG, True),
         ("cuda:0", FLAT_TERRAIN_CFG, True),
     ],
-    ids=["cuda-mesh", "cpu-plane", "cpu-plane-contact-data", "cuda-plane-contact-data"],
+    ids=["cuda-mesh", "cpu-plane-contact-data", "cuda-plane-contact-data"],
 )
 @flaky(max_runs=5, min_passes=1)
 def test_sphere_contact_time(setup_simulation, device, terrain, track_contact_data):
@@ -493,10 +492,12 @@ def test_cube_stack_contact_filtering(setup_simulation, device):
         scene_cfg.terrain = replace(FLAT_TERRAIN_CFG, prim_path="/World/ground")
         # -- cube 1
         scene_cfg.shape = replace(CUBE_CFG, prim_path="{ENV_REGEX_NS}/Cube_1")
-        scene_cfg.shape.init_state.pos = (0, -1.0, 1.0)
+        # Spawned 1 cm above the ground (half-size 0.25 m) so the stack lands within ~35 steps
+        # of 2.5 ms: sqrt(2 * 0.035 / 9.81) ~= 0.085 s incl. the 2.5 cm cube gap; 100 steps keeps ~3x margin.
+        scene_cfg.shape.init_state.pos = (0, -1.0, 0.26)
         # -- cube 2 (on top of cube 1)
         scene_cfg.shape_2 = replace(CUBE_CFG, prim_path="{ENV_REGEX_NS}/Cube_2")
-        scene_cfg.shape_2.init_state.pos = (0, -1.0, 1.525)
+        scene_cfg.shape_2.init_state.pos = (0, -1.0, 0.785)
         # -- contact sensor 1
         scene_cfg.contact_sensor = ContactSensorCfg(
             prim_path="{ENV_REGEX_NS}/Cube_1",
@@ -530,7 +531,7 @@ def test_cube_stack_contact_filtering(setup_simulation, device):
 
         # Play the simulation
         scene.reset()
-        for _ in range(500):
+        for _ in range(100):
             _perform_sim_step(sim, scene, sim_dt)
 
         # Check values for cube 2 --> cube 1 is the only collision for cube 2
@@ -665,7 +666,7 @@ def test_contact_sensor_no_stale_data_after_reset(setup_simulation, device):
         shape: RigidObject = scene["shape"]
 
         # Let the cube slide on the ground.
-        for _ in range(200):
+        for _ in range(60):
             _perform_sim_step(sim, scene, sim_dt)
 
         # Sanity: the cube is on the ground and reporting non-zero contact force, friction and contact point.

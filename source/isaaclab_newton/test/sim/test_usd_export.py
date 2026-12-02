@@ -16,6 +16,8 @@ from newton.usd import PrimType, SchemaResolverNewton
 
 from pxr import Gf, Sdf, Usd, UsdPhysics, UsdShade
 
+from isaaclab.test.utils import DeviceScope, test_devices
+
 pytestmark = pytest.mark.kitless
 
 
@@ -269,7 +271,10 @@ TASKS = {
 """Task -> (physics preset, values the import holds differently: value name -> regular expression of entities)."""
 
 
-@pytest.mark.parametrize("task", TASKS)
+@pytest.mark.parametrize(
+    "task",
+    [task if task == "Isaac-Cartpole-Direct" else pytest.param(task, marks=pytest.mark.nightly) for task in TASKS],
+)
 def test_importing_the_export_of_a_task_builds_its_live_model(tmp_path, task):
     """Newton's import of a task's export, with the solver's schema resolvers, holds the live model's values and
     initial joint state."""
@@ -446,8 +451,7 @@ def test_changes_an_import_cannot_reproduce_are_refused(tmp_path, change, refuse
         _export(tmp_path, XPBDSolverCfg(), "cpu", **kwargs)
 
 
-@pytest.mark.parametrize("solver", ["mujoco", "xpbd"])
-def test_builder_hook_and_shape_default_changes_are_written(tmp_path, solver):
+def test_builder_hook_and_shape_default_changes_are_written(tmp_path):
     """Changes Isaac Lab makes while building the model, which Newton's import alone does not make, are written.
 
     A world builder hook sets a link's contact stiffness and rolling friction before finalization, and Isaac Lab's
@@ -456,7 +460,7 @@ def test_builder_hook_and_shape_default_changes_are_written(tmp_path, solver):
     base's material, which its spawner adds to the stage, references the link's, and the base's bumper is an asset
     instance whose layer authors a size beneath it, which the instance ignores.
     """
-    from isaaclab_newton.physics import MJWarpSolverCfg, NewtonShapeCfg, XPBDSolverCfg
+    from isaaclab_newton.physics import MJWarpSolverCfg, NewtonShapeCfg
     from isaaclab_newton.sim.usd_export.usd_exporter import MATERIAL_ATTRIBUTES
 
     from pxr import UsdGeom
@@ -494,7 +498,7 @@ def test_builder_hook_and_shape_default_changes_are_written(tmp_path, solver):
                 builder.shape_material_ke[shape] = 7.0e3
                 builder.shape_material_mu_rolling[shape] = 0.02
 
-    solver_cfg = MJWarpSolverCfg() if solver == "mujoco" else XPBDSolverCfg()
+    solver_cfg = MJWarpSolverCfg()  # material writing is solver-independent; MuJoCo also imports through Mjc resolvers
     shape_cfg = NewtonShapeCfg(gap=0.02, ke=5.0e3, kd=200.0, mu=0.8)
     output, live = _export(
         tmp_path,
@@ -519,7 +523,7 @@ def test_builder_hook_and_shape_default_changes_are_written(tmp_path, solver):
         "newton:contactStiffness",
         "newton:contactDamping",
     }
-    model = _newton_import(output, solver, "cpu")
+    model = _newton_import(output, "mujoco", "cpu")
     loaded = _capture(model, model.body_q)
     bumper, base_collider = "/World/envs/env_0/Robot/Base/Bumper/Shape", "/World/envs/env_0/Robot/Base/Collision"
     assert live["shape_scale", bumper] == pytest.approx((0.05, 0.05, 0.05))
@@ -679,7 +683,8 @@ def test_d6_limit_gains_go_to_a_stated_joint_wide_attribute():
     assert UsdExporter._select_limit_gain_attribute(joint, "joint_limit_ke", per_axis) == "newton:limitStiffness"
 
 
-def test_changed_limits_are_written_with_the_mujoco_reference_and_force_range(tmp_path):
+@pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
+def test_changed_limits_are_written_with_the_mujoco_reference_and_force_range(tmp_path, device):
     """Newton's import subtracts a joint's MuJoCo reference from its USD limits and keeps the tighter of the drive
     force limit and the joint's MuJoCo force range, so changed limits import as live."""
     import torch
@@ -692,9 +697,9 @@ def test_changed_limits_are_written_with_the_mujoco_reference_and_force_range(tm
         hinge.CreateAttribute("mjc:actuatorfrcrange:max", Sdf.ValueTypeNames.Double).Set(4.0)
 
     def change_limits(scene):
-        scene["robot"].write_joint_position_limit_to_sim_index(limits=torch.tensor([[[-0.6, 0.9]]], device="cuda:0"))
+        scene["robot"].write_joint_position_limit_to_sim_index(limits=torch.tensor([[[-0.6, 0.9]]], device=device))
 
-    output, _ = _export(tmp_path, MJWarpSolverCfg(), "cuda:0", edit_robot=add_reference, before_export=change_limits)
+    output, _ = _export(tmp_path, MJWarpSolverCfg(), device, edit_robot=add_reference, before_export=change_limits)
     model = _newton_import(output, "mujoco", "cpu")
     dof = model.joint_qd_start.numpy()[model.joint_label.index("/World/envs/env_0/Robot/Hinge")]
     assert model.joint_limit_lower.numpy()[dof] == pytest.approx(-0.6, abs=1e-5)
@@ -722,6 +727,7 @@ def test_kamino_constraint_gains_are_stated_on_the_scene():
     assert "newton:kamino:constraints:gamma" not in edits  # Newton's default
 
 
+@pytest.mark.pr
 def test_attribute_tables_cover_newton_importer():
     """Every attribute Newton's importer maps is exported or deliberately excluded."""
     from isaaclab_newton.sim.usd_export.usd_exporter import (

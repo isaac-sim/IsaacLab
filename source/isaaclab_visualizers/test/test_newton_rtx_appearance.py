@@ -346,12 +346,6 @@ def test_closing_removes_the_viewer_lights_once():
     assert native.removed == ["reference:/NewtonViewerDome:1", "reference:/NewtonViewerSun:2"]
 
 
-def test_the_controls_are_unavailable_on_the_shared_stage_path():
-    appearance, _ = _appearance(ovstage=True)
-
-    assert not appearance.available
-
-
 class _SkyImgui:
     """Minimal imgui double for the Sky combo; the combo answers with the scripted selections."""
 

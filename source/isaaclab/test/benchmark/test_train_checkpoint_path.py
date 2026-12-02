@@ -11,6 +11,9 @@ import pytest
 
 from isaaclab.benchmark.entrypoints import training
 
+# Benchmark tests run in the nightly tier.
+pytestmark = pytest.mark.nightly
+
 
 @pytest.mark.parametrize(
     ("backend", "subdir", "filename"),
@@ -30,13 +33,8 @@ def test_resolve_training_checkpoint_path_matches_backend_filename(
     checkpoint.touch()
 
     assert training._resolve_training_checkpoint_path(str(run_dir), backend) == str(checkpoint)
-
-
-def test_resolve_training_checkpoint_path_returns_none_without_checkpoint(tmp_path: Path) -> None:
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-
-    assert training._resolve_training_checkpoint_path(str(run_dir), "skrl") is None
+    checkpoint.unlink()
+    assert training._resolve_training_checkpoint_path(str(run_dir), backend) is None
 
 
 @pytest.mark.parametrize(
@@ -111,24 +109,3 @@ def test_rsl_rl_entrypoints_load_checkpoint(tmp_path: Path, monkeypatch, entrypo
     assert runner.load.call_args.kwargs["map_location"] == "cpu"
     assert agent_cfg.load_checkpoint == RslRlDistillationRunnerCfg().load_checkpoint
     runner.learn.assert_not_called()
-
-
-def test_training_checkpoint_policy_has_one_owner() -> None:
-    """Entrypoints must not own another checkpoint policy or import one another."""
-    import ast
-
-    from isaaclab.benchmark.entrypoints.backends.rsl_rl import benchmark_train_rsl_rl
-
-    from isaaclab_rl.entrypoints.backends import train_rsl_rl
-
-    for module in (train_rsl_rl, benchmark_train_rsl_rl):
-        tree = ast.parse(Path(module.__file__).read_text())
-        assert not any(
-            isinstance(node, ast.FunctionDef) and node.name in {"_resolve_checkpoint", "_resolve_resume_path"}
-            for node in ast.walk(tree)
-        )
-        if module is benchmark_train_rsl_rl:
-            assert not any(
-                isinstance(node, ast.ImportFrom) and (node.module or "").endswith("train_rsl_rl")
-                for node in ast.walk(tree)
-            )

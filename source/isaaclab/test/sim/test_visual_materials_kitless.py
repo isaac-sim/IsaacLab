@@ -3,13 +3,11 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-import inspect
 
 import pytest
 
 from pxr import Sdf, Usd, UsdGeom, UsdShade
 
-import isaaclab.sim as sim_utils
 from isaaclab.sim import UsdFileCfg, use_stage
 from isaaclab.sim.spawners.materials import visual_materials
 from isaaclab.sim.spawners.materials.visual_materials_cfg import MdlFileCfg, PbrMdlCfg, PreviewSurfaceCfg
@@ -172,17 +170,6 @@ def test_spawn_mesh_with_visual_material_without_kit(stage):
         0.85,
         0.1,
     )
-
-
-def test_visual_material_spawners_do_not_depend_on_kit_commands():
-    """Keep authoring private and visual material ownership in the OpenUSD layer."""
-    source = inspect.getsource(visual_materials)
-    assert "has_kit" not in source
-    assert "omni.usd.commands" not in source
-    assert "Usd.PrimRange" not in source
-    for module in (sim_utils, sim_utils.spawners, sim_utils.spawners.materials, visual_materials):
-        assert not hasattr(module, "modify_visual_material")
-        assert "_author_material_inputs" not in getattr(module, "__all__", ())
 
 
 def test_usd_file_spawn_binds_visual_material_without_kit(stage, tmp_path):

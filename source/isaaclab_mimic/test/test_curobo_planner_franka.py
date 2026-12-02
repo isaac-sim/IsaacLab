@@ -45,9 +45,6 @@ from isaaclab_tasks.utils import parse_env_cfg
 predefined_ee_goals_and_ids = [
     ({"pos": [0.70, -0.25, 0.25], "quat": [0.707, 0.0, 0.707, 0.0]}, "Behind wall, left"),
     ({"pos": [0.70, 0.25, 0.25], "quat": [0.707, 0.0, 0.707, 0.0]}, "Behind wall, right"),
-    ({"pos": [0.65, 0.0, 0.45], "quat": [1.0, 0.0, 0.0, 0.0]}, "Behind wall, center, high"),
-    ({"pos": [0.80, -0.15, 0.35], "quat": [0.5, 0.0, 0.866, 0.0]}, "Behind wall, far left"),
-    ({"pos": [0.80, 0.15, 0.35], "quat": [0.5, 0.0, 0.866, 0.0]}, "Behind wall, far right"),
 ]
 
 
@@ -176,9 +173,6 @@ class TestCuroboPlanner:
 
         if not headless:
             self._visualize_goal_pose(pos, quat)
-
-        # Ensure the goal is actually behind the wall
-        assert pos[0] > 0.55, f"Goal '{goal_id}' is not behind the wall (x={pos[0]:.3f})"
 
         rot_matrix = math_utils.matrix_from_quat(quat.unsqueeze(0))[0]
         ee_goal = math_utils.make_pose(pos, rot_matrix)

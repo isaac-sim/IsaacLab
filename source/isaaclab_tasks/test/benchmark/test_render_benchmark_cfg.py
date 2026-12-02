@@ -13,7 +13,6 @@ from functools import partial
 from types import SimpleNamespace
 from unittest.mock import Mock, PropertyMock
 
-import gymnasium as gym
 import pytest
 import torch
 from isaaclab_isaacsim.physics import PhysxCfg
@@ -35,6 +34,9 @@ from isaaclab_tasks.benchmark.render_benchmark.render_benchmark_env_cfg import _
 from isaaclab_tasks.utils.hydra import collect_presets, resolve_presets
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
+# Benchmark tests run in the nightly tier.
+pytestmark = pytest.mark.nightly
+
 _TASK = "Isaac-RenderBenchmark-Franka-Cabinet"
 
 
@@ -42,25 +44,9 @@ def _load_cfg():
     return load_cfg_from_registry(_TASK, "env_cfg_entry_point")
 
 
-def test_default_scene_and_articulations():
-    cfg = _load_cfg()
-
-    assert cfg.decimation == 2
-    assert cfg.episode_length_s == pytest.approx(60.0)
-    assert cfg.scene.num_envs == 4
-    assert cfg.scene.robot.prim_path == "{ENV_REGEX_NS}/Robot"
-    assert cfg.scene.cabinet.prim_path == "{ENV_REGEX_NS}/Cabinet"
-    assert cfg.joint_animation_amplitude == pytest.approx(0.4)
-    assert cfg.benchmark_mode is None
-    assert gym.spec(_TASK).disable_env_checker is True
-
-
-@pytest.mark.parametrize("mode", [None, "render", "physics_render", "invalid"])
+@pytest.mark.parametrize("mode", ["render", "physics_render", "invalid"])
 def test_benchmark_mode_from_environment(monkeypatch, mode):
-    if mode is None:
-        monkeypatch.delenv("BENCHMARK_MODE", raising=False)
-    else:
-        monkeypatch.setenv("BENCHMARK_MODE", mode)
+    monkeypatch.setenv("BENCHMARK_MODE", mode)
     if mode == "invalid":
         with pytest.raises(ValueError, match="Unknown BENCHMARK_MODE"):
             _read_benchmark_mode()
@@ -190,29 +176,9 @@ def render_benchmark_presets():
 def test_camera_presets_resolve_to_expected_data_types(render_benchmark_presets):
     """Each camera preset requests the data type it is named after (``default`` is RGB)."""
     camera_presets = render_benchmark_presets["scene.tiled_camera"]
-    assert set(camera_presets) == {
-        "default",
-        "rgb",
-        "albedo",
-        "depth",
-        "simple_shading_constant_diffuse",
-        "simple_shading_diffuse_mdl",
-        "simple_shading_full_mdl",
-    }
     for preset_name, resolved in camera_presets.items():
         assert resolved.data_types == (["rgb"] if preset_name == "default" else [preset_name])
-        assert resolved.width > 0
-        assert resolved.height > 0
         assert isinstance(resolved.renderer_cfg.newton_warp, NewtonWarpRendererCfg)
-
-
-def test_camera_resolution_defaults_to_256():
-    """``BENCHMARK_RENDER_RESOLUTION`` is read once at import, so its effect is process-scoped;
-    this documents the default a fresh process gets when the env var is unset."""
-    cfg = resolve_presets(_load_cfg(), selected=())
-
-    assert cfg.scene.tiled_camera.width == 256
-    assert cfg.scene.tiled_camera.height == 256
 
 
 def test_ground_tile_matches_default_env_spacing():

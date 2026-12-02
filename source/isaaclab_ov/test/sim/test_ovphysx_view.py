@@ -244,14 +244,6 @@ def _close_live_views():
 # -----------------------------------------------------------------------------
 
 
-def test_vocabulary_is_lowercased_enum_without_invalid():
-    vocab = attribute_vocabulary()
-    assert "articulation_dof_stiffness" in vocab
-    assert "rigid_body_pose" in vocab
-    assert "invalid" not in vocab
-    assert vocab == sorted(vocab)
-
-
 def test_resolve_roundtrips_name_and_enum():
     tt = resolve_tensor_type("articulation_dof_stiffness")
     assert tt is TensorType.ARTICULATION_DOF_STIFFNESS
@@ -312,6 +304,8 @@ def test_requires_exactly_one_of_pattern_or_prim_paths(kwargs, match):
 
 
 def test_eager_creates_requested_and_exposes_metadata():
+    with pytest.raises(OvPhysxView.AttributeUnavailable):
+        _ = _make_view(n=5).count  # a lazy view has no metadata before any access
     view = OvPhysxView(
         _FakePhysX(n=5),
         pattern="/World/env_*/body",
@@ -321,6 +315,10 @@ def test_eager_creates_requested_and_exposes_metadata():
     )
     assert view.available_attributes == ["rigid_body_mass", "rigid_body_pose"]
     assert view.count == 5  # metadata works without an explicit get_attribute call
+    assert len(view.prim_paths) == 5
+    assert view.body_names == ["body"]
+    assert view.is_fixed_base is True
+    assert view.joint_count == 0 and view.fixed_tendon_count == 0
 
 
 def test_eager_default_sweep_empty_view_raises():
@@ -420,16 +418,6 @@ def test_read_into_reuses_reinterpret_view_across_calls():
     assert binding.last_read == (wp.float32, (3, 7), "cpu")
 
 
-def test_read_into_passthrough_reuses_dst_object():
-    # A flat float32 dst is its own stable identity -- passed straight through, not cached.
-    view = _make_view(n=3)
-    dst = wp.zeros((3, 7), dtype=wp.float32, device="cpu")
-    view.read_into("rigid_body_pose", dst)
-    binding = view._bindings[TensorType.RIGID_BODY_POSE]
-    assert binding.last_read_obj is dst
-    assert id(dst) not in view._read_views  # float32 dst is not cached
-
-
 def test_read_into_caches_per_destination_buffer():
     view = _make_view(n=3)
     a = wp.zeros((3,), dtype=wp.transformf, device="cpu")
@@ -441,6 +429,11 @@ def test_read_into_caches_per_destination_buffer():
     view_b = binding.last_read_obj
     assert view_a is not view_b  # distinct reinterprets per destination buffer
     assert view_a.ptr == a.ptr and view_b.ptr == b.ptr
+    # A flat float32 destination is its own stable identity: passed straight through, not cached.
+    flat = wp.zeros((3, 7), dtype=wp.float32, device="cpu")
+    view.read_into("rigid_body_pose", flat)
+    assert binding.last_read_obj is flat
+    assert all(dst_id != id(flat) for dst_id, _ in view._read_views)
 
 
 def test_read_into_revalidates_shape_when_destination_crosses_bindings():
@@ -460,21 +453,14 @@ def test_get_attribute_out_revalidates_dtype_when_destination_crosses_bindings()
     dst = wp.zeros((2,), dtype=int3, device="cpu")
     index_binding = view.binding_for(TensorType.DEFORMABLE_SIM_ELEMENT_INDICES)
     index_binding.shape = (2, 3)
-    view.read_into(TensorType.DEFORMABLE_SIM_ELEMENT_INDICES, dst)
+    assert view.get_attribute(TensorType.DEFORMABLE_SIM_ELEMENT_INDICES, out=dst) is dst
+    assert index_binding.read_calls == 1
 
     mass_binding = view.binding_for(TensorType.RIGID_BODY_MASS)
     mass_binding.shape = (2, 3)
     with pytest.raises(OvPhysxView.DtypeMismatch, match="float32"):
         view.get_attribute(TensorType.RIGID_BODY_MASS, out=dst)
     assert mass_binding.read_calls == 0
-
-
-def test_get_attribute_out_param_is_filled_and_returned():
-    view = _make_view(n=2)
-    out = wp.zeros((2, 7), dtype=wp.float32, device="cpu")
-    ret = view.get_attribute("rigid_body_pose", out=out)
-    assert ret is out
-    assert view._bindings[TensorType.RIGID_BODY_POSE].read_calls == 1
 
 
 def test_read_into_shape_mismatch_raises():
@@ -559,13 +545,22 @@ def test_as_wp_accepts_numpy_float32_and_rejects_float64():
 # -----------------------------------------------------------------------------
 
 
-def test_prim_paths_with_key_alias_creates_remapped_type():
+@pytest.mark.parametrize(
+    "key_aliases",
+    [
+        {TensorType.ARTICULATION_LINK_POSE: TensorType.RIGID_BODY_POSE},
+        # string keys and values are normalized to TensorType, not silently dropped
+        {"articulation_link_pose": "rigid_body_pose"},
+    ],
+    ids=["enum", "string"],
+)
+def test_prim_paths_with_key_alias_creates_remapped_type(key_aliases):
     physx = _FakePhysX(n=6)
     view = OvPhysxView(
         physx,
         prim_paths=["/World/env_*/cube", "/World/env_*/sphere"],
         device="cpu",
-        key_aliases={TensorType.ARTICULATION_LINK_POSE: TensorType.RIGID_BODY_POSE},
+        key_aliases=key_aliases,
     )
     binding = view.binding_for("articulation_link_pose")
     # Created as RIGID_BODY_POSE via prim_paths, cached under the requested LINK_POSE key.
@@ -589,29 +584,6 @@ def test_unavailable_binding_reports_clear_error():
         view.get_attribute("rigid_body_velocity")
     # The probed zero-count binding is released rather than leaked.
     assert view._physx.bindings[-1].destroy_calls == 1
-
-
-def test_discoverability_surface():
-    view = _make_view()
-    assert "rigid_body_pose" in view
-    assert view.has_attribute("articulation_dof_stiffness")
-    assert not view.has_attribute("nope")
-    assert "rigid_body_pose" in view.attribute_names
-    assert view.available_attributes == []
-    view.get_attribute("rigid_body_pose")
-    assert view.available_attributes == ["rigid_body_pose"]
-
-
-def test_metadata_passthrough_from_sample_binding():
-    view = _make_view(n=5)
-    with pytest.raises(OvPhysxView.AttributeUnavailable):
-        _ = view.count  # metadata before any access raises a clear error
-    view.get_attribute("rigid_body_pose")
-    assert view.count == 5
-    assert len(view.prim_paths) == 5
-    assert view.body_names == ["body"]
-    assert view.is_fixed_base is True
-    assert view.joint_count == 0 and view.fixed_tendon_count == 0
 
 
 # -----------------------------------------------------------------------------
@@ -712,19 +684,6 @@ def test_set_attribute_rejects_non_contiguous_source():
 # -----------------------------------------------------------------------------
 # API hardening — adversarial construction / resolution
 # -----------------------------------------------------------------------------
-
-
-def test_string_keyed_aliases_are_honored():
-    # Passing string alias keys/values must be normalized to TensorType, not silently dropped.
-    physx = _FakePhysX(n=6)
-    view = OvPhysxView(
-        physx,
-        prim_paths=["/World/env_*/cube"],
-        device="cpu",
-        key_aliases={"articulation_link_pose": "rigid_body_pose"},
-    )
-    view.binding_for("articulation_link_pose")
-    assert physx.created[0][0] is TensorType.RIGID_BODY_POSE  # alias applied
 
 
 def test_get_attribute_cpu_only_property_returns_cpu_buffer_on_gpu_sim():

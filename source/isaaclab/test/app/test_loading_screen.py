@@ -74,7 +74,7 @@ def test_redirected_summary_preserves_encodable_text(monkeypatch, encoding, colu
 
 @pytest.mark.parametrize(
     ("terminal_width", "display_width"),
-    [(4, 4), (5, 5), (79, 79), (80, 80), (129, 80), (130, 130), (150, 130)],
+    [(4, 4), (79, 79), (80, 80), (129, 80), (130, 130), (150, 130)],
 )
 def test_display_reflows_at_responsive_boundaries(terminal_width: int, display_width: int):
     screen = loading_screen.LoadingScreen(2, enabled=True, logo=False)

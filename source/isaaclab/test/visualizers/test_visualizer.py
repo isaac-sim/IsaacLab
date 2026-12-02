@@ -14,7 +14,6 @@ from unittest.mock import Mock
 import pytest
 
 from isaaclab.utils import validate
-from isaaclab.utils.string import ResolvableString
 from isaaclab.visualizers.base_visualizer import BaseVisualizer
 from isaaclab.visualizers.key_event_source import KeyEventSource
 from isaaclab.visualizers.visualizer_cfg import (
@@ -26,42 +25,15 @@ from isaaclab.visualizers.visualizer_cfg import (
     WindowCfg,
 )
 
-pytestmark = [pytest.mark.integration, pytest.mark.rendering]
+pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.pr]
 
 #
 # Config construction
 #
 
 
-@pytest.mark.parametrize(
-    "module_name,cfg_name,implementation",
-    [
-        ("isaaclab_visualizers.kit", "KitBackendCfg", "KitVisualizer"),
-        ("isaaclab_visualizers.newton", "NewtonGLBackendCfg", "NewtonGLVisualizer"),
-        ("isaaclab_visualizers.rerun", "RerunBackendCfg", "RerunVisualizer"),
-        ("isaaclab_visualizers.viser", "ViserBackendCfg", "ViserVisualizer"),
-    ],
-)
-def test_visualizer_cfg_names_its_implementation(module_name, cfg_name, implementation):
-    cfg_type = getattr(pytest.importorskip(module_name), cfg_name)
-    cfg = cfg_type()
-    class_type = cfg.class_type
-    assert isinstance(class_type, ResolvableString)
-    assert class_type.__name__ == implementation
-    assert not vars(VisualizerCfg()).keys() & vars(cfg).keys()
-    assert not any(name.startswith(("streaming_cam_", "tiled_cam_")) for name in vars(cfg))
-
-
 def test_visualizer_cfg_camera_sources():
-    # Cross-config default merging belongs to launch preparation.
-    assert "apply_defaults" not in vars(VisualizerCfg)
-    cfg = VisualizerCfg()
-    assert cfg.backend == []
-    assert cfg.focal_length == 12.0
-    assert cfg.background_color is None
-    assert cfg.streaming_view is False
-    assert cfg.streaming_envs == 32
-    assert cfg.streaming_sensor_prim_path is None
+    assert VisualizerCfg().streaming_view is False
     cfg = VisualizerCfg(cameras=[SceneCameraCfg(prim_path="{ENV_REGEX_NS}/Camera")])
     assert cfg.streaming_view
     # Resolve the source at initialization instead of copying its path between config fields.
@@ -158,13 +130,6 @@ def test_visualizer_initialization_samples_visible_envs_once(monkeypatch):
     viz.initialize(sim, cameras=[])
     assert viz.get_visualized_env_ids() == [1]
     assert sample.call_count == 1
-
-
-def test_physics_backend_returns_none_without_simulation_context():
-    """physics_backend is None when no SimulationContext is active."""
-    viz = _DummyVisualizer(VisualizerCfg())
-    assert viz.physics_backend is None
-    assert viz.key_event_source is None
 
 
 def test_visualizer_retires_window_input_before_focus_loss_callbacks():

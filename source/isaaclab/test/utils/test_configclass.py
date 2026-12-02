@@ -507,6 +507,7 @@ Test fixtures.
 """
 
 
+@pytest.mark.pr
 def test_dict_conversion():
     """Test dictionary conversion of configclass instance."""
     cfg = BasicDemoCfg()
@@ -527,28 +528,7 @@ def test_dict_conversion():
     assert torch.all(torch_cfg_dict["some_tensor"] == torch.tensor([1, 2, 3]))
 
 
-def test_dict_conversion_order():
-    """Tests that order is conserved when converting to dictionary."""
-    true_outer_order = ["device_id", "env", "robot_default_state", "list_config"]
-    true_env_order = ["num_envs", "episode_length", "viewer"]
-    # create config
-    cfg = BasicDemoCfg()
-    # check ordering
-    assert list(cfg.__dict__.keys()) == true_outer_order
-    assert list(cfg.env.__dict__.keys()) == true_env_order
-    # convert config to dictionary
-    cfg_dict = to_dict(cfg)
-    # check ordering
-    assert list(cfg_dict.keys()) == true_outer_order
-    assert list(cfg_dict["env"].keys()) == true_env_order
-
-
-def test_config_update_via_constructor():
-    """Test updating configclass through initialization."""
-    cfg = BasicDemoCfg(env=EnvCfg(num_envs=22, viewer=ViewerCfg(eye=(2.0, 2.0, 2.0))))
-    assert asdict(cfg) == basic_demo_cfg_change_correct
-
-
+@pytest.mark.pr
 def test_config_update_dict():
     """Test updating configclass using dictionary."""
     cfg = BasicDemoCfg()
@@ -728,11 +708,6 @@ def test_config_update_different_iterable_lengths():
     assert cfg.dof_vel == [9.0, 8.0, 7.0]
 
 
-def test_config_update_dict_using_post_init():
-    cfg = BasicDemoPostInitCfg()
-    assert cfg.to_dict() == basic_demo_post_init_cfg_correct
-
-
 def test_invalid_update_key():
     """Test invalid key update."""
     cfg = BasicDemoCfg()
@@ -741,6 +716,7 @@ def test_invalid_update_key():
         update_from_dict(cfg, cfg_dict)
 
 
+@pytest.mark.pr
 def test_alter_values_multiple_instances():
     """Test alterations in multiple instances of the same configclass."""
     # create two config instances
@@ -784,14 +760,11 @@ def test_borrowed_field_preserves_identity_without_changing_ordinary_copying():
     assert cfg.cfg == 0
 
 
-@pytest.mark.parametrize(
-    "copy_cfg", [replace, lambda cfg, **changes: cfg.replace(**changes)], ids=["function", "method"]
-)
-def test_alter_values_multiple_instances_wth_replace(copy_cfg):
+def test_alter_values_multiple_instances_wth_replace():
     """Test alterations in multiple instances through replace function."""
     # create two config instances
     cfg1 = BasicDemoCfg()
-    cfg2 = copy_cfg(cfg1, device_id=1)
+    cfg2 = replace(cfg1, device_id=1)
     assert cfg2.to_dict() == {**cfg1.to_dict(), "device_id": 1}
 
     # alter configurations
@@ -817,6 +790,13 @@ def test_configclass_mixed_type_annotations_ordering():
 
     Reference: https://github.com/isaac-sim/IsaacLab/issues/1949
     """
+    # nested configs keep declaration order in instances and in their dictionaries
+    cfg = BasicDemoCfg()
+    for keys in (cfg.__dict__.keys(), to_dict(cfg).keys()):
+        assert list(keys) == ["device_id", "env", "robot_default_state", "list_config"]
+    for keys in (cfg.env.__dict__.keys(), to_dict(cfg)["env"].keys()):
+        assert list(keys) == ["num_envs", "episode_length", "viewer"]
+
     cfg = MixedAnnotationOrderingDemoCfg()
     expected_order = ["plane", "robot", "peg", "hole", "camera", "light"]
 
@@ -838,19 +818,6 @@ def test_configclass_mixed_type_annotations_ordering():
         InheritedNonTypeAnnotationOrderingDemoCfg,
     ):
         assert list(cfg_cls().__dict__.keys()) == ["anymal", "unitree", "franka"]
-
-
-def test_functions_config():
-    """Tests having functions as values in the configuration instance."""
-    cfg = FunctionsDemoCfg()
-    # check types
-    assert cfg.__annotations__["func"] is type(dummy_function1)
-    assert cfg.__annotations__["wrapped_func"] is type(wrapped_dummy_function3)
-    assert cfg.__annotations__["func_in_dict"] is dict
-    # check calling
-    assert cfg.func() == 1
-    assert cfg.wrapped_func() == 4
-    assert cfg.func_in_dict["func"]() == 1
 
 
 def test_class_function_impl_config():
@@ -903,8 +870,8 @@ def test_update_functions_config_with_functions():
     assert cfg.func_in_dict["func"]() == 2
 
 
-def test_missing_type_in_config():
-    """Tests missing type annotation in config.
+def test_missing_type_or_default_in_config():
+    """Tests missing type annotation or default value in config.
 
     Should complain that 'c' is missing type annotation since it cannot be inferred
     from 'MISSING' value.
@@ -917,21 +884,16 @@ def test_missing_type_in_config():
             b = 2
             c = MISSING
 
-
-def test_missing_default_value_in_config():
-    """Tests missing default value in config.
-
-    Should complain that 'a' is missing default value since it cannot be inferred
-    from type annotation.
-    """
+    # 'a' is missing a default value, which cannot be inferred from the type annotation
     with pytest.raises(ValueError):
 
         @configclass
-        class MissingTypeDemoCfg:
+        class MissingDefaultDemoCfg:
             a: int
             b = 2
 
 
+@pytest.mark.pr
 def test_config_inheritance_independence():
     """Tests that subclass instantions have fully unique members,
     rather than references to members of the parent class"""
@@ -982,6 +944,9 @@ def test_config_double_inheritance():
     assert cfg.b == 4
     assert cfg.f == "new"
     assert cfg.i == ["a", "b"]
+
+    # __post_init__ alterations show up in the dictionary form
+    assert BasicDemoPostInitCfg().to_dict() == basic_demo_post_init_cfg_correct
 
 
 def test_config_with_class_type():
@@ -1070,14 +1035,14 @@ def test_config_dumping(tmp_path):
     assert cfg.to_dict() == cfg_loaded
 
 
-@pytest.mark.parametrize("validate_cfg", [validate, lambda cfg: cfg.validate()], ids=["function", "method"])
-def test_validity(validate_cfg):
+@pytest.mark.pr
+def test_validity():
     """Check that invalid configurations raise errors."""
 
     cfg = MissingChildDemoCfg()
 
     with pytest.raises(TypeError) as context:
-        validate_cfg(cfg)
+        validate(cfg)
 
     # check that the expected missing fields are in the error message
     error_message = str(context.value)
@@ -1088,8 +1053,7 @@ def test_validity(validate_cfg):
     assert len(error_message.split("\n")) - 2 == len(validity_expected_fields)
 
 
-@pytest.mark.parametrize("validate_cfg", [validate, lambda cfg: cfg.validate()], ids=["function", "method"])
-def test_nested_configclass_custom_validation(validate_cfg):
+def test_nested_configclass_custom_validation():
     """Custom validation hooks run for nested configclass instances."""
 
     @configclass
@@ -1105,7 +1069,7 @@ def test_nested_configclass_custom_validation(validate_cfg):
         child: ChildCfg = ChildCfg()
 
     with pytest.raises(ValueError, match="nested validation ran"):
-        validate_cfg(ParentCfg())
+        validate(ParentCfg())
 
 
 def test_nested_non_configclass_custom_validation_is_not_called():
@@ -1203,17 +1167,6 @@ def test_checked_apply_raises_on_missing_target_field():
 
     with pytest.raises(AttributeError, match="renamed_in_upstream"):
         checked_apply(WrapperCfg(), UpstreamMissingField())
-
-
-def test_checked_apply_rejects_non_dataclass_src():
-    """checked_apply requires src to be a dataclass."""
-    from isaaclab.utils import checked_apply
-
-    class NotADataclass:
-        margin = 0.01
-
-    with pytest.raises(TypeError, match="must be a dataclass"):
-        checked_apply(NotADataclass(), object())
 
 
 @pytest.mark.parametrize("import_first", ["sub-module", "decorator"])

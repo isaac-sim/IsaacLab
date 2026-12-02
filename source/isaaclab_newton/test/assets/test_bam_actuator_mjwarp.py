@@ -125,14 +125,8 @@ def _spawn_branching(sim, actuators: dict[str, BamActuatorCfg]) -> Articulation:
     return robot
 
 
-@pytest.mark.parametrize(
-    "device,decimation",
-    [
-        (device, decimation)
-        for device in test_devices()
-        for decimation in ((1, 2) if device.startswith("cuda") else (1,))
-    ],
-)
+@pytest.mark.parametrize("decimation", [1, 2])
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_native_pendulum_matches_recorded_trajectory(native_sim, device, pendulum_usd, decimation):
     """Replay command reversals, settling and per-environment friction changes.
 

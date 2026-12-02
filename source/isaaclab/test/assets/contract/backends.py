@@ -5,10 +5,11 @@
 
 """Backend bootstrap, availability, and manager doubles shared by the asset contract tests.
 
-Importing this module launches Kit when the process runs inside Isaac Sim. Otherwise it stubs the Kit-only modules
-that the PhysX and OVPhysX asset classes import, so the real asset and data classes run against mocked views.
+Inside Isaac Sim, importing this module launches Kit. Otherwise :func:`backend_runtime` (entered once per test
+module by the package ``conftest.py``) stubs the Kit-only modules for that module's contracts.
 """
 
+import contextlib
 import os
 import sys
 from collections.abc import Callable
@@ -22,38 +23,73 @@ import warp as wp
 
 from isaaclab.utils.wrench_composer import WrenchComposer
 
-if "ovphysx" not in os.environ.get("LD_PRELOAD", "") and (os.environ.get("LD_PRELOAD") or "EXP_PATH" in os.environ):
+_KIT_PROCESS = "ovphysx" not in os.environ.get("LD_PRELOAD", "") and bool(
+    os.environ.get("LD_PRELOAD") or "EXP_PATH" in os.environ
+)
+"""Whether this process runs inside Isaac Sim, where the contracts run against a launched Kit app."""
+
+if _KIT_PROCESS:
+    # Kit must start before the asset modules load (see launch_test_simulation); the package conftest imports this
+    # module before any contract module, so launching here is early enough.
     from isaaclab.test.utils import launch_test_simulation
 
     launch_test_simulation()
-else:
-    import omni  # noqa: F401  # real namespace package; the stubs below become its attributes
 
-    for _name, _is_package in (
-        ("carb", False),
-        ("usdrt", True),
-        ("omni.kit", True),
-        ("omni.kit.app", False),
-        ("omni.physics", True),
-        ("omni.physics.tensors", False),
-        ("omni.physx", False),
-        ("omni.timeline", False),
-        ("omni.usd", False),
-        ("isaacsim", True),
-        ("isaacsim.core", True),
-        ("isaacsim.core.simulation_manager", False),
-    ):
-        if _name in sys.modules:
+_KIT_STUBS = (
+    ("omni", True),
+    ("carb", False),
+    ("usdrt", True),
+    ("omni.kit", True),
+    ("omni.kit.app", False),
+    ("omni.physics", True),
+    ("omni.physics.tensors", False),
+    ("omni.physx", False),
+    ("omni.timeline", False),
+    ("omni.usd", False),
+    ("isaacsim", True),
+    ("isaacsim.core", True),
+    ("isaacsim.core.simulation_manager", False),
+)
+"""Kit-only modules that the PhysX and OVPhysX asset classes import, as (name, is_package)."""
+
+_PURGED_PREFIXES = ("omni", "carb", "usdrt", "isaacsim", "isaaclab_isaacsim", "isaaclab_ov")
+"""Module roots imported against the stubs; they are dropped again so no later test sees the doubles."""
+
+
+@contextlib.contextmanager
+def backend_runtime():
+    """Make the backend asset classes importable for the duration of the context.
+
+    Inside Isaac Sim, Kit is already running. Otherwise it installs ``MagicMock`` stand-ins for the
+    Kit-only modules, so the real asset and data classes run against mocked views, and on exit restores
+    ``sys.modules`` and drops every backend module imported against the stand-ins.
+    """
+    if _KIT_PROCESS:
+        yield  # Kit was launched when this module was imported
+        return
+    before = set(sys.modules)
+    with contextlib.suppress(ModuleNotFoundError):
+        import omni  # noqa: F401  # a real namespace package, when installed; the stubs become its attributes
+    stubbed = {}
+    for name, is_package in _KIT_STUBS:
+        if name in sys.modules:
             continue
-        _stub = MagicMock()
-        _stub.__spec__ = ModuleSpec(_name, loader=None, is_package=_is_package)
-        if _is_package:
-            _stub.__path__ = []
-        sys.modules[_name] = _stub
-        if "." in _name:
-            _parent, _attribute = _name.rsplit(".", 1)
-            setattr(sys.modules[_parent], _attribute, _stub)
-    sys.modules["omni.kit.app"].get_app.return_value = None
+        stub = MagicMock()
+        stub.__spec__ = ModuleSpec(name, loader=None, is_package=is_package)
+        if is_package:
+            stub.__path__ = []
+        stubbed[name] = sys.modules[name] = stub
+        if "." in name:
+            parent, attribute = name.rsplit(".", 1)
+            setattr(sys.modules[parent], attribute, stub)
+    if "omni.kit.app" in stubbed:
+        stubbed["omni.kit.app"].get_app.return_value = None
+    try:
+        yield
+    finally:
+        for name in set(sys.modules) - before:
+            if name.split(".", 1)[0] in _PURGED_PREFIXES:
+                del sys.modules[name]
 
 
 def _unavailable_reason(*modules: str, cuda: bool = False) -> str | None:
@@ -85,7 +121,7 @@ AVAILABLE = [name for name in ("physx", "newton", "ovphysx") if name not in UNAV
 def backends(*names: str) -> list:
     """Return pytest parameters for the named backends (default: all), skipping the unavailable ones.
 
-    The ``ovphysx`` parameter also carries ``pytest.mark.ov``.
+    The ``ovphysx`` parameter also carries ``pytest.mark.ov`` and, since its bindings need CUDA, ``pytest.mark.gpu``.
     """
     return [
         pytest.param(
@@ -93,7 +129,7 @@ def backends(*names: str) -> list:
             id=name,
             marks=[
                 pytest.mark.skipif(name in UNAVAILABLE, reason=UNAVAILABLE.get(name, "")),
-                *([pytest.mark.ov] if name == "ovphysx" else []),
+                *([pytest.mark.ov, pytest.mark.gpu] if name == "ovphysx" else []),
             ],
         )
         for name in names or ("physx", "newton", "ovphysx")

@@ -229,32 +229,14 @@ def test_resolution_walks_declared_term_fields_outside_params(env):
     assert isinstance(term_cfg.opaque.func, str)
 
 
-def test_string_func_top_level_class_term(env):
-    """Test that a top-level string-based func pointing to a class is properly instantiated."""
-    this_module = __name__
-
-    cfg = {
-        "term_class_str": ManagerTermBaseCfg(
-            func=f"{this_module}:reset_dummy2_to_zero_class",
-        ),
-    }
-    manager = SimpleManager(cfg, env)
-
-    # The string func should be resolved and the class instantiated.
-    outer_cfg = manager._term_cfgs[0][1]
-    assert isinstance(outer_cfg.func, reset_dummy2_to_zero_class)
-
-    # Verify it works: set dummy2 to non-zero, apply, check it's zero.
-    env.dummy2[:] = 42.0
-    manager.apply(torch.arange(env.num_envs, device=env.device))
-    torch.testing.assert_close(env.dummy2, torch.zeros_like(env.dummy2))
-
-
 def test_chained_containing_chained_and_list(env):
-    """Test multi-level nesting: a chained term whose children are chained and list terms."""
+    """Test multi-level nesting: a chained term whose children are chained and list terms.
+
+    The top-level term is given as a string that points to a class, which must be resolved and instantiated.
+    """
     cfg = {
         "outer": ManagerTermBaseCfg(
-            func=chained_terms_class,
+            func=f"{__name__}:chained_terms_class",
             params={
                 "terms": {
                     "inner_chain": ManagerTermBaseCfg(
@@ -307,6 +289,7 @@ def test_chained_containing_chained_and_list(env):
     torch.testing.assert_close(env.dummy1, 33 * torch.ones_like(env.dummy1))
 
 
+@pytest.mark.pr
 def test_terms_resolve_when_physics_is_ready_if_created_before_play(env):
     """A manager created before the simulation plays defers term resolution to the physics-ready callback."""
     env.sim.is_playing.return_value = False

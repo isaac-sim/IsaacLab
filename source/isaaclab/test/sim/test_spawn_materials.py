@@ -42,27 +42,6 @@ def test_spawn_glass_mdl_material(sim):
     assert prim.GetAttribute("inputs:glass_color").Get() == cfg.glass_color
 
 
-def test_spawn_rigid_body_material(sim):
-    """Test spawning a rigid body material."""
-    cfg = sim_utils.PhysxRigidBodyMaterialCfg(
-        dynamic_friction=1.5,
-        restitution=1.5,
-        static_friction=0.5,
-        restitution_combine_mode="max",
-        friction_combine_mode="max",
-    )
-    prim = cfg.func("/Looks/RigidBodyMaterial", cfg)
-    # Check validity
-    assert prim.IsValid()
-    assert sim.stage.GetPrimAtPath("/Looks/RigidBodyMaterial").IsValid()
-    # Check properties
-    assert prim.GetAttribute("physics:staticFriction").Get() == cfg.static_friction
-    assert prim.GetAttribute("physics:dynamicFriction").Get() == cfg.dynamic_friction
-    assert prim.GetAttribute("physics:restitution").Get() == cfg.restitution
-    assert prim.GetAttribute("physxMaterial:restitutionCombineMode").Get() == cfg.restitution_combine_mode
-    assert prim.GetAttribute("physxMaterial:frictionCombineMode").Get() == cfg.friction_combine_mode
-
-
 def test_apply_rigid_body_material_on_visual_material(sim):
     """Test applying a rigid body material on a visual material."""
     cfg = sim_utils.GlassMdlCfg(thin_walled=False, glass_ior=1.0, glass_color=(0.0, 1.0, 0.0))

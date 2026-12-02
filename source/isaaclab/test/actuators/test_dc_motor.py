@@ -10,11 +10,11 @@ from isaaclab.actuators import ActuatorNetLSTMCfg, DCMotorCfg
 from isaaclab.utils import instantiate
 from isaaclab.utils.types import ArticulationActions
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.unit
 
 
-@pytest.mark.parametrize("test_point", range(20))
-def test_dc_motor_clip(test_point):
+@pytest.mark.pr
+def test_dc_motor_clip():
     r"""Test the computation of the dc motor actuator 4 quadrant torque speed curve.
     torque_speed_pairs of interest:
 
@@ -106,9 +106,9 @@ def test_dc_motor_clip(test_point):
         40.0,  # -9
     ]
 
-    num_envs, num_joints, device = 2, 2, "cpu"
-    joint_names = [f"joint_{d}" for d in range(num_joints)]
-    joint_ids = [d for d in range(num_joints)]
+    # One environment per torque-speed point, each with a single joint.
+    num_envs, device = len(torque_speed_pairs), "cpu"
+    joint_names = ["joint_0"]
     # zero gains, so the computed effort is the feed-forward torque and only the motor model clips it
     actuator_cfg = DCMotorCfg(
         joint_names_expr=joint_names,
@@ -122,24 +122,24 @@ def test_dc_motor_clip(test_point):
     actuator = instantiate(
         actuator_cfg,
         joint_names=joint_names,
-        joint_ids=joint_ids,
+        joint_ids=[0],
         num_envs=num_envs,
         device=device,
         stiffness=actuator_cfg.stiffness,
         damping=actuator_cfg.damping,
     )
 
-    torque, speed = torque_speed_pairs[test_point]
-    zeros = torch.zeros(num_envs, num_joints, device=device)
-    joint_vel = torch.full_like(zeros, speed)
+    torque, speed = torch.tensor(torque_speed_pairs, device=device).T.unsqueeze(-1)
+    zeros = torch.zeros(num_envs, 1, device=device)
     control_action = ArticulationActions(
-        joint_positions=zeros.clone(), joint_velocities=zeros.clone(), joint_efforts=torch.full_like(zeros, torque)
+        joint_positions=zeros.clone(), joint_velocities=zeros.clone(), joint_efforts=torque.clone()
     )
+    joint_vel = speed.clone()
     applied = actuator.compute(control_action, joint_pos=zeros, joint_vel=joint_vel)
-    expected = torch.full_like(zeros, expected_clipped_effort[test_point])
+    expected = torch.tensor(expected_clipped_effort, device=device).unsqueeze(-1)
     torch.testing.assert_close(actuator.applied_effort, expected)
     torch.testing.assert_close(applied.joint_efforts, expected)
-    torch.testing.assert_close(joint_vel, torch.full_like(joint_vel, speed))
+    torch.testing.assert_close(joint_vel, speed)  # the measured velocity is not clipped in place
 
 
 def test_dc_motor_clip_with_per_joint_saturation_effort():

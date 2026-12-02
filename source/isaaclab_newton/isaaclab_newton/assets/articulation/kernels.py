@@ -161,114 +161,6 @@ def get_body_com_acc_from_body_com_vel_ordered(
 
 
 @wp.kernel
-def write_joint_limit_data_to_buffer_index(
-    in_data: wp.array2d(dtype=wp.vec2f),
-    soft_limit_factor: wp.float32,
-    env_ids: wp.array(dtype=Any),
-    joint_ids: wp.array(dtype=Any),
-    joint_pos_limits_lower: wp.array2d(dtype=wp.float32),
-    joint_pos_limits_upper: wp.array2d(dtype=wp.float32),
-    soft_joint_pos_limits: wp.array2d(dtype=wp.vec2f),
-    default_joint_pos: wp.array2d(dtype=wp.float32),
-    clamped_defaults: wp.array(dtype=wp.int32),
-):
-    """Write joint limit data to the output buffers and compute soft limits.
-
-    This kernel writes joint position limits from the input array to the output buffer,
-    computes soft joint position limits, and clamps default joint positions if they
-    fall outside the limits.
-
-    Args:
-        in_data: Input array containing joint position limits as vec2f (lower, upper).
-            Shape is (num_selected_envs, num_selected_joints).
-        soft_limit_factor: Input scalar factor for computing soft limits (typically 0.0-1.0).
-        env_ids: Input array of environment indices to write to. Shape is (num_selected_envs,).
-        joint_ids: Input array of joint indices to write to. Shape is (num_selected_joints,).
-        joint_pos_limits_lower: Output array where joint position limits lower are written. Shape is
-            (num_envs, num_joints).
-        joint_pos_limits_upper: Output array where joint position limits upper are written. Shape is
-            (num_envs, num_joints).
-        soft_joint_pos_limits: Output array where soft joint position limits are written.
-            Shape is (num_envs, num_joints).
-        default_joint_pos: Input/output array of default joint positions. If any values fall
-            outside the limits, they are clamped. Shape is (num_envs, num_joints).
-        clamped_defaults: Output 1-element array flag indicating whether any default joint
-            positions were clamped. Non-zero if any clamping occurred. Shape is (1,).
-    """
-    i, j = wp.tid()
-    env_id = wp.int32(env_ids[i])
-    joint_id = wp.int32(joint_ids[j])
-    joint_pos_limits_lower[env_id, joint_id] = in_data[i, j][0]
-    joint_pos_limits_upper[env_id, joint_id] = in_data[i, j][1]
-    if (default_joint_pos[env_id, joint_id] < joint_pos_limits_lower[env_id, joint_id]) or default_joint_pos[
-        env_id, joint_id
-    ] > joint_pos_limits_upper[env_id, joint_id]:
-        wp.atomic_add(clamped_defaults, 0, 1)
-        default_joint_pos[env_id, joint_id] = wp.clamp(
-            default_joint_pos[env_id, joint_id],
-            joint_pos_limits_lower[env_id, joint_id],
-            joint_pos_limits_upper[env_id, joint_id],
-        )
-    soft_joint_pos_limits[env_id, joint_id] = scale_interval(
-        wp.vec2f(joint_pos_limits_lower[env_id, joint_id], joint_pos_limits_upper[env_id, joint_id]),
-        soft_limit_factor,
-    )
-
-
-@wp.kernel
-def write_joint_limit_data_to_buffer_mask(
-    in_data: wp.array2d(dtype=wp.vec2f),
-    soft_limit_factor: wp.float32,
-    env_mask: wp.array(dtype=wp.bool),
-    joint_mask: wp.array(dtype=wp.bool),
-    joint_pos_limits_lower: wp.array2d(dtype=wp.float32),
-    joint_pos_limits_upper: wp.array2d(dtype=wp.float32),
-    soft_joint_pos_limits: wp.array2d(dtype=wp.vec2f),
-    default_joint_pos: wp.array2d(dtype=wp.float32),
-    clamped_defaults: wp.array(dtype=wp.int32),
-):
-    """Write joint limit data to the output buffers and compute soft limits.
-
-    This kernel writes joint position limits from the input array to the output buffer,
-    computes soft joint position limits, and clamps default joint positions if they
-    fall outside the limits.
-
-    Args:
-        in_data: Input array containing joint position limits as vec2f (lower, upper).
-            Shape is (num_envs, num_joints).
-        soft_limit_factor: Input scalar factor for computing soft limits (typically 0.0-1.0).
-        env_mask: Input array of environment mask. Shape is (num_envs,).
-        joint_mask: Input array of joint mask. Shape is (num_joints,).
-        joint_pos_limits_lower: Output array where joint position limits lower are written. Shape is
-            (num_envs, num_joints).
-        joint_pos_limits_upper: Output array where joint position limits upper are written. Shape is
-            (num_envs, num_joints).
-        soft_joint_pos_limits: Output array where soft joint position limits are written.
-            Shape is (num_envs, num_joints).
-        default_joint_pos: Input/output array of default joint positions. If any values fall
-            outside the limits, they are clamped. Shape is (num_envs, num_joints).
-        clamped_defaults: Output 1-element array flag indicating whether any default joint
-            positions were clamped. Non-zero if any clamping occurred. Shape is (1,).
-    """
-    i, j = wp.tid()
-    if env_mask[i] and joint_mask[j]:
-        joint_pos_limits_lower[i, j] = in_data[i, j][0]
-        joint_pos_limits_upper[i, j] = in_data[i, j][1]
-        if (default_joint_pos[i, j] < joint_pos_limits_lower[i, j]) or default_joint_pos[i, j] > joint_pos_limits_upper[
-            i, j
-        ]:
-            wp.atomic_add(clamped_defaults, 0, 1)
-            default_joint_pos[i, j] = wp.clamp(
-                default_joint_pos[i, j],
-                joint_pos_limits_lower[i, j],
-                joint_pos_limits_upper[i, j],
-            )
-        soft_joint_pos_limits[i, j] = scale_interval(
-            wp.vec2f(joint_pos_limits_lower[i, j], joint_pos_limits_upper[i, j]), soft_limit_factor
-        )
-
-
-@wp.kernel
 def write_joint_limit_data_to_user_and_backend_index(
     in_data: wp.array2d(dtype=wp.vec2f),
     soft_limit_factor: wp.float32,
@@ -456,9 +348,6 @@ def write_joint_friction_param_to_buffer(
         out_buffer[env_id, joint_id, buffer_index] = in_data[i, j]
 
 
-_WRITE_JOINT_LIMIT_DATA_TO_BUFFER_INDEX_DISPATCHER = IndexKernelDispatcher(
-    write_joint_limit_data_to_buffer_index, ("env_ids", "joint_ids")
-)
 _WRITE_JOINT_LIMIT_DATA_TO_USER_AND_BACKEND_INDEX_DISPATCHER = IndexKernelDispatcher(
     write_joint_limit_data_to_user_and_backend_index, ("env_ids", "user_ids")
 )
@@ -468,13 +357,6 @@ _WRITE_JOINT_FRICTION_DATA_TO_BUFFER_DISPATCHER = IndexKernelDispatcher(
 _WRITE_JOINT_FRICTION_PARAM_TO_BUFFER_DISPATCHER = IndexKernelDispatcher(
     write_joint_friction_param_to_buffer, ("env_ids", "joint_ids")
 )
-
-
-def write_joint_limit_data_to_buffer_index_kernel(
-    env_ids: wp.array | torch.Tensor, joint_ids: wp.array | torch.Tensor
-) -> wp.Kernel:
-    """Select the joint-limit buffer writer matching the selector dtypes."""
-    return _WRITE_JOINT_LIMIT_DATA_TO_BUFFER_INDEX_DISPATCHER.select(env_ids, joint_ids)
 
 
 def write_joint_limit_data_to_user_and_backend_index_kernel(
@@ -910,24 +792,6 @@ def write_joint_state_data_index(
     joint_vel[env_id, joint_id] = vel_data[i, j]
     prev_joint_vel[env_id, joint_id] = vel_data[i, j]
     joint_acc[env_id, joint_id] = 0.0
-
-
-_WRITE_JOINT_VEL_DATA_INDEX_DISPATCHER = IndexKernelDispatcher(write_joint_vel_data_index, ("env_ids", "joint_ids"))
-_WRITE_JOINT_STATE_DATA_INDEX_DISPATCHER = IndexKernelDispatcher(write_joint_state_data_index, ("env_ids", "joint_ids"))
-
-
-def write_joint_vel_data_index_kernel(
-    env_ids: wp.array | torch.Tensor, joint_ids: wp.array | torch.Tensor
-) -> wp.Kernel:
-    """Select the deprecated joint-velocity writer matching the selector dtypes."""
-    return _WRITE_JOINT_VEL_DATA_INDEX_DISPATCHER.select(env_ids, joint_ids)
-
-
-def write_joint_state_data_index_kernel(
-    env_ids: wp.array | torch.Tensor, joint_ids: wp.array | torch.Tensor
-) -> wp.Kernel:
-    """Select the deprecated joint-state writer matching the selector dtypes."""
-    return _WRITE_JOINT_STATE_DATA_INDEX_DISPATCHER.select(env_ids, joint_ids)
 
 
 @wp.kernel

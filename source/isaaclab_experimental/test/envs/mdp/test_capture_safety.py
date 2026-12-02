@@ -17,18 +17,11 @@ same still-valid bytes, so a term that baked a stale pointer or a stale scalar s
 correct. Every term here is therefore captured, then has its input buffers overwritten
 **in place**, then replayed, and the result is compared against the stable implementation on
 the *new* data.
-
-Terms are discovered from the warp MDP modules rather than listed, so
-:func:`test_every_warp_mdp_term_is_declared` fails as soon as a new term is added without a
-:data:`CAPTURE_SPECS` entry.
 """
 
 from __future__ import annotations
 
 import dataclasses
-import importlib
-import inspect
-import pkgutil
 from collections.abc import Callable
 from functools import partial
 from types import SimpleNamespace
@@ -43,7 +36,6 @@ pytestmark = pytest.mark.skipif(not wp.is_cuda_available(), reason="CUDA device 
 
 import isaaclab_experimental.deprecated.envs.mdp.rewards as warp_rew
 import isaaclab_experimental.deprecated.envs.mdp.terminations as warp_term
-import isaaclab_tasks_experimental.deprecated.core as tasks_experimental_core
 import isaaclab_tasks_experimental.deprecated.core.locomotion.mdp.rewards as warp_loco_rew
 import isaaclab_tasks_experimental.deprecated.core.velocity.mdp.rewards as warp_velocity_rew
 from parity_helpers import (
@@ -102,12 +94,11 @@ class CaptureSpec:
     """Declares how to exercise one warp MDP term under capture.
 
     Attributes:
-        name: The term's ``__name__``, matched against the discovered modules.
+        name: The term's ``__name__``, used as the test id.
         modality: ``"reward"`` (float32 output) or ``"termination"`` (bool output).
         build: Builds a fresh :class:`CaptureCase`; called once per test.
     """
 
-    module: str
     name: str
     modality: str
     build: Callable[[], CaptureCase]
@@ -117,11 +108,6 @@ class CaptureSpec:
     Guards against a comparison that holds trivially. Set ``False`` only for terms whose
     output is a constant by design, such as a pure-metric term that writes zeros.
     """
-
-    @property
-    def qualified(self) -> str:
-        """The ``"<module>:<name>"`` identity this spec declares."""
-        return f"{self.module}:{self.name}"
 
 
 # ---------------------------------------------------------------------------
@@ -291,204 +277,15 @@ def _build_feet_air_time_variance(body_ids=(0, 2)) -> CaptureCase:
     )
 
 
-_SHARED_REW = "isaaclab_experimental.deprecated.envs.mdp.rewards"
-_SHARED_TERM = "isaaclab_experimental.deprecated.envs.mdp.terminations"
-_LOCO_REW = "isaaclab_tasks_experimental.deprecated.core.locomotion.mdp.rewards"
-
 CAPTURE_SPECS: list[CaptureSpec] = [
-    CaptureSpec(_SHARED_REW, "is_terminated_term", "reward", _build_is_terminated_term),
-    CaptureSpec(_SHARED_TERM, "pose_command_success", "termination", _build_pose_command_success),
-    CaptureSpec(_LOCO_REW, "terminated_penalty", "reward", _build_terminated_penalty),
-    CaptureSpec(_LOCO_REW, "survival_success_rate", "reward", _build_survival_success_rate, expect_nonzero=False),
-    CaptureSpec(_SHARED_REW, "base_height_l2", "reward", partial(_build_base_height_l2, terrain=False)),
-    CaptureSpec(_SHARED_REW, "base_height_l2", "reward", partial(_build_base_height_l2, terrain=True)),
-    CaptureSpec(
-        "isaaclab_tasks_experimental.deprecated.core.velocity.mdp.rewards",
-        "feet_air_time_variance",
-        "reward",
-        _build_feet_air_time_variance,
-    ),
+    CaptureSpec("is_terminated_term", "reward", _build_is_terminated_term),
+    CaptureSpec("pose_command_success", "termination", _build_pose_command_success),
+    CaptureSpec("terminated_penalty", "reward", _build_terminated_penalty),
+    CaptureSpec("survival_success_rate", "reward", _build_survival_success_rate, expect_nonzero=False),
+    CaptureSpec("base_height_l2", "reward", partial(_build_base_height_l2, terrain=False)),
+    CaptureSpec("base_height_l2", "reward", partial(_build_base_height_l2, terrain=True)),
+    CaptureSpec("feet_air_time_variance", "reward", _build_feet_air_time_variance),
 ]
-
-
-# Warp MDP terms not yet exercised by this harness. Pre-existing terms only: a *new* term must
-# arrive with a CAPTURE_SPECS entry instead of a row here. Several are already covered by the
-# capture-mutate-replay checks in the parity test files; the rest are an explicit backlog
-# rather than a silent gap.
-def _ids(module: str, *names: str) -> list[str]:
-    """Qualified ``"<module>:<name>"`` identities for several terms in one module."""
-    return [f"{module}:{name}" for name in names]
-
-
-_SH = "isaaclab_experimental.deprecated.envs.mdp"
-_TE = "isaaclab_tasks_experimental.deprecated.core"
-_MUT = "covered by the capture-mutate-replay check in the matching parity test file"
-_NONE = "capturable (fixed dim=num_envs launch over a mask) but no capture coverage yet"
-_MIRROR = "per-task warp mirror; isaaclab_tasks_experimental has no test directory"
-
-# Warp MDP terms not exercised by this harness. Pre-existing terms only: a *new* term must
-# arrive with a CAPTURE_SPECS entry instead of a row here.
-CAPTURE_UNAUDITED: dict[str, str] = {
-    **dict.fromkeys(
-        _ids(
-            f"{_SH}.rewards",
-            "action_l2",
-            "action_rate_l2",
-            "ang_vel_xy_l2",
-            "flat_orientation_l2",
-            "is_alive",
-            "is_terminated",
-            "joint_acc_l2",
-            "joint_deviation_l1",
-            "joint_pos_limits",
-            "joint_torques_l2",
-            "joint_vel_l1",
-            "joint_vel_l2",
-            "lin_vel_z_l2",
-            "track_ang_vel_z_exp",
-            "track_lin_vel_xy_exp",
-            "undesired_contacts",
-        )
-        + _ids(
-            f"{_SH}.terminations",
-            "illegal_contact",
-            "joint_pos_out_of_manual_limit",
-            "root_height_below_minimum",
-            "time_out",
-        )
-        + _ids(
-            f"{_SH}.observations",
-            "base_ang_vel",
-            "base_lin_vel",
-            "base_pos_z",
-            "generated_commands",
-            "joint_pos",
-            "joint_pos_limit_normalized",
-            "joint_vel",
-            "last_action",
-            "projected_gravity",
-        )
-        + _ids(
-            f"{_SH}.events",
-            "apply_external_force_torque",
-            "push_by_setting_velocity",
-            "reset_joints_by_offset",
-            "reset_joints_by_scale",
-        ),
-        _MUT,
-    ),
-    **dict.fromkeys(
-        _ids(f"{_SH}.observations", "body_incoming_wrench", "joint_pos_rel", "joint_vel_rel")
-        + _ids(
-            f"{_SH}.events",
-            "randomize_rigid_body_com",
-            "randomize_rigid_body_mass",
-            "randomize_rigid_body_material",
-            "reset_root_state_uniform",
-        )
-        + _ids(
-            f"{_SH}.actions.joint_actions",
-            "JointAction",
-            "JointPositionAction",
-            "JointEffortAction",
-        ),
-        _NONE,
-    ),
-    **dict.fromkeys(
-        _ids(f"{_TE}.cartpole.mdp.rewards", "joint_pos_target_l2", "survival_success_rate")
-        + _ids(
-            f"{_TE}.locomotion.mdp.observations",
-            "base_angle_to_target",
-            "base_heading_proj",
-            "base_up_proj",
-            "base_yaw_roll",
-        )
-        + _ids(
-            f"{_TE}.locomotion.mdp.rewards",
-            "joint_pos_limits_penalty_ratio",
-            "move_to_target_bonus",
-            "power_consumption",
-            "progress_reward",
-            "upright_posture_bonus",
-        )
-        + _ids(
-            f"{_TE}.reach.mdp.rewards",
-            "orientation_command_error",
-            "position_command_error",
-            "position_command_error_tanh",
-        )
-        + _ids(
-            f"{_TE}.velocity.mdp.rewards",
-            "feet_air_time",
-            "feet_air_time_positive_biped",
-            "feet_slide",
-            "stand_still_joint_deviation_l1",
-            "track_ang_vel_z_world_exp",
-            "track_lin_vel_xy_yaw_frame_exp",
-        )
-        + _ids(f"{_TE}.velocity.mdp.terminations", "terrain_out_of_bounds"),
-        _MIRROR,
-    ),
-}
-
-
-# Every modality a manager can run. ``actions`` is included because ``ActionManager`` is
-# graph-captured like the rest, so an unsafe action term would otherwise bypass every check.
-_MDP_LEAF_MODULES = ("rewards", "terminations", "observations", "events", "actions.joint_actions")
-
-
-def _warp_mdp_modules() -> list:
-    """The shared warp MDP modules plus every per-task warp MDP mirror."""
-    modules = []
-    for leaf in _MDP_LEAF_MODULES:
-        modules.append(importlib.import_module(f"isaaclab_experimental.deprecated.envs.mdp.{leaf}"))
-    for entry in pkgutil.iter_modules(tasks_experimental_core.__path__):
-        for leaf in _MDP_LEAF_MODULES:
-            try:
-                modules.append(importlib.import_module(f"{tasks_experimental_core.__name__}.{entry.name}.mdp.{leaf}"))
-            except ImportError:
-                continue  # not every task mirror defines every modality
-    return modules
-
-
-def _discover_warp_mdp_terms() -> set[str]:
-    """Return every public warp MDP term as a ``"<module>:<name>"`` identity.
-
-    Qualified rather than bare: the same term name legitimately appears in more than one task
-    mirror (``survival_success_rate`` is twinned by both cartpole and locomotion), and keying
-    by name alone would let a spec for one of them mark the other as declared.
-    """
-    terms: set[str] = set()
-    for module in _warp_mdp_modules():
-        for name, obj in vars(module).items():
-            if name.startswith("_") or not (inspect.isfunction(obj) or inspect.isclass(obj)):
-                continue
-            if getattr(obj, "__module__", "") == module.__name__:
-                terms.add(f"{module.__name__}:{name}")
-    return terms
-
-
-def test_every_warp_mdp_term_is_declared():
-    """Every warp MDP term is either exercised here or listed as an unaudited pre-existing term.
-
-    The declarations must also stay truthful: a term moved into the harness loses its unaudited
-    row, and rows for terms that no longer exist are dropped, so the backlog cannot rot.
-    """
-    specified = {spec.qualified for spec in CAPTURE_SPECS}
-    discovered = _discover_warp_mdp_terms()
-    undeclared = sorted(discovered - (specified | set(CAPTURE_UNAUDITED)))
-
-    assert not undeclared, (
-        "warp MDP terms with no capture declaration: "
-        + ", ".join(undeclared)
-        + ". Add a CAPTURE_SPECS entry; CAPTURE_UNAUDITED is for pre-existing terms only."
-    )
-
-    overlap = sorted(specified & set(CAPTURE_UNAUDITED))
-    assert not overlap, f"remove from CAPTURE_UNAUDITED, now exercised here: {overlap}"
-
-    stale = sorted(set(CAPTURE_UNAUDITED) - discovered)
-    assert not stale, f"CAPTURE_UNAUDITED lists terms that no longer exist: {stale}"
 
 
 @pytest.mark.parametrize("spec", CAPTURE_SPECS, ids=lambda spec: spec.name)

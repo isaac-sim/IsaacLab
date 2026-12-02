@@ -44,9 +44,11 @@ from isaaclab.sim import SimulationCfg, SimulationContext  # noqa: E402
 from isaaclab.utils import instantiate  # noqa: E402
 from isaaclab.visualizers import SceneCameraCfg, WindowCfg  # noqa: E402
 
-pytestmark = [pytest.mark.isaacsim_ci, pytest.mark.ov]
+# Full sweep: runs after merge; PRs run a representative subset.
+pytestmark = [pytest.mark.isaacsim_ci, pytest.mark.ov, pytest.mark.postmerge]
 
 
+@pytest.mark.nightly
 @pytest.mark.rendering
 @pytest.mark.kitless
 def test_newton_rtx_mpm_points_follow_world_state():
@@ -298,8 +300,15 @@ def test_newton_rtx_motion_pause_and_markers(caplog: pytest.LogCaptureFixture, m
 
 @pytest.mark.rendering
 @pytest.mark.kitless
-@pytest.mark.parametrize("lighting", [True, False])
-@pytest.mark.parametrize("background_color", [None, (0.0, 0.0, 1.0)])
+@pytest.mark.parametrize(
+    "lighting,background_color",
+    [
+        (True, None),
+        (False, (0.0, 0.0, 1.0)),
+        pytest.param(True, (0.0, 0.0, 1.0), marks=pytest.mark.nightly),
+        pytest.param(False, None, marks=pytest.mark.nightly),
+    ],
+)
 def test_newton_rtx_scene_sky_and_background_override(tmp_path, monkeypatch, lighting, background_color):
     """The window shares sensor rendering, preserves lighting, and owns no sensor resources."""
     from isaaclab_newton.renderers import NewtonWarpRendererCfg

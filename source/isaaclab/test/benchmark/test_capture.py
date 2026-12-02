@@ -28,7 +28,6 @@ from isaaclab.benchmark.capture import (
     capture_resources,
     capture_versions,
     run_config_from_env_cfg,
-    synth_run_id,
 )
 from isaaclab.benchmark.interfaces import MeasurementData
 from isaaclab.benchmark.measurements import (
@@ -39,6 +38,8 @@ from isaaclab.benchmark.measurements import (
     StringMetadata,
 )
 from isaaclab.benchmark.schema import Hardware, Resources, Versions
+
+pytestmark = pytest.mark.pr
 
 
 class _Rec:
@@ -94,6 +95,9 @@ def test_capture_versions_renames_and_defaults():
     assert v.cuda_bindings == "12.9.4"
     assert v.usd_core == "25.11"
     assert v.isaaclab_release == "3.0.0"
+    # The renamed isaaclab_isaacsim package still fills the unchanged isaaclab_physx record field.
+    md[6] = StringMetadata(name="isaaclab_isaacsim_version", data="2.1.0")
+    assert capture_versions(bm).isaaclab_physx == "2.1.0"
 
 
 def test_capture_resources_peaks():
@@ -220,12 +224,6 @@ def test_capture_handles_missing_recorders():
     assert resources.ram_gb.mean == 0.0 and resources.gpu_mem_gb.mean == 0.0
 
 
-def test_synth_run_id():
-    rid = synth_run_id("rsl_rl", "physx", "Isaac-Ant-Direct-v0", 42, "20260612-150000")
-    assert rid == "rsl_rl_physx_Isaac-Ant-Direct-v0_20260612-150000_seed42"
-    assert synth_run_id(None, "physx", "Isaac-Ant-Direct-v0", 42, "20260612-150000").startswith("runtime_")
-
-
 @pytest.mark.parametrize(
     "physics_cfg, expected_backend, expected_solvers, expected_coupling",
     [
@@ -345,12 +343,3 @@ def test_capture_resources_peak_clamped_to_mean_when_peak_row_absent():
     r = capture_resources(_Bm({"GPUInfo": gpu, "CPUInfo": cpu, "MemoryInfo": mem}))
     assert r.gpu_mem_gb.peak == pytest.approx(10.0)
     assert r.ram_gb.peak == pytest.approx(10.0)
-
-
-def test_capture_versions_reads_the_renamed_package_into_the_unchanged_record_field():
-    md = [
-        StringMetadata(name="isaaclab_version", data="4.6.8"),
-        StringMetadata(name="isaaclab_isaacsim_version", data="2.1.0"),
-    ]
-    bm = _Bm({"VersionInfo": _Rec(MeasurementData(measurements=[], metadata=md, artefacts=[]))})
-    assert capture_versions(bm).isaaclab_physx == "2.1.0"

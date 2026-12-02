@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-pytestmark = pytest.mark.kitless
+pytestmark = [pytest.mark.kitless, pytest.mark.pr]
 
 
 def test_isaaclab_physx_warns_and_resolves_to_the_renamed_modules():

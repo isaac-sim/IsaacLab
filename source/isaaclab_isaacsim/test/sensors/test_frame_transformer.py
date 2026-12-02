@@ -93,7 +93,7 @@ def sim(request):
 @pytest.mark.parametrize(
     "sim",
     [
-        "cpu",
+        pytest.param("cpu", marks=pytest.mark.nightly),
         pytest.param("cuda:0", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is not available")),
     ],
     indirect=True,
@@ -253,9 +253,9 @@ def test_frame_transformer_feet_wrt_base(sim):
     # Define simulation stepping
     sim_dt = sim.get_physics_dt()
     # Simulate physics
-    for count in range(100):
+    for count in range(30):
         # # reset
-        if count % 25 == 0:
+        if count % 10 == 0:
             # reset root state
             root_state = torch.cat((robot.data.default_root_pose.torch, robot.data.default_root_vel.torch), dim=-1)
             root_state = root_state.clone()

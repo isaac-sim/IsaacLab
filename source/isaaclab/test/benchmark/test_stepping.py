@@ -22,8 +22,9 @@ from isaaclab.benchmark.stepping import (
     profile_renderers,
     run_runtime_loop,
     run_runtime_warmup,
-    sample_random_actions,
 )
+
+pytestmark = pytest.mark.pr
 
 
 @pytest.mark.parametrize(
@@ -185,26 +186,6 @@ class _Env:
         return (None, None, None, {})
 
 
-def test_sample_single_agent_shape_and_range():
-    a = sample_random_actions(_Env())
-    assert isinstance(a, torch.Tensor)
-    assert tuple(a.shape) == (4, 3)
-    assert float(a.min()) >= -1.0 - 1e-6 and float(a.max()) <= 1.0 + 1e-6
-
-
-def test_run_runtime_loop_steps_and_times():
-    env = _Env()
-    times = run_runtime_loop(env, num_steps=5)
-    assert env.reset_called and env.steps == 5
-    assert len(times) == 5 and all(t >= 0.0 for t in times)
-
-
-def test_run_runtime_loop_can_skip_reset():
-    env = _Env()
-    run_runtime_loop(env, num_steps=2, reset=False)
-    assert not env.reset_called and env.steps == 2
-
-
 @pytest.mark.parametrize("num_steps", [0, 1])
 def test_run_runtime_warmup_runs_exact_requested_steps(num_steps: int):
     env = _Env()
@@ -360,11 +341,3 @@ class _MAEnv:
 
     def __init__(self):
         self.unwrapped = _MAEnv._U()
-
-
-def test_sample_multi_agent_returns_dict_per_agent():
-    actions = sample_random_actions(_MAEnv())
-    assert isinstance(actions, dict)
-    assert set(actions) == {"a0", "a1"}
-    assert tuple(actions["a0"].shape) == (4, 3)
-    assert tuple(actions["a1"].shape) == (4, 2)

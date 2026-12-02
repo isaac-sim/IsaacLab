@@ -1,0 +1,236 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+# PR gate: every test marked ``pytest.mark.pr`` runs on every pull request, in ONE pytest process per job.
+#
+#   cpu   GitHub-hosted, no Docker, no CUDA:   pytest -m "pr and not gpu"
+#   gpu   self-hosted GPU, native uv env:      pytest -m "pr and gpu"
+#   CI Gate                                     the single required check
+#
+# A test declares it needs the GPU job with ``@pytest.mark.gpu``; rows parametrized on a ``cuda`` device are
+# marked automatically (repo-root conftest.py). The two expressions partition the pr tier, and the gate proves it:
+# the gpu job lists what ``pr and not gpu`` selects on a CUDA host, and every one of those must have run on the
+# cpu job. Both jobs run with --fail-on-skip, so a selected test that skips also fails the gate.
+#
+# The Docker tiers (build.yaml, "Docker + Tests": PR, post-merge, nightly) are described in .github/workflows/README.md.
+
+name: PR Gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    branches:
+      - main
+      - develop
+      - 'release/**'
+  merge_group:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  PR_SELECT_CPU: pr and not gpu
+  PR_SELECT_GPU: pr and gpu
+  # Fail fast instead of waiting on an interactive EULA prompt when a test imports Isaac Sim.
+  OMNI_KIT_ACCEPT_EULA: "yes"
+  ACCEPT_EULA: "Y"
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    outputs:
+      should_run: ${{ steps.detect.outputs.should_run }}
+      gpu_allowed: ${{ steps.activation.outputs.gpu_allowed }}
+    steps:
+    # The GPU job runs PR code on a self-hosted runner. Same-repo branches (write access) and merge groups run it
+    # directly; a fork PR needs a maintainer to have applied a label (or commented `run-ci`) at least once.
+    - name: Check GPU activation
+      id: activation
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
+      with:
+        script: |
+          const pr = context.payload.pull_request;
+          if (!pr || pr.head.repo.full_name === `${context.repo.owner}/${context.repo.repo}`
+              || context.payload.action === 'labeled') {
+            core.setOutput('gpu_allowed', 'true');
+            return;
+          }
+          for await (const response of github.paginate.iterator(github.rest.issues.listEvents, {
+            ...context.repo, issue_number: pr.number, per_page: 100,
+          })) {
+            if (response.data.some(event => event.event === 'labeled'
+                && event.actor?.login && event.actor.login !== 'github-actions[bot]')) {
+              core.setOutput('gpu_allowed', 'true');
+              return;
+            }
+          }
+          core.setOutput('gpu_allowed', 'false');
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+      with:
+        sparse-checkout: .github/actions/detect-changes
+        sparse-checkout-cone-mode: false
+        persist-credentials: false
+    - id: detect
+      uses: ./.github/actions/detect-changes
+      with:
+        triggered-jobs-pr: "PR Gate cpu + gpu"
+        patterns: |
+          ^source/ :: Library source and tests
+          ^scripts/ :: Standalone scripts and their tests
+          ^tools/ :: Test tooling
+          ^apps/ :: Kit experience files
+          ^conftest\.py$ :: Root pytest configuration
+          (^|/)pyproject\.toml$ :: Python project metadata
+          ^uv\.lock$ :: Locked dependencies
+          ^\.github/workflows/pr-gate\.yaml$ :: This workflow
+          ^\.github/actions/warp-cache-key/ :: Warp cache key
+
+  cpu:
+    name: pr tests (cpu)
+    needs: plan
+    if: needs.plan.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+      with:
+        lfs: true
+        persist-credentials: false
+    - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
+      with:
+        enable-cache: true
+        prune-cache: true
+        cache-dependency-glob: uv.lock
+    # Base dependencies plus the test extra only. A pr test that needs more (Isaac Sim, OV, RL libraries) is
+    # marked gpu and runs on the gpu job, which has the full environment.
+    - name: Sync environment
+      run: uv sync --frozen --extra test
+    - name: Run pr tests
+      run: >-
+        uv run --frozen --no-sync python -m pytest source scripts -m "$PR_SELECT_CPU" --fail-on-skip
+        -p no:cacheprovider --collected-nodeids=reports/cpu-ran.txt --junitxml=reports/pr-cpu.xml -q
+    - name: Upload results
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: pr-gate-cpu
+        path: reports/
+        retention-days: 7
+
+  gpu:
+    name: pr tests (gpu)
+    needs: plan
+    if: needs.plan.outputs.should_run == 'true' && needs.plan.outputs.gpu_allowed == 'true'
+    runs-on: [self-hosted, gpu]
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+      with:
+        lfs: true
+        persist-credentials: false
+    - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
+    # Outside the checkout (which actions/checkout cleans), so a reused runner keeps the synced packages.
+    - name: Locate environment
+      run: echo "UV_PROJECT_ENVIRONMENT=$RUNNER_TOOL_CACHE/isaaclab-pr-gate" >> "$GITHUB_ENV"
+    - name: Sync environment
+      timeout-minutes: 15
+      run: |
+        extras=(--extra test --extra isaacsim --extra ov)
+        if ! uv sync --frozen "${extras[@]}"; then
+          # A job killed mid-sync can leave the kept environment broken; rebuild it once.
+          rm -rf "$UV_PROJECT_ENVIRONMENT"
+          uv sync --frozen "${extras[@]}"
+        fi
+    # Read-only, like every PR job: only post-merge warmers in build.yaml publish this cache.
+    - name: Resolve Warp cache key
+      id: warp
+      uses: ./.github/actions/warp-cache-key
+    - name: Restore Warp kernel cache
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+      with:
+        path: ${{ steps.warp.outputs.host-dir }}
+        key: ${{ steps.warp.outputs.key }}
+        restore-keys: ${{ steps.warp.outputs.restore-keys }}
+    - name: Run pr tests
+      env:
+        WARP_CACHE_PATH: ${{ steps.warp.outputs.host-dir }}
+      run: |
+        # Exit code 5: nothing in the pr tier needs a GPU yet.
+        uv run --frozen --no-sync python -m pytest source scripts -m "$PR_SELECT_GPU" --fail-on-skip \
+          -p no:cacheprovider --junitxml=reports/pr-gpu.xml -q || [ $? -eq 5 ]
+    # What the cpu job must have run: the same selection, collected where CUDA exists.
+    - name: List the cpu job's expected tests
+      if: ${{ !cancelled() }}
+      run: |
+        uv run --frozen --no-sync python -m pytest source scripts -m "$PR_SELECT_CPU" --collect-only -q \
+          -p no:cacheprovider --collected-nodeids=reports/cpu-expected.txt > /dev/null
+    - name: Upload results
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: pr-gate-gpu
+        path: reports/
+        retention-days: 7
+
+  gate:
+    name: CI Gate
+    needs: [plan, cpu, gpu]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - name: Check job results
+      env:
+        PLAN: ${{ needs.plan.result }}
+        SHOULD_RUN: ${{ needs.plan.outputs.should_run }}
+        GPU_ALLOWED: ${{ needs.plan.outputs.gpu_allowed }}
+        CPU: ${{ needs.cpu.result }}
+        GPU: ${{ needs.gpu.result }}
+      run: |
+        echo "plan=$PLAN should_run=$SHOULD_RUN gpu_allowed=$GPU_ALLOWED cpu=$CPU gpu=$GPU"
+        [ "$PLAN" = success ] || { echo "::error::plan job did not succeed"; exit 1; }
+        if [ "$SHOULD_RUN" != true ]; then
+          echo "No test-relevant files changed; nothing to gate."
+          exit 0
+        fi
+        [ "$CPU" = success ] || { echo "::error::pr tests (cpu): $CPU"; exit 1; }
+        if [ "$GPU_ALLOWED" != true ]; then
+          echo "::error::The gpu job needs activation for this fork PR: a maintainer applies a label or comments run-ci."
+          exit 1
+        fi
+        [ "$GPU" = success ] || { echo "::error::pr tests (gpu): $GPU"; exit 1; }
+    - name: Download test lists
+      if: needs.plan.outputs.should_run == 'true'
+      uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0  # v5.0.0
+      with:
+        pattern: pr-gate-*
+        merge-multiple: true
+        path: reports
+    # A test that exists where CUDA does but not on the cpu job (e.g. collected only when torch.cuda.is_available())
+    # would otherwise run on neither job.
+    - name: Check that the cpu and gpu jobs partition the pr tier
+      if: needs.plan.outputs.should_run == 'true'
+      run: |
+        missing="$(comm -23 <(sort -u reports/cpu-expected.txt) <(sort -u reports/cpu-ran.txt))"
+        if [ -n "$missing" ]; then
+          echo "::error::These pr tests ran on neither job. Mark them gpu, or make them collect without CUDA:"
+          echo "$missing"
+          exit 1
+        fi
+        echo "cpu ran $(wc -l < reports/cpu-ran.txt) tests; none of the expected ones is missing."

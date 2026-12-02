@@ -454,23 +454,26 @@ def test_external_force_on_single_body(scene: _Scene) -> None:
     lever[..., 1] = 1.0
 
     with world_gravity(_GRAVITY):
-        for is_global in (True, False):
-            for forces, offset, writes in ((weight, zeros, 1), (lift, lever, 2)):
-                scene.rest()
-                for wrench_composer in (composer, cube.instantaneous_wrench_composer):
-                    assert not wrench_composer.active
-                    assert torch.count_nonzero(wrench_composer.out_force_b.torch) == 0
-                    assert torch.count_nonzero(wrench_composer.out_torque_b.torch) == 0
-                positions = offset + cube.data.body_com_pos_w.torch if is_global else offset
-                for write in (composer.set_forces_and_torques_index, composer.add_forces_and_torques_index)[:writes]:
-                    write(forces=forces, torques=zeros, positions=positions, is_global=is_global)
-                scene.step(5)
+        for is_global, forces, offset, writes in (
+            (True, weight, zeros, 1),
+            (True, lift, lever, 2),
+            (False, lift, lever, 2),
+        ):
+            scene.rest()
+            for wrench_composer in (composer, cube.instantaneous_wrench_composer):
+                assert not wrench_composer.active
+                assert torch.count_nonzero(wrench_composer.out_force_b.torch) == 0
+                assert torch.count_nonzero(wrench_composer.out_torque_b.torch) == 0
+            positions = offset + cube.data.body_com_pos_w.torch if is_global else offset
+            for write in (composer.set_forces_and_torques_index, composer.add_forces_and_torques_index)[:writes]:
+                write(forces=forces, torques=zeros, positions=positions, is_global=is_global)
+            scene.step(5)
 
-                if forces is weight:
-                    torch.testing.assert_close(cube.data.root_pos_w.torch[0, 2], torch.tensor(1.0, device=scene.device))
-                else:
-                    assert cube.data.root_ang_vel_b.torch[0, 0].abs() > 0.1
-                assert cube.data.root_pos_w.torch[1, 2] < 1.0
+            if forces is weight:
+                torch.testing.assert_close(cube.data.root_pos_w.torch[0, 2], torch.tensor(1.0, device=scene.device))
+            else:
+                assert cube.data.root_ang_vel_b.torch[0, 0].abs() > 0.1
+            assert cube.data.root_pos_w.torch[1, 2] < 1.0
 
 
 @pytest.mark.isaacsim_ci
@@ -720,7 +723,7 @@ def test_body_root_state_properties(scene: _Scene) -> None:
 
 @pytest.mark.isaacsim_ci
 def test_write_root_state(scene: _Scene) -> None:
-    """Test the root state setters in the center-of-mass frame, the link frame, and the default root frames.
+    """Test the root state setters in the center-of-mass frame and the link frame.
 
     A write must be readable in the written frame and refresh the derived frame and the body-frame caches
     without a sim step, and the written state must persist into the solver across a step.
@@ -729,7 +732,6 @@ def test_write_root_state(scene: _Scene) -> None:
     num_cubes = cube_object.num_instances
     device = scene.device
     env_pos = scene.origins
-    env_idx = torch.tensor([x for x in range(num_cubes)], dtype=torch.int32, device=device)
 
     # change center of mass offset from link frame
     offset = torch.tensor([0.1, 0.0, 0.0], device=device).repeat(num_cubes, 1)
@@ -738,8 +740,8 @@ def test_write_root_state(scene: _Scene) -> None:
     # check center of mass has been set
     torch.testing.assert_close(cube_object.data.body_com_pos_b.torch.squeeze(1), offset)
 
-    for state_location in ("com", "link", "root"):
-        for i in range(2):
+    for state_location in ("com", "link"):
+        for _ in range(2):
             # perform step
             scene.step()
 
@@ -758,17 +760,12 @@ def test_write_root_state(scene: _Scene) -> None:
             _ = cube_object.data.root_link_vel_w.torch
             _ = cube_object.data.root_com_vel_w.torch
 
-            # Alternate between the default and explicit environment selectors.
-            env_ids = None if i == 0 else env_idx
             if state_location == "com":
-                cube_object.write_root_com_pose_to_sim_index(root_pose=target_pose, env_ids=env_ids)
-                cube_object.write_root_com_velocity_to_sim_index(root_velocity=target_vel, env_ids=env_ids)
-            elif state_location == "link":
-                cube_object.write_root_link_pose_to_sim_index(root_pose=target_pose, env_ids=env_ids)
-                cube_object.write_root_link_velocity_to_sim_index(root_velocity=target_vel, env_ids=env_ids)
-            elif state_location == "root":
-                cube_object.write_root_pose_to_sim_index(root_pose=target_pose, env_ids=env_ids)
-                cube_object.write_root_velocity_to_sim_index(root_velocity=target_vel, env_ids=env_ids)
+                cube_object.write_root_com_pose_to_sim_index(root_pose=target_pose)
+                cube_object.write_root_com_velocity_to_sim_index(root_velocity=target_vel)
+            else:
+                cube_object.write_root_link_pose_to_sim_index(root_pose=target_pose)
+                cube_object.write_root_link_velocity_to_sim_index(root_velocity=target_vel)
 
             # Snapshot the body-frame caches *before* reading the root-frame caches: touching a
             # root cache lazily recomputes the shared buffer and would mask a stale body cache.
@@ -798,9 +795,7 @@ def test_write_root_state(scene: _Scene) -> None:
                 torch.testing.assert_close(expected_root_link_pose, root_link_pose_w)
             else:
                 torch.testing.assert_close(target_pose, root_link_pose_w)
-                # the root velocity is the center-of-mass velocity
-                written_vel_w = root_link_vel_w if state_location == "link" else root_com_vel_w
-                torch.testing.assert_close(target_vel, written_vel_w)
+                torch.testing.assert_close(target_vel, root_link_vel_w)
                 # the link pose was written, so the derived com pose must be refreshed
                 expected_com_pos, expected_com_quat = combine_frame_transforms(
                     root_link_pose_w[:, :3],
@@ -821,14 +816,14 @@ def test_write_root_state(scene: _Scene) -> None:
             torch.testing.assert_close(root_link_vel_w, body_link_vel_w)
             torch.testing.assert_close(root_com_vel_w, body_com_vel_w)
 
-        # The written state persists into the solver: with gravity off, one step only integrates the
-        # written velocity.
-        written_pose_w = (root_com_pose_w if state_location == "com" else root_link_pose_w).clone()
-        written_com_vel_w = root_com_vel_w.clone()
-        scene.step()
-        pose_w = cube_object.data.root_com_pose_w if state_location == "com" else cube_object.data.root_link_pose_w
-        torch.testing.assert_close(pose_w.torch, written_pose_w, rtol=1e-1, atol=1e-1)
-        torch.testing.assert_close(cube_object.data.root_com_vel_w.torch, written_com_vel_w, rtol=1e-1, atol=1e-1)
+            # The written state persists into the solver: with gravity off, one step only integrates the
+            # written velocity.
+            written_pose_w = (root_com_pose_w if state_location == "com" else root_link_pose_w).clone()
+            written_com_vel_w = root_com_vel_w.clone()
+            scene.step()
+            pose_w = cube_object.data.root_com_pose_w if state_location == "com" else cube_object.data.root_link_pose_w
+            torch.testing.assert_close(pose_w.torch, written_pose_w, rtol=1e-1, atol=1e-1)
+            torch.testing.assert_close(cube_object.data.root_com_vel_w.torch, written_com_vel_w, rtol=1e-1, atol=1e-1)
 
 
 @pytest.mark.isaacsim_ci
@@ -1113,7 +1108,7 @@ def test_object_state_properties(scene: _Scene) -> None:
 
 
 def test_write_object_state(scene: _Scene) -> None:
-    """Test the object state setters in the center-of-mass frame, the link frame, and the default root frames.
+    """Test the object state setters in the center-of-mass frame and the link frame.
 
     A write must be readable in the written frame and refresh the derived frame without a sim step, and the
     written state must persist into the solver across a step.
@@ -1122,8 +1117,6 @@ def test_write_object_state(scene: _Scene) -> None:
     num_envs = cube_object.num_instances
     num_cubes = cube_object.num_bodies
     device = scene.device
-    env_ids = torch.tensor([x for x in range(num_envs)], dtype=torch.int32, device=device)
-    object_ids = torch.tensor([x for x in range(num_cubes)], dtype=torch.int32, device=device)
 
     # change center of mass offset from link frame
     offset = torch.tensor([0.1, 0.0, 0.0], device=device).repeat(num_envs, num_cubes, 1)
@@ -1134,8 +1127,8 @@ def test_write_object_state(scene: _Scene) -> None:
     # check center of mass has been set
     torch.testing.assert_close(cube_object.data.body_com_pos_b.torch, offset)
 
-    for state_location in ("com", "link", "root"):
-        for i in range(2):
+    for state_location in ("com", "link"):
+        for _ in range(2):
             scene.step()
 
             body_link_pose_w = cube_object.data.body_link_pose_w.torch
@@ -1157,17 +1150,12 @@ def test_write_object_state(scene: _Scene) -> None:
             )
             target_vel = torch.randn(num_envs, num_cubes, 6, device=device)
 
-            # Alternate between the default and explicit environment and body selectors.
-            selectors = {} if i == 0 else {"env_ids": env_ids, "body_ids": object_ids}
             if state_location == "com":
-                cube_object.write_body_com_pose_to_sim_index(body_poses=target_pose, **selectors)
-                cube_object.write_body_com_velocity_to_sim_index(body_velocities=target_vel, **selectors)
-            elif state_location == "link":
-                cube_object.write_body_link_pose_to_sim_index(body_poses=target_pose, **selectors)
-                cube_object.write_body_link_velocity_to_sim_index(body_velocities=target_vel, **selectors)
-            elif state_location == "root":
-                cube_object.write_body_link_pose_to_sim_index(body_poses=target_pose, **selectors)
-                cube_object.write_body_com_velocity_to_sim_index(body_velocities=target_vel, **selectors)
+                cube_object.write_body_com_pose_to_sim_index(body_poses=target_pose)
+                cube_object.write_body_com_velocity_to_sim_index(body_velocities=target_vel)
+            else:
+                cube_object.write_body_link_pose_to_sim_index(body_poses=target_pose)
+                cube_object.write_body_link_velocity_to_sim_index(body_velocities=target_vel)
 
             link_pose_w = cube_object.data.body_link_pose_w.torch
             link_vel_w = cube_object.data.body_link_vel_w.torch
@@ -1187,8 +1175,7 @@ def test_write_object_state(scene: _Scene) -> None:
                 torch.testing.assert_close(expected_link_pose, link_pose_w)
             else:
                 torch.testing.assert_close(target_pose, link_pose_w)
-                written_vel_w = link_vel_w if state_location == "link" else com_vel_w
-                torch.testing.assert_close(target_vel, written_vel_w)
+                torch.testing.assert_close(target_vel, link_vel_w)
                 # the link pose was written, so the derived com pose must be refreshed
                 expected_com_pos, expected_com_quat = combine_frame_transforms(
                     link_pose_w[..., :3].reshape(-1, 3),
@@ -1202,14 +1189,14 @@ def test_write_object_state(scene: _Scene) -> None:
             # and only matches when the derived velocity was actually refreshed after the write
             torch.testing.assert_close(com_vel_w[..., 3:], link_vel_w[..., 3:])
 
-        # The written state persists into the solver: with gravity off, one step only integrates the
-        # written velocity.
-        written_pose_w = (com_pose_w if state_location == "com" else link_pose_w).clone()
-        written_com_vel_w = com_vel_w.clone()
-        scene.step()
-        pose_w = cube_object.data.body_com_pose_w if state_location == "com" else cube_object.data.body_link_pose_w
-        torch.testing.assert_close(pose_w.torch, written_pose_w, rtol=1e-1, atol=1e-1)
-        torch.testing.assert_close(cube_object.data.body_com_vel_w.torch, written_com_vel_w, rtol=1e-1, atol=1e-1)
+            # The written state persists into the solver: with gravity off, one step only integrates the
+            # written velocity.
+            written_pose_w = (com_pose_w if state_location == "com" else link_pose_w).clone()
+            written_com_vel_w = com_vel_w.clone()
+            scene.step()
+            pose_w = cube_object.data.body_com_pose_w if state_location == "com" else cube_object.data.body_link_pose_w
+            torch.testing.assert_close(pose_w.torch, written_pose_w, rtol=1e-1, atol=1e-1)
+            torch.testing.assert_close(cube_object.data.body_com_vel_w.torch, written_com_vel_w, rtol=1e-1, atol=1e-1)
 
 
 @pytest.mark.isaacsim_ci

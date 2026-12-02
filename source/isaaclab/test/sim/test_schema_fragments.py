@@ -98,13 +98,24 @@ def test_apply_namespaced_raises_on_invalid_prim():
         apply_namespaced(UsdPhysicsRigidBodyCfg(rigid_body_enabled=True), "/World/DoesNotExist", stage)
 
 
-@pytest.mark.parametrize("family", ["rigid_body", "mass"])
+@pytest.mark.parametrize("family", ["rigid_body", "mass", "mesh_collision"])
 def test_apply_family_properties_aggregates_fragment_results(family):
-    from isaaclab.sim.schemas import MassCfg, UsdPhysicsRigidBodyCfg, apply_mass_properties, apply_rigid_body_properties
+    from isaaclab.sim.schemas import (
+        MassCfg,
+        UsdPhysicsMeshCollisionCfg,
+        UsdPhysicsRigidBodyCfg,
+        apply_mass_properties,
+        apply_mesh_collision_properties,
+        apply_rigid_body_properties,
+    )
+
+    def apply_mesh_collision_writer(prim_path, fragments, create_if_missing, stage):
+        return apply_mesh_collision_properties(prim_path, fragments, stage)
 
     writer, make_fragment = {
         "rigid_body": (apply_rigid_body_properties, lambda: UsdPhysicsRigidBodyCfg(rigid_body_enabled=True)),
         "mass": (apply_mass_properties, lambda: MassCfg(mass=1.0)),
+        "mesh_collision": (apply_mesh_collision_writer, UsdPhysicsMeshCollisionCfg),
     }[family]
 
     sim_utils.create_new_stage()
@@ -120,28 +131,6 @@ def test_apply_family_properties_aggregates_fragment_results(family):
     # all-succeeding fragments return True
     ok = make_fragment()
     assert writer("/World/Agg", [ok], create_if_missing=True, stage=stage) is True
-
-
-def test_apply_namespaced_raises_without_namespace():
-    from typing import ClassVar
-
-    from isaaclab.sim.schemas import RigidBodyFragment, apply_namespaced
-    from isaaclab.utils import configclass
-
-    @configclass
-    class _NoNamespaceFragment(RigidBodyFragment):
-        # deliberately leaves ``_usd_namespace`` as None, violating the fragment invariant that
-        # every field is authored as a namespaced USD attribute
-        _usd_namespace: ClassVar[str | None] = None
-        rigid_body_enabled: bool | None = None
-
-    sim_utils.create_new_stage()
-    SimulationContext(SimulationCfg(dt=0.01))
-    stage = sim_utils.get_current_stage()
-    prim = _make_xform(stage, "/World/NoNs")
-    UsdPhysics.RigidBodyAPI.Apply(prim)
-    with pytest.raises(ValueError):
-        apply_namespaced(_NoNamespaceFragment(rigid_body_enabled=True), "/World/NoNs", stage)
 
 
 def test_fragment_mapping_normalizes_bare_fragment_and_list():

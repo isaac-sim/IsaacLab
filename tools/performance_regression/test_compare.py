@@ -13,10 +13,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from . import cli, compare
 from .contract import Contract, build
 from .metrics import METRICS, PerformanceRegressionError
 from .store import BaselineRow
+
+pytestmark = pytest.mark.pr
 
 
 def _measurement(fps: float, startup: float = 10.0) -> dict[str, float]:

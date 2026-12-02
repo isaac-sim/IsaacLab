@@ -43,18 +43,6 @@ class _EnvCfg:
     camera: _CameraCfg | None = None
 
 
-def test_get_pretrained_checkpoint_filename_includes_backends():
-    """Test that backend-aware filenames follow the published naming pattern."""
-    filename = pretrained_checkpoint.get_pretrained_checkpoint_filename(
-        "rsl_rl",
-        "Isaac-Cartpole",
-        "newtonmjwarp",
-        "rtx",
-    )
-
-    assert filename == "Isaac-Cartpole_newtonmjwarp_rtx_rsl_rl.pt"
-
-
 @pytest.mark.parametrize(
     ("overrides", "expected"),
     [
@@ -159,22 +147,6 @@ def test_get_pretrained_checkpoint_backend_names_identifies_automatic_rtx_render
     env_cfg = _EnvCfg(camera=_CameraCfg(renderer_cfg=RendererCfg(renderer_type="auto_rtx")))
 
     assert pretrained_checkpoint.get_pretrained_checkpoint_backend_names(env_cfg) == ("physx", "rtx")
-
-
-def test_get_published_pretrained_checkpoint_path_uses_flat_workflow_directory(monkeypatch: pytest.MonkeyPatch):
-    """Test that backend-aware published checkpoints are flat within the workflow directory."""
-    monkeypatch.setattr(pretrained_checkpoint, "ISAACLAB_NUCLEUS_DIR", "omniverse://IsaacLab")
-
-    path = pretrained_checkpoint.get_published_pretrained_checkpoint_path(
-        "skrl",
-        "Isaac-Shadow-Handover-Direct",
-        "newtonmjwarp",
-        "none",
-    )
-
-    assert path == (
-        "omniverse://IsaacLab/PretrainedCheckpoints/skrl/Isaac-Shadow-Handover-Direct_newtonmjwarp_none_skrl.pt"
-    )
 
 
 def test_get_pretrained_checkpoint_publish_path_uses_flat_workflow_directory(monkeypatch: pytest.MonkeyPatch):

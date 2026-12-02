@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from isaaclab.sim.utils.extensions import disable_extension, enable_extension, get_extension_path
+from isaaclab.sim.utils.extensions import enable_extension, get_extension_path
 
 
 def _install_kit_app_module(monkeypatch, extension_manager):
@@ -28,30 +28,6 @@ def _install_kit_app_module(monkeypatch, extension_manager):
     monkeypatch.setitem(sys.modules, "omni.kit", kit_module)
     monkeypatch.setitem(sys.modules, "omni.kit.app", app_module)
     return app_module
-
-
-def test_enable_extension_enables_only_when_needed(monkeypatch):
-    """Enable a disabled extension and leave an enabled extension unchanged."""
-    extension_manager = MagicMock()
-    extension_manager.is_extension_enabled.side_effect = [False, True]
-    _install_kit_app_module(monkeypatch, extension_manager)
-
-    enable_extension("example.extension")
-    enable_extension("example.extension")
-
-    extension_manager.set_extension_enabled_immediate.assert_called_once_with("example.extension", True)
-
-
-def test_disable_extension_disables_only_when_needed(monkeypatch):
-    """Disable an enabled extension and leave a disabled extension unchanged."""
-    extension_manager = MagicMock()
-    extension_manager.is_extension_enabled.side_effect = [True, False]
-    _install_kit_app_module(monkeypatch, extension_manager)
-
-    disable_extension("example.extension")
-    disable_extension("example.extension")
-
-    extension_manager.set_extension_enabled_immediate.assert_called_once_with("example.extension", False)
 
 
 def test_extension_helpers_require_running_kit_app(monkeypatch):

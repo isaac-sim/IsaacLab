@@ -15,7 +15,7 @@ import pytest
 
 from isaaclab.test.utils import launch_test_simulation
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.nightly]
 
 _LOCAL_STARTUP_TIME_LIMIT = 15.0
 _CI_STARTUP_TIME_LIMIT = 20.0

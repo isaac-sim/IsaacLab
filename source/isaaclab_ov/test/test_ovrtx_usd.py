@@ -24,7 +24,6 @@ from isaaclab_ov.renderers import (  # noqa: E402
 from isaaclab_ov.renderers.ovrtx_usd import (  # noqa: E402
     build_render_product_as_string,
     get_render_var_configs,
-    render_var_prim_names_by_source,
     render_var_prim_paths_by_source,
 )
 from isaaclab_ov.stage import export_stage_to_string  # noqa: E402
@@ -138,11 +137,6 @@ def test_render_product_solid_background_color(camera_spec, render_data):
     assert 'token omni:rtx:background:source:type = "domeLight"' not in render_scope
 
 
-def test_render_var_prim_names_are_read_only():
-    with pytest.raises(TypeError):
-        render_var_prim_names_by_source()["LdrColor"] = "mutated"  # type: ignore[index]
-
-
 def test_render_var_prim_paths_cover_every_authored_render_var(camera_spec, render_data):
     """Every output and metadata path resolves to its authored prim under the requested scope."""
     # A non-default scope name also covers the default one: only the path prefix changes.
@@ -239,46 +233,69 @@ def test_ovrtx_primary_render_var_follows_the_first_requested_data_type():
     )
 
 
-def test_ovrtx_authors_one_render_var_per_requested_data_type():
-    """Every requested AOV is authored, so combining them no longer drops any."""
-    data_types = [
-        "rgb",
-        "albedo",
-        "semantic_segmentation",
-        "instance_segmentation",
-        "depth",
-        "distance_to_camera",
-        "normals",
-        "motion_vectors",
-    ]
-
+@pytest.mark.parametrize(
+    "data_types, expected_sources",
+    [
+        (
+            [
+                "rgb",
+                "albedo",
+                "semantic_segmentation",
+                "instance_segmentation",
+                "depth",
+                "distance_to_camera",
+                "normals",
+                "motion_vectors",
+            ],
+            [
+                "LdrColor",
+                "DiffuseAlbedoSD",
+                "SemanticSegmentation",
+                "NonStableInstanceSegmentation",
+                "DistanceToImagePlaneSD",
+                "DistanceToCameraSD",
+                "NormalSD",
+                "TargetMotionSD",
+                "StableIdSemanticIdMap",
+                "StableIdMap",
+                "SemanticIdMap",
+            ],
+        ),
+        (["semantic_segmentation"], ["SemanticSegmentation", "SemanticIdMap"]),
+        (
+            ["instance_segmentation"],
+            ["NonStableInstanceSegmentation", "StableIdSemanticIdMap", "StableIdMap", "SemanticIdMap"],
+        ),
+    ],
+    ids=["all", "semantic", "instance"],
+)
+def test_ovrtx_authors_one_render_var_per_requested_data_type(data_types, expected_sources):
+    """Every requested AOV is authored, plus the ID/label maps each segmentation output needs."""
     sources = [source for _, _, source in get_render_var_configs(data_types, render_scope_name="RenderCamera_0")]
-
-    assert sources == [
-        "LdrColor",
-        "DiffuseAlbedoSD",
-        "SemanticSegmentation",
-        "NonStableInstanceSegmentation",
-        "DistanceToImagePlaneSD",
-        "DistanceToCameraSD",
-        "NormalSD",
-        "TargetMotionSD",
-        "StableIdSemanticIdMap",
-        "StableIdMap",
-        "SemanticIdMap",
-    ]
+    assert sources == expected_sources
 
 
-def test_ovrtx_data_types_sharing_a_source_author_one_render_var():
-    """``rgb``/``rgba`` and ``depth``/``distance_to_image_plane`` collapse onto one render var each."""
-    render_var_configs = get_render_var_configs(
-        ["rgb", "rgba", "depth", "distance_to_image_plane"], render_scope_name="RenderCamera_0"
-    )
-
-    assert render_var_configs == [
-        ("/RenderCamera_0/Vars/LdrColor", "LdrColor", "LdrColor"),
-        ("/RenderCamera_0/Vars/depth", "depth", "DistanceToImagePlaneSD"),
-    ]
+@pytest.mark.parametrize(
+    "data_types, expected",
+    [
+        (
+            ["rgb", "rgba", "depth", "distance_to_image_plane"],
+            [
+                ("/RenderCamera_0/Vars/LdrColor", "LdrColor", "LdrColor"),
+                ("/RenderCamera_0/Vars/depth", "depth", "DistanceToImagePlaneSD"),
+            ],
+        ),
+        (
+            ["simple_shading_full_mdl", "simple_shading_full_mdl"],
+            [("/RenderCamera_0/Vars/LdrColor", "LdrColor", "LdrColor")],
+        ),
+    ],
+    ids=["color-and-depth", "duplicate-simple-shading"],
+)
+def test_ovrtx_data_types_sharing_a_source_author_one_render_var(data_types, expected):
+    """Data types sharing a source (``rgb``/``rgba``, ``depth``/``distance_to_image_plane``, a repeated simple
+    shading output) collapse onto one render var each."""
+    assert get_render_var_configs(data_types, render_scope_name="RenderCamera_0") == expected
 
 
 @pytest.mark.parametrize("data_types", [[], ["instance_id_segmentation_fast"], ["normals", "unknown"]])
@@ -366,25 +383,6 @@ def test_ovrtx_hdr_processor_tonemaps_gaussian_splats(camera_spec, render_data, 
     assert (attribute.default is False) if reads_hdr else attribute is None
 
 
-def test_ovrtx_duplicate_simple_shading_data_types_collapse():
-    """Repeated identical simple-shading requests share one LdrColor render var."""
-    assert get_render_var_configs(
-        ["simple_shading_full_mdl", "simple_shading_full_mdl"], render_scope_name="RenderCamera_0"
-    ) == [("/RenderCamera_0/Vars/LdrColor", "LdrColor", "LdrColor")]
-
-
-def test_render_product_initially_targets_only_the_resolvable_source_camera(camera_spec, render_data):
-    """Multi-environment RenderProducts initially target env zero while retaining tiled resolution."""
-    render_product = build_render_product_as_string(camera_spec, render_data, device_id=0)
-
-    layer = Sdf.Layer.CreateAnonymous(".usda")
-    assert layer.ImportFromString(render_product)
-    assert layer.GetPrimAtPath("/RenderCamera_0/RenderProduct").typeName == "RenderProduct"
-    assert "rel camera = [</World/envs/env_0/Robot/head_cam>]" in render_product
-    assert "/World/envs/env_1/Robot/head_cam" not in render_product
-    assert "uniform int2 resolution = (32, 16)" in render_product
-
-
 def test_render_product_pins_device_ids_to_the_requested_cuda_device(camera_spec, render_data):
     """``device_id`` is authored as ``deviceIds`` so OVRTX allocates buffers on the reader's device."""
     render_product = build_render_product_as_string(camera_spec, render_data, device_id=1)
@@ -395,67 +393,6 @@ def test_render_product_pins_device_ids_to_the_requested_cuda_device(camera_spec
     assert device_ids is not None
     assert device_ids.typeName == Sdf.ValueTypeNames.UIntArray
     assert list(device_ids.default) == [1]
-
-
-def test_ovrtx_rgb_and_rgb_hdr_author_both_render_vars(camera_spec, render_data):
-    """Requesting LDR RGB and RGB_HDR keeps both OVRTX render variables."""
-    render_var_configs = get_render_var_configs(["rgb", "rgb_hdr"], render_scope_name="RenderCamera_0")
-
-    assert render_var_configs == [
-        ("/RenderCamera_0/Vars/LdrColor", "LdrColor", "LdrColor"),
-        ("/RenderCamera_0/Vars/HdrColor", "HdrColor", "HdrColor"),
-    ]
-
-    camera_spec.cfg.data_types = ["rgb", "rgb_hdr"]
-    render_scope = build_render_product_as_string(camera_spec, render_data, device_id=0)
-
-    assert "rel orderedVars = [</RenderCamera_0/Vars/LdrColor>, </RenderCamera_0/Vars/HdrColor>]" in render_scope
-    assert 'def RenderVar "LdrColor"' in render_scope
-    assert 'def RenderVar "HdrColor"' in render_scope
-
-
-def test_ovrtx_semantic_segmentation_authors_semantic_and_id_map_render_vars(camera_spec, render_data):
-    """Requesting semantic segmentation authors both SemanticSegmentation and SemanticIdMap render vars."""
-    render_var_configs = get_render_var_configs(["semantic_segmentation"], render_scope_name="RenderCamera_0")
-
-    assert render_var_configs == [
-        ("/RenderCamera_0/Vars/semantic", "semantic", "SemanticSegmentation"),
-        ("/RenderCamera_0/Vars/SemanticIdMap", "SemanticIdMap", "SemanticIdMap"),
-    ]
-
-    camera_spec.cfg.data_types = ["semantic_segmentation"]
-    render_scope = build_render_product_as_string(camera_spec, render_data, device_id=0)
-
-    assert "rel orderedVars = [</RenderCamera_0/Vars/semantic>, </RenderCamera_0/Vars/SemanticIdMap>]" in render_scope
-    assert 'uniform string sourceName = "SemanticSegmentation"' in render_scope
-    assert 'uniform string sourceName = "SemanticIdMap"' in render_scope
-
-
-def test_ovrtx_instance_segmentation_authors_pixel_and_map_render_vars(camera_spec, render_data):
-    """Requesting instance segmentation authors the pixel AOV plus the three ID/label map render vars."""
-    render_var_configs = get_render_var_configs(["instance_segmentation"], render_scope_name="RenderCamera_0")
-
-    assert render_var_configs == [
-        (
-            "/RenderCamera_0/Vars/NonStableInstanceSegmentation",
-            "NonStableInstanceSegmentation",
-            "NonStableInstanceSegmentation",
-        ),
-        ("/RenderCamera_0/Vars/StableIdSemanticIdMap", "StableIdSemanticIdMap", "StableIdSemanticIdMap"),
-        ("/RenderCamera_0/Vars/StableIdMap", "StableIdMap", "StableIdMap"),
-        ("/RenderCamera_0/Vars/SemanticIdMap", "SemanticIdMap", "SemanticIdMap"),
-    ]
-
-    camera_spec.cfg.data_types = ["instance_segmentation"]
-    render_scope = build_render_product_as_string(camera_spec, render_data, device_id=0)
-
-    assert (
-        "rel orderedVars = [</RenderCamera_0/Vars/NonStableInstanceSegmentation>,"
-        " </RenderCamera_0/Vars/StableIdSemanticIdMap>,"
-        " </RenderCamera_0/Vars/StableIdMap>, </RenderCamera_0/Vars/SemanticIdMap>]" in render_scope
-    )
-    assert 'uniform string sourceName = "StableIdSemanticIdMap"' in render_scope
-    assert 'uniform string sourceName = "StableIdMap"' in render_scope
 
 
 def test_export_stage_keeps_all_env_content_when_all_roots_are_sources():

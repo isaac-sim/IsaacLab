@@ -6,8 +6,6 @@
 # ignore private usage of variables warning
 # pyright: reportPrivateUsage=none
 
-HEADLESS = True
-
 from isaaclab.test.utils import launch_test_simulation
 from isaaclab.utils import replace
 
@@ -41,87 +39,24 @@ from isaaclab_assets.robots.arl_robot_1 import ARL_ROBOT_1_CFG
 # -----------------------
 
 
-def make_multirotor_stub(num_instances: int, num_thrusters: int, device=torch.device("cpu")):
-    """Create a lightweight Multirotor instance suitable for unit tests that
-    don't require IsaacSim. We construct via __new__ and inject minimal
-    attributes the class methods expect.
-    """
-    # Use a plain object (not a Multirotor instance) to avoid assigning to
-    # properties that only exist on the real class. We'll bind the
-    # Multirotor methods we need onto this fake object.
-    m = types.SimpleNamespace()
-    # runtime attributes the methods expect
-    m.device = device
-    m.num_instances = num_instances
-    m.num_bodies = 1
-
-    # allocation matrix as a plain Python list (the Multirotor property will
-    # convert it to a tensor using `self.cfg.allocation_matrix`), so provide
-    # it on `m.cfg` like the real object expects.
-    alloc_list = [[1.0 if r < 2 and c == r else 0.0 for c in range(num_thrusters)] for r in range(6)]
-    m.cfg = types.SimpleNamespace(allocation_matrix=alloc_list)
-    # Also provide allocation_matrix directly on the fake object so bound methods
-    # that access `self.allocation_matrix` succeed (properties won't dispatch
-    # because `m` is not a real Multirotor instance).
-    m.allocation_matrix = torch.tensor(alloc_list, device=device)
-
-    # lightweight data container
-    data = types.SimpleNamespace()
-    data.default_thruster_rps = torch.zeros(num_instances, num_thrusters, device=device)
-    data.thrust_target = torch.zeros(num_instances, num_thrusters, device=device)
-    data.computed_thrust = torch.zeros(num_instances, num_thrusters, device=device)
-    data.applied_thrust = torch.zeros(num_instances, num_thrusters, device=device)
-    data.thruster_names = [f"thr_{i}" for i in range(num_thrusters)]
-    m._data = data
-
-    # combined-wrench buffers
-    m._thrust_target_sim = torch.zeros_like(m._data.thrust_target)
-    m._internal_wrench_target_sim = torch.zeros(num_instances, 6, device=device)
-    m._internal_force_target_sim = torch.zeros(num_instances, m.num_bodies, 3, device=device)
-    m._internal_torque_target_sim = torch.zeros(num_instances, m.num_bodies, 3, device=device)
-
-    # bind class methods we want to test onto the fake object
-    m._combine_thrusts = types.MethodType(Multirotor._combine_thrusts, m)
+def make_multirotor_stub(num_instances: int, num_thrusters: int):
+    """Return a stand-in carrying only what :meth:`Multirotor.set_thrust_target` reads, with the method bound."""
+    m = types.SimpleNamespace(
+        _data=types.SimpleNamespace(thrust_target=torch.zeros(num_instances, num_thrusters)),
+    )
     m.set_thrust_target = types.MethodType(Multirotor.set_thrust_target, m)
-
     return m
-
-
-def test_multirotor_combine_thrusts_unit():
-    # Allocation matmul and the force/torque split select no branch on instance/thruster counts or device.
-    num_instances, num_thrusters = 2, 4
-    m = make_multirotor_stub(num_instances=num_instances, num_thrusters=num_thrusters)
-
-    # Create thrust target with predictable values
-    thrust_values = torch.arange(1.0, num_instances * num_thrusters + 1.0).reshape(num_instances, num_thrusters)
-    m._thrust_target_sim = thrust_values
-
-    # Signed entries so a sign-dropping allocation bug changes the wrench.
-    alloc = [
-        [float((r + 1) * (c + 1)) * (-1.0 if (r + c) % 2 else 1.0) for c in range(num_thrusters)] for r in range(6)
-    ]
-    m.cfg.allocation_matrix = alloc
-    m.allocation_matrix = torch.tensor(alloc)
-
-    m._combine_thrusts()
-
-    # Expected wrench: thrust @ allocation.T
-    alloc_t = torch.tensor(alloc)
-    expected = torch.matmul(thrust_values, alloc_t.T)
-
-    assert torch.allclose(m._internal_wrench_target_sim, expected)
-    assert torch.allclose(m._internal_force_target_sim[:, 0, :], expected[:, :3])
-    assert torch.allclose(m._internal_torque_target_sim[:, 0, :], expected[:, 3:])
 
 
 def test_set_thrust_target_broadcasting_unit():
     num_instances, num_thrusters = 4, 4
     m = make_multirotor_stub(num_instances=num_instances, num_thrusters=num_thrusters)
 
-    # Set full-row targets for env 0
+    # A single target row broadcasts over an env slice and leaves the other envs untouched.
     targets = torch.arange(1.0, num_thrusters + 1.0).unsqueeze(0)
-    m.set_thrust_target(targets, thruster_ids=slice(None), env_ids=slice(0, 1))
-    assert torch.allclose(m._data.thrust_target[0], targets[0])
+    m.set_thrust_target(targets, thruster_ids=slice(None), env_ids=slice(1, 3))
+    assert torch.equal(m._data.thrust_target[1:3], targets.repeat(2, 1))
+    assert torch.all(m._data.thrust_target[[0, 3]] == 0.0)
 
     # Set a column across all envs (use integer thruster id so broadcasting works)
     # Use the last thruster to avoid index out of bounds
@@ -141,19 +76,26 @@ def test_set_thrust_target_broadcasting_unit():
     assert torch.equal(m._data.thrust_target, expected)
 
 
-def test_set_thrust_target_env_slice_unit():
-    """Setting targets for an env slice updates only those envs."""
-    m = make_multirotor_stub(num_instances=4, num_thrusters=3)
+def test_multirotor_combine_thrusts_unit():
+    """The signed allocation matmul yields the wrench; its force rows go to force and torque rows to torque."""
+    num_instances, num_thrusters = 2, 4
+    thrusts = torch.arange(1.0, num_instances * num_thrusters + 1.0).reshape(num_instances, num_thrusters)
+    # Signed entries so a sign-dropping allocation bug changes the wrench.
+    alloc = torch.tensor(
+        [[float((r + 1) * (c + 1)) * (-1.0 if (r + c) % 2 else 1.0) for c in range(num_thrusters)] for r in range(6)]
+    )
+    m = types.SimpleNamespace(
+        _thrust_target_sim=thrusts,
+        allocation_matrix=alloc,
+        _internal_force_target_sim=torch.zeros(num_instances, 1, 3),
+        _internal_torque_target_sim=torch.zeros(num_instances, 1, 3),
+    )
+    types.MethodType(Multirotor._combine_thrusts, m)()
 
-    original = m._data.thrust_target.clone()
-    targets = torch.tensor([[1.0, 2.0, 3.0]], device=m.device)
-    # Update envs 1 and 2
-    m.set_thrust_target(targets, thruster_ids=slice(None), env_ids=slice(1, 3))
-
-    assert torch.allclose(m._data.thrust_target[1:3], targets.repeat(2, 1))
-    # other envs remain unchanged
-    assert torch.allclose(m._data.thrust_target[0], original[0])
-    assert torch.allclose(m._data.thrust_target[3], original[3])
+    expected = thrusts @ alloc.T
+    assert torch.allclose(m._internal_wrench_target_sim, expected)
+    assert torch.allclose(m._internal_force_target_sim[:, 0, :], expected[:, :3])
+    assert torch.allclose(m._internal_torque_target_sim[:, 0, :], expected[:, 3:])
 
 
 def generate_multirotor(

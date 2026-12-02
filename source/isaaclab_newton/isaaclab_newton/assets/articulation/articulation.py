@@ -3329,12 +3329,6 @@ class Articulation(BaseArticulation):
         # asset named data
         self._resolve_and_install_ordering_maps()
         self._ordering_configure_backend_staging()
-        # Cache a torch ``long`` alias of the joint user-to-backend map so per-call actuator
-        # writes reuse it instead of re-wrapping and re-casting the Warp map every call.
-        joint_ordering = self.data.joint_ordering
-        self._joint_user_to_backend_torch = (
-            wp.to_torch(joint_ordering.user_to_backend).to(dtype=torch.long) if joint_ordering is not None else None
-        )
         # Republish the Tier-1 backend->user state shadows inside the stepped
         # (and captured) region after the last solver substep. Registering only
         # when ordering is non-identity or a ball joint needs the coordinate
@@ -3644,15 +3638,6 @@ class Articulation(BaseArticulation):
     def _to_torch_ids(ids: wp.array | torch.Tensor) -> torch.Tensor:
         """View resolved indices as a torch tensor for indexing."""
         return (wp.to_torch(ids) if isinstance(ids, wp.array) else ids).long()
-
-    def _select_full_data(
-        self, data: float | torch.Tensor | wp.array, env_ids: wp.array | torch.Tensor, ids: wp.array | torch.Tensor
-    ) -> float | torch.Tensor:
-        """Select the rows and columns of full (num_instances, num_items, ...) data given by the indices."""
-        if isinstance(data, float):
-            return data
-        data = wp.to_torch(data) if isinstance(data, wp.array) else data
-        return data[self._to_torch_ids(env_ids)[:, None], self._to_torch_ids(ids)]
 
     def _resolve_mask(self, mask: wp.array | torch.Tensor | None, full_mask: wp.array) -> wp.array:
         """Resolve a mask to a warp array.

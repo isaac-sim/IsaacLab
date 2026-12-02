@@ -231,6 +231,7 @@ Requires-Dist: {requirement}
     assert ("PyPI metadata validation passed" if accepted else "PyPI does not allow direct URL dependencies") in output
 
 
+@pytest.mark.pr
 def test_wheel_builder_uv_overrides_match_root_pyproject(source_checkout_root: Path, tmp_path):
     """The wheel resolver override file must mirror the root uv overrides exactly."""
     with (source_checkout_root / "pyproject.toml").open("rb") as f:

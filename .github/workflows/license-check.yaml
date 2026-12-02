@@ -5,26 +5,37 @@
 
 name: Python Dependency Licenses Check
 
+# The result depends only on the resolved dependencies and the base image, so run only when those change.
+# Not a required check, so a paths filter cannot leave a pending check behind.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+    paths:
+      - "**/pyproject.toml"
+      - "uv.lock"
+      - "docker/**"
+      - ".github/workflows/config.yaml"
+      - ".github/workflows/license-check.yaml"
+      - ".github/workflows/license-exceptions.json"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
 jobs:
   license-check:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v6
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
       with:
         filter: tree:0
-
-    # - name: Install jq
-    #   run: sudo apt-get update && sudo apt-get install -y jq
+        persist-credentials: false
 
     - name: Clean up disk space
       run: |
@@ -50,10 +61,11 @@ jobs:
 
 
     - name: Set up uv
-      uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
       with:
         python-version: '3.12'
         enable-cache: true
+        prune-cache: true
 
     - name: Install dependencies with uv
       env:
@@ -159,35 +171,38 @@ jobs:
   docker-license-check:
     name: Docker Dependency Licenses Check
     runs-on: [self-hosted, gpu]
+    # Builds PR code on a self-hosted runner with registry credentials: never for fork PRs.
+    if: github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 90
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v6
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
 
     - name: Load image configuration
       id: config
       shell: bash
+      env:
+        PR_NUMBER: ${{ github.event.pull_request.number }}
       run: |
         set -euo pipefail
-        config=.github/workflows/config.yaml
-        # The tag may carry a digest, so strip the key rather than splitting on every colon.
-        base_image="$(awk '$1 == "isaacsim_image_name:" { sub(/^[^:]+:[[:space:]]*/, ""); print; exit }' "$config")"
-        base_tag="$(awk '$1 == "isaacsim_image_tag:" { sub(/^[^:]+:[[:space:]]*/, ""); print; exit }' "$config")"
-        if [[ -z "$base_image" || -z "$base_tag" ]]; then
-          echo "::error::Missing Isaac Sim image configuration in $config"
-          exit 1
-        fi
-        image_tag="isaac-lab-ci:pr-${{ github.event.pull_request.number }}-${{ github.sha }}"
-        echo "base_image=${base_image}:${base_tag}" >> "$GITHUB_OUTPUT"
-        echo "base_image_name=${base_image}" >> "$GITHUB_OUTPUT"
-        echo "base_image_tag=${base_tag}" >> "$GITHUB_OUTPUT"
-        echo "image_tag=${image_tag}" >> "$GITHUB_OUTPUT"
+        # yq is not installed on the self-hosted runners.
+        f=.github/workflows/config.yaml
+        base_image="$(sed -n 's/^isaacsim_image_name:[[:space:]]*//p' "$f")"
+        base_tag="$(sed -n 's/^isaacsim_image_tag:[[:space:]]*//p' "$f")"
+        {
+          echo "base_image=${base_image}:${base_tag}"
+          echo "base_image_name=${base_image}"
+          echo "base_image_tag=${base_tag}"
+          echo "image_tag=isaac-lab-ci:pr-${PR_NUMBER}-${GITHUB_SHA}"
+        } >> "$GITHUB_OUTPUT"
 
     - name: Build or fetch Isaac Lab image
+      id: image
       uses: ./.github/actions/ecr-build-push-pull
       with:
         image-tag: ${{ steps.config.outputs.image_tag }}
@@ -195,37 +210,18 @@ jobs:
         isaacsim-version: ${{ steps.config.outputs.base_image_tag }}
         dockerfile-path: docker/Dockerfile.base
         cache-tag: cache-base
+        pull: 'true'
 
-    - name: Log in to NGC for the base image
+    - name: Log into NGC
       uses: ./.github/actions/_lib/setup-docker-config
       with:
         base-image-ref: ${{ steps.config.outputs.base_image }}
 
-    - name: Ensure Isaac Lab image is available locally
-      shell: bash
-      run: |
-        set -euo pipefail
-        image_tag="${{ steps.config.outputs.image_tag }}"
-        if docker image inspect "$image_tag" >/dev/null 2>&1; then
-          exit 0
-        fi
-
-        if [[ -z "${ECR_IMAGE:-}" ]]; then
-          echo "::error::Isaac Lab image is neither local nor available from ECR"
-          exit 1
-        fi
-
-        registry="${ECR_IMAGE%%/*}"
-        region="${registry#*.dkr.ecr.}"
-        region="${region%.amazonaws.com}"
-        aws ecr get-login-password --region "$region" \
-          | docker login --username AWS --password-stdin "$registry"
-        docker pull "$ECR_IMAGE"
-        docker tag "$ECR_IMAGE" "$image_tag"
-
     - name: Pull Isaac Sim base image
       shell: bash
-      run: docker pull "${{ steps.config.outputs.base_image }}"
+      env:
+        BASE_IMAGE: ${{ steps.config.outputs.base_image }}
+      run: docker pull "${BASE_IMAGE}"
 
     # setup-trivy downloads through get.trivy.dev, which these runners cannot resolve.
     - name: Install Trivy from GitHub release
@@ -276,11 +272,11 @@ jobs:
 
     - name: Verify standalone FFmpeg is not distributed
       shell: bash
+      env:
+        IMAGE_TAG: ${{ steps.config.outputs.image_tag }}
       run: |
         set -euo pipefail
-
-        image_tag="${{ steps.config.outputs.image_tag }}"
-        docker run --rm --entrypoint bash "$image_tag" -lc '
+        docker run --rm --entrypoint bash "$IMAGE_TAG" -lc '
           set -euo pipefail
 
           system_ffmpeg="$(command -v ffmpeg || true)"
@@ -605,7 +601,7 @@ jobs:
 
     - name: Upload license reports
       if: always()
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:
         name: docker-license-reports
         path: |
@@ -620,15 +616,11 @@ jobs:
     - name: Clean up Docker resources
       if: always()
       shell: bash
+      env:
+        IMAGE_TAG: ${{ steps.config.outputs.image_tag }}
+        ECR_IMAGE: ${{ steps.image.outputs.image }}
       run: |
-        image_tag="${{ steps.config.outputs.image_tag }}"
-        docker image rm -f "$image_tag" >/dev/null 2>&1 || true
-        if [ -n "${ECR_IMAGE:-}" ] && [ "$ECR_IMAGE" != "$image_tag" ]; then
-          docker image rm -f "$ECR_IMAGE" >/dev/null 2>&1 || true
-        fi
-
-        if [ -n "${DOCKER_CONFIG:-}" ] && [ -d "${DOCKER_CONFIG}" ]; then
+        docker image rm -f "${IMAGE_TAG}" ${ECR_IMAGE:+"${ECR_IMAGE}"} >/dev/null 2>&1 || true
+        if [ -n "${DOCKER_CONFIG:-}" ] && [ "${DOCKER_CONFIG}" = "${SETUP_DOCKER_CONFIG_OWNED:-}" ]; then
           rm -rf "${DOCKER_CONFIG}"
-        else
-          echo "::warning::Temporary DOCKER_CONFIG directory was not available for cleanup"
         fi

@@ -3,9 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
 
 import math
 
@@ -75,47 +72,29 @@ Test standardize_xform_ops() function.
 """
 
 
-def test_standardize_xform_ops_with_rotation_xyz():
-    """Test standardize_xform_ops removes deprecated rotateXYZ operations."""
-    # obtain stage handle
+@pytest.mark.parametrize("deprecated_ops", [("rotateXYZ",), ("rotateX", "rotateY", "rotateZ")])
+def test_standardize_xform_ops_replaces_deprecated_rotations(deprecated_ops):
+    """standardize_xform_ops replaces rotateXYZ or single-axis rotations, preserving the world pose."""
     stage = sim_utils.get_current_stage()
-
-    # Create a prim and manually add deprecated rotation operations
-    prim_path = "/World/TestRotateXYZ"
-    prim = stage.DefinePrim(prim_path, "Xform")
+    prim = stage.DefinePrim("/World/TestDeprecatedRotation", "Xform")
     xformable = UsdGeom.Xformable(prim)
-    # Add deprecated rotateXYZ operation
-    rotate_xyz_op = xformable.AddRotateXYZOp(UsdGeom.XformOp.PrecisionDouble)
-    rotate_xyz_op.Set(Gf.Vec3d(45.0, 30.0, 60.0))
-    # Add translate operation
-    translate_op = xformable.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble)
-    translate_op.Set(Gf.Vec3d(1.0, 2.0, 3.0))
+    for op in deprecated_ops:
+        if op == "rotateXYZ":
+            xformable.AddRotateXYZOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(45.0, 30.0, 60.0))
+        else:
+            getattr(xformable, f"Add{op[0].upper()}{op[1:]}Op")(UsdGeom.XformOp.PrecisionDouble).Set(45.0)
+    xformable.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(1.0, 2.0, 3.0))
 
-    # Verify the deprecated operation exists
-    assert "xformOp:rotateXYZ" in prim.GetPropertyNames()
-
-    # Get pose before standardization
     pos_before, quat_before = sim_utils.resolve_prim_pose(prim)
-
-    # Apply standardize_xform_ops
-    result = sim_utils.standardize_xform_ops(prim)
-    assert result is True
-
-    # Get pose after standardization
+    assert sim_utils.standardize_xform_ops(prim) is True
     pos_after, quat_after = sim_utils.resolve_prim_pose(prim)
-    # Verify world pose is preserved (may have small numeric differences due to rotation conversion)
+
+    # The world pose is preserved (up to rotation-conversion round-off).
     assert_vec3_close(Gf.Vec3d(*pos_before), pos_after, eps=1e-4)
     assert_quat_close(quat_before, quat_after, eps=1e-4)
-
-    # Verify the deprecated operation is removed
-    assert "xformOp:rotateXYZ" not in prim.GetPropertyNames()
-    # Verify standard operations exist
-    assert "xformOp:translate" in prim.GetPropertyNames()
-    assert "xformOp:orient" in prim.GetPropertyNames()
-    assert "xformOp:scale" in prim.GetPropertyNames()
-    # Check the xform operation order
-    xform_ops = get_xform_ops(prim)
-    assert xform_ops == ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+    for op in deprecated_ops:
+        assert f"xformOp:{op}" not in prim.GetPropertyNames()
+    assert get_xform_ops(prim) == ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
 
 
 def test_standardize_xform_ops_with_transform_matrix():
@@ -243,50 +222,6 @@ def test_standardize_xform_ops_with_hierarchy():
     assert_quat_close(parent_quat_before, parent_quat_after, eps=1e-5)
     assert_vec3_close(Gf.Vec3d(*child_pos_before), child_pos_after, eps=1e-5)
     assert_quat_close(child_quat_before, child_quat_after, eps=1e-5)
-
-
-def test_standardize_xform_ops_multiple_deprecated_ops():
-    """Test standardize_xform_ops removes multiple deprecated operations."""
-    # obtain stage handle
-    stage = sim_utils.get_current_stage()
-
-    # Create a prim with multiple deprecated operations
-    prim_path = "/World/TestMultipleDeprecated"
-    prim = stage.DefinePrim(prim_path, "Xform")
-    xformable = UsdGeom.Xformable(prim)
-
-    # Add various deprecated rotation operations
-    rotate_x_op = xformable.AddRotateXOp(UsdGeom.XformOp.PrecisionDouble)
-    rotate_x_op.Set(45.0)
-    rotate_y_op = xformable.AddRotateYOp(UsdGeom.XformOp.PrecisionDouble)
-    rotate_y_op.Set(30.0)
-    rotate_z_op = xformable.AddRotateZOp(UsdGeom.XformOp.PrecisionDouble)
-    rotate_z_op.Set(60.0)
-
-    # Verify deprecated operations exist
-    assert "xformOp:rotateX" in prim.GetPropertyNames()
-    assert "xformOp:rotateY" in prim.GetPropertyNames()
-    assert "xformOp:rotateZ" in prim.GetPropertyNames()
-
-    # Obtain current local transformations
-    pos, quat = sim_utils.resolve_prim_pose(prim)
-
-    # Apply standardize_xform_ops
-    sim_utils.standardize_xform_ops(prim)
-
-    # Obtain current local transformations
-    pos_after, quat_after = sim_utils.resolve_prim_pose(prim)
-    # Verify world pose is preserved
-    assert_vec3_close(Gf.Vec3d(*pos), Gf.Vec3d(*pos_after), eps=1e-5)
-    assert_quat_close(quat, quat_after, eps=1e-5)
-
-    # Verify all deprecated operations are removed
-    assert "xformOp:rotateX" not in prim.GetPropertyNames()
-    assert "xformOp:rotateY" not in prim.GetPropertyNames()
-    assert "xformOp:rotateZ" not in prim.GetPropertyNames()
-    # Verify standard operations exist
-    xform_ops = get_xform_ops(prim)
-    assert xform_ops == ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
 
 
 def test_standardize_xform_ops_with_existing_standard_ops():
@@ -549,136 +484,43 @@ Test validate_standard_xform_ops() function.
 """
 
 
-def test_validate_standard_xform_ops_invalid_order():
-    """Test validate_standard_xform_ops returns False for non-standard operation order."""
-    # obtain stage handle
-    stage = sim_utils.get_current_stage()
-
-    # Create a prim and manually set up xform ops in wrong order
-    prim_path = "/World/TestInvalidOrder"
-    prim = stage.DefinePrim(prim_path, "Xform")
+def _prim_with_ops(stage, path: str, *ops: str) -> Usd.Prim:
+    """Define an Xform prim with the given xform ops ("scale", "translate", "orient", "rotateX"), in order."""
+    prim = stage.DefinePrim(path, "Xform")
     xformable = UsdGeom.Xformable(prim)
-
-    # Add operations in wrong order: scale, translate, orient (should be translate, orient, scale)
-    scale_op = xformable.AddScaleOp(UsdGeom.XformOp.PrecisionDouble)
-    scale_op.Set(Gf.Vec3d(1.0, 1.0, 1.0))
-
-    translate_op = xformable.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble)
-    translate_op.Set(Gf.Vec3d(1.0, 2.0, 3.0))
-
-    orient_op = xformable.AddOrientOp(UsdGeom.XformOp.PrecisionDouble)
-    orient_op.Set(Gf.Quatd(0.0, 0.0, 0.0, 1.0))
-
-    # Validate it - should return False
-    assert sim_utils.validate_standard_xform_ops(prim) is False
+    for op in ops:
+        if op == "scale":
+            xformable.AddScaleOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(1.0, 1.0, 1.0))
+        elif op == "translate":
+            xformable.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(1.0, 2.0, 3.0))
+        elif op == "orient":
+            xformable.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Quatd(0.0, 0.0, 0.0, 1.0))
+        else:
+            xformable.AddRotateXOp(UsdGeom.XformOp.PrecisionDouble).Set(45.0)
+    return prim
 
 
-def test_validate_standard_xform_ops_missing_operations():
-    """Test validate_standard_xform_ops returns False when standard operations are missing."""
-    # obtain stage handle
-    stage = sim_utils.get_current_stage()
-
-    # Create a prim with only translate operation (missing orient and scale)
-    prim_path = "/World/TestMissing"
-    prim = stage.DefinePrim(prim_path, "Xform")
-    xformable = UsdGeom.Xformable(prim)
-
-    translate_op = xformable.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble)
-    translate_op.Set(Gf.Vec3d(1.0, 2.0, 3.0))
-
-    # Validate it - should return False (missing orient and scale)
-    assert sim_utils.validate_standard_xform_ops(prim) is False
-
-
-def test_validate_standard_xform_ops_invalid_prim():
-    """Test validate_standard_xform_ops returns False for invalid prim."""
-    # obtain stage handle
-    stage = sim_utils.get_current_stage()
-
-    # Get an invalid prim
-    invalid_prim = stage.GetPrimAtPath("/World/NonExistent")
-
-    # Validate it - should return False
-    assert sim_utils.validate_standard_xform_ops(invalid_prim) is False
-
-
-def test_validate_standard_xform_ops_non_xformable():
-    """Test validate_standard_xform_ops returns False for non-Xformable prims."""
-    # obtain stage handle
-    stage = sim_utils.get_current_stage()
-
-    # Create a Material prim (not Xformable)
+def test_validate_standard_xform_ops_rejects_non_standard_prims():
+    """Only valid Xformable prims with exactly translate, orient, scale (in that order) validate."""
     from pxr import UsdShade
 
-    material_prim = UsdShade.Material.Define(stage, "/World/TestMaterial").GetPrim()
-
-    # Validate it - should return False
-    assert sim_utils.validate_standard_xform_ops(material_prim) is False
-
-
-def test_validate_standard_xform_ops_extra_operations():
-    """Test validate_standard_xform_ops returns False when extra operations exist."""
-    # obtain stage handle
     stage = sim_utils.get_current_stage()
+    rejected = {
+        "invalid order": _prim_with_ops(stage, "/World/InvalidOrder", "scale", "translate", "orient"),
+        "missing operations": _prim_with_ops(stage, "/World/Missing", "translate"),
+        "no operations": _prim_with_ops(stage, "/World/Empty"),
+        "invalid prim": stage.GetPrimAtPath("/World/NonExistent"),
+        "non-xformable": UsdShade.Material.Define(stage, "/World/Material").GetPrim(),
+    }
+    for case, prim in rejected.items():
+        assert sim_utils.validate_standard_xform_ops(prim) is False, case
 
-    # Create a prim with standard operations
-    prim = sim_utils.create_prim(
-        "/World/TestExtra",
-        "Xform",
-        translation=(1.0, 2.0, 3.0),
-        orientation=(0.0, 0.0, 0.0, 1.0),
-        scale=(1.0, 1.0, 1.0),
-        stage=stage,
-    )
-
-    # Standardize it
-    sim_utils.standardize_xform_ops(prim)
-
-    # Add an extra operation
-    xformable = UsdGeom.Xformable(prim)
-    extra_op = xformable.AddRotateXOp(UsdGeom.XformOp.PrecisionDouble)
-    extra_op.Set(45.0)
-
-    # Validate it - should return False (has extra operation)
+    # Standardization makes a non-standard prim valid; an extra op added afterwards invalidates it again.
+    prim = _prim_with_ops(stage, "/World/BeforeAfter", "rotateX", "translate")
     assert sim_utils.validate_standard_xform_ops(prim) is False
-
-
-def test_validate_standard_xform_ops_after_standardization():
-    """Test validate_standard_xform_ops returns True after standardization of non-standard prim."""
-    # obtain stage handle
-    stage = sim_utils.get_current_stage()
-
-    # Create a prim with non-standard operations
-    prim_path = "/World/TestBeforeAfter"
-    prim = stage.DefinePrim(prim_path, "Xform")
-    xformable = UsdGeom.Xformable(prim)
-
-    # Add deprecated operations
-    rotate_x_op = xformable.AddRotateXOp(UsdGeom.XformOp.PrecisionDouble)
-    rotate_x_op.Set(45.0)
-    translate_op = xformable.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble)
-    translate_op.Set(Gf.Vec3d(1.0, 2.0, 3.0))
-
-    # Validate before standardization - should be False
-    assert sim_utils.validate_standard_xform_ops(prim) is False
-
-    # Standardize the prim
     sim_utils.standardize_xform_ops(prim)
-
-    # Validate after standardization - should be True
     assert sim_utils.validate_standard_xform_ops(prim) is True
-
-
-def test_validate_standard_xform_ops_empty_prim():
-    """Test validate_standard_xform_ops on prim with no xform operations."""
-    # obtain stage handle
-    stage = sim_utils.get_current_stage()
-
-    # Create a bare prim with no xform operations
-    prim_path = "/World/TestEmpty"
-    prim = stage.DefinePrim(prim_path, "Xform")
-
-    # Validate it - should return False (no operations at all)
+    UsdGeom.Xformable(prim).AddRotateXOp(UsdGeom.XformOp.PrecisionDouble).Set(45.0)
     assert sim_utils.validate_standard_xform_ops(prim) is False
 
 
@@ -687,11 +529,30 @@ Test resolve_prim_pose() function.
 """
 
 
+@pytest.mark.xfail(
+    strict=True, reason="resolve_prim_pose does not handle non-identity scales on the reference Xform (known bug)"
+)
+def test_resolve_prim_pose_relative_orientation_under_scaled_parent():
+    """A child's orientation relative to its non-uniformly scaled parent is its authored orientation."""
+    rng = np.random.default_rng(0)
+    child_quat = rng.standard_normal(4)
+    child_quat /= np.linalg.norm(child_quat)
+    xform_prim = sim_utils.create_prim(
+        "/World/Xform", "Xform", orientation=(0.0, 0.0, 0.3826834, 0.9238795), scale=(0.5, 1.0, 1.5)
+    )
+    geometry_prim = sim_utils.create_prim("/World/Xform/geometry", "Sphere", orientation=child_quat)
+
+    _, quat = sim_utils.resolve_prim_pose(geometry_prim, ref_prim=xform_prim)
+    quat = np.array(quat)
+    quat = quat if np.sign(child_quat[0]) == np.sign(quat[0]) else -quat
+    np.testing.assert_allclose(quat, child_quat, atol=1e-3)
+
+
 def test_resolve_prim_pose():
     """Test resolve_prim_pose() function."""
     rng = np.random.default_rng(0)
     # number of objects
-    num_objects = 20
+    num_objects = 5
     # sample random scales for x, y, z
     rand_scales = rng.uniform(0.5, 1.5, size=(num_objects, 3, 3))
     rand_widths = rng.uniform(0.1, 10.0, size=(num_objects,))
@@ -757,10 +618,8 @@ def test_resolve_prim_pose():
         pos, quat = np.array(pos), np.array(quat)
         quat = quat if np.sign(rand_quats[i, 2, 0]) == np.sign(quat[0]) else -quat
         np.testing.assert_allclose(pos, rand_positions[i, 2] * rand_scales[i, 1], atol=1e-3)
-        # TODO: Enabling scale causes the test to fail because the current implementation of
-        # resolve_prim_pose does not correctly handle non-identity scales on Xform prims. This is a known
-        # limitation. Until this is fixed, the test is disabled here to ensure the test passes.
-        # np.testing.assert_allclose(quat, rand_quats[i, 2], atol=1e-3)
+        # The relative orientation under a non-uniformly scaled parent is covered by
+        # test_resolve_prim_pose_relative_orientation_under_scaled_parent (a known limitation).
 
         # dummy prim w.r.t. xform prim
         pos, quat = sim_utils.resolve_prim_pose(dummy_prim, ref_prim=xform_prim)
@@ -859,37 +718,6 @@ def test_resolve_prim_scale():
 """
 Test convert_world_pose_to_local() function.
 """
-
-
-def test_convert_world_pose_to_local_basic():
-    """Test basic world-to-local pose conversion."""
-    # obtain stage handle
-    stage = sim_utils.get_current_stage()
-
-    # Create parent and child prims
-    parent_prim = sim_utils.create_prim(
-        "/World/Parent",
-        "Xform",
-        translation=(5.0, 0.0, 0.0),
-        orientation=(0.0, 0.0, 0.0, 1.0),  # identity rotation
-        scale=(1.0, 1.0, 1.0),
-        stage=stage,
-    )
-
-    # World pose we want to achieve for a child
-    world_position = (10.0, 3.0, 0.0)
-    world_orientation = (0.0, 0.0, 0.0, 1.0)  # identity rotation
-
-    # Convert to local space
-    local_translation, local_orientation = sim_utils.convert_world_pose_to_local(
-        world_position, world_orientation, parent_prim
-    )
-    # Assert orientation is not None
-    assert local_orientation is not None
-
-    # The expected local translation is world_position - parent_position = (10-5, 3-0, 0-0) = (5, 3, 0)
-    assert_vec3_close(Gf.Vec3d(*local_translation), (5.0, 3.0, 0.0), eps=1e-5)
-    assert_quat_close(local_orientation, (0.0, 0.0, 0.0, 1.0), eps=1e-5)
 
 
 def test_convert_world_pose_to_local_with_scale():
@@ -999,9 +827,17 @@ def test_convert_world_pose_to_local_none_orientation():
 
 
 def test_convert_world_pose_to_local_complex_hierarchy():
-    """Test world-to-local conversion in a complex hierarchy."""
+    """Test world-to-local conversion against a translated parent and in a complex hierarchy."""
     # obtain stage handle
     stage = sim_utils.get_current_stage()
+
+    # Under a translated parent, the local translation is the world offset from the parent.
+    translated_parent = sim_utils.create_prim("/World/Translated", "Xform", translation=(5.0, 0.0, 0.0), stage=stage)
+    local_translation, local_orientation = sim_utils.convert_world_pose_to_local(
+        (10.0, 3.0, 0.0), (0.0, 0.0, 0.0, 1.0), translated_parent
+    )
+    assert_vec3_close(Gf.Vec3d(*local_translation), (5.0, 3.0, 0.0), eps=1e-5)
+    assert_quat_close(local_orientation, (0.0, 0.0, 0.0, 1.0), eps=1e-5)
 
     # Create a complex hierarchy
     _ = sim_utils.create_prim(

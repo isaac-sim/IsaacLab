@@ -83,16 +83,6 @@ class MemoryInfoRecorder(MeasurementDataRecorder):
     def update(self) -> None:
         self._get_runtime_info()
 
-    def get_initial_data(self) -> dict:
-        return {
-            "memory_metadata": self._memory_hardware_info,
-        }
-
-    def get_runtime_data(self) -> dict:
-        return {
-            "memory_utilization": self._memory_runtime_info,
-        }
-
     def _bytes_to_gb(self, bytes_value: float) -> float:
         """Convert bytes to gigabytes, rounded to 2 decimal places."""
         return round(bytes_value / (1024**3), 2)

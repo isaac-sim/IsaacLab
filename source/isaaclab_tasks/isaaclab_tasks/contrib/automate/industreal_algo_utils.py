@@ -45,8 +45,6 @@ Not intended to be executed as a standalone script.
 # Force garbage collection for large arrays
 import gc
 
-import numpy as np
-
 # from pysdf import SDF
 import torch
 import trimesh
@@ -267,24 +265,6 @@ def check_plug_inserted_in_socket(
     return is_plug_inserted_in_socket
 
 
-def get_engagement_reward_scale(plug_pos, socket_pos, is_plug_engaged_w_socket, success_height_thresh, device):
-    """Compute scale on reward. If plug is not engaged with socket, scale is zero.
-    If plug is engaged, scale is proportional to distance between plug and bottom of socket."""
-
-    # Set default value of scale to zero
-    num_envs = len(plug_pos)
-    reward_scale = torch.zeros((num_envs,), dtype=torch.float32, device=device)
-
-    # For envs in which plug and socket are engaged, compute positive scale
-    engaged_idx = np.argwhere(is_plug_engaged_w_socket.cpu().numpy().copy()).squeeze()
-    height_dist = plug_pos[engaged_idx, 2] - socket_pos[engaged_idx, 2]
-    # NOTE: Edge case: if success_height_thresh is greater than 0.1,
-    # denominator could be negative
-    reward_scale[engaged_idx] = 1.0 / ((height_dist - success_height_thresh) + 0.1)
-
-    return reward_scale
-
-
 """
 Warp Functions
 """
@@ -337,39 +317,3 @@ def transform_points(src: wp.array(dtype=wp.vec3), dest: wp.array(dtype=wp.vec3)
 
 # Return interpenetration distances between query points (e.g., plug vertices in current pose)
 # and mesh surfaces (e.g., of socket mesh in current pose)
-@wp.kernel
-def get_interpen_dist(
-    queries: wp.array(dtype=wp.vec3),
-    mesh: wp.uint64,
-    interpen_dists: wp.array(dtype=wp.float32),
-):
-    tid = wp.tid()
-
-    # Declare arguments to wp.mesh_query_point() that will not be modified
-    q = queries[tid]  # query point
-    max_dist = 1.5  # max distance on mesh from query point
-
-    # Declare arguments to wp.mesh_query_point() that will be modified
-    sign = float(
-        0.0
-    )  # -1 if query point inside mesh; 0 if on mesh; +1 if outside mesh (NOTE: Mesh must be watertight!)
-    face_idx = int(0)  # index of closest face
-    face_u = float(0.0)  # barycentric u-coordinate of closest point
-    face_v = float(0.0)  # barycentric v-coordinate of closest point
-
-    # Get closest point on mesh to query point
-    closest_mesh_point_exists = wp.mesh_query_point(mesh, q, max_dist, sign, face_idx, face_u, face_v)
-
-    # If point exists within max_dist
-    if closest_mesh_point_exists:
-        # Get 3D position of point on mesh given face index and barycentric coordinates
-        p = wp.mesh_eval_position(mesh, face_idx, face_u, face_v)
-
-        # Get signed distance between query point and mesh point
-        delta = q - p
-        signed_dist = sign * wp.length(delta)
-
-        # If signed distance is negative
-        if signed_dist < 0.0:
-            # Store interpenetration distance
-            interpen_dists[tid] = signed_dist

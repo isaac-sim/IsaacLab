@@ -16,8 +16,10 @@ pytestmark = pytest.mark.unit
 def blender_obj_module(monkeypatch):
     fake_bpy = Mock()
     monkeypatch.setitem(sys.modules, "bpy", fake_bpy)
+    monkeypatch.delitem(sys.modules, "scripts.tools.blender_obj", raising=False)
+    yield importlib.import_module("scripts.tools.blender_obj"), fake_bpy
+    # drop the module bound to the fake bpy so it never leaks into later tests
     sys.modules.pop("scripts.tools.blender_obj", None)
-    return importlib.import_module("scripts.tools.blender_obj"), fake_bpy
 
 
 def test_convert_to_obj_supports_current_directory_output(blender_obj_module, tmp_path):

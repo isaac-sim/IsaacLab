@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import argparse
-import logging
 import os
 
 import pytest
@@ -28,7 +27,6 @@ from isaaclab_rl.entrypoints.common import (
     apply_video_recording,
     pre_launch_video_config,
     video_playback_steps,
-    wrap_record_video,
 )
 
 from isaaclab_tasks.utils import setup_preset_cli
@@ -170,30 +168,20 @@ def test_video_source_resolves_against_the_visualizer_selection(launches, cli, e
     assert type(env_cfg.sim)(physics=NewtonCfg()).visualizer_cfgs.backend == []
 
 
-def test_apply_video_recording_noop_when_video_false():
-    """Video recording remains disabled when the CLI flag is unset or absent."""
-    env_cfg = ManagerBasedRLEnvCfg()
-    pre_launch_video_config(env_cfg, _args(video=None))
-    apply_video_recording(env_cfg, "/tmp/logs", _args(video=None))
-    assert env_cfg.video_recorders == []
-
-    apply_video_recording(env_cfg, "/tmp/logs", argparse.Namespace())
-    assert env_cfg.video_recorders == []
-
-
 @pytest.mark.parametrize(
     ("declared", "cli", "expected"),
     [
+        (None, dict(video=None), None),
         (None, dict(video_length=42, video_interval=500), ("viz", 42, 500, os.path.join("/my/log", "videos", "play"))),
         (None, dict(), ("viz", VideoRecorderCfg().video_length, 2000, os.path.join("/my/log", "videos", "play"))),
         # a recorder the env config declares takes precedence over the --video source
         (
-            VideoRecorderCfg(source="viz:kit", output_dir="/my/custom/path"),
-            dict(video="sensor:cam", video_length=10),
-            ("viz:kit", 10, VideoRecorderCfg().video_interval, "/my/custom/path"),
+            VideoRecorderCfg(source="viz:kit", output_dir="/my/custom/path", fps=60),
+            dict(video="sensor:cam", video_length=10, video_interval=500),
+            ("viz:kit", 10, 500, "/my/custom/path"),
         ),
     ],
-    ids=["cli_overrides", "cfg_defaults", "declared_recorder_wins"],
+    ids=["disabled", "cli_overrides", "cfg_defaults", "declared_recorder_wins"],
 )
 def test_apply_video_recording_schedules_the_cli_recorder(declared, cli: dict, expected: tuple):
     """``--video`` records into the log directory, taking CLI values over defaults, unless the config declares one."""
@@ -203,7 +191,12 @@ def test_apply_video_recording_schedules_the_cli_recorder(declared, cli: dict, e
     pre_launch_video_config(env_cfg, args)
     apply_video_recording(env_cfg, "/my/log", args, subdir="play")
 
-    assert [(r.source, r.video_length, r.video_interval, r.output_dir) for r in env_cfg.video_recorders] == [expected]
+    assert [(r.source, r.video_length, r.video_interval, r.output_dir) for r in env_cfg.video_recorders] == (
+        [expected] if expected else []
+    )
+    if declared:
+        # CLI overrides patch the declared recorder in place and keep its other settings
+        assert env_cfg.video_recorders[0].fps == 60
 
 
 @pytest.mark.parametrize(
@@ -227,40 +220,6 @@ def test_apply_video_recording_labels_play_video_with_checkpoint_stem(
     apply_video_recording(env_cfg, "/my/log", _args(), subdir=subdir, checkpoint_path=f"/my/log/{checkpoint_name}")
 
     assert env_cfg.video_recorders[0].output_filename_prefix == expected_prefix
-
-
-def test_apply_video_recording_patches_existing_recorders():
-    """CLI length and interval overrides preserve other recorder settings."""
-    existing = VideoRecorderCfg()
-    existing.source = "sensor:tiled_camera"
-    existing.output_dir = "/my/custom/path"
-    existing.fps = 60
-
-    env_cfg = ManagerBasedRLEnvCfg()
-    env_cfg.video_recorders = [existing]
-    apply_video_recording(env_cfg, "/tmp/logs", _args(video_length=10, video_interval=500))
-
-    assert len(env_cfg.video_recorders) == 1
-    recorder = env_cfg.video_recorders[0]
-    assert recorder.source == "sensor:tiled_camera"
-    assert recorder.output_dir == "/my/custom/path"
-    assert recorder.fps == 60
-    assert recorder.video_length == 10
-    assert recorder.video_interval == 500
-
-
-def test_wrap_record_video_is_noop_stub(caplog: pytest.LogCaptureFixture) -> None:
-    """The compatibility stub warns only when video recording is requested."""
-    env = object()
-
-    result = wrap_record_video(env, "/tmp/logs", _args(video=None))
-    assert result is env
-    assert not caplog.records
-
-    with caplog.at_level(logging.WARNING, logger="isaaclab_rl.entrypoints.common"):
-        result = wrap_record_video(env, "/tmp/logs", _args())
-    assert result is env
-    assert any("wrap_record_video" in r.message for r in caplog.records)
 
 
 @pytest.mark.parametrize(

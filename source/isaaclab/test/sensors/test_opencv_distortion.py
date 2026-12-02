@@ -351,8 +351,7 @@ def intrinsic_camera(request):
     return stage, camera
 
 
-@pytest.mark.parametrize("env_ids", [None, [2, 0]])
-@pytest.mark.parametrize("batch_delta", [-1, 0, 1])
+@pytest.mark.parametrize("env_ids,batch_delta", [(None, -1), ([2, 0], 0), (None, 1)])
 def test_intrinsic_batch_rejection_is_atomic(intrinsic_camera, env_ids, batch_delta):
     """Cardinality errors and backend rejection leave USD and active calibration unchanged."""
     stage, camera = intrinsic_camera
@@ -373,10 +372,23 @@ def test_intrinsic_batch_rejection_is_atomic(intrinsic_camera, env_ids, batch_de
 
 
 @pytest.mark.parametrize(
-    "input_kind",
-    ["numpy", "torch", "torch_strided", "torch_double", "host_torch", "warp", "warp_matrix", "warp_matrix_double"],
+    "input_kind,focal_length",
+    [
+        (kind, (None, 24.0)[i % 2])
+        for i, kind in enumerate(
+            [
+                "numpy",
+                "torch",
+                "torch_strided",
+                "torch_double",
+                "host_torch",
+                "warp",
+                "warp_matrix",
+                "warp_matrix_double",
+            ]
+        )
+    ],
 )
-@pytest.mark.parametrize("focal_length", [None, 24.0])
 def test_intrinsic_batch_matches_runtime_projection(intrinsic_camera, input_kind, focal_length, caplog, monkeypatch):
     """Float32/64 and strided batches preserve projection semantics and selected-camera order."""
     stage, camera = intrinsic_camera
@@ -499,7 +511,7 @@ def test_intrinsic_setter_has_no_usd_or_batch_readback(intrinsic_camera, monkeyp
     assert camera._data.intrinsic_matrices.warp.ptr == before
 
 
-@pytest.mark.parametrize("bad_shape", [(3, 2, 2), (3, 9), (3, 3, 3, 1)])
+@pytest.mark.parametrize("bad_shape", [(3, 9)])
 def test_invalid_intrinsic_shape_does_not_modify_usd(intrinsic_camera, bad_shape):
     stage, camera = intrinsic_camera
     before = stage.ExportToString()

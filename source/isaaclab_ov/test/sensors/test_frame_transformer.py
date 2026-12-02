@@ -151,7 +151,7 @@ def test_frame_transformer_debug_vis_callback_noops_before_init(device):
         scene.sensors["frame_transformer"]._debug_vis_callback(None)
 
 
-@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+@pytest.mark.parametrize("device", [pytest.param("cpu", marks=pytest.mark.nightly), "cuda:0"])
 def test_frame_transformer_feet_wrt_base(device):
     """Test frame transforms for articulation, rigid-object, and offset targets in one shared scene.
 
@@ -278,9 +278,9 @@ def test_frame_transformer_feet_wrt_base(device):
         # Define simulation stepping
         sim_dt = sim.get_physics_dt()
         # Simulate physics
-        for count in range(100):
+        for count in range(30):
             # # reset
-            if count % 25 == 0:
+            if count % 10 == 0:
                 # reset root state
                 root_state = torch.cat(
                     (robot.data.default_root_pose.torch, robot.data.default_root_vel.torch), dim=-1

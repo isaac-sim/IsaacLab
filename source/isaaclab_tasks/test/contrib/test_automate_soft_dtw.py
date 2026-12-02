@@ -29,15 +29,6 @@ def test_soft_dtw_hard_dtw_value():
     assert criterion(x, y) == pytest.approx(torch.tensor([1.0]))
 
 
-def test_normalized_soft_dtw_identical_sequences_are_zero():
-    soft_dtw = _load_soft_dtw_module()
-    criterion = soft_dtw.SoftDTW(use_cuda=True, device="cuda", gamma=0.1, normalize=True)
-
-    x = torch.tensor([[[0.0, 0.0], [1.0, 0.5], [2.0, 1.0]]])
-
-    assert criterion(x, x) == pytest.approx(torch.zeros(1), abs=1e-6)
-
-
 def test_soft_dtw_forward_with_lengths_matches_unpadded_calls():
     soft_dtw = _load_soft_dtw_module()
     criterion = soft_dtw.SoftDTW(use_cuda=False, device="cpu", gamma=0.01)

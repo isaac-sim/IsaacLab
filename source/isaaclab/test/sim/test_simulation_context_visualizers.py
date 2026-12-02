@@ -163,7 +163,11 @@ def _make_context(visualizers, provider=None):
     return ctx
 
 
-def test_update_visualizers_runs_forward_when_a_visualizer_requires_it():
+def test_update_visualizers_runs_forward_only_when_a_visualizer_requires_it():
+    ctx = _make_context([_FakeVisualizer(env_ids=[0])], provider=_FakeProvider())
+    ctx.update_visualizers(0.1)
+    assert ctx.backend_manager.forward_calls == 0
+
     provider = _FakeProvider()
     viz_a = _FakeVisualizer(env_ids=[0, 2], requires_forward=True)
     viz_b = _FakeVisualizer(env_ids=[2, 3])
@@ -174,16 +178,6 @@ def test_update_visualizers_runs_forward_when_a_visualizer_requires_it():
     assert ctx.backend_manager.forward_calls == 1
     assert viz_a.step_calls == [0.1]
     assert viz_b.step_calls == [0.1]
-
-
-def test_update_visualizers_skips_forward_when_no_visualizer_requires_it():
-    provider = _FakeProvider()
-    viz = _FakeVisualizer(env_ids=[0])
-    ctx = _make_context([viz], provider=provider)
-
-    ctx.update_visualizers(0.1)
-
-    assert ctx.backend_manager.forward_calls == 0
 
 
 def test_update_visualizers_removes_closed_nonrunning_and_failed(caplog):
@@ -252,25 +246,18 @@ class _LivePlotVisualizer(_FakeVisualizer):
 
 
 def test_update_visualizers_dispatches_callbacks_for_live_plot_only_visualizer():
-    """Live-plot panels share the marker registry, so dispatch must not require marker support."""
-    dispatched = []
-    ctx = _make_context([_LivePlotVisualizer()], provider=_FakeProvider())
-    ctx.vis_marker_registry.add_callback("probe", dispatched.append)
+    """Live-plot panels share the marker registry, so dispatch must not require marker support.
 
-    ctx.update_visualizers(0.1)
+    With the live-plot flag off the visualizer consumes nothing, so callbacks stay idle.
+    """
+    for enable_live_plots, expected_dispatches in ((True, 1), (False, 0)):
+        dispatched = []
+        ctx = _make_context([_LivePlotVisualizer(enable_live_plots=enable_live_plots)], provider=_FakeProvider())
+        ctx.vis_marker_registry.add_callback("probe", dispatched.append)
 
-    assert len(dispatched) == 1
+        ctx.update_visualizers(0.1)
 
-
-def test_update_visualizers_skips_dispatch_when_live_plots_disabled():
-    """Live-plot support with the flag off consumes nothing, so callbacks stay idle."""
-    dispatched = []
-    ctx = _make_context([_LivePlotVisualizer(enable_live_plots=False)], provider=_FakeProvider())
-    ctx.vis_marker_registry.add_callback("probe", dispatched.append)
-
-    ctx.update_visualizers(0.1)
-
-    assert dispatched == []
+        assert len(dispatched) == expected_dispatches
 
 
 def test_newton_visualizer_is_initialized_and_rebound_before_capture():

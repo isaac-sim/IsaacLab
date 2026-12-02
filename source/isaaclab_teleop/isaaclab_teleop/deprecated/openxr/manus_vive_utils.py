@@ -120,24 +120,6 @@ class ManusViveIntegration:
             "vive_trackers": vive_transformed,
         }
 
-    def get_device_status(self) -> dict:
-        """Get connection and data freshness status for Manus gloves and Vive trackers.
-
-        Returns:
-            Dictionary containing connection flags and last-data timestamps in the
-            following format:
-
-            .. code-block:: python
-
-                {
-                    "manus_gloves": {"connected": bool, "last_data_time": float},
-                    "vive_trackers": {"connected": bool, "last_data_time": float},
-                    "left_hand_connected": bool,
-                    "right_hand_connected": bool,
-                }
-        """
-        return self.device_status
-
     def update_manus(self):
         """Update raw Manus glove data and status flags."""
         self.manus.update()

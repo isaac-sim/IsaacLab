@@ -24,6 +24,7 @@ from isaaclab.sim import SimulationContext
 pytestmark = pytest.mark.unit
 
 
+@pytest.mark.pr
 def test_cli_import_does_not_require_runtime_dependencies():
     """The installation CLI must load before core runtime dependencies are installed."""
     result = subprocess.run(
@@ -70,6 +71,7 @@ _WORKFLOW_ARGS = ["--task", "Example"]
 _LEAPP_DEPLOY_ARGS = ["--task", "Isaac-Cartpole", "--pipeline", "exported/Isaac-Cartpole.yaml", "physics=newton_mjwarp"]
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize(
     ("argv", "module", "runner", "runner_args", "status"),
     [
@@ -133,8 +135,8 @@ def test_cli_subcommand_dispatches_and_propagates_status(argv, module, runner, r
     run.assert_called_once_with(runner_args)
 
 
-def test_demo_catalog_lists_packaged_demos(capsys):
-    """The demo command must expose stable names without importing simulator modules."""
+def test_program_catalogs_list_their_own_programs(capsys):
+    """The demo and example commands list stable names of their own catalog without importing simulator modules."""
     cli.demo(["list"])
 
     output = capsys.readouterr().out
@@ -143,14 +145,6 @@ def test_demo_catalog_lists_packaged_demos(capsys):
     assert "newton-dominoes" not in output
     assert "bin-packing" not in output
 
-
-def test_program_uvx_command_selects_cuda_torch_backend():
-    """A base-package uvx command must select CUDA PyTorch without wheel URLs."""
-    assert programs.DEMOS[0].uvx_command("demo") == "uvx --torch-backend cu130 isaaclab demo zoo"
-
-
-def test_example_catalog_lists_packaged_examples(capsys):
-    """The example command must distinguish focused programs from showcases."""
     cli.example(["list"])
 
     output = capsys.readouterr().out
@@ -256,25 +250,22 @@ def test_program_catalog_names_are_unique(catalog):
 
 
 @pytest.mark.parametrize(
-    ("command", "command_name", "program_name"),
-    [(cli.demo, "demo", "zoo"), (cli.example, "example", "cables")],
+    ("command", "command_name", "program_name", "args"),
+    [
+        (cli.demo, "demo", "zoo", ["--physics", "newton_mjwarp"]),
+        (cli.example, "example", "cables", ["--physics", "newton_mjwarp"]),
+        (cli.demo, "demo", "zoo", ["--help"]),  # Help after a program name belongs to that program.
+    ],
+    ids=["demo", "example", "program-help"],
 )
-def test_program_command_dispatches_to_packaged_script(command, command_name, program_name):
+def test_program_command_dispatches_to_packaged_script(command, command_name, program_name, args):
     """Program commands must forward all remaining arguments to the selected script."""
     with mock.patch.object(programs, "run_program") as run_program:
-        command([program_name, "--physics", "newton_mjwarp"])
+        command([program_name, *args])
 
     catalog = programs.DEMOS if command_name == "demo" else programs.EXAMPLES
     selected = next(program for program in catalog if program.name == program_name)
-    run_program.assert_called_once_with(command_name, selected, ["--physics", "newton_mjwarp"])
-
-
-def test_program_command_forwards_help_to_selected_module():
-    """Help after a program name belongs to that program, not the catalog parser."""
-    with mock.patch.object(programs, "run_program") as run_program:
-        cli.demo(["zoo", "--help"])
-
-    run_program.assert_called_once_with("demo", programs.DEMOS[0], ["--help"])
+    run_program.assert_called_once_with(command_name, selected, args)
 
 
 def test_program_runner_preserves_command_name_and_restores_process_arguments(tmp_path):
@@ -307,9 +298,12 @@ def test_program_command_reports_missing_optional_dependencies(capsys):
     )
 
 
-@pytest.mark.parametrize(("command_name", "args"), [("demo", ["zoo", "--headless"]), ("example", ["cables"])])
+@pytest.mark.parametrize(
+    ("command_name", "args"),
+    [("demo", ["zoo", "--headless"]), ("example", ["cables"]), ("list_envs", ["--show_presets"])],
+)
 def test_cli_routes_program_without_loading_external_tasks(command_name, args):
-    """Packaged programs do not need task plug-in discovery before dispatch."""
+    """Packaged programs, and env listing (which owns its task discovery), dispatch without preloading tasks."""
     with (
         mock.patch.object(cli, "load_external_tasks") as load_external_tasks,
         mock.patch.object(cli, command_name) as command,
@@ -345,16 +339,3 @@ def test_task_discovery_skips_broken_packages(caplog):
 
     working.load.assert_called_once_with()
     assert "broken-dist" in caplog.text and "no module" in caplog.text
-
-
-def test_list_envs_cli_dispatches_without_preloading_tasks():
-    """Environment listing owns task discovery so its script wrapper can share the same behavior."""
-    with (
-        mock.patch.object(cli, "load_external_tasks") as load_external_tasks,
-        mock.patch.object(cli, "list_envs") as list_environments,
-        mock.patch.object(sys, "argv", ["isaaclab", "list_envs", "--show_presets"]),
-    ):
-        cli.cli()
-
-    load_external_tasks.assert_not_called()
-    list_environments.assert_called_once_with(["--show_presets"])

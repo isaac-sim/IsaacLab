@@ -3,20 +3,21 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+# Tests of the CI machinery itself: the test orchestrator (tools/conftest.py and its modules), the crash journal,
+# the CI actions' scripts, and the performance tooling. None needs Isaac Sim or a GPU.
+
 name: Tools Tests
 
 on:
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
-      # The repo-root conftest.py writes the crash journal these tests read back.
-      - "conftest.py"
+      - "conftest.py"  # writes the crash journal and captured output these tests read back
       - "tools/*.py"
       - "tools/performance_regression/**"
       - "tools/performance_regression_thresholds.json"
-      # Shared CI action helpers and their co-located tests.
-      - ".github/actions/_lib/**"
-      - ".github/actions/ecr-build-push-pull/**"
+      - "source/isaaclab/isaaclab/test/utils/**"
+      - ".github/actions/**"
       - ".github/workflows/build.yaml"
       - ".github/workflows/run-docker-ci.yml"
       - ".github/workflows/tools-tests.yml"
@@ -33,35 +34,35 @@ jobs:
   tools-tests:
     name: Tools tests
     runs-on: ubuntu-latest
-    # Stop the job if a crash-test subprocess hangs.
+    # Some tests start real processes that hang on purpose; stop the job if one hangs for real.
     timeout-minutes: 10
-
     steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
         with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: .github/workflows/tools-tests.yml
+          persist-credentials: false
 
-      # These tests run without Isaac Sim; flaky and pytest-xdist enable retry and parallel crash tests.
-      - name: Install test dependencies
-        run: bash "$GITHUB_WORKSPACE/.github/actions/_lib/with-python-package-retries.sh" python3 -m pip install pytest pytest-xdist junitparser flaky pyyaml
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
+        with:
+          enable-cache: true
+          prune-cache: true
+          cache-dependency-glob: .github/workflows/tools-tests.yml
 
-      - name: Run tools tests
+      # --noconftest: tools/conftest.py would otherwise take over the session and run the whole suite.
+      - name: Test the orchestrator and CI action scripts
         env:
-          # The tests import the modules under test (crash_journal) directly.
-          PYTHONPATH: tools
-        # Explicit files avoid tests that need Isaac Sim; --noconftest prevents the full-suite orchestrator from running.
-        run: python3 -m pytest tools/test_crash_journal.py tools/test_file_scheduler.py
-          .github/actions/_lib/test_registry_credential_fallback.py
-          .github/actions/_lib/test_performance_workflow.py -v --noconftest
-
-      - uses: astral-sh/setup-uv@v6
-        with:
-          enable-cache: false
+          # tools/ modules import each other flat; the orchestrator reads isaaclab.test.utils.
+          PYTHONPATH: tools:source/isaaclab
+        run: >-
+          uv run --no-project --python 3.12
+          --with pytest --with pytest-xdist --with junitparser --with flaky --with pyyaml --with prettytable --with psutil
+          python -m pytest --noconftest -p no:cacheprovider -q
+          tools/test_orchestrator.py tools/test_file_scheduler.py tools/test_crash_journal.py
+          .github/actions/_lib/test_registry_credential_fallback.py .github/actions/_lib/test_performance_workflow.py
+          .github/actions/upload-omni-github-test-results/test_junit_to_omni_github_results.py
 
       - name: Test performance comparisons
-        run: uv run --no-project --with-requirements tools/performance_regression/requirements.txt --with pytest
-          python -m pytest tools/performance_regression/test_compare.py tools/performance_regression/test_source_revision.py tools/performance_regression/pr_comparison.py -v --noconftest
+        run: >-
+          uv run --no-project --with-requirements tools/performance_regression/requirements.txt --with pytest
+          python -m pytest --noconftest -p no:cacheprovider -q
+          tools/performance_regression/test_compare.py tools/performance_regression/test_source_revision.py
+          tools/performance_regression/pr_comparison.py

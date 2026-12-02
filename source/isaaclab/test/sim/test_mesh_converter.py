@@ -176,6 +176,8 @@ def test_no_change(assets):
     new_time_usd_file_created = os.stat(new_mesh_converter.usd_path).st_mtime_ns
 
     assert time_usd_file_created == new_time_usd_file_created
+    # the default xform transforms are applied to the converted mesh
+    check_mesh_conversion(mesh_converter)
 
 
 def test_config_change(assets):
@@ -243,51 +245,20 @@ def test_convert_fbx(assets):
     check_mesh_conversion(mesh_converter)
 
 
-def test_convert_default_xform_transforms(assets):
-    """Convert an OBJ file and check that default xform transforms are applied correctly"""
-    mesh_config = MeshConverterCfg(asset_path=assets["obj"])
-    mesh_converter = MeshConverter(mesh_config)
-    # check that mesh conversion is successful
-    check_mesh_conversion(mesh_converter)
-
-
-def test_collider_no_approximation(assets):
-    """Convert an OBJ file using no approximation"""
-    collision_props = [schemas_cfg.UsdPhysicsCollisionCfg(collision_enabled=True)]
+@pytest.mark.parametrize(
+    "collision_enabled, mesh_collision_props",
+    [
+        (True, None),
+        (True, [PhysxConvexHullCfg()]),
+        (False, [schemas_cfg.UsdPhysicsMeshCollisionCfg(mesh_approximation_name="boundingSphere")]),
+    ],
+    ids=["no_approximation", "convex_hull", "bounding_sphere_disabled"],
+)
+def test_collider_settings(assets, collision_enabled, mesh_collision_props):
+    """Convert an OBJ file with collision enabled or disabled and an optional approximation."""
     mesh_config = MeshConverterCfg(
         asset_path=assets["obj"],
-        collision_props=collision_props,
+        collision_props=[schemas_cfg.UsdPhysicsCollisionCfg(collision_enabled=collision_enabled)],
+        **({} if mesh_collision_props is None else {"mesh_collision_props": mesh_collision_props}),
     )
-    mesh_converter = MeshConverter(mesh_config)
-
-    # check that mesh conversion is successful
-    check_mesh_collider_settings(mesh_converter)
-
-
-def test_collider_convex_hull(assets):
-    """Convert an OBJ file using convex hull approximation"""
-    collision_props = [schemas_cfg.UsdPhysicsCollisionCfg(collision_enabled=True)]
-    mesh_collision_prop = [PhysxConvexHullCfg()]
-    mesh_config = MeshConverterCfg(
-        asset_path=assets["obj"],
-        mesh_collision_props=mesh_collision_prop,
-        collision_props=collision_props,
-    )
-    mesh_converter = MeshConverter(mesh_config)
-
-    # check that mesh conversion is successful
-    check_mesh_collider_settings(mesh_converter)
-
-
-def test_collider_mesh_no_collision(assets):
-    """Convert an OBJ file using bounding sphere with collision disabled"""
-    collision_props = [schemas_cfg.UsdPhysicsCollisionCfg(collision_enabled=False)]
-    mesh_collision_prop = [schemas_cfg.UsdPhysicsMeshCollisionCfg(mesh_approximation_name="boundingSphere")]
-    mesh_config = MeshConverterCfg(
-        asset_path=assets["obj"],
-        mesh_collision_props=mesh_collision_prop,
-        collision_props=collision_props,
-    )
-    mesh_converter = MeshConverter(mesh_config)
-    # check that mesh conversion is successful
-    check_mesh_collider_settings(mesh_converter)
+    check_mesh_collider_settings(MeshConverter(mesh_config))

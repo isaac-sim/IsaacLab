@@ -37,24 +37,23 @@ def test_agibot_place_scene_contains_only_task_objects(env_cfg_cls, expected_obj
 
 
 @pytest.mark.parametrize(
-    "physics_cfg",
-    (PhysxCfg(), OvPhysxCfg()),
-    ids=("isaacsim_physx", "ovphysx"),
+    ("physics_cfg", "error"),
+    (
+        (PhysxCfg(), None),
+        (OvPhysxCfg(), None),
+        # Newton reports the remaining asset collision-mesh limitation.
+        (NewtonCfg(), r"generated convex collision mesh.*physics=ovphysx"),
+    ),
+    ids=("isaacsim_physx", "ovphysx", "newton"),
 )
-def test_agibot_accepts_newton_visualizer_with_physx_backends(physics_cfg) -> None:
-    """NewtonGL visualization should remain available with either supported PhysX backend."""
+def test_agibot_newton_visualizer_backend_compatibility(physics_cfg, error) -> None:
+    """NewtonGL visualization stays available with either PhysX backend; Newton physics is rejected."""
     env_cfg = RmpFlowAgibotPlaceToy2BoxEnvCfg()
     env_cfg.sim.physics = physics_cfg
     env_cfg.sim.visualizer_cfgs = VisualizerCfg(headless=True, backend=NewtonGLBackendCfg())
 
-    env_cfg.validate_config()
-
-
-def test_agibot_rejects_newton_physics_for_incompatible_collision_mesh() -> None:
-    """Newton physics should report the remaining asset collision-mesh limitation."""
-    env_cfg = RmpFlowAgibotPlaceToy2BoxEnvCfg()
-    env_cfg.sim.physics = NewtonCfg()
-    env_cfg.sim.visualizer_cfgs = VisualizerCfg(headless=True, backend=NewtonGLBackendCfg())
-
-    with pytest.raises(ValueError, match=r"generated convex collision mesh.*physics=ovphysx"):
+    if error is None:
         env_cfg.validate_config()
+    else:
+        with pytest.raises(ValueError, match=error):
+            env_cfg.validate_config()

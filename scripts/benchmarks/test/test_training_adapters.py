@@ -5,35 +5,50 @@
 
 """Focused tests for RL-library benchmark adapter behavior."""
 
+import importlib
+import sys
 from types import SimpleNamespace
 
 import pytest
 import torch
 
-from isaaclab.benchmark.entrypoints.backends.rl_games import benchmark_play_rl_games as play_rl_games
-from isaaclab.benchmark.entrypoints.backends.rsl_rl import benchmark_play_rsl_rl as play_rsl_rl
-from isaaclab.benchmark.entrypoints.backends.rsl_rl import benchmark_train_rsl_rl as train_rsl_rl
-from isaaclab.benchmark.entrypoints.backends.sb3 import benchmark_play_sb3 as play_sb3
 from isaaclab.benchmark.entrypoints.backends.sb3 import benchmark_train_sb3 as train_sb3
 from isaaclab.benchmark.entrypoints.backends.skrl import benchmark_play_skrl as play_skrl
 from isaaclab.benchmark.entrypoints.backends.skrl import benchmark_train_skrl as train_skrl
 
+# Benchmark tests run in the nightly tier.
+pytestmark = pytest.mark.nightly
 
-@pytest.mark.parametrize("adapter", [play_rl_games, play_rsl_rl, play_sb3, play_skrl])
-def test_play_adapter_help_does_not_require_task(adapter):
-    """Play adapter help exits successfully without a task selection."""
-    with pytest.raises(SystemExit) as exc_info:
-        adapter._parse_args(["--help"])
-    assert exc_info.value.code == 0
+_TASK = "Isaac-Cartpole-Direct"
 
 
-def test_rsl_rl_disables_code_state_capture():
-    logger = SimpleNamespace(git_status_repos=["rsl_rl.py"])
-    runner = SimpleNamespace(logger=logger)
+@pytest.mark.parametrize("library", ["rsl_rl", "rl_games", "skrl", "sb3"])
+@pytest.mark.parametrize("workflow", ["play", "train"])
+def test_adapters_validate_workload_arguments(library: str, workflow: str, monkeypatch, capsys):
+    """Adapters reject workloads that cannot produce timing samples and accept the synchronized-step flag."""
+    module = importlib.import_module(
+        f"isaaclab.benchmark.entrypoints.backends.{library}.benchmark_{workflow}_{library}"
+    )
 
-    train_rsl_rl._disable_code_state_capture(runner)
+    def parse(*args: str):
+        argv = ["--task", _TASK, *args, "--headless"]
+        monkeypatch.setattr(sys, "argv", ["benchmark", *argv])
+        return module._parse_args(argv)[0]
 
-    assert logger.git_status_repos == []
+    workload = "--num_steps" if workflow == "play" else "--max_iterations"
+    for argv, message in (
+        ([workload, "0"], f"argument {workload}: must be greater than zero"),
+        (["--warmup_steps", "-1"], "argument --warmup_steps: must be non-negative"),
+    ):
+        with pytest.raises(SystemExit) as exc_info:
+            parse(*argv)
+        assert exc_info.value.code == 2
+        assert message in capsys.readouterr().err
+    assert parse("--measure_sync_step").measure_sync_step is True
+    if workflow == "play":
+        # Play warm-up adds calls without consuming the measured workload.
+        args = parse("--num_steps", "2", "--warmup_steps", "3")
+        assert (args.num_steps, args.warmup_steps) == (2, 3)
 
 
 def test_sb3_iteration_time_includes_policy_update(monkeypatch: pytest.MonkeyPatch):

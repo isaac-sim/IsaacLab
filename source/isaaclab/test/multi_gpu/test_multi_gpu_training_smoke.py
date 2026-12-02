@@ -354,6 +354,7 @@ class TestMultiGpuTrainingSmoke:
                 assert saved["seed"] == _SEED + rank, f"rank {rank} {name}.yaml saved seed {saved['seed']}"
         assert "destroy_process_group() was not called" not in output
 
+    @pytest.mark.nightly
     @pytest.mark.rendering
     @pytest.mark.parametrize("rotated", _DEVICE_ORDERS)
     @pytest.mark.parametrize("stack", _STACKS)

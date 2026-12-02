@@ -13,7 +13,7 @@ import importlib.util
 
 import pytest
 
-pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.ov]
+pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.ov, pytest.mark.nightly]
 
 _REQUIRED_MODULES = ("isaaclab_ov", "ovrtx", "isaaclab_newton")
 _MISSING_MODULES = [module for module in _REQUIRED_MODULES if importlib.util.find_spec(module) is None]

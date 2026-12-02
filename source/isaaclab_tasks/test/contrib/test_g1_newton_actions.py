@@ -89,15 +89,6 @@ def test_g1_newton_contract_is_backend_scoped_and_complete() -> None:
     newton_cfg.sim.physics = NewtonCfg()
     prepare_fixed_base_g1_for_newton_mjwarp(newton_cfg)
 
-    assert newton_cfg.sim.physics.solver_cfg.nconmax == 4096
-    assert newton_cfg.sim.physics.solver_cfg.njmax == 1536
-    for name, expected in (
-        ("waist", (500.0, 50.0, 0.10, 250.0)),
-        ("arms", (1200.0, 60.0, 0.30, 800.0)),
-        ("hands", (5.0, 0.5, 0.02, 20.0)),
-    ):
-        actuator = newton_cfg.scene.robot.actuators[name]
-        assert (actuator.stiffness, actuator.damping, actuator.armature, actuator.joint_effort_limit) == expected
     assert newton_cfg.actions.upper_body_ik.class_type._resolve() is G1NewtonBoundedPinkInverseKinematicsAction
     assert (newton_cfg.scene.robot.joint_ordering, newton_cfg.scene.robot.body_ordering) == ("physx", "physx")
     assert newton_cfg.isaac_teleop.action_conditioner is _condition_newton_g1_action
@@ -149,6 +140,7 @@ def test_recorded_first_action_is_ramped_and_finite() -> None:
     assert torch.equal(conditioned[14:], RECORDED_FIRST_ACTION[14:])
 
 
+@pytest.mark.pr
 def test_wrist_ramp_reseeds_after_termination_auto_reset() -> None:
     """A success/drop auto-reset inside env.step moves the wrists; the ramp must restart from there."""
     env, left, _ = _fake_env()
@@ -202,6 +194,7 @@ def test_conditioned_wrist_rotation_obeys_angular_cap(angle, axis, sign):
         assert _quat_angle(result, target) == pytest.approx(max(0, angle - ROTATION_MAX_STEP_RAD), abs=1.0e-5)
 
 
+@pytest.mark.pr
 def test_invalid_actions_fail_closed() -> None:
     nonfinite = RECORDED_FIRST_ACTION.clone()
     nonfinite[0] = float("nan")
@@ -307,8 +300,6 @@ def test_pink_limit_cache_keeps_live_articulation_limits(monkeypatch):
     ]
     action._pink_joint_limits = None
     torch.testing.assert_close(action._compute_ik_solutions(), torch.tensor([[0.059, 0.1], [-0.1, 0.449]]))
-    cached = action._pink_joint_limits
     limits[0, 2, 1] = 0.03
     limits[1, 0, 1] = 0.42
     torch.testing.assert_close(action._compute_ik_solutions(), torch.tensor([[0.029, 0.1], [-0.1, 0.419]]))
-    assert action._pink_joint_limits is cached

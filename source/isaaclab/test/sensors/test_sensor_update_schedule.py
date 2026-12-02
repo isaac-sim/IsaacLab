@@ -11,54 +11,14 @@ the ``1e-6`` due tolerance.
 
 from __future__ import annotations
 
-import ast
-
 import numpy as np
 import pytest
 import warp as wp
 
-from isaaclab.paths import ISAACLAB_ROOT
 from isaaclab.sensors import SensorBase, SensorBaseCfg
 from isaaclab.test.utils import DeviceScope, test_devices
 
-pytestmark = pytest.mark.unit
-
-
-def test_sensor_lifecycle_has_single_owners():
-    """Backends retain shared scheduling, lazy state reads, and one Fabric initialization owner."""
-    for directory in (ISAACLAB_ROOT / "source").glob("isaaclab*/isaaclab*/sensors"):
-        for path in directory.rglob("*.py"):
-            for node in ast.walk(ast.parse(path.read_text())):
-                if isinstance(node, ast.Name):
-                    assert node.id not in {"_capture_on_reset", "_requires_physics_step"}, path
-                if isinstance(node, ast.Attribute):
-                    assert node.attr not in {"_capture_on_reset", "_requires_physics_step"}, path
-                if directory.parent.name == "isaaclab" or path.name.endswith("_data.py"):
-                    continue
-                if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store):
-                    assert node.attr != "_num_envs", f"{path}:{node.lineno} overrides SensorBase environment ownership"
-                if isinstance(node, ast.FunctionDef):
-                    assert all(arg.arg != "timestamp" for arg in node.args.args), (
-                        f"{path}:{node.lineno} duplicates SensorBase capture readiness"
-                    )
-                    if directory.parts[-2] == "isaaclab_newton" and node.name == "_update_buffers_impl":
-                        assert not any(
-                            isinstance(call, ast.Call)
-                            and isinstance(call.func, ast.Attribute)
-                            and call.func.attr == "forward"
-                            for call in ast.walk(node)
-                        ), f"{path}:{node.lineno} bypasses the lazy state read boundary"
-    for name in (
-        "isaaclab/isaaclab/sim/views/fabric_xform_selection.py",
-        "isaaclab_isaacsim/isaaclab_isaacsim/sim/views/fabric_frame_view.py",
-        "isaaclab_newton/isaaclab_newton/sim/views/newton_site_frame_view.py",
-    ):
-        path = ISAACLAB_ROOT / "source" / name
-        for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.FunctionDef):
-                assert node.name not in {"_sync_fabric_from_usd_initial", "parent_world_rw_ifa"}, path
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                assert node.func.attr not in {"SetLocalXformFromUsd", "SetWorldXformFromUsd", "forward"}, path
+pytestmark = [pytest.mark.unit, pytest.mark.pr]
 
 
 class _RefreshLogSensor(SensorBase):

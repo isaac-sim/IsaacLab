@@ -45,18 +45,6 @@ if TYPE_CHECKING:
 
 
 @wp.kernel
-def _vec3_to_out3_kernel(
-    src: wp.array(dtype=wp.vec3f),
-    out: wp.array(dtype=wp.float32, ndim=2),
-):
-    env_id = wp.tid()
-    v = src[env_id]
-    out[env_id, 0] = v[0]
-    out[env_id, 1] = v[1]
-    out[env_id, 2] = v[2]
-
-
-@wp.kernel
 def _joint_gather_kernel(
     src: wp.array(dtype=wp.float32, ndim=2),
     joint_ids: wp.array(dtype=wp.int32),

@@ -24,6 +24,8 @@ from isaaclab_newton.test.fixtures.mock_newton import backend_stub
 from newton.selection import ArticulationView
 from scipy.spatial.transform import Rotation
 
+pytestmark = pytest.mark.pr
+
 # One revolute, one ball, one revolute -- the layout that hides an off-by-one when the tables are
 # built by walking the model instead of the view's own per-joint counts.
 COORD_COUNTS = [1, 4, 1]
@@ -49,38 +51,6 @@ def test_two_ball_tables_cover_every_dof() -> None:
     assert sorted(list(m.single_coord.numpy()) + [b + k for b in m.ball_coord.numpy() for k in range(4)]) == list(
         range(sum(TWO_BALL_COORD_COUNTS))
     )
-
-
-def test_zero_rotation_vector_scatters_to_identity_quaternion() -> None:
-    """The ``angle > 1e-9`` guard's else-branch -- taken on every reset of a passive ball joint at
-    ``default_joint_pos = 0`` -- must produce the identity quaternion, not ``0/0``."""
-    m = _map()
-    n_dofs, n_coords = sum(DOF_COUNTS), sum(COORD_COUNTS)
-    dofs = wp.zeros((1, n_dofs), dtype=wp.float32, device="cpu")
-    coords = wp.zeros((1, n_coords), dtype=wp.float32, device="cpu")
-    mask = wp.array(np.array([True]), dtype=wp.bool, device="cpu")
-
-    scatter_joint_coordinates(m, dofs, coords, mask)
-
-    ball_coord = int(m.ball_coord.numpy()[0])
-    np.testing.assert_array_equal(coords.numpy()[0, ball_coord : ball_coord + 4], [0.0, 0.0, 0.0, 1.0])
-
-
-@pytest.mark.parametrize("sign", [1.0, -1.0])
-def test_identity_quaternion_gathers_to_zero_rotation_vector(sign: float) -> None:
-    """The inverse of the guard above: the identity quaternion (either hemisphere) decodes to the
-    zero rotation vector, not a NaN from a degenerate axis normalization."""
-    m = _map()
-    n_dofs, n_coords = sum(DOF_COUNTS), sum(COORD_COUNTS)
-    coords_np = np.zeros((1, n_coords), dtype=np.float32)
-    ball_coord = int(m.ball_coord.numpy()[0])
-    coords_np[0, ball_coord : ball_coord + 4] = np.array([0.0, 0.0, 0.0, 1.0]) * sign
-    out = wp.zeros((1, n_dofs), dtype=wp.float32, device="cpu")
-
-    gather_joint_coordinates(m, wp.array(coords_np, dtype=wp.float32, device="cpu"), out)
-
-    ball_dof = int(m.ball_dof.numpy()[0])
-    np.testing.assert_array_equal(out.numpy()[0, ball_dof : ball_dof + 3], [0.0, 0.0, 0.0])
 
 
 @pytest.mark.parametrize("ball_joint", [False, True])
@@ -151,12 +121,15 @@ def test_unsupported_layout_is_rejected() -> None:
 
 
 def test_scatter_then_gather_round_trips() -> None:
-    """DOF values survive a trip through coordinate space."""
-    num_envs = 2
+    """DOF values survive a trip through coordinate space, including the zero rotation (env 2)."""
+    num_envs = 3
     m = _map()
     n_dofs, n_coords = sum(DOF_COUNTS), sum(COORD_COUNTS)
     rng = np.random.default_rng(0)
     dofs_np = rng.uniform(-0.7, 0.7, size=(num_envs, n_dofs)).astype(np.float32)
+    # The ``angle > 1e-9`` guard's else-branch -- every reset of a passive ball joint at
+    # ``default_joint_pos = 0`` -- must produce the identity quaternion, not ``0/0``.
+    dofs_np[2] = 0.0
     dofs = wp.array(dofs_np, dtype=wp.float32, device="cpu")
     coords = wp.zeros((num_envs, n_coords), dtype=wp.float32, device="cpu")
     mask = wp.array(np.ones(num_envs, dtype=bool), dtype=wp.bool, device="cpu")
@@ -168,19 +141,24 @@ def test_scatter_then_gather_round_trips() -> None:
     for env in range(num_envs):
         expected = Rotation.from_rotvec(dofs_np[env, ball_dof : ball_dof + 3]).as_quat()
         np.testing.assert_allclose(coords.numpy()[env, ball_coord : ball_coord + 4], expected, atol=1e-6)
+    np.testing.assert_array_equal(coords.numpy()[2, ball_coord : ball_coord + 4], [0.0, 0.0, 0.0, 1.0])
 
     out = wp.zeros((num_envs, n_dofs), dtype=wp.float32, device="cpu")
     gather_joint_coordinates(m, coords, out)
     np.testing.assert_allclose(out.numpy(), dofs_np, atol=1e-5)
+    np.testing.assert_array_equal(out.numpy()[2], 0.0)
 
 
-def test_gather_is_invariant_to_quaternion_sign() -> None:
-    """``q`` and ``-q`` are the same rotation and must decode to the same rotation vector."""
+@pytest.mark.parametrize("rotvec", [[0.2, -0.5, 0.1], [0.0, 0.0, 0.0]], ids=["rotation", "identity"])
+def test_gather_is_invariant_to_quaternion_sign(rotvec) -> None:
+    """``q`` and ``-q`` are the same rotation and must decode to the same rotation vector; the identity
+    quaternion (either hemisphere) decodes to zero, not a NaN from a degenerate axis normalization."""
     m = _map()
     n_dofs, n_coords = sum(DOF_COUNTS), sum(COORD_COUNTS)
     c = int(m.ball_coord.numpy()[0])
+    d = int(m.ball_dof.numpy()[0])
     base = np.zeros((1, n_coords), dtype=np.float32)
-    base[0, c : c + 4] = Rotation.from_rotvec([0.2, -0.5, 0.1]).as_quat()
+    base[0, c : c + 4] = Rotation.from_rotvec(rotvec).as_quat()
 
     decoded = []
     for sign in (1.0, -1.0):
@@ -190,6 +168,7 @@ def test_gather_is_invariant_to_quaternion_sign() -> None:
         gather_joint_coordinates(m, wp.array(coords, dtype=wp.float32, device="cpu"), out)
         decoded.append(out.numpy().copy())
     np.testing.assert_allclose(decoded[0], decoded[1], atol=1e-6)
+    np.testing.assert_allclose(decoded[0][0, d : d + 3], rotvec, atol=1e-6)
 
 
 def test_scatter_only_touches_masked_environments() -> None:

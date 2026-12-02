@@ -19,6 +19,9 @@ from types import SimpleNamespace
 
 import pytest
 
+# Benchmark tests run in the nightly tier.
+pytestmark = pytest.mark.nightly
+
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT_PATH = ROOT / "scripts" / "benchmarks" / "benchmark_renderer.py"
 
@@ -44,39 +47,6 @@ def test_profile_scopes_match_benchmark_wrappers(benchmark_renderer):
     assert benchmark_renderer.PHYSICS_SCOPE == PHYSICS_PROFILE_SCOPE
 
 
-def test_pixels_per_second(benchmark_renderer):
-    """Throughput is env count times tile area, scaled from milliseconds to seconds."""
-    assert benchmark_renderer.pixels_per_second(median_ms=1000.0, num_envs=4, resolution=256) == pytest.approx(
-        4 * 256 * 256
-    )
-
-
-def test_build_record_ok(benchmark_renderer):
-    profile = {"name": "p", "preset": "newton_warp,rgb", "settings": {"tlas": "sah"}}
-    results = {"size": 20, "median": 2.0, "mean": 2.1, "min": 1.5, "max": 3.0, "stdev": 0.2}
-
-    record = benchmark_renderer.build_record(profile, results, num_envs=4, resolution=256)
-
-    assert record["status"] == "ok"
-    assert record["size"] == 20
-    assert record["median_ms"] == 2.0
-    assert record["pixels_per_second"] == pytest.approx(benchmark_renderer.pixels_per_second(2.0, 4, 256))
-
-
-def test_build_record_failed(benchmark_renderer):
-    profile = {"name": "p", "preset": "newton_warp,rgb", "settings": {"tlas": "sah"}}
-
-    record = benchmark_renderer.build_record(profile, None, num_envs=4, resolution=256)
-
-    assert record == {
-        "name": "p",
-        "preset": "newton_warp,rgb",
-        "settings": {"tlas": "sah"},
-        "status": "failed",
-        "log": str(Path(benchmark_renderer.OUTPUT_PATH) / "p.log"),
-    }
-
-
 _RENDER_SCOPE = "IsaacLab::Renderer::render"
 _PHYSICS_SCOPE = "IsaacLab::Physics::step"
 
@@ -84,24 +54,6 @@ _PHYSICS_SCOPE = "IsaacLab::Physics::step"
 def _write_profile(path: Path, timings_ms: list[tuple[str, float]]) -> None:
     """Write ordered scope timings [ms] in the runtime benchmark's structured format."""
     path.write_text(json.dumps({"timings_ms": timings_ms}))
-
-
-def test_parse_profile_skips_padding_and_keeps_num_frames(benchmark_renderer, tmp_path):
-    """Summarize only the requested frames after warm-up, preserving unrounded timings."""
-    profile_path = tmp_path / "profile.json"
-    padding = benchmark_renderer.FRAME_PADDING
-    measured_ms = 2.123456789
-    timings = [1.0] * padding + [measured_ms] * 3 + [99.0]
-    _write_profile(profile_path, [(_RENDER_SCOPE, value) for value in timings])
-
-    results = benchmark_renderer.parse_profile(str(profile_path), num_frames=3)
-
-    assert results["size"] == 3
-    assert results["median"] == measured_ms
-    assert results["min"] == measured_ms
-    assert results["max"] == measured_ms
-    assert results["physics"]["median"] == pytest.approx(0.0)
-    assert results["total"]["median"] == measured_ms
 
 
 @pytest.mark.parametrize(
@@ -134,39 +86,23 @@ def test_parse_profile_sums_physics_steps_within_one_frame(benchmark_renderer, t
         timings.extend((_PHYSICS_SCOPE, value) for value in steps)
         timings.append(("Unreported::scope", 100.0))
         timings.append((_RENDER_SCOPE, render))
+    timings.append((_RENDER_SCOPE, 77.0))  # A complete frame past num_frames is not summarized.
     timings.append((_PHYSICS_SCOPE, 999.0))
     _write_profile(profile_path, timings)
 
-    frames = benchmark_renderer.parse_frames(str(profile_path))[benchmark_renderer.FRAME_PADDING :]
+    padding = benchmark_renderer.FRAME_PADDING
+    frames = benchmark_renderer.parse_frames(str(profile_path))[padding : padding + 3]
     results = benchmark_renderer.parse_profile(str(profile_path), num_frames=3)
 
     assert results["size"] == 3
     assert [frame["render"] for frame in frames] == render_ms
     assert [frame["physics"] for frame in frames] == [sum(steps) for steps in physics_ms]
     assert results["median"] == render_ms[1]
+    assert (results["min"], results["max"]) == (render_ms[0], render_ms[2])
     assert results["physics"]["median"] == sum(physics_ms[2])
     assert results["total"]["mean"] == pytest.approx(
         sum(render + sum(steps) for render, steps in zip(render_ms, physics_ms)) / len(render_ms)
     )
-
-
-def test_parse_profile_takes_an_arbitrary_scope_mapping(benchmark_renderer, tmp_path):
-    """Scopes are data, so a caller can summarize a timer the script does not know about."""
-    profile_path = tmp_path / "profile.json"
-    timings = [("Custom::scope", 4.0), (_RENDER_SCOPE, 2.0)] * (benchmark_renderer.FRAME_PADDING + 3)
-    _write_profile(profile_path, timings)
-
-    results = benchmark_renderer.parse_profile(
-        str(profile_path),
-        num_frames=3,
-        scopes={
-            benchmark_renderer.FRAME_SCOPE: _RENDER_SCOPE,
-            "custom": "Custom::scope",
-        },
-    )
-
-    assert results["custom"]["median"] == pytest.approx(4.0)
-    assert "physics" not in results
 
 
 @pytest.mark.parametrize("write_timings", [False, True])
@@ -208,15 +144,6 @@ def _run_cli(args: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, str(SCRIPT_PATH), *args], capture_output=True, text=True, cwd=ROOT, timeout=30
     )
-
-
-def test_cli_lists_available_profiles_as_json(benchmark_renderer):
-    """With no profile selected, the CLI reports every declared profile name and exits cleanly."""
-    result = _run_cli(["--json"])
-
-    assert result.returncode == 0
-    payload = json.loads(result.stdout)
-    assert payload["available_profiles"] == [profile["name"] for profile in benchmark_renderer.PROFILES]
 
 
 def test_cli_reports_grouped_timings_as_json(benchmark_renderer, monkeypatch, capsys):

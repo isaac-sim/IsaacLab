@@ -66,11 +66,11 @@ def _sanitize_sys_argv_for_kit(argv: list[str]) -> list[str]:
 
     indexes_to_remove: set[int] = set()
     for index, argument in enumerate(argv):
-        if argument == "-m" and index + 1 < len(argv):
-            marker_expression = argv[index + 1]
-            if any(marker in marker_expression for marker in ("pytest", "isaacsim_ci", "windows_ci", "arm_ci")):
-                indexes_to_remove.update((index, index + 1))
-        elif (
+        # pytest's marker (-m) and keyword (-k) selections are never Kit arguments; any expression reaching
+        # Kit (e.g. ``-m "not nightly"``) crashes its startup, so drop them whatever the expression says.
+        if argument in ("-m", "-k") and index + 1 < len(argv):
+            indexes_to_remove.update((index, index + 1))
+        elif re.fullmatch(r"-[mk].+", argument) or (
             (argument.startswith("--config-file=") and "pyproject.toml" in argument)
             or argument == "--capture=no"
             or re.fullmatch(r"-v+", argument)

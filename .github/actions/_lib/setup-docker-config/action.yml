@@ -9,7 +9,7 @@ description: >
   log into nvcr.io. Shared by the docker-build and ecr-build-push-pull actions.
   Idempotent: re-invoking it in the same job reuses the existing config, and a
   base-image-ref already checked with that config is not probed again, so callers
-  (e.g. ecr-build-push-pull delegating to docker-build) don't need to coordinate.
+  (e.g. ecr-build-push-pull falling back to docker-build) don't need to coordinate.
   Reads NGC_API_KEY from the environment (optional; warns when missing).
   When base-image-ref names an nvcr.io image that the configured credentials are
   refused, falls back to anonymous access for that registry.
@@ -33,7 +33,7 @@ runs:
       env:
         BASE_IMAGE_REF: ${{ inputs.base-image-ref }}
         STRIP_HELPER: ${{ github.action_path }}/strip_registry_auth.py
-      run: |
+      run: |  # zizmor: ignore[github-env] -- writes runner-generated temp paths, never event data
         # The runner's credential helper backend is broken ("not implemented")
         # and causes docker login calls to fail unless we point DOCKER_CONFIG at
         # a temp config with credsStore disabled. The value is written to
@@ -71,7 +71,7 @@ runs:
           exit 0
         fi
 
-        # ecr-build-push-pull delegates to docker-build, so this action can run
+        # ecr-build-push-pull can fall back to docker-build, so this action can run
         # twice in one job with the same ref. The probes are network calls with
         # backoff, and the first run already settled the outcome, so a ref
         # checked with the current config is not probed again.

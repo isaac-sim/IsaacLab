@@ -10,13 +10,15 @@ from isaaclab.test.utils import launch_test_simulation
 launch_test_simulation(enable_cameras=True)
 
 import pytest  # noqa: E402
-from rendering_cases import KIT_RENDERING_CASES, RenderCase  # noqa: E402
+from rendering_cases import KIT_RENDERING_CASES, RenderCase, tiered_param  # noqa: E402
 from rendering_runner import run_rendering_case  # noqa: E402
 
 pytestmark = pytest.mark.isaacsim_ci
 
 
-@pytest.mark.parametrize("case", [pytest.param(case, id=case.id, marks=case.marks) for case in KIT_RENDERING_CASES])
+@pytest.mark.parametrize(
+    "case", [tiered_param(__file__, "test_rendering", case.id, case) for case in KIT_RENDERING_CASES]
+)
 def test_rendering(case: RenderCase, request: pytest.FixtureRequest) -> None:
     """Compare every compatible camera output from one scene construction."""
     run_rendering_case(case, request)

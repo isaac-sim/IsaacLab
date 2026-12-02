@@ -12,6 +12,10 @@ import json
 from pathlib import Path
 from types import ModuleType
 
+import pytest
+
+pytestmark = pytest.mark.pr
+
 _MODULE_PATH = Path(__file__).with_name("junit_to_omni_github_results.py")
 _RESULT_PATH = "_testoutput/test_results.json"
 
@@ -121,8 +125,22 @@ def test_convert_junit_marks_xfail_as_unreliable(tmp_path: Path) -> None:
     assert "skip_reason" not in row
 
 
-def test_convert_junit_marks_crashes_and_timeouts(tmp_path: Path) -> None:
-    """Converted rows should surface crash and timeout messages."""
+_JUNIT_LOG_URL = "https://github.com/isaac-sim/IsaacLab/actions/runs/123/artifacts/456"
+_COMPARISON_IMAGES_URL = "https://github.com/isaac-sim/IsaacLab/actions/runs/123/artifacts/789"
+
+
+@pytest.mark.parametrize(
+    ("junit_log_url", "comparison_images_url", "log_paths"),
+    [
+        ("", "", []),
+        (_JUNIT_LOG_URL, _COMPARISON_IMAGES_URL, [_JUNIT_LOG_URL, _COMPARISON_IMAGES_URL]),
+    ],
+    ids=["no-artifacts", "junit-and-comparison-artifacts"],
+)
+def test_convert_junit_marks_crashes_and_timeouts(
+    tmp_path: Path, junit_log_url: str, comparison_images_url: str, log_paths: list[str]
+) -> None:
+    """Converted rows should surface crash and timeout messages and link uploaded artifacts."""
     converter = _load_converter_module()
     junit_file = tmp_path / "report.xml"
     output_dir = tmp_path / "out"
@@ -145,8 +163,8 @@ def test_convert_junit_marks_crashes_and_timeouts(tmp_path: Path) -> None:
         app_platform="linux-x86_64",
         app_config="test-job",
         group_name="Docker + Tests / environments",
-        junit_log_url="",
-        comparison_images_url="",
+        junit_log_url=junit_log_url,
+        comparison_images_url=comparison_images_url,
         retries=0,
     )
 
@@ -156,7 +174,7 @@ def test_convert_junit_marks_crashes_and_timeouts(tmp_path: Path) -> None:
             "crash": True,
             "duration": 0.0,
             "group_id": "Docker + Tests / environments",
-            "log_paths": [],
+            "log_paths": log_paths,
             "message": "Process killed by signal 15 after timeout",
             "passed": False,
             "retries": 0,
@@ -165,44 +183,6 @@ def test_convert_junit_marks_crashes_and_timeouts(tmp_path: Path) -> None:
             "test_type": "rendering-correctness",
             "timeout": True,
         }
-    ]
-
-
-def test_convert_junit_adds_log_paths_for_junit_and_comparison_artifacts(tmp_path: Path) -> None:
-    """Converted rows should point at the uploaded JUnit and comparison image artifacts."""
-    converter = _load_converter_module()
-    reports_dir = tmp_path
-    output_dir = tmp_path / "out"
-    junit_file = reports_dir / "report.xml"
-    junit_log_url = "https://github.com/isaac-sim/IsaacLab/actions/runs/123/artifacts/456"
-    comparison_images_url = "https://github.com/isaac-sim/IsaacLab/actions/runs/123/artifacts/789"
-
-    junit_file.write_text(
-        """<?xml version="1.0" encoding="utf-8"?>
-<testsuite name="rendering" tests="1" failures="0" errors="0" skipped="0" time="1">
-  <testcase classname="test_rendering_cartpole" name="test_rgb" time="1"/>
-</testsuite>
-""",
-        encoding="utf-8",
-    )
-
-    converter.convert_junit(
-        junit_file=junit_file,
-        output_dir=output_dir,
-        test_tool_id="pytest",
-        test_type="rendering-correctness",
-        app_platform="linux-x86_64",
-        app_config="test-job",
-        group_name="Docker + Tests / rendering",
-        junit_log_url=junit_log_url,
-        comparison_images_url=comparison_images_url,
-        retries=0,
-    )
-
-    rows = _load_rows(output_dir)
-    assert rows[0]["log_paths"] == [
-        junit_log_url,
-        comparison_images_url,
     ]
 
 

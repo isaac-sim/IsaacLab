@@ -154,28 +154,28 @@ def test_replace_newton_builder_shape_colors_warning():
         replace_newton_builder_shape_colors(builder, stage=Usd.Stage.CreateInMemory())
 
 
-def test_replace_newton_builder_shape_colors_invalid_prim():
-    """Invalid prim path leaves ``shape_color`` entry unchanged."""
-    stage = Usd.Stage.CreateInMemory()
-
-    initial = (0.1, 0.2, 0.3)
-    builder = SimpleNamespace(shape_label=["/World/Missing"], shape_color=[wp.vec3(*initial)])
-
-    assert _replace_newton_builder_shape_colors_wrapper(builder, stage) == 0
-    assert tuple(builder.shape_color[0]) == pytest.approx(initial)
+def _missing_prim_stage() -> tuple[Usd.Stage, str]:
+    return Usd.Stage.CreateInMemory(), "/World/Missing"
 
 
-def test_replace_newton_builder_shape_colors_guide_purpose():
-    """Guide-purpose mesh leaves ``shape_color`` entry unchanged."""
+def _guide_mesh_stage() -> tuple[Usd.Stage, str]:
     stage = Usd.Stage.CreateInMemory()
     mesh = UsdGeom.Mesh.Define(stage, "/World/GuideMesh")
-    assert mesh.GetPrim().IsValid()
-    purpose_attr = UsdGeom.Imageable(mesh).GetPurposeAttr()
-    assert purpose_attr.IsValid()
-    purpose_attr.Set(UsdGeom.Tokens.guide)
+    UsdGeom.Imageable(mesh).GetPurposeAttr().Set(UsdGeom.Tokens.guide)
+    return stage, "/World/GuideMesh"
+
+
+@pytest.mark.parametrize(
+    "make_stage",
+    [_missing_prim_stage, _guide_mesh_stage, lambda: _make_preview_surface_bound_mesh_stage()],
+    ids=["invalid_prim", "guide_purpose", "neutral_material"],
+)
+def test_replace_newton_builder_shape_colors_leaves_unresolved_shapes_unchanged(make_stage):
+    """A missing prim, a guide-purpose mesh or a bound ``UsdPreviewSurface`` leaves ``shape_color`` unchanged."""
+    stage, path = make_stage()
 
     initial = (0.1, 0.2, 0.3)
-    builder = SimpleNamespace(shape_label=["/World/GuideMesh"], shape_color=[wp.vec3(*initial)])
+    builder = SimpleNamespace(shape_label=[path], shape_color=[wp.vec3(*initial)])
 
     assert _replace_newton_builder_shape_colors_wrapper(builder, stage) == 0
     assert tuple(builder.shape_color[0]) == pytest.approx(initial)
@@ -221,17 +221,6 @@ def test_replace_newton_builder_shape_colors_omnipbr_binding(
     assert _replace_newton_builder_shape_colors_wrapper(builder, stage) == 1
     exp = _reference_linear_to_srgb(_expected_omnipbr_linear_albedo(diffuse_color_constant, diffuse_tint))
     assert tuple(builder.shape_color[0]) == pytest.approx(exp, rel=1e-5)
-
-
-def test_replace_newton_builder_shape_colors_neutral_material():
-    """Bound ``UsdPreviewSurface`` material leaves ``shape_color`` entry unchanged."""
-    stage, mesh_path = _make_preview_surface_bound_mesh_stage()
-
-    initial = (0.1, 0.2, 0.3)
-    builder = SimpleNamespace(shape_label=[mesh_path], shape_color=[wp.vec3(*initial)])
-
-    assert _replace_newton_builder_shape_colors_wrapper(builder, stage) == 0
-    assert tuple(builder.shape_color[0]) == pytest.approx(initial)
 
 
 def test_replace_newton_builder_shape_colors_respects_binding_strength():

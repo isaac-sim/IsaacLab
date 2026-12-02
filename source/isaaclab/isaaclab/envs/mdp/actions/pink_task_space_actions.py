@@ -69,7 +69,6 @@ class PinkInverseKinematicsAction(ActionTerm):
             self.cfg.pink_controlled_joint_names
         )
         self.cfg.controller.joint_names = self._isaaclab_controlled_joint_names
-        self._isaaclab_all_joint_ids = list(range(len(self._asset.data.joint_names)))
         self.cfg.controller.all_joint_names = self._asset.data.joint_names
 
         # Resolve hand joints

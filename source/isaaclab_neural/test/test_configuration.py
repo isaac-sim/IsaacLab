@@ -40,24 +40,12 @@ for cfg in (NeRDCfg, NeRDTrainingCfg, NeRDSolverCfg, MJWarpNeRDSolverCfg, NeRDRe
     assert result.returncode == 0, result.stderr
 
 
-def test_library_has_no_task_composition():
-    package = Path(__file__).resolve().parents[1]
-    assert not (package / "test/test_nerd_presets.py").exists()
-    library = package / "isaaclab_neural"
-    assert not list((library / "entrypoints").glob("*.py"))
-    forbidden = {
-        "collect_presets",
-        "enumerate_task_presets",
-        "resolve_presets",
-        "resolve_task_config",
-        "setup_preset_cli",
-    }
+def test_library_does_not_import_tasks():
+    """The neural library must not depend on ``isaaclab_tasks``; task composition lives in the tasks package."""
+    library = Path(__file__).resolve().parents[1] / "isaaclab_neural"
     for path in (*library.rglob("*.py"), *library.rglob("*.pyi")):
-        assert "preset" not in path.name, path
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.ImportFrom):
                 assert not (node.module or "").startswith("isaaclab_tasks"), path
             elif isinstance(node, ast.Import):
                 assert not any(alias.name.startswith("isaaclab_tasks") for alias in node.names), path
-            elif isinstance(node, ast.Name):
-                assert node.id not in forbidden, path

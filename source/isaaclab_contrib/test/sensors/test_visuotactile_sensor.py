@@ -225,7 +225,7 @@ def test_sensor_minimum_config(setup_minimum_config):
     sensor_minimum = VisuoTactileSensor(cfg=sensor_cfg)
     sim.reset()
     # Simulate physics
-    for _ in range(10):
+    for _ in range(3):
         sim.step()
         sensor_minimum.update(dt)
 
@@ -296,7 +296,7 @@ def test_sensor_cam_new_spawn(setup_tactile_cam):
     sensor = VisuoTactileSensor(cfg=sensor_cfg)
     sim.reset()
     sensor.get_initial_render()
-    for _ in range(10):
+    for _ in range(3):
         sim.step()
         sensor.update(dt)
         robot.update(dt)

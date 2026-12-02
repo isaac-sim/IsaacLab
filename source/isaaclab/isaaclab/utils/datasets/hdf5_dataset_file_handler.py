@@ -111,11 +111,6 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
         self._env_args.update(env_args)
         self._hdf5_data_group.attrs["env_args"] = json.dumps(self._env_args)
 
-    def set_env_name(self, env_name: str):
-        """Set the environment name."""
-        self._raise_if_not_initialized()
-        self.add_env_args({"env_name": env_name})
-
     def get_env_name(self) -> str | None:
         """Get the environment name."""
         self._raise_if_not_initialized()
@@ -128,11 +123,6 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
 
     def get_num_episodes(self) -> int:
         """Get number of episodes in the file."""
-        return self._demo_count
-
-    @property
-    def demo_count(self) -> int:
-        """The number of demos collected so far."""
         return self._demo_count
 
     """

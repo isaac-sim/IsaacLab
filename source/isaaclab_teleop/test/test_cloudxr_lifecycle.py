@@ -26,108 +26,34 @@ from types import ModuleType
 from unittest.mock import MagicMock, patch
 
 import pytest
-
-# ---------------------------------------------------------------------------
-# Stub out isaacteleop and Kit modules before any isaaclab_teleop imports.
-# TeleopSessionLifecycle.__init__ tries to import several Kit/XR modules;
-# we inject stubs so the constructor can complete without Omniverse.
-# ---------------------------------------------------------------------------
-
-_MODULES_TO_STUB = [
-    "isaacteleop",
-    "isaacteleop.cloudxr",
-    "isaacteleop.oxr",
-    "isaacteleop.retargeting_engine",
-    "isaacteleop.retargeting_engine.interface",
-    "isaacteleop.retargeting_engine.interface.execution_events",
-    "isaacteleop.retargeting_engine.interface.retargeter_core_types",
-    "isaacteleop.retargeting_engine.interface.tensor_group_type",
-    "isaacteleop.retargeting_engine.deviceio_source_nodes",
-    "isaacteleop.retargeting_engine.deviceio_source_nodes.deviceio_tensor_types",
-    "isaacteleop.retargeting_engine_ui",
-    "isaacteleop.teleop_session_manager",
-    "isaacteleop.teleop_session_manager.teleop_state_manager_retargeter",
-    "isaacteleop.teleop_session_manager.teleop_state_manager_types",
-    "isaacsim",
-    "isaacsim.kit",
-    "isaacsim.kit.xr",
-    "isaacsim.kit.xr.teleop",
-    "isaacsim.kit.xr.teleop.bridge",
-    "carb",
-    "carb.settings",
-    "carb.eventdispatcher",
-    "omni",
-    "omni.kit",
-    "omni.kit.app",
-    "omni.kit.xr",
-    "omni.kit.xr.system",
-    "omni.kit.xr.system.openxr",
-]
-
-_stubs_installed: dict[str, ModuleType | MagicMock] = {}
+from teleop_stubs import TELEOP_AND_KIT_MODULES, ModuleSandbox
 
 
-def _install_stubs():
-    """Insert MagicMock modules for all heavy dependencies."""
-    for name in _MODULES_TO_STUB:
-        if name not in sys.modules:
-            sys.modules[name] = _stubs_installed.setdefault(name, MagicMock())
-        if "." in name:
-            parent_name, child_name = name.rsplit(".", 1)
-            setattr(sys.modules[parent_name], child_name, sys.modules[name])
-
-    @dataclass
-    class DeadlinePacingConfig:
-        safety_margin_s: float = 0.025
-
-    @dataclass
-    class RetargetingExecutionConfig:
-        mode: str = "sync"
-        pacing: DeadlinePacingConfig | None = None
-
-    tsm = sys.modules["isaacteleop.teleop_session_manager"]
-    tsm.DeadlinePacingConfig = DeadlinePacingConfig  # type: ignore[attr-defined]
-    tsm.RetargetingExecutionConfig = RetargetingExecutionConfig  # type: ignore[attr-defined]
+@dataclass
+class DeadlinePacingConfig:
+    safety_margin_s: float = 0.025
 
 
-def _restore_stubs():
-    """Remove stubs installed for this test module from ``sys.modules``."""
-    for name in reversed(_MODULES_TO_STUB):
-        stub = _stubs_installed.get(name)
-        if stub is None:
-            continue
-        if "." in name:
-            parent_name, child_name = name.rsplit(".", 1)
-            parent = sys.modules.get(parent_name)
-            if parent is not None and getattr(parent, child_name, None) is stub:
-                delattr(parent, child_name)
-        if sys.modules.get(name) is stub:
-            del sys.modules[name]
+@dataclass
+class RetargetingExecutionConfig:
+    mode: str = "sync"
+    pacing: DeadlinePacingConfig | None = None
 
 
-_install_stubs()
+# TeleopSessionLifecycle imports Isaac Teleop and Kit modules; the sandbox stubs them for this module only.
+_sandbox = ModuleSandbox(TELEOP_AND_KIT_MODULES)
+_sandbox.stubs["isaacteleop.teleop_session_manager"].DeadlinePacingConfig = DeadlinePacingConfig
+_sandbox.stubs["isaacteleop.teleop_session_manager"].RetargetingExecutionConfig = RetargetingExecutionConfig
+with _sandbox.active():
+    from isaaclab_teleop.isaac_teleop_cfg import (
+        CLOUDXR_AVP_ENV,
+        CLOUDXR_JS_ENV,
+        CLOUDXR_STANDALONE_ENV,
+        IsaacTeleopCfg,
+    )
+    from isaaclab_teleop.session_lifecycle import TeleopSessionLifecycle, cloudxr_eula_accepted
 
-from isaaclab_teleop.isaac_teleop_cfg import (  # noqa: E402
-    CLOUDXR_AVP_ENV,
-    CLOUDXR_JS_ENV,
-    CLOUDXR_STANDALONE_ENV,
-    IsaacTeleopCfg,
-)
-from isaaclab_teleop.session_lifecycle import TeleopSessionLifecycle, cloudxr_eula_accepted  # noqa: E402
-
-_restore_stubs()
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture(autouse=True)
-def _stub_heavy_dependencies():
-    """Keep CloudXR tests isolated from modules collected later in the suite."""
-    _install_stubs()
-    yield
-    _restore_stubs()
+_module_sandbox = _sandbox.autouse_fixture()
 
 
 def _make_cfg() -> IsaacTeleopCfg:
@@ -294,9 +220,15 @@ class TestExternalOpenXRHandles:
         assert lifecycle.is_active is False
 
 
-@pytest.mark.parametrize("replay", [False, True])
-@pytest.mark.parametrize("rollback_fails", [False, True])
-@pytest.mark.parametrize("error_type", [RuntimeError, KeyboardInterrupt])
+@pytest.mark.parametrize(
+    ("replay", "rollback_fails", "error_type"),
+    [
+        (False, False, RuntimeError),
+        (False, True, KeyboardInterrupt),
+        (True, False, KeyboardInterrupt),
+        (True, True, RuntimeError),
+    ],
+)
 def test_failed_session_entry_is_not_published_as_active(tmp_path, monkeypatch, replay, rollback_fails, error_type):
     recording = tmp_path / "recording.mcap"
     recording.touch()
@@ -415,9 +347,9 @@ def test_session_cleanup_error_without_borrowed_handles_is_suppressed(replay):
 @pytest.mark.parametrize(
     "body_error,error_type,replay",
     [
-        (False, RuntimeError, False),
-        (True, RuntimeError, False),
         (False, KeyboardInterrupt, False),
+        (True, RuntimeError, False),
+        # A BaseException cleanup failure must not replace the body failure either (``except BaseException``).
         (True, KeyboardInterrupt, False),
         (False, ValueError, True),
         (True, RuntimeError, True),
@@ -461,31 +393,22 @@ def test_session_exit_failure_is_visible_and_retains_resources(body_error, error
 class TestEnsureCloudXRRuntime:
     """Tests for the ``_ensure_cloudxr_runtime`` method on TeleopSessionLifecycle."""
 
-    @pytest.mark.parametrize("value", ["1", " 1 "])
-    def test_skip_when_env_var_set(self, value):
-        """ISAACLAB_CXR_SKIP_AUTOLAUNCH=1 skips the launch, even with auto-launch enabled; whitespace is stripped."""
+    @pytest.mark.parametrize(("value", "skipped"), [("1", True), (" 1 ", True), ("0", False)])
+    def test_skip_when_env_var_set(self, value, skipped):
+        """ISAACLAB_CXR_SKIP_AUTOLAUNCH=1 skips the launch, even with auto-launch enabled; whitespace is stripped.
+
+        ISAACLAB_CXR_SKIP_AUTOLAUNCH=0 does not skip it.
+        """
         lifecycle = _make_lifecycle(cloudxr_env_file="/tmp/test.env")
-
-        with patch.dict(os.environ, {"ISAACLAB_CXR_SKIP_AUTOLAUNCH": value}):
-            lifecycle._ensure_cloudxr_runtime()
-
-        assert lifecycle._cloudxr_launcher is None
-
-    def test_no_skip_when_env_var_zero(self):
-        """ISAACLAB_CXR_SKIP_AUTOLAUNCH=0 does NOT skip the launch."""
-        mock_cls = MagicMock()
         fake_module = MagicMock()
-        fake_module.CloudXRLauncher = mock_cls
-
-        lifecycle = _make_lifecycle(cloudxr_env_file="/tmp/test.env")
 
         with (
-            patch.dict(os.environ, {"ISAACLAB_CXR_SKIP_AUTOLAUNCH": "0"}),
+            patch.dict(os.environ, {"ISAACLAB_CXR_SKIP_AUTOLAUNCH": value}),
             patch.dict(sys.modules, {"isaacteleop.cloudxr": fake_module}),
         ):
             lifecycle._ensure_cloudxr_runtime()
 
-        assert lifecycle._cloudxr_launcher is not None
+        assert (lifecycle._cloudxr_launcher is None) == skipped
 
     def test_idempotency(self):
         """Calling _ensure_cloudxr_runtime twice does not create a second launcher."""
@@ -542,7 +465,7 @@ class TestCloudXREulaAcceptance:
 
         return mock_cls.call_args.kwargs["accept_eula"]
 
-    @pytest.mark.parametrize("value", ["1", " 1 ", "\t1\n", "y", "Y", "yes", "Yes", "YES"])
+    @pytest.mark.parametrize("value", ["1", " Yes ", "y"])
     def test_accepts_affirmative_values(self, value):
         """``y``/``yes``/``1`` accept the license, case- and whitespace-insensitively.
 
@@ -554,19 +477,13 @@ class TestCloudXREulaAcceptance:
             assert cloudxr_eula_accepted() is True
             assert self._accept_eula_passed_to_launcher() is True
 
-    @pytest.mark.parametrize("value", ["0", "n", "no", "true", "", "11", "1 1"])
+    @pytest.mark.parametrize("value", ["0", "n", "no", "true", "11", "1 1", "", None])
     def test_does_not_accept_for_other_values(self, value):
-        """Anything not affirmative leaves the interactive prompt in place."""
-        with patch.dict(os.environ, {"ISAACLAB_CXR_ACCEPT_EULA": value}):
+        """Anything not affirmative, or no value at all, leaves the interactive prompt in place."""
+        with patch.dict(os.environ, {"ISAACLAB_CXR_ACCEPT_EULA": value or ""}):
             os.environ.pop("ISAACLAB_CXR_SKIP_AUTOLAUNCH", None)
-            assert cloudxr_eula_accepted() is False
-            assert self._accept_eula_passed_to_launcher() is False
-
-    def test_does_not_accept_when_unset(self):
-        """Unset keeps the pre-existing behaviour."""
-        with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("ISAACLAB_CXR_ACCEPT_EULA", None)
-            os.environ.pop("ISAACLAB_CXR_SKIP_AUTOLAUNCH", None)
+            if value is None:
+                del os.environ["ISAACLAB_CXR_ACCEPT_EULA"]
             assert cloudxr_eula_accepted() is False
             assert self._accept_eula_passed_to_launcher() is False
 

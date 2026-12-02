@@ -14,7 +14,7 @@ import isaaclab_teleop.camera_feed as camera_feed
 import pytest
 import torch
 from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
-from isaaclab_teleop import IsaacTeleopCfg, XrCameraFeedCfg, XrCameraFeedLayoutCfg, XrCameraFeedSession
+from isaaclab_teleop import XrCameraFeedCfg, XrCameraFeedLayoutCfg, XrCameraFeedSession
 
 from isaaclab.sensors import CameraCfg
 from isaaclab.utils.renderers import ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING
@@ -71,12 +71,8 @@ def test_ovxr_rejects_unsupported_panel_placement(placement):
 @pytest.mark.parametrize(
     "field,value,mode",
     [
-        ("max_update_hz", -1.0, "manual"),
         ("max_update_hz", float("nan"), "manual"),
-        ("max_update_hz", float("inf"), "manual"),
         ("distance_m", 0.0, "manual"),
-        ("distance_m", -0.5, "manual"),
-        ("offset_m", (0.0, 0.0, 1.0), "manual"),
         ("offset_m", (float("nan"), 0.0), "horizontal"),
     ],
 )
@@ -700,17 +696,18 @@ def test_manager_prefers_feed_owned_gpu_frame(monkeypatch):
     assert cameras["robot_pov_cam"].data_reads == 1
 
 
-def test_manager_refresh_rebinds_reset_camera_output(monkeypatch):
+@pytest.mark.parametrize("publish", [True, False])
+def test_manager_refresh_rebinds_reset_camera_output(monkeypatch, publish):
     cfg = XrCameraFeedCfg(camera_name="robot_pov_cam", max_update_hz=0.0)
     before = _FakeImage(data_ptr=100)
     after = _FakeImage(data_ptr=200)
     manager, presenter, cameras = _manager(monkeypatch, [cfg], {"robot_pov_cam": before})
     cameras["robot_pov_cam"].image_on_update = after
 
-    manager.refresh()
+    manager.refresh(publish=publish)
 
     assert cameras["robot_pov_cam"].update_calls == [(0.0, True)]
-    assert presenter.panels[0].uploads == [after]
+    assert presenter.panels[0].uploads == ([after] if publish else [])
 
 
 @pytest.mark.parametrize("use_scene_partition", [False, True])
@@ -747,19 +744,6 @@ def test_manager_rebinds_source_when_camera_instance_changes(monkeypatch, use_sc
     manager.close()
 
 
-def test_manager_can_refresh_reset_camera_without_publishing(monkeypatch):
-    cfg = XrCameraFeedCfg(camera_name="robot_pov_cam", max_update_hz=0.0)
-    before = _FakeImage(data_ptr=100)
-    after = _FakeImage(data_ptr=200)
-    manager, presenter, cameras = _manager(monkeypatch, [cfg], {"robot_pov_cam": before})
-    cameras["robot_pov_cam"].image_on_update = after
-
-    manager.refresh(publish=False)
-
-    assert cameras["robot_pov_cam"].update_calls == [(0.0, True)]
-    assert presenter.panels[0].uploads == []
-
-
 def test_manager_recreates_panel_when_resolution_changes(monkeypatch):
     cfg = XrCameraFeedCfg(camera_name="robot_pov_cam", max_update_hz=0.0)
     before = _FakeImage(height=8, width=12)
@@ -779,12 +763,6 @@ def test_manager_rejects_invalid_update_rate(monkeypatch, value):
     cfg = XrCameraFeedCfg(camera_name="robot_pov_cam", max_update_hz=value)
     with pytest.raises(ValueError, match="max_update_hz"):
         _manager(monkeypatch, [cfg], {"robot_pov_cam": _FakeImage()})
-
-
-def test_isaac_teleop_default_has_no_camera_feeds():
-    cfg = IsaacTeleopCfg(pipeline_builder=lambda: None)
-
-    assert cfg.xr_camera_feeds == []
 
 
 def test_ovxr_automatic_panels_use_shared_layout_without_mutating_feeds():

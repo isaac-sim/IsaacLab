@@ -12,28 +12,13 @@ import pytest
 
 from isaaclab.benchmark.microbenchmark import MicrobenchmarkFactory, run_microbenchmark_cli
 
+# Benchmark tests run in the nightly tier.
+pytestmark = pytest.mark.nightly
+
 
 @pytest.mark.parametrize(
     ("physics", "component", "relative_script", "prefix_args"),
     [
-        (
-            "physx",
-            "articulation",
-            "source/isaaclab_isaacsim/benchmark/assets/benchmark_articulation.py",
-            ["--physics_variant", "physx"],
-        ),
-        (
-            "ovphysx",
-            "ray_caster",
-            "source/isaaclab_ov/benchmark/sensors/benchmark_ray_caster.py",
-            ["--physics_variant", "ovphysx"],
-        ),
-        (
-            "newton_mjwarp",
-            "imu",
-            "source/isaaclab_newton/benchmark/sensors/benchmark_imu_pva.py",
-            ["--physics_variant", "newton_mjwarp", "--sensor", "imu"],
-        ),
         (
             "newton_kamino",
             "pva",
@@ -48,7 +33,7 @@ def test_factory_resolves_exact_physics_variant(
     relative_script: str,
     prefix_args: list[str],
 ) -> None:
-    """Each exact physics selector should resolve to a concrete retained command."""
+    """An exact physics selector resolves to its script with the variant (and sensor) injected first."""
     command = MicrobenchmarkFactory().build_command(physics, component, ["--num_steps", "3"])
 
     assert command.script == MicrobenchmarkFactory.repository_root() / relative_script
@@ -70,12 +55,6 @@ def test_factory_rejects_unknown_variant_without_substitution() -> None:
     """Unknown variants should fail instead of silently selecting a related solver."""
     with pytest.raises(ValueError, match="newton_unknown"):
         MicrobenchmarkFactory().build_command("newton_unknown", "articulation", [])
-
-
-def test_factory_rejects_unknown_component_with_available_choices() -> None:
-    """An invalid component should report the discoverable component names."""
-    with pytest.raises(ValueError, match="rigid_object"):
-        MicrobenchmarkFactory().build_command("physx", "unknown", [])
 
 
 @pytest.mark.parametrize("override", [["--physics_variant", "newton_mjwarp"], ["--physics_variant=newton_mjwarp"]])

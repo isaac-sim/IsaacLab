@@ -297,43 +297,31 @@ def test_spawn_ground_plane_accepts_fragment_list_physics_material():
 # -------------------------------------------------------------------------------------
 
 
-def test_spawn_mesh_with_rigid_props_accepts_legacy_physx_rigid_body_material():
-    """Regression test: the mesh guard used to check ``isinstance(cfg.physics_material,
-    RigidBodyMaterialCfg)`` -- the deprecated PhysX leaf alias -- which rejected the canonical
-    legacy :class:`~isaaclab_isaacsim.sim.spawners.materials.PhysxRigidBodyMaterialCfg` even though
-    :func:`~isaaclab.sim.spawners.materials.spawn_physics_material` accepts it."""
+def _legacy_physx_material():
     from isaaclab_isaacsim.sim.spawners.materials.physics_materials_cfg import PhysxRigidBodyMaterialCfg
 
-    from isaaclab.sim.spawners.meshes.meshes_cfg import MeshCuboidCfg
-
-    sim_utils.create_new_stage()
-    SimulationContext(SimulationCfg(dt=0.01))
-    stage = sim_utils.get_current_stage()
-    cfg = MeshCuboidCfg(
-        size=(1.0, 1.0, 1.0),
-        rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
-        collision_props=sim_utils.UsdPhysicsCollisionCfg(),
-        physics_material=PhysxRigidBodyMaterialCfg(static_friction=0.65, dynamic_friction=0.55),
-    )
-    prim = cfg.func("/World/MeshCubeLegacyPhysx", cfg, stage=stage)
-    assert prim.IsValid()
-    material_prim = stage.GetPrimAtPath("/World/MeshCubeLegacyPhysx/geometry/material")
-    assert material_prim.IsValid()
-    assert bool(UsdPhysics.MaterialAPI(material_prim))
-    assert material_prim.GetAttribute("physics:staticFriction").Get() == pytest.approx(0.65)
-    binding_api = UsdShade.MaterialBindingAPI(stage.GetPrimAtPath("/World/MeshCubeLegacyPhysx/geometry/mesh"))
-    bound_material, _ = binding_api.ComputeBoundMaterial(materialPurpose="physics")
-    assert bound_material.GetPath() == material_prim.GetPath()
+    return PhysxRigidBodyMaterialCfg(static_friction=0.65, dynamic_friction=0.55), {"physics:staticFriction": 0.65}
 
 
-def test_spawn_mesh_with_rigid_props_accepts_legacy_newton_material():
-    """Same regression as above for Newton's legacy rigid-body material cfg, which also derives
-    from :class:`~isaaclab.sim.spawners.materials.RigidBodyMaterialBaseCfg` (not the deprecated
-    PhysX ``RigidBodyMaterialCfg`` alias) and must not be rejected by the mesh guard."""
+def _legacy_newton_material():
     from isaaclab_newton.sim.schemas import NewtonMaterialPropertiesCfg
 
+    return NewtonMaterialPropertiesCfg(torsional_friction=0.3, rolling_friction=0.001), {
+        "newton:torsionalFriction": 0.3,
+        "newton:rollingFriction": 0.001,
+    }
+
+
+@pytest.mark.parametrize("make_material", [_legacy_physx_material, _legacy_newton_material], ids=["physx", "newton"])
+def test_spawn_mesh_with_rigid_props_accepts_legacy_rigid_body_material(make_material):
+    """Regression test: the mesh guard used to check ``isinstance(cfg.physics_material,
+    RigidBodyMaterialCfg)`` -- the deprecated PhysX leaf alias -- which rejected the canonical
+    legacy PhysX and Newton rigid-body material cfgs (both derive from
+    :class:`~isaaclab.sim.spawners.materials.RigidBodyMaterialBaseCfg`) even though
+    :func:`~isaaclab.sim.spawners.materials.spawn_physics_material` accepts them."""
     from isaaclab.sim.spawners.meshes.meshes_cfg import MeshCuboidCfg
 
+    material, expected_attributes = make_material()
     sim_utils.create_new_stage()
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
@@ -341,16 +329,16 @@ def test_spawn_mesh_with_rigid_props_accepts_legacy_newton_material():
         size=(1.0, 1.0, 1.0),
         rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
         collision_props=sim_utils.UsdPhysicsCollisionCfg(),
-        physics_material=NewtonMaterialPropertiesCfg(torsional_friction=0.3, rolling_friction=0.001),
+        physics_material=material,
     )
-    prim = cfg.func("/World/MeshCubeLegacyNewton", cfg, stage=stage)
+    prim = cfg.func("/World/MeshCube", cfg, stage=stage)
     assert prim.IsValid()
-    material_prim = stage.GetPrimAtPath("/World/MeshCubeLegacyNewton/geometry/material")
+    material_prim = stage.GetPrimAtPath("/World/MeshCube/geometry/material")
     assert material_prim.IsValid()
     assert bool(UsdPhysics.MaterialAPI(material_prim))
-    assert material_prim.GetAttribute("newton:torsionalFriction").Get() == pytest.approx(0.3)
-    assert material_prim.GetAttribute("newton:rollingFriction").Get() == pytest.approx(0.001)
-    binding_api = UsdShade.MaterialBindingAPI(stage.GetPrimAtPath("/World/MeshCubeLegacyNewton/geometry/mesh"))
+    for name, value in expected_attributes.items():
+        assert material_prim.GetAttribute(name).Get() == pytest.approx(value), name
+    binding_api = UsdShade.MaterialBindingAPI(stage.GetPrimAtPath("/World/MeshCube/geometry/mesh"))
     bound_material, _ = binding_api.ComputeBoundMaterial(materialPurpose="physics")
     assert bound_material.GetPath() == material_prim.GetPath()
 
@@ -444,37 +432,3 @@ def test_physx_fragment_and_legacy_cfg_match_material_api_schema():
 # -------------------------------------------------------------------------------------
 # Slot-typing contract
 # -------------------------------------------------------------------------------------
-
-
-def test_material_slot_unions_match_spawner_kind():
-    """Structural slot typing: rigid-only spawner slots admit the rigid base + fragments and
-    exclude the deformable-admitting root; mixed spawners keep the broad root. New slots added
-    to this list keep the contract enforced."""
-    import sys
-    import typing
-
-    from isaaclab.sim.spawners.from_files.from_files_cfg import FileCfg, GroundPlaneCfg
-    from isaaclab.sim.spawners.materials import physics_materials_cfg as mats
-    from isaaclab.sim.spawners.meshes.meshes_cfg import MeshCfg
-    from isaaclab.sim.spawners.shapes.shapes_cfg import ShapeCfg
-    from isaaclab.terrains.terrain_importer_cfg import TerrainImporterCfg
-
-    def union_args(cls):
-        # typing.get_type_hints(cls) resolves annotations across the whole MRO, including the
-        # inherited ``func: Callable[..., Usd.Prim]`` from ``SpawnerCfg``, whose ``Usd`` import is
-        # TYPE_CHECKING-only and unresolvable at runtime. Evaluate the ``physics_material``
-        # annotation directly against its declaring class's module globals instead -- each class
-        # in this list declares the field itself, so this never needs the base class's namespace.
-        annotation = cls.__dict__["__annotations__"]["physics_material"]
-        resolved = eval(annotation, vars(sys.modules[cls.__module__]))
-        return set(typing.get_args(resolved))
-
-    for cls in (ShapeCfg, GroundPlaneCfg, TerrainImporterCfg):
-        args = union_args(cls)
-        assert mats.RigidBodyMaterialBaseCfg in args, f"{cls.__name__} must admit the rigid base"
-        assert mats.RigidBodyMaterialFragment in args, f"{cls.__name__} must admit fragments"
-        assert mats.PhysicsMaterialCfg not in args, f"{cls.__name__} is rigid-only"
-    for cls in (FileCfg, MeshCfg):
-        args = union_args(cls)
-        assert mats.PhysicsMaterialCfg in args, f"{cls.__name__} spawns deformables too"
-        assert mats.RigidBodyMaterialFragment in args

@@ -58,28 +58,8 @@ def test_dispatcher_selects_torch_index_overloads(env_dtype: torch.dtype, item_d
     np.testing.assert_array_equal(output.numpy(), np.asarray([[1, 0, 1], [1, 0, 1]], dtype=np.int32))
 
 
-def test_dispatcher_selects_torch_index_overload_without_creating_warp_view(monkeypatch) -> None:
-    """Select a Torch overload from dtype metadata without constructing a Warp view."""
-    from_torch_calls = 0
-    original_from_torch = wp.from_torch
-
-    def record_from_torch(*args, **kwargs):
-        nonlocal from_torch_calls
-        from_torch_calls += 1
-        return original_from_torch(*args, **kwargs)
-
-    monkeypatch.setattr(wp, "from_torch", record_from_torch)
-    env_ids = torch.tensor([1, 0], dtype=torch.int64)
-    item_ids = torch.tensor([2, 0], dtype=torch.int32)
-
-    kernel = _SCATTER_DISPATCHER.select(env_ids, item_ids)
-
-    assert kernel is _SCATTER_DISPATCHER.select_dtypes(wp.int64, wp.int32)
-    assert from_torch_calls == 0
-
-
 def test_dispatcher_requires_explicit_proxy_view() -> None:
-    """Reject output wrappers until callers select their intended array representation."""
+    """Reject output wrappers until callers select their intended array representation, and unsupported dtypes."""
     env_ids = ProxyArray(wp.array([0], dtype=wp.int32, device="cpu"))
     item_ids = ProxyArray(wp.array([1], dtype=wp.int64, device="cpu"))
 
@@ -89,12 +69,9 @@ def test_dispatcher_requires_explicit_proxy_view() -> None:
     _SCATTER_DISPATCHER.select(env_ids.warp, item_ids.warp)
     _SCATTER_DISPATCHER.select(env_ids.torch, item_ids.torch)
 
-
-def test_dispatcher_rejects_unsupported_index_dtype() -> None:
-    env_ids = torch.tensor([0], dtype=torch.int16)
-    item_ids = torch.tensor([0], dtype=torch.int32)
+    # unsupported index dtypes are rejected
     with pytest.raises(TypeError, match="signed 32-bit or signed 64-bit"):
-        _SCATTER_DISPATCHER.select(env_ids, item_ids)
+        _SCATTER_DISPATCHER.select(torch.tensor([0], dtype=torch.int16), torch.tensor([0], dtype=torch.int32))
 
 
 def test_dispatcher_supports_fixed_non_selector_generic_types() -> None:

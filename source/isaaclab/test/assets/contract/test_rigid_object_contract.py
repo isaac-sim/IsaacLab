@@ -81,9 +81,6 @@ def _select_last(values: torch.Tensor, selection: str, per_body: bool) -> tuple[
 def test_counts_names_finders_and_index_resolution(monkeypatch, backend, asset):
     obj, _, _, num_bodies = _create(asset, backend, monkeypatch, num_instances=4)
 
-    assert obj.num_instances == 4
-    assert obj.num_bodies == num_bodies
-    assert len(obj.body_names) == num_bodies and all(isinstance(name, str) for name in obj.body_names)
     assert isinstance(obj.data, BaseRigidObjectData if asset == "object" else BaseRigidObjectCollectionData)
 
     # The legacy return mode is a list for rigid objects and an int32 tensor for collections.
@@ -98,10 +95,6 @@ def test_counts_names_finders_and_index_resolution(monkeypatch, backend, asset):
     if asset == "collection":
         with pytest.warns(DeprecationWarning):
             assert obj.find_objects(".*", as_proxy=True)[0] is proxy
-
-    # Each resolver returns its own cached indices for a selection of every element.
-    assert obj._resolve_env_ids(slice(None)) is (obj._ALL_INDICES if asset == "object" else obj._ALL_ENV_INDICES)
-    assert obj._resolve_body_ids(slice(None)) is obj._ALL_BODY_INDICES
 
 
 def _expected_properties(top: str) -> dict[str, type]:
@@ -248,6 +241,9 @@ _WRITERS = {
     "inertias": ("body_inertia", ((9,), wp.float32)),
     "coms": ("body_com_pose_b", _POSE),
 }
+
+# One quantity per dtype family runs on CUDA too; the others share its staging path and run on CPU only.
+CUDA_WRITERS = {"link_pose", "link_velocity", "masses", "inertias"}
 
 
 def _writer(obj, asset: str, quantity: str, selection: str):

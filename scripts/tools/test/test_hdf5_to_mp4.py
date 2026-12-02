@@ -3,200 +3,97 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Test cases for HDF5 to MP4 conversion script."""
+"""Tests for the HDF5 to MP4 conversion script."""
 
-import os
-import tempfile
+import sys
 
 import cv2
 import h5py
 import numpy as np
 import pytest
 
-from scripts.tools.hdf5_to_mp4 import get_num_demos, main, write_demo_to_mp4
+from scripts.tools.hdf5_to_mp4 import main, write_demo_to_mp4
+
+_HEIGHT, _WIDTH = 12, 20
 
 
-@pytest.fixture(scope="class")
-def temp_hdf5_file():
-    """Create temporary HDF5 file with test data."""
-    temp_file = tempfile.NamedTemporaryFile(suffix=".h5", delete=False)  # noqa: SIM115
-    with h5py.File(temp_file.name, "w") as h5f:
-        # Create test data structure
-        for demo_id in range(2):  # Create 2 demos
-            demo_group = h5f.create_group(f"data/demo_{demo_id}/obs")
-
-            # Create RGB frames (2 frames per demo)
-            rgb_data = np.random.randint(0, 255, (2, 704, 1280, 3), dtype=np.uint8)
-            demo_group.create_dataset("table_cam", data=rgb_data)
-
-            # Create RGB frames stored as floats in [0, 1]
-            checkerboard = (np.indices((16, 16)).sum(axis=0) % 2).astype(np.float32)
-            rgb_float_data = np.stack([checkerboard, 1.0 - checkerboard], axis=0)
-            rgb_float_data = np.repeat(rgb_float_data[..., None], 3, axis=-1)
-            demo_group.create_dataset("table_cam_float", data=rgb_float_data)
-
-            # Create segmentation frames
-            seg_data = np.random.randint(0, 255, (2, 704, 1280, 4), dtype=np.uint8)
-            demo_group.create_dataset("table_cam_segmentation", data=seg_data)
-
-            # Create normal maps
-            normals_data = np.random.rand(2, 704, 1280, 3).astype(np.float32)
-            demo_group.create_dataset("table_cam_normals", data=normals_data)
-
-            # Create depth maps
-            depth_data = np.random.rand(2, 704, 1280, 1).astype(np.float32)
-            demo_group.create_dataset("table_cam_depth", data=depth_data)
-
-    yield temp_file.name
-    # Cleanup
-    os.remove(temp_file.name)
+@pytest.fixture(scope="module")
+def hdf5_file(tmp_path_factory):
+    """Two demos of two tiny frames for every supported camera modality."""
+    path = tmp_path_factory.mktemp("hdf5") / "demos.h5"
+    rng = np.random.default_rng(0)
+    checkerboard = (np.indices((16, 16)).sum(axis=0) % 2).astype(np.float32)
+    float_rgb = np.repeat(np.stack([checkerboard, 1.0 - checkerboard])[..., None], 3, axis=-1)
+    with h5py.File(path, "w") as h5f:
+        for demo_id in range(2):
+            obs = h5f.create_group(f"data/demo_{demo_id}/obs")
+            obs.create_dataset("table_cam", data=rng.integers(0, 255, (2, 16, 16, 3), dtype=np.uint8))
+            obs.create_dataset("table_cam_float", data=float_rgb)
+            obs.create_dataset("table_cam_segmentation", data=rng.integers(0, 255, (2, 16, 16, 4), dtype=np.uint8))
+            obs.create_dataset("table_cam_normals", data=rng.random((2, 16, 16, 3), dtype=np.float32))
+            obs.create_dataset("table_cam_depth", data=rng.random((2, 16, 16, 1), dtype=np.float32))
+    return str(path)
 
 
-@pytest.fixture
-def temp_output_dir():
-    """Create temporary output directory."""
-    temp_dir = tempfile.mkdtemp()  # noqa: SIM115
-    yield temp_dir
-    # Cleanup
-    for file in os.listdir(temp_dir):
-        os.remove(os.path.join(temp_dir, file))
-    os.rmdir(temp_dir)
+def _decode(path) -> np.ndarray:
+    video = cv2.VideoCapture(str(path))
+    frames = []
+    while True:
+        success, frame = video.read()
+        if not success:
+            break
+        frames.append(frame)
+    video.release()
+    return np.stack(frames)
 
 
-class TestHDF5ToMP4:
-    """Test cases for HDF5 to MP4 conversion functionality."""
+@pytest.mark.parametrize(
+    "input_key",
+    [
+        "table_cam_float",
+        "table_cam_segmentation",
+        "table_cam_normals",
+        "table_cam_shaded_segmentation",
+        "table_cam_depth",
+    ],
+)
+def test_write_demo_to_mp4_encodes_every_frame_at_the_requested_size(hdf5_file, tmp_path, input_key):
+    """Each modality, including the shaded-segmentation key remap, encodes every frame resized to the video size."""
+    write_demo_to_mp4(hdf5_file, 0, "data/demo_0/obs", input_key, str(tmp_path), _HEIGHT, _WIDTH)
 
-    def test_get_num_demos(self, temp_hdf5_file):
-        """Test the get_num_demos function."""
-        num_demos = get_num_demos(temp_hdf5_file)
-        assert num_demos == 2
+    frames = _decode(tmp_path / f"demo_0_{input_key}.mp4")
+    assert frames.shape[:3] == (2, _HEIGHT, _WIDTH)
+    if input_key == "table_cam_float":
+        # float frames in [0, 1] must be scaled to uint8, not truncated to black
+        assert 60.0 < frames.mean() < 195.0
 
-    def test_write_demo_to_mp4_rgb(self, temp_hdf5_file, temp_output_dir):
-        """Test writing RGB frames to MP4."""
-        write_demo_to_mp4(temp_hdf5_file, 0, "data/demo_0/obs", "table_cam", temp_output_dir, 704, 1280)
 
-        output_file = os.path.join(temp_output_dir, "demo_0_table_cam.mp4")
-        assert os.path.exists(output_file)
-        assert os.path.getsize(output_file) > 0
-
-    def test_write_demo_to_mp4_float_rgb(self, temp_hdf5_file, temp_output_dir):
-        """Test writing float RGB frames to MP4."""
-        write_demo_to_mp4(temp_hdf5_file, 0, "data/demo_0/obs", "table_cam_float", temp_output_dir, 12, 20)
-
-        output_file = os.path.join(temp_output_dir, "demo_0_table_cam_float.mp4")
-        assert os.path.exists(output_file)
-        assert os.path.getsize(output_file) > 0
-
-        video = cv2.VideoCapture(output_file)
-        decoded_frames = []
-        while True:
-            success, frame = video.read()
-            if not success:
-                break
-            decoded_frames.append(frame)
-        video.release()
-
-        assert len(decoded_frames) == 2
-        decoded_frames = np.stack(decoded_frames)
-        assert decoded_frames.shape[1:3] == (12, 20)
-        assert 60.0 < decoded_frames.mean() < 195.0
-
-    def test_write_demo_to_mp4_segmentation(self, temp_hdf5_file, temp_output_dir):
-        """Test writing segmentation frames to MP4."""
-        write_demo_to_mp4(temp_hdf5_file, 0, "data/demo_0/obs", "table_cam_segmentation", temp_output_dir, 704, 1280)
-
-        output_file = os.path.join(temp_output_dir, "demo_0_table_cam_segmentation.mp4")
-        assert os.path.exists(output_file)
-        assert os.path.getsize(output_file) > 0
-
-    def test_write_demo_to_mp4_normals(self, temp_hdf5_file, temp_output_dir):
-        """Test writing normal maps to MP4."""
-        write_demo_to_mp4(temp_hdf5_file, 0, "data/demo_0/obs", "table_cam_normals", temp_output_dir, 704, 1280)
-
-        output_file = os.path.join(temp_output_dir, "demo_0_table_cam_normals.mp4")
-        assert os.path.exists(output_file)
-        assert os.path.getsize(output_file) > 0
-
-    def test_write_demo_to_mp4_shaded_segmentation(self, temp_hdf5_file, temp_output_dir):
-        """Test writing shaded_segmentation frames to MP4."""
-        write_demo_to_mp4(
-            temp_hdf5_file,
-            0,
-            "data/demo_0/obs",
-            "table_cam_shaded_segmentation",
-            temp_output_dir,
-            704,
-            1280,
-        )
-
-        output_file = os.path.join(temp_output_dir, "demo_0_table_cam_shaded_segmentation.mp4")
-        assert os.path.exists(output_file)
-        assert os.path.getsize(output_file) > 0
-
-    def test_write_demo_to_mp4_depth(self, temp_hdf5_file, temp_output_dir):
-        """Test writing depth maps to MP4."""
-        write_demo_to_mp4(temp_hdf5_file, 0, "data/demo_0/obs", "table_cam_depth", temp_output_dir, 704, 1280)
-
-        output_file = os.path.join(temp_output_dir, "demo_0_table_cam_depth.mp4")
-        assert os.path.exists(output_file)
-        assert os.path.getsize(output_file) > 0
-
-    def test_write_demo_to_mp4_invalid_demo(self, temp_hdf5_file, temp_output_dir):
-        """Test writing with invalid demo ID."""
-        with pytest.raises(KeyError):
-            write_demo_to_mp4(
-                temp_hdf5_file,
-                999,  # Invalid demo ID
-                "data/demo_999/obs",
-                "table_cam",
-                temp_output_dir,
-                704,
-                1280,
-            )
-
-    def test_write_demo_to_mp4_invalid_key(self, temp_hdf5_file, temp_output_dir):
-        """Test writing with invalid input key."""
-        with pytest.raises(KeyError):
-            write_demo_to_mp4(temp_hdf5_file, 0, "data/demo_0/obs", "invalid_key", temp_output_dir, 704, 1280)
-
-    def test_main_function(self, temp_hdf5_file, temp_output_dir):
-        """Test the main function."""
-        # Mock command line arguments
-        import sys
-
-        original_argv = sys.argv
-        sys.argv = [
+def test_main_writes_one_video_per_demo_and_key(hdf5_file, tmp_path, monkeypatch):
+    """main() converts every demo in the file for every requested key."""
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
             "hdf5_to_mp4.py",
             "--input_file",
-            temp_hdf5_file,
+            hdf5_file,
             "--output_dir",
-            temp_output_dir,
+            str(tmp_path),
             "--input_keys",
             "table_cam",
             "table_cam_segmentation",
             "--video_height",
-            "704",
+            str(_HEIGHT),
             "--video_width",
-            "1280",
-            "--framerate",
-            "30",
-        ]
+            str(_WIDTH),
+        ],
+    )
 
-        try:
-            main()
+    main()
 
-            # Check if output files were created
-            expected_files = [
-                "demo_0_table_cam.mp4",
-                "demo_0_table_cam_segmentation.mp4",
-                "demo_1_table_cam.mp4",
-                "demo_1_table_cam_segmentation.mp4",
-            ]
-
-            for file in expected_files:
-                output_file = os.path.join(temp_output_dir, file)
-                assert os.path.exists(output_file)
-                assert os.path.getsize(output_file) > 0
-        finally:
-            # Restore original argv
-            sys.argv = original_argv
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "demo_0_table_cam.mp4",
+        "demo_0_table_cam_segmentation.mp4",
+        "demo_1_table_cam.mp4",
+        "demo_1_table_cam_segmentation.mp4",
+    ]

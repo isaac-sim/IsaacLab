@@ -13,6 +13,8 @@ every backend, so passing here also covers kitless backends (e.g. Newton) where
 
 import math
 
+import pytest
+
 from pxr import Gf, Usd, UsdGeom, UsdPhysics
 
 from isaaclab.sim.schemas.schemas import create_world_fixed_joint
@@ -36,6 +38,7 @@ def _find_fixed_joint(stage: Usd.Stage) -> UsdPhysics.FixedJoint | None:
     return None
 
 
+@pytest.mark.pr
 def test_create_world_fixed_joint_authors_world_anchored_joint():
     """Authoring must materialize a ``UsdPhysics.FixedJoint`` anchored to the world.
 

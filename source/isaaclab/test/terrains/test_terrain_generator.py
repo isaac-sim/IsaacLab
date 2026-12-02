@@ -37,6 +37,14 @@ from isaaclab.utils.seed import configure_seed
 pytestmark = pytest.mark.integration
 
 
+def _small_rough_cfg() -> TerrainGeneratorCfg:
+    """:obj:`ROUGH_TERRAINS_CFG` on a 2x3 grid: the seeding, caching, and flat-patch contracts do not depend on size."""
+    cfg = ROUGH_TERRAINS_CFG.copy()
+    cfg.num_rows = 2
+    cfg.num_cols = 3
+    return cfg
+
+
 @pytest.fixture
 def output_dir():
     """Create directory to dump results."""
@@ -84,6 +92,7 @@ def test_generation_star_terrain():
     assert terrain_generator.terrain_origins.shape == (cfg.num_rows, cfg.num_cols, 3)
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize(
     "make_object, object_kwargs",
     [
@@ -104,6 +113,7 @@ def test_object_max_yx_angle_units(make_object, object_kwargs):
     np.testing.assert_allclose(mesh_rad.vertices, mesh_deg.vertices, atol=1e-6)
 
 
+@pytest.mark.pr
 def test_repeated_objects_default_object_type():
     """The default resolvable ``object_type`` of the repeated-object configs is called, not looked up by name."""
     object_cfg = MeshRepeatedBoxesTerrainCfg.ObjectCfg(num_objects=3, height=0.2, size=(0.3, 0.3))
@@ -117,6 +127,7 @@ def test_repeated_objects_default_object_type():
     assert origin.shape == (3,)
 
 
+@pytest.mark.pr
 def test_mesh_file_terrain(tmp_path):
     """A mesh file is centered on the sub-terrain with its height kept and the origin on its top surface."""
     mesh_path = tmp_path / "terrain.obj"
@@ -131,7 +142,8 @@ def test_mesh_file_terrain(tmp_path):
     np.testing.assert_allclose(origin, [2.0, 3.0, 0.55], atol=1e-6)
 
 
-@pytest.mark.parametrize("platform_width,border_width", [(0.5, 0.0), (1.0, 0.0), (1.5, 0.2)])
+@pytest.mark.pr
+@pytest.mark.parametrize("platform_width,border_width", [(0.5, 0.0), (1.5, 0.2)])
 def test_inverted_pyramid_origin_matches_platform(platform_width: float, border_width: float):
     cfg = HfInvertedPyramidSlopedTerrainCfg(
         size=(8.0, 8.0),
@@ -151,6 +163,7 @@ def test_inverted_pyramid_origin_matches_platform(platform_width: float, border_
     assert origin[2] == pytest.approx(center_vertices[0, 2])
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize(
     "cfg_class, cfg_kwargs",
     [
@@ -178,6 +191,7 @@ def test_height_field_terrain_spans_size_with_border(cfg_class, cfg_kwargs):
     np.testing.assert_allclose(meshes[0].bounds[:, :2], [[0.0, 0.0], [10.0, 10.0]], atol=1e-6)
 
 
+@pytest.mark.pr
 def test_random_uniform_terrain_samples_every_pixel_with_border():
     """Without a downsampled scale, random uniform terrain samples every pixel and keeps heights on noise steps."""
     # The 0.4 m border hands the generator 91 * 0.1 m; resampling one sample short would interpolate between steps.
@@ -189,6 +203,7 @@ def test_random_uniform_terrain_samples_every_pixel_with_border():
     np.testing.assert_allclose(np.unique(meshes[0].vertices[:, 2].round(6)), [0.0, 0.02, 0.04, 0.06, 0.08, 0.1])
 
 
+@pytest.mark.pr
 def test_height_field_generator_without_origin_raises_type_error():
     """A height-field generator that returns no origin raises a TypeError and leaves the terrain size unchanged."""
 
@@ -206,6 +221,7 @@ def test_height_field_generator_without_origin_raises_type_error():
     assert cfg.size == (2.0, 2.0)
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize("size, border_width", [(4.6, 0.3), (4.67, 0.37)])
 def test_height_field_terrain_keeps_size_and_border_width(size, border_width):
     """The terrain and its flat border span every whole pixel of the configured size and border width."""
@@ -222,6 +238,7 @@ def test_height_field_terrain_keeps_size_and_border_width(size, border_width):
     assert center_row[np.isclose(center_row[:, 2], 0.0), 0].max() == pytest.approx(0.3, abs=1e-6)
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize("step_width, step_height", [(0.3, 0.145), (0.37, 0.148)])
 def test_inverted_pyramid_stairs_keep_step_width_and_height(step_width, step_height):
     """Inverted stairs drop by the step height every step width, each truncated to whole steps of its scale."""
@@ -246,6 +263,7 @@ def test_inverted_pyramid_stairs_keep_step_width_and_height(step_width, step_hei
     np.testing.assert_allclose(center_row[drops, 2] - center_row[drops - 1, 2], -0.145, atol=1e-6)
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize("parent_slope_threshold", [0.75, None])
 def test_height_field_sub_terrains_keep_individual_settings(parent_slope_threshold):
     """Children retain numeric settings and inherit parent values only for None fields."""
@@ -305,7 +323,7 @@ def test_generation_reproducibility(use_global_seed):
     configure_seed(seed)
 
     # create terrain generator
-    cfg = ROUGH_TERRAINS_CFG.copy()
+    cfg = _small_rough_cfg()
     cfg.use_cache = False
     cfg.seed = seed if use_global_seed else None
     terrain_generator = TerrainGenerator(cfg=cfg)
@@ -337,7 +355,7 @@ def test_generation_cache(output_dir, curriculum):
     when the terrain generator is created again.
     """
     # create terrain generator with cache enabled
-    cfg: TerrainGeneratorCfg = ROUGH_TERRAINS_CFG.copy()
+    cfg = _small_rough_cfg()
     cfg.use_cache = True
     cfg.seed = 0
     cfg.cache_dir = output_dir
@@ -379,7 +397,7 @@ def test_generation_cache(output_dir, curriculum):
 def test_terrain_flat_patches():
     """Test the terrain size and the flat patches generation."""
     # create terrain generator
-    cfg = ROUGH_TERRAINS_CFG.copy()
+    cfg = _small_rough_cfg()
     # add flat patch configuration
     for _, sub_terrain_cfg in cfg.sub_terrains.items():
         sub_terrain_cfg.flat_patch_sampling = {

@@ -219,9 +219,10 @@ def test_apply_joint_drive_properties_skips_tendon_child_joint():
     assert not joint.GetAttribute("physxJoint:maxJointVelocity").HasAuthoredValue()
 
 
-def test_apply_joint_drive_properties_skips_joint_via_registered_predicate(monkeypatch):
+@pytest.mark.parametrize("skip", [True, False])
+def test_apply_joint_drive_properties_skips_joint_via_registered_predicate(monkeypatch, skip):
     """Core delegates joint exclusion to backend-registered predicates: one returning True skips the
-    joint, with no backend-specific schema knowledge in core.
+    joint, with no backend-specific schema knowledge in core; an empty registry skips nothing.
 
     monkeypatch clears the module-global predicate list (other tests register the PhysX detector
     session-wide) and restores it afterwards, keeping this isolated.
@@ -229,28 +230,15 @@ def test_apply_joint_drive_properties_skips_joint_via_registered_predicate(monke
     from isaaclab.sim.schemas import UsdPhysicsDriveCfg, apply_joint_drive_properties, backend_hooks
 
     monkeypatch.setattr(backend_hooks, "_JOINT_DRIVE_SKIP_PREDICATES", [])
-    backend_hooks.register_joint_drive_skip_predicate(lambda prim: True)  # exclude every joint
+    if skip:
+        backend_hooks.register_joint_drive_skip_predicate(lambda prim: True)  # exclude every joint
 
     sim_utils.create_new_stage()
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     joint = _make_revolute_joint(stage)
     apply_joint_drive_properties("/World/Articulation(/.*)?", [UsdPhysicsDriveCfg(stiffness=10.0)], stage)
-    assert not bool(UsdPhysics.DriveAPI(joint, "angular"))
-
-
-def test_apply_joint_drive_properties_authors_when_no_skip_predicate(monkeypatch):
-    """Empty predicate registry (the default) skips nothing -- the writer authors on the joint."""
-    from isaaclab.sim.schemas import UsdPhysicsDriveCfg, apply_joint_drive_properties, backend_hooks
-
-    monkeypatch.setattr(backend_hooks, "_JOINT_DRIVE_SKIP_PREDICATES", [])
-
-    sim_utils.create_new_stage()
-    SimulationContext(SimulationCfg(dt=0.01))
-    stage = sim_utils.get_current_stage()
-    joint = _make_revolute_joint(stage)
-    apply_joint_drive_properties("/World/Articulation(/.*)?", [UsdPhysicsDriveCfg(stiffness=10.0)], stage)
-    assert bool(UsdPhysics.DriveAPI(joint, "angular"))
+    assert bool(UsdPhysics.DriveAPI(joint, "angular")) is not skip
 
 
 def test_apply_joint_drive_properties_ensure_drives_exist_seeds_stiffness():

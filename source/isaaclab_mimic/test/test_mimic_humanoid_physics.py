@@ -30,15 +30,16 @@ def _construct(monkeypatch, task, cfg, inspect=lambda cfg: None):
         gym.make(task, cfg=deepcopy(cfg))
 
 
+# Each physics selector once; tasks rotate across the rows (WaistEnabled shares the GR1T2 environment class).
 @pytest.mark.parametrize(
-    "task",
+    "task, physics",
     [
-        "Isaac-PickPlace-GR1T2-Abs-Mimic-v0",
-        "Isaac-PickPlace-GR1T2-WaistEnabled-Abs-Mimic-v0",
-        "Isaac-Locomanipulation-G1-Abs-Mimic-v0",
+        ("Isaac-PickPlace-GR1T2-Abs-Mimic-v0", None),
+        ("Isaac-Locomanipulation-G1-Abs-Mimic-v0", "isaacsim_physx"),
+        ("Isaac-PickPlace-GR1T2-WaistEnabled-Abs-Mimic-v0", "ovphysx"),
+        ("Isaac-Locomanipulation-G1-Abs-Mimic-v0", "newton_mjwarp"),
     ],
 )
-@pytest.mark.parametrize("physics", [None, "isaacsim_physx", "ovphysx", "newton_mjwarp"])
 def test_humanoid_mimic_construction_prepares_only_standalone_backends(monkeypatch, task, physics):
     """Mimic tasks offer the teleoperation task's physics selectors and prepare a standalone backend."""
     from isaaclab_isaacsim.physics import PhysxCfg
@@ -64,16 +65,14 @@ def test_humanoid_mimic_construction_prepares_only_standalone_backends(monkeypat
     _construct(monkeypatch, task, cfg, inspect)
 
 
-@pytest.mark.parametrize(
-    "task", ["Isaac-NutPour-GR1T2-Pink-IK-Abs-Mimic-v0", "Isaac-ExhaustPipe-GR1T2-Pink-IK-Abs-Mimic-v0"]
-)
-def test_gr1t2_mimic_environment_constructs_tasks_without_backend_preparation(monkeypatch, task):
+def test_gr1t2_mimic_environment_constructs_tasks_without_backend_preparation(monkeypatch):
     """Tasks that share the GR1T2 Mimic environment but declare no backend preparation construct unchanged."""
     import isaaclab_mimic.envs  # noqa: F401 -- registers the Mimic task IDs
 
     import isaaclab_tasks  # noqa: F401
     from isaaclab_tasks.utils import parse_env_cfg
 
+    task = "Isaac-NutPour-GR1T2-Pink-IK-Abs-Mimic-v0"
     cfg = parse_env_cfg(task, device="cpu", num_envs=1)
     assert not hasattr(cfg, "backend_preparation")
     _construct(monkeypatch, task, cfg)

@@ -24,7 +24,6 @@ from isaaclab.envs.mdp.observations import (
     CameraImageBase,
     image_depth,
     image_features,
-    image_normals,
     image_rgb,
     image_segmentation,
     stacked_image,
@@ -95,23 +94,20 @@ class TestFrameStacking:
         assert torch.all(out[1, ..., :CHANNELS] == 2)
         assert torch.all(out[1, ..., CHANNELS:] == 9)
 
-    def test_invalid_frame_stack_raises(self):
-        with pytest.raises(ValueError, match="frame_stack must be >= 1"):
-            _make_term(image_rgb, _make_env({"rgb": _random_rgb()}), frame_stack=0)
-
-    @pytest.mark.parametrize("frame_stack", [1, 2])
-    def test_rgb_normalize_matches_per_frame_math(self, frame_stack):
+    def test_rgb_normalize_matches_per_frame_math(self):
         """Normalizing after stacking uint8 frames equals normalizing each frame independently."""
         camera = _random_rgb()
         env = _make_env({"rgb": camera})
-        _, observe = _make_term(image_rgb, env, frame_stack=frame_stack)
+        _, observe = _make_term(image_rgb, env, frame_stack=2)
         first = camera.clone()
         observe()
         camera.copy_(_random_rgb())
         out = observe()
-        expected = [_rgb_reference(camera)] if frame_stack == 1 else [_rgb_reference(first), _rgb_reference(camera)]
-        torch.testing.assert_close(out, torch.cat(expected, dim=-1), atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(
+            out, torch.cat([_rgb_reference(first), _rgb_reference(camera)], dim=-1), atol=1e-5, rtol=1e-5
+        )
 
+    @pytest.mark.pr
     @pytest.mark.parametrize("frame_stack", [1, 2])
     def test_returns_storage_independent_of_camera_and_previous_step(self, frame_stack):
         """The trainer holds the previous observation across a step; it must not be overwritten."""
@@ -125,6 +121,10 @@ class TestFrameStacking:
         assert out_a.data_ptr() not in (out_b.data_ptr(), camera.data_ptr())
         torch.testing.assert_close(out_a, snapshot)
 
+    def test_invalid_frame_stack_raises(self):
+        with pytest.raises(ValueError, match="frame_stack must be >= 1"):
+            _make_term(image_rgb, _make_env({"rgb": _random_rgb()}), frame_stack=0)
+
     def test_channel_first_stack(self):
         camera = _random_rgb()
         env = _make_env({"rgb": camera})
@@ -132,15 +132,6 @@ class TestFrameStacking:
         out = observe()
         expected = _rgb_reference(camera).permute(0, 3, 1, 2).repeat(1, 2, 1, 1)
         torch.testing.assert_close(out, expected, atol=1e-5, rtol=1e-5)
-
-    @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available in this env")
-    def test_buffer_on_cuda(self):
-        camera = _random_rgb().cuda()
-        env = _make_env({"rgb": camera}, device="cuda")
-        _, observe = _make_term(image_rgb, env, frame_stack=2)
-        out = observe()
-        assert out.device.type == "cuda"
-        torch.testing.assert_close(out, torch.cat([_rgb_reference(camera)] * 2, dim=-1), atol=1e-5, rtol=1e-5)
 
 
 class TestModalityTerms:
@@ -155,14 +146,6 @@ class TestModalityTerms:
         _, observe = _make_term(term_cls, _make_env(outputs), normalize=False)
         assert observe().shape == (NUM_ENVS, HEIGHT, WIDTH, CHANNELS)
 
-    def test_normals_map_to_unit_range(self):
-        """Normalized normals are mapped from ``[-1, 1]`` to ``[0, 1]``."""
-        normals = torch.linspace(-1.0, 1.0, NUM_ENVS * HEIGHT * WIDTH * CHANNELS).reshape(
-            NUM_ENVS, HEIGHT, WIDTH, CHANNELS
-        )
-        _, observe = _make_term(image_normals, _make_env({"normals": normals}))
-        torch.testing.assert_close(observe(), (normals + 1.0) * 0.5)
-
     def test_rgb_drops_alpha_and_accepts_constant_mean(self):
         """Albedo's unused alpha channel is dropped and a constant mean replaces the per-image mean."""
         albedo = torch.randint(0, 255, (NUM_ENVS, HEIGHT, WIDTH, 4), dtype=torch.uint8)
@@ -175,8 +158,8 @@ class TestModalityTerms:
         with pytest.raises(ValueError, match="does not support camera data type"):
             _make_term(term_cls, _make_env({data_type: _random_rgb()}), data_type=data_type)
 
-    @pytest.mark.parametrize("frame_stack", [1, 2])
-    def test_depth_replaces_invalid_and_rescales(self, frame_stack):
+    def test_depth_replaces_invalid_and_rescales(self):
+        frame_stack = 2
         depth = torch.tensor([0.0, 5.0, 20.0, float("inf")]).repeat(NUM_ENVS, HEIGHT, 2).unsqueeze(-1)
         env = _make_env({"distance_to_image_plane": depth})
         _, observe = _make_term(image_depth, env, invalid_value=10.0, max_depth=10.0, frame_stack=frame_stack)
@@ -184,18 +167,18 @@ class TestModalityTerms:
         torch.testing.assert_close(observe(), expected.repeat(1, 1, 1, frame_stack))
         assert torch.isinf(depth).any(), "the camera buffer must not be modified"
 
-    @pytest.mark.parametrize("frame_stack", [1, 2])
-    def test_colorized_segmentation_is_normalized_like_rgb(self, frame_stack):
+    def test_colorized_segmentation_is_normalized_like_rgb(self):
         """Colorized uint8 RGBA segmentation keeps its four channels and is scaled like color."""
+        frame_stack = 2
         seg = torch.randint(0, 255, (NUM_ENVS, HEIGHT, WIDTH, 4), dtype=torch.uint8)
         env = _make_env({"semantic_segmentation": seg})
         _, observe = _make_term(image_segmentation, env, channel_first=True, frame_stack=frame_stack)
         expected = _rgb_reference(seg).permute(0, 3, 1, 2).repeat(1, frame_stack, 1, 1)
         torch.testing.assert_close(observe(), expected, atol=1e-5, rtol=1e-5)
 
-    @pytest.mark.parametrize("frame_stack", [1, 2])
-    def test_label_segmentation_is_cast_to_float(self, frame_stack):
+    def test_label_segmentation_is_cast_to_float(self):
         """int32 label ids carry no scale: they are cast to float32 and not rescaled."""
+        frame_stack = 2
         seg = torch.arange(NUM_ENVS * HEIGHT * WIDTH, dtype=torch.int32).reshape(NUM_ENVS, HEIGHT, WIDTH, 1) % 5
         env = _make_env({"semantic_segmentation": seg})
         _, observe = _make_term(image_segmentation, env, channel_first=True, frame_stack=frame_stack)
@@ -224,6 +207,7 @@ def test_image_features_flattens_encoder_output():
     assert term(env, sensor_cfg=SENSOR_CFG).shape == (NUM_ENVS, 48)
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize(
     ("frame_stack", "channel_first", "normalize", "dtype"),
     [

@@ -33,15 +33,9 @@ def test_reserved_colors():
     assert random_color_from_id(UNLABELLED_ID) == (0, 0, 0, 255)
     assert pack_rgba(random_color_from_id(BACKGROUND_ID)) == 0
     assert pack_rgba(random_color_from_id(UNLABELLED_ID)) == 0xFF000000
-
-
-def test_pack_rgba_is_little_endian():
+    # Packing is little-endian RGBA and round-trips.
     assert pack_rgba((1, 2, 3, 4)) == 1 | (2 << 8) | (3 << 16) | (4 << 24)
-
-
-def test_unpack_rgba_is_inverse_of_pack():
-    for color in [(0, 0, 0, 0), (255, 255, 255, 255), (1, 2, 3, 4), (0, 0, 0, 255)]:
-        assert unpack_rgba(pack_rgba(color)) == color
+    assert unpack_rgba(pack_rgba((1, 2, 3, 4))) == (1, 2, 3, 4)
 
 
 @pytest.mark.parametrize("device", ["cpu"])

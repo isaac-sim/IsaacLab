@@ -5,11 +5,6 @@
 
 """Tests to verify IMU sensor functionality using Newton physics."""
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
 import pytest
 import torch
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
@@ -60,58 +55,11 @@ def sim():
     )
     with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
         sim._app_control_on_stop_handle = None
-        sim.set_camera_view(eye=(5.0, 5.0, 5.0), target=(0.0, 0.0, 0.0))
         yield sim
 
 
-def test_at_rest_measures_gravity_and_zero_angular_velocity(sim):
-    """A settled IMU measures gravity (~9.81 m/s^2 upward) and near-zero angular velocity.
-
-    While the cube still falls, the accelerometer reads near zero (proper, not coordinate, acceleration).
-    """
-    scene_cfg = ImuTestSceneCfg(num_envs=2)
-    scene = InteractiveScene(scene_cfg)
-    sim.reset()
-
-    imu: Imu = scene["imu"]
-    assert imu.num_instances == 2
-
-    # The cube falls from z=1.0 and lands after ~86 steps; 10 steps are still in freefall.
-    for _ in range(10):
-        sim.step()
-        scene.update(sim.get_physics_dt())
-
-    # In freefall, gravity and inertial acceleration cancel.
-    acc_magnitude = torch.norm(imu.data.lin_acc_b.torch, dim=-1)
-    torch.testing.assert_close(acc_magnitude, torch.zeros_like(acc_magnitude), atol=0.5, rtol=0.0)
-
-    # Step enough for the cube to settle on the ground
-    for _ in range(490):
-        sim.step()
-        scene.update(sim.get_physics_dt())
-
-    lin_acc = imu.data.lin_acc_b.torch
-    ang_vel = imu.data.ang_vel_b.torch
-
-    # At rest, accelerometer should read ~9.81 in the up direction (Z body frame)
-    torch.testing.assert_close(
-        lin_acc[:, 2],
-        torch.full((lin_acc.shape[0],), 9.81, dtype=lin_acc.dtype, device=lin_acc.device),
-        atol=0.5,
-        rtol=0.0,
-    )
-    # X and Y components should be near zero
-    torch.testing.assert_close(
-        lin_acc[:, :2],
-        torch.zeros(lin_acc.shape[0], 2, dtype=lin_acc.dtype, device=lin_acc.device),
-        atol=0.5,
-        rtol=0.0,
-    )
-    torch.testing.assert_close(ang_vel, torch.zeros_like(ang_vel), atol=0.1, rtol=0.0)
-
-
 def test_no_stale_data_after_scene_reset(sim):
-    """Regression for #4970: resets must not surface pre-reset IMU values (Newton).
+    """A settled IMU measures gravity, and resets must not surface pre-reset IMU values (#4970, Newton).
 
     Reproduces the ``ManagerBasedRLEnv._reset_idx`` flow, where reset runs inside a step without a
     subsequent physics step: Newton's accelerometer still holds the pre-reset reading, so the public
@@ -124,15 +72,29 @@ def test_no_stale_data_after_scene_reset(sim):
     scene.reset()
 
     imu: Imu = scene["imu"]
+    assert imu.num_instances == 2
 
-    # The cube falls from z=1.0 (bottom at z=0.9) and lands in ~86 steps at 200 Hz; 200 steps let it settle.
-    for _ in range(200):
-        scene.write_data_to_sim()
-        sim.step(render=False)
-        scene.update(dt=sim.get_physics_dt())
+    def advance(steps: int):
+        for _ in range(steps):
+            scene.write_data_to_sim()
+            sim.step(render=False)
+            scene.update(dt=sim.get_physics_dt())
 
+    # The cube falls from z=1.0 (bottom at z=0.9) and lands in ~86 steps at 200 Hz. While it still falls,
+    # the accelerometer reads proper acceleration: gravity and inertial acceleration cancel.
+    advance(10)
+    acc_magnitude = torch.norm(imu.data.lin_acc_b.torch, dim=-1)
+    torch.testing.assert_close(acc_magnitude, torch.zeros_like(acc_magnitude), atol=0.5, rtol=0.0)
+
+    # Settled: ~9.81 m/s^2 up the body Z axis and no rotation. 200 steps in total leave ~110 steps (0.55 s) after
+    # landing for the impact transient to decay before the tight gravity check.
+    advance(190)
     pre_reset_lin_acc = imu.data.lin_acc_b.torch.clone()
-    assert (pre_reset_lin_acc[:, 2] > 5.0).all(), f"Expected a settled gravity reading, got {pre_reset_lin_acc}"
+    expected = torch.zeros_like(pre_reset_lin_acc)
+    expected[:, 2] = 9.81
+    torch.testing.assert_close(pre_reset_lin_acc, expected, atol=0.5, rtol=0.0)
+    ang_vel = imu.data.ang_vel_b.torch
+    torch.testing.assert_close(ang_vel, torch.zeros_like(ang_vel), atol=0.1, rtol=0.0)
 
     # Partial reset: env 0 reads zeros, env 1 keeps its measurement.
     scene.reset(env_ids=torch.tensor([0], device=imu.device))

@@ -1671,42 +1671,6 @@ class CuroboPlanner(MotionPlannerBase):
             ),
         }
 
-    def _is_sphere_attached_object(self, sphere_index: int, sphere_config: Any) -> bool:
-        """Check if a sphere belongs to attached_object link.
-
-        Args:
-            sphere_index: Index of the sphere to check
-            sphere_config: Sphere configuration object
-
-        Returns:
-            True if sphere belongs to an attached object, False if it's a robot link sphere
-        """
-        # Get total number of robot link spheres (excluding attached_object)
-        robot_links = [
-            link
-            for link in self.robot_cfg["kinematics"]["collision_link_names"]
-            if link != self.config.attached_object_link_name
-        ]
-
-        total_robot_spheres = 0
-        for link_name in robot_links:
-            try:
-                link_spheres = sphere_config.get_link_spheres(link_name)
-                active_spheres = torch.sum(link_spheres[:, 3] > 0).item()
-                total_robot_spheres += int(active_spheres)
-            except Exception:
-                continue
-
-        # If sphere_index >= total_robot_spheres, it's an attached object sphere
-        is_attached = sphere_index >= total_robot_spheres
-
-        if sphere_index < 5:  # Debug first few spheres
-            self.logger.debug(
-                f"SPHERE {sphere_index}: total_robot_spheres={total_robot_spheres}, is_attached={is_attached}"
-            )
-
-        return is_attached
-
     # =====================================================================================
     # HIGH-LEVEL PLANNING INTERFACE
     # =====================================================================================

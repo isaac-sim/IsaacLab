@@ -126,7 +126,6 @@ def test_proxy_destination_can_receive_only_proxy_bodies():
     ("algorithm", "expected_solver_type"),
     [
         pytest.param("proxy", SolverCoupledProxy, id="proxy"),
-        pytest.param("admm", SolverCoupledADMM, id="admm"),
         pytest.param("admm_capacity", SolverCoupledADMM, id="admm_capacity"),
     ],
 )

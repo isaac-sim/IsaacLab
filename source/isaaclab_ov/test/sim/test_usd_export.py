@@ -143,7 +143,15 @@ def test_importing_the_export_reproduces_the_initialized_engine(tmp_path, import
     np.testing.assert_allclose(exported, gravity, rtol=1e-5)
 
 
-@pytest.mark.parametrize("task", TASKS)
+# Two cheap tasks guard the round trip at merge: a Direct task and a manager-based one whose actuators export
+# without USD drives (``_DRIVELESS_GAINS``). The heavier tasks only add asset coverage and run nightly.
+_MERGE_TASKS = ("Isaac-Cartpole-Direct", "Isaac-Ant")
+
+
+@pytest.mark.parametrize(
+    "task",
+    [task if task in _MERGE_TASKS else pytest.param(task, marks=pytest.mark.nightly) for task in TASKS],
+)
 def test_importing_the_export_of_a_task_reproduces_the_live_engine(tmp_path, importer, task):
     """A fresh OVPhysX import of a task's export holds the live engine's values and initial joint state."""
     from isaaclab.test.utils.usd_export import (

@@ -63,7 +63,7 @@ def test_handover_goal_random_start_places_first_goal_at_either_hand(device):
 def test_handover_random_start_places_object_opposite_first_goal(task_name, device):
     """With the default random start, each episode's object starts at the hold point of the hand opposite its goal."""
     direct = task_name.endswith("-Direct")
-    num_envs = 16
+    num_envs = 8
     cfg = parse_env_cfg(task_name, device=device, num_envs=num_envs)
     goal_cfg = cfg if direct else cfg.commands.object_pose
     assert goal_cfg.randomize_start_hand

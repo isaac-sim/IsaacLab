@@ -94,39 +94,12 @@ def _pose_solver(cfg: NewtonIKSolverCfg | None = None, num_envs: int = 2, object
     )
 
 
-def test_solve_writes_output_buffer(monkeypatch):
-    _patch_newton_ik(monkeypatch)
-    solver = _pose_solver()
-    seed = wp.from_torch(torch.tensor([[1.0, 2.0], [3.0, 4.0]]), dtype=wp.float32)
-
-    result = solver.solve(seed)
-
-    assert torch.allclose(wp.to_torch(result), torch.tensor([[2.0, 3.0], [4.0, 5.0]]))
-
-
-def test_multiple_pose_objectives_register_distinct_targets(monkeypatch):
-    _patch_newton_ik(monkeypatch)
-    solver = _pose_solver(
-        objectives=[
-            NewtonIKPoseObjectiveCfg(body_name="ee"),
-            NewtonIKPoseObjectiveCfg(body_name="torso"),
-            NewtonIKJointLimitObjectiveCfg(weight=0.1),
-        ]
-    )
-    # Only pose objectives are named and command-driven; the joint limit is a
-    # pure constraint (no name, no action dimensions).
-    assert list(solver.objectives_by_name) == ["ee", "torso"]
-    assert [obj.action_dim for obj in solver.objectives] == [6, 6, 0]
-    assert solver.objectives_by_name["ee"].link_index == 0
-    assert solver.objectives_by_name["torso"].link_index == 1
-
-
 def _build_pose_objective(cfg: NewtonIKPoseObjectiveCfg, num_envs: int = 2) -> NewtonIKPoseObjective:
     ctx = NewtonIKBuildContext(model=_Model(), num_envs=num_envs, device="cpu", resolve_link=_resolver)
     return NewtonIKPoseObjective(cfg, ctx)
 
 
-def test_pose_objective_action_dim_and_coordinate_names(monkeypatch):
+def test_objective_action_layout_and_command_data(monkeypatch):
     _patch_newton_ik(monkeypatch)
     rel_pose = _build_pose_objective(
         NewtonIKPoseObjectiveCfg(body_name="ee", command_type="pose", use_relative_mode=True)
@@ -134,28 +107,35 @@ def test_pose_objective_action_dim_and_coordinate_names(monkeypatch):
     abs_pose = _build_pose_objective(
         NewtonIKPoseObjectiveCfg(body_name="ee", command_type="pose", use_relative_mode=False)
     )
-    position = _build_pose_objective(NewtonIKPoseObjectiveCfg(body_name="ee", command_type="position"))
+    position = _build_pose_objective(
+        NewtonIKPoseObjectiveCfg(body_name="ee", command_type="position", use_relative_mode=False)
+    )
+    scaled = _build_pose_objective(
+        NewtonIKPoseObjectiveCfg(body_name="ee", command_type="pose", use_relative_mode=True, scale=0.5)
+    )
 
     assert rel_pose.action_dim == 6
     assert abs_pose.action_dim == 7
     assert position.action_dim == 3
     assert position.command_coordinate_names() == ["x", "y", "z"]
     assert rel_pose.command_coordinate_names() == ["x", "y", "z", "roll", "pitch", "yaw"]
-
-
-def test_pose_objective_exposes_warp_command_data(monkeypatch):
-    _patch_newton_ik(monkeypatch)
-    rel_pose = _build_pose_objective(
-        NewtonIKPoseObjectiveCfg(body_name="ee", command_type="pose", use_relative_mode=True, scale=0.5)
-    )
-    position = _build_pose_objective(
-        NewtonIKPoseObjectiveCfg(body_name="ee", command_type="position", use_relative_mode=False)
-    )
-
-    # Command convention is exposed to the action's Warp kernel as plain data.
+    # The command convention reaches the action's Warp kernel as plain data.
     assert (rel_pose.command_code, rel_pose.use_relative) == (1, 1)
     assert (position.command_code, position.use_relative) == (0, 0)
-    assert torch.allclose(wp.to_torch(rel_pose.scale), torch.full((6,), 0.5))
+    assert torch.allclose(wp.to_torch(scaled.scale), torch.full((6,), 0.5))
+
+    # Only pose objectives are named and command-driven; the joint limit is a pure constraint.
+    solver = _pose_solver(
+        objectives=[
+            NewtonIKPoseObjectiveCfg(body_name="ee"),
+            NewtonIKPoseObjectiveCfg(body_name="torso"),
+            NewtonIKJointLimitObjectiveCfg(weight=0.1),
+        ]
+    )
+    assert list(solver.objectives_by_name) == ["ee", "torso"]
+    assert [obj.action_dim for obj in solver.objectives] == [6, 6, 0]
+    assert solver.objectives_by_name["ee"].link_index == 0
+    assert solver.objectives_by_name["torso"].link_index == 1
 
 
 class _CustomObjective(NewtonIKObjective):

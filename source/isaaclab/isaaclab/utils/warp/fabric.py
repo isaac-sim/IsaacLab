@@ -30,21 +30,6 @@ else:
 
 
 @wp.kernel(enable_backward=False)
-def set_view_to_fabric_array(fabric_to_view: FabricArrayUInt32, view_to_fabric: ArrayUInt32):
-    """Create bidirectional mapping from view indices to fabric indices."""
-    fabric_idx = int(wp.tid())
-    view_idx = int(fabric_to_view[fabric_idx])
-    view_to_fabric[view_idx] = wp.uint32(fabric_idx)
-
-
-@wp.kernel(enable_backward=False)
-def arange_k(a: ArrayUInt32_1d):
-    """Fill array with sequential indices."""
-    tid = int(wp.tid())
-    a[tid] = wp.uint32(tid)
-
-
-@wp.kernel(enable_backward=False)
 def map_view_indices_to_fabric_slots(view_indices: FabricArrayUInt32, fabric_slots: ArrayInt32_1d):
     """Invert a selection's per-prim view-index attribute into a slot lookup table.
 

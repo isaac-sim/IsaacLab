@@ -266,35 +266,6 @@ def compute_navigation_velocity(
     return linear_velocity, angular_velocity
 
 
-def load_and_transform_recording_data(
-    env: LocomanipulationSDGEnv,
-    input_episode_data: EpisodeData,
-    recording_step: int,
-    reference_pose: torch.Tensor,
-    target_pose: torch.Tensor,
-) -> tuple[torch.Tensor | None, torch.Tensor | None]:
-    """Load recording data and transform hand targets to current reference frame.
-
-    Args:
-        env: The locomanipulation SDG environment
-        input_episode_data: Input episode data from static manipulation
-        recording_step: Current step in the recording
-        reference_pose: Original reference pose for the hand targets
-        target_pose: Current target pose to transform to
-
-    Returns:
-        Tuple of transformed (left_hand_pose, right_hand_pose)
-    """
-    recording_item = env.load_input_data(input_episode_data, recording_step)
-    if recording_item is None:
-        return None, None
-
-    left_hand_pose = transform_relative_pose(recording_item.left_hand_pose_target, reference_pose, target_pose)[0]
-    right_hand_pose = transform_relative_pose(recording_item.right_hand_pose_target, reference_pose, target_pose)[0]
-
-    return left_hand_pose, right_hand_pose
-
-
 def sync_simulation_state(env: LocomanipulationSDGEnv):
     """Push USD pose updates into physics, advance the sim, and sync back
 

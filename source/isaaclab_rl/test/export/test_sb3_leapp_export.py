@@ -5,7 +5,6 @@
 
 """Unit tests for SB3-specific LEAPP export helpers."""
 
-import importlib
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -26,33 +25,6 @@ def _load_export_module() -> ModuleType:
     from isaaclab_rl.entrypoints.backends import export_sb3 as module
 
     return module
-
-
-def test_sb3_export_args_use_common_defaults(monkeypatch):
-    """Use the shared export flags and omit training-only arguments."""
-    export_module = _load_export_module()
-    export_common = importlib.import_module("isaaclab_rl.entrypoints.backends.export_common")
-
-    monkeypatch.setattr(export_common, "add_launcher_args", lambda parser: None)
-    monkeypatch.setattr(
-        export_common,
-        "setup_preset_cli",
-        lambda parser, argv=None, **kwargs: parser.parse_known_args(argv),
-    )
-    args, _ = export_module.parse_export_args(["--task", "Isaac-Cartpole"])
-
-    assert args.agent == "sb3_cfg_entry_point"
-    assert not hasattr(args, "seed")
-    assert {
-        "task",
-        "agent",
-        "checkpoint",
-        "export_task_name",
-        "export_method",
-        "export_save_path",
-        "validation_steps",
-        "disable_graph_visualization",
-    }.issubset(vars(args))
 
 
 def test_sb3_vec_normalize_path_matches_play_convention():

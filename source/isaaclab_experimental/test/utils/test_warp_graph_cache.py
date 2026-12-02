@@ -59,7 +59,7 @@ class TestWarpGraphCache(unittest.TestCase):
     # ------------------------------------------------------------------
 
     def test_replay_uses_updated_input(self):
-        """Replay should re-read from the same input buffer (pointer-stable).
+        """Replay re-reads the same input buffer and forwards args/kwargs to *fn*.
 
         CUDA graph replay re-executes the same kernel on the same memory
         addresses. If we update the input buffer in-place, the output
@@ -68,129 +68,63 @@ class TestWarpGraphCache(unittest.TestCase):
         src = wp.full(4, value=1.0, dtype=wp.float32, device=self.device)
         dst = wp.zeros(4, dtype=wp.float32, device=self.device)
 
-        def my_fn():
-            wp.launch(_add_one, dim=4, inputs=[src, dst], device=self.device)
-            return dst
+        def my_fn(a, b, device="cpu"):
+            wp.launch(_add_one, dim=4, inputs=[a, b], device=device)
+            return b
 
-        # Capture
-        first = self.cache.capture_or_replay("replay_test", my_fn)
+        call = {"args": (src, dst), "kwargs": {"device": self.device}}
+        first = self.cache.capture_or_replay("replay_test", my_fn, **call)
+        self.assertAlmostEqual(first.numpy()[0], 2.0, places=5)
 
         # Update input in-place
         wp.copy(src, wp.full(4, value=10.0, dtype=wp.float32, device=self.device))
 
         # Replay — should see updated input
-        result = self.cache.capture_or_replay("replay_test", my_fn)
+        result = self.cache.capture_or_replay("replay_test", my_fn, **call)
         # Replay returns the cached object from the capture call, not a new buffer.
         self.assertIs(result, first)
-        result_np = result.numpy()
-        for val in result_np:
+        for val in result.numpy():
             self.assertAlmostEqual(val, 11.0, places=5)
-
-    def test_multiple_stages_independent(self):
-        """Different stages should be captured and replayed independently."""
-        src_a = wp.full(4, value=1.0, dtype=wp.float32, device=self.device)
-        dst_a = wp.zeros(4, dtype=wp.float32, device=self.device)
-        src_b = wp.full(4, value=5.0, dtype=wp.float32, device=self.device)
-        dst_b = wp.zeros(4, dtype=wp.float32, device=self.device)
-
-        def fn_a():
-            wp.launch(_add_one, dim=4, inputs=[src_a, dst_a], device=self.device)
-            return dst_a
-
-        def fn_b():
-            wp.launch(_add_one, dim=4, inputs=[src_b, dst_b], device=self.device)
-            return dst_b
-
-        result_a = self.cache.capture_or_replay("stage_a", fn_a)
-        result_b = self.cache.capture_or_replay("stage_b", fn_b)
-
-        self.assertAlmostEqual(result_a.numpy()[0], 2.0, places=5)
-        self.assertAlmostEqual(result_b.numpy()[0], 6.0, places=5)
-
-        # Replay both
-        result_a2 = self.cache.capture_or_replay("stage_a", fn_a)
-        result_b2 = self.cache.capture_or_replay("stage_b", fn_b)
-        self.assertIs(result_a, result_a2)
-        self.assertIs(result_b, result_b2)
 
     # ------------------------------------------------------------------
     # Invalidation
     # ------------------------------------------------------------------
 
     def test_invalidate_all(self):
-        """invalidate() with no args should drop all cached graphs."""
-        src = wp.zeros(4, dtype=wp.float32, device=self.device)
-        dst = wp.zeros(4, dtype=wp.float32, device=self.device)
-
-        call_count = [0]
-
-        def my_fn():
-            call_count[0] += 1
-            wp.launch(_add_one, dim=4, inputs=[src, dst], device=self.device)
-            return dst
-
-        self.cache.capture_or_replay("s1", my_fn)
-        self.assertEqual(call_count[0], 2)  # warm-up + capture
-
-        self.cache.invalidate()
-
-        # After invalidation, next call should re-warm-up and re-capture
-        self.cache.capture_or_replay("s1", my_fn)
-        self.assertEqual(call_count[0], 4)  # 2 more (warm-up + capture)
-
-    def test_invalidate_single_stage(self):
-        """invalidate(stage) should only drop the named stage."""
-        src = wp.zeros(4, dtype=wp.float32, device=self.device)
+        """Stages are captured independently, and invalidate() drops every cached graph."""
+        src = wp.full(4, value=1.0, dtype=wp.float32, device=self.device)
         dst_a = wp.zeros(4, dtype=wp.float32, device=self.device)
         dst_b = wp.zeros(4, dtype=wp.float32, device=self.device)
-
-        count_a = [0]
-        count_b = [0]
+        counts = {"a": 0, "b": 0}
 
         def fn_a():
-            count_a[0] += 1
+            counts["a"] += 1
             wp.launch(_add_one, dim=4, inputs=[src, dst_a], device=self.device)
             return dst_a
 
         def fn_b():
-            count_b[0] += 1
+            counts["b"] += 1
             wp.launch(_add_one, dim=4, inputs=[src, dst_b], device=self.device)
+            wp.launch(_add_one, dim=4, inputs=[dst_b, dst_b], device=self.device)
             return dst_b
 
+        result_a = self.cache.capture_or_replay("a", fn_a)
+        result_b = self.cache.capture_or_replay("b", fn_b)
+        self.assertEqual(counts, {"a": 2, "b": 2})  # warm-up + capture each
+        self.assertAlmostEqual(result_a.numpy()[0], 2.0, places=5)
+        self.assertAlmostEqual(result_b.numpy()[0], 3.0, places=5)
+
+        # Replaying one stage neither re-captures nor swaps the other's cached result.
+        self.assertIs(self.cache.capture_or_replay("a", fn_a), result_a)
+        self.assertIs(self.cache.capture_or_replay("b", fn_b), result_b)
+        self.assertEqual(counts, {"a": 2, "b": 2})
+
+        self.cache.invalidate()
+
+        # After invalidation, every stage re-warms and re-captures.
         self.cache.capture_or_replay("a", fn_a)
         self.cache.capture_or_replay("b", fn_b)
-        self.assertEqual(count_a[0], 2)
-        self.assertEqual(count_b[0], 2)
-
-        # Invalidate only "a"; a stage that was never captured is a no-op
-        self.cache.invalidate("a")
-        self.cache.invalidate("nonexistent")
-
-        self.cache.capture_or_replay("a", fn_a)
-        self.cache.capture_or_replay("b", fn_b)
-        self.assertEqual(count_a[0], 4, "Stage 'a' should re-capture after invalidation")
-        self.assertEqual(count_b[0], 2, "Stage 'b' should replay (not re-capture)")
-
-    # ------------------------------------------------------------------
-    # Args / kwargs forwarding
-    # ------------------------------------------------------------------
-
-    def test_args_and_kwargs_forwarded(self):
-        """capture_or_replay should forward args and kwargs to fn."""
-        src = wp.full(4, value=2.0, dtype=wp.float32, device=self.device)
-        dst = wp.zeros(4, dtype=wp.float32, device=self.device)
-
-        def my_fn(a, b, device="cuda:0"):
-            wp.launch(_add_one, dim=4, inputs=[a, b], device=device)
-            return b
-
-        result = self.cache.capture_or_replay(
-            "args_test",
-            my_fn,
-            args=(src, dst),
-            kwargs={"device": self.device},
-        )
-        self.assertAlmostEqual(result.numpy()[0], 3.0, places=5)
+        self.assertEqual(counts, {"a": 4, "b": 4})
 
 
 if __name__ == "__main__":

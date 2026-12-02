@@ -69,39 +69,6 @@ def test_g1_hand_contact_sensors_resolve_to_rigid_hand_links(task):
     assert matched["left"].isdisjoint(matched["right"])
 
 
-def test_gr1t2_kinematics_urdf_matches_the_spawned_asset():
-    """The vendored Pink URDF must keep the spawned USD's movable joints and limits [rad]."""
-    from isaaclab_tasks.contrib.pick_place.pickplace_gr1t2_env_cfg import PickPlaceGR1T2EnvCfg
-
-    cfg = PickPlaceGR1T2EnvCfg()
-    stage = _open_asset(cfg.scene.robot.spawn.usd_path)
-    usd_limits = {}
-    for prim in Usd.PrimRange(stage.GetPseudoRoot(), Usd.TraverseInstanceProxies()):
-        if prim.IsA(UsdPhysics.RevoluteJoint):
-            joint = UsdPhysics.RevoluteJoint(prim)
-            usd_limits[prim.GetName()] = (
-                math.radians(joint.GetLowerLimitAttr().Get()),
-                math.radians(joint.GetUpperLimitAttr().Get()),
-            )
-        elif prim.IsA(UsdPhysics.Joint) and not prim.IsA(UsdPhysics.FixedJoint):
-            pytest.fail(f"Unexpected non-revolute movable joint {prim.GetPath()}")
-
-    urdf_path = (
-        Path(__import__("isaaclab_tasks").__file__).parent
-        / "contrib/pick_place/assets/GR1T2_fourier_hand_6dof_kinematics.urdf"
-    )
-    urdf_limits = {}
-    for joint in ET.parse(urdf_path).getroot().findall("joint"):
-        if joint.get("type") == "fixed":
-            continue
-        limit = joint.find("limit")
-        urdf_limits[joint.get("name")] = (float(limit.get("lower")), float(limit.get("upper")))
-
-    assert set(urdf_limits) == set(usd_limits)
-    for name, (lower, upper) in usd_limits.items():
-        assert urdf_limits[name] == pytest.approx((lower, upper), abs=1.0e-4), name
-
-
 def test_gr1t2_mimic_conversion_matches_the_kinematics_urdf():
     """Standalone-backend hands follow the asset's PhysX mimic relations with the URDF's sign and reference."""
     from isaaclab_tasks.contrib.pick_place.gr1t2_bounded_pink_action import physx_mimic_to_linear_relation
@@ -148,9 +115,10 @@ def test_gr1t2_mimic_conversion_matches_the_kinematics_urdf():
 
 
 def test_gr1t2_kinematics_urdf_reproduces_the_asset_forward_kinematics():
-    """Every URDF link must sit where the spawned USD's joint frames place it at an asymmetric pose [m, rad].
+    """The vendored Pink URDF must keep the spawned USD's movable joints and limits [rad], and every URDF link
+    must sit where the USD's joint frames place it at an asymmetric pose [m, rad].
 
-    Matching joint names and limits would not catch a moved joint origin or a reversed joint axis.
+    Matching joint names and limits alone would not catch a moved joint origin or a reversed joint axis.
     """
     import numpy as np
 
@@ -183,6 +151,8 @@ def test_gr1t2_kinematics_urdf_reproduces_the_asset_forward_kinematics():
                 math.radians(joint.GetLowerLimitAttr().Get()),
                 math.radians(joint.GetUpperLimitAttr().Get()),
             )
+        elif prim.IsA(UsdPhysics.Joint) and not prim.IsA(UsdPhysics.FixedJoint):
+            pytest.fail(f"Unexpected non-revolute movable joint {prim.GetPath()}")
 
     def usd_link_poses(angles: dict[str, float]) -> dict[str, np.ndarray]:
         """Compose ``parent @ frame0 @ R(axis, angle) @ inv(frame1)`` from ``base_link``."""
@@ -215,6 +185,15 @@ def test_gr1t2_kinematics_urdf_reproduces_the_asset_forward_kinematics():
         Path(__import__("isaaclab_tasks").__file__).parent
         / "contrib/pick_place/assets/GR1T2_fourier_hand_6dof_kinematics.urdf"
     )
+    urdf_limits = {
+        joint.get("name"): (float(joint.find("limit").get("lower")), float(joint.find("limit").get("upper")))
+        for joint in ET.parse(urdf_path).getroot().findall("joint")
+        if joint.get("type") != "fixed"
+    }
+    assert set(urdf_limits) == set(limits)
+    for name, (lower, upper) in limits.items():
+        assert urdf_limits[name] == pytest.approx((lower, upper), abs=1.0e-4), name
+
     model = pin.buildModelFromUrdf(str(urdf_path))
     data = model.createData()
     configuration = pin.neutral(model)
@@ -242,7 +221,7 @@ def test_gr1t2_kinematics_urdf_reproduces_the_asset_forward_kinematics():
             assert pose_change(reversed_pose, expected[wrist]) > 1.0e-2, name
 
 
-@pytest.mark.parametrize("task", ["fixed_base_g1", "gr1t2", "gr1t2_waist"])
+@pytest.mark.parametrize("task", ["fixed_base_g1", "gr1t2"])
 def test_xr_head_exclusions_hide_only_visual_head_meshes(task):
     """OVXR attach fails closed when an exclusion matches nothing; exclude from the real spawned asset."""
     from pxr import UsdGeom
@@ -251,14 +230,10 @@ def test_xr_head_exclusions_hide_only_visual_head_meshes(task):
         FixedBaseUpperBodyIKG1EnvCfg,
     )
     from isaaclab_tasks.contrib.pick_place.pickplace_gr1t2_env_cfg import PickPlaceGR1T2EnvCfg
-    from isaaclab_tasks.contrib.pick_place.pickplace_gr1t2_waist_enabled_env_cfg import (
-        PickPlaceGR1T2WaistEnabledEnvCfg,
-    )
 
     cfg_type = {
         "fixed_base_g1": FixedBaseUpperBodyIKG1EnvCfg,
         "gr1t2": PickPlaceGR1T2EnvCfg,
-        "gr1t2_waist": PickPlaceGR1T2WaistEnabledEnvCfg,
     }[task]
     cfg = cfg_type()
     if cfg.xr is None or not cfg.xr.excluded_visual_meshes:

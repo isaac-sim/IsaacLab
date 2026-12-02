@@ -86,28 +86,28 @@ class TestRePointPrebundlePackages:
         ):
             yield
 
-    def test_no_op_when_isaac_sim_absent(self, tmp_path):
-        """When Isaac Sim is not found, repoint_prebundle_packages returns immediately without touching anything."""
-        with (
-            mock.patch("isaaclab.cli.prebundles.extract_isaacsim_path", return_value=None),
-            mock.patch("isaaclab.cli.prebundles.run_command") as mock_run,
-        ):
-            repoint_prebundle_packages()
-        mock_run.assert_not_called()
-
-    def test_no_op_when_no_pip_prebundle_dirs(self, tmp_path):
-        """When Isaac Sim has no pip_prebundle directories, nothing is repointed."""
+    @pytest.mark.parametrize("isaac_sim_found", [False, True], ids=["isaac-sim-absent", "no-pip-prebundle-dirs"])
+    def test_no_op_without_prebundles(self, tmp_path, isaac_sim_found):
+        """Without Isaac Sim, or with one that has no pip_prebundle directories, nothing is touched."""
         isaacsim_path = tmp_path / "isaac_sim"
         isaacsim_path.mkdir()
         site_pkgs = _make_site_packages(tmp_path / "env", ["torch"])
-        py = str(tmp_path / "python")
 
-        with self._patch(isaacsim_path, site_pkgs, py):
-            repoint_prebundle_packages()
+        if isaac_sim_found:
+            with self._patch(isaacsim_path, site_pkgs, str(tmp_path / "python")):
+                repoint_prebundle_packages()
+        else:
+            with (
+                mock.patch("isaaclab.cli.prebundles.extract_isaacsim_path", return_value=None),
+                mock.patch("isaaclab.cli.prebundles.run_command") as mock_run,
+            ):
+                repoint_prebundle_packages()
+            mock_run.assert_not_called()
 
         assert list(isaacsim_path.rglob("*")) == []
         assert (site_pkgs / "torch").is_dir() and not (site_pkgs / "torch").is_symlink()
 
+    @pytest.mark.pr
     def test_local_build_symlinks_torch_to_venv_site_packages(self, tmp_path):
         """Local _isaac_sim symlink + uv/pip venv: prebundle torch → venv site-packages/torch."""
         isaacsim_path, prebundle = self._sim_with_prebundle(tmp_path / "sim", ["torch"])
@@ -180,6 +180,7 @@ class TestRePointPrebundlePackages:
 
         assert (prebundle / "torch").resolve() == (site_pkgs / "torch").resolve(), "Stale symlink must be updated"
 
+    @pytest.mark.pr
     def test_raises_when_prebundled_torch_not_neutralized(self, tmp_path):
         """Reject a surviving prebundled torch that would shadow the environment on Kit launches."""
         isaacsim_path, prebundle = self._sim_with_prebundle(tmp_path / "sim", ["torch"])
@@ -259,6 +260,7 @@ class TestRePointPrebundlePackages:
         )
         assert result.stdout.strip() == "1.17.0"
 
+    @pytest.mark.pr
     def test_cuda13_redirect_preserves_kits_shared_cuda12_libraries(self, tmp_path):
         """Native Kit library links survive exposing the environment's CUDA 13 subtree."""
         isaacsim_path, prebundle = self._sim_with_prebundle(tmp_path / "sim", ["nvidia"])

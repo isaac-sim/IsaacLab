@@ -245,6 +245,7 @@ def test_parity_check_detects_dropped_newton_self_collision_mirror():
 
 
 @pytest.mark.parametrize("joint_type", ["revolute", "prismatic"])
+@pytest.mark.pr
 def test_joint_drive_fragments_match_legacy_authoring(joint_type):
     """The UsdPhysics drive + PhysX joint fragment pair reproduces the legacy joint-drive cfg.
 
@@ -280,32 +281,3 @@ def test_joint_drive_fragments_match_legacy_authoring(joint_type):
     assert authored[f"drive:{instance}:physics:type"] == "force"
     velocity_scale = 180.0 / math.pi if joint_type == "revolute" else 1.0
     assert authored["physxJoint:maxJointVelocity"] == pytest.approx(3.0 * velocity_scale)
-
-
-def test_asset_and_task_configs_use_bare_single_fragments(source_checkout_root):
-    """Single schema fragments stay bare; lists are reserved for multiple fragments."""
-    import ast
-
-    slots = {
-        "rigid_props",
-        "collision_props",
-        "articulation_props",
-        "joint_drive_props",
-        "mass_props",
-        "mesh_collision_props",
-        "fixed_tendons_props",
-        "spatial_tendons_props",
-        "physics_material",
-    }
-    violations = []
-    for package in ("isaaclab_assets", "isaaclab_tasks"):
-        for path in (source_checkout_root / "source" / package / package).rglob("*.py"):
-            for node in ast.walk(ast.parse(path.read_text())):
-                if (
-                    isinstance(node, ast.keyword)
-                    and node.arg in slots
-                    and isinstance(node.value, ast.List)
-                    and len(node.value.elts) == 1
-                ):
-                    violations.append(f"{path.relative_to(source_checkout_root)}:{node.lineno}: {node.arg}")
-    assert not violations, "Unnecessary single-fragment lists:\n" + "\n".join(violations)

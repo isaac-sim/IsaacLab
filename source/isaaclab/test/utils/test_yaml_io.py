@@ -10,21 +10,14 @@ from isaaclab.utils.io.yaml import dump_yaml, load_yaml
 pytestmark = pytest.mark.unit
 
 
-def test_dump_yaml_supports_current_working_directory(monkeypatch, tmp_path):
+@pytest.mark.parametrize("filename", ["config.yaml", "config"], ids=["with-extension", "adds-extension"])
+def test_dump_yaml_supports_current_working_directory(monkeypatch, tmp_path, filename):
     monkeypatch.chdir(tmp_path)
 
-    dump_yaml("config.yaml", {"value": 42})
+    dump_yaml(filename, {"value": 42})
 
     assert (tmp_path / "config.yaml").is_file()
     assert load_yaml("config.yaml") == {"value": 42}
-
-
-def test_dump_yaml_adds_extension_in_current_working_directory(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
-
-    dump_yaml("config", {"value": 42})
-
-    assert (tmp_path / "config.yaml").is_file()
 
 
 @pytest.mark.parametrize("filename", ["config.yml", "config.YML"])

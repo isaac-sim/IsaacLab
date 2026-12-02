@@ -35,6 +35,11 @@ from isaaclab.test.utils import DeviceScope, test_devices
 pytestmark = pytest.mark.ov
 
 
+_HOST_AND_CUDA = [pytest.param("cpu", marks=pytest.mark.nightly), *test_devices(DeviceScope.CUDA)]
+"""Devices for the physics randomize terms: the CPU row covers their host-buffer path (as the former per-term files
+did) and runs nightly."""
+
+
 @pytest.fixture(scope="module", params=test_devices(DeviceScope.CUDA))
 def event_env(request, tmp_path_factory):
     device = request.param
@@ -82,6 +87,7 @@ def event_env(request, tmp_path_factory):
         yield SimpleNamespace(sim=sim, scene=scene, num_envs=scene.num_envs, device=sim.device)
 
 
+@pytest.mark.parametrize("event_env", _HOST_AND_CUDA, indirect=True)
 def test_material_body_and_environment_selection(event_env):
     env = event_env
     robot = env.scene["robot"]
@@ -120,6 +126,33 @@ def test_material_body_and_environment_selection(event_env):
         torch.tensor([0.4, 0.4, 0.3]).expand_as(before),
     )
 
+    # A rigid object samples within the ranges, keeps the restitution that encodes compliant stiffness, and touches
+    # only the selected environments.
+    cube_view = env.scene["cube"].root_view
+    cube_params = {
+        "static_friction_range": (0.9, 1.2),
+        "dynamic_friction_range": (0.7, 0.9),
+        "restitution_range": (0.4, 0.6),
+        "num_buckets": 16,
+        "asset_cfg": SceneEntityCfg("cube", body_ids=[0]),
+    }
+    cube_term = randomize_rigid_body_material(EventTermCfg(func=randomize_rigid_body_material, params=cube_params), env)
+    materials = wp.to_torch(cube_view.get_attribute(TT.RIGID_BODY_SHAPE_FRICTION_AND_RESTITUTION)).clone()
+    materials[0, :, :2] = 0.0
+    materials[0, :, 2] = -15700.0  # negative restitution encodes compliant stiffness, not bounce
+    cube_view.set_attribute(TT.RIGID_BODY_SHAPE_FRICTION_AND_RESTITUTION, wp.from_torch(materials.contiguous()))
+    before = wp.to_torch(cube_view.get_attribute(TT.RIGID_BODY_SHAPE_FRICTION_AND_RESTITUTION)).clone()
+    cube_term(env, torch.tensor([0]), **cube_params)
+    after = wp.to_torch(cube_view.get_attribute(TT.RIGID_BODY_SHAPE_FRICTION_AND_RESTITUTION))
+    torch.testing.assert_close(after[0, :, 2], before[0, :, 2])
+    torch.testing.assert_close(after[1], before[1])
+    for component, (lo, hi) in enumerate((cube_params["static_friction_range"], cube_params["dynamic_friction_range"])):
+        assert ((after[0, :, component] >= lo - 1e-5) & (after[0, :, component] <= hi + 1e-5)).all()
+    # A standalone rigid object has no per-body shape counts, so a per-body selection must fail loud.
+    cube_params["asset_cfg"] = SceneEntityCfg("cube", body_ids=[])
+    with pytest.raises(NotImplementedError, match="per-body"):
+        randomize_rigid_body_material(EventTermCfg(func=randomize_rigid_body_material, params=cube_params), env)
+
 
 def test_visual_material_environment_selection(event_env):
     env = event_env
@@ -138,6 +171,7 @@ def test_visual_material_environment_selection(event_env):
             torch.testing.assert_close(material.data["color"], expected_color)
 
 
+@pytest.mark.parametrize("event_env", _HOST_AND_CUDA, indirect=True)
 def test_collider_offsets_preserve_unselected_state(event_env):
     env = event_env
     for name, rest_type, contact_type in (
@@ -164,3 +198,9 @@ def test_collider_offsets_preserve_unselected_state(event_env):
         term(env, None, asset_cfg)
         torch.testing.assert_close(wp.to_torch(view.get_attribute(rest_type)), expected_rest)
         torch.testing.assert_close(wp.to_torch(view.get_attribute(contact_type)), expected_contact)
+
+        # Every environment samples within a non-degenerate range when ``env_ids`` is None.
+        term(env, None, asset_cfg, (0.0002, 0.0006), (0.03, 0.05))
+        rest, contact = (wp.to_torch(view.get_attribute(kind)) for kind in (rest_type, contact_type))
+        assert ((rest >= 0.0002 - 1e-6) & (rest <= 0.0006 + 1e-6)).all(), rest
+        assert ((contact >= 0.03 - 1e-6) & (contact <= 0.05 + 1e-6)).all(), contact

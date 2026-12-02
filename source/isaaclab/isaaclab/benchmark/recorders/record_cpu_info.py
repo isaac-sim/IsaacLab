@@ -57,16 +57,6 @@ class CPUInfoRecorder(MeasurementDataRecorder):
     def update(self) -> None:
         self._get_runtime_info()
 
-    def get_initial_data(self) -> dict:
-        return {
-            "cpu_metadata": self._cpu_hardware_info,
-        }
-
-    def get_runtime_data(self) -> dict:
-        return {
-            "cpu_utilization": self._cpu_runtime_info,
-        }
-
     def get_data(self) -> MeasurementData:
         return MeasurementData(
             measurements=[

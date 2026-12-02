@@ -200,16 +200,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             stacklevel=3,
         )
         return manager
-        manager = _active_manager(cls)
-        if manager is None:
-            raise RuntimeError(f"{owner} requires backend_manager: no active {cls.__name__} simulation.")
-        warnings.warn(
-            f"Calling {owner} without backend_manager is deprecated; pass the simulation's manager"
-            " (sim.backend_manager).",
-            DeprecationWarning,
-            stacklevel=3,
-        )
-        return manager
 
     clone_context_type: ClassVar[type[ReplicateContext] | None] = None
 

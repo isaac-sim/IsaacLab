@@ -198,19 +198,13 @@ def test_select_physics_variants_does_not_fall_back_to_automatic_physx() -> None
     assert selections == []
 
 
-def test_legacy_job_experiment_name_preserves_task_name() -> None:
-    """Legacy jobs must keep separate experiment directories for each task."""
-    job = CheckpointJob(workflow="rsl_rl", task_name="Isaac-Test")
-
-    assert job.experiment_name == "Isaac-Test"
-
-
 def test_legacy_collection_preserves_task_directory(tmp_path: Path) -> None:
     """Legacy collected checkpoints must retain their task-specific directory."""
     job = CheckpointJob(workflow="rsl_rl", task_name="Isaac-Test")
 
     path = collect_pretrained_checkpoint(job, str(tmp_path), dry_run=True)
 
+    assert job.experiment_name == "Isaac-Test"
     assert path == str(tmp_path / "rsl_rl" / "Isaac-Test" / "checkpoint.pt")
 
 

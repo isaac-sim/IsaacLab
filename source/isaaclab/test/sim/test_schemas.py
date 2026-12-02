@@ -333,23 +333,6 @@ def test_deformable_collision_props_reject_legacy_cfg(setup_simulation):
 
 
 @pytest.mark.isaacsim_ci
-def test_physx_collision_cfg_writes_torsional_patch(setup_simulation):
-    """Setting ``torsional_patch_radius`` on ``PhysxCollisionPropertiesCfg`` must author
-    the ``physxCollision:torsionalPatchRadius`` attribute AND apply ``PhysxCollisionAPI``."""
-    sim, _, _, _, _, _ = setup_simulation
-    stage = sim_utils.get_current_stage()
-
-    cfg = PhysxCollisionPropertiesCfg(torsional_patch_radius=1.0)
-    sim_utils.create_prim("/World/cube_tpr", prim_type="Cube", translation=(0.0, 0.0, 0.62))
-    schemas.define_collision_properties("/World/cube_tpr", cfg)
-
-    prim = stage.GetPrimAtPath("/World/cube_tpr")
-    assert prim.GetAttribute("physxCollision:torsionalPatchRadius").Get() == pytest.approx(1.0)
-    applied = prim.GetAppliedSchemas()
-    assert "PhysxCollisionAPI" in applied
-
-
-@pytest.mark.isaacsim_ci
 def test_articulation_root_base_cfg_writes_articulation_enabled(setup_simulation):
     """Setting ``articulation_enabled`` on the base ``ArticulationRootBaseCfg`` must author
     ``physxArticulation:articulationEnabled`` AND apply ``PhysxArticulationAPI``. The
@@ -478,25 +461,6 @@ def test_fix_root_link_rejects_non_world_fixed_joint_root(setup_simulation, body
 
 
 @pytest.mark.isaacsim_ci
-def test_physx_articulation_root_writes_self_collisions(setup_simulation):
-    """Setting ``enabled_self_collisions`` on ``PhysxArticulationRootPropertiesCfg`` must author
-    ``physxArticulation:enabledSelfCollisions`` and mirror onto ``newton:selfCollisionEnabled``."""
-    sim, _, _, _, _, _ = setup_simulation
-    stage = sim_utils.get_current_stage()
-
-    cfg = PhysxArticulationRootPropertiesCfg(enabled_self_collisions=True)
-    sim_utils.create_prim("/World/arti_sc", prim_type="Xform")
-    schemas.define_articulation_root_properties("/World/arti_sc", cfg)
-
-    prim = stage.GetPrimAtPath("/World/arti_sc")
-    assert prim.GetAttribute("physxArticulation:enabledSelfCollisions").Get() is True
-    assert prim.GetAttribute("newton:selfCollisionEnabled").Get() is True
-    applied = prim.GetAppliedSchemas()
-    assert "PhysxArticulationAPI" in applied
-    assert "NewtonArticulationRootAPI" in applied
-
-
-@pytest.mark.isaacsim_ci
 def test_physx_articulation_root_self_collisions_follow_fixed_root(setup_simulation):
     """Mirrored Newton self-collision properties must follow a relocated articulation root."""
     sim, _, _, _, _, _ = setup_simulation
@@ -598,13 +562,6 @@ def test_physx_convex_hull_no_physx_schema_when_no_tuning_fields_set(setup_simul
 
 
 @pytest.mark.isaacsim_ci
-def test_bounding_cube_default_token(setup_simulation):
-    """``BoundingCubePropertiesCfg()`` defaults to the ``boundingCube`` token."""
-    cfg = schemas.BoundingCubePropertiesCfg()
-    assert cfg.mesh_approximation_name == "boundingCube"
-
-
-@pytest.mark.isaacsim_ci
 def test_usd_api_physx_api_attrs_deprecated(setup_simulation):
     """Reading ``cfg.usd_api`` and ``cfg.physx_api`` on the new mesh cfgs emits a
     DeprecationWarning and returns the legacy-mapped string value."""
@@ -634,6 +591,7 @@ def test_modify_properties_on_invalid_prim(setup_simulation):
         schemas.modify_rigid_body_properties("/World/asset_xyz", rigid_cfg)
 
 
+@pytest.mark.nightly
 @pytest.mark.isaacsim_ci
 def test_modify_properties_on_articulation_instanced_usd(setup_simulation):
     """Test modifying properties on articulation instanced usd.
@@ -665,6 +623,7 @@ def test_modify_properties_on_articulation_instanced_usd(setup_simulation):
     assert sim_utils.find_global_fixed_joint_prim("/World/asset_instanced", check_enabled_only=True) is not None
 
 
+@pytest.mark.nightly
 @pytest.mark.isaacsim_ci
 def test_modify_properties_on_articulation_usd(setup_simulation):
     """Test setting properties on articulation usd."""

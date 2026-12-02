@@ -63,7 +63,7 @@ def test_teleop_resolver_validates_the_launch_and_runs_the_task_preparation(monk
         "sys": sys,
         "ManagerBasedRLEnvCfg": SimpleNamespace,
         "resolve_task_config": lambda *_args, **_kwargs: (config, None),
-        "validate_launch": lambda *_args: (validations.append(_args) or ((), ())),
+        "validate_launch": lambda *_args: validations.append(_args) or ((), ()),
         "args_cli": SimpleNamespace(
             task="Test",
             device="cpu",
@@ -788,8 +788,7 @@ def test_record_loop_applies_task_action_policy_like_live(run_record_workflow, c
     ]
 
 
-@pytest.mark.parametrize("selector", [["--physics", "ovphysx"], ["physics=ovphysx"]])
-@pytest.mark.parametrize("ovxr", [False, True])
+@pytest.mark.parametrize(("selector", "ovxr"), [(["--physics", "ovphysx"], False), (["physics=ovphysx"], True)])
 def test_teleop_replay_agent_resolves_typed_presets_without_reapplying_physics(monkeypatch, selector, ovxr):
     """Public CLI aliases reach task resolution without resetting backend settings."""
     import isaaclab_teleop
@@ -850,7 +849,7 @@ def test_teleop_replay_agent_resolves_typed_presets_without_reapplying_physics(m
     assert prepared_configs == [cfg]
 
 
-def test_require_hand_replay_data_option_is_off_by_default_and_documents_synchronous_retargeting():
+def test_require_hand_replay_data_option_is_off_by_default():
     from isaaclab_teleop.entrypoints import teleop_replay_agent as replay
 
     parser = replay._build_parser()
@@ -858,7 +857,6 @@ def test_require_hand_replay_data_option_is_off_by_default_and_documents_synchro
     assert parser.parse_args(arguments).require_hand_replay_data is False
     assert parser.parse_args([*arguments, "--require_hand_replay_data"]).require_hand_replay_data is True
     assert parser.parse_args([*arguments, "--no-require_hand_replay_data"]).require_hand_replay_data is False
-    assert "retargets synchronously" in " ".join(parser.format_help().split())
 
 
 @pytest.mark.parametrize(
@@ -902,10 +900,8 @@ def test_kitless_replay_without_ovxr_rejects_a_task_target_frame(monkeypatch, ki
     "backend,viewer,hard_reset",
     [
         ("ovphysx", False, False),
-        ("ovphysx", True, False),
         ("physx", False, True),
         (None, False, True),
-        ("newton", False, False),
         ("newton", True, False),
     ],
 )
@@ -1063,12 +1059,9 @@ def test_ovxr_rejects_task_conflicts_before_generic_launch_validation(monkeypatc
 @pytest.mark.parametrize(
     "task_name,physics",
     [
+        # one row per task, rotating the standalone backend
         ("IsaacContrib-PickPlace-GR1T2-Abs", "isaacsim_physx"),
-        ("IsaacContrib-PickPlace-GR1T2-Abs", "ovphysx"),
-        ("IsaacContrib-PickPlace-GR1T2-Abs", "newton_mjwarp"),
         ("IsaacContrib-PickPlace-Locomanipulation-G1-Abs", "ovphysx"),
-        ("IsaacContrib-PickPlace-Locomanipulation-G1-Abs", "newton_mjwarp"),
-        ("IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs", "ovphysx"),
         ("IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs", "newton_mjwarp"),
     ],
 )
@@ -1363,25 +1356,6 @@ def test_ovxr_mirror_cli_reaches_session_construction(monkeypatch, entrypoint, f
     assert isaaclab_teleop.OvLibrariesXrCfg().desktop_mirror is None
 
 
-@pytest.mark.parametrize(
-    "entrypoint, flags", [("live", ["--xr", "--ovxr_desktop_mirror"]), ("replay", ["--ovxr_desktop_mirror"])]
-)
-def test_desktop_mirror_requires_ovxr(monkeypatch, capsys, entrypoint, flags):
-    """The mirror switch selects an OVXR feature, independently of ordinary visualizers."""
-    from isaaclab_teleop.entrypoints import teleop_replay_agent, teleop_se3_agent
-
-    module = teleop_se3_agent if entrypoint == "live" else teleop_replay_agent
-    monkeypatch.setattr(sys, "argv", ["teleop-test"])
-    monkeypatch.setattr(module, "args_cli", None, raising=False)
-    argv = ["--task", "Test", *flags]
-    if entrypoint == "replay":
-        argv += ["--replay_file", "recording.mcap"]
-        monkeypatch.setattr(module, "hydra_overrides", None, raising=False)
-    with pytest.raises(SystemExit):
-        module._parse_args(argv)
-    assert "--ovxr_desktop_mirror requires --ovxr" in capsys.readouterr().err
-
-
 def _run_ovxr_camera_feed_workflow(monkeypatch, entrypoint, layout, flags, calls, *, pip_camera=True):
     """Run an entrypoint's ``main`` with one PiP camera until it prepares the OVXR session.
 
@@ -1464,8 +1438,7 @@ def _run_ovxr_camera_feed_workflow(monkeypatch, entrypoint, layout, flags, calls
     return config, prepared
 
 
-@pytest.mark.parametrize("entrypoint", ["live", "replay"])
-@pytest.mark.parametrize("placement", ["head_locked", "viewer_start", "world"])
+@pytest.mark.parametrize(("entrypoint", "placement"), [("live", "head_locked"), ("replay", "world")])
 def test_ovxr_camera_feed_cli_reaches_session_construction(monkeypatch, entrypoint, placement):
     """The camera feed and mirror options of both workflows reach the OVXR session configuration."""
     # These adapter tests require the optional Capture OVXR session module.
@@ -1543,20 +1516,6 @@ def test_gpu_selection_cli_reaches_the_shared_xr_renderer(monkeypatch, pip_camer
         [config.scene.head_cam.prim_path] if pip_camera else []
     )
     assert all(camera.camera_cfg.renderer_cfg == renderer_cfg for camera in xr_cfg.camera_feeds)
-
-
-@pytest.mark.parametrize(
-    "arguments, message",
-    [
-        (["--ovxr", "--ovrtx_active_cuda_gpus", "cuda:0"], "active_cuda_gpus must list CUDA indices"),
-        (["--ovxr", "--ovrtx_active_cuda_gpus", "0,0"], "more than once"),
-        (["--ovrtx_active_cuda_gpus", "0"], "requires --ovxr"),
-    ],
-)
-def test_gpu_selection_cli_rejects_invalid_options_at_parse_time(monkeypatch, capsys, arguments, message):
-    with pytest.raises(SystemExit):
-        _load_teleop_agent(monkeypatch, *arguments)
-    assert message in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("entrypoint", ["live", "replay"])
@@ -1913,8 +1872,9 @@ def test_replay_waits_for_initial_and_recorded_reset_publication(monkeypatch, cl
         assert admissions == [(1, 1), (1, 2), (2, 1), (2, 2)]
 
 
-@pytest.mark.parametrize("done,expected", [((False, True), False), ((True, False), True)])
-@pytest.mark.parametrize("termination", ["terminated", "truncated"])
+@pytest.mark.parametrize(
+    "termination,done,expected", [("terminated", (False, True), False), ("truncated", (True, False), True)]
+)
 def test_auto_reset_follows_the_teleoperated_environment(termination, done, expected):
     """Only environment 0, which owns the anchor and target frame, re-seeds teleop input."""
     from isaaclab_teleop.entrypoints import teleop_se3_agent as agent

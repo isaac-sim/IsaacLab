@@ -24,8 +24,8 @@ import numpy as np
 import pytest
 import torch
 from golden_image import compare_to_golden
-from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
+from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_visualizers.kit import KitBackendCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 from isaaclab_visualizers.rerun import RerunBackendCfg
@@ -55,17 +55,24 @@ from isaaclab.utils.seed import configure_seed
 from isaaclab.visualizers import PerspectiveCameraCfg, SceneCameraCfg, VisualizerCfg, WindowCfg
 
 pytestmark = pytest.mark.isaacsim_ci
+_MERGE_ROWS = {("cartpole", "viewport", "physx"), ("cartpole", "tiled", "newton")}
 
 
 @pytest.mark.parametrize(
     "scene,mode,physics",
     [
-        (scene, mode, physics)
+        pytest.param(
+            scene,
+            mode,
+            physics,
+            # Merge keeps one row per mode/physics value; the remaining scene matrix runs nightly.
+            marks=() if (scene, mode, physics) in _MERGE_ROWS else pytest.mark.nightly,
+        )
         for scene in ("cartpole", "anymal_d", "shadow_hand")
         for mode in ("viewport", "tiled")
         for physics in ("physx", "newton")
     ]
-    + [("cartpole", "all_envs", "physx")],
+    + [pytest.param("cartpole", "all_envs", "physx", marks=pytest.mark.nightly)],
 )
 def test_visualizer_images_and_motion(scene, mode, physics, request, caplog, capsys):
     """Render the original scenes and poses through both backends without task managers.
@@ -308,7 +315,7 @@ def test_visualizer_images_and_motion(scene, mode, physics, request, caplog, cap
     assert "imgui_bundle not found" not in captured.out + captured.err + caplog.text
 
 
-@pytest.mark.parametrize("physics", ("physx", "newton"))
+@pytest.mark.parametrize("physics", ("physx", pytest.param("newton", marks=pytest.mark.nightly)))
 def test_remote_visualizers_step(physics, caplog):
     """Native remote servers start and accept simulation steps without a task or browser."""
     cfg = make_rendering_scene_spec("cartpole", physics).cfg
@@ -321,7 +328,7 @@ def test_remote_visualizers_step(physics, caplog):
     ]
     cfg.camera.renderer_cfg = IsaacRtxRendererCfg()
     with build_rendering_scene(cfg, physics, data_types=("rgb",), visualizer_cfgs=viewers) as runtime:
-        for _ in range(5):
+        for _ in range(2):
             runtime.step()
         assert len(runtime.sim.visualizers) == 2
         assert all(visualizer._viewer is not None for visualizer in runtime.sim.visualizers)

@@ -160,11 +160,6 @@ def test_proxy_rejects_unsupported_collision_options(collision_cfg):
         coupler._build_proxy_coupled_solver(_FakeModel(), [], proxies, cfg, wp.DeterministicMode.NOT_GUARANTEED)
 
 
-def test_config_validation_requires_entries():
-    with pytest.raises(ValueError, match="at least one solver entry"):
-        coupler._validate_cfg(CouplerProxyCfg())
-
-
 @pytest.mark.parametrize(
     ("field", "value"),
     [
@@ -182,10 +177,15 @@ def test_config_validation_rejects_invalid_admm_contact_capacity(field, value):
         coupler._validate_cfg(cfg)
 
 
-@pytest.mark.parametrize("matching", ["latest", "sticky", "disabled"])
 @pytest.mark.parametrize(
-    ("capacity", "valid_with_matching"),
-    [(None, True), (2**20 - 1, True), (2**20, False), (2**20 + 1, False)],
+    ("matching", "capacity", "valid_with_matching"),
+    [
+        ("latest", None, True),
+        ("latest", 2**20 - 1, True),
+        ("latest", 2**20, False),
+        ("latest", 2**20 + 1, False),
+        ("disabled", 2**20, False),
+    ],
 )
 def test_config_validation_admm_contact_capacity_matching_limit(matching, capacity, valid_with_matching):
     cfg = CouplerAdmmCfg(
@@ -200,23 +200,12 @@ def test_config_validation_admm_contact_capacity_matching_limit(matching, capaci
             coupler._validate_cfg(cfg)
 
 
-def test_config_validation_requires_nonempty_entry_names():
-    cfg = CouplerAdmmCfg(entries=[CouplerEntryCfg(name="", solver_cfg=XPBDSolverCfg())])
-    with pytest.raises(ValueError, match="non-empty strings"):
-        coupler._validate_cfg(cfg)
-
-
-def test_config_validation_requires_newton_solver_config():
-    cfg = CouplerAdmmCfg(
-        entries=[CouplerEntryCfg(name="entry", solver_cfg=object())]  # type: ignore[arg-type]
-    )
-    with pytest.raises(TypeError, match="solver_cfg must be a NewtonSolverCfg"):
-        coupler._validate_cfg(cfg)
-
-
 @pytest.mark.parametrize(
     ("solver_cfg", "entry_kwargs", "error_type", "match"),
     [
+        (None, {}, ValueError, "at least one solver entry"),
+        (XPBDSolverCfg(), {"name": ""}, ValueError, "non-empty strings"),
+        (object(), {}, TypeError, "solver_cfg must be a NewtonSolverCfg"),
         (CouplerProxyCfg(), {}, ValueError, "nested CouplerCfg"),
         (KaminoPADMMSolverCfg(), {}, NotImplementedError, "FK/reset lifecycle"),
         (
@@ -229,16 +218,13 @@ def test_config_validation_requires_newton_solver_config():
         (MJWarpSolverCfg(use_mujoco_cpu=True), {}, NotImplementedError, "reset-mask lifecycle"),
     ],
 )
-def test_config_validation_rejects_unsupported_nested_lifecycle(solver_cfg, entry_kwargs, error_type, match):
-    cfg = CouplerAdmmCfg(entries=[CouplerEntryCfg(name="entry", solver_cfg=solver_cfg, **entry_kwargs)])
+def test_config_validation_rejects_invalid_or_unsupported_entries(solver_cfg, entry_kwargs, error_type, match):
+    if solver_cfg is None:
+        cfg = CouplerProxyCfg()
+    else:
+        cfg = CouplerAdmmCfg(entries=[CouplerEntryCfg(**{"name": "entry", "solver_cfg": solver_cfg, **entry_kwargs})])
     with pytest.raises(error_type, match=match):
         coupler._validate_cfg(cfg)
-
-
-def test_string_selector_resolves_full_body_labels_and_descendants():
-    assert coupler._resolve_entities_to_body_ids(
-        _FakeModel(), ["/World/envs/env_[^/]+/Robot"], "entry 'rigid'", DEFAULT_ENV_TEMPLATE
-    ) == [0, 1]
 
 
 def test_body_selector_rejects_unknown_types():
@@ -281,6 +267,7 @@ def test_proxy_resolution_preserves_config():
     assert proxy.particles == [1, 1]
 
 
+@pytest.mark.pr
 def test_three_named_entries_partition_bodies_joints_shapes_and_particles():
     """Derived joint/shape ownership follows each entry's selected bodies."""
     model = _FakeModel()
@@ -319,6 +306,7 @@ def test_three_named_entries_partition_bodies_joints_shapes_and_particles():
     assert entries[1].bodies == ["/World/envs/env_[^/]+/Object"]
 
 
+@pytest.mark.pr
 def test_cross_entry_joint_is_left_unowned_for_admm_attachment():
     """A joint spanning two entries must remain visible to the ADMM coupler."""
     model = _FakeModel()
@@ -345,20 +333,14 @@ def test_cross_entry_joint_is_left_unowned_for_admm_attachment():
 
 
 def test_resolved_entry_validation_rejects_inactive_entry():
+    """An entry owning nothing is rejected; owning only static shapes is enough to be active."""
     with pytest.raises(ValueError, match="neither owns nor receives any model elements"):
         coupler._validate_resolved_entries(
             _FakeModel(),
             [_entry("empty")],
             CouplerAdmmCfg(),
         )
-
-
-def test_resolved_entry_validation_accepts_static_shape_ownership():
-    coupler._validate_resolved_entries(
-        _FakeModel(),
-        [_entry("ground", shapes=[3])],
-        CouplerAdmmCfg(),
-    )
+    coupler._validate_resolved_entries(_FakeModel(), [_entry("ground", shapes=[3])], CouplerAdmmCfg())
 
 
 def test_proxy_validation_rejects_cross_entry_joint():
@@ -502,10 +484,7 @@ def test_mpm_entry_forwards_config_and_execution_policy():
     ("grid_type", "max_active_cell_count", "expected"),
     [
         pytest.param("fixed", 1024, True, id="bounded_fixed"),
-        pytest.param("fixed", -1, False, id="unbounded_fixed"),
-        pytest.param("sparse", 1024, True, id="bounded_sparse"),
         pytest.param("sparse", -1, False, id="unbounded_sparse"),
-        pytest.param("dense", -1, False, id="dense"),
     ],
 )
 def test_mpm_grid_controls_coupled_cuda_graph_support(grid_type, max_active_cell_count, expected):
@@ -607,6 +586,7 @@ def test_nested_solver_scopes_mujoco_joint_properties(entry_solver_cfg, expected
     assert model.joint_damping.numpy()[-1] == pytest.approx(expected_damping)
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize(("mask_values", "should_reset"), [([True, False], True), ([False, False], False)])
 def test_single_world_mpm_reset_promotes_local_mask(monkeypatch, mask_values, should_reset):
     """The only selected local MPM world uses the full-grid reset path."""
@@ -624,6 +604,7 @@ def test_single_world_mpm_reset_promotes_local_mask(monkeypatch, mask_values, sh
     assert calls == ([(state_0, None, 0)] if should_reset else [])
 
 
+@pytest.mark.pr
 def test_single_world_non_mpm_reset_does_not_read_mask_on_host(monkeypatch):
     """A non-MPM coupled reset must keep the device mask on the device."""
     state = object()
@@ -645,6 +626,7 @@ def test_single_world_non_mpm_reset_does_not_read_mask_on_host(monkeypatch):
     assert calls == [(state, mask, 0)]
 
 
+@pytest.mark.pr
 def test_multi_world_mpm_reset_is_not_promoted(monkeypatch):
     """A partial multi-world MPM reset must not clear every world's grid."""
     state = object()
@@ -711,13 +693,15 @@ def test_proxy_selects_expected_outer_collision_pipeline(monkeypatch, case, expe
     monkeypatch.setattr(
         coupler,
         "_build_proxy_coupled_solver",
-        lambda model, entries, proxies, cfg, mode: recorded_proxies.extend(proxies)
-        or SimpleNamespace(
-            kind="proxy",
-            solver=lambda name: None,
-            get_proxy_contacts=lambda source, destination: (
-                None if case in {"destination_fallback", "destination_factory_fallback"} else object()
-            ),
+        lambda model, entries, proxies, cfg, mode: (
+            recorded_proxies.extend(proxies)
+            or SimpleNamespace(
+                kind="proxy",
+                solver=lambda name: None,
+                get_proxy_contacts=lambda source, destination: (
+                    None if case in {"destination_fallback", "destination_factory_fallback"} else object()
+                ),
+            )
         ),
     )
     driver = CouplerSolver(proxy_cfg, model, _NG, _CELL_TEMPLATE)

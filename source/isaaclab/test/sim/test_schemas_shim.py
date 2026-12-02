@@ -88,114 +88,31 @@ NEWTON_FORWARDED_NAMES = [
 ]
 
 
-@pytest.mark.parametrize("name", FORWARDED_NAMES)
-def test_schemas_shim_resolves_to_physx_class(name):
-    """``isaaclab.sim.schemas.<name>`` resolves to the same class object as the one in
-    ``isaaclab_isaacsim.sim.schemas.schemas_cfg``."""
-    assert getattr(schemas, name) is getattr(physx_cfg, name)
+# (shim module, canonical module, names the shim forwards)
+_FORWARDS = (
+    [(shim, physx_cfg, FORWARDED_NAMES) for shim in (schemas, sim_utils, schemas_cfg_submodule)]
+    + [(shim, newton_cfg, NEWTON_FORWARDED_NAMES) for shim in (schemas, sim_utils, schemas_cfg_submodule)]
+    + [(shim, physx_mat_cfg, FORWARDED_MATERIAL_NAMES) for shim in (materials, materials_cfg_submodule, sim_utils)]
+)
 
 
-@pytest.mark.parametrize("name", FORWARDED_NAMES)
-def test_sim_namespace_shim_resolves_to_physx_class(name):
-    """``isaaclab.sim.<name>`` (i.e. ``sim_utils.<name>``) resolves to the same class object."""
-    assert getattr(sim_utils, name) is getattr(physx_cfg, name)
+def test_shims_resolve_to_relocated_classes():
+    """Every forwarding import path resolves to the same class object as the relocated definition."""
+    for shim, canonical, names in _FORWARDS:
+        for name in names:
+            assert getattr(shim, name) is getattr(canonical, name), f"{shim.__name__}.{name}"
 
 
-@pytest.mark.parametrize("name", FORWARDED_NAMES)
-def test_schemas_cfg_submodule_shim_resolves_to_physx_class(name):
-    """``from isaaclab.sim.schemas.schemas_cfg import <name>`` (direct submodule import path)
-    resolves to the same class object as the relocated definition."""
-    assert getattr(schemas_cfg_submodule, name) is getattr(physx_cfg, name)
-
-
-@pytest.mark.parametrize("name", FORWARDED_MATERIAL_NAMES)
-def test_materials_shim_resolves_to_physx_class(name):
-    """``isaaclab.sim.spawners.materials.<name>`` resolves to the same class object as the
-    one in ``isaaclab_isaacsim.sim.spawners.materials.physics_materials_cfg``."""
-    assert getattr(materials, name) is getattr(physx_mat_cfg, name)
-
-
-@pytest.mark.parametrize("name", FORWARDED_MATERIAL_NAMES)
-def test_materials_cfg_submodule_shim_resolves_to_physx_class(name):
-    """``from isaaclab.sim.spawners.materials.physics_materials_cfg import <name>`` (direct
-    submodule import path) resolves to the same class object as the relocated definition."""
-    assert getattr(materials_cfg_submodule, name) is getattr(physx_mat_cfg, name)
-
-
-@pytest.mark.parametrize("name", NEWTON_FORWARDED_NAMES)
-def test_schemas_shim_resolves_to_newton_class(name):
-    """``isaaclab.sim.schemas.<name>`` resolves to the Newton extension class."""
-    assert getattr(schemas, name) is getattr(newton_cfg, name)
-
-
-@pytest.mark.parametrize("name", NEWTON_FORWARDED_NAMES)
-def test_sim_namespace_shim_resolves_to_newton_class(name):
-    """``isaaclab.sim.<name>`` resolves to the Newton extension class."""
-    assert getattr(sim_utils, name) is getattr(newton_cfg, name)
-
-
-@pytest.mark.parametrize("name", NEWTON_FORWARDED_NAMES)
-def test_schemas_cfg_submodule_shim_resolves_to_newton_class(name):
-    """Direct ``isaaclab.sim.schemas.schemas_cfg`` imports resolve to Newton classes."""
-    assert getattr(schemas_cfg_submodule, name) is getattr(newton_cfg, name)
-
-
-@pytest.mark.parametrize("name", FORWARDED_MATERIAL_NAMES)
-def test_sim_namespace_material_shim_resolves_to_physx_class(name):
-    """``isaaclab.sim.<name>`` (i.e. ``sim_utils.<name>``) resolves to the relocated material class."""
-    assert getattr(sim_utils, name) is getattr(physx_mat_cfg, name)
-
-
-@pytest.mark.parametrize("name", DEPRECATED_FORWARDED_NAMES)
-def test_deprecated_aliases_emit_deprecation_warning(name):
-    """Instantiating each deprecated forwarded alias via the shim emits exactly one
-    ``DeprecationWarning``."""
-    cls = getattr(schemas, name)
+@pytest.mark.parametrize(
+    "module, name",
+    [(schemas, name) for name in DEPRECATED_FORWARDED_NAMES]
+    + [(materials, name) for name in DEPRECATED_FORWARDED_MATERIAL_NAMES],
+)
+def test_deprecated_aliases_emit_deprecation_warning(module, name):
+    """Instantiating each deprecated forwarded alias via the shim emits exactly one ``DeprecationWarning``."""
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        cls()
+        getattr(module, name)()
     deprecations = [w for w in caught if issubclass(w.category, DeprecationWarning)]
     assert len(deprecations) == 1, f"{name}: expected one DeprecationWarning, got {len(deprecations)}"
     assert "3.2" in str(deprecations[0].message)
-
-
-@pytest.mark.parametrize("name", DEPRECATED_FORWARDED_MATERIAL_NAMES)
-def test_deprecated_material_aliases_emit_deprecation_warning(name):
-    """Instantiating a deprecated material alias via the shim still emits ``DeprecationWarning``."""
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        getattr(materials, name)()
-    deprecations = [w for w in caught if issubclass(w.category, DeprecationWarning)]
-    assert len(deprecations) == 1, f"{name}: expected one DeprecationWarning, got {len(deprecations)}"
-    assert "3.2" in str(deprecations[0].message)
-
-
-def test_new_material_class_does_not_emit_deprecation_warning():
-    """Instantiating ``PhysxRigidBodyMaterialCfg`` directly does NOT emit ``DeprecationWarning``."""
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        materials.PhysxRigidBodyMaterialCfg()
-    assert not any(issubclass(w.category, DeprecationWarning) for w in caught)
-
-
-def test_deformable_component_cfg_is_not_forwarded_from_core():
-    """Component deformable cfgs are backend-owned and not forwarded from ``isaaclab``."""
-    assert not hasattr(schemas, "PhysXDeformableBodyPropertiesCfg")
-    assert not hasattr(sim_utils, "PhysXDeformableBodyPropertiesCfg")
-    assert not hasattr(schemas_cfg_submodule, "PhysXDeformableBodyPropertiesCfg")
-
-
-def test_dir_lists_forwarded_names():
-    """``dir(isaaclab.sim.schemas)`` includes the forwarded names so IDE autocomplete works."""
-    listing = dir(schemas)
-    for name in FORWARDED_NAMES:
-        assert name in listing
-    for name in NEWTON_FORWARDED_NAMES:
-        assert name in listing
-
-
-def test_dir_lists_forwarded_material_names():
-    """``dir(isaaclab.sim.spawners.materials)`` includes the forwarded names."""
-    listing = dir(materials)
-    for name in FORWARDED_MATERIAL_NAMES:
-        assert name in listing

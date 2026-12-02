@@ -17,7 +17,7 @@
                 [0.23, 0.32, 1.2, 0.5, -0.5, 0.5, 0.5]
             ],
             "allowed_steps_per_motion": 8,
-            "repeat": 2,
+            "repeat": 0,
             "requires_waist_bending": false
         },
         "stay_still": {
@@ -30,7 +30,7 @@
                 [0.23, 0.28, 1.1, 0.5, -0.5, 0.5, 0.5]
             ],
             "allowed_steps_per_motion": 8,
-            "repeat": 4,
+            "repeat": 0,
             "requires_waist_bending": false
         },
         "horizontal_movement": {
@@ -43,7 +43,7 @@
                 [0.13, 0.32, 1.1, 0.5, -0.5, 0.5, 0.5]
             ],
             "allowed_steps_per_motion": 8,
-            "repeat": 2,
+            "repeat": 0,
             "requires_waist_bending": false
         },
         "forward_waist_bending_movement": {
@@ -56,7 +56,7 @@
                 [0.23, 0.5, 1.05, 0.5, -0.5, 0.5, 0.5]
             ],
             "allowed_steps_per_motion": 25,
-            "repeat": 3,
+            "repeat": 0,
             "requires_waist_bending": true
         },
         "rotation_movements": {
@@ -73,7 +73,7 @@
                 [0.23, 0.32, 1.1, 0.7071, 0.0, 0.0, 0.7071]
             ],
             "allowed_steps_per_motion": 10,
-            "repeat": 2,
+            "repeat": 0,
             "requires_waist_bending": false
         }
     }

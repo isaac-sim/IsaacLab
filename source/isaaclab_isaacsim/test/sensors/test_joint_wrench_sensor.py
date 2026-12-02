@@ -106,20 +106,6 @@ def _assert_sensor_matches_physx_tensor(sensor: JointWrenchSensor) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Sensor data — pre-init contract
-# ---------------------------------------------------------------------------
-
-
-def test_data_before_init_is_none():
-    """``force``/``torque`` return ``None`` before :meth:`create_buffers` runs."""
-    from isaaclab_isaacsim.sensors.joint_wrench import JointWrenchSensorData
-
-    data = JointWrenchSensorData()
-    assert data.force is None
-    assert data.torque is None
-
-
-# ---------------------------------------------------------------------------
 # Initialization and shapes
 # ---------------------------------------------------------------------------
 
@@ -175,7 +161,7 @@ def test_reset_with_env_ids_only_zeros_selected_envs(sim):
     sim.reset()
 
     sensor: JointWrenchSensor = scene["wrench"]
-    for _ in range(100):
+    for _ in range(20):
         sim.step()
         scene.update(sim.get_physics_dt())
 

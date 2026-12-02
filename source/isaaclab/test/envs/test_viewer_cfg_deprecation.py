@@ -20,20 +20,16 @@ from isaaclab.envs.common import ViewerCfg, _apply_deprecated_viewer_cfg
 from isaaclab.visualizers import VisualizerBackendCfg, VisualizerCfg
 
 
-def test_viewer_cfg_default_no_warning():
-    """ViewerCfg() with all defaults must not emit a DeprecationWarning."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", DeprecationWarning)
-        ViewerCfg()  # must not raise
-        ViewerCfg(eye=(7.5, 7.5, 7.5))
-
-
 # One tuple field and one non-tuple field: the check loops over every field with these two comparisons.
 @pytest.mark.parametrize("field_value", [{"eye": (1.0, 2.0, 3.0)}, {"origin_type": "env"}], ids=["eye", "origin_type"])
 def test_viewer_cfg_custom_eye_warns(field_value):
-    """ViewerCfg with a non-default field value must emit DeprecationWarning."""
+    """ViewerCfg warns only when a field differs from its default."""
     with pytest.warns(DeprecationWarning, match="ViewerCfg is deprecated"):
         ViewerCfg(**field_value)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        ViewerCfg()
+        ViewerCfg(eye=(7.5, 7.5, 7.5))
 
 
 @pytest.mark.parametrize(

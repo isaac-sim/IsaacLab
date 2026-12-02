@@ -99,11 +99,6 @@ class RslRlEarlyStopWrapper:
             self.runner.save(os.path.join(self.runner.logger.log_dir, f"model_{it}.pt"))
             self.runner.logger.stop_logging_writer()
 
-    @property
-    def framework_iteration_count(self) -> int:
-        """Return completed runner iterations, including an active rollout."""
-        return self.runner.current_learning_iteration + 1
-
 
 class SuccessRateTrackerWrapper:
     """Track success metrics from a raw Gymnasium environment.
@@ -205,11 +200,6 @@ class RlGamesEarlyStopObserver:
 
     def after_print_stats(self, frame: int, epoch_num: int, total_time: float) -> None:
         self._base.after_print_stats(frame, epoch_num, total_time)
-
-    @property
-    def framework_iteration_count(self) -> int | None:
-        """Return the RL-Games epoch count, or ``None`` before initialization."""
-        return None if self.algo is None else self.algo.epoch_num
 
 
 def add_success_cli_args(parser: argparse.ArgumentParser, *, include_check_success: bool = True) -> None:

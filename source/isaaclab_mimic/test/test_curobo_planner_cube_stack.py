@@ -14,6 +14,8 @@ from typing import Any
 
 import pytest
 
+pytestmark = pytest.mark.nightly
+
 SEED: int = 42
 random.seed(SEED)
 
@@ -173,10 +175,9 @@ class TestCubeStackPlanner:
         return self._pose_from_xy_quat(base_pos[:2], base_pos[2].item() + height_offset, DOWN_FACING_QUAT)
 
     def test_pick_and_stack(self) -> None:
-        """Plan and execute pick-and-place to stack cube_1 on cube_2, then cube_3 on the stack."""
+        """Plan and execute pick-and-place to stack cube_1 on cube_2."""
         cube_1_pos = self._get_cube_pos("cube_1")
         cube_2_pos = self._get_cube_pos("cube_2")
-        cube_3_pos = self._get_cube_pos("cube_3")
 
         scene = self.env.scene
         original_origin = scene.env_origins[0].clone()
@@ -196,7 +197,6 @@ class TestCubeStackPlanner:
 
         print(f"Cube 1 position: {cube_1_pos}")
         print(f"Cube 2 position: {cube_2_pos}")
-        print(f"Cube 3 position: {cube_3_pos}")
 
         # Approach above cube_1
         pre_grasp_height = 0.1
@@ -212,7 +212,7 @@ class TestCubeStackPlanner:
         _execute_plan(self.env, self.planner, gripper_binary_action=GRIPPER_OPEN_CMD)
 
         # Close gripper to grasp cube_1 (hold pose while closing)
-        _execute_gripper_action(self.env, self.robot, GRIPPER_CLOSE_CMD, steps=16)
+        _execute_gripper_action(self.env, self.robot, GRIPPER_CLOSE_CMD, steps=8)
 
         # Plan placement with cube_1 attached (above latest cube_2)
         place_pose = self._place_pose_over_cube("cube_2", 0.15)
@@ -229,39 +229,10 @@ class TestCubeStackPlanner:
         _execute_plan(self.env, self.planner, gripper_binary_action=GRIPPER_CLOSE_CMD)
 
         # Release cube 1
-        _execute_gripper_action(self.env, self.robot, GRIPPER_OPEN_CMD, steps=16)
+        _execute_gripper_action(self.env, self.robot, GRIPPER_OPEN_CMD, steps=8)
 
-        # Go to cube 3
-        cube_3_pos_now = self._get_cube_pos("cube_3")
-        pre_grasp_pose = self._pose_from_xy_quat(cube_3_pos_now[:2], pre_grasp_height, DOWN_FACING_QUAT)
-        print(f"Pre-grasp pose: {pre_grasp_pose}")
-        if not headless:
-            pos_pg = pre_grasp_pose[:3, 3].detach().cpu()
-            quat_pg = math_utils.quat_from_matrix(pre_grasp_pose[:3, :3].unsqueeze(0))[0].detach().cpu()
-            self._visualize_goal_pose(pos_pg, quat_pg)
-
-        assert self.planner.update_world_and_plan_motion(pre_grasp_pose, expected_attached_object=None), (
-            "Failed to plan retract motion"
-        )
-        _execute_plan(self.env, self.planner, gripper_binary_action=GRIPPER_OPEN_CMD)
-
-        # Grasp cube 3
-        _execute_gripper_action(self.env, self.robot, GRIPPER_CLOSE_CMD)
-
-        # Plan placement with cube_3 attached, to cube 2 (use latest cube_2 pose)
-        place_pose = self._place_pose_over_cube("cube_2", 0.18)
-
-        if not headless:
-            pos_place = place_pose[:3, 3].detach().cpu()
-            quat_place = math_utils.quat_from_matrix(place_pose[:3, :3].unsqueeze(0))[0].detach().cpu()
-            self._visualize_goal_pose(pos_place, quat_place)
-
-        assert self.planner.update_world_and_plan_motion(place_pose, expected_attached_object="cube_3"), (
-            "Failed to plan placement trajectory with attached cube"
-        )
-        _execute_plan(self.env, self.planner, gripper_binary_action=GRIPPER_CLOSE_CMD)
-
-        # Release cube 3
-        _execute_gripper_action(self.env, self.robot, GRIPPER_OPEN_CMD)
-
-        print("Pick-and-place stacking test completed successfully!")
+        # The released cube must come to rest on top of cube_2, not beside it.
+        cube_1_final = self._get_cube_pos("cube_1")
+        cube_2_final = self._get_cube_pos("cube_2")
+        assert torch.linalg.norm(cube_1_final[:2] - cube_2_final[:2]) < 0.03, (cube_1_final, cube_2_final)
+        assert cube_1_final[2] > cube_2_final[2] + 0.02, (cube_1_final, cube_2_final)

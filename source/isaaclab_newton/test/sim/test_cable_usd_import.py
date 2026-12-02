@@ -33,7 +33,8 @@ def _import_cable_joint_stiffness(**material_kwargs) -> list[float]:
 
 
 def test_newton_cable_authored_shear_and_twist_override_fallbacks():
-    """Test that unset shear/twist reuse stretch/bend and authored moduli decouple them."""
+    """Test that unset shear/twist reuse stretch/bend, authored moduli decouple them, one authored modulus leaves the
+    other's fallback intact, and an authored zero is kept."""
     fallback = _import_cable_joint_stiffness()
     for shear, bend in ((_SHEAR_X, _BEND_X), (_SHEAR_Y, _BEND_Y)):
         assert fallback[shear] == pytest.approx(fallback[_STRETCH])
@@ -47,9 +48,6 @@ def test_newton_cable_authored_shear_and_twist_override_fallbacks():
         assert stiffness[shear] > 100.0 * stiffness[_STRETCH]
         assert stiffness[_TWIST] > 100.0 * stiffness[bend]
 
-
-def test_newton_cable_partial_and_zero_shear_twist():
-    """Test that one authored modulus leaves the other's fallback intact and an authored zero is kept."""
     only_shear = _import_cable_joint_stiffness(shear_stiffness=9.0e9)
     for shear, bend in ((_SHEAR_X, _BEND_X), (_SHEAR_Y, _BEND_Y)):
         assert only_shear[shear] > 100.0 * only_shear[_STRETCH]
@@ -61,6 +59,7 @@ def test_newton_cable_partial_and_zero_shear_twist():
         assert zero_twist[bend] > 0.0
 
 
+@pytest.mark.pr
 def test_newton_imports_cable_without_registry():
     """Test that Newton imports the authored cable directly from USD."""
     stage = sim_utils.create_new_stage()

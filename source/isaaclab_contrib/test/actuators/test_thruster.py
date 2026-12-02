@@ -3,17 +3,13 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-HEADLESS = True
-
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation(headless=HEADLESS)
-
 import math
 from types import SimpleNamespace
 
 import pytest
 import torch
+
+pytestmark = pytest.mark.pr
 
 # The thruster model is pure torch bookkeeping; env/motor counts and device select no distinct branch.
 NUM_ENVS = 2

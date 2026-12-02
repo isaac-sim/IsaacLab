@@ -94,8 +94,10 @@ def test_joint_friction_is_an_effort():
                 np.array([[[0.2, 0.2, 0.0]], [[0.2, 0.2, 0.0]]], dtype=np.float32),
             )
             view.set_attribute("articulation_dof_velocity", np.ones((2, 1), dtype=np.float32))
-            for _ in range(100):
+            num_steps = 100
+            for _ in range(num_steps):
                 sim.step()
             velocity = view.get_attribute("articulation_dof_velocity").numpy()[:, 0]
-            # F = m*a: quadrupling mass quarters deceleration.
-            np.testing.assert_allclose((1.0 - velocity) / 0.1, [0.2, 0.05], atol=0.002)
+            # F = m*a: quadrupling mass quarters deceleration (divide by the elapsed time).
+            elapsed = num_steps * cfg.dt
+            np.testing.assert_allclose((1.0 - velocity) / elapsed, [0.2, 0.05], atol=0.002)

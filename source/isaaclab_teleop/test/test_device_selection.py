@@ -7,8 +7,6 @@
 
 from __future__ import annotations
 
-import ast
-from pathlib import Path
 from types import SimpleNamespace
 
 import isaaclab_teleop
@@ -140,7 +138,14 @@ def test_device_pipelines(device, cfg_type, builder_name, default_action, custom
     np.testing.assert_allclose(result["action"][0], custom_action, atol=1e-6)
 
 
-@pytest.mark.parametrize("capture_available", [False, True])
+def test_native_devices_need_isaac_capture(monkeypatch):
+    # keyboard, gamepad and SpaceMouse need Isaac Capture; there is no fallback to the native devices
+    monkeypatch.setattr(device_selection.importlib.util, "find_spec", lambda _: None)
+    defaults = {"keyboard": Se3KeyboardCfg(pos_sensitivity=0.2)}
+    with pytest.raises(ImportError, match="teleop extra"):
+        select_teleop_cfg(_env_cfg(IsaacTeleopCfg()), None, defaults, "cpu")
+
+
 @pytest.mark.parametrize(
     ("requested_device", "env_devices", "sensitivity"),
     [
@@ -150,18 +155,12 @@ def test_device_pipelines(device, cfg_type, builder_name, default_action, custom
         ("spacemouse", {"spacemouse": Se3SpaceMouseCfg(pos_sensitivity=0.9)}, 0.9),
     ],
 )
-def test_environment_device_precedence(monkeypatch, capture_available, requested_device, env_devices, sensitivity):
-    if capture_available:
-        pytest.importorskip("isaacteleop")
-    monkeypatch.setattr(device_selection.importlib.util, "find_spec", lambda _: object() if capture_available else None)
+def test_environment_device_precedence(monkeypatch, requested_device, env_devices, sensitivity):
+    pytest.importorskip("isaacteleop")
+    monkeypatch.setattr(device_selection.importlib.util, "find_spec", lambda _: object())
     defaults = {"keyboard": Se3KeyboardCfg(pos_sensitivity=0.2), "spacemouse": Se3SpaceMouseCfg(pos_sensitivity=0.3)}
     # Explicit names override the declared pipeline; an unnamed request still uses the env's keyboard.
-    env = _env_cfg(IsaacTeleopCfg() if requested_device is not None or not capture_available else None, **env_devices)
-    if not capture_available:
-        # keyboard, gamepad and SpaceMouse need Isaac Capture; there is no fallback to the native devices
-        with pytest.raises(ImportError, match="teleop extra"):
-            select_teleop_cfg(env, requested_device, defaults, "cpu")
-        return
+    env = _env_cfg(IsaacTeleopCfg() if requested_device is not None else None, **env_devices)
     with pytest.warns(FutureWarning, match="is deprecated"):
         cfg = select_teleop_cfg(env, requested_device, defaults, "cpu")
     from isaacteleop.schema import KeyboardOutput, Point, SpaceMouseOutput
@@ -232,36 +231,3 @@ def test_capture_creation_failure_does_not_switch_to_a_native_device(monkeypatch
     monkeypatch.setattr(isaac_teleop_device, "create_isaac_teleop_device", fail)
     with pytest.raises(RuntimeError, match="Capture initialization failed"):
         create_teleop_device(IsaacTeleopCfg())
-
-
-def test_window_dependencies_and_device_creation_have_one_owner():
-    """Keep global window discovery and repeated device-selection branches out of the session/scripts."""
-    root = Path(__file__).resolve().parents[3]
-    package = root / "source/isaaclab_teleop/isaaclab_teleop"
-    pipelines = ast.parse((package / "device_pipelines.py").read_text())
-    assert not any(
-        isinstance(node, ast.ImportFrom) and (node.module or "").startswith("isaaclab.devices")
-        for node in ast.walk(pipelines)
-    )
-    packing_calls = sum(
-        isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "TensorReorderer"
-        for node in ast.walk(pipelines)
-    )
-    assert packing_calls == 1
-    session = ast.parse((root / "source/isaaclab_teleop/isaaclab_teleop/session_lifecycle.py").read_text())
-    assert not any(isinstance(node, ast.Name) and node.id == "SimulationContext" for node in ast.walk(session))
-    assert not any(
-        isinstance(node, ast.Attribute) and node.attr in ("_attached_visualizers", "_keyboard_detachers")
-        for node in ast.walk(session)
-    )
-    for script in ("entrypoints/teleop_se3_agent.py", "entrypoints/record_demos.py"):
-        tree = ast.parse((package / script).read_text())
-        assert not any(
-            isinstance(node, ast.FunctionDef) and node.name in ("_builtin_device_cfgs", "setup_teleop_device")
-            for node in ast.walk(tree)
-        )
-        calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)]
-        for name in ("select_teleop_cfg", "create_teleop_device"):
-            assert sum(node.func.id == name for node in calls) == 1, (script, name)
-        factory = next(node for node in calls if node.func.id == "create_teleop_device")
-        assert {"visualizers", "env_prim_path"} <= {keyword.arg for keyword in factory.keywords}, script

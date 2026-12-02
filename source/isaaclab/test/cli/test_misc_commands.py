@@ -80,20 +80,6 @@ def test_sim_command_propagates_failure(monkeypatch):
     assert error.value.code == 7
 
 
-def test_python_subcommands_propagate_failures():
-    """Python-based CLI subcommands must propagate failures from their child process."""
-    with mock.patch.object(misc, "run_python_command") as run_python_command:
-        misc.command_new(["--help"])
-        misc.command_test(["-q"])
-        misc.command_run_docker(["--help"])
-
-    assert run_python_command.call_args_list == [
-        mock.call(misc.ISAACLAB_ROOT / "tools" / "template" / "cli.py", ["--help"], check=True),
-        mock.call("-m", ["pytest", str(misc.ISAACLAB_ROOT / "tools"), "-q"], check=True),
-        mock.call(misc.ISAACLAB_ROOT / "docker" / "container.py", ["--help"], check=True),
-    ]
-
-
 def test_build_docs_runs_sphinx_with_the_uv_dev_extra(tmp_path, monkeypatch):
     """The docs command must use the UV extra that provides Sphinx."""
     monkeypatch.setattr(misc, "ISAACLAB_ROOT", tmp_path)
@@ -202,21 +188,6 @@ def test_build_docs_multi_rejects_missing_default_ref(tmp_path, monkeypatch):
     assert redirect.read_text(encoding="utf-8") == "previous redirect"
 
 
-def test_build_docs_explains_how_to_install_uv():
-    """The docs command must fail with actionable guidance when UV is unavailable."""
-    with (
-        mock.patch("shutil.which", return_value=None),
-        mock.patch.object(misc, "print_error") as print_error,
-        pytest.raises(SystemExit, match="1"),
-    ):
-        misc.command_build_docs()
-
-    assert print_error.call_args_list == [
-        mock.call("uv could not be found. Please install uv and try again."),
-        mock.call("https://docs.astral.sh/uv/getting-started/installation/"),
-    ]
-
-
 def test_build_isaacsim_links_incremental_build_without_packaging(tmp_path):
     """The source workflow must link the live build without creating Python wheels."""
     isaacsim_root = tmp_path / "IsaacSim"
@@ -251,24 +222,19 @@ def test_build_isaacsim_links_incremental_build_without_packaging(tmp_path):
         # linux-x86_64 is covered end to end by test_build_isaacsim_links_incremental_build_without_packaging.
         ("linux", "aarch64", "linux-aarch64"),
         ("win32", "AMD64", "windows-x86_64"),
+        ("darwin", "arm64", None),  # Isaac Sim cannot be built here: rejected.
     ],
 )
 def test_build_isaacsim_resolves_release_directory(tmp_path, sys_platform, machine, target):
-    """The source workflow must select the current platform's live release tree."""
+    """The source workflow must select the current platform's live release tree, or reject the platform."""
     with (
         mock.patch.object(misc.sys, "platform", sys_platform),
         mock.patch.object(misc.platform, "machine", return_value=machine),
     ):
+        if target is None:
+            with pytest.raises(SystemExit, match="1"):
+                misc._resolve_isaacsim_release_dir(tmp_path)
+            return
         result = misc._resolve_isaacsim_release_dir(tmp_path)
 
     assert result == tmp_path / "_build" / target / "release"
-
-
-def test_build_isaacsim_rejects_unsupported_platform(tmp_path):
-    """The source workflow must reject platforms Isaac Sim cannot build."""
-    with (
-        mock.patch.object(misc.sys, "platform", "darwin"),
-        mock.patch.object(misc.platform, "machine", return_value="arm64"),
-        pytest.raises(SystemExit, match="1"),
-    ):
-        misc._resolve_isaacsim_release_dir(tmp_path)

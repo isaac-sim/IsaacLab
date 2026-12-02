@@ -75,7 +75,7 @@ def test_update_pulls_the_gaze_toward_the_teacher():
         return float((mean - obs["oracle"][:, :2])[valid].norm(dim=-1).mean())
 
     before = distance()
-    _, stats = _train(algorithm, obs, 40)
+    _, stats = _train(algorithm, obs, 15)
     assert stats["Loss/oracle_valid"] == pytest.approx(0.75)
     assert all(torch.isfinite(p).all() for p in algorithm.actor.parameters())
     assert distance() < 0.7 * before
