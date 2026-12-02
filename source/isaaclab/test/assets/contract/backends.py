@@ -5,8 +5,8 @@
 
 """Backend bootstrap, availability, and manager doubles shared by the asset contract tests.
 
-Importing this module has no side effects; :func:`backend_runtime` (entered once per test module by the package
-``conftest.py``) launches Kit inside Isaac Sim or stubs the Kit-only modules otherwise.
+Inside Isaac Sim, importing this module launches Kit. Otherwise :func:`backend_runtime` (entered once per test
+module by the package ``conftest.py``) stubs the Kit-only modules for that module's contracts.
 """
 
 import contextlib
@@ -27,6 +27,13 @@ _KIT_PROCESS = "ovphysx" not in os.environ.get("LD_PRELOAD", "") and bool(
     os.environ.get("LD_PRELOAD") or "EXP_PATH" in os.environ
 )
 """Whether this process runs inside Isaac Sim, where the contracts run against a launched Kit app."""
+
+if _KIT_PROCESS:
+    # Kit must start before the asset modules load (see launch_test_simulation); the package conftest imports this
+    # module before any contract module, so launching here is early enough.
+    from isaaclab.test.utils import launch_test_simulation
+
+    launch_test_simulation()
 
 _KIT_STUBS = (
     ("omni", True),
@@ -53,15 +60,12 @@ _PURGED_PREFIXES = ("omni", "carb", "usdrt", "isaacsim", "isaaclab_isaacsim", "i
 def backend_runtime():
     """Make the backend asset classes importable for the duration of the context.
 
-    Inside Isaac Sim this launches Kit (once per process). Otherwise it installs ``MagicMock`` stand-ins for the
+    Inside Isaac Sim, Kit is already running. Otherwise it installs ``MagicMock`` stand-ins for the
     Kit-only modules, so the real asset and data classes run against mocked views, and on exit restores
     ``sys.modules`` and drops every backend module imported against the stand-ins.
     """
     if _KIT_PROCESS:
-        from isaaclab.test.utils import launch_test_simulation
-
-        launch_test_simulation()
-        yield
+        yield  # Kit was launched when this module was imported
         return
     before = set(sys.modules)
     with contextlib.suppress(ModuleNotFoundError):
