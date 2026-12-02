@@ -17,8 +17,7 @@
   its ``applied_effort`` is now a view of a preallocated buffer that every step writes in place.
 * Changed the ray-caster drift resampling on reset to draw from per-environment Warp random states, so a reset
   recorded in a CUDA graph resamples the drift of the selected environments on every replay. The states are seeded
-  from the environment seed when the sensor initializes and again by every
-  :func:`~isaaclab.utils.seed.configure_seed`, including the one ``env.reset(seed=...)`` makes, so a seeded reset
-  repeats the drift and unseeded resets keep advancing it. Ray casters with different configurations draw different
-  drift; identical configurations draw the same drift. Drift no longer draws from Torch's generator. The drift ranges
-  are unchanged; the drawn values differ.
+  once, when the sensor initializes, from the environment seed and the sensor's prim path and offset: ray casters on
+  one prim at different offsets draw different drift, and a sensor draws the same drift in every process with the
+  same seed. A later ``env.reset(seed=...)`` does not restart the drift sequence. Drift no longer draws from Torch's
+  generator. The drift ranges are unchanged; the drawn values differ.

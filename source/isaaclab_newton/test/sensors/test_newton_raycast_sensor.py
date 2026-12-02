@@ -257,12 +257,11 @@ def test_partial_reset_resamples_drift_of_selected_envs_only(sim):
 
 @pytest.mark.parametrize("sim", [pytest.param(False, id="eager")], indirect=True)
 def test_drift_follows_the_environment_seed(sim):
-    """An explicit seed, as ``env.reset(seed=...)`` sets, restarts the drift sequence; unseeded resets advance it.
+    """The environment seed fixes each ray caster's drift sequence when its rays initialize; resets advance it.
 
     Resets do not draw from torch's generator, and new storage, as after a simulation stop and play, starts the
-    drift sequence of the current seed again. Two ray casters on the same prim with the same drift ranges draw
-    different drift after every seed, and a ray caster built later with the same configuration, as in a second
-    environment instance, repeats the drift.
+    drift sequence again. Two ray casters on the same prim at different offsets draw different drift, and a ray
+    caster on the same prim at the same offset, as in a second environment instance, repeats the drift.
     """
     scene_cfg = RaycastTestSceneCfg(num_envs=2)
     scene_cfg.raycast.drift_range = (0.01, 0.05)
@@ -270,11 +269,12 @@ def test_drift_follows_the_environment_seed(sim):
     scene_cfg.raycast_twin = replace(scene_cfg.raycast, offset=twin_offset)
     scene_cfg.raycast_copy = scene_cfg.raycast.copy()
     scene = InteractiveScene(scene_cfg)
+    configure_seed(123)
     sim.reset()
     sensor: NewtonRaycastSensor = scene["raycast"]
     twin: NewtonRaycastSensor = scene["raycast_twin"]
 
-    configure_seed(123)
+    state = torch.cuda.get_rng_state(sensor.device)
     sensor.reset()
     first = sensor.drift.torch.clone()
     twin.reset()
@@ -283,12 +283,6 @@ def test_drift_follows_the_environment_seed(sim):
     torch.testing.assert_close(scene["raycast_copy"].drift.torch, first)
     sensor.reset()
     assert not torch.allclose(sensor.drift.torch, first)
-    configure_seed(123)
-    state = torch.cuda.get_rng_state(sensor.device)
-    sensor.reset()
-    torch.testing.assert_close(sensor.drift.torch, first)
-    twin.reset()
-    assert not torch.allclose(twin.drift.torch, first)
     sensor._initialize_rays_impl()
     sensor.reset()
     torch.testing.assert_close(sensor.drift.torch, first)
