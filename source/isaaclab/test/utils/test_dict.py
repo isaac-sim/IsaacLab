@@ -193,6 +193,7 @@ def test_nested_conversion_preserves_requested_backend(type_selection):
 
 def test_conversion_rejects_unknown_type_before_advancing_iterator() -> None:
     """An invalid selection must raise ValueError before reading later entries."""
+
     def selections():
         yield "unknown"
         raise AssertionError("Invalid selection should stop iteration")
