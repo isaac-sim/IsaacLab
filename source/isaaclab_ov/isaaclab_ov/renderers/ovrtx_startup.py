@@ -48,8 +48,8 @@ def startup_render_modes(native_cfg: RendererConfig, sim: SimulationContext | No
     ):
         if sim is not None and sim.get_backends(OVRTXBackendCfg):
             raise ValueError(
-                "OVRTX keeps its startup render modes while any OVRTX engine exists. Declare every OVRTX camera,"
-                " lidar, and OVXR renderer in the configuration passed to launch_simulation()."
+                "OVRTX keeps its startup render modes while any OVRTX engine exists. Declare every OVXR renderer in"
+                " the configuration passed to launch_simulation()."
             )
         # A renderer that omits the modes inherits them, and without keep-alive its destruction releases them.
         release_cfg = dataclasses.replace(retained, keep_system_alive=False, **dict.fromkeys(_RENDER_MODE_OPTIONS))

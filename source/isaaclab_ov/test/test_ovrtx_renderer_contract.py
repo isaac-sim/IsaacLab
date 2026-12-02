@@ -405,23 +405,29 @@ def test_ovrtx_startup_mode_changes_wait_for_engines_to_close(monkeypatch):
         sim.close_backend(backend)
 
 
-def test_minimal_only_engine_accepts_only_late_minimal_cameras(monkeypatch):
-    """Late consumers that need a disabled mode fail at registration instead of rendering in Minimal."""
-    from isaaclab_ov.renderers import OVRTXLidarCfg
-
+def test_minimal_only_engine_renders_late_cameras_in_minimal(monkeypatch, caplog):
+    """A late camera that requests a disabled mode renders in Minimal with a warning, without changing its config."""
     renderer, _ = _make_search_cameras(monkeypatch, use_ovstage=False, num_envs=1, cameras=[])
     renderer.backend.cfg.minimal_only = True
-    cfg = replace(_make_camera_cfg(["rgb"]), prim_path="/World/envs/env_.*/Late")
-    paths = ("/World/envs/env_0/Late",)
-    with pytest.raises(ValueError, match="needs real-time path tracing"):
-        renderer.create_render_data(CameraRenderSpec(cfg, "cpu", 1, paths, 1))
-    lidar = OVRTXLidarCfg(
-        prim_path="/World/envs/env_0/Lidar", azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
+    build, layers = ovrtx_renderer_module.build_render_product_as_string, []
+    monkeypatch.setattr(
+        ovrtx_renderer_module,
+        "build_render_product_as_string",
+        lambda *args, **kwargs: layers.append(build(*args, **kwargs)) or layers[-1],
     )
-    with pytest.raises(ValueError, match="was created after OVRTX started with only Minimal"):
-        renderer.create_lidar_render_data(lidar, [lidar.prim_path], 1)
+    cfg = replace(_make_camera_cfg(["rgb"]), prim_path="/World/envs/env_.*/Late")
+    settings = dict(cfg.render_settings)
+    paths = ("/World/envs/env_0/Late",)
+    with caplog.at_level(logging.WARNING):
+        assert renderer.create_render_data(CameraRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
+    assert "/World/envs/env_.*/Late" in caplog.text and "renders in Minimal" in caplog.text
+    assert 'omni:rtx:rendermode = "MinimalRendering"' in layers[-1]
+    assert cfg.render_settings == settings
+    caplog.clear()
     OVRTXRendererCfg.apply_render_mode(cfg, RtxRenderMode.MINIMAL)
-    assert renderer.create_render_data(CameraRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
+    with caplog.at_level(logging.WARNING):
+        assert renderer.create_render_data(CameraRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
+    assert not caplog.records
 
 
 # Each missing output runs with and without batching; ``use_ovstage`` only changes the ordinal bookkeeping.

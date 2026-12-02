@@ -846,11 +846,6 @@ class OVRTXRenderer(BaseRenderer):
     ) -> OVRTXLidarRenderData:
         """Register a tiled lidar product with one prim per environment."""
         prim_path = cfg.prim_path
-        if self.backend.cfg.minimal_only:
-            raise ValueError(
-                f"OVRTX lidar {prim_path!r} was created after OVRTX started with only Minimal rendering. Declare it in"
-                " the configuration passed to launch_simulation()."
-            )
         if not lidar_paths:
             raise RuntimeError(f"OVRTX lidar '{prim_path}' expected {num_envs} prims in environment order, found 0.")
 
@@ -1136,14 +1131,18 @@ class OVRTXRenderer(BaseRenderer):
         """Register the render products and bindings of a camera sensor in the prepared scene."""
         if str(wp.get_device(spec.device)) != self._device:
             raise ValueError("Cameras sharing an OVRTX renderer must use the simulation device.")
-        # OVRTX would otherwise render the product in Minimal, warning only in its native log.
         if self.backend.cfg.minimal_only and (
             _resolve_rtx_render_mode(spec.cfg.render_settings, spec.cfg.data_types)[0] != RtxRenderMode.MINIMAL
         ):
-            raise ValueError(
-                f"Camera {spec.cfg.prim_path!r} needs real-time path tracing, but OVRTX started with only Minimal"
-                " rendering. Declare it in the configuration passed to launch_simulation()."
+            # OVRTX's own fallback to Minimal warns only in its native log.
+            logger.warning(
+                "Camera %r requests real-time path tracing, but OVRTX started with only Minimal rendering, so it"
+                " renders in Minimal. Declare it in the configuration passed to launch_simulation() to keep its mode.",
+                spec.cfg.prim_path,
             )
+            cfg = dataclasses.replace(spec.cfg, render_settings=dict(spec.cfg.render_settings))
+            OVRTXRendererCfg.apply_render_mode(cfg, RtxRenderMode.MINIMAL)
+            spec = dataclasses.replace(spec, cfg=cfg)
         camera_paths = list(spec.camera_prim_paths)
         env_partitions = {Sdf.Path(path): f"env_{i}" for i, path in enumerate(self.scene.clone_env_paths)}
         source_root = next((root for root in Sdf.Path(camera_paths[0]).GetPrefixes() if root in env_partitions), None)
