@@ -1134,12 +1134,13 @@ class OVRTXRenderer(BaseRenderer):
         if self.backend.cfg.minimal_only and (
             _resolve_rtx_render_mode(spec.cfg.render_settings, spec.cfg.data_types)[0] != RtxRenderMode.MINIMAL
         ):
-            # OVRTX's own fallback to Minimal warns only in its native log.
             logger.warning(
-                "Camera %r requests real-time path tracing, but OVRTX started with only Minimal rendering, so it"
-                " renders in Minimal. Declare it in the configuration passed to launch_simulation() to keep its mode.",
+                "Camera %r requests real-time path tracing, but OVRTX started with only Minimal rendering, so the"
+                " camera is demoted to Minimal mode. Declare it in the configuration passed to launch_simulation() to"
+                " keep its mode, at the cost of the Minimal-only memory saving.",
                 spec.cfg.prim_path,
             )
+            # OVRTX's native fallback renders Diffuse MDL with shadows, ignoring the camera's Minimal settings.
             cfg = dataclasses.replace(spec.cfg, render_settings=dict(spec.cfg.render_settings))
             OVRTXRendererCfg.apply_render_mode(cfg, RtxRenderMode.MINIMAL)
             spec = dataclasses.replace(spec, cfg=cfg)

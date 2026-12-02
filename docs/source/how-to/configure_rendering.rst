@@ -112,9 +112,11 @@ training that only needs simplified color, select a ``simple_shading_*`` preset 
 When every OVRTX consumer in the configuration passed to :func:`~isaaclab.app.launch_simulation`
 is a camera that renders in Minimal mode, OVRTX starts with only Minimal available. This avoids
 the memory that real-time path tracing and path tracing reserve even when no camera uses them.
-A camera created after such a start renders in Minimal mode, with a logged warning, even if it
-requests real-time path tracing; declare it before launch to keep its mode. A later simulation in
-the same process can use other modes after the earlier one closes.
+A configuration with a camera that uses real-time path tracing keeps every mode, without this
+saving. A camera created after a Minimal-only start that requests real-time path tracing is demoted
+to Minimal mode with its configured Minimal settings, and a warning is logged; declare it before
+launch to keep its mode. A later simulation in the same process can use other modes after the
+earlier one closes.
 See OVRTX's :ovrtx-docs:`startup render mode availability <core/renderer_configuration.rst#startup-render-mode-availability>`
 for the native rules.
 

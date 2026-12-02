@@ -406,7 +406,7 @@ def test_ovrtx_startup_mode_changes_wait_for_engines_to_close(monkeypatch):
 
 
 def test_minimal_only_engine_renders_late_cameras_in_minimal(monkeypatch, caplog):
-    """A late camera that requests a disabled mode renders in Minimal with a warning, without changing its config."""
+    """A late camera that requests a disabled mode is demoted to Minimal with a warning, without changing its config."""
     renderer, _ = _make_search_cameras(monkeypatch, use_ovstage=False, num_envs=1, cameras=[])
     renderer.backend.cfg.minimal_only = True
     build, layers = ovrtx_renderer_module.build_render_product_as_string, []
@@ -420,7 +420,7 @@ def test_minimal_only_engine_renders_late_cameras_in_minimal(monkeypatch, caplog
     paths = ("/World/envs/env_0/Late",)
     with caplog.at_level(logging.WARNING):
         assert renderer.create_render_data(CameraRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
-    assert "/World/envs/env_.*/Late" in caplog.text and "renders in Minimal" in caplog.text
+    assert "/World/envs/env_.*/Late" in caplog.text and "demoted to Minimal mode" in caplog.text
     assert 'omni:rtx:rendermode = "MinimalRendering"' in layers[-1]
     assert cfg.render_settings == settings
     caplog.clear()
