@@ -208,20 +208,22 @@ places two eyes 6.5 cm apart on the pan-tilt mount:
    )
 
 :func:`~mdp.binocular_gaze_state` observes the version, the vergence and their velocities, and
-:class:`~mdp.binocular_gaze_teacher_labels` labels the actions that fixate a point with both eyes. The
-``foveated-stereo`` example steps both eyes with these labels from object to object: the retinas jump to each object
-while the head turns after them, and the eyes converge on near objects. The viewer shows the left eye; its camera menu
-switches to the right eye or an overview. Run it with Newton's renderer, OVRTX, or Isaac RTX with PhysX:
+:class:`~mdp.binocular_gaze_teacher_labels` labels the actions that fixate a point with both eyes. Without an action
+term, :func:`~mdp.binocular_gaze_angles` turns a version and a vergence into each eye's gaze, as the action does.
+
+With ``--stereo``, the ``foveated-camera`` example looks at the scene above through two eyes 6.5 cm apart, which it
+moves with :func:`~mdp.binocular_gaze_angles`. Its viewer opens on a perspective view of the scene that draws each
+eye's line of sight and the point where they meet, and a window shows both eyes' cortical views. The side panel's
+sliders set the version and the vergence; I/J/K/L, or a drag in the eyes' window, turn the version, and U/O converge
+and diverge the eyes:
 
 .. code-block:: bash
 
-   uv run --extra fovi isaaclab example foveated-stereo
-   uv run --extra fovi --extra ovrtx isaaclab example foveated-stereo renderer=ovrtx
-   uv run --extra fovi isaaclab example foveated-stereo renderer=isaacsim_rtx
+   uv run --extra fovi isaaclab example foveated-camera --stereo --target banana
 
 .. figure:: ../_static/overview/sensors/foveated_camera_binocular.jpg
    :alt: Left and right eye images at four fixations, with the version, head pan and vergence over time.
 
-   The ``foveated-stereo`` example in hybrid gaze. The fixated object sits in both foveas, the version jumps to each
-   object while the head turns after it, and the vergence follows the object's distance, from 1° at 3.6 m to 10° at
-   0.4 m.
+   Two eyes on the pan-tilt mount in hybrid gaze, stepped by the teacher's labels between four objects. The fixated
+   object sits in both foveas, the version jumps to each object while the head turns after it, and the vergence
+   follows the object's distance, from 1° at 3.6 m to 10° at 0.4 m.

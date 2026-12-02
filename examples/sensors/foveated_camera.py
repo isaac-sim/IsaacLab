@@ -13,9 +13,16 @@ Below the side panel's Camera Source selector, gaze sliders follow the gaze and 
 slider steps the CMF constant (cmf_a) through --cmf_a_values. Press H to show or hide the viewer controls.
 Use --target to choose where the retina looks at launch.
 
+With --stereo, two foveated eyes 6.5 cm apart move by binocular gaze: a version, their shared line of sight, and a
+vergence, the angle between their lines of sight. The viewer opens on a perspective view of the scene that draws each
+eye's line of sight and the fixation point where they meet, and a window shows both eyes' cortical views. The side
+panel's sliders set the version and the vergence; I/J/K/L, or a drag in the eyes' window, turn the version, and U/O
+converge and diverge the eyes. The camera menu also shows each eye.
+
 .. code-block:: bash
 
     uv run --extra fovi isaaclab example foveated-camera
+    uv run --extra fovi isaaclab example foveated-camera --stereo --target banana
     uv run --extra fovi --extra ovrtx isaaclab example foveated-camera renderer=ovrtx --viz newton
     # A large CMF constant gives the matched non-foveated retina, for comparison:
     uv run --extra fovi isaaclab example foveated-camera env.scene.eye.cmf_a_deg=1000
@@ -59,7 +66,7 @@ from isaaclab.utils.math import (
     quat_apply_inverse,
     quat_from_matrix,
 )
-from isaaclab.visualizers import SceneCameraCfg, VisualizerCfg
+from isaaclab.visualizers import PerspectiveCameraCfg, SceneCameraCfg, VisualizerCfg
 
 from isaaclab_tasks.utils import preset, setup_preset_cli
 from isaaclab_tasks.utils.hydra import resolve_task_config
@@ -108,6 +115,18 @@ FISHEYE = sim_utils.PinholeCameraCfg(
 PREVIEW_SIZE = 256
 COMPARISON_WINDOW = "Foveated camera"
 """Title of the window that shows the viewing sphere beside the foveated camera's cortical view."""
+STEREO_WINDOW = "Foveated eyes (left, right)"
+"""Title of the window that shows both eyes' cortical views with --stereo."""
+STEREO_BASELINE = 0.065
+"""Distance between the two eyes with --stereo [m], about a human's."""
+STEREO_STEER_DEG_PER_S = 15.0
+"""How fast I/J/K/L turn the version with --stereo [deg/s]."""
+STEREO_VERGE_DEG_PER_S = 3.0
+"""How fast U/O change the vergence with --stereo [deg/s]."""
+STEREO_VERSION_LIMIT = 80.0
+"""Largest version tilt or pan with --stereo [deg]."""
+STEREO_VERGENCE_LIMIT = 25.0
+"""Largest vergence with --stereo [deg]: the eyes fixate about 15 cm away."""
 
 
 def viewing_sphere_rays(screen: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -141,6 +160,9 @@ parser.add_argument(
     "--max_steps", type=int, default=-1, help="Number of render frames; -1 runs until the viewer closes."
 )
 parser.add_argument("--target", choices=OBJECTS, help="Set the initial gaze toward this object.")
+parser.add_argument(
+    "--stereo", action="store_true", help="Look through two foveated eyes that fixate one point together."
+)
 parser.add_argument(
     "--cmf_a_values",
     type=_cmf_a_values,
@@ -194,7 +216,16 @@ class FoveatedSceneCfg(InteractiveSceneCfg):
     """The cluttered fisheye scene from the foveated camera docs."""
 
     ground = TerrainImporterCfg(prim_path="/World/ground", terrain_type="plane")
-    light = AssetBaseCfg(prim_path="/World/Light", spawn=sim_utils.DomeLightCfg(intensity=900.0))
+    # Newton cameras read a dome's intensity as linear radiance, while the RTX renderers expect hundreds.
+    light = AssetBaseCfg(
+        prim_path="/World/Light",
+        spawn=preset(
+            default=sim_utils.DomeLightCfg(intensity=1.0),
+            newton_warp=sim_utils.DomeLightCfg(intensity=1.0),
+            ovrtx=sim_utils.DomeLightCfg(intensity=900.0),
+            isaacsim_rtx=sim_utils.DomeLightCfg(intensity=900.0),
+        ),
+    )
     # Keep one body below the ground for Newton's model.
     anchor = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Anchor",
@@ -352,16 +383,202 @@ def camera_comparison(
     return prepare, compose
 
 
+def add_second_eye(scene_cfg: FoveatedSceneCfg) -> None:
+    """Split the eye into two, :data:`STEREO_BASELINE` apart across its optical axis, with the same lens and retina."""
+    offset = scene_cfg.eye.offset
+    mount = torch.tensor([offset.rot])
+    right = quat_apply(mount, torch.tensor([[1.0, 0.0, 0.0]]))[0]  # OpenGL cameras look along -Z with +X right.
+    centre = torch.tensor(offset.pos)
+    for name, side in (("eye", -0.5), ("right_eye", 0.5)):
+        pos = tuple((centre + side * STEREO_BASELINE * right).tolist())
+        prim = "{ENV_REGEX_NS}/LeftEye" if name == "eye" else "{ENV_REGEX_NS}/RightEye"
+        setattr(scene_cfg, name, scene_cfg.eye.replace(prim_path=prim, offset=offset.replace(pos=pos)))
+
+
+def ros_direction(angles_deg: torch.Tensor) -> torch.Tensor:
+    """Line-of-sight directions for (tilt, pan) [deg] in a camera's ROS frame: +Z forward, +Y down."""
+    tilt, pan = angles_deg.deg2rad().unbind(-1)
+    return torch.stack((-tilt.cos() * pan.sin(), -tilt.sin(), tilt.cos() * pan.cos()), dim=-1)
+
+
+def ros_angles(direction: torch.Tensor) -> torch.Tensor:
+    """(tilt, pan) [deg] of directions in a camera's ROS frame; the inverse of :func:`ros_direction`."""
+    x, y, z = direction.unbind(-1)
+    return torch.stack((-torch.atan2(y, torch.hypot(x, z)), -torch.atan2(x, z)), dim=-1).rad2deg()
+
+
+class StereoGaze:
+    """Binocular gaze without an action term: the version, the eyes' shared line of sight (tilt, pan), and the
+    vergence, the angle between their lines of sight. :func:`~isaaclab_fovi.mdp.binocular_gaze_angles` turns them into
+    each eye's gaze, as :class:`~isaaclab_fovi.mdp.BinocularGazeAction` does."""
+
+    def __init__(self, left: FoveatedCamera, right: FoveatedCamera) -> None:
+        self.eyes = (left, right)
+        self.version = torch.zeros(2)
+        """The shared line of sight (tilt, pan) [deg] from the eyes' optical axis."""
+        self.vergence = 0.0
+        """The angle between the lines of sight [deg]; zero keeps them parallel."""
+
+    def mounts(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """The eyes' shared mount (x, y, z, w), ROS convention, shape (1, 4), and their positions [m], shape (2, 3)."""
+        left, right = self.eyes
+        quat = left.update_mount().torch[:1]
+        right.update_mount()
+        return quat, torch.stack((left.mount_pos_w.torch[0], right.mount_pos_w.torch[0]))
+
+    def look_at(self, point: torch.Tensor) -> None:
+        """Fixate a world point [m]: the version bisects the eyes' lines of sight to it, and the vergence is their
+        angle, as the binocular teacher labels them."""
+        quat, positions = self.mounts()
+        sight = torch.nn.functional.normalize(quat_apply_inverse(quat.expand(2, -1), point.to(quat.device) - positions))
+        self.version = ros_angles(sight.sum(0)).cpu()
+        self.vergence = math.degrees(math.acos(min(1.0, float((sight[0] * sight[1]).sum()))))
+        self.aim()
+
+    def set(self, version: tuple[float, float] | None = None, vergence: float | None = None) -> None:
+        """Set the version (tilt, pan) [deg] or the vergence [deg], within their limits, and aim the eyes."""
+        if version is not None:
+            self.version = torch.tensor(version, dtype=torch.float32).clamp(-STEREO_VERSION_LIMIT, STEREO_VERSION_LIMIT)
+        if vergence is not None:
+            self.vergence = min(max(vergence, 0.0), STEREO_VERGENCE_LIMIT)
+        self.aim()
+
+    def steer(self, tilt_deg: float, pan_deg: float, vergence_deg: float = 0.0) -> bool:
+        """Turn the version by (tilt, pan) [deg] and change the vergence [deg]; return whether either moved."""
+        if not tilt_deg and not pan_deg and not vergence_deg:
+            return False
+        self.set(tuple((self.version + torch.tensor((tilt_deg, pan_deg))).tolist()), self.vergence + vergence_deg)
+        return True
+
+    def aim(self) -> None:
+        """Turn each eye's retina by the version and the vergence."""
+        # The gaze terms load USD, so they are imported once the simulation has launched.
+        from isaaclab_fovi.mdp import binocular_gaze_angles
+
+        quat, positions = self.mounts()
+        # The baseline from the left eye to the right in their camera frame; the eyes have no image roll.
+        baseline = quat_apply_inverse(quat, (positions[1] - positions[0])[None])[0]
+        left, right = binocular_gaze_angles(
+            self.version[None].to(quat.device), torch.tensor([self.vergence], device=quat.device), baseline.tolist()
+        )
+        for eye, angles in zip(self.eyes, (left, right)):
+            eye.set_gaze_angles(angles.expand(eye.gaze_angles.torch.shape[0], -1).contiguous())
+
+
+def lines_of_sight(
+    eyes: tuple[FoveatedCamera, FoveatedCamera],
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
+    """Each eye's line of sight from its current gaze, as segments (starts, ends), shape (2, 3) each, and the point
+    nearest both, where they meet, or None when they do not converge in front of the eyes."""
+    starts, directions = [], []
+    for eye in eyes:
+        quat = eye.update_mount().torch[:1]
+        starts.append(eye.mount_pos_w.torch[0])
+        directions.append(quat_apply(quat, ros_direction(eye.gaze_angles.torch[:1]))[0])
+    (p, q), (u, v) = starts, directions
+    # Closest points p + s u and q + t v of the two lines.
+    w, b = p - q, float((u * v).sum())
+    d, e = float((u * w).sum()), float((v * w).sum())
+    denominator = 1.0 - b * b
+    s = (b * e - d) / denominator if denominator > 1e-9 else -1.0
+    t = (e - b * d) / denominator if denominator > 1e-9 else -1.0
+    meeting = None
+    lengths = (2.0, 2.0)
+    if s > 0 and t > 0:
+        meeting = 0.5 * (p + s * u + q + t * v)
+        lengths = (s, t)
+    starts = torch.stack(starts)
+    ends = starts + torch.stack(directions) * starts.new_tensor(lengths)[:, None]
+    return starts, ends, meeting
+
+
+class StereoAnnotations:
+    """Draw each eye's line of sight and, where they meet, the binocular fixation in the Newton viewers' perspective
+    view."""
+
+    LEFT_COLOR = (0.95, 0.35, 0.25)
+    RIGHT_COLOR = (0.25, 0.55, 0.95)
+    FIXATION_COLOR = (1.0, 0.85, 0.1)
+
+    def __init__(self, visualizers: list[BaseVisualizer]) -> None:
+        self.windows = [newton_window(visualizer) for visualizer in visualizers]
+        self._arrays = None  # The logged arrays stay alive until the next frame replaces them.
+
+    def draw(self, eyes: tuple[FoveatedCamera, FoveatedCamera]) -> None:
+        starts, ends, meeting = lines_of_sight(eyes)
+        colors = starts.new_tensor((self.LEFT_COLOR, self.RIGHT_COLOR))
+        # The eyes have no geometry, so each is marked in its line's color.
+        eye_points, eye_colors = starts.clone(), colors.clone()
+        if meeting is not None:
+            # The cyclopean line of sight: from between the eyes to the fixation.
+            starts = torch.cat((starts, starts.mean(0, keepdim=True)))
+            ends = torch.cat((ends, meeting[None]))
+            colors = torch.cat((colors, colors.new_tensor((self.FIXATION_COLOR,))))
+        point = (meeting if meeting is not None else ends.mean(0))[None]
+        point_color = colors.new_tensor((self.FIXATION_COLOR,))
+        self._arrays = [
+            wp.from_torch(array.float().contiguous(), dtype=wp.vec3)
+            for array in (starts, ends, colors, point, point_color, eye_points, eye_colors)
+        ]
+        starts_wp, ends_wp, colors_wp, point_wp, point_color_wp, eyes_wp, eye_colors_wp = self._arrays
+        for window in self.windows:
+            window.log_lines("/foveated/lines_of_sight", starts_wp, ends_wp, colors_wp)
+            window.log_points("/foveated/eyes", eyes_wp, radii=0.012, colors=eye_colors_wp)
+            window.log_points(
+                "/foveated/fixation", point_wp, radii=0.015, colors=point_color_wp, hidden=meeting is None
+            )
+
+
+def stereo_view(eyes: tuple[FoveatedCamera, FoveatedCamera]) -> Callable[[], wp.array]:
+    """Return a function that composes both eyes' cortical views side by side (left, right)."""
+    size, gap = PREVIEW_SIZE, 6
+    device = eyes[0].device
+    divider = torch.tensor((25, 28, 32, 255), dtype=torch.uint8, device=device).expand(size, gap, -1)
+    center = (torch.arange(size, device=device) + 0.5) * (2 / size) - 1
+    screen = torch.stack(torch.meshgrid(center, center, indexing="xy"), dim=-1)
+    outside = screen.square().sum(-1) > 1
+
+    def compose() -> wp.array:
+        views = []
+        for eye in eyes:
+            image = eye.data.output["rgb"].torch[0, ..., :3]
+            view = torch.cat((image, torch.full_like(image[..., :1], 255)), dim=-1).permute(2, 0, 1)[None]
+            view = torch.nn.functional.interpolate(view, size=(size, size), mode="nearest")[0].permute(1, 2, 0)
+            view[..., :3].masked_fill_(outside[..., None], 0)
+            views.append(view)
+        return wp.from_torch(torch.cat((views[0], divider, views[1]), dim=1).contiguous())
+
+    return compose
+
+
+def place_stereo_window():
+    """A side-panel callback that puts the stereo window in the view's top-right corner once, where it leaves the
+    perspective view and its annotations visible; afterwards its size and position are the user's."""
+    placed = [False]
+
+    def place(imgui) -> None:
+        if placed[0] or imgui.internal.find_window_by_name(STEREO_WINDOW) is None:
+            return
+        placed[0] = True
+        viewport = imgui.get_main_viewport()
+        width, height = 2 * PREVIEW_SIZE + 6 + 24, PREVIEW_SIZE + 48
+        right = viewport.work_pos.x + viewport.work_size.x
+        imgui.set_window_pos(STEREO_WINDOW, imgui.ImVec2(right - width - 12, viewport.work_pos.y + 12))
+        imgui.set_window_size(STEREO_WINDOW, imgui.ImVec2(width, height))
+
+    return place
+
+
 def newton_window(visualizer):
     """The window of a Newton visualizer, which shows the example's view. Isaac Lab's Newton raycast example reaches it
     the same way."""
     return visualizer._viewer
 
 
-def comparison_image_hovered(imgui, edge: float = 8.0) -> bool:
-    """Whether the mouse is inside the comparison window's image: below its title bar and away from its resize edges."""
+def comparison_image_hovered(imgui, name: str = COMPARISON_WINDOW, edge: float = 8.0) -> bool:
+    """Whether the mouse is inside window ``name``'s image: below its title bar and away from its resize edges."""
     window = imgui.get_current_context().hovered_window
-    if window is None or str(window.root_window.name) != COMPARISON_WINDOW:
+    if window is None or str(window.root_window.name) != name:
         return False
     root = window.root_window
     mouse = imgui.get_io().mouse_pos
@@ -418,10 +635,21 @@ def main() -> None:
                 " (--viz newton). With %s, the gaze stays where it starts (see --target).",
                 ", ".join(sorted(visualizer_types - {"newton"})),
             )
+        if args_cli.stereo:
+            add_second_eye(cfg.scene)
+            for visualizer_cfg in cfg.sim.visualizer_cfgs:
+                # The viewer opens on the scene, where it draws the lines of sight; its camera menu offers each eye.
+                visualizer_cfg.cameras = [
+                    PerspectiveCameraCfg(
+                        eye=(OFFSET[0] + 0.45, OFFSET[1] - 0.65, 0.95), lookat=(OFFSET[0] - 0.1, OFFSET[1] + 0.5, 0.2)
+                    ),
+                    SceneCameraCfg(prim_path="{ENV_REGEX_NS}/LeftEye"),
+                    SceneCameraCfg(prim_path="{ENV_REGEX_NS}/RightEye"),
+                ]
         sim_utils.create_new_stage()
         sim = sim_utils.SimulationContext(cfg.sim)
         centres = _add_clutter(cfg.scene)
-        compare = "newton" in visualizer_types
+        compare = "newton" in visualizer_types and not args_cli.stereo
         if compare:
             cfg.scene.eye.mask_to_sensor_fov = True
             cfg.scene.overview = cfg.scene.eye.replace(
@@ -439,12 +667,15 @@ def main() -> None:
         scene = instantiate(cfg.scene)
         sim.register_interactive_scene(scene)
         sim.reset()
+        viewers = [v for v in sim.visualizers if v.cfg.backend.visualizer_type == "newton"]
+        if args_cli.stereo:
+            run_stereo(sim, scene, centres, viewers)
+            return
         camera = scene["eye"]
         angles = torch.zeros(scene.num_envs, 2, device=sim.device)
         if args_cli.target is not None:
             angles[:] = angles.new_tensor(gaze_toward(centres[args_cli.target], cfg.scene.eye))
             camera.set_gaze_angles(angles)
-        viewers = [v for v in sim.visualizers if v.cfg.backend.visualizer_type == "newton"]
         if viewers:
             prepare, compose = camera_comparison(camera, scene["overview"])
             gaze = GazeSteering(camera, viewers)
@@ -497,6 +728,10 @@ class GazeSteering:
 
     DRAG_DEG_PER_PIXEL = 0.15
     GAZE_LIMIT_DEG = 85.0
+    WINDOW = COMPARISON_WINDOW
+    """The window whose image a drag steers the gaze in."""
+    STEER_ON_VIEW = True
+    """Whether a drag on the bare view steers the gaze too; otherwise the viewer keeps it."""
 
     def __init__(self, camera: FoveatedCamera, visualizers: list[BaseVisualizer]) -> None:
         self.camera = camera
@@ -535,8 +770,8 @@ class GazeSteering:
 
         if button != mouse.LEFT:
             return None
-        self.press_over_panel = imgui.get_io().want_capture_mouse
-        if self.press_over_panel and comparison_image_hovered(imgui):
+        self.press_over_panel = imgui.get_io().want_capture_mouse or not self.STEER_ON_VIEW
+        if imgui.get_io().want_capture_mouse and comparison_image_hovered(imgui, self.WINDOW):
             self.press_over_panel = False
             # Keep ImGui from taking the press, which would drag the window instead of the gaze.
             return event.EVENT_HANDLED
@@ -552,6 +787,110 @@ class GazeSteering:
         self.drag[0] += dx
         self.drag[1] += dy
         return event.EVENT_HANDLED
+
+
+class StereoSteering(GazeSteering):
+    """Steer both eyes: I/J/K/L and drags in the eyes' window turn the version, U/O converge and diverge them, and the
+    side panel's sliders set either. A drag on the perspective view stays with the viewer, which orbits its camera."""
+
+    DRAG_DEG_PER_PIXEL = 0.08
+    WINDOW = STEREO_WINDOW
+    STEER_ON_VIEW = False
+
+    def __init__(self, stereo: StereoGaze, visualizers: list[BaseVisualizer]) -> None:
+        super().__init__(stereo.eyes[0], visualizers)
+        self.stereo = stereo
+        for visualizer in visualizers:
+            visualizer.register_ui_callback(self._draw_sliders, position="side")
+
+    def steer(self, tilt_deg: float, pan_deg: float, vergence_deg: float = 0.0) -> None:
+        """Turn the version by (tilt, pan) [deg], plus any drag, and change the vergence [deg]."""
+        pan_deg -= self.drag[0] * self.DRAG_DEG_PER_PIXEL
+        tilt_deg += self.drag[1] * self.DRAG_DEG_PER_PIXEL
+        self.drag = [0.0, 0.0]
+        if self.stereo.steer(tilt_deg, pan_deg, vergence_deg):
+            self._redraw()
+
+    def _redraw(self) -> None:
+        for visualizer in self.visualizers:
+            # A view of either eye redraws with the new gaze, even while paused.
+            visualizer.current_image_view.invalidate()
+
+    def _draw_sliders(self, imgui) -> None:
+        """Draw the version and vergence sliders in the side panel."""
+        stereo = self.stereo
+        imgui.separator_text("Binocular gaze")
+        tilt, pan = stereo.version.tolist()
+        limit = STEREO_VERSION_LIMIT
+        tilt_changed, tilt = imgui.slider_float("Version tilt", tilt, -limit, limit, "%.1f deg")
+        pan_changed, pan = imgui.slider_float("Version pan", pan, -limit, limit, "%.1f deg")
+        verge_changed, vergence = imgui.slider_float(
+            "Vergence", stereo.vergence, 0.0, STEREO_VERGENCE_LIMIT, "%.2f deg"
+        )
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("The angle between the eyes' lines of sight; zero keeps them parallel.")
+        if imgui.button("Center version"):
+            tilt, pan, tilt_changed = 0.0, 0.0, True
+        imgui.same_line()
+        if imgui.button("Parallel"):
+            vergence, verge_changed = 0.0, True
+        if tilt_changed or pan_changed or verge_changed:
+            stereo.set((tilt, pan), vergence)
+            self._redraw()
+        imgui.text("I/J/K/L: version   U/O: vergence")
+
+
+def run_stereo(sim, scene, centres: dict[str, tuple[float, float, float]], viewers: list[BaseVisualizer]) -> None:
+    """Look through both eyes: steer their version and vergence, show their cortical views and draw their lines of
+    sight."""
+    stereo = StereoGaze(scene["eye"], scene["right_eye"])
+    target = centres[args_cli.target] if args_cli.target is not None else None
+    if target is not None:
+        stereo.look_at(torch.tensor(target, device=sim.device) + scene.env_origins[0])
+    else:
+        # Fixate 1 m straight ahead.
+        stereo.set((0.0, 0.0), math.degrees(2 * math.atan(STEREO_BASELINE / 2)))
+    if viewers:
+        steering = StereoSteering(stereo, viewers)
+        annotations = StereoAnnotations(viewers)
+        compose = stereo_view(stereo.eyes)
+        for viewer in viewers:
+            viewer.register_ui_callback(place_stereo_window(), position="side")
+
+    last_update = time.monotonic()
+    shown_state = None  # The gazes and foveation the eyes' window was drawn with.
+    frame = 0
+    while sim.is_running() and (args_cli.max_steps < 0 or frame < args_cli.max_steps):
+        now = time.monotonic()
+        if viewers and now - last_update >= 1 / 30:
+            elapsed = min(now - last_update, 0.05)
+            last_update = now
+            viewer = viewers[0]
+            tilt = int(viewer.is_key_down("i")) - int(viewer.is_key_down("k"))
+            pan = int(viewer.is_key_down("j")) - int(viewer.is_key_down("l"))
+            converge = int(viewer.is_key_down("u")) - int(viewer.is_key_down("o"))
+            step = STEREO_STEER_DEG_PER_S * elapsed
+            steering.steer(tilt * step, pan * step, converge * STEREO_VERGE_DEG_PER_S * elapsed)
+        scene.update(sim.get_physics_dt())
+        sim.render()
+        if viewers:
+            annotations.draw(stereo.eyes)
+            # Redraw the eyes' window only when what it shows changes; re-rendering a still view would show OVRTX's
+            # frame-to-frame sampling noise as jitter.
+            state = tuple(
+                (tuple(eye.gaze_angles.torch[0].tolist()), tuple(eye.mount_pos_w.torch[0].tolist()), eye.cfg.cmf_a_deg)
+                for eye in stereo.eyes
+            )
+            if state != shown_state:
+                shown_state = state
+                view = compose()
+                for viewer in viewers:
+                    newton_window(viewer).log_image(STEREO_WINDOW, view)
+        else:
+            # Without a viewer, explicitly request sensor data to render the frame.
+            for eye in stereo.eyes:
+                _ = eye.data
+        frame += 1
 
 
 if __name__ == "__main__":
