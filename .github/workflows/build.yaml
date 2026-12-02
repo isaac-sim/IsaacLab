@@ -324,6 +324,8 @@ jobs:
         exclude-pattern: "test_rendering_kit.py,test_rendering_kitless_,test_golden_image.py,test_video_recording.py"
         # The standalone-demos jobs own the script launches; the rest of that file runs here.
         test-k-expr: "not test_standalone_script_runs_cleanly"
+        # Without it the scripts/tools video tests cannot write MP4 files in the image (main installed it per shard).
+        extra-uv-packages: "opencv-python-headless==4.13.0.90"
         extra-pip-packages: >-
           leapp==0.8.1 torchrl>=0.13
           ${{ needs.config.outputs.ovphysx_wheelhouse_image && steps.ov_pins.outputs.ovrtx || format('{0} {1}', steps.ov_pins.outputs.ovrtx, steps.ov_pins.outputs.ovphysx) }}
