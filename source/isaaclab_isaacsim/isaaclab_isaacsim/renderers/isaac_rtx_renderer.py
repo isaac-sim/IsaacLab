@@ -75,6 +75,11 @@ _CAMERA_INTRINSIC_ATTRIBUTES = (
     "verticalApertureOffset",
 )
 
+# Recycle a tag only after it is absent from every camera prim. Fresh names on each
+# rebuild grow Fabric's bucket registry even when the old attributes are removed.
+_intrinsic_row_uids = itertools.count()
+_free_intrinsic_row_attributes: list[str] = []
+
 
 @wp.kernel(enable_backward=False)
 def _write_camera_intrinsics(
@@ -105,12 +110,6 @@ def _camera_semantic_filter_predicate(semantic_filter: str | list[str]) -> str:
     return semantic_filter
 
 
-# Recycle a tag only after it is absent from every camera prim. Fresh names on each
-# rebuild grow Fabric's bucket registry even when the old attributes are removed.
-_intrinsic_row_uids = itertools.count()
-_free_intrinsic_row_uids: list[int] = []
-
-
 @dataclass
 class IsaacRtxRenderData:
     """Render data for Isaac RTX renderer."""
@@ -122,7 +121,6 @@ class IsaacRtxRenderData:
     renderer_info: dict[str, Any] = field(default_factory=dict)
     intrinsic_selection: Any = None
     intrinsic_row_attribute: str = ""
-    intrinsic_row_uid: int | None = None
     intrinsic_stage: Any = None
 
     def __post_init__(self):
@@ -137,8 +135,11 @@ class IsaacRtxRenderData:
         spec = self.spec
         stage = get_current_stage()
         fabric = get_current_stage(fabric=True)
-        row_uid = _free_intrinsic_row_uids.pop() if _free_intrinsic_row_uids else next(_intrinsic_row_uids)
-        row_attribute = f"isaaclab:cameraIntrinsicRow:{row_uid}"
+        row_attribute = (
+            _free_intrinsic_row_attributes.pop()
+            if _free_intrinsic_row_attributes
+            else f"isaaclab:cameraIntrinsicRow:{next(_intrinsic_row_uids)}"
+        )
         for row, path in enumerate(spec.camera_prim_paths):
             prim = fabric.GetPrimAtPath(path)
             prim.CreateAttribute(row_attribute, usdrt.Sdf.ValueTypeNames.Int, True).Set(row)
@@ -160,7 +161,6 @@ class IsaacRtxRenderData:
             raise RuntimeError("Fabric camera calibration selection does not match the camera count.")
         self.intrinsic_selection = selection
         self.intrinsic_row_attribute = row_attribute
-        self.intrinsic_row_uid = row_uid
         self.intrinsic_stage = fabric
 
 
@@ -632,9 +632,8 @@ class IsaacRtxRenderer(BaseRenderer):
                 if prim.IsValid():
                     prim.RemoveProperty(render_data.intrinsic_row_attribute)
                     removed_everywhere &= not prim.HasAttribute(render_data.intrinsic_row_attribute)
-            if removed_everywhere and render_data.intrinsic_row_uid is not None:
-                _free_intrinsic_row_uids.append(render_data.intrinsic_row_uid)
-        render_data.intrinsic_row_uid = None
+            if removed_everywhere and render_data.intrinsic_row_attribute:
+                _free_intrinsic_row_attributes.append(render_data.intrinsic_row_attribute)
         render_data.intrinsic_stage = None
 
         render_data.annotators.clear()
