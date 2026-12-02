@@ -126,7 +126,7 @@ class _PathRecorder:
 def _renderer(*, use_ovstage: bool = False):
     events: list[str] = []
     renderer = OVRTXRenderer.__new__(OVRTXRenderer)
-    renderer.backend = SimpleNamespace(render_products=set(), unrendered={}, step_count=0, lidars={})
+    renderer.backend = SimpleNamespace(render_products=set(), unrendered={}, time=0.0, step_time=0.0, lidars={})
     renderer.scene = renderer.backend
     renderer._initialized_scene = True
     renderer._needs_transform_initialization = False
@@ -134,7 +134,7 @@ def _renderer(*, use_ovstage: bool = False):
     renderer.backend.renderer = _NativeRecorder(events)
     renderer._visual_material_writer_ref = None
     renderer.cfg = OVRTXRendererCfg()
-    renderer._sim = SimpleNamespace(get_physics_dt=lambda: 1.0 / 60.0, get_physics_step_count=lambda: 1)
+    renderer._sim = SimpleNamespace()
     renderer._camera_render_data = []
     if use_ovstage:
         from isaaclab_ov.stage import OvstageBackend

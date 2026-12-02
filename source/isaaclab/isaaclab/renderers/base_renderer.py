@@ -143,6 +143,14 @@ class BaseRenderer(ABC):
         """
         pass
 
+    def update_time(self, time: float) -> None:
+        """Set the simulated time [s] that the renderer's scene clock advances to on its next render.
+
+        Called by :class:`~isaaclab.renderers.RenderContext` with the scene state. A renderer with temporal
+        effects, such as motion blur or scanned lidars, steps its clock by the time since its previous step.
+        Renderers without a scene clock ignore it.
+        """
+
     @abstractmethod
     def update_camera(
         self,

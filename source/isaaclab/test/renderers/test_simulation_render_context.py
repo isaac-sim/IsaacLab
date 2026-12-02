@@ -197,6 +197,18 @@ def test_scene_state_does_not_skip_writes_within_a_physics_step(sim):
     assert renderer.update_geometries.call_count == 4
 
 
+def test_scene_state_publishes_simulated_time_to_renderers():
+    """Renderers receive the physics steps as simulated time, so they never query physics themselves."""
+    registry = []
+    context = RenderContext(registry, lambda: 0.025)
+    renderer = Mock(spec=BaseRenderer)
+    registry.append((RendererCfg(class_type=_renderer), renderer))
+    for step in (4, 4, 6):
+        context.update_scene_state(step)
+    assert context.time == pytest.approx(0.15)
+    assert [args[0] for args, _ in renderer.update_time.call_args_list] == pytest.approx([0.1, 0.1, 0.15])
+
+
 @pytest.mark.parametrize("profile", [False, True])
 def test_render_into_camera_call_order_and_profile_output(sim, capsys, profile):
     """Profiling preserves call order and collects timings without printing."""

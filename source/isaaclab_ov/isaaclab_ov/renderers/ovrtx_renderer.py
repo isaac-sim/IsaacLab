@@ -330,9 +330,10 @@ class OVRTXBackend:
         self.cfg = cfg
         self.attached = False
         self.render_products: set[str] = set()
-        # Physics step count at this engine's previous timed step. The engine has one clock, so every renderer on it
-        # shares the count. It starts here, so the clock stays at the simulated time since the engine was created.
-        self.step_count = SimulationContext.instance().get_physics_step_count()
+        # The engine has one clock, shared by every renderer on it. ``time`` is the simulated time [s] the render
+        # context last published, and ``step_time`` the time its submitted steps reached. Both start at the context's
+        # time, so the clock stays at the simulated time since the engine was created.
+        self.time = self.step_time = SimulationContext.instance().render_context.time
         # Lidars of every renderer on this engine, and their renderers. Every timed step scans all of them.
         self.lidars: dict[OVRTXLidarRenderData, OVRTXRenderer] = {}
         # Camera sensors of every renderer on this engine without a rendered frame, and their renderers.
@@ -997,7 +998,7 @@ class OVRTXRenderer(BaseRenderer):
             mapping.unmap(stream=stream)
 
     def render_lidar(self, render_data: OVRTXLidarRenderData, lidar_data: LidarData) -> None:
-        """Publish the latest scan of one lidar, after stepping the engine if physics advanced since its last step.
+        """Publish the latest scan of one lidar, after stepping the engine if simulated time advanced since its step.
 
         The engine has one clock, so each timed step scans every lidar on it and renders every camera product. A
         camera or another lidar may have stepped the engine first; this lidar's scan then waits in its render data.
@@ -1011,7 +1012,7 @@ class OVRTXRenderer(BaseRenderer):
         if render_data not in lidars:
             raise RuntimeError(f"OvRTX lidar product {render_data.render_product_path!r} is not registered.")
 
-        if self._sim.get_physics_step_count() != self.backend.step_count:
+        if self.backend.time != self.backend.step_time:
             self._render_with_retry(())
         wp.copy(lidar_data.points.warp, render_data.scan.points.warp)
         wp.copy(lidar_data.intensity.warp, render_data.scan.intensity.warp)
@@ -2070,13 +2071,13 @@ class OVRTXRenderer(BaseRenderer):
     def _render_batch_once(self, render_data: Sequence[OVRTXCameraRenderData]) -> None:
         """Render one step with every registered render product, and read back the images of ``render_data``.
 
-        A step after physics advanced is timed: it scans every lidar on the engine and keeps each scan for its sensor.
+        A step after simulated time advanced is timed: it scans every lidar on the engine and keeps each scan for it.
         Every lidar product is submitted on every step, because a product left out of a timed step loses that time.
         """
         products = self.backend.render_products.copy()
         products.update(data.render_product_path for data in self.backend.lidars)
         lidars = ()
-        if self._sim.get_physics_step_count() != self.backend.step_count:
+        if self.backend.time != self.backend.step_time:
             lidars = tuple(self.backend.lidars.items())
             for data, _ in lidars:
                 if data.prepare is not None:
@@ -2134,19 +2135,24 @@ class OVRTXRenderer(BaseRenderer):
             self._process_render_products(render_data, result)
 
     def _submit_step(self, products: set[str], *, ordinal: int | None = None) -> Operation:
-        """Submit one step by the simulated time since this engine's previous timed step.
+        """Submit one step by the simulated time the render context published since this engine's previous step.
 
         OVRTX uses the step delta for temporal effects such as motion blur and motion vectors and for lidar scans, so
-        it must match the simulated time. The count belongs to the engine, so a second step in the same physics step,
-        for example for another camera, steps by zero. The time is claimed once OVRTX accepts the step: a rejected
+        it must match the simulated time. The time belongs to the engine, so a second step at the same time, for
+        example for another camera, steps by zero. The time is claimed once OVRTX accepts the step: a rejected
         submission leaves it for the retry, and a step that fails while rendering has already advanced the clock.
         """
-        count = self._sim.get_physics_step_count()
+        time = self.backend.time
         kwargs = {} if ordinal is None else {"ordinal": ordinal}
-        delta_time = (count - self.backend.step_count) * self._sim.get_physics_dt()
+        delta_time = time - self.backend.step_time
         operation = self.backend.renderer.step_async(render_products=products, delta_time=delta_time, **kwargs)
-        self.backend.step_count = count
+        self.backend.step_time = time
         return operation
+
+    def update_time(self, time: float) -> None:
+        """Set the simulated time [s] the engine's next step advances to. Renderers on one engine share it."""
+        if self.backend is not None:
+            self.backend.time = time
 
     @staticmethod
     def _keep_lidar_scans(

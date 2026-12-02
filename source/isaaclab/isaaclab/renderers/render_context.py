@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import warnings
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import torch
@@ -66,6 +66,8 @@ class RenderContext:
 
     __slots__ = (
         "clone_contexts",
+        "time",
+        "_physics_dt",
         "_backend_registry",
         "_physics_initialized",
         "_prepared_renderer_ids",
@@ -80,9 +82,12 @@ class RenderContext:
         "_consumers_finalized",
     )
 
-    def __init__(self, backend_registry: list[tuple[Any, Any]]) -> None:
+    def __init__(self, backend_registry: list[tuple[Any, Any]], physics_dt: Callable[[], float] | None = None) -> None:
         self.clone_contexts: set[type[cloner.ReplicateContext] | str] = set()
         """Scene representations declared by camera renderers and visualizers before cloning."""
+        self.time = 0.0
+        """Simulated time [s] of the latest published scene state, which renderers advance their clocks to."""
+        self._physics_dt = physics_dt
         self._backend_registry = backend_registry
         self._physics_initialized: bool = False  # Set to True after the first PHYSICS_READY callback fires.
         self._prepared_renderer_ids: set[int] = set()
@@ -324,13 +329,17 @@ class RenderContext:
             self._prepared_num_envs = num_envs
 
     def update_scene_state(self, physics_step_count: int) -> None:
-        """Publish physics state and refresh renderers through SDP's producer versions.
+        """Publish physics state and simulated time, and refresh renderers through SDP's producer versions.
 
-        Producer versions also cover geometry writes between physics steps.
+        Producer versions also cover geometry writes between physics steps. The simulated time is the physics
+        steps times the physics time step; renderers step their scene clocks to it, so they never query physics.
         """
+        if self._physics_dt is not None:
+            self.time = physics_step_count * self._physics_dt()
         for _cfg, renderer in self._renderer_entries:
             renderer.update_transforms()
             renderer.update_geometries()
+            renderer.update_time(self.time)
 
     def render_into_camera(
         self,
