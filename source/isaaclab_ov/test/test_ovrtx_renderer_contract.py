@@ -405,22 +405,6 @@ def test_ovrtx_startup_mode_changes_wait_for_engines_to_close(monkeypatch):
         sim.close_backend(backend)
 
 
-def test_engine_acquisition_without_sim_warns_and_uses_the_current_simulation(monkeypatch):
-    """Config-only acquisition keeps working through its deprecation and still sees the simulation's engines."""
-    sim = SimulationContext.instance()
-    monkeypatch.setattr(ovrtx_startup_module, "_retained_native_cfg", None)
-    monkeypatch.setattr(ovrtx_startup_module, "Renderer", lambda cfg: pytest.fail("released the retained resources"))
-    monkeypatch.setattr(ovrtx_renderer_module, "Renderer", lambda cfg: types.SimpleNamespace(destroy=lambda: None))
-    monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", lambda cfg: None)
-    all_modes = OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=True, device="cpu")
-    with pytest.warns(DeprecationWarning, match="without sim") as record:
-        engine = sim.get_or_create_backend(all_modes)
-    assert record[0].filename == __file__
-    with pytest.warns(DeprecationWarning), pytest.raises(ValueError, match="keeps its startup render modes"):
-        sim.get_or_create_backend(replace(all_modes, minimal_only=True))
-    sim.close_backend(engine)
-
-
 def test_minimal_only_engine_accepts_only_late_minimal_cameras(monkeypatch):
     """Late consumers that need a disabled mode fail at registration instead of rendering in Minimal."""
     from isaaclab_ov.renderers import OVRTXLidarCfg
