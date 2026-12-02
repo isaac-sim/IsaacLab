@@ -79,7 +79,8 @@ class ForgeEnv(FactoryEnv):
         self.noisy_fingertip_quat = quat_mul(
             self.fingertip_midpoint_quat, quat_from_angle_axis(rot_noise_angle, rot_noise_axis)
         )
-        self.noisy_fingertip_quat[:, ::3].zero_()
+        # Zero z (idx 2) and w (idx 3) in XYZW format, preserving x=cos(yaw/2) and y=-sin(yaw/2).
+        self.noisy_fingertip_quat[:, 2:4].zero_()
         self.noisy_fingertip_quat = self.noisy_fingertip_quat * self.flip_quats.unsqueeze(-1)
 
         # Repeat finite differencing with noisy fingertip positions.
