@@ -600,7 +600,7 @@ def test_interpolate_poses():
 
 
 @pytest.mark.kitless
-def test_interpolate_poses_perturbs_single_interior_point():
+def test_interpolate_poses_perturbs_single_interior_point() -> None:
     """Perturb the only intermediate position while preserving both endpoints."""
     start = torch.eye(4)
     end = start.clone()
