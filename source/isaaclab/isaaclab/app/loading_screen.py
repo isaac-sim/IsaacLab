@@ -583,8 +583,9 @@ class LoadingScreen:
         return Constrain(Group(*renderables) if renderables else Text(""), display_width)
 
     def _write(self, text: str) -> None:
-        """Write *text* straight to the console, bypassing the spool."""
-        self._console.write(text)
+        """Write text and artwork with one console encoding policy, bypassing the spool."""
+        encoding = self._console.encoding
+        self._console.write(text.encode(encoding, errors="replace").decode(encoding) if encoding else text)
         self._console.flush()
 
     def _redirect(self) -> None:
