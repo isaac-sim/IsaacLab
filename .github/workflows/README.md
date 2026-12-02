@@ -79,6 +79,6 @@ over the image's source. See the action's README.
 - Set `timeout-minutes` on every job.
 - Pass `${{ }}` values to `run:` scripts through `env:`, never by expanding them in the script.
 - Use `uv` (`astral-sh/setup-uv`) for Python, not `actions/setup-python` and pip.
-- Set `prune-cache: true` wherever `enable-cache` is on: setup-uv v7+ defaults to `false` and would save the whole
+- Set `prune-cache: true` wherever `enable-cache` is on: setup-uv v10 defaults to `false` (v6.8 pruned) and would save the whole
   multi-GB uv cache.
 - Suppress a zizmor finding only in `.github/zizmor.yml` or inline, with the reason it is safe.
