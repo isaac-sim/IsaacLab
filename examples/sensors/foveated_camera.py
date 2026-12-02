@@ -765,7 +765,6 @@ def main() -> None:
         centres = _add_clutter(cfg.scene)
         compare = "newton" in visualizer_types
         if compare:
-            cfg.scene.eye.mask_to_sensor_fov = True
             cfg.scene.overview = cfg.scene.eye.replace(
                 prim_path="{ENV_REGEX_NS}/Overview",
                 foveated_res=PREVIEW_SIZE,
