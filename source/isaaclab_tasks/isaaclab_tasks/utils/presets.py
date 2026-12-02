@@ -32,6 +32,7 @@ class _AutoRtxRendererCfg(RendererCfg):
 class MultiBackendRendererCfg(PresetCfg):
     rtx: _AutoRtxRendererCfg = _AutoRtxRendererCfg()
     ovrtx: OVRTXRendererCfg = OVRTXRendererCfg()
+    ovrtx_minimal: OVRTXRendererCfg = OVRTXRendererCfg(minimal_only=True)
     isaacsim_rtx: IsaacRtxRendererCfg = IsaacRtxRendererCfg()
     newton_warp: NewtonWarpRendererCfg = NewtonWarpRendererCfg()
     newton_optix: NewtonOptixRendererCfg = NewtonOptixRendererCfg()

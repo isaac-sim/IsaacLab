@@ -59,6 +59,8 @@ class OVRTXBackendCfg(BackendCfg):
     """Normalized simulation device: ``cpu`` or ``cuda:<index>``."""
     motion_bvh: Literal["disable", "enable", "auto"] | None = None
     """Motion BVH mode passed to the native engine."""
+    minimal_only: bool = False
+    """Whether native startup disables PT and RT2, leaving only Minimal available."""
 
 
 @configclass
@@ -83,6 +85,21 @@ class OVRTXRendererCfg(RendererCfg):
 
     cloning_contexts: tuple[type | str, ...] = ("isaaclab_ov.cloner:OvrtxReplicateContext",)
     """Request native OVRTX copies; clone preparation may select a shared OVStage instead."""
+
+    minimal_only: bool = False
+    """Initialize only Minimal rendering resources to reduce GPU memory usage. Defaults to False.
+
+    This restricts native startup; it does not select a camera's render mode. Use
+    :meth:`apply_render_mode` or a ``simple_shading_*`` output to select Minimal for each camera.
+    A camera requesting RT2 is rejected when this option is True. False leaves native startup
+    settings unchanged and allows mixed-mode cameras by default.
+
+    Native graphics resources are shared across OVRTX renderer instances in the process.
+    Use the same value for every active Isaac Lab OVRTX renderer, including viewers. To change
+    it, close all simulations using OVRTX and create new renderers with the desired value;
+    Isaac Lab releases its retained graphics resources before initializing the new modes.
+    External native OVRTX instances must also be released before changing mode availability.
+    """
 
     async_rendering: bool = False
     """Trade one capture of camera latency for pipelined rendering. Defaults to False (synchronous).

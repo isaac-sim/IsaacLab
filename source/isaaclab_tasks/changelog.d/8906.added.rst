@@ -1,0 +1,2 @@
+* Added the explicit ``renderer=ovrtx_minimal`` preset to enable Minimal-only native startup
+  across multi-backend camera tasks and benchmarks, alongside Minimal camera-mode settings.
