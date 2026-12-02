@@ -10,14 +10,13 @@ from types import SimpleNamespace
 import pytest
 import torch
 import warp as wp
+from isaaclab_neural.renderers import NeuralRenderer, NeuralRendererCfg
 
 from isaaclab.renderers import RenderBufferKind, RenderBufferSpec
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg
 from isaaclab.sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
 from isaaclab.utils import configclass
-
-from isaaclab_neural.renderers import NeuralRenderer, NeuralRendererCfg
 
 from .conftest import DT, H, J, N, T, W, world_model_sim
 

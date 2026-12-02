@@ -41,7 +41,7 @@ def test_force_matrix_history_rolls_newest_first_and_honors_mask():
             wp.to_torch(getattr(data, f"_{name}")).fill_(scale * value)
         wp.launch(
             update_contact_sensor_kernel,
-            dim=(2, 1),
+            dim=(2, 1, 1),
             inputs=[
                 3,
                 1,

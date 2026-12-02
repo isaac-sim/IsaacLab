@@ -11,6 +11,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import torch
+from isaaclab_neural.mdp import at_chunk_boundary, is_chunk_boundary
+from isaaclab_neural.renderers import NeuralRendererCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg
@@ -26,9 +28,6 @@ from isaaclab.sensors import CameraCfg
 from isaaclab.sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
 from isaaclab.test.utils import test_devices
 from isaaclab.utils import configclass
-
-from isaaclab_neural.mdp import at_chunk_boundary, is_chunk_boundary
-from isaaclab_neural.renderers import NeuralRendererCfg
 
 from .conftest import DT, FakeModel, H, N, T, W, world_model_sim
 
@@ -142,9 +141,9 @@ def test_joint_names_and_limits_come_from_the_usd_asset(world):
     assert soft[0, 1, 1] == float("inf")
 
     # A joint with several axes has no single joint position.
-    from pxr import Usd, UsdPhysics
-
     from isaaclab_neural.assets.articulation.articulation import _movable_joints_from_usd
+
+    from pxr import Usd, UsdPhysics
 
     for joint_type in (UsdPhysics.Joint, UsdPhysics.SphericalJoint):  # D6 and spherical
         stage = Usd.Stage.CreateInMemory()

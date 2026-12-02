@@ -10,7 +10,6 @@ import dataclasses
 import numpy as np
 import pytest
 import torch
-
 from isaaclab_neural.physics import NeuralCfg, NeuralManager
 from isaaclab_neural.world_model_frame_buffer import WorldModelFrameBuffer
 

@@ -10,13 +10,12 @@ import json
 
 import numpy as np
 import torch
+from isaaclab_neural.physics import NeuralCfg
+from isaaclab_neural.world_model import ModelCfg, WorldModel, WorldModelSpec
 
 import isaaclab.sim as sim_utils
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass
-
-from isaaclab_neural.physics import NeuralCfg
-from isaaclab_neural.world_model import ModelCfg, WorldModel, WorldModelSpec
 
 N, J, T, H, W = 2, 3, 4, 6, 8
 """Environments, joints, frames per chunk and frame size."""
