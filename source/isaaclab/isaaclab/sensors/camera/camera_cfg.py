@@ -288,8 +288,8 @@ class CameraCfg(SensorBaseCfg):
                     f"Camera render setting {name!r} must be a pair of a USD type name and a value,"
                     f" such as ('Int', 100), not {setting!r}."
                     " On the command line,"
-                    " put double quotes around the override and single quotes around the type name,"
-                    f" such as \"...{name}=['Int',100]\"."
+                    " put double quotes around the override and single quotes around the type name and any text value,"
+                    " for example \"...omni:rtx:rtpt:spp=['Int',100]\"."
                 )
         for processor_cfg in self.tensor_processors:
             # Import strings become callable lazily; any other string fails only at the first capture.
