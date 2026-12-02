@@ -563,11 +563,12 @@ class OVRTXLidarRenderData:
         self.pose_writes = _AsyncWriteBuffers[wp.array]()
         self.scan = scan
         """Latest scan. Any sensor's read can step the engine, so the scan waits here until this lidar is read."""
-        self.prepare: weakref.WeakMethod | None = None
-        """Writes the lidar's current pose before a timed step. Weak, so the engine does not keep the sensor alive."""
+        self.prepare: Callable[[], None] | None = None
+        """Writes the lidar's current pose before a timed step. Cleared on cleanup, which releases the sensor."""
 
     def cleanup(self) -> None:
         """Release the pose writes before releasing the binding."""
+        self.prepare = None
         with self.resources:
             self.pose_writes.close()
         self.xform_binding = None
@@ -2076,9 +2077,8 @@ class OVRTXRenderer(BaseRenderer):
         if self._sim.get_physics_step_count() != self.backend.step_count:
             lidars = tuple(self.backend.lidars.items())
             for data, _ in lidars:
-                prepare = data.prepare() if data.prepare is not None else None
-                if prepare is not None:
-                    prepare()
+                if data.prepare is not None:
+                    data.prepare()
         material_writer = self._visual_material_writer_ref() if self._visual_material_writer_ref is not None else None
         try:
             if material_writer is not None:

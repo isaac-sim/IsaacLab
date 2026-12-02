@@ -458,7 +458,7 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     lidars = [renderer.create_lidar_render_data(replace(cfg, prim_path=p), [p], 1) for p in ("/Lidar", "/OtherLidar")]
     prepared = []
     for lidar in lidars:
-        lidar.prepare = lambda lidar=lidar: lambda: prepared.append(lidar)
+        lidar.prepare = lambda lidar=lidar: prepared.append(lidar)
     native = renderer.backend.renderer
     native.step.return_value = {_single_render_product(camera).path: types.SimpleNamespace(frames=[object()])}
     monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
@@ -492,6 +492,9 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     assert (outputs[0].intensity.torch == 3).all()
     assert native.step.call_count == 3
     assert prepared == lidars * 2
+    # Cleanup drops the pose callback, so the engine no longer keeps the sensor alive.
+    renderer.cleanup_lidar(lidars[0])
+    assert lidars[0].prepare is None and lidars[0] not in renderer.backend.lidars
 
 
 def test_lidar_output_readback(monkeypatch):
