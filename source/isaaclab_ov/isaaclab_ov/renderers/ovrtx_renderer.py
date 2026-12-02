@@ -1004,9 +1004,11 @@ class OVRTXRenderer(BaseRenderer):
         """
         if not self._initialized_scene:
             raise RuntimeError("Scene not initialized. Call initialize() first.")
+
+        lidars = self._lidars
         if self.backend is None or self.backend.renderer is None:
             raise RuntimeError(f"Cannot capture {render_data.render_product_path!r}: OvRTX renderer is unavailable.")
-        if render_data not in self._lidars:
+        if render_data not in lidars:
             raise RuntimeError(f"OvRTX lidar product {render_data.render_product_path!r} is not registered.")
 
         if self._sim.get_physics_step_count() != self.backend.step_count:
