@@ -20,7 +20,7 @@ import gymnasium as gym
 import numpy as np
 
 from ...visualizers.visualizer_cfg import ImageViewCfg
-from .video_recorder_cfg import CAPTURE_VISUALIZER_TYPES, VideoRecorderCfg, parse_video_source
+from .video_recorder_cfg import CAPTURE_VISUALIZER_TYPES, VIDEO_EXTRA_MESSAGE, VideoRecorderCfg, parse_video_source
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,10 @@ class VideoRecorder:
     """
 
     def __init__(self, cfg: VideoRecorderCfg, env: object):
-        from moviepy.video.io.ImageSequenceClip import ImageSequenceClip
+        try:
+            from moviepy.video.io.ImageSequenceClip import ImageSequenceClip
+        except ImportError as exc:
+            raise ImportError(VIDEO_EXTRA_MESSAGE) from exc
 
         self._clip_class = ImageSequenceClip
         source = cfg.source

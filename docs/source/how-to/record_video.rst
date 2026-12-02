@@ -49,7 +49,13 @@ adds a single recorder; to record several sources at once, list one ``VideoRecor
 
       .. code-block:: bash
 
-          uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --video
+          uv run --extra video isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --video
+
+.. note::
+
+   Recording needs ``moviepy``, which is in the optional ``video`` extra. Without it, ``--video`` stops at startup
+   with an error that names the extra. With uv, add ``--extra video`` to the command as shown; otherwise install it
+   with ``pip install "isaaclab[video]"``.
 
 ``--video`` records from the source it names, and ``--viz`` still decides which visualizers open a
 window. See :ref:`the --video sources <record_video_cli>` for every command-line form, and `Sources`_ and `Clip control`_
@@ -195,7 +201,7 @@ Record a short clip at regular intervals while training, without opening a windo
 
 .. code-block:: bash
 
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --video \
+   uv run --extra video isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --video \
        --video_length 200 --video_interval 2000
 
 With no ``--viz``, ``--video`` records from a headless Newton visualizer. This writes a

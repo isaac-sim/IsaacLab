@@ -13,6 +13,12 @@ from ...visualizers.visualizer_cfg import VISUALIZER_ALIASES, VISUALIZER_TYPES, 
 CAPTURE_VISUALIZER_TYPES = ("kit", "newton")
 """Visualizer types a video can be recorded from; the streaming ``rerun`` and ``viser`` cannot."""
 
+VIDEO_EXTRA_MESSAGE = (
+    "Video recording needs the optional 'moviepy' package, which ships in the 'video' extra. "
+    "Run with `uv run --extra video isaaclab ...` (or `pip install 'isaaclab[video]'`), or drop --video."
+)
+"""Error raised when a video is requested but ``moviepy`` is not installed."""
+
 SENSOR_CHANNELS = ("rgb", "depth", "segmentation", "normals")
 """Channels a ``sensor:<name>:<channel>`` source can record."""
 
