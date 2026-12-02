@@ -1,8 +1,5 @@
 websockets>=17.3
 numpy>=2
-warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.20.0/warp_lang-1.20.0%2Bcu12-py3-none-manylinux_2_28_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64'
-warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.20.0/warp_lang-1.20.0%2Bcu12-py3-none-manylinux_2_34_aarch64.whl ; sys_platform == 'linux' and platform_machine == 'aarch64'
-warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.20.0/warp_lang-1.20.0%2Bcu12-py3-none-win_amd64.whl ; sys_platform == 'win32'
 mujoco~=4.1.0
 mujoco-warp~=4.1.0
 newton[sim] @ git+https://github.com/newton-physics/newton.git@14e63213378119beeed1b0502f8580b5bad4042f ; extra != 'optix'

@@ -440,9 +440,6 @@ override-dependencies = [
     # Capture CloudXR requires >=17.3; override Isaac Sim 6.2's <15 and Viser 1.0's <17 caps.
     "websockets>=17.3",
     "numpy>=2",
-    "warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.20.0/warp_lang-1.20.0%2Bcu12-py3-none-manylinux_2_28_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64'",
-    "warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.20.0/warp_lang-1.20.0%2Bcu12-py3-none-manylinux_2_34_aarch64.whl ; sys_platform == 'linux' and platform_machine == 'aarch64'",
-    "warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.20.0/warp_lang-1.20.0%2Bcu12-py3-none-win_amd64.whl ; sys_platform == 'win32'",
     # Isaac Sim 6.2 pins MuJoCo and MuJoCo Warp 3.12; align them with Newton 4.1.
     "mujoco~=4.1.0",
     "mujoco-warp~=4.1.0",

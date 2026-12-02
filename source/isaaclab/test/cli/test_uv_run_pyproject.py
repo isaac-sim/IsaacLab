@@ -207,7 +207,7 @@ def test_version_single_source_matches_literal_pins(source_checkout_root: Path):
 
     # The official CUDA 12 wheels keep conditional graph compilation compatible with CI drivers.
     warp_pins = {requirement for requirement in dependencies if requirement.startswith("warp-lang @ ")}
-    assert warp_pins == {requirement for requirement in overrides if requirement.startswith("warp-lang @ ")}
+    assert not any(requirement.startswith("warp-lang") for requirement in overrides)
     warp_packages = [package for package in lock["package"] if package["name"] == "warp-lang"]
     assert {package["version"] for package in warp_packages} == {versions["warp"]}
     assert {package["source"]["url"] for package in warp_packages} == {
