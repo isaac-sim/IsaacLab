@@ -316,12 +316,13 @@ def _read_ovd_recording_capability() -> bool:
         value = ovphysx.get_global_config(ovphysx.GlobalConfigKey.OVD_RECORDING_CAPABLE)
     except (AttributeError, RuntimeError, ValueError) as exc:
         raise RuntimeError(
-            "Cannot read ovd_recording_capable from OVPhysX. The supported runtime is ovphysx==0.8.0.43443703471."
+            "Cannot read ovd_recording_capable from OVPhysX. "
+            "Check that the installed ovphysx version matches the pin in Isaac Lab's pyproject.toml."
         ) from exc
     if not isinstance(value, bool):
         raise RuntimeError(
             f"OVPhysX returned {value!r} for ovd_recording_capable. "
-            "The supported runtime is ovphysx==0.8.0.43443703471."
+            "Check that the installed ovphysx version matches the pin in Isaac Lab's pyproject.toml."
         )
     return value
 
@@ -349,7 +350,8 @@ class OvPhysxBackend:
                 ovphysx.set_global_config(ovphysx.GlobalConfigKey.OVD_RECORDING_CAPABLE, requested)
             except AttributeError as exc:
                 raise RuntimeError(
-                    "Cannot set ovd_recording_capable on OVPhysX. The supported runtime is ovphysx==0.8.0.43443703471."
+                    "Cannot set ovd_recording_capable on OVPhysX. "
+                    "Check that the installed ovphysx version matches the pin in Isaac Lab's pyproject.toml."
                 ) from exc
             except (RuntimeError, ValueError) as exc:
                 raise RuntimeError(_ovd_recording_capability_conflict(requested, configured)) from exc
