@@ -402,9 +402,9 @@ Visualizer Overview
 
    .. tab-item:: Rerun
 
-      .. deprecated:: 3.2.0
+      .. deprecated:: 3.1.0
 
-         The Rerun visualizer is deprecated and will be removed in Isaac Lab 3.3. Use the Viser
+         The Rerun visualizer is deprecated and will be removed in Isaac Lab 3.2. Use the Viser
          visualizer (``--viz viser``) instead. Creating the visualizer at launch emits a :class:`FutureWarning`.
 
       Like Viser, `Rerun <https://rerun.io/>`_ streams simulation state to a local web server, for
