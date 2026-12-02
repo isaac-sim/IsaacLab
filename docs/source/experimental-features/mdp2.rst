@@ -28,8 +28,7 @@ The tasks ``Isaac-Cartpole-MDP2``, ``Isaac-Velocity-Flat-UnitreeGo2-MDP2``,
    uv run python scripts/reinforcement_learning/play.py --rl_library rsl_rl \
        --task Isaac-Cartpole-MDP2 physics=newton_mjwarp --checkpoint latest --viz newton
 
-The :ref:`environment browser <environment-browser>` lists every MDP2 task. The tasks run on ``physics=newton_mjwarp``, and the two Cartpole
-tasks also on ``physics=newton_kamino``.
+The :ref:`environment browser <environment-browser>` lists every MDP2 task. The tasks run on ``physics=newton_mjwarp``.
 
 
 Terms and uses
