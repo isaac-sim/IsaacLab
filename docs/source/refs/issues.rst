@@ -247,7 +247,9 @@ reproduction steps, and fix status.
 
 Above the renderer buffer limit, the OVRTX renderer (``renderer=ovrtx``) fails the frame with an
 error. By default, it then renders the camera sensor in smaller groups of environments, and a
-warning names the group size.
+warning names the group size. Before that warning, the console shows ``[Error]`` lines of the
+renderer for the failed frame, for example "Path Tracing sample buffer needs ... bytes ... above the
+device storage-buffer limit". These lines are expected when the warning follows them.
 
 Instead of smaller groups, you can reduce the image size, the number of
 environments, or path-tracing SPP. Then inspect images from all cameras before training. Fewer
