@@ -12,6 +12,8 @@ Developer skills:
 - `developer/test-audit/`: gate new tests and audit existing ones for low-value, implementation-coupled, or duplicated coverage.
 - `developer/issue-audit/`: check one issue against current code and draft an evidence-backed resolution.
 - `developer/issue-backlog-triage/`: triage multiple issues and draft closing comments.
+- `developer/issue-opening/`: search for duplicates, check facts, and file an issue on Isaac Lab or an upstream project after user approval.
+- `developer/spri-writing/`: structure issues, PR descriptions, and messages to other teams as Situation, Problem, Resolution, Information.
 - `developer/isaaclab-updating-environment-docs/`: synchronize the environment browser with registrations and presets.
 
 User skills:
