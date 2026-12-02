@@ -331,6 +331,9 @@ class BinocularGazeAction(ActionTerm):
         else:
             self.rig = env.scene[cfg.rig.asset_name]
             self._joint_ids = list(self.rig.find_joints(list(cfg.rig.joint_names), preserve_order=True)[0])
+            # A list would become a new index array on every target write; with cameras rendering, a captured
+            # Newton physics step then faulted on freed memory.
+            self._joint_ids_wp = wp.array(self._joint_ids, dtype=wp.int32, device=self.device)
             self._signs = wp.vec2f(*cfg.rig.joint_signs)
             # Indexing the selected joints copies them, so the targets own their storage.
             self._targets = ProxyArray(wp.from_torch(self.rig.data.default_joint_pos.torch[:, self._joint_ids]))
@@ -429,7 +432,9 @@ class BinocularGazeAction(ActionTerm):
 
     def apply_actions(self):
         if self.rig is not None:
-            self.rig.actuators.target_command.set_position_index(value=self._targets.torch, joint_ids=self._joint_ids)
+            self.rig.actuators.target_command.set_position_index(
+                value=self._targets.torch, joint_ids=self._joint_ids_wp
+            )
 
     def reset(self, env_ids=None):
         # The action manager zeroes the reset environments' actions itself.

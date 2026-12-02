@@ -581,7 +581,9 @@ class GazeAction(ActionTerm):
 
     def apply_actions(self):
         if self.rig is not None:
-            self.rig.actuators.target_command.set_position_index(value=self._targets.torch, joint_ids=self._joint_ids)
+            self.rig.actuators.target_command.set_position_index(
+                value=self._targets.torch, joint_ids=self._joint_ids_wp
+            )
 
     def reset(self, env_ids=None):
         # The action manager zeroes the reset environments' actions itself.
@@ -678,6 +680,9 @@ class GazeAction(ActionTerm):
         self.rig = env.scene[rig_cfg.asset_name]
         joint_ids, _ = self.rig.find_joints(list(rig_cfg.joint_names), preserve_order=True)
         self._joint_ids = list(joint_ids)
+        # A list would become a new index array on every target write; with cameras rendering, a captured
+        # Newton physics step then faulted on freed memory.
+        self._joint_ids_wp = wp.array(self._joint_ids, dtype=wp.int32, device=self.device)
         self._joints = wp.vec2i(*self._joint_ids)
         self._signs = wp.vec2f(*rig_cfg.joint_signs)
         self._mode_code = RIG_MODES[self.cfg.mode]
