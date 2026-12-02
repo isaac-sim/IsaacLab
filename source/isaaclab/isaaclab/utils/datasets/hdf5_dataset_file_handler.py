@@ -239,8 +239,8 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
             episode_group_name = f"demo_{next_demo_id}"
         else:
             episode_group_name = f"demo_{demo_id}"
-        if episode_group_name in self._hdf5_data_group:
-            raise ValueError(f"Episode group '{episode_group_name}' already exists in the dataset")
+            if episode_group_name in self._hdf5_data_group:
+                raise ValueError(f"Episode group '{episode_group_name}' already exists in the dataset")
         h5_episode_group = self._hdf5_data_group.create_group(episode_group_name)
 
         h5_episode_group.attrs["num_samples"] = len(episode.data.get("actions", ()))
