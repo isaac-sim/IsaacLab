@@ -111,6 +111,12 @@ This example shows two noteworthy points:
 - The value contains a space, so it must be enclosed in quotes for the shell.
 - The parameter is a list while it is a tuple in the config. This is due to the fact that Hydra does not support tuples.
 
+A list with text elements needs quotes around each text element. Put the whole override in double quotes and the
+text elements in single quotes, for example
+``"env.scene.tiled_camera.render_settings.omni:rtx:rtpt:spp=['Int',100]"``. This form works in Linux shells, the
+Windows command prompt and PowerShell. With single quotes outside and double quotes inside, the Windows command
+prompt and Windows PowerShell 5.1 remove the inner quotes, and the element becomes part of one text value.
+
 
 Modifying inter-dependent parameters
 ------------------------------------
