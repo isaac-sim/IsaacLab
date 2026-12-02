@@ -15,9 +15,11 @@ Use --target to choose where the retina looks at launch.
 
 With --stereo, two foveated eyes 6.5 cm apart move by binocular gaze: a version, their shared line of sight, and a
 vergence, the angle between their lines of sight. The viewer opens on a perspective view of the scene that draws each
-eye's line of sight and the fixation point where they meet, and a window shows both eyes' cortical views. The side
-panel's sliders set the version and the vergence; I/J/K/L, or a drag in the eyes' window, turn the version, and U/O
-converge and diverge the eyes. The camera menu also shows each eye.
+eye as an eyeball, its line of sight and the fixation point where they meet, and a window shows both eyes' cortical
+views. The side
+panel's sliders set the version and the vergence, a button glides both eyes onto the next object, and a checkbox hides
+or shows that overlay; I/J/K/L, or a drag in the eyes' window, turn the version, and U/O converge and diverge the eyes.
+The camera menu also shows each eye.
 
 .. code-block:: bash
 
@@ -37,6 +39,7 @@ import logging
 import math
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import gymnasium as gym
@@ -64,7 +67,9 @@ from isaaclab.utils.math import (
     create_rotation_matrix_from_view,
     quat_apply,
     quat_apply_inverse,
+    quat_from_angle_axis,
     quat_from_matrix,
+    quat_mul,
 )
 from isaaclab.visualizers import PerspectiveCameraCfg, SceneCameraCfg, VisualizerCfg
 
@@ -123,10 +128,21 @@ STEREO_STEER_DEG_PER_S = 15.0
 """How fast I/J/K/L turn the version with --stereo [deg/s]."""
 STEREO_VERGE_DEG_PER_S = 3.0
 """How fast U/O change the vergence with --stereo [deg/s]."""
-STEREO_VERSION_LIMIT = 80.0
-"""Largest version tilt or pan with --stereo [deg]."""
+STEREO_VERSION_LIMIT = 88.0
+"""Largest version tilt or pan with --stereo [deg], within the fisheye's 180 degree view."""
 STEREO_VERGENCE_LIMIT = 25.0
 """Largest vergence with --stereo [deg]: the eyes fixate about 15 cm away."""
+STEREO_GLIDE_DEG_PER_S = (20.0, 5.0)
+"""How fast the version and the vergence glide to the next object with --stereo [deg/s]; both arrive together."""
+EYEBALL_USD = str(Path(__file__).resolve().parents[1] / "assets" / "active_camera_eyeball.usda")
+"""FOVI-Dex's eyeball, about 24 mm across and facing +Z, which marks each eye with --stereo. It lives beside the
+examples until it is on Nucleus."""
+EYEBALL_SCALE = 2.0
+"""Scale of the drawn eyeballs: 48 mm across, which leaves a gap between eyes 65 mm apart."""
+EYEBALL_FRONT = 0.0127
+"""Distance from the eyeball's centre to the front of its cornea, as authored [m]."""
+EYEBALL_APERTURE_CLEARANCE = 0.002
+"""Gap between the drawn cornea and the camera it marks [m]."""
 
 
 def viewing_sphere_rays(screen: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -426,14 +442,18 @@ class StereoGaze:
         right.update_mount()
         return quat, torch.stack((left.mount_pos_w.torch[0], right.mount_pos_w.torch[0]))
 
-    def look_at(self, point: torch.Tensor) -> None:
-        """Fixate a world point [m]: the version bisects the eyes' lines of sight to it, and the vergence is their
-        angle, as the binocular teacher labels them."""
+    def toward(self, point: torch.Tensor) -> tuple[torch.Tensor, float]:
+        """The version (tilt, pan) [deg] and the vergence [deg] that fixate a world point [m]: the version bisects the
+        eyes' lines of sight to it, and the vergence is their angle, as the binocular teacher labels them."""
         quat, positions = self.mounts()
         sight = torch.nn.functional.normalize(quat_apply_inverse(quat.expand(2, -1), point.to(quat.device) - positions))
-        self.version = ros_angles(sight.sum(0)).cpu()
-        self.vergence = math.degrees(math.acos(min(1.0, float((sight[0] * sight[1]).sum()))))
-        self.aim()
+        vergence = math.degrees(math.acos(min(1.0, float((sight[0] * sight[1]).sum()))))
+        return ros_angles(sight.sum(0)).cpu(), vergence
+
+    def look_at(self, point: torch.Tensor) -> None:
+        """Fixate a world point [m]."""
+        version, vergence = self.toward(point)
+        self.set(tuple(version.tolist()), vergence)
 
     def set(self, version: tuple[float, float] | None = None, vergence: float | None = None) -> None:
         """Set the version (tilt, pan) [deg] or the vergence [deg], within their limits, and aim the eyes."""
@@ -492,40 +512,126 @@ def lines_of_sight(
     return starts, ends, meeting
 
 
+def gaze_quat(angles_deg: torch.Tensor) -> torch.Tensor:
+    """Rotations (x, y, z, w) that turn a camera's ROS +Z onto its gaze (tilt, pan) [deg]: pan about +Y, then tilt."""
+    tilt, pan = angles_deg.deg2rad().unbind(-1)
+    x_axis = torch.zeros_like(angles_deg[..., :1]).expand(*angles_deg.shape[:-1], 3).clone()
+    y_axis = x_axis.clone()
+    x_axis[..., 0], y_axis[..., 1] = 1.0, 1.0
+    return quat_mul(quat_from_angle_axis(-pan, y_axis), quat_from_angle_axis(tilt, x_axis))
+
+
+class Eyeballs:
+    """Draw FOVI-Dex's eyeball at each eye in the Newton viewers, turned with that eye's gaze, as mesh instances. The
+    cornea sits just behind the camera it marks.
+
+    The asset's iris fibers and veins are curves, which the viewer could only draw as lines that surfaces do not hide,
+    so they would show through the eyeball; the iris keeps its base, collarette and limbal ring."""
+
+    def __init__(self, windows: list) -> None:
+        # USD comes from Kit when the selected backends start it, so it is imported once the simulation has launched.
+        from pxr import Usd, UsdGeom, UsdShade
+
+        self.windows = windows
+        self.meshes: list[tuple[str, tuple[float, float, float], float, float]] = []
+        """Each mesh's name, color, opacity and roughness."""
+        stage = Usd.Stage.Open(EYEBALL_USD)
+        for prim in stage.Traverse():
+            material = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()[0]
+            if not material or not prim.IsA(UsdGeom.Mesh):
+                continue
+            shader = material.ComputeSurfaceSource()[0]
+            mesh = UsdGeom.Mesh(prim)
+            counts, indices = mesh.GetFaceVertexCountsAttr().Get(), mesh.GetFaceVertexIndicesAttr().Get()
+            triangles, start = [], 0
+            for count in counts:
+                # A fan of triangles from each face's first vertex.
+                for k in range(start + 1, start + count - 1):
+                    triangles += [indices[start], indices[k], indices[k + 1]]
+                start += count
+            name = f"/foveated/eyeball/{prim.GetName()}"
+            points = [tuple(point) for point in mesh.GetPointsAttr().Get()]
+            for window in windows:
+                window.log_mesh(
+                    name,
+                    wp.array(points, dtype=wp.vec3, device=window.device),
+                    wp.array(triangles, dtype=wp.int32, device=window.device),
+                    hidden=True,
+                )
+            color = tuple(float(value) for value in shader.GetInput("diffuseColor").Get())
+            opacity, roughness = (float(shader.GetInput(key).Get()) for key in ("opacity", "roughness"))
+            self.meshes.append((name, color, opacity, roughness))
+        self._arrays = None  # The logged arrays stay alive until the next frame replaces them.
+
+    def draw(self, positions: torch.Tensor, gazes: torch.Tensor, mount: torch.Tensor) -> None:
+        """Draw an eyeball at each camera position [m], shape (2, 3), turned by its gaze (tilt, pan) [deg], shape
+        (2, 2), from the eyes' shared mount (x, y, z, w), ROS convention, shape (1, 4)."""
+        quats = quat_mul(mount.expand(len(positions), -1), gaze_quat(gazes))
+        forward = quat_apply(quats, positions.new_tensor((0.0, 0.0, 1.0)).expand(len(positions), -1))
+        centres = positions - forward * (EYEBALL_FRONT * EYEBALL_SCALE + EYEBALL_APERTURE_CLEARANCE)
+        count = len(positions)
+        poses = torch.cat((centres, quats), dim=-1).float().cpu().numpy()
+        self._arrays = []
+        for window in self.windows:
+            xforms = wp.array(poses, dtype=wp.transform, device=window.device)
+            scales = wp.array([wp.vec3(EYEBALL_SCALE)] * count, dtype=wp.vec3, device=window.device)
+            for name, color, opacity, roughness in self.meshes:
+                colors = wp.array([wp.vec3(*color)] * count, dtype=wp.vec3, device=window.device)
+                materials = wp.array([wp.vec4(roughness, 0.0, 0.0, 0.0)] * count, dtype=wp.vec4, device=window.device)
+                opacities = wp.array([opacity] * count, dtype=wp.float32, device=window.device)
+                window.log_instances(f"{name}/instances", name, xforms, scales, colors, materials, opacities=opacities)
+                self._arrays += [colors, materials, opacities]
+            self._arrays += [xforms, scales]
+
+    def hide(self) -> None:
+        for window in self.windows:
+            for name, *_ in self.meshes:
+                window.log_instances(f"{name}/instances", name, None, None, None, None, hidden=True)
+
+
 class StereoAnnotations:
     """Draw each eye's line of sight and, where they meet, the binocular fixation in the Newton viewers' perspective
     view."""
 
-    LEFT_COLOR = (0.95, 0.35, 0.25)
-    RIGHT_COLOR = (0.25, 0.55, 0.95)
-    FIXATION_COLOR = (1.0, 0.85, 0.1)
+    COLOR = (0.0, 0.0, 0.0)
+    """Color of the lines of sight and the fixation."""
+    FIXATION_RADIUS = 0.008
+    """Radius of the sphere at the fixation [m]."""
 
     def __init__(self, visualizers: list[BaseVisualizer]) -> None:
         self.windows = [newton_window(visualizer) for visualizer in visualizers]
+        self.visible = True
+        """Whether the viewers show the overlay; the side panel's checkbox toggles it."""
+        self.eyeballs = Eyeballs(self.windows)
+        """The eyes have no geometry, so an eyeball marks each."""
         self._arrays = None  # The logged arrays stay alive until the next frame replaces them.
 
     def draw(self, eyes: tuple[FoveatedCamera, FoveatedCamera]) -> None:
+        if not self.visible:
+            for window in self.windows:
+                window.log_lines("/foveated/lines_of_sight", None, None, None, hidden=True)
+                window.log_points("/foveated/fixation", None, hidden=True)
+            self.eyeballs.hide()
+            return
         starts, ends, meeting = lines_of_sight(eyes)
-        colors = starts.new_tensor((self.LEFT_COLOR, self.RIGHT_COLOR))
-        # The eyes have no geometry, so each is marked in its line's color.
-        eye_points, eye_colors = starts.clone(), colors.clone()
-        if meeting is not None:
-            # The cyclopean line of sight: from between the eyes to the fixation.
-            starts = torch.cat((starts, starts.mean(0, keepdim=True)))
-            ends = torch.cat((ends, meeting[None]))
-            colors = torch.cat((colors, colors.new_tensor((self.FIXATION_COLOR,))))
+        gazes = torch.stack([eye.gaze_angles.torch[0] for eye in eyes])
+        self.eyeballs.draw(starts, gazes, eyes[0].mount_quat_w_ros.torch[:1])
+        colors = starts.new_tensor((self.COLOR, self.COLOR))
         point = (meeting if meeting is not None else ends.mean(0))[None]
-        point_color = colors.new_tensor((self.FIXATION_COLOR,))
+        point_color = colors[:1]
         self._arrays = [
             wp.from_torch(array.float().contiguous(), dtype=wp.vec3)
-            for array in (starts, ends, colors, point, point_color, eye_points, eye_colors)
+            for array in (starts, ends, colors, point, point_color)
         ]
-        starts_wp, ends_wp, colors_wp, point_wp, point_color_wp, eyes_wp, eye_colors_wp = self._arrays
+        starts_wp, ends_wp, colors_wp, point_wp, point_color_wp = self._arrays
         for window in self.windows:
             window.log_lines("/foveated/lines_of_sight", starts_wp, ends_wp, colors_wp)
-            window.log_points("/foveated/eyes", eyes_wp, radii=0.012, colors=eye_colors_wp)
             window.log_points(
-                "/foveated/fixation", point_wp, radii=0.015, colors=point_color_wp, hidden=meeting is None
+                "/foveated/fixation",
+                point_wp,
+                radii=self.FIXATION_RADIUS,
+                colors=point_color_wp,
+                hidden=meeting is None,
             )
 
 
@@ -640,8 +746,10 @@ def main() -> None:
             for visualizer_cfg in cfg.sim.visualizer_cfgs:
                 # The viewer opens on the scene, where it draws the lines of sight; its camera menu offers each eye.
                 visualizer_cfg.cameras = [
+                    # From beyond the objects, at about the eyes' height, so the eyes face it over the whole scene.
                     PerspectiveCameraCfg(
-                        eye=(OFFSET[0] + 0.45, OFFSET[1] - 0.65, 0.95), lookat=(OFFSET[0] - 0.1, OFFSET[1] + 0.5, 0.2)
+                        eye=(OFFSET[0] - 0.24, OFFSET[1] + 1.40, 0.37),
+                        lookat=(OFFSET[0] + 0.28, OFFSET[1] + 0.10, 0.31),
                     ),
                     SceneCameraCfg(prim_path="{ENV_REGEX_NS}/LeftEye"),
                     SceneCameraCfg(prim_path="{ENV_REGEX_NS}/RightEye"),
@@ -791,25 +899,78 @@ class GazeSteering:
 
 class StereoSteering(GazeSteering):
     """Steer both eyes: I/J/K/L and drags in the eyes' window turn the version, U/O converge and diverge them, and the
-    side panel's sliders set either. A drag on the perspective view stays with the viewer, which orbits its camera."""
+    side panel's sliders set either. A drag on the perspective view stays with the viewer, which orbits its camera.
+
+    The panel's "Gaze to next object" button glides both eyes onto the next object, left to right; steering by hand
+    stops the glide.
+    """
 
     DRAG_DEG_PER_PIXEL = 0.08
     WINDOW = STEREO_WINDOW
     STEER_ON_VIEW = False
 
-    def __init__(self, stereo: StereoGaze, visualizers: list[BaseVisualizer]) -> None:
+    def __init__(
+        self,
+        stereo: StereoGaze,
+        visualizers: list[BaseVisualizer],
+        annotations: StereoAnnotations,
+        targets: dict[str, torch.Tensor],
+        target: str | None = None,
+    ) -> None:
         super().__init__(stereo.eyes[0], visualizers)
         self.stereo = stereo
+        self.annotations = annotations
+        self.targets = targets
+        """World centres [m] of the objects the button visits, in order."""
+        self.target = target
+        """The object the eyes glide to or last reached by the button, if any."""
+        self._glide: tuple[torch.Tensor, float] | None = None
+        """The version and the vergence the eyes glide to."""
         for visualizer in visualizers:
-            visualizer.register_ui_callback(self._draw_sliders, position="side")
+            # The viewer offers no hook below its Camera Source selector that draws for every source, so the controls
+            # follow its view controls, which end with that selector; without them they go in the side panel.
+            window = newton_window(visualizer)
+            draw_view_controls = getattr(window, "_view_controls", None)
+            if draw_view_controls is None:
+                visualizer.register_ui_callback(self._draw_sliders, position="side")
+                continue
 
-    def steer(self, tilt_deg: float, pan_deg: float, vergence_deg: float = 0.0) -> None:
-        """Turn the version by (tilt, pan) [deg], plus any drag, and change the vergence [deg]."""
+            def draw_below_camera_source(imgui, draw_view_controls=draw_view_controls) -> None:
+                draw_view_controls(imgui)
+                self._draw_sliders(imgui)
+
+            window._view_controls = draw_below_camera_source
+
+    def steer(self, tilt_deg: float, pan_deg: float, vergence_deg: float = 0.0, elapsed: float = 0.0) -> None:
+        """Turn the version by (tilt, pan) [deg], plus any drag, and change the vergence [deg]; without either, glide
+        ``elapsed`` [s] further toward the next object, if the button chose one."""
         pan_deg -= self.drag[0] * self.DRAG_DEG_PER_PIXEL
         tilt_deg += self.drag[1] * self.DRAG_DEG_PER_PIXEL
         self.drag = [0.0, 0.0]
         if self.stereo.steer(tilt_deg, pan_deg, vergence_deg):
+            self._glide = None
             self._redraw()
+        elif self._glide is not None:
+            self._glide_by(elapsed)
+
+    def gaze_to_next_object(self) -> None:
+        """Start gliding both eyes onto the object after the current target."""
+        names = list(self.targets)
+        self.target = names[(names.index(self.target) + 1) % len(names) if self.target in names else 0]
+        self._glide = self.stereo.toward(self.targets[self.target])
+
+    def _glide_by(self, elapsed: float) -> None:
+        """Move the version and the vergence toward the glide's end, both arriving together."""
+        version, vergence = self._glide
+        stereo = self.stereo
+        to_version, to_vergence = version - stereo.version, vergence - stereo.vergence
+        rate_version, rate_vergence = STEREO_GLIDE_DEG_PER_S
+        remaining = max(float(to_version.norm()) / rate_version, abs(to_vergence) / rate_vergence)
+        fraction = 1.0 if remaining <= elapsed else elapsed / remaining
+        stereo.set(tuple((stereo.version + fraction * to_version).tolist()), stereo.vergence + fraction * to_vergence)
+        if fraction == 1.0:
+            self._glide = None
+        self._redraw()
 
     def _redraw(self) -> None:
         for visualizer in self.visualizers:
@@ -835,8 +996,17 @@ class StereoSteering(GazeSteering):
         if imgui.button("Parallel"):
             vergence, verge_changed = 0.0, True
         if tilt_changed or pan_changed or verge_changed:
+            self._glide = None
             stereo.set((tilt, pan), vergence)
             self._redraw()
+        if imgui.button("Gaze to next object"):
+            self.gaze_to_next_object()
+        if self.target is not None:
+            imgui.same_line()
+            imgui.text(f"{'->' if self._glide is not None else 'at'} {self.target.replace('_', ' ')}")
+        _, self.annotations.visible = imgui.checkbox("Show gaze overlay", self.annotations.visible)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("Draw the eyes, their lines of sight and the fixation in the perspective view.")
         imgui.text("I/J/K/L: version   U/O: vergence")
 
 
@@ -844,15 +1014,16 @@ def run_stereo(sim, scene, centres: dict[str, tuple[float, float, float]], viewe
     """Look through both eyes: steer their version and vergence, show their cortical views and draw their lines of
     sight."""
     stereo = StereoGaze(scene["eye"], scene["right_eye"])
-    target = centres[args_cli.target] if args_cli.target is not None else None
-    if target is not None:
-        stereo.look_at(torch.tensor(target, device=sim.device) + scene.env_origins[0])
+    # The objects in the scene's order, from left to right of the eyes.
+    targets = {name: torch.tensor(centre, device=sim.device) + scene.env_origins[0] for name, centre in centres.items()}
+    if args_cli.target is not None:
+        stereo.look_at(targets[args_cli.target])
     else:
         # Fixate 1 m straight ahead.
         stereo.set((0.0, 0.0), math.degrees(2 * math.atan(STEREO_BASELINE / 2)))
     if viewers:
-        steering = StereoSteering(stereo, viewers)
         annotations = StereoAnnotations(viewers)
+        steering = StereoSteering(stereo, viewers, annotations, targets, args_cli.target)
         compose = stereo_view(stereo.eyes)
         for viewer in viewers:
             viewer.register_ui_callback(place_stereo_window(), position="side")
@@ -870,7 +1041,7 @@ def run_stereo(sim, scene, centres: dict[str, tuple[float, float, float]], viewe
             pan = int(viewer.is_key_down("j")) - int(viewer.is_key_down("l"))
             converge = int(viewer.is_key_down("u")) - int(viewer.is_key_down("o"))
             step = STEREO_STEER_DEG_PER_S * elapsed
-            steering.steer(tilt * step, pan * step, converge * STEREO_VERGE_DEG_PER_S * elapsed)
+            steering.steer(tilt * step, pan * step, converge * STEREO_VERGE_DEG_PER_S * elapsed, elapsed)
         scene.update(sim.get_physics_dt())
         sim.render()
         if viewers:
