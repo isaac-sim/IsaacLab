@@ -95,17 +95,21 @@ For USD assets, assign :class:`~sim.spawners.wrappers.MultiUsdFileCfg` to the
    :end-before: ##
    :dedent: 4
 
-SimReady props
-~~~~~~~~~~~~~~
+SimReady assets
+~~~~~~~~~~~~~~~
 
-To spawn SimReady props found by a search, assign :class:`~sim.spawners.wrappers.SimReadyUsdFileCfg`, a
-:class:`~sim.spawners.wrappers.MultiUsdFileCfg` whose USD paths come from
-:func:`~utils.assets.search_simready_usd_paths`. The function queries the SimReady deployment of the
-`USD Search API <https://github.com/NVIDIA-Omniverse/usd-search>`__, whose request fields are listed in its
-`API reference <https://search.simready.omniverse.nvidia.com/docs/>`__.
-The search result is cached in a JSON file, and each prop's
-rigid body is moved onto the spawned prim so that all props share one rigid-body layout. The ``simready``
-object preset of the lift environments uses it, for example in the Kuka-Allegro lift environment:
+`SimReady <https://docs.omniverse.nvidia.com/simready/latest/index.html>`__ assets are USD assets prepared for
+simulation, with metadata such as their mass and the SimReady features they pass. The SimReady deployment of the
+`USD Search API <https://github.com/NVIDIA-Omniverse/usd-search>`__ finds them by description, size, mass and
+feature; its request fields are listed in its `API reference <https://search.simready.omniverse.nvidia.com/docs/>`__.
+
+In Isaac Lab, :func:`~utils.assets.search_simready_usd_paths` runs such a search and returns the matching USD
+paths. To spawn the found assets as variants of one scene asset, assign
+:class:`~sim.spawners.wrappers.SimReadyUsdFileCfg`, a :class:`~sim.spawners.wrappers.MultiUsdFileCfg` whose USD
+paths come from that search. The search result is cached in a JSON file, and each asset's rigid body is moved onto
+the spawned prim so that all assets share one rigid-body layout.
+
+The Kuka-Allegro lift environment uses it in its ``simready`` object preset:
 
 .. literalinclude:: ../../../source/isaaclab_tasks/isaaclab_tasks/core/lift/lift_env_cfg.py
    :language: python
@@ -113,7 +117,7 @@ object preset of the lift environments uses it, for example in the Kuka-Allegro 
    :end-before: default = shapes
    :dedent: 4
 
-To train the Kuka-Allegro lift environment with SimReady props, or play its published policy:
+To train the Kuka-Allegro lift environment with SimReady assets, or play its published policy:
 
 .. code-block:: bash
 
