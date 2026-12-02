@@ -29,3 +29,13 @@ def test_dump_yaml_preserves_yml_extension(monkeypatch, tmp_path, filename):
     assert (tmp_path / filename).is_file()
     assert not (tmp_path / f"{filename}.yaml").exists()
     assert load_yaml(filename) == {"value": 42}
+
+
+def test_dump_yaml_writes_tensors_as_their_shape_and_dtype(tmp_path):
+    """A tensor in a config, such as reset states given as tensors, is described rather than pickled, so that
+    :func:`load_yaml` reads the file back."""
+    import torch
+
+    dump_yaml(str(tmp_path / "env.yaml"), {"states": {"pose": torch.zeros(32, 7)}})
+
+    assert load_yaml(str(tmp_path / "env.yaml")) == {"states": {"pose": "tensor(shape=[32, 7], dtype=torch.float32)"}}

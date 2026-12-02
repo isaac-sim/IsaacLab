@@ -1276,6 +1276,35 @@ def test_command_updates_change_only_their_worlds():
         assert torch.equal(state.arrays[mdp2.commands.count].torch, expected)
 
 
+@wp.func
+def count_steps_warp(world: int, steps: wp.array(dtype=float)):
+    steps[world] = steps[world] + 1.0
+
+
+def count_steps_torch(steps, mask):
+    steps.add_(1.0 if mask is None else mask.float())
+
+
+count_steps = mdp2.Term(
+    torch=mdp2.Implementation(compute=lambda mask: None, update=count_steps_torch),
+    warp=mdp2.Implementation(compute=lambda mask: None, update=count_steps_warp),
+    state={"steps": mdp2.State(persistent=True)},
+)
+"""A reset event that counts the steps it observes."""
+
+
+def test_reset_events_observe_every_step():
+    for backend in ("torch", "warp"):
+        scene = PointMassScene(num_worlds=2, device=DEVICE)
+        builder = mdp2.MDPBuilder(scene.schema)
+        builder.add_event("count", mdp2.Event(count_steps))
+        mdp = builder.finalize(device=DEVICE, backend=backend)
+        state, transition = mdp.state(scene), mdp.transition()
+        for _ in range(3):
+            mdp2.evaluate(mdp, state, transition)
+        assert state.arrays[mdp2.term_state("events.count", "steps")].torch.tolist() == [3.0, 3.0]
+
+
 def test_library_commands():
     """Commands stay in their ranges, agree across backends, and generated_commands observes them."""
     pose_range = ((0.4, 0.6), (-0.2, 0.2), (0.1, 0.3), (-0.5, 0.5), (-0.5, 0.5), (-math.pi, math.pi))

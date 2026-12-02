@@ -14,7 +14,7 @@ import subprocess
 import sys
 import textwrap
 import time
-from io import StringIO
+from io import BytesIO, StringIO, TextIOWrapper
 from unittest.mock import Mock
 
 import pytest
@@ -23,6 +23,8 @@ from rich.console import Console, RenderableType
 from rich.text import Text
 
 from isaaclab.app import loading_screen
+
+pytestmark = pytest.mark.kitless
 
 _ALT_SCREEN_ON = "\x1b[?1049h"
 _ALT_SCREEN_OFF = "\x1b[?1049l"
@@ -42,6 +44,32 @@ def _render(display: RenderableType, width: int, color_system=None) -> str:
         file=stream, width=width, color_system=color_system, force_terminal=color_system is not None, no_color=False
     ).print(display)
     return stream.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("encoding", "columns", "drawn", "expected"),
+    [
+        ("cp932", 80, None, ("Isaac Lab ? train", "台車?")),
+        ("utf-8", 130, 0, ("Isaac Lab · train", "台車🙂", "██")),
+        ("cp1252", 100, -1, ("Isaac Lab · train", "???", "???????????????")),
+        ("cp1252", 130, 0, ("Isaac Lab · train", "???", "???????")),
+    ],
+)
+def test_redirected_summary_preserves_encodable_text(monkeypatch, encoding, columns, drawn, expected):
+    with TextIOWrapper(BytesIO(), encoding=encoding, errors="strict") as stream, monkeypatch.context() as patch:
+        patch.setattr(sys, "stdout", stream)
+        patch.setenv("COLUMNS", str(columns))
+        patch.setattr(loading_screen.random, "choice", lambda options: options[drawn])
+        screen = loading_screen.LoadingScreen(1, enabled=False, logo=drawn is not None)
+
+        screen.summary("Isaac Lab · train", {"Task": "Isaac-Cartpole", "Description": "台車🙂"})
+
+        output = Text.from_ansi(stream.buffer.getvalue().decode(encoding)).plain
+        for text in expected:
+            assert text in output
+        assert "Isaac-Cartpole" in output
+        assert stream.encoding == encoding
+        assert stream.errors == "strict"
 
 
 @pytest.mark.parametrize(
