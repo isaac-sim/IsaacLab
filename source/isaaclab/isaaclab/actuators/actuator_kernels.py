@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-from functools import cache
 from typing import Any
 
 import torch
@@ -199,7 +198,7 @@ def clip_dc_motor_effort(
 @wp.kernel(enable_backward=False)
 def scale_and_clip_torque(
     # input
-    torque: wp.array2d(dtype=wp.float32),
+    torque: wp.array(dtype=wp.float32),
     joint_vel: wp.array2d(dtype=wp.float32),
     torque_scale: wp.float32,
     saturation_effort: wp.array2d(dtype=wp.float32),
@@ -212,10 +211,10 @@ def scale_and_clip_torque(
 ):
     """Scale the network torque of each (env, joint) and clip it to the DC motor limits.
 
-    Launch with ``dim=(num_envs, num_joints)``.
+    ``torque`` holds one value per (env, joint), row-major. Launch with ``dim=(num_envs, num_joints)``.
     """
     env_id, joint = wp.tid()
-    effort = torque[env_id, joint] * torque_scale
+    effort = torque[env_id * computed_effort.shape[1] + joint] * torque_scale
     computed_effort[env_id, joint] = effort
     applied_effort[env_id, joint] = dc_motor_clip(
         effort,
@@ -236,13 +235,14 @@ def write_lstm_input(
     # output
     network_input: wp.array3d(dtype=wp.float32),
 ):
-    """Write the joint position error and velocity of each (env, joint) as its network input.
+    """Write the joint position error and velocity of each (env, joint) as its network input row.
 
-    Launch with ``dim=(num_envs, num_joints)``; ``network_input`` has shape ``(num_envs, num_joints, 2)``.
+    Launch with ``dim=(num_envs, num_joints)``.
     """
     env_id, joint = wp.tid()
-    network_input[env_id, joint, 0] = joint_pos_target[env_id, joint] - joint_pos[env_id, joint]
-    network_input[env_id, joint, 1] = joint_vel[env_id, joint]
+    row = env_id * joint_pos.shape[1] + joint
+    network_input[row, 0, 0] = joint_pos_target[env_id, joint] - joint_pos[env_id, joint]
+    network_input[row, 0, 1] = joint_vel[env_id, joint]
 
 
 @wp.func
@@ -254,51 +254,34 @@ def _push_newest(history: wp.array3d(dtype=wp.float32), env_id: int, joint: int,
     history[env_id, 0, joint] = sample
 
 
-@cache
-def make_update_mlp_history(history_indices: tuple[int, ...], pos_first: bool) -> wp.Kernel:
-    """Build the kernel that records the newest joint position error and velocity, then writes the scaled samples
-    the network reads.
+@wp.kernel(enable_backward=False)
+def update_mlp_history(
+    # input
+    joint_pos_target: wp.array2d(dtype=wp.float32),
+    joint_pos: wp.array2d(dtype=wp.float32),
+    joint_vel: wp.array2d(dtype=wp.float32),
+    history_indices: wp.array(dtype=wp.int32),
+    pos_scale: wp.float32,
+    vel_scale: wp.float32,
+    pos_first: bool,
+    # output
+    joint_pos_error_history: wp.array3d(dtype=wp.float32),
+    joint_vel_history: wp.array3d(dtype=wp.float32),
+    network_input: wp.array2d(dtype=wp.float32),
+):
+    """Record the newest joint position error and velocity, then write the scaled samples the network reads.
 
-    The samples the network reads and the order of its input columns are fixed when the actuator is built, so the
-    kernel compiles them in; one kernel is built per distinct pair of arguments.
-
-    Args:
-        history_indices: History samples the network reads, counted from the newest (zero).
-        pos_first: Whether each network input row holds its position errors before its velocities.
-
-    Returns:
-        The kernel. Launch it with ``dim=(num_envs, num_joints)``; its ``network_input`` has shape
-        ``(num_envs, num_joints, 2 * len(history_indices))``.
+    Each row of ``network_input`` belongs to one (env, joint): its position errors, then its velocities when
+    ``pos_first``, otherwise the reverse. Launch with ``dim=(num_envs, num_joints)``.
     """
-    num_samples = len(history_indices)
-    sample_indices = wp.types.vector(num_samples, wp.int32)(*history_indices)
-    pos_column = 0 if pos_first else num_samples
+    env_id, joint = wp.tid()
+    _push_newest(joint_pos_error_history, env_id, joint, joint_pos_target[env_id, joint] - joint_pos[env_id, joint])
+    _push_newest(joint_vel_history, env_id, joint, joint_vel[env_id, joint])
+    num_samples = history_indices.shape[0]
+    row = env_id * joint_pos.shape[1] + joint
+    pos_column = wp.where(pos_first, 0, num_samples)
     vel_column = num_samples - pos_column
-
-    @wp.kernel(enable_backward=False, module="unique")
-    def update_mlp_history(
-        # input
-        joint_pos_target: wp.array2d(dtype=wp.float32),
-        joint_pos: wp.array2d(dtype=wp.float32),
-        joint_vel: wp.array2d(dtype=wp.float32),
-        pos_scale: wp.float32,
-        vel_scale: wp.float32,
-        # output
-        joint_pos_error_history: wp.array3d(dtype=wp.float32),
-        joint_vel_history: wp.array3d(dtype=wp.float32),
-        network_input: wp.array3d(dtype=wp.float32),
-    ):
-        env_id, joint = wp.tid()
-        error = joint_pos_target[env_id, joint] - joint_pos[env_id, joint]
-        _push_newest(joint_pos_error_history, env_id, joint, error)
-        _push_newest(joint_vel_history, env_id, joint, joint_vel[env_id, joint])
-        for i in range(wp.static(num_samples)):
-            index = wp.static(sample_indices)[i]
-            network_input[env_id, joint, wp.static(pos_column) + i] = (
-                pos_scale * joint_pos_error_history[env_id, index, joint]
-            )
-            network_input[env_id, joint, wp.static(vel_column) + i] = (
-                vel_scale * joint_vel_history[env_id, index, joint]
-            )
-
-    return update_mlp_history
+    for i in range(num_samples):
+        index = history_indices[i]
+        network_input[row, pos_column + i] = pos_scale * joint_pos_error_history[env_id, index, joint]
+        network_input[row, vel_column + i] = vel_scale * joint_vel_history[env_id, index, joint]

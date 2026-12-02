@@ -26,7 +26,7 @@ from ..utils import index_fill_
 from ..utils.io import export_torchscript_to_onnx, load_onnx_model
 from ..utils.types import ArticulationActions
 from ..utils.warp.memory import make_masked_fill
-from .actuator_kernels import make_update_mlp_history, scale_and_clip_torque, write_lstm_input
+from .actuator_kernels import scale_and_clip_torque, update_mlp_history, write_lstm_input
 from .actuator_pd import DCMotor
 
 if TYPE_CHECKING:
@@ -92,7 +92,7 @@ class ActuatorNetBase(DCMotor):
             scale_and_clip_torque,
             dim=(self._num_envs, self.num_joints),
             inputs=[
-                torque.reshape((self._num_envs, self.num_joints)),
+                torque.reshape((self._num_envs * self.num_joints,)),
                 wp.from_torch(joint_vel),
                 torque_scale,
                 *self._motor_limits,
@@ -153,8 +153,6 @@ class ActuatorNetLSTM(ActuatorNetBase):
         self._network_inputs = {"input": self._network_input, "h0": self._hidden_state, "c0": self._cell_state}
         # run the network once: Warp-NN allocates its outputs and loads its kernels, which a CUDA graph cannot record
         self.network.prepare(self._network_inputs)
-        # the network input per (env, joint), which the input kernel writes
-        self._network_input_per_env = self._network_input.reshape((self._num_envs, self.num_joints, 2))
         # Torch views of the buffers; the per-env views reshape without changing the memory layout
         self.sea_input = wp.to_torch(self._network_input)
         self.sea_hidden_state = wp.to_torch(self._hidden_state)
@@ -193,7 +191,7 @@ class ActuatorNetLSTM(ActuatorNetBase):
             write_lstm_input,
             dim=(self._num_envs, self.num_joints),
             inputs=[wp.from_torch(control_action.joint_positions), wp.from_torch(joint_pos), wp.from_torch(joint_vel)],
-            outputs=[self._network_input_per_env],
+            outputs=[self._network_input],
             device=self._device,
         )
         # run network inference; its new states are the ones the next step reads
@@ -253,17 +251,15 @@ class ActuatorNetMLP(ActuatorNetBase):
         self._network_input_name = self.network.inputs[0].name
         self._network_output_name = self.network.outputs[0].name
 
-        # create buffers for MLP history, newest sample first, and the kernel that updates it
+        # create buffers for MLP history, newest sample first
         history_shape = (self._num_envs, history_length, self.num_joints)
         self._joint_pos_error_history = wp.zeros(history_shape, dtype=wp.float32, device=self._device)
         self._joint_vel_history = wp.zeros(history_shape, dtype=wp.float32, device=self._device)
-        self._update_history = make_update_mlp_history(indices, self.cfg.input_order == "pos_vel")
+        self._history_indices = wp.array(indices, dtype=wp.int32, device=self._device)
         # the network input, one row per (env, joint)
         self._network_input = wp.zeros(input_shape, dtype=wp.float32, device=self._device)
         # run the network once: Warp-NN allocates its outputs and loads its kernels, which a CUDA graph cannot record
         self.network.prepare({self._network_input_name: self._network_input})
-        # the network input per (env, joint), which the history kernel writes
-        self._network_input_per_env = self._network_input.reshape((self._num_envs, self.num_joints, input_shape[1]))
 
     """
     Operations.
@@ -287,16 +283,18 @@ class ActuatorNetMLP(ActuatorNetBase):
     ) -> ArticulationActions:
         # move history queue by 1, update top of history and write the scaled network input
         wp.launch(
-            self._update_history,
+            update_mlp_history,
             dim=(self._num_envs, self.num_joints),
             inputs=[
                 wp.from_torch(control_action.joint_positions),
                 wp.from_torch(joint_pos),
                 wp.from_torch(joint_vel),
+                self._history_indices,
                 self.cfg.pos_scale,
                 self.cfg.vel_scale,
+                self.cfg.input_order == "pos_vel",
             ],
-            outputs=[self._joint_pos_error_history, self._joint_vel_history, self._network_input_per_env],
+            outputs=[self._joint_pos_error_history, self._joint_vel_history, self._network_input],
             device=self._device,
         )
         # run network inference
