@@ -11,6 +11,8 @@ import importlib
 import json
 import logging
 import os
+import subprocess
+import sys
 import threading
 import time
 import types
@@ -418,6 +420,32 @@ def test_http_assets_are_retrieved(asset_cache, http_assets):
     assert assets_utils.check_file_path(f"{root}/missing.usda") == 0
     with pytest.raises(FileNotFoundError):
         assets_utils.retrieve_file_path(f"{root}/missing.usda")
+
+
+_RETRIEVE_AND_EXIT = """
+import os, sys
+import isaaclab.utils.assets as assets_utils
+print(assets_utils.retrieve_file_path(sys.argv[1], sys.argv[2]), flush=True)
+if sys.argv[3] == "hard":
+    os._exit(0)  # skips exit handlers, as Kit's fast shutdown and a kill do
+"""
+
+
+def test_rewritten_layers_are_removed_when_their_process_ends(tmp_path, http_assets):
+    """Test rewritten USD layer copies outlive neither a normal nor a hard process exit."""
+    served, root = http_assets
+    (served / "base.usda").write_text('#usda 1.0\ndef Xform "Base" {}\n')
+    robot = tmp_path / "robot.usda"
+    robot.write_text(f'#usda 1.0\n(subLayers = [@{root}/base.usda@])\ndef Xform "Robot" {{}}\n')
+    cache = tmp_path / "cache"
+
+    def retrieve(exit_mode: str) -> Path:
+        command = [sys.executable, "-c", _RETRIEVE_AND_EXIT, str(robot), str(cache), exit_mode]
+        return Path(subprocess.run(command, capture_output=True, text=True, check=True).stdout.splitlines()[-1])
+
+    assert retrieve("hard").is_file()
+    assert retrieve("normal") != robot
+    assert not list(cache.glob("isaaclab_usd_*"))
 
 
 def test_region_profile_reads_through_its_cdn(asset_cache, http_assets, monkeypatch):

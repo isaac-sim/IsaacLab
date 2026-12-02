@@ -14,6 +14,7 @@ For more information, please check information on `Omniverse Nucleus`_.
 """
 
 import asyncio
+import atexit
 import contextlib
 import functools
 import io
@@ -38,6 +39,11 @@ from ovstorage.plugin import PluginBackend
 from ovstorage.redirect_follower import RedirectFollower
 
 from ..paths import ISAACLAB_ROOT
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 logger = logging.getLogger(__name__)
 
@@ -295,6 +301,84 @@ _ANNOUNCED_MIRRORS: set[str] = set()
 _ASSET_SOURCES: dict[str, tuple[str, str]] = {}
 """Original source and download directory of each managed copy."""
 
+_COPY_ROOTS: dict[str, tuple[int, str, int | None]] = {}
+"""Per download directory, the owning process, folder, and held lock descriptor (``None`` until the folder is
+created) of this process's rewritten USD layers."""
+
+_COPY_ROOTS_GUARD = threading.Lock()
+"""Serializes creating the folders of rewritten USD layers across threads."""
+
+_COPY_ROOT_LOCK = re.compile(r"isaaclab_usd_[0-9a-f]{32}\.lock")
+"""Name of the lock that marks a folder of rewritten USD layers as in use."""
+
+
+def _copy_root(download_dir: str, create: bool = False) -> str:
+    """Folder under ``download_dir`` that holds this process's rewritten USD layers.
+
+    The folder is created on first use with ``create``. Its lock is held for the life of the process, and forked
+    children inherit it, so a folder whose lock is free belongs to processes that ended, including ones killed or
+    exited without running exit handlers, as Kit's fast shutdown does. Such folders are removed before a new one is
+    created. A process removes its own at exit.
+    """
+    with _COPY_ROOTS_GUARD:
+        owner, root, lock = _COPY_ROOTS.get(download_dir, (None, "", None))
+        if owner != os.getpid():
+            root, lock = os.path.join(download_dir, f"isaaclab_usd_{uuid.uuid4().hex}"), None
+        if create and lock is None:
+            os.makedirs(download_dir, exist_ok=True)
+            for name in os.listdir(download_dir):
+                if _COPY_ROOT_LOCK.fullmatch(name):
+                    _remove_copy_root(os.path.join(download_dir, name.removesuffix(".lock")))
+            lock = _lock(root + ".lock")
+            os.makedirs(root)
+        _COPY_ROOTS[download_dir] = (os.getpid(), root, lock)
+        return root
+
+
+def _lock(path: str) -> int | None:
+    """Take an exclusive lock on ``path``: its descriptor, or ``None`` when another process holds it.
+
+    A raw descriptor rather than a :class:`FileLock`, which unlocks when collected: in a forked child, that would
+    release the parent's lock.
+    """
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        if os.name == "nt":
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def _remove_copy_root(root: str, lock: int | None = None) -> None:
+    """Remove a folder of rewritten USD layers and its lock, taking the lock unless ``lock`` already holds it.
+
+    A folder whose lock another process holds, or that cannot be opened, e.g. another user's in a shared temporary
+    directory, is left alone.
+    """
+    if lock is None:
+        try:
+            lock = _lock(root + ".lock")
+        except OSError:
+            return
+        if lock is None:
+            return
+    shutil.rmtree(root, ignore_errors=True)
+    os.close(lock)
+    with contextlib.suppress(OSError):
+        os.remove(root + ".lock")
+
+
+@atexit.register
+def _remove_own_copy_roots() -> None:
+    """Remove the rewritten USD layers of this process at exit; a forked child leaves its parent's alone."""
+    for owner, root, lock in _COPY_ROOTS.values():
+        if owner == os.getpid() and lock is not None:
+            _remove_copy_root(root, lock)
+
 
 def _mirror_path(url: str, download_dir: str) -> str:
     """Local path a remote ``url`` mirrors to under ``download_dir``, or ``""`` if not a URL.
@@ -478,6 +562,7 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
 
     USD layers are localized in the bound resolver context without modifying authored files or
     raw downloads. Each retrieval resolves dependencies afresh while reusing downloaded files.
+    Rewritten layer copies are removed once the process that wrote them ends.
     Unresolved references retain their anchors; USD decides which the selected composition requires.
     MDL modules, UDIM textures, and USDZ contents keep their native loader's dependency handling.
     Localization does not validate composition or rendering readiness.
@@ -511,7 +596,7 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
     if force_download:
         _REMOTE_FINGERPRINTS.pop(root, None)
     localized = {}
-    copy_dir = os.path.join(download_dir, f"isaaclab_usd_{uuid.uuid4().hex}")
+    retrieval = uuid.uuid4().hex
 
     def localize(source: str) -> str:
         if source in localized:
@@ -528,7 +613,7 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
             return local_path
 
         # Reserve before descending so shared children and cycles have one destination.
-        output = os.path.join(copy_dir, str(len(localized)), os.path.basename(local_path))
+        output = os.path.join(_copy_root(download_dir), retrieval, str(len(localized)), os.path.basename(local_path))
         localized[source] = output
         anchor = Ar.ResolvedPath(local_path)
         changed = False
@@ -562,6 +647,7 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
 
         UsdUtils.ModifyAssetPaths(layer, rewrite)
         if changed:
+            _copy_root(download_dir, create=True)
             os.makedirs(os.path.dirname(output))
             if not layer.Export(output):
                 raise RuntimeError(f"Unable to save resolved USD layer: {output}")
