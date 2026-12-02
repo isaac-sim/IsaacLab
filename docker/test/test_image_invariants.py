@@ -5,10 +5,12 @@
 
 """Invariants asserted against a *built* container image.
 
-The image under test is named by ``IMAGE_TAG``; the tests skip when it is unset so a plain
-``pytest docker/test`` stays green on a machine with no image. Run one explicitly with::
+CI runs them inside the image while building it (the ``verify`` stage of ``Dockerfile.base``),
+with ``ISAACLAB_TEST_IN_IMAGE=1``. Against an image already built, name it with ``IMAGE_TAG``::
 
     IMAGE_TAG=isaac-lab-base:latest pytest docker/test/test_image_invariants.py
+
+With neither set, the tests skip so a plain ``pytest docker/test`` stays green.
 """
 
 from __future__ import annotations
@@ -19,23 +21,21 @@ import subprocess
 import pytest
 
 IMAGE_TAG = os.environ.get("IMAGE_TAG", "")
+IN_IMAGE = os.environ.get("ISAACLAB_TEST_IN_IMAGE") == "1"
 
 
 def _in_image(script: str) -> str:
     """Run ``script`` with bash inside the image under test and return its stdout."""
-    result = subprocess.run(
-        ["docker", "run", "--rm", "--entrypoint", "bash", IMAGE_TAG, "-lc", script],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return result.stdout
+    command = ["bash", "-lc", script]
+    if not IN_IMAGE:
+        command = ["docker", "run", "--rm", "--entrypoint", "bash", IMAGE_TAG, "-lc", script]
+    return subprocess.run(command, capture_output=True, text=True, check=True).stdout
 
 
 @pytest.fixture(autouse=True)
 def _require_image():
-    if not IMAGE_TAG:
-        pytest.skip("IMAGE_TAG is unset; no built image to assert against")
+    if not (IN_IMAGE or IMAGE_TAG):
+        pytest.skip("no image to assert against: set IMAGE_TAG, or run inside one with ISAACLAB_TEST_IN_IMAGE=1")
 
 
 def test_no_prebundled_package_lost_its_entry_point():
@@ -96,3 +96,8 @@ def test_carb_env_shim_is_preloaded():
     """Isaac Sim images preload the Carbonite env shim so containers honour carb env overrides."""
     preloads = _in_image("cat /etc/ld.so.preload")
     assert "libcarb.env.shim.so" in preloads, "carb env shim missing from /etc/ld.so.preload:\n" + preloads
+
+
+def test_runtime_user_is_not_root():
+    """The image runs as its non-root user by default; CI bind mounts and the published image rely on it."""
+    assert _in_image("id -u").strip() != "0"

@@ -46,7 +46,7 @@ run_tests() {
   # shellcheck disable=SC2064
   trap "echo '::warning::Cancellation signal - killing container ${container_name}'; \
         docker kill '${container_name}' 2>/dev/null || true; \
-        docker rm -f '${container_name}' 2>/dev/null || true; \
+        docker rm -fv '${container_name}' 2>/dev/null || true; \
         rm -f '${docker_wait_file}'; \
         if [ -n \"\$docker_runtime_dir\" ]; then rm -rf \"\$docker_runtime_dir\" 2>/dev/null || true; fi; \
         if [ -n \"\$logs_pid\" ]; then kill \"\$logs_pid\" 2>/dev/null || true; fi; \
@@ -107,7 +107,7 @@ run_tests() {
   mkdir -p "$reports_dir"
 
   # Clean up any existing container
-  docker rm -f "$container_name" 2>/dev/null || true
+  docker rm -fv "$container_name" 2>/dev/null || true
 
   # Build Docker environment variables
   local -a docker_env_args=(
@@ -493,7 +493,7 @@ run_tests() {
   echo "::group::Cleanup"
   # Clean up container
   echo "🔵 Cleaning up Docker container..."
-  docker rm $container_name 2>/dev/null || echo "🟠 Container cleanup failed, but continuing..."
+  docker rm -v "$container_name" 2>/dev/null || echo "🟠 Container cleanup failed, but continuing..."
   if [ -n "$docker_runtime_dir" ]; then
     rm -rf "$docker_runtime_dir" || echo "🟠 Docker runtime storage cleanup failed, but continuing..."
   fi

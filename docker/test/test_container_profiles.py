@@ -3,6 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+import re
 from argparse import Namespace
 from collections.abc import Callable
 from pathlib import Path
@@ -226,19 +227,24 @@ def test_kitless_compose_service_has_no_isaac_sim_mounts():
 def test_image_is_verified_before_it_is_published():
     """A published image must be a verified one.
 
-    The push steps publish under both the commit tag and the deps tag, and a later deps-cache hit
-    serves that image without rebuilding it, so anything published unverified stays unverified.
+    The push publishes under both the commit tag and the deps tag, and a later deps-cache hit serves
+    that image without rebuilding it, so anything published unverified stays unverified.
     """
+    dockerfile = (REPO_ROOT / "docker" / "Dockerfile.base").read_text(encoding="utf-8")
+    stages = re.findall(r"^FROM (\S+)(?: AS (\S+))?$", dockerfile, flags=re.MULTILINE)
+    assert ("base", "verify") in stages
+    assert "test_image_invariants.py" in dockerfile.split("AS verify", 1)[1]
+    # The verify stage must not become the default target that compose and publish-images build.
+    assert stages[-1] == ("base", "")
+
     action = yaml.safe_load(
         (REPO_ROOT / ".github" / "actions" / "ecr-build-push-pull" / "action.yml").read_text(encoding="utf-8")
     )
     names = [step["name"] for step in action["runs"]["steps"] if "name" in step]
-
-    assert names.index("Verify freshly built image") < names.index("Push to ECR") < names.index("Push deps tag")
+    assert names.index("Verify image") < names.index("Build and push")
 
     build = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "build.yaml").read_text(encoding="utf-8"))
     (base_build,) = [
         step for step in build["jobs"]["build"]["steps"] if step.get("uses") == "./.github/actions/ecr-build-push-pull"
     ]
-
-    assert base_build["with"]["verify-test-path"] == "docker/test/test_image_invariants.py"
+    assert base_build["with"]["verify-target"] == "verify"
