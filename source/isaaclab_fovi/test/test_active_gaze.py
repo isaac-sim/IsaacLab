@@ -15,6 +15,7 @@ from fovi.sensing.projection import CameraModel
 from isaaclab_fovi.mdp.binocular_gaze import (
     SOFTWARE,
     BinocularGazeAction,
+    binocular_gaze_angles,
     binocular_gaze_teacher_labels,
     binocular_teacher_kernel,
     make_binocular_gaze_step,
@@ -718,6 +719,16 @@ def test_vergence_turns_the_eyes_toward_each_other_so_their_lines_of_sight_meet(
     for _ in range(int(VERGENCE_LIMIT / STEP) + 2):
         eyes([0.0, 0.0, 1.0])
     assert float(eyes.state[0, 2]) == pytest.approx(VERGENCE_LIMIT)
+
+
+def test_binocular_gaze_angles_aim_the_eyes_as_the_action_does():
+    eyes = BinocularStep(SOFTWARE)
+    eyes([1.0, -0.5, 1.0])
+    eyes([0.0, 0.0, 1.0])
+    # A longer baseline in the same direction aims the eyes the same way.
+    left, right = binocular_gaze_angles(eyes.version * FIELD_RADIUS, eyes.state[:, 2] * FIELD_RADIUS, (2.0, 0.0, 0.0))
+    torch.testing.assert_close(left, eyes.left, atol=1e-5, rtol=0)
+    torch.testing.assert_close(right, eyes.right, atol=1e-5, rtol=0)
 
 
 def test_hybrid_binocular_gaze_turns_the_version_at_once_while_the_head_follows():

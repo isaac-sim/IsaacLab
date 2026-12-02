@@ -9,6 +9,7 @@ __all__ = [
     "GazeAction",
     "GazeActionCfg",
     "GazeRigCfg",
+    "binocular_gaze_angles",
     "binocular_gaze_state",
     "binocular_gaze_teacher_labels",
     "gaze_state",
@@ -17,6 +18,7 @@ __all__ = [
 
 from .binocular_gaze import (
     BinocularGazeAction,
+    binocular_gaze_angles,
     binocular_gaze_state,
     binocular_gaze_teacher_labels,
 )

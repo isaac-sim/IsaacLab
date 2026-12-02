@@ -21,6 +21,7 @@ isaaclab_fovi.mdp
 
     gaze_state
     binocular_gaze_state
+    binocular_gaze_angles
 
 Actions
 -------
@@ -49,6 +50,8 @@ Actions
     :inherited-members:
     :show-inheritance:
     :exclude-members: __init__, class_type
+
+.. autofunction:: binocular_gaze_angles
 
 Observations
 ------------

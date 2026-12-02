@@ -51,6 +51,71 @@ SOFTWARE = 0
 """Code of software gaze for :func:`make_binocular_gaze_step`; the rig modes share the single camera's codes."""
 
 
+@wp.func
+def eye_gazes(version: wp.vec2f, vergence: wp.float32, baseline: wp.vec3f, field_radius_deg: wp.float32):
+    """Each eye's gaze (left, right) for a version and a vergence, all in field radii: each eye turns from the version
+    by half the vergence toward the other, in the plane of the version and the ``baseline``, the unit direction from
+    the left eye to the right in the upright frame."""
+    d = gaze_direction(version, field_radius_deg)
+    toward_right = wp.normalize(baseline - wp.dot(baseline, d) * d)
+    half = 0.5 * vergence * field_radius_deg * wp.float32(DEG_TO_RAD)
+    left = gaze_of(wp.cos(half) * d + wp.sin(half) * toward_right, field_radius_deg)
+    right = gaze_of(wp.cos(half) * d - wp.sin(half) * toward_right, field_radius_deg)
+    return left, right
+
+
+@wp.kernel(enable_backward=False)
+def binocular_gaze_angles_kernel(
+    version_deg: wp.array(dtype=wp.vec2f),
+    vergence_deg: wp.array(dtype=wp.float32),
+    baseline: wp.vec3f,
+    left_deg: wp.array(dtype=wp.vec2f),
+    right_deg: wp.array(dtype=wp.vec2f),
+):
+    """Each eye's gaze [deg] for a version [deg] and a vergence [deg]; see :func:`binocular_gaze_angles`."""
+    i = wp.tid()
+    # With a field radius of one degree, field radii are degrees.
+    left, right = eye_gazes(version_deg[i], vergence_deg[i], baseline, 1.0)
+    left_deg[i] = left
+    right_deg[i] = right
+
+
+def binocular_gaze_angles(
+    version_deg: torch.Tensor, vergence_deg: torch.Tensor, baseline: tuple[float, float, float]
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Each eye's gaze (tilt, pan) [deg] for a version and a vergence, as :class:`BinocularGazeAction` aims them.
+
+    Each eye turns from the version by half the vergence toward the other, in the plane of the version and the
+    baseline, so with any vergence above zero the two lines of sight meet. Set each camera's gaze with
+    :meth:`~isaaclab_fovi.sensors.FoveatedCamera.set_gaze_angles` to look along them without an action term.
+
+    Args:
+        version_deg: The shared line of sight (tilt, pan) [deg], shape (N, 2).
+        vergence_deg: The angle between the two lines of sight [deg], shape (N,).
+        baseline: The direction from the left eye to the right in the eyes' upright frame: for eyes without image
+            roll, their camera frame (ROS convention, +X right, +Y down, +Z forward). It need not be a unit vector.
+
+    Returns:
+        The left and the right eye's gaze (tilt, pan) [deg], each shape (N, 2).
+    """
+    version = version_deg.detach().float().contiguous()
+    vergence = vergence_deg.detach().float().to(version.device).contiguous()
+    length = math.sqrt(sum(value * value for value in baseline))
+    left, right = torch.empty_like(version), torch.empty_like(version)
+    wp.launch(
+        binocular_gaze_angles_kernel,
+        dim=version.shape[0],
+        inputs=[
+            wp.from_torch(version, dtype=wp.vec2f),
+            wp.from_torch(vergence),
+            wp.vec3f(*(value / length for value in baseline)),
+        ],
+        outputs=[wp.from_torch(left, dtype=wp.vec2f), wp.from_torch(right, dtype=wp.vec2f)],
+        device=str(version.device),
+    )
+    return left, right
+
+
 @cache
 def make_binocular_gaze_step(mode: int) -> wp.Kernel:
     """Return the binocular gaze step of one mode: :data:`SOFTWARE`, :data:`~isaaclab_fovi.mdp.gaze.PHYSICAL` or
@@ -114,12 +179,9 @@ def make_binocular_gaze_step(mode: int) -> wp.Kernel:
                 base = wp.vec2f(joint_pos[i, joints[0]], joint_pos[i, joints[1]])
             write_head_targets(targets, limits, i, joints, signs, base, turn * radius_rad)
         verge = wp.clamp(state[i, 2] + wp.clamp(actions[i, 2], -1.0, 1.0) * step_size, 0.0, vergence_limit)
-        # Each eye turns by half the vergence toward the other, in the plane of the version and the baseline.
-        d = gaze_direction(soft, field_radius_deg)
-        toward_right = wp.normalize(baseline - wp.dot(baseline, d) * d)
-        half = 0.5 * verge * radius_rad
-        left_deg[i] = gaze_of(wp.cos(half) * d + wp.sin(half) * toward_right, field_radius_deg) * field_radius_deg
-        right_deg[i] = gaze_of(wp.cos(half) * d - wp.sin(half) * toward_right, field_radius_deg) * field_radius_deg
+        left, right = eye_gazes(soft, verge, baseline, field_radius_deg)
+        left_deg[i] = left * field_radius_deg
+        right_deg[i] = right * field_radius_deg
         version[i] = soft
         gaze = rig_gaze(head, soft, field_radius_deg)
         state[i, 3] = (gaze[0] - state[i, 0]) / step_dt
