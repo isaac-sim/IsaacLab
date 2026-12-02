@@ -1,2 +1,2 @@
-* Fixed environment-root frames to use clone-plan placements and reused frame views for static
-  ray-caster mounts, preserving each prototype's pose without sensor-specific clone resolution.
+* Fixed environment-root frames to use clone-plan placements and ray-caster mounts to use frame views.
+  Frame views read shared scene-data poses instead of creating separate native pose bindings.

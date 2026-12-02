@@ -10,6 +10,7 @@ from __future__ import annotations
 import abc
 from typing import TYPE_CHECKING
 
+import torch
 import warp as wp
 
 from ...utils.warp import ProxyArray
@@ -159,6 +160,15 @@ class BaseFrameView(abc.ABC):
         """
         self._assert_no_active_writer("get_world_poses")
         return self._get_world_poses_impl(indices)
+
+    def get_world_transforms(self) -> ProxyArray:
+        """Get world poses as an array of Warp transforms in ``(x, y, z, qx, qy, qz, qw)`` order.
+
+        Treat the returned buffer as read-only: it may borrow the shared physics publication
+        or the view's pose storage and may be updated by subsequent reads.
+        """
+        positions, orientations = self.get_world_poses()
+        return ProxyArray(wp.from_torch(torch.cat((positions.torch, orientations.torch), -1)).view(wp.transformf))
 
     def get_local_poses(self, indices: wp.array | None = None) -> tuple[ProxyArray, ProxyArray]:
         """Get local-space translations and orientations for prims in the view.

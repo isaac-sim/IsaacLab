@@ -37,6 +37,12 @@ Ray casters do not spawn prims or infer a parent from names such as ``Camera`` o
 ``RayCaster``. The frame and offset set the pose; the pattern sets the ray origins
 and directions. Built-in patterns include lidar and grids.
 
+For OVPhysX and Newton, the scene's frame view resolves the declared mount across
+cloned environments and follows its body's published pose. The ray caster applies
+its configured offset and casts the rays; it does not register physics sites or
+resolve body ancestry itself. Backend indices and clone placements belong to the
+frame infrastructure, not task configuration.
+
 .. literalinclude:: ../../../../examples/sensors/raycaster_sensor.py
     :language: python
     :pyobject: RaycasterSensorSceneCfg

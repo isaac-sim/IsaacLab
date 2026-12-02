@@ -59,6 +59,8 @@ def test_ray_caster_binding_ownership(source_checkout_root):
     )
     for path in consumers:
         for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.ClassDef):
+                assert node.name not in {"_NewtonRayCasterPoseMixin", "_OvPhysxRayCasterMixin"}, path
             if isinstance(node, ast.FunctionDef):
                 assert node.name not in {
                     "_newton_body_pattern",
@@ -75,6 +77,12 @@ def test_ray_caster_binding_ownership(source_checkout_root):
                 }, path
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                 assert node.func.attr != "instance", path
+                if any(package in path.parts for package in ("isaaclab_ov", "isaaclab_newton")):
+                    assert node.func.attr not in {
+                        "register_site",
+                        "_resolve_rigid_body_ancestor_expr",
+                        "resolve_matching_prims_from_source",
+                    }, path
                 if path != root:
                     assert node.func.attr != "get_scene_data_provider", path
             if isinstance(node, ast.Assign) and any(

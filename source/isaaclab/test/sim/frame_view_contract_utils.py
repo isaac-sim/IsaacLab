@@ -137,6 +137,10 @@ def test_world_tracks_parent_move(device, view_factory):
         offset = torch.tensor(CHILD_OFFSET, device=device)
 
         torch.testing.assert_close(child_pos, new_parent_pos + offset.unsqueeze(0), atol=ATOL, rtol=0)
+        transforms = bundle.view.get_world_transforms().torch
+        torch.testing.assert_close(transforms[:, :3], new_parent_pos + offset, atol=ATOL, rtol=0)
+        identity = torch.tensor([0.0, 0.0, 0.0, 1.0], device=device).expand(2, -1)
+        torch.testing.assert_close(transforms[:, 3:], identity, atol=ATOL, rtol=0)
     finally:
         bundle.teardown()
 

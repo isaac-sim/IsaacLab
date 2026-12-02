@@ -320,6 +320,17 @@ class NewtonSiteFrameView(BaseFrameView):
                     specs.extend((expression_index, self._resolve_source_prim(prim, *source_args)) for prim in prims)
                 continue
 
+            world_match = cloner.path.match(path_expr, plan.env_template) if plan is not None else None
+            if world_match is not None and not world_match.suffix:
+                env_ids = tuple(
+                    resolve_matching_names(
+                        world_match.instance, np.arange(len(plan.topology.world_prototype_layout)).astype(str)
+                    )[0]
+                )
+                paths = tuple(plan.env_template.format(i) for i in env_ids)
+                specs.append((expression_index, (None, wp.transform(), (1.0, 1.0, 1.0), True, env_ids, paths)))
+                continue
+
             prims = sim_utils.find_matching_prims(path_expr, stage)
             if not prims:
                 raise RuntimeError(f"FrameView '{path_expr}' could not resolve a source prim.")
@@ -489,8 +500,9 @@ class NewtonSiteFrameView(BaseFrameView):
         self._site_local = wp.array([wp.transform(*x) for x in site_locals], dtype=wp.transformf, device=device)
         self._site_xform_scale = wp.array([wp.vec3f(*scale) for scale in site_scales], dtype=wp.vec3f, device=device)
         self._site_indices = wp.array(list(range(self._count)), dtype=wp.int32, device=device)
-        self._pos_buf = wp.zeros(self._count, dtype=wp.vec3f, device=device)
-        self._quat_buf = wp.zeros(self._count, dtype=wp.vec4f, device=device)
+        self._world_transforms = ProxyArray(wp.zeros(self._count, dtype=wp.transformf, device=device))
+        self._pos_buf = wp.from_torch(self._world_transforms.torch[:, :3], dtype=wp.vec3f)
+        self._quat_buf = wp.from_torch(self._world_transforms.torch[:, 3:], dtype=wp.vec4f)
         self._local_pos_buf = wp.zeros(self._count, dtype=wp.vec3f, device=device)
         self._local_quat_buf = wp.zeros(self._count, dtype=wp.vec4f, device=device)
         self._scale_buf = wp.zeros(self._count, dtype=wp.vec3f, device=device)
@@ -633,6 +645,10 @@ class NewtonSiteFrameView(BaseFrameView):
     # ------------------------------------------------------------------
     # Backend hooks
     # ------------------------------------------------------------------
+
+    def get_world_transforms(self) -> ProxyArray:
+        self.get_world_poses()
+        return self._world_transforms
 
     def _get_world_poses_impl(self, indices: wp.array | None = None) -> tuple[ProxyArray, ProxyArray]:
         """Get world-space positions and orientations."""
