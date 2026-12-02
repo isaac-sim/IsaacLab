@@ -213,23 +213,22 @@ places two eyes 6.5 cm apart on the pan-tilt mount:
 :class:`~mdp.binocular_gaze_teacher_labels` labels the actions that fixate a point with both eyes. Without an action
 term, :func:`~mdp.binocular_gaze_angles` turns a version and a vergence into each eye's gaze, as the action does.
 
-With ``--stereo``, the ``foveated-camera`` example looks at the scene above through two free eyes, 6.5 cm apart and
-each drawn as an eyeball, in software binocular gaze: the teacher's labels move both retinas onto the fixation the
-controls set. Its viewer opens on a perspective view that draws each eye's line of sight and the point where they meet,
+With ``--stereo``, the ``foveated-camera`` example looks at the scene above through two eyes on the head of a Galbot G1
+from Nucleus, in hybrid binocular gaze: the teacher's labels move both retinas onto the fixation the controls set, and
+the robot's neck turns after the version. Only the neck moves; every other joint holds a standing pose. The eyes start
+free, 6.5 cm apart in front of the robot's face, each drawn as an eyeball. Its viewer opens on a perspective view that draws each eye's line of sight and the point where they meet,
 and a window shows both eyes' cortical views. The side panel's sliders set the version and the vergence, a button
 glides the fixation onto the next object, and checkboxes hide or show that overlay and the eyeballs; I/J/K/L, or a drag
 in the eyes' window, turn the version, and U/O converge and diverge the eyes. A slider moves the eyes apart, from 2 to
 30 cm, which changes their disparity while they keep the fixation. On Newton, a foveation slider steps both eyes' CMF
 constant.
 
-With ``--galbot`` as well, the eyes are the two lenses, 6 cm apart, of a Galbot G1 from Nucleus, in hybrid binocular
-gaze: the robot's neck turns after the version. Only the neck moves; every other joint holds a standing pose. The lenses
-are fixed on the head, so the eyes have no eyeballs and no separation slider:
+The "Galbot G1 lenses" checkbox moves the eyes onto the robot's two lenses, 6 cm apart, where they have no eyeballs and
+no separation slider; clearing it frees them again:
 
 .. code-block:: bash
 
    uv run --extra fovi isaaclab example foveated-camera --stereo --target banana
-   uv run --extra fovi isaaclab example foveated-camera --stereo --galbot --target banana
 
 .. figure:: ../_static/overview/sensors/foveated_camera_binocular.jpg
    :alt: Left and right eye images at four fixations, with the version, head pan and vergence over time.

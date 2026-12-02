@@ -14,24 +14,22 @@ the camera in the perspective view, and on Newton a foveation slider steps the C
 --cmf_a_values. Press H to show or hide the viewer controls.
 Use --target to choose where the retina looks at launch.
 
-With --stereo, two free eyes 6.5 cm apart, each drawn as an eyeball, look together in software binocular gaze: a
-version, their shared line of sight, and a vergence, the angle between their lines of sight, move the retinas. The
-teacher's labels step both toward the fixation the controls set. The viewer opens on a perspective view that draws
-each eye's line of sight and the fixation point where they meet, and a window shows both eyes' cortical views. The
-side panel's sliders set the version and the vergence, a button glides the fixation onto the next object, checkboxes
-hide or show that overlay and the eyeballs, and a slider moves the eyes apart, which changes their disparity;
-I/J/K/L, or a drag in the eyes' window, turn the version, and U/O converge and diverge the eyes. On Newton, a
-foveation slider steps both eyes' cmf_a through --cmf_a_values. The camera menu also shows each eye.
-
-With --galbot as well, the eyes are a Galbot G1's two lenses, 6 cm apart, in hybrid binocular gaze: the neck turns
-after the version. Only the neck moves; every other joint holds a standing pose. The lenses are fixed on the head, so
-the eyes have no eyeballs and no separation slider.
+With --stereo, a Galbot G1 carries two eyes on its head in hybrid binocular gaze: a version, their shared line of
+sight, and a vergence, the angle between their lines of sight, move the retinas, and the neck turns after the version.
+Only the neck moves; every other joint holds a standing pose. The teacher's labels step both toward the fixation the
+controls set. The eyes start free, 6.5 cm apart in front of the robot's face, each drawn as an eyeball. The viewer
+opens on a perspective view that draws each eye's line of sight and the fixation point where they meet, and a window
+shows both eyes' cortical views. The side panel's sliders set the version and the vergence, a button glides the
+fixation onto the next object, checkboxes hide or show that overlay and the eyeballs, and a slider moves the eyes
+apart, which changes their disparity; I/J/K/L, or a drag in the eyes' window, turn the version, and U/O converge and
+diverge the eyes. The "Galbot G1 lenses" checkbox moves the eyes onto the robot's two lenses, 6 cm apart, where they
+have no eyeballs and no separation slider, and clearing it frees them again. On Newton, a foveation slider steps both
+eyes' cmf_a through --cmf_a_values. The camera menu also shows each eye.
 
 .. code-block:: bash
 
     uv run --extra fovi isaaclab example foveated-camera
     uv run --extra fovi isaaclab example foveated-camera --stereo --target banana
-    uv run --extra fovi isaaclab example foveated-camera --stereo --galbot --target banana
     uv run --extra fovi --extra ovrtx isaaclab example foveated-camera renderer=ovrtx --viz newton
     # A large CMF constant gives the matched non-foveated retina, for comparison:
     uv run --extra fovi isaaclab example foveated-camera env.scene.eye.cmf_a_deg=1000
@@ -143,26 +141,23 @@ GALBOT_BASE_LINK = "OmniChassis/base_link/omni_chassis_base_link/omni_chassis_le
 """Path of the Galbot G1's root link, the parent of its base and legs in its joints, below the robot prim."""
 GALBOT_BASELINE = 0.06
 """Distance between the Galbot G1's two lenses [m]."""
+GALBOT_LENS_CENTRE = (0.098, -0.0493, 0.0)
+"""The point between the Galbot G1's lenses in its head link [m]: FOVI-Dex's estimate from the head's mesh, not
+measured extrinsics, moved 1 cm forward to just outside this asset's face plate, which reaches 9.4 cm."""
 _GALBOT_EYE_TILT = math.radians(15.0)
-GALBOT_EYE_OFFSETS = tuple(
-    FoveatedCameraCfg.OffsetCfg(
-        pos=(0.098, -0.0493, side * GALBOT_BASELINE / 2),
-        # Optical +Z along the head's +X and optical +X along its -Z, tilted 15 degrees down toward its +Y.
-        rot=tuple(
-            value * math.sqrt(0.5)
-            for value in (
-                -math.sin(_GALBOT_EYE_TILT / 2),
-                math.cos(_GALBOT_EYE_TILT / 2),
-                math.sin(_GALBOT_EYE_TILT / 2),
-                math.cos(_GALBOT_EYE_TILT / 2),
-            )
-        ),
-        convention="ros",
+GALBOT_EYE_ROT = tuple(
+    value * math.sqrt(0.5)
+    for value in (
+        -math.sin(_GALBOT_EYE_TILT / 2),
+        math.cos(_GALBOT_EYE_TILT / 2),
+        math.sin(_GALBOT_EYE_TILT / 2),
+        math.cos(_GALBOT_EYE_TILT / 2),
     )
-    for side in (1.0, -1.0)
 )
-"""Poses (left, right) of the eyes in the Galbot G1's head link: FOVI-Dex's estimates of its lenses from the head's
-mesh, not measured extrinsics, moved 1 cm forward to just outside this asset's face plate, which reaches 9.4 cm."""
+"""Orientation (x, y, z, w) of both eyes in the Galbot G1's head link, ROS convention: optical +Z along the head's +X
+and optical +X along its -Z, tilted 15 degrees down toward its +Y."""
+FREE_EYE_FORWARD = 0.05
+"""How far in front of the Galbot G1's lenses the free eyes sit [m], so their eyeballs clear its face."""
 GALBOT_POSE = ((OFFSET[0], OFFSET[1] - 1.5, 0.0), (0.0, 0.0, math.sqrt(0.5), math.sqrt(0.5)))
 """Position [m] and orientation (x, y, z, w) of the Galbot G1, which faces +X, turned to face the objects along +Y. From
 1.5 m behind the objects' centre its neck points the eyes within 2 degrees of every object."""
@@ -230,11 +225,6 @@ parser.add_argument(
     "--stereo", action="store_true", help="Look through two foveated eyes that fixate one point together."
 )
 parser.add_argument(
-    "--galbot",
-    action="store_true",
-    help="With --stereo, mount the eyes on a Galbot G1's head, which turns with the gaze, instead of two free eyes.",
-)
-parser.add_argument(
     "--cmf_a_values",
     type=_cmf_a_values,
     metavar="DEG,DEG,...",
@@ -246,8 +236,6 @@ parser.set_defaults(visualizer=["newton"])
 args_cli, overrides = setup_preset_cli(parser)
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
-if args_cli.galbot and not args_cli.stereo:
-    parser.error("--galbot needs --stereo.")
 
 
 def _eye_rotation() -> torch.Tensor:
@@ -494,8 +482,15 @@ def spawn_fixed_galbot(prim_path: str, cfg: sim_utils.UsdFileCfg, *args, **kwarg
     return prim
 
 
+def eye_layout(separation: float, forward: float = 0.0) -> torch.Tensor:
+    """Positions (left, right) [m] of the eyes in their shared mount's ROS frame, from the point between the Galbot G1's
+    lenses: ``separation`` apart across their optical axes and ``forward`` along them, shape (2, 3)."""
+    return torch.tensor([[-separation / 2, 0.0, forward], [separation / 2, 0.0, forward]])
+
+
 def add_galbot_eyes(scene_cfg: FoveatedSceneCfg) -> None:
-    """Add the Galbot G1 and split the eye into two at its lenses, with the same lens and retina."""
+    """Add the Galbot G1 and split the eye into two free eyes on its head, :data:`STEREO_BASELINE` apart and
+    :data:`FREE_EYE_FORWARD` in front of its lenses, with the same lens and retina, each marked by an eyeball."""
     position, orientation = GALBOT_POSE
     scene_cfg.robot = ArticulationCfg(
         prim_path="{ENV_REGEX_NS}/Galbot",
@@ -514,25 +509,12 @@ def add_galbot_eyes(scene_cfg: FoveatedSceneCfg) -> None:
         },
     )
     head = f"{{ENV_REGEX_NS}}/Galbot/{GALBOT_HEAD_LINK}"
-    for name, prim, offset in (
-        ("eye", "LeftEye", GALBOT_EYE_OFFSETS[0]),
-        ("right_eye", "RightEye", GALBOT_EYE_OFFSETS[1]),
+    in_head = quat_apply(torch.tensor([GALBOT_EYE_ROT]).expand(2, -1), eye_layout(STEREO_BASELINE, FREE_EYE_FORWARD))
+    for name, prim, position in zip(
+        ("eye", "right_eye"), ("LeftEye", "RightEye"), in_head + torch.tensor(GALBOT_LENS_CENTRE)
     ):
-        setattr(scene_cfg, name, scene_cfg.eye.replace(prim_path=f"{head}/{prim}", offset=offset))
-
-
-def add_second_eye(scene_cfg: FoveatedSceneCfg) -> None:
-    """Split the eye into two free eyes, :data:`STEREO_BASELINE` apart across its optical axis, with the same lens and
-    retina, each marked in the viewer by an eyeball."""
-    offset = scene_cfg.eye.offset
-    right = quat_apply(torch.tensor([offset.rot]), torch.tensor([[1.0, 0.0, 0.0]]))[0]  # OpenGL cameras: +X right.
-    centre = torch.tensor(offset.pos)
-    for name, prim, side in (("eye", "LeftEye", -0.5), ("right_eye", "RightEye", 0.5)):
-        pos = tuple((centre + side * STEREO_BASELINE * right).tolist())
-        eye = scene_cfg.eye.replace(
-            prim_path=f"{{ENV_REGEX_NS}}/{prim}", offset=offset.replace(pos=pos), debug_vis=True
-        )
-        setattr(scene_cfg, name, eye)
+        offset = FoveatedCameraCfg.OffsetCfg(pos=tuple(position.tolist()), rot=GALBOT_EYE_ROT, convention="ros")
+        setattr(scene_cfg, name, scene_cfg.eye.replace(prim_path=f"{head}/{prim}", offset=offset, debug_vis=True))
 
 
 def ros_direction(angles_deg: torch.Tensor) -> torch.Tensor:
@@ -555,35 +537,50 @@ class StereoGaze:
     binocular gaze action, led by its teacher, moves the eyes and, in hybrid gaze, the head onto it.
     """
 
-    def __init__(self, left: FoveatedCamera, right: FoveatedCamera) -> None:
+    def __init__(self, left: FoveatedCamera, right: FoveatedCamera, layout: torch.Tensor) -> None:
+        """Take the eyes, with the head in its home pose, and their :func:`eye_layout`."""
         self.eyes = (left, right)
-        self.home()
+        # Copies: the mounts are views of the cameras' buffers, which follow the head as it turns.
+        home_quat, home_positions = (value.clone() for value in self.mounts())
+        self.home_quat = home_quat
+        """The eyes' shared mount (x, y, z, w), ROS convention, shape (1, 4), with the head in its home pose."""
+        self.layout = layout.to(home_quat.device)
+        """The eyes' positions [m] in their mount's frame from the point between the lenses, shape (2, 3)."""
+        self.home_lenses = home_positions.mean(0) - self._turn(home_quat, self.layout).mean(0)
+        """The point between the lenses [m] with the head in its home pose."""
         self.version = torch.zeros(2)
         """The shared line of sight (tilt, pan) [deg] from the home mount's optical axis."""
         self.vergence = 0.0
         """The angle between the lines of sight [deg]; zero keeps them parallel."""
 
-    def home(self) -> None:
-        """Record the eyes' mount as the home pose, with the head, if any, in its home pose."""
-        # Copies: the mounts are views of the cameras' buffers, which follow the head as it turns.
-        home_quat, home_positions = (value.clone() for value in self.mounts())
-        self.home_quat = home_quat
-        """The eyes' shared mount (x, y, z, w), ROS convention, shape (1, 4), with the head in its home pose."""
-        self.home_centre = home_positions.mean(0)
-        """The point between the eyes [m] with the head in its home pose."""
-        self.home_positions = home_positions
-        self.separation = float((home_positions[1] - home_positions[0]).norm())
-        """The distance between the eyes [m]."""
+    @staticmethod
+    def _turn(quat: torch.Tensor, points: torch.Tensor) -> torch.Tensor:
+        """Turn points, shape (N, 3), from the mount's frame by the mount ``quat``, shape (1, 4)."""
+        return quat_apply(quat.expand(len(points), -1), points)
 
-    def set_separation(self, separation: float) -> None:
-        """Move free eyes ``separation`` [m] apart about the point between them, and keep the fixation."""
+    @property
+    def home_positions(self) -> torch.Tensor:
+        """The eyes' positions [m] with the head in its home pose, shape (2, 3)."""
+        return self.home_lenses + self._turn(self.home_quat, self.layout)
+
+    @property
+    def home_centre(self) -> torch.Tensor:
+        """The point between the eyes [m] with the head in its home pose."""
+        return self.home_positions.mean(0)
+
+    @property
+    def separation(self) -> float:
+        """The distance between the eyes [m]."""
+        return float((self.layout[1] - self.layout[0]).norm())
+
+    def place(self, layout: torch.Tensor) -> None:
+        """Move the eyes on the head to an :func:`eye_layout`, wherever the head has turned, and keep the fixation."""
         point = self.fixation()
-        left, right = self.eyes
-        start, end = left.mount_pos_w.torch, right.mount_pos_w.torch
-        centre, across = (start + end) / 2, torch.nn.functional.normalize(end - start, dim=-1)
-        for eye, side in ((left, -0.5), (right, 0.5)):
-            eye.set_world_poses(positions=centre + side * separation * across)
-        self.home()
+        quat, positions = self.mounts()
+        lenses = positions.mean(0) - self._turn(quat, self.layout).mean(0)
+        self.layout = layout.to(quat.device)
+        for eye, position in zip(self.eyes, lenses + self._turn(quat, self.layout)):
+            eye.set_world_poses(positions=position[None])
         self.look_at(point)
 
     def mounts(self) -> tuple[torch.Tensor, torch.Tensor]:
@@ -951,7 +948,9 @@ class StereoSteering(GazeSteering):
     side panel's sliders set either. A drag on the perspective view stays with the viewer, which orbits its camera.
 
     The panel's "Gaze to next object" button glides both eyes onto the next object, left to right; steering by hand
-    stops the glide. Free eyes also get a checkbox for their eyeballs and a slider for the distance between them.
+    stops the glide. The "Galbot G1 lenses" checkbox moves the eyes onto the robot's lenses, without eyeballs, or back
+    in front of its face, where they are free: a checkbox shows their eyeballs and a slider sets the distance between
+    them.
     """
 
     DRAG_DEG_PER_PIXEL = 0.08
@@ -965,12 +964,13 @@ class StereoSteering(GazeSteering):
         annotations: StereoAnnotations,
         targets: dict[str, torch.Tensor],
         target: str | None = None,
-        free_eyes: bool = True,
     ) -> None:
         super().__init__(stereo.eyes[0], visualizers)
         self.stereo = stereo
-        self.free_eyes = free_eyes
-        """Whether the eyes are free, so the panel may move them apart; eyes on a robot's head stay where they are."""
+        self.on_lenses = False
+        """Whether the eyes sit on the Galbot G1's lenses; otherwise they are free in front of its face."""
+        self._free = (stereo.layout.clone(), stereo.eyes[0].shows_eyeball)
+        """The free eyes' layout and whether they showed their eyeballs, restored when they leave the lenses."""
         self.annotations = annotations
         self.targets = targets
         """World centres [m] of the objects the button visits, in order."""
@@ -1035,6 +1035,14 @@ class StereoSteering(GazeSteering):
         """Draw the version and vergence sliders in the side panel."""
         stereo = self.stereo
         imgui.separator_text("Binocular gaze")
+        changed, on_lenses = imgui.checkbox("Galbot G1 lenses", self.on_lenses)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip(
+                "Put the eyes on the robot's lenses, 6 cm apart, without eyeballs; cleared, they are free in front of"
+                " its face."
+            )
+        if changed:
+            self.set_on_lenses(on_lenses)
         tilt, pan = stereo.version.tolist()
         limit = STEREO_VERSION_LIMIT
         tilt_changed, tilt = imgui.slider_float("Version tilt", tilt, -limit, limit, "%.1f deg")
@@ -1061,7 +1069,7 @@ class StereoSteering(GazeSteering):
         _, self.annotations.visible = imgui.checkbox("Show gaze overlay", self.annotations.visible)
         if imgui.is_item_hovered():
             imgui.set_tooltip("Draw the eyes' lines of sight and the fixation in the perspective view.")
-        if self.free_eyes:
+        if not self.on_lenses:
             self._draw_free_eyes(imgui)
         self._draw_foveation(imgui)
         imgui.text("I/J/K/L: version   U/O: vergence")
@@ -1083,8 +1091,25 @@ class StereoSteering(GazeSteering):
             )
         if changed:
             self._glide = None
-            self.stereo.set_separation(separation / 1000)
+            self.stereo.place(eye_layout(separation / 1000, FREE_EYE_FORWARD))
             self._redraw()
+
+    def set_on_lenses(self, on_lenses: bool) -> None:
+        """Move the eyes onto the Galbot G1's lenses and hide their eyeballs, or back to where the free eyes were."""
+        if on_lenses == self.on_lenses:
+            return
+        eyes = self.stereo.eyes
+        if on_lenses:
+            self._free = (self.stereo.layout.clone(), eyes[0].shows_eyeball)
+            layout, shown = eye_layout(GALBOT_BASELINE), False
+        else:
+            layout, shown = self._free
+        self.on_lenses = on_lenses
+        self._glide = None
+        self.stereo.place(layout)
+        for eye in eyes:
+            eye.set_debug_vis(shown)
+        self._redraw()
 
     def _draw_foveation(self, imgui) -> None:
         """Draw the CMF constant both eyes share: a slider over the foveation slider's stops where the renderer can
@@ -1138,8 +1163,8 @@ def match_gltf_colors(sim: sim_utils.SimulationContext, visualizers: list[BaseVi
 
 
 def run_stereo(cfg: FoveatedExampleCfg) -> None:
-    """Look through two eyes in binocular gaze, free or, with --galbot, on a Galbot G1's head in hybrid gaze: steer
-    their fixation, show their cortical views and draw their lines of sight."""
+    """Look through two eyes on a Galbot G1's head in hybrid binocular gaze, free in front of its face or on its
+    lenses: steer their fixation, show their cortical views and draw their lines of sight."""
     # The gaze terms and the environment load USD, so they are imported once the simulation has launched.
     from isaaclab_fovi.mdp import BinocularGazeActionCfg, GazeRigCfg, binocular_gaze_state
 
@@ -1147,18 +1172,11 @@ def run_stereo(cfg: FoveatedExampleCfg) -> None:
     from isaaclab.envs.manager_based_env_cfg import DefaultEventManagerCfg
     from isaaclab.managers import ObservationGroupCfg, ObservationTermCfg
 
-    if args_cli.galbot:
-        add_galbot_eyes(cfg.scene)
-        # From beyond the objects and to one side, facing the robot's head over the scene.
-        view = PerspectiveCameraCfg(
-            eye=(OFFSET[0] + 2.3, OFFSET[1] + 1.1, 2.0), lookat=(OFFSET[0] - 0.1, OFFSET[1] - 0.3, 0.55)
-        )
-    else:
-        add_second_eye(cfg.scene)
-        # From beyond the objects, at about the eyes' height, so the eyes face it over the whole scene.
-        view = PerspectiveCameraCfg(
-            eye=(OFFSET[0] - 0.24, OFFSET[1] + 1.40, 0.37), lookat=(OFFSET[0] + 0.28, OFFSET[1] + 0.10, 0.31)
-        )
+    add_galbot_eyes(cfg.scene)
+    # From beyond the objects and to one side, facing the robot's head over the scene.
+    view = PerspectiveCameraCfg(
+        eye=(OFFSET[0] + 2.3, OFFSET[1] + 1.1, 2.0), lookat=(OFFSET[0] - 0.1, OFFSET[1] - 0.3, 0.55)
+    )
     centres = _add_clutter(cfg.scene)
     for visualizer_cfg in cfg.sim.visualizer_cfgs:
         # The viewer opens on the scene, where it draws the lines of sight; its camera menu offers each eye.
@@ -1178,16 +1196,12 @@ def run_stereo(cfg: FoveatedExampleCfg) -> None:
 
     @configclass
     class ActionsCfg:
-        # The Galbot's neck turns after the version; free eyes turn their retinas alone.
+        # The Galbot's neck turns after the version, carrying the eyes, on its lenses or not.
         gaze = BinocularGazeActionCfg(
             asset_name="eye",
             right_asset_name="right_eye",
-            mode="hybrid" if args_cli.galbot else "software",
-            rig=(
-                GazeRigCfg(asset_name="robot", joint_names=GALBOT_NECK_JOINTS, joint_signs=GALBOT_HEAD_SIGNS)
-                if args_cli.galbot
-                else None
-            ),
+            mode="hybrid",
+            rig=GazeRigCfg(asset_name="robot", joint_names=GALBOT_NECK_JOINTS, joint_signs=GALBOT_HEAD_SIGNS),
         )
 
     @configclass
@@ -1206,8 +1220,7 @@ def run_stereo(cfg: FoveatedExampleCfg) -> None:
     env.reset()
     sim, scene = env.sim, env.scene
     viewers = [v for v in sim.visualizers if v.cfg.backend.visualizer_type == "newton"]
-    if args_cli.galbot:
-        match_gltf_colors(sim, viewers)
+    match_gltf_colors(sim, viewers)
     gaze = env.action_manager.get_term("gaze")
     point = torch.zeros(env.num_envs, 3, device=env.device)
     labels = torch.zeros(env.num_envs, 4, device=env.device)
@@ -1216,7 +1229,7 @@ def run_stereo(cfg: FoveatedExampleCfg) -> None:
     for _ in range(10):
         env.step(torch.zeros(env.num_envs, 3, device=env.device))
 
-    stereo = StereoGaze(scene["eye"], scene["right_eye"])
+    stereo = StereoGaze(scene["eye"], scene["right_eye"], eye_layout(STEREO_BASELINE, FREE_EYE_FORWARD))
     # The objects in the scene's order, from left to right of the eyes.
     targets = {name: torch.tensor(centre, device=sim.device) + scene.env_origins[0] for name, centre in centres.items()}
     if args_cli.target is not None:
@@ -1226,7 +1239,7 @@ def run_stereo(cfg: FoveatedExampleCfg) -> None:
         stereo.set((0.0, 0.0), math.degrees(2 * math.atan(stereo.separation / 2)))
     if viewers:
         annotations = StereoAnnotations(viewers)
-        steering = StereoSteering(stereo, viewers, annotations, targets, args_cli.target, not args_cli.galbot)
+        steering = StereoSteering(stereo, viewers, annotations, targets, args_cli.target)
         compose = stereo_view(stereo.eyes)
         for viewer in viewers:
             viewer.register_ui_callback(place_stereo_window(), position="side")
