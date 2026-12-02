@@ -387,15 +387,15 @@ class TaskCfg:
     # Restart once done and its completion no longer holds, to count how often it happens in an episode, such as drops
     # of an object: its progress and uses restart, ``count`` counts the completions, and ``done`` stays true
     repeat: bool = False
-    # Keep the task's progress out of its parent's completion and score, for an event to watch rather than a goal, such
-    # as drops of an object. Only a subtask of a task that runs its subtasks together can be tracked
-    tracked: bool = False
 
     subtasks: dict[str, TaskCfg] = field(default_factory=dict)
     mode: TaskMode = TaskMode.TOGETHER
     require: int | None = None  # Together: the subtasks that must be done, None for all of those with a completion
     worlds: dict[str, int] | None = None  # Split: the worlds of each subtask, None for even shares
     weights: dict[str, float] | None = None  # Choice: the relative chance of each subtask, None for even chances
+    # Keep the task's progress out of its parent's completion and score, for an event to watch rather than a goal, such
+    # as drops of an object. Only a subtask of a task that runs its subtasks together can be tracked
+    tracked: bool = False
 
 
 @dataclass(init=False)
@@ -533,6 +533,8 @@ def sequence(*, repeat: bool = False, tracked: bool = False, **subtasks: TaskCfg
     """Run subtasks one after another, in the same worlds. A subtask starts at the step after the previous one is
     done, and the task is done once the last one is, which keeps running until the episode ends. ``repeat`` and
     ``tracked`` are those of :class:`TaskCfg`, such as for an event of several steps to count beside the task."""
+    if not isinstance(repeat, bool) or not isinstance(tracked, bool):
+        raise TypeError("'repeat' and 'tracked' are flags of the sequence and cannot name its subtasks")
     return TaskCfg(subtasks=dict(subtasks), mode=TaskMode.SEQUENCE, repeat=repeat, tracked=tracked)
 
 

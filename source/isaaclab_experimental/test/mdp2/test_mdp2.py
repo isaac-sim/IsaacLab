@@ -2299,6 +2299,10 @@ def test_tracked_tasks_keep_their_progress_out_of_their_parent():
     assert [step["drops.count"].item() for step in history] == [0] * 3 + [1] * 6 + [2] * 3
     assert not any(step["done"].item() or step["score"].item() for step in history)
 
+    # The flags of a sequence cannot silently swallow subtasks of their names.
+    with pytest.raises(TypeError, match="cannot name its subtasks"):
+        mdp2.sequence(repeat=mdp2.Milestone(mdp2.quantities.lifted))
+
     # A task whose only completion is tracked has none of its own.
     task = mdp2.compose(
         mdp2.TaskCfg(quantities=above("dropped")),
