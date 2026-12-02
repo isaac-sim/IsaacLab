@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+import warnings
 from collections.abc import Callable
 from functools import wraps
 from typing import IO, Any
@@ -294,7 +295,8 @@ class LoadingScreen:
     capture Python-level output. Alongside the bar the screen
     shows the step currently running, as reported by :func:`report_activity`,
     and a clock that keeps ticking through long silent steps. The spool is
-    replayed when startup fails and dropped when it succeeds. Closing the screen
+    replayed when startup fails and dropped when it succeeds, except for deprecation
+    warnings, which are printed once the screen closes. Closing the screen
     hands the console back, so whatever runs next (typically an RL library's
     training log) prints undisturbed.
 
@@ -355,6 +357,9 @@ class LoadingScreen:
         self._saved_fds: tuple[int, int] | None = None
         self._saved_streams: tuple[IO[str], IO[str]] | None = None
         self._spooled_streams: tuple[IO[str], IO[str]] | None = None
+        self._deprecations: list[str] = []
+        self._showwarning: Callable[..., None] | None = None
+        self._original_showwarning: Callable[..., None] | None = None
         self._original_input: Callable[..., str] | None = None
         self._input_wrapper: Callable[..., str] | None = None
         self._started = 0.0
@@ -514,6 +519,9 @@ class LoadingScreen:
                     if replay:
                         self._write(hidden)
                     else:
+                        # the spool is dropped on success, but a deprecation must not go unseen
+                        for text in self._deprecations:
+                            self._write(f"[WARNING]: {text}\n")
                         elapsed = time.monotonic() - self._started
                         lines = hidden.count("\n")
                         self._write(
@@ -607,6 +615,7 @@ class LoadingScreen:
         self._saved_fds = (os.dup(1), os.dup(2))
         os.dup2(self._spool.fileno(), 1)
         os.dup2(self._spool.fileno(), 2)
+        self._capture_deprecations()
 
     def _redirect_streams(self) -> None:
         """Spool Python output without replacing platform-specific console descriptors."""
@@ -615,9 +624,29 @@ class LoadingScreen:
         # a distinct stderr object lets _restore tell handlers bound to stderr from those bound to stdout
         self._spooled_streams = (self._spool, _StreamAlias(self._spool))
         sys.stdout, sys.stderr = self._spooled_streams
+        self._capture_deprecations()
+
+    def _capture_deprecations(self) -> None:
+        """Remember deprecation warnings raised while output is spooled, so a successful start can still show them."""
+        original = warnings.showwarning
+
+        def showwarning(message, category, filename, lineno, file=None, line=None):
+            if file is None and issubclass(category, (FutureWarning, DeprecationWarning)):
+                text = str(message)
+                if text not in self._deprecations:
+                    self._deprecations.append(text)
+            original(message, category, filename, lineno, file, line)
+
+        self._original_showwarning = original
+        self._showwarning = showwarning
+        warnings.showwarning = showwarning
 
     def _restore(self) -> str:
         """Restore redirected output and return the spooled text."""
+        if self._showwarning is not None:
+            if warnings.showwarning is self._showwarning:
+                warnings.showwarning = self._original_showwarning
+            self._showwarning = self._original_showwarning = None
         if self._saved_fds is not None:
             sys.stdout.flush()
             sys.stderr.flush()

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import textwrap
 import time
+import warnings
 from io import BytesIO, StringIO, TextIOWrapper
 from unittest.mock import Mock
 
@@ -305,3 +306,27 @@ def test_redirect_uses_stream_swapping_on_platforms_without_descriptor_redirecti
     assert loading_screen.sys.stderr is original_stderr
     assert original_stdout.getvalue() == "after startup\n"
     assert original_stderr.getvalue() == "after startup\n"
+
+
+def test_deprecation_warnings_survive_a_successful_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A deprecation raised while startup output is spooled is printed when the screen closes."""
+    console = _OpenStringIO()
+    monkeypatch.setattr(loading_screen.sys, "stdout", console)
+    monkeypatch.setattr(loading_screen.sys, "stderr", _OpenStringIO())
+    screen = loading_screen.LoadingScreen(1, enabled=True, logo=False)
+    monkeypatch.setattr(screen, "_redirect", screen._redirect_streams)
+    original_showwarning = warnings.showwarning
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("always")
+        with screen:
+            warnings.warn("old thing is deprecated", FutureWarning)
+            warnings.warn("old thing is deprecated", FutureWarning)  # repeats are printed once
+            with pytest.warns(UserWarning):
+                warnings.warn("not a deprecation", UserWarning)
+            screen.close()
+    output = console.getvalue()
+
+    assert output.count("[WARNING]: old thing is deprecated") == 1
+    assert "not a deprecation" not in output
+    assert warnings.showwarning is original_showwarning
