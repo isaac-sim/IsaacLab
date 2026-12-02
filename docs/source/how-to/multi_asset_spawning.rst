@@ -97,7 +97,10 @@ For USD assets, assign :class:`~sim.spawners.wrappers.MultiUsdFileCfg` to the
 
 To spawn SimReady props found by a search, assign :class:`~sim.spawners.wrappers.SimReadyUsdFileCfg`, a
 :class:`~sim.spawners.wrappers.MultiUsdFileCfg` whose USD paths come from
-:func:`~utils.assets.search_simready_usd_paths`. The search result is cached in a JSON file, and each prop's
+:func:`~utils.assets.search_simready_usd_paths`. The function queries the SimReady deployment of the
+`USD Search API <https://github.com/NVIDIA-Omniverse/usd-search>`__, whose request fields are listed in its
+`API reference <https://search.simready.omniverse.nvidia.com/docs/>`__.
+The search result is cached in a JSON file, and each prop's
 rigid body is moved onto the spawned prim so that all props share one rigid-body layout. The ``simready``
 object preset of the lift environments uses it, for example in the Kuka-Allegro lift environment:
 
