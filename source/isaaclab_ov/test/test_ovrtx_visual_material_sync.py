@@ -55,6 +55,10 @@ class _NativeRecorder:
         self.events.append("step")
         return {path: SimpleNamespace(frames=[object()]) for path in kwargs["render_products"]}
 
+    def step_async(self, **kwargs):
+        result = self.step(**kwargs)
+        return SimpleNamespace(wait=lambda: SimpleNamespace(fetch=lambda: result))
+
 
 class _NativeBinding:
     def __init__(self, recorder, prim_paths, attribute_name, kwargs):

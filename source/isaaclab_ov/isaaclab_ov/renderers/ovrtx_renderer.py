@@ -2095,7 +2095,7 @@ class OVRTXRenderer(BaseRenderer):
                 ordinal = self.scene.commit()
             elif self.cfg.async_rendering:
                 unread = {data.ready[0] for data in render_data if data.ready is not None}
-                operation = self.backend.renderer.step_async(render_products=products, delta_time=self._step_dt())
+                operation = self._submit_step(products)
                 if self.backend.unrendered:
                     # While a sensor has no rendered frame, the step waits for its frame, so a failed frame raises
                     # where the search can act.
@@ -2111,7 +2111,7 @@ class OVRTXRenderer(BaseRenderer):
                 for previous in unread:
                     previous.wait().fetch()
             else:
-                result = self.backend.renderer.step(render_products=products, delta_time=self._step_dt())
+                result = self._submit_step(products).wait().fetch()
                 self._keep_lidar_scans(result, lidars)
                 self._process_render_products(render_data, result)
         finally:
@@ -2129,21 +2129,24 @@ class OVRTXRenderer(BaseRenderer):
         if self._use_ovstage:
             # Stage writes and material reads finish before rendering. Consume only after advancing
             # the ordinal so a failed readback cannot leave later writes at the sealed floor.
-            result = self.backend.renderer.step(render_products=products, delta_time=self._step_dt(), ordinal=ordinal)
+            result = self._submit_step(products, ordinal=ordinal).wait().fetch()
             self._keep_lidar_scans(result, lidars)
             self._process_render_products(render_data, result)
 
-    def _step_dt(self) -> float:
-        """Claim the simulated time since this engine's previous timed step [s].
+    def _submit_step(self, products: set[str], *, ordinal: int | None = None) -> Operation:
+        """Submit one step by the simulated time since this engine's previous timed step.
 
         OVRTX uses the step delta for temporal effects such as motion blur and motion vectors and for lidar scans, so
         it must match the simulated time. The count belongs to the engine, so a second step in the same physics step,
-        for example for another camera, steps by zero. Call when submitting the step: a failed preparation leaves the
-        time for the retry.
+        for example for another camera, steps by zero. The time is claimed once OVRTX accepts the step: a rejected
+        submission leaves it for the retry, and a step that fails while rendering has already advanced the clock.
         """
         count = self._sim.get_physics_step_count()
-        previous, self.backend.step_count = self.backend.step_count, count
-        return (count - previous) * self._sim.get_physics_dt()
+        kwargs = {} if ordinal is None else {"ordinal": ordinal}
+        delta_time = (count - self.backend.step_count) * self._sim.get_physics_dt()
+        operation = self.backend.renderer.step_async(render_products=products, delta_time=delta_time, **kwargs)
+        self.backend.step_count = count
+        return operation
 
     @staticmethod
     def _keep_lidar_scans(

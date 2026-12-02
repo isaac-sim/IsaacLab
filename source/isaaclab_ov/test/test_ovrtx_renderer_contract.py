@@ -106,6 +106,13 @@ def _make_ovrtx_camera_render_data(render_scope_name: str = "RenderCamera_0") ->
     return OVRTXCameraRenderData(spec, render_scope_name, [f"/World/envs/env_{i}/Camera" for i in range(2)], "auto")
 
 
+def _finished(result):
+    """Return a fake native step operation that completed with ``result``."""
+    operation = MagicMock()
+    operation.wait.return_value.fetch.return_value = result
+    return operation
+
+
 def _single_render_product(render_data: OVRTXCameraRenderData):
     """Return the render product of a sensor that must have exactly one."""
     assert len(render_data.products) == 1, f"Expected one render product, got {render_data.render_product_paths}"
@@ -407,7 +414,7 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
         published_ordinals.append(ordinal)
         return types.SimpleNamespace(wait=lambda: None)
 
-    renderer.backend.renderer = types.SimpleNamespace(step=step)
+    renderer.backend.renderer = types.SimpleNamespace(step_async=lambda **kwargs: _finished(step(**kwargs)))
     renderer.scene.stage = types.SimpleNamespace(advance_write_floor=advance_write_floor)
     monkeypatch.setattr(renderer, "_process_render_frames", lambda *args: processed.append(args))
 
@@ -460,7 +467,9 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     for lidar in lidars:
         lidar.prepare = lambda lidar=lidar: prepared.append(lidar)
     native = renderer.backend.renderer
-    native.step.return_value = {_single_render_product(camera).path: types.SimpleNamespace(frames=[object()])}
+    native.step_async.return_value = _finished(
+        {_single_render_product(camera).path: types.SimpleNamespace(frames=[object()])}
+    )
     monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
 
     # Each kept scan records the physics step that produced it.
@@ -474,27 +483,55 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     # A camera read takes the timed step for every product, after writing every lidar pose.
     sim.physics_step_count = 2
     renderer.render(camera)
-    native.step.assert_called_once_with(render_products=products, delta_time=2 * _PHYSICS_DT)
+    native.step_async.assert_called_once_with(render_products=products, delta_time=2 * _PHYSICS_DT)
     assert prepared == lidars
     for lidar, output in zip(lidars, outputs):
         renderer.render_lidar(lidar, output)
         assert (output.intensity.torch == 2).all()
-    assert native.step.call_count == 1
+    assert native.step_async.call_count == 1
 
     # A lidar read takes the next timed step; the camera read after it in the same physics step steps by zero.
     sim.physics_step_count = 3
     renderer.render_lidar(lidars[1], outputs[1])
-    native.step.assert_called_with(render_products=products, delta_time=_PHYSICS_DT)
+    native.step_async.assert_called_with(render_products=products, delta_time=_PHYSICS_DT)
     assert (outputs[1].intensity.torch == 3).all()
     renderer.render(camera)
-    native.step.assert_called_with(render_products=products, delta_time=0.0)
+    native.step_async.assert_called_with(render_products=products, delta_time=0.0)
     renderer.render_lidar(lidars[0], outputs[0])
     assert (outputs[0].intensity.torch == 3).all()
-    assert native.step.call_count == 3
+    assert native.step_async.call_count == 3
     assert prepared == lidars * 2
     # Cleanup drops the pose callback, so the engine no longer keeps the sensor alive.
     renderer.cleanup_lidar(lidars[0])
     assert lidars[0].prepare is None and lidars[0] not in renderer.backend.lidars
+
+
+def test_step_claims_elapsed_time_once_submitted(monkeypatch):
+    """A rejected submission leaves the elapsed time for the retry; a step that fails after submission spends it."""
+    sim = SimulationContext.instance()
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
+    renderer._needs_transform_initialization = False
+    camera = _make_ovrtx_camera_render_data()
+    renderer._camera_render_data.append(camera)
+    renderer.backend.render_products.update(camera.render_product_paths)
+    monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
+    rendered = _finished({_single_render_product(camera).path: types.SimpleNamespace(frames=[object()])})
+    failed = MagicMock()
+    failed.wait.side_effect = RuntimeError("failed while rendering")
+    native = renderer.backend.renderer
+    native.step_async.side_effect = [RuntimeError("rejected"), rendered, failed, rendered]
+
+    sim.physics_step_count = 3
+    with pytest.raises(RuntimeError, match="rejected"):
+        renderer._render_batch_once([camera])
+    renderer._render_batch_once([camera])
+    sim.physics_step_count = 4
+    with pytest.raises(RuntimeError, match="failed while rendering"):
+        renderer._render_batch_once([camera])
+    renderer._render_batch_once([camera])
+
+    deltas = [call.kwargs["delta_time"] for call in native.step_async.call_args_list]
+    assert deltas == [3 * _PHYSICS_DT, 3 * _PHYSICS_DT, _PHYSICS_DT, 0.0]
 
 
 def test_lidar_output_readback(monkeypatch):
@@ -1844,8 +1881,8 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
 
         return step
 
-    # Both the legacy and the ovstage path render each frame with step.
-    monkeypatch.setattr(ovrtx.Renderer, "step", record_products(ovrtx.Renderer.step))
+    # Every path submits each frame with step_async; step submits through it too.
+    monkeypatch.setattr(ovrtx.Renderer, "step_async", record_products(ovrtx.Renderer.step_async))
 
     positions = torch.tensor(_SPLIT_CAMERA_POSITIONS, device="cuda:0")
     # The center pixel of each camera sees the top of a cube on the ground.
@@ -2015,16 +2052,17 @@ def test_ovrtx_split_search_recovers_from_a_real_failed_frame(monkeypatch, caplo
     UsdGeom.Cube.Define(stage, env_template.format(0) + "/cube").CreateSizeAttr(_SPLIT_CUBE_SIZE)
 
     errors = []
-    native_step = ovrtx.Renderer.step
+    native_wait = ovrtx.Operation.wait
 
-    def recording_step(renderer, render_products, *args, **kwargs):
+    # A failed frame surfaces when its step operation is waited on.
+    def recording_wait(operation, *args, **kwargs):
         try:
-            return native_step(renderer, render_products, *args, **kwargs)
+            return native_wait(operation, *args, **kwargs)
         except RuntimeError as error:
             errors.append(str(error))
             raise
 
-    monkeypatch.setattr(ovrtx.Renderer, "step", recording_step)
+    monkeypatch.setattr(ovrtx.Operation, "wait", recording_wait)
     try:
         renderer.prepare_stage(stage, num_envs)
         camera_cfg = _make_camera_cfg(["rgb"])

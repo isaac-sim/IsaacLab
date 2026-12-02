@@ -248,13 +248,14 @@ def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monke
     from isaaclab.utils import configclass, instantiate, replace
 
     steps = []
-    native_step = ovrtx.Renderer.step
+    native_step_async = ovrtx.Renderer.step_async
 
-    def record(self, **kwargs):
-        steps.append((kwargs["delta_time"], frozenset(kwargs["render_products"])))
-        return native_step(self, **kwargs)
+    # Every path submits through step_async; step submits through it too.
+    def record(self, render_products, delta_time, **kwargs):
+        steps.append((delta_time, frozenset(render_products)))
+        return native_step_async(self, render_products, delta_time, **kwargs)
 
-    monkeypatch.setattr(ovrtx.Renderer, "step", record)
+    monkeypatch.setattr(ovrtx.Renderer, "step_async", record)
 
     @configclass
     class SceneCfg(InteractiveSceneCfg):
