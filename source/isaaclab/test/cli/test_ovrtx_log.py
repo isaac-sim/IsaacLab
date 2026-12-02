@@ -166,7 +166,7 @@ def test_replay_caps_a_long_log_and_reports_what_it_dropped(tmp_path: Path) -> N
 
 
 def test_saved_log_is_written_per_test_when_a_directory_is_named(tmp_path: Path) -> None:
-    """With the artifact directory named, each test's log is saved under a directory of its own name.
+    """With the artifact directory named, each rendering test's own log range is saved under its own name.
 
     This is the copy that survives the caps: the replay and the crash report both quote a bounded tail,
     so a run whose renderer log outgrows the cap is only diagnosable from the saved file. What is saved
@@ -176,14 +176,26 @@ def test_saved_log_is_written_per_test_when_a_directory_is_named(tmp_path: Path)
     descriptor of pytest's is shared, so nothing is written past the end of the capture file (NUL blocks).
     One path is shared by every session on the machine, so the session first claims it by dropping a
     previous owner's bytes; otherwise offsets would be measured against them.
+
+    A crashing renderer leaves a dump next to its log, which is saved with it (subdirectories of the shared
+    temp directory are not). Tests that add nothing to the log save nothing: neither one that runs before
+    the log exists, nor one that follows a renderer (skips included).
     """
     save_dir = tmp_path / "ovrtx-logs"
     _inner_log_path(tmp_path).write_bytes(b"[omni.rtx] stale-line\n" * 10)
+    (tmp_path / "somebody_elses_tree").mkdir()
 
     output = _run_inner_pytest(
         tmp_path,
         _FAKE_RENDERER,
         """
+        import pytest
+
+
+        def test_a_no_renderer_yet():
+            assert True
+
+
         def test_alpha():
             render("alpha", 40)
             assert False
@@ -192,102 +204,17 @@ def test_saved_log_is_written_per_test_when_a_directory_is_named(tmp_path: Path)
         def test_beta():
             render("beta")
             assert False
-        """,
-        save_dir=save_dir,
-    )
-
-    assert b"\x00" not in output
-    assert b"stale-line" not in output
-    # Reported against the test's name, the same string the saved copy is named after.
-    assert b"----- OVRTX renderer log: test_alpha -----" in output
-    assert b"----- OVRTX renderer log: test_beta -----" in output
-    # Replayed once each: a repeat would mean one test was credited with another's output.
-    assert output.count(b"beta-line") == 1
-    saved = sorted(path.name for path in save_dir.iterdir())
-    assert saved == ["test_alpha.0", "test_beta.0"]
-    assert b"stale-line" not in (save_dir / "test_alpha.0" / "ovrtx_renderer.log").read_bytes()
-    # The saved copy is unbounded where the replay is capped, and the replay still happens alongside it.
-    assert (save_dir / "test_alpha.0" / "ovrtx_renderer.log").read_bytes().count(b"alpha-line") == 40
-    assert output.count(b"alpha-line") == 40
-    # Saving the file whole instead would credit beta with alpha's output, and every test after them
-    # with both -- an artifact that grows as the square of a run whose logs are already the large part.
-    beta_log = (save_dir / "test_beta.0" / "ovrtx_renderer.log").read_bytes()
-    assert beta_log.count(b"beta-line") == 1
-    assert b"alpha-line" not in beta_log
 
 
-def test_dumps_written_beside_the_log_are_saved_with_it(tmp_path: Path) -> None:
-    """A crashing renderer leaves a dump next to its log, which is why the log's directory is saved.
-
-    Neither the replay nor the crash report quotes anything but the log, so a dump reaches a diagnosis
-    through this copy or not at all. Subdirectories are left alone: the log's directory is the system temp
-    directory, which every other process on the machine is free to build trees in.
-    """
-    save_dir = tmp_path / "ovrtx-logs"
-    (tmp_path / "somebody_elses_tree").mkdir()
-
-    _run_inner_pytest(
-        tmp_path,
-        _FAKE_RENDERER,
-        """
         def test_crashing():
-            render("alpha")
+            render("crash")
             # Where a crashing renderer drops its dump: beside the log it was writing.
             with open(os.path.join(os.path.dirname(LOG_PATH), "ovrtx_crash.dmp"), "wb") as handle:
                 handle.write(b"dump-bytes")
             assert False
-        """,
-        save_dir=save_dir,
-    )
-
-    saved = {path.name for path in (save_dir / "test_crashing.0").iterdir()}
-    assert {"ovrtx_renderer.log", "ovrtx_crash.dmp"} <= saved
-    assert "somebody_elses_tree" not in saved
 
 
-def test_nothing_is_saved_for_a_test_that_never_builds_a_renderer(tmp_path: Path) -> None:
-    """The artifact directory is named for the whole run, but most tests never write renderer output.
-
-    Nothing creates the log until the renderer's first write, so the save has to tolerate its absence
-    rather than failing the test that ran without one.
-    """
-    save_dir = tmp_path / "ovrtx-logs"
-
-    output = _run_inner_pytest(
-        tmp_path,
-        _FAKE_RENDERER,
-        """
-        def test_no_renderer():
-            assert True
-        """,
-        save_dir=save_dir,
-    )
-
-    assert b"1 passed" in output
-    assert not save_dir.exists()
-
-
-def test_nothing_is_saved_for_a_test_that_adds_nothing_to_an_existing_log(tmp_path: Path) -> None:
-    """Once one test has built a renderer, the tests after it still save only what they wrote themselves.
-
-    The log outlives the test that wrote it, so finding it there says nothing about the test now running.
-    Saving on its existence alone gave a directory to every test that followed the first renderer --
-    skips included, which is most of a run parametrized over backends a task does not support.
-    """
-    save_dir = tmp_path / "ovrtx-logs"
-
-    _run_inner_pytest(
-        tmp_path,
-        _FAKE_RENDERER,
-        """
-        import pytest
-
-
-        def test_alpha():
-            render("alpha")
-
-
-        def test_beta_skipped():
+        def test_skipped():
             pytest.skip("no renderer for this backend")
 
 
@@ -297,7 +224,29 @@ def test_nothing_is_saved_for_a_test_that_adds_nothing_to_an_existing_log(tmp_pa
         save_dir=save_dir,
     )
 
-    assert sorted(path.name for path in save_dir.iterdir()) == ["test_alpha.0"]
+    # Saving tolerates a log that does not exist yet instead of erroring the test.
+    assert b"3 failed, 2 passed, 1 skipped" in output
+    assert b"\x00" not in output
+    assert b"stale-line" not in output
+    # Reported against the test's name, the same string the saved copy is named after.
+    assert b"----- OVRTX renderer log: test_alpha -----" in output
+    assert b"----- OVRTX renderer log: test_beta -----" in output
+    # Replayed once each: a repeat would mean one test was credited with another's output.
+    assert output.count(b"beta-line") == 1
+    saved = sorted(path.name for path in save_dir.iterdir())
+    assert saved == ["test_alpha.0", "test_beta.0", "test_crashing.0"]
+    assert b"stale-line" not in (save_dir / "test_alpha.0" / "ovrtx_renderer.log").read_bytes()
+    # The saved copy is unbounded where the replay is capped, and the replay still happens alongside it.
+    assert (save_dir / "test_alpha.0" / "ovrtx_renderer.log").read_bytes().count(b"alpha-line") == 40
+    assert output.count(b"alpha-line") == 40
+    # Saving the file whole instead would credit beta with alpha's output, and every test after them
+    # with both -- an artifact that grows as the square of a run whose logs are already the large part.
+    beta_log = (save_dir / "test_beta.0" / "ovrtx_renderer.log").read_bytes()
+    assert beta_log.count(b"beta-line") == 1
+    assert b"alpha-line" not in beta_log
+    crashed = {path.name for path in (save_dir / "test_crashing.0").iterdir()}
+    assert {"ovrtx_renderer.log", "ovrtx_crash.dmp"} <= crashed
+    assert "somebody_elses_tree" not in crashed
 
 
 def test_missing_log_reports_nothing(tmp_path: Path) -> None:

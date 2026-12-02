@@ -20,10 +20,12 @@ from isaaclab_newton.sim.spawners.mpm import MPMGridCfg
 from isaaclab.assets import RigidObjectCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, build_simulation_context
+from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import configclass
 
 
-def test_mpm_object_initializes_from_interactive_scene():
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_mpm_object_initializes_from_interactive_scene(device):
     @configclass
     class MPMSceneCfg(InteractiveSceneCfg):
         media = MPMObjectCfg(
@@ -39,7 +41,7 @@ def test_mpm_object_initializes_from_interactive_scene():
 
     sim_cfg = SimulationCfg(
         dt=1.0 / 120.0,
-        device="cuda:0",
+        device=device,
         gravity=(0.0, 0.0, -9.81),
         physics=NewtonCfg(solver_cfg=MPMSolverCfg(max_iterations=2, voxel_size=0.05), use_cuda_graph=False),
     )
@@ -80,7 +82,8 @@ def test_mpm_object_initializes_from_interactive_scene():
             assert torch.all(media.data.particle_pos_w.torch[..., 2] < default_state[..., 2])
 
 
-def test_mpm_solver_refreshes_kinematic_rigid_body_transforms():
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_mpm_solver_refreshes_kinematic_rigid_body_transforms(device):
     from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg  # noqa: PLC0415
 
     import isaaclab.sim as sim_utils  # noqa: PLC0415
@@ -106,7 +109,7 @@ def test_mpm_solver_refreshes_kinematic_rigid_body_transforms():
 
     sim_cfg = SimulationCfg(
         dt=1.0 / 60.0,
-        device="cuda:0",
+        device=device,
         gravity=(0.0, 0.0, -9.81),
         physics=NewtonCfg(solver_cfg=MPMSolverCfg(max_iterations=2, voxel_size=0.05), use_cuda_graph=False),
     )
@@ -132,7 +135,8 @@ def test_mpm_solver_refreshes_kinematic_rigid_body_transforms():
         np.testing.assert_allclose(body_q, root_pose.detach().cpu().numpy()[0], rtol=1.0e-5, atol=1.0e-6)
 
 
-def test_mpm_object_publishes_points_without_kit_visualizer():
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_mpm_object_publishes_points_without_kit_visualizer(device):
     @configclass
     class MPMSceneCfg(InteractiveSceneCfg):
         media = MPMObjectCfg(
@@ -147,7 +151,7 @@ def test_mpm_object_publishes_points_without_kit_visualizer():
 
     sim_cfg = SimulationCfg(
         dt=1.0 / 120.0,
-        device="cuda:0",
+        device=device,
         gravity=(0.0, 0.0, -9.81),
         physics=NewtonCfg(solver_cfg=MPMSolverCfg(max_iterations=2, voxel_size=0.05), use_cuda_graph=False),
     )

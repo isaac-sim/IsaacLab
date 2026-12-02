@@ -51,19 +51,28 @@ def rotation_90z_matrix() -> np.ndarray:
 # ---------------------------------------------------------------------------
 
 
-class TestToNumpy4x4:
-    def test_from_ndarray_float64_casts(self):
-        mat = np.eye(4, dtype=np.float64)
-        result = _to_numpy_4x4(mat)
-        assert result.dtype == np.float32
-        np.testing.assert_array_almost_equal(result, np.eye(4, dtype=np.float32))
+class _FakeWarpArray:
+    """Stand-in for a ``wp.array`` or similar object with a ``.numpy()`` method."""
 
-    def test_from_torch_cpu(self, translation_matrix: np.ndarray):
-        tensor = torch.from_numpy(translation_matrix.copy())
-        result = _to_numpy_4x4(tensor)
+    def __init__(self, data: np.ndarray):
+        self._data = data
+
+    def numpy(self) -> np.ndarray:
+        return self._data
+
+
+class TestToNumpy4x4:
+    @pytest.mark.parametrize(
+        "convert",
+        [lambda m: m.astype(np.float64), lambda m: torch.from_numpy(m.copy()), lambda m: _FakeWarpArray(m.copy())],
+        ids=["ndarray_float64", "torch_cpu", "duck_typed_numpy"],
+    )
+    def test_from_ndarray_float64_casts(self, rotation_90z_matrix: np.ndarray, convert):
+        rotation_90z_matrix[:3, 3] = [1.0, 2.0, 3.0]
+        result = _to_numpy_4x4(convert(rotation_90z_matrix))
         assert isinstance(result, np.ndarray)
         assert result.dtype == np.float32
-        np.testing.assert_array_almost_equal(result, translation_matrix)
+        np.testing.assert_array_almost_equal(result, rotation_90z_matrix)
 
     @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available")
     def test_from_torch_gpu(self, translation_matrix: np.ndarray):
@@ -72,29 +81,6 @@ class TestToNumpy4x4:
         assert isinstance(result, np.ndarray)
         assert result.dtype == np.float32
         np.testing.assert_array_almost_equal(result, translation_matrix)
-
-    def test_from_duck_typed_numpy(self, rotation_90z_matrix: np.ndarray):
-        """Simulates a wp.array or similar object with a .numpy() method."""
-
-        class FakeWarpArray:
-            def __init__(self, data: np.ndarray):
-                self._data = data
-
-            def numpy(self) -> np.ndarray:
-                return self._data
-
-        fake = FakeWarpArray(rotation_90z_matrix.copy())
-        result = _to_numpy_4x4(fake)
-        assert isinstance(result, np.ndarray)
-        assert result.dtype == np.float32
-        np.testing.assert_array_almost_equal(result, rotation_90z_matrix)
-
-    def test_from_list(self):
-        data = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
-        result = _to_numpy_4x4(data)
-        assert isinstance(result, np.ndarray)
-        assert result.dtype == np.float32
-        np.testing.assert_array_equal(result, np.eye(4, dtype=np.float32))
 
 
 # ---------------------------------------------------------------------------

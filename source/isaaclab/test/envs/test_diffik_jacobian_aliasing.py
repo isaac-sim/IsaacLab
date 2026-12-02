@@ -100,6 +100,7 @@ def test_process_actions_applies_scale_then_offset(monkeypatch: pytest.MonkeyPat
     torch.testing.assert_close(action._ik_controller.ee_pos_des, expected)
 
 
+@pytest.mark.pr
 def test_compute_frame_jacobian_is_idempotent_within_step():
     """Two consecutive calls under the same state must return identical Jacobians.
 

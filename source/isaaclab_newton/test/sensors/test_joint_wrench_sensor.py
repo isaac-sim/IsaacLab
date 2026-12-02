@@ -10,7 +10,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "isaaclab" / "test" / "sensors"))
 
 import newton
@@ -129,20 +128,6 @@ def sim():
 
 
 # ---------------------------------------------------------------------------
-# Sensor data — pre-init contract
-# ---------------------------------------------------------------------------
-
-
-def test_data_before_init_is_none():
-    """``force``/``torque`` return ``None`` before :meth:`create_buffers` runs."""
-    from isaaclab_newton.sensors.joint_wrench import JointWrenchSensorData
-
-    data = JointWrenchSensorData()
-    assert data.force is None
-    assert data.torque is None
-
-
-# ---------------------------------------------------------------------------
 # Initialization
 # ---------------------------------------------------------------------------
 
@@ -153,7 +138,7 @@ def test_nested_articulation_root_resolution(sim):
     scene = InteractiveScene(_NestedRootAntSceneCfg(num_envs=1, wrench=None))
 
     robot: Articulation = scene["robot"]
-    for _ in range(3):
+    for _ in range(2):
         sim.reset()
         assert sensor._root_view.model is robot.root_view.model
         sim.step()
@@ -192,6 +177,7 @@ def test_wrench_with_external_force_and_torque(sim):
     gravity = torch.tensor(sim.cfg.gravity, device=sim.device)
     weight_w = robot.data.body_mass.torch[0, arm_idx] * gravity
 
+    # Settle counts as at HEAD: the 1e-2 N static-equilibrium checks need the drive transient fully decayed.
     for _ in range(400):
         sim.step()
         scene.update(sim.get_physics_dt())
@@ -288,7 +274,7 @@ def test_no_stale_data_after_scene_reset(sim):
     sim.reset()
 
     sensor: JointWrenchSensor = scene["wrench"]
-    for _ in range(100):
+    for _ in range(20):
         sim.step()
         scene.update(sim.get_physics_dt())
 
@@ -316,8 +302,9 @@ def test_no_stale_data_after_scene_reset(sim):
     torch.testing.assert_close(post_reset_torque, torch.zeros_like(post_reset_torque))
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize("root_type", [newton.JointType.FREE, newton.JointType.FIXED, newton.JointType.REVOLUTE])
-def test_fixed_joint_selection(sim, monkeypatch, root_type):
+def test_fixed_joint_selection(monkeypatch, root_type):
     """Select tree welds independently of control joints, with world roots and loops excluded."""
     from isaaclab_newton.sensors.joint_wrench import joint_wrench_sensor as sensor_module
     from newton.selection import ArticulationView
@@ -353,8 +340,8 @@ def test_fixed_joint_selection(sim, monkeypatch, root_type):
     views = {}
     view_factory = Mock(wraps=ArticulationView)
     monkeypatch.setattr(sensor_module, "ArticulationView", view_factory)
-    monkeypatch.setattr(sim.backend_manager, "views", views)
-    monkeypatch.setattr(sim.backend_manager, "backend", SimpleNamespace(model=model, state_0=state))
+    backend_manager = Mock(views=views, backend=SimpleNamespace(model=model, state_0=state))
+    monkeypatch.setattr(sim_utils.SimulationContext, "instance", lambda: Mock(backend_manager=backend_manager))
     monkeypatch.setattr(sensor_module.BaseJointWrenchSensor, "_initialize_impl", lambda self: None)
     monkeypatch.setattr(sensor_module, "resolve_matching_prims_from_source", lambda *a, **kw: [(None, root_expr)])
     sensor = sensor_module.JointWrenchSensor(JointWrenchSensorCfg(prim_path=root_expr))

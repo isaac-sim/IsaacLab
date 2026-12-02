@@ -34,41 +34,33 @@ from isaaclab_rl.entrypoints import PlaybackRequest, SimpleAgentRequest, Trainin
 from isaaclab_rl.entrypoints.backends import play_rlinf, train_rlinf
 from isaaclab_rl.entrypoints.simple_agents import create_random_action_policy, create_zero_action_policy
 
+_LAZY_IMPORT_CASES = [
+    # Imports only accumulate, so the statements run in one interpreter ordered from the lightest to the
+    # heaviest namespace; each is checked against the modules loaded so far.
+    ("import isaaclab_rl", ["isaaclab_rl.entrypoints", "torch"]),
+    ("import isaaclab_rl.utils", ["torch"]),
+    ("import isaaclab_rl.rsl_rl", ["isaaclab_rl.rsl_rl.vecenv_wrapper", "rsl_rl", "torch"]),
+    ("import isaaclab_rl.rl_games", ["isaaclab_rl.rl_games.rl_games", "rl_games", "torch"]),
+    ("import isaaclab_rl.rl_games.pbt", ["isaaclab_rl.rl_games.pbt.pbt", "rl_games", "torch"]),
+    ("import isaaclab_rl.entrypoints.backends", ["torch"]),
+    # resolves through isaaclab_rl.entrypoints, so it also covers importing that package directly
+    ("from isaaclab_rl import run_play_cli", ["isaaclab_rl.entrypoints.multigpu", "torch"]),
+    # the LEAPP runtime must only load once the simulation has launched
+    ("import isaaclab_rl.entrypoints.backends.export_rsl_rl", ["leapp", "isaaclab.utils.leapp"]),
+    ("import isaaclab_rl.entrypoints.common", ["isaaclab.envs.direct_marl_env", "moviepy"]),
+]
 
-@pytest.mark.parametrize(
-    ("statement", "unexpected_modules"),
-    [
-        ("import isaaclab_rl", ["isaaclab_rl.entrypoints", "torch"]),
-        ("import isaaclab_rl.entrypoints.backends", ["torch"]),
-        ("import isaaclab_rl.entrypoints.common", ["isaaclab.envs.direct_marl_env", "moviepy"]),
-        # the LEAPP runtime must only load once the simulation has launched
-        ("import isaaclab_rl.entrypoints.backends.export_rsl_rl", ["leapp", "isaaclab.utils.leapp"]),
-        ("import isaaclab_rl.rl_games", ["isaaclab_rl.rl_games.rl_games", "rl_games", "torch"]),
-        ("import isaaclab_rl.rl_games.pbt", ["isaaclab_rl.rl_games.pbt.pbt", "rl_games", "torch"]),
-        ("import isaaclab_rl.rsl_rl", ["isaaclab_rl.rsl_rl.vecenv_wrapper", "rsl_rl", "torch"]),
-        ("import isaaclab_rl.utils", ["torch"]),
-        # resolves through isaaclab_rl.entrypoints, so it also covers importing that package directly
-        (
-            "from isaaclab_rl import run_play_cli",
-            ["isaaclab_rl.entrypoints.multigpu", "torch"],
-        ),
-    ],
-)
-def test_public_namespaces_do_not_import_unrelated_frameworks(statement: str, unexpected_modules: list[str]) -> None:
+
+def test_public_namespaces_do_not_import_unrelated_frameworks() -> None:
     """Importing public namespaces must not eagerly load unrelated RL frameworks."""
-    unexpected_modules_literal = repr(unexpected_modules)
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            f"{statement}; import sys; "
-            f"unexpected = [name for name in {unexpected_modules_literal} if name in sys.modules]; "
-            "assert not unexpected, f'Unexpected eager imports: {unexpected}'",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
+    script = (
+        "import sys\n"
+        f"for statement, unexpected in {_LAZY_IMPORT_CASES!r}:\n"
+        "    exec(statement)\n"
+        "    loaded = [name for name in unexpected if name in sys.modules]\n"
+        "    assert not loaded, f'{statement!r} eagerly imported {loaded}'\n"
     )
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=False)
 
     assert result.returncode == 0, result.stderr
 
@@ -496,16 +488,6 @@ def test_rlinf_parser_accepts_env_overrides_between_flags(backend) -> None:
     assert args.seed == 1
 
 
-def test_torchrl_parser_accepts_run_name(monkeypatch) -> None:
-    """TorchRL accepts the same run-name option exposed by the other training frontends."""
-    from isaaclab_rl.entrypoints.backends import train_torchrl
-
-    monkeypatch.setattr(sys, "argv", ["pytest"])
-    args = train_torchrl._parse_args(["--task", "Isaac-Cartpole", "--run_name", "named-run"])
-
-    assert args.run_name == "named-run"
-
-
 def test_rlinf_rejects_pretrained_checkpoint() -> None:
     """RLinf has no published pre-trained checkpoint."""
     from isaaclab_rl.entrypoints.backends.cli_args_rlinf import resolve_rlinf_checkpoint
@@ -755,6 +737,7 @@ def test_play_request_uses_unified_checkpoint_argument(monkeypatch) -> None:
     ]
 
 
+@pytest.mark.pr
 def test_train_dispatches_selected_backend(monkeypatch) -> None:
     """The unified training dispatcher forwards only backend arguments."""
     received: dict[str, object] = {}
@@ -788,6 +771,7 @@ def test_export_dispatches_selected_backend(monkeypatch) -> None:
     }
 
 
+@pytest.mark.pr
 def test_dispatch_uses_task_registered_default_backend(monkeypatch) -> None:
     """Direct workers discover downstream tasks before selecting their registered default backend."""
     task_name = "Isaac-DefaultAgentDispatchTest"

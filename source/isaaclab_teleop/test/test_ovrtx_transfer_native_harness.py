@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-import os
+import importlib.util
 import subprocess
 import sys
 import threading
@@ -17,13 +17,29 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+_NATIVE_MODULES = ("ovrtx", "ovstage", "ovphysx", "isaaccapture.ovxr_session_manager")
+"""Native libraries the harness drives; it starts no XR session or CloudXR runtime."""
+
+
+def _native_libraries_missing() -> list[str]:
+    missing = []
+    for name in _NATIVE_MODULES:
+        try:
+            found = importlib.util.find_spec(name) is not None
+        except ImportError:  # a missing or broken parent package
+            found = False
+        if not found:
+            missing.append(name)
+    return missing
+
+
+# Nightly-only (each case is a child process with its own native runtime). It runs wherever the native libraries
+# are installed; the former ``ISAACLAB_RUN_NATIVE_OVRTX_TRANSFER`` opt-in was set by no CI job, so it never ran.
 pytestmark = [
     pytest.mark.ov,
     pytest.mark.integration,
-    pytest.mark.skipif(
-        os.environ.get("ISAACLAB_RUN_NATIVE_OVRTX_TRANSFER") != "1",
-        reason="native OVRTX transfer harness is explicitly opt-in",
-    ),
+    pytest.mark.nightly,
+    pytest.mark.skipif(bool(_native_libraries_missing()), reason=f"needs {_native_libraries_missing()}"),
 ]
 
 _TASK = "Isaac-Cartpole"
@@ -265,8 +281,6 @@ if __name__ == "__main__":
 
     # Preserve the native wait location if the enclosing subprocess reaches its timeout.
     faulthandler.dump_traceback_later(60)
-    if os.environ.get("ISAACLAB_RUN_NATIVE_OVRTX_TRANSFER") != "1":
-        raise RuntimeError("native transfer harness requires its explicit opt-in")
     result = _run_case(
         sys.argv[1],
         sys.argv[2],

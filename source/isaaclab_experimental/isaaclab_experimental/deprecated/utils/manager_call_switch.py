@@ -194,7 +194,7 @@ class ManagerCallSwitch:
         """Register that a manager has non-capturable terms, capping its mode.
 
         Called by :class:`ManagerBase` during term preparation when a term
-        is decorated with ``@warp_capturable(False)``.
+        is decorated with ``@WarpCapturable(False)``.
         """
         if not capturable:
             self._max_modes[manager_name] = min(

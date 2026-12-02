@@ -18,7 +18,6 @@ import ovphysx.types  # noqa: F401
 import pytest
 import torch
 import warp as wp
-from flaky import flaky
 from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg  # noqa: E402
 from isaaclab_isaacsim.sim.spawners.materials import PhysxDeformableBodyMaterialCfg  # noqa: E402
 from isaaclab_ov import tensor_types as TT  # noqa: E402
@@ -210,16 +209,6 @@ class _FakeBodyView:
             self.velocity_write_count += 1
         elif tensor_type != TT.DEFORMABLE_SIM_KINEMATIC_TARGET:
             raise AssertionError(f"Unexpected tensor write: {tensor_type}")
-
-
-class _FakeVisualizer:
-    """Capture marker positions from the debug visualization callback."""
-
-    def __init__(self) -> None:
-        self.positions: torch.Tensor | None = None
-
-    def visualize(self, positions: torch.Tensor) -> None:
-        self.positions = positions
 
 
 def _make_asset_shell(
@@ -478,16 +467,6 @@ def test_lazy_root_means_refresh_in_place_after_update():
     assert root_view.position_reads == 2
 
 
-@pytest.mark.usefixtures("host_shell")
-def test_surface_debug_visualization_uses_below_ground_sentinel():
-    asset = _make_asset_shell(deformable_type="surface")
-    asset.target_visualizer = _FakeVisualizer()
-
-    asset._debug_vis_callback(None)
-
-    torch.testing.assert_close(asset.target_visualizer.positions, torch.tensor([[0.0, 0.0, -10.0]]))
-
-
 class _MixedTopologyBinding:
     """Padded simulation connectivity with five nodes in one body and four in another."""
 
@@ -631,10 +610,10 @@ def test_initialization_on_device_cpu():
         assert deformable.is_initialized is False
 
 
-@flaky(max_runs=3, min_passes=1)
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="OVPhysX deformables require CUDA")
 def test_set_nodal_state_with_applied_transform():
     """Test combined nodal state writes after applying rigid transforms, on deformables without a material."""
+    torch.manual_seed(0)
     with _ovphysx_sim_context(device="cuda:0", gravity_enabled=False) as sim:
         deformable = _generate_deformable_scene(pre_tetrahedralized_deformable_spawn_cfg(material_path=None))
         sim.reset()

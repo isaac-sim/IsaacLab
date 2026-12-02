@@ -64,6 +64,17 @@ inputs:
       that only need the tag pushed.
     required: false
     default: 'false'
+  pull-on-exact-hit:
+    description: >
+      Pull the image locally when the exact commit tag already exists in ECR
+      (step 4b). Defaults to 'true' because test jobs `docker run` the image in
+      later steps and lose the ECR login when this action ends.
+
+      Set to 'false' in build-only jobs that never run the image: on a cold
+      self-hosted runner this pull takes several minutes, and the build job sits
+      on the critical path of every test job that needs it.
+    required: false
+    default: 'true'
 runs:
   using: composite
   steps:
@@ -181,9 +192,9 @@ runs:
 
     # Pull the image when the manifest check succeeded but the image is not
     # available locally (test jobs need it for `docker run`).  Build jobs
-    # that only push to ECR will already have the image or don't need it.
+    # that only push to ECR opt out with `pull-on-exact-hit: 'false'`.
     - name: Pull exact image from ECR
-      if: steps.pull-exact.outputs.hit == 'true'
+      if: steps.pull-exact.outputs.hit == 'true' && inputs.pull-on-exact-hit == 'true'
       shell: bash
       run: |
         if docker image inspect "${{ inputs.image-tag }}" >/dev/null 2>&1; then

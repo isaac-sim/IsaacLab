@@ -18,7 +18,8 @@ from isaaclab.benchmark.asset_suites import (
 )
 from isaaclab.benchmark.method_benchmark import MethodBenchmarkRunnerConfig
 
-pytestmark = pytest.mark.benchmark
+# Benchmark tests run in the nightly tier.
+pytestmark = [pytest.mark.benchmark, pytest.mark.nightly]
 
 
 @pytest.mark.parametrize(

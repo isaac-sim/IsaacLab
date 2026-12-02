@@ -225,7 +225,6 @@ class ActionManager(ManagerBase):
 
         # torch views
         self._action_torch = wp.to_torch(self._action)
-        self._prev_action_torch = wp.to_torch(self._prev_action)
 
         # check if any term has debug visualization implemented
         self.cfg.debug_vis = False

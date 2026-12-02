@@ -16,6 +16,16 @@ ECR is also used as the BuildKit layer cache.
     ecr-url: (optional, complete url for ECR storage)
 ```
 
+## Build-only jobs
+
+When the exact commit tag already exists in ECR, the action pulls it by default so later
+steps can `docker run` it. A job that only builds and pushes should skip that pull, which
+takes several minutes on a cold runner and delays every test job that waits on the build:
+
+```yaml
+    pull-on-exact-hit: 'false'
+```
+
 ## Verifying a freshly built image
 
 Pass `verify-test-path` to assert against the image before it is published:

@@ -3,32 +3,26 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-import numpy as np
 import pytest
 import torch
-import warp as wp
 
 from isaaclab.utils.array import index_fill_
-from isaaclab.utils.dict import convert_dict_to_backend
 
 pytestmark = pytest.mark.unit
 
 
-def test_convert_numpy_array_to_warp_backend():
-    data = {"values": np.array([1.0, 2.0, 3.0], dtype=np.float32)}
+_INDEX_KINDS = [None, slice(None), slice(1, None, 2), slice(0, 0), [], [2, 0, 2, -1], "mask", "scalar"]
+_DTYPES = [(torch.float32, 2.5), (torch.int64, -7), (torch.bool, True)]
+# every selector kind once per device, rotating the fill dim and dtype across rows
+_INDEX_FILL_CASES = [
+    pytest.param(device, (k + shift) % 3 - 1, *_DTYPES[(k + shift) % 3], indices, id=f"{device}-{k}")
+    for shift, device in enumerate(["cpu", "cuda:0"])
+    for k, indices in enumerate(_INDEX_KINDS)
+]
 
-    converted = convert_dict_to_backend(data, backend="warp", array_types=("numpy",))
 
-    assert isinstance(converted["values"], wp.array)
-    np.testing.assert_array_equal(converted["values"].numpy(), data["values"])
-
-
-@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
-@pytest.mark.parametrize("dim", [0, 1, -1])
-@pytest.mark.parametrize("dtype,value", [(torch.float32, 2.5), (torch.int64, -7), (torch.bool, True)])
-@pytest.mark.parametrize(
-    "indices", [None, slice(None), slice(1, None, 2), slice(0, 0), [], [2, 0, 2, -1], "mask", "scalar"]
-)
+@pytest.mark.pr
+@pytest.mark.parametrize("device,dim,dtype,value,indices", _INDEX_FILL_CASES)
 def test_index_fill(device, dim, dtype, value, indices):
     """Slices and integer selections update only their entries, including strided views, without CUDA sync."""
     if device.startswith("cuda") and not torch.cuda.is_available():

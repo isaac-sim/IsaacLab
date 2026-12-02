@@ -45,7 +45,7 @@ from newton import ModelBuilder
 from newton.solvers import SolverImplicitMPM, SolverMuJoCo, SolverXPBD
 
 from isaaclab.sim import SimulationContext
-from isaaclab.test.utils import test_devices
+from isaaclab.test.utils import DeviceScope, test_devices
 
 
 def _model_stub(state_attributes=()) -> SimpleNamespace:
@@ -162,7 +162,14 @@ def test_replicated_joint_properties_follow_schema_precedence(monkeypatch, solve
 # ----- MuJoCo Warp -------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize(
+    "device",
+    [
+        *test_devices(DeviceScope.CUDA),
+        # The MuJoCo CPU solver runs nightly only.
+        pytest.param("cpu", marks=pytest.mark.nightly),
+    ],
+)
 def test_mjwarp_authored_reset_imports_only_selected_worlds(device):
     """Authored state reaches MuJoCo for selected worlds, including during CUDA graph replay."""
     builder = ModelBuilder(gravity=(0.0, 0.0, 0.0))

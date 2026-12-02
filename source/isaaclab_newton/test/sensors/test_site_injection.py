@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Site injection, sensor index validation, and hard-reset lifecycle tests."""
+"""Site injection, frame-transformer site-map validation, and hard-reset lifecycle tests."""
 
 import pytest
 import torch
@@ -23,6 +23,7 @@ from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import configclass
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize("replicated", [False, True])
 def test_sites_bind_once_to_clone_sources_or_explicit_builder(replicated):
     main = ModelBuilder()
@@ -160,63 +161,22 @@ def _make_site_map(
     return m
 
 
-class TestSourceValidation:
-    def test_source_wrong_env_count_raises(self):
-        # site map has 1 world entry but num_envs=2
-        site_map = _make_site_map([[10]], [])
-        with pytest.raises(ValueError, match="1 world entries.*expected 2"):
-            FrameTransformer._validate_site_map("source", "/Robot/base", [], [], site_map, num_envs=2)
-
-    def test_source_zero_in_env_raises(self):
-        site_map = _make_site_map([[], [20]], [])
-        with pytest.raises(ValueError, match="matched 0 bodies in env 0"):
-            FrameTransformer._validate_site_map("source", "/Robot/base", [], [], site_map, num_envs=2)
-
-    def test_source_two_in_env_raises(self):
-        site_map = _make_site_map([[10, 11], [20]], [])
-        with pytest.raises(ValueError, match="matched 2 bodies in env 0"):
-            FrameTransformer._validate_site_map("source", "/Robot/base", [], [], site_map, num_envs=2)
+# Each row is (source per world, target per world per target, error); num_envs is 2.
+_INVALID_SITE_MAPS = {
+    "source_wrong_env_count": ([[10]], [], "1 world entries.*expected 2"),
+    "source_zero_in_env": ([[], [20]], [], "matched 0 bodies in env 0"),
+    "source_two_in_env": ([[10, 11], [20]], [], "matched 2 bodies in env 0"),
+    "target_zero_bodies": ([[10], [20]], [[[], []]], "matched no bodies"),
+    "target_non_uniform": ([[10], [20]], [[[30, 31], [40]]], "different numbers of bodies"),
+}
 
 
-class TestTargetValidation:
-    def test_target_zero_bodies_raises(self):
-        site_map = _make_site_map([[10], [20]], [[[], []]])
-        with pytest.raises(ValueError, match="matched no bodies"):
-            FrameTransformer._validate_site_map(
-                "source", "/Robot/base", ["target_0"], ["/Robot/foot.*"], site_map, num_envs=2
-            )
-
-    def test_target_non_uniform_raises(self):
-        site_map = _make_site_map([[10], [20]], [[[30, 31], [40]]])
-        with pytest.raises(ValueError, match="different numbers of bodies"):
-            FrameTransformer._validate_site_map(
-                "source", "/Robot/base", ["target_0"], ["/Robot/foot.*"], site_map, num_envs=2
-            )
-
-
-# ---------------------------------------------------------------------------
-# FrameTransformer._build_sensor_index_lists
-# ---------------------------------------------------------------------------
-
-
-def _call(source_indices, target_per_world, target_frame_body_names, shape_labels, world_origin_idx, num_envs):
-    return FrameTransformer._build_sensor_index_lists(
-        source_indices, target_per_world, target_frame_body_names, shape_labels, world_origin_idx, num_envs
-    )
-
-
-class TestZeroTargets:
-    def test_zero_targets_shapes_refs(self):
-        """0 targets: shapes/refs contain only source entries."""
-        names, tgt_per_tgt, shapes, refs = _call(
-            source_indices=[10, 11],
-            target_per_world=[],
-            target_frame_body_names=[],
-            shape_labels={},
-            world_origin_idx=0,
-            num_envs=2,
+@pytest.mark.pr
+@pytest.mark.parametrize("source, targets, match", _INVALID_SITE_MAPS.values(), ids=_INVALID_SITE_MAPS.keys())
+def test_invalid_site_maps_are_rejected(source, targets, match):
+    names = [f"target_{i}" for i in range(len(targets))]
+    exprs = ["/Robot/foot.*"] * len(targets)
+    with pytest.raises(ValueError, match=match):
+        FrameTransformer._validate_site_map(
+            "source", "/Robot/base", names, exprs, _make_site_map(source, targets), num_envs=2
         )
-        assert shapes == [10, 11]
-        assert refs == [0, 0]
-        assert names == []
-        assert tgt_per_tgt == []

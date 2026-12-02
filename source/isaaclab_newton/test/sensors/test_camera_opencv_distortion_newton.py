@@ -25,17 +25,19 @@ from isaaclab.sim.spawners.sensors.sensors_cfg import (
     PinholeCameraCfg,
 )
 from isaaclab.terrains import TerrainImporterCfg
+from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils.configclass import configclass
 from isaaclab.utils.math import create_rotation_matrix_from_view, quat_from_matrix
 
 pytestmark = [pytest.mark.integration, pytest.mark.rendering]
 
 SIM_DT = 1.0 / 60.0
-WIDTH, HEIGHT = 640, 480
+WIDTH, HEIGHT = 160, 120
 WARMUP_STEPS = 4
 
-# OpenCV calibration with non-square focal lengths and an off-center principal point.
-_CALIB = dict(fx=339.26592887, fy=338.82010626, cx=323.55809091, cy=250.27360914)
+# OpenCV calibration with non-square focal lengths and an off-center principal point (a 640x480
+# calibration scaled to the test resolution).
+_CALIB = dict(fx=339.26592887 / 4, fy=338.82010626 / 4, cx=323.55809091 / 4, cy=250.27360914 / 4)
 # The radial map r_d = r_u * (1 + k1 * r_u**2) is globally monotonic because
 # its derivative is 1 + 3 * k1 * r_u**2 > 0.
 _PINHOLE_K1 = 0.1
@@ -149,12 +151,12 @@ def _expected_ground_distance(px: int, py: int, undistorted_radius) -> float:
     return float(-eye[2] / ray_world[2])
 
 
-def _render_distance(distortion: OpenCvDistortionCfg) -> np.ndarray:
-    """Render the ground-plane distance map through an OpenCV-calibrated Newton camera."""
+def _render_distances(device: str, **distortions: OpenCvDistortionCfg) -> dict[str, np.ndarray]:
+    """Render the ground-plane distance map through one OpenCV-calibrated Newton camera per distortion."""
     sim_cfg = SimulationCfg(
         dt=SIM_DT,
         physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1),
-        device="cuda:0",
+        device=device,
     )
     with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
         rot = tuple(
@@ -163,15 +165,24 @@ def _render_distance(distortion: OpenCvDistortionCfg) -> np.ndarray:
             )[0].tolist()
         )
         scene_cfg = _DistortionSceneCfg(num_envs=1, env_spacing=20.0)
-        scene_cfg.camera.offset = CameraCfg.OffsetCfg(pos=_CAM_EYE, rot=rot, convention="opengl")
-        scene_cfg.camera.spawn.distortion = distortion
+        template = scene_cfg.camera
+        scene_cfg.camera = None
+        for name, distortion in distortions.items():
+            camera_cfg = template.replace(prim_path=f"{{ENV_REGEX_NS}}/{name}")
+            camera_cfg.offset = CameraCfg.OffsetCfg(pos=_CAM_EYE, rot=rot, convention="opengl")
+            camera_cfg.spawn = template.spawn.replace(distortion=distortion)
+            setattr(scene_cfg, name, camera_cfg)
         scene = InteractiveScene(scene_cfg)
-        camera: Camera = scene["camera"]
+        cameras: dict[str, Camera] = {name: scene[name] for name in distortions}
         sim.reset()
         for _ in range(WARMUP_STEPS):
             sim.step()
-            camera.update(SIM_DT, force_recompute=True)
-        return camera.data.output["distance_to_camera"].torch[0].detach().cpu().float().numpy().copy()
+            for camera in cameras.values():
+                camera.update(SIM_DT, force_recompute=True)
+        return {
+            name: camera.data.output["distance_to_camera"].torch[0].detach().cpu().float().numpy().copy()
+            for name, camera in cameras.items()
+        }
 
 
 def _mean_abs_distance_diff(a: np.ndarray, b: np.ndarray) -> float:
@@ -181,15 +192,20 @@ def _mean_abs_distance_diff(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.abs(a[valid] - b[valid]).mean())
 
 
-def test_opencv_distortion_changes_newton_render():
+@pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
+def test_opencv_distortion_changes_newton_render(device):
     """The Newton renderer applies the OpenCV pinhole and fisheye models and honors ``apply_lens_distortion``.
 
     Both distorted renders are checked against the analytic ground distance of the distorted ray at sample
     pixels, and differ well beyond render noise from the undistorted pinhole reference.
     """
-    distorted = _render_distance(_pinhole_distortion(True))
-    reference = _render_distance(_pinhole_distortion(False))
-    fisheye = _render_distance(_fisheye_distortion(True))
+    images = _render_distances(
+        device,
+        distorted=_pinhole_distortion(True),
+        reference=_pinhole_distortion(False),
+        fisheye=_fisheye_distortion(True),
+    )
+    distorted, reference, fisheye = images["distorted"], images["reference"], images["fisheye"]
 
     for image in (distorted, reference, fisheye):
         assert image.shape == (HEIGHT, WIDTH, 1)

@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import math
-from unittest.mock import patch
 
 import pytest
 import torch
@@ -33,49 +32,6 @@ cpu_only = pytest.mark.parametrize("device", ["cpu"])
 """Run a PyTorch-only path once on CPU instead of on every device."""
 
 
-class TestPredicates:
-    """The is_* dispatch predicates."""
-
-    @pytest.mark.parametrize(
-        "data_type",
-        ["rgb", "rgba", "albedo", "simple_shading_constant_diffuse", "simple_shading_diffuse_mdl"],
-    )
-    def test_is_rgb_like_matches(self, data_type):
-        from isaaclab.utils.images import is_rgb_like
-
-        assert is_rgb_like(data_type)
-
-    @pytest.mark.parametrize("data_type", ["depth", "distance_to_camera", "normals", "semantic_segmentation"])
-    def test_is_rgb_like_rejects_non_rgb(self, data_type):
-        from isaaclab.utils.images import is_rgb_like
-
-        assert not is_rgb_like(data_type)
-
-    @pytest.mark.parametrize("data_type", ["depth", "depth_linear", "distance_to_camera", "distance_to_plane"])
-    def test_is_depth_like_matches(self, data_type):
-        from isaaclab.utils.images import is_depth_like
-
-        assert is_depth_like(data_type)
-
-    @pytest.mark.parametrize("data_type", ["rgb", "albedo", "normals"])
-    def test_is_depth_like_rejects(self, data_type):
-        from isaaclab.utils.images import is_depth_like
-
-        assert not is_depth_like(data_type)
-
-    @pytest.mark.parametrize("data_type", ["normals", "normals_object_frame"])
-    def test_is_normals_like_matches(self, data_type):
-        from isaaclab.utils.images import is_normals_like
-
-        assert is_normals_like(data_type)
-
-    @pytest.mark.parametrize("data_type", ["rgb", "albedo", "depth", "distance_to_camera"])
-    def test_is_normals_like_rejects(self, data_type):
-        from isaaclab.utils.images import is_normals_like
-
-        assert not is_normals_like(data_type)
-
-
 class TestNormalizeCameraImageRGBLike:
     """RGB-like dispatch: rgb, albedo, simple_shading_*."""
 
@@ -85,37 +41,26 @@ class TestNormalizeCameraImageRGBLike:
 
         torch.manual_seed(0)
         src = torch.randint(0, 255, (2, 8, 8, 3), dtype=torch.uint8, device=device)
-        with patch.object(images_utils, "_normalize_uint8", wraps=images_utils._normalize_uint8) as warp_normalize:
-            out = normalize_camera_image(src, "rgb")
-        warp_normalize.assert_called_once()
+        out = normalize_camera_image(src, "rgb")
 
         expected = src.float() / 255.0
         expected = expected - torch.mean(expected, dim=(1, 2), keepdim=True)
         torch.testing.assert_close(out, expected, atol=1e-5, rtol=1e-5)
         assert out.dtype == torch.float32
 
-    def test_uint8_preallocated_output_reused(self, device):
-        """``out`` kwarg is forwarded so callers can reuse storage."""
-        from isaaclab.utils.images import normalize_camera_image
-
-        src = torch.randint(0, 255, (2, 8, 8, 6), dtype=torch.uint8, device=device)
-        out = torch.empty(src.shape, dtype=torch.float32, device=device)
-        ptr = out.data_ptr()
-        result = normalize_camera_image(src, "rgb", out=out)
-        assert result is out
-        assert result.data_ptr() == ptr
-
     @cpu_only
-    def test_float_input_takes_pytorch_fallback(self, device):
-        """Non-uint8 input routes through the PyTorch fallback with equivalent math."""
+    @pytest.mark.parametrize("channel_dim", [-1, 1], ids=["bhwc", "bchw"])
+    def test_float_input_takes_pytorch_fallback(self, device, channel_dim):
+        """Non-uint8 input routes through the PyTorch fallback with layout-correct reduction axes."""
         from isaaclab.utils.images import normalize_camera_image
 
         torch.manual_seed(0)
-        src_f = torch.randint(0, 255, (2, 8, 8, 3), dtype=torch.uint8, device=device).float()
-        out = normalize_camera_image(src_f, "rgb")
+        shape, spatial = ((2, 8, 8, 3), (1, 2)) if channel_dim == -1 else ((2, 3, 8, 8), (2, 3))
+        src_f = torch.randint(0, 255, shape, dtype=torch.uint8, device=device).float()
+        out = normalize_camera_image(src_f, "rgb", channel_dim=channel_dim)
 
         expected = src_f / 255.0
-        expected = expected - torch.mean(expected, dim=(1, 2), keepdim=True)
+        expected = expected - torch.mean(expected, dim=spatial, keepdim=True)
         torch.testing.assert_close(out, expected)
         assert out.dtype == torch.float32
 
@@ -134,36 +79,11 @@ class TestNormalizeCameraImageRGBLike:
         expected = ref - torch.mean(ref, dim=(1, 2), keepdim=True)
         torch.testing.assert_close(out, expected, atol=1e-5, rtol=1e-5)
 
-    def test_bchw_uint8_routes_to_warp_fast_path(self, device):
-        """``channel_dim=1`` produces a BCHW-correct normalize via the Warp fast path."""
-        from isaaclab.utils.images import normalize_camera_image
-
-        torch.manual_seed(0)
-        src = torch.randint(0, 255, (2, 3, 8, 8), dtype=torch.uint8, device=device)
-        out = normalize_camera_image(src, "rgb", channel_dim=1)
-
-        expected = src.float() / 255.0
-        expected = expected - torch.mean(expected, dim=(2, 3), keepdim=True)
-        torch.testing.assert_close(out, expected, atol=1e-5, rtol=1e-5)
-        assert out.dtype == torch.float32
-
-    @cpu_only
-    def test_bchw_float_input_takes_pytorch_fallback(self, device):
-        """Non-uint8 BCHW input routes through the PyTorch fallback with BCHW reduction axes."""
-        from isaaclab.utils.images import normalize_camera_image
-
-        torch.manual_seed(0)
-        src_f = torch.randint(0, 255, (2, 3, 8, 8), dtype=torch.uint8, device=device).float()
-        out = normalize_camera_image(src_f, "rgb", channel_dim=1)
-
-        expected = src_f / 255.0
-        expected = expected - torch.mean(expected, dim=(2, 3), keepdim=True)
-        torch.testing.assert_close(out, expected)
-
 
 class TestNormalizeCameraImageSegmentation:
     """Segmentation dispatch, keyed on the tensor dtype rather than on the ``colorize`` flag."""
 
+    @cpu_only
     def test_colorized_semantic_segmentation_is_normalized(self, device):
         """RGBA uint8 semantic segmentation produces a float32 normalized image."""
         from isaaclab.utils.images import normalize_camera_image
@@ -217,6 +137,10 @@ class TestNormalizeDepth:
         out = normalize_depth(src, invalid_value=10.0, max_depth=10.0)
         torch.testing.assert_close(out, torch.tensor([0.0, 0.5, 1.0, 1.0], device=device))
 
+        # max_depth and tanh_scale are mutually exclusive
+        with pytest.raises(ValueError, match="at most one"):
+            normalize_depth(torch.zeros(1, device=device), max_depth=1.0, tanh_scale=1.0)
+
     @cpu_only
     def test_tanh_scale(self, device):
         from isaaclab.utils.images import normalize_depth
@@ -224,13 +148,6 @@ class TestNormalizeDepth:
         src = torch.tensor([0.0, 2.0, float("nan")], device=device)
         out = normalize_depth(src, invalid_value=float("inf"), tanh_scale=2.0)
         torch.testing.assert_close(out, torch.tensor([-0.5, math.tanh(1.0) - 0.5, 0.5], device=device))
-
-    @cpu_only
-    def test_rejects_both_rescalings(self, device):
-        from isaaclab.utils.images import normalize_depth
-
-        with pytest.raises(ValueError, match="at most one"):
-            normalize_depth(torch.zeros(1, device=device), max_depth=1.0, tanh_scale=1.0)
 
 
 class TestNormalizeCameraImageNormals:

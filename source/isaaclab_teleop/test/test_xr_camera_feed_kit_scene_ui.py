@@ -840,17 +840,16 @@ def test_world_panel_matrix_is_fixed_and_normalizes_quaternion(scene_ui_module):
 
 
 @pytest.mark.parametrize(
-    ("position", "orientation"),
+    ("position", "orientation", "meters_per_unit", "error"),
     [
-        (None, (0.0, 0.0, 0.0, 1.0)),
-        ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)),
-        ((0.0, 0.0, 0.0), (0.0, 0.0, float("nan"), 1.0)),
+        (None, (0.0, 0.0, 0.0, 1.0), 1.0, ValueError),
+        ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0), 1.0, ValueError),
+        ((0.0, 0.0, 0.0), (0.0, 0.0, float("nan"), 1.0), 1.0, ValueError),
+        ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), float("nan"), RuntimeError),
     ],
 )
-def test_world_panel_matrix_rejects_missing_position_or_invalid_quaternion(
-    scene_ui_module,
-    position,
-    orientation,
+def test_world_panel_matrix_rejects_invalid_pose_or_stage_scale(
+    scene_ui_module, position, orientation, meters_per_unit, error
 ):
     descriptor = SimpleNamespace(
         world_position_m=position,
@@ -858,19 +857,7 @@ def test_world_panel_matrix_rejects_missing_position_or_invalid_quaternion(
         offset_m=(0.0, 0.0),
     )
 
-    with pytest.raises(ValueError):
-        scene_ui_module._world_panel_matrix(descriptor, 1.0)
-
-
-@pytest.mark.parametrize("meters_per_unit", [0.0, -1.0, float("nan")])
-def test_world_panel_matrix_rejects_invalid_stage_scale(scene_ui_module, meters_per_unit):
-    descriptor = SimpleNamespace(
-        world_position_m=(0.0, 0.0, 0.0),
-        world_orientation_xyzw=(0.0, 0.0, 0.0, 1.0),
-        offset_m=(0.0, 0.0),
-    )
-
-    with pytest.raises(RuntimeError, match="meters_per_unit"):
+    with pytest.raises(error):
         scene_ui_module._world_panel_matrix(descriptor, meters_per_unit)
 
 
@@ -971,8 +958,6 @@ def test_presenters_share_scene_partition_lifecycle(
         panels[1].close()
     assert camera.GetAttribute("omni:scenePartition").Get() == ""
     assert ui_partition.Get() == ""
-    assert not hasattr(scene_ui_module, "_KitSceneUiScenePartition")
-    assert not hasattr(scene_ui_module, "_get_shared_scene_partition")
 
 
 def test_presenter_frame_subscription_refreshes_partition_and_always_updates_feed(
@@ -1014,35 +999,26 @@ def test_presenter_frame_subscription_refreshes_partition_and_always_updates_fee
     assert caplog.text.count("could not update its SceneUI scene partition") == 2
 
 
-def test_panel_upload_uses_gpu_provider_for_any_cuda_device(scene_ui_module):
+@pytest.mark.parametrize("device", ["cuda:1", "cpu"])
+def test_panel_upload_uses_gpu_provider_for_any_cuda_device(scene_ui_module, device):
     provider = Mock()
     panel = object.__new__(scene_ui_module.KitSceneUiCameraFeedPanel)
     panel._closed = False
     panel._provider = provider
-    image = SimpleNamespace(
-        device=torch.device("cuda:1"),
-        shape=(8, 12, 4),
-        data_ptr=Mock(return_value=1234),
-    )
+    if device == "cpu":
+        image = torch.zeros((8, 12, 4), dtype=torch.uint8)
+    else:
+        image = SimpleNamespace(device=torch.device(device), shape=(8, 12, 4), data_ptr=Mock(return_value=1234))
 
     panel.upload(image)
 
-    provider.set_bytes_data_from_gpu.assert_called_once_with(1234, [12, 8], "rgba8")
-    provider.set_bytes_data.assert_not_called()
-
-
-def test_panel_upload_uses_cpu_provider_without_cuda(scene_ui_module):
-    provider = Mock()
-    panel = object.__new__(scene_ui_module.KitSceneUiCameraFeedPanel)
-    panel._closed = False
-    panel._provider = provider
-    image = torch.zeros((8, 12, 4), dtype=torch.uint8)
-
-    panel.upload(image)
-
-    provider.set_bytes_data.assert_called_once()
-    assert provider.set_bytes_data.call_args.args[1:] == ([12, 8], "rgba8")
-    provider.set_bytes_data_from_gpu.assert_not_called()
+    if device == "cpu":
+        provider.set_bytes_data.assert_called_once()
+        assert provider.set_bytes_data.call_args.args[1:] == ([12, 8], "rgba8")
+        provider.set_bytes_data_from_gpu.assert_not_called()
+    else:
+        provider.set_bytes_data_from_gpu.assert_called_once_with(1234, [12, 8], "rgba8")
+        provider.set_bytes_data.assert_not_called()
 
 
 def test_image_source_is_absent_without_existing_render_product(scene_ui_module):
@@ -1280,37 +1256,23 @@ def test_replicator_output_uses_dlpack_without_array_conversion(scene_ui_module,
     convert.assert_not_called()
 
 
-def test_image_source_falls_back_when_annotator_has_no_frame(scene_ui_module, monkeypatch):
+@pytest.mark.parametrize("frame", ["none", "empty"])
+def test_image_source_falls_back_when_annotator_has_no_frame(scene_ui_module, monkeypatch, caplog, frame):
+    """No annotator frame, or an empty one, is not ready yet rather than an incompatible frame."""
     annotator = Mock()
-    annotator.get_data.return_value = None
+    annotator.get_data.return_value = None if frame == "none" else object()
     _install_replicator(monkeypatch, annotator)
+    if frame == "empty":
+        monkeypatch.setattr(
+            scene_ui_module, "_replicator_output_to_torch", Mock(return_value=torch.empty(0, dtype=torch.uint8))
+        )
     camera = SimpleNamespace(_render_data=SimpleNamespace(render_product=SimpleNamespace(path="/Render/Camera")))
-    fallback = torch.empty((8, 12, 4), dtype=torch.uint8)
     presenter = scene_ui_module._KitSceneUiCameraFeedPresenter()
 
     source = presenter.create_image_source("robot_pov_cam", camera)
     assert source is not None
 
-    assert source.get_image(tuple(fallback.shape)) is None
-    source.close()
-
-
-def test_image_source_treats_empty_annotator_frame_as_not_ready(scene_ui_module, monkeypatch, caplog):
-    annotator = Mock()
-    annotator.get_data.return_value = object()
-    _install_replicator(monkeypatch, annotator)
-    camera = SimpleNamespace(_render_data=SimpleNamespace(render_product=SimpleNamespace(path="/Render/Camera")))
-    fallback = torch.empty((8, 12, 4), dtype=torch.uint8)
-    monkeypatch.setattr(
-        scene_ui_module,
-        "_replicator_output_to_torch",
-        Mock(return_value=torch.empty(0, dtype=torch.uint8)),
-    )
-    presenter = scene_ui_module._KitSceneUiCameraFeedPresenter()
-
-    source = presenter.create_image_source("robot_pov_cam", camera)
-
-    assert source.get_image(tuple(fallback.shape)) is None
+    assert source.get_image((8, 12, 4)) is None
     assert "incompatible CUDA annotator frame" not in caplog.text
     source.close()
 

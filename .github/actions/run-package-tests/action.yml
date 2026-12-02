@@ -28,7 +28,9 @@ inputs:
     default: 'cache-base'
     required: false
   ci-marker:
-    description: 'Optional pytest -m marker expression applied to every test file (e.g. arm_ci)'
+    description: >-
+      pytest -m expression applied to every test file: a tier of TIER_MARKERS in tools/_selection.py, or e.g. "arm_ci".
+      Files none of whose tests can match are not started at all (see tools/_selection.py).
     default: ''
     required: false
   platform:
@@ -56,9 +58,8 @@ inputs:
     required: false
   test-jobs:
     description: >-
-      Number of test-file slots tools/conftest.py runs at once. Each file still runs in
-      its own pytest process; files listed in tools/test_settings.py PYTEST_WORKERS split
-      across several slots with pytest-xdist. Empty or 1 runs files one by one.
+      Number of test-file slots tools/conftest.py runs at once (see tools/test_settings.py for files that
+      take several slots). Empty or 1 runs files one by one.
     default: ''
     required: false
   shard-index:
@@ -68,14 +69,6 @@ inputs:
   shard-count:
     description: 'Total number of shards'
     default: ''
-    required: false
-  curobo-only:
-    description: 'Run only cuRobo and SkillGen tests'
-    default: 'false'
-    required: false
-  quarantined-only:
-    description: 'Run only quarantined tests'
-    default: 'false'
     required: false
   include-files:
     description: 'Comma-separated list of specific test files to include'
@@ -143,6 +136,12 @@ inputs:
     description: 'Visualizer slice used when standalone-script-scope is set; default launches without --viz'
     default: 'default'
     required: false
+  allow-empty-selection:
+    description: >-
+      'true' lets the run select zero tests (e.g. a package with no tests in the nightly tier). Otherwise
+      tools/conftest.py fails a run that tested nothing, so a stale filter or -k expression cannot go green.
+    default: 'false'
+    required: false
   standalone-script-runtime-group:
     description: 'Run Kit-dependent or non-Kit standalone script cases'
     default: ''
@@ -164,28 +163,6 @@ outputs:
 runs:
   using: composite
   steps:
-    # Display some details on AWS instance we're running on
-    - name: AWS Instance Info
-      shell: bash
-      run: |
-        # get instance ID for debugging purposes (if running on EC2)
-        IMDS_TOKEN=$(curl -sf -X PUT "http://169.254.169.254/latest/api/token" \
-          -H "X-aws-ec2-metadata-token-ttl-seconds: 21600") || true
-        if [ -n "$IMDS_TOKEN" ]; then
-          INSTANCE_ID=$(curl -sf -H "X-aws-ec2-metadata-token: ${IMDS_TOKEN}" \
-            "http://169.254.169.254/latest/meta-data/instance-id") || true
-          INSTANCE_REGION=$(curl -sf -H "X-aws-ec2-metadata-token: ${IMDS_TOKEN}" \
-              "http://169.254.169.254/latest/meta-data/placement/region") || true
-          INSTANCE_TYPE=$(curl -sf -H "X-aws-ec2-metadata-token: ${IMDS_TOKEN}" \
-              "http://169.254.169.254/latest/meta-data/instance-type") || true
-          echo "⚪ Instance ID: ${INSTANCE_ID:-Not running on EC2}"
-          echo "⚪ Instance Region: ${INSTANCE_REGION:-Not running on EC2}"
-          echo "⚪ Instance Type: ${INSTANCE_TYPE:-Not running on EC2}"
-          echo "⚪ Connect: https://${INSTANCE_REGION}.console.aws.amazon.com/ec2-instance-connect/ssh/home?region=${INSTANCE_REGION}&connType=standard&instanceId=${INSTANCE_ID}&osUser=ubuntu&sshPort=22&addressFamily=ipv4"
-        else
-          echo "🟠 Could not obtain IMDS token, probably not running on EC2"
-        fi
-
     - name: Prepare Docker disk space
       shell: bash
       env:
@@ -199,11 +176,6 @@ runs:
           "pre-test-cleanup" \
           "true"
 
-    - name: Record pull start time
-      id: pull-start
-      shell: bash
-      run: echo "time=$(date +%s)" >> "$GITHUB_OUTPUT"
-
     - name: Pull image from ECR
       uses: ./.github/actions/ecr-build-push-pull
       with:
@@ -213,19 +185,6 @@ runs:
         dockerfile-path: ${{ inputs.dockerfile-path }}
         cache-tag: ${{ inputs.cache-tag }}
         platform: ${{ inputs.platform }}
-
-    - name: Report pull duration
-      if: always()
-      shell: bash
-      run: |
-        start_time="${{ steps.pull-start.outputs.time }}"
-        if [ -z "$start_time" ]; then
-          echo "🟠 Could not calculate pull duration (start time not recorded)" >> "$GITHUB_STEP_SUMMARY"
-          exit 0
-        fi
-        elapsed=$(( $(date +%s) - start_time ))
-        printf "🔵 Image pull took %dm %ds\n" $((elapsed/60)) $((elapsed%60))
-        echo "🔵 Docker Image Pulled in ${elapsed}s" >> "$GITHUB_STEP_SUMMARY"
 
     - name: Resolve Warp cache key
       if: inputs.warp-cache != ''
@@ -359,8 +318,6 @@ runs:
         test-jobs: ${{ inputs.test-jobs }}
         shard-index: ${{ inputs.shard-index }}
         shard-count: ${{ inputs.shard-count }}
-        curobo-only: ${{ inputs.curobo-only }}
-        quarantined-only: ${{ inputs.quarantined-only }}
         include-files: ${{ inputs.include-files }}
         test-node-ids-file: ${{ inputs.test-node-ids-file }}
         test-node-ids-key: ${{ inputs.test-node-ids-key }}
@@ -376,6 +333,7 @@ runs:
         standalone-script-scope: ${{ inputs.standalone-script-scope }}
         standalone-script-visualizer: ${{ inputs.standalone-script-visualizer }}
         standalone-script-runtime-group: ${{ inputs.standalone-script-runtime-group }}
+        allow-empty-selection: ${{ inputs.allow-empty-selection }}
 
     - name: Check Test Results
       if: always()

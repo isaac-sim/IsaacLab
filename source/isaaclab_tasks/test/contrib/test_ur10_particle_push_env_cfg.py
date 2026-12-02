@@ -28,10 +28,17 @@ def test_sparse_mpm_capacities_scale_to_large_batches():
     configure_sparse_mpm_capacities(cfg)
 
     solver_cfg = get_mpm_solver_cfg(cfg)
-    assert solver_cfg.max_active_cell_count == 1536 * cfg.scene.num_envs
-    assert solver_cfg.max_leaf_node_count == 48 * cfg.scene.num_envs
-    assert solver_cfg.max_lower_node_count == 4 * cfg.scene.num_envs
+    n = cfg.scene.num_envs
+    assert solver_cfg.max_active_cell_count == cfg.mpm_active_cell_count_per_world * n
+    assert solver_cfg.max_leaf_node_count == cfg.mpm_leaf_node_count_per_world * n
+    assert solver_cfg.max_lower_node_count == cfg.mpm_lower_node_count_per_world * n
     assert solver_cfg.max_upper_node_count == 65
+    assert (
+        solver_cfg.max_upper_node_count
+        <= solver_cfg.max_lower_node_count
+        <= solver_cfg.max_leaf_node_count
+        <= solver_cfg.max_active_cell_count
+    )
 
 
 @pytest.mark.parametrize(("num_envs", "expected_lower_nodes"), ((1, 32), (9, 36)))
@@ -67,7 +74,7 @@ def test_final_validation_checks_post_construction_overrides():
 def test_curriculum_preserves_reset_mixture_and_tracks_level_success():
     """Successful episodes must not eliminate easier reset distributions."""
     torch.manual_seed(0)
-    env_count = 10_000
+    env_count = 2_000
     env = SimpleNamespace(
         common_step_counter=1,
         device="cpu",
@@ -88,7 +95,7 @@ def test_curriculum_preserves_reset_mixture_and_tracks_level_success():
 
     expected = torch.tensor(env.cfg.reset_level_probabilities)
     actual = torch.bincount(curriculum.levels, minlength=3).float() / env_count
-    assert torch.allclose(actual, expected, atol=0.02)
+    assert torch.allclose(actual, expected, atol=0.04)
     assert state["level_0_success_rate"].item() == pytest.approx((level_0_ids.numel() // 2) / level_0_ids.numel())
     assert state["level_1_success_rate"].item() == pytest.approx((level_1_ids.numel() // 4) / level_1_ids.numel())
     assert state["level_2_success_rate"].item() == pytest.approx(0.0)

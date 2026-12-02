@@ -21,11 +21,13 @@ launch_test_simulation()
 import importlib
 import inspect
 import json
-import warnings
 from collections import defaultdict
 from pathlib import Path
 
 import pytest
+
+# Benchmark tests run in the nightly tier.
+pytestmark = pytest.mark.nightly
 
 TRACE_JSON_PATH = Path(__file__).resolve().parents[1] / "nsys_trace.json"
 
@@ -122,30 +124,3 @@ def test_function_resolves(module_name: str, dotted_path: str):
         pytest.fail(f"'{module_name}.{dotted_path}' not found: {exc}")
 
     assert callable(resolved), f"'{module_name}.{dotted_path}' resolved but is not callable"
-
-
-def test_warn_unreferenced_methods_on_covered_classes():
-    """Emit a warning for each public method that isn't listed in the JSON.
-
-    Scope: classes that already have at least one method referenced. If the
-    class gained a new public method since the JSON was last updated, it shows
-    up here as a nudge to add (or intentionally omit) it. Inherited, dunder,
-    and private methods are excluded to keep the signal actionable.
-    """
-    grouped = _group_methods_by_class(_FUNCTION_PAIRS)
-
-    for (module_name, class_name), referenced in sorted(grouped.items()):
-        try:
-            cls = _resolve(module_name, class_name)
-        except (ImportError, AttributeError):
-            continue
-        if not inspect.isclass(cls):
-            continue
-
-        own_public = {name for name, member in inspect.getmembers(cls) if _is_own_public_method(cls, name, member)}
-        unreferenced = own_public - referenced
-        if unreferenced:
-            warnings.warn(
-                f"{module_name}.{class_name} has public methods not listed in nsys_trace.json: {sorted(unreferenced)}",
-                stacklevel=2,
-            )

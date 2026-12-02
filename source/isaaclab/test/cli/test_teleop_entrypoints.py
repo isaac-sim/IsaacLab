@@ -11,7 +11,6 @@ import contextlib
 import importlib
 import re
 import runpy
-import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -39,24 +38,19 @@ TELEOP_ENTRYPOINTS = {
 }
 
 
-@pytest.mark.parametrize(("command", "script_parts"), TELEOP_WORKFLOWS.items())
-def test_teleop_workflow_help_exposes_task_preset_selectors(source_checkout_root: Path, command, script_parts):
+@pytest.mark.parametrize("command", TELEOP_WORKFLOWS)
+def test_teleop_workflow_help_exposes_task_preset_selectors(command, monkeypatch, capsys):
     """Every teleop workflow accepts the task preset selectors documented for teleoperation."""
-    script = source_checkout_root.joinpath(*script_parts)
+    monkeypatch.setattr(sys, "argv", [command, "--help"])
+    with pytest.raises(SystemExit) as exit_info:
+        importlib.import_module(TELEOP_ENTRYPOINTS[command][0])._parse_args()
 
-    result = subprocess.run(
-        [sys.executable, str(script), "--help"],
-        cwd=source_checkout_root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert "preset selection:" in result.stdout
-    assert "physics=NAME" in result.stdout
-    assert "renderer=NAME" in result.stdout
-    assert "presets=NAME[,NAME,...]" in result.stdout
+    assert exit_info.value.code == 0
+    help_text = capsys.readouterr().out
+    assert "preset selection:" in help_text
+    assert "physics=NAME" in help_text
+    assert "renderer=NAME" in help_text
+    assert "presets=NAME[,NAME,...]" in help_text
 
 
 @pytest.mark.parametrize(("command", "script_parts"), TELEOP_WORKFLOWS.items())
@@ -138,18 +132,6 @@ def test_teleop_workflow_isaaclab_imports_are_covered_by_the_extras(source_check
 
     missing = imported - available
     assert not missing, f"'isaaclab teleop {command}' imports {sorted(missing)}, absent from the teleop extra"
-
-
-def test_teleop_rejects_unknown_workflow():
-    """An unknown workflow name fails at the sub-parser instead of launching a script."""
-    with (
-        mock.patch.object(sys, "argv", ["isaaclab", "teleop", "bogus"]),
-        mock.patch("isaaclab.cli.run_python_command") as run_python,
-        pytest.raises(SystemExit),
-    ):
-        cli.cli()
-
-    run_python.assert_not_called()
 
 
 @pytest.mark.parametrize("task", ["Reach", "Lift"])

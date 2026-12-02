@@ -5,10 +5,6 @@
 
 """Tests for GelSight utility functions - primarily focused on GelsightRender."""
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation(enable_cameras=True)
-
 import os
 import tempfile
 
@@ -87,12 +83,8 @@ def gelsight_render_setup():
     )
     device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
 
-    # Create render instance; skip only when the data files cannot be fetched
-    try:
-        render = GelsightRender(cfg, device=device)
-    except OSError as e:
-        pytest.skip(f"GelsightRender data files unavailable (likely network/Nucleus issue): {e}")
-    yield render, device
+    # No skip on a fetch error: a broken default data path must fail, not hide as a skip.
+    return GelsightRender(cfg, device=device), device
 
 
 def test_gelsight_render_compute(gelsight_render_setup):

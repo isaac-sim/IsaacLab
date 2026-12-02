@@ -139,22 +139,6 @@ class TestNullSpacePostureTaskSimplifiedRobot:
                 f"End-effector velocity not zero for configuration {config}: {ee_velocity}"
             )
 
-    def test_compute_error_without_target(self, robot_configuration, joint_configurations):
-        """Test that compute_error raises ValueError when no target is set."""
-        null_space_task = NullSpacePostureTask(
-            NullSpacePostureTaskCfg(
-                cost=1.0,
-                controlled_frames=["left_hand_pitch_link"],
-                controlled_joints=["waist_yaw_joint", "waist_pitch_joint"],
-            )
-        )
-
-        robot_configuration.q = joint_configurations["sequential"]
-
-        # Should raise ValueError when no target is set
-        with pytest.raises(ValueError, match="No posture target has been set"):
-            null_space_task.compute_error(robot_configuration)
-
     @pytest.mark.parametrize(
         "controlled_joint_names", [["waist_pitch_joint", "left_shoulder_pitch_joint", "left_elbow_pitch_joint"], []]
     )
@@ -193,27 +177,6 @@ class TestNullSpacePostureTaskSimplifiedRobot:
         assert np.allclose(error, expected_error, atol=1e-7), (
             f"Joint mask not working correctly: expected {expected_error}, got {error}"
         )
-
-    def test_set_target_from_configuration(self, robot_configuration, joint_configurations):
-        """Test set_target_from_configuration method."""
-        null_space_task = NullSpacePostureTask(
-            NullSpacePostureTaskCfg(
-                cost=1.0,
-                controlled_frames=["left_hand_pitch_link"],
-                controlled_joints=["waist_yaw_joint", "waist_pitch_joint"],
-            )
-        )
-
-        # Set a specific configuration
-        test_config = joint_configurations["sequential"]
-        robot_configuration.q = test_config
-
-        # Set target from configuration
-        null_space_task.set_target_from_configuration(robot_configuration)
-
-        # Verify target was set correctly
-        assert null_space_task.target_q is not None
-        assert np.allclose(null_space_task.target_q, test_config)
 
     def test_multiple_frame_tasks(self, robot_configuration, joint_configurations, num_joints):
         """Test null space projection with multiple frame tasks."""

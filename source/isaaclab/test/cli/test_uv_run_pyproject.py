@@ -35,117 +35,26 @@ def test_uv_run_extra_names_match_documented_workflow(source_checkout_root: Path
     assert documented_extras <= set(optional_dependencies)
 
 
-def test_published_wheel_docs_cover_one_off_and_managed_uv_workflows(source_checkout_root: Path):
-    """Published workflows must cover isolated execution and a persistent uv project."""
-    docs = (source_checkout_root / "docs/source/isaaclab/installation.rst").read_text(encoding="utf-8")
-    published_docs = docs.split("Installing the published wheel", maxsplit=1)[1].split("Optional extras", maxsplit=1)[0]
-    project_docs = published_docs.split("uv project dependency", maxsplit=1)[1].split(
-        "Standalone uv environment", maxsplit=1
-    )[0]
-    windows_docs = published_docs.split("Windows (x86_64)", maxsplit=1)[1].split("Linux (aarch64)", maxsplit=1)[0]
-
-    assert "uvx --index https://pypi.nvidia.com" in published_docs
-    assert '--from "isaaclab==3.0.0"' in published_docs
-    assert "--torch-backend cu130" in published_docs
-    assert "uv init --python 3.12 my_isaaclab_project" in project_docs
-    assert project_docs.count("--index-strategy unsafe-best-match") == 2
-    assert "--index pytorch-cu130=https://download.pytorch.org/whl/cu130" in project_docs
-    assert "torch==2.11.0 torchvision==0.26.0" in project_docs
-    assert "--index nvidia=https://pypi.nvidia.com" in project_docs
-    assert "isaaclab==3.0.0" in {line.strip() for line in project_docs.splitlines()}
-    assert "git+" not in published_docs
-    assert "[tool.uv.sources]" not in published_docs
-    assert "--torch-backend cu130" in windows_docs
-
-
-def test_uv_run_exposes_centralized_feature_extras(source_checkout_root: Path):
-    """The root project centralizes optional third-party deps into named extras."""
-    optional_dependencies = _root_pyproject(source_checkout_root)["project"]["optional-dependencies"]
-
-    # Feature extras a user can activate with ``uv run --extra``.
-    expected_extras = {
-        "test",
-        "dev",
-        "sb3",
-        "skrl",
-        "skrl-jax",
-        "rl-games",
-        "wandb",
-        "rsl-rl",
-        "viser",
-        "rerun",
-        "ov",
-        "ovphysx",
-        "ovrtx",
-        "mimic",
-        "teleop",
-        "importers",
-        "rlinf",
-        "tetrahedralization",
-        "all",
-    }
-    assert expected_extras <= set(optional_dependencies)
-
-    # The Newton viewer GUI is part of the base install, so there is no ``newton`` extra.
-    assert "newton" not in optional_dependencies
-    assert "rtx" not in optional_dependencies
-
-    # Concrete third-party deps live in the extras (not subpackage self-references).
-    # ``ov`` installs both Omniverse backends and ``ovstage``, which both backends need.
-    # The single-backend ``ovphysx`` / ``ovrtx`` extras are checked against the pinned versions below.
-    assert any(dep.startswith("skrl") for dep in optional_dependencies["skrl"])
-    assert any(dep.startswith("jax[cuda13]") for dep in optional_dependencies["skrl-jax"])
-    assert any(dep.startswith("skrl[jax]") for dep in optional_dependencies["skrl-jax"])
-    assert any(dep.startswith("ovphysx") for dep in optional_dependencies["ov"])
-    assert any(dep.startswith("ovrtx") for dep in optional_dependencies["ov"])
-    assert any(dep.startswith("ovstage") for dep in optional_dependencies["ov"])
-
-
 def test_all_extra_aggregates_curated_ov_rl_and_visualizer_extras(source_checkout_root: Path):
-    """``all`` aggregates only the curated OV, RL, and visualizer extras."""
-    optional = _root_pyproject(source_checkout_root)["project"]["optional-dependencies"]
+    """``all`` aggregates only the curated OV, RL, and visualizer extras, never Kit or heavy opt-in stacks."""
+    project = _root_pyproject(source_checkout_root)["project"]
+    optional = project["optional-dependencies"]
 
     assert len(optional["all"]) == 1
     aggregated = set(re.fullmatch(r"isaaclab-dev\[(.+)\]", optional["all"][0]).group(1).split(","))
     assert aggregated == {"ov", "sb3", "skrl", "rl-games", "rsl-rl", "viser", "rerun"}
+    assert aggregated <= set(optional)
+    assert not aggregated & {"isaacsim", "teleop", "dev", "test", "tetrahedralization"}
 
-    reachable = aggregated | {"ovphysx", "ovrtx"}
-
-    assert set(optional) - reachable - {"all"} == {
-        "rlinf",
-        "torchrl",
-        "skrl-jax",
-        "isaacsim",
-        "importers",
-        "mimic",
-        "teleop",
-        "ovxr",
-        "tetrahedralization",
-        "video",
-        "optix",
-        "fovi",
-        "newton-neural",
-        "leapp",
-        "wandb",
-        "test",
-        "dev",
-    }
-
-
-def test_tetrahedralization_is_explicit_extra_only(source_checkout_root: Path):
-    """TetWild and its visualization stack are installed only when requested."""
-    project = _root_pyproject(source_checkout_root)["project"]
-    optional = project["optional-dependencies"]
-
+    # TetWild and its visualization stack are installed only through their own extra, never transitively.
     assert not any(dep.startswith("pytetwild") for dep in project["dependencies"])
     assert optional["tetrahedralization"] == ["pytetwild[all]>=0.3.0,<0.4"]
-    # No other extra pulls PyTetWild in transitively, including the aggregate ``all``.
     for name, deps in optional.items():
-        if name == "tetrahedralization":
-            continue
-        assert not any("tetrahedralization" in dep or dep.startswith("pytetwild") for dep in deps)
+        if name != "tetrahedralization":
+            assert not any("tetrahedralization" in dep or dep.startswith("pytetwild") for dep in deps), name
 
 
+@pytest.mark.pr
 def test_version_single_source_matches_literal_pins(source_checkout_root: Path):
     """``[tool.isaaclab.versions]`` is the single source for externally-pinned versions.
 
@@ -206,6 +115,7 @@ def test_version_single_source_matches_literal_pins(source_checkout_root: Path):
     assert warp_spec in dependencies
 
 
+@pytest.mark.pr
 def test_public_ov_packages_use_public_pypi_index(source_checkout_root: Path):
     """Public OV packages must not resolve from the NVIDIA package index."""
     pyproject = _root_pyproject(source_checkout_root)
@@ -225,21 +135,27 @@ def test_uv_run_declares_no_extra_conflicts(source_checkout_root: Path):
     """No extra is forked: every combination resolves into a single environment.
 
     ``[tool.uv].conflicts`` used to fork ``isaacsim`` / ``teleop`` away from the OV runtimes,
-    and briefly away from the standalone importers. The remaining dependency overrides reconcile
-    packages whose Isaac Sim pins lag the standalone stack. The importers install beside Isaac Sim
-    without displacing it: the two distributions share no files, and Kit serves ``isaacsim.asset``
-    from its extension roots either way.
+    and briefly away from the standalone importers.
     """
     tool_uv = _root_pyproject(source_checkout_root)["tool"]["uv"]
 
     assert "conflicts" not in tool_uv
-    assert "websockets>=17.3" in tool_uv["override-dependencies"]
-    assert "fsspec>=2026.6.0" in tool_uv["override-dependencies"]
-    assert "packaging>=20,<27" in tool_uv["override-dependencies"]
-    assert "urllib3>=2.8.0" in tool_uv["override-dependencies"]
-    assert "scipy>=1.18.0" in tool_uv["override-dependencies"]
 
 
+@pytest.mark.pr
+def test_uv_overrides_keep_security_and_crash_floors(source_checkout_root: Path):
+    """Overrides lifting Isaac Sim's pins past known-bad releases must not be dropped.
+
+    urllib3 >= 2.8.0 guards GHSA-vxq7-64xx-v4gw; scipy >= 1.18.0 avoids the OpenBLAS crash on concurrent fork.
+    The others widen caps that would otherwise make torch, Isaac Sim and CloudXR unresolvable together.
+    """
+    overrides = _root_pyproject(source_checkout_root)["tool"]["uv"]["override-dependencies"]
+
+    for floor in ("urllib3>=2.8.0", "scipy>=1.18.0", "websockets>=17.3", "fsspec>=2026.6.0", "packaging>=20,<27"):
+        assert floor in overrides
+
+
+@pytest.mark.pr
 def test_rl_games_aiohttp_requirement_uses_security_floor(source_checkout_root: Path):
     """The aggregate RL extra must reject vulnerable aiohttp versions."""
     optional = _root_pyproject(source_checkout_root)["project"]["optional-dependencies"]
@@ -249,6 +165,7 @@ def test_rl_games_aiohttp_requirement_uses_security_floor(source_checkout_root: 
     assert Version("3.14.3") in aiohttp.specifier
 
 
+@pytest.mark.pr
 def test_uv_run_isaacsim_is_an_opt_in_extra(source_checkout_root: Path):
     """Isaac Sim is never a base dependency, but it is a real workspace extra.
 

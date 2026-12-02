@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import tomllib
 
 
 def _find_source_checkout_root() -> Path | None:
@@ -27,3 +28,10 @@ def source_checkout_root() -> Path:
     if root is None:
         pytest.skip("test requires an Isaac Lab source checkout")
     return root
+
+
+@pytest.fixture(scope="session")
+def uv_lock(source_checkout_root: Path) -> dict:
+    """The parsed root ``uv.lock``, read once per session."""
+    with (source_checkout_root / "uv.lock").open("rb") as handle:
+        return tomllib.load(handle)

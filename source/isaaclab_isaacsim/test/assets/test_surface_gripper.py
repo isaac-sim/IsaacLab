@@ -95,6 +95,7 @@ def _author_surface_gripper() -> SurfaceGripper:
     _RUNNING_CI,
     reason="Isaac Sim SurfaceGripperView initialization can deadlock in CI; keep CUDA fail-fast coverage only.",
 )
+@pytest.mark.nightly
 def test_close_and_open_command() -> None:
     """Test that the close/open commands actually drive the surface gripper status.
 

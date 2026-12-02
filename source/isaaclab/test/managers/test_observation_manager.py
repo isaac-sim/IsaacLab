@@ -117,107 +117,6 @@ def setup_env():
     )
 
 
-def test_str(setup_env):
-    env = setup_env
-    """Test the string representation of the observation manager."""
-
-    @configclass
-    class MyObservationManagerCfg:
-        """Test config class for observation manager."""
-
-        @configclass
-        class SampleGroupCfg(ObservationGroupCfg):
-            """Test config class for policy observation group."""
-
-            term_1 = ObservationTermCfg(func=grilled_chicken, scale=10)
-            term_2 = ObservationTermCfg(func=grilled_chicken, scale=2)
-            term_3 = ObservationTermCfg(func=grilled_chicken_with_bbq, scale=5, params={"bbq": True})
-            term_4 = ObservationTermCfg(
-                func=grilled_chicken_with_yoghurt, scale=1.0, params={"hot": False, "bland": 2.0}
-            )
-            term_5 = ObservationTermCfg(
-                func=grilled_chicken_with_yoghurt_and_bbq, scale=1.0, params={"hot": False, "bland": 2.0}
-            )
-
-        policy: ObservationGroupCfg = SampleGroupCfg()
-        # a term history flattens into the term shape
-        hist: ObservationGroupCfg = SampleGroupCfg(
-            term_1=ObservationTermCfg(func=grilled_chicken, scale=10, history_length=5)
-        )
-
-    # create observation manager
-    cfg = MyObservationManagerCfg()
-    obs_man = ObservationManager(cfg, env)
-    assert len(obs_man.active_terms["policy"]) == 5
-    obs_man_str = str(obs_man)
-    for group_name, expected_shape in (("policy", "(4,)"), ("hist", "(20,)")):
-        group_str = obs_man_str.split(f"Group: '{group_name}'")[1]
-        group_str_split = group_str.split("|")
-        term_1_str_index = next(i for i, s in enumerate(group_str_split) if s.strip() == "term_1")
-        term_1_str_shape = group_str_split[term_1_str_index + 1].strip()
-        assert term_1_str_shape == expected_shape
-
-
-def test_config_equivalence(setup_env):
-    env = setup_env
-    """Test the equivalence of observation manager created from different config types."""
-
-    # create from config class
-    @configclass
-    class MyObservationManagerCfg:
-        """Test config class for observation manager."""
-
-        @configclass
-        class SampleGroupCfg(ObservationGroupCfg):
-            """Test config class for policy observation group."""
-
-            your_term = ObservationTermCfg(func=grilled_chicken, scale=10)
-            his_term = ObservationTermCfg(func=grilled_chicken, scale=2)
-            my_term = ObservationTermCfg(func=grilled_chicken_with_bbq, scale=5, params={"bbq": True})
-            her_term = ObservationTermCfg(
-                func=grilled_chicken_with_yoghurt, scale=1.0, params={"hot": False, "bland": 2.0}
-            )
-
-        policy = SampleGroupCfg()
-        critic = SampleGroupCfg(concatenate_terms=False, her_term=None)
-
-    cfg = MyObservationManagerCfg()
-    obs_man_from_cfg = ObservationManager(cfg, env)
-
-    # create from config class
-    @configclass
-    class MyObservationManagerAnnotatedCfg:
-        """Test config class for observation manager with annotations on terms."""
-
-        @configclass
-        class SampleGroupCfg(ObservationGroupCfg):
-            """Test config class for policy observation group."""
-
-            your_term: ObservationTermCfg = ObservationTermCfg(func=grilled_chicken, scale=10)
-            his_term: ObservationTermCfg = ObservationTermCfg(func=grilled_chicken, scale=2)
-            my_term: ObservationTermCfg = ObservationTermCfg(
-                func=grilled_chicken_with_bbq, scale=5, params={"bbq": True}
-            )
-            her_term: ObservationTermCfg = ObservationTermCfg(
-                func=grilled_chicken_with_yoghurt, scale=1.0, params={"hot": False, "bland": 2.0}
-            )
-
-        policy: ObservationGroupCfg = SampleGroupCfg()
-        critic: ObservationGroupCfg = SampleGroupCfg(concatenate_terms=False, her_term=None)
-
-    cfg = MyObservationManagerAnnotatedCfg()
-    obs_man_from_annotated_cfg = ObservationManager(cfg, env)
-
-    # check equivalence
-    # parsed terms
-    assert obs_man_from_cfg.active_terms == obs_man_from_annotated_cfg.active_terms
-    assert obs_man_from_cfg.group_obs_term_dim == obs_man_from_annotated_cfg.group_obs_term_dim
-    assert obs_man_from_cfg.group_obs_dim == obs_man_from_annotated_cfg.group_obs_dim
-    # parsed term configs
-    assert obs_man_from_cfg._group_obs_term_cfgs == obs_man_from_annotated_cfg._group_obs_term_cfgs
-    assert obs_man_from_cfg._group_obs_concatenate == obs_man_from_annotated_cfg._group_obs_concatenate
-
-
 def test_config_terms(setup_env):
     env = setup_env
     """Test the number of terms in the observation manager."""
@@ -268,6 +167,7 @@ def test_config_terms(setup_env):
         ObservationManager(cfg, env)
 
 
+@pytest.mark.pr
 def test_compute(setup_env):
     env = setup_env
     """Test the observation computation."""
@@ -337,6 +237,7 @@ def destination_position(env, bias: float = 0.0, *, out: torch.Tensor | None = N
     return torch.add(env.data.pos_w, bias, out=out)
 
 
+@pytest.mark.pr
 def test_destination_output_preserves_snapshots(setup_env):
     """Fresh destinations preserve dtype, parameter values and retained observations."""
     env = setup_env
@@ -455,8 +356,12 @@ def test_compute_with_2d_history(setup_env):
     # check the observation shapes
     assert obs_policy_flat.shape == (env.num_envs, 163840)
     assert obs_policy.shape == (env.num_envs, HISTORY_LENGTH, 128, 256, 1)
+    # the reported term dimensions match the computed history layout
+    assert obs_man.group_obs_term_dim["flat_obs_policy"] == [(163840,)]
+    assert obs_man.group_obs_term_dim["policy"] == [(HISTORY_LENGTH, 128, 256, 1)]
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize(
     ("history_order", "history_newest_first", "expected_values"),
     [
@@ -520,28 +425,50 @@ def test_time_order_rejects_mixed_history_direction(setup_env):
         ObservationManager({"policy": cfg}, setup_env)
 
 
-def test_invalid_observation_config(setup_env):
-    env = setup_env
-    """Test the invalid observation config."""
-
-    @configclass
-    class MyObservationManagerCfg:
-        """Test config class for observation manager."""
-
-        @configclass
-        class PolicyCfg(ObservationGroupCfg):
-            """Test config class for policy observation group."""
-
-            term_1 = ObservationTermCfg(func=grilled_chicken_with_bbq, scale=0.1, params={"hot": False})
-            term_2 = ObservationTermCfg(func=grilled_chicken_with_yoghurt, scale=2.0, params={"hot": False})
-
-        policy: ObservationGroupCfg = PolicyCfg()
-
-    # create observation manager
-    cfg = MyObservationManagerCfg()
-    # check the invalid config
-    with pytest.raises(ValueError):
-        ObservationManager(cfg, env)
+@pytest.mark.parametrize(
+    ("make_terms", "error"),
+    [
+        # a term function called with parameters it does not accept
+        (
+            lambda: {
+                "term_1": ObservationTermCfg(func=grilled_chicken_with_bbq, scale=0.1, params={"hot": False}),
+                "term_2": ObservationTermCfg(func=grilled_chicken_with_yoghurt, scale=2.0, params={"hot": False}),
+            },
+            ValueError,
+        ),
+        # a class term that does not implement ``__call__``
+        (
+            lambda: {
+                "term_1": ObservationTermCfg(func=grilled_chicken, scale=10),
+                "term_2": ObservationTermCfg(func=non_callable_complex_function_class, scale=0.2),
+            },
+            NotImplementedError,
+        ),
+        # tensor processors on a non-concatenated group whose processor rejects the term
+        (
+            lambda: {
+                "concatenate_terms": False,
+                "term_1": ObservationTermCfg(
+                    func=pos_w_data,
+                    tensor_processors=[
+                        tensor_processors.TensorProcessorCfg(
+                            func=tensor_processors.clip, params={"min": -0.5, "max": 0.5}
+                        )
+                    ],
+                ),
+            },
+            ValueError,
+        ),
+    ],
+    ids=["unknown_params", "non_callable_class", "invalid_tensor_processor"],
+)
+def test_invalid_observation_config(setup_env, make_terms, error):
+    """Invalid term configurations are rejected when the manager is constructed."""
+    policy = ObservationGroupCfg()
+    for name, value in make_terms().items():
+        setattr(policy, name, value)
+    with pytest.raises(error):
+        ObservationManager({"policy": policy}, setup_env)
 
 
 def test_callable_class_term(setup_env):
@@ -581,30 +508,6 @@ def test_callable_class_term(setup_env):
     observations = obs_man.compute()
     assert observations["policy"][0, -1].item() == pytest.approx(0.2 * 0.5)
     assert observations["policy"][1, -1].item() == pytest.approx(0.2 * 0.5 * (num_exec_count + 2))
-
-
-def test_non_callable_class_term(setup_env):
-    env = setup_env
-    """Test the observation computation with non-callable class term."""
-
-    @configclass
-    class MyObservationManagerCfg:
-        """Test config class for observation manager."""
-
-        @configclass
-        class PolicyCfg(ObservationGroupCfg):
-            """Test config class for policy observation group."""
-
-            term_1 = ObservationTermCfg(func=grilled_chicken, scale=10)
-            term_2 = ObservationTermCfg(func=non_callable_complex_function_class, scale=0.2)
-
-        policy: ObservationGroupCfg = PolicyCfg()
-
-    # create observation manager config
-    cfg = MyObservationManagerCfg()
-    # create observation manager
-    with pytest.raises(NotImplementedError):
-        ObservationManager(cfg, env)
 
 
 @pytest.mark.parametrize("position_term", [pos_w_data, destination_position])
@@ -723,34 +626,6 @@ def test_serialize(setup_env):
 
     # check expected output
     assert obs_man.serialize() == {"policy": {"term_1": serialize_data}}
-
-
-def test_tensor_processor_invalid_config(setup_env):
-    env = setup_env
-    """Test tensor processor initialization with invalid config."""
-
-    tensor_processor = tensor_processors.TensorProcessorCfg(
-        func=tensor_processors.clip, params={"min": -0.5, "max": 0.5}
-    )
-
-    @configclass
-    class MyObservationManagerCfg:
-        """Test config class for observation manager."""
-
-        @configclass
-        class PolicyCfg(ObservationGroupCfg):
-            """Test config class for policy observation group."""
-
-            concatenate_terms = False
-            term_1 = ObservationTermCfg(func=pos_w_data, tensor_processors=[tensor_processor])
-
-        policy: ObservationGroupCfg = PolicyCfg()
-
-    # create observation manager
-    cfg = MyObservationManagerCfg()
-
-    with pytest.raises(ValueError):
-        ObservationManager(cfg, env)
 
 
 def test_concatenate_dim(setup_env):
@@ -964,6 +839,7 @@ def test_class_tensor_processor_validates_constructed_instance():
         ObservationManager(cfg, cast("ManagerBasedEnv", DummyEnv()))
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize(
     ("lag", "history_length", "term_history"), [(0, 2, False), (1, 0, False), (1, 2, False), (0, 2, True)]
 )

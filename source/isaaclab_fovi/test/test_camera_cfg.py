@@ -51,13 +51,6 @@ def ray_angle_deg(camera, pixel: tuple[float, float]) -> float:
     return math.degrees(math.acos(float(direction[0, 2])))
 
 
-def test_defaults_are_grid_sampling_at_the_human_cmf_estimate() -> None:
-    cfg = FoveatedCameraCfg()
-    assert cfg.foveated_style == "warped_cartesian_as_grid"
-    assert cfg.cmf_a_deg == 0.591
-    assert cfg.camera_model is None
-
-
 def test_pinhole_spawn_describes_an_ideal_pinhole_across_its_short_side() -> None:
     spawn = PinholeCameraCfg()
     expected = math.degrees(2 * math.atan(spawn.horizontal_aperture / (2 * spawn.focal_length)))

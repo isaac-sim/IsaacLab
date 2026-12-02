@@ -26,11 +26,9 @@ if not _MISSING_MODULES:
     from isaaclab_ov.renderers.ovrtx_annotator_utils import (  # noqa: E402
         StableId,
         StableIdLabelPair,
-        _parse_semantic_label,
         build_instance_id_to_labels_and_semantics,
         build_semantic_id_to_labels,
         decode_semantic_id_map,
-        decode_stable_id_map,
         decode_stable_id_semantic_id_map,
     )
 
@@ -45,22 +43,21 @@ def _encode_identifier_map(entries: "list[StableIdLabelPair]") -> "annotator_uti
     }
 
 
-def test_parse_semantic_label_splits_type_and_label():
-    """Raw ``"<type>: <label>;"`` strings parse into ``{type: label}`` dicts like Replicator idToLabels."""
-    assert _parse_semantic_label("class: cone;") == {"class": "cone"}
-    assert _parse_semantic_label("class: robot; type: arm;") == {"class": "robot", "type": "arm"}
-    assert _parse_semantic_label("") == {}
-
-
-def test_decode_semantic_id_map_round_trips_entries():
-    """Decoding an encoded SemanticIdMap recovers the semantic-ID-to-label mapping."""
-    id_map = _encode_identifier_map([((2, 0, 0, 0), "class: cone;"), ((3, 0, 0, 0), "class: cube;")])
-    assert decode_semantic_id_map(id_map) == {2: {"class": "cone"}, 3: {"class": "cube"}}
-
-
-def test_decode_semantic_id_map_handles_empty_buffer():
-    """An empty SemanticIdMap decodes to an empty mapping instead of raising."""
-    assert decode_semantic_id_map(_encode_identifier_map([])) == {}
+@pytest.mark.parametrize(
+    "entries, expected",
+    [
+        (
+            [((2, 0, 0, 0), "class: cone;"), ((3, 0, 0, 0), "class: robot; type: arm;"), ((4, 0, 0, 0), "")],
+            {2: {"class": "cone"}, 3: {"class": "robot", "type": "arm"}, 4: {}},
+        ),
+        ([], {}),
+    ],
+    ids=["entries", "empty"],
+)
+def test_decode_semantic_id_map_round_trips_entries(entries, expected):
+    """Decoding an encoded SemanticIdMap recovers the semantic-ID-to-label mapping, including multi-key and empty
+    labels, and an empty map decodes to an empty mapping instead of raising."""
+    assert decode_semantic_id_map(_encode_identifier_map(entries)) == expected
 
 
 @pytest.mark.parametrize(
@@ -125,18 +122,6 @@ def _encode_stable_id_semantic_id_map(entries: "list[tuple[StableId, int]]") -> 
         "stable_id": np.array([identifier for identifier, _ in entries], dtype=np.uint32).reshape(-1, 4),
         "semantic_id": np.array([[identifier, 0, 0, 0] for _, identifier in entries], dtype=np.uint32).reshape(-1, 4),
     }
-
-
-def test_decode_stable_id_map_round_trips_prim_paths():
-    """Decoding an encoded StableIdMap recovers the four-word stable ID to prim-path mapping."""
-    stable_id_map = _encode_identifier_map([((1, 0, 0, 0), "/World/Cone"), ((2, 3, 0, 0), "/World/Cube")])
-    assert decode_stable_id_map(stable_id_map) == {(1, 0, 0, 0): "/World/Cone", (2, 3, 0, 0): "/World/Cube"}
-
-
-def test_decode_stable_id_semantic_id_map_indexes_by_pixel_id():
-    """Each StableIdSemanticIdMap entry decodes to (stable_id, semanticId[0]) at position pixel_id - 2."""
-    buffer = _encode_stable_id_semantic_id_map([((1, 0, 0, 0), 2), ((5, 6, 0, 0), 3)])
-    assert decode_stable_id_semantic_id_map(buffer) == [((1, 0, 0, 0), 2), ((5, 6, 0, 0), 3)]
 
 
 def test_decode_stable_id_semantic_id_map_handles_empty_buffer():

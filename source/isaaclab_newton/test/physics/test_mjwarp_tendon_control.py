@@ -15,6 +15,8 @@ from isaaclab_newton.physics.mjwarp_tendon_control import (
 )
 from newton.solvers import SolverMuJoCo
 
+pytestmark = pytest.mark.pr
+
 _TENDON = int(SolverMuJoCo.TrnType.TENDON)
 _JOINT = 0
 
@@ -143,13 +145,11 @@ def test_tendons_no_actuator_transmits_to_are_named_once(caplog):
     assert caplog.text.count("passive") == 1
     assert "rh_FFJ0" not in caplog.text
 
-
-def test_a_fully_actuated_model_warns_about_nothing(caplog):
+    # A fully actuated model warns about nothing.
+    caplog.clear()
     articulation = _make_articulation(["a", "b", "c"])
-
     with caplog.at_level(logging.WARNING):
         MjWarpTendonControl(articulation, _pair([1, 2, 3], [0, 1, 2]), articulation.root_view)
-
     assert caplog.text == ""
 
 

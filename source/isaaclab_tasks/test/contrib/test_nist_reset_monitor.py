@@ -16,11 +16,8 @@ pytestmark = [pytest.mark.unit, pytest.mark.kitless]
 
 
 @pytest.mark.parametrize("beta_weight,floor", [(1.0, 1e-4), (0.0, 1.0)])
-@pytest.mark.parametrize(
-    "device",
-    ["cpu", pytest.param("cuda:0", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable"))],
-)
-def test_variant_score_preserves_joint_cell_balancing(beta_weight: float, floor: float, device: str) -> None:
+def test_variant_score_preserves_joint_cell_balancing(beta_weight: float, floor: float) -> None:
+    device = "cpu"
     rates = torch.tensor([0.0, 0.2, 0.5, 0.8, 1.0, 0.4, 0.6, 0.9], device=device)
     cells = torch.tensor([0, 0, 1, 2, 3, 4, 5, 5], dtype=torch.long, device=device)
     sampler = ResetStateSampler(

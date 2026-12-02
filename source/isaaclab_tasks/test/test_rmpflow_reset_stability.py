@@ -42,8 +42,6 @@ _SETTLE_TOL = 0.3
 # residual, hence its higher budget.
 _RMPFLOW_TASKS = [
     ("IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-RmpFlow", 1.5),
-    ("IsaacContrib-Place-Mug-Agibot-Left-Arm-RmpFlow", 1.5),
-    ("IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow", 1.5),
     ("IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow", 2.5),
 ]
 

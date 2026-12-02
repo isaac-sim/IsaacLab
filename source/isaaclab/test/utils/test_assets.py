@@ -25,94 +25,87 @@ import isaaclab.utils.assets as assets_utils
 pytestmark = pytest.mark.unit
 
 
-def test_asset_root_environment_override_takes_precedence(monkeypatch):
-    """Test the documented Isaac Sim asset-root environment override."""
-    monkeypatch.setenv("ISAACSIM_ASSET_ROOT", "/tmp/isaacsim_assets/Assets/Isaac/X.Y/")
-    monkeypatch.setenv("ISAACSIM_ASSET_REGION_PROFILE", "china")
-    monkeypatch.setattr(assets_utils, "_parse_kit_asset_root", lambda: "https://example.com/kit-assets")
-
-    assert assets_utils._resolve_asset_root() == "/tmp/isaacsim_assets/Assets/Isaac/X.Y"
+_KIT_ROOT = "https://example.com/kit-assets"
 
 
-def test_asset_root_falls_back_to_kit_file(monkeypatch):
-    """Test kitless asset-root resolution when the environment override is absent."""
-    monkeypatch.delenv("ISAACSIM_ASSET_ROOT", raising=False)
-    monkeypatch.delenv("ISAACSIM_ASSET_REGION_PROFILE", raising=False)
-    monkeypatch.setattr(assets_utils, "_parse_kit_asset_root", lambda: "https://example.com/kit-assets")
+@pytest.mark.parametrize(
+    "env_root,profile,expected",
+    [
+        # the documented environment override wins over any region profile
+        ("/tmp/isaacsim_assets/Assets/Isaac/X.Y/", "china", "/tmp/isaacsim_assets/Assets/Isaac/X.Y"),
+        # the documented Windows form drops its trailing separator
+        ("C:\\assets\\Assets\\Isaac\\X.Y\\", None, "C:\\assets\\Assets\\Isaac\\X.Y"),
+        # no override: fall back to the experience file (kitless resolution)
+        (None, None, _KIT_ROOT),
+        # an empty override falls back, matching when ``isaacsim.storage.native`` skips it
+        ("", None, _KIT_ROOT),
+        # the US region profile initializes its root from the shipped experience
+        (None, "us", "us"),
+    ],
+    ids=["override", "windows-override", "kit-file", "empty-override", "us-profile"],
+)
+def test_asset_root_resolution(monkeypatch, env_root, profile, expected):
+    """Test the asset-root resolution order: environment override, region profile, experience file."""
+    for name, value in (("ISAACSIM_ASSET_ROOT", env_root), ("ISAACSIM_ASSET_REGION_PROFILE", profile)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    if expected == "us":
+        expected = assets_utils._US_ASSET_ROOT
+    else:
+        monkeypatch.setattr(assets_utils, "_parse_kit_asset_root", lambda: _KIT_ROOT)
 
-    assert assets_utils._resolve_asset_root() == "https://example.com/kit-assets"
-
-
-def test_us_asset_root_is_parsed_from_kit_file(monkeypatch):
-    """Test the US asset region profile initializes its root from the shipped experience."""
-    monkeypatch.delenv("ISAACSIM_ASSET_ROOT", raising=False)
-    monkeypatch.setenv("ISAACSIM_ASSET_REGION_PROFILE", "us")
-
-    assert assets_utils._resolve_asset_root() == assets_utils._US_ASSET_ROOT
+    assert assets_utils._resolve_asset_root() == expected
 
 
 def test_asset_root_ignores_unknown_storage_profile(monkeypatch, caplog):
     """Test an unknown profile warns and falls back to the experience file."""
     monkeypatch.delenv("ISAACSIM_ASSET_ROOT", raising=False)
     monkeypatch.setenv("ISAACSIM_ASSET_REGION_PROFILE", "unknown")
-    monkeypatch.setattr(assets_utils, "_parse_kit_asset_root", lambda: "https://example.com/kit-assets")
+    monkeypatch.setattr(assets_utils, "_parse_kit_asset_root", lambda: _KIT_ROOT)
 
     with caplog.at_level(logging.WARNING, logger=assets_utils.logger.name):
-        assert assets_utils._resolve_asset_root() == "https://example.com/kit-assets"
+        assert assets_utils._resolve_asset_root() == _KIT_ROOT
 
     assert "no asset region profile named 'unknown'" in caplog.text
 
 
-def test_asset_root_environment_override_strips_windows_separator(monkeypatch):
-    """Test the documented Windows form of the environment override."""
-    monkeypatch.setenv("ISAACSIM_ASSET_ROOT", "C:\\assets\\Assets\\Isaac\\X.Y\\")
-    monkeypatch.setattr(assets_utils, "_parse_kit_asset_root", lambda: "https://example.com/kit-assets")
-
-    assert assets_utils._resolve_asset_root() == "C:\\assets\\Assets\\Isaac\\X.Y"
-
-
-def test_asset_root_ignores_empty_environment_override(monkeypatch):
-    """Test an empty override falls back, matching when ``isaacsim.storage.native`` skips it."""
-    monkeypatch.setenv("ISAACSIM_ASSET_ROOT", "")
-    monkeypatch.delenv("ISAACSIM_ASSET_REGION_PROFILE", raising=False)
-    monkeypatch.setattr(assets_utils, "_parse_kit_asset_root", lambda: "https://example.com/kit-assets")
-
-    assert assets_utils._resolve_asset_root() == "https://example.com/kit-assets"
-
-
-def test_kit_asset_root_prefers_default_setting(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "settings,expected",
+    [
+        (
+            'persistent.isaac.asset_root.default = "https://example.com/default-assets"\n'
+            'persistent.isaac.asset_root.cloud = "https://example.com/cloud-assets"\n',
+            "https://example.com/default-assets",
+        ),
+        # legacy files without a default setting still resolve through the cloud setting
+        (
+            'persistent.isaac.asset_root.cloud = "https://example.com/cloud-assets"\n',
+            "https://example.com/cloud-assets",
+        ),
+    ],
+    ids=["default", "cloud-fallback"],
+)
+def test_kit_asset_root_setting(tmp_path, monkeypatch, settings, expected):
     """Test the experience-file fallback reads the setting that Isaac Sim resolves."""
     kit_file = tmp_path / "isaaclab.python.kit"
-    kit_file.write_text(
-        "[settings]\n"
-        'persistent.isaac.asset_root.default = "https://example.com/default-assets"\n'
-        'persistent.isaac.asset_root.cloud = "https://example.com/cloud-assets"\n',
-        encoding="utf-8",
-    )
+    kit_file.write_text("[settings]\n" + settings, encoding="utf-8")
     monkeypatch.setattr(assets_utils, "_KIT_EXPERIENCE_PATH", str(kit_file))
 
-    assert assets_utils._parse_kit_asset_root() == "https://example.com/default-assets"
-
-
-def test_kit_asset_root_falls_back_to_cloud_setting(tmp_path, monkeypatch):
-    """Test the experience-file fallback still reads legacy files without a default setting."""
-    kit_file = tmp_path / "isaaclab.python.kit"
-    kit_file.write_text(
-        '[settings]\npersistent.isaac.asset_root.cloud = "https://example.com/cloud-assets"\n',
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(assets_utils, "_KIT_EXPERIENCE_PATH", str(kit_file))
-
-    assert assets_utils._parse_kit_asset_root() == "https://example.com/cloud-assets"
+    assert assets_utils._parse_kit_asset_root() == expected
 
 
 def test_exported_asset_root_constants_follow_environment_override(monkeypatch):
-    """Test the exported constants, not just the resolver, honor the environment override."""
+    """Test the exported constants, not just the resolver, honor the environment overrides."""
     try:
         # patch in a nested context so leaving it cannot revert patches owned by other fixtures
         with monkeypatch.context() as patched_env:
             patched_env.setenv("ISAACSIM_ASSET_ROOT", "/tmp/isaacsim_assets/Assets/Isaac/X.Y")
+            patched_env.setenv("NEWTON_ASSET_DIR", "/tmp/newton-assets")
             module = importlib.reload(assets_utils)
+
+            assert module.NEWTON_ASSET_DIR == "/tmp/newton-assets"
 
             assert module.NUCLEUS_ASSET_ROOT_DIR == "/tmp/isaacsim_assets/Assets/Isaac/X.Y"
             assert module.ISAAC_NUCLEUS_DIR == "/tmp/isaacsim_assets/Assets/Isaac/X.Y/Isaac"
@@ -139,20 +132,11 @@ def test_exported_asset_root_constants_follow_china_storage_profile(monkeypatch)
         importlib.reload(assets_utils)
 
 
+@pytest.mark.nightly
 def test_check_file_path_nucleus():
-    """Test checking a file path on the Nucleus server."""
-    # robot file path
+    """Test checking a file path on the Nucleus server (network-dependent)."""
     usd_path = f"{assets_utils.ISAACLAB_NUCLEUS_DIR}/Robots/FrankaEmika/Legacy/panda_instanceable.usd"
-    # check file path
     assert assets_utils.check_file_path(usd_path) == 2
-
-
-def test_check_file_path_invalid():
-    """Test checking an invalid file path."""
-    # robot file path
-    usd_path = f"{assets_utils.ISAACLAB_NUCLEUS_DIR}/Robots/FrankaEmika/panda_xyz.usd"
-    # check file path
-    assert assets_utils.check_file_path(usd_path) == 0
 
 
 @pytest.mark.parametrize("remote", [False, True], ids=["local", "remote"])
@@ -242,6 +226,7 @@ def _cache_asset(cache_dir, url: str, payload: bytes, fingerprint: dict | None) 
     return mirrored
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize("layout", ["direct", "nested", "remote", "package"])
 def test_local_usd_mirrors_remote_sublayer_without_editing_source(asset_cache, monkeypatch, layout):
     """Compose local and remote dependency chains without editing the authored layers."""
@@ -441,6 +426,7 @@ def test_read_file_uses_the_local_copy_when_it_matches_the_server(asset_cache, m
     assert assets_utils.read_file(_REMOTE_URL).read() == b"cached bytes"
 
 
+@pytest.mark.pr
 def test_read_file_refetches_when_the_server_copy_changed(asset_cache, monkeypatch):
     """Test a changed remote asset is downloaded again rather than served stale."""
     stale = {"hash": "abc123", "version": "", "size": 12, "modified_time": "2026-07-01 10:00:00"}
@@ -635,19 +621,6 @@ def test_unmirror_file_path_recognises_a_copy_cached_by_an_earlier_run(asset_cac
     assets_utils.read_file(_REMOTE_URL)
 
     assert assets_utils.unmirror_file_path(str(mirrored)) == _REMOTE_URL
-
-
-def test_newton_asset_dir_uses_environment_override(tmp_path, monkeypatch):
-    """Test that the Newton asset directory is defined from the environment."""
-    repo_dir = tmp_path / "newton-assets"
-    monkeypatch.setenv("NEWTON_ASSET_DIR", str(repo_dir))
-
-    try:
-        module = importlib.reload(assets_utils)
-        assert str(repo_dir) == module.NEWTON_ASSET_DIR
-    finally:
-        monkeypatch.delenv("NEWTON_ASSET_DIR", raising=False)
-        importlib.reload(assets_utils)
 
 
 # -- SimReady USD-Search asset resolution.

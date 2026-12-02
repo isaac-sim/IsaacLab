@@ -1735,8 +1735,6 @@ class ArticulationData(BaseArticulationData):
         else:
             self._actuator_stiffness = wp.zeros((num_instances, 0), dtype=wp.float32, device=device)
             self._actuator_damping = wp.zeros((num_instances, 0), dtype=wp.float32, device=device)
-        # -- other data that are filled based on explicit actuator models
-        self._joint_dynamic_friction = wp.zeros(joint_shape, dtype=wp.float32, device=device)
         # Newton stores passive damping in the live ``joint_damping`` model field.
         self._soft_joint_vel_limits = wp.zeros(joint_shape, dtype=wp.float32, device=device)
         # -- update the soft joint position limits

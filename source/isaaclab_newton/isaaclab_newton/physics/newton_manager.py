@@ -241,10 +241,6 @@ class NewtonManager(PhysicsManager):
         """Return the registered articulation views."""
         return list(self.views.values())
 
-    def is_fabric_enabled(self) -> bool:
-        """Check if fabric interface is enabled (not applicable for Newton)."""
-        return False
-
     def clear(self):
         """Clear all Newton-specific state (callbacks cleared by super().close())."""
         self._close_backend(dispatch_stop=False)
@@ -359,14 +355,6 @@ class NewtonManager(PhysicsManager):
             attr: State attribute name (must be in ``State.EXTENDED_ATTRIBUTES``).
         """
         self.builder.request_state_attributes(attr)
-
-    def request_extended_contact_attribute(self, attr: str) -> None:
-        """Request an extended contact attribute (e.g. ``"force"``) from the builder before finalization.
-
-        Args:
-            attr: Contact attribute name.
-        """
-        self.builder.request_contact_attributes(attr)
 
     def add_model_change(self, change: ModelFlags) -> None:
         """Register a model change to notify the solver at the next step.

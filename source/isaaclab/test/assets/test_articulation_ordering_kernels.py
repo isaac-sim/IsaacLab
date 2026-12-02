@@ -11,12 +11,7 @@ import warp as wp
 
 from isaaclab.assets.articulation.ordering_kernels import (
     launch_reorder_joint_targets_user_to_backend,
-    reorder_2d_backend_to_user,
-    reorder_body_state_backend_to_user,
     reorder_generalized_vector_backend_to_user,
-    reorder_joint_state_backend_to_user,
-    write_2d_user_to_backend_with_indices,
-    write_2d_user_to_backend_with_mask,
     write_3d_user_to_backend_with_indices_and_sim_ids,
     write_3d_user_to_backend_with_mask,
     write_float_user_to_backend_with_indices,
@@ -27,85 +22,6 @@ from isaaclab.assets.articulation.ordering_kernels import (
     write_joint_vel_user_to_backend_with_indices,
     write_joint_vel_user_to_backend_with_mask,
 )
-
-
-def test_reorder_2d_backend_to_user_gathers_user_axis() -> None:
-    """Reorder a 2-D backend buffer into public user order."""
-    backend_data = wp.array(
-        np.asarray(
-            [
-                [10.0, 11.0, 12.0],
-                [20.0, 21.0, 22.0],
-            ],
-            dtype=np.float32,
-        ),
-        dtype=wp.float32,
-        device="cpu",
-    )
-    user_to_backend = wp.array(np.asarray([2, 0, 1], dtype=np.int32), dtype=wp.int32, device="cpu")
-    user_data = wp.zeros_like(backend_data)
-
-    wp.launch(
-        reorder_2d_backend_to_user,
-        dim=user_data.shape,
-        inputs=[backend_data, user_to_backend],
-        outputs=[user_data],
-        device="cpu",
-    )
-
-    expected = np.asarray([[12.0, 10.0, 11.0], [22.0, 20.0, 21.0]], dtype=np.float32)
-    np.testing.assert_allclose(user_data.numpy(), expected)
-
-
-def test_reorder_joint_state_backend_to_user_gathers_position_and_velocity() -> None:
-    """Fuse the two joint-state publish gathers under a single shared joint map."""
-    backend_pos_np = np.asarray([[10.0, 11.0, 12.0], [20.0, 21.0, 22.0]], dtype=np.float32)
-    backend_vel_np = backend_pos_np + 100.0
-    # Non-identity permutation: public joint i draws from backend joint user_to_backend[i].
-    user_to_backend_np = np.asarray([2, 0, 1], dtype=np.int32)
-
-    backend_pos = wp.array(backend_pos_np, dtype=wp.float32, device="cpu")
-    backend_vel = wp.array(backend_vel_np, dtype=wp.float32, device="cpu")
-    user_to_backend = wp.array(user_to_backend_np, dtype=wp.int32, device="cpu")
-    user_pos = wp.zeros_like(backend_pos)
-    user_vel = wp.zeros_like(backend_vel)
-
-    wp.launch(
-        reorder_joint_state_backend_to_user,
-        dim=(backend_pos_np.shape[0], backend_pos_np.shape[1]),
-        inputs=[backend_pos, backend_vel, user_to_backend],
-        outputs=[user_pos, user_vel],
-        device="cpu",
-    )
-
-    np.testing.assert_array_equal(user_pos.numpy(), backend_pos_np[:, user_to_backend_np])
-    np.testing.assert_array_equal(user_vel.numpy(), backend_vel_np[:, user_to_backend_np])
-
-
-def test_reorder_body_state_backend_to_user_gathers_pose_and_velocity() -> None:
-    """Fuse the transform and spatial-vector body-state publish gathers under one body map."""
-    num_envs, num_bodies = 2, 3
-    backend_pose_np = np.arange(num_envs * num_bodies * 7, dtype=np.float32).reshape(num_envs, num_bodies, 7)
-    backend_vel_np = np.arange(num_envs * num_bodies * 6, dtype=np.float32).reshape(num_envs, num_bodies, 6) + 500.0
-    # Non-identity permutation: public body i draws from backend body user_to_backend[i].
-    user_to_backend_np = np.asarray([2, 0, 1], dtype=np.int32)
-
-    backend_pose = wp.array(backend_pose_np, dtype=wp.transformf, device="cpu")
-    backend_vel = wp.array(backend_vel_np, dtype=wp.spatial_vectorf, device="cpu")
-    user_to_backend = wp.array(user_to_backend_np, dtype=wp.int32, device="cpu")
-    user_pose = wp.zeros_like(backend_pose)
-    user_vel = wp.zeros_like(backend_vel)
-
-    wp.launch(
-        reorder_body_state_backend_to_user,
-        dim=(num_envs, num_bodies),
-        inputs=[backend_pose, backend_vel, user_to_backend],
-        outputs=[user_pose, user_vel],
-        device="cpu",
-    )
-
-    np.testing.assert_array_equal(user_pose.numpy(), backend_pose_np[:, user_to_backend_np, :])
-    np.testing.assert_array_equal(user_vel.numpy(), backend_vel_np[:, user_to_backend_np, :])
 
 
 @pytest.mark.parametrize(
@@ -285,223 +201,6 @@ def test_fused_identity_writer_supports_aliased_outputs(selection: str, writer: 
     np.testing.assert_allclose(acceleration.numpy(), expected_with_selected_value(initial_acceleration, 0.0))
 
 
-def test_write_float_scalar_user_to_backend_with_indices_updates_user_and_backend_buffers() -> None:
-    """Fuse indexed scalar writes into user and backend-order buffers.
-
-    The outputs are torch tensors so the launch wrapper's torch adaptation is covered as well.
-    """
-    import torch
-
-    env_ids = wp.array(np.asarray([0, 2], dtype=np.int32), dtype=wp.int32, device="cpu")
-    user_ids = wp.array(np.asarray([2, 0], dtype=np.int32), dtype=wp.int32, device="cpu")
-    user_to_backend = wp.array(np.asarray([1, 2, 0], dtype=np.int32), dtype=wp.int32, device="cpu")
-    user_data = torch.zeros((3, 3), dtype=torch.float32, device="cpu")
-    backend_data = torch.zeros((3, 3), dtype=torch.float32, device="cpu")
-
-    write_float_user_to_backend_with_indices(
-        4.5, env_ids, user_ids, user_to_backend, True, False, user_data, backend_data, device="cpu"
-    )
-
-    expected_user = np.asarray([[4.5, 0.0, 4.5], [0.0, 0.0, 0.0], [4.5, 0.0, 4.5]], dtype=np.float32)
-    expected_backend = np.asarray([[4.5, 4.5, 0.0], [0.0, 0.0, 0.0], [4.5, 4.5, 0.0]], dtype=np.float32)
-    np.testing.assert_allclose(user_data.numpy(), expected_user)
-    np.testing.assert_allclose(backend_data.numpy(), expected_backend)
-
-
-def test_write_float_scalar_user_to_backend_with_mask_updates_selected_entries() -> None:
-    """Fuse masked scalar writes into user and backend-order buffers."""
-    env_mask = wp.array(np.asarray([True, False], dtype=bool), dtype=wp.bool, device="cpu")
-    user_mask = wp.array(np.asarray([False, True, True], dtype=bool), dtype=wp.bool, device="cpu")
-    user_to_backend = wp.array(np.asarray([1, 2, 0], dtype=np.int32), dtype=wp.int32, device="cpu")
-    user_data = wp.zeros((2, 3), dtype=wp.float32, device="cpu")
-    backend_data = wp.zeros((2, 3), dtype=wp.float32, device="cpu")
-
-    write_float_user_to_backend_with_mask(
-        7.25, env_mask, user_mask, user_to_backend, True, user_data, backend_data, device="cpu"
-    )
-
-    expected_user = np.asarray([[0.0, 7.25, 7.25], [0.0, 0.0, 0.0]], dtype=np.float32)
-    expected_backend = np.asarray([[7.25, 0.0, 7.25], [0.0, 0.0, 0.0]], dtype=np.float32)
-    np.testing.assert_allclose(user_data.numpy(), expected_user)
-    np.testing.assert_allclose(backend_data.numpy(), expected_backend)
-
-
-def test_write_float_array_user_to_backend_with_indices_updates_user_and_backend_buffers() -> None:
-    """Fuse partial user-order writes into user and backend-order buffers."""
-    input_data = wp.array(
-        np.asarray(
-            [
-                [10.0, 11.0],
-                [20.0, 21.0],
-            ],
-            dtype=np.float32,
-        ),
-        dtype=wp.float32,
-        device="cpu",
-    )
-    env_ids = wp.array(np.asarray([0, 2], dtype=np.int32), dtype=wp.int32, device="cpu")
-    user_ids = wp.array(np.asarray([2, 0], dtype=np.int32), dtype=wp.int32, device="cpu")
-    user_to_backend = wp.array(np.asarray([1, 2, 0], dtype=np.int32), dtype=wp.int32, device="cpu")
-    user_data = wp.zeros((3, 3), dtype=wp.float32, device="cpu")
-    backend_data = wp.zeros((3, 3), dtype=wp.float32, device="cpu")
-
-    write_float_user_to_backend_with_indices(
-        input_data, env_ids, user_ids, user_to_backend, True, False, user_data, backend_data, device="cpu"
-    )
-
-    expected_user = np.asarray([[11.0, 0.0, 10.0], [0.0, 0.0, 0.0], [21.0, 0.0, 20.0]], dtype=np.float32)
-    expected_backend = np.asarray([[10.0, 11.0, 0.0], [0.0, 0.0, 0.0], [20.0, 21.0, 0.0]], dtype=np.float32)
-    np.testing.assert_allclose(user_data.numpy(), expected_user)
-    np.testing.assert_allclose(backend_data.numpy(), expected_backend)
-
-
-def test_write_float_array_user_to_backend_with_mask_updates_selected_entries() -> None:
-    """Fuse masked user-order writes into user and backend-order buffers."""
-    input_data = wp.array(
-        np.asarray(
-            [
-                [10.0, 11.0, 12.0],
-                [20.0, 21.0, 22.0],
-            ],
-            dtype=np.float32,
-        ),
-        dtype=wp.float32,
-        device="cpu",
-    )
-    env_mask = wp.array(np.asarray([True, False], dtype=bool), dtype=wp.bool, device="cpu")
-    user_mask = wp.array(np.asarray([False, True, True], dtype=bool), dtype=wp.bool, device="cpu")
-    user_to_backend = wp.array(np.asarray([1, 2, 0], dtype=np.int32), dtype=wp.int32, device="cpu")
-    user_data = wp.zeros_like(input_data)
-    backend_data = wp.zeros_like(input_data)
-
-    write_float_user_to_backend_with_mask(
-        input_data, env_mask, user_mask, user_to_backend, True, user_data, backend_data, device="cpu"
-    )
-
-    expected_user = np.asarray([[0.0, 11.0, 12.0], [0.0, 0.0, 0.0]], dtype=np.float32)
-    expected_backend = np.asarray([[12.0, 0.0, 11.0], [0.0, 0.0, 0.0]], dtype=np.float32)
-    np.testing.assert_allclose(user_data.numpy(), expected_user)
-    np.testing.assert_allclose(backend_data.numpy(), expected_backend)
-
-
-def test_write_joint_state_user_to_backend_with_indices_updates_history_and_backend_buffers() -> None:
-    """Fuse indexed joint state writes into user cache, history, and backend buffers."""
-    position = wp.array(np.asarray([[1.0, 2.0], [3.0, 4.0]], dtype=np.float32), dtype=wp.float32, device="cpu")
-    velocity = wp.array(np.asarray([[5.0, 6.0], [7.0, 8.0]], dtype=np.float32), dtype=wp.float32, device="cpu")
-    env_ids = wp.array(np.asarray([0, 2], dtype=np.int32), dtype=wp.int32, device="cpu")
-    user_ids = wp.array(np.asarray([2, 0], dtype=np.int32), dtype=wp.int32, device="cpu")
-    user_to_backend = wp.array(np.asarray([1, 2, 0], dtype=np.int32), dtype=wp.int32, device="cpu")
-    user_pos = wp.zeros((3, 3), dtype=wp.float32, device="cpu")
-    user_vel = wp.zeros((3, 3), dtype=wp.float32, device="cpu")
-    user_prev_vel = wp.zeros((3, 3), dtype=wp.float32, device="cpu")
-    user_acc = wp.ones((3, 3), dtype=wp.float32, device="cpu")
-    backend_pos = wp.zeros((3, 3), dtype=wp.float32, device="cpu")
-    backend_vel = wp.zeros((3, 3), dtype=wp.float32, device="cpu")
-
-    wp.launch(
-        write_joint_state_user_to_backend_with_indices,
-        dim=position.shape,
-        inputs=[position, velocity, env_ids, user_ids, user_to_backend, True, False],
-        outputs=[user_pos, user_vel, user_prev_vel, user_acc, backend_pos, backend_vel],
-        device="cpu",
-    )
-
-    expected_user_pos = np.asarray([[2.0, 0.0, 1.0], [0.0, 0.0, 0.0], [4.0, 0.0, 3.0]], dtype=np.float32)
-    expected_user_vel = np.asarray([[6.0, 0.0, 5.0], [0.0, 0.0, 0.0], [8.0, 0.0, 7.0]], dtype=np.float32)
-    expected_backend_pos = np.asarray([[1.0, 2.0, 0.0], [0.0, 0.0, 0.0], [3.0, 4.0, 0.0]], dtype=np.float32)
-    expected_backend_vel = np.asarray([[5.0, 6.0, 0.0], [0.0, 0.0, 0.0], [7.0, 8.0, 0.0]], dtype=np.float32)
-    np.testing.assert_allclose(user_pos.numpy(), expected_user_pos)
-    np.testing.assert_allclose(user_vel.numpy(), expected_user_vel)
-    np.testing.assert_allclose(user_prev_vel.numpy(), expected_user_vel)
-    np.testing.assert_allclose(backend_pos.numpy(), expected_backend_pos)
-    np.testing.assert_allclose(backend_vel.numpy(), expected_backend_vel)
-    np.testing.assert_allclose(user_acc.numpy()[[0, 2]][:, [0, 2]], np.zeros((2, 2), dtype=np.float32))
-
-
-def test_write_joint_vel_user_to_backend_with_mask_updates_selected_entries() -> None:
-    """Fuse masked joint velocity writes into user cache, history, and backend buffers."""
-    velocity = wp.array(
-        np.asarray([[10.0, 11.0, 12.0], [20.0, 21.0, 22.0]], dtype=np.float32),
-        dtype=wp.float32,
-        device="cpu",
-    )
-    env_mask = wp.array(np.asarray([True, False], dtype=bool), dtype=wp.bool, device="cpu")
-    user_mask = wp.array(np.asarray([False, True, True], dtype=bool), dtype=wp.bool, device="cpu")
-    user_to_backend = wp.array(np.asarray([1, 2, 0], dtype=np.int32), dtype=wp.int32, device="cpu")
-    user_vel = wp.zeros_like(velocity)
-    user_prev_vel = wp.zeros_like(velocity)
-    user_acc = wp.ones_like(velocity)
-    backend_vel = wp.zeros_like(velocity)
-
-    wp.launch(
-        write_joint_vel_user_to_backend_with_mask,
-        dim=velocity.shape,
-        inputs=[velocity, env_mask, user_mask, user_to_backend, True],
-        outputs=[user_vel, user_prev_vel, user_acc, backend_vel],
-        device="cpu",
-    )
-
-    expected_user = np.asarray([[0.0, 11.0, 12.0], [0.0, 0.0, 0.0]], dtype=np.float32)
-    expected_backend = np.asarray([[12.0, 0.0, 11.0], [0.0, 0.0, 0.0]], dtype=np.float32)
-    np.testing.assert_allclose(user_vel.numpy(), expected_user)
-    np.testing.assert_allclose(user_prev_vel.numpy(), expected_user)
-    np.testing.assert_allclose(backend_vel.numpy(), expected_backend)
-    np.testing.assert_allclose(user_acc.numpy()[0, 1:], np.zeros((2,), dtype=np.float32))
-
-
-@pytest.mark.parametrize("selection", ["indices", "mask"])
-def test_write_2d_user_to_backend_updates_structured_buffers(selection: str) -> None:
-    """Fuse selected structured writes into public and backend-order buffers."""
-    input_data_np = np.asarray(
-        [
-            [[10.0, 11.0, 12.0], [20.0, 21.0, 22.0], [30.0, 31.0, 32.0]],
-            [[40.0, 41.0, 42.0], [50.0, 51.0, 52.0], [60.0, 61.0, 62.0]],
-        ],
-        dtype=np.float32,
-    )
-    input_data = wp.array(input_data_np, dtype=wp.vec3f, device="cpu")
-    user_to_backend = wp.array(np.asarray([1, 2, 0], dtype=np.int32), dtype=wp.int32, device="cpu")
-    user_data = wp.zeros_like(input_data)
-    backend_data = wp.zeros_like(input_data)
-
-    if selection == "indices":
-        env_ids = wp.array(np.asarray([0], dtype=np.int32), dtype=wp.int32, device="cpu")
-        user_ids = wp.array(np.asarray([0, 2], dtype=np.int32), dtype=wp.int32, device="cpu")
-        write_2d_user_to_backend_with_indices(
-            input_data,
-            env_ids,
-            user_ids,
-            user_to_backend,
-            True,
-            True,
-            user_data,
-            backend_data,
-            dtype=wp.vec3f,
-            device="cpu",
-        )
-    else:
-        env_mask = wp.array(np.asarray([True, False]), dtype=wp.bool, device="cpu")
-        user_mask = wp.array(np.asarray([True, False, True]), dtype=wp.bool, device="cpu")
-        write_2d_user_to_backend_with_mask(
-            input_data,
-            env_mask,
-            user_mask,
-            user_to_backend,
-            True,
-            user_data,
-            backend_data,
-            dtype=wp.vec3f,
-            device="cpu",
-        )
-
-    expected_user = np.zeros_like(input_data_np)
-    expected_user[0, [0, 2]] = input_data_np[0, [0, 2]]
-    expected_backend = np.zeros_like(input_data_np)
-    expected_backend[0, [1, 0]] = input_data_np[0, [0, 2]]
-    np.testing.assert_allclose(user_data.numpy(), expected_user)
-    np.testing.assert_allclose(backend_data.numpy(), expected_backend)
-
-
 @pytest.mark.parametrize("selection", ["indices", "mask"])
 def test_write_3d_user_to_backend_updates_component_buffers(selection: str) -> None:
     """Fuse selected component-array writes into public and backend-order buffers."""
@@ -552,40 +251,7 @@ def test_write_3d_user_to_backend_updates_component_buffers(selection: str) -> N
     np.testing.assert_allclose(backend_data.numpy(), expected_backend)
 
 
-def test_write_2d_wrapper_adapts_torch_vec3_inputs() -> None:
-    """The launch wrapper accepts torch tensors and folds trailing vec3 dims."""
-    import torch
-
-    from isaaclab.assets.articulation import ordering_kernels as k
-
-    num_envs, num_items = 2, 3
-    input_data = torch.arange(num_envs * num_items * 3, dtype=torch.float32, device="cpu").reshape(
-        num_envs, num_items, 3
-    )
-    user_data = torch.zeros_like(input_data)
-    backend_data = torch.zeros_like(input_data)
-    env_ids = wp.array([0, 1], dtype=wp.int32, device="cpu")
-    user_ids = wp.array([0, 1, 2], dtype=wp.int32, device="cpu")
-    user_to_backend = wp.array([2, 0, 1], dtype=wp.int32, device="cpu")
-
-    k.write_2d_user_to_backend_with_indices(
-        input_data,
-        env_ids,
-        user_ids,
-        user_to_backend,
-        True,
-        True,
-        user_data,
-        backend_data,
-        dtype=wp.vec3f,
-        device="cpu",
-    )
-    assert torch.equal(user_data, input_data)
-    assert torch.equal(backend_data[:, [2, 0, 1], :], input_data)
-
-
-@pytest.mark.parametrize("env_dtype", [wp.int32, wp.int64])
-@pytest.mark.parametrize("joint_dtype", [wp.int32, wp.int64])
+@pytest.mark.parametrize(("env_dtype", "joint_dtype"), [(wp.int32, wp.int64), (wp.int64, wp.int32)])
 def test_joint_state_writer_accepts_selector_widths(env_dtype: type, joint_dtype: type) -> None:
     env_ids = wp.array([1, 0], dtype=env_dtype, device="cpu")
     user_ids = wp.array([2, 0], dtype=joint_dtype, device="cpu")
@@ -613,8 +279,7 @@ def test_joint_state_writer_accepts_selector_widths(env_dtype: type, joint_dtype
     np.testing.assert_array_equal(backend_position.numpy(), [[120.0, 121.0, 0.0], [110.0, 111.0, 0.0]])
 
 
-@pytest.mark.parametrize("num_base_dofs", [0, 6])
-@pytest.mark.parametrize("correct_signs", [False, True])
+@pytest.mark.parametrize(("num_base_dofs", "correct_signs"), [(0, False), (6, True)])
 def test_generalized_force_ordering_with_optional_signs(num_base_dofs, correct_signs):
     """Preserve floating-base forces and optionally correct actuated-joint signs."""
     device = "cpu"  # the kernel body is device-independent

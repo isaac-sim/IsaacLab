@@ -286,7 +286,7 @@ def test_constant_velocity(sim_ctx, device):
         prev_ang_acc_cube = pva_cube.data.ang_acc_b.torch.clone()
 
 
-@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("device", ["cuda:0"])
 def test_constant_acceleration(sim_ctx, device):
     """A constant applied force yields the solver acceleration F/m on top of free fall.
 
@@ -352,7 +352,7 @@ def test_constant_acceleration(sim_ctx, device):
 # ===========================================================================
 
 
-@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("device", [pytest.param("cpu", marks=pytest.mark.nightly), "cuda:0"])
 def test_offset_calculation(sim_ctx, device):
     """Test offset configuration argument.
 
@@ -446,7 +446,7 @@ def test_offset_calculation(sim_ctx, device):
         )
 
 
-@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("device", ["cuda:0"])
 def test_reset(sim_ctx, device):
     """Test that ``reset`` zeroes out the PVA output and previous-velocity buffers.
 
@@ -509,7 +509,8 @@ def test_reset(sim_ctx, device):
     torch.testing.assert_close(pg, expected_pg)
 
 
-@pytest.mark.parametrize("device", _DEVICES)
+# The CPU host-buffer path of the #4970 stale-data regression runs nightly.
+@pytest.mark.parametrize("device", [pytest.param("cpu", marks=pytest.mark.nightly), "cuda:0"])
 def test_no_stale_data_after_scene_reset(sim_ctx, device):
     """Test ``scene.reset(env_ids)`` does not expose stale native velocity through ``pva.data``."""
     scene_cfg = _StaleResetSceneCfg(num_envs=1, env_spacing=2.0, lazy_sensor_update=False)

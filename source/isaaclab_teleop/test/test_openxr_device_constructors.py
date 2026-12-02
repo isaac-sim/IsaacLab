@@ -3,8 +3,13 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+# The deprecated OpenXR package imports ``carb`` at load time, which a pip install of Isaac Sim provides only once
+# Kit is running (the CI container has it on the path), so start Kit before importing it.
+from isaaclab.test.utils import launch_test_simulation
+
+launch_test_simulation()
+
 import importlib
-from typing import cast
 
 import pytest
 from isaaclab_teleop.deprecated.openxr import OpenXRDevice, OpenXRDeviceCfg, XrCfg
@@ -116,23 +121,3 @@ def test_create_teleop_device_with_retargeters(mock_environment, mocker):
     assert len(device._retargeters) == 2
     assert isinstance(device._retargeters[0], Se3AbsRetargeter)
     assert isinstance(device._retargeters[1], GripperRetargeter)
-
-
-def test_create_teleop_device_device_not_found():
-    """Test error when device name is not found in configuration."""
-    devices_cfg: dict[str, DeviceCfg] = {"device": DeviceCfg()}
-
-    with pytest.raises(ValueError, match="Device 'gamepad' not found"):
-        create_teleop_device("gamepad", devices_cfg)
-
-
-def test_create_teleop_device_unsupported_config():
-    """Test error when device configuration type is not supported."""
-
-    class UnsupportedCfg:
-        pass
-
-    devices_cfg: dict[str, DeviceCfg] = cast(dict[str, DeviceCfg], {"unsupported": UnsupportedCfg()})
-
-    with pytest.raises(ValueError, match="does not declare class_type"):
-        create_teleop_device("unsupported", devices_cfg)

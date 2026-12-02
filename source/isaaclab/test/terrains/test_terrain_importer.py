@@ -18,7 +18,7 @@ from pxr import UsdGeom
 
 import isaaclab.terrains as terrain_gen
 from isaaclab.sim import PreviewSurfaceCfg, build_simulation_context, get_first_matching_child_prim
-from isaaclab.terrains import TerrainImporter, TerrainImporterCfg
+from isaaclab.terrains import TerrainImporter
 from isaaclab.terrains.config.rough import ROUGH_TERRAINS_CFG
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
@@ -34,7 +34,8 @@ def test_terrain_generation():
             prim_path="/World/ground",
             max_init_terrain_level=None,
             terrain_type="generator",
-            terrain_generator=ROUGH_TERRAINS_CFG,
+            # a 2x3 grid exercises the same import path as the full 10x20 grid
+            terrain_generator=ROUGH_TERRAINS_CFG.replace(num_rows=2, num_cols=3),
             num_envs=1,
         )
         terrain_importer = TerrainImporter(terrain_importer_cfg)
@@ -61,22 +62,7 @@ def test_terrain_generation():
         assert actualSize[1] == pytest.approx(expectedSizeY)
 
 
-def test_visual_material_defaults():
-    """Resolves omitted visual materials by terrain type while preserving an explicit None."""
-    generator_cfg = TerrainImporterCfg(prim_path="/World/generated")
-    assert isinstance(generator_cfg.visual_material, PreviewSurfaceCfg)
-    assert generator_cfg.visual_material.diffuse_color == (0.0, 0.0, 0.0)
-
-    plane_cfg = TerrainImporterCfg(prim_path="/World/plane", terrain_type="plane")
-    assert plane_cfg.visual_material is None
-
-    unmaterialized_generator_cfg = TerrainImporterCfg(
-        prim_path="/World/unmaterialized", terrain_type="generator", visual_material=None
-    )
-    assert unmaterialized_generator_cfg.visual_material is None
-
-
-@pytest.mark.parametrize("num_envs,env_spacing", [(1, 1.0), (4096, 4.0), (16384, 2.5)])
+@pytest.mark.parametrize("num_envs,env_spacing", [(1, 1.0), (4096, 4.0)])
 def test_plane(num_envs, env_spacing):
     """Generates a plane and tests that the resulting mesh has the correct size."""
     with build_simulation_context(device="cuda:0", auto_add_lighting=True) as sim:

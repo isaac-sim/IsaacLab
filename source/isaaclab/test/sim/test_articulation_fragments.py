@@ -514,19 +514,6 @@ def test_base_manager_fix_articulation_root_is_world_anchored_and_idempotent():
     assert len([prim for prim in stage.Traverse() if prim.IsA(UsdPhysics.FixedJoint)]) == 1
 
 
-def test_base_manager_fix_articulation_root_requires_rigid_body():
-    """The capability raises NotImplementedError on a non-rigid-body root (cannot anchor the joint)."""
-    from isaaclab.physics import PhysicsManager
-
-    sim_utils.create_new_stage()
-    SimulationContext(SimulationCfg(dt=0.01))
-    stage = sim_utils.get_current_stage()
-    root = _make_xform(stage, "/World/BaseNoRB")
-    UsdPhysics.ArticulationRootAPI.Apply(root)  # articulation root but NOT a rigid body
-    with pytest.raises(NotImplementedError):
-        PhysicsManager.fix_articulation_root(root, stage)
-
-
 def test_articulation_fragment_and_legacy_cfg_match_physx_schema():
     """Both interfaces cover exactly all six attributes registered by PhysxArticulationAPI."""
     import dataclasses

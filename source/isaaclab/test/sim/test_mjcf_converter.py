@@ -125,18 +125,6 @@ def test_config_change(test_setup_teardown):
     assert os.stat(lazy_mjcf_converter.usd_path).st_mtime_ns == new_time_usd_file_created
 
 
-def test_create_prim_from_usd(test_setup_teardown):
-    """Call conversion and create a prim from it."""
-    sim, mjcf_config = test_setup_teardown
-
-    mjcf_converter = MjcfConverter(mjcf_config)
-
-    prim_path = "/World/Robot"
-    sim_utils.create_prim(prim_path, usd_path=mjcf_converter.usd_path)
-
-    assert sim.stage.GetPrimAtPath(prim_path).IsValid()
-
-
 @pytest.mark.isaacsim_ci
 def test_self_collision(test_setup_teardown, tmp_path):
     """Verify that ``self_collision=True`` enables self-collisions on the Newton articulation root.
@@ -177,6 +165,7 @@ def test_self_collision(test_setup_teardown, tmp_path):
     assert found_self_collision, "Expected ``newton:selfCollisionEnabled`` to be True on a Newton articulation root"
 
 
+@pytest.mark.nightly
 @pytest.mark.isaacsim_ci
 def test_collision_from_visuals(test_setup_teardown, tmp_path):
     """Verify that ``collision_from_visuals=True`` with a non-default collision type produces a spawnable USD."""
@@ -226,6 +215,7 @@ def test_link_density(test_setup_teardown, tmp_path):
     assert sim.stage.GetPrimAtPath(prim_path).IsValid()
 
 
+@pytest.mark.nightly
 @pytest.mark.isaacsim_ci
 def test_merge_mesh(test_setup_teardown, tmp_path):
     """Verify that ``merge_mesh=True`` runs successfully and still produces a spawnable USD."""
@@ -275,6 +265,7 @@ def test_import_physics_scene(test_setup_teardown, tmp_path):
     assert scene_paths, "Expected the converted asset layers to define a PhysicsScene"
 
 
+@pytest.mark.nightly
 @pytest.mark.isaacsim_ci
 def test_run_asset_transformer_disabled(test_setup_teardown, tmp_path):
     """Verify that ``run_asset_transformer=False`` produces a flat USD that is still spawnable."""

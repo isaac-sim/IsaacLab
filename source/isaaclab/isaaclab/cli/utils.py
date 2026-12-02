@@ -40,12 +40,6 @@ def is_windows() -> bool:
     return platform.system().lower() == "windows"
 
 
-def is_arm() -> bool:
-    """Check if the architecture is ARM (likely Mac)."""
-    machine = platform.machine().lower()
-    return "aarch64" in machine or "arm64" in machine
-
-
 def is_isaac_sim_source_build(isaac_sim_path: Path = DEFAULT_ISAAC_SIM_PATH) -> bool:
     """Check whether an Isaac Sim directory is a live source build managed by Isaac Lab.
 

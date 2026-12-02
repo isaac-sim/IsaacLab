@@ -211,20 +211,14 @@ class TestEnsureIsaacRtxRenderUpdate:
         update_transforms.assert_called_once_with(provider)
         mock_sim.backend_manager.forward.assert_not_called()
 
-    def test_no_sim_is_noop(self, mock_sim_context, mock_omni_kit_app):
-        """No-op when SimulationContext.instance() returns None."""
+    def test_dedup_same_step(self, mock_sim, mock_sim_context, mock_omni_kit_app):
+        """No-op without a simulation; a second call in the same physics step is a no-op (dedup)."""
         mock_app = MagicMock()
         mock_omni_kit_app.get_app.return_value = mock_app
         mock_sim_context.instance.return_value = None
-
         rtx_utils.ensure_isaac_rtx_render_update()
-
         mock_app.update.assert_not_called()
 
-    def test_dedup_same_step(self, mock_sim, mock_sim_context, mock_omni_kit_app):
-        """Second call in the same physics step is a no-op (dedup)."""
-        mock_app = MagicMock()
-        mock_omni_kit_app.get_app.return_value = mock_app
         mock_sim_context.instance.return_value = mock_sim
 
         with (

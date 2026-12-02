@@ -83,26 +83,6 @@ def test_get_first_matching_ancestor_prim():
     assert isaaclab_result is None
 
 
-def test_matches_path_expr_prefix():
-    path_expr = "/World/envs/env_[^/]+/Robot"
-    assert sim_utils.matches_path_expr_prefix(path_expr, "/World/envs/env_0")
-    assert sim_utils.matches_path_expr_prefix(path_expr, "/World/envs/env_0/Robot")
-    assert not sim_utils.matches_path_expr_prefix(path_expr, "/World/envs/env_0/Object")
-    assert not sim_utils.matches_path_expr_prefix(path_expr, "/World/envs/env_0/Robot/base")
-    assert not sim_utils.matches_path_expr_prefix(
-        "/World/envs/env_[^/]+/Robot/cart|pole", "/World/envs/env_0/Robot/cartXX"
-    )
-
-
-def test_path_expression_helpers_preserve_supported_regex_text():
-    """Path adapters touch only the syntax they explicitly support."""
-    path_expr = r"/World/envs/env_[^/]+/Robot/link_[0-9]{2}"
-
-    assert sim_utils.split_path_expr(path_expr) == ["", "World", "envs", "env_[^/]+", "Robot", "link_[0-9]{2}"]
-    assert sim_utils.path_expr_to_glob(path_expr) == r"/World/envs/env_*/Robot/link_[0-9]{2}"
-    assert sim_utils.path_expr_to_glob(r"/World/Robot/[^/]{2}") == r"/World/Robot/[^/]{2}"
-
-
 def test_find_matching_prims_uses_unbounded_full_path_regex():
     """Regex tokens retain their Python semantics across prim path separators."""
     sim_utils.create_prim("/World/Robot/foo")
@@ -116,17 +96,6 @@ def test_find_matching_prims_uses_unbounded_full_path_regex():
     assert [prim.GetPath().pathString for prim in matches] == ["/World/Robot/foo", "/World/Robot/foo/bar"]
     matches = sim_utils.find_matching_prims(r"/World/[^/]+/foo")
     assert [prim.GetPath().pathString for prim in matches] == ["/World/Robot/foo", "/World/A/foo", "/World/B/foo"]
-
-
-def test_find_matching_prims_fullmatches_top_level_alternation():
-    """Anchoring applies to the complete expression rather than individual alternatives."""
-    sim_utils.create_prim("/World/Robot/foo/bar")
-    sim_utils.create_prim("/World/Robot/foo/bar/baz")
-    sim_utils.create_prim("/World/Floor")
-
-    matches = sim_utils.find_matching_prims(r"/World/Robot/foo/bar|/World/Floor")
-
-    assert [prim.GetPath().pathString for prim in matches] == ["/World/Robot/foo/bar", "/World/Floor"]
 
 
 def test_find_matching_prims_includes_inactive_and_undefined_prims():

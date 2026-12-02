@@ -26,9 +26,6 @@ from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, NVIDIA_NUCLEUS_DIR, retriev
 
 logger = logging.getLogger(__name__)
 
-BACKGROUNDS = ("Scene Sky", "Solid Color")
-"""Background choices: the scene's dome light, or one color."""
-
 SKY_TEXTURES = {
     "Cloudy: Abandoned Parking": f"{NVIDIA_NUCLEUS_DIR}/Assets/Skies/Cloudy/abandoned_parking_4k.hdr",
     "Cloudy: Evening Road": f"{NVIDIA_NUCLEUS_DIR}/Assets/Skies/Cloudy/evening_road_01_4k.hdr",

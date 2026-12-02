@@ -14,12 +14,15 @@ be reintroduced silently.
 
 from types import SimpleNamespace
 
+import pytest
 import torch
 
 from isaaclab_tasks.contrib.stack.config.so101.stack_joint_teleop_env_cfg import SO101CubeStackEnvCfg
 
 # Resting center-to-center distance of two stacked cubes [m], measured in sim.
 _STACK_DZ = 0.0477
+
+pytestmark = pytest.mark.pr
 
 
 def _proxy(tensor: torch.Tensor) -> SimpleNamespace:
@@ -74,19 +77,17 @@ def _success(gripper_pos: float, stacked: bool = True) -> bool:
     return bool(term.func(_make_env(gripper_pos, stacked=stacked), **term.params)[0])
 
 
-def test_success_fires_once_the_gripper_is_open_enough():
-    """A completed stack terminates without opening the jaw to the very top of its range.
-
-    1.3 rad fails under the previous 0.2 rad tolerance, which is the regression this guards.
-    """
-    assert _success(1.3)
-
-
-def test_success_does_not_fire_while_the_gripper_is_still_closing():
-    """The window still has a lower bound, so success cannot fire while the cube is held."""
-    assert not _success(1.2)
-
-
-def test_success_requires_the_documented_stack_order():
-    """Cubes out of the bottom-to-top cube_1, cube_2, cube_3 order never count as stacked."""
-    assert not _success(1.745, stacked=False)
+@pytest.mark.parametrize(
+    ("gripper_pos", "stacked", "expected"),
+    [
+        # A completed stack terminates without opening the jaw to the top of its range; 1.3 rad failed
+        # under the previous 0.2 rad tolerance, which is the regression this guards.
+        (1.3, True, True),
+        # The window still has a lower bound, so success cannot fire while the cube is held.
+        (1.2, True, False),
+        # Cubes out of the bottom-to-top cube_1, cube_2, cube_3 order never count as stacked.
+        (1.745, False, False),
+    ],
+)
+def test_success_window_and_stack_order(gripper_pos, stacked, expected):
+    assert _success(gripper_pos, stacked=stacked) is expected

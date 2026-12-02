@@ -48,7 +48,8 @@ from nerd_test_utils import (  # isort: skip
     unseen_changes,
 )
 
-pytestmark = [pytest.mark.integration, pytest.mark.kitless]
+# Full sweep: runs after merge; PRs run a representative subset.
+pytestmark = [pytest.mark.integration, pytest.mark.kitless, pytest.mark.postmerge]
 
 TASK = ANYMAL_C_FLAT
 
@@ -69,7 +70,10 @@ def _state(solver: SolverNeRD, state: newton.State) -> Frames:
     return {name: value.clone() for name, value in solver.binding.read_state(state).items()}
 
 
-@pytest.mark.parametrize("device", test_devices())
+# The CPU row repeats the CUDA run without graph capture: nightly only.
+@pytest.mark.parametrize(
+    "device", [pytest.param(d, marks=pytest.mark.nightly) if d == "cpu" else d for d in test_devices()]
+)
 def test_nerd_task(checkpoint: Path, device: str, caplog: pytest.LogCaptureFixture):
     """Run the walking task on the model, captured on CUDA, and expect the timing of the task and the model's steps."""
     captured = torch.device(device).type == "cuda"
@@ -263,7 +267,7 @@ def test_step_without_an_environment(checkpoint: Path, device: str):
 def test_refusals(checkpoint: Path, device: str, tmp_path: Path):
     """Expect a task that does not fit the model to be refused with the configuration to change."""
     # Native stepping rejects a timestep that differs from the checkpoint's model frame.
-    env_cfg = nerd_task_cfg(TASK, checkpoint, 4, device)
+    env_cfg = nerd_task_cfg(TASK, checkpoint, 4, device, compile=False)
     env_cfg.sim.dt /= 2
     with environment(TASK, env_cfg) as env:
         env.reset()
@@ -271,17 +275,17 @@ def test_refusals(checkpoint: Path, device: str, tmp_path: Path):
             env.step(_random_actions(env))
 
     # The physics of the model, with the actuator network of the task still running.
-    env_cfg = nerd_task_cfg(TASK, checkpoint, 4, device)
+    env_cfg = nerd_task_cfg(TASK, checkpoint, 4, device, compile=False)
     env_cfg.scene.robot.actuators = task_cfg(TASK, 4, device).scene.robot.actuators
     refused(TASK, env_cfg, ValueError, "ImplicitActuatorCfg")
 
     # A robot that is not where the configuration says.
-    env_cfg = nerd_task_cfg(TASK, checkpoint, 4, device, articulation="{ENV_REGEX_NS}/Arm")
+    env_cfg = nerd_task_cfg(TASK, checkpoint, 4, device, compile=False, articulation="{ENV_REGEX_NS}/Arm")
     refused(TASK, env_cfg, ValueError, r"env_cfg\.scene\.robot\.prim_path")
 
     # A sensor that reads accelerations and a robot that reads joint reaction forces. A model that predicts the
     # next state computes neither.
-    env_cfg = nerd_task_cfg(TASK, checkpoint, 4, device)
+    env_cfg = nerd_task_cfg(TASK, checkpoint, 4, device, compile=False)
     env_cfg.scene.imu = ImuCfg(prim_path="{ENV_REGEX_NS}/Robot/base")
     env_cfg.scene.robot.enable_joint_wrench = True
     refused(TASK, env_cfg, ValueError, r"body_qdd \(.*\) and body_parent_f \(")
@@ -289,12 +293,12 @@ def test_refusals(checkpoint: Path, device: str, tmp_path: Path):
     # A model that was built on the dataset and never fitted, which has no frame to step the task by.
     dataset = TrajectoryDataset(checkpoint.parent / "dataset")
     build_model(dataset, load_cfg_from_registry(TASK, "nerd_cfg_entry_point")).save(tmp_path / "unfitted.pt")
-    env_cfg = nerd_task_cfg(TASK, tmp_path / "unfitted.pt", 4, device)
+    env_cfg = nerd_task_cfg(TASK, tmp_path / "unfitted.pt", 4, device, compile=False)
     refused(TASK, env_cfg, ValueError, "no frame duration.*Fit its normalization")
 
     # A task drives the joints and the actuators of a robot, so a model of another kind of system is refused, and
     # that before a solver is built on it, which the system of this model does not allow.
-    env_cfg = nerd_task_cfg(TASK, save_point_model(tmp_path / "point.pt"), 4, device)
+    env_cfg = nerd_task_cfg(TASK, save_point_model(tmp_path / "point.pt"), 4, device, compile=False)
     refused(TASK, env_cfg, TypeError, "is a SystemPoint, and an Isaac Lab task runs on models of articulated")
 
 

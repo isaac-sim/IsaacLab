@@ -9,8 +9,11 @@ import ast
 import tomllib
 from pathlib import Path
 
+import pytest
 from packaging.requirements import Requirement
 from rendering_cases import KIT_RENDERING_CASES, KITLESS_RENDERING_CASES
+
+pytestmark = pytest.mark.pr
 
 _SUITE = Path(__file__).parent
 _SOURCE = _SUITE.parents[2]
@@ -26,12 +29,6 @@ def test_rendering_is_downstream_and_task_independent() -> None:
         for extra in runtime.get("optional-dependencies", {}).values():
             dependencies.extend(extra)
         assert project["project"]["name"] not in {Requirement(dep).name for dep in dependencies}
-    for obsolete in (
-        "isaaclab_tasks/test/rendering_test_utils.py",
-        "isaaclab_visualizers/test/visualizer_integration_utils.py",
-        "isaaclab_visualizers/test/visualizer_golden_utils.py",
-    ):
-        assert not (_SOURCE / obsolete).exists(), obsolete
     for file in _SUITE.glob("*.py"):
         for node in ast.walk(ast.parse(file.read_text())):
             imports = [alias.name for alias in node.names] if isinstance(node, ast.Import) else []
@@ -64,6 +61,12 @@ def test_case_and_golden_inventory() -> None:
         for stage, case in KITLESS_RENDERING_CASES
         if (case.physics, case.renderer, case.scene) == ("newton", "newton_warp", "rendering_scene")
     }
+    # The synthetic Newton Warp scene gates PRs from its own function.
+    pr_case = (
+        f"{suite}/test_rendering_kitless_newton_newton_warp.py::test_rendering%s"
+        "[legacy-rendering_scene-newton-newton_warp]"
+    )
+    nodes = (nodes - {pr_case % ""}) | {pr_case % "_pr"}
     for subset in subsets.values():
         for node in subset:
             assert (_SOURCE.parent / node.split("::")[0]).is_file(), node

@@ -517,11 +517,6 @@ class TeleopSessionLifecycle:
         return self._last_step_result
 
     @property
-    def has_control_channel(self) -> bool:
-        """Whether a message-channel-based control pipeline is configured."""
-        return self._message_processor is not None
-
-    @property
     def last_control_events(self) -> ControlEvents:
         """Control events from the most recent :meth:`step`.
 

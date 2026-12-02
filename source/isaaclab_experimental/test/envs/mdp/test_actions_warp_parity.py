@@ -102,43 +102,31 @@ def assert_close(actual, expected, atol=ATOL, rtol=RTOL):
 class TestJointActions:
     """Test JointAction subclasses: process, apply, reset."""
 
-    def test_joint_effort_process_apply(self, env, asset, actions_wp):
-        cfg = JointEffortActionCfg(asset_name="robot", joint_names=[".*"], scale=2.5)
-        term = JointEffortAction(cfg, env)
-
-        term.process_actions(actions_wp, action_offset=0)
-        term.apply_actions()
-
-        # Processed = raw * scale(2.5) + offset(0.0), and that buffer is what reaches the asset
-        assert_close(term.processed_actions, wp.to_torch(actions_wp) * 2.5)
-        assert asset.last_effort_target is term.processed_actions
-
-    def test_position_scale_and_offset(self, env, asset, art_data, actions_wp):
-        """scale=2, use_default_offset=True -> processed == raw * 2 + defaults[0], applied as the target.
+    @pytest.mark.parametrize(
+        "cfg_cls, term_cls, use_default_offset, target_attr",
+        [
+            (JointPositionActionCfg, JointPositionAction, True, "last_pos_target"),
+            (JointEffortActionCfg, JointEffortAction, False, "last_effort_target"),
+        ],
+        ids=["position", "effort"],
+    )
+    def test_position_scale_and_offset(
+        self, env, asset, art_data, actions_wp, cfg_cls, term_cls, use_default_offset, target_attr
+    ):
+        """processed == raw * scale (+ defaults[0] with use_default_offset), applied as the target.
 
         Same affine formula as the stable ``JointAction.process_actions``."""
-        cfg = JointPositionActionCfg(asset_name="robot", joint_names=[".*"], scale=2.0, use_default_offset=True)
-        term = JointPositionAction(cfg, env)
+        extra = {"use_default_offset": True} if use_default_offset else {}
+        cfg = cfg_cls(asset_name="robot", joint_names=[".*"], scale=2.0, **extra)
+        term = term_cls(cfg, env)
         term.process_actions(actions_wp, action_offset=0)
         term.apply_actions()
 
-        raw = wp.to_torch(actions_wp)
-        defaults = art_data.default_joint_pos.torch[0]
-        expected = raw * 2.0 + defaults.unsqueeze(0)
+        expected = wp.to_torch(actions_wp) * 2.0
+        if use_default_offset:
+            expected = expected + art_data.default_joint_pos.torch[0].unsqueeze(0)
         assert_close(term.processed_actions, expected)
-        assert asset.last_pos_target is term.processed_actions
-
-    def test_joint_action_reset(self, env, asset, actions_wp):
-        cfg = JointEffortActionCfg(asset_name="robot", joint_names=[".*"])
-        term = JointEffortAction(cfg, env)
-
-        # Process some actions
-        term.process_actions(actions_wp, action_offset=0)
-        assert wp.to_torch(term.raw_actions).abs().sum() > 0
-
-        # Reset all
-        term.reset(env_mask=None)
-        assert_close(term.raw_actions, wp.zeros_like(term.raw_actions))
+        assert getattr(asset, target_attr) is term.processed_actions
 
     def test_joint_action_reset_masked(self, env, asset, actions_wp):
         cfg = JointEffortActionCfg(asset_name="robot", joint_names=[".*"])
@@ -157,3 +145,7 @@ class TestJointActions:
         assert_close(raw_after[: NUM_ENVS // 2], torch.zeros(NUM_ENVS // 2, NUM_JOINTS, device=DEVICE))
         # Second half unchanged
         assert_close(raw_after[NUM_ENVS // 2 :], raw_before[NUM_ENVS // 2 :])
+
+        # Reset all (env_mask=None)
+        term.reset(env_mask=None)
+        assert_close(term.raw_actions, wp.zeros_like(term.raw_actions))

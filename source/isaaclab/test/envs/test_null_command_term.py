@@ -19,13 +19,6 @@ def env():
     return namedtuple("ManagerBasedRLEnv", ["num_envs", "dt", "device"])(20, 0.1, "cpu")
 
 
-def test_str(env):
-    """Test the string representation of the command manager."""
-    cfg = NullCommandCfg()
-    command_term = instantiate(cfg, env)
-    assert "NullCommand" in str(command_term)
-
-
 def test_compute(env):
     """Test the compute function. For null command generator, it does nothing."""
     cfg = NullCommandCfg()

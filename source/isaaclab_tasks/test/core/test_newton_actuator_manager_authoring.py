@@ -11,18 +11,15 @@ authoring path we override the scene's robot actuators with a single
 explicit ``DCMotorCfg`` group covering all joints.
 """
 
-from isaaclab.test.utils import launch_test_simulation
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 
-launch_test_simulation()
+from isaaclab.actuators import DCMotorCfg
+from isaaclab.app import launch_simulation
+from isaaclab.envs import ManagerBasedRLEnv
+from isaaclab.sim import SimulationCfg
 
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg  # noqa: E402
-
-from isaaclab.actuators import DCMotorCfg  # noqa: E402
-from isaaclab.envs import ManagerBasedRLEnv  # noqa: E402
-from isaaclab.sim import SimulationCfg  # noqa: E402
-
-import isaaclab_tasks  # noqa: F401, E402
-from isaaclab_tasks.core.velocity.config.g1.flat_env_cfg import G1FlatEnvCfg  # noqa: E402
+import isaaclab_tasks  # noqa: F401
+from isaaclab_tasks.core.velocity.config.g1.flat_env_cfg import G1FlatEnvCfg
 
 _NEWTON_CFG = NewtonCfg(
     solver_cfg=MJWarpSolverCfg(
@@ -58,13 +55,15 @@ def test_newton_actuators_present_for_g1_manager_env():
             damping=5.0,
         ),
     }
-    env = ManagerBasedRLEnv(cfg=env_cfg)
-    try:
-        stage = env.unwrapped.sim.stage
-        actuator_prim_count = sum(1 for prim in stage.Traverse() if prim.GetTypeName() == "NewtonActuator")
-        assert actuator_prim_count > 0, "Expected authored NewtonActuator prims in the manager-based scene."
-        assert len(env.unwrapped.sim.backend_manager.backend.model.actuators) > 0, (
-            "Expected Newton model actuators to be non-empty."
-        )
-    finally:
-        env.close()
+    # Newton physics launches without Kit
+    with launch_simulation(env_cfg, {"headless": True}):
+        env = ManagerBasedRLEnv(cfg=env_cfg)
+        try:
+            stage = env.unwrapped.sim.stage
+            actuator_prim_count = sum(1 for prim in stage.Traverse() if prim.GetTypeName() == "NewtonActuator")
+            assert actuator_prim_count > 0, "Expected authored NewtonActuator prims in the manager-based scene."
+            assert len(env.unwrapped.sim.backend_manager.backend.model.actuators) > 0, (
+                "Expected Newton model actuators to be non-empty."
+            )
+        finally:
+            env.close()

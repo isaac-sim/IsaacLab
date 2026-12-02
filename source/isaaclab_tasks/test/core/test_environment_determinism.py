@@ -3,182 +3,44 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+"""Run-to-run determinism of Isaac Sim PhysX environments.
+
+The Newton determinism checks are kitless and live in ``test_environments_pr_smoke.py``.
+"""
+
 from isaaclab.test.utils import launch_test_simulation
 
 launch_test_simulation()
 
-import gymnasium as gym
 import pytest
-import torch
-from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
-from isaaclab_ov.physics import OvPhysxCfg
 
-import isaaclab.sim as sim_utils
+from isaaclab.app.settings_manager import get_settings_manager
 
 import isaaclab_tasks  # noqa: F401
-from isaaclab_tasks.utils.hydra import resolve_presets
-from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry, parse_env_cfg
+
+# Local imports should be imported last
+from env_test_utils import assert_deterministic  # isort: skip
+
+# The CPU pipeline runs the same code paths more slowly; it only runs nightly.
+_DEVICES = ["cuda", pytest.param("cpu", marks=pytest.mark.nightly)]
 
 
 @pytest.fixture(scope="module", autouse=True)
-def setup_environment():
-    # this flag is necessary to prevent a bug where the simulation gets stuck randomly when running the
-    # test on many environments.
-    from isaaclab.app.settings_manager import get_settings_manager
-
+def disable_ujitso_cooking():
+    # Prevents the simulation from randomly getting stuck when many environments run in one process.
     get_settings_manager().set("/physics/cooking/ujitsoCollisionCooking", False)
 
 
-@pytest.mark.parametrize("device", ["cuda", "cpu"])
+@pytest.mark.parametrize("device", _DEVICES)
 def test_manipulation_env_determinism(device):
     """Check deterministic Isaac Sim PhysX environment creation for manipulation."""
-    _test_environment_determinism("IsaacContrib-Lift-Cube-Franka", device, physics_preset_name="isaacsim_physx")
+    # Longer than the locomotion row: contact between the arm and the cube, where nondeterminism shows, takes a while
+    # to occur under random actions.
+    assert_deterministic("IsaacContrib-Lift-Cube-Franka", device, num_steps=50, physics_preset_name="isaacsim_physx")
 
 
 # Rough terrain is a superset of the flat plane (same robot and MDP plus terrain generator and height scanner).
-@pytest.mark.parametrize("task_name", ["Isaac-Velocity-Rough-AnymalD"])
-@pytest.mark.parametrize("device", ["cuda", "cpu"])
-def test_locomotion_env_determinism(task_name, device):
+@pytest.mark.parametrize("device", _DEVICES)
+def test_locomotion_env_determinism(device):
     """Check deterministic Isaac Sim PhysX environment creation for locomotion."""
-    _test_environment_determinism(task_name, device, physics_preset_name="isaacsim_physx")
-
-
-def test_newton_cartpole_env_determinism():
-    """Check deterministic stepping for a Newton environment."""
-    # One small CUDA-only case at a quarter of the default steps bounds Newton kernel compilation and test runtime.
-    _test_environment_determinism(
-        "Isaac-Cartpole",
-        "cuda",
-        num_steps=25,
-        physics_preset_name="newton_mjwarp",
-        deterministic_mode="run_to_run",
-    )
-
-
-def test_newton_cartpole_camera_env_determinism():
-    """Check deterministic stepping for the camera env behind ``--deterministic``.
-
-    Goes through :attr:`~isaaclab.physics.PhysicsCfg.deterministic`, the request that flag sets, so
-    this covers Newton's translation of it as well as the resulting stepping. ``Isaac-Cartpole-Camera``
-    is the task the flag was reported broken on, and it exercises the renderer feeding observations.
-    """
-    _test_environment_determinism(
-        "Isaac-Cartpole-Camera",
-        "cuda",
-        num_steps=25,
-        physics_preset_name="newton_mjwarp",
-        deterministic=True,
-    )
-
-
-def _test_environment_determinism(
-    task_name: str,
-    device: str,
-    *,
-    num_steps: int = 100,
-    physics_preset_name: str | None = None,
-    deterministic_mode: str | None = None,
-    deterministic: bool = False,
-):
-    """Check deterministic environment creation."""
-    # fix number of steps
-    num_envs = 2
-    # call function to create and step the environment
-    obs_1, rew_1 = _obtain_transition_tuples(
-        task_name,
-        num_envs,
-        device,
-        num_steps,
-        physics_preset_name=physics_preset_name,
-        deterministic_mode=deterministic_mode,
-        deterministic=deterministic,
-    )
-    obs_2, rew_2 = _obtain_transition_tuples(
-        task_name,
-        num_envs,
-        device,
-        num_steps,
-        physics_preset_name=physics_preset_name,
-        deterministic_mode=deterministic_mode,
-        deterministic=deterministic,
-    )
-
-    # check everything is as expected
-    # -- rewards should be the same
-    torch.testing.assert_close(rew_1, rew_2)
-    # -- observations should be the same
-    for key in obs_1.keys():
-        torch.testing.assert_close(obs_1[key], obs_2[key])
-
-
-def _obtain_transition_tuples(
-    task_name: str,
-    num_envs: int,
-    device: str,
-    num_steps: int,
-    *,
-    physics_preset_name: str | None = None,
-    deterministic_mode: str | None = None,
-    deterministic: bool = False,
-) -> tuple[dict, torch.Tensor]:
-    """Run random actions and obtain transition tuples after fixed number of steps."""
-    # create a new stage
-    sim_utils.create_new_stage()
-    try:
-        # parse configuration
-        if physics_preset_name is None:
-            env_cfg = parse_env_cfg(task_name, device=device, num_envs=num_envs)
-        else:
-            env_cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
-            # Contrib lift has a direct OvPhysX config; retain its tuning in this Kit determinism fixture.
-            if physics_preset_name == "isaacsim_physx" and isinstance(env_cfg.sim.physics, OvPhysxCfg):
-                env_cfg.sim.physics = PhysxCfg(
-                    **{
-                        name: value
-                        for name, value in vars(env_cfg.sim.physics).items()
-                        if name != "class_type" and name in PhysxCfg.__dataclass_fields__ and value is not None
-                    }
-                )
-            env_cfg = resolve_presets(env_cfg, selected=(physics_preset_name,))
-            env_cfg.sim.device = device
-            env_cfg.scene.num_envs = num_envs
-        if deterministic_mode is not None:
-            assert isinstance(env_cfg.sim.physics, NewtonCfg)
-            env_cfg.sim.physics.deterministic_mode = deterministic_mode
-            if isinstance(env_cfg.sim.physics.solver_cfg, MJWarpSolverCfg):
-                # MJWarp's internal tactile sensor kernel mixes atomic reduction families, which Warp's
-                # deterministic code generation does not support. Isaac Lab sensors do not use this data.
-                env_cfg.sim.physics.solver_cfg.disable_sensors = True
-        if deterministic:
-            # The backend-agnostic request; NewtonManager derives the mode and the MJWarp prerequisite.
-            env_cfg.sim.physics.deterministic = True
-        # set seed
-        env_cfg.seed = 42
-        # create environment
-        env = gym.make(task_name, cfg=env_cfg)
-    except Exception as e:
-        if "env" in locals() and hasattr(env, "_is_closed"):
-            env.close()
-        else:
-            if hasattr(e, "obj") and hasattr(e.obj, "_is_closed"):
-                e.obj.close()
-        pytest.fail(f"Failed to set-up the environment for task {task_name}. Error: {e}")
-
-    # disable control on stop
-    env.unwrapped.sim._app_control_on_stop_handle = None  # type: ignore
-
-    # reset environment
-    obs, _ = env.reset()
-    # simulate environment for fixed steps
-    with torch.inference_mode():
-        for _ in range(num_steps):
-            # sample actions from -1 to 1
-            actions = 2 * torch.rand(env.action_space.shape, device=env.unwrapped.device) - 1
-            # apply actions and get initial observation
-            obs, rewards = env.step(actions)[:2]
-
-    # close the environment
-    env.close()
-
-    return obs, rewards
+    assert_deterministic("Isaac-Velocity-Rough-AnymalD", device, num_steps=25, physics_preset_name="isaacsim_physx")

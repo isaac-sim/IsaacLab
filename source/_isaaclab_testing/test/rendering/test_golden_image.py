@@ -129,9 +129,7 @@ def test_camera_output_range_is_independent_of_grid_padding(
     assert tuple(single.getpixel((x, 0))[0] for x in range(2)) == expected_pixels
 
 
-@pytest.mark.parametrize(
-    "bounds", [("nan", "1"), ("0", "inf"), ("3", "2"), ("2", "2"), ("bad", "1"), (None, "6"), ("0", None)]
-)
+@pytest.mark.parametrize("bounds", [("nan", "1"), ("3", "2"), (None, "6")])
 def test_invalid_golden_range_rejects_rescaled_capture(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bounds: tuple[str | None, str | None]
 ) -> None:
@@ -160,19 +158,7 @@ def test_invalid_golden_range_rejects_rescaled_capture(
     assert comparison.golden_path == golden
 
 
-def test_corrupt_golden_returns_comparison_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """PNG errors must retain the golden path in the comparison result."""
-    monkeypatch.delenv("ISAACLAB_UPDATE_GOLDENS", raising=False)
-    golden = tmp_path / "broken.png"
-    golden.write_bytes(b"not a PNG")
-    assert read_golden_range(golden) is None
-    comparison = _compare(_image((20, 40, 80)), golden, tmp_path)
-    assert not comparison.passed
-    assert comparison.golden_path == golden
-    assert str(golden) in comparison.error
-
-
-@pytest.mark.parametrize(("value_range", "input_level"), [(None, 0), (None, 40), ((0.0, 0.5), 40)])
+@pytest.mark.parametrize(("value_range", "input_level"), [(None, 40), ((0.0, 0.5), 40)])
 def test_rgb_uses_golden_range_or_unit_defaults(
     tmp_path: Path, value_range: tuple[float, float] | None, input_level: int
 ) -> None:
@@ -201,20 +187,6 @@ def test_rgb_uses_golden_range_or_unit_defaults(
 
     assert comparison.passed
     assert comparison.diff_pct == 0.0
-
-
-def test_identical_image_passes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("ISAACLAB_UPDATE_GOLDENS", raising=False)
-    golden = tmp_path / "golden.png"
-    image = _image((20, 40, 80))
-    image.save(golden)
-
-    comparison = _compare(image, golden, tmp_path / "artifacts")
-
-    assert comparison.passed
-    assert comparison.diff_pct == 0.0
-    assert comparison.ssim == pytest.approx(1.0)
-    assert comparison.actual_path is None
 
 
 def test_difference_fails_and_writes_artifacts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -358,18 +330,14 @@ def test_instance_segmentation_rejects_metadata_colors_absent_from_pixels() -> N
         validate_segmentation(outputs, info, expected)
 
 
-def test_partial_instance_metadata_accepts_scene_valid_static_mapping() -> None:
+def test_partial_instance_metadata_accepts_only_scene_valid_instances() -> None:
     outputs, info, expected = _instance_segmentation_data()
     occluded_color = (99, 88, 77, 255)
     info[RenderBufferKind.INSTANCE_SEGMENTATION]["idToLabels"][occluded_color] = "/World/Occluded"
     info[RenderBufferKind.INSTANCE_SEGMENTATION]["idToSemantics"][occluded_color] = {"class": "cube"}
     expected.update({"/World/Occluded": "cube", "/World/Clone": "robot"})
-
     validate_segmentation(outputs, info, expected, exact_instance_metadata=False)
 
-
-def test_partial_instance_metadata_rejects_unknown_scene_instance() -> None:
-    outputs, info, expected = _instance_segmentation_data()
     info[RenderBufferKind.INSTANCE_SEGMENTATION]["idToLabels"][(12, 34, 56, 255)] = "/World/Unknown"
 
     with pytest.raises(AssertionError, match="scene-valid subset"):

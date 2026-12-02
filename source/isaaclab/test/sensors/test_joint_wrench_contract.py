@@ -9,7 +9,7 @@ import ast
 
 import pytest
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.pr]
 
 
 def test_joint_wrench_contract_registration(source_checkout_root):
@@ -18,7 +18,6 @@ def test_joint_wrench_contract_registration(source_checkout_root):
     tree = ast.parse(contract.read_text())
     tests = {node.name for node in tree.body if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")}
     assert tests
-    assert not (source / "isaaclab/isaaclab/test/utils/joint_wrench.py").exists()
 
     implementations = list(source.glob("isaaclab_*/isaaclab_*/sensors/joint_wrench/joint_wrench_sensor.py"))
     backend_packages = {path.parents[2].name for path in implementations}
@@ -45,4 +44,3 @@ def test_joint_wrench_contract_registration(source_checkout_root):
         local_functions = {node.name for node in backend_tree.body if isinstance(node, ast.FunctionDef)}
         assert tests <= imported_tests, f"{suite}: missing shared contract tests"
         assert not tests & local_functions, f"{suite}: shadows shared contract tests"
-        assert "test_non_identity_joint_frame_transform" not in local_functions

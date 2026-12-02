@@ -279,23 +279,6 @@ def record_joint_names(output: wp.array | None, descriptor: GenericObservationIO
     descriptor.joint_names = [asset.joint_names[i] for i in joint_ids]
 
 
-def record_body_names(output: wp.array | None, descriptor: GenericObservationIODescriptor, **kwargs) -> None:
-    """Record the body names selected by ``asset_cfg.body_ids``.
-
-    Expects the ``asset_cfg`` keyword argument to be set.
-
-    Args:
-        output: Ignored — kept for hook signature compatibility.
-        descriptor: The descriptor to record the body names to.
-        **kwargs: Additional keyword arguments.
-    """
-    asset: Articulation = kwargs["env"].scene[kwargs["asset_cfg"].name]
-    body_ids = kwargs["asset_cfg"].body_ids
-    if body_ids == slice(None, None, None):
-        body_ids = list(range(len(asset.body_names)))
-    descriptor.body_names = [asset.body_names[i] for i in body_ids]
-
-
 def record_joint_pos_offsets(output: wp.array | None, descriptor: GenericObservationIODescriptor, **kwargs):
     """Record the default joint-position offsets (first env instance).
 

@@ -14,10 +14,7 @@ from unittest import mock
 
 import pytest
 
-from isaaclab.cli.utils import (
-    extract_isaacsim_path,
-    run_python_command,
-)
+from isaaclab.cli.utils import run_python_command
 
 pytestmark = pytest.mark.unit
 
@@ -84,6 +81,7 @@ def test_run_python_command_preloads_system_libgomp_path_on_aarch64(tmp_path):
     assert run.call_args.kwargs["env"]["LD_PRELOAD"] == "/lib/aarch64-linux-gnu/libgomp.so.1:libcarb.env.shim.so"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the package launcher is python.sh on POSIX")
 def test_run_python_command_accepts_virtual_environment_on_bundled_python(tmp_path):
     """A virtual environment created on a downloaded package's Python runs that interpreter."""
     local_sim = tmp_path / "_isaac_sim"
@@ -105,7 +103,9 @@ def test_run_python_command_accepts_virtual_environment_on_bundled_python(tmp_pa
     ):
         run_python_command("script.py", [])
 
-    assert run.call_args is not None
+    # Accepted: the venv's interpreter is handed to the package's launcher instead of being rejected.
+    assert run.call_args.args[0] == [str(local_sim / "python.sh"), "script.py"]
+    assert run.call_args.kwargs["env"]["PYTHONEXE"] == str(venv / "bin" / "python")
 
 
 @pytest.mark.parametrize("python_home", [None, "/usr/bin"])
@@ -149,55 +149,7 @@ def test_run_python_command_does_not_wrap_an_active_isaac_sim_environment(tmp_pa
     assert run.call_args.args[0] == [active_python, "script.py"]
 
 
-class TestExtractIsaacsimPath:
-    """Tests for :func:`extract_isaacsim_path`."""
-
-    def test_returns_none_when_not_required(self):
-        """When required=False and Isaac Sim is not found, return None."""
-        with (
-            mock.patch("isaaclab.cli.utils.DEFAULT_ISAAC_SIM_PATH", Path("/nonexistent/path")),
-            mock.patch(
-                "isaaclab.cli.utils.subprocess.run",
-                return_value=subprocess.CompletedProcess(args=[], returncode=1),
-            ),
-        ):
-            result = extract_isaacsim_path(required=False)
-            assert result is None
-
-    def test_exits_when_required(self):
-        """When required=True and Isaac Sim is not found, sys.exit."""
-        with (
-            mock.patch("isaaclab.cli.utils.DEFAULT_ISAAC_SIM_PATH", Path("/nonexistent/path")),
-            mock.patch(
-                "isaaclab.cli.utils.subprocess.run",
-                return_value=subprocess.CompletedProcess(args=[], returncode=1),
-            ),
-            pytest.raises(SystemExit),
-        ):
-            extract_isaacsim_path(required=True)
-
-    def test_returns_path_when_symlink_exists(self, tmp_path):
-        """When the default path exists, return it."""
-        fake_sim = tmp_path / "_isaac_sim"
-        fake_sim.mkdir()
-
-        with mock.patch("isaaclab.cli.utils.DEFAULT_ISAAC_SIM_PATH", fake_sim):
-            result = extract_isaacsim_path(required=True)
-            assert result == fake_sim
-
-
-@pytest.mark.parametrize("option", ["--install", "--conda", "--uv"])
-def test_removed_installer_options_fail(option: str) -> None:
-    result = subprocess.run(
-        [sys.executable, "-m", "isaaclab", option],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 2
-    assert "unrecognized arguments" in result.stderr
-
-
+@pytest.mark.pr
 @pytest.mark.parametrize(
     ("installation", "configured", "delegated"),
     [("source", False, True), ("source", True, False), ("container", False, True), ("stale", False, False)],

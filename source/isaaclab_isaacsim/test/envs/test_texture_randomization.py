@@ -172,7 +172,6 @@ def test_texture_randomization(device):
             for material in color_term.material_prims:
                 color = material.GetChild("Shader").GetAttribute("inputs:diffuse_color_constant").Get()
                 assert tuple(color) == pytest.approx((0.25, 0.5, 0.75))
-            env.step(torch.zeros_like(env.action_manager.action))
         finally:
             env.close()
     finally:

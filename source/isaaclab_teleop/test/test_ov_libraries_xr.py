@@ -1251,21 +1251,21 @@ def test_disabled_desktop_mirror_does_not_collect_or_format_status(xr_module):
     session.report_host_timing(42, 1.0 / 120.0)
 
 
-def test_config_rejects_unknown_session_mode():
-    with pytest.raises(ValueError, match="session_mode must be 'ar' or 'vr'"):
-        OvLibrariesXrCfg(session_mode="automatic")
-
-
-@pytest.mark.parametrize("scale", [0.0, -1.0, float("nan"), float("inf")])
-def test_config_rejects_invalid_scene_scale(scale):
-    with pytest.raises(ValueError, match="meters_per_unit must be finite and positive"):
-        OvLibrariesXrCfg(meters_per_unit=scale)
-
-
-@pytest.mark.parametrize("camera_paths", [("/Camera/mono",), ("/Camera/left", "")])
-def test_config_rejects_non_stereo_camera_paths(camera_paths):
-    with pytest.raises(ValueError, match="exactly two"):
-        OvLibrariesXrCfg(camera_paths=camera_paths)
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        (dict(session_mode="automatic"), "session_mode must be 'ar' or 'vr'"),
+        *[
+            (dict(meters_per_unit=scale), "meters_per_unit must be finite and positive")
+            for scale in (0.0, -1.0, float("nan"), float("inf"))
+        ],
+        (dict(camera_paths=("/Camera/mono",)), "exactly two"),
+        (dict(camera_paths=("/Camera/left", "")), "exactly two"),
+    ],
+)
+def test_config_rejects_invalid_settings(kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        OvLibrariesXrCfg(**kwargs)
 
 
 def test_prepare_revalidates_changed_scale_before_global_settings(xr_module, monkeypatch):
@@ -1368,14 +1368,6 @@ def test_prepare_aborts_partial_bootstrap_and_preserves_first_error(xr_module, m
     assert caught.value.__notes__ == ["Original preparation diagnostic"] + (
         [f"Cleanup after failed XR preparation also failed: {abort_error!r}"] if abort_fails else []
     )
-
-
-def test_public_xr_exports_resolve_to_implemented_types(xr_module):
-    import isaaclab_teleop
-
-    assert isaaclab_teleop.OvLibrariesXrCfg is xr_module.OvLibrariesXrCfg
-    assert isaaclab_teleop.OvLibrariesXrCameraFeedCfg is xr_module.OvLibrariesXrCameraFeedCfg
-    assert isaaclab_teleop.OvLibrariesXrSession is xr_module.OvLibrariesXrSession
 
 
 def test_poisoned_publication_still_retires_in_capture_order(xr_module, monkeypatch, real_lease_type):

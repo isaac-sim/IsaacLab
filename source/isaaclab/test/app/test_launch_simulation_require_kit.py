@@ -43,10 +43,12 @@ def kit_branch_taken(monkeypatch: pytest.MonkeyPatch):
         def __init__(self, launcher_args):
             taken.append(True)
 
-    monkeypatch.setattr(physx_app, "KitLauncher", FakeKitLauncher)
+    # Set the lazily exported name directly so the real launcher (and Isaac Sim) is never imported.
+    monkeypatch.setitem(vars(physx_app), "KitLauncher", FakeKitLauncher)
     return taken
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize(
     "launcher_args",
     [{"require_kit": True}, argparse.Namespace(require_kit=True), {"visualizer": ["kit"], "require_kit": False}],
@@ -59,6 +61,7 @@ def test_require_kit_is_additive(kit_branch_taken, launcher_args):
     assert kit_branch_taken == [True]
 
 
+@pytest.mark.pr
 def test_kit_rejects_ovrtx_before_loading_runtime(monkeypatch: pytest.MonkeyPatch):
     class CustomPhysxCfg(sim_launcher.PhysxCfg):
         pass
@@ -67,7 +70,7 @@ def test_kit_rejects_ovrtx_before_loading_runtime(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setitem(
         sys.modules, "ovrtx", types.SimpleNamespace(register_schema_paths=lambda: calls.append("register"))
     )
-    monkeypatch.setattr(physx_app, "KitLauncher", lambda _: pytest.fail("Invalid runtime reached Kit launch"))
+    monkeypatch.setitem(vars(physx_app), "KitLauncher", lambda _: pytest.fail("Invalid runtime reached Kit launch"))
 
     for cfg, launcher_args in (
         (types.SimpleNamespace(physics=PhysicsCfg(), renderer=sim_launcher.OVRTXRendererCfg()), {"require_kit": True}),
@@ -164,6 +167,7 @@ def test_kit_run_drops_the_implicit_ovrtx_viewer_camera(monkeypatch: pytest.Monk
     assert not [node for node in configs if isinstance(node, sim_launcher.OVRTXRendererCfg)]
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize(("outcome", "exit_code"), [("ok", 0), ("interrupt", 130), ("error", 1)])
 def test_config_named_launcher_starts_and_closes(monkeypatch: pytest.MonkeyPatch, outcome, exit_code):
     """A config-selected launcher closes on success, interruption or failure with the matching exit status."""
@@ -257,23 +261,21 @@ def test_launching_kit_warns_with_the_reason_it_is_needed(kit_branch_taken):
     assert kit_branch_taken == [True]
 
 
-@pytest.mark.parametrize("launcher_args", [{"livestream": 1}, {"xr": True}], ids=["livestream", "xr"])
-def test_livestream_and_xr_launch_kit_without_the_deprecation_warning(kit_branch_taken, launcher_args):
+@pytest.mark.parametrize(
+    "launcher_args, env",
+    [({"livestream": 1}, {}), ({"xr": True}, {}), ({}, {"XR": "1"})],
+    ids=["livestream", "xr", "xr-env"],
+)
+def test_livestream_and_xr_launch_kit_without_the_deprecation_warning(
+    kit_branch_taken, monkeypatch, launcher_args, env
+):
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
     with warnings.catch_warnings():
         warnings.filterwarnings("error", message="Running on Isaac Sim")
         with launch_simulation(
             SimulationCfg(physics=PhysicsCfg(), device="cpu"), {"require_kit": True, **launcher_args}
         ):
-            pass
-
-    assert kit_branch_taken == [True]
-
-
-def test_the_xr_environment_variable_launches_kit_without_the_deprecation_warning(kit_branch_taken, monkeypatch):
-    monkeypatch.setenv("XR", "1")
-    with warnings.catch_warnings():
-        warnings.filterwarnings("error", message="Running on Isaac Sim")
-        with launch_simulation(SimulationCfg(physics=PhysicsCfg(), device="cpu"), {"require_kit": True}):
             pass
 
     assert kit_branch_taken == [True]

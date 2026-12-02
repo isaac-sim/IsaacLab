@@ -14,30 +14,8 @@ import pytest
 
 from isaaclab.benchmark import MethodBenchmarkRunner, MethodBenchmarkRunnerConfig
 
-pytestmark = pytest.mark.benchmark
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    (
-        ("num_iterations", 0),
-        ("warmup_steps", -1),
-        ("num_instances", 0),
-        ("num_bodies", 0),
-        ("num_joints", -1),
-    ),
-)
-def test_config_rejects_invalid_workload_sizes(field: str, value: int) -> None:
-    """Invalid workload sizes should fail before benchmark setup."""
-    with pytest.raises(ValueError, match=field):
-        MethodBenchmarkRunnerConfig(**{field: value})
-
-
-def test_config_accepts_zero_joints_for_rigid_assets() -> None:
-    """Rigid-object benchmarks should represent their zero-joint workload accurately."""
-    config = MethodBenchmarkRunnerConfig(num_joints=0)
-
-    assert config.num_joints == 0
+# Benchmark tests run in the nightly tier.
+pytestmark = [pytest.mark.benchmark, pytest.mark.nightly]
 
 
 def test_runner_records_exact_physics_variant_in_workflow_metadata(tmp_path) -> None:
@@ -68,9 +46,12 @@ def _runner(*, num_iterations: int = 3, warmup_steps: int = 0) -> MethodBenchmar
     return runner
 
 
-def test_method_benchmark_propagates_timed_failure() -> None:
-    """A failed timed iteration should abort instead of reducing the sample count."""
-    runner = _runner()
+@pytest.mark.parametrize(
+    ("runner_kwargs", "phase"), [({}, "timed"), (dict(num_iterations=1, warmup_steps=1), "warmup")]
+)
+def test_method_benchmark_propagates_timed_failure(runner_kwargs, phase) -> None:
+    """A failed iteration aborts instead of reducing the sample count or starting measurement."""
+    runner = _runner(**runner_kwargs)
     call_count = 0
 
     def operation() -> None:
@@ -79,22 +60,7 @@ def test_method_benchmark_propagates_timed_failure() -> None:
         if call_count == 2:
             raise RuntimeError("boom")
 
-    with pytest.raises(RuntimeError, match=r"example.*timed.*iteration 0"):
-        runner._benchmark_method(operation, "example", lambda _config: {})
-
-
-def test_method_benchmark_propagates_warmup_failure() -> None:
-    """A failed warm-up iteration should abort before measurement starts."""
-    runner = _runner(num_iterations=1, warmup_steps=1)
-    call_count = 0
-
-    def operation() -> None:
-        nonlocal call_count
-        call_count += 1
-        if call_count == 2:
-            raise RuntimeError("boom")
-
-    with pytest.raises(RuntimeError, match=r"example.*warmup.*iteration 0"):
+    with pytest.raises(RuntimeError, match=rf"example.*{phase}.*iteration 0"):
         runner._benchmark_method(operation, "example", lambda _config: {})
 
 

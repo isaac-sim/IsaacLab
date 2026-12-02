@@ -24,63 +24,24 @@ from unittest.mock import MagicMock
 
 import pytest
 
-_PURGED_ROOTS = ("isaacteleop", "isaaclab_teleop")
+pytest.importorskip("isaacteleop", reason="message-channel wiring tests need the real isaacteleop")
+
+from isaaclab_teleop.control_events import TELEOP_CONTROL_CHANNEL_UUID  # noqa: E402
+from isaaclab_teleop.isaac_teleop_cfg import IsaacTeleopCfg  # noqa: E402
+from isaaclab_teleop.session_lifecycle import TeleopSessionLifecycle  # noqa: E402
 
 _UNSET = object()
 
 
-@pytest.fixture(autouse=True)
-def teleop(monkeypatch):
-    """Yield ``isaaclab_teleop`` modules bound to the *real* ``isaacteleop``.
-
-    Sibling test modules install ``MagicMock`` stubs for ``isaacteleop`` into
-    ``sys.modules`` at import time and never remove them.  Purging those alone is
-    not enough: ``session_lifecycle`` binds names such as
-    ``TeleopMessageProcessor`` at module scope, so a module imported while the
-    stubs were active keeps holding mocks.  Both package trees are therefore
-    purged and re-imported here, which is what makes these assertions test the
-    real graph wiring rather than mock behaviour.
-
-    Everything is restored afterwards so the stub-based tests are unaffected.
-    """
-    import sys
-    from types import SimpleNamespace
-
-    saved = {name: module for name, module in sys.modules.items() if name.split(".")[0] in _PURGED_ROOTS}
-    for name in saved:
-        del sys.modules[name]
-
-    try:
-        from isaaclab_teleop.control_events import TELEOP_CONTROL_CHANNEL_UUID
-        from isaaclab_teleop.isaac_teleop_cfg import IsaacTeleopCfg
-        from isaaclab_teleop.session_lifecycle import TeleopSessionLifecycle
-    except ImportError:
-        for name in [n for n in sys.modules if n.split(".")[0] in _PURGED_ROOTS]:
-            del sys.modules[name]
-        sys.modules.update(saved)
-        pytest.skip("isaacteleop is required for message-channel wiring tests")
-
-    try:
-        yield SimpleNamespace(
-            TELEOP_CONTROL_CHANNEL_UUID=TELEOP_CONTROL_CHANNEL_UUID,
-            IsaacTeleopCfg=IsaacTeleopCfg,
-            TeleopSessionLifecycle=TeleopSessionLifecycle,
-        )
-    finally:
-        for name in [n for n in sys.modules if n.split(".")[0] in _PURGED_ROOTS]:
-            del sys.modules[name]
-        sys.modules.update(saved)
-
-
-def _make_lifecycle(teleop, control_channel_uuid: bytes | None = _UNSET):
+def _make_lifecycle(control_channel_uuid: bytes | None = _UNSET):
     """Build a lifecycle that never touches Kit or CloudXR."""
     if control_channel_uuid is _UNSET:
-        control_channel_uuid = teleop.TELEOP_CONTROL_CHANNEL_UUID
-    cfg = teleop.IsaacTeleopCfg(
+        control_channel_uuid = TELEOP_CONTROL_CHANNEL_UUID
+    cfg = IsaacTeleopCfg(
         pipeline_builder=lambda: MagicMock(),
         control_channel_uuid=control_channel_uuid,
     )
-    return teleop.TeleopSessionLifecycle(cfg, cloudxr_env_file=None, use_kit_xr_bridge=False)
+    return TeleopSessionLifecycle(cfg, cloudxr_env_file=None, use_kit_xr_bridge=False)
 
 
 class TestConstructionWithoutAKitApp:
@@ -119,18 +80,18 @@ class TestConstructionWithoutAKitApp:
         ):
             monkeypatch.setitem(sys.modules, name, module)
 
-    def test_constructs_when_the_dispatcher_is_none(self, teleop, monkeypatch):
+    def test_constructs_when_the_dispatcher_is_none(self, monkeypatch):
         self._fake_kit_modules(monkeypatch, dispatcher=None)
-        lifecycle = _make_lifecycle(teleop)
+        lifecycle = _make_lifecycle()
         assert lifecycle is not None
 
-    def test_subscribes_when_a_dispatcher_exists(self, teleop, monkeypatch):
+    def test_subscribes_when_a_dispatcher_exists(self, monkeypatch):
         # The happy path must keep working: a real Kit app still gets the
         # pre-shutdown observer that tears the session down before XRCore.
         dispatcher = MagicMock()
         self._fake_kit_modules(monkeypatch, dispatcher=dispatcher)
 
-        _make_lifecycle(teleop)
+        _make_lifecycle()
 
         dispatcher.observe_event.assert_called_once()
         assert dispatcher.observe_event.call_args.kwargs["order"] == -100
@@ -139,14 +100,14 @@ class TestConstructionWithoutAKitApp:
 class TestControlPipelineWiring:
     """The outbound half of the control channel."""
 
-    def test_source_receives_the_lifecycle_outbound_queue(self, teleop):
+    def test_source_receives_the_lifecycle_outbound_queue(self):
         # The source only puts bytes on the wire from the queue it was handed.
         # If the lifecycle enqueued into a different deque every host message
         # would be silently dropped -- this is the crux of the outbound path.
         from isaacteleop.retargeting_engine.deviceio_source_nodes import MessageChannelSource
 
-        lifecycle = _make_lifecycle(teleop)
-        pipeline, _ = lifecycle._build_control_pipeline(teleop.TELEOP_CONTROL_CHANNEL_UUID)
+        lifecycle = _make_lifecycle()
+        pipeline, _ = lifecycle._build_control_pipeline(TELEOP_CONTROL_CHANNEL_UUID)
 
         sources = [n for n in pipeline.get_leaf_nodes() if isinstance(n, MessageChannelSource)]
         assert len(sources) == 1
@@ -155,9 +116,9 @@ class TestControlPipelineWiring:
         # MCAP replay of teleop control.
         assert sources[0].name == "_teleop_control_source"
 
-    def test_queued_message_is_shaped_the_way_the_source_drains_it(self, teleop):
+    def test_queued_message_is_shaped_the_way_the_source_drains_it(self):
         # poll_tracker iterates batch.data and reads .payload off each entry.
-        lifecycle = _make_lifecycle(teleop)
+        lifecycle = _make_lifecycle()
         lifecycle.send_client_message({"type": "system_notice"})
 
         (batch,) = lifecycle._pending_client_messages
@@ -167,24 +128,24 @@ class TestControlPipelineWiring:
 class TestSendClientMessage:
     """Queueing behaviour of the public send API."""
 
-    def test_no_control_channel_drops_the_message(self, teleop):
-        lifecycle = _make_lifecycle(teleop, control_channel_uuid=None)
+    def test_no_control_channel_drops_the_message(self):
+        lifecycle = _make_lifecycle(control_channel_uuid=None)
         lifecycle.send_client_message({"type": "system_notice"})
         assert not lifecycle._pending_client_messages
 
-    def test_non_serializable_message_is_dropped_without_raising(self, teleop):
+    def test_non_serializable_message_is_dropped_without_raising(self):
         # A bad payload must not propagate into the teleop step loop.
-        lifecycle = _make_lifecycle(teleop)
+        lifecycle = _make_lifecycle()
         lifecycle.send_client_message({"bad": object()})
         assert not lifecycle._pending_client_messages
 
-    def test_oversized_message_is_dropped(self, teleop):
-        lifecycle = _make_lifecycle(teleop)
+    def test_oversized_message_is_dropped(self):
+        lifecycle = _make_lifecycle()
         lifecycle.send_client_message({"type": "x", "blob": "a" * (64 * 1024)})
         assert not lifecycle._pending_client_messages
 
-    def test_queue_is_bounded_and_drops_oldest(self, teleop):
-        lifecycle = _make_lifecycle(teleop)
+    def test_queue_is_bounded_and_drops_oldest(self):
+        lifecycle = _make_lifecycle()
         for index in range(100):
             lifecycle.send_client_message({"index": index})
 
@@ -215,8 +176,8 @@ class TestQueueLifetimeAcrossStart:
         monkeypatch.setattr(type(lifecycle), "_try_start_session", lambda self: False)
         lifecycle.start()
 
-    def test_message_queued_before_start_survives(self, teleop, monkeypatch):
-        lifecycle = _make_lifecycle(teleop)
+    def test_message_queued_before_start_survives(self, monkeypatch):
+        lifecycle = _make_lifecycle()
         lifecycle.send_client_message({"type": "custom", "message": {"n": 1}})
 
         self._start_without_a_session(lifecycle, monkeypatch)
@@ -224,10 +185,10 @@ class TestQueueLifetimeAcrossStart:
         (batch,) = lifecycle._pending_client_messages
         assert json.loads(batch.data[0].payload.decode())["type"] == "custom"
 
-    def test_caller_message_and_startup_notice_coexist(self, teleop, monkeypatch):
+    def test_caller_message_and_startup_notice_coexist(self, monkeypatch):
         from isaaclab_teleop import system_check
 
-        lifecycle = _make_lifecycle(teleop)
+        lifecycle = _make_lifecycle()
         lifecycle.send_client_message({"type": "custom"})
         monkeypatch.setattr(
             system_check,
@@ -244,10 +205,10 @@ class TestQueueLifetimeAcrossStart:
         types = [json.loads(b.data[0].payload.decode())["type"] for b in lifecycle._pending_client_messages]
         assert types == ["custom", "system_notice"]
 
-    def test_stop_clears_undelivered_messages(self, teleop, monkeypatch):
+    def test_stop_clears_undelivered_messages(self, monkeypatch):
         # stop() remains the session-boundary cleanup, so a notice from one
         # session cannot leak into the next.
-        lifecycle = _make_lifecycle(teleop)
+        lifecycle = _make_lifecycle()
         self._start_without_a_session(lifecycle, monkeypatch)
         lifecycle.send_client_message({"type": "custom"})
 
@@ -259,10 +220,10 @@ class TestQueueLifetimeAcrossStart:
 class TestSystemCheckOnStart:
     """The startup check feeding the client notice."""
 
-    def test_check_raising_does_not_break_startup(self, teleop, monkeypatch):
+    def test_check_raising_does_not_break_startup(self, monkeypatch):
         from isaaclab_teleop import system_check
 
-        lifecycle = _make_lifecycle(teleop)
+        lifecycle = _make_lifecycle()
 
         def _boom(device=None):
             raise RuntimeError("probe exploded")

@@ -16,7 +16,12 @@ from isaaclab.utils import replace
 
 from isaaclab_tasks.utils import resolve_task_config
 
-pytestmark = [pytest.mark.kitless, pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton needs a GPU")]
+# Full sweep: runs after merge; PRs run a representative subset.
+pytestmark = [
+    pytest.mark.kitless,
+    pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton needs a GPU"),
+    pytest.mark.postmerge,
+]
 
 MDP2_TASKS = sorted(
     spec.id
@@ -33,7 +38,18 @@ NUM_GRAPHS = {
 which Newton cannot capture, so the physics and the scene reset run between the graphs."""
 
 
-@pytest.mark.parametrize("task_name", MDP2_TASKS)
+MERGE_TASKS = (
+    "IsaacContrib-Velocity-Flat-UnitreeA1-MDP2",
+    "Isaac-Velocity-Flat-AnymalD-MDP2",
+    "Isaac-Reach-Franka-MDP2",
+)
+"""One PD-actuator, one actuator-network and one manipulation task run before merge; the rest run nightly."""
+
+
+@pytest.mark.parametrize(
+    "task_name",
+    [task if task in MERGE_TASKS else pytest.param(task, marks=pytest.mark.nightly) for task in MDP2_TASKS],
+)
 def test_mdp2_environment_resets_and_steps(task_name):
     env_cfg, _ = resolve_task_config(task_name, None, overrides=["physics=newton_mjwarp"])
     env_cfg.sim.device = "cuda:0"

@@ -68,16 +68,18 @@ def test_mpm_manager_explicit_reset_accepts_canonical_mask(cpu_mpm_solver_and_st
     assert flags == 0
 
 
-def test_mpm_manager_explicit_reset_rejects_local_only_mask(cpu_mpm_solver_and_state, monkeypatch):
+@pytest.mark.pr
+def test_mpm_manager_explicit_reset_rejects_local_only_mask(monkeypatch):
     """The explicit API requires the final global-world entry."""
-    solver, state = cpu_mpm_solver_and_state
-    backend = SimpleNamespace(model=solver.model, solver=solver)
+    backend = SimpleNamespace(model=SimpleNamespace(world_count=2), solver=object())
+    monkeypatch.setattr(mpm_solver_module, "implicit_mpm_solvers", lambda root: (root,))
     local_only_mask = wp.array([False, True], dtype=wp.bool, device="cpu")
 
     with pytest.raises(ValueError, match=r"world_mask must have shape \(3,\); got \(2,\)"):
-        reset_mpm_solver_state(backend, state=state, world_mask=local_only_mask, flags=0)
+        reset_mpm_solver_state(backend, state=object(), world_mask=local_only_mask, flags=0)
 
 
+@pytest.mark.pr
 def test_mpm_manager_explicit_reset_promotes_selected_single_world(monkeypatch):
     """A selected one-world MPM grid resets all solver-owned history."""
     state = object()
@@ -92,6 +94,7 @@ def test_mpm_manager_explicit_reset_promotes_selected_single_world(monkeypatch):
     assert calls == [((state,), {"world_mask": None, "flags": 0})]
 
 
+@pytest.mark.pr
 def test_mpm_manager_explicit_reset_deduplicates_manager_states(monkeypatch):
     """An implicit MPM reset visits each distinct manager state once."""
     state_0 = object()

@@ -5,11 +5,6 @@
 
 """Tests to verify PVA sensor functionality using Newton physics."""
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
 import pytest
 import torch
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
@@ -100,6 +95,7 @@ def test_at_rest_reports_gravity_and_zero_velocity(sim):
     assert torch.all(speed > 0.1), f"Expected non-zero velocity in freefall, got {speed}"
     assert torch.all(speed > early_speed), f"Expected speed to grow in freefall, got {early_speed} -> {speed}"
 
+    # Lands at step ~86; 200 steps in total leave ~110 steps (0.55 s) to settle below the 0.05 m/s velocity checks.
     for _ in range(150):
         sim.step()
         scene.update(sim.get_physics_dt())

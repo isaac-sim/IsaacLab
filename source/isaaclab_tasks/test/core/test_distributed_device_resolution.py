@@ -5,8 +5,8 @@
 
 """Tests for the device a launch runs on: the distributed rank's GPU and ``launch_simulation`` precedence.
 
-No actual GPUs required: ``torch.cuda.device_count``, the CUDA device-selection helper and the Kit launcher
-are mocked.
+No actual GPUs required: ``torch.cuda.device_count``, ``torch.cuda.is_available``, the CUDA device-selection
+helper and the Kit launcher are mocked.
 """
 
 from __future__ import annotations
@@ -23,6 +23,8 @@ import isaaclab.app.sim_launcher as sim_launcher
 from isaaclab.physics import PhysicsCfg
 from isaaclab.sim.simulation_cfg import SimulationCfg
 
+pytestmark = pytest.mark.pr
+
 _RANK_ENV_VARS = ("LOCAL_RANK", "JAX_LOCAL_RANK", "WORLD_SIZE", "RANK", "JAX_RANK")
 
 
@@ -35,47 +37,49 @@ def _set_rank_env(monkeypatch, env: dict[str, str]):
 
 
 @pytest.mark.parametrize(
-    "args, env, gpu_count, expected",
+    "args, env, gpu_count, expected_gpu",
     [
         pytest.param(
-            argparse.Namespace(distributed=True), {"LOCAL_RANK": "3", "WORLD_SIZE": "4"}, 4, "cuda:3", id="multi_gpu"
+            argparse.Namespace(distributed=True), {"LOCAL_RANK": "3", "WORLD_SIZE": "4"}, 4, 3, id="multi_gpu"
         ),
-        # CUDA_VISIBLE_DEVICES leaves each rank one GPU, so rank 1 must not select cuda:1
+        # CUDA_VISIBLE_DEVICES leaves each rank one GPU, so rank 1 must not select GPU 1
         pytest.param(
             argparse.Namespace(distributed=True),
             {"LOCAL_RANK": "1", "WORLD_SIZE": "2"},
             1,
-            "cuda:0",
+            0,
             id="restricted_visible_devices",
         ),
         pytest.param(
             argparse.Namespace(distributed=True),
             {"LOCAL_RANK": "0", "JAX_LOCAL_RANK": "1", "WORLD_SIZE": "2"},
             2,
-            "cuda:1",
+            1,
             id="jax_local_rank_added",
         ),
-        pytest.param({"distributed": True}, {"LOCAL_RANK": "2", "WORLD_SIZE": "4"}, 4, "cuda:2", id="dict_args"),
-        pytest.param(argparse.Namespace(distributed=True), {}, 4, "cuda:0", id="missing_env_defaults_to_rank0"),
+        pytest.param({"distributed": True}, {"LOCAL_RANK": "2", "WORLD_SIZE": "4"}, 4, 2, id="dict_args"),
+        pytest.param(argparse.Namespace(distributed=True), {}, 4, 0, id="missing_env_defaults_to_rank0"),
         # 2 nodes x 4 GPUs: the local rank is compared with the local GPU count, not WORLD_SIZE
         pytest.param(
             argparse.Namespace(distributed=True),
             {"LOCAL_RANK": "3", "WORLD_SIZE": "8", "RANK": "7"},
             4,
-            "cuda:3",
+            3,
             id="multi_node",
         ),
         pytest.param({"distributed": False}, {"LOCAL_RANK": "1"}, 2, None, id="not_distributed"),
         pytest.param({}, {"LOCAL_RANK": "1"}, 2, None, id="no_distributed_key"),
     ],
 )
-def test_launch_selects_distributed_device(monkeypatch, args, env, gpu_count, expected):
+def test_launch_selects_distributed_device(monkeypatch, args, env, gpu_count, expected_gpu):
     """A distributed run selects this rank's GPU in the launcher args and CUDA; other runs are left alone."""
     _set_rank_env(monkeypatch, env)
     args_dict = vars(args) if isinstance(args, argparse.Namespace) else args
+    expected = None if expected_gpu is None else f"cuda:{expected_gpu}"
 
     with (
         patch("torch.cuda.device_count", return_value=gpu_count),
+        patch("torch.cuda.is_available", return_value=True),
         patch.object(sim_launcher, "set_cuda_device") as set_cuda_device,
     ):
         with sim_launcher.launch_simulation(PhysicsCfg(), args):
@@ -90,37 +94,39 @@ def test_launch_selects_distributed_device(monkeypatch, args, env, gpu_count, ex
         set_cuda_device.assert_called_once_with(expected)
 
 
+# Device strings are grouped in a tuple: these rows mock CUDA and must not be routed to the GPU job as ``cuda`` rows.
 @pytest.mark.parametrize(
-    "kit_device, cfg_device, args, env, expected, expected_kit_arg",
+    "devices, args, env",
     [
         # a started Kit runtime refines the device
-        pytest.param("cuda:3", "cuda:0", argparse.Namespace(), {}, "cuda:3", "cuda:0", id="kit_refines_device"),
+        pytest.param(("cuda:3", "cuda:0", "cuda:3", "cuda:0"), argparse.Namespace(), {}, id="kit_refines_device"),
         # without --device, Kit starts on the config's device, e.g. a CPU-only task
-        pytest.param(None, "cpu", argparse.Namespace(device=None), {}, "cpu", "cpu", id="kit_gets_config_device"),
+        pytest.param((None, "cpu", "cpu", "cpu"), argparse.Namespace(device=None), {}, id="kit_gets_config_device"),
         # every distributed rank runs on its own GPU, overriding the config
         *(
             pytest.param(
-                "kitless",
-                "cpu",
+                ("kitless", "cpu", f"cuda:{rank}", None),
                 argparse.Namespace(distributed=True),
                 {"LOCAL_RANK": str(rank), "WORLD_SIZE": "2"},
-                f"cuda:{rank}",
-                None,
                 id=f"kitless_distributed_rank{rank}",
             )
             for rank in (0, 1)
         ),
-        pytest.param("kitless", "cuda:0", argparse.Namespace(device="cuda:1"), {}, "cuda:1", None, id="kitless_cuda1"),
+        pytest.param(
+            ("kitless", "cuda:0", "cuda:1", None), argparse.Namespace(device="cuda:1"), {}, id="kitless_cuda1"
+        ),
         # a bare ``cuda`` is pinned to the physics GPU index
-        pytest.param("kitless", "cuda:1", argparse.Namespace(device="cuda"), {}, "cuda:0", None, id="kitless_cuda"),
-        pytest.param("kitless", "cuda:0", argparse.Namespace(device="cpu"), {}, "cpu", None, id="kitless_cpu"),
+        pytest.param(("kitless", "cuda:1", "cuda:0", None), argparse.Namespace(device="cuda"), {}, id="kitless_cuda"),
+        pytest.param(("kitless", "cuda:0", "cpu", None), argparse.Namespace(device="cpu"), {}, id="kitless_cpu"),
     ],
 )
-def test_launch_simulation_device(monkeypatch, kit_device, cfg_device, args, env, expected, expected_kit_arg):
+def test_launch_simulation_device(monkeypatch, devices, args, env):
     """The run's device is written to the config and the args, and the rank's GPU is selected in CUDA.
 
-    ``kit_device`` is the device the Kit launcher reports, or ``"kitless"`` for a launch without Kit.
+    ``devices`` is ``(kit_device, cfg_device, expected, expected_kit_arg)``, where ``kit_device`` is the device the
+    Kit launcher reports, or ``"kitless"`` for a launch without Kit.
     """
+    kit_device, cfg_device, expected, expected_kit_arg = devices
     _set_rank_env(monkeypatch, env)
     kit_args = {}
 
@@ -140,6 +146,7 @@ def test_launch_simulation_device(monkeypatch, kit_device, cfg_device, args, env
 
     with (
         patch("torch.cuda.device_count", return_value=2),
+        patch("torch.cuda.is_available", return_value=True),
         patch.object(sim_launcher, "set_cuda_device") as set_cuda_device,
     ):
         with sim_launcher.launch_simulation(env_cfg, args):

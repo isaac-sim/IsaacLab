@@ -15,6 +15,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 _LIB_DIR = Path(__file__).resolve().parent
@@ -25,6 +26,8 @@ _STRIP_HELPER = _LIB_DIR / "setup-docker-config" / "strip_registry_auth.py"
 _ECR = "968945269301.dkr.ecr.us-west-2.amazonaws.com"
 _HUB = "https://index.docker.io/v1/"
 _DIGEST = "sha256:" + "a" * 64
+
+pytestmark = pytest.mark.pr
 
 
 def _load_helper():

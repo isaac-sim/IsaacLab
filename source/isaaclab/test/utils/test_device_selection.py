@@ -42,6 +42,7 @@ def host(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize(
     "available, runtime, scope, expected",
     [
@@ -66,13 +67,8 @@ def host(monkeypatch):
 def test_resolves_scope_intersect_runtime(host, available, runtime, scope, expected):
     host(available, runtime)
     assert resolve_devices(scope) == expected
-
-
-def test_argless_equals_default_scope(host):
-    # The common case: argless must equal the explicit default mask everywhere.
-    for available, runtime in [(SINGLE_GPU, None), (MULTI_GPU, "0001"), (MULTI_GPU, "001")]:
-        host(available, runtime)
-        assert resolve_devices() == resolve_devices("11X")
+    # the common case: argless must equal the explicit default mask everywhere
+    assert resolve_devices() == resolve_devices("11X")
 
 
 @pytest.mark.parametrize(
@@ -93,15 +89,12 @@ def test_named_scope_matches_mask(host, scope, mask):
     assert resolve_devices(scope) == resolve_devices(mask)
 
 
-def test_helper_is_not_collected_by_pytest():
-    assert resolve_devices.__test__ is False
-
-
 # ---------------------------------------------------------------------------
 # the Kit launcher device resolution from the runtime mask
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize(
     "runtime, expected",
     [
@@ -151,9 +144,5 @@ def test_skip_wraps_named_device_as_skipped_param(host):
     assert param.values == ("cuda:0",)
     assert param.marks[0].name == "skip"
     assert param.marks[0].kwargs["reason"] == "known broken"
-
-
-def test_skip_ignores_out_of_result_devices(host):
-    # Skipping a device that isn't in the resolved set is a no-op (no stray params).
-    host(SINGLE_GPU, None)
+    # skipping a device that isn't in the resolved set is a no-op (no stray params)
     assert resolve_devices("11X", skip={"cuda:3": "n/a"}) == ["cpu", "cuda:0"]

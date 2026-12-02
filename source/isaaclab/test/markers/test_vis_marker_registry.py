@@ -44,6 +44,7 @@ def test_add_and_clear_debug_vis_callback():
     assert owner.calls == 1
 
 
+@pytest.mark.pr
 def test_dispatch_drops_callbacks_whose_owner_was_collected():
     """A collected owner must not abort dispatch for the callbacks that are still live.
 

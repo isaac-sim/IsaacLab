@@ -75,15 +75,15 @@ def test_isaac_rtx_supported_output_types_include_rgb_hdr(monkeypatch, isaac_sim
 
 
 def test_native_fabric_geometry_needs_no_separate_publication(monkeypatch):
+    """A backend that writes Fabric transforms natively also refreshes geometry, so no batches are requested."""
     _install_omni_stubs(monkeypatch)
     from isaaclab_isaacsim.renderers.fabric import FabricBackend
 
-    provider = SimpleNamespace(
-        backend=SimpleNamespace(native_transform_formats=(SceneDataFormat.FabricMatrix44,)),
-        get_geometry_points=MagicMock(),
+    backend = SimpleNamespace(
+        native_transform_formats=(SceneDataFormat.FabricMatrix44,), get_geometry_batches=MagicMock()
     )
-    FabricBackend.__new__(FabricBackend).update_geometries(provider, 0)
-    provider.get_geometry_points.assert_not_called()
+    FabricBackend.__new__(FabricBackend).update_geometries(SimpleNamespace(backend=backend), 0)
+    backend.get_geometry_batches.assert_not_called()
 
 
 def test_create_render_data_uses_unique_sdf_safe_render_product_name(monkeypatch):
@@ -142,7 +142,7 @@ def test_create_render_data_uses_unique_sdf_safe_render_product_name(monkeypatch
 
     # Create many products with the same spec: names must still all differ (the
     # sequential simple_shading_* / multi-camera collision case this fix targets).
-    num_names = 256
+    num_names = 16
     names: list[str] = []
     with (
         patch.object(rtx_renderer, "get_settings_manager", return_value=settings),

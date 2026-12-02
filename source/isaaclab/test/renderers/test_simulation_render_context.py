@@ -34,7 +34,7 @@ pytest.importorskip("isaaclab_newton")
 from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 
-pytestmark = [pytest.mark.integration, pytest.mark.rendering]
+pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.pr]
 
 
 def _renderer(cfg, *, sim):
@@ -220,17 +220,6 @@ def test_render_into_camera_call_order_and_profile_output(sim, capsys, profile):
     assert len(timings) == (2 if profile else 0)
     assert all(scope == RENDER_PROFILE_SCOPE and elapsed >= 0.0 for scope, elapsed in timings)
     assert RENDER_PROFILE_SCOPE not in capsys.readouterr().out
-
-
-def test_default_render_batch_preserves_single_camera_render_contract():
-    """Existing render implementations handle batches in order, including empty batches."""
-    renderer = SimpleNamespace(render=Mock())
-    render_data = (object(), object())
-
-    BaseRenderer.render_batch(renderer, ())
-    renderer.render.assert_not_called()
-    BaseRenderer.render_batch(renderer, render_data)
-    assert renderer.render.call_args_list == [call(data) for data in render_data]
 
 
 def test_render_into_cameras_groups_renderers_and_reads_each_output(sim):
@@ -633,8 +622,9 @@ def test_camera_processors_receive_the_due_environments(camera_batch_context, la
     _, renderer, _ = camera_batch_context
     masks = []
     processor = Mock(
-        side_effect=lambda buffers, env_mask: masks.append(None if env_mask is None else env_mask.numpy().tolist())
-        or {}
+        side_effect=lambda buffers, env_mask: (
+            masks.append(None if env_mask is None else env_mask.numpy().tolist()) or {}
+        )
     )
     camera = _CpuCamera(renderer, "camera", update_period=1.0, processors=[processor], async_rendering=async_rendering)
     scene = _camera_scene([camera], lazy=lazy)

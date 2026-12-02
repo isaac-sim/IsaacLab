@@ -25,6 +25,7 @@ pytestmark = pytest.mark.kitless
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_box_acquisition_lift_release_and_rebind(device):
     """Payloads lift after hard resets, release on command, and reset independently."""
+    # Positional construction keeps the legacy field order (a reorder would silently break positional callers).
     legacy_cfg = PhysxSurfaceGripperCfg(*([None] * 8), 0.01, 5.0, 3.0, 0.1)
     assert (
         legacy_cfg.max_grip_distance,
@@ -121,8 +122,13 @@ def test_box_acquisition_lift_release_and_rebind(device):
                         step_tools(0.0)
                     assert wp.to_torch(gripper.state).tolist() == [0.0, 0.0]
                     gripper.set_target_ids(torch.ones(2, dtype=torch.long, device=device))
-                for step in range(400):
-                    step_tools(min(max(step - 100, 0), 250) * 0.0006, 0.072 if 100 <= step < 350 else 0.0)
+                # Settle onto the parcel, then lift 0.15 m at constant speed.
+                approach, ramp = 40, 100
+                for step in range(approach + ramp + 10):
+                    lifting = approach <= step < approach + ramp
+                    step_tools(
+                        min(max(step - approach, 0), ramp) * 0.15 / ramp, 0.15 / ramp / sim.cfg.dt if lifting else 0.0
+                    )
                 assert wp.to_torch(gripper.state).tolist() == [1.0, 1.0]
                 lifted = manager.backend.state_0.body_q.numpy()[parcels, 2].copy()
                 assert np.all(lifted > half_sizes[:, 2] + 0.12)
@@ -157,7 +163,7 @@ def test_box_acquisition_lift_release_and_rebind(device):
             assert wp.to_torch(gripper.state).tolist() == [0.0, 1.0]
             gripper.set_grippers_command(-torch.ones(2, device=device))
             gripper.write_data_to_sim()
-            for _ in range(200):
+            for _ in range(60):
                 step_tools(0.15)
             assert (wp.to_torch(gripper.state) == -1.0).all()
             assert np.all(manager.backend.state_0.body_q.numpy()[parcels, 2] < lifted - 0.08)

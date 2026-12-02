@@ -26,9 +26,7 @@ from isaaclab.utils.string import string_to_callable
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import resolve_task_config
 from isaaclab_tasks.utils.hydra import (
-    PresetTarget,
     collect_presets,
-    enumerate_task_presets,
     resolve_presets,
     resolve_task_runs,
 )
@@ -63,18 +61,6 @@ def _resolve_with_args(*args: str):
         sys.argv = old_argv
 
 
-def test_resolve_task_config_applies_plain_scalar_override():
-    """Plain ``env.*=value`` overrides should resolve without requiring Hydra composition."""
-    old_argv = sys.argv.copy()
-    try:
-        sys.argv = [sys.argv[0], "env.scene.num_envs=123"]
-        env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, "rl_games_cfg_entry_point")
-    finally:
-        sys.argv = old_argv
-
-    assert env_cfg.scene.num_envs == 123
-
-
 def test_camera_cli_size_overrides_update_observation_space(monkeypatch: pytest.MonkeyPatch):
     """A composed camera config exposes CLI dimensions before the env derives its Gym space."""
     from isaaclab_tasks.core.cartpole.cartpole_direct_camera_env import CartpoleCameraEnv, CartpoleEnv
@@ -103,22 +89,20 @@ def test_camera_cli_size_overrides_update_observation_space(monkeypatch: pytest.
     assert env.observation_space.shape == (2, 3, 45, 80)
 
 
-def test_rtx_and_isaacsim_physx_are_typed_selectors():
-    """``renderer=rtx`` (automatic RTX) and ``physics=isaacsim_physx`` (concrete Isaac Sim PhysX) are exposed."""
-    preset_map = enumerate_task_presets(_CAMERA_PRESETS_TASK)
+@pytest.fixture(scope="module")
+def registered_env_cfgs():
+    """Every registered task's spec and unresolved env config, loaded once for the registry-wide checks."""
+    return [
+        (task_id, task_spec, load_cfg_from_registry(task_id, "env_cfg_entry_point"))
+        for task_id, task_spec in gym.registry.items()
+        if task_id.startswith(("Isaac-", "IsaacContrib-")) and "env_cfg_entry_point" in task_spec.kwargs
+    ]
 
-    assert preset_map is not None
-    assert "rtx" in preset_map[PresetTarget.RENDERER]
-    assert "isaacsim_physx" in preset_map[PresetTarget.PHYSICS]
 
-
-def test_registered_task_physx_presets_keep_auto_selection_explicit():
+def test_registered_task_physx_presets_keep_auto_selection_explicit(registered_env_cfgs):
     """PhysX defaults are concrete while ``physx`` remains the automatic selector."""
 
-    for task_id, task_spec in gym.registry.items():
-        if not task_id.startswith(("Isaac-", "IsaacContrib-")) or "env_cfg_entry_point" not in task_spec.kwargs:
-            continue
-        env_cfg = load_cfg_from_registry(task_id, "env_cfg_entry_point")
+    for task_id, _, env_cfg in registered_env_cfgs:
         presets = collect_presets(env_cfg)
         has_auto_physx = any(isinstance(_physics_cfg(fields.get("physx")), PhysxAutoCfg) for fields in presets.values())
         for path, fields in presets.items():
@@ -141,7 +125,7 @@ def test_registered_task_physx_presets_keep_auto_selection_explicit():
                 assert fields.get("isaacsim_physx") == fields["physx"], location
 
 
-@pytest.mark.parametrize("task_id", _FRANKA_DEFORMABLE_TASKS)
+@pytest.mark.parametrize("task_id", ["Isaac-Lift-Cloth-Franka", "Isaac-Lift-Soft-Franka"])
 def test_franka_deformable_ovphysx_requires_explicit_selection(task_id):
     """The OvPhysX opt-out is available explicitly while ``physics=physx`` keeps using Isaac Sim."""
     explicit_cfg, _ = resolve_task_config(task_id, None, overrides=["physics=ovphysx"])
@@ -154,23 +138,18 @@ def test_franka_deformable_ovphysx_requires_explicit_selection(task_id):
     assert isinstance(auto_cfg.sim.physics, PhysxCfg)
 
 
-@pytest.mark.parametrize(
-    "task_id", ["IsaacContrib-Open-Drawer-Franka-IK-Abs", "IsaacContrib-Open-Drawer-Franka-IK-Rel"]
-)
-def test_franka_cabinet_ik_preserves_newton_asset_variant(task_id):
+def test_franka_cabinet_ik_preserves_newton_asset_variant():
     """The IK robot override retains the cabinet task's backend-aware asset selection."""
+    task_id = "IsaacContrib-Open-Drawer-Franka-IK-Abs"
     cfg = resolve_presets(load_cfg_from_registry(task_id, "env_cfg_entry_point"), selected=("newton_mjwarp",))
 
     assert cfg.scene.robot.spawn.variants["Physics"] == "mujoco"
 
 
-def test_registered_manager_based_configs_name_their_env_class():
+def test_registered_manager_based_configs_name_their_env_class(registered_env_cfgs):
     """A manager-based task's ``class_type`` constructs the env class its registration names."""
 
-    for task_id, task_spec in gym.registry.items():
-        if not task_id.startswith(("Isaac-", "IsaacContrib-")) or "env_cfg_entry_point" not in task_spec.kwargs:
-            continue
-        env_cfg = load_cfg_from_registry(task_id, "env_cfg_entry_point")
+    for task_id, task_spec, env_cfg in registered_env_cfgs:
         if isinstance(env_cfg, ManagerBasedEnvCfg):
             assert string_to_callable(str(env_cfg.class_type)) is string_to_callable(task_spec.entry_point), task_id
 

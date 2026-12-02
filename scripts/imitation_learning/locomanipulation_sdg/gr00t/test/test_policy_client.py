@@ -85,6 +85,7 @@ server.run()
                 process.wait()
 
 
+@pytest.mark.nightly
 def test_upstream_arrays_errors_and_timeout_recovery(upstream_server, policy_client_cls):
     """NumPy 2 observations work on N1.5; failures do not poison subsequent requests."""
     observations = {

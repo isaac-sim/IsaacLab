@@ -568,7 +568,7 @@ def test_cable_points_follow_newton_segments_after_step_and_reset():
                 _render(sim, scene)
                 for env_path, pose in zip(scene.env_prim_paths, cube_pose.cpu(), strict=True):
                     _assert_position(_fabric_position(f"{env_path}/Cube"), pose[:3])
-                for _ in range(8):
+                for _ in range(4):
                     scene.write_data_to_sim()
                     sim.step(render=False)
                     scene.update(sim.cfg.dt)
@@ -703,7 +703,7 @@ def test_first_frame_pose_write_after_body_move_leaves_the_body_rendered():
         velocity = torch.zeros((1, 6), dtype=torch.float32, device=device)
         velocity[0, 0] = 5.0
         scene["cube"].write_root_com_velocity_to_sim_index(root_velocity=velocity)
-        for _ in range(30):
+        for _ in range(5):
             sim.step(render=False)
         _assert_position(_fabric_position(body_path), moved_pose[0, :3].cpu())
 

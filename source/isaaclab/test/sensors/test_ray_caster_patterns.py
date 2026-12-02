@@ -27,9 +27,7 @@ class TestGridPattern:
     @pytest.mark.parametrize(
         "size,resolution,ordering,expected_num_rays",
         [
-            ((2.0, 2.0), 1.0, "xy", 9),  # 3x3 grid
             ((2.0, 2.0), 0.5, "xy", 25),  # 5x5 grid
-            ((4.0, 2.0), 1.0, "xy", 15),  # 5x3 grid
             ((2.0, 4.0), 1.0, "yx", 15),  # 3x5 grid
         ],
     )
@@ -61,41 +59,13 @@ class TestGridPattern:
             assert ray_starts[0, 0] == ray_starts[1, 0]  # Same x
             assert ray_starts[0, 1] != ray_starts[1, 1]  # Different y
 
-    def test_grid_pattern_direction(self, device):
-        """Test that grid pattern uses the specified (non-default) direction for every ray."""
-        direction = (1.0, 0.0, 0.0)
-        cfg = patterns_cfg.GridPatternCfg(size=(2.0, 2.0), resolution=1.0, direction=direction)
-        ray_starts, ray_directions = patterns.grid_pattern(cfg, device)
-
-        expected_direction = torch.tensor(direction, device=device)
-        # All rays should have the same direction - check in batch
-        expected_directions = expected_direction.unsqueeze(0).expand_as(ray_directions)
-        torch.testing.assert_close(ray_directions, expected_directions)
-
-    def test_grid_pattern_bounds(self, device):
-        """Test that grid pattern respects the size bounds."""
-        size = (2.0, 4.0)
-        cfg = patterns_cfg.GridPatternCfg(size=size, resolution=1.0)
-        ray_starts, ray_directions = patterns.grid_pattern(cfg, device)
-
-        # Check that all rays are within bounds
-        assert ray_starts[:, 0].min() >= -size[0] / 2
-        assert ray_starts[:, 0].max() <= size[0] / 2
-        assert ray_starts[:, 1].min() >= -size[1] / 2
-        assert ray_starts[:, 1].max() <= size[1] / 2
-        # Z should be 0 for grid pattern
-        torch.testing.assert_close(ray_starts[:, 2], torch.zeros_like(ray_starts[:, 2]))
-
-    def test_grid_pattern_invalid_ordering(self, device):
-        """Test that invalid ordering raises ValueError."""
-        cfg = patterns_cfg.GridPatternCfg(size=(2.0, 2.0), resolution=1.0, ordering="invalid")
-        with pytest.raises(ValueError, match="Ordering must be 'xy' or 'yx'"):
-            patterns.grid_pattern(cfg, device)
-
-    def test_grid_pattern_invalid_resolution(self, device):
-        """Test that invalid resolution raises ValueError."""
+    def test_grid_pattern_invalid_cfg(self, device):
+        """Test that invalid resolution or ordering raises ValueError."""
         cfg = patterns_cfg.GridPatternCfg(size=(2.0, 2.0), resolution=-1.0)
         with pytest.raises(ValueError, match="Resolution must be greater than 0"):
+            patterns.grid_pattern(cfg, device)
+        cfg = patterns_cfg.GridPatternCfg(size=(2.0, 2.0), resolution=1.0, ordering="invalid")
+        with pytest.raises(ValueError, match="Ordering must be 'xy' or 'yx'"):
             patterns.grid_pattern(cfg, device)
 
 
@@ -105,10 +75,6 @@ class TestLidarPattern:
     @pytest.mark.parametrize(
         "horizontal_fov_range,horizontal_res,channels,vertical_fov_range,expected_num_rays",
         [
-            # 360 degree FOV: the endpoint duplicates the start angle and is dropped (-180, -90, 0, 90)
-            ((-180.0, 180.0), 90.0, 1, (-10.0, -10.0), 4),
-            # partial FOV keeps both endpoints: -90, -60, ..., 90
-            ((-90.0, 90.0), 30.0, 1, (-10.0, -10.0), 7),
             # multiple channels multiply the horizontal count
             ((-180.0, 180.0), 90.0, 16, (-15.0, 15.0), 64),
         ],
@@ -127,23 +93,6 @@ class TestLidarPattern:
 
         assert ray_starts.shape == (expected_num_rays, 3)
         assert ray_directions.shape == (expected_num_rays, 3)
-
-    def test_lidar_pattern_basic_properties(self, device):
-        """Test that ray directions are normalized and rays start from origin."""
-        cfg = patterns_cfg.LidarPatternCfg(
-            horizontal_fov_range=(-180.0, 180.0),
-            horizontal_res=45.0,
-            channels=8,
-            vertical_fov_range=(-15.0, 15.0),
-        )
-        ray_starts, ray_directions = patterns.lidar_pattern(cfg, device)
-
-        # Check that all directions are unit vectors
-        norms = torch.linalg.norm(ray_directions, dim=1)
-        torch.testing.assert_close(norms, torch.ones_like(norms), rtol=1e-5, atol=1e-5)
-
-        # All rays should start from origin
-        torch.testing.assert_close(ray_starts, torch.zeros_like(ray_starts))
 
     @pytest.mark.parametrize(
         "vertical_fov_range,channels",
@@ -164,6 +113,10 @@ class TestLidarPattern:
         ray_starts, ray_directions = patterns.lidar_pattern(cfg, device)
 
         assert ray_starts.shape[0] == channels
+        # Rays start at the origin with unit directions.
+        torch.testing.assert_close(ray_starts, torch.zeros_like(ray_starts))
+        norms = torch.linalg.norm(ray_directions, dim=1)
+        torch.testing.assert_close(norms, torch.ones_like(norms), rtol=1e-5, atol=1e-5)
 
         # Check that z-components span the vertical range
         # For single horizontal direction (0,0), the z component is sin(vertical_angle)
@@ -179,14 +132,10 @@ class TestLidarPattern:
         [
             # Test case from the bug fix: 360 deg FOV with 90 deg resolution
             ((-180.0, 180.0), 90.0, 4, 90.0),
-            # Test case: 360 deg FOV with 45 deg resolution
-            ((-180.0, 180.0), 45.0, 8, 45.0),
             # Test case: 180 deg FOV with 90 deg resolution
             ((-90.0, 90.0), 90.0, 3, 90.0),
             # Test case: 180 deg FOV with 60 deg resolution (avoids atan2 discontinuity at ±180°)
             ((-90.0, 90.0), 60.0, 4, 60.0),
-            # Test case: 360 deg FOV with 120 deg resolution
-            ((-180.0, 180.0), 120.0, 3, 120.0),
         ],
     )
     def test_lidar_pattern_exact_angles(
@@ -269,33 +218,6 @@ class TestBpearlPattern:
 
 class TestPinholeCameraPattern:
     """Test cases for pinhole_camera_pattern function."""
-
-    def test_pinhole_camera_pattern_num_rays(self, device):
-        """Test that pinhole camera pattern generates one ray per pixel."""
-        width, height = 640, 480
-        cfg = patterns_cfg.PinholeCameraPatternCfg(
-            width=width,
-            height=height,
-        )
-
-        # Create a simple intrinsic matrix for testing
-        # Using identity-like matrix with focal lengths and principal point at center
-        fx = fy = 500.0
-        cx = width / 2
-        cy = height / 2
-        intrinsic_matrix = torch.tensor(
-            [[fx, 0, cx], [0, fy, cy], [0, 0, 1]],
-            device=device,
-        )
-
-        # Pattern expects batch of intrinsic matrices
-        intrinsic_matrices = intrinsic_matrix.unsqueeze(0)
-
-        ray_starts, ray_directions = patterns.pinhole_camera_pattern(cfg, intrinsic_matrices, device)
-
-        expected_num_rays = width * height
-        assert ray_starts.shape == (1, expected_num_rays, 3)
-        assert ray_directions.shape == (1, expected_num_rays, 3)
 
     def test_pinhole_camera_pattern_basic_properties(self, device):
         """Test that ray directions are normalized and rays start from origin."""

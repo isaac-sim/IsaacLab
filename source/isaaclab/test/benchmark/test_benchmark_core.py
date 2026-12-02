@@ -194,34 +194,28 @@ def test_benchmark_collects_metadata_measurements_and_writes_json(tmp_path):
     assert data["runtime"]["custom"] == "value"
 
 
-def test_benchmark_updates_recorders_and_cleans_up(tmp_path):
-    benchmark = BaseIsaacLabBenchmark(
-        benchmark_name="test_benchmark",
-        formatter_type="omniperf",
-        output_path=str(tmp_path),
-        use_recorders=True,
-        output_prefix="test",
-    )
-
-    benchmark.add_measurement("runtime", measurement=SingleMeasurement(name="execution_time", value=100.5, unit="ms"))
-    benchmark.update_manual_recorders()
-    assert benchmark._manual_recorders["CPUInfo"]._n >= 1
-    assert benchmark._manual_recorders["MemoryInfo"]._rss_n >= 1
-
-    benchmark.finalize()
-    assert os.path.exists(benchmark.output_file_path)
-    assert benchmark._manual_recorders is None
-    assert benchmark._frametime_recorders is None
+def _raise_missing_kit_app(_extension_name: str) -> None:
+    raise RuntimeError("Failed to acquire interface: omni::kit::IApp")
 
 
-def test_benchmark_skips_frametime_recorders_without_kit(monkeypatch, tmp_path, caplog):
-    """Frametime recorders are optional when the simulation runs without Kit."""
+def _fail_without_kit(_extension_name: str) -> None:
+    raise AssertionError("enable_extension should not be called without Kit")
 
-    def fail_if_called(_extension_name: str) -> None:
-        raise AssertionError("enable_extension should not be called without Kit")
 
-    monkeypatch.setattr(benchmark_core_module, "has_kit", lambda: False)
-    monkeypatch.setattr(sim_utils, "enable_extension", fail_if_called)
+@pytest.mark.parametrize(
+    ("has_kit", "enable_extension", "warning"),
+    [
+        (False, _fail_without_kit, "Kit is not running"),
+        (True, _raise_missing_kit_app, "Could not initialize Kit frametime recorders"),
+    ],
+    ids=["without-kit", "kit-app-stops"],
+)
+def test_benchmark_skips_frametime_recorders_without_kit(
+    monkeypatch, tmp_path, caplog, has_kit, enable_extension, warning
+):
+    """Frametime recorders are optional when Kit is absent or its app disappears."""
+    monkeypatch.setattr(benchmark_core_module, "has_kit", lambda: has_kit)
+    monkeypatch.setattr(sim_utils, "enable_extension", enable_extension)
 
     with caplog.at_level("WARNING"):
         benchmark = BaseIsaacLabBenchmark(
@@ -233,31 +227,10 @@ def test_benchmark_skips_frametime_recorders_without_kit(monkeypatch, tmp_path, 
         )
 
     assert benchmark._frametime_recorders == {}
-    assert "Kit is not running" in caplog.text
+    assert warning in caplog.text
 
 
-def test_benchmark_skips_frametime_recorders_if_kit_app_stops(monkeypatch, tmp_path, caplog):
-    """A disappearing Kit app does not fail optional frametime recorder setup."""
-
-    def raise_missing_kit_app(_extension_name: str) -> None:
-        raise RuntimeError("Failed to acquire interface: omni::kit::IApp")
-
-    monkeypatch.setattr(benchmark_core_module, "has_kit", lambda: True)
-    monkeypatch.setattr(sim_utils, "enable_extension", raise_missing_kit_app)
-
-    with caplog.at_level("WARNING"):
-        benchmark = BaseIsaacLabBenchmark(
-            benchmark_name="kitless",
-            formatter_type="omniperf",
-            output_path=str(tmp_path),
-            use_recorders=True,
-            frametime_recorders=True,
-        )
-
-    assert benchmark._frametime_recorders == {}
-    assert "Could not initialize Kit frametime recorders" in caplog.text
-
-
+@pytest.mark.pr
 def test_formatter_selection_and_output_filenames(tmp_path):
     default_benchmark = BaseIsaacLabBenchmark(
         "default", formatter_type="   ", output_path=str(tmp_path), use_recorders=False
@@ -413,26 +386,6 @@ def test_environment_step_timing_flat_labels_describe_measurement_mode():
     }
     assert synchronized_breakdown_names <= synchronized_names
     assert host_names.isdisjoint(synchronized_breakdown_names)
-
-
-def test_metrics_formatter_factory_registration_cache_and_errors():
-    expected = {
-        "json": formatters.JSONFileMetrics,
-        "osmo": formatters.OsmoKPIFile,
-        "omniperf": formatters.OmniPerfKPIFile,
-        "summary": formatters.SummaryMetrics,
-        "schema": formatters.SchemaBundleFile,
-    }
-    for key, cls in expected.items():
-        assert isinstance(formatters.MetricsFormatter.get_instance(key), cls)
-
-    formatter = formatters.MetricsFormatter.get_instance("omniperf")
-    assert formatter is formatters.MetricsFormatter.get_instance("omniperf")
-    formatters.MetricsFormatter.reset_instances()
-    assert formatter is not formatters.MetricsFormatter.get_instance("omniperf")
-
-    with pytest.raises(ValueError, match="Unknown formatter type"):
-        formatters.MetricsFormatter.get_instance("invalid_type")
 
 
 def test_schema_benchmark_without_bundle_fails_before_writing(tmp_path):

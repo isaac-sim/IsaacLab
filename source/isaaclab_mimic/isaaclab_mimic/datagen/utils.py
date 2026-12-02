@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any
 
 from isaaclab.envs import ManagerBasedEnv
 from isaaclab.managers import EventTermCfg
-from isaaclab.utils.datasets import HDF5DatasetFileHandler
 
 if TYPE_CHECKING:
     # ipywidgets ships with the ``mimic`` extra only, and is used by the interactive
@@ -197,27 +196,3 @@ def setup_output_paths(output_file_path: str) -> tuple[str, str]:
         os.makedirs(output_dir)
 
     return output_dir, output_file_name
-
-
-def get_env_name_from_dataset(input_file_path: str) -> str:
-    """Get environment name from an input dataset file.
-
-    Args:
-        input_file_path: Path to the input dataset file
-
-    Returns:
-        env_name: Name of the environment from the dataset
-
-    Raises:
-        FileNotFoundError: If the input file does not exist
-    """
-    if not os.path.exists(input_file_path):
-        raise FileNotFoundError(f"The dataset file {input_file_path} does not exist.")
-
-    dataset_file_handler = HDF5DatasetFileHandler()
-    dataset_file_handler.open(input_file_path)
-    env_name = dataset_file_handler.get_env_name()
-    if env_name is None:
-        raise ValueError("Environment name not found in dataset")
-
-    return env_name

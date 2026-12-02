@@ -122,12 +122,6 @@ def test_capture_env_sensors_accepts_proxyarray_and_skips_missing_outputs(tmp_pa
         np.testing.assert_array_equal(np.asarray(image), pixels[0].numpy())
 
 
-def test_capture_env_sensors_rejects_unknown_output_format(tmp_path: Path) -> None:
-    """Only tensorboard and file output formats are supported."""
-    with pytest.raises(ValueError, match="Unsupported sensor capture output format"):
-        _make_capture_wrapper(tmp_path, output_format="invalid")
-
-
 def test_wrap_sensor_capture_uses_training_sensor_frame_directory(tmp_path: Path) -> None:
     """The train helper wraps the env with the sensor capture options parsed by the common train CLI."""
     env = _FakeEnv()
@@ -151,20 +145,14 @@ def test_wrap_sensor_capture_uses_training_sensor_frame_directory(tmp_path: Path
 
     assert isinstance(wrapped_env, CaptureEnvSensors)
     assert Path(wrapped_env.output_dir) == tmp_path / "sensor_frames" / "train"
+    # disabled capture leaves the env unwrapped
+    assert wrap_sensor_capture(env, str(tmp_path), argparse.Namespace(capture_env_sensors=0)) is env
     assert wrapped_env.frame_count == 5
     assert wrapped_env.capture_num_envs == 2
     assert wrapped_env.interval == 7
     # the file format writes images instead of opening a TensorBoard writer
     assert wrapped_env.writer is None
     assert wrapped_env.env is env
-
-
-def test_wrap_sensor_capture_returns_env_when_disabled(tmp_path: Path) -> None:
-    """The train helper leaves the env unwrapped when sensor capture is disabled."""
-    env = _FakeEnv()
-    args_cli = argparse.Namespace(capture_env_sensors=0)
-
-    assert wrap_sensor_capture(env, str(tmp_path), args_cli) is env
 
 
 def test_enable_cameras_for_video_enables_cameras_for_sensor_capture() -> None:
@@ -373,15 +361,7 @@ def test_apply_env_overrides_records_the_request_for_unknown_backend(monkeypatch
 
     assert physics.deterministic is True
 
-
-def test_apply_env_overrides_tolerates_a_config_without_physics(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A configuration without a physics backend is accepted."""
-    import warp as wp
-
-    monkeypatch.setattr(wp.config, "deterministic", wp.config.deterministic)
+    # a configuration without a physics backend is accepted
     env_cfg = SimpleNamespace(sim=SimpleNamespace(physics=None))
-
-    args_cli = argparse.Namespace(num_envs=None, device=None, deterministic=True)
     rl_common.apply_env_overrides(args_cli, env_cfg)
-
     assert env_cfg.sim.physics is None

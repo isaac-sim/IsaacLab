@@ -49,10 +49,6 @@ class SuccessMonitor:
         self.success_pointer = torch.zeros(num_slots, device=device, dtype=torch.long)
         self.success_size = torch.zeros(num_slots, device=device, dtype=torch.long)
 
-    def get_success_rate(self) -> torch.Tensor:
-        """Return a copy of every slot's measured success rate."""
-        return self.success_rate.clone()
-
     def get_mean_success_rate(self) -> torch.Tensor:
         """Average rates across slots that have recorded outcomes, as a 0-d device tensor; zero before any outcome."""
         measured = self.success_size > 0
@@ -103,9 +99,3 @@ class SuccessMonitor:
         rate = self.success_rate
         weights = ((rate + eps).pow(a - 1.0) * (1.0 - rate + eps).pow(b - 1.0)).clamp_min(eps)
         return weights.pow(1.0 / max(self.cfg.temperature, 1.0))
-
-    def sample_by_target_rate(self, partition_ids: torch.Tensor) -> torch.Tensor:
-        """Draw one slot from each requested partition."""
-        weights = self.target_weights().view(self.num_partitions, self.partition_size)
-        slots = torch.multinomial(weights[partition_ids], 1).view(-1)
-        return partition_ids * self.partition_size + slots

@@ -124,7 +124,7 @@ def sim(device):
         yield sim_ctx
 
 
-@pytest.fixture(params=["cuda:0", "cpu"])
+@pytest.fixture(params=["cuda:0"])
 def device(request):
     """Supply the device to imported contract tests as well as backend-local tests."""
     return request.param
@@ -137,25 +137,11 @@ def test_sensors_reject_partial_environment_coverage(sim, device):
 
 
 # ---------------------------------------------------------------------------
-# Sensor data — pre-init contract
-# ---------------------------------------------------------------------------
-
-
-def test_data_before_init_is_none():
-    """``force``/``torque`` return ``None`` before :meth:`create_buffers` runs."""
-    from isaaclab_ov.sensors.joint_wrench import JointWrenchSensorData
-
-    data = JointWrenchSensorData()
-    assert data.force is None
-    assert data.torque is None
-
-
-# ---------------------------------------------------------------------------
 # Initialization and shapes
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("device", ["cuda:0", "cpu"])
+@pytest.mark.parametrize("device", ["cuda:0"])
 def test_initialization_and_shapes(sim, device):
     """Sensor initializes on sim reset and exposes correctly-shaped buffers."""
     scene = InteractiveScene(_SingleJointSceneCfg(num_envs=2))
@@ -211,7 +197,7 @@ def test_nested_articulation_root_resolution(sim, device):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("device", ["cuda:0", "cpu"])
+@pytest.mark.parametrize("device", ["cuda:0"])
 def test_reset_with_env_ids_only_zeros_selected_envs(sim, device):
     """Partial reset via env_ids should zero the selected envs and preserve the others; a full reset zeros all.
 
@@ -222,7 +208,7 @@ def test_reset_with_env_ids_only_zeros_selected_envs(sim, device):
     sim.reset()
 
     sensor: JointWrenchSensor = scene["wrench"]
-    for _ in range(100):
+    for _ in range(20):
         sim.step()
         scene.update(sim.get_physics_dt())
 

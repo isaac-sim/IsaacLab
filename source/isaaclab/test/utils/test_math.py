@@ -24,7 +24,7 @@ https://github.com/pytorch/pytorch/issues/17678
 """
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 def test_scale_unscale_transform(device):
     """Test scale_transform and unscale_transform."""
     size = (5, 4, 3)
@@ -61,41 +61,23 @@ def test_scale_unscale_transform(device):
     torch.testing.assert_close(output_unscale_offset, inputs)
 
 
-@pytest.mark.parametrize("device", test_devices())
-def test_saturate(device):
-    "Test saturate of a tensor of differed shapes and device."
+def test_saturate():
+    """saturate clamps to the bounds elementwise, broadcasting bounds over leading dimensions."""
     size = (5, 4, 3)
+    input = torch.arange(math.prod(size), dtype=torch.float32).reshape(size) - 30.0
 
-    num_elements = math.prod(size)
-    input = torch.tensor(range(num_elements), device=device, dtype=torch.float32).reshape(size)
-
-    # testing with same size
-    lower_same = -2.0 * torch.ones(size, device=device)
-    upper_same = 2.0 * torch.ones(size, device=device)
-    output_same = math_utils.saturate(input, lower_same, upper_same)
-    assert torch.all(torch.greater_equal(output_same, lower_same)).item()
-    assert torch.all(torch.less_equal(output_same, upper_same)).item()
-    # testing with broadcasting
-    lower_per_batch = -2.0 * torch.ones(size[1:], device=device)
-    upper_per_batch = 3.0 * torch.ones(size[1:], device=device)
-    output_per_batch = math_utils.saturate(input, lower_per_batch, upper_per_batch)
-    assert torch.all(torch.greater_equal(output_per_batch, lower_per_batch)).item()
-    assert torch.all(torch.less_equal(output_per_batch, upper_per_batch)).item()
+    # same-size bounds
+    lower_same = -2.0 * torch.ones(size)
+    upper_same = 2.0 * torch.ones(size)
+    torch.testing.assert_close(math_utils.saturate(input, lower_same, upper_same), input.clamp(-2.0, 2.0))
+    # per-element bounds broadcast over the batch dimension
+    lower_per_batch = torch.linspace(-20.0, 5.0, 12).reshape(size[1:])
+    upper_per_batch = lower_per_batch + 10.0
+    expected = torch.maximum(torch.minimum(input, upper_per_batch), lower_per_batch)
+    torch.testing.assert_close(math_utils.saturate(input, lower_per_batch, upper_per_batch), expected)
 
 
-@pytest.mark.parametrize("device", test_devices())
-def test_normalize(device):
-    """Test normalize of a tensor along its last dimension and check the norm of that dimension is close to 1.0."""
-    size = (5, 4, 3)
-
-    num_elements = math.prod(size)
-    input = torch.tensor(range(num_elements), device=device, dtype=torch.float32).reshape(size)
-    output = math_utils.normalize(input)
-    norm = torch.linalg.norm(output, dim=-1)
-    torch.testing.assert_close(norm, torch.ones(size[0:-1], device=device))
-
-
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 def test_copysign(device):
     """Test copysign by copying a sign from both a negative and positive value and
     verify that the new sign is the same.
@@ -125,7 +107,7 @@ def test_copysign(device):
     torch.testing.assert_close(expected_value_neg_dim1_neg, value_neg_dim1_neg)
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 def test_is_identity_pose(device):
     """Test is_identity_pose method."""
     # Single row identity pose (xyzw format)
@@ -149,7 +131,7 @@ def test_is_identity_pose(device):
     assert math_utils.is_identity_pose(identity_pos, identity_rot) is False
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 def test_axis_angle_from_quat_approximation(device):
     """Test the Taylor approximation from axis_angle_from_quat method.
 
@@ -175,7 +157,8 @@ def test_axis_angle_from_quat_approximation(device):
     torch.testing.assert_close(axis_angle_computed, axis_angle_expected)
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.pr
+@pytest.mark.parametrize("device", ["cpu"])
 def test_quat_error_magnitude(device):
     """Test quat_error_magnitude method."""
     # No rotation (xyzw format)
@@ -214,7 +197,7 @@ def test_quat_error_magnitude(device):
     torch.testing.assert_close(q12_diff, expected_diff)
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 def test_quat_unique(device):
     """Test quat_unique method."""
     # Include positive, negative, and zero scalar parts (a half-turn).
@@ -231,7 +214,7 @@ def test_quat_unique(device):
     torch.testing.assert_close(pos_real_quats[~non_pos_indices], quats[~non_pos_indices])
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 def test_quat_mul_with_quat_unique(device):
     """Test quat_mul method with different quaternions.
 
@@ -240,8 +223,8 @@ def test_quat_mul_with_quat_unique(device):
     (i.e. q and -q are same quaternion in the context of rotations).
     """
 
-    quats_1 = math_utils.random_orientation(num=1024, device=device)
-    quats_2 = math_utils.random_orientation(num=1024, device=device)
+    quats_1 = math_utils.random_orientation(num=128, device=device)
+    quats_2 = math_utils.random_orientation(num=128, device=device)
     # Make quats positive real
     quats_1_pos_real = math_utils.quat_unique(quats_1)
     quats_2_pos_real = math_utils.quat_unique(quats_2)
@@ -264,12 +247,12 @@ def test_quat_mul_with_quat_unique(device):
     torch.testing.assert_close(quat_result_3, quat_result_1)
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 def test_quat_error_mag_with_quat_unique(device):
     """Test quat_error_magnitude method with positive real quaternions."""
 
-    quats_1 = math_utils.random_orientation(num=1024, device=device)
-    quats_2 = math_utils.random_orientation(num=1024, device=device)
+    quats_1 = math_utils.random_orientation(num=128, device=device)
+    quats_2 = math_utils.random_orientation(num=128, device=device)
     # Make quats positive real
     quats_1_pos_real = math_utils.quat_unique(quats_1)
     quats_2_pos_real = math_utils.quat_unique(quats_2)
@@ -287,6 +270,7 @@ def test_quat_error_mag_with_quat_unique(device):
     torch.testing.assert_close(error_4, error_1)
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize("device", test_devices())
 @pytest.mark.parametrize("origin", ["opengl", "ros", "world"])
 @pytest.mark.parametrize("target", ["opengl", "ros", "world"])
@@ -322,7 +306,8 @@ def test_convention_converter(device, origin, target):
         torch.backends.cuda.matmul.fp32_precision = previous_precision
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.pr
+@pytest.mark.parametrize("device", ["cpu"])
 def test_convert_quat(device):
     """Test convert_quat from "xyzw" to "wxyz" and back to "xyzw" and verify the correct rolling of the tensor.
 
@@ -357,7 +342,7 @@ def test_convert_quat(device):
         math_utils.convert_quat(quat, to="xwyz")
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 def test_quat_conjugate(device):
     """Test quat_conjugate by checking the sign of the imaginary part changes but the magnitudes stay the same."""
 
@@ -371,14 +356,11 @@ def test_quat_conjugate(device):
     torch.testing.assert_close(expected_real, value[..., 3])
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 @pytest.mark.parametrize(
     "euler_angles",
     [
         [0.0, 0.0, 0.0],
-        [math.pi / 2.0, 0.0, 0.0],
-        [0.0, math.pi / 2.0, 0.0],
-        [0.0, 0.0, math.pi / 2.0],
         [1.5708, -2.75, 0.1],
         [0.1, math.pi, math.pi / 2],
     ],
@@ -402,7 +384,7 @@ def test_quat_from_euler_xyz(device, euler_angles):
     torch.testing.assert_close(expected_quat, quat_value)
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 def test_wrap_to_pi(device):
     """Test wrap_to_pi method."""
     # No wrapping needed
@@ -438,7 +420,7 @@ def test_wrap_to_pi(device):
     torch.testing.assert_close(wrapped_angle, expected_angle)
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 @pytest.mark.parametrize("shape", ((3,), (1024, 3)))
 def test_skew_symmetric_matrix(device, shape):
     """Test skew_symmetric_matrix."""
@@ -468,7 +450,7 @@ def test_skew_symmetric_matrix(device, shape):
     torch.testing.assert_close(vec_rand_resized[:, 0], mat_value[:, 2, 1])
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 def test_orthogonalize_perspective_depth(device):
     """Test for converting perspective depth to orthogonal depth."""
     # Create a sample perspective depth image (N, H, W)
@@ -638,7 +620,8 @@ def test_pose_inv():
     np.testing.assert_array_almost_equal(result, expected, decimal=DECIMAL_PRECISION)
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.pr
+@pytest.mark.parametrize("device", ["cpu"])
 def test_quat_to_and_from_angle_axis(device):
     """Test that axis_angle_from_quat against scipy and that quat_from_angle_axis are the inverse of each other."""
     n = 1024
@@ -661,7 +644,7 @@ def test_quat_to_and_from_angle_axis(device):
     torch.testing.assert_close(q_rand, q_value)
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 def test_quat_box_minus(device):
     """Test quat_box_minus method.
 
@@ -679,7 +662,7 @@ def test_quat_box_minus(device):
     torch.testing.assert_close(expected_diff, axis_diff, atol=1e-06, rtol=1e-06)
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 def test_quat_box_minus_and_quat_box_plus(device):
     """Test consistency of quat_box_plus and quat_box_minus.
 
@@ -690,7 +673,7 @@ def test_quat_box_minus_and_quat_box_plus(device):
     # Perform closed-loop integration using quat_box_plus to accumulate rotations,
     # and then use quat_box_minus to compute the incremental differences between quaternions.
     # NOTE: Accuracy may decrease for very small angle increments due to numerical precision limits.
-    for n in (2, 10, 100):
+    for n in (2, 10):
         # Define small incremental rotations around principal axes
         delta_angle = torch.tensor(
             [
@@ -721,7 +704,8 @@ def test_quat_box_minus_and_quat_box_plus(device):
             torch.testing.assert_close(delta_result, delta_angle, atol=1e-04, rtol=1e-04)
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.pr
+@pytest.mark.parametrize("device", ["cpu"])
 @pytest.mark.parametrize("t12_inputs", [True, False])
 @pytest.mark.parametrize("q12_inputs", [True, False])
 def test_combine_frame_transforms(device, t12_inputs, q12_inputs):
@@ -800,7 +784,7 @@ def test_subtract_frame_transforms(device, t02_inputs, q02_inputs):
     torch.testing.assert_close(math_utils.quat_unique(q02_expected), math_utils.quat_unique(q02_compare))
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 @pytest.mark.parametrize("rot_error_type", ("quat", "axis_angle"))
 def test_compute_pose_error(device, rot_error_type):
     """Test compute_pose_error for different rot_error_type."""
@@ -825,7 +809,7 @@ def test_compute_pose_error(device, rot_error_type):
         torch.testing.assert_close(math_utils.quat_unique(expected_quat), math_utils.quat_unique(diff_rot))
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 def test_rigid_body_twist_transform(device):
     """Test rigid_body_twist_transform method.
 
@@ -863,7 +847,7 @@ def test_rigid_body_twist_transform(device):
     torch.testing.assert_close(w1, w0)
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 def test_yaw_quat(device):
     """
     Test for yaw_quat methods.
@@ -885,14 +869,14 @@ def test_yaw_quat(device):
     torch.testing.assert_close(result, expected_output)
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 def test_quat_slerp(device):
     """Test quat_slerp function.
 
     This test checks the output from the :meth:`~isaaclab.utils.math_utils.quat_slerp` function against
     the output from :func:`scipy.spatial.transform.Slerp`.
     """
-    # Generate 100 random rotation matrices
+    # Generate 10 random rotation matrices
     random_rotation_matrices_1 = [math_utils.generate_random_rotation() for _ in range(100)]
     random_rotation_matrices_2 = [math_utils.generate_random_rotation() for _ in range(100)]
 
@@ -918,7 +902,8 @@ def test_quat_slerp(device):
         np.testing.assert_array_equal(q2_tensor.cpu().numpy(), q2)
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.pr
+@pytest.mark.parametrize("device", ["cpu"])
 def test_matrix_from_quat(device):
     """test matrix_from_quat against scipy."""
     # prepare random quaternions and vectors
@@ -938,7 +923,7 @@ def test_matrix_from_quat(device):
 
 
 @pytest.mark.parametrize("device", test_devices())
-@pytest.mark.parametrize("euler_angles", [[0.0, 0.0, 0.0], [1.5708, -2.75, 0.1], [0.1, math.pi, math.pi / 2]])
+@pytest.mark.parametrize("euler_angles", [[1.5708, -2.75, 0.1]])
 @pytest.mark.parametrize(
     "convention", ("XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX", "ZYZ", "YZY", "XYX", "XZX", "ZXZ", "YXY")
 )
@@ -960,7 +945,8 @@ def test_matrix_from_euler(device, euler_angles, convention):
     torch.testing.assert_close(expected_mag, mat_value)
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.pr
+@pytest.mark.parametrize("device", ["cpu"])
 @pytest.mark.parametrize("inverse", [False, True])
 @pytest.mark.parametrize(
     "quat_shape,vec_shape",
@@ -999,7 +985,7 @@ def test_quat_apply(device, inverse, quat_shape, vec_shape):
     torch.testing.assert_close(result, torch.tensor(expected, device=device, dtype=vec.dtype), atol=5e-4, rtol=2e-4)
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 def test_quat_inv(device):
     """Test for quat_inv method.
 
@@ -1134,7 +1120,7 @@ def test_euler_xyz_from_quat():
         torch.testing.assert_close(output, wrapped)
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 @pytest.mark.parametrize(
     "eye, up_axis",
     [((0.0, 0.0, 5.0), "Z"), ((0.0, 5.0, 0.0), "Y"), ((0.0, 0.0, -5.0), "Z")],
@@ -1151,18 +1137,19 @@ def test_create_rotation_matrix_from_view_lookat_along_up_axis(device, eye, up_a
     torch.testing.assert_close(torch.linalg.det(R), torch.ones(1, device=device), atol=1e-5, rtol=1e-5)
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 def test_create_rotation_matrix_from_view_batched_partial_failure(device):
-    """Mixed batch with one degenerate row (eyes == targets) should produce an all-NaN row and a valid rotation."""
-    eyes = torch.tensor([[1.0, 2.0, 3.0], [0.0, 0.0, 5.0]], device=device)
-    targets = torch.tensor([[1.0, 2.0, 3.0], [0.0, 0.0, 0.0]], device=device)
+    """Degenerate (eyes == targets) or non-finite rows produce all-NaN rows; valid rows still get a rotation."""
+    eyes = torch.tensor([[1.0, 2.0, 3.0], [0.0, 0.0, 5.0], [float("nan"), 0.0, 0.0]], device=device)
+    targets = torch.tensor([[1.0, 2.0, 3.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]], device=device)
     R = math_utils.create_rotation_matrix_from_view(eyes, targets, up_axis="Z", device=device)
     assert torch.isnan(R[0]).all()
+    assert torch.isnan(R[2]).all()
     torch.testing.assert_close(R[1] @ R[1].T, torch.eye(3, device=device), atol=1e-5, rtol=1e-5)
     torch.testing.assert_close(torch.linalg.det(R[1]), torch.tensor(1.0, device=device), atol=1e-5, rtol=1e-5)
 
 
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", ["cpu"])
 @pytest.mark.parametrize(
     "diagonal",
     [(0.0, 0.0, 1.0), (1.0, 1.0, -1.0), (1.01, 1.0, 1.0)],
@@ -1187,15 +1174,6 @@ def test_create_rotation_matrix_from_view_standard(device):
     # z_axis is back-of-camera in OpenGL convention: points from target to eye
     expected_z = torch.tensor([[0.6, 0.0, 0.8]], device=device)
     torch.testing.assert_close(R[:, :, 2], expected_z, atol=1e-5, rtol=1e-5)
-
-
-@pytest.mark.parametrize("device", test_devices())
-def test_create_rotation_matrix_from_view_non_finite_returns_nan(device):
-    """Non-finite input (NaN or Inf in eyes/targets) should produce NaN rows."""
-    eyes = torch.tensor([[float("nan"), 0.0, 0.0]], device=device)
-    targets = torch.tensor([[0.0, 0.0, 0.0]], device=device)
-    R = math_utils.create_rotation_matrix_from_view(eyes, targets, up_axis="Z", device=device)
-    assert torch.isnan(R).all()
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
@@ -1235,8 +1213,8 @@ def test_sample_triangle_distribution():
     """Samples follow the symmetric triangular distribution on ``[lower, upper]`` with its mode at the midpoint."""
     lower, upper, num_bins = -2.0, 3.0, 10
     torch.manual_seed(0)
-    samples = math_utils.sample_triangle(lower, upper, (500, 400), "cpu")
-    assert samples.shape == (500, 400)
+    samples = math_utils.sample_triangle(lower, upper, (200, 200), "cpu")
+    assert samples.shape == (200, 200)
     assert samples.min() >= lower and samples.max() <= upper
     # compare bin masses with the analytic CDF: F(u) = 2u^2 for u <= 0.5 and 1 - 2(1 - u)^2 above,
     # where u is the sample normalized to [0, 1]

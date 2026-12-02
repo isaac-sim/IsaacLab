@@ -18,6 +18,8 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
+pytestmark = pytest.mark.pr
+
 
 @pytest.mark.parametrize("branch_state", ["missing", "image-pin-only", "review-fix"])
 def test_nightly_image_update_preserves_review_fixes(tmp_path: Path, branch_state: str):
@@ -75,16 +77,6 @@ def test_nightly_image_update_preserves_review_fixes(tmp_path: Path, branch_stat
 
 
 class TestSecurityDependencies(unittest.TestCase):
-    def test_centralized_requirements_select_security_updates(self):
-        with (REPO_ROOT / "pyproject.toml").open("rb") as file:
-            project = tomllib.load(file)["project"]
-        self.assertIn("gitpython>=3.1.60", project["dependencies"])
-        self.assertIn("pillow>=12.3.0", project["dependencies"])
-        self.assertIn("urllib3>=2.8.0", project["dependencies"])
-        self.assertIn("pyarrow==23.0.1", project["optional-dependencies"]["rerun"])
-        self.assertIn("PyJWT[crypto]>=2.15.1,<3", project["optional-dependencies"]["isaacsim"])
-        self.assertIn("virtualenv>=21.7.13", project["optional-dependencies"]["rlinf"])
-
     def test_wheel_metadata_preserves_dependency_updates(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "pyproject.toml"
@@ -106,6 +98,7 @@ class TestSecurityDependencies(unittest.TestCase):
             self.assertIn("pillow>=12.3.0", project["dependencies"])
             self.assertIn("urllib3>=2.8.0", project["dependencies"])
             self.assertIn("pyarrow==23.0.1", project["optional-dependencies"]["all"])
+            self.assertIn("pyarrow==23.0.1", project["optional-dependencies"]["rerun"])
             self.assertIn("PyJWT[crypto]>=2.15.1,<3", project["optional-dependencies"]["isaacsim"])
             self.assertIn("virtualenv>=21.7.13", project["optional-dependencies"]["rlinf"])
 

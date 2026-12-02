@@ -481,6 +481,7 @@ def env_reset(mdp, state, scene, observations, mask):
     mdp2.observe(mdp, state, observations, ProxyArray(wp.from_torch(mask)))
 
 
+@pytest.mark.pr
 def test_finalize_reports_all_errors():
     """Finalizing reports every invalid use at once, each prefixed with its name."""
     builder = mdp2.MDPBuilder(PointMassScene(num_worlds=1).schema)
@@ -530,6 +531,7 @@ def test_finalize_reports_all_errors():
     assert "events.read_only: 'robot.joint_acc' is read-only" in message
 
 
+@pytest.mark.pr
 def test_schedule_edits_keep_phases_and_dependencies():
     """Edits that would break a phase or a read-after-write order fail and leave the schedule unchanged."""
     builder = mdp2.MDPBuilder(PointMassScene(num_worlds=1).schema)
@@ -631,6 +633,7 @@ def test_step_matches_point_mass_dynamics():
     assert state.episode_length.torch.tolist() == [2, 2]
 
 
+@pytest.mark.pr
 def test_step_ends_and_bootstraps_worlds():
     """In one step, world 0 continues, world 1 times out, and world 2 times out but also leaves the bounds."""
     for backend in ("torch", "warp"):
@@ -657,6 +660,7 @@ def test_step_ends_and_bootstraps_worlds():
         assert torch.equal(final[1:], bootstrap[1:]) and final[0].abs().sum() == 0.0
 
 
+@pytest.mark.pr
 def test_reset_touches_only_selected_worlds():
     """A reset of no worlds changes nothing, and a reset of world 0 changes only world 0."""
     scene = PointMassScene(num_worlds=3, device=DEVICE)
@@ -820,6 +824,7 @@ def test_fusion_cuts_kernels_where_threads_would_race():
     assert len(launches) == 2 and array.numpy()[:, 0].tolist() == [2.0, 2.0]
 
 
+@pytest.mark.pr
 def test_warp_matches_torch():
     """The Warp and Torch backends agree over episodes with resets, and draw bitwise the same random numbers."""
     runs = {}
@@ -877,7 +882,8 @@ def test_host_hooks_match_compiled_terms():
         torch.testing.assert_close(host_rewards, compiled_rewards)
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA graphs need a GPU")
+@pytest.mark.pr
+@pytest.mark.gpu
 def test_captured_mdp_replays_like_eager_calls():
     """Graph replay, with eager terms between the graphs, gives bitwise the same results as eager calls, also with
     Torch hooks inside the graphs of a Warp MDP."""
@@ -1129,6 +1135,7 @@ def test_library_action_and_termination_terms():
         assert before_time_out == [[0.0, 1.0], [0.0, 0.0]]
 
 
+@pytest.mark.pr
 def test_observation_noise_then_clip_then_scale():
     """An observation adds its noise, then clips, then scales, as in MDP1."""
     for backend in ("torch", "warp"):

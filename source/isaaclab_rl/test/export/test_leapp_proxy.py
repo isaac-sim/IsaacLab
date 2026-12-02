@@ -20,7 +20,6 @@ from isaaclab.envs import mdp
 from isaaclab.envs.leapp_deployment_env import LeappDeploymentEnv, StateInputSpec
 from isaaclab.managers import ObservationTermCfg, SceneEntityCfg
 from isaaclab.sensors.camera import CameraData
-from isaaclab.utils import images as image_utils
 from isaaclab.utils import math as math_utils
 from isaaclab.utils.buffers import CircularBuffer
 from isaaclab.utils.leapp import utils as leapp_utils
@@ -595,30 +594,6 @@ def test_ema_action_export_replays_and_resets(tmp_path: Path):
             eager_env.action_manager.apply_action()
             actual = runtime.run_policy({"ema/actions": action})["ema/joints"]
             torch.testing.assert_close(actual, eager_env.scene["robot"].targets[-1]["value"])
-
-
-def test_rgb_function_patch_preserves_destination(tmp_path: Path):
-    """Direct normalization writes into and returns the supplied output during export and replay."""
-    from leapp import InferenceManager, annotate
-
-    destination = torch.empty(1, 3, 2, 2)
-    frames = [torch.full((1, 2, 2, 3), value, dtype=torch.uint8) for value in (0, 255)]
-    leapp.start("normalize", save_path=str(tmp_path), patching=export_function_patches())
-    try:
-        for frame, expected in zip(frames, (-0.5, 0.5)):
-            image = annotate.input_tensors("rgb", {"image": frame})
-            result = image_utils.normalize_rgb(image, output_channel_dim=1, mean=0.5, out=destination)
-            assert result is destination
-            torch.testing.assert_close(destination, torch.full_like(destination, expected))
-            annotate.output_tensors("rgb", {"normalized": destination}, export_with="onnx")
-    finally:
-        leapp.stop()
-    leapp.compile_graph(visualize=False, validate=True, strict=True)
-
-    manager = InferenceManager(str(tmp_path / "normalize" / "normalize.yaml"))
-    image = torch.full((1, 2, 2, 3), 102, dtype=torch.uint8)
-    actual = manager.run_policy({"rgb/image": image})["rgb/normalized"]
-    torch.testing.assert_close(actual, torch.full((1, 3, 2, 2), -0.1))
 
 
 def test_broadcast_function_patch_preserves_rotations_distributions_and_aliases(tmp_path: Path):

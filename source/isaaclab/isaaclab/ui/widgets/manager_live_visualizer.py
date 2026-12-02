@@ -65,7 +65,6 @@ class ManagerLiveVisualizer(UiVisualizerBase):
         self.debug_vis = cfg.debug_vis
         self._env_idx: int = 0
         self.cfg = cfg
-        self._viewer_env_idx = 0
         self._vis_frame: omni.ui.Frame
         self._vis_window: omni.ui.Window
         self._live_plots: ManagerLivePlots | None = None
@@ -113,16 +112,6 @@ class ManagerLiveVisualizer(UiVisualizerBase):
     #
     # Implementation checks
     #
-
-    @property
-    def get_vis_frame(self) -> omni.ui.Frame:
-        """Returns the UI Frame object tied to this visualizer."""
-        return self._vis_frame
-
-    @property
-    def get_vis_window(self) -> omni.ui.Window:
-        """Returns the UI Window object tied to this visualizer."""
-        return self._vis_window
 
     #
     # Setters
@@ -264,67 +253,6 @@ class ManagerLiveVisualizer(UiVisualizerBase):
                         frame.collapsed = True
 
         self._debug_vis = debug_vis
-
-
-@configclass
-class DefaultManagerBasedEnvLiveVisCfg:
-    """Default configuration to use for the ManagerBasedEnv. Each chosen manager assumes all terms will be plotted."""
-
-    action_live_vis = ManagerLiveVisualizerCfg(manager_name="action_manager")
-    observation_live_vis = ManagerLiveVisualizerCfg(manager_name="observation_manager")
-
-
-@configclass
-class DefaultManagerBasedRLEnvLiveVisCfg(DefaultManagerBasedEnvLiveVisCfg):
-    """Default configuration to use for the ManagerBasedRLEnv. Each chosen manager assumes all terms will be plotted."""
-
-    curriculum_live_vis = ManagerLiveVisualizerCfg(manager_name="curriculum_manager")
-    command_live_vis = ManagerLiveVisualizerCfg(manager_name="command_manager")
-    reward_live_vis = ManagerLiveVisualizerCfg(manager_name="reward_manager")
-    termination_live_vis = ManagerLiveVisualizerCfg(manager_name="termination_manager")
-
-
-class EnvLiveVisualizer:
-    """A class to handle all ManagerLiveVisualizers used in an Environment."""
-
-    def __init__(self, cfg: object, managers: dict[str, ManagerBase]):
-        """Initialize the EnvLiveVisualizer.
-
-        Args:
-            cfg: The configuration file containing terms of ManagerLiveVisualizers.
-            managers: A dictionary of labeled managers. i.e. {"manager_name",manager}.
-        """
-        self.cfg = cfg
-        self.managers = managers
-        self._prepare_terms()
-
-    def _prepare_terms(self):
-        self._manager_visualizers: dict[str, ManagerLiveVisualizer] = {}
-
-        # check if config is dict already
-        if isinstance(self.cfg, dict):
-            cfg_items = self.cfg.items()
-        else:
-            cfg_items = self.cfg.__dict__.items()
-
-        for term_name, term_cfg in cfg_items:
-            # check if term config is None
-            if term_cfg is None:
-                continue
-            # check if term config is viable
-            if isinstance(term_cfg, ManagerLiveVisualizerCfg):
-                # find appropriate manager name
-                manager = self.managers[term_cfg.manager_name]
-                self._manager_visualizers[term_cfg.manager_name] = ManagerLiveVisualizer(manager=manager, cfg=term_cfg)
-            else:
-                raise TypeError(
-                    f"Provided EnvLiveVisualizer term: '{term_name}' is not of type ManagerLiveVisualizerCfg"
-                )
-
-    @property
-    def manager_visualizers(self) -> dict[str, ManagerLiveVisualizer]:
-        """A dictionary of labeled ManagerLiveVisualizers associated manager name as key."""
-        return self._manager_visualizers
 
 
 class DirectScalarLiveVisualizer(UiVisualizerBase):

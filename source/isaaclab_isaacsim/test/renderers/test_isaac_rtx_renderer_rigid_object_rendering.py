@@ -30,7 +30,9 @@ pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.isaacs
 
 
 # The articulation scene is a superset of the plain scene, so each device builds one of them.
-@pytest.mark.parametrize(("device", "with_articulation"), [("cuda:0", True), ("cpu", False)])
+@pytest.mark.parametrize(
+    ("device", "with_articulation"), [("cuda:0", True), pytest.param("cpu", False, marks=pytest.mark.nightly)]
+)
 def test_kinematic_rigid_object_scale_and_pose_are_rendered(device: str, with_articulation: bool) -> None:
     """Kinematic PhysX transforms and root scale must reach Isaac RTX."""
     run_rigid_object_scale_and_pose_rendering_contract(

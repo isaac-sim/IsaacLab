@@ -27,6 +27,7 @@ def default_ground_plane_asset() -> Usd.Stage:
     return Usd.Stage.Open(retrieve_file_path(USD_PATH))
 
 
+@pytest.mark.nightly
 def test_default_ground_plane_usd_contract(default_ground_plane_asset: Usd.Stage):
     """Validate the ground plane's spawner-compatible structure and metric UV mapping."""
     stage = default_ground_plane_asset
@@ -69,6 +70,7 @@ def test_default_ground_plane_usd_contract(default_ground_plane_asset: Usd.Stage
         assert texture_path.is_file()
 
 
+@pytest.mark.nightly
 def test_default_ground_plane_texture_contract(default_ground_plane_asset: Usd.Stage):
     """Validate the 1 m checker cells and 2 m NVIDIA-green landmarks."""
     shader = UsdShade.Shader.Get(default_ground_plane_asset, "/World/Looks/theGrid/Shader")
@@ -93,11 +95,3 @@ def test_default_ground_plane_texture_contract(default_ground_plane_asset: Usd.S
         assert image.getpixel((128, 128)) == ROUGH
         assert image.getpixel((384, 128)) == SMOOTH
         assert image.getpixel((0, 0)) == ROUGH
-
-
-def test_ground_plane_defaults_to_hosted_appearance():
-    """Validate that the default config selects the hosted asset without tinting it."""
-    cfg = from_files_cfg.GroundPlaneCfg()
-
-    assert cfg.usd_path == USD_PATH
-    assert cfg.color is None

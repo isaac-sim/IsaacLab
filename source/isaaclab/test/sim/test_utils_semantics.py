@@ -3,10 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-# note: need to enable cameras to be able to make replicator core available
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation(enable_cameras=True)
 
 import pytest
 
@@ -108,6 +104,18 @@ def test_remove_all_labels():
     sim_utils.add_labels(prim, ["label_a", "label_b"], instance_name="class")
     sim_utils.add_labels(prim, ["shape_a"], instance_name="shape")
     sim_utils.add_labels(nested_prim, ["nested_label"], instance_name="class")
+    sim_utils.add_labels(nested_prim, ["nested_shape"], instance_name="shape")
+
+    # Removing one instance name keeps the others, and the descendants' labels
+    sim_utils.remove_labels(prim, instance_name="shape")
+    labels_dict = sim_utils.get_labels(prim)
+    assert "shape" not in labels_dict
+    assert sorted(labels_dict["class"]) == ["label_a", "label_b"]
+    assert sim_utils.get_labels(nested_prim)["shape"] == ["nested_shape"]
+    # ... and with descendants it removes only that instance name below too
+    sim_utils.remove_labels(prim, instance_name="shape", include_descendants=True)
+    assert "shape" not in sim_utils.get_labels(nested_prim)
+    assert sim_utils.get_labels(nested_prim)["class"] == ["nested_label"]
 
     # Remove all labels
     sim_utils.remove_labels(prim)
@@ -131,43 +139,6 @@ def test_remove_all_labels():
     # Check nested prim labels are removed
     nested_labels_dict = sim_utils.get_labels(nested_prim)
     assert len(nested_labels_dict) == 0
-
-
-def test_remove_specific_labels():
-    """Test removing of specific labels from a prim and its descendants."""
-    # get stage handle
-    stage = sim_utils.get_current_stage()
-    # create a test prim
-    prim = stage.DefinePrim("/test", "Xform")
-    nested_prim = stage.DefinePrim("/test/nested", "Xform")
-
-    # Add labels
-    sim_utils.add_labels(prim, ["label_a", "label_b"], instance_name="class")
-    sim_utils.add_labels(prim, ["shape_a"], instance_name="shape")
-    sim_utils.add_labels(nested_prim, ["nested_label"], instance_name="class")
-    sim_utils.add_labels(nested_prim, ["nested_shape"], instance_name="shape")
-
-    # Remove specific labels
-    sim_utils.remove_labels(prim, instance_name="shape")
-    # Check labels are removed correctly
-    labels_dict = sim_utils.get_labels(prim)
-    assert "shape" not in labels_dict
-    assert "class" in labels_dict
-    assert sorted(labels_dict["class"]) == sorted(["label_a", "label_b"])
-    # Check nested prim labels are not removed
-    nested_labels_dict = sim_utils.get_labels(nested_prim)
-    assert "class" in nested_labels_dict
-    assert nested_labels_dict["class"] == ["nested_label"]
-
-    # Remove specific labels
-    sim_utils.remove_labels(prim, instance_name="class", include_descendants=True)
-    # Check labels are removed correctly
-    labels_dict = sim_utils.get_labels(prim)
-    assert len(labels_dict) == 0
-    # Check nested prim labels are removed
-    nested_labels_dict = sim_utils.get_labels(nested_prim)
-    assert "shape" in nested_labels_dict
-    assert nested_labels_dict["shape"] == ["nested_shape"]
 
 
 def test_check_missing_labels():

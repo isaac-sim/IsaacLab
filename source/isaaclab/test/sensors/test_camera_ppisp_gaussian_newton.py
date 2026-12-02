@@ -150,6 +150,7 @@ def test_camera_ppisp_controller_matches_static_attrs_on_synthetic_gaussians_new
 
 
 @pytest.mark.parametrize("device", ["cuda:0"])
+@pytest.mark.nightly
 @pytest.mark.isaacsim_ci
 @_SKIP_MISSING_NEWTON
 def test_camera_ppisp_wrapper_signatures_on_synthetic_gaussians_newton_multitile(device):

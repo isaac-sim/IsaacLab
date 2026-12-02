@@ -682,7 +682,7 @@ def test_mimic_finger_follows_commanded_finger(device: str) -> None:
         for device in _CUDA_DEVICES
         for variant in ("geometry", "joint_type", "d6_translation", "disabled_joint")
     ]
-    + [(device, "geometry") for device in test_devices(DeviceScope.CPU)]
+    + [pytest.param(device, "geometry", marks=pytest.mark.nightly) for device in test_devices(DeviceScope.CPU)]
     # The cloner rejects incompatible layouts from USD before any device-specific physics.
     + [(_ALL_DEVICES[0], variant) for variant in ("d6_rotation", "fixed_tendon")],
 )

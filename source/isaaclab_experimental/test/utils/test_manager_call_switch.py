@@ -33,34 +33,26 @@ class TestConfigLoading(unittest.TestCase):
         switch = ManagerCallSwitch(cfg_source=None)
         self.assertEqual(switch.get_mode_for_manager("RewardManager"), ManagerCallMode.WARP_CAPTURED)
 
-    def test_dict_config(self):
-        switch = ManagerCallSwitch(cfg_source={"default": 1})
-        self.assertEqual(switch.get_mode_for_manager("RewardManager"), ManagerCallMode.WARP_NOT_CAPTURED)
-
     def test_dict_per_manager_override(self):
-        switch = ManagerCallSwitch(cfg_source={"default": 2, "RewardManager": 0})
-        self.assertEqual(switch.get_mode_for_manager("RewardManager"), ManagerCallMode.STABLE)
-        self.assertEqual(switch.get_mode_for_manager("ActionManager"), ManagerCallMode.WARP_CAPTURED)
+        """Per-manager keys override 'default'; a dict missing 'default' inherits DEFAULT_CONFIG."""
+        cases = [
+            ({"default": 1}, ManagerCallMode.WARP_NOT_CAPTURED, ManagerCallMode.WARP_NOT_CAPTURED),
+            ({"default": 2, "RewardManager": 0}, ManagerCallMode.STABLE, ManagerCallMode.WARP_CAPTURED),
+            ({"RewardManager": 0}, ManagerCallMode.STABLE, ManagerCallMode.WARP_CAPTURED),
+        ]
+        for cfg, reward_mode, action_mode in cases:
+            with self.subTest(cfg=cfg):
+                switch = ManagerCallSwitch(cfg_source=cfg)
+                self.assertEqual(switch.get_mode_for_manager("RewardManager"), reward_mode)
+                self.assertEqual(switch.get_mode_for_manager("ActionManager"), action_mode)
 
-    def test_dict_without_default_key(self):
-        """A dict missing 'default' should inherit from DEFAULT_CONFIG."""
-        switch = ManagerCallSwitch(cfg_source={"RewardManager": 0})
-        # default should be 2 (from DEFAULT_CONFIG)
-        self.assertEqual(switch.get_mode_for_manager("ActionManager"), ManagerCallMode.WARP_CAPTURED)
-        self.assertEqual(switch.get_mode_for_manager("RewardManager"), ManagerCallMode.STABLE)
-
-    def test_json_string_config(self):
+    def test_env_var_fallback(self):
+        """A JSON string config is parsed, and with cfg_source=None it is read from MANAGER_CALL_CONFIG."""
         cfg_str = json.dumps({"default": 1, "ObservationManager": 0})
         switch = ManagerCallSwitch(cfg_source=cfg_str)
         self.assertEqual(switch.get_mode_for_manager("ObservationManager"), ManagerCallMode.STABLE)
         self.assertEqual(switch.get_mode_for_manager("RewardManager"), ManagerCallMode.WARP_NOT_CAPTURED)
 
-    def test_empty_string_uses_default(self):
-        switch = ManagerCallSwitch(cfg_source="")
-        self.assertEqual(switch.get_mode_for_manager("RewardManager"), ManagerCallMode.WARP_CAPTURED)
-
-    def test_env_var_fallback(self):
-        """When cfg_source is None, should read from MANAGER_CALL_CONFIG env var."""
         old = os.environ.get(ManagerCallSwitch.ENV_VAR)
         try:
             os.environ[ManagerCallSwitch.ENV_VAR] = json.dumps({"default": 0})
@@ -72,21 +64,11 @@ class TestConfigLoading(unittest.TestCase):
             else:
                 os.environ[ManagerCallSwitch.ENV_VAR] = old
 
-    def test_invalid_json_raises(self):
-        with self.assertRaises(json.JSONDecodeError):
-            ManagerCallSwitch(cfg_source="not valid json")
-
     def test_invalid_mode_value_raises(self):
         with self.assertRaises(ValueError):
             ManagerCallSwitch(cfg_source={"default": 99})
-
-    def test_non_int_mode_raises(self):
         with self.assertRaises(TypeError):
             ManagerCallSwitch(cfg_source={"default": "fast"})
-
-    def test_invalid_cfg_type_raises(self):
-        with self.assertRaises(TypeError):
-            ManagerCallSwitch(cfg_source=42)
 
 
 # ======================================================================
@@ -133,15 +115,11 @@ class TestModeResolution(unittest.TestCase):
             ManagerCallMode.WARP_NOT_CAPTURED,
         )
 
-    def test_register_capturability_true_is_noop(self):
-        """register_manager_capturability(True) should not change anything."""
-        switch = ManagerCallSwitch(cfg_source={"default": 2})
-        switch.register_manager_capturability("RewardManager", capturable=True)
-        self.assertEqual(switch.get_mode_for_manager("RewardManager"), ManagerCallMode.WARP_CAPTURED)
-
     def test_register_capturability_does_not_upgrade(self):
         """Once capped to NOT_CAPTURED, a later capturable=True registration must not lift the cap."""
         switch = ManagerCallSwitch(cfg_source={"default": 2})
+        switch.register_manager_capturability("RewardManager", capturable=True)
+        self.assertEqual(switch.get_mode_for_manager("RewardManager"), ManagerCallMode.WARP_CAPTURED)
         switch.register_manager_capturability("RewardManager", capturable=False)
         switch.register_manager_capturability("RewardManager", capturable=True)
         self.assertEqual(
@@ -185,14 +163,8 @@ class TestStageDispatch(unittest.TestCase):
         self.assertFalse(called["warp"])
         self.assertEqual(result, "stable_result")
 
-    def test_stable_mode_without_stable_call_raises(self):
-        switch = ManagerCallSwitch(cfg_source={"default": 0})
         with self.assertRaises(ValueError):
-            switch.call_stage(
-                stage="RewardManager_compute",
-                warp_call={"fn": lambda: None},
-                stable_call=None,
-            )
+            switch.call_stage(stage="RewardManager_compute", warp_call={"fn": warp_fn}, stable_call=None)
 
     def test_warp_eager_mode_calls_warp_fn(self):
         """WARP_NOT_CAPTURED calls the warp fn exactly once per call (no warm-up, no stable call)."""
@@ -216,33 +188,17 @@ class TestStageDispatch(unittest.TestCase):
         self.assertEqual(called["warp"], 2, "Eager mode should call fn again each time")
 
     def test_output_transform(self):
-        """The 'output' key in call spec should transform the return value."""
+        """call_stage forwards args/kwargs and the 'output' key transforms the return value."""
         switch = ManagerCallSwitch(cfg_source={"default": 1})
 
-        def warp_fn():
-            return [1, 2, 3]
+        def warp_fn(a, b, key=None):
+            return [a, b, key]
 
         result = switch.call_stage(
             stage="RewardManager_compute",
-            warp_call={"fn": warp_fn, "output": len},
+            warp_call={"fn": warp_fn, "args": (1, 2), "kwargs": {"key": "val"}, "output": tuple},
         )
-        self.assertEqual(result, 3)
-
-    def test_args_and_kwargs_forwarded(self):
-        """call_stage should forward args and kwargs from the call spec."""
-        switch = ManagerCallSwitch(cfg_source={"default": 1})
-        received = {}
-
-        def warp_fn(a, b, key=None):
-            received["a"] = a
-            received["b"] = b
-            received["key"] = key
-
-        switch.call_stage(
-            stage="RewardManager_compute",
-            warp_call={"fn": warp_fn, "args": (1, 2), "kwargs": {"key": "val"}},
-        )
-        self.assertEqual(received, {"a": 1, "b": 2, "key": "val"})
+        self.assertEqual(result, (1, 2, "val"))
 
 
 class TestStageDispatchCaptured(unittest.TestCase):
@@ -275,42 +231,8 @@ class TestStageDispatchCaptured(unittest.TestCase):
         switch.call_stage(stage="RewardManager_compute", warp_call={"fn": warp_fn})
         self.assertEqual(call_count[0], 2)
 
-
-# ======================================================================
-# Graph invalidation
-# ======================================================================
-
-
-class TestGraphInvalidation(unittest.TestCase):
-    """Tests for invalidate_graphs on ManagerCallSwitch."""
-
-    def setUp(self):
-        self.device = "cuda:0"
-
-    def test_invalidate_forces_recapture(self):
-        switch = ManagerCallSwitch(cfg_source={"default": 2})
-        src = wp.full(4, value=1.0, dtype=wp.float32, device=self.device)
-        dst = wp.zeros(4, dtype=wp.float32, device=self.device)
-
-        call_count = [0]
-
-        def warp_fn():
-            call_count[0] += 1
-            wp.launch(_add_one, dim=4, inputs=[src, dst], device=self.device)
-            return dst
-
-        # First capture
-        switch.call_stage(stage="RewardManager_compute", warp_call={"fn": warp_fn})
-        self.assertEqual(call_count[0], 2)  # warm-up + capture
-
-        # Replay — no new calls
-        switch.call_stage(stage="RewardManager_compute", warp_call={"fn": warp_fn})
-        self.assertEqual(call_count[0], 2)
-
-        # Invalidate
+        # invalidate_graphs forces a re-warm-up + re-capture
         switch.invalidate_graphs()
-
-        # Should re-warm-up + re-capture
         switch.call_stage(stage="RewardManager_compute", warp_call={"fn": warp_fn})
         self.assertEqual(call_count[0], 4)
 
@@ -327,22 +249,15 @@ class TestResolveManagerClass(unittest.TestCase):
         switch = ManagerCallSwitch(cfg_source={"default": 0})
         cls = switch.resolve_manager_class("RewardManager")
         self.assertTrue(cls.__module__.startswith("isaaclab.managers"))
+        # mode_override bypasses the config for class resolution
+        switch = ManagerCallSwitch(cfg_source={"default": 2})
+        cls = switch.resolve_manager_class("RewardManager", mode_override=ManagerCallMode.STABLE)
+        self.assertTrue(cls.__module__.startswith("isaaclab.managers"))
 
     def test_warp_resolves_to_experimental_managers(self):
         switch = ManagerCallSwitch(cfg_source={"default": 1})
         cls = switch.resolve_manager_class("RewardManager")
         self.assertTrue(cls.__module__.startswith("isaaclab_experimental"))
-
-    def test_mode_override(self):
-        """mode_override should bypass the config for class resolution."""
-        switch = ManagerCallSwitch(cfg_source={"default": 2})
-        cls = switch.resolve_manager_class("RewardManager", mode_override=ManagerCallMode.STABLE)
-        self.assertTrue(cls.__module__.startswith("isaaclab.managers"))
-
-    def test_invalid_manager_raises(self):
-        switch = ManagerCallSwitch(cfg_source={"default": 0})
-        with self.assertRaises(AttributeError):
-            switch.resolve_manager_class("NonexistentManager")
 
 
 # ======================================================================

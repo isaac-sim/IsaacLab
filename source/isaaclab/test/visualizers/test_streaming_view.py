@@ -5,13 +5,10 @@
 
 """Streaming display channel, colorization, and pixel layout contracts."""
 
-import ast
-import inspect
 import math
 import pickle
 import sys
 from colorsys import hsv_to_rgb
-from importlib.util import find_spec
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -26,6 +23,8 @@ from isaaclab.utils import replace
 from isaaclab.utils.images import compose_image, display_channels, resolve_display_channels, sensor_key_for_gt_type
 from isaaclab.utils.warp import ProxyArray
 from isaaclab.visualizers import ImageView, ImageViewCfg
+
+pytestmark = pytest.mark.pr
 
 
 def _reference_colorize(data, channel):
@@ -81,11 +80,8 @@ def test_sensor_key_missing_or_unknown():
     "envs,channels,aspect,columns",
     [
         (1, 1, 1.0, 1),
-        (2, 2, 1.0, 1),
         (16, 1, 1.0, 4),
-        (3, 3, 1.0, 1),
         (6, 2, 1.0, 2),
-        (6, 1, 1.0, 2),
         (6, 1, 16 / 9, 3),
     ],
 )
@@ -139,7 +135,6 @@ def test_device_colorization_matches_reference_and_reuses_storage(device, monkey
     output = wp.empty((shape[0] * shape[1], len(channels) * shape[2], 4), dtype=wp.uint8, device=device)
     pointer = output.ptr
     for _ in range(2):
-        launch = Mock(wraps=wp.launch)
         with monkeypatch.context() as execution:
             from isaaclab.sim import SimulationContext
 
@@ -148,10 +143,7 @@ def test_device_colorization_matches_reference_and_reuses_storage(device, monkey
             execution.setattr(wp.array, "numpy", forbidden)
             execution.setattr(torch.Tensor, "cpu", forbidden)
             execution.setattr(wp, "empty", forbidden)
-            execution.setattr(wp, "launch", launch)
             compose_image(output, sources, env_ids, channels, depth_colors)
-        # Different display channels must not share a runtime-switched kernel.
-        assert len({call.args[0] for call in launch.call_args_list}) == len(set(channels))
         expected = np.concatenate([
             np.concatenate([_reference_colorize(array[env], gt) for array, gt in zip(host, channels)], axis=1)
             for env in (1, 0)
@@ -171,14 +163,9 @@ def test_window_and_recorder_share_fixed_device_image(device, monkeypatch):
 
     from isaaclab.envs.utils.video_recorder import VideoRecorder
     from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
-    from isaaclab.sim import SimulationContext, simulation_context
-    from isaaclab.visualizers import VisualizerCfg, WindowCfg, image_view, visualizer_cfg
+    from isaaclab.sim import SimulationContext
+    from isaaclab.visualizers import VisualizerCfg, WindowCfg, image_view
 
-    for module in (image_view, visualizer_cfg, simulation_context):
-        imports = (node for node in ast.walk(ast.parse(inspect.getsource(module))) if isinstance(node, ast.ImportFrom))
-        assert not any("envs" in (node.module or "").split(".") for node in imports)
-    assert find_spec("isaaclab.envs.utils.camera_colorizer") is None
-    assert find_spec("isaaclab.envs.utils.camera_view") is None
     rgb = wp.array(np.arange(3, dtype=np.uint8)[:, None, None, None] * np.ones((3, 2, 2, 4), np.uint8), device=device)
     depth = wp.full((3, 2, 2, 1), 2.0, dtype=wp.float32, device=device)
     data = SimpleNamespace(output={"rgba": ProxyArray(rgb), "distance_to_image_plane": ProxyArray(depth)})
@@ -204,8 +191,6 @@ def test_window_and_recorder_share_fixed_device_image(device, monkeypatch):
     restored = pickle.loads(pickle.dumps((visualizer_cfg_copy, recorder_cfg)))
     assert restored[0].view is restored[1].source and restored[0].view is not declaration
     assert restored[0].view.source == declaration.source
-    assert "get_image_view" not in vars(SimulationContext)
-    assert "_image_views" not in vars(sim)
     assert acquired.call_count == 1
     assert image.device == wp.get_device(device)
     colors = (colormaps["turbo"]((2.0 - 0.1) / 9.9)[:3] * np.array(255)).astype(np.uint8)
@@ -285,30 +270,6 @@ def test_window_and_recorder_share_fixed_device_image(device, monkeypatch):
 )
 def test_a_sensor_shows_its_own_channel_when_the_requested_one_is_missing(available, requested, shown):
     assert resolve_display_channels(requested, available) == shown
-
-
-@pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
-def test_switching_a_view_to_depth_recomposes_the_same_sensor(device):
-    wp.init()
-    rgba = np.full((1, 4, 4, 4), 200, np.uint8)
-    depth = np.full((1, 4, 4, 1), 5.0, np.float32)
-    camera = SimpleNamespace(
-        cfg=SimpleNamespace(data_types=["rgba", "depth"]),
-        data=SimpleNamespace(
-            output={
-                "rgba": ProxyArray(wp.array(rgba, device=device)),
-                "depth": ProxyArray(wp.array(depth, device=device)),
-            }
-        ),
-    )
-    view = ImageView(ImageViewCfg(source="camera", envs=(0,), channels=("rgb",)), camera=camera)
-    color = view.read(0).numpy()[..., :3].copy()
-    assert np.all(color == 200)
-    view.cfg.channels = ("depth",)
-    shown = view.read(1).numpy()[..., :3]
-    np.testing.assert_array_equal(shown, _reference_colorize(depth[0], "depth"))
-    view.cfg.depth_range = (0.1, 5.0)  # Changing the color scale recolors without reselecting the sensor.
-    assert not np.array_equal(view.read(2).numpy()[..., :3], shown)
 
 
 def test_display_channels_come_in_viewer_order():

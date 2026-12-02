@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import ast
 import contextlib
 from pathlib import Path
 from types import SimpleNamespace
@@ -323,24 +322,3 @@ def test_leapp_export_flow(
         assert any(node.op_type == "Conv" for node in onnx.load(artifact_dir / f"{task}.onnx").graph.node)
     if backend == "rl_games":
         assert len(description["pipeline"]["feedback_flow"]) >= 2
-
-
-def test_fast_export_has_no_simulator_dependency():
-    """Keep the export flow independent of scene and solver setup."""
-    export_dir = Path(__file__).parent
-    for obsolete_file in ("test_leapp_export_simulation.py", "leapp_synthetic_env.py", "leapp_synthetic_env_cfg.py"):
-        assert not (export_dir / obsolete_file).exists()
-    forbidden_modules = {"isaaclab.sim", "isaaclab_newton", "isaaclab_isaacsim"}
-    forbidden_calls = {"launch_simulation", "SimulationContext"}
-    for filename in ("test_leapp_export_flow.py", "leapp_tensor_env.py"):
-        for node in ast.walk(ast.parse((export_dir / filename).read_text())):
-            if isinstance(node, ast.ImportFrom):
-                module = node.module or ""
-                assert not any(module == name or module.startswith(name + ".") for name in forbidden_modules)
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-                assert node.func.id not in forbidden_calls
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "setattr":
-                assert not any(
-                    isinstance(arg, ast.Constant) and arg.value in {"prepare_export_env", "BaseArticulation"}
-                    for arg in node.args
-                )

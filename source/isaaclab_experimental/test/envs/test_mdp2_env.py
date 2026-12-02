@@ -39,7 +39,12 @@ from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationCfg, SimulationContext
 
-pytestmark = [pytest.mark.kitless, pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton needs a GPU")]
+# Full sweep: runs after merge; PRs run a representative subset.
+pytestmark = [
+    pytest.mark.kitless,
+    pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton needs a GPU"),
+    pytest.mark.postmerge,
+]
 
 CARTPOLE_USD = Path(__file__).parents[3] / "isaaclab_newton/test/assets/data/fixed_cartpole.usda"
 NUM_ENVS = 16
@@ -827,6 +832,7 @@ def test_play_mode_removes_observation_noise_and_keeps_each_group():
         assert all(use.noise is None for use in terms.values() if use is not None)
 
 
+@pytest.mark.nightly
 @pytest.mark.skipif(importlib.util.find_spec("optix") is None, reason="needs the optix extra")
 def test_optix_cameras_render_between_the_graphs_of_a_step():
     """OptiX refits its acceleration structures on the host, so its cameras render between two graphs, and every

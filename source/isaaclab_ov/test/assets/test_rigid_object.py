@@ -144,7 +144,7 @@ _CUDA_SCENES = [
 @pytest.mark.parametrize(
     ("device", "scene_variant", "filter_collisions"),
     # CUDA replays native clones, so it covers every cloning path. CPU serializes the full stage, one path.
-    [(device, "native", False) for device in _CPU]
+    [pytest.param(device, "native", False, marks=pytest.mark.nightly) for device in _CPU]
     + [
         (device, *row)
         for device in _CUDA
@@ -197,7 +197,7 @@ def test_heterogeneous_clone_contacts_and_indexed_state(device, scene_variant, f
         obj = scene["object"]
         expected_paths = [f"{cfg.clone_cfg.clone_template.format(i)}/Object" for i in range(scene.num_envs)]
         assert obj.root_view.prim_paths == expected_paths
-        for _ in range(360 if compliant else 60):
+        for _ in range(120 if compliant else 60):
             sim.step()
             scene.update(sim.get_physics_dt())
         positions = obj.data.root_pos_w.torch

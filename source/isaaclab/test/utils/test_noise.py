@@ -8,12 +8,17 @@ import torch
 import warp as wp
 
 import isaaclab.utils.noise as noise
+from isaaclab.test.utils import DeviceScope, test_devices
 
 pytestmark = pytest.mark.unit
 
 # Each operation runs once; the noise parameters start on the other device so the first call migrates them
 # to the data device and the second call reuses the migrated parameters.
-_DEVICE_MIGRATION_ROWS = [("cpu", "cuda:0", "add"), ("cuda:0", "cpu", "scale"), ("cpu", "cuda:0", "abs")]
+_DEVICE_MIGRATION_ROWS = [
+    row
+    for cuda in test_devices(DeviceScope.CUDA)
+    for row in (("cpu", cuda, "add"), (cuda, "cpu", "scale"), ("cpu", cuda, "abs"))
+]
 
 
 @pytest.mark.parametrize("device, noise_device, op", _DEVICE_MIGRATION_ROWS)

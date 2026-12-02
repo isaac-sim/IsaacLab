@@ -4,41 +4,37 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# Body of the 'Run Tests in Docker Container' step. Kept in a file because a
-# composite action's run: block is capped at 21000 characters (counted as
-# chars + lines, i.e. CRLF), and this function alone far exceeds that.
-# Positional arguments are passed through from action.yml.
+# Body of the 'Run Tests in Docker Container' step, kept in a file because a composite action's run: block is
+# capped at 21000 characters. Every input arrives as an environment variable set by action.yml.
 
 # Function to run tests in Docker container
 run_tests() {
-  local test_path="$1"
-  local result_file="$2"
-  local container_name="$3"
-  local image_tag="$4"
-  local reports_dir="$5"
-  local pytest_options="$6"
-  local filter_pattern="$7"
-  local exclude_pattern="$8"
-  local curobo_only="$9"
-  local include_files="${10}"
-  local quarantined_only="${11}"
-  local shard_index="${12}"
-  local shard_count="${13}"
-  local volume_mount_source="${14}"
-  local extra_pip_packages="${15}"
-  local test_node_ids_file="${16}"
-  local test_node_ids_key="${17}"
-  local wheelhouse_host_dir="${18}"
-  local wheelhouse_packages="${19}"
-  local test_k_expr="${20}"
-  local ci_marker="${21}"
-  local standalone_script_scope="${22}"
-  local standalone_script_visualizer="${23}"
-  local standalone_script_runtime_group="${24}"
-  local warp_cache_host_dir="${25}"
-  local extra_uv_packages="${26}"
-  local ovrtx_shader_cache_host_dir="${27}"
-  local test_jobs="${28}"
+  local test_path="$TEST_PATH"
+  local result_file="$RESULT_FILE"
+  local container_name="$CONTAINER_NAME"
+  local image_tag="$IMAGE_TAG"
+  local reports_dir="$REPORTS_DIR"
+  local pytest_options="${PYTEST_OPTIONS:-}"
+  local filter_pattern="${FILTER_PATTERN:-}"
+  local exclude_pattern="${EXCLUDE_PATTERN:-}"
+  local include_files="${INCLUDE_FILES:-}"
+  local shard_index="${SHARD_INDEX:-}"
+  local shard_count="${SHARD_COUNT:-}"
+  local volume_mount_source="$VOLUME_MOUNT_SOURCE"
+  local extra_pip_packages="${EXTRA_PIP_PACKAGES:-}"
+  local test_node_ids_file="${TEST_NODE_IDS_FILE:-}"
+  local test_node_ids_key="${TEST_NODE_IDS_KEY:-}"
+  local wheelhouse_host_dir="${WHEELHOUSE_HOST_DIR:-}"
+  local wheelhouse_packages="${WHEELHOUSE_PACKAGES:-}"
+  local test_k_expr="${TEST_K_EXPR_INPUT:-}"
+  local ci_marker="${CI_MARKER_INPUT:-}"
+  local standalone_script_scope="${STANDALONE_SCRIPT_SCOPE:-}"
+  local standalone_script_visualizer="${STANDALONE_SCRIPT_VISUALIZER:-}"
+  local standalone_script_runtime_group="${STANDALONE_SCRIPT_RUNTIME_GROUP:-}"
+  local warp_cache_host_dir="${WARP_CACHE_HOST_DIR:-}"
+  local extra_uv_packages="${EXTRA_UV_PACKAGES:-}"
+  local ovrtx_shader_cache_host_dir="${OVRTX_SHADER_CACHE_HOST_DIR:-}"
+  local test_jobs="${TEST_JOBS_INPUT:-}"
   local logs_pid=""
   local wait_pid=""
   local docker_wait_file="/tmp/.docker_exit_${container_name}"
@@ -80,9 +76,6 @@ run_tests() {
   if [ -n "$exclude_pattern" ]; then
     echo "With exclude pattern: $exclude_pattern"
   fi
-  if [ "$curobo_only" = "true" ]; then
-    echo "cuRobo-only mode enabled: running only cuRobo and SkillGen tests"
-  fi
   if [ -n "$include_files" ]; then
     echo "Include files: $include_files"
   fi
@@ -105,6 +98,11 @@ run_tests() {
     export TEST_NODE_IDS_KEY="$test_node_ids_key"
   fi
 
+  if [ -z "$volume_mount_source" ]; then
+    echo "::error::volume-mount-source is required: tests run against the bind-mounted checkout"
+    return 1
+  fi
+
   # Create reports directory
   mkdir -p "$reports_dir"
 
@@ -123,16 +121,6 @@ run_tests() {
     -e "GITHUB_ACTIONS=${GITHUB_ACTIONS:-}"
     -e "TEST_RESULT_FILE=$result_file"
   )
-
-  if [ "$curobo_only" = "true" ]; then
-    docker_env_args+=(-e "TEST_CUROBO_ONLY=true")
-    echo "Setting TEST_CUROBO_ONLY=true"
-  fi
-
-  if [ "$quarantined_only" = "true" ]; then
-    docker_env_args+=(-e "TEST_QUARANTINED_ONLY=true")
-    echo "Setting TEST_QUARANTINED_ONLY=true"
-  fi
 
   if [ -n "$include_files" ]; then
     # conftest.py splits on commas and strips whitespace, so compact form works fine.
@@ -203,6 +191,11 @@ run_tests() {
   if [ -n "$ci_marker" ]; then
     docker_env_args+=(-e "CI_MARKER=$ci_marker")
     echo "Setting CI_MARKER=$ci_marker"
+  fi
+
+  if [ "${ALLOW_EMPTY_SELECTION:-false}" = "true" ]; then
+    docker_env_args+=(-e "TEST_ALLOW_EMPTY_SELECTION=1")
+    echo "Allowing this run to select zero tests"
   fi
 
   # Set by the multi-GPU smoke steps: fail rather than skip on a runner with too few GPUs.
@@ -477,78 +470,24 @@ run_tests() {
   fi
 
   echo "::group::Copy results"
-  # Copy test results with error handling.
-  # When volume-mounted, test output lands on the host filesystem directly
-  # (docker cp cannot see bind-mounted paths after the container stops).
-  echo "🔵 Attempting to copy test results..."
-  if [ -n "$volume_mount_source" ] && [ -f "${volume_mount_source}/tests/$result_file" ]; then
-    cp "${volume_mount_source}/tests/$result_file" "$reports_dir/$result_file"
-    echo "🟢 Test results copied from volume mount to $reports_dir/$result_file"
-  elif cp_err=$(docker cp $container_name:/workspace/isaaclab/tests/$result_file "$reports_dir/$result_file" 2>&1); then
-    echo "🟢 Test results copied successfully to $reports_dir/$result_file"
+  # The checkout is bind-mounted, so everything the run wrote under tests/ is already on the host.
+  local host_tests="${volume_mount_source}/tests"
+  if [ -f "${host_tests}/${result_file}" ]; then
+    cp "${host_tests}/${result_file}" "$reports_dir/$result_file"
   else
-    echo "🔴 Failed to copy specific result file: $cp_err"
-    echo "🔴 Trying to copy all test results..."
-    if cp_err=$(docker cp $container_name:/workspace/isaaclab/tests/ "$reports_dir/" 2>&1); then
-      echo "🟢 All test results copied successfully to $reports_dir/"
-      # Look for any XML files and use the first one found
-      if [ -f "$reports_dir/full_report.xml" ]; then
-        mv "$reports_dir/full_report.xml" "$reports_dir/$result_file"
-        echo "🟢 Found and renamed full_report.xml to $result_file"
-      elif ls "$reports_dir"/test-reports-*.xml 1>/dev/null 2>&1; then
-        # Combine individual test reports if no full report exists.
-        # Extract each <testsuite> block intact to produce valid JUnit XML.
-        echo "🔵 Combining individual test reports..."
-        echo '<?xml version="1.0" encoding="utf-8"?>' > "$reports_dir/$result_file"
-        echo '<testsuites>' >> "$reports_dir/$result_file"
-        for xml_file in "$reports_dir"/test-reports-*.xml; do
-          if [ -f "$xml_file" ]; then
-            echo "  Processing: $xml_file"
-            # Copy everything between <testsuite ...> and </testsuite> (inclusive)
-            sed -n '/<testsuite/,/<\/testsuite>/p' "$xml_file" >> "$reports_dir/$result_file" || echo "🟠 Warning: failed to extract testsuite from $xml_file"
-          fi
-        done
-        echo '</testsuites>' >> "$reports_dir/$result_file"
-        echo "🟢 Combined individual test reports into $result_file"
-      else
-        echo "🔴 No test result files found, creating fallback"
-        echo "<?xml version=\"1.0\" encoding=\"utf-8\"?><testsuite name=\"$container_name\" tests=\"0\" failures=\"0\" errors=\"1\" time=\"0\"><testcase classname=\"setup\" name=\"no_results_found\"><error message=\"No test results found\">Container may have failed to generate any results</error></testcase></testsuite>" > "$reports_dir/$result_file"
-      fi
-    else
-      echo "🔴 Failed to copy any test results, creating fallback"
-      echo "<?xml version=\"1.0\" encoding=\"utf-8\"?><testsuite name=\"$container_name\" tests=\"0\" failures=\"0\" errors=\"1\" time=\"0\"><testcase classname=\"setup\" name=\"copy_failed\"><error message=\"Failed to copy test results\">Container may have failed to generate results</error></testcase></testsuite>" > "$reports_dir/$result_file"
+    echo "🔴 No test report at ${host_tests}/${result_file}; writing a failing placeholder"
+    echo "<?xml version=\"1.0\" encoding=\"utf-8\"?><testsuite name=\"$container_name\" tests=\"1\" failures=\"0\" errors=\"1\" time=\"0\"><testcase classname=\"setup\" name=\"no_results_found\"><error message=\"No test results found\">The container exited without writing a report</error></testcase></testsuite>" > "$reports_dir/$result_file"
+  fi
+  # Per-file timings, for tools/update_test_durations.py.
+  if [ -f "${host_tests}/test-durations.json" ]; then
+    cp "${host_tests}/test-durations.json" "$reports_dir/test-durations.json"
+  fi
+  # Rendering comparison images, per-test OVRTX renderer logs and hang stack dumps: absent unless used.
+  for artifact_dir in comparison-images ovrtx-logs hang-dumps; do
+    if [ -d "${host_tests}/${artifact_dir}" ]; then
+      cp -r "${host_tests}/${artifact_dir}" "$reports_dir/${artifact_dir}"
     fi
-  fi
-
-  # Copy comparison images (saved by source/isaaclab_tasks/test/test_rendering_*.py).
-  local img_dir="$reports_dir/comparison-images"
-  if [ -n "$volume_mount_source" ] && [ -d "${volume_mount_source}/tests/comparison-images" ]; then
-    cp -r "${volume_mount_source}/tests/comparison-images" "$img_dir"
-    echo "🟢 Comparison images copied to $img_dir"
-  elif docker cp "$container_name:/workspace/isaaclab/tests/comparison-images" "$img_dir" 2>/dev/null; then
-    echo "🟢 Comparison images copied from container to $img_dir"
-  fi
-
-  # Copy per-test OVRTX renderer logs (saved by tools/ovrtx_log.py). The reports quote a bounded tail
-  # of these; the full logs are only here.
-  local ovrtx_dir="$reports_dir/ovrtx-logs"
-  if [ -n "$volume_mount_source" ] && [ -d "${volume_mount_source}/tests/ovrtx-logs" ]; then
-    cp -r "${volume_mount_source}/tests/ovrtx-logs" "$ovrtx_dir"
-    echo "🟢 OVRTX renderer logs copied to $ovrtx_dir"
-  elif docker cp "$container_name:/workspace/isaaclab/tests/ovrtx-logs" "$ovrtx_dir" 2>/dev/null; then
-    echo "🟢 OVRTX renderer logs copied from container to $ovrtx_dir"
-  fi
-
-  # Copy per-file thread stack dumps (written by tools/hang_dump.py when the runner kills a hung test).
-  # The reports carry these truncated to 10 000 chars; the whole dump is only here. Absent unless
-  # something hung, which is the normal case.
-  local hang_dir="$reports_dir/hang-dumps"
-  if [ -n "$volume_mount_source" ] && [ -d "${volume_mount_source}/tests/hang-dumps" ]; then
-    cp -r "${volume_mount_source}/tests/hang-dumps" "$hang_dir"
-    echo "🟢 Hang stack dumps copied to $hang_dir"
-  elif docker cp "$container_name:/workspace/isaaclab/tests/hang-dumps" "$hang_dir" 2>/dev/null; then
-    echo "🟢 Hang stack dumps copied from container to $hang_dir"
-  fi
+  done
   echo "::endgroup::"
 
   echo "::group::Cleanup"
@@ -563,6 +502,4 @@ run_tests() {
   return $DOCKER_EXIT
 }
 
-# Call the function with provided parameters
-
-run_tests "$@"
+run_tests

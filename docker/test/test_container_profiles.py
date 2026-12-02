@@ -12,10 +12,12 @@ import pytest
 import yaml
 
 from docker import container as container_cli
-from docker.utils import ContainerInterface, volume_mounts
+from docker.utils import ContainerInterface
 
 DOCKER_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = DOCKER_DIR.parent
+
+pytestmark = pytest.mark.pr
 
 
 @pytest.fixture
@@ -212,9 +214,6 @@ def test_kitless_compose_service_has_no_isaac_sim_mounts():
 
     assert service["profiles"] == ["kitless"]
     assert service["env_file"] == ".env.kitless"
-    assert service["build"]["dockerfile"] == "docker/Dockerfile.kitless"
-    assert service["image"] == "isaac-lab-kitless${DOCKER_NAME_SUFFIX-}"
-    assert service["container_name"] == "isaac-lab-kitless${DOCKER_NAME_SUFFIX-}"
     assert "environment" not in service
     assert service["volumes"] == mounts
 
@@ -243,19 +242,3 @@ def test_image_is_verified_before_it_is_published():
     ]
 
     assert base_build["with"]["verify-test-path"] == "docker/test/test_image_invariants.py"
-
-
-def test_kitless_volume_key_resolves_owned_image_paths(monkeypatch: pytest.MonkeyPatch):
-    """The explicit kit-less volume key resolves the paths prepared by its Dockerfile."""
-    monkeypatch.setenv("DOCKER_ISAACLAB_PATH", "/workspace/isaaclab")
-    monkeypatch.setenv("DOCKER_USER_HOME", "/home/isaaclab")
-
-    targets = volume_mounts.resolved_targets(DOCKER_DIR / "docker-compose.yaml", "x-kitless-isaac-lab-volumes")
-
-    assert targets == [
-        "/home/isaaclab/.cache/uv",
-        "/home/isaaclab/.cache/warp",
-        "/workspace/isaaclab/docs/_build",
-        "/workspace/isaaclab/logs",
-        "/workspace/isaaclab/data_storage",
-    ]

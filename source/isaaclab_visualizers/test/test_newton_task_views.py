@@ -93,6 +93,7 @@ def test_the_camera_list_puts_perspective_first_then_sensors():
 def test_the_free_perspective_pose_is_kept_while_another_source_is_shown():
     free = _view(PerspectiveCameraCfg())
     viz = _visualizer([free])
+    assert not viz._restore_perspective_pose()  # Nothing to restore before the perspective is left.
     viz._focal_length_to_vertical_fov_degrees = lambda focal=None: 40.0
     viz.current_image_view = free
     viz._viewer.camera.fov = 0.0
@@ -105,12 +106,6 @@ def test_the_free_perspective_pose_is_kept_while_another_source_is_shown():
 
     assert viz._restore_perspective_pose()
     assert (tuple(camera.pos), camera.pitch, camera.yaw, viz.cfg.focal_length) == ((1.0, 2.0, 3.0), -10.0, 45.0, 12.0)
-
-
-def test_a_perspective_that_was_never_left_has_no_pose_to_restore():
-    viz = _visualizer([_view(PerspectiveCameraCfg())])
-
-    assert not viz._restore_perspective_pose()
 
 
 def test_sensor_ui_callbacks_draw_in_the_camera_sensor_section_with_the_selected_sensor():
@@ -310,12 +305,6 @@ def test_the_shared_renderer_hides_environments_only_while_the_rtx_view_is_shown
     viz._apply_rtx_visible_envs()  # leaving RTX lifts the limit once
 
     assert calls == [[True, False, False], [True, True, True]]
-
-
-def test_the_standalone_rtx_window_has_no_opengl_view_state():
-    viz = NewtonVisualizerBase.__new__(NewtonVisualizerBase)
-
-    assert viz.rtx_view_index is None and not viz.rtx_rendering and not viz.sensor_view_selected
 
 
 def test_a_free_view_records_the_rtx_window_instead_of_an_opengl_render():

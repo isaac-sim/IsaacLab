@@ -9,8 +9,6 @@ launch_test_simulation()
 
 import pytest
 
-from pxr import UsdGeom, UsdPhysics
-
 import isaaclab.sim as sim_utils
 from isaaclab.sim import SimulationCfg, SimulationContext
 
@@ -25,31 +23,8 @@ def cleanup_simulation_context():
 
 
 # -------------------------------------------------------------------------------------
-# apply_mass_properties creation and empty-list no-op
+# apply_mass_properties empty-list no-op (creation is covered in test_schema_writer_nested_targets.py)
 # -------------------------------------------------------------------------------------
-
-
-def test_apply_mass_properties_creates_on_every_matched_prim():
-    """Creation applies ``MassAPI`` to every matched prim lacking it, rigid body or not."""
-    from isaaclab.sim.schemas import MassCfg, apply_mass_properties
-
-    sim_utils.create_new_stage()
-    SimulationContext(SimulationCfg(dt=0.01))
-    stage = sim_utils.get_current_stage()
-    root = UsdGeom.Xform.Define(stage, "/World/Bot").GetPrim()
-    body = UsdGeom.Xform.Define(stage, "/World/Bot/link").GetPrim()
-    UsdPhysics.RigidBodyAPI.Apply(body)
-    plain = UsdGeom.Xform.Define(stage, "/World/Bot/frame").GetPrim()
-
-    result = apply_mass_properties(
-        "/World/Bot(/.*)?", [MassCfg(mass=2.0, density=100.0)], create_if_missing=True, stage=stage
-    )
-
-    assert result is True
-    for prim in (root, body, plain):
-        assert prim.HasAPI(UsdPhysics.MassAPI), prim.GetPath()
-        assert prim.GetAttribute("physics:mass").Get() == pytest.approx(2.0), prim.GetPath()
-        assert prim.GetAttribute("physics:density").Get() == pytest.approx(100.0), prim.GetPath()
 
 
 def test_spawn_shape_with_empty_mass_list_is_noop():

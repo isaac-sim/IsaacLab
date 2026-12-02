@@ -28,6 +28,8 @@ _CLASS = "source.pkg.test.test_x"
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
+pytestmark = pytest.mark.pr
+
 _HAS_FLAKY = importlib.util.find_spec("flaky") is not None
 """Whether the ``flaky`` plugin is installed to drive the in-process rerun one crash case needs."""
 
@@ -134,140 +136,6 @@ def test_read_journal_folds_repeats_within_a_phase_and_keeps_phases_apart(tmp_pa
         "call": {"outcome": "failed", "duration": 3.0, "longrepr": "assert 1 == 2"},
         "teardown": {"outcome": "failed", "duration": 0.0, "longrepr": "boom"},
     }
-
-
-_RETRIED = [
-    {"event": "collected", "node_ids": [f"{_FILE}::test_a"]},
-    {"event": "start", "node_id": f"{_FILE}::test_a"},
-    {"event": "finish", "node_id": f"{_FILE}::test_a"},
-    {"event": "start", "node_id": f"{_FILE}::test_a"},
-]
-"""A node the flaky plugin reran in-process, with the second attempt still in flight."""
-
-
-@pytest.mark.parametrize(
-    "records, expected_culprit",
-    [
-        pytest.param(_RETRIED, f"{_FILE}::test_a", id="retry_never_finished"),
-        pytest.param(
-            _RETRIED + [{"event": "finish", "node_id": f"{_FILE}::test_a"}], None, id="every_attempt_finished"
-        ),
-    ],
-)
-def test_culprit_matches_starts_against_finishes_one_for_one(tmp_path, records, expected_culprit):
-    # Membership testing would let the first attempt's finish mask a crash during the second,
-    # blaming the session for a test that was still running - and reporting that test as never run.
-    assert read_journal(_write_journal(tmp_path, records)).culprit == expected_culprit
-
-
-# -- create_crash_report ----------------------------------------------------------------------
-
-
-def test_create_crash_report_preserves_verdicts_and_blames_the_in_flight_test(tmp_path):
-    journal_file = _write_journal(
-        tmp_path,
-        [
-            {
-                "event": "collected",
-                "node_ids": [f"{_FILE}::test_a", f"{_FILE}::test_b", f"{_FILE}::test_c", f"{_FILE}::test_d"],
-                "markers": {f"{_FILE}::test_a": "flaky,unit"},
-            },
-            {"event": "start", "node_id": f"{_FILE}::test_a"},
-            {"event": "result", "node_id": f"{_FILE}::test_a", "when": "call", "outcome": "passed", "duration": 1.5},
-            {"event": "finish", "node_id": f"{_FILE}::test_a"},
-            {"event": "start", "node_id": f"{_FILE}::test_b"},
-            {
-                "event": "result",
-                "node_id": f"{_FILE}::test_b",
-                "when": "call",
-                "outcome": "failed",
-                "duration": 2.0,
-                "longrepr": "assert 1 == 2\nE  AssertionError",
-            },
-            {"event": "finish", "node_id": f"{_FILE}::test_b"},
-            # test_c starts and never finishes: it took the process down.
-            {"event": "start", "node_id": f"{_FILE}::test_c"},
-        ],
-    )
-
-    report, counters, culprit = create_crash_report(journal_file, "test_x", "SIGSEGV", "diagnostics")
-
-    assert culprit == f"{_FILE}::test_c"
-    assert _tags_by_case(report) == {
-        f"{_CLASS}::test_a": [[]],
-        f"{_CLASS}::test_b": [["failure"]],
-        f"{_CLASS}::test_c": [["error"]],
-        # Collected but never reached: recorded as skipped so it does not vanish from the results.
-        f"{_CLASS}::test_d": [["skipped"]],
-    }
-    # The markers come back too, or the recovered results land under a different ``test_type`` than
-    # the same tests on a clean run.
-    assert _markers_of(_cases_for(report, f"{_CLASS}::test_a")[0]) == [("markers", "flaky,unit")]
-    assert counters == {"errors": 1, "failures": 1, "skipped": 1, "tests": 4, "time_elapsed": 3.5}
-
-
-def test_create_crash_report_keeps_the_recorded_failure_of_the_culprit(tmp_path):
-    # A test that failed its call phase and then took the process down during teardown must keep
-    # its assertion failure: it was journaled before the crash, so losing it hides a real defect.
-    # The two land in separate cases, the way pytest splits a call failure from a teardown error.
-    journal_file = _write_journal(
-        tmp_path,
-        [
-            {"event": "collected", "node_ids": [f"{_FILE}::test_a"]},
-            {"event": "start", "node_id": f"{_FILE}::test_a"},
-            {
-                "event": "result",
-                "node_id": f"{_FILE}::test_a",
-                "when": "call",
-                "outcome": "failed",
-                "duration": 2.0,
-                "longrepr": "assert 1 == 2\nE  AssertionError",
-            },
-            # No finish record: the process died in teardown.
-        ],
-    )
-
-    report, counters, culprit = create_crash_report(journal_file, "test_x", "SIGSEGV", "diagnostics")
-
-    assert culprit == f"{_FILE}::test_a"
-    failure_case, error_case = _cases_for(report, f"{_CLASS}::test_a")
-    assert _result_tags(failure_case) == ["failure"]
-    assert _result_tags(error_case) == ["error"]
-    assert "AssertionError" in (failure_case.find("failure").text or "")
-    assert error_case.find("error").get("message") == "SIGSEGV"
-    # Both cases are counted, so the orchestrator's tests - failures - errors - skipped summary
-    # stays at zero passed instead of going negative.
-    assert counters == {"errors": 1, "failures": 1, "skipped": 0, "tests": 2, "time_elapsed": 2.0}
-
-
-@pytest.mark.parametrize(
-    "records, expected_tags",
-    [
-        pytest.param(
-            [
-                {"event": "start", "node_id": f"{_FILE}::test_a"},
-                {"event": "result", "node_id": f"{_FILE}::test_a", "when": "call", "outcome": "passed"},
-                {"event": "finish", "node_id": f"{_FILE}::test_a"},
-            ],
-            [[]],
-            id="crash_after_the_last_teardown",
-        ),
-        pytest.param([], [["skipped"]], id="crash_during_collection"),
-    ],
-)
-def test_create_crash_report_blames_the_session_when_nothing_was_in_flight(tmp_path, records, expected_tags):
-    # Kit crashing during shutdown must not be charged to the last test, which passed - and it
-    # would be a different test every time the file order changed.
-    journal_file = _write_journal(tmp_path, [{"event": "collected", "node_ids": [f"{_FILE}::test_a"]}, *records])
-
-    report, counters, culprit = create_crash_report(journal_file, "test_x", "SIGSEGV", "diagnostics")
-
-    assert culprit is None
-    assert _tags_by_case(report) == {
-        f"{_CLASS}::test_a": expected_tags,
-        f"{_CLASS}::{SESSION_CRASH_CASE}": [["error"]],
-    }
-    assert counters["errors"] == 1
 
 
 # -- real pytest subprocess harness -----------------------------------------------------------
@@ -709,3 +577,17 @@ def test_a_crashed_run_is_rebuilt_from_its_journal(tmp_path, case: _CrashCase):
     assert {name: counters[name] for name in case.counters} == case.counters
     for case_id, markers in case.markers.items():
         assert [_markers_of(element) for element in _cases_for(report, case_id)] == [[("markers", markers)]]
+    # A recorded call failure survives beside the crash error instead of being overwritten by it.
+    cases = _case_elements(report)
+    assert all("assert 1 == 2" in (c.find("failure").text or "") for c in cases if c.find("failure") is not None)
+    assert all(c.find("error").get("message") == "SIGSEGV" for c in cases if c.find("error") is not None)
+    # The elapsed counter is the sum of every journaled phase duration.
+    durations = []
+    for line in journal_file.read_text(encoding="utf-8").splitlines():
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if record.get("event") == "result":
+            durations.append(float(record.get("duration") or 0.0))
+    assert counters["time_elapsed"] == pytest.approx(sum(durations))

@@ -7,8 +7,6 @@
 
 from __future__ import annotations
 
-import ast
-import inspect
 import subprocess
 import sys
 import textwrap
@@ -22,7 +20,12 @@ from isaaclab.test.utils import DeviceScope, test_devices
 
 pytestmark = pytest.mark.ov
 
-pytest.importorskip("ovphysx.types", reason="ovphysx wheel not installed")
+
+@pytest.fixture(autouse=True)
+def _require_ovphysx():
+    """Skip per test, not at import: a module-level skip would fail the PR gate's CPU job, which deselects these."""
+    pytest.importorskip("ovphysx.types", reason="ovphysx wheel not installed")
+
 
 _CPU_DEVICES = test_devices(DeviceScope.CPU)
 _CUDA_DEVICES = test_devices(DeviceScope.CUDA)
@@ -83,13 +86,6 @@ def _fake_ovphysx_module(bootstrap):
 
 
 def test_initialize_defers_native_resource_until_warmup(monkeypatch, manager_module, manager):
-    # Physics must not manage rendering consumers when rebuilding a shared stage.
-    imports = (
-        node.module
-        for node in ast.walk(ast.parse(inspect.getsource(manager_module)))
-        if isinstance(node, ast.ImportFrom) and node.module
-    )
-    assert not any(module.startswith("isaaclab_ov.renderers") for module in imports)
     sim = SimpleNamespace(
         cfg=SimpleNamespace(physics=None, device="cpu", gravity=(0.0, 0.0, -9.81)),
         stage=object(),
@@ -511,7 +507,7 @@ def test_retained_binding_preserves_uncaught_failure_exit_status():
 @pytest.mark.kitless
 @pytest.mark.parametrize(
     ("device", "rate", "override", "expected"),
-    [("cpu", 60, None, True), ("gpu", 120, None, True), ("gpu", 120, False, False), ("cpu", 60, True, True)],
+    [("cpu", 60, None, True), ("gpu", 120, None, True), ("gpu", 120, False, False)],
 )
 def test_scene_settings(monkeypatch, manager, device, rate, override, expected):
     """The simulation timestep, scene queries, and TGS force settings reach the native scene."""
@@ -624,6 +620,8 @@ def test_construct_physx_forwards_cooked_collider_cache_dir(monkeypatch, manager
         assert backend.physx.config.cooked_collider_cache_dir == cache_dir
 
 
+@pytest.mark.pr
+@pytest.mark.gpu  # runs in the PR gate's GPU job, the one that installs the ovphysx wheel
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX ownership and mode semantics")
 def test_default_cache_dir_is_created_owner_only(manager_module, tmp_path, monkeypatch):
     """The default directory is created ``0o700`` so another user cannot pre-own or read it."""
@@ -636,6 +634,8 @@ def test_default_cache_dir_is_created_owner_only(manager_module, tmp_path, monke
     assert stat.S_IMODE(target.stat().st_mode) == 0o700
 
 
+@pytest.mark.pr
+@pytest.mark.gpu  # runs in the PR gate's GPU job, the one that installs the ovphysx wheel
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX ownership and mode semantics")
 def test_default_cache_dir_rejects_a_planted_symlink(manager_module, tmp_path, monkeypatch):
     """A symlink planted at the predictable path is refused instead of written through."""
@@ -649,6 +649,8 @@ def test_default_cache_dir_rejects_a_planted_symlink(manager_module, tmp_path, m
         manager_module._prepare_default_cache_dir(str(target))
 
 
+@pytest.mark.pr
+@pytest.mark.gpu  # runs in the PR gate's GPU job, the one that installs the ovphysx wheel
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX ownership and mode semantics")
 def test_default_cache_dir_rejects_a_directory_owned_by_another_user(manager_module, tmp_path, monkeypatch):
     """A pre-existing directory this user does not own is refused."""

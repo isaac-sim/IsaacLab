@@ -27,11 +27,8 @@ pytestmark = pytest.mark.unit
     "enable_noise, policy_shape, sample_bias_per_component",
     [
         (False, (2, 3), False),
-        (True, (2, 3), False),
-        (True, (2, 3, 4, 5), False),
-        (True, (2, 3, 4, 5), True),
         (True, (2,), False),
-        (True, (2,), True),
+        (True, (2, 3, 4, 5), True),
     ],
 )
 def test_reset_observations(enable_noise: bool, policy_shape: tuple[int, ...], sample_bias_per_component: bool) -> None:

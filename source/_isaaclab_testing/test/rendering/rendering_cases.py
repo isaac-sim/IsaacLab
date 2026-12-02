@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
+import tomllib
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 
@@ -52,7 +54,6 @@ class RenderCase:
     variant: str | None = None
     scene: str = "rendering_scene"
     background_color: tuple[float, float, float] | None = None
-    marks: tuple[pytest.MarkDecorator, ...] = ()
 
     @property
     def id(self) -> str:
@@ -183,32 +184,6 @@ _GAUSSIAN_COLOR_DEPTH = (
     RenderBufferKind.DISTANCE_TO_IMAGE_PLANE,
 )
 GAUSSIAN_KIT_CASES = (
-    RenderCase(
-        "physx",
-        "isaac_rtx",
-        (RenderBufferKind.RGB,),
-        scene="gaussian_splats_valiant_1env",
-        marks=(
-            pytest.mark.xfail(
-                reason="NVBUG 7071342: Valiant RTX RGB can mismatch the golden.",
-                raises=AssertionError,
-                strict=False,
-            ),
-        ),
-    ),
-    RenderCase(
-        "physx",
-        "isaac_rtx",
-        (RenderBufferKind.RGB_HDR,),
-        scene="gaussian_splats_valiant_1env",
-        marks=(
-            pytest.mark.xfail(
-                reason="NVBUG 7071342: Valiant RTX HDR can mismatch the golden.",
-                raises=AssertionError,
-                strict=False,
-            ),
-        ),
-    ),
     RenderCase("physx", "isaac_rtx", (RenderBufferKind.DISTANCE_TO_IMAGE_PLANE,), scene="gaussian_splats_valiant_1env"),
     RenderCase("newton", "newton_warp", _GAUSSIAN_COLOR_DEPTH, scene="gaussian_splats_valiant_1env"),
     *(
@@ -281,6 +256,29 @@ KITLESS_RENDERING_CASES = (
         ),
     )
 )
+
+
+_REPO = Path(__file__).resolve().parents[4]
+# Post-merge CI runs exactly these nodes (merge tier); every other golden case is nightly.
+_MERGE_NODES = {
+    node
+    for subset in tomllib.loads((_REPO / ".github/test-subsets/postmerge-rendering.toml").read_text()).values()
+    for node in subset
+}
+
+
+def tiered_param(test_file: str, test_name: str, param_id: str, *values) -> pytest.param:
+    """Return a parametrize row marked nightly unless post-merge CI selects its node id."""
+    node = f"{Path(test_file).resolve().relative_to(_REPO)}::{test_name}[{param_id}]"
+    return pytest.param(*values, id=param_id, marks=() if node in _MERGE_NODES else pytest.mark.nightly)
+
+
+def kitless_params(test_file: str, physics: str, renderer: str, test_name: str = "test_rendering") -> list:
+    """Return the tiered ``(stage_variant, case)`` rows of one physics/renderer pair."""
+    return [
+        tiered_param(test_file, test_name, f"{stage}-{case.id}", stage, case)
+        for stage, case in kitless_rendering_cases(physics, renderer)
+    ]
 
 
 def kitless_rendering_cases(physics: str, renderer: str) -> tuple[tuple[str, RenderCase], ...]:

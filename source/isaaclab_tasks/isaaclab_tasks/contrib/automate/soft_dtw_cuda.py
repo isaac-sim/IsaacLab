@@ -142,28 +142,21 @@ class SoftDTW(torch.nn.Module):
     input tensors and does not require Numba.
     """
 
-    def __init__(self, use_cuda, device, gamma=1.0, normalize=False, bandwidth=None, dist_func=None):
+    def __init__(self, use_cuda, device, gamma=1.0, bandwidth=None):
         """Initializes a new instance using the supplied parameters.
 
         Args:
             use_cuda: Preserved for API compatibility. Inputs already determine the execution device.
             device: Preserved for API compatibility. Inputs already determine the execution device.
             gamma: The SoftDTW gamma parameter. Set to 0 for original DTW without smoothing.
-            normalize: Whether to perform normalization. Default is False.
             bandwidth: Sakoe-Chiba bandwidth for pruning. Default is None, which disables pruning.
-            dist_func: The point-wise distance function to use. Default is squared Euclidean distance.
         """
         super().__init__()
-        self.normalize = normalize
         self.gamma = float(gamma)
         self.bandwidth = 0 if bandwidth is None else float(bandwidth)
         self.use_cuda = use_cuda
         self.device = device
-
-        if dist_func is not None:
-            self.dist_func = dist_func
-        else:
-            self.dist_func = SoftDTW._euclidean_dist_func
+        self.dist_func = SoftDTW._euclidean_dist_func
 
     @staticmethod
     def _euclidean_dist_func(x, y):
@@ -177,22 +170,11 @@ class SoftDTW(torch.nn.Module):
 
     def forward(self, X, Y):
         """Compute the SoftDTW value between ``X`` and ``Y``."""
-        if self.normalize:
-            x = torch.cat([X, X, Y])
-            y = torch.cat([Y, X, Y])
-            D = self.dist_func(x, y)
-            out = _soft_dtw(D, self.gamma, self.bandwidth)
-            out_xy, out_xx, out_yy = torch.split(out, X.shape[0])
-            return out_xy - 0.5 * (out_xx + out_yy)
-
         D_xy = self.dist_func(X, Y)
         return _soft_dtw(D_xy, self.gamma, self.bandwidth)
 
     def forward_with_lengths(self, X, Y, y_lengths):
         """Compute SoftDTW when each Y sequence is padded to a per-sample length."""
-        if self.normalize:
-            raise ValueError("forward_with_lengths does not support normalize=True")
-
         if torch.is_grad_enabled() and (X.requires_grad or Y.requires_grad):
             outputs = []
             for batch_id, y_length in enumerate(y_lengths.tolist()):

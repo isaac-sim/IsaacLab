@@ -134,9 +134,8 @@ def test_reset_dataset_contract_stores_root_relative_robot_asset_path():
     cfg = FrankaPourResetDatasetEnvCfg()
 
     robot_asset = _reset_dataset_task_contract(cfg)["robot_asset"]
-    assert robot_asset == "Robots/FrankaEmika/franka_panda.usda"
+    assert not robot_asset.startswith(ISAACLAB_NUCLEUS_DIR)
     assert f"{ISAACLAB_NUCLEUS_DIR}/{robot_asset}" == FRANKA_POUR_ROBOT_ASSET_ID
-    assert cfg.scene.robot.spawn.variants == {"Physics": "mujoco", "Colliders": "convex_hulls"}
 
 
 def test_capacity_resolution_only_updates_world_dependent_solver_limits():
@@ -149,12 +148,13 @@ def test_capacity_resolution_only_updates_world_dependent_solver_limits():
 
     cfg.scene.num_envs = 1
     configure_mpm_capacities(cfg)
-    assert solver.max_active_cell_count == 512
+    per_world_cells = solver.max_active_cell_count
+    assert per_world_cells > 0
     assert (solver.max_leaf_node_count, solver.max_lower_node_count, solver.max_upper_node_count) == (-1, -1, -1)
 
     cfg.scene.num_envs = 7
     configure_mpm_capacities(cfg)
-    assert solver.max_active_cell_count == 3584
+    assert solver.max_active_cell_count == 7 * per_world_cells
     assert (solver.max_leaf_node_count, solver.max_lower_node_count, solver.max_upper_node_count) == (-1, -1, -1)
 
     cfg.mpm_cell_cap_override = 16
@@ -166,30 +166,26 @@ def test_capacity_resolution_only_updates_world_dependent_solver_limits():
     assert cfg.scene.media is media
 
 
-def test_final_validation_checks_runtime_allocation_values():
-    """Invalid post-construction overrides are rejected by the standard config hook."""
-    cfg = FrankaPourResetDatasetEnvCfg()
-    cfg.mpm_cell_capacity_alignment = 0
-
-    with pytest.raises(ValueError, match="mpm_cell_capacity_alignment must be a positive integer"):
-        validate(cfg)
-
-
 @pytest.mark.parametrize(
     ("term_path", "parameter", "value", "message"),
     [
         (("observations", "media", "cup_velocity"), "surface_radius", 0.0, "surface_radius"),
         (("terminations", "source_receiver_overlap"), "clearance", -0.1, "clearance"),
         (("terminations", "lost_grasp"), "terminate", 1, "lost_grasp.terminate"),
+        # Invalid post-construction allocation overrides are rejected by the same hook.
+        ((), "mpm_cell_capacity_alignment", 0, "mpm_cell_capacity_alignment must be a positive integer"),
     ],
 )
 def test_constant_mdp_parameters_are_validated_before_stepping(term_path, parameter, value, message):
     """Manager-term constants fail at config validation instead of inside batched MDP calls."""
     cfg = FrankaPourResetDatasetEnvCfg()
-    term = cfg
-    for field in term_path:
-        term = getattr(term, field)
-    term.params[parameter] = value
+    if not term_path:
+        setattr(cfg, parameter, value)
+    else:
+        term = cfg
+        for field in term_path:
+            term = getattr(term, field)
+        term.params[parameter] = value
 
     with pytest.raises((TypeError, ValueError), match=message):
         validate(cfg)

@@ -34,7 +34,8 @@ from nerd_test_utils import (  # isort: skip
     task_cfg,
 )
 
-pytestmark = [pytest.mark.integration, pytest.mark.kitless]
+# Full sweep: runs after merge; PRs run a representative subset.
+pytestmark = [pytest.mark.integration, pytest.mark.kitless, pytest.mark.postmerge]
 
 TASK = ALLEGRO_REORIENT
 
@@ -94,9 +95,10 @@ def test_free_motion_task(checkpoint: Path, device: str, caplog: pytest.LogCaptu
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-def test_solver_settings(checkpoint: Path, device: str):
-    """Expect the precision and the compilation that the configuration asks for in the step of the network."""
-    env_cfg = nerd_task_cfg(TASK, checkpoint, 4, device, precision="fp32", compile=False)
+def test_solver_settings(checkpoint: Path, device: str, monkeypatch: pytest.MonkeyPatch):
+    """Expect the configured precision, and no ``torch.compile`` without Triton (PyTorch installs it on Linux only)."""
+    monkeypatch.setitem(sys.modules, "triton", None)  # Importing Triton fails, as where it is not installed
+    env_cfg = nerd_task_cfg(TASK, checkpoint, 4, device, precision="fp32")
     with environment(TASK, env_cfg) as env:
         stepper = env.sim.backend_manager.backend.solver.stepper
         assert (stepper.precision, stepper.compiled) == (Precision.FP32, False)
@@ -105,18 +107,6 @@ def test_solver_settings(checkpoint: Path, device: str):
             action = torch.zeros(4, env.action_manager.total_action_dim, device=device)
             observations, *_ = env.step(action)
         assert observations["policy"].isfinite().all()
-
-
-@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-def test_free_motion_task_without_triton(checkpoint: Path, device: str, monkeypatch: pytest.MonkeyPatch):
-    """Without Triton, which PyTorch installs on Linux only, the solver steps the model without ``torch.compile``."""
-    monkeypatch.setitem(sys.modules, "triton", None)  # Importing Triton fails, as where it is not installed
-    with environment(TASK, nerd_task_cfg(TASK, checkpoint, 4, device)) as env:
-        env.reset()
-        action = torch.zeros(4, env.action_manager.total_action_dim, device=device)
-        observations, *_ = env.step(action)
-        assert observations["policy"].isfinite().all()
-        assert not env.sim.backend_manager.backend.solver.stepper.compiled
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))

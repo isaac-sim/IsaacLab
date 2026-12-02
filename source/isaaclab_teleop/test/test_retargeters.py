@@ -7,37 +7,12 @@
 Unit tests for retargeters.
 """
 
-# Can set this to False to see the GUI for debugging.
-HEADLESS = True
-
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation(headless=HEADLESS)
-
 import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 import torch
-
-# Mock dependencies that might require a running simulation or specific hardware
-sys.modules["isaaclab.markers"] = MagicMock()
-sys.modules["isaaclab.markers.config"] = MagicMock()
-sys.modules["isaaclab.sim"] = MagicMock()
-sys.modules["isaaclab.sim.SimulationContext"] = MagicMock()
-
-# Mock SimulationContext instance
-mock_sim_context = MagicMock()
-mock_sim_context.get_rendering_dt.return_value = 0.016  # 60Hz
-sys.modules["isaaclab.sim"].SimulationContext.instance.return_value = mock_sim_context
-
-
-# Import after mocking
-from isaaclab_teleop.deprecated.openxr.retargeters.humanoid.unitree.g1_lower_body_standing import (
-    G1LowerBodyStandingRetargeter,
-    G1LowerBodyStandingRetargeterCfg,
-)
 from isaaclab_teleop.deprecated.openxr.retargeters.humanoid.unitree.g1_motion_controller_locomotion import (
     G1LowerBodyStandingMotionControllerRetargeter,
     G1LowerBodyStandingMotionControllerRetargeterCfg,
@@ -56,8 +31,9 @@ from isaaclab_teleop.deprecated.openxr.retargeters.manipulator.se3_rel_retargete
 )
 
 from isaaclab.devices.device_base import DeviceBase
+from isaaclab.sim import SimulationContext
 
-# Mock dex retargeting utils
+# The dex retargeting utils need the optional dex_retargeting package; patch.dict scopes the mocks to these imports.
 with patch.dict(
     sys.modules,
     {
@@ -207,14 +183,6 @@ class TestGripperRetargeter(unittest.TestCase):
         self.assertEqual(result.item(), -1.0)
 
 
-class TestG1LowerBodyStandingRetargeter(unittest.TestCase):
-    def test_retarget(self):
-        cfg = G1LowerBodyStandingRetargeterCfg(hip_height=0.8, sim_device="cpu")
-        retargeter = G1LowerBodyStandingRetargeter(cfg)
-        result = retargeter.retarget({})
-        self.assertTrue(torch.equal(result, torch.tensor([0.0, 0.0, 0.0, 0.8])))
-
-
 class TestG1LowerBodyStandingMotionControllerRetargeter(unittest.TestCase):
     def test_retarget(self):
         cfg = G1LowerBodyStandingMotionControllerRetargeterCfg(
@@ -237,15 +205,16 @@ class TestG1LowerBodyStandingMotionControllerRetargeter(unittest.TestCase):
             DeviceBase.TrackingTarget.CONTROLLER_RIGHT: [np.zeros(7), right_inputs],
         }
 
-        result = retargeter.retarget(data)
+        # The hip height integrates the right thumbstick over the rendering step of the simulation.
+        sim_context = MagicMock(get_rendering_dt=MagicMock(return_value=0.016))
+        with patch.object(SimulationContext, "instance", return_value=sim_context):
+            result = retargeter.retarget(data)
         # Output: [-left_thumbstick_y, -left_thumbstick_x, -right_thumbstick_x, hip_height]
-        # hip_height modified by right_thumbstick_y
-
         self.assertEqual(result.shape, (4,))
         self.assertAlmostEqual(result[0].item(), -0.5)  # -left y
         self.assertAlmostEqual(result[1].item(), -0.5)  # -left x
         self.assertAlmostEqual(result[2].item(), 0.5)  # -right x
-        # Check hip height modification logic if needed, but basic execution is key here
+        self.assertAlmostEqual(result[3].item(), 0.8 + 0.5 * 0.016, places=6)
 
 
 class TestG1TriHandUpperBodyMotionControllerGripperRetargeter(unittest.TestCase):

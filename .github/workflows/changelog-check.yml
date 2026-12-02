@@ -8,6 +8,7 @@ name: Changelog Fragment Check
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+  merge_group:
   workflow_dispatch:
     inputs:
       base_ref:
@@ -42,7 +43,7 @@ jobs:
 
       - name: Resolve base ref
         id: base
-        run: echo "ref=${{ github.event.inputs.base_ref || github.base_ref || github.event.repository.default_branch }}" >> "$GITHUB_OUTPUT"
+        run: echo "ref=${{ github.event.inputs.base_ref || github.base_ref || github.event.merge_group.base_ref || github.event.repository.default_branch }}" >> "$GITHUB_OUTPUT"
 
       - name: Fetch base branch
         run: git fetch origin ${{ steps.base.outputs.ref }}

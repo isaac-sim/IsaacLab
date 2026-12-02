@@ -33,7 +33,8 @@ def stage():
     return stage
 
 
-def test_mpm_points_author_and_import_through_usd(stage, monkeypatch):
+@pytest.mark.pr
+def test_mpm_points_author_and_import_through_usd(stage):
     material = MPMParticleMaterialCfg(
         young_modulus=2500.0,
         damping=0.125,
@@ -110,10 +111,17 @@ def test_mpm_grid_authors_explicit_particles(stage, visible):
     assert bool(stage.GetPrimAtPath("/World/Media/Particles")) is visible
 
 
-def test_mpm_config_imports_do_not_load_pxr():
+def test_mpm_configs_and_programs_do_not_load_pxr_before_simulation_launch():
+    """MPM configs and every MPM program must delay USD imports until after the Kit launcher starts."""
     code = textwrap.dedent(
         """
+        import importlib
         import sys
+
+        def assert_no_pxr(stage):
+            loaded = [name for name in sys.modules if name == "pxr" or name.startswith("pxr.")]
+            if loaded:
+                raise SystemExit(f"pxr loaded before simulation launch by {stage}: " + ", ".join(loaded[:20]))
 
         from isaaclab_newton.assets import MPMObjectCfg
         from isaaclab_newton.sim.spawners.mpm import MPMGridCfg, MPMParticleMaterialCfg, MPMPointsCfg
@@ -121,47 +129,20 @@ def test_mpm_config_imports_do_not_load_pxr():
         MPMObjectCfg(
             prim_path="{ENV_REGEX_NS}/Sand",
             spawn=MPMGridCfg(
-                lower=(0.0, 0.0, 0.0),
-                upper=(0.1, 0.1, 0.1),
-                voxel_size=0.1,
-                material=MPMParticleMaterialCfg(),
+                lower=(0.0, 0.0, 0.0), upper=(0.1, 0.1, 0.1), voxel_size=0.1, material=MPMParticleMaterialCfg()
             ),
         )
-
-        loaded_pxr_modules = [module for module in sys.modules if module == "pxr" or module.startswith("pxr.")]
-        if loaded_pxr_modules:
-            raise SystemExit("pxr loaded before SimulationApp: " + ", ".join(loaded_pxr_modules[:20]))
-        """
-    )
-
-    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
-
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
-@pytest.mark.parametrize(
-    "module",
-    [
-        "examples.mpm.newton_mpm_granular",
-        "examples.mpm.newton_mpm_twoway_coupling",
-        "examples.demos.snowball_smash",
-        "examples.demos.teapot_fill",
-    ],
-)
-def test_mpm_program_configs_do_not_load_pxr_before_simulation_launch(module):
-    """Every MPM program must delay USD imports until after the Kit launcher starts."""
-    code = textwrap.dedent(
-        f"""
-        import importlib
-        import sys
+        assert_no_pxr("MPM configs")
 
         sys.argv = ["program.py", "--max_steps", "0", "--device", "cuda:0"]
-        program = importlib.import_module({module!r})
-        program.create_sim_cfg()
-
-        loaded_pxr_modules = [name for name in sys.modules if name == "pxr" or name.startswith("pxr.")]
-        if loaded_pxr_modules:
-            raise SystemExit("pxr loaded before simulation launch: " + ", ".join(loaded_pxr_modules[:20]))
+        for module in (
+            "examples.mpm.newton_mpm_granular",
+            "examples.mpm.newton_mpm_twoway_coupling",
+            "examples.demos.snowball_smash",
+            "examples.demos.teapot_fill",
+        ):
+            importlib.import_module(module).create_sim_cfg()
+            assert_no_pxr(module)
         """
     )
 

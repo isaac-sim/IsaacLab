@@ -23,9 +23,7 @@ __all__ = [
     "lift_goal_tracking",
     "lift_object_dropped",
     "lift_object_height",
-    "lift_object_out_of_bounds",
     "lift_object_position_b",
-    "lift_object_pose_b",
     "reach_orientation_error",
     "reach_position_error",
     "reach_success",
@@ -46,7 +44,6 @@ from .observations import (
     cabinet_drawer_state,
     cabinet_ee_to_handle,
     lift_object_position_b,
-    lift_object_pose_b,
     selected_joint_pos_rel,
     selected_joint_vel_rel,
     task_encoding,
@@ -73,7 +70,6 @@ from .rewards import (
 from .terminations import (
     articulation_state_invalid,
     lift_object_dropped,
-    lift_object_out_of_bounds,
     reach_success,
     task_time_out,
 )

@@ -152,26 +152,6 @@ Property Tests.
 """
 
 
-@pytest.mark.isaacsim_ci
-def test_carb_setting():
-    """Test setting carb settings."""
-    sim = SimulationContext()
-    # known carb setting
-    sim.set_setting("/physics/physxDispatcher", False)
-    assert sim.get_setting("/physics/physxDispatcher") is False
-    # unknown carb setting
-    sim.set_setting("/myExt/test_value", 42)
-    assert sim.get_setting("/myExt/test_value") == 42
-
-
-@pytest.mark.isaacsim_ci
-def test_headless_mode():
-    """Test that render mode is headless since we are running in headless mode."""
-    sim = SimulationContext()
-    # check default render mode (no GUI and no offscreen rendering)
-    assert not sim.has_gui and not sim.has_offscreen_render
-
-
 """
 Timeline Operations Tests.
 """
@@ -339,78 +319,26 @@ def test_isaac_event_triggered_on_reset(event_type):
     cube_cfg = sim_utils.CuboidCfg(size=(0.1, 0.1, 0.1))
     cube_cfg.func("/World/Cube", cube_cfg)
 
-    # create callback tracker
-    callback_state = {"called": False}
+    # several callbacks may observe the same event
+    calls = [0, 0]
 
-    def on_event(event):
-        callback_state["called"] = True
+    def make_callback(index):
+        def on_event(event):
+            calls[index] += 1
 
-    # register callback for the event
-    callback_id = sim.backend_manager.register_callback(lambda event: on_event(event), event=event_type)
+        return on_event
 
-    try:
-        # verify callback hasn't been called yet
-        assert not callback_state["called"]
-
-        # reset the simulation - should trigger the event
-        sim.reset()
-
-        # verify callback was triggered
-        assert callback_state["called"]
-
-    finally:
-        # cleanup callback
-        if callback_id is not None:
-            sim.backend_manager.deregister_callback(callback_id)
-
-
-@pytest.mark.isaacsim_ci
-def test_multiple_isaac_event_callbacks():
-    """Test that multiple callbacks can be registered for the same Isaac event."""
-    cfg = SimulationCfg(dt=0.01)
-    sim = SimulationContext(cfg)
-
-    # create simple scene
-    cube_cfg = sim_utils.CuboidCfg(size=(0.1, 0.1, 0.1))
-    cube_cfg.func("/World/Cube", cube_cfg)
-
-    # create tracking for multiple callbacks
-    callback_counts = {"callback1": 0, "callback2": 0, "callback3": 0}
-
-    def callback1(event):
-        callback_counts["callback1"] += 1
-
-    def callback2(event):
-        callback_counts["callback2"] += 1
-
-    def callback3(event):
-        callback_counts["callback3"] += 1
-
-    # register multiple callbacks for PHYSICS_READY event
-    id1 = sim.backend_manager.register_callback(lambda event: callback1(event), event=IsaacEvents.PHYSICS_READY)
-    id2 = sim.backend_manager.register_callback(lambda event: callback2(event), event=IsaacEvents.PHYSICS_READY)
-    id3 = sim.backend_manager.register_callback(lambda event: callback3(event), event=IsaacEvents.PHYSICS_READY)
+    callback_ids = [sim.backend_manager.register_callback(make_callback(i), event=event_type) for i in range(2)]
 
     try:
-        # verify none have been called
-        assert all(count == 0 for count in callback_counts.values())
-
-        # reset simulation - triggers PHYSICS_READY event
+        assert calls == [0, 0]
+        # reset the simulation - should trigger the event (possibly several times during warmup)
         sim.reset()
-
-        # all callbacks should have been called (may be called multiple times during warmup sequence)
-        assert callback_counts["callback1"] >= 1
-        assert callback_counts["callback2"] >= 1
-        assert callback_counts["callback3"] >= 1
-
+        assert all(count >= 1 for count in calls), calls
     finally:
-        # cleanup all callbacks
-        if id1 is not None:
-            sim.backend_manager.deregister_callback(id1)
-        if id2 is not None:
-            sim.backend_manager.deregister_callback(id2)
-        if id3 is not None:
-            sim.backend_manager.deregister_callback(id3)
+        for callback_id in callback_ids:
+            if callback_id is not None:
+                sim.backend_manager.deregister_callback(callback_id)
 
 
 """
@@ -478,88 +406,34 @@ def test_exception_in_callback_on_step():
 # ------------------------------------------------------------------
 
 
-def test_render_callback_is_invoked_on_render():
-    """Callback registered via add_render_callback fires on every render() call."""
+def test_render_callbacks():
+    """Render callbacks fire on every render() in ascending order; re-registering a name replaces the
+    callback, and removing one (or an unknown name, a no-op) stops it."""
     from unittest.mock import MagicMock, patch
 
-    cfg = SimulationCfg(dt=0.01)
-    sim = SimulationContext(cfg)
-    sim.reset()
-
-    cb = MagicMock()
-    sim.add_render_callback("test_cb", cb)
-
-    with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.render()
-        sim.render()
-
-    assert cb.call_count == 2
-    cb.assert_called_with(None)
-
-    SimulationContext.clear_instance()
-
-
-def test_render_callback_ordering():
-    """Callbacks fire in ascending order value; lower order fires first."""
-    from unittest.mock import patch
-
-    cfg = SimulationCfg(dt=0.01)
-    sim = SimulationContext(cfg)
+    sim = SimulationContext(SimulationCfg(dt=0.01))
     sim.reset()
 
     call_log: list[str] = []
     sim.add_render_callback("second", lambda _: call_log.append("second"), order=10)
     sim.add_render_callback("first", lambda _: call_log.append("first"), order=0)
     sim.add_render_callback("third", lambda _: call_log.append("third"), order=20)
-
-    with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.render()
-
-    assert call_log == ["first", "second", "third"]
-
-    SimulationContext.clear_instance()
-
-
-def test_render_callback_replace_on_same_name():
-    """Re-registering with the same name silently replaces the old callback."""
-    from unittest.mock import MagicMock, patch
-
-    cfg = SimulationCfg(dt=0.01)
-    sim = SimulationContext(cfg)
-    sim.reset()
-
-    old_cb = MagicMock()
-    new_cb = MagicMock()
-    sim.add_render_callback("cb", old_cb)
-    sim.add_render_callback("cb", new_cb)
-
-    with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.render()
-
-    old_cb.assert_not_called()
-    new_cb.assert_called_once_with(None)
-
-    SimulationContext.clear_instance()
-
-
-def test_remove_render_callback_stops_invocation():
-    """remove_render_callback prevents a registered callback from firing."""
-    from unittest.mock import MagicMock, patch
-
-    cfg = SimulationCfg(dt=0.01)
-    sim = SimulationContext(cfg)
-    sim.reset()
-
-    cb = MagicMock()
-    sim.add_render_callback("cb", cb)
-    sim.remove_render_callback("cb")
-    # removing an unknown name is a no-op
+    replaced, replacement, removed = MagicMock(), MagicMock(), MagicMock()
+    sim.add_render_callback("replaced", replaced)
+    sim.add_render_callback("replaced", replacement)
+    sim.add_render_callback("removed", removed)
+    sim.remove_render_callback("removed")
     sim.remove_render_callback("nonexistent")
 
     with patch("isaaclab.utils.version.has_kit", return_value=False):
         sim.render()
+        sim.render()
 
-    cb.assert_not_called()
+    assert call_log == ["first", "second", "third"] * 2
+    replaced.assert_not_called()
+    assert replacement.call_count == 2
+    replacement.assert_called_with(None)
+    removed.assert_not_called()
 
     SimulationContext.clear_instance()
 

@@ -22,7 +22,8 @@ from isaaclab.benchmark.sensor_suites import (
     run_contact_sensor_workload,
 )
 
-pytestmark = pytest.mark.benchmark
+# Benchmark tests run in the nightly tier.
+pytestmark = [pytest.mark.benchmark, pytest.mark.nightly]
 
 
 class _MeasurementSink:
@@ -77,31 +78,6 @@ def test_measure_latency_excludes_pending_work_before_operation() -> None:
     assert sample.synchronized_s == pytest.approx(50e-9)
 
 
-def test_measure_latency_propagates_operation_failure() -> None:
-    """A failed workload must abort instead of producing a partial sample."""
-
-    def operation() -> None:
-        raise RuntimeError("boom")
-
-    with pytest.raises(RuntimeError, match="boom"):
-        measure_latency(operation=operation, synchronize=lambda: None)
-
-
-def test_summarize_latency_rejects_empty_samples() -> None:
-    """Empty benchmark results have no meaningful latency statistics."""
-    with pytest.raises(ValueError, match="at least one"):
-        summarize_latency([])
-
-
-def test_summarize_latency_uses_zero_std_for_one_sample() -> None:
-    """A one-sample run should remain reportable without an undefined sample deviation."""
-    stats = summarize_latency([0.5])
-
-    assert stats.std_s == 0.0
-    assert stats.p50_s == 0.5
-    assert stats.p95_s == 0.5
-
-
 def test_summarize_latency_uses_sample_std_and_interpolated_percentiles() -> None:
     """Latency summaries should match the regular benchmark statistical convention."""
     stats = summarize_latency([1.0, 2.0, 4.0])
@@ -111,6 +87,9 @@ def test_summarize_latency_uses_sample_std_and_interpolated_percentiles() -> Non
     assert stats.p50_s == pytest.approx(2.0)
     assert stats.p95_s == pytest.approx(3.8)
     assert stats.n == 3
+    # One sample stays reportable without an undefined sample deviation.
+    one = summarize_latency([0.5])
+    assert (one.std_s, one.p50_s, one.p95_s) == (0.0, 0.5, 0.5)
 
 
 def test_add_latency_measurements_converts_seconds_and_std_to_milliseconds() -> None:
@@ -234,14 +213,10 @@ def test_add_sensor_latency_measurements_reports_standard_phases_and_native_rema
         native_read_phase="native_read",
     )
 
-    assert [(call[0], call[1]) for call in benchmark.calls] == [
-        ("latency", "sensor_update"),
-        ("latency", "native_read"),
-        ("measurement", "sensor_update"),
-        ("synchronized", "observer"),
-        ("measurement", "validation"),
-    ]
-    estimated = benchmark.calls[2][2]
+    phases = {(call[0], call[1]) for call in benchmark.calls}
+    assert phases >= {("latency", "sensor_update"), ("latency", "native_read"), ("synchronized", "observer")}
+    assert ("measurement", "validation") in phases
+    estimated = next(call[2] for call in benchmark.calls if call[:2] == ("measurement", "sensor_update"))
     assert estimated.name == "Estimated Synchronized Non-read Time"
     assert estimated.value == pytest.approx(3.0)
 

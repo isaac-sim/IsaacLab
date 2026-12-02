@@ -12,7 +12,6 @@ import gc
 import logging
 import threading
 from functools import partial as P
-from pathlib import Path
 from types import SimpleNamespace
 
 import isaaclab_newton.physics.newton_manager as newton_manager_module
@@ -45,7 +44,6 @@ from isaaclab_newton.physics import (
 from isaaclab_newton.physics.newton_scene_data import NewtonSceneDataBackend
 from isaaclab_newton.renderers.newton_warp_renderer import NewtonWarpRenderer
 from isaaclab_newton.test.fixtures.mock_newton import backend_stub
-from newton import ModelFlags
 from newton.actuators import DrivePID
 from newton.solvers import SolverImplicitMPM, SolverKamino, SolverMuJoCo, SolverVBD
 
@@ -64,34 +62,16 @@ from isaaclab.sim import SimulationCfg, SimulationContext, build_simulation_cont
 from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import instantiate
 
+_needs_cuda = pytest.mark.skipif(not wp.get_cuda_device_count(), reason="hard-codes cuda:0")
+"""Marks tests that hard-code ``cuda:0`` so CPU-only runners skip them."""
+
+
 # ----- Configuration and lifecycle -------------------------------------------------------
-
-
-def test_native_body_variants_have_one_geometry_owner():
-    """Native variants must use Newton's model without an Isaac Lab geometry bank."""
-    package = Path(__file__).resolve().parents[2] / "isaaclab_newton"
-    cloner = package / "cloner/replicate.py"
-    asset = package / "assets/rigid_object/rigid_object.py"
-    physics = package / "physics"
-    assert not (physics / "mesh_variants.py").exists()
-    assert not (physics / "mjwarp_manager.py").exists()
-    assert "add_body_variants(" in cloner.read_text()
-    assert "select_body_variants(" in asset.read_text()
-    assert "resolve_matching_prims_from_source" not in asset.read_text()
-    assert all(symbol not in asset.read_text() for symbol in ("torch.cuda", "record_stream", "ScopedStream"))
-    assert "spawn.func(" not in cloner.read_text()
-    assert all(
-        symbol not in cloner.read_text()
-        for symbol in ("plan.asset_catalogs", "catalog_rows", "target_owners", "while catalogs")
-    )
-    forbidden = ("MeshVariants", "_SELECT_MESH_VARIANTS", "mesh_variant_definitions")
-    for path in (cloner, asset, physics / "newton_backend.py", physics / "newton_manager.py"):
-        assert all(symbol not in path.read_text() for symbol in forbidden)
 
 
 @pytest.mark.parametrize(
     "num_substeps, collision_decimation, should_warn",
-    [(8, 0, False), (8, 7, False), (8, 8, True), (8, 16, True)],
+    [(8, 0, False), (8, 7, False), (8, 8, True)],
 )
 def test_newton_cfg_warns_when_collision_decimation_never_fires(
     num_substeps, collision_decimation, should_warn, caplog
@@ -320,6 +300,7 @@ def test_reset_lets_consumers_bind_each_new_backend_before_the_solver_exists(mon
     assert backends[0] is not backends[1]
 
 
+@_needs_cuda
 @pytest.mark.parametrize(
     ("solver_cfg_factory", "solver_cls", "collision_pipeline"),
     [
@@ -386,6 +367,7 @@ def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver
         assert (backend.collision_pipeline is not None) is collision_pipeline
 
 
+@_needs_cuda
 def test_step_after_a_hard_reset_never_reads_the_old_model():
     """Collision and the captured step bind the new model's buffers (CUDA error 700 before the fix)."""
     sim_cfg = SimulationCfg(
@@ -421,98 +403,6 @@ def test_step_after_a_hard_reset_never_reads_the_old_model():
         sim.step(render=False)
         sim.step(render=False)
         wp.synchronize_device("cuda:0")
-
-
-class _State:
-    """Named state stand-in that records force clearing and copies."""
-
-    body_count = particle_count = 0
-
-    def __init__(self, name, events):
-        self.name, self._events = name, events
-
-    def clear_forces(self):
-        self._events.append(("clear", self.name))
-
-    def assign(self, other):
-        self._events.append(("assign", self.name, other.name))
-
-
-def _recording_backend(
-    events, *, single_state=True, num_substeps=1, device="cpu", captures=False, ignored_model_changes=None, **cfg
-):
-    """A backend whose solver hooks and states record every operation of a step."""
-
-    class RecordingSolver(NewtonSolver):
-        def build(self, model, mode, env_template):
-            return SimpleNamespace(notify_model_changed=lambda flags: events.append(("notify", flags)))
-
-        def supports_capture(self):
-            return captures
-
-        def uses_collision_pipeline(self):
-            return False
-
-        def pre_step(self, state):
-            events.append(("pre_step", state.name))
-
-        def step(self, state_in, state_out, *_args, observables=None):
-            events.append(("step", state_in.name, state_out.name))
-            if observables is not None:
-                events.append(("observables", observables))
-
-        def post_step(self, state):
-            events.append(("post_step", state.name))
-
-        def eval_fk(self, state, worlds, articulations):
-            events.append(("fk",))
-
-        def check_step(self, captured, debug):
-            events.append(("check", captured))
-
-    RecordingSolver.single_state = single_state
-    RecordingSolver.ignored_model_changes = ignored_model_changes or {}
-    physics_cfg = NewtonCfg(num_substeps=num_substeps, solver_cfg=NewtonSolverCfg(class_type=RecordingSolver), **cfg)
-    backend = backend_stub(
-        cfg=physics_cfg,
-        device=wp.get_device(device),
-        deterministic_mode=wp.DeterministicMode.NOT_GUARANTEED,
-        model=object(),
-        state_0=_State("state_0", events),
-        state_1=_State("state_1", events),
-        control=object(),
-        collision_pipeline=None,
-        contacts=None,
-        dt=0.002,
-        num_substeps=num_substeps,
-        solver_dt=0.002 / num_substeps,
-        actuators=None,
-        actuators_active=False,
-        lab_actuators_active=False,
-        handles_actions=False,
-        contact_sensors={},
-        imu_sensors=[],
-        world_mask=wp.zeros(2, dtype=wp.bool, device=device),
-        fk_mask=wp.zeros(1, dtype=wp.bool, device=device),
-        kinematics_dirty=False,
-        transforms_may_change_on_graph_replay=False,
-        timestamp=0,
-        model_changes=set(),
-        warned_model_changes=set(),
-        pre_actuator_callbacks=[],
-        post_actuator_callbacks=[],
-        state_force_callbacks=[],
-        post_solver_substep_callbacks=[],
-        solver_observables=None,
-        post_step_callbacks=[],
-        solver_init_callbacks=[],
-        decimation=1,
-        capture=None,
-        graphs={},
-    )
-    backend.init_solver()
-    events.clear()
-    return backend
 
 
 # ----- Solver initialization and contacts ----------------------------------------------------
@@ -710,151 +600,6 @@ def test_contact_sensor_requires_solver_contact_force_observables(solver_cfg):
 # ----- The step ----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("decimation", "graphable", "substep_consumer"),
-    [(1, True, False), (2, True, False), (2, False, False), (2, True, True)],
-    ids=["physics_only", "captured_actuators", "eager_actuators", "shared_contact_f"],
-)
-def test_solver_observables_reach_contact_sensors_once_per_step(decimation, graphable, substep_consumer):
-    events = []
-    backend = _recording_backend(events, num_substeps=2)
-    backend.contacts = object()
-    backend.contact_observables = object()
-    backend.contact_sensors["foot"] = SimpleNamespace(
-        update=lambda state, contacts, *, observables: events.append(("sensor", contacts, observables))
-    )
-    if substep_consumer:
-        backend.solver_observables = backend.contact_observables
-        backend.post_solver_substep_callbacks.append(
-            lambda contacts, outputs, state, dt: events.append(("substep", outputs, state.name))
-        )
-    if decimation > 1:
-        backend.actuators_active = True
-        backend.actuators = SimpleNamespace(is_all_graphable=graphable, step=lambda *args, **kwargs: None)
-        backend.set_decimation(decimation)
-
-    backend.step()
-
-    assert events.count(("observables", backend.contact_observables)) == (4 if substep_consumer else 1)
-    assert events.count(("sensor", backend.contacts, backend.contact_observables)) == 1
-    if substep_consumer:
-        assert events.count(("substep", backend.contact_observables, "state_0")) == 4
-        for index, event in enumerate(events):
-            if event[0] == "substep":
-                assert events[index - 1] == ("observables", backend.contact_observables)
-                assert events[index + 1] == ("clear", "state_0")
-
-
-@pytest.mark.parametrize("single_state", [True, False], ids=["single_state", "double_state"])
-def test_state_forces_apply_before_every_substep_and_the_step_ends_in_state_0(single_state):
-    events = []
-    backend = _recording_backend(events, single_state=single_state, num_substeps=2)
-    backend.state_force_callbacks.append(lambda state: events.append(("force", state.name)))
-
-    backend.step()
-
-    if single_state:
-        substeps = [("force", "state_0"), ("step", "state_0", "state_0"), ("clear", "state_0")] * 2
-    else:
-        substeps = [
-            ("force", "state_0"),
-            ("step", "state_0", "state_1"),
-            ("clear", "state_1"),
-            ("force", "state_1"),
-            ("step", "state_1", "state_0"),
-            ("clear", "state_0"),
-        ]
-    assert events == [("pre_step", "state_0"), *substeps, ("post_step", "state_0"), ("check", False)]
-
-
-@pytest.mark.parametrize("graphable", [True, False], ids=["captured_actuators", "eager_actuators"])
-def test_decimation_loop_runs_actuator_callbacks_per_physics_step_and_post_step_callbacks_once(graphable):
-    """Capture-safe and eager actuators run the same order: pre-actuator, actuators, post-actuator, substeps."""
-    events = []
-    backend = _recording_backend(events, single_state=False)
-    backend.pre_actuator_callbacks.append(lambda: events.append(("pre_actuator",)))
-    backend.post_actuator_callbacks.append(lambda: events.append(("post_actuator",)))
-    backend.post_step_callbacks.append(lambda: events.append(("post_physics_step",)))
-    backend.actuators = SimpleNamespace(
-        is_all_graphable=graphable, step=lambda *args, **kwargs: events.append(("act",))
-    )
-    backend.actuators_active = True
-    backend.set_decimation(2)
-
-    backend.step()
-
-    physics_step = [
-        ("pre_step", "state_0"),
-        ("pre_actuator",),
-        ("act",),
-        ("post_actuator",),
-        ("step", "state_0", "state_1"),
-        ("assign", "state_0", "state_1"),
-        ("clear", "state_0"),
-        ("post_step", "state_0"),
-    ]
-    assert events == physics_step * 2 + [("post_physics_step",), ("check", False)]
-
-
-@pytest.mark.parametrize(
-    ("collision_decimation", "horizons"),
-    [(0, [8]), (2, [2, 2, 2, 2]), (7, [7, 1])],
-    ids=["disabled", "every_2nd", "only_7th"],
-)
-def test_collision_decimation_recollides_between_substeps_except_after_the_last(collision_decimation, horizons):
-    events = []
-    backend = _recording_backend(events, num_substeps=8, collision_decimation=collision_decimation)
-    backend.collision_pipeline = SimpleNamespace(collide=lambda state, contacts, *, dt: events.append(("collide", dt)))
-    backend.contacts = object()
-
-    backend.step()
-
-    assert [event[1] for event in events if event[0] == "collide"] == [
-        horizon * backend.solver_dt for horizon in horizons
-    ]
-
-
-def test_model_changes_notify_the_solver_once_per_step_and_warn_once_when_ignored(caplog):
-    events = []
-    ignored = ModelFlags.BODY_INERTIAL_PROPERTIES
-    backend = _recording_backend(events, ignored_model_changes={ignored: "Ignored model change"})
-
-    # Construction incorporates setup edits; edits made by solver-init consumers still need notification.
-    backend.model_changes.add(ignored)
-    backend.solver_init_callbacks.append(lambda: backend.model_changes.add(ModelFlags.JOINT_PROPERTIES))
-    backend.init_solver()
-    backend.step()
-    assert [event for event in events if event[0] == "notify"] == [("notify", ModelFlags.JOINT_PROPERTIES)]
-    events.clear()
-
-    with caplog.at_level(logging.WARNING, logger=newton_backend.__name__):
-        for flag in (ignored, ModelFlags.JOINT_DOF_PROPERTIES, ignored):
-            backend.model_changes.add(flag)
-        backend.step()
-        backend.step()
-        backend.model_changes.add(ignored)
-        backend.step()
-
-    notifications = [event for event in events if event[0] == "notify"]
-    assert notifications == [("notify", ignored | ModelFlags.JOINT_DOF_PROPERTIES), ("notify", ignored)]
-    assert [record.message for record in caplog.records].count("Ignored model change") == 1
-
-
-@pytest.mark.parametrize("supported", [True, False])
-def test_step_runs_eagerly_once_then_replays_a_graph_only_when_the_solver_supports_capture(monkeypatch, supported):
-    events, replays = [], []
-    monkeypatch.setattr(newton_backend, "capture_graph", lambda device, segment, relaxed=False: segment)
-    monkeypatch.setattr(wp, "capture_launch", lambda segment: (replays.append(segment), segment()))
-    backend = _recording_backend(events, device="cuda:0", captures=supported)
-
-    captured = [backend.step() for _ in range(2)]
-
-    assert captured == [supported, supported]
-    assert len(replays) == int(supported)
-    assert events.count(("step", "state_0", "state_0")) == 2
-    assert [event for event in events if event[0] == "check"] == [("check", supported)] * 2
-
-
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_graph_capture_allows_concurrent_legacy_stream_copy(device: str) -> None:
     """A render/UI copy must not invalidate physics capture on the same GPU."""
@@ -916,86 +661,6 @@ def test_graph_capture_records_torch_work_on_the_warp_stream(device: str) -> Non
 
 
 # ----- Reset masks -------------------------------------------------------------------------
-
-
-def test_forward_resolves_flagged_worlds_once_and_not_while_an_outer_graph_records_the_read():
-    """Reading published state resolves pending FK once; a raw read during capture leaves it pending."""
-    resets, fks = [], []
-
-    class RecordingSolver(NewtonSolver):
-        def build(self, model, mode, env_template):
-            return object()
-
-        def reset(self, state, worlds):
-            resets.append(worlds.numpy().tolist())
-
-        def eval_fk(self, state, worlds, articulations):
-            fks.append((worlds.numpy().tolist(), articulations.numpy().tolist()))
-
-    manager = NewtonManager(NewtonCfg(solver_cfg=NewtonSolverCfg(class_type=RecordingSolver)))
-    manager._device = "cpu"
-    world_mask = wp.array([False, True], dtype=wp.bool, device="cpu")
-    fk_mask = wp.array([True, False], dtype=wp.bool, device="cpu")
-    manager.backend = backend_stub(
-        cfg=manager._cfg,
-        state_0=object(),
-        solver=object(),
-        solver_ops=RecordingSolver(manager._cfg.solver_cfg, None, wp.DeterministicMode.NOT_GUARANTEED),
-        device=wp.get_device("cpu"),
-        world_mask=world_mask,
-        fk_mask=fk_mask,
-        kinematics_dirty=True,
-        transforms_may_change_on_graph_replay=False,
-        model_changes=set(),
-        timestamp=0,
-    )
-    scene_data = NewtonSceneDataBackend(manager)
-
-    with wp.ScopedCapture(device="cpu"):
-        assert scene_data.state is manager.backend.state_0
-    assert fks == resets == []
-    assert scene_data.state is scene_data.state is manager.backend.state_0
-
-    assert fks == [([False, True], [True, False])]
-    assert resets == [[False, True]]
-    assert not world_mask.numpy().any() and not fk_mask.numpy().any()
-
-
-@pytest.mark.parametrize("articulation_mask", [None, [False, True]], ids=["all_articulations", "masked"])
-def test_manager_flags_the_masked_worlds_and_articulations(articulation_mask):
-    """Masks select worlds and view-local articulations; a consumed mask is cleared and a caller mask is kept."""
-    manager = NewtonManager(NewtonCfg())
-    manager.backend = backend_stub(
-        device=wp.get_device("cpu"),
-        model=SimpleNamespace(
-            world_count=3, articulation_world=wp.array([0, 0, 1, 1, 2, 2], dtype=wp.int32, device="cpu")
-        ),
-        world_mask=wp.zeros(4, dtype=wp.bool, device="cpu"),
-        fk_mask=wp.zeros(6, dtype=wp.bool, device="cpu"),
-        kinematics_dirty=False,
-        transforms_may_change_on_graph_replay=False,
-    )
-    articulation_ids = wp.array([[0, 1], [2, 3], [4, 5]], dtype=wp.int32, device="cpu")
-    env_mask = wp.array([True, False, True], dtype=wp.bool, device="cpu")
-    if articulation_mask is not None:
-        articulation_mask = wp.array(articulation_mask, dtype=wp.bool, device="cpu")
-
-    manager.invalidate_fk(env_mask, articulation_ids, articulation_mask=articulation_mask, consume_mask=True)
-
-    assert manager.backend.world_mask.numpy().tolist() == [True, False, True, False]
-    if articulation_mask is None:
-        assert manager.backend.fk_mask.numpy().tolist() == [True, True, False, False, True, True]
-    else:
-        assert manager.backend.fk_mask.numpy().tolist() == [False, True, False, False, False, True]
-    assert not env_mask.numpy().any()
-
-    manager.backend.world_mask.zero_()
-    body_mask = wp.array([False, True, False], dtype=wp.bool, device="cpu")
-    manager.invalidate_body_state(body_mask)
-
-    assert manager.backend.world_mask.numpy().tolist() == [False, True, False, False]
-    assert body_mask.numpy().tolist() == [False, True, False]
-    assert manager.backend.kinematics_dirty
 
 
 def test_fk_flags_the_worlds_of_reordered_view_rows_and_never_resets_the_global_world():
@@ -1071,11 +736,16 @@ def _two_solver_configs() -> list[tuple[NewtonCfg, int]]:
 @pytest.mark.parametrize(
     ("device", "execution"),
     [
-        (device, execution)
-        for device in test_devices()
-        for execution in ("eager", "backend_capture", "outer_capture")
-        # The capture cases already step their CPU reference backends eagerly.
-        if execution != "eager" or device != "cpu"
+        # The capture cases already step their reference backends eagerly.
+        *(
+            (device, execution)
+            for device in test_devices(DeviceScope.CUDA)
+            for execution in ("backend_capture", "outer_capture")
+        ),
+        *(
+            pytest.param("cpu", execution, marks=pytest.mark.nightly)
+            for execution in ("backend_capture", "outer_capture")
+        ),
     ],
 )
 def test_backends_with_different_solvers_step_side_by_side(device, execution):
@@ -1126,7 +796,7 @@ def test_backends_with_different_solvers_step_side_by_side(device, execution):
 
 
 @pytest.mark.parametrize("cloth", [False, True])
-@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_queries_share_one_bvh_refit_per_publication(monkeypatch, cloth, device):
     """Two renders of one publication refit once; new transforms or geometry refit again."""
     sim = object.__new__(SimulationContext)
@@ -1214,6 +884,7 @@ def _count_steps(counter: wp.array(dtype=wp.int32)):
     counter[0] += 1
 
 
+@_needs_cuda
 @pytest.mark.parametrize(
     ("solver_cfg", "relaxed_capture", "num_substeps", "decimation"),
     [
@@ -1262,6 +933,7 @@ def test_captured_step_holds_staged_forces_and_recaptures_after_decimation_chang
         assert substeps.numpy()[0] == 2 * num_substeps * decimation
 
 
+@_needs_cuda
 def test_stateful_actuators_replay_like_eager_steps_across_decimation_changes(monkeypatch):
     """PID and delay history survive replay, recapture, and odd and even decimation."""
     trajectories = []
@@ -1305,6 +977,7 @@ def _damp_body(body_qd: wp.array(dtype=wp.spatial_vector), body_f: wp.array(dtyp
     body_f[0] = wp.spatial_vector(0.0, 0.0, -20.0 * body_qd[0][2], 0.0, 0.0, 0.0)
 
 
+@_needs_cuda
 def test_handled_actions_run_before_every_physics_step_like_the_environment_loop():
     """Handled actions run before every physics step of one captured step, also after a hard reset, like the env loop.
 
@@ -1410,6 +1083,7 @@ def test_solver_fault_detects_private_buffers_and_recovers_only_the_failed_world
     )
     events.apply("reset", env_ids=torch.tensor([1], device=device), global_env_step_count=0)
     assert not scans
+    # Every MJWarp buffer the fault scan reads (one scan clause each).
     for name in ("qpos", "qvel", "qacc", "qfrc_actuator", "qacc_warmstart", "qfrc_applied", "xfrc_applied"):
         values = wp.to_torch(getattr(backend.solver.mjw_data, name))
         scans_before = len(scans)

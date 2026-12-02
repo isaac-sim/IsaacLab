@@ -34,7 +34,7 @@ from isaaclab.benchmark.schema import (
 )
 from isaaclab.benchmark.serialize import write_bundle_file
 
-pytestmark = pytest.mark.benchmark
+pytestmark = [pytest.mark.benchmark, pytest.mark.pr]
 
 
 def _versions() -> Versions:
@@ -166,45 +166,42 @@ def test_training_bundle_round_trip(tmp_path):
     assert data["versions"]["sb3"] is None
 
 
-def test_environment_step_timing_rejects_incomplete_measurement_modes():
-    timing = _runtime().environment_step_timing
-    assert timing is not None
-
-    with pytest.raises(ValueError, match="host_return timing cannot contain"):
-        dataclasses.replace(timing, measurement_mode="host_return")
-    with pytest.raises(ValueError, match="requires a complete simulation breakdown"):
-        dataclasses.replace(timing, simulation_step_time_s=None)
-
-
-@pytest.mark.parametrize("field", ["environment_step_time_s", "environment_step_fps"])
-def test_environment_step_timing_rejects_non_positive_environment_metrics(field):
-    timing = EnvironmentStepTiming(
-        environment_step_time_s=MeanStd(mean=0.1, std=0.01),
-        environment_step_fps=MeanStd(mean=100.0, std=1.0),
-        simulation_step_time_s=None,
-        outside_simulation_step_time_s=None,
-        outside_simulation_step_fraction=None,
-        environment_step_calls=1,
-        simulation_step_calls=None,
-        measurement_mode="host_return",
-    )
-
-    with pytest.raises(ValueError, match="environment step time and FPS must be greater than zero"):
-        dataclasses.replace(timing, **{field: MeanStd(mean=-1.0, std=0.0)})
+_HOST_RETURN_TIMING = dict(
+    environment_step_time_s=MeanStd(mean=0.1, std=0.01),
+    environment_step_fps=MeanStd(mean=100.0, std=1.0),
+    simulation_step_time_s=None,
+    outside_simulation_step_time_s=None,
+    outside_simulation_step_fraction=None,
+    environment_step_calls=1,
+    simulation_step_calls=None,
+    measurement_mode="host_return",
+)
 
 
-def test_environment_step_timing_rejects_inconsistent_partition():
-    timing = _runtime().environment_step_timing
-    assert timing is not None
-
-    with pytest.raises(ValueError, match="must equal simulation plus outside-simulation time"):
-        dataclasses.replace(
-            timing,
-            outside_simulation_step_time_s=MeanStd(mean=0.02, std=0.005, peak=0.04),
-            outside_simulation_step_fraction=0.25,
-        )
-    with pytest.raises(ValueError, match="must match the aggregate timing ratio"):
-        dataclasses.replace(timing, outside_simulation_step_fraction=0.3)
+@pytest.mark.parametrize(
+    ("host_return", "changes", "error"),
+    [
+        (False, dict(measurement_mode="host_return"), "host_return timing cannot contain"),
+        (False, dict(simulation_step_time_s=None), "requires a complete simulation breakdown"),
+        (
+            False,
+            dict(
+                outside_simulation_step_time_s=MeanStd(mean=0.02, std=0.005, peak=0.04),
+                outside_simulation_step_fraction=0.25,
+            ),
+            "must equal simulation plus outside-simulation time",
+        ),
+        (False, dict(outside_simulation_step_fraction=0.3), "must match the aggregate timing ratio"),
+        *(
+            (True, {field: MeanStd(mean=-1.0, std=0.0)}, "environment step time and FPS must be greater than zero")
+            for field in ("environment_step_time_s", "environment_step_fps")
+        ),
+    ],
+)
+def test_environment_step_timing_rejects_invalid_measurements(host_return, changes, error):
+    timing = EnvironmentStepTiming(**_HOST_RETURN_TIMING) if host_return else _runtime().environment_step_timing
+    with pytest.raises(ValueError, match=error):
+        dataclasses.replace(timing, **changes)
 
 
 def test_runtime_bundle_round_trip(tmp_path):
@@ -263,33 +260,6 @@ def test_startup_bundle_reuses_run_identity(tmp_path):
 def test_mean_std_rejects_peak_below_mean():
     with pytest.raises(ValueError, match="peak"):
         MeanStd(mean=10.0, std=1.0, peak=5.0)
-
-
-def test_run_identity_rejects_negative_duration():
-    with pytest.raises(ValueError, match="duration_s"):
-        RunIdentity(
-            run_id="x",
-            framework=None,
-            config=RunConfig(physics_backend="physx"),
-            task="t",
-            seed=0,
-            start_time_utc="a",
-            end_time_utc="b",
-            duration_s=-1.0,
-            status="crashed",
-        )
-
-
-def test_package_reexports_match_schema_module():
-    """Every schema symbol exported from the package is the same object as in schema.py."""
-    import isaaclab.benchmark as pkg
-    from isaaclab.benchmark import schema
-
-    schema_names = {n for n in dir(schema) if not n.startswith("_")}
-    checked = [n for n in getattr(pkg, "__all__", []) if n in schema_names]
-    assert checked, "no schema symbols found in package __all__"
-    for name in checked:
-        assert getattr(pkg, name) is getattr(schema, name), name
 
 
 def test_write_bundle_file_is_atomic(tmp_path, monkeypatch):

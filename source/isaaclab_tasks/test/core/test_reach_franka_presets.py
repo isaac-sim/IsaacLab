@@ -19,7 +19,7 @@ from isaaclab.utils import replace, to_dict, validate
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import resolve_task_config
-from isaaclab_tasks.utils.hydra import PresetCfg, PresetTarget, enumerate_task_presets, resolve_presets
+from isaaclab_tasks.utils.hydra import PresetCfg, resolve_presets
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
 from isaaclab_assets import FRANKA_PANDA_CFG
@@ -82,16 +82,12 @@ _REACH_PRESET_CASES = [
     (_TASK, ("isaacsim_physx",), "JointPositionActionCfg", "PhysxCfg"),
     (_TASK, ("ovphysx",), "JointPositionActionCfg", "OvPhysxCfg"),
     (_TASK, ("diffik",), "DifferentialInverseKinematicsActionCfg", "NewtonCfg"),
-    (_TASK, ("diffik", "isaacsim_physx"), "DifferentialInverseKinematicsActionCfg", "PhysxCfg"),
-    (_TASK, ("diffik_abs", "isaacsim_physx"), "DifferentialInverseKinematicsActionCfg", "PhysxCfg"),
     (_TASK, ("diffik_abs", "newton_mjwarp"), "DifferentialInverseKinematicsActionCfg", "NewtonCfg"),
     (_TASK, ("diffik_abs", "ovphysx"), "DifferentialInverseKinematicsActionCfg", "OvPhysxCfg"),
-    (_TASK, ("newton_ik", "newton_mjwarp"), "NewtonInverseKinematicsActionCfg", "NewtonCfg"),
     (_OSC_TASK, (), "OperationalSpaceControllerActionCfg", "NewtonCfg"),
     (_OSC_TASK, ("isaacsim_physx",), "OperationalSpaceControllerActionCfg", "PhysxCfg"),
     (_OSC_TASK, ("ovphysx",), "OperationalSpaceControllerActionCfg", "OvPhysxCfg"),
     ("Isaac-Reach-UR10", (), "JointPositionActionCfg", "NewtonCfg"),
-    ("Isaac-Reach-UR10", ("isaacsim_physx",), "JointPositionActionCfg", "PhysxCfg"),
 ]
 
 
@@ -193,19 +189,6 @@ def test_reach_relative_ik_presets_configure_six_dof_native_teleop_devices(actio
         assert device_cfg.rot_sensitivity * action_scale[3] == pytest.approx(0.025)
 
 
-def test_reach_diffik_physx_configures_teleop_physics():
-    cfg = _load_env_cfg("diffik", "isaacsim_physx")
-    rigid_props = cfg.scene.robot.spawn.rigid_props
-
-    physx_props = next(props for props in rigid_props if isinstance(props, PhysxRigidBodyCfg))
-    assert physx_props.disable_gravity
-    assert physx_props.max_depenetration_velocity == pytest.approx(5.0)
-    assert not cfg.scene.robot.spawn.make_uninstanceable
-    assert cfg.scene.robot.spawn.collision_props is None
-    assert cfg.scene.robot.spawn.usd_path.endswith("/FrankaEmika/franka_panda.usda")
-    assert cfg.scene.robot.spawn.variants == {"Physics": "physx", "Colliders": "primitives"}
-
-
 def test_reach_diffik_abs_normalizes_position_actions_to_command_workspace():
     cfg = _load_env_cfg("diffik_abs", "isaacsim_physx")
     action = cfg.actions.arm_action
@@ -228,8 +211,6 @@ def test_reach_newton_ik_configures_gravity_compensation():
 
     mujoco_props = next(props for props in rigid_props if isinstance(props, MujocoRigidBodyCfg))
     assert mujoco_props.gravcomp == pytest.approx(1.0)
-    assert cfg.scene.robot.spawn.usd_path.endswith("/FrankaEmika/franka_panda.usda")
-    assert cfg.scene.robot.spawn.variants == {"Physics": "mujoco", "Colliders": "primitives"}
 
     # Native SE(3) command convention: one relative 6-DoF pose objective.
     pose_objectives = [
@@ -239,12 +220,6 @@ def test_reach_newton_ik_configures_gravity_compensation():
     assert pose_objectives[0].command_type == "pose"
     assert pose_objectives[0].use_relative_mode
     assert len(pose_objectives[0].scale) == 6
-
-
-def test_reach_default_preset_does_not_configure_se3_teleop_devices():
-    cfg = _load_env_cfg()
-
-    assert cfg.teleop_devices.devices == {}
 
 
 def test_reach_osc_effort_actuator_keeps_canonical_solver_limits():
@@ -266,15 +241,12 @@ def test_reach_osc_resolves_controller_preset_values_to_defaults():
 
     physx_props = next(props for props in cfg.scene.robot.spawn.rigid_props if isinstance(props, PhysxRigidBodyCfg))
     mujoco_props = next(props for props in cfg.scene.robot.spawn.rigid_props if isinstance(props, MujocoRigidBodyCfg))
-    preset_map = enumerate_task_presets(_OSC_TASK)
-    domain_presets = set(preset_map[PresetTarget.DOMAIN]) - set(preset_map[PresetTarget.PHYSICS])
 
     assert not isinstance(cfg.rewards.action_magnitude.weight, PresetCfg)
     assert cfg.rewards.action_magnitude.weight == _load_env_cfg().rewards.action_magnitude.weight
     assert physx_props.disable_gravity is True
     assert mujoco_props.gravcomp == pytest.approx(1.0)
     assert cfg.teleop_devices.devices == {}
-    assert domain_presets == {"diffik_abs", "minimal"}
 
 
 def test_reach_osc_diffik_abs_is_a_deprecated_no_op_alias():

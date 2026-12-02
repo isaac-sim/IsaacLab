@@ -191,8 +191,3 @@ def assembly_variant_context(env: ManagerBasedRLEnv, name: str = "assembly_varia
 def select_assembly_variant(env: ManagerBasedRLEnv, env_ids: torch.Tensor, context: str = "assembly_variants") -> None:
     """Select matching fixed and held mesh variants."""
     assembly_variant_context(env, context).select(env_ids)
-
-
-def assembly_variant_one_hot(env: ManagerBasedRLEnv, context: str = "assembly_variants") -> torch.Tensor:
-    """Observe the active assembly pair."""
-    return assembly_variant_context(env, context).one_hot()

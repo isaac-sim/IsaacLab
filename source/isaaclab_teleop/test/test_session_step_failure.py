@@ -14,55 +14,16 @@ cooldown that prevents a persistent pipeline error from churning
 teardown/restart cycles every frame.
 
 All heavy dependencies (isaacteleop, carb, omni.kit, isaacsim) are stubbed
-out via ``sys.modules`` so these tests run in a plain Python environment.
+in a ``ModuleSandbox`` so these tests run in a plain Python environment.
 """
 
 from __future__ import annotations
 
-import sys
 import time
-from types import ModuleType
 from unittest.mock import MagicMock, patch
 
 import pytest
-
-# ---------------------------------------------------------------------------
-# Stub out isaacteleop and Kit modules before any isaaclab_teleop imports.
-# ---------------------------------------------------------------------------
-
-_MODULES_TO_STUB = [
-    "isaacteleop",
-    "isaacteleop.cloudxr",
-    "isaacteleop.oxr",
-    "isaacteleop.retargeting_engine",
-    "isaacteleop.retargeting_engine.interface",
-    "isaacteleop.retargeting_engine.interface.execution_events",
-    "isaacteleop.retargeting_engine.interface.retargeter_core_types",
-    "isaacteleop.retargeting_engine.interface.tensor_group_type",
-    "isaacteleop.retargeting_engine.deviceio_source_nodes",
-    "isaacteleop.retargeting_engine.deviceio_source_nodes.deviceio_tensor_types",
-    "isaacteleop.retargeting_engine.tensor_types",
-    "isaacteleop.retargeting_engine_ui",
-    "isaacteleop.teleop_session_manager",
-    "isaacteleop.teleop_session_manager.teleop_state_manager_retargeter",
-    "isaacteleop.teleop_session_manager.teleop_state_manager_types",
-    "isaacsim",
-    "isaacsim.kit",
-    "isaacsim.kit.xr",
-    "isaacsim.kit.xr.teleop",
-    "isaacsim.kit.xr.teleop.bridge",
-    "carb",
-    "carb.settings",
-    "carb.eventdispatcher",
-    "omni",
-    "omni.kit",
-    "omni.kit.app",
-    "omni.kit.xr",
-    "omni.kit.xr.system",
-    "omni.kit.xr.system.openxr",
-]
-
-_stubs_installed: dict[str, ModuleType | MagicMock] = {}
+from teleop_stubs import TELEOP_AND_KIT_MODULES, ModuleSandbox
 
 
 class _FakeBaseRetargeter:
@@ -72,49 +33,15 @@ class _FakeBaseRetargeter:
         self.name = name
 
 
-def _install_stubs():
-    """Insert MagicMock modules for all heavy dependencies."""
-    for name in _MODULES_TO_STUB:
-        if name not in sys.modules:
-            sys.modules[name] = _stubs_installed.setdefault(name, MagicMock())
-        if "." in name:
-            parent_name, child_name = name.rsplit(".", 1)
-            setattr(sys.modules[parent_name], child_name, sys.modules[name])
+# The lifecycle imports Isaac Teleop and Kit; the sandbox stubs them for this module only.
+_sandbox = ModuleSandbox(TELEOP_AND_KIT_MODULES)
+_sandbox.stubs["isaacteleop.retargeting_engine.interface"].BaseRetargeter = _FakeBaseRetargeter
+_sandbox.stubs["isaacteleop.retargeting_engine.interface"].RetargeterIOType = dict
+with _sandbox.active():
+    from isaaclab_teleop.isaac_teleop_cfg import IsaacTeleopCfg
+    from isaaclab_teleop.session_lifecycle import TeleopSessionLifecycle
 
-    iface_mod = sys.modules["isaacteleop.retargeting_engine.interface"]
-    iface_mod.BaseRetargeter = _FakeBaseRetargeter  # type: ignore[attr-defined]
-    iface_mod.RetargeterIOType = dict  # type: ignore[attr-defined]
-
-
-def _restore_stubs():
-    """Remove stubs installed for this test module from ``sys.modules``."""
-    for name in reversed(_MODULES_TO_STUB):
-        stub = _stubs_installed.get(name)
-        if stub is None:
-            continue
-        if "." in name:
-            parent_name, child_name = name.rsplit(".", 1)
-            parent = sys.modules.get(parent_name)
-            if parent is not None and getattr(parent, child_name, None) is stub:
-                delattr(parent, child_name)
-        if sys.modules.get(name) is stub:
-            del sys.modules[name]
-
-
-_install_stubs()
-
-from isaaclab_teleop.isaac_teleop_cfg import IsaacTeleopCfg  # noqa: E402
-from isaaclab_teleop.session_lifecycle import TeleopSessionLifecycle  # noqa: E402
-
-_restore_stubs()
-
-
-@pytest.fixture(autouse=True)
-def _stub_heavy_dependencies():
-    """Keep these tests isolated from modules collected later in the suite."""
-    _install_stubs()
-    yield
-    _restore_stubs()
+_module_sandbox = _sandbox.autouse_fixture()
 
 
 def _make_lifecycle(**kwargs) -> TeleopSessionLifecycle:

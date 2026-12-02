@@ -27,12 +27,14 @@ _REQUIRED_MODULES = ("isaaclab_ov", "ovrtx", "ovphysx")
 _MISSING_MODULES = [module for module in _REQUIRED_MODULES if importlib.util.find_spec(module) is None]
 _OVSTAGE_AVAILABLE = importlib.util.find_spec("ovstage") is not None
 
+# Full sweep: runs after merge; PRs run a representative subset.
 pytestmark = [
     pytest.mark.integration,
     pytest.mark.rendering,
     pytest.mark.isaacsim_ci,
     pytest.mark.skipif(bool(_MISSING_MODULES), reason=f"requires optional modules: {', '.join(_MISSING_MODULES)}"),
     pytest.mark.ov,
+    pytest.mark.postmerge,
 ]
 
 if not _MISSING_MODULES:

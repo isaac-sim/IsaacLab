@@ -21,23 +21,6 @@ import isaaclab.sim as sim_utils
 pytestmark = [pytest.mark.integration, pytest.mark.isaacsim_ci]
 
 
-def test_create_new_stage():
-    """Test creating a new stage attached to USD context."""
-    stage = sim_utils.create_new_stage()
-
-    # Should return a valid stage
-    assert stage is not None
-    assert isinstance(stage, Usd.Stage)
-
-    # Stage should be the current stage
-    current_stage = sim_utils.get_current_stage()
-    assert stage == current_stage
-
-    # Stage should have a root prim
-    root_prim = stage.GetPseudoRoot()
-    assert root_prim.IsValid()
-
-
 def test_save_and_open_stage():
     """Test saving and opening a stage."""
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -69,17 +52,13 @@ def test_save_and_open_stage():
         assert test_cube.GetTypeName() == "Cube"
 
 
-def test_open_stage_invalid_path():
-    """Test opening a stage with invalid path."""
+def test_open_and_save_stage_reject_unsupported_extensions():
+    """Opening or saving a stage with an unsupported file extension raises."""
     with pytest.raises(ValueError, match="not supported"):
         sim_utils.open_stage("/invalid/path/to/stage.invalid")
-
-
-def test_use_stage_with_invalid_input():
-    """Test use_stage with invalid input."""
-    with pytest.raises((TypeError, AssertionError)):
-        with sim_utils.use_stage("not a stage"):  # type: ignore
-            pass
+    _ = sim_utils.create_new_stage()
+    with pytest.raises(ValueError, match="not supported"):
+        sim_utils.save_stage("/tmp/test.invalid")
 
 
 def test_save_stage_with_reload():
@@ -101,14 +80,6 @@ def test_save_stage_with_reload():
         current_stage = sim_utils.get_current_stage()
         test_sphere = current_stage.GetPrimAtPath("/World/TestSphere")
         assert test_sphere.IsValid()
-
-
-def test_save_stage_invalid_path():
-    """Test saving stage with invalid path."""
-    _ = sim_utils.create_new_stage()
-
-    with pytest.raises(ValueError, match="not supported"):
-        sim_utils.save_stage("/tmp/test.invalid")
 
 
 @pytest.mark.parametrize(
@@ -175,19 +146,6 @@ def test_clear_stage():
         assert not stage.GetPrimAtPath(path).IsValid(), path
     for path in ("/", "/Keep", "/Render", "/Render/Vars"):
         assert stage.GetPrimAtPath(path).IsValid(), path
-
-
-def test_get_current_stage_id():
-    """Test getting the current stage ID."""
-    # Create a new stage
-    sim_utils.create_new_stage()
-
-    # Get stage ID
-    stage_id = sim_utils.get_current_stage_id()
-
-    # Should be a valid integer ID
-    assert isinstance(stage_id, int)
-    assert stage_id >= 0
 
 
 def test_resolve_paths_keeps_search_path_assets():

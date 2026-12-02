@@ -21,32 +21,11 @@ from isaaclab_tasks.contrib.locomanip_pick_place.locomanipulation_g1_env_cfg imp
     LocomanipulationG1EnvCfg,
     prepare_locomanipulation_g1_for_ovphysx,
 )
-from isaaclab_tasks.contrib.packing_table import PackingTableUsdFileCfg
 
-pytestmark = [pytest.mark.kitless, pytest.mark.ov]
+# Full sweep: runs after merge; PRs run a representative subset.
+pytestmark = [pytest.mark.kitless, pytest.mark.ov, pytest.mark.postmerge]
 
 _TASK = "IsaacContrib-PickPlace-Locomanipulation-G1-Abs"
-
-
-def test_fixed_base_g1_ovphysx_conditions_assets_without_mutating_default_configs() -> None:
-    cfg = FixedBaseUpperBodyIKG1EnvCfg()
-    default_cfg = FixedBaseUpperBodyIKG1EnvCfg()
-    action_type = cfg.actions.upper_body_ik.class_type
-    drop_term = cfg.terminations.object_dropping.func
-
-    prepare_fixed_base_g1_for_ovphysx(cfg)
-    table_spawn = cfg.scene.packing_table.spawn.func
-    wheel_spawn = cfg.scene.object.spawn.func
-    prepare_fixed_base_g1_for_ovphysx(cfg)
-
-    assert isinstance(cfg.scene.packing_table.spawn, PackingTableUsdFileCfg)
-    assert cfg.scene.object.spawn.func == default_cfg.scene.object.spawn.func
-    assert cfg.scene.object.spawn.usd_path == default_cfg.scene.object.spawn.usd_path
-    assert cfg.scene.packing_table.spawn.func is table_spawn
-    assert cfg.scene.object.spawn.func is wheel_spawn
-    assert cfg.actions.upper_body_ik.class_type is action_type
-    assert cfg.terminations.object_dropping.func is drop_term
-    assert not isinstance(default_cfg.scene.packing_table.spawn, PackingTableUsdFileCfg)
 
 
 @pytest.mark.isaacsim_ci
@@ -89,6 +68,7 @@ def test_g1_wheel_remains_supported_on_ovphysx_cpu(cfg_type, task, prepare) -> N
     try:
         with launch_simulation(env_cfg, launcher_args):
             env = gym.make(task, cfg=env_cfg).unwrapped
+            # "reset" re-settles on the table after a second reset, the path a task takes between episodes.
             phases = ("table", "reset", "bin") if cfg_type is FixedBaseUpperBodyIKG1EnvCfg else ("table",)
             for phase in phases:
                 env.reset()

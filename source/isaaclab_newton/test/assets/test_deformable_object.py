@@ -6,16 +6,19 @@
 # ignore private usage of variables warning
 # pyright: reportPrivateUsage=none
 
+from isaaclab_newton.physics import NewtonCfg
+
+from isaaclab.sim import SimulationCfg
 from isaaclab.test.utils import launch_test_simulation
 
-launch_test_simulation()
+launch_test_simulation(SimulationCfg(physics=NewtonCfg()))
 
 import numpy as np
 import pytest
 import torch
 import warp as wp
 from flaky import flaky
-from isaaclab_newton.physics import NewtonBuilderCfg, NewtonCfg, VBDSolverCfg
+from isaaclab_newton.physics import NewtonBuilderCfg, VBDSolverCfg
 from isaaclab_newton.sim.spawners.materials import (
     NewtonDeformableBodyMaterialCfg,
     NewtonSurfaceDeformableBodyMaterialCfg,
@@ -27,7 +30,7 @@ import isaaclab.sim as sim_utils
 import isaaclab.utils.math as math_utils
 from isaaclab.assets import DeformableObject, DeformableObjectCfg
 from isaaclab.cloner import CloneCfg, clone_plan_from_env_0, replicate
-from isaaclab.sim import SimulationCfg, build_simulation_context
+from isaaclab.sim import build_simulation_context
 
 
 def _newton_sim_context(device="cuda:0", gravity_enabled=True, num_substeps=2, use_cuda_graph=True):
@@ -169,61 +172,6 @@ def sim():
         yield sim
 
 
-def test_initialization(sim):
-    """Test initialization of Newton deformable objects."""
-    num_cubes = 2
-    cube_object = generate_cubes_scene(num_cubes=num_cubes)
-
-    sim.reset()
-
-    assert cube_object.is_initialized
-    assert cube_object.num_instances == num_cubes
-    assert cube_object.max_sim_vertices_per_body > 0
-    assert len(sim.backend_manager.backend.model.particle_color_groups) > 0
-
-    particles_per_body = cube_object.max_sim_vertices_per_body
-
-    # nodal_state_w: (N, V, 6)
-    nodal_state = cube_object.data.nodal_state_w.torch
-    assert nodal_state.shape == (num_cubes, particles_per_body, 6)
-
-    # nodal_pos_w: (N, V, 3)
-    nodal_pos = cube_object.data.nodal_pos_w.torch
-    assert nodal_pos.shape == (num_cubes, particles_per_body, 3)
-
-    # nodal_vel_w: (N, V, 3)
-    nodal_vel = cube_object.data.nodal_vel_w.torch
-    assert nodal_vel.shape == (num_cubes, particles_per_body, 3)
-
-    # root_pos_w: (N, 3)
-    root_pos = cube_object.data.root_pos_w.torch
-    assert root_pos.shape == (num_cubes, 3)
-
-    # root_vel_w: (N, 3)
-    root_vel = cube_object.data.root_vel_w.torch
-    assert root_vel.shape == (num_cubes, 3)
-
-    # Written nodal state reads back before and after a step (cache invalidation).
-    for _ in range(2):
-        nodal_state = torch.randn(num_cubes, particles_per_body, 6, device=sim.device)
-        cube_object.write_nodal_state_to_sim_index(nodal_state)
-        torch.testing.assert_close(cube_object.data.nodal_state_w.torch, nodal_state, rtol=1e-5, atol=1e-5)
-        sim.step()
-        cube_object.update(sim.cfg.dt)
-
-    # Public write APIs reject wrong tensor shapes.
-    wrong_pos = torch.zeros(particles_per_body, 3, device=sim.device)
-    wrong_vel = torch.zeros(1, particles_per_body, 2, device=sim.device)
-    wrong_targets = torch.zeros(2, particles_per_body, 3, device=sim.device)
-
-    with pytest.raises(AssertionError, match="Shape mismatch"):
-        cube_object.write_nodal_pos_to_sim_index(wrong_pos)
-    with pytest.raises(AssertionError, match="Shape mismatch"):
-        cube_object.write_nodal_velocity_to_sim_index(wrong_vel, env_ids=torch.tensor([0], device=sim.device))
-    with pytest.raises(AssertionError, match="Shape mismatch"):
-        cube_object.write_nodal_kinematic_target_to_sim_index(wrong_targets)
-
-
 def test_surface_initialization_and_freefall(sim):
     """Test initialization and stepping for surface deformable objects."""
     num_cloths = 2
@@ -254,13 +202,60 @@ def test_surface_initialization_and_freefall(sim):
 
 
 def test_full_data_writes_selected_env(sim):
-    """Test index, full-data, warp-input and mask writes update only the selected environment."""
+    """Test index, full-data, warp-input and mask writes update only the selected environment.
+
+    Also covers the full nodal-state write read back before and after a step (cache invalidation) and the
+    shape checks of the public write APIs.
+    """
     num_cubes = 3
     cube_object = generate_cubes_scene(num_cubes=num_cubes)
 
     sim.reset()
 
+    assert cube_object.num_instances == num_cubes
+    assert len(sim.backend_manager.backend.model.particle_color_groups) > 0
     particles_per_body = cube_object.max_sim_vertices_per_body
+
+    # Written nodal state reads back before and after a step (cache invalidation).
+    initial_state = cube_object.data.nodal_state_w.torch.clone()
+    for _ in range(2):
+        nodal_state = initial_state + 0.01 * torch.randn_like(initial_state)
+        cube_object.write_nodal_state_to_sim_index(nodal_state)
+        torch.testing.assert_close(cube_object.data.nodal_state_w.torch, nodal_state, rtol=1e-5, atol=1e-5)
+        sim.step()
+        cube_object.update(sim.cfg.dt)
+    cube_object.write_nodal_state_to_sim_index(initial_state)
+    cube_object.update(sim.cfg.dt)
+
+    # A written state reaches the solver: one step from a translated, at-rest copy of the initial state starts
+    # from the written centroid (a write left in the inactive state buffer would not move it) and falls by VBD's
+    # inertia target, g * h^2 * N * (N + 1) / 2 for N substeps of h = dt / N (see test_freefall_analytical).
+    offset = torch.tensor([0.3, -0.2, 0.25], device=sim.device)
+    moved_state = initial_state.clone()
+    moved_state[..., :3] += offset
+    moved_state[..., 3:] = 0.0
+    cube_object.write_nodal_state_to_sim_index(moved_state)
+    sim.step()
+    cube_object.update(sim.cfg.dt)
+    written_centroid = moved_state[..., :3].mean(dim=1)
+    root_pos = cube_object.data.root_pos_w.torch
+    torch.testing.assert_close(root_pos[:, :2], written_centroid[:, :2], rtol=0.0, atol=1e-4)
+    num_substeps = sim.cfg.physics.num_substeps
+    expected_drop = 9.81 * (sim.cfg.dt / num_substeps) ** 2 * num_substeps * (num_substeps + 1) / 2
+    drop = written_centroid[:, 2] - root_pos[:, 2]
+    torch.testing.assert_close(drop, torch.full_like(drop, expected_drop), rtol=1e-2, atol=1e-5)
+    cube_object.write_nodal_state_to_sim_index(initial_state)
+    cube_object.update(sim.cfg.dt)
+
+    # Public write APIs reject wrong tensor shapes.
+    with pytest.raises(AssertionError, match="Shape mismatch"):
+        cube_object.write_nodal_pos_to_sim_index(torch.zeros(particles_per_body, 3, device=sim.device))
+    with pytest.raises(AssertionError, match="Shape mismatch"):
+        cube_object.write_nodal_velocity_to_sim_index(
+            torch.zeros(1, particles_per_body, 2, device=sim.device), env_ids=torch.tensor([0], device=sim.device)
+        )
+    with pytest.raises(AssertionError, match="Shape mismatch"):
+        cube_object.write_nodal_kinematic_target_to_sim_index(torch.zeros(2, particles_per_body, 3, device=sim.device))
 
     # Indexed partial position write to env 0.
     default_pos = cube_object.data.nodal_pos_w.torch.clone()
@@ -513,37 +508,36 @@ def test_set_kinematic_targets(sim):
     # Build kinematic target buffer: (N, V, 4) = [x, y, z, flag]
     nodal_kinematic_targets = torch.zeros(num_cubes, particles_per_body, 4, device=sim.device)
 
-    for _ in range(5):
-        # Restore default state
-        cube_object.write_nodal_state_to_sim_index(default_state)
+    # Restore default state
+    cube_object.write_nodal_state_to_sim_index(default_state)
 
-        # Env 0: pin all vertices at default positions (flag=0 = kinematic)
-        nodal_kinematic_targets[0, :, :3] = default_pos[0]
-        nodal_kinematic_targets[0, :, 3] = 0.0
+    # Env 0: pin all vertices at default positions (flag=0 = kinematic)
+    nodal_kinematic_targets[0, :, :3] = default_pos[0]
+    nodal_kinematic_targets[0, :, 3] = 0.0
 
-        # Other envs: free (flag=1)
-        nodal_kinematic_targets[1:, :, :3] = default_pos[1:]
-        nodal_kinematic_targets[1:, :, 3] = 1.0
+    # Other envs: free (flag=1)
+    nodal_kinematic_targets[1:, :, :3] = default_pos[1:]
+    nodal_kinematic_targets[1:, :, 3] = 1.0
 
-        cube_object.write_nodal_kinematic_target_to_sim_index(nodal_kinematic_targets)
+    cube_object.write_nodal_kinematic_target_to_sim_index(nodal_kinematic_targets)
 
-        for _ in range(20):
-            cube_object.write_data_to_sim()
-            sim.step()
-            cube_object.update(sim.cfg.dt)
+    for _ in range(20):
+        cube_object.write_data_to_sim()
+        sim.step()
+        cube_object.update(sim.cfg.dt)
 
-            # Env 0 should stay at default position (kinematically constrained)
-            torch.testing.assert_close(
-                cube_object.data.nodal_pos_w.torch[0],
-                default_pos[0],
-                rtol=1e-5,
-                atol=1e-5,
-            )
+        # Env 0 should stay at default position (kinematically constrained)
+        torch.testing.assert_close(
+            cube_object.data.nodal_pos_w.torch[0],
+            default_pos[0],
+            rtol=1e-5,
+            atol=1e-5,
+        )
 
-        # Other envs should have fallen
-        final_root_z = cube_object.data.root_pos_w.torch[1:, 2]
-        default_root_z = default_pos[1:, :, 2].mean(dim=1)
-        assert torch.all(final_root_z < default_root_z)
+    # Other envs should have fallen
+    final_root_z = cube_object.data.root_pos_w.torch[1:, 2]
+    default_root_z = default_pos[1:, :, 2].mean(dim=1)
+    assert torch.all(final_root_z < default_root_z)
 
     # Releasing the pin on env 0 restores free motion.
     nodal_kinematic_targets[0, :, 3] = 1.0

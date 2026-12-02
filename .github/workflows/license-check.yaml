@@ -5,9 +5,18 @@
 
 name: Python Dependency Licenses Check
 
+# The result depends only on the resolved dependencies and the base image, so run only when those change.
+# Not a required check, so a paths filter cannot leave a pending check behind.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+    paths:
+      - "**/pyproject.toml"
+      - "uv.lock"
+      - "docker/**"
+      - ".github/workflows/config.yaml"
+      - ".github/workflows/license-check.yaml"
+      - ".github/workflows/license-exceptions.json"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -22,9 +31,6 @@ jobs:
       uses: actions/checkout@v6
       with:
         filter: tree:0
-
-    # - name: Install jq
-    #   run: sudo apt-get update && sudo apt-get install -y jq
 
     - name: Clean up disk space
       run: |
@@ -159,6 +165,8 @@ jobs:
   docker-license-check:
     name: Docker Dependency Licenses Check
     runs-on: [self-hosted, gpu]
+    # Builds PR code on a self-hosted runner with registry credentials: never for fork PRs.
+    if: github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 90
 
     steps:

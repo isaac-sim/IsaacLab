@@ -14,6 +14,8 @@ import torch
 from isaaclab.envs.mdp import reset_joints_within_limits_range
 from isaaclab.managers import EventTermCfg, SceneEntityCfg
 
+pytestmark = pytest.mark.pr
+
 JOINT_NAMES = ["j0", "j1", "j2", "j3"]
 # Joints with distinct limits, so applying one joint's limits to another moves its value.
 SOFT_JOINT_POS_LIMITS = torch.tensor([[-1.0, 1.0], [-2.0, 2.0], [10.0, 20.0], [-30.0, -20.0]])

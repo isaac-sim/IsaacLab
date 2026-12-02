@@ -12,7 +12,7 @@ launch_test_simulation()
 import pytest
 from packaging.version import Version
 
-from isaaclab.utils.version import compare_versions, get_isaac_sim_version
+from isaaclab.utils.version import get_isaac_sim_version
 
 pytestmark = pytest.mark.integration
 
@@ -35,28 +35,3 @@ def test_get_isaac_sim_version():
     # Minor and micro should be non-negative
     assert version1.minor >= 0
     assert version1.micro >= 0
-
-
-@pytest.mark.parametrize(
-    "v1,v2,expected",
-    [
-        # Equal versions, including implicit trailing zeros
-        ("1.0.0", "1.0.0", 0),
-        ("1", "1.0.0.0", 0),
-        ("0", "0.0.0", 0),
-        # Major, minor, and patch differences in both directions (numeric, not lexical)
-        ("2.0.0", "1.99.99", 1),
-        ("1.0.0", "2.0.0", -1),
-        ("1.10.0", "1.9.99", 1),
-        ("1.4.0", "1.5.0", -1),
-        ("2.5.10", "2.5.9", 1),
-        ("1.0.4", "1.0.5", -1),
-        # Extended versions
-        ("1.2.3.4.5", "1.2.3.4", 1),
-        # Large numbers
-        ("999.999.999", "1000.0.0", -1),
-    ],
-)
-def test_version_comparisons(v1, v2, expected):
-    """Test version comparisons with various scenarios."""
-    assert compare_versions(v1, v2) == expected

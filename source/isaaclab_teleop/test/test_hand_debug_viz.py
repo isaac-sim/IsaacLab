@@ -14,57 +14,18 @@ and :func:`~isaaclab_teleop.visualizers.controller_aim_visualizer._aim_world_pos
 (anchor-to-world transform math, including regressions for markers staying
 world-frame correct under a ``target_T_world`` rebase).
 
-All heavy dependencies (isaacteleop, carb, omni.kit, isaacsim) are stubbed
-out via ``sys.modules`` so these tests run in a plain Python environment.
+All heavy dependencies (isaacteleop, carb, omni.kit, isaacsim) are stubbed in a
+:class:`ModuleSandbox` so these tests run in a plain Python environment.
 """
 
 from __future__ import annotations
 
-import sys
-from types import ModuleType
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import numpy as np
 import pytest
 import torch
-
-# ---------------------------------------------------------------------------
-# Stub out isaacteleop and Kit modules before any isaaclab_teleop imports.
-# ---------------------------------------------------------------------------
-
-_MODULES_TO_STUB = [
-    "isaacteleop",
-    "isaacteleop.cloudxr",
-    "isaacteleop.oxr",
-    "isaacteleop.retargeting_engine",
-    "isaacteleop.retargeting_engine.interface",
-    "isaacteleop.retargeting_engine.interface.execution_events",
-    "isaacteleop.retargeting_engine.interface.retargeter_core_types",
-    "isaacteleop.retargeting_engine.interface.tensor_group_type",
-    "isaacteleop.retargeting_engine.deviceio_source_nodes",
-    "isaacteleop.retargeting_engine.deviceio_source_nodes.deviceio_tensor_types",
-    "isaacteleop.retargeting_engine.tensor_types",
-    "isaacteleop.retargeting_engine_ui",
-    "isaacteleop.teleop_session_manager",
-    "isaacteleop.teleop_session_manager.teleop_state_manager_retargeter",
-    "isaacteleop.teleop_session_manager.teleop_state_manager_types",
-    "isaacsim",
-    "isaacsim.kit",
-    "isaacsim.kit.xr",
-    "isaacsim.kit.xr.teleop",
-    "isaacsim.kit.xr.teleop.bridge",
-    "carb",
-    "carb.settings",
-    "carb.eventdispatcher",
-    "omni",
-    "omni.kit",
-    "omni.kit.app",
-    "omni.kit.xr",
-    "omni.kit.xr.system",
-    "omni.kit.xr.system.openxr",
-]
-
-_stubs_installed: dict[str, ModuleType | MagicMock] = {}
+from teleop_stubs import TELEOP_AND_KIT_MODULES, ModuleSandbox
 
 
 class _FakeHandsSource:
@@ -121,60 +82,22 @@ class _FakeBaseRetargeter:
         self.name = name
 
 
-def _install_stubs():
-    """Insert MagicMock modules for all heavy dependencies."""
-    for name in _MODULES_TO_STUB:
-        if name not in sys.modules:
-            sys.modules[name] = _stubs_installed.setdefault(name, MagicMock())
-        if "." in name:
-            parent_name, child_name = name.rsplit(".", 1)
-            setattr(sys.modules[parent_name], child_name, sys.modules[name])
+# The lifecycle and visualizers import Isaac Teleop and Kit; the sandbox stubs them for this module only.
+_sandbox = ModuleSandbox(TELEOP_AND_KIT_MODULES)
+_sandbox.stubs["isaacteleop.retargeting_engine.deviceio_source_nodes"].HandsSource = _FakeHandsSource
+_sandbox.stubs["isaacteleop.retargeting_engine.deviceio_source_nodes"].ControllersSource = _FakeControllersSource
+_sandbox.stubs["isaacteleop.retargeting_engine.interface"].OutputCombiner = _FakeOutputCombiner
+_sandbox.stubs["isaacteleop.retargeting_engine.interface"].BaseRetargeter = _FakeBaseRetargeter
+_sandbox.stubs["isaacteleop.retargeting_engine.interface"].RetargeterIOType = dict
+_sandbox.stubs["isaacteleop.retargeting_engine.tensor_types"].HandInputIndex = _FakeHandInputIndex
+_sandbox.stubs["isaacteleop.retargeting_engine.tensor_types"].ControllerInputIndex = _FakeControllerInputIndex
+with _sandbox.active():
+    from isaaclab_teleop.isaac_teleop_cfg import IsaacTeleopCfg
+    from isaaclab_teleop.session_lifecycle import TeleopSessionLifecycle
+    from isaaclab_teleop.visualizers.controller_aim_visualizer import _aim_world_pose
+    from isaaclab_teleop.visualizers.hand_joint_visualizer import _extract_world_joint_positions
 
-    dsn_mod = sys.modules["isaacteleop.retargeting_engine.deviceio_source_nodes"]
-    dsn_mod.HandsSource = _FakeHandsSource  # type: ignore[attr-defined]
-    dsn_mod.ControllersSource = _FakeControllersSource  # type: ignore[attr-defined]
-
-    iface_mod = sys.modules["isaacteleop.retargeting_engine.interface"]
-    iface_mod.OutputCombiner = _FakeOutputCombiner  # type: ignore[attr-defined]
-    iface_mod.BaseRetargeter = _FakeBaseRetargeter  # type: ignore[attr-defined]
-    iface_mod.RetargeterIOType = dict  # type: ignore[attr-defined]
-
-    tt_mod = sys.modules["isaacteleop.retargeting_engine.tensor_types"]
-    tt_mod.HandInputIndex = _FakeHandInputIndex  # type: ignore[attr-defined]
-    tt_mod.ControllerInputIndex = _FakeControllerInputIndex  # type: ignore[attr-defined]
-
-
-def _restore_stubs():
-    """Remove stubs installed for this test module from ``sys.modules``."""
-    for name in reversed(_MODULES_TO_STUB):
-        stub = _stubs_installed.get(name)
-        if stub is None:
-            continue
-        if "." in name:
-            parent_name, child_name = name.rsplit(".", 1)
-            parent = sys.modules.get(parent_name)
-            if parent is not None and getattr(parent, child_name, None) is stub:
-                delattr(parent, child_name)
-        if sys.modules.get(name) is stub:
-            del sys.modules[name]
-
-
-_install_stubs()
-
-from isaaclab_teleop.isaac_teleop_cfg import IsaacTeleopCfg  # noqa: E402
-from isaaclab_teleop.session_lifecycle import TeleopSessionLifecycle  # noqa: E402
-from isaaclab_teleop.visualizers.controller_aim_visualizer import _aim_world_pose  # noqa: E402
-from isaaclab_teleop.visualizers.hand_joint_visualizer import _extract_world_joint_positions  # noqa: E402
-
-_restore_stubs()
-
-
-@pytest.fixture(autouse=True)
-def _stub_heavy_dependencies():
-    """Keep these tests isolated from modules collected later in the suite."""
-    _install_stubs()
-    yield
-    _restore_stubs()
+_module_sandbox = _sandbox.autouse_fixture()
 
 
 # ---------------------------------------------------------------------------
@@ -279,14 +202,14 @@ class TestStartChaining:
 
 
 class TestExtractWorldJointPositions:
-    def test_none_without_hand_data(self):
-        assert _extract_world_joint_positions({}, np.eye(4)) is None
-
-    def test_none_when_hands_inactive(self):
-        result = {
-            TeleopSessionLifecycle.HAND_LEFT_KEY: _FakeTensorGroup(None, is_none=True),
-            TeleopSessionLifecycle.HAND_RIGHT_KEY: _FakeTensorGroup(None, is_none=True),
-        }
+    @pytest.mark.parametrize("hands_present", [False, True], ids=["no_hand_data", "hands_inactive"])
+    def test_none_when_hands_inactive(self, hands_present):
+        result = {}
+        if hands_present:
+            result = {
+                TeleopSessionLifecycle.HAND_LEFT_KEY: _FakeTensorGroup(None, is_none=True),
+                TeleopSessionLifecycle.HAND_RIGHT_KEY: _FakeTensorGroup(None, is_none=True),
+            }
         assert _extract_world_joint_positions(result, np.eye(4)) is None
 
     def test_both_hands_are_concatenated(self):
@@ -301,7 +224,8 @@ class TestExtractWorldJointPositions:
         torch.testing.assert_close(positions[:26], torch.zeros(26, 3))
         torch.testing.assert_close(positions[26:], torch.ones(26, 3))
 
-    def test_world_transform_applied(self):
+    @pytest.mark.parametrize("to_input", [np.asarray, torch.from_numpy], ids=["numpy", "torch"])
+    def test_world_transform_applied(self, to_input):
         """Regression: markers must be placed via world_T_anchor, not the
         (possibly rebased) pipeline transform.
 
@@ -317,16 +241,10 @@ class TestExtractWorldJointPositions:
             ],
             dtype=np.float32,
         )
-        joints = np.array([[1.0, 0.0, 0.0]], dtype=np.float32)
+        joints = to_input(np.array([[1.0, 0.0, 0.0]], dtype=np.float32))
         result = {TeleopSessionLifecycle.HAND_RIGHT_KEY: _FakeTensorGroup(joints)}
         positions = _extract_world_joint_positions(result, world_T_anchor)
         torch.testing.assert_close(positions, torch.tensor([[10.0, 21.0, 30.0]]))
-
-    def test_accepts_torch_tensor_input(self):
-        joints = torch.rand(26, 3)
-        result = {TeleopSessionLifecycle.HAND_LEFT_KEY: _FakeTensorGroup(joints)}
-        positions = _extract_world_joint_positions(result, np.eye(4))
-        torch.testing.assert_close(positions, joints)
 
 
 # ===========================================================================
@@ -353,15 +271,16 @@ _IDENTITY_XYZW = [0.0, 0.0, 0.0, 1.0]
 
 
 class TestAimWorldPose:
-    def test_none_controller(self):
-        assert _aim_world_pose(None, np.eye(4)) is None
-
-    def test_inactive_controller(self):
-        group = _FakeControllerGroup([0, 0, 0], _IDENTITY_XYZW, is_none=True)
-        assert _aim_world_pose(group, np.eye(4)) is None
-
-    def test_invalid_aim(self):
-        group = _FakeControllerGroup([0, 0, 0], _IDENTITY_XYZW, aim_valid=False)
+    @pytest.mark.parametrize(
+        "group",
+        [
+            None,
+            _FakeControllerGroup([0, 0, 0], _IDENTITY_XYZW, is_none=True),
+            _FakeControllerGroup([0, 0, 0], _IDENTITY_XYZW, aim_valid=False),
+        ],
+        ids=["missing", "inactive", "invalid_aim"],
+    )
+    def test_invalid_aim(self, group):
         assert _aim_world_pose(group, np.eye(4)) is None
 
     def test_identity_transform_passes_through_xyzw(self):

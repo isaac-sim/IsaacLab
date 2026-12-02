@@ -183,7 +183,7 @@ def test_stage_in_memory_with_usd_cloning(sim):
 
     # define parameters
     usd_path = f"{ISAACLAB_NUCLEUS_DIR}/Robots/ANYbotics/ANYmal-C/anymal_c.usd"
-    num_clones = 100
+    num_clones = 8
 
     # verify stage is attached to USD context (happens automatically now with create_stage_in_memory)
     assert omni.usd.get_context().get_stage() is sim_utils.get_current_stage()

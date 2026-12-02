@@ -11,7 +11,7 @@ Pure Warp math. Three layers:
   one collider's rigid pose. Static scale/shear is baked into mesh vertices.
   Articulated collider poses are refreshed from live body poses.
 - ``@wp.func`` building blocks (:func:`scale_mat33_columns`,
-  :func:`compute_world_point`, :func:`compose_root_mat`,
+  :func:`compose_root_mat`,
   :func:`query_collider_sdf`) — composable inline-by-the-JIT helpers.
 - :func:`get_signed_distance_mega` — single-launch kernel that iterates
   every (env, body, point, obstacle, collider) tuple to find the minimum
@@ -81,12 +81,6 @@ def scale_mat33_columns(m: wp.mat33, s: wp.vec3) -> wp.mat33:
         m[2, 1] * s[1],
         m[2, 2] * s[2],
     )
-
-
-@wp.func
-def compute_world_point(body_pos: wp.vec3, body_quat: wp.quat, local_pt: wp.vec3) -> wp.vec3:
-    """Transform a local surface point to world space using body pose."""
-    return wp.quat_rotate(body_quat, local_pt) + body_pos
 
 
 @wp.func

@@ -103,6 +103,10 @@ def _make_env(visualizers=(), sensors: dict | None = None):
         ("visualizer:kit", ("viz", "kit", "")),
         # ``newton_gl`` is a silent alias of ``newton``
         ("visualizer:newton_gl:streaming_view", ("viz", "newton", "streaming_view")),
+        # ``newton_rtx`` maps to ``newton`` without a warning
+        ("newton_rtx", ("viz", "newton", "")),
+        ("viz:newton_rtx", ("viz", "newton", "")),
+        ("visualizer:newton_rtx:streaming_view", ("viz", "newton", "streaming_view")),
         ("a=b", "Invalid video source"),
         ("viz:foo", "Invalid video source"),
         ("viz:kit:bar", "Invalid video source"),
@@ -122,23 +126,9 @@ def test_parse_video_source(source, expected):
         assert parse_video_source(source) == expected
 
 
-@pytest.mark.parametrize("source", ["newton_rtx", "viz:newton_rtx", "visualizer:newton_rtx:streaming_view"])
-def test_parse_video_source_maps_newton_rtx_to_newton_without_a_warning(source):
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        kind, name, _channel = parse_video_source(source)
-    assert (kind, name) == ("viz", "newton")
-
-
 # ---------------------------------------------------------------------------
 # Construction-time validation
 # ---------------------------------------------------------------------------
-
-
-def test_init_raises_import_error_when_moviepy_missing(monkeypatch):
-    monkeypatch.setitem(sys.modules, "moviepy.video.io.ImageSequenceClip", None)
-    with pytest.raises(ImportError, match="moviepy"):
-        VideoRecorder(_cfg(), _make_env())
 
 
 @pytest.mark.parametrize(

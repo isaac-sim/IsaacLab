@@ -73,20 +73,6 @@ class EndpointVBD(SolverVBD):
             )
         super().coupling_notify_input_state_update(state, flags, iteration_restart=iteration_restart, dt=dt)
 
-    def coupling_harvest_proxy_wrenches(
-        self,
-        body_local_to_proxy_global: wp.array[int],
-        out_body_f: wp.array[wp.spatial_vector],
-        *,
-        body_qd_before: wp.array[wp.spatial_vector],
-        state: State,
-        state_out: State,
-        contacts: Contacts | None,
-        dt: float,
-    ) -> None:
-        """Discard feedback: prescribed cable boundaries exert no source force."""
-        out_body_f.zero_()
-
     def step(self, state_in: State, state_out: State, control: Control, contacts: Contacts | None, dt: float) -> None:
         """Advance the interior cable, retaining the prescribed endpoint velocity [m/s, rad/s]."""
         super().step(state_in, state_out, control, contacts, dt)

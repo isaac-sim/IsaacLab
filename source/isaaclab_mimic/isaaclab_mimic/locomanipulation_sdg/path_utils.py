@@ -78,44 +78,6 @@ class ParameterizedPath:
             length += dist
         self._point_distances[-1] = length
 
-    def point_distances(self) -> torch.Tensor:
-        """Get arc length parameters for each waypoint.
-
-        Returns:
-            torch.Tensor: Arc length parameter values.
-        """
-        return self._point_distances
-
-    def get_path_length(self) -> float:
-        """Calculate total path length.
-
-        Returns:
-            float: Total euclidean distance from start to end.
-        """
-        length = 0.0
-        for i in range(1, len(self.points)):
-            a = self.points[i - 1]
-            b = self.points[i]
-            dist = torch.sqrt(torch.sum((a - b) ** 2))
-            length += dist
-        return length
-
-    def points_x(self) -> torch.Tensor:
-        """Get x-coordinates of all path points.
-
-        Returns:
-            torch.Tensor: X-coordinates of all points.
-        """
-        return self.points[:, 0]
-
-    def points_y(self) -> torch.Tensor:
-        """Get y-coordinates of all path points.
-
-        Returns:
-            torch.Tensor: Y-coordinates of all points.
-        """
-        return self.points[:, 1]
-
     def get_segment_by_distance(self, distance: float) -> tuple[int, int]:
         """Find path segment containing given distance.
 

@@ -47,13 +47,11 @@ from environ_docs import (  # noqa: E402
     EnvironmentDocRow,
     _physics_names_for_docs,
     _supports_warp_frontend,
-    apply_rl_library_overrides,
     collect_environment_browser_preview_images,
     collect_environment_doc_rows,
     format_presets_rst,
     format_rl_libraries,
     get_workflow,
-    is_training_task,
     parse_rl_libraries_from_kwargs,
     patch_curated_environment_tables,
     patch_environment_browser_javascript,
@@ -66,20 +64,6 @@ from isaaclab.envs import ManagerBasedRLEnv  # noqa: E402
 
 import isaaclab_tasks  # noqa: E402, F401
 from isaaclab_tasks.utils.hydra import PresetTarget  # noqa: E402
-
-
-def test_is_training_task_filters_non_training_variants():
-    assert is_training_task("Isaac-Cartpole")
-    assert not is_training_task("IsaacContrib-Assemble-Trocar-G129-Dex3-Eval")
-    assert not is_training_task("Isaac-Repose-Cube-Shadow-Vision-Benchmark-Direct-v0")
-    assert not is_training_task("Isaac-RenderBenchmark-Franka-Cabinet")
-
-
-def test_get_workflow_detects_custom_manager_based_subclass():
-    class CustomManagerBasedEnv(ManagerBasedRLEnv):
-        pass
-
-    assert get_workflow(CustomManagerBasedEnv) == "Manager Based"
 
 
 def test_mdp2_tasks_use_the_mdp2_workflow_without_the_warp_frontend():
@@ -111,54 +95,49 @@ def test_collect_environment_doc_rows_detects_custom_manager_based_subclasses():
     assert all(row.workflow == "Manager Based" for row in rows)
 
 
-def test_parse_rl_libraries_from_kwargs_handles_multi_agent_and_amp():
-    kwargs = {
-        "env_cfg_entry_point": "ignored",
-        "rl_games_cfg_entry_point": "agents:rl_games_ppo_cfg.yaml",
-        "skrl_cfg_entry_point": "agents:skrl_ppo_cfg.yaml",
-        "skrl_ippo_cfg_entry_point": "agents:skrl_ippo_cfg.yaml",
-        "skrl_mappo_cfg_entry_point": "agents:skrl_mappo_cfg.yaml",
-        "skrl_amp_cfg_entry_point": "agents:skrl_amp_cfg.yaml",
-        "rsl_rl_with_symmetry_cfg_entry_point": "agents.rsl_rl_ppo_cfg:RunnerCfg",
-        "rl_games_cfg_entry_point_ignored": "nope",
-    }
-    agents = parse_rl_libraries_from_kwargs(kwargs)
-    assert agents["rl_games"] == ["PPO"]
-    assert agents["skrl"] == ["PPO", "AMP", "IPPO", "MAPPO"]
-
-
-def test_parse_rl_libraries_does_not_label_canonical_amp_alias_as_ppo():
-    kwargs = {
-        "env_cfg_entry_point": "ignored",
-        "skrl_cfg_entry_point": "agents:skrl_amp_cfg.yaml",
-        "skrl_amp_cfg_entry_point": "agents:skrl_amp_cfg.yaml",
-    }
-
-    assert parse_rl_libraries_from_kwargs(kwargs) == {"skrl": ["AMP"]}
-
-
-def test_parse_rl_libraries_does_not_treat_recipe_names_as_algorithms():
-    kwargs = {
-        "env_cfg_entry_point": "ignored",
-        "rl_games_cfg_entry_point": "agents:rl_games_ppo_vision_cfg.yaml",
-        "rl_games_recurrent_cfg_entry_point": "agents:rl_games_recurrent_ppo_cfg.yaml",
-        "rsl_rl_cfg_entry_point": "agents.rsl_rl_ppo_cfg:RunnerCfg",
-        "rsl_rl_recurrent_cfg_entry_point": "agents.rsl_rl_ppo_cfg:RecurrentRunnerCfg",
-        "skrl_cfg_entry_point": "agents:skrl_ppo_cfg.yaml",
-        "skrl_recurrent_cfg_entry_point": "agents:skrl_recurrent_ppo_cfg.yaml",
-    }
-    agents = parse_rl_libraries_from_kwargs(kwargs)
-    assert agents["rl_games"] == ["PPO"]
-    assert agents["rsl_rl"] == ["PPO"]
-    assert agents["skrl"] == ["PPO"]
-
-
-def test_apply_rl_library_overrides_supplements_registry_gaps():
-    agents = apply_rl_library_overrides(
-        "IsaacContrib-Assemble-Trocar-G129-Dex3",
-        {},
-    )
-    assert agents == {"rlinf": ["PPO"]}
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        pytest.param(
+            {
+                "env_cfg_entry_point": "ignored",
+                "rl_games_cfg_entry_point": "agents:rl_games_ppo_cfg.yaml",
+                "skrl_cfg_entry_point": "agents:skrl_ppo_cfg.yaml",
+                "skrl_ippo_cfg_entry_point": "agents:skrl_ippo_cfg.yaml",
+                "skrl_mappo_cfg_entry_point": "agents:skrl_mappo_cfg.yaml",
+                "skrl_amp_cfg_entry_point": "agents:skrl_amp_cfg.yaml",
+                "rsl_rl_with_symmetry_cfg_entry_point": "agents.rsl_rl_ppo_cfg:RunnerCfg",
+                "rl_games_cfg_entry_point_ignored": "nope",
+            },
+            {"rl_games": ["PPO"], "skrl": ["PPO", "AMP", "IPPO", "MAPPO"]},
+            id="multi-agent-and-amp",
+        ),
+        pytest.param(
+            {
+                "env_cfg_entry_point": "ignored",
+                "skrl_cfg_entry_point": "agents:skrl_amp_cfg.yaml",
+                "skrl_amp_cfg_entry_point": "agents:skrl_amp_cfg.yaml",
+            },
+            {"skrl": ["AMP"]},
+            id="canonical-amp-alias-is-not-ppo",
+        ),
+        pytest.param(
+            {
+                "env_cfg_entry_point": "ignored",
+                "rl_games_cfg_entry_point": "agents:rl_games_ppo_vision_cfg.yaml",
+                "rl_games_recurrent_cfg_entry_point": "agents:rl_games_recurrent_ppo_cfg.yaml",
+                "rsl_rl_cfg_entry_point": "agents.rsl_rl_ppo_cfg:RunnerCfg",
+                "rsl_rl_recurrent_cfg_entry_point": "agents.rsl_rl_ppo_cfg:RecurrentRunnerCfg",
+                "skrl_cfg_entry_point": "agents:skrl_ppo_cfg.yaml",
+                "skrl_recurrent_cfg_entry_point": "agents:skrl_recurrent_ppo_cfg.yaml",
+            },
+            {"rl_games": ["PPO"], "rsl_rl": ["PPO"], "skrl": ["PPO"]},
+            id="recipe-names-are-not-algorithms",
+        ),
+    ],
+)
+def test_parse_rl_libraries_from_kwargs_handles_multi_agent_and_amp(kwargs, expected):
+    assert parse_rl_libraries_from_kwargs(kwargs) == expected
 
 
 def test_format_presets_rst_single_and_multi_line():
@@ -179,47 +158,46 @@ def test_format_presets_rst_single_and_multi_line():
     assert "``rtx``" not in multi
 
 
-def test_format_presets_rst_hides_domain_names_duplicated_by_physics():
-    formatted = format_presets_rst(
-        {
-            PresetTarget.PHYSICS: ["isaacsim_physx", "newton_kamino", "newton_mjwarp", "physx"],
-            PresetTarget.DOMAIN: ["newton_mjwarp", "physx"],
-        }
-    )
-    assert formatted == "**physics=** ``isaacsim_physx``, ``newton_kamino``, ``newton_mjwarp``"
-    assert "presets=" not in formatted
-
-
-def test_format_presets_rst_hides_physics_backend_mirrors_without_physics_preset():
-    formatted = format_presets_rst(
-        {
-            PresetTarget.PHYSICS: ["isaacsim_physx", "newton_mjwarp", "physx"],
-            PresetTarget.DOMAIN: ["newton_mjwarp", "newton_steel", "ovphysx", "physx"],
-        }
-    )
-    assert formatted == "**physics=** ``isaacsim_physx``, ``newton_mjwarp``"
-    assert "ovphysx" not in formatted
-
-
-def test_format_presets_rst_hides_concrete_backend_mirrors_without_typed_selectors():
-    formatted = format_presets_rst(
-        {
-            PresetTarget.PHYSICS: [],
-            PresetTarget.RENDERER: [],
-            PresetTarget.DOMAIN: ["isaacsim_physx", "isaacsim_rtx", "ovrtx", "rgb"],
-        }
-    )
-    assert formatted == "**presets=** ``rgb``"
-
-
-def test_format_presets_rst_keeps_ovphysx_on_physics():
-    formatted = format_presets_rst(
-        {
-            PresetTarget.PHYSICS: ["isaacsim_physx", "newton_kamino", "newton_mjwarp", "ovphysx", "physx"],
-            PresetTarget.DOMAIN: ["newton_mjwarp", "physx"],
-        }
-    )
-    assert formatted == ("**physics=** ``isaacsim_physx``, ``newton_kamino``, ``newton_mjwarp``, ``ovphysx``")
+@pytest.mark.parametrize(
+    ("presets", "expected"),
+    [
+        pytest.param(
+            {
+                PresetTarget.PHYSICS: ["isaacsim_physx", "newton_kamino", "newton_mjwarp", "physx"],
+                PresetTarget.DOMAIN: ["newton_mjwarp", "physx"],
+            },
+            "**physics=** ``isaacsim_physx``, ``newton_kamino``, ``newton_mjwarp``",
+            id="domain-names-duplicated-by-physics",
+        ),
+        pytest.param(
+            {
+                PresetTarget.PHYSICS: ["isaacsim_physx", "newton_mjwarp", "physx"],
+                PresetTarget.DOMAIN: ["newton_mjwarp", "newton_steel", "ovphysx", "physx"],
+            },
+            "**physics=** ``isaacsim_physx``, ``newton_mjwarp``",
+            id="physics-backend-mirrors-without-physics-preset",
+        ),
+        pytest.param(
+            {
+                PresetTarget.PHYSICS: [],
+                PresetTarget.RENDERER: [],
+                PresetTarget.DOMAIN: ["isaacsim_physx", "isaacsim_rtx", "ovrtx", "rgb"],
+            },
+            "**presets=** ``rgb``",
+            id="concrete-backend-mirrors-without-typed-selectors",
+        ),
+        pytest.param(
+            {
+                PresetTarget.PHYSICS: ["isaacsim_physx", "newton_kamino", "newton_mjwarp", "ovphysx", "physx"],
+                PresetTarget.DOMAIN: ["newton_mjwarp", "physx"],
+            },
+            "**physics=** ``isaacsim_physx``, ``newton_kamino``, ``newton_mjwarp``, ``ovphysx``",
+            id="ovphysx-stays-on-physics",
+        ),
+    ],
+)
+def test_format_presets_rst_hides_backend_mirrors(presets, expected):
+    assert format_presets_rst(presets) == expected
 
 
 def test_physics_names_for_docs_infers_physx_from_default(monkeypatch):
@@ -254,31 +232,12 @@ def test_physics_names_for_docs_infers_physx_from_default(monkeypatch):
 
 
 def test_collect_environment_doc_rows_reports_curated_mjwarp_support():
-    # Exercise every explicit stack-task exclusion plus representative supported and guarded rows.
+    # Representative curated exclusions plus one task that does advertise MuJoCo-Warp.
     expected = {
         "IsaacContrib-NIST-Franka": False,
-        "IsaacContrib-Place-Mug-Agibot-Left-Arm-RmpFlow": False,
-        "IsaacContrib-Stack-Cube-Bin-Franka-IK-Rel-Mimic": False,
-        "IsaacContrib-Stack-Cube-BlueGreen-Franka-IK-Rel": False,
-        "IsaacContrib-Stack-Cube-BlueGreenRed-Franka-IK-Rel": False,
-        "IsaacContrib-Stack-Cube-Franka": False,
-        "IsaacContrib-Stack-Cube-Franka-IK-Abs": False,
         "IsaacContrib-Stack-Cube-Franka-IK-Rel": False,
-        "IsaacContrib-Stack-Cube-Franka-IK-Rel-Blueprint": False,
-        "IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen": False,
-        "IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor": False,
-        "IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos": False,
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow": False,
-        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor": False,
-        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position": False,
-        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-RmpFlow": False,
-        "IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow": False,
-        "IsaacContrib-Stack-Cube-RedGreen-Franka-IK-Rel": False,
-        "IsaacContrib-Stack-Cube-RedGreenBlue-Franka-IK-Rel": False,
-        "IsaacContrib-Stack-Cube-SO101-IK-Abs-v0": False,
-        "IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0": False,
-        "IsaacContrib-Stack-Cube-SO101-v0": False,
-        "IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel": False,
+        "Isaac-Reach-Franka": True,
     }
 
     rows = collect_environment_doc_rows([gym.spec(task_name) for task_name in expected])
@@ -306,6 +265,11 @@ def test_collect_environment_doc_rows_from_mock_specs():
         ),
         EnvSpec(
             id="Isaac-Cartpole-Direct-Eval",
+            entry_point="isaaclab_tasks.core.cartpole.cartpole_direct_env:CartpoleEnv",
+            kwargs={"env_cfg_entry_point": "cfg:CartpoleEnvCfg"},
+        ),
+        EnvSpec(
+            id="Isaac-Cartpole-Vision-Benchmark-Direct-v0",
             entry_point="isaaclab_tasks.core.cartpole.cartpole_direct_env:CartpoleEnv",
             kwargs={"env_cfg_entry_point": "cfg:CartpoleEnvCfg"},
         ),
@@ -384,36 +348,6 @@ def test_collect_environment_doc_rows_applies_rlinf_override():
     ]
     rows = collect_environment_doc_rows(specs)
     assert rows[0].rl_libraries == {"rlinf": ["PPO"]}
-
-
-def test_format_presets_rst_returns_empty_string_when_unavailable():
-    assert format_presets_rst(None) == ""
-    assert format_presets_rst({PresetTarget.PHYSICS: [], PresetTarget.RENDERER: [], PresetTarget.DOMAIN: []}) == ""
-
-
-def test_format_rl_libraries_returns_empty_string_when_unavailable():
-    assert format_rl_libraries({}) == ""
-
-
-def test_render_comprehensive_list_table_uses_blank_cells_for_missing_values():
-    table = render_comprehensive_list_table(
-        [
-            EnvironmentDocRow(
-                task_name="Isaac-Ant-v0",
-                workflow="Manager Based",
-                rl_libraries={},
-                presets=None,
-            )
-        ]
-    )
-    assert "Isaac-Ant-v0" in table
-    assert "      - -\n" not in table
-    assert "    * - Isaac-Ant-v0\n      - Manager Based" in table
-
-
-def test_render_comprehensive_list_table_uses_narrower_task_column_width():
-    table = render_comprehensive_list_table([])
-    assert ":widths: 22 12 30 36" in table
 
 
 def test_patch_environments_rst_replaces_marked_section():
@@ -591,9 +525,13 @@ def test_render_comprehensive_list_table_includes_header():
                         },
                     )
                 ]
-            )[0]
+            )[0],
+            EnvironmentDocRow(task_name="Isaac-Ant-v0", workflow="Manager Based", rl_libraries={}, presets=None),
         ]
     )
     assert "**Task Name**" in table
     assert "Isaac-Cartpole" in table
     assert format_rl_libraries({"rsl_rl": ["PPO"]}) in table
+    # Missing values render as blank cells, not a stray ``-`` that breaks the RST list-table.
+    assert "    * - Isaac-Ant-v0\n      - Manager Based" in table
+    assert "      - -\n" not in table

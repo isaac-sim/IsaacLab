@@ -157,13 +157,19 @@ def save_output(directory, label, start=0):
         source.seek(start)
         shutil.copyfileobj(source, saved)
 
-    # The renderer writes more than its log -- a crash leaves a dump beside it -- so the rest of its
-    # directory goes too, bar the subdirectories a shared temp directory collects from other processes.
+    # The renderer writes more than its log -- a crash leaves a dump beside it -- so its other files go too.
+    # The log lives in the shared temp directory, so copy only the renderer's own files and crash dumps:
+    # anything else there belongs to other processes (a full local run otherwise copied gigabytes per test).
     for entry in os.scandir(os.path.dirname(LOG_PATH)):
         with contextlib.suppress(OSError):
-            if entry.is_file() and entry.name != log_name:
+            if entry.is_file() and entry.name != log_name and _is_renderer_artifact(entry.name):
                 shutil.copy(entry.path, destination)
     return destination
+
+
+def _is_renderer_artifact(name: str) -> bool:
+    """Return whether a file beside the renderer log is the renderer's own output or a crash dump."""
+    return name.startswith("ovrtx") or name.endswith(".dmp") or name.startswith("core")
 
 
 def pytest_configure(config):

@@ -5,8 +5,13 @@
 
 """Tests for shared ray-caster workload geometry."""
 
+import pytest
+
 from isaaclab.benchmark.sensor_suites import rough_terrain_size
 from isaaclab.cloner import grid_transforms
+
+# Benchmark tests run in the nightly tier.
+pytestmark = pytest.mark.nightly
 
 
 def test_default_rough_terrain_covers_every_environment_ray_grid() -> None:
@@ -22,8 +27,3 @@ def test_default_rough_terrain_covers_every_environment_ray_grid() -> None:
     xy_span = positions[:, :2].max(axis=0) - positions[:, :2].min(axis=0)
     required_extent = float(xy_span.max()) + ray_grid_size
     assert terrain_size >= required_extent
-
-
-def test_single_environment_rough_terrain_keeps_minimum_size() -> None:
-    """Small smoke workloads should still generate a useful rough surface."""
-    assert rough_terrain_size(1, 2.0, 1.0) == 3.0

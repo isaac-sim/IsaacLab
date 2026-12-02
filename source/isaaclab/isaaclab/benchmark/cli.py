@@ -22,11 +22,3 @@ def parse_positive_int(value: str) -> int:
     if parsed_value <= 0:
         raise argparse.ArgumentTypeError("must be greater than zero")
     return parsed_value
-
-
-def validate_warmup_steps(warmup_steps: int, available_steps: int) -> None:
-    """Validate that training warm-up leaves at least one measured environment step."""
-    if warmup_steps >= available_steps:
-        raise ValueError(
-            f"warmup_steps ({warmup_steps}) must be less than resolved training environment steps ({available_steps})"
-        )

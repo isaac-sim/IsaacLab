@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 _APPS_DIR = Path(__file__).resolve().parents[4] / "apps"
 
 # Kit loaded when cameras are enabled.
@@ -31,31 +33,32 @@ _HIGH_FIDELITY_DEFAULTS = (
     "rtx.viewTile.limit",
 )
 
-# Defaults that must stay identical across both rendering kits (drift guard).
-_SHARED_RTX_DEFAULTS = (
-    "rtx.translucency.enabled",
-    "rtx.reflections.enabled",
-    "rtx.indirectDiffuse.enabled",
-    "rtx-transient.dlssg.enabled",
-    "rtx.directLighting.sampledLighting.enabled",
-    "rtx.directLighting.sampledLighting.samplesPerPixel",
-    "rtx.sceneDb.ambientLightIntensity",
-    "rtx.shadows.enabled",
-    "rtx.rtpt.maxBounces",
-    "rtx.rtpt.cached.enabled",
-    "rtx.rtpt.lightcache.cached.enabled",
-    "rtx.rtpt.translucency.virtualMotion.enabled",
-    "rtx.rtpt.splitRoughReflection",
-    "rtx.rtpt.adaptiveSampling.disocclusion.enabled",
-    "rtx.rtpt.adaptiveSampling.disocclusion.spp",
-    "rtx.pathtracing.maxSamplesPerLaunch",
-    "rtx.viewTile.limit",
-    "rtx.raytracing.cached.enabled",
-    "rtx.raytracing.subpixel.mode",
-    "rtx.ambientOcclusion.enabled",
-    "rtx.ambientOcclusion.denoiserMode",
-    "rtx.post.dlss.execMode",
-)
+# Values both rendering kits must assign, as written in the kit files. Pinning the values (not only kit-to-kit
+# agreement) catches a quality default changed or deleted in both kits at once.
+_EXPECTED_RTX_DEFAULTS = {
+    "rtx.translucency.enabled": "true",
+    "rtx.reflections.enabled": "true",
+    "rtx.indirectDiffuse.enabled": "true",
+    "rtx-transient.dlssg.enabled": "false",
+    "rtx.directLighting.sampledLighting.enabled": "true",
+    "rtx.directLighting.sampledLighting.samplesPerPixel": "1",
+    "rtx.sceneDb.ambientLightIntensity": "1.0",
+    "rtx.shadows.enabled": "true",
+    "rtx.rtpt.maxBounces": "3",
+    "rtx.rtpt.cached.enabled": "false",
+    "rtx.rtpt.lightcache.cached.enabled": "false",
+    "rtx.rtpt.translucency.virtualMotion.enabled": "false",
+    "rtx.rtpt.splitRoughReflection": "true",
+    "rtx.rtpt.adaptiveSampling.disocclusion.enabled": "true",
+    "rtx.rtpt.adaptiveSampling.disocclusion.spp": "4",
+    "rtx.pathtracing.maxSamplesPerLaunch": "1000000",
+    "rtx.viewTile.limit": "1000000",
+    "rtx.raytracing.cached.enabled": "true",
+    "rtx.raytracing.subpixel.mode": "1",
+    "rtx.ambientOcclusion.enabled": "true",
+    "rtx.ambientOcclusion.denoiserMode": "0",
+    "rtx.post.dlss.execMode": "2",
+}
 
 
 def _read_kit(name: str) -> str:
@@ -83,16 +86,10 @@ def test_base_kit_omits_high_fidelity_defaults():
     assert not present, f"{_BASE_KIT} unexpectedly defines high-fidelity RTX defaults: {present}"
 
 
-def test_rendering_kits_agree_on_rtx_defaults():
-    """Both rendering kits define identical values for every shared RTX default."""
-    primary, secondary = _RENDERING_KIT
-    primary_content, secondary_content = _read_kit(primary), _read_kit(secondary)
-    missing = [key for key in _HIGH_FIDELITY_DEFAULTS if _kit_value(primary_content, key) is None]
-    assert not missing, f"{primary} is missing high-fidelity RTX defaults: {missing}"
-    mismatches = {}
-    for key in _SHARED_RTX_DEFAULTS:
-        primary_value = _kit_value(primary_content, key)
-        secondary_value = _kit_value(secondary_content, key)
-        if primary_value != secondary_value:
-            mismatches[key] = {primary: primary_value, secondary: secondary_value}
-    assert not mismatches, f"RTX defaults drifted between rendering kits: {mismatches}"
+@pytest.mark.pr
+@pytest.mark.parametrize("kit", _RENDERING_KIT)
+def test_rendering_kits_pin_rtx_quality_defaults(kit):
+    """Each rendering kit assigns every high-fidelity RTX default its expected value (so the two kits also agree)."""
+    content = _read_kit(kit)
+    actual = {key: _kit_value(content, key) for key in _EXPECTED_RTX_DEFAULTS}
+    assert actual == _EXPECTED_RTX_DEFAULTS

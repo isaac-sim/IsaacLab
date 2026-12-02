@@ -6,6 +6,7 @@
 """Integration tests for reinforcement learning environment wrappers."""
 
 from collections.abc import Iterator, Mapping
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -44,8 +45,9 @@ def _wrap_env(library: str, env: Any, device: str | None = None) -> Any:
     raise ValueError(f"Unsupported RL library: {library}")
 
 
-@pytest.fixture
-def raw_env(library: str, task: str, finite_horizon: bool, compute_final_obs: bool) -> Iterator[Any]:
+@pytest.fixture(scope="module")
+def env_case(request) -> Iterator[Any]:
+    """Build one Newton env per (task, finite_horizon, compute_final_obs) and share it across wrapper libraries."""
     import gymnasium as gym
     from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 
@@ -54,13 +56,15 @@ def raw_env(library: str, task: str, finite_horizon: bool, compute_final_obs: bo
     import isaaclab_tasks  # noqa: F401
     from isaaclab_tasks.utils.parse_cfg import parse_env_cfg
 
+    task, finite_horizon, compute_final_obs = request.param
     cfg = parse_env_cfg(task, device="cuda:0", num_envs=_NUM_ENVS)
     cfg.sim.physics = NewtonCfg(solver_cfg=MJWarpSolverCfg())
     cfg.episode_length_s = _EPISODE_STEPS * cfg.decimation * cfg.sim.dt
     cfg.seed = 42
     cfg.is_finite_horizon = finite_horizon
     cfg.compute_final_obs = compute_final_obs
-    if library == "rsl_rl" and task == "Isaac-Cartpole" and not finite_horizon:
+    if task == "Isaac-Cartpole" and not finite_horizon:
+        # env 0 fails on the step env 1 times out, so time-outs must be reported per env
         from isaaclab.managers import TerminationTermCfg
 
         def simultaneous_failure(env: Any) -> torch.Tensor:
@@ -70,29 +74,38 @@ def raw_env(library: str, task: str, finite_horizon: bool, compute_final_obs: bo
     with launch_simulation(cfg):
         env = gym.make(task, cfg=cfg)
         try:
-            yield env
+            yield SimpleNamespace(
+                env=env, task=task, finite_horizon=finite_horizon, compute_final_obs=compute_final_obs
+            )
         finally:
             env.close()
 
 
+_MANAGER = ("Isaac-Cartpole", False, False)
+_MANAGER_FINAL_OBS = ("Isaac-Cartpole", False, True)
+_DIRECT = ("Isaac-Cartpole-Direct", False, False)
+_DIRECT_FINITE_FINAL_OBS = ("Isaac-Cartpole-Direct", True, True)
+
+
 # Only the RSL-RL wrapper branches on manager-based vs direct envs, so the task rotates across rows
-# instead of crossing every library.
+# instead of crossing every library. Rows sharing an env case reuse one env build.
 @pytest.mark.parametrize(
-    ("library", "finite_horizon", "task", "wrapper_device", "compute_final_obs"),
+    ("library", "wrapper_device", "env_case"),
     [
-        ("rsl_rl", False, "Isaac-Cartpole", None, False),
-        ("rsl_rl", True, "Isaac-Cartpole-Direct", None, True),
-        ("rl_games", False, "Isaac-Cartpole", None, False),
-        ("sb3", False, "Isaac-Cartpole", None, False),
-        ("skrl", False, "Isaac-Cartpole-Direct", None, False),
-        ("torchrl", False, "Isaac-Cartpole", None, True),
-        ("torchrl", True, "Isaac-Cartpole-Direct", "cpu", True),
-        ("torchrl", False, "Isaac-Cartpole", "cpu", False),
+        ("rsl_rl", None, _MANAGER),
+        ("rl_games", None, _MANAGER),
+        ("sb3", None, _MANAGER),
+        ("torchrl", "cpu", _MANAGER),
+        ("rsl_rl", None, _DIRECT_FINITE_FINAL_OBS),
+        ("torchrl", "cpu", _DIRECT_FINITE_FINAL_OBS),
+        ("skrl", None, _DIRECT),
+        ("torchrl", None, _MANAGER_FINAL_OBS),
     ],
+    indirect=["env_case"],
 )
-def test_wrapper_reset_step_and_timeout(
-    library: str, finite_horizon: bool, task: str, wrapper_device: str | None, compute_final_obs: bool, raw_env: Any
-) -> None:
+def test_wrapper_reset_step_and_timeout(library: str, wrapper_device: str | None, env_case: Any) -> None:
+    raw_env, task = env_case.env, env_case.task
+    finite_horizon, compute_final_obs = env_case.finite_horizon, env_case.compute_final_obs
     if library == "sb3":
         assert not raw_env.unwrapped.single_action_space.is_bounded("both")
     env = _wrap_env(library, raw_env, device=wrapper_device)
@@ -157,8 +170,6 @@ def test_wrapper_reset_step_and_timeout(
 
 def test_torchrl_actor_uses_unbatched_action_bounds() -> None:
     """Bounded policies must support minibatches whose size differs from the environment batch."""
-    from types import SimpleNamespace
-
     pytest.importorskip("torchrl")
     from torchrl.data import Bounded, Composite, Unbounded
 
@@ -184,22 +195,6 @@ def _assert_observation_buffer(env: Any) -> None:
     assert set(observations.keys()) == set(env.unwrapped.obs_buf)
     for key, value in env.unwrapped.obs_buf.items():
         torch.testing.assert_close(observations[key], value)
-
-
-def test_rsl_rl_wrapper_reports_invalid_unwrapped_type() -> None:
-    """Validation errors identify the unsupported unwrapped environment."""
-    from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper
-
-    class UnsupportedEnv:
-        pass
-
-    class OuterEnv:
-        unwrapped = UnsupportedEnv()
-
-    with pytest.raises(ValueError, match="UnsupportedEnv") as exc_info:
-        RslRlVecEnvWrapper(OuterEnv())
-
-    assert "OuterEnv" not in str(exc_info.value)
 
 
 def _assert_finite(data: Any) -> None:

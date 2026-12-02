@@ -155,6 +155,8 @@ def test_cpu_mapped_spherical_cloud_preserves_returns():
     torch.testing.assert_close(data.intensity.torch, torch.tensor([[0.75, 0.0]]))
 
 
+# Merge tier: the only real-OVRTX proof that each environment's tile holds sensor-local returns (the contrib
+# cartpole lidar test that also checked locality relies on this one and runs nightly).
 @pytest.mark.integration
 @pytest.mark.rendering
 @pytest.mark.ov
@@ -221,6 +223,7 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
         torch.testing.assert_close(lidar.data.points.torch[1], kept)
 
 
+@pytest.mark.nightly
 @pytest.mark.integration
 @pytest.mark.rendering
 @pytest.mark.ov

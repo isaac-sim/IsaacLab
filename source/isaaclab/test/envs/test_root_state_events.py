@@ -45,6 +45,7 @@ def _make_env(device: str, num_envs: int = 3) -> tuple[SimpleNamespace, SimpleNa
     return env, asset
 
 
+@pytest.mark.pr
 def test_reset_root_state_uniform_uses_call_ranges():
     """The term samples from the ranges passed at call time, not the ones present at construction."""
     device = "cpu"

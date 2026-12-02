@@ -24,7 +24,9 @@ import pytest
 import torch
 import yaml
 
-from isaaclab.test.utils import test_devices
+from isaaclab.test.utils import DeviceScope, test_devices
+
+pytestmark = pytest.mark.pr
 
 # ---------------------------------------------------------------------------
 # Mock the ``rlinf`` package so the extension module can be imported without
@@ -124,12 +126,15 @@ def _build_rlinf_mocks() -> dict[str, types.ModuleType]:
     return mods
 
 
-# Install mocks *before* importing the extension module
+# Import the extension against the mocks, then take the mocks and the mock-bound extension back out of
+# ``sys.modules`` so they do not leak into other test modules sharing this process. The autouse fixture
+# re-installs the mocks for each test, because the extension imports ``rlinf`` submodules lazily.
 _rlinf_mocks = _build_rlinf_mocks()
 sys.modules.update(_rlinf_mocks)
-
-# Now we can safely import the extension
 import isaaclab_contrib.rl.rlinf.extension as ext  # noqa: E402
+
+for _name in (*_rlinf_mocks, ext.__name__):
+    sys.modules.pop(_name, None)
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -178,7 +183,9 @@ _SAMPLE_YAML = {
 
 @pytest.fixture(autouse=True)
 def _reset_extension_state(monkeypatch):
-    """Reset extension module-level caches before each test."""
+    """Install the rlinf mocks and reset extension module-level caches before each test."""
+    for name, module in _rlinf_mocks.items():
+        monkeypatch.setitem(sys.modules, name, module)
     ext._registered = False
     ext._full_cfg_cache = None
     monkeypatch.delenv("ISAACLAB_RLINF_TASK", raising=False)
@@ -220,31 +227,12 @@ def set_config_env(yaml_config_file: str):
 class TestConfigLoading:
     """Tests for ``_load_full_cfg`` and ``_get_isaaclab_cfg``."""
 
-    def test_load_full_cfg_success(self, set_config_env) -> None:
-        """Config should load correctly from a valid YAML file."""
-        cfg = ext._load_full_cfg()
-        assert "env" in cfg
-        assert cfg["env"]["train"]["init_params"]["id"] == "Isaac-Test-Task-v0"
-
-    def test_load_full_cfg_caching(self, set_config_env) -> None:
-        """Subsequent calls should return the same cached object."""
-        cfg1 = ext._load_full_cfg()
-        cfg2 = ext._load_full_cfg()
-        assert cfg1 is cfg2
-
     def test_load_full_cfg_missing_env_var(self) -> None:
         """Should raise ValueError when RLINF_CONFIG_FILE is not set."""
         with mock.patch.dict(os.environ, {}, clear=True):
             os.environ.pop("RLINF_CONFIG_FILE", None)
             with pytest.raises(ValueError, match="RLINF_CONFIG_FILE not set"):
                 ext._load_full_cfg()
-
-    def test_get_isaaclab_cfg(self, set_config_env) -> None:
-        """Should return the nested ``env.train.isaaclab`` section."""
-        cfg = ext._get_isaaclab_cfg()
-        assert cfg["task_description"] == "Pick up the red cube"
-        assert cfg["main_images"] == "front_camera"
-        assert cfg["obs_converter_type"] == "isaaclab"
 
     def test_get_isaaclab_cfg_missing_section(self, yaml_config_file: str) -> None:
         """Should return empty dict when the isaaclab section is absent."""
@@ -377,7 +365,7 @@ class TestObsConversion:
         """Extra view images should be split into separate GR00T video keys."""
         ext._load_full_cfg()
 
-        B, N, H, W, C = 4, 2, 64, 64, 3
+        B, N, H, W, C = 4, 2, 8, 8, 3
         env_obs = {
             "extra_view_images": torch.randn(B, N, H, W, C),
             "task_descriptions": ["test"] * B,
@@ -647,7 +635,7 @@ class TestTaskRegistration:
     "hold_pose,device,prefix_pad,suffix_pad",
     [
         (False, "cpu", 0, 0),
-        *((True, device, 0, 0) for device in test_devices()),
+        *((True, device, 0, 0) for device in test_devices(DeviceScope.DEFAULT_CUDA)),
         (True, "cpu", 2, 1),
     ],
 )

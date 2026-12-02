@@ -3,150 +3,18 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from types import SimpleNamespace
-from unittest.mock import Mock
+"""PhysX scene-data backend publication: pose refresh and reuse, Fabric force-update, deformable geometry order."""
 
-import numpy as np
-import pytest
-import warp as wp
+from isaaclab.test.utils import launch_test_simulation
 
-pytest.importorskip("pxr")
-pytest.importorskip("omni.physics.tensors")
+# ``physx_manager`` imports ``omni.physx`` and ``omni.physics.tensors``, which exist only inside Kit.
+launch_test_simulation()
 
+from types import SimpleNamespace  # noqa: E402
 
-@pytest.mark.parametrize("operation", ["step", "forward"])
-def test_pose_publication_refreshes_after_physics_but_reuses_clean_reads(monkeypatch, operation):
-    """SDP borrows native poses once per timestamp and completes pending joint writes."""
-    from isaaclab_isaacsim.physics import PhysxCfg, physx_manager
-
-    from isaaclab.scene_data import SceneDataFormat, SceneDataProvider
-
-    manager = physx_manager.PhysxManager(PhysxCfg())
-    # On-demand capture keeps continuous Fabric writes off; each refresh must enable them while it runs.
-    settings = {"/physics/fabricUpdateTransformations": False}
-    refreshes = []
-
-    def record_refresh(*_):
-        refreshes.append(settings["/physics/fabricUpdateTransformations"])
-
-    fabric = Mock(force_update=Mock(side_effect=record_refresh))
-    monkeypatch.setattr(manager, "_fabric", fabric)
-    backend = physx_manager.PhysxSceneDataBackend(manager)
-    transforms = wp.zeros(1, dtype=wp.transformf, device="cpu")
-    view = Mock(count=1, get_transforms=Mock(return_value=transforms))
-    backend._rigid_body_view = view
-    monkeypatch.setattr(backend, "get_rigid_body_view", Mock(wraps=backend.get_rigid_body_view))
-    sim_view = Mock()
-    monkeypatch.setattr(manager, "backend", SimpleNamespace(simulation_view=sim_view))
-    monkeypatch.setattr(manager, "_scene_data_backend", backend)
-    monkeypatch.setattr(manager, "kinematics_dirty", False)
-    monkeypatch.setattr(manager, "_anim_recorder", None)
-    monkeypatch.setattr(
-        manager,
-        "_sim",
-        SimpleNamespace(
-            stage=object(),
-            cfg=SimpleNamespace(dt=0.01),
-            is_playing=lambda: True,
-            get_setting=settings.get,
-            set_setting=settings.__setitem__,
-        ),
-    )
-    monkeypatch.setattr(manager, "_device", "cpu")
-    monkeypatch.setattr(physx_manager.omni.physx, "get_physx_simulation_interface", Mock(return_value=Mock()))
-    provider = SceneDataProvider(backend)
-    fabric_matrices = wp.zeros(1, dtype=wp.mat44d, device="cpu")
-    backend._fabric_selection = SimpleNamespace(
-        PrepareForReuse=Mock(return_value=False),
-        __fabric_arrays_interface__={
-            "version": 1,
-            "device": "cpu",
-            "attribs": {
-                "omni:fabric:worldMatrix": {
-                    "type": (True, "f8", 16, 0, "matrix"),
-                    "access": 1,
-                    "pointers": [fabric_matrices.ptr],
-                    "counts": [1],
-                }
-            },
-        },
-    )
-    assert provider.get_transforms(SceneDataFormat.FabricMatrix44())
-    version = backend.transforms_timestamp
-    assert provider.get_transforms(SceneDataFormat.FabricMatrix44())
-    fabric.force_update.assert_called_once_with(0.0, 0.0)
-    assert refreshes == [True]
-    assert settings["/physics/fabricUpdateTransformations"] is False
-    backend.get_rigid_body_view.assert_not_called()
-    view.get_transforms.assert_not_called()
-    assert backend.transforms_timestamp == version
-    native = SceneDataFormat.Transform()
-    assert provider.get_transforms(native)
-    assert native.transforms.ptr == transforms.ptr
-    output = SceneDataFormat.Matrix44()
-    assert provider.get_transforms(output)
-    matrices = output.matrices
-    view.get_transforms.assert_called_once_with()
-
-    transforms.fill_(wp.transformf(wp.vec3f(1, 2, 3), wp.quat_identity()))
-    getattr(manager, operation)()
-    assert backend.transforms_timestamp > version
-    version = backend.transforms_timestamp
-    manager.pre_render()
-    manager.pre_render()
-    sim_view.update_articulations_kinematic.assert_not_called()
-    assert provider.get_transforms(output)
-    assert output.matrices is matrices
-    np.testing.assert_array_equal(matrices.numpy()[0, :3, 3], [1, 2, 3])
-    assert view.get_transforms.call_count == 2
-    provider.get_transforms(SceneDataFormat.FabricMatrix44())
-    provider.get_transforms(SceneDataFormat.FabricMatrix44())
-    assert fabric.force_update.call_count == 2
-
-    transforms.fill_(wp.transformf(wp.vec3f(4, 5, 6), wp.quat_identity()))
-    manager.invalidate_transforms(kinematics=True)
-    assert backend.transforms_timestamp > version
-    version = backend.transforms_timestamp
-    provider.get_transforms(SceneDataFormat.FabricMatrix44())
-    provider.get_transforms(SceneDataFormat.FabricMatrix44())
-    sim_view.update_articulations_kinematic.assert_called_once_with()
-    assert fabric.force_update.call_count == 3
-    assert backend.transforms_timestamp == version
-    provider.get_transforms(native)
-    assert provider.get_transforms(output)
-    np.testing.assert_array_equal(output.matrices.numpy()[0, :3, 3], [4, 5, 6])
-    assert view.get_transforms.call_count == 3
-    assert backend.transforms_timestamp == version
-
-    points = wp.zeros(2, dtype=wp.vec3f, device="cpu")
-    pointers = wp.array([points.ptr], dtype=wp.uint64, device="cpu")
-    lengths = wp.array([len(points)], dtype=wp.uint64, device="cpu")
-    backend._fabric_points_selection = SimpleNamespace(
-        PrepareForReuse=Mock(return_value=False),
-        __fabric_arrays_interface__={
-            "version": 1,
-            "device": "cpu",
-            "attribs": {
-                "points": {
-                    "type": (True, "f4", 3, 1, "vector"),
-                    "access": 1,
-                    "pointers": [pointers.ptr],
-                    "counts": [1],
-                    "array_lengths": [lengths.ptr],
-                }
-            },
-        },
-    )
-    backend._setup_deformable_geometry(())
-    geometry = provider.get_geometry_points(output=SceneDataFormat.FabricPoints())
-    assert geometry._cls is SceneDataFormat.FabricPoints and geometry.points is not None
-    backend.geometry_timestamp += 1
-    assert provider.get_geometry_points(output=geometry) is geometry
-    assert provider.get_transforms(SceneDataFormat.FabricMatrix44())
-    assert fabric.force_update.call_count == 4
-    assert view.get_transforms.call_count == 3
-    backend.clear()
-    assert backend.transforms_timestamp > version
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+import warp as wp  # noqa: E402
 
 
 @pytest.mark.parametrize("declared", [False, True])

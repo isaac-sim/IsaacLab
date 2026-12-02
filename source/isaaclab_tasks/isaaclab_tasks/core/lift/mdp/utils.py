@@ -30,12 +30,6 @@ _FINAL_SAMPLE_CACHE: dict[str, np.ndarray] = {}
 """Downsampled per-object samples in the object root frame, keyed by the object's geometry hash."""
 
 
-def clear_pointcloud_caches() -> None:
-    """Clear the in-memory point-cloud sampling caches."""
-    _PRIM_SAMPLE_CACHE.clear()
-    _FINAL_SAMPLE_CACHE.clear()
-
-
 def sample_object_point_cloud(num_envs: int, num_points: int, prim_path: str, device: str = "cpu") -> torch.Tensor:
     """Sample a surface point cloud per environment from the USD prims matching ``prim_path``.
 

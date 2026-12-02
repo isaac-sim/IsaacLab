@@ -27,7 +27,7 @@ from isaaclab.app import validate_launch
 from isaaclab_tasks.utils.parse_cfg import parse_env_cfg
 
 # Local imports should be imported last
-from env_test_utils import setup_environment  # isort: skip
+from env_test_utils import setup_environment, variant_family  # isort: skip
 
 Runtime = Literal["kitless", "kit", "kit_cameras"]
 
@@ -67,23 +67,6 @@ def task_runtime(task_name: str) -> Runtime:
     return "kit_cameras" if args["enable_cameras"] else "kit"
 
 
-def _variant_family(task_name: str) -> tuple[str, str]:
-    """Return the task package and robot directory an environment's configuration is defined in.
-
-    Contributed tasks keep per-robot configurations under ``<task package>/config/<robot>/``; a task without
-    that layout is its own robot. Preserve nested robot directories, such as OpenArm's unimanual and
-    bimanual configurations.
-    """
-    entry_point = gym.spec(task_name).kwargs["env_cfg_entry_point"]
-    module = entry_point.partition(":")[0] if isinstance(entry_point, str) else entry_point.__module__
-    parts = module.split(".")
-    if "config" not in parts[:-1]:
-        return ".".join(parts[:-1]), ""
-    config_index = parts.index("config")
-    robot = ".".join(parts[config_index + 1 : -1])
-    return ".".join(parts[:config_index]), robot
-
-
 def contrib_environment_params(runtime: Runtime) -> list:
     """Return exactly one environment per task package and robot directory for ``runtime``.
 
@@ -96,7 +79,7 @@ def contrib_environment_params(runtime: Runtime) -> list:
     for task_param in setup_environment(multi_agent=False, tier="contrib", exclude_task_names=covered):
         task_name = getattr(task_param, "values", (task_param,))[0]
         task_marks[task_name] = getattr(task_param, "marks", ())
-        tasks_by_family[(*_variant_family(task_name), task_runtime(task_name))].append(task_name)
+        tasks_by_family[(*variant_family(task_name), task_runtime(task_name))].append(task_name)
 
     params = []
     for (_, _, family_runtime), task_names in sorted(tasks_by_family.items()):

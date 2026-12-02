@@ -33,113 +33,41 @@ Basic spawning.
 """
 
 
-def test_spawn_cone(sim):
-    """Test spawning of UsdGeom.Cone prim."""
-    cfg = sim_utils.ConeCfg(radius=1.0, height=2.0, axis="Y")
-    prim = cfg.func("/World/Cone", cfg)
+@pytest.mark.parametrize(
+    "cfg, geometry_type, attributes",
+    [
+        (sim_utils.ConeCfg(radius=1.0, height=2.0, axis="Y"), "Cone", {"radius": 1.0, "height": 2.0, "axis": "Y"}),
+        (
+            sim_utils.CapsuleCfg(radius=1.0, height=2.0, axis="Y"),
+            "Capsule",
+            {"radius": 1.0, "height": 2.0, "axis": "Y"},
+        ),
+        (
+            sim_utils.CylinderCfg(radius=1.0, height=2.0, axis="Y"),
+            "Cylinder",
+            {"radius": 1.0, "height": 2.0, "axis": "Y"},
+        ),
+        # A cuboid is a unit Cube scaled to its size, so the authored size is the smallest edge.
+        (sim_utils.CuboidCfg(size=(1.0, 2.0, 3.0)), "Cube", {"size": 1.0}),
+        (sim_utils.SphereCfg(radius=1.0), "Sphere", {"radius": 1.0}),
+    ],
+    ids=["cone", "capsule", "cylinder", "cuboid", "sphere"],
+)
+def test_spawn_shape(sim, cfg, geometry_type, attributes):
+    """Each shape spawns an Xform wrapping a UsdGeom prim of its type with the configured dimensions."""
+    prim = cfg.func("/World/Shape", cfg)
 
-    # Check validity
     assert prim.IsValid()
     assert prim.GetPrimTypeInfo().GetTypeName() == "Xform"
-    # Check properties
-    prim = sim.stage.GetPrimAtPath("/World/Cone/geometry/mesh")
-    assert prim.GetPrimTypeInfo().GetTypeName() == "Cone"
-    assert prim.GetAttribute("radius").Get() == cfg.radius
-    assert prim.GetAttribute("height").Get() == cfg.height
-    assert prim.GetAttribute("axis").Get() == cfg.axis
-
-
-def test_spawn_capsule(sim):
-    """Test spawning of UsdGeom.Capsule prim."""
-    cfg = sim_utils.CapsuleCfg(radius=1.0, height=2.0, axis="Y")
-    prim = cfg.func("/World/Capsule", cfg)
-
-    # Check validity
-    assert prim.IsValid()
-    assert sim.stage.GetPrimAtPath("/World/Capsule").IsValid()
-    assert prim.GetPrimTypeInfo().GetTypeName() == "Xform"
-    # Check properties
-    prim = sim.stage.GetPrimAtPath("/World/Capsule/geometry/mesh")
-    assert prim.GetPrimTypeInfo().GetTypeName() == "Capsule"
-    assert prim.GetAttribute("radius").Get() == cfg.radius
-    assert prim.GetAttribute("height").Get() == cfg.height
-    assert prim.GetAttribute("axis").Get() == cfg.axis
-
-
-def test_spawn_cylinder(sim):
-    """Test spawning of UsdGeom.Cylinder prim."""
-    cfg = sim_utils.CylinderCfg(radius=1.0, height=2.0, axis="Y")
-    prim = cfg.func("/World/Cylinder", cfg)
-
-    # Check validity
-    assert prim.IsValid()
-    assert sim.stage.GetPrimAtPath("/World/Cylinder").IsValid()
-    assert prim.GetPrimTypeInfo().GetTypeName() == "Xform"
-    # Check properties
-    prim = sim.stage.GetPrimAtPath("/World/Cylinder/geometry/mesh")
-    assert prim.GetPrimTypeInfo().GetTypeName() == "Cylinder"
-    assert prim.GetAttribute("radius").Get() == cfg.radius
-    assert prim.GetAttribute("height").Get() == cfg.height
-    assert prim.GetAttribute("axis").Get() == cfg.axis
-
-
-def test_spawn_cuboid(sim):
-    """Test spawning of UsdGeom.Cube prim."""
-    cfg = sim_utils.CuboidCfg(size=(1.0, 2.0, 3.0))
-    prim = cfg.func("/World/Cube", cfg)
-
-    # Check validity
-    assert prim.IsValid()
-    assert sim.stage.GetPrimAtPath("/World/Cube").IsValid()
-    assert prim.GetPrimTypeInfo().GetTypeName() == "Xform"
-    # Check properties
-    prim = sim.stage.GetPrimAtPath("/World/Cube/geometry/mesh")
-    assert prim.GetPrimTypeInfo().GetTypeName() == "Cube"
-    assert prim.GetAttribute("size").Get() == min(cfg.size)
-
-
-def test_spawn_sphere(sim):
-    """Test spawning of UsdGeom.Sphere prim."""
-    cfg = sim_utils.SphereCfg(radius=1.0)
-    prim = cfg.func("/World/Sphere", cfg)
-
-    # Check validity
-    assert prim.IsValid()
-    assert sim.stage.GetPrimAtPath("/World/Sphere").IsValid()
-    assert prim.GetPrimTypeInfo().GetTypeName() == "Xform"
-    # Check properties
-    prim = sim.stage.GetPrimAtPath("/World/Sphere/geometry/mesh")
-    assert prim.GetPrimTypeInfo().GetTypeName() == "Sphere"
-    assert prim.GetAttribute("radius").Get() == cfg.radius
+    prim = sim.stage.GetPrimAtPath("/World/Shape/geometry/mesh")
+    assert prim.GetPrimTypeInfo().GetTypeName() == geometry_type
+    for name, value in attributes.items():
+        assert prim.GetAttribute(name).Get() == value, name
 
 
 """
 Physics properties.
 """
-
-
-def test_spawn_cone_with_rigid_and_mass_props(sim):
-    """Test spawning of UsdGeom.Cone prim with rigid body and mass API."""
-    cfg = sim_utils.ConeCfg(
-        radius=1.0,
-        height=2.0,
-        rigid_props=[
-            sim_utils.UsdPhysicsRigidBodyCfg(rigid_body_enabled=True),
-            PhysxRigidBodyCfg(solver_position_iteration_count=8, sleep_threshold=0.1),
-        ],
-        mass_props=sim_utils.MassCfg(mass=1.0),
-    )
-    prim = cfg.func("/World/Cone", cfg)
-
-    # Check validity
-    assert prim.IsValid()
-    assert sim.stage.GetPrimAtPath("/World/Cone").IsValid()
-    # Check properties
-    prim = sim.stage.GetPrimAtPath("/World/Cone")
-    assert prim.GetAttribute("physics:mass").Get() == cfg.mass_props.mass
-    assert prim.GetAttribute("physics:rigidBodyEnabled").Get() is True
-    assert prim.GetAttribute("physxRigidBody:solverPositionIterationCount").Get() == 8
-    assert prim.GetAttribute("physxRigidBody:sleepThreshold").Get() == pytest.approx(0.1)
 
 
 def test_spawn_cone_with_rigid_and_density_props(sim):
@@ -176,7 +104,10 @@ def test_spawn_cone_with_all_props(sim):
         radius=1.0,
         height=2.0,
         mass_props=sim_utils.MassCfg(mass=5.0),
-        rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+        rigid_props=[
+            sim_utils.UsdPhysicsRigidBodyCfg(),
+            PhysxRigidBodyCfg(solver_position_iteration_count=8, sleep_threshold=0.1),
+        ],
         collision_props=sim_utils.UsdPhysicsCollisionCfg(),
         mesh_collision_props=sim_utils.UsdPhysicsMeshCollisionCfg(mesh_approximation_name="boundingSphere"),
         visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.0, 0.75, 0.5)),
@@ -192,6 +123,10 @@ def test_spawn_cone_with_all_props(sim):
     # -- rigid body properties
     prim = sim.stage.GetPrimAtPath("/World/Cone")
     assert prim.GetAttribute("physics:rigidBodyEnabled").Get() is True
+    assert prim.GetAttribute("physxRigidBody:solverPositionIterationCount").Get() == 8
+    assert prim.GetAttribute("physxRigidBody:sleepThreshold").Get() == pytest.approx(0.1)
+    # -- mass properties
+    assert prim.GetAttribute("physics:mass").Get() == 5.0
     # -- collision properties
     prim = sim.stage.GetPrimAtPath("/World/Cone/geometry/mesh")
     assert prim.GetAttribute("physics:collisionEnabled").Get() is True

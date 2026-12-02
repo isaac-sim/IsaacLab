@@ -27,6 +27,7 @@ from isaaclab.utils.math import axis_angle_from_quat, matrix_from_quat, quat_fro
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils.parse_cfg import parse_env_cfg
 
+# One real Pink solve (GR1T2 with waist, horizontal motion) runs before merge; the other robots and motions run nightly.
 pytestmark = [pytest.mark.integration, pytest.mark.isaacsim_ci]
 
 
@@ -81,10 +82,12 @@ def create_test_env(env_name, num_envs):
 @pytest.fixture(
     scope="module",
     params=[
-        "IsaacContrib-PickPlace-GR1T2-Abs",
         "IsaacContrib-PickPlace-GR1T2-WaistEnabled-Abs",
-        "IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs",
-        "IsaacContrib-PickPlace-Locomanipulation-G1-Abs",
+        # Waist disabled: a different Pink joint mask.
+        pytest.param("IsaacContrib-PickPlace-GR1T2-Abs", marks=pytest.mark.nightly),
+        # Fixed base plus ``configure_g1_for_newton``.
+        pytest.param("IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs", marks=pytest.mark.nightly),
+        pytest.param("IsaacContrib-PickPlace-Locomanipulation-G1-Abs", marks=pytest.mark.nightly),
     ],
 )
 def env_and_cfg(request):
@@ -173,10 +176,10 @@ def test_setup(env_and_cfg):
     "test_name",
     [
         "horizontal_movement",
-        "stay_still",
-        "forward_waist_bending_movement",
-        "vertical_movement",
-        "rotation_movements",
+        pytest.param("stay_still", marks=pytest.mark.nightly),
+        pytest.param("forward_waist_bending_movement", marks=pytest.mark.nightly),
+        pytest.param("vertical_movement", marks=pytest.mark.nightly),
+        pytest.param("rotation_movements", marks=pytest.mark.nightly),
     ],
 )
 def test_movement_types(test_setup, test_name):

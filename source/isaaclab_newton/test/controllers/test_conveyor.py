@@ -21,7 +21,11 @@ from isaaclab.test.utils import DeviceScope, test_devices
 pytestmark = pytest.mark.kitless
 
 
-@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU_AND_DEFAULT_CUDA))
+@pytest.mark.parametrize(
+    "device",
+    # The CUDA row covers eager and captured resets; the CPU row (no clone plan) runs nightly.
+    [*test_devices(DeviceScope.DEFAULT_CUDA), pytest.param("cpu", marks=pytest.mark.nightly)],
+)
 def test_transport_reset_rebind_and_close(device):
     """Real straight/pivot traction survives hard resets and leaves no eager or captured callbacks."""
     cfg = SimulationCfg(

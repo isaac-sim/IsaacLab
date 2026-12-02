@@ -26,7 +26,7 @@ from isaaclab_contrib.controllers.lee_attitude_control_cfg import LeeAttControll
 from isaaclab_contrib.controllers.lee_position_control_cfg import LeePosControllerCfg
 from isaaclab_contrib.controllers.lee_velocity_control_cfg import LeeVelControllerCfg
 
-pytestmark = pytest.mark.kitless
+pytestmark = [pytest.mark.kitless, pytest.mark.pr]
 
 
 class _DummyRobot:

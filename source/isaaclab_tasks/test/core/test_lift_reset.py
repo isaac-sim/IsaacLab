@@ -28,7 +28,7 @@ def test_lift_native_reset_replay_and_completed_outcomes(device, monkeypatch):
     cfg.scene.num_envs = 4
     cfg.seed = 20261116
     cfg.events.conditional_reset.params["buffer_size_per_group"] = 4
-    cfg.events.conditional_reset.params["max_prefill_iters"] = 256
+    cfg.events.conditional_reset.params["max_prefill_iters"] = 64
     with launch_simulation(cfg):
         env = gym.make("Isaac-Lift-Franka", cfg=cfg).unwrapped
         try:

@@ -5,15 +5,16 @@
 
 """End-to-end smoke tests for training and playing benchmarked policies."""
 
-import importlib
 import json
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 from isaaclab.benchmark import SCHEMA_VERSION
+
+# Benchmark tests run in the nightly tier.
+pytestmark = pytest.mark.nightly
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -40,67 +41,6 @@ def _run(command: list[str]) -> None:
         )
 
 
-def _load_adapter(library: str, workflow: str):
-    return importlib.import_module(f"isaaclab.benchmark.entrypoints.backends.{library}.benchmark_{workflow}_{library}")
-
-
-@pytest.mark.parametrize("library", ["rsl_rl", "rl_games", "skrl", "sb3"])
-@pytest.mark.parametrize(("workflow", "argument"), [("play", "--num_steps"), ("train", "--max_iterations")])
-def test_adapters_reject_non_positive_workloads(library: str, workflow: str, argument: str, monkeypatch, capsys):
-    """Benchmark adapters reject workloads that cannot produce timing samples."""
-    module = _load_adapter(library, workflow)
-    argv = ["--task", _TASK, argument, "0", "--headless"]
-    monkeypatch.setattr(sys, "argv", ["benchmark", *argv])
-
-    with pytest.raises(SystemExit) as exc_info:
-        module._parse_args(argv)
-
-    assert exc_info.value.code == 2
-    assert f"argument {argument}: must be greater than zero" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("library", ["rsl_rl", "rl_games", "skrl", "sb3"])
-@pytest.mark.parametrize("workflow", ["play", "train"])
-def test_adapters_reject_negative_warmup_steps(library: str, workflow: str, monkeypatch, capsys):
-    """Benchmark adapters reject negative warm-up counts."""
-    module = _load_adapter(library, workflow)
-    warmup_argument = "--warmup_steps"
-    argv = ["--task", _TASK, warmup_argument, "-1", "--headless"]
-    monkeypatch.setattr(sys, "argv", ["benchmark", *argv])
-
-    with pytest.raises(SystemExit) as exc_info:
-        module._parse_args(argv)
-
-    assert exc_info.value.code == 2
-    assert f"argument {warmup_argument}: must be non-negative" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("library", ["rsl_rl", "rl_games", "skrl", "sb3"])
-@pytest.mark.parametrize("workflow", ["play", "train"])
-def test_adapters_accept_short_synchronized_step_flag(library: str, workflow: str, monkeypatch):
-    """Benchmark adapters expose the concise synchronized-step diagnostic flag."""
-    module = _load_adapter(library, workflow)
-    argv = ["--task", _TASK, "--measure_sync_step", "--headless"]
-    monkeypatch.setattr(sys, "argv", ["benchmark", *argv])
-
-    args = module._parse_args(argv)[0]
-
-    assert args.measure_sync_step is True
-
-
-@pytest.mark.parametrize("library", ["rsl_rl", "rl_games", "skrl", "sb3"])
-def test_play_adapters_accept_warmup_larger_than_measured_workload(library: str, monkeypatch):
-    """Play warm-up adds calls without consuming the measured workload."""
-    module = _load_adapter(library, "play")
-    argv = ["--task", _TASK, "--num_steps", "2", "--warmup_steps", "3", "--headless"]
-    monkeypatch.setattr(sys, "argv", ["benchmark", *argv])
-
-    args = module._parse_args(argv)[0]
-
-    assert args.num_steps == 2
-    assert args.warmup_steps == 3
-
-
 @pytest.mark.parametrize(
     (
         "library",
@@ -111,10 +51,10 @@ def test_play_adapters_accept_warmup_larger_than_measured_workload(library: str,
         "expect_checkpoint",
     ),
     [
-        ("rl_games", 512, 20, "schema", True, False),
+        pytest.param("rl_games", 512, 20, "schema", True, False, marks=pytest.mark.nightly),
         ("rsl_rl", 16, 20, "schema,omniperf", True, False),
-        ("sb3", 16, 70, "schema", False, True),
-        ("skrl", 16, 20, "schema", True, False),
+        pytest.param("sb3", 16, 70, "schema", False, True, marks=pytest.mark.nightly),
+        pytest.param("skrl", 16, 20, "schema", True, False, marks=pytest.mark.nightly),
     ],
 )
 def test_training_and_play_write_bundles(

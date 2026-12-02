@@ -274,9 +274,6 @@ _SIM_DT = 0.0025
 _DURATIONS = [_SIM_DT, _SIM_DT * 2, _SIM_DT * 32, _SIM_DT * 128]
 """Contact/air durations [s] exercised by the timing tests."""
 
-_TERRAINS = [FLAT_TERRAIN_CFG, COBBLESTONE_TERRAIN_CFG]
-"""Terrain configurations exercised by the timing tests."""
-
 ##
 # Tests.
 ##
@@ -294,19 +291,29 @@ def timing_terrain_seed() -> Iterator[None]:
         np.random.set_state(state)
 
 
-@pytest.mark.parametrize("device", ["cuda:0", "cpu"])
-def test_cube_contact_time(device, timing_terrain_seed):
+# Each shape covers both devices and both terrains, rotated rather than as a full product.
+@pytest.mark.parametrize(
+    "device, terrain",
+    [("cuda:0", COBBLESTONE_TERRAIN_CFG), ("cpu", FLAT_TERRAIN_CFG)],
+    ids=["cuda-mesh", "cpu-plane"],
+)
+def test_cube_contact_time(device, terrain, timing_terrain_seed):
     """Checks contact sensor values for contact time and air time for a cube collision primitive."""
-    _run_contact_sensor_test(CUBE_CFG, _SIM_DT, device, _TERRAINS, _DURATIONS)
+    _run_contact_sensor_test(CUBE_CFG, _SIM_DT, device, [terrain], _DURATIONS)
 
 
-@pytest.mark.parametrize("device", ["cuda:0", "cpu"])
-def test_sphere_contact_time(device, timing_terrain_seed):
+@pytest.mark.parametrize(
+    "device, terrain",
+    [("cuda:0", FLAT_TERRAIN_CFG), ("cpu", COBBLESTONE_TERRAIN_CFG)],
+    ids=["cuda-plane", "cpu-mesh"],
+)
+def test_sphere_contact_time(device, terrain, timing_terrain_seed):
     """Checks contact sensor values for contact time and air time for a sphere collision primitive."""
-    _run_contact_sensor_test(SPHERE_CFG, _SIM_DT, device, _TERRAINS, _DURATIONS)
+    _run_contact_sensor_test(SPHERE_CFG, _SIM_DT, device, [terrain], _DURATIONS)
 
 
-@pytest.mark.parametrize("device", ["cuda:0", "cpu"])
+# The CPU host-buffer path of this regression runs nightly.
+@pytest.mark.parametrize("device", ["cuda:0", pytest.param("cpu", marks=pytest.mark.nightly)])
 def test_first_transition_with_aged_clock(device):
     """Regression for #7283: transitions must still be reported once the sensor clock has aged.
 
@@ -432,10 +439,12 @@ def test_cube_stack_contact_filtering(device, monkeypatch, missing_filter):
         scene_cfg.terrain = replace(FLAT_TERRAIN_CFG, prim_path="/World/ground")
         # -- cube 1
         scene_cfg.shape = replace(CUBE_CFG, prim_path="{ENV_REGEX_NS}/Cube_1")
-        scene_cfg.shape.init_state.pos = (0, -1.0, 1.0)
+        # Spawned 1 cm above the ground (half-size 0.25 m) so the stack lands within ~35 steps
+        # of 2.5 ms: sqrt(2 * 0.035 / 9.81) ~= 0.085 s incl. the 2.5 cm cube gap; 100 steps keeps ~3x margin.
+        scene_cfg.shape.init_state.pos = (0, -1.0, 0.26)
         # -- cube 2 (on top of cube 1)
         scene_cfg.shape_2 = replace(CUBE_CFG, prim_path="{ENV_REGEX_NS}/Cube_2")
-        scene_cfg.shape_2.init_state.pos = (0, -1.0, 1.525)
+        scene_cfg.shape_2.init_state.pos = (0, -1.0, 0.785)
         # -- contact sensor 1
         scene_cfg.contact_sensor = ContactSensorCfg(
             prim_path="{ENV_REGEX_NS}/Cube_1",
@@ -480,7 +489,7 @@ def test_cube_stack_contact_filtering(device, monkeypatch, missing_filter):
 
         # Let the scene settle and accumulate contacts
         scene.reset()
-        for _ in range(500):
+        for _ in range(100):
             _perform_sim_step(sim, scene, _SIM_DT)
 
         # Check values for cube 2 — cube 1 is the only collision for cube 2
@@ -560,8 +569,9 @@ def test_heterogeneous_clone_contact_report_order(device, filter_collisions):
         torch.testing.assert_close(sensor.data.pos_w.torch[:, 0, :2], scene.env_origins[:, :2], atol=0.01, rtol=0.0)
 
 
-@pytest.mark.parametrize("device", ["cuda:0", "cpu"])
-@pytest.mark.parametrize("detail_mode", [None, "points", "friction", "both"])
+@pytest.mark.parametrize(
+    "device, detail_mode", [("cuda:0", None), ("cuda:0", "both"), ("cpu", "points"), ("cpu", "friction")]
+)
 def test_multi_body_per_sensor_indexing(device, detail_mode):
     """Ground-truth body-index check for a single sensor that resolves to two bodies.
 
@@ -774,7 +784,8 @@ def test_contact_sensor_threshold(device):
         )
 
 
-@pytest.mark.parametrize("device", ["cuda:0", "cpu"])
+# The CPU host-buffer path of this regression runs nightly.
+@pytest.mark.parametrize("device", ["cuda:0", pytest.param("cpu", marks=pytest.mark.nightly)])
 def test_lazy_sensor_reports_contact_loss(device):
     """Regression for issue #7613: a lazily read sensor must report the loss of contact.
 

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import sys
-from pathlib import Path
 
 import pytest
 
@@ -28,6 +27,7 @@ def _make_parser() -> argparse.ArgumentParser:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pr
 def test_setup_preset_cli_returns_remainder_only(monkeypatch):
     """Without any preset tokens, the remainder is just the un-touched
     non-argparse tokens (Hydra path overrides, etc.)."""
@@ -42,35 +42,13 @@ def test_setup_preset_cli_returns_remainder_only(monkeypatch):
     assert sys.argv == original
 
 
-def test_setup_preset_cli_passes_typed_tokens_verbatim(monkeypatch):
-    """Preset tokens come back in their original ``physics=`` / ``renderer=`` /
-    ``presets=`` form so hydra can parse them directly and callers can intersect
-    with callback returns in matching vocabulary."""
-    monkeypatch.setattr(
-        "sys.argv",
-        [
-            "train.py",
-            "--task=Foo-v0",
-            "physics=newton_mjwarp",
-            "renderer=newton_warp",
-            "presets=albedo,depth",
-            "env.sim.dt=0.001",
-        ],
-    )
-    from isaaclab_tasks.utils.hydra import setup_preset_cli
-
-    _, remaining = setup_preset_cli(_make_parser())
-    assert remaining == [
-        "physics=newton_mjwarp",
-        "renderer=newton_warp",
-        "presets=albedo,depth",
-        "env.sim.dt=0.001",
-    ]
-
-
+@pytest.mark.pr
 @pytest.mark.parametrize("spelling", ["hydra", "flags", "equals"])
 def test_setup_preset_cli_namespace_carries_no_preset_attributes(monkeypatch, spelling):
-    """Task selectors never leak into Kit arguments; explicit Kit settings stay untouched."""
+    """Task selectors come back verbatim in typed form and never leak into Kit arguments.
+
+    Explicit Kit settings and Hydra path overrides stay untouched.
+    """
     selections = dict(physics="newton_mjwarp", renderer="newton_warp", visualizer="newton")
     tokens = []
     for key, value in selections.items():
@@ -79,7 +57,15 @@ def test_setup_preset_cli_namespace_carries_no_preset_attributes(monkeypatch, sp
         else:
             tokens.append(f"{key}={value}" if spelling == "hydra" else f"--{key}={value}")
     kit_args = "--renderer=PathTracing --/rtx/pathtracing/spp=16"
-    original = ["train.py", "--task=Foo-v0", *tokens, "presets=albedo", "--kit_args", kit_args]
+    original = [
+        "train.py",
+        "--task=Foo-v0",
+        *tokens,
+        "presets=albedo,depth",
+        "--kit_args",
+        kit_args,
+        "env.sim.dt=0.001",
+    ]
     monkeypatch.setattr("sys.argv", original)
     from isaaclab_tasks.utils.hydra import setup_preset_cli
 
@@ -87,7 +73,11 @@ def test_setup_preset_cli_namespace_carries_no_preset_attributes(monkeypatch, sp
     parser.add_argument("--kit_args")
     parser.set_defaults(physics="isaacsim_physx", renderer="isaacsim_rtx", visualizer=["kit"])
     args, remaining = setup_preset_cli(parser)
-    assert remaining == [*(f"{key}={value}" for key, value in selections.items()), "presets=albedo"]
+    assert remaining == [
+        *(f"{key}={value}" for key, value in selections.items()),
+        "presets=albedo,depth",
+        "env.sim.dt=0.001",
+    ]
     assert vars(args) == dict(task="Foo-v0", kit_args=kit_args)
     assert sys.argv == original
     _, defaults = setup_preset_cli(parser, [])
@@ -99,6 +89,7 @@ def test_setup_preset_cli_namespace_carries_no_preset_attributes(monkeypatch, sp
             setup_preset_cli(parser, [f"--{key}"])
 
 
+@pytest.mark.pr
 def test_enumerate_task_presets_routes_by_target_match(monkeypatch):
     """Variants bucket through :meth:`PresetTarget.matches`.
 
@@ -179,10 +170,8 @@ def test_help_without_task_says_pass_task(monkeypatch, capsys):
     once on the section description rather than repeated per-flag.
     """
     monkeypatch.setattr("sys.argv", ["train.py", "--help"])
-    from isaaclab_tasks.utils import hydra, setup_preset_cli
+    from isaaclab_tasks.utils import setup_preset_cli
 
-    # Task preset parsing, categories, and resolution share one module.
-    assert not any(Path(hydra.__file__).with_name(module).exists() for module in ("preset_cli.py", "preset_target.py"))
     parser = argparse.ArgumentParser(prog="train.py")  # default add_help=True
     parser.add_argument("--task", type=str, default=None)
     with pytest.raises(SystemExit):
@@ -271,17 +260,20 @@ def test_help_text_branch_strings(monkeypatch, capsys, build_key, expected_phras
         assert phrase in flat, f"Missing phrase: {phrase!r}"
 
 
+_SO101_TASK = "IsaacContrib-Stack-Cube-SO101-IK-Abs-v0"
+
+
+# The humanoid tasks share the selector path, so each covers one physics; SO101 adds per-physics asset variants.
 @pytest.mark.parametrize(
-    "task_name",
+    "task_name, physics",
     [
-        "IsaacContrib-PickPlace-GR1T2-Abs",
-        "IsaacContrib-PickPlace-GR1T2-WaistEnabled-Abs",
-        "IsaacContrib-PickPlace-Locomanipulation-G1-Abs",
-        "IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs",
-        "IsaacContrib-Stack-Cube-SO101-IK-Abs-v0",
+        ("IsaacContrib-PickPlace-GR1T2-Abs", None),
+        ("IsaacContrib-PickPlace-GR1T2-WaistEnabled-Abs", "isaacsim_physx"),
+        ("IsaacContrib-PickPlace-Locomanipulation-G1-Abs", "ovphysx"),
+        ("IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs", "newton_mjwarp"),
+        *((_SO101_TASK, physics) for physics in (None, "isaacsim_physx", "ovphysx", "newton_mjwarp")),
     ],
 )
-@pytest.mark.parametrize("physics", [None, "isaacsim_physx", "ovphysx", "newton_mjwarp"])
 def test_teleop_tasks_resolve_public_physics_selectors(monkeypatch, task_name, physics):
     """Resolve registered tasks through the public flag parser before backend preparation."""
     from isaaclab_isaacsim.physics import PhysxCfg

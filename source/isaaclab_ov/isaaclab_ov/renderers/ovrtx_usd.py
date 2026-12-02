@@ -116,15 +116,6 @@ def get_render_var_configs(data_types: list[str], render_scope_name: str) -> lis
     return [(f"/{render_scope_name}/Vars/{name}", name, source) for name, source in render_vars]
 
 
-def render_var_prim_names_by_source() -> Mapping[str, str]:
-    """Return the scope-independent RenderVar prim name of every OVRTX render-var source.
-
-    Returns:
-        Read-only mapping of render-var source name to its RenderVar prim name.
-    """
-    return _RENDER_VAR_PRIM_NAME_BY_SOURCE
-
-
 def render_var_prim_paths_by_source(render_scope_name: str) -> Mapping[str, str]:
     """Return the authored RenderVar prim path of every OVRTX render-var source.
 

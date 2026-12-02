@@ -23,6 +23,10 @@ def device(request):
     return request.param
 
 
+cpu_only = pytest.mark.parametrize("device", ["cpu"])
+"""Run device-independent containment logic once on CPU instead of on every device."""
+
+
 def _box_inside_analytic(points: torch.Tensor, region_pos: torch.Tensor, half) -> torch.Tensor:
     """Ground-truth containment for an axis-aligned box, shape (num_envs, num_particles)."""
     half_t = torch.tensor(half, device=points.device, dtype=torch.float32)
@@ -64,6 +68,7 @@ class TestParticleMeshCounterBox:
         # sanity: the box covers a non-trivial fraction of the points
         assert (counts[:, 0] > 0).all() and (counts[:, 0] < num_particles).all()
 
+    @cpu_only
     def test_region_positions_broadcast_matches_explicit(self, device):
         """A (num_regions, 3) region position broadcasts identically to the per-env form."""
         num_envs, num_particles = 3, 64
@@ -98,6 +103,7 @@ class TestParticleMeshCounterFrustum:
         _, mask = counter.count(points, torch.zeros(1, 1, 3, device=device), return_mask=True)
         assert mask[0, :, 0].int().tolist() == [1, 1, 1, 0, 0, 0]
 
+    @cpu_only
     def test_frustum_matches_analytic_away_from_surface(self, device):
         """Random points (excluding a thin shell near the surface) match the analytic frustum."""
         torch.manual_seed(1)
@@ -105,31 +111,24 @@ class TestParticleMeshCounterFrustum:
         counter = ParticleMeshCounter(
             [make_frustum_region_mesh(r_b, r_t, z_b, z_t, num_segments=64)], num_envs=1, device=device
         )
-        pts = torch.zeros(1, 2000, 3, device=device)
-        pts[0, :, 0] = (torch.rand(2000, device=device) - 0.5) * 0.16
-        pts[0, :, 1] = (torch.rand(2000, device=device) - 0.5) * 0.16
-        pts[0, :, 2] = (torch.rand(2000, device=device) - 0.5) * 0.16
+        pts = (torch.rand(1, 500, 3, device=device) - 0.5) * 0.16
 
         expected = _frustum_inside_analytic(pts, r_b, r_t, z_b, z_t)
-        # exclude points within a small band of the lateral/cap surfaces (mesh is a 64-gon approx)
+        # exclude points within a small band of the lateral/cap surfaces (the mesh is a 64-gon approximation)
         z = pts[0, :, 2]
-        t = ((z - z_b) / (z_t - z_b)).clamp(0.0, 1.0)
-        radius = r_b + t * (r_t - r_b)
+        radius = r_b + ((z - z_b) / (z_t - z_b)).clamp(0.0, 1.0) * (r_t - r_b)
         radial = torch.linalg.norm(pts[0, :, :2], dim=-1)
         margin = 0.004
-        near_surface = (
-            (radial > radius - margin) & (radial < radius + margin)
-            | (z > z_b - margin) & (z < z_b + margin)
-            | (z > z_t - margin) & (z < z_t + margin)
-        )
-        keep = ~near_surface
+        near_surface = ((radial - radius).abs() < margin) | ((z - z_b).abs() < margin) | ((z - z_t).abs() < margin)
         _, mask = counter.count(pts, torch.zeros(1, 1, 3, device=device), return_mask=True)
-        assert torch.equal(mask[0, keep, 0], expected[0, keep])
+        assert expected[0, ~near_surface].any() and not expected[0, ~near_surface].all()
+        assert torch.equal(mask[0, ~near_surface, 0], expected[0, ~near_surface])
 
 
 class TestParticleMeshCounterTransforms:
     """Per-environment and rotated region transforms."""
 
+    @cpu_only
     def test_multi_env_independent_transforms(self, device):
         """Each environment uses its own region transform."""
         counter = ParticleMeshCounter([make_box_region_mesh((0.1, 0.1, 0.1))], num_envs=2, device=device)
@@ -145,6 +144,7 @@ class TestParticleMeshCounterTransforms:
         counts = counter.count(points, region_pos)
         assert counts[:, 0].tolist() == [2.0, 1.0]
 
+    @cpu_only
     def test_rotated_region(self, device):
         """A thin box rotated 90 deg about Z excludes a point that was inside when axis-aligned."""
         counter = ParticleMeshCounter([make_box_region_mesh((0.3, 0.02, 0.02))], num_envs=1, device=device)
@@ -159,6 +159,7 @@ class TestParticleMeshCounterTransforms:
 class TestParticleMeshCounterMultiRegion:
     """Multiple region meshes per counter."""
 
+    @cpu_only
     def test_disjoint_regions(self, device):
         """A point inside one region is not counted in a far-away region."""
         counter = ParticleMeshCounter(
@@ -177,6 +178,7 @@ class TestParticleMeshCounterMultiRegion:
 class TestParticleMeshCounterRobustness:
     """Buffer reuse, prebuilt meshes, and input validation."""
 
+    @cpu_only
     def test_buffer_reuse_changing_particle_count(self, device):
         """The internal buffer resizes correctly when the particle count changes between calls."""
         counter = ParticleMeshCounter([make_box_region_mesh((0.1, 0.1, 0.1))], num_envs=1, device=device)
@@ -200,7 +202,7 @@ class TestParticleMeshCounterRobustness:
         assert counter.count(points, torch.zeros(1, 1, 3, device=device))[0, 0].item() == 1.0
 
     def test_invalid_inputs_raise(self):
-        """Empty mesh list and malformed input shapes raise ValueError."""
+        """Empty mesh list, malformed input shapes and invalid factory arguments raise ValueError."""
         with pytest.raises(ValueError):
             ParticleMeshCounter([], num_envs=1, device="cpu")
         counter = ParticleMeshCounter([make_box_region_mesh((0.1, 0.1, 0.1))], num_envs=2, device="cpu")
@@ -212,28 +214,13 @@ class TestParticleMeshCounterRobustness:
             counter.count(torch.zeros(2, 4, 3), torch.zeros(1, 5, 3))  # bad region shape
         with pytest.raises(ValueError):
             counter.count(torch.zeros(2, 4, 3), torch.zeros(5, 3))  # malformed 2-D region shape
-
-
-class TestRegionMeshFactories:
-    """Argument validation for the region-mesh factories."""
-
-    @pytest.mark.parametrize(
-        "factory, args, kwargs",
-        [
-            (make_frustum_region_mesh, (0.02, 0.04, -0.01, 0.03), {"num_segments": 2}),
-            (make_box_region_mesh, ((0.1, 0.0, 0.1),), {}),
-            (make_box_region_mesh, ((-0.1, 0.1, 0.1),), {}),
-            (make_frustum_region_mesh, (0.0, 0.04, -0.01, 0.03), {}),
-            (make_frustum_region_mesh, (0.02, 0.04, 0.03, -0.01), {}),
-        ],
-        ids=[
-            "frustum_too_few_segments",
-            "box_zero_half_extent",
-            "box_negative_half_extent",
-            "frustum_non_positive_radius",
-            "frustum_inverted_z",
-        ],
-    )
-    def test_factory_rejects_invalid_args(self, factory, args, kwargs):
-        with pytest.raises(ValueError):
-            factory(*args, **kwargs)
+        # region-mesh factories validate their arguments
+        for factory, args, kwargs in (
+            (make_frustum_region_mesh, (0.02, 0.04, -0.01, 0.03), {"num_segments": 2}),  # too few segments
+            (make_box_region_mesh, ((0.1, 0.0, 0.1),), {}),  # zero half extent
+            (make_box_region_mesh, ((-0.1, 0.1, 0.1),), {}),  # negative half extent
+            (make_frustum_region_mesh, (0.0, 0.04, -0.01, 0.03), {}),  # non-positive radius
+            (make_frustum_region_mesh, (0.02, 0.04, 0.03, -0.01), {}),  # inverted z
+        ):
+            with pytest.raises(ValueError):
+                factory(*args, **kwargs)

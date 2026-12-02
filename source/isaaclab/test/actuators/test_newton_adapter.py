@@ -158,6 +158,7 @@ def test_newton_actuator_path_is_enabled_by_default():
     assert not SimulationCfg(use_newton_actuators=False).use_newton_actuators
 
 
+@pytest.mark.pr
 def test_checkpoint_metadata_rejects_pickle_without_deserializing(monkeypatch, tmp_path):
     """Reject legacy pickle checkpoints before their payload can execute."""
     checkpoint_path = tmp_path / "actuator.pt"
@@ -229,6 +230,7 @@ def test_checkpoint_export_preserves_metadata_and_variable_batches(kind, device)
             Path(converted_path).unlink()
 
 
+@pytest.mark.pr
 def test_from_usd_groups_by_structure_and_preserves_per_dof_values():
     """Aggregate scalar variants while keeping incompatible shared lookup tables separate."""
     actuators = NewtonActuatorAdapter.from_usd(
@@ -633,9 +635,9 @@ def test_stateful_actuator_rejects_outer_cuda_capture(monkeypatch: pytest.Monkey
         runtime.compute(SimpleNamespace(), 0.01)
 
 
-@pytest.mark.parametrize("device", test_devices())
-def test_masked_reset_resets_only_selected_env_states(device):
+def test_masked_reset_resets_only_selected_env_states():
     """A mask reset clears the delay state of the masked environments in both state buffers and keeps the rest."""
+    device = "cpu"  # the bookkeeping kernel is device-independent
     adapter = NewtonActuatorAdapter.from_usd(
         stage=_make_actuator_stage(),
         joint_names=_JOINT_NAMES,

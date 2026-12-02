@@ -169,7 +169,7 @@ consumer is created when disabled.
 ## Native validation
 
 The adapter and lease unit tests double the native OVRTX and OVStage endpoints.
-An opt-in harness runs the render-owner transfer and complete scene publication
+A nightly harness runs the render-owner transfer and complete scene publication
 against the real libraries, on the manager-based `Isaac-Cartpole` task with its
 `ovphysx` physics preset and one environment on `cuda:0`. The transfer case
 also runs with CPU physics, which publishes host scene tensors to the GPU
@@ -181,8 +181,8 @@ it starts no XR session or CloudXR runtime.
 Each case runs in a child process:
 
 ```bash
-ISAACLAB_RUN_NATIVE_OVRTX_TRANSFER=1 uv run python -m pytest \
+uv run python -m pytest -m nightly \
     source/isaaclab_teleop/test/test_ovrtx_transfer_native_harness.py
 ```
 
-Without `ISAACLAB_RUN_NATIVE_OVRTX_TRANSFER=1`, every case is skipped.
+Without those native libraries, every case is skipped.

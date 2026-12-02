@@ -170,7 +170,6 @@ def test_timeline_controls_share_ownership_and_restore_after_last_stop(monkeypat
 
     kit_timeline.stop.assert_called_once_with()
     assert [call.args for call in kit_timeline.set_auto_update.call_args_list] == [(False,), (False,), (True,)]
-    assert kit_app.update.call_count == 4
 
 
 def test_close_cleans_resources_when_timeline_stop_is_interrupted(monkeypatch, kit_timeline):

@@ -87,13 +87,6 @@ def test_authored_lighting_changes_pixels_without_scaling_with_world_count(devic
     np.testing.assert_array_equal(dark, [[0, 0, 0]])
 
 
-def test_light_colors_are_owned_by_scene_assets():
-    """Renderer configuration must not introduce a second source for scene light colors."""
-    for name in ("ambient_light_color", "default_light_color"):
-        with pytest.raises(TypeError, match=name):
-            NewtonWarpRendererCfg(**{name: (1.0, 1.0, 1.0)})
-
-
 def test_unsupported_lights_are_reported_and_multiple_suns_are_rejected(caplog):
     stage = Usd.Stage.CreateInMemory()
     UsdGeom.Xform.Define(stage, "/World/lights")

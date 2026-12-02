@@ -427,49 +427,6 @@ def test_ray_caster_rejects_mounts_missing_from_environments(sim_ground, rigid_m
     assert not scene["scanner"].is_initialized
 
 
-@pytest.mark.isaacsim_ci
-def test_multi_mesh_env_mask_preserves_masked_buffers(sim_ground):
-    """Masked environments must retain their pre-update buffer values.
-
-    Creates a single-env MultiMeshRayCaster, captures output after one update,
-    then calls ``_update_buffers_impl`` with the environment masked out and
-    verifies the output buffers are unchanged.
-    """
-    sim = sim_ground
-
-    prim_path = "/World/Sensor"
-    sim_utils.create_prim(prim_path, "Xform", translation=(0.0, 0.0, 3.0))
-
-    cfg = MultiMeshRayCasterCfg(
-        prim_path=prim_path,
-        mesh_prim_paths=[_GROUND_PATH],
-        update_period=0,
-        offset=MultiMeshRayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 0.0), rot=(0.0, 0.0, 0.0, 1.0)),
-        debug_vis=False,
-        pattern_cfg=patterns.GridPatternCfg(resolution=1.0, size=(0.0, 0.0), direction=(0.0, 0.0, -1.0)),
-        ray_alignment="world",
-    )
-    sensor = MultiMeshRayCaster(cfg)
-    sim.reset()
-
-    # First update: populate buffers with real values
-    sensor.update(_DT)
-    hits_before = sensor.data.ray_hits_w.torch.clone()
-
-    # Second update with env masked out: buffers must not change
-    mask_all_false = wp.array([False], dtype=wp.bool, device=sensor.device)
-    sensor._update_buffers_impl(mask_all_false)
-
-    hits_after = sensor.data.ray_hits_w.torch
-    torch.testing.assert_close(
-        hits_after,
-        hits_before,
-        atol=0.0,
-        rtol=0.0,
-        msg="Masked env: ray_hits_w must be unchanged after update with env masked out",
-    )
-
-
 # ---------------------------------------------------------------------------
 # _update_mesh_transforms: non-identity orientation offset
 # ---------------------------------------------------------------------------

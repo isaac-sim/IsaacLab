@@ -25,7 +25,7 @@ from isaaclab.test.utils import DeviceScope, test_devices
 
 from isaaclab_tasks.utils import resolve_task_config
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.nightly]
 
 
 # Gym spaces are built on the host, so one device covers them. Camera image terms have no clip and share the

@@ -3,7 +3,8 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Unit tests: the Newton cloner honors USD-authored ``physics:approximation``."""
+"""Unit tests: the Newton cloner's source import honors USD-authored ``physics:approximation`` and imports
+visual-only geometry only when it is drawn."""
 
 import newton
 import numpy as np
@@ -173,16 +174,6 @@ class TestClonerCollisionApproximation:
         shapes = _collision_shapes(_build(_make_stage(approximation)))
         assert list(shapes.values()) == [expected]
 
-    def test_only_the_authored_mesh_is_remeshed_in_a_mixed_stage(self):
-        """A sibling that authors nothing keeps its trimesh while the authored one is remeshed."""
-        stage = _make_stage("boundingCube")
-        _add_l_prism(stage, f"{_SOURCE}/geom_plain", None, offset=4.0)
-
-        shapes = _collision_shapes(_build(stage))
-
-        assert shapes[f"{_SOURCE}/geom"] == GeoType.BOX
-        assert shapes[f"{_SOURCE}/geom_plain"] == GeoType.MESH
-
     def test_differing_sources_each_keep_their_own_authored_mode(self):
         """Sources that resolve to different shape types are left alone, not rewritten.
 
@@ -191,10 +182,15 @@ class TestClonerCollisionApproximation:
         than by the cloner discarding what the assets declared.
         """
         stage, sources = _make_two_source_stage("boundingSphere", None)
+        # An unauthored sibling beside the authored mesh keeps its trimesh.
+        _add_l_prism(stage, f"{sources[0]}/geom_plain", None, offset=4.0)
 
         builders = _build_sources(stage, sources)
 
-        assert list(_collision_shapes(builders[sources[0]]).values()) == [GeoType.SPHERE]
+        assert _collision_shapes(builders[sources[0]]) == {
+            f"{sources[0]}/geom": GeoType.SPHERE,
+            f"{sources[0]}/geom_plain": GeoType.MESH,
+        }
         assert list(_collision_shapes(builders[sources[1]]).values()) == [GeoType.MESH]
 
     @pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
@@ -270,3 +266,30 @@ class TestClonerCollisionApproximation:
         assert flags_by_label[f"{_SOURCE}/StaticPrimitive/geometry"] & ShapeFlags.VISIBLE
         assert not flags_by_label[f"{_SOURCE}/StaticAuthored/collider"] & ShapeFlags.VISIBLE
         assert flags_by_label[f"{_SOURCE}/MeshOnly/geom"] & ShapeFlags.VISIBLE
+
+
+@pytest.mark.parametrize(
+    ("load_visual_shapes", "dynamic"),
+    [(True, True), (False, True), (True, False)],
+    ids=["visuals", "no_visuals", "static"],
+)
+def test_visual_shapes_hide_only_their_own_colliders(load_visual_shapes, dynamic):
+    """Nested colliders stay hidden beside their visuals, including disabled rigid bodies."""
+    stage = Usd.Stage.CreateInMemory()
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
+    root = UsdGeom.Xform.Define(stage, _SOURCE)
+    UsdPhysics.RigidBodyAPI.Apply(root.GetPrim()).CreateRigidBodyEnabledAttr(dynamic)
+    collider = UsdGeom.Cube.Define(stage, _SOURCE + "/Collisions/collision")
+    UsdPhysics.CollisionAPI.Apply(collider.GetPrim())
+    UsdGeom.Cube.Define(stage, _SOURCE + "/Visuals/visual")
+
+    builder = build_source_builders(stage, [_SOURCE], newton.ModelBuilder, [], load_visual_shapes=load_visual_shapes)[
+        _SOURCE
+    ]
+    flags = dict(zip(builder.shape_label, builder.shape_flags, strict=True))
+    assert len(flags) == 1 + load_visual_shapes
+    assert flags[_SOURCE + "/Collisions/collision"] & ShapeFlags.COLLIDE_SHAPES
+    assert bool(flags[_SOURCE + "/Collisions/collision"] & ShapeFlags.VISIBLE) is not load_visual_shapes
+    if load_visual_shapes:
+        assert flags[_SOURCE + "/Visuals/visual"] & ShapeFlags.VISIBLE

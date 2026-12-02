@@ -5,7 +5,7 @@
 
 # pyright: reportPrivateUsage=none
 
-"""Tests for TeleopMessageProcessor, _classify_command, _extract_command,
+"""Tests for TeleopMessageProcessor, _classify_command, the JSON payload format,
 and poll_control_events.
 
 These tests exercise pure logic (no Omniverse/Isaac Sim stack required).
@@ -18,89 +18,70 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import sys
-from types import ModuleType, SimpleNamespace
+from enum import Enum
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-
-# ---------------------------------------------------------------------------
-# Stub out isaacteleop modules before any isaaclab_teleop imports so the
-# tests can run in a plain Python environment without Omniverse.
-# ---------------------------------------------------------------------------
-
-_MODULES_TO_STUB = [
-    "isaacteleop",
-    "isaacteleop.deviceio",
-    "isaacteleop.deviceio_trackers",
-    "isaacteleop.retargeting_engine",
-    "isaacteleop.retargeting_engine.deviceio_source_nodes",
-    "isaacteleop.retargeting_engine.deviceio_source_nodes.deviceio_tensor_types",
-    "isaacteleop.retargeting_engine.interface",
-    "isaacteleop.retargeting_engine.interface.retargeter_core_types",
-    "isaacteleop.retargeting_engine.interface.tensor_group_type",
-    "isaacteleop.retargeting_engine_ui",
-    "isaacteleop.schema",
-    "isaacteleop.teleop_session_manager",
-    "isaacteleop.teleop_session_manager.teleop_state_manager_retargeter",
-    "isaacteleop.teleop_session_manager.teleop_state_manager_types",
-]
-
-_stubs: dict[str, ModuleType | MagicMock] = {}
+from teleop_stubs import ModuleSandbox
 
 
-def _install_stubs():
-    for name in _MODULES_TO_STUB:
-        if name not in sys.modules:
-            _stubs[name] = MagicMock()
-            sys.modules[name] = _stubs[name]
-
-    from enum import Enum
-
-    class ExecutionState(str, Enum):
-        UNKNOWN = "unknown"
-        STOPPED = "stopped"
-        PAUSED = "paused"
-        RUNNING = "running"
-
-    @dataclasses.dataclass
-    class ExecutionEvents:
-        reset: bool = False
-        execution_state: ExecutionState = ExecutionState.UNKNOWN
-
-    ee_mod = sys.modules["isaacteleop.retargeting_engine.interface.execution_events"] = ModuleType(
-        "isaacteleop.retargeting_engine.interface.execution_events"
-    )
-    ee_mod.ExecutionState = ExecutionState  # type: ignore[attr-defined]
-    ee_mod.ExecutionEvents = ExecutionEvents  # type: ignore[attr-defined]
-
-    iface = sys.modules["isaacteleop.retargeting_engine.interface"]
-    iface.ExecutionState = ExecutionState  # type: ignore[attr-defined]
-    iface.ExecutionEvents = ExecutionEvents  # type: ignore[attr-defined]
-    iface.RetargeterIOType = dict  # type: ignore[attr-defined]
-
-    class FakeBaseRetargeter:
-        def __init__(self, name: str) -> None:
-            self.name = name
-
-    iface.BaseRetargeter = FakeBaseRetargeter  # type: ignore[attr-defined]
-
-    tsm_types = sys.modules["isaacteleop.teleop_session_manager.teleop_state_manager_types"]
-    tsm_types.bool_signal = MagicMock  # type: ignore[attr-defined]
-
-    dt_mod = sys.modules["isaacteleop.retargeting_engine.deviceio_source_nodes.deviceio_tensor_types"]
-    dt_mod.MessageChannelMessagesTrackedGroup = MagicMock  # type: ignore[attr-defined]
+class ExecutionState(str, Enum):
+    UNKNOWN = "unknown"
+    STOPPED = "stopped"
+    PAUSED = "paused"
+    RUNNING = "running"
 
 
-_install_stubs()
+@dataclasses.dataclass
+class ExecutionEvents:
+    reset: bool = False
+    execution_state: ExecutionState = ExecutionState.UNKNOWN
 
-from isaaclab_teleop.control_events import ControlEvents, poll_control_events  # noqa: E402
-from isaaclab_teleop.session_lifecycle import TeleopSessionLifecycle  # noqa: E402
-from isaaclab_teleop.teleop_message_processor import (  # noqa: E402
-    TeleopMessageProcessor,
-    _classify_command,
-    _extract_command,
+
+class FakeBaseRetargeter:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+
+# The processor and lifecycle import Isaac Teleop; the sandbox stubs it for this module only.
+_sandbox = ModuleSandbox(
+    [
+        "isaacteleop",
+        "isaacteleop.deviceio",
+        "isaacteleop.deviceio_trackers",
+        "isaacteleop.retargeting_engine",
+        "isaacteleop.retargeting_engine.deviceio_source_nodes",
+        "isaacteleop.retargeting_engine.deviceio_source_nodes.deviceio_tensor_types",
+        "isaacteleop.retargeting_engine.interface",
+        "isaacteleop.retargeting_engine.interface.execution_events",
+        "isaacteleop.retargeting_engine.interface.retargeter_core_types",
+        "isaacteleop.retargeting_engine.interface.tensor_group_type",
+        "isaacteleop.retargeting_engine_ui",
+        "isaacteleop.schema",
+        "isaacteleop.teleop_session_manager",
+        "isaacteleop.teleop_session_manager.teleop_state_manager_retargeter",
+        "isaacteleop.teleop_session_manager.teleop_state_manager_types",
+    ]
 )
+for _module in (
+    "isaacteleop.retargeting_engine.interface",
+    "isaacteleop.retargeting_engine.interface.execution_events",
+):
+    _sandbox.stubs[_module].ExecutionState = ExecutionState
+    _sandbox.stubs[_module].ExecutionEvents = ExecutionEvents
+_sandbox.stubs["isaacteleop.retargeting_engine.interface"].RetargeterIOType = dict
+_sandbox.stubs["isaacteleop.retargeting_engine.interface"].BaseRetargeter = FakeBaseRetargeter
+_sandbox.stubs["isaacteleop.teleop_session_manager.teleop_state_manager_types"].bool_signal = MagicMock
+_sandbox.stubs[
+    "isaacteleop.retargeting_engine.deviceio_source_nodes.deviceio_tensor_types"
+].MessageChannelMessagesTrackedGroup = MagicMock
+with _sandbox.active():
+    from isaaclab_teleop.control_events import ControlEvents, poll_control_events
+    from isaaclab_teleop.session_lifecycle import TeleopSessionLifecycle
+    from isaaclab_teleop.teleop_message_processor import TeleopMessageProcessor, _classify_command
+
+_module_sandbox = _sandbox.autouse_fixture()
 
 # ---------------------------------------------------------------------------
 # Test doubles for MessageChannelMessagesTrackedT
@@ -369,15 +350,11 @@ class TestResetPauseSemantics:
 
 
 class TestWordBoundaryMatching:
-    def test_start_word(self):
+    @pytest.mark.parametrize(("payload", "output"), [(b"teleop start", "run_toggle"), (b"teleop reset", "reset")])
+    def test_start_word(self, payload, output):
         proc = TeleopMessageProcessor(name="test")
-        result = _step(proc, _tracked(b"teleop start"))
-        assert result["run_toggle"] is True
-
-    def test_reset_word(self):
-        proc = TeleopMessageProcessor(name="test")
-        result = _step(proc, _tracked(b"teleop reset"))
-        assert result["reset"] is True
+        result = _step(proc, _tracked(payload))
+        assert result[output] is True
 
 
 class TestAmbiguousPayloads:
@@ -412,18 +389,13 @@ class TestMultipleMessagesInBatch:
 
 
 class TestMalformedPayloads:
-    def test_invalid_utf8(self):
+    @pytest.mark.parametrize(
+        "payload", [b"\xff\xfe", None, b"hello world"], ids=["invalid_utf8", "none", "unrecognized"]
+    )
+    def test_invalid_utf8(self, payload):
         proc = TeleopMessageProcessor(name="test")
-        result = _step(proc, _tracked(b"\xff\xfe"))
-        assert result["run_toggle"] is False
-        assert result["kill"] is False
-        assert result["reset"] is False
-
-    def test_none_payload(self):
-        proc = TeleopMessageProcessor(name="test")
-        tracked = _FakeTracked(data=[_FakePayload(payload=None)])  # type: ignore[arg-type]
-        result = _step(proc, tracked)
-        assert result["run_toggle"] is False
+        result = _step(proc, _FakeTracked(data=[_FakePayload(payload)]))  # type: ignore[arg-type]
+        assert result == {"run_toggle": False, "kill": False, "reset": False}
 
 
 # ===========================================================================
@@ -450,10 +422,19 @@ class TestJsonFormat:
         assert result["run_toggle"] is True
         assert proc._shadow_state == "paused"
 
-    def test_json_wrong_type_ignored(self):
-        payload = json.dumps({"type": "other_event", "message": {"command": "start"}}).encode("utf-8")
+    @pytest.mark.parametrize(
+        "message",
+        [
+            {"type": "other_event", "message": {"command": "start"}},
+            {"type": "teleop_command", "start": True},  # no message key
+            ["start"],  # valid JSON that is not an object
+            "start",
+        ],
+        ids=["wrong_type", "no_message_key", "array", "bare_string"],
+    )
+    def test_json_wrong_type_ignored(self, message):
         proc = TeleopMessageProcessor(name="test")
-        result = _step(proc, _tracked(payload))
+        result = _step(proc, _tracked(json.dumps(message).encode("utf-8")))
         assert result["run_toggle"] is False
 
     def test_json_message_as_string(self):
@@ -461,22 +442,6 @@ class TestJsonFormat:
         proc = TeleopMessageProcessor(name="test")
         result = _step(proc, _tracked(payload))
         assert result["run_toggle"] is True
-
-
-# ===========================================================================
-# _extract_command unit tests
-# ===========================================================================
-
-
-class TestExtractCommand:
-    def test_json_no_message_key(self):
-        text = json.dumps({"type": "teleop_command"})
-        assert _extract_command(text) is None
-
-    def test_json_non_dict_value_returns_none(self):
-        assert _extract_command("42") is None
-        assert _extract_command("[1, 2, 3]") is None
-        assert _extract_command("true") is None
 
 
 # ===========================================================================
@@ -492,9 +457,6 @@ class TestClassifyCommand:
 
     def test_stop_beats_start(self):
         assert _classify_command("stop and start") == "stop"
-
-    def test_unrecognized_text(self):
-        assert _classify_command("hello world") is None
 
     def test_case_insensitive(self):
         assert _classify_command("START") == "start"
@@ -513,27 +475,14 @@ class TestPollControlEvents:
         assert result.is_active is None
         assert result.should_reset is False
 
-    def test_device_with_control_events(self):
-        class FakeDevice:
-            @property
-            def last_control_events(self):
-                return ControlEvents(is_active=True, should_reset=True)
-
-        result = poll_control_events(FakeDevice())
-        assert result.is_active is True
-        assert result.should_reset is True
-
-    def test_duck_typed_snapshot(self):
-        class FakeSnapshot:
-            is_active = False
-            should_reset = True
-
-        class FakeDevice:
-            @property
-            def last_control_events(self):
-                return FakeSnapshot()
-
-        result = poll_control_events(FakeDevice())
+    @pytest.mark.parametrize(
+        "snapshot",
+        [ControlEvents(is_active=False, should_reset=True), SimpleNamespace(is_active=False, should_reset=True)],
+        ids=["control_events", "duck_typed"],
+    )
+    def test_device_with_control_events(self, snapshot):
+        device = SimpleNamespace(last_control_events=snapshot)
+        result = poll_control_events(device)
         assert result.is_active is False
         assert result.should_reset is True
 

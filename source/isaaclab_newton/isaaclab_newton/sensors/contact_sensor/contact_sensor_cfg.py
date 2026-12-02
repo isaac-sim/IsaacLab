@@ -26,11 +26,6 @@ class ContactSensorCfg(BaseContactSensorCfg):
 
     class_type: type["ContactSensor"] | str = "{DIR}.contact_sensor:ContactSensor"
 
-    @property
-    def sensor_body_prim_expr(self) -> str:
-        """Read-only alias for :attr:`prim_path`."""
-        return self.prim_path
-
     def __post_init__(self):
         if self.track_contact_points and not (self.filter_prim_paths_expr or self.filter_shape_prim_expr):
             warnings.warn(

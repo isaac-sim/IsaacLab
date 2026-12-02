@@ -38,7 +38,7 @@ PARENT_POS = (0.0, 0.0, 1.0)
 
 
 @pytest.fixture(autouse=True)
-def test_setup_teardown():
+def _setup_teardown():
     sim_utils.create_new_stage()
     yield
     sim_utils.clear_stage()
@@ -510,10 +510,12 @@ def test_multi_view_writer_isolation(device):
 
 
 # ------------------------------------------------------------------
-# Multi-GPU tests (cuda:1) -- skipped automatically on single-GPU workstations
+# Multi-GPU tests (cuda:1) -- skipped automatically on single-GPU workstations; nightly on multi-GPU runners.
+# ``test_fabric_set_world_does_not_write_back_to_usd`` covers cuda:1 through ``test_devices()``.
 # ------------------------------------------------------------------
 
 
+@pytest.mark.nightly
 @pytest.mark.parametrize("device", test_devices(DeviceScope.NON_DEFAULT_CUDA))
 def test_fabric_cuda1_world_pose_roundtrip(device, view_factory):
     """set_world_poses -> get_world_poses roundtrip works on cuda:1.
@@ -535,35 +537,7 @@ def test_fabric_cuda1_world_pose_roundtrip(device, view_factory):
     assert torch.allclose(pos_torch, expected, atol=1e-7), f"Roundtrip failed on {device}: {pos_torch}"
 
 
-@pytest.mark.parametrize("device", test_devices(DeviceScope.NON_DEFAULT_CUDA))
-def test_fabric_cuda1_no_usd_writeback(device, view_factory):
-    """set_world_poses on cuda:1 does not write back to USD.
-
-    Mirrors test_fabric_set_world_does_not_write_back_to_usd for the cuda:1
-    device to confirm the no-writeback invariant holds across GPU indices.
-    """
-    bundle = view_factory(1, device)
-    view = bundle.view
-
-    stage = sim_utils.get_current_stage()
-    prim = stage.GetPrimAtPath(view.prim_paths[0])
-    xform_cache = UsdGeom.XformCache()
-    t_before = xform_cache.GetLocalToWorldTransform(prim).ExtractTranslation()
-    orig_usd_pos = torch.tensor([float(t_before[0]), float(t_before[1]), float(t_before[2])])
-
-    new_pos = wp.zeros((1, 3), dtype=wp.float32, device=device)
-    wp.launch(kernel=_fill_position, dim=1, inputs=[new_pos, 99.0, 99.0, 99.0], device=device)
-    with view.xform_world_space_writer() as w:
-        w.set_poses(positions=new_pos)
-
-    # USD must not have moved at all -- equality, not approximate.
-    t_after = UsdGeom.XformCache().GetLocalToWorldTransform(prim).ExtractTranslation()
-    usd_pos_after = torch.tensor([float(t_after[0]), float(t_after[1]), float(t_after[2])])
-    assert torch.allclose(usd_pos_after, orig_usd_pos, atol=0.0), (
-        f"USD wrote back on {device}: expected {orig_usd_pos}, got {usd_pos_after}"
-    )
-
-
+@pytest.mark.nightly
 @pytest.mark.parametrize("device", test_devices(DeviceScope.NON_DEFAULT_CUDA))
 def test_fabric_cuda1_scales_roundtrip(device, view_factory):
     """World-space scale writes roundtrip via ``worldMatrix`` on ``cuda:1``.

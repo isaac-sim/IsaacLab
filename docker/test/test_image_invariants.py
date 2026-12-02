@@ -90,3 +90,9 @@ def test_kit_prebundle_loads_the_environments_torch():
         "assert Path(torch.__file__).resolve().is_relative_to(Path(os.environ['VIRTUAL_ENV']))\n"
         "PY"
     )
+
+
+def test_carb_env_shim_is_preloaded():
+    """Isaac Sim images preload the Carbonite env shim so containers honour carb env overrides."""
+    preloads = _in_image("cat /etc/ld.so.preload")
+    assert "libcarb.env.shim.so" in preloads, "carb env shim missing from /etc/ld.so.preload:\n" + preloads

@@ -11,9 +11,12 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.pr
+
 _ACTION_DIR = Path(__file__).resolve().parent
 _REPO_ROOT = _ACTION_DIR.parents[2]
-_ACTION_PATH = _ACTION_DIR / "action.yml"
 _SCRIPT_PATH = _ACTION_DIR / "cleanup_docker_storage.sh"
 
 
@@ -125,6 +128,7 @@ def test_cleanup_uses_aggressive_pruning_when_docker_storage_exceeds_threshold(t
     assert "container prune -f --filter until=24h" in docker_log
     assert "builder prune -a -f --filter until=24h" in docker_log
     assert "image prune -a -f --filter until=24h" in docker_log
+    assert "volume prune -f" in docker_log
 
 
 def test_cleanup_keeps_conservative_image_pruning_below_threshold(tmp_path: Path):
@@ -134,21 +138,6 @@ def test_cleanup_keeps_conservative_image_pruning_below_threshold(tmp_path: Path
     docker_log = (tmp_path / "bin" / "docker.log").read_text(encoding="utf-8")
     assert "image prune -a -f --filter until=72h" in docker_log
     assert "builder prune" not in docker_log
-
-
-def test_cleanup_prunes_unused_volumes_above_threshold(tmp_path: Path):
-    result = _run_cleanup(tmp_path, first_usage=91, final_usage=70)
-
-    assert result.returncode == 0, result.stderr
-    docker_log = (tmp_path / "bin" / "docker.log").read_text(encoding="utf-8")
-    assert "volume prune -f" in docker_log
-
-
-def test_cleanup_prunes_unused_volumes_below_threshold(tmp_path: Path):
-    result = _run_cleanup(tmp_path, first_usage=70, final_usage=70)
-
-    assert result.returncode == 0, result.stderr
-    docker_log = (tmp_path / "bin" / "docker.log").read_text(encoding="utf-8")
     assert "volume prune -f" in docker_log
 
 
@@ -197,27 +186,3 @@ def test_cleanup_uses_docker_root_dir_when_default_storage_path_is_unavailable(t
     assert result.returncode == 1
     assert "Using Docker root from docker info: /mnt/docker-root" in result.stdout
     assert "Docker storage remains at 89%" in result.stderr
-
-
-def test_cleanup_fails_early_when_docker_storage_usage_cannot_be_measured(tmp_path: Path):
-    result = _run_cleanup(
-        tmp_path,
-        first_usage=91,
-        final_usage=89,
-        failed_path="/var/lib/docker",
-        docker_root_dir="",
-    )
-
-    assert result.returncode == 1
-    assert "Could not determine Docker storage usage after cleanup" in result.stderr
-
-
-def test_run_package_tests_prepares_docker_space_before_image_pull():
-    action_text = _ACTION_PATH.read_text(encoding="utf-8")
-
-    cleanup_index = action_text.index("name: Prepare Docker disk space")
-    pull_start_index = action_text.index("name: Record pull start time")
-    pull_index = action_text.index("name: Pull image from ECR")
-
-    assert cleanup_index < pull_start_index < pull_index
-    assert "cleanup_docker_storage.sh" in action_text

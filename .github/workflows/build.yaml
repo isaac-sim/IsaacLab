@@ -3,12 +3,20 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+# The Docker test tiers, each split into shards of about two minutes (see the config job and tools/_selection.py):
+#   pull_request   PR tier: every test not marked ``postmerge``, ``nightly`` or ``pr`` (``pr`` runs in pr-gate.yaml).
+#   merge_group    PR tier again, on the merged result; "Full Suite Gate" is the check a merge queue requires.
+#   push           post-merge tier (``postmerge``): full sweeps and heavy renderers, after every merge.
+#   schedule       nightly tier (``nightly``): heavy matrices, goldens, training, and every benchmark.
 # Any label starts a run because GitHub cannot filter label names at trigger time.
 # Unactivated updates fail on a CPU runner because skipped required jobs count as successful.
 
 name: Docker + Tests
 
 on:
+  merge_group:
+  schedule:
+    - cron: '0 7 * * *'
   push:
     branches:
       - main
@@ -35,7 +43,8 @@ on:
         default: 'isaac-lab-ci'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Scheduled (nightly) runs get their own group so a push to main cannot replace a pending nightly.
+  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && 'nightly' || github.event.pull_request.number || github.ref }}
   # Push and workflow_dispatch events carry no label, so this stays false for them and
   # preserves the post-merge runs that ``github.event_name == 'pull_request'`` used to protect.
   cancel-in-progress: ${{ github.event.action == 'synchronize' || github.event.label.name == 'ci:run-docker' || github.event.label.name == 'ci:run-ovstage' }}
@@ -121,12 +130,32 @@ jobs:
       isaaclab_image_name: ${{ steps.load.outputs.isaaclab_image_name }}
       ovphysx_wheelhouse_image: ${{ steps.load.outputs.ovphysx_wheelhouse_image }}
       ci_image_tag: ${{ steps.image_tag.outputs.ci_image_tag }}
-      base_isaacsim_image_name: ${{ steps.base_load.outputs.name }}
-      base_isaacsim_image_tag: ${{ steps.base_load.outputs.version }}
-      base_image_config_outcome: ${{ steps.base_load.outcome }}
-      paired_base_commit: ${{ steps.perf_pair.outputs.base_commit }}
-      paired_base_error: ${{ steps.perf_pair.outputs.reason }}
+      # Tier for every test job (markers as in TIER_MARKERS, tools/_selection.py): the nightly schedule runs the
+      # nightly tier, a push to a protected branch the post-merge tier, pull requests and the merge queue the PR tier.
+      tier: ${{ steps.tier.outputs.tier }}
+      test_marker: ${{ steps.tier.outputs.marker }}
+      shards: ${{ steps.tier.outputs.shards }}
+      shard_count: ${{ steps.tier.outputs.shard_count }}
     steps:
+    # Shard counts keep each tier's shards at about two minutes of tests; re-derive them when
+    # tools/test_durations.json changes (the shard plan prints each shard's expected time).
+    - id: tier
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+      run: |
+        set -euo pipefail
+        case "$EVENT_NAME" in
+          schedule) tier=nightly; marker="nightly"; count=8 ;;
+          push) tier=postmerge; marker="postmerge and not nightly"; count=5 ;;
+          *) tier=pr; marker="not nightly and not postmerge and not pr"; count=10 ;;
+        esac
+        shards="$(jq -cn --argjson n "$count" '[range($n) | {index: ., label: "\(. + 1)/\($n)"}]')"
+        {
+          echo "tier=$tier"
+          echo "marker=$marker"
+          echo "shard_count=$count"
+          echo "shards=$shards"
+        } >> "$GITHUB_OUTPUT"
     - uses: actions/checkout@v6
       with:
         ref: ${{ inputs.config_ref }}
@@ -178,69 +207,6 @@ jobs:
         echo "ci_image_tag=$ci_image_tag" >> "$GITHUB_OUTPUT"
         echo "CI image tag: $ci_image_tag"
 
-    - name: Resolve the base parent of the tested PR merge
-      id: perf_pair
-      if: github.event_name == 'pull_request'
-      continue-on-error: true
-      run: python3 -m tools.performance_regression.pr_comparison resolve --checkout-root "$GITHUB_WORKSPACE"
-
-    - name: Check out the PR base image configuration
-      id: base_config_checkout
-      if: github.event_name == 'pull_request' && steps.perf_pair.outcome == 'success'
-      continue-on-error: true
-      uses: actions/checkout@v6
-      with:
-        ref: ${{ steps.perf_pair.outputs.base_commit }}
-        fetch-depth: 1
-        sparse-checkout: .github/workflows/config.yaml
-        sparse-checkout-cone-mode: false
-    - name: Read the PR base image configuration
-      id: base_load
-      if: github.event_name == 'pull_request' && steps.base_config_checkout.outcome == 'success'
-      continue-on-error: true
-      run: |
-        set -euo pipefail
-        name=$(yq -er .isaacsim_image_name .github/workflows/config.yaml)
-        version=$(yq -er .isaacsim_image_tag .github/workflows/config.yaml)
-        echo "name=$name" >> "$GITHUB_OUTPUT"
-        echo "version=$version" >> "$GITHUB_OUTPUT"
-
-  performance-regression-route:
-    name: Check for a reusable performance baseline
-    needs: [changes, config]
-    if: >-
-      github.event_name == 'pull_request' && github.run_attempt == '1' &&
-      needs.changes.outputs.activated == 'true' && needs.changes.outputs.should_run == 'true' &&
-      needs.config.outputs.paired_base_commit != '' && needs.config.outputs.base_image_config_outcome == 'success'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-    outputs:
-      parallel_base: ${{ steps.route.outputs.result }}
-    steps:
-    - id: route
-      uses: actions/github-script@v9
-      continue-on-error: true
-      env:
-        BASE_COMMIT: ${{ needs.config.outputs.paired_base_commit }}
-      with:
-        script: |
-          const query = {...context.repo, per_page: 100, request: {timeout: 60000}};
-          const pr = context.payload.pull_request;
-          const {data: runs} = await github.rest.actions.listWorkflowRuns({
-            ...query, workflow_id: 'build.yaml', branch: pr.head.ref, event: 'pull_request',
-          });
-          // An incomplete listing leaves the reuse decision to the PR runner.
-          if (runs.workflow_runs.length !== runs.total_count) return false;
-          const attempts = Math.max(1, ...runs.workflow_runs.map(run => run.run_attempt));
-          if (!Number.isSafeInteger(attempts)) return false;
-          for (let attempt = 1; attempt <= attempts; attempt++) {
-            const name = `performance-pr-baseline-${pr.number}-${process.env.BASE_COMMIT}-${attempt}`;
-            const {data} = await github.rest.actions.listArtifactsForRepo({...query, name});
-            if (data.artifacts.length !== data.total_count || data.artifacts.some(a => !a.expired)) return false;
-          }
-          return true;
-
   test-dockerfile-contract:
     name: dockerfile-contract
     runs-on: ubuntu-latest
@@ -262,7 +228,8 @@ jobs:
           --python "${contract_env}/bin/python" docker/test/requirements.txt
         uv pip check --python "${contract_env}/bin/python"
         "${contract_env}/bin/python" -m pytest -q \
-          docker/test/test_dockerfile_nonroot.py docker/test/test_security_dependencies.py
+          docker/test/test_dockerfile_nonroot.py docker/test/test_security_dependencies.py \
+          docker/test/test_container_profiles.py docker/test/test_carb_env_shim.py docker/test/test_run_install_ci.py
 
   build:
     name: Build Base Docker Image
@@ -297,6 +264,8 @@ jobs:
         dockerfile-path: docker/Dockerfile.base
         cache-tag: cache-base
         verify-test-path: docker/test/test_image_invariants.py
+        # Build-only job: test jobs pull the image themselves.
+        pull-on-exact-hit: 'false'
 
   build-curobo:
     name: Build cuRobo Docker Image
@@ -321,173 +290,104 @@ jobs:
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         dockerfile-path: docker/Dockerfile.curobo
         cache-tag: cache-curobo
+        # Build-only job: test jobs pull the image themselves.
+        pull-on-exact-hit: 'false'
 
-  test-isaaclab-tasks:
-    name: isaaclab_tasks [1/3]
+  # The general suite: every file no dedicated job below owns, in duration-balanced shards of the event's tier
+  # (``config.outputs.test_marker``). ``tools/_selection.py`` plans the shards from ``tools/test_durations.json``,
+  # splitting long files into chunks of their tests, so each shard takes about the same couple of minutes.
+  # The tier and shard count come from the config job; the union of every package's extra dependencies is installed.
+  test-shards:
+    name: tests ${{ needs.config.outputs.tier }} [${{ matrix.shard.label }}]
     runs-on: [self-hosted, gpu]
-    timeout-minutes: 180
-    continue-on-error: true
+    timeout-minutes: 60
     needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
+    if: needs.build.result == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.config.outputs.shards) }}
+    env:
+      USE_OVPHYSX_WHEELHOUSE: ${{ needs.config.outputs.ovphysx_wheelhouse_image != '' && ((github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch)) }}
     steps:
     - uses: actions/checkout@v6
       with:
         fetch-depth: 1
         lfs: true
+    - name: Resolve OV runtime pins from pyproject
+      uses: ./.github/actions/resolve-ov-pins
+      id: ov_pins
     - uses: ./.github/actions/run-package-tests
       with:
+        ci-marker: ${{ needs.config.outputs.test_marker }}
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        filter-pattern: "isaaclab_tasks"
-        exclude-pattern: "test_rendering_,test_video_recording.py"
-        shard-index: "0"
-        shard-count: "3"
+        # Owned by the rendering-correctness and record-video jobs below.
+        exclude-pattern: "test_rendering_kit.py,test_rendering_kitless_,test_golden_image.py,test_video_recording.py"
+        # The standalone-demos jobs own the script launches; the rest of that file runs here.
+        test-k-expr: "not test_standalone_script_runs_cleanly"
+        extra-pip-packages: >-
+          leapp==0.8.1 torchrl>=0.13
+          ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && steps.ov_pins.outputs.ovrtx || format('{0} {1}', steps.ov_pins.outputs.ovrtx, steps.ov_pins.outputs.ovphysx) }}
+        wheelhouse-image: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && needs.config.outputs.ovphysx_wheelhouse_image || '' }}
+        wheelhouse-packages: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && 'ovphysx' || '' }}
+        shard-index: ${{ matrix.shard.index }}
+        shard-count: ${{ needs.config.outputs.shard_count }}
         warp-cache: restore
         ovrtx-shader-cache: restore
         test-jobs: "4"
-        container-name: isaac-lab-tasks-1-test
+        container-name: isaac-lab-tests-${{ matrix.shard.index }}
 
-  test-isaaclab-tasks-2:
-    name: isaaclab_tasks [2/3]
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 180
-    continue-on-error: true
-    needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
+    # Reuse the image already pulled for tests to avoid another runner.
+    - name: Verify Base runtime user is non-root
+      if: matrix.shard.index == 0
+      shell: bash
+      run: |
+        set -euo pipefail
+        runtime_identity="$(docker run --rm --entrypoint bash "${{ needs.config.outputs.ci_image_tag }}" \
+          -lc 'printf "%s %s %s\n" "$(id -u)" "$(id -g)" "$(id -un 2>/dev/null || true)"')"
+        read -r runtime_uid runtime_gid runtime_user <<< "${runtime_identity}"
+        echo "Base runtime identity: uid=${runtime_uid} gid=${runtime_gid} user=${runtime_user}"
+        if [ "${runtime_uid}" = "0" ]; then
+          echo "::error::Base Docker image must not run as root by default."
+          exit 1
+        fi
+
+  # The main/develop rulesets still require the check names of the per-package jobs the shards replaced. Each name
+  # reports the shards' combined result. Delete this job once the rulesets require "Full Suite Gate" instead.
+  required-check-names:
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    needs: [test-shards, test-contrib-environments]
+    if: always()
+    strategy:
+      matrix:
+        check:
+          - isaaclab (core) [1/3]
+          - isaaclab (core) [2/3]
+          - isaaclab (core) [3/3]
+          - isaaclab_tasks [1/3]
+          - isaaclab_tasks [2/3]
+          - isaaclab_tasks [3/3]
+          - isaaclab_assets
+          - isaaclab_contrib
+          - isaaclab_experimental
+          - isaaclab_mimic
+          - isaaclab_newton
+          - isaaclab_ov
+          - isaaclab_physx
+          - isaaclab_rl
+          - isaaclab_teleop
+          - isaaclab_visualizers
+          - test-contrib-environments
     steps:
-    - uses: actions/checkout@v6
-      with:
-        fetch-depth: 1
-        lfs: true
-    - uses: ./.github/actions/run-package-tests
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        filter-pattern: "isaaclab_tasks"
-        exclude-pattern: "test_rendering_,test_video_recording.py"
-        shard-index: "1"
-        shard-count: "3"
-        warp-cache: restore
-        ovrtx-shader-cache: restore
-        test-jobs: "4"
-        container-name: isaac-lab-tasks-2-test
+    - name: Check the shards' result
+      env:
+        RESULT: ${{ matrix.check == 'test-contrib-environments' && needs.test-contrib-environments.result || needs.test-shards.result }}
+      # Skipped means the run did not select these tests (e.g. a docs-only change); an unactivated PR fails in "build".
+      run: test "$RESULT" = success || test "$RESULT" = skipped
 
-  test-isaaclab-tasks-3:
-    name: isaaclab_tasks [3/3]
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 180
-    continue-on-error: true
-    needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
-    steps:
-    - uses: actions/checkout@v6
-      with:
-        fetch-depth: 1
-        lfs: true
-    - uses: ./.github/actions/run-package-tests
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        filter-pattern: "isaaclab_tasks"
-        exclude-pattern: "test_rendering_,test_video_recording.py"
-        shard-index: "2"
-        shard-count: "3"
-        warp-cache: restore
-        ovrtx-shader-cache: restore
-        test-jobs: "4"
-        container-name: isaac-lab-tasks-3-test
-
-  test-isaaclab-core:
-    name: isaaclab (core) [1/3]
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 180
-    needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
-    steps:
-    - uses: actions/checkout@v6
-      with:
-        fetch-depth: 1
-        lfs: true
-    - uses: ./.github/actions/run-package-tests
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        filter-pattern: "not isaaclab_"
-        extra-uv-packages: "opencv-python-headless==4.13.0.90"
-        shard-index: "0"
-        shard-count: "3"
-        warp-cache: restore
-        ovrtx-shader-cache: restore
-        test-jobs: "4"
-        container-name: isaac-lab-core-1-test
-
-  test-isaaclab-core-2:
-    name: isaaclab (core) [2/3]
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 180
-    needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
-    steps:
-    - uses: actions/checkout@v6
-      with:
-        fetch-depth: 1
-        lfs: true
-    - uses: ./.github/actions/run-package-tests
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        filter-pattern: "not isaaclab_"
-        extra-uv-packages: "opencv-python-headless==4.13.0.90"
-        shard-index: "1"
-        shard-count: "3"
-        warp-cache: restore
-        ovrtx-shader-cache: restore
-        test-jobs: "4"
-        container-name: isaac-lab-core-2-test
-
-  test-isaaclab-core-3:
-    name: isaaclab (core) [3/3]
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 180
-    needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
-    steps:
-    - uses: actions/checkout@v6
-      with:
-        fetch-depth: 1
-        lfs: true
-    - uses: ./.github/actions/run-package-tests
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        filter-pattern: "not isaaclab_"
-        extra-uv-packages: "opencv-python-headless==4.13.0.90"
-        shard-index: "2"
-        shard-count: "3"
-        warp-cache: restore
-        ovrtx-shader-cache: restore
-        test-jobs: "4"
-        container-name: isaac-lab-core-3-test
-
-  # Separate jobs preserve required check names when skipped; a matrix leaves the names unexpanded.
   test-standalone-demos-kit:
     name: standalone demos (headless, Kit)
     runs-on: [self-hosted, gpu]
@@ -503,6 +403,7 @@ jobs:
         lfs: true
     - uses: ./.github/actions/run-package-tests
       with:
+        ci-marker: ${{ needs.config.outputs.test_marker }}
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
@@ -510,7 +411,7 @@ jobs:
         standalone-script-scope: "demos"
         standalone-script-visualizer: "default"
         standalone-script-runtime-group: kit
-        # Launch matrix only; the file's other tests already run in isaaclab (core) [1/3].
+        # Launch matrix only; the file's other tests run in the test-shards job.
         # Dedicated sensor tests cover raycasting; keep these example launches available for manual runs.
         test-k-expr: "test_standalone_script_runs_cleanly and not (multi_mesh_raycaster or newton_raycast or raycaster_sensor)"
         warp-cache: restore
@@ -539,6 +440,7 @@ jobs:
       id: ov_pins
     - uses: ./.github/actions/run-package-tests
       with:
+        ci-marker: ${{ needs.config.outputs.test_marker }}
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
@@ -555,227 +457,10 @@ jobs:
         container-name: isaac-lab-standalone-demos-non-kit-test
         omni-github-test-type: standalone-demo
 
-  # Share runner/image startup across the short package suites. Keep per-file
-  # process isolation and the same four-slot budget within each combined job.
-  # RL stays separate because it installs extra dependencies the other suites do not need.
-  test-isaaclab-rl:
-    name: isaaclab_rl
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 180
-    needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
-    steps:
-    - uses: actions/checkout@v6
-      with:
-        fetch-depth: 1
-        lfs: true
-    - uses: ./.github/actions/run-package-tests
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        filter-pattern: "isaaclab_rl"
-        extra-pip-packages: "leapp==0.8.1 torchrl>=0.13"
-        warp-cache: restore
-        test-jobs: "4"
-        container-name: isaac-lab-rl-test
-
-  test-isaaclab-visualizers:
-    name: isaaclab_visualizers
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 180
-    needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
-    steps:
-    - uses: actions/checkout@v6
-      with:
-        fetch-depth: 1
-        lfs: true
-    - uses: ./.github/actions/run-package-tests
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        filter-pattern: "isaaclab_visualizers,test_visualizers_kit.py,test_visualizers_rtx.py"
-        warp-cache: restore
-        ovrtx-shader-cache: restore
-        test-jobs: "4"
-        container-name: isaac-lab-visualizers-test
-
-  test-isaaclab-assets:
-    name: isaaclab_assets
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 180
-    needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
-    steps:
-    - uses: actions/checkout@v6
-      with:
-        fetch-depth: 1
-        lfs: true
-    - uses: ./.github/actions/run-package-tests
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        filter-pattern: "isaaclab_assets,isaaclab_contrib,isaaclab_teleop,isaaclab_mimic,isaaclab_experimental,isaaclab_fovi"
-        warp-cache: restore
-        ovrtx-shader-cache: restore
-        test-jobs: "4"
-        container-name: isaac-lab-assets-test
-
-  # Preserve the required package check names without provisioning GPU runners.
-  # A failed or cancelled combined suite must fail each dependent check too.
-  test-isaaclab-mimic:
-    name: isaaclab_mimic
-    runs-on: ubuntu-latest
-    needs: [test-isaaclab-assets]
-    if: always() && needs.test-isaaclab-assets.result != 'skipped'
-    steps:
-    - name: Check combined package tests
-      env:
-        RESULT: ${{ needs.test-isaaclab-assets.result }}
-      run: test "$RESULT" = success
-
-  test-isaaclab-experimental:
-    name: isaaclab_experimental
-    runs-on: ubuntu-latest
-    needs: [test-isaaclab-assets]
-    if: always() && needs.test-isaaclab-assets.result != 'skipped'
-    steps:
-    - name: Check combined package tests
-      env:
-        RESULT: ${{ needs.test-isaaclab-assets.result }}
-      run: test "$RESULT" = success
-
-  test-isaaclab-contrib:
-    name: isaaclab_contrib
-    runs-on: ubuntu-latest
-    needs: [test-isaaclab-assets]
-    if: always() && needs.test-isaaclab-assets.result != 'skipped'
-    steps:
-    - name: Check combined package tests
-      env:
-        RESULT: ${{ needs.test-isaaclab-assets.result }}
-      run: test "$RESULT" = success
-
-  test-isaaclab-teleop:
-    name: isaaclab_teleop
-    runs-on: ubuntu-latest
-    needs: [test-isaaclab-assets]
-    if: always() && needs.test-isaaclab-assets.result != 'skipped'
-    steps:
-    - name: Check combined package tests
-      env:
-        RESULT: ${{ needs.test-isaaclab-assets.result }}
-      run: test "$RESULT" = success
-
-  test-isaaclab-newton:
-    name: isaaclab_newton
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 180
-    needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
-    steps:
-    - uses: actions/checkout@v6
-      with:
-        fetch-depth: 1
-        lfs: true
-    - uses: ./.github/actions/run-package-tests
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        filter-pattern: "isaaclab_newton,isaaclab_neural,isaaclab_tasks/test/neural,scripts/neural"
-        warp-cache: restore
-        ovrtx-shader-cache: restore
-        test-jobs: "4"
-        container-name: isaac-lab-newton-test
-
-  test-isaaclab-isaacsim:
-    # The main/develop ruleset requires this check name, so it keeps the old package name.
-    name: isaaclab_physx
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 180
-    needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
-    steps:
-    - uses: actions/checkout@v6
-      with:
-        fetch-depth: 1
-        lfs: true
-    - uses: ./.github/actions/run-package-tests
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        filter-pattern: "isaaclab_isaacsim"
-        warp-cache: restore
-        ovrtx-shader-cache: restore
-        test-jobs: "4"
-        container-name: isaac-lab-physx-test
-
-  test-isaaclab-ov:
-    name: isaaclab_ov
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 180
-    needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
-    env:
-      USE_OVPHYSX_WHEELHOUSE: ${{ needs.config.outputs.ovphysx_wheelhouse_image != '' && ((github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch)) }}
-    steps:
-    - uses: actions/checkout@v6
-      with:
-        fetch-depth: 1
-        lfs: true
-    - name: Resolve OV runtime pins from pyproject
-      uses: ./.github/actions/resolve-ov-pins
-      id: ov_pins
-    - uses: ./.github/actions/run-package-tests
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        filter-pattern: "isaaclab_ov"
-        extra-pip-packages: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && steps.ov_pins.outputs.ovrtx || format('{0} {1}', steps.ov_pins.outputs.ovrtx, steps.ov_pins.outputs.ovphysx) }}
-        wheelhouse-image: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && needs.config.outputs.ovphysx_wheelhouse_image || '' }}
-        wheelhouse-packages: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && 'ovphysx' || '' }}
-        warp-cache: restore
-        ovrtx-shader-cache: restore
-        test-jobs: "4"
-        container-name: isaac-lab-ov-test
-
-    # Reuse the image already pulled for tests to avoid another runner.
-    - name: Verify Base runtime user is non-root
-      shell: bash
-      run: |
-        set -euo pipefail
-        runtime_identity="$(docker run --rm --entrypoint bash "${{ needs.config.outputs.ci_image_tag }}" \
-          -lc 'printf "%s %s %s\n" "$(id -u)" "$(id -g)" "$(id -un 2>/dev/null || true)"')"
-        read -r runtime_uid runtime_gid runtime_user <<< "${runtime_identity}"
-        echo "Base runtime identity: uid=${runtime_uid} gid=${runtime_gid} user=${runtime_user}"
-        if [ "${runtime_uid}" = "0" ]; then
-          echo "::error::Base Docker image must not run as root by default."
-          exit 1
-        fi
-
   test-curobo:
     name: test-curobo
     runs-on: [self-hosted, gpu]
     timeout-minutes: 120
-    continue-on-error: true
     needs: [build-curobo, config]
     if: >-
       github.event_name != 'push' &&
@@ -787,13 +472,14 @@ jobs:
         lfs: true
     - uses: ./.github/actions/run-package-tests
       with:
+        ci-marker: ${{ needs.config.outputs.test_marker }}
         image-tag: ${{ needs.config.outputs.ci_image_tag }}-curobo
         isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         dockerfile-path: docker/Dockerfile.curobo
         cache-tag: cache-curobo
-        # SkillGen's simulator-driven dataset test remains available for manual runs.
-        include-files: "test_curobo_planner_franka.py,test_curobo_planner_cube_stack.py,test_pink_ik.py"
+        # SkillGen's simulator-driven dataset test is marked nightly, so it runs only in the nightly schedule.
+        include-files: "test_curobo_planner_franka.py,test_curobo_planner_cube_stack.py,test_pink_ik.py,test_generate_dataset_skillgen.py"
         # The planner files finish alongside test_pink_ik.py (~7 min).
         test-jobs: "3"
         container-name: isaac-lab-curobo-test
@@ -814,13 +500,18 @@ jobs:
   # No contributed environment needs cuRobo, so this job uses the base image and
   # does not wait for the cuRobo image build.
   test-contrib-environments:
-    name: test-contrib-environments
+    name: test-contrib-environments [${{ matrix.shard.label }}]
     runs-on: [self-hosted, gpu]
-    timeout-minutes: 120
+    timeout-minutes: 60
     continue-on-error: true
     needs: [build, config]
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [{index: 0, label: "1/3"}, {index: 1, label: "2/3"}, {index: 2, label: "3/3"}]
+    # Every test in these files is marked nightly.
     if: >-
-      github.event_name != 'push' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.build.result == 'success'
     steps:
     - uses: actions/checkout@v6
@@ -829,6 +520,7 @@ jobs:
         lfs: true
     - uses: ./.github/actions/run-package-tests
       with:
+        ci-marker: nightly
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
@@ -836,13 +528,15 @@ jobs:
           test_contrib_environments_kitless.py,
           test_contrib_environments_kit.py,
           test_contrib_environments_kit_cameras.py
+        shard-index: ${{ matrix.shard.index }}
+        shard-count: "3"
         warp-cache: restore
         ovrtx-shader-cache: restore
         # Contributed camera tasks use both Kit RTX and standalone OVRTX.
         ovrtx-shader-cache-trees: both
         # Keep the shared GPU to one two-worker test file at a time.
         test-jobs: "2"
-        container-name: isaac-lab-contrib-environments-test
+        container-name: isaac-lab-contrib-environments-test-${{ matrix.shard.index }}
 
   test-record-video:
     name: "record-video"
@@ -850,8 +544,9 @@ jobs:
     timeout-minutes: 180
     continue-on-error: true
     needs: [build, config]
+    # Every test in these files is marked nightly.
     if: >-
-      github.event_name != 'push' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.build.result == 'success'
     steps:
     - uses: actions/checkout@v6
@@ -860,6 +555,7 @@ jobs:
         lfs: true
     - uses: ./.github/actions/run-package-tests
       with:
+        ci-marker: nightly
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
@@ -883,6 +579,9 @@ jobs:
         lfs: true
     - uses: ./.github/actions/run-package-tests
       with:
+        ci-marker: ${{ github.event_name != 'push' && needs.config.outputs.test_marker || '' }}
+        # These files have no nightly-tier tests, so the nightly schedule selects nothing here.
+        allow-empty-selection: ${{ github.event_name == 'schedule' }}
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
@@ -922,6 +621,9 @@ jobs:
       id: ov_pins
     - uses: ./.github/actions/run-package-tests
       with:
+        ci-marker: ${{ github.event_name != 'push' && needs.config.outputs.test_marker || '' }}
+        # These files have no nightly-tier tests, so the nightly schedule selects nothing here.
+        allow-empty-selection: ${{ github.event_name == 'schedule' }}
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
@@ -968,6 +670,9 @@ jobs:
       id: ov_pins
     - uses: ./.github/actions/run-package-tests
       with:
+        ci-marker: ${{ github.event_name != 'push' && needs.config.outputs.test_marker || '' }}
+        # These files have no nightly-tier tests, so the nightly schedule selects nothing here.
+        allow-empty-selection: ${{ github.event_name == 'schedule' }}
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
@@ -989,24 +694,17 @@ jobs:
         container-name: "isaac-lab-rendering-correctness-kitless-ovstage-test"
         omni-github-test-type: "rendering-correctness-kitless-ovstage"
 
+  # The benchmarks run nightly: each run is compared against the stored history, and its samples join it.
   performance-regression:
-    name: ${{ matrix.role == 'baseline' && 'performance-regression-baseline' || 'performance-regression-benchmarks' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        role: ${{ fromJSON(needs.performance-regression-route.outputs.parallel_base == 'true' && github.run_attempt == '1' && '["baseline","pr"]' || '["combined"]') }}
-    continue-on-error: ${{ matrix.role == 'baseline' }}
+    name: performance-regression-benchmarks
     runs-on: [self-hosted, gpu]
     timeout-minutes: 450
-    needs: [build, config, performance-regression-route]
+    needs: [build, config]
     env:
-      PERF_ROLE: ${{ matrix.role }}
-      PERF_BASE_COMMIT: ${{ needs.config.outputs.paired_base_commit }}
-      PERF_PAIR_ERROR: ${{ needs.config.outputs.paired_base_error }}
-    # PRs and manual runs read history; only default-branch pushes record it.
+      PERF_ROLE: nightly
     if: >-
       !cancelled() && needs.build.result == 'success' && needs.config.result == 'success' &&
-      (github.event_name != 'push' || github.ref_name == github.event.repository.default_branch)
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     steps:
     - uses: actions/checkout@v6
       with:
@@ -1056,19 +754,9 @@ jobs:
         fi
         echo "PERF_CONTROLLER=$controller" >> "$GITHUB_ENV"
         echo "PERF_BASELINE_OUTPUT=$controller/baseline-output" >> "$GITHUB_ENV"
-        if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-          echo "PERF_MEASUREMENT_ROOT=$controller/measurement" >> "$GITHUB_ENV"
-          echo "PERF_MEASUREMENT_MANIFEST=$controller/measurement/measurement-manifest.json" >> "$GITHUB_ENV"
-        fi
 
-    - name: Preserve the tested PR measurement implementation
-      if: github.event_name == 'pull_request'
-      run: |
-        python3 "$PERF_CONTROLLER/tools/performance_regression/source_revision.py" snapshot \
-          --checkout-root "$GITHUB_WORKSPACE" --output-dir "$PERF_MEASUREMENT_ROOT"
-
-    - name: Pull pull-request image
-      if: ${{ !cancelled() && matrix.role != 'baseline' }}
+    - name: Pull the tested image
+      if: ${{ !cancelled() }}
       uses: ./.github/actions/ecr-build-push-pull
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
@@ -1078,127 +766,9 @@ jobs:
         cache-tag: cache-base
         pull-on-deps-hit: 'true'
 
-    - name: Check out the PR base revision
-      id: base_checkout
-      continue-on-error: true
-      if: matrix.role != 'pr' && github.event_name == 'pull_request' && needs.config.outputs.paired_base_commit != ''
-      uses: actions/checkout@v6
-      with:
-        ref: ${{ needs.config.outputs.paired_base_commit }}
-        fetch-depth: 1
-        lfs: true
-
-    - name: Restore this PR's verified base measurement
-      id: pr_baseline
-      timeout-minutes: 5
-      if: matrix.role == 'combined' && steps.base_checkout.outcome == 'success'
-      continue-on-error: true
-      env:
-        GITHUB_TOKEN: ${{ github.token }}
-        CI_IMAGE_TAG: ${{ needs.config.outputs.ci_image_tag }}
-      run: |
-        cd "$PERF_CONTROLLER"
-        python3 -m tools.performance_regression.pr_comparison restore \
-          --checkout-root "$GITHUB_WORKSPACE" --output-dir "$PERF_BASELINE_OUTPUT" \
-          --selection "$PERF_CONTROLLER/selection.json" --legs "$PERF_CONTROLLER/benchmark-legs.tsv" \
-          --image "$CI_IMAGE_TAG"
-
-    - name: Resolve the base revision's dependency image
-      id: base_dependencies
-      continue-on-error: true
-      if: steps.base_checkout.outcome == 'success' && steps.pr_baseline.outputs.reused != 'true' && needs.config.outputs.base_image_config_outcome == 'success'
-      uses: ./.github/actions/ecr-build-push-pull
-      with:
-        image-tag: isaac-lab-perf-base:${{ needs.config.outputs.paired_base_commit }}
-        isaacsim-base-image: ${{ needs.config.outputs.base_isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.base_isaacsim_image_tag }}
-        dockerfile-path: docker/Dockerfile.base
-        cache-tag: cache-base
-        pull-on-deps-hit: 'true'
-
-    - name: Benchmark the PR base
-      id: measure_base
-      if: steps.base_dependencies.outcome == 'success'
-      continue-on-error: true
-      env:
-        CI_IMAGE_TAG: isaac-lab-perf-base:${{ needs.config.outputs.paired_base_commit }}
-      run: |
-        set -euo pipefail
-        cd "$PERF_CONTROLLER"
-        # Clear failed lookup diagnostics before collecting fresh benchmark results.
-        rm -rf -- "$PERF_BASELINE_OUTPUT"
-        mkdir -p "$PERF_BASELINE_OUTPUT"
-        python3 -m tools.performance_regression.pr_comparison capture \
-          --checkout-root "$GITHUB_WORKSPACE" --output-dir "$PERF_BASELINE_OUTPUT" \
-          --image "$CI_IMAGE_TAG" --role baseline --legs "$PERF_CONTROLLER/benchmark-legs.tsv"
-        CHECKOUT_ROOT="$GITHUB_WORKSPACE" BENCHMARK_OUTPUT="$PERF_BASELINE_OUTPUT" \
-        SOURCE_REVISION_LAUNCHER="$PERF_CONTROLLER/tools/performance_regression/source_revision.py" \
-        SOURCE_MANIFEST="$PERF_BASELINE_OUTPUT/source-manifest.json" \
-        BENCHMARK_LEGS="$PERF_CONTROLLER/benchmark-legs.tsv" JIT_CACHE_ROOT="$PERF_CONTROLLER/jit-cache" \
-        BENCHMARK_ROLE=BASELINE exec bash "$PERF_CONTROLLER/tools/performance_regression/run_benchmarks.sh"
-
-    - name: Archive the PR base measurement
-      id: base_artifact
-      if: always() && matrix.role != 'pr' && github.event_name == 'pull_request' && steps.pr_baseline.outputs.reused != 'true'
-      continue-on-error: true
-      uses: actions/upload-artifact@v7
-      with:
-        name: performance-pr-baseline-${{ github.event.pull_request.number }}-${{ needs.config.outputs.paired_base_commit }}-${{ github.run_attempt }}
-        path: ${{ env.PERF_BASELINE_OUTPUT }}
-        if-no-files-found: warn
-
-    - name: Restore the tested PR revision
-      if: ${{ !cancelled() && matrix.role == 'combined' && github.event_name == 'pull_request' }}
-      uses: actions/checkout@v6
-      with:
-        ref: ${{ github.sha }}
-        fetch-depth: 1
-        lfs: true
-
-    - name: Pin the base comparison for this tested PR revision
-      if: always() && matrix.role != 'baseline' && github.event_name == 'pull_request'
-      continue-on-error: true
-      env:
-        BASE_ARTIFACT_ID: ${{ steps.base_artifact.outputs.artifact-id }}
-        PERF_BASELINE_REUSED: ${{ steps.pr_baseline.outputs.reused }}
-        BASE_CHECKOUT: ${{ steps.base_checkout.outcome }}
-        BASE_RESTORE: ${{ steps.pr_baseline.outcome }}
-        BASE_CONFIG: ${{ needs.config.outputs.base_image_config_outcome }}
-        BASE_IMAGE: ${{ steps.base_dependencies.outcome }}
-        BASE_MEASUREMENT: ${{ steps.measure_base.outcome }}
-        BASE_ARCHIVE: ${{ steps.base_artifact.outcome }}
-      run: |
-        cd "$PERF_CONTROLLER"
-        if [ "$PERF_ROLE" = pr ]; then
-          exec python3 -m tools.performance_regression.pr_comparison bind --parallel \
-            --selection "$PERF_CONTROLLER/selection.json" --output-dir "$GITHUB_WORKSPACE/benchmark-output"
-        fi
-        baseline_issue=""
-        if { [ "$BASE_RESTORE" = failure ] || [ "$BASE_MEASUREMENT" = failure ]; } && \
-           [ -f "$PERF_BASELINE_OUTPUT/paired-failure.json" ]; then
-          mkdir -p "$GITHUB_WORKSPACE/benchmark-output"
-          cp "$PERF_BASELINE_OUTPUT/paired-failure.json" "$GITHUB_WORKSPACE/benchmark-output/"
-        fi
-        if [ "$BASE_CHECKOUT" != success ]; then
-          baseline_issue="The base source checkout failed; baseline FPS is unavailable."
-        elif [ "$BASE_CONFIG" != success ]; then
-          baseline_issue="The base image configuration could not be read; the base benchmark did not run."
-        elif [ "$BASE_IMAGE" = failure ]; then
-          baseline_issue="The base dependency image could not be prepared; the base benchmark did not run."
-        elif [ "$BASE_MEASUREMENT" = failure ]; then
-          baseline_issue="The base benchmark failed; baseline results are incomplete or unavailable."
-        elif [ "$BASE_ARCHIVE" = failure ]; then
-          baseline_issue="The base results could not be uploaded; baseline FPS is unavailable."
-        elif [ "$BASE_RESTORE" != success ] && [ "$BASE_MEASUREMENT" != success ]; then
-          baseline_issue="The base measurement setup failed; baseline FPS is unavailable."
-        fi
-        python3 -m tools.performance_regression.pr_comparison bind \
-          --selection "$PERF_CONTROLLER/selection.json" --output-dir "$GITHUB_WORKSPACE/benchmark-output" \
-          --artifact-id "$BASE_ARTIFACT_ID" --baseline-issue "$baseline_issue"
-
     - name: Capture performance build provenance and source evidence
       id: source_capture
-      if: always() && matrix.role != 'baseline'
+      if: always()
       env:
         CI_IMAGE_TAG: ${{ needs.config.outputs.ci_image_tag }}
       run: |
@@ -1219,24 +789,24 @@ jobs:
         BENCHMARK_ROLE=CURRENT exec bash "$PERF_CONTROLLER/tools/performance_regression/run_benchmarks.sh"
 
     - name: Restore the JIT archive path
-      if: always() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+      if: always() && github.event_name == 'schedule'
       run: mv "$PERF_CONTROLLER/jit-cache" "$GITHUB_WORKSPACE/jit-cache"
 
     - name: Save warm JIT cache
-      if: always() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+      if: always() && github.event_name == 'schedule'
       uses: actions/cache/save@v4
       with:
         path: ${{ github.workspace }}/jit-cache
         key: perf-jit-warp${{ steps.warp_version.outputs.value }}-${{ github.run_id }}
 
     - name: Set up uv for performance comparisons
-      if: always() && matrix.role != 'baseline'
+      if: always()
       uses: astral-sh/setup-uv@v6
       with:
         enable-cache: false
 
     - name: Set up ASV and the baseline store client
-      if: always() && matrix.role != 'baseline'
+      if: always()
       # Dependency failures report a gate ERROR without failing a successful benchmark job.
       continue-on-error: true
       id: store_venv
@@ -1248,10 +818,9 @@ jobs:
           -r tools/performance_regression/requirements.txt
         echo "python=$venv/bin/python" >> "$GITHUB_OUTPUT"
 
-    # This step runs PR code, so it receives only read access to stored baselines.
     - name: Compare against baseline history
       continue-on-error: true
-      if: always() && matrix.role != 'baseline' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.id == github.event.repository.id)
+      if: always()
       timeout-minutes: 30
       env:
         ISAACLAB_BLOB_URL: ${{ secrets.ISAACLAB_BLOB_READ_URL }}
@@ -1260,10 +829,6 @@ jobs:
         set -uo pipefail
         while IFS='|' read -r leg task num_envs bench_timeout_s args; do
           gate_report="$GITHUB_STEP_SUMMARY"
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            mkdir -p "benchmark-output/${leg}"
-            gate_report="benchmark-output/${leg}/rolling-history.md"
-          fi
           mapfile -t results < <(find "benchmark-output/${leg}" -type f -name 'benchmark_runtime_*.json' | sort)
           if [ "$(cat "benchmark-output/${leg}/status" 2>/dev/null)" != "ok" ] || [ "${#results[@]}" -ne 3 ]; then
             echo "::warning::${leg}: expected three runtime benchmark JSONs, found ${#results[@]}"
@@ -1276,9 +841,9 @@ jobs:
             | tee -a "$gate_report"
         done < "$PERF_CONTROLLER/benchmark-legs.tsv"
 
-    # Default-branch pushes store successful samples under unique commit/run names.
+    # Nightly runs (always on the default branch) store successful samples under unique commit/run names.
     - name: Record baseline
-      if: ${{ always() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch }}
+      if: ${{ always() && github.event_name == 'schedule' }}
       timeout-minutes: 30
       env:
         ISAACLAB_BLOB_URL: ${{ secrets.ISAACLAB_BLOB_URL }}
@@ -1308,7 +873,7 @@ jobs:
           done
         done < "$PERF_CONTROLLER/benchmark-legs.tsv"
     - name: Upload performance results
-      if: always() && matrix.role != 'baseline'
+      if: always()
       uses: actions/upload-artifact@v7
       with:
         name: performance-regression-${{ github.run_id }}-${{ github.run_attempt }}
@@ -1318,7 +883,7 @@ jobs:
 
   # Benchmark execution failures are reported by performance-regression-benchmarks.
   performance-regression-summary:
-    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.id != github.event.repository.id && 'performance-regression-summary' || 'performance-regression' }}
+    name: performance-regression
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1333,115 +898,24 @@ jobs:
     - uses: astral-sh/setup-uv@v6
       with:
         enable-cache: false
-    - name: Collect performance results and compare PR builds
+    - name: Collect performance results
       if: always()
       continue-on-error: true
       env:
         GITHUB_TOKEN: ${{ github.token }}
       run: |
-        args=()
-        if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-          args+=(--gate-only)
-        fi
         uv run --no-project python -m tools.performance_regression.pr_comparison report \
-          --comparison_dir comparisons --output_dir build-comparison "${args[@]}"
-
-    - name: Upload the automatic build comparison
-      id: build_comparison_artifact
-      if: always() && github.event_name == 'pull_request'
-      continue-on-error: true
-      uses: actions/upload-artifact@v7
-      with:
-        name: performance-build-comparison-${{ github.run_id }}-${{ github.run_attempt }}
-        path: build-comparison/
-        if-no-files-found: warn
+          --comparison_dir comparisons --output_dir build-comparison --gate-only
 
     - name: Summarise performance comparisons
       if: always()
-      env:
-        COMPARISON_ARTIFACT_URL: ${{ steps.build_comparison_artifact.outputs.artifact-url }}
-        HISTORY_IN_REPORTER: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.id != github.event.repository.id }}
       run: |
         set -euo pipefail
         gate_exit=0
-        if [ "$HISTORY_IN_REPORTER" = true ]; then
-          printf '### Rolling-history CI gate: reported separately\n\nSee the `performance-regression` check on this PR for the history result.\n' > rolling-history.md
-        else
-          uv run --no-project python -m tools.performance_regression.cli aggregate \
-            --comparison_dir comparisons > rolling-history.md || gate_exit=$?
-        fi
-        if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-          cat rolling-history.md >> "$GITHUB_STEP_SUMMARY"
-          exit "$gate_exit"
-        fi
-        {
-          printf '## Performance regression\n\n'
-          if [ -s build-comparison/build-comparison.md ]; then
-            cat build-comparison/build-comparison.md
-          else
-            printf '### Automatic build comparison\n\n'
-            printf '**Build comparison: SKIPPED.** The comparison report was not produced; baseline selection and A/B results are unavailable. See the "Collect performance results and compare PR builds" step for the error.\n\n'
-            printf '**B — current build:** [%s](%s/%s/commit/%s) · [run %s, attempt %s](%s/%s/actions/runs/%s/attempts/%s).\n\n' \
-              "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" \
-              "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
-            printf '**A — baseline build:** unavailable because report generation did not complete.\n'
-          fi
-          printf '\n'
-          cat rolling-history.md
-          if [ -n "$COMPARISON_ARTIFACT_URL" ]; then
-            printf '\n[Download optional comparison evidence and provenance](%s)\n' "$COMPARISON_ARTIFACT_URL"
-          else
-            printf '\nThe optional comparison artifact was not uploaded; available source-result links are shown above.\n'
-          fi
-        } >> "$GITHUB_STEP_SUMMARY"
-        echo "Performance comparison rendered in the GitHub Actions Summary."
+        uv run --no-project python -m tools.performance_regression.cli aggregate \
+          --comparison_dir comparisons > rolling-history.md || gate_exit=$?
+        cat rolling-history.md >> "$GITHUB_STEP_SUMMARY"
         exit "$gate_exit"
-
-    - name: Link the rendered comparison from PR Checks
-      if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id
-      continue-on-error: true
-      timeout-minutes: 5
-      uses: actions/github-script@v9
-      with:
-        script: |
-          const fs = require('node:fs');
-          const attempt = Number(process.env.GITHUB_RUN_ATTEMPT);
-          const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
-            ...context.repo,
-            run_id: context.runId,
-            attempt_number: attempt,
-            per_page: 100,
-            request: {timeout: 60000},
-          });
-          const summaryJob = jobs.find(job => job.name === 'performance-regression');
-          if (!summaryJob) throw new Error('The Performance regression Summary job could not be located.');
-          const summaryUrl = `${process.env.GITHUB_SERVER_URL}/${context.repo.owner}/${context.repo.repo}`
-            + `/actions/runs/${context.runId}/attempts/${attempt}#summary-${summaryJob.id}`;
-          core.notice(summaryUrl, {title: 'Open rendered Performance regression Summary'});
-          const reportPath = 'build-comparison/build-comparison.md';
-          const report = fs.existsSync(reportPath) ? fs.readFileSync(reportPath, 'utf8') : '';
-          const result = report.match(/^\*\*(.+)\*\*$/m)?.[0]
-            || '**Comparison unavailable. Open the Summary for the reason and available evidence.**';
-          const {data: check} = await github.rest.checks.create({
-            ...context.repo,
-            name: 'Performance regression comparison',
-            head_sha: context.payload.pull_request.head.sha,
-            status: 'completed',
-            conclusion: 'neutral',
-            external_id: `performance-regression-comparison:${context.runId}:${attempt}`,
-            details_url: summaryUrl,
-            output: {
-              title: 'Performance regression comparison',
-              summary: [
-                `## [Open rendered Performance regression Summary](${summaryUrl})`,
-                result,
-                'View baseline and PR FPS, percentage changes, and results for every workload. '
-                  + 'Builds, source runs, samples, and diagnostics are in the collapsed details.',
-                'This report is informational. The existing `performance-regression` check retains the rolling-history CI gate.',
-              ].join('\n\n'),
-            },
-          });
-          core.info(`PR comparison check: ${check.html_url}`);
 
   warm-warp-cache:
     name: "warp-cache-warm"
@@ -1543,3 +1017,34 @@ jobs:
         ovrtx-shader-cache: ${{ env.PUBLISHES_OVRTX_CACHE == 'true' && 'save' || 'restore' }}
         container-name: isaac-lab-ovrtx-cache-warm
         omni-github-test-type: ovrtx-cache-warm
+
+  # The one check a merge queue (or a ruleset) needs from this workflow. Skipped jobs pass: they were not selected
+  # for this event, or the run was not activated -- and an unactivated run already fails in "build".
+  full-suite-gate:
+    name: Full Suite Gate
+    runs-on: ubuntu-latest
+    if: always()
+    needs:
+      - build
+      - build-curobo
+      - test-dockerfile-contract
+      - test-shards
+      - test-standalone-demos-kit
+      - test-standalone-demos-non-kit
+      - test-curobo
+      - test-contrib-environments
+      - test-record-video
+      - test-rendering-correctness
+      - test-rendering-correctness-kitless-legacy
+      - test-rendering-correctness-kitless-ovstage
+    steps:
+    - name: Check job results
+      env:
+        RESULTS: ${{ toJSON(needs) }}
+      run: |
+        echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+        bad="$(echo "$RESULTS" | jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key')"
+        if [ -n "$bad" ]; then
+          echo "::error::Failed or cancelled: $(echo $bad)"
+          exit 1
+        fi

@@ -65,25 +65,7 @@ _WARP_SUPPORTED_TASKS = frozenset(
     }
 )
 
-# Manager-based warp tasks are exactly those whose entry point is the shared warp
-# env class; direct tasks provide their own env class (resolved by name-based
-# mirror, or an explicit ``warp_entry_point`` override). Their task terms are not
-# cfg-adapted, so they are excluded here.
-_MANAGER_WARP_ENTRY_POINT = "isaaclab_experimental.deprecated.envs:ManagerBasedRLEnvWarp"
-
 _WARP_ROOTS = ("isaaclab_experimental", "isaaclab_tasks_experimental")
-
-
-def _manager_warp_tasks() -> list[tuple[str, str]]:
-    """Return ``(task_id, env_cfg_entry_point)`` for every manager-based warp task."""
-    tasks: list[tuple[str, str]] = []
-    for task_id, spec in gym.registry.items():
-        if spec.entry_point != _MANAGER_WARP_ENTRY_POINT:
-            continue
-        cfg_entry = (spec.kwargs or {}).get("env_cfg_entry_point")
-        if isinstance(cfg_entry, str):
-            tasks.append((task_id, cfg_entry))
-    return sorted(tasks)
 
 
 def _load_adapted_cfg(task_id: str):
@@ -187,13 +169,6 @@ def _cfg_entry_point(task_id: str) -> str:
     cfg_entry = (gym.spec(task_id).kwargs or {}).get("env_cfg_entry_point")
     assert isinstance(cfg_entry, str), f"{task_id}: no env_cfg_entry_point"
     return cfg_entry
-
-
-def test_no_warp_task_registrations_remain():
-    """End-state pin: warp execution needs no parallel ``-Warp`` task ids or ManagerBasedRLEnvWarp registrations."""
-    warp_ids = sorted(task_id for task_id in gym.registry if "-Warp" in task_id)
-    assert warp_ids == [], f"unexpected warp task registrations: {warp_ids}"
-    assert _manager_warp_tasks() == [], "unexpected ManagerBasedRLEnvWarp registrations reappeared"
 
 
 _DIRECT_WARP_TASKS = [

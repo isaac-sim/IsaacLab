@@ -22,6 +22,7 @@ def _set_created_at(run_dir: Path, created_at: str) -> None:
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
 
 
+@pytest.mark.pr
 def test_write_run_manifest_records_normalized_run_identity(tmp_path: Path) -> None:
     run_dir = tmp_path / "run"
 
@@ -40,6 +41,7 @@ def test_write_run_manifest_records_normalized_run_identity(tmp_path: Path) -> N
     assert manifest["created_at"]
 
 
+@pytest.mark.pr
 def test_latest_selects_naturally_last_checkpoint_from_newest_compatible_run(tmp_path: Path) -> None:
     old_run = tmp_path / "old"
     new_run = tmp_path / "new"
@@ -76,6 +78,7 @@ def test_latest_selects_naturally_last_checkpoint_from_newest_compatible_run(tmp
     assert checkpoint == str(expected.resolve())
 
 
+@pytest.mark.pr
 def test_best_prefers_final_checkpoint(tmp_path: Path) -> None:
     run_dir = tmp_path / "run"
     run_dir.mkdir()
@@ -96,6 +99,7 @@ def test_best_prefers_final_checkpoint(tmp_path: Path) -> None:
     assert checkpoint == str(expected.resolve())
 
 
+@pytest.mark.pr
 def test_latest_prefers_periodic_checkpoint_over_best_name(tmp_path: Path) -> None:
     run_dir = tmp_path / "run"
     (run_dir / "checkpoints").mkdir(parents=True)
@@ -123,6 +127,7 @@ def test_latest_prefers_periodic_checkpoint_over_best_name(tmp_path: Path) -> No
     assert resolve("best") == str(best.resolve())
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize("config_name", ["openarm_reach", "ant"])
 def test_latest_includes_rl_games_score_to_win_checkpoint(tmp_path: Path, config_name: str) -> None:
     """rl_games saves the checkpoint that reaches ``score_to_win`` without the ``last_`` prefix of periodic saves.
@@ -173,6 +178,7 @@ def test_recursive_selector_resolves_rlinf_checkpoint(tmp_path: Path, monkeypatc
         resolve_rlinf_checkpoint("missing.pt", **kwargs)
 
 
+@pytest.mark.pr
 def test_latest_rejects_unmanifested_historical_run(tmp_path: Path) -> None:
     historical_run = tmp_path / "2025-01-01_00-00-00"
     historical_run.mkdir()

@@ -13,7 +13,7 @@ import pytest
 
 from isaaclab.envs.manager_based_env import _physics_can_handle_actions
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.pr]
 
 
 def _env(*, render_interval=2, records_physics_steps=False, lazy_sensor_update=False, sensor=None):

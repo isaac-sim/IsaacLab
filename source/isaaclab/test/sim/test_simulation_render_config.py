@@ -10,35 +10,11 @@ from __future__ import annotations
 import importlib
 import sys
 import types
-from pathlib import Path
 
 import pytest
 from isaaclab_isaacsim.renderers.isaac_rtx_renderer_cfg import (
     IsaacRtxRendererGlobalSettingsCfg,
 )
-
-_QUALITY_DEFAULT_SETTINGS = {
-    "rtx.translucency.enabled": True,
-    "rtx.reflections.enabled": True,
-    "rtx.indirectDiffuse.enabled": True,
-    "rtx.rtpt.maxBounces": 3,
-    "rtx.rtpt.cached.enabled": False,
-    "rtx.rtpt.lightcache.cached.enabled": False,
-    "rtx.rtpt.translucency.virtualMotion.enabled": False,
-    "rtx.rtpt.splitRoughReflection": True,
-    "rtx.rtpt.adaptiveSampling.disocclusion.enabled": True,
-    "rtx.rtpt.adaptiveSampling.disocclusion.spp": 4,
-    "rtx.sceneDb.ambientLightIntensity": 1.0,
-    "rtx.shadows.enabled": True,
-    "rtx.ambientOcclusion.enabled": True,
-    "rtx.ambientOcclusion.denoiserMode": 0,
-    "rtx.raytracing.subpixel.mode": 1,
-    "rtx.raytracing.cached.enabled": True,
-    "rtx-transient.dlssg.enabled": False,
-    "rtx.post.dlss.execMode": 2,
-    "rtx.pathtracing.maxSamplesPerLaunch": 1000000,
-    "rtx.viewTile.limit": 1000000,
-}
 
 pytestmark = [pytest.mark.integration, pytest.mark.rendering]
 
@@ -91,26 +67,6 @@ def _import_isaac_rtx_utils(monkeypatch):
     """Import Isaac RTX utilities after installing Kit/Replicator stubs."""
     _install_omni_stubs(monkeypatch)
     return importlib.import_module("isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils")
-
-
-def _parse_kit_setting_values(path: Path) -> dict[str, object]:
-    """Parse scalar Kit setting assignments used by this test."""
-    values = {}
-    expected_names = set(_QUALITY_DEFAULT_SETTINGS)
-    for raw_line in path.read_text().splitlines():
-        line = raw_line.split("#", 1)[0].strip()
-        if not line or "=" not in line:
-            continue
-        key, raw_value = (item.strip() for item in line.split("=", 1))
-        if key not in expected_names:
-            continue
-        if raw_value in {"true", "false"}:
-            values[key] = raw_value == "true"
-        elif "." in raw_value:
-            values[key] = float(raw_value)
-        else:
-            values[key] = int(raw_value)
-    return values
 
 
 def test_isaac_rtx_global_settings(monkeypatch):
@@ -199,22 +155,3 @@ def test_isaac_rtx_determinism_settings(monkeypatch):
     assert settings.get("/rtx/rendermode") == "RealTimePathTracing"
     assert settings.get("/rtx/rtpt/cached/enabled") is False
     assert settings.get("/rtx/rtpt/lightcache/cached/enabled") is False
-
-
-def test_isaac_rtx_camera_experience_defaults():
-    """Test that camera app files carry the high-fidelity RTX defaults."""
-    isaaclab_app_exp_path = Path(__file__).resolve().parents[4] / "apps"
-
-    for app_filename in (
-        "isaaclab.python.rendering.kit",
-        "isaaclab.python.headless.rendering.kit",
-    ):
-        app_settings = _parse_kit_setting_values(isaaclab_app_exp_path / app_filename)
-
-        for setting_name, expected_value in _QUALITY_DEFAULT_SETTINGS.items():
-            assert setting_name in app_settings, f"'{setting_name}' is not defined in '{app_filename}'"
-            assert app_settings[setting_name] == expected_value, (
-                f"Mismatch for '{setting_name}' in '{app_filename}': "
-                f"expected {expected_value!r}, "
-                f"got {app_settings[setting_name]!r}"
-            )

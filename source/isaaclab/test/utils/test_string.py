@@ -9,31 +9,22 @@ import random
 import pytest
 
 import isaaclab.utils.string as string_utils
-from isaaclab.utils.string import _resolve_matching_names_impl
 
 pytestmark = pytest.mark.unit
 
 
 def test_resolvable_string_metadata_is_non_eager():
-    """Test metadata access on ResolvableString without triggering import/resolve."""
+    """Metadata access on ResolvableString does not resolve, and stays identical after resolution."""
     ref = string_utils.ResolvableString("package.subpkg.module:Outer.InnerCallable")
     assert ref.__module__ == "package.subpkg.module"
     assert ref.__qualname__ == "Outer.InnerCallable"
     assert ref.__name__ == "InnerCallable"
 
-
-def test_resolvable_string_metadata_stable_after_resolution():
-    """Test metadata before/after resolution remains consistent."""
     ref = string_utils.ResolvableString("math:sin")
-    assert ref.__module__ == "math"
-    assert ref.__qualname__ == "sin"
-    assert ref.__name__ == "sin"
-    # Force resolution.
+    assert (ref.__module__, ref.__qualname__, ref.__name__) == ("math", "sin", "sin")
+    # Force resolution; metadata must remain identical once the resolution cache is populated.
     assert pytest.approx(ref(0.0), rel=0.0, abs=1e-9) == 0.0
-    # Metadata should remain identical after resolution cache is populated.
-    assert ref.__module__ == "math"
-    assert ref.__qualname__ == "sin"
-    assert ref.__name__ == "sin"
+    assert (ref.__module__, ref.__qualname__, ref.__name__) == ("math", "sin", "sin")
 
 
 def test_resolvable_string_dunder_introspection_stays_lazy():
@@ -68,6 +59,7 @@ def test_string_to_callable_allows_safe_lambdas():
     assert string_utils.string_to_callable("math:sqrt") is math.sqrt
 
 
+@pytest.mark.pr
 @pytest.mark.parametrize(
     "payload",
     [
@@ -85,6 +77,7 @@ def test_string_to_callable_blocks_unsafe_lambdas(payload):
         string_utils.string_to_callable(payload)
 
 
+@pytest.mark.pr
 def test_resolve_matching_names_with_basic_strings():
     """Test resolving matching names with a basic expression."""
     # list of strings
@@ -154,6 +147,7 @@ def test_resolve_matching_names_with_joint_name_strings():
     assert names_list == [robot_joint_names[i] for i in ground_truth_index_list]
 
 
+@pytest.mark.pr
 def test_resolve_matching_names_with_preserved_order():
     """Test resolving matching names with preserved order."""
     # list of strings and query list
@@ -277,19 +271,12 @@ def test_resolve_matching_names_values_with_basic_strings_and_preserved_order():
 
 
 def test_clear_resolve_matching_names_cache():
-    """Clearing the cache discards previously cached entries."""
+    """Clearing the cache discards previously cached entries; results stay correct afterwards."""
     target_names = ["a", "b", "c"]
-    # Populate the cache
     string_utils.resolve_matching_names("a", target_names)
-    info_before = _resolve_matching_names_impl.cache_info()
-    assert info_before.currsize > 0
+    assert string_utils._resolve_matching_names_impl.cache_info().currsize > 0
 
-    # Clear the cache
     string_utils.clear_resolve_matching_names_cache()
-    info_after = _resolve_matching_names_impl.cache_info()
-    assert info_after.currsize == 0
 
-    # Results are still correct after clearing
-    idx, names = string_utils.resolve_matching_names("a", target_names)
-    assert idx == [0]
-    assert names == ["a"]
+    assert string_utils._resolve_matching_names_impl.cache_info().currsize == 0
+    assert string_utils.resolve_matching_names("a", target_names) == ([0], ["a"])

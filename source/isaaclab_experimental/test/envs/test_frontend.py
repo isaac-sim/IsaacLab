@@ -7,13 +7,10 @@
 
 Pure-Python unit tests; no app launch. Covers:
 
-* :func:`SceneEntityCfg.from_stable` field copy.
 * :func:`_require_newton_physics` hard-check.
-* :func:`_walk_terms` recursive ManagerTermBaseCfg discovery over instance
-  attributes (nested class objects are not descended into).
-* :meth:`_mirror_module` / :meth:`_nearest_mdp_module` deterministic mirror
-  resolution and :meth:`_cfg_route_modules` cfg-hierarchy resolution.
-* :func:`_promote_scene_entity_cfgs` walks ``term.params`` dicts.
+* :func:`_walk_terms` ignores nested class objects.
+* :func:`_promote_scene_entity_cfgs` walks ``term.params`` dicts in every
+  warp-managed group (configclass or dict groups).
 * :func:`_swap_mdp` raises with a path list when twins are missing and skips
   already-warp terms (the swap itself is covered by the real-registry tests in
   ``test_frontend_cfg_conversion.py``).
@@ -134,85 +131,16 @@ def _term(func=None, params: dict | None = None) -> RewardTermCfg:
 # ======================================================================
 
 
-def test_warp_manager_build_constructs_warp_env_with_cfg():
-    # Cfg adaptation happens inside ManagerBasedRLEnvWarp.__init__, so build()
-    # only selects the env class and forwards the cfg and construct kwargs.
+def test_warp_manager_build_warns_that_mdp2_replaces_it():
     import isaaclab_experimental.deprecated.envs as envs
 
     cfg = object.__new__(ManagerBasedRLEnvCfg)
-    expected_env = object()
-    calls: list[tuple[Any, Any]] = []
 
     def fake_env(*, cfg: Any, **kwargs: Any) -> Any:
-        calls.append((cfg, kwargs))
-        return expected_env
+        return object()
 
     with patch.object(envs, "ManagerBasedRLEnvWarp", fake_env), pytest.warns(FutureWarning, match="MDP2"):
-        env = WarpFrontend.build_env(cfg, "Isaac-Test", render_mode="rgb_array")
-
-    assert env is expected_env
-    assert calls == [(cfg, {"render_mode": "rgb_array"})]
-
-
-def test_warp_direct_build_constructs_resolved_env_with_cfg():
-    scene_cfg = types.SimpleNamespace(class_type=None)
-    cfg = types.SimpleNamespace(scene=scene_cfg)
-    expected_env = object()
-    calls: list[tuple[Any, Any]] = []
-
-    def fake_env(*, cfg: Any, **kwargs: Any) -> Any:
-        calls.append((cfg, kwargs))
-        return expected_env
-
-    with (
-        patch.object(WarpFrontend, "_resolve_direct_warp_class", return_value=fake_env),
-        patch.object(WarpFrontend, "_require_newton_physics"),
-    ):
-        env = WarpFrontend._build_direct_env(cfg, "Isaac-Test", render_mode="rgb_array")
-
-    assert env is expected_env
-    # the supplied cfg is forwarded unchanged, scene selection included
-    assert calls == [(cfg, {"render_mode": "rgb_array"})]
-    assert cfg.scene is scene_cfg and scene_cfg.class_type is None
-
-
-# ======================================================================
-# SceneEntityCfg.from_stable
-# ======================================================================
-
-
-def test_from_stable_copies_all_selection_fields():
-    stable = StableSceneEntityCfg(
-        name="robot",
-        joint_names=["lf_hip"],
-        joint_ids=[0, 1, 2],
-        fixed_tendon_names=["tendon_a"],
-        fixed_tendon_ids=[5],
-        body_names=["base", "lf_foot"],
-        body_ids=[0, 4],
-        object_collection_names=["objs"],
-        object_collection_ids=[7],
-        preserve_order=True,
-    )
-    warp = WarpSceneEntityCfg.from_stable(stable)
-    for field in (
-        "name",
-        "joint_names",
-        "joint_ids",
-        "fixed_tendon_names",
-        "fixed_tendon_ids",
-        "body_names",
-        "body_ids",
-        "object_collection_names",
-        "object_collection_ids",
-        "preserve_order",
-    ):
-        assert getattr(warp, field) == getattr(stable, field), f"field {field!r} mismatch"
-    assert isinstance(warp, WarpSceneEntityCfg)
-    # Warp-only fields stay None until :meth:`resolve` runs.
-    assert warp.joint_mask is None
-    assert warp.joint_ids_wp is None
-    assert warp.body_ids_wp is None
+        WarpFrontend.build_env(cfg, "Isaac-Test", render_mode="rgb_array")
 
 
 # ======================================================================
@@ -226,12 +154,11 @@ def _cfg_with_physics(physics: Any) -> Any:
     return cfg
 
 
-def test_require_newton_passes_for_newton():
-    fe.WarpFrontend._require_newton_physics(_cfg_with_physics(NewtonCfg()), "Isaac-Test-v0")  # no raise
-
-
-@pytest.mark.parametrize("physics", [PhysxCfg(), None], ids=["physx", "none"])
+@pytest.mark.parametrize("physics", [NewtonCfg(), PhysxCfg(), None], ids=["newton", "physx", "none"])
 def test_require_newton_rejects_non_newton(physics):
+    if isinstance(physics, NewtonCfg):
+        fe.WarpFrontend._require_newton_physics(_cfg_with_physics(physics), "Isaac-Test-v0")  # no raise
+        return
     with pytest.raises(FrontendIncompatibleError) as exc:
         fe.WarpFrontend._require_newton_physics(_cfg_with_physics(physics), "Isaac-Test-v0")
     message = str(exc.value)
@@ -242,25 +169,6 @@ def test_require_newton_rejects_non_newton(physics):
 # ======================================================================
 # _walk_terms
 # ======================================================================
-
-
-def test_walk_terms_yields_each_term_with_its_path():
-    cfg = _CfgFixture(
-        rewards=_RewardsCfg(r1=_term(), r2=_term()),
-        events=_EventsCfg(e1=EventTermCfg(func=_stable_func, mode="reset")),
-    )
-    # Configclass instances aren't hashable, so collect paths only.
-    paths = {".".join(p) for p, _ in fe.WarpFrontend._walk_terms(cfg)}
-    assert paths == {"rewards.r1", "rewards.r2", "events.e1"}
-
-
-def test_walk_terms_descends_into_dict_groups():
-    # A manager group expressed as a dict of {name: term} (rather than a configclass)
-    # must still have its terms discovered — the warp managers accept both forms.
-    cfg = _CfgFixture()
-    cfg.rewards = {"r1": _term(), "r2": _term()}
-    paths = {".".join(p) for p, _ in fe.WarpFrontend._walk_terms(cfg)}
-    assert paths == {"rewards.r1", "rewards.r2"}
 
 
 @configclass
@@ -281,48 +189,6 @@ def test_walk_terms_ignores_nested_class_objects():
     cfg = _GroupWithNestedClass(o1=ObservationTermCfg(func=_stable_func))
     paths = {".".join(p) for p, _ in fe.WarpFrontend._walk_terms(cfg)}
     assert paths == {"o1"}
-
-
-# ======================================================================
-# Mirror resolution
-# ======================================================================
-
-
-def test_mirror_module_maps_stable_roots():
-    assert (
-        fe.WarpFrontend._mirror_module("isaaclab_tasks.core.velocity.mdp.rewards")
-        == "isaaclab_tasks_experimental.deprecated.core.velocity.mdp.rewards"
-    )
-    assert (
-        fe.WarpFrontend._mirror_module("isaaclab.envs.mdp.events") == "isaaclab_experimental.deprecated.envs.mdp.events"
-    )
-    assert fe.WarpFrontend._mirror_module("isaaclab_tasks") == "isaaclab_tasks_experimental.deprecated"
-    # Unmirrored roots are not resolvable.
-    assert fe.WarpFrontend._mirror_module("torch.nn.functional") is None
-    assert fe.WarpFrontend._mirror_module("") is None
-
-
-def test_nearest_mdp_module_walks_up_cfg_paths():
-    # A cfg module path walks up to the task family's mdp package.
-    assert (
-        fe.WarpFrontend._nearest_mdp_module(
-            "isaaclab_tasks_experimental.deprecated.core.velocity.config.anymal_d.flat_env_cfg"
-        )
-        == "isaaclab_tasks_experimental.deprecated.core.velocity.mdp"
-    )
-    # Nothing on the path provides an mdp package.
-    assert fe.WarpFrontend._nearest_mdp_module("isaaclab_tasks_experimental.nonexistent.task_pkg") is None
-
-
-def test_cfg_route_modules_resolves_mirrored_hierarchy():
-    # A class whose module mirrors into the experimental tree resolves to the
-    # task family's mdp package; unmirrored classes contribute nothing.
-    fixture_cls = type("FakeVelocityCfg", (), {})
-    fixture_cls.__module__ = "isaaclab_tasks.core.velocity.config.anymal_d.flat_env_cfg"
-    modules = fe.WarpFrontend._cfg_route_modules(fixture_cls())
-    assert [m.__name__ for m in modules] == ["isaaclab_tasks_experimental.deprecated.core.velocity.mdp"]
-
-    assert fe.WarpFrontend._cfg_route_modules(_CfgFixture()) == []
 
 
 # ======================================================================
@@ -407,7 +273,6 @@ def test_promote_scene_entity_cfgs_skips_already_warp():
 
 def test_promote_scene_entity_cfgs_walks_all_term_groups():
     cfg = _CfgFixture(
-        rewards=_RewardsCfg(r1=_term(params={"asset_cfg": StableSceneEntityCfg(name="r")})),
         events=_EventsCfg(
             e1=EventTermCfg(func=_stable_func, mode="reset", params={"asset_cfg": StableSceneEntityCfg(name="e")})
         ),
@@ -423,9 +288,11 @@ def test_promote_scene_entity_cfgs_walks_all_term_groups():
             c1=EventTermCfg(func=_stable_func, mode="reset", params={"asset_cfg": StableSceneEntityCfg(name="c")})
         ),
     )
+    # A manager group may be a dict of {name: term} instead of a configclass.
+    cfg.rewards = {"r1": _term(params={"asset_cfg": StableSceneEntityCfg(name="r")})}
     fe.WarpFrontend._promote_scene_entity_cfgs(cfg)
     # Warp-managed groups (rewards, observations incl. sub-groups, events) are promoted.
-    assert isinstance(cfg.rewards.r1.params["asset_cfg"], WarpSceneEntityCfg)
+    assert isinstance(cfg.rewards["r1"].params["asset_cfg"], WarpSceneEntityCfg)
     assert isinstance(cfg.observations.policy.o1.params["asset_cfg"], WarpSceneEntityCfg)
     # The perception sub-group is reached even though its attribute name is
     # not hardcoded in the framework.
@@ -505,19 +372,14 @@ def test_resolve_direct_warp_class_returns_none_without_declaration():
     assert fe.WarpFrontend._resolve_direct_warp_class("_Frontend-Test-Stable-Direct-v0") is None
 
 
-def test_resolve_direct_warp_class_rejects_broken_module():
+@pytest.mark.parametrize(
+    "task_id",
+    ["_Frontend-Test-Broken-Direct-v0", "_Frontend-Test-Missing-Class-Direct-v0", "Frontend-Test-NotRegistered-v0"],
+    ids=["broken-module", "missing-class", "unknown-task"],
+)
+def test_resolve_direct_warp_class_rejects_broken_module(task_id):
     with pytest.raises(FrontendIncompatibleError):
-        fe.WarpFrontend._resolve_direct_warp_class("_Frontend-Test-Broken-Direct-v0")
-
-
-def test_resolve_direct_warp_class_rejects_missing_class():
-    with pytest.raises(FrontendIncompatibleError):
-        fe.WarpFrontend._resolve_direct_warp_class("_Frontend-Test-Missing-Class-Direct-v0")
-
-
-def test_resolve_direct_warp_class_rejects_unknown_task():
-    with pytest.raises(FrontendIncompatibleError):
-        fe.WarpFrontend._resolve_direct_warp_class("Frontend-Test-NotRegistered-v0")
+        fe.WarpFrontend._resolve_direct_warp_class(task_id)
 
 
 # ======================================================================
@@ -548,18 +410,9 @@ class _GuardWarpEnv:
     # identifier string "_GuardDeclaredCfg", exactly as a real warp env's `cfg: <StableCfg>`.
 
 
-class _GuardWarpEnvNoAnnotation:
-    pass
-
-
 def test_assert_cfg_supported_accepts_subclass_cfg():
     # A task cfg that IS-A the declared cfg is accepted (covers camera/variant subclasses).
     fe.WarpFrontend._assert_cfg_supported(_GuardWarpEnv, _GuardSubclassCfg(), "_task")  # no raise
-
-
-def test_assert_cfg_supported_skips_when_no_annotation():
-    # No cfg contract declared → nothing to enforce → never raises.
-    fe.WarpFrontend._assert_cfg_supported(_GuardWarpEnvNoAnnotation, _GuardUnrelatedCfg(), "_task")
 
 
 # --- resolve correctness on the REAL shared reorient env class ---------

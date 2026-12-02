@@ -47,24 +47,6 @@ def selected_joint_vel_rel(env: ManagerBasedRLEnv, asset_cfg: SceneEntitySelecti
     return asset_cfg.scatter_to_envs(values)
 
 
-def lift_object_pose_b(
-    env: ManagerBasedRLEnv,
-    robot_cfg: SceneEntitySelectionCfg,
-    object_cfg: SceneEntitySelectionCfg,
-) -> torch.Tensor:
-    """Return the lift object's pose in the OpenArm root frame."""
-    robot: Articulation = env.scene[robot_cfg.name]
-    object_asset: RigidObject = env.scene[object_cfg.name]
-    robot_rows = robot_cfg.instance_ids[object_cfg.env_ids]
-    pos_b, quat_b = math_utils.subtract_frame_transforms(
-        robot.data.root_pos_w.torch[robot_rows],
-        robot.data.root_quat_w.torch[robot_rows],
-        object_asset.data.root_pos_w.torch,
-        object_asset.data.root_quat_w.torch,
-    )
-    return object_cfg.scatter_to_envs(torch.cat((pos_b, quat_b), dim=-1))
-
-
 def lift_object_position_b(
     env: ManagerBasedRLEnv,
     robot_cfg: SceneEntitySelectionCfg,

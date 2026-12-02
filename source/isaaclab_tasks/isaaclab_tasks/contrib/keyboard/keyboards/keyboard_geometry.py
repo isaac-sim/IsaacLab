@@ -459,15 +459,6 @@ def inset_box(size: tuple[float, float, float], margin: float) -> tuple[float, f
     )
 
 
-def is_identity_quat(quat_xyzw: tuple[float, float, float, float]) -> bool:
-    return (
-        abs(quat_xyzw[0]) < 1.0e-9
-        and abs(quat_xyzw[1]) < 1.0e-9
-        and abs(quat_xyzw[2]) < 1.0e-9
-        and abs(quat_xyzw[3] - 1.0) < 1.0e-9
-    )
-
-
 def _quat_from_euler(roll: float, pitch: float, yaw: float) -> tuple[float, float, float, float]:
     cr, sr = math.cos(roll * 0.5), math.sin(roll * 0.5)
     cp, sp = math.cos(pitch * 0.5), math.sin(pitch * 0.5)
@@ -513,15 +504,4 @@ def quat_to_matrix(
         (1.0 - 2.0 * (yy + zz), 2.0 * (xy - wz), 2.0 * (xz + wy)),
         (2.0 * (xy + wz), 1.0 - 2.0 * (xx + zz), 2.0 * (yz - wx)),
         (2.0 * (xz - wy), 2.0 * (yz + wx), 1.0 - 2.0 * (xx + yy)),
-    )
-
-
-def mat3_rotate(
-    matrix: tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]],
-    v: tuple[float, float, float],
-) -> tuple[float, float, float]:
-    return (
-        matrix[0][0] * v[0] + matrix[0][1] * v[1] + matrix[0][2] * v[2],
-        matrix[1][0] * v[0] + matrix[1][1] * v[1] + matrix[1][2] * v[2],
-        matrix[2][0] * v[0] + matrix[2][1] * v[1] + matrix[2][2] * v[2],
     )

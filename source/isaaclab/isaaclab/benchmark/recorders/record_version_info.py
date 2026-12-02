@@ -197,15 +197,6 @@ class VersionInfoRecorder(MeasurementDataRecorder):
         """No-op for version info as it doesn't change during runtime."""
         pass
 
-    def get_initial_data(self) -> dict:
-        return {
-            "version_metadata": self._version_info,
-            "dev": self._dev_info,
-        }
-
-    def get_runtime_data(self) -> dict:
-        return {}
-
     def get_data(self) -> MeasurementData:
         metadata = []
 

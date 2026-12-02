@@ -1,5 +1,33 @@
 # CI Workflows
 
+## Test tiers
+
+Every test is in one of four tiers, chosen by marker (registered in the root `pyproject.toml`):
+
+| Tier | Marker | Where it runs | Gate check |
+|---|---|---|---|
+| PR gate | `@pytest.mark.pr` | `pr-gate.yaml`, every PR and merge group, one pytest process per job | `CI Gate` |
+| PR | none | `build.yaml` (Docker + Tests) on every PR and merge group, ~2 min shards | `Full Suite Gate` |
+| Post-merge | `@pytest.mark.postmerge` | `build.yaml` on every push to `main`/`develop`/`release/**`, ~2 min shards; the rendering jobs run their `.github/test-subsets/postmerge-rendering.toml` subsets | none (the push run fails) |
+| Nightly | `@pytest.mark.nightly` | `build.yaml` on its nightly schedule, ~2 min shards; every benchmark | none (detect only) |
+
+The PR gate has two jobs: a hosted CPU job (`uv sync --extra test`, no Docker, no CUDA) runs `pr and not gpu`,
+and a self-hosted GPU job (native uv environment, Warp cache restored read-only) runs `pr and gpu`. Mark a PR
+test `@pytest.mark.gpu` when it needs CUDA, Isaac Sim or an extra beyond `test`; rows parametrized on a `cuda`
+device get the marker automatically. Both jobs fail on any skipped test, and `CI Gate` fails if a test that
+`pr and not gpu` selects on a CUDA host did not run on the CPU job. A module that holds `pr` tests must not launch a
+simulator at import; modules without `pytest.mark.pr` are never imported by the gate (root `conftest.py`).
+
+Shards are balanced by the measured per-file times in `tools/test_durations.json`; a long file is split into chunks
+of its tests across shards. Each shard uploads `test-durations.json` with its results; fold a run's files back in with
+`python tools/update_test_durations.py <files>` when the shards drift apart. A failure in the post-merge or nightly
+tier fails that workflow run on the branch, which notifies its author and shows on the branch's commit status.
+
+Locally: `pytest -m pr source scripts` (add `-m "pr and not gpu"` on a machine without CUDA), and
+`CI_MARKER="not nightly and not postmerge and not pr" pytest tools` (with `TEST_INCLUDE_FILES`/`TEST_FILTER_PATTERN`
+to narrow it, and `TEST_SHARD_INDEX`/`TEST_SHARD_COUNT` to run one CI shard) for a Docker tier
+(see `tools/_selection.py`).
+
 `schedule:` triggers run only from the repository's current default branch.
 A scheduled workflow YAML must live on that branch for its cron to register.
 A `workflow_dispatch:` workflow must also exist on the default branch,

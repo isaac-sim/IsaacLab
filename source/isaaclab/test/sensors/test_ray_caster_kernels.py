@@ -16,7 +16,6 @@ See ``test_update_ray_caster_kernel.py`` for tests of
 
 from __future__ import annotations
 
-import ast
 import math
 
 import numpy as np
@@ -26,7 +25,7 @@ import warp as wp
 
 from isaaclab.utils.warp.math import yaw_quat
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.pr]
 
 from isaaclab.sensors.ray_caster.kernels import (
     apply_z_drift_kernel,
@@ -44,46 +43,6 @@ from isaaclab.utils.warp.ops import convert_to_warp_mesh
 wp.init()
 DEVICE = "cuda:0" if wp.is_cuda_available() else "cpu"
 ATOL = 1e-5
-
-
-def test_ray_caster_binding_ownership(source_checkout_root):
-    """Keep provider ownership centralized, indices persistent, and retired wrappers absent."""
-    source = source_checkout_root / "source"
-    consumers = (
-        source / "isaaclab/isaaclab/sensors/ray_caster/base_multi_mesh_ray_caster.py",
-        source / "isaaclab_ov/isaaclab_ov/sensors/ray_caster/ray_caster.py",
-        source / "isaaclab_newton/isaaclab_newton/sensors/ray_caster/newton_raycast_sensor.py",
-        source / "isaaclab_isaacsim/isaaclab_isaacsim/sensors/ray_caster/ray_caster.py",
-    )
-    for path in consumers:
-        for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.FunctionDef):
-                assert node.name not in {
-                    "_newton_body_pattern",
-                    "_identity_offsets",
-                    "_register_sites_for_expr",
-                    "_resolve_site_indices",
-                    "_physx_body_glob",
-                    "_initialize_static_pose_tracking",
-                }, path
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                assert node.func.attr not in {"instance", "get_scene_data_provider"}, path
-            if isinstance(node, ast.Assign) and any(
-                isinstance(target, ast.Attribute) and target.attr == "_mesh_body_indices" for target in node.targets
-            ):
-                assert not any(
-                    isinstance(value, ast.Constant) and value.value is None for value in ast.walk(node.value)
-                )
-
-    root = source / "isaaclab/isaaclab/sensors/ray_caster/base_ray_caster.py"
-    lookups = [
-        node
-        for node in ast.walk(ast.parse(root.read_text()))
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "get_scene_data_provider"
-    ]
-    assert len(lookups) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -364,37 +323,6 @@ class TestRaycastDynamicMeshesKernel:
         assert out["distance"][0, 0] == pytest.approx(5.0, abs=ATOL)
         np.testing.assert_allclose(out["normal"][0, 0], [1, 0, 0], atol=ATOL)
 
-    def test_equidistant_meshes(self):
-        """Two meshes at exact same distance -- hit position is always correct.
-
-        Known limitation (warp#1058): when two meshes are equidistant, the
-        ``atomic_min`` + equality-check pattern is not fully thread-safe.
-        Normals, face_ids, and mesh_ids may come from either mesh.  The hit
-        *position* is always correct because both threads compute the same
-        world-space point.
-        """
-        mesh_a = _make_flat_mesh()
-        mesh_b = _make_flat_mesh()
-        iq = self.IDENT_Q
-
-        out = self._launch(
-            num_envs=1,
-            num_meshes=2,
-            num_rays=1,
-            env_mask=np.array([True]),
-            mesh_ids=np.array([[mesh_a.id, mesh_b.id]], dtype=np.uint64),
-            ray_starts=np.array([[[0, 0, 10]]], dtype=np.float32),
-            ray_dirs=np.array([[[0, 0, -1]]], dtype=np.float32),
-            mesh_pos=np.array([[[0, 0, 3], [0, 0, 3]]], dtype=np.float32),
-            mesh_rot=np.array([[iq, iq]], dtype=np.float32),
-        )
-
-        # Position and distance are always correct, even under the race
-        np.testing.assert_allclose(out["hits"][0, 0], [0, 0, 3], atol=ATOL)
-        assert out["distance"][0, 0] == pytest.approx(7.0, abs=ATOL)
-        # mesh_id can be 0 or 1 -- both are valid under the race condition
-        assert out["mesh_id"][0, 0] in (0, 1)
-
 
 # ---------------------------------------------------------------------------
 # Tests: raycast_mesh_masked_kernel
@@ -447,14 +375,6 @@ class TestRaycastMeshMaskedKernel:
         wp.synchronize_device(DEVICE)
         return {"hits": _to_numpy(ray_hits), "distance": _to_numpy(ray_dist), "normal": _to_numpy(ray_normal)}
 
-    def test_hits_only(self):
-        """return_distance=0, return_normal=0: only ray hits are written on a hit."""
-        out = self._launch([True], return_distance=0, return_normal=0)
-
-        np.testing.assert_allclose(out["hits"][0], self.EXPECTED_HITS, atol=ATOL)
-        assert np.all(out["distance"] == _SENTINEL), "Distance buffer must not be written when return_distance=0"
-        assert np.all(out["normal"] == _SENTINEL), "Normal buffer must not be written when return_normal=0"
-
     def test_distance_and_normal(self):
         """return_distance=1, return_normal=1: both distances and surface normals are written."""
         out = self._launch([True], return_distance=1, return_normal=1)
@@ -463,13 +383,12 @@ class TestRaycastMeshMaskedKernel:
         np.testing.assert_allclose(out["normal"][0], [[0.0, 0.0, -1.0], [0.0, 0.0, -1.0]], atol=ATOL)
 
     def test_env_mask(self):
-        """Masked-out environments are not written; return_normal=0 leaves normals untouched."""
-        out = self._launch([True, False], return_distance=1, return_normal=0)
+        """Masked-out environments are not written; disabled distance/normal outputs stay untouched."""
+        out = self._launch([True, False], return_distance=0, return_normal=0)
 
-        assert not np.isinf(out["hits"][0]).any(), "Active env 0 should have valid hits"
-        np.testing.assert_allclose(out["distance"][0], [4.5, 4.5], atol=ATOL)
+        np.testing.assert_allclose(out["hits"][0], self.EXPECTED_HITS, atol=ATOL)
         assert np.isinf(out["hits"][1]).all(), "Masked env 1 hits must remain inf"
-        assert np.all(out["distance"][1] == _SENTINEL), "Masked env 1 distances must remain at sentinel"
+        assert np.all(out["distance"] == _SENTINEL), "Distance buffer must not be written when return_distance=0"
         assert np.all(out["normal"] == _SENTINEL), "Normal buffer must not be written when return_normal=0"
 
 

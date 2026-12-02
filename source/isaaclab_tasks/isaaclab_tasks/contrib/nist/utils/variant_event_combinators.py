@@ -236,12 +236,6 @@ class variant_reset_accumulator(ManagerTermBase):
         del self.cfg.params["reset_term"]
         self.precollecting_phase = False
 
-    def apply_sampled_slots(self, env_ids: torch.Tensor) -> None:
-        """Restore the assigned table slots for the requested environments."""
-        reset_state.set_reset_state(
-            self._env, self.state_data[self.sampled_slots[env_ids]], env_ids, self.reset_assets, is_relative=True
-        )
-
 
 class PreparedTermChoice(ManagerTermBase):
     """Dispatch one prepared reset partition per environment."""

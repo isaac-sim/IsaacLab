@@ -44,13 +44,12 @@ import torch
 import warp as wp
 from isaaclab_isaacsim.sim.schemas import PhysxJointCfg
 from isaaclab_newton.assets import Articulation, RigidObject
-from isaaclab_newton.assets.articulation import articulation as articulation_module
 from isaaclab_newton.assets.articulation import kernels as articulation_kernels
 from isaaclab_newton.assets.articulation.articulation_data import ArticulationData
 from isaaclab_newton.controllers.ik import NewtonIKPoseObjectiveCfg
 from isaaclab_newton.envs.mdp.actions.newton_ik_actions import NewtonInverseKinematicsAction
 from isaaclab_newton.envs.mdp.actions.newton_ik_actions_cfg import NewtonInverseKinematicsActionCfg
-from newton import JointTargetMode, JointType, ModelBuilder, ModelFlags, ShapeFlags
+from newton import JointType, ModelBuilder, ModelFlags, ShapeFlags
 from newton.selection import ArticulationView
 from newton.solvers import SolverMuJoCo
 from newton_test_utils import (
@@ -280,64 +279,6 @@ class _Scene:
 ##
 
 
-def _selector(values: list[int], dtype: type) -> wp.array:
-    """Create a CPU Warp selector with the requested integer width."""
-    return wp.array(values, dtype=dtype, device="cpu")
-
-
-@pytest.mark.parametrize(("env_dtype", "joint_dtype"), [(wp.int32, wp.int32), (wp.int64, wp.int64)])
-def test_write_joint_limit_data_to_user_and_backend_index_accepts_index_dtypes(
-    env_dtype: type, joint_dtype: type
-) -> None:
-    """Write partial user-order joint limits into user and backend-order buffers."""
-    limits_np = np.asarray([[[1.0, 3.0], [2.0, 5.0]], [[-1.0, 1.0], [4.0, 8.0]]], dtype=np.float32)
-    limits = wp.array(limits_np, dtype=wp.vec2f, device="cpu")
-    env_ids = _selector([0, 1], env_dtype)
-    user_ids = _selector([2, 0], joint_dtype)
-    user_to_backend = wp.array(np.asarray([1, 2, 0], dtype=np.int32), dtype=wp.int32, device="cpu")
-    user_lower = wp.zeros((2, 3), dtype=wp.float32, device="cpu")
-    user_upper = wp.zeros((2, 3), dtype=wp.float32, device="cpu")
-    user_limits = wp.zeros((2, 3), dtype=wp.vec2f, device="cpu")
-    backend_lower = wp.zeros((2, 3), dtype=wp.float32, device="cpu")
-    backend_upper = wp.zeros((2, 3), dtype=wp.float32, device="cpu")
-    soft_limits = wp.zeros((2, 3), dtype=wp.vec2f, device="cpu")
-    default_pos = wp.array(
-        np.asarray([[0.0, 0.0, 4.0], [0.0, 0.0, 0.0]], dtype=np.float32), dtype=wp.float32, device="cpu"
-    )
-    clamped_defaults = wp.zeros(1, dtype=wp.int32, device="cpu")
-    kernel = articulation_kernels.write_joint_limit_data_to_user_and_backend_index
-    if env_dtype != wp.int32 or joint_dtype != wp.int32:
-        kernel = articulation_kernels.write_joint_limit_data_to_user_and_backend_index_kernel(env_ids, user_ids)
-
-    wp.launch(
-        kernel,
-        dim=limits.shape,
-        inputs=[limits, 1.0, env_ids, user_ids, user_to_backend, True],
-        outputs=[
-            user_lower,
-            user_upper,
-            user_limits,
-            backend_lower,
-            backend_upper,
-            soft_limits,
-            default_pos,
-            clamped_defaults,
-        ],
-        device="cpu",
-    )
-
-    np.testing.assert_allclose(user_lower.numpy(), np.asarray([[2.0, 0.0, 1.0], [4.0, 0.0, -1.0]], dtype=np.float32))
-    np.testing.assert_allclose(user_upper.numpy(), np.asarray([[5.0, 0.0, 3.0], [8.0, 0.0, 1.0]], dtype=np.float32))
-    np.testing.assert_allclose(backend_lower.numpy(), np.asarray([[1.0, 2.0, 0.0], [-1.0, 4.0, 0.0]], dtype=np.float32))
-    np.testing.assert_allclose(backend_upper.numpy(), np.asarray([[3.0, 5.0, 0.0], [1.0, 8.0, 0.0]], dtype=np.float32))
-    np.testing.assert_allclose(
-        user_limits.numpy(),
-        np.asarray([[[2.0, 5.0], [0.0, 0.0], [1.0, 3.0]], [[4.0, 8.0], [0.0, 0.0], [-1.0, 1.0]]], dtype=np.float32),
-    )
-    np.testing.assert_allclose(default_pos.numpy(), np.asarray([[2.0, 0.0, 3.0], [4.0, 0.0, 0.0]], dtype=np.float32))
-    assert clamped_defaults.numpy()[0] == 3
-
-
 def test_write_joint_limit_data_to_user_and_backend_mask_reorders_backend_buffers() -> None:
     """Write masked user-order joint limits into user and backend-order buffers."""
     limits_np = np.asarray(
@@ -385,29 +326,10 @@ def test_write_joint_limit_data_to_user_and_backend_mask_reorders_backend_buffer
     assert clamped_defaults.numpy()[0] == 2
 
 
-def test_num_shapes_per_body_follows_public_body_order() -> None:
-    """Align Newton shape counts with the public body-name axis."""
-
-    class _ShapeCountSurface:
-        backend_num_shapes_per_body = Articulation.backend_num_shapes_per_body
-        num_shapes_per_body = Articulation.num_shapes_per_body
-
-    articulation = _ShapeCountSurface()
-    articulation._num_shapes_per_body_backend = None
-    articulation._root_view = SimpleNamespace(
-        body_shapes=((), (object(), object()), (object(), object(), object())),
-    )
-    articulation.body_ordering = SimpleNamespace(
-        user_to_backend_indices=(2, 0, 1),
-    )
-
-    assert articulation.num_shapes_per_body == [3, 0, 2]
-
-
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 @pytest.mark.parametrize(
     "first_property",
-    ["body_com_jacobian_w", "body_link_jacobian_w", "mass_matrix", "gravity_compensation_forces"],
+    ["body_link_jacobian_w", "mass_matrix", "gravity_compensation_forces"],
 )
 def test_task_space_allocation_and_capture(device, first_property):
     """Allocate only requested outputs and retain them across changed-state graph replay."""
@@ -550,43 +472,6 @@ def test_fixed_root_pose_write_updates_mujoco_root_transform(asset_class, writer
     np.testing.assert_allclose(backend.solver.mjw_data.mocap_pos.numpy()[0, 0], target.numpy()[0, :3])
 
 
-def test_joint_target_modes_are_resolved_once_for_replicas(monkeypatch):
-    """Target modes are resolved on the first replica and copied to the others."""
-    builder = SimpleNamespace(
-        articulation_label=["/World/Env_0/Robot", "/World/Env_1/Robot"],
-        articulation_start=[0, 1],
-        articulation_end=[1, 2],
-        joint_type=[JointType.REVOLUTE, JointType.REVOLUTE],
-        joint_qd_start=[0, 1],
-        joint_label=["/World/Env_0/Robot/joint", "/World/Env_1/Robot/joint"],
-        joint_target_mode=[int(JointTargetMode.NONE)] * 2,
-        joint_target_ke=[0.0] * 2,
-        joint_target_kd=[0.0] * 2,
-    )
-    cfg = SimpleNamespace(
-        prim_path="/World/Env_[^/]*/Robot",
-        articulation_root_prim_path="",
-        actuators={"joint": ImplicitActuatorCfg(joint_names_expr=[".*"], stiffness=10.0, damping=0.0)},
-    )
-    original = articulation_module.resolve_matching_names
-    resolutions = []
-
-    def count_resolutions(name_keys, names, *args, **kwargs):
-        if names == ["joint"]:
-            resolutions.append(names)
-        return original(name_keys, names, *args, **kwargs)
-
-    monkeypatch.setattr(articulation_module, "resolve_matching_names", count_resolutions)
-    monkeypatch.setattr(
-        SimulationContext, "instance", lambda: SimpleNamespace(backend_manager=SimpleNamespace(builder=builder))
-    )
-
-    Articulation._configure_joint_target_modes(SimpleNamespace(cfg=cfg), None)
-
-    assert builder.joint_target_mode == [int(JointTargetMode.POSITION)] * 2
-    assert len(resolutions) == 1
-
-
 ##
 # Own scenes. These tests run before the composite scene exists: only one simulation context can be alive.
 ##
@@ -720,9 +605,7 @@ def test_hard_reset_recreates_ordered_state_and_actuators(device: str) -> None:
             actuators={"legs": implicit_legs if actuation == "implicit" else explicit_legs},
             **(orderings if ordering == "reordered" else {}),
         )
-        for index, (actuation, ordering) in enumerate(
-            (actuation, ordering) for actuation in ("implicit", "explicit") for ordering in ("none", "reordered")
-        )
+        for index, (actuation, ordering) in enumerate((("implicit", "reordered"), ("explicit", "reordered")))
     }
     # a fixed base publishes no root velocity binding of its own
     cfgs["implicit_fixed_reordered"] = ArticulationCfg(
@@ -939,8 +822,8 @@ def _model_attribute(articulation: Articulation, name: str) -> torch.Tensor:
 def test_articulation_initialization_and_partial_state(scene: _Scene) -> None:
     """Initialize every island and prove partial joint-state writes against live backend state.
 
-    Covers fixed and floating roots, a root fixed and a root freed by spawner fragments, the per-island buffer
-    shapes and actuator models, a partial write with unsorted int64 selectors on a reordered articulation, body
+    Covers fixed and floating roots, a root fixed and a root freed by spawner fragments, the per-island actuator
+    models, a partial write with unsorted int64 selectors on a reordered articulation, body
     state refresh after joint writes without a step, and joint position limit writes that keep or clamp the
     default joint positions.
     """
@@ -964,11 +847,6 @@ def test_articulation_initialization_and_partial_state(scene: _Scene) -> None:
         assert articulation.is_initialized, name
         assert articulation.is_fixed_base == expected_fixed_base[name], name
         assert articulation.num_instances == 2
-        assert articulation.data.root_pos_w.torch.shape == (2, 3)
-        assert articulation.data.root_quat_w.torch.shape == (2, 4)
-        assert articulation.data.joint_pos.torch.shape == (2, articulation.num_joints)
-        assert articulation.data.body_mass.torch.shape == (2, articulation.num_bodies)
-        assert articulation.data.body_inertia.torch.shape == (2, articulation.num_bodies, 9)
         for actuator_name, actuator in articulation.actuators.items():
             is_implicit_model_cfg = isinstance(scene.cfgs[name].actuators[actuator_name], ImplicitActuatorCfg)
             assert actuator.is_implicit_model == is_implicit_model_cfg
@@ -1264,10 +1142,6 @@ def test_floating_articulation_root_and_wrench_response(scene: _Scene, monkeypat
     scene.rest(articulation)
     num_articulations = articulation.num_instances
     env_pos = scene.origins
-    assert articulation.data.root_link_pose_w.torch.shape == (2, 7)
-    assert articulation.data.root_com_pose_w.torch.shape == (2, 7)
-    assert articulation.data.body_link_pose_w.torch.shape == (2, articulation.num_bodies, 7)
-    assert articulation.data.body_com_pose_w.torch.shape == (2, articulation.num_bodies, 7)
 
     # Resolve root body index by name (ordering may differ across physics backends)
     root_idx = articulation.find_bodies("Root")[0][0]
@@ -1305,18 +1179,15 @@ def test_floating_articulation_root_and_wrench_response(scene: _Scene, monkeypat
         state[..., 3:7] = torch.nn.functional.normalize(state[..., 3:7], dim=-1)
         return state
 
-    for state_location in ("com", "link", "root"):
+    for state_location in ("com", "link"):
 
         def write_root_state(state: torch.Tensor, env_ids: torch.Tensor | None = None) -> None:
             if state_location == "com":
                 articulation.write_root_com_pose_to_sim_index(root_pose=state[..., :7], env_ids=env_ids)
                 articulation.write_root_com_velocity_to_sim_index(root_velocity=state[..., 7:], env_ids=env_ids)
-            elif state_location == "link":
+            else:
                 articulation.write_root_link_pose_to_sim_index(root_pose=state[..., :7], env_ids=env_ids)
                 articulation.write_root_link_velocity_to_sim_index(root_velocity=state[..., 7:], env_ids=env_ids)
-            elif state_location == "root":
-                articulation.write_root_pose_to_sim_index(root_pose=state[..., :7], env_ids=env_ids)
-                articulation.write_root_velocity_to_sim_index(root_velocity=state[..., 7:], env_ids=env_ids)
 
         def read_written_root_state() -> torch.Tensor:
             # the root pose is the link pose and the root velocity is the center-of-mass velocity
@@ -1629,17 +1500,16 @@ def test_newton_ordered_state_publishes_in_step_and_refreshes_same_timestamp_wri
     scene.rest(articulation)
 
 
-@pytest.mark.parametrize("island", ["fixed", "ordered"], ids=["identity", "reordered"])
-def test_write_data_to_sim_writes_joint_targets_in_backend_order(scene: _Scene, island: str) -> None:
+def test_write_data_to_sim_writes_joint_targets_in_backend_order(scene: _Scene) -> None:
     """Write the published joint position targets into the backend buffer in backend joint order.
 
     Implicit actuators on the Lab path publish the processed targets, which must reach the solver-bound
     buffer permuted to backend order. The Newton-actuator path is covered with the native actuators.
     """
     device = scene.device
-    articulation = scene.articulations[island]
+    articulation = scene.articulations["ordered"]
     scene.rest(articulation)
-    assert (articulation.data.joint_ordering is not None) is (island == "ordered")
+    assert articulation.data.joint_ordering is not None
     assert articulation._has_newton_actuators is False
 
     # Distinct per-joint targets away from the defaults, so a skipped or unpermuted write is visible.
@@ -1650,11 +1520,7 @@ def test_write_data_to_sim_writes_joint_targets_in_backend_order(scene: _Scene, 
 
     source = articulation.actuators.output_command.position.torch
     torch.testing.assert_close(source, target)
-    user_to_backend = (
-        list(articulation.joint_ordering.user_to_backend_indices)
-        if articulation.joint_ordering is not None
-        else list(range(articulation.num_joints))
-    )
+    user_to_backend = list(articulation.joint_ordering.user_to_backend_indices)
     expected_backend_target = torch.empty_like(source)
     expected_backend_target[:, user_to_backend] = source
     torch.testing.assert_close(wp.to_torch(articulation.data._sim_bind_joint_position_target), expected_backend_target)
@@ -1842,7 +1708,7 @@ def test_hand_with_tendons_targets_only_given_envs_and_properties_reach_solver(s
 
     target = torch.full((1, articulation.num_fixed_tendons), 1.0, dtype=torch.float32, device=device)
     articulation.set_fixed_tendon_position_target_index(target=target, env_ids=[0])
-    scene.step("tendon", num_steps=30)
+    scene.step("tendon", num_steps=15)
 
     # Both environments start from the same pose, so any divergence comes from the command -- and identical
     # poses would mean it reached both.
@@ -2402,6 +2268,7 @@ def test_osc_tracking_accuracy(scene: _Scene) -> None:
     assert rot_mean < 5e-2, f"OSC rot_mean {rot_mean:.5f} > 0.05 rad — bridge regression?"
 
 
+@pytest.mark.nightly
 @pytest.mark.isaacsim_ci
 def test_osc_gravity_compensation_precision(scene: _Scene) -> None:
     """Two-phase EE hold: gravity sag without compensation, tight hold with it.

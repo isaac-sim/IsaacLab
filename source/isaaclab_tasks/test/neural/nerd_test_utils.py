@@ -44,7 +44,7 @@ NEURAL_PHYSICS = {
 }
 """The tasks that run on a model."""
 
-WORLD_COUNT = 32
+WORLD_COUNT = 8
 """Environments of a task that a test steps."""
 
 

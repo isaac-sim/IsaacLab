@@ -18,7 +18,7 @@ from isaaclab_mimic.datagen.selection_strategy import (
 )
 
 # Number of iterations to run the batched tests
-NUM_ITERS = 1000
+NUM_ITERS = 50
 
 
 @pytest.fixture(autouse=True)

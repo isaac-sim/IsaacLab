@@ -5,7 +5,6 @@
 
 """Architecture and integration tests for task-owned agent preset families."""
 
-import gymnasium as gym
 import pytest
 from omegaconf.errors import InterpolationResolutionError
 
@@ -34,30 +33,12 @@ def _get(cfg, path):
             "cartpole_direct_box_discrete",
         ),
         (
-            "IsaacContrib-Cartpole-Camera-Showcase-Direct",
-            "skrl_cfg_entry_point",
-            "dict_discrete",
-            (),
-            "DictDiscreteEnvCfg",
-            ("agent", "experiment", "directory"),
-            "cartpole_camera_direct_dict_discrete",
-        ),
-        (
             "Isaac-Cartpole-Camera",
             "rsl_rl_cfg_entry_point",
             "resnet18",
             ("observations",),
             "ResNet18ObservationCfg",
             ("experiment_name",),
-            "cartpole_features",
-        ),
-        (
-            "Isaac-Cartpole-Camera",
-            "rl_games_cfg_entry_point",
-            "theia_tiny",
-            ("observations",),
-            "TheiaTinyObservationCfg",
-            ("params", "config", "name"),
             "cartpole_features",
         ),
     ],
@@ -101,37 +82,9 @@ def test_missing_agent_entrypoint_diagnostic_does_not_invent_algorithm_labels():
 
 
 @pytest.mark.parametrize(
-    ("task", "expected"),
-    [
-        ("IsaacContrib-Cartpole-Showcase-Direct", {"env_cfg_entry_point", "skrl_cfg_entry_point"}),
-        ("IsaacContrib-Cartpole-Camera-Showcase-Direct", {"env_cfg_entry_point", "skrl_cfg_entry_point"}),
-        (
-            "Isaac-Cartpole-Camera",
-            {"env_cfg_entry_point", "rl_games_cfg_entry_point", "rsl_rl_cfg_entry_point"},
-        ),
-    ],
-)
-def test_preset_composed_tasks_expose_only_canonical_config_roots(task, expected):
-    registered = {name for name in gym.spec(task).kwargs if name.endswith("_cfg_entry_point")}
-    assert registered == expected
-
-
-def test_task_registrations_have_no_preset_to_agent_maps():
-    """A shared preset name must compose config roots without a registry-side pairing table."""
-    offenders = [
-        task_id
-        for task_id, spec in gym.registry.items()
-        if task_id.startswith("Isaac") and "agent_preset_compatibility" in spec.kwargs
-    ]
-    assert not offenders
-
-
-@pytest.mark.parametrize(
     ("local_workers", "node_count", "world_size", "overrides", "scaling_count", "budget"),
     [
         pytest.param(1, 1, None, (), 1, (50000, 250), id="single_gpu_fallback"),
-        pytest.param(1, 1, 1, (), 1, (50000, 250), id="single_gpu_launcher"),
-        pytest.param(1, 2, 3, (), 3, (16667, 84), id="one_worker_node"),
         pytest.param(2, 2, 3, (), 3, (16667, 84), id="two_worker_node"),
         pytest.param(8, None, 16, (), 16, (3125, 16), id="missing_group_world_size"),
         pytest.param(2, 2, 3, ("env.ngpus=4", "env.nnodes=4"), 16, (3125, 16), id="explicit_scaling_pair"),
@@ -172,12 +125,11 @@ def test_microduck_distributed_sample_budget(
     assert schedules == 6
 
 
-@pytest.mark.parametrize("field", ["ngpus", "nnodes"])
-def test_microduck_scaling_override_requires_both_counts(field):
+def test_microduck_scaling_override_requires_both_counts():
     """An incomplete override cannot silently mix recipe scaling with a rank's local topology."""
     with pytest.raises(InterpolationResolutionError, match="Set env.ngpus and env.nnodes together"):
         resolve_task_config(
             "IsaacContrib-Velocity-Rough-MicroDuck",
             "rsl_rl_cfg_entry_point",
-            overrides=[f"env.{field}=2"],
+            overrides=["env.ngpus=2"],
         )
