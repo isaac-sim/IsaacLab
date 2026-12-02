@@ -31,9 +31,13 @@ it through :meth:`ArticulationCfg._post_spawn`.
 
 from .adapter import NewtonActuatorAdapter, read_group_parameter, write_group_parameter
 from .kernels import build_implicit_dof_mask
+from .hooks import NativeActuatorBinding, NativeActuatorContext, NativeActuatorHooks
 from .physx_wrapper import PhysxActuatorWrapper
 
 __all__ = [
+    "NativeActuatorBinding",
+    "NativeActuatorContext",
+    "NativeActuatorHooks",
     "NewtonActuatorAdapter",
     "PhysxActuatorWrapper",
     "build_implicit_dof_mask",

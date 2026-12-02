@@ -85,6 +85,14 @@ class ActuatorCollection(Mapping[str, "ActuatorBase | object"]):
 
         resolved_cfgs = {name: clone(cfg) for name, cfg in actuator_cfgs.items()}
         resolved_group_joints = self._resolve_group_joints(resolved_cfgs)
+        for name, (joint_ids, joint_names) in resolved_group_joints.items():
+            self._group_joint_names[name] = joint_names
+            if len(joint_names) == self.num_joints:
+                self._group_joint_indices[name] = slice(None)
+            elif isinstance(joint_ids, ProxyArray):
+                self._group_joint_indices[name] = joint_ids.torch
+            else:
+                self._group_joint_indices[name] = torch.tensor(joint_ids, device=self.device, dtype=torch.int32)
         self._allocate_buffers()
         self._target_command = ActuatorTargetCommand(self)
         self._output_command = ActuatorOutputCommand(self)
@@ -108,6 +116,7 @@ class ActuatorCollection(Mapping[str, "ActuatorBase | object"]):
                 self._groups[actuator_name] = self._resolve_newton_group_actuators(actuator_name)
         self._validate_coverage()
         self._build_execution_plan()
+        self._control.finalize_native_actuator_hooks()
         if self._debug_value_resolution:
             self._print_value_resolution_table()
         if not self._control.native_actuator_path_active:
@@ -320,15 +329,8 @@ class ActuatorCollection(Mapping[str, "ActuatorBase | object"]):
         """
         construction_records: list[tuple[dict[str, torch.Tensor], torch.Tensor | slice, bool, bool]] = []
         for actuator_name, actuator_cfg in actuator_cfgs.items():
-            joint_ids, joint_names = resolved_group_joints[actuator_name]
-            if len(joint_names) == self.num_joints:
-                actuator_joint_ids: slice | torch.Tensor = slice(None)
-            elif isinstance(joint_ids, ProxyArray):
-                actuator_joint_ids = joint_ids.torch
-            else:
-                actuator_joint_ids = torch.tensor(joint_ids, device=self.device, dtype=torch.int32)
-            self._group_joint_names[actuator_name] = joint_names
-            self._group_joint_indices[actuator_name] = actuator_joint_ids
+            _, joint_names = resolved_group_joints[actuator_name]
+            actuator_joint_ids = self._group_joint_indices[actuator_name]
 
             joint_defaults = self._control.get_default_joint_properties(actuator_joint_ids)
             implicit = _is_implicit_actuator_cfg(actuator_cfg)
