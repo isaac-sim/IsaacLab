@@ -112,10 +112,11 @@ class OVRTXRendererCfg(RendererCfg):
     """Path for OVRTX log file. Defaults to ``<system temp>/ovrtx_renderer.log``."""
 
     log_to_terminal: bool = False
-    """Whether OVRTX also prints its messages to the terminal. Defaults to False.
+    """Whether OVRTX prints all its messages to the terminal. Defaults to False.
 
-    The log file at :attr:`log_file_path` always has them. Without a log file path, OVRTX prints them to the
-    terminal. OVRTX reads this choice once per process, when the first renderer starts.
+    By default, OVRTX prints only fatal messages to the terminal. The log file at :attr:`log_file_path` keeps the
+    messages at :attr:`log_level`. Without a log file path, OVRTX prints to the terminal as before. OVRTX reads this
+    choice once per process, when the first renderer starts.
     """
 
     enable_shadows: bool = False

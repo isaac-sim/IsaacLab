@@ -14,9 +14,14 @@ import logging
 
 import pytest
 from isaaclab_ov.renderers import ovrtx_native_log
-from isaaclab_ov.renderers.ovrtx_native_log import TERMINAL_LEVEL_SETTING, prepare_native_log
+from isaaclab_ov.renderers.ovrtx_native_log import prepare_native_log
+
+pytestmark = pytest.mark.kitless
 
 _LOG_FILE_PATH = "/tmp/isaaclab-ovrtx.log"
+
+# The carb setting that keeps native messages below fatal out of the terminal.
+_FATAL_ONLY_TERMINAL = "--/log/outputStreamLevel=Fatal"
 
 # Only ever forwarded to the patched applier factory, so its contents never matter.
 _CONFIG = object()
@@ -28,7 +33,7 @@ def _no_renderer_started(monkeypatch):
     monkeypatch.setattr(ovrtx_native_log, "_log_to_terminal", None)
 
 
-def _install_applier(monkeypatch, has_extension: bool = True, accepted: bool = True) -> list:
+def _install_applier(monkeypatch, has_extension: bool = True, accepted: bool = True) -> list[str]:
     """Patch the settings applier with a fake. Return the list of the settings it received."""
     applied = []
 
@@ -42,6 +47,14 @@ def _install_applier(monkeypatch, has_extension: bool = True, accepted: bool = T
     return applied
 
 
+def _later_choice_warning(caplog, log_to_terminal: bool | None) -> str | None:
+    """Prepare a later renderer and return its warning about the first renderer's choice, or None."""
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=ovrtx_native_log.__name__):
+        prepare_native_log(_CONFIG, _LOG_FILE_PATH, log_to_terminal)
+    return caplog.records[0].getMessage() if caplog.records else None
+
+
 @pytest.mark.parametrize(
     ("has_extension", "accepted", "level", "cause"),
     [
@@ -52,23 +65,31 @@ def _install_applier(monkeypatch, has_extension: bool = True, accepted: bool = T
     ids=["applied", "rejected", "no-extension"],
 )
 def test_prepare_native_log_names_the_log_file(monkeypatch, caplog, has_extension, accepted, level, cause):
-    """Each outcome names the log file. Only an applied setting is reported as a terminal without messages."""
+    """Each outcome names the log file. Only an applied setting is reported as a terminal with fatal messages only.
+    After a failure, the process keeps the native terminal output, so a later renderer that asks for the file only
+    gets a warning.
+    """
     applied = _install_applier(monkeypatch, has_extension, accepted)
 
     with caplog.at_level(logging.INFO, logger=ovrtx_native_log.__name__):
         prepare_native_log(_CONFIG, _LOG_FILE_PATH, log_to_terminal=False)
 
-    assert applied == ([TERMINAL_LEVEL_SETTING] if has_extension else [])
+    assert applied == ([_FATAL_ONLY_TERMINAL] if has_extension else [])
     (record,) = caplog.records
     assert record.levelno == level
     assert _LOG_FILE_PATH in record.getMessage()
-    assert ("not to the terminal" in record.getMessage()) is accepted
+    assert ("prints only fatal messages to the terminal" in record.getMessage()) is accepted
     if cause:
         assert cause in record.getMessage()
-    assert ovrtx_native_log._log_to_terminal is not accepted
+    applied.clear()
+    warning = _later_choice_warning(caplog, log_to_terminal=False)
+    assert (warning is None) is accepted
+    assert applied == []
 
 
-@pytest.mark.parametrize(("log_file_path", "log_to_terminal"), [(_LOG_FILE_PATH, True), ("", False)])
+@pytest.mark.parametrize(
+    ("log_file_path", "log_to_terminal"), [(_LOG_FILE_PATH, True), ("", False)], ids=["requested", "no-log-file"]
+)
 def test_prepare_native_log_keeps_the_terminal_on_request_or_without_a_log_file(
     monkeypatch, caplog, log_file_path, log_to_terminal
 ):
@@ -80,7 +101,7 @@ def test_prepare_native_log_keeps_the_terminal_on_request_or_without_a_log_file(
 
     assert applied == []
     assert not caplog.records
-    assert ovrtx_native_log._log_to_terminal is True
+    assert "first renderer chose log_to_terminal=True" in _later_choice_warning(caplog, log_to_terminal=False)
 
 
 @pytest.mark.parametrize("first_to_terminal", [False, True])
@@ -90,12 +111,22 @@ def test_prepare_native_log_lets_the_first_renderer_decide(monkeypatch, caplog, 
     prepare_native_log(_CONFIG, _LOG_FILE_PATH, first_to_terminal)
     applied.clear()
 
-    with caplog.at_level(logging.INFO, logger=ovrtx_native_log.__name__):
-        prepare_native_log(_CONFIG, _LOG_FILE_PATH, first_to_terminal)
-        prepare_native_log(_CONFIG, _LOG_FILE_PATH, not first_to_terminal)
+    assert _later_choice_warning(caplog, first_to_terminal) is None
+    warning = _later_choice_warning(caplog, not first_to_terminal)
 
+    assert f"first renderer chose log_to_terminal={first_to_terminal}" in warning
     assert applied == []
-    (record,) = caplog.records
-    assert record.levelno == logging.WARNING
-    assert f"first renderer chose log_to_terminal={first_to_terminal}" in record.getMessage()
-    assert ovrtx_native_log._log_to_terminal is first_to_terminal
+
+
+def test_prepare_native_log_without_a_choice_keeps_the_terminal_and_warns_no_one(monkeypatch, caplog):
+    """An OVXR session has no choice. If it starts first, a later camera renderer learns that its choice has no
+    effect. If it starts later, it does not warn about a choice it never made.
+    """
+    applied = _install_applier(monkeypatch)
+    prepare_native_log(_CONFIG, _LOG_FILE_PATH, log_to_terminal=None)
+
+    assert "first renderer chose log_to_terminal=True" in _later_choice_warning(caplog, log_to_terminal=False)
+    monkeypatch.setattr(ovrtx_native_log, "_log_to_terminal", None)
+    prepare_native_log(_CONFIG, _LOG_FILE_PATH, log_to_terminal=False)
+    assert _later_choice_warning(caplog, log_to_terminal=None) is None
+    assert applied == [_FATAL_ONLY_TERMINAL]

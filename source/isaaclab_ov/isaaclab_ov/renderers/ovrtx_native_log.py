@@ -29,7 +29,7 @@ TERMINAL_LEVEL_SETTING = "--/log/outputStreamLevel=Fatal"
 _log_to_terminal: bool | None = None
 
 
-def prepare_native_log(config: RendererConfig, log_file_path: str, log_to_terminal: bool) -> None:
+def prepare_native_log(config: RendererConfig, log_file_path: str, log_to_terminal: bool | None) -> None:
     """Keep the native OVRTX messages below fatal out of the terminal, unless ``log_to_terminal`` is set.
 
     Call it before each OVRTX renderer of the process starts. OVRTX reads the terminal level once, when the first
@@ -38,12 +38,14 @@ def prepare_native_log(config: RendererConfig, log_file_path: str, log_to_termin
     Args:
         config: The configuration the renderer will be constructed with. See :func:`acquire_settings_applier`.
         log_file_path: The log file that keeps the messages. Without it, OVRTX prints to the terminal.
-        log_to_terminal: Whether OVRTX prints its messages to the terminal itself.
+        log_to_terminal: Whether OVRTX prints its messages to the terminal itself. None keeps the native terminal
+            output without a choice of the caller, so a later call with another choice does not warn.
     """
     global _log_to_terminal
-    log_to_terminal = log_to_terminal or not log_file_path
+    has_choice = log_to_terminal is not None
+    log_to_terminal = log_to_terminal is not False or not log_file_path
     if _log_to_terminal is not None:
-        if log_to_terminal != _log_to_terminal:
+        if has_choice and log_to_terminal != _log_to_terminal:
             logger.warning(
                 "OVRTX reads its terminal output once per process, and the first renderer chose log_to_terminal=%s."
                 " The log_to_terminal=%s of a later renderer has no effect.",
@@ -61,8 +63,8 @@ def prepare_native_log(config: RendererConfig, log_file_path: str, log_to_termin
         cause = "rejected the terminal log level"
     else:
         logger.info(
-            "OVRTX writes its messages to the log file %s and not to the terminal."
-            " Set log_to_terminal=True in the OVRTX renderer configuration to print them to the terminal too.",
+            "OVRTX writes its messages to the log file %s and prints only fatal messages to the terminal."
+            " Set log_to_terminal=True in the OVRTX renderer configuration to print all of them to the terminal.",
             log_file_path,
         )
         return

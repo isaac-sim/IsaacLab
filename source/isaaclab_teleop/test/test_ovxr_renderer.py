@@ -1378,6 +1378,12 @@ def test_native_gpu_selection_survives_close_and_partial_startup(monkeypatch, in
         return types.SimpleNamespace(destroy=lambda: None)
 
     monkeypatch.setattr(ovxr_scene_module, "redirect_shader_cache", redirect)
+    # The session records its terminal output before its renderer starts, so a later camera renderer cannot claim it.
+    monkeypatch.setattr(
+        ovxr_scene_module,
+        "prepare_native_log",
+        lambda config, path, log_to_terminal: calls.append(("native log", log_to_terminal)),
+    )
     monkeypatch.setattr(ovxr_scene_module, "Renderer", construct)
     cfg = _engine_cfg(initial_selection)
     if failure_point is None:
@@ -1391,7 +1397,7 @@ def test_native_gpu_selection_survives_close_and_partial_startup(monkeypatch, in
         ovxr_scene_module._OvxrEngine(cfg.replace(active_cuda_gpus="1"))
     assert calls == before, "Reject conflicting selections before any native initialization."
     ovxr_scene_module._OvxrEngine(cfg).close()
-    assert calls[len(before) :] == ["redirect", "renderer"]
+    assert calls[len(before) :] == ["redirect", ("native log", None), "renderer"]
 
 
 def test_unset_selection_conflict_names_the_simulation_device(monkeypatch):
