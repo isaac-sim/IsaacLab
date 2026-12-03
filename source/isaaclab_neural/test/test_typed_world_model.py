@@ -12,7 +12,6 @@ import torch
 from isaaclab_neural.models.remote import RemoteModelCfg, RemoteWorldModel
 from isaaclab_neural.world_model import TensorSpec, WorldModel, WorldModelSpec
 
-
 from .test_remote_model import fake_service
 
 pytestmark = pytest.mark.kitless
