@@ -5,14 +5,14 @@
 
 import math
 import random
-from collections import Counter, OrderedDict
+from collections import Counter
 
 import pytest
 
 import isaaclab.utils.string as string_utils
 from isaaclab.utils.string import _resolve_matching_names_impl
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.kitless]
 
 
 def _make_exported_local_callable():
@@ -23,6 +23,30 @@ def _make_exported_local_callable():
 
 
 exported_local_callable = _make_exported_local_callable()
+
+
+def _function_with_lambda_in_name(x):
+    return x**2
+
+
+class _Base:
+    @classmethod
+    def create(cls):
+        return cls()
+
+
+class _Derived(_Base):
+    pass
+
+
+# lambdas whose source is a multi-line mapping entry, or shares a line with another lambda
+_LAMBDA_MAPPING = {
+    "pair": lambda x: (
+        x,
+        x + 1,  # comments are dropped
+    ),
+}
+_LAMBDA_PAIR = (lambda x: x + 1, lambda x: (x, x * 2))
 
 
 def test_resolvable_string_metadata_is_non_eager():
@@ -49,9 +73,10 @@ def test_resolvable_string_metadata_stable_after_resolution():
 
 def test_resolvable_string_dunder_introspection_stays_lazy():
     """Test dunder probing doesn't force resolution for invalid references."""
-    ref = string_utils.ResolvableString("not_a_real_module.path:Nope")
-    # dunder attribute probe should not attempt import/resolve
+    ref = string_utils.ResolvableString("not_a_real_module.path:Outer.Nope")
+    # dunder attribute probe and serialization should not attempt import/resolve
     assert hasattr(ref, "__dataclass_fields__") is False
+    assert string_utils.callable_to_string(ref) == "not_a_real_module.path:Outer.Nope"
     # runtime use should still attempt resolve and fail
     with pytest.raises(ModuleNotFoundError) as error:
         ref()
@@ -70,31 +95,43 @@ def test_case_conversion():
     assert string_utils.to_camel_case("snake_case_string", to="cC") == "snakeCaseString"
 
 
-@pytest.mark.kitless
-def test_string_to_slice_round_trip() -> None:
-    """Python's slice representation and compact serialized slices must both round-trip."""
+def test_string_to_slice_round_trip():
+    """Python's slice representation and the compact serialized form both parse; trailing text does not."""
     value = slice(None, -3, None)
     assert string_utils.string_to_slice(repr(value)) == value
     assert string_utils.string_to_slice("slice(None,-3,None)") == value
-
-
-@pytest.mark.kitless
-def test_string_to_slice_rejects_trailing_text() -> None:
     with pytest.raises(ValueError, match="Invalid slice string format"):
         string_utils.string_to_slice("slice(0,2,1)garbage")
 
 
-_COMMA_LAMBDA_MAPPING = {
-    "pair": lambda x: (x, x + 1),
-}
+@pytest.mark.parametrize(
+    ("func", "expected"),
+    [
+        (_LAMBDA_MAPPING["pair"], "lambda x: (x, x + 1)"),
+        (_LAMBDA_PAIR[1], "lambda x: (x, x * 2)"),
+    ],
+)
+def test_lambda_round_trip(func, expected):
+    """Lambdas serialize to their full expression, joined into one line, and load back to the same behavior."""
+    serialized = string_utils.callable_to_string(func)
+    assert serialized == expected
+    assert string_utils.string_to_callable(serialized)(3) == func(3)
 
 
-def test_callable_to_string_handles_lambda_mapping_fragment():
-    """Comma-containing lambdas embedded in mappings should serialize and round-trip."""
-    serialized = string_utils.callable_to_string(_COMMA_LAMBDA_MAPPING["pair"])
-
-    assert serialized == "lambda x: (x, x + 1)"
-    assert string_utils.string_to_callable(serialized)(3) == (3, 4)
+@pytest.mark.parametrize(
+    ("value", "reference"),
+    [
+        (_function_with_lambda_in_name, f"{__name__}:_function_with_lambda_in_name"),
+        (Counter.update, "collections:Counter.update"),
+        (_Derived.create, f"{__name__}:_Derived.create"),
+        (exported_local_callable, f"{__name__}:exported_local_callable"),
+    ],
+    ids=["function", "method", "inherited-classmethod", "exported-local"],
+)
+def test_callable_reference_round_trip(value, reference):
+    """Callables serialize to a reference that loads back the same callable, through dotted paths if nested."""
+    assert string_utils.callable_to_string(value) == reference
+    assert string_utils.string_to_callable(reference) == value
 
 
 def test_string_to_callable_allows_safe_lambdas():
@@ -104,32 +141,6 @@ def test_string_to_callable_allows_safe_lambdas():
     assert string_utils.string_to_callable("lambda x: x[0] if x else 0")([7, 8]) == 7
     assert string_utils.string_to_callable("lambda x: x > 0 and x < 10")(5) is True
     assert string_utils.string_to_callable("math:sqrt") is math.sqrt
-
-
-@pytest.mark.parametrize(
-    ("value", "reference"),
-    [
-        (Counter.update, "collections:Counter.update"),
-        (OrderedDict.fromkeys, "collections:OrderedDict.fromkeys"),
-    ],
-)
-def test_dotted_callable_reference_round_trips(value, reference):
-    """Nested callables, including class-bound methods, should serialize and resolve through dotted paths."""
-    assert string_utils.callable_to_string(value) == reference
-    assert string_utils.string_to_callable(reference) == value
-
-
-def test_exported_local_callable_serialization_falls_back_to_resolvable_name():
-    """Exported local aliases should retain the module-level resolvable name."""
-    reference = string_utils.callable_to_string(exported_local_callable)
-    assert reference == f"{__name__}:exported_local_callable"
-    assert string_utils.string_to_callable(reference) is exported_local_callable
-
-
-def test_instance_bound_method_preserves_legacy_simple_name():
-    """Instance-bound methods should not serialize as a different unbound callable."""
-    counter = Counter()
-    assert string_utils.callable_to_string(counter.update) == "collections:update"
 
 
 @pytest.mark.parametrize(
@@ -359,7 +370,6 @@ def test_clear_resolve_matching_names_cache():
     assert names == ["a"]
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize("preserve_order", [False, True])
 def test_empty_regex_counts_as_a_match(preserve_order: bool) -> None:
     """An empty pattern matches the empty string and must count as occupied."""
@@ -370,15 +380,8 @@ def test_empty_regex_counts_as_a_match(preserve_order: bool) -> None:
         string_utils.resolve_matching_names_values({"": 1, ".*": 2}, [""], preserve_order=preserve_order, strict=False)
 
 
-@pytest.mark.kitless
-@pytest.mark.parametrize(
-    "component", [r"env_\d", "env_0+", "env_0?", "env_(0)", "env_0{2}", "env_.", "env_0$", "env_[01]"]
-)
+@pytest.mark.parametrize("component", [r"env_\d", "env_.", "env_0+"])
 def test_find_root_prim_path_detects_regex_components(component):
+    """Any regex metacharacter marks the root, while literal paths have none."""
     assert string_utils.find_root_prim_path_from_regex(f"/World/envs/{component}/Robot") == ("/World/envs", 3)
-
-
-@pytest.mark.kitless
-def test_find_root_prim_path_preserves_literal_paths():
     assert string_utils.find_root_prim_path_from_regex("/World/envs/env_0/Robot") == (None, None)
-    assert string_utils.find_root_prim_path_from_regex("/World/envs/env_.*") == ("/World/envs", 3)

@@ -81,8 +81,16 @@ def class_to_dict(obj: object) -> dict[Any, Any]:
     return data
 
 
-def _update_mapping_member(obj, data, _ns):
-    """Rebuild frozen dataclasses and update mutable members in place."""
+def _update_mapping_member(obj, data: Mapping[str, Any], _ns: str):
+    """Update a member from a mapping and return it; frozen dataclasses are rebuilt instead of mutated."""
+    # class_to_dict tags a callable instance with its type, which must still be the instance's.
+    if "_type" in data and callable(obj) and not hasattr(obj, "__name__"):
+        if data["_type"] != callable_to_string(type(obj)):
+            raise ValueError(
+                f"[Config]: Incorrect _type under namespace: {_ns}. Expected:"
+                f" {callable_to_string(type(obj))}, Received: {data['_type']}."
+            )
+        data = {name: item for name, item in data.items() if name != "_type"}
     if dataclasses.is_dataclass(obj) and not isinstance(obj, type) and obj.__dataclass_params__.frozen:
         members = {field.name: getattr(obj, field.name) for field in dataclasses.fields(obj) if field.init}
         update_class_from_dict(members, data, _ns=_ns)
@@ -96,9 +104,9 @@ def update_class_from_dict(obj, data: dict[str, Any], _ns: str = "") -> None:
 
     This function performs in-place update of the class member attributes.
     Sequences containing mappings are merged element by element, preserving existing nested
-    objects and the destination list or tuple type. Frozen dataclass members are rebuilt using
-    their constructors. Other elements are replaced. Such sequences
+    objects and the destination list or tuple type. Other elements are replaced. Such sequences
     must match the existing length; sequences without mappings may replace a different-length value.
+    Frozen dataclass members cannot be updated in place, so they are rebuilt with :func:`dataclasses.replace`.
     Scalar replacements are not checked against the stored value's type or field annotations.
     For configclasses, enforce domain constraints in ``validate_config`` hooks and call ``validate``
     after updating; annotations are not validated automatically.
@@ -125,22 +133,13 @@ def update_class_from_dict(obj, data: dict[str, Any], _ns: str = "") -> None:
 
             # -- 1) nested mapping → recurse ---------------------------
             if isinstance(value, Mapping):
-                # class_to_dict tags a callable instance with its type, which must still be the instance's.
-                if "_type" in value and callable(obj_mem) and not hasattr(obj_mem, "__name__"):
-                    if value["_type"] != callable_to_string(type(obj_mem)):
-                        raise ValueError(
-                            f"[Config]: Incorrect _type under namespace: {key_ns}. Expected:"
-                            f" {callable_to_string(type(obj_mem))}, Received: {value['_type']}."
-                        )
-                    value = {name: item for name, item in value.items() if name != "_type"}
                 value = _update_mapping_member(obj_mem, value, _ns=key_ns)
                 if value is obj_mem:
                     continue
 
             # -- 2) iterable (list / tuple / etc.) ---------------------
             elif isinstance(value, Iterable) and not isinstance(value, str):
-                # The mapping check below traverses the values. Snapshot one-shot
-                # iterators first so inspection cannot consume the replacement.
+                # snapshot one-shot iterators, which the mapping check below would consume
                 if isinstance(value, Iterator):
                     value = list(value)
                 # ---- 2a) flat iterable → replace wholesale ----------
@@ -273,15 +272,14 @@ def convert_dict_to_backend(
     # Define the conversion functions for each backend.
     tensor_type_conversions = TENSOR_TYPE_CONVERSIONS[backend]
 
-    # Collect validated selections for recursion without exhausting an invalid iterator.
-    selected_types = []
+    # Materialize the selection once so nested dictionaries can reuse it.
+    array_types = tuple(array_types)
     # Parse the array types and convert them to the corresponding types: "numpy" -> np.ndarray, etc.
     parsed_types = []
     for t in array_types:
         # Check type is valid.
         if t not in TENSOR_TYPES:
             raise ValueError(f"Unknown array type: '{t}'. Supported array types are 'numpy', 'torch', and 'warp'.")
-        selected_types.append(t)
         # Exclude types that match the backend, since we do not need to convert these.
         if t == backend:
             continue
@@ -302,7 +300,7 @@ def convert_dict_to_backend(
             output_dict[key] = tensor_type_conversions[data_type](value)
         # -- nested dictionaries
         elif isinstance(value, dict):
-            output_dict[key] = convert_dict_to_backend(value, backend=backend, array_types=selected_types)
+            output_dict[key] = convert_dict_to_backend(value, backend=backend, array_types=array_types)
         # -- everything else
         else:
             output_dict[key] = value
@@ -327,12 +325,8 @@ def update_dict(orig_dict: dict, new_dict: collections.abc.Mapping) -> dict:
         if isinstance(value, collections.abc.Mapping):
             current = orig_dict.get(keyname)
             if not isinstance(current, collections.abc.MutableMapping):
-                if isinstance(current, collections.abc.Mapping):
-                    if not value:
-                        continue
-                    current = dict(current)
-                else:
-                    current = {}
+                # a mapping replaces a non-mapping value and copies a read-only one
+                current = dict(current) if isinstance(current, collections.abc.Mapping) else {}
             orig_dict[keyname] = update_dict(current, value)
         else:
             orig_dict[keyname] = value

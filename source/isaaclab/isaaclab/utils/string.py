@@ -10,7 +10,7 @@ import functools
 import importlib
 import inspect
 import re
-import textwrap
+import sys
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -127,7 +127,7 @@ def callable_to_string(value: Callable, separator: str = ":") -> str:
         separator: The separator between the module path and the function name. Defaults to ":".
 
     Raises:
-        ValueError: When the input argument is not callable or lambda source cannot be resolved.
+        ValueError: When the input argument is not a callable object.
 
     Returns:
         A string representation of the callable object.
@@ -135,50 +135,49 @@ def callable_to_string(value: Callable, separator: str = ":") -> str:
     # check if callable
     if not callable(value):
         raise ValueError(f"The input argument is not callable: {value}.")
-    # check if lambda function
+    # a lazy reference already is its string form; resolving it here would import its module
+    if isinstance(value, ResolvableString):
+        return str(value)
     if value.__name__ == "<lambda>":
-        # Extract the lambda expression from its enclosing source statement. Parsing the
-        # source avoids treating commas inside the lambda body as statement delimiters.
-        source = textwrap.dedent(inspect.getsource(value))
-        parsed_source = source
-        try:
-            tree = ast.parse(parsed_source)
-        except SyntaxError:
-            # inspect.getsource can return a source fragment rather than a
-            # complete statement, for example a lambda-valued dictionary entry.
-            # Retry from the lambda token as an expression so surrounding mapping
-            # syntax does not make an otherwise valid lambda unserializable.
-            lambda_start = source.find("lambda")
-            if lambda_start < 0:
-                raise ValueError(f"Could not resolve source for lambda callable: {value}.")
-            parsed_source = source[lambda_start:].strip()
-            try:
-                tree = ast.parse(parsed_source, mode="eval")
-            except SyntaxError as exc:
-                raise ValueError(f"Could not resolve source for lambda callable: {value}.") from exc
-        lambda_node = next((node for node in ast.walk(tree) if isinstance(node, ast.Lambda)), None)
-        lambda_source = ast.get_source_segment(parsed_source, lambda_node) if lambda_node is not None else None
-        if lambda_source is None:
-            raise ValueError(f"Could not resolve source for lambda callable: {value}.")
-        return lambda_source
-    else:
-        # get the module and function name
-        module_name = value.__module__
-        function_name = value.__name__
-        qualified_name = value.__qualname__
-        bound_to = getattr(value, "__self__", None)
-        if isinstance(bound_to, type):
-            # classmethods are named through the class they are bound to
-            module_name = bound_to.__module__
-            qualified_name = f"{bound_to.__qualname__}.{function_name}"
-        # use the qualified name only if loading it returns this same callable
-        try:
-            if string_to_callable(f"{module_name}{separator}{qualified_name}", separator) == value:
-                function_name = qualified_name
-        except (ModuleNotFoundError, AttributeError):
-            pass  # keep the plain name, as before, rather than fail the config dump
-        # return the string
-        return f"{module_name}{separator}{function_name}"
+        return _lambda_source(value)
+    module_name, name = value.__module__, value.__name__
+    qualname = getattr(value, "__qualname__", name)
+    owner = getattr(value, "__self__", None)
+    if isinstance(owner, type):
+        # name a classmethod through the class it is bound to, which may be a subclass
+        module_name, qualname = owner.__module__, f"{owner.__qualname__}.{name}"
+    # use the dotted path only if it leads back to the callable (not for local or instance-bound ones)
+    target = sys.modules.get(module_name)
+    for attr in qualname.split("."):
+        target = getattr(target, attr, None)
+    if target == value:
+        name = qualname
+    return f"{module_name}{separator}{name}"
+
+
+@functools.lru_cache(maxsize=16)
+def _lambdas_by_line(source: str) -> dict[int, list[ast.Lambda]]:
+    """Index the lambdas of a source file by line, parsing the file once."""
+    index = {}
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Lambda):
+            index.setdefault(node.lineno, []).append(node)
+    return index
+
+
+def _lambda_source(value: Callable) -> str:
+    """Extract a lambda expression from the source file that defines it."""
+    code = value.__code__
+    lines, _ = inspect.findsource(value)
+    nodes = _lambdas_by_line("".join(lines))[code.co_firstlineno]
+    # several lambdas may share a line: pick the one whose body the code object starts at
+    starts = {(line, col) for line, _, col, _ in code.co_positions()}
+    node = next((n for n in nodes if (n.body.lineno, n.body.col_offset) in starts), nodes[0])
+    if node.lineno == node.end_lineno:
+        # AST columns are UTF-8 byte offsets
+        return lines[node.lineno - 1].encode()[node.col_offset : node.end_col_offset].decode()
+    # a lambda spanning lines may rely on its enclosing brackets, so join it into one expression
+    return ast.unparse(node)
 
 
 def string_to_callable(name: str, separator: str = ":") -> Callable:
