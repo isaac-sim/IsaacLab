@@ -461,6 +461,10 @@ def test_lidar_capture(update_period, instant_lidar, frame_rate):
         lidar_time = 0.0
         since_capture = 0.0
         closed_scan = False
+        # Exercise the accumulated-scan clock on the existing 10 Hz, per-step capture case.
+        check_scan_time = not instant_lidar and update_period == 0.0 and frame_rate == (10.0, 1.0)
+        checked_reset = False
+        held_after_reset = False
         # A step that does not close a scan leaves the last complete scan in place.
         held_scan = None
         # Half a second of sim time, reading the lidar every step like an observation term.
@@ -484,15 +488,44 @@ def test_lidar_capture(update_period, instant_lidar, frame_rate):
             if closed_scan:
                 assert data.valid.torch.all(), f"{detail} returned an incomplete scan"
                 assert torch.isfinite(data.points.torch).all(), f"{detail} returned a non-finite hit"
+                if check_scan_time:
+                    # At 10 Hz the completed scan ends on a 0.1 s boundary of the renderer clock.
+                    expected_end = math.floor((lidar_time + 1e-9) / scan_period) * scan_period
+                    torch.testing.assert_close(
+                        data.scan_end_time.torch,
+                        torch.full_like(data.scan_end_time.torch, expected_end),
+                        atol=1e-6,
+                        rtol=0.0,
+                    )
+                    if not checked_reset:
+                        kept_points = data.points.torch[1].clone()
+                        kept_time = data.scan_end_time.torch[1].clone()
+                        lidar.reset(env_ids=[0])
+                        # Refresh without stepping: the cache must not restore the reset row.
+                        lidar.update(0.0, force_recompute=True)
+                        data = lidar.data
+                        assert data.scan_end_time.torch[0].item() == -1.0
+                        assert not data.valid.torch[0].any()
+                        torch.testing.assert_close(data.points.torch[1], kept_points)
+                        torch.testing.assert_close(data.scan_end_time.torch[1], kept_time)
+                        checked_reset = True
                 held_scan = (
                     data.points.torch.clone(),
                     data.intensity.torch.clone(),
                     data.valid.torch.clone(),
+                    data.scan_end_time.torch.clone(),
                 )
             elif held_scan is not None:
-                points, intensity, valid = held_scan
+                points, intensity, valid, end_time = held_scan
                 torch.testing.assert_close(data.points.torch, points, msg=f"{detail} changed a held scan")
                 torch.testing.assert_close(data.intensity.torch, intensity, msg=f"{detail} changed a held scan")
                 torch.testing.assert_close(data.valid.torch, valid, msg=f"{detail} changed a held scan")
+                torch.testing.assert_close(data.scan_end_time.torch, end_time, msg=f"{detail} changed a held scan time")
+                if check_scan_time and checked_reset:
+                    held_after_reset = True
             else:
                 assert not data.valid.torch.all(), f"{detail} published a finished scan early"
+                assert (data.scan_end_time.torch == -1.0).all(), f"{detail} published a scan time early"
+
+        if check_scan_time:
+            assert checked_reset and held_after_reset
