@@ -562,9 +562,9 @@ Core concepts
      sim_ctx = sim_utils.SimulationContext.instance()
      renderer: BaseRenderer = sim_ctx.get_or_create_backend(OVRTXRendererCfg())
 
-- **Opaque render data**: The render data object returned by :meth:`~isaaclab.renderers.BaseRenderer.create_render_data` is passed to
-  subsequent renderer methods. It should be completely opaque to the caller: inspecting or modifying it
-  via get/set attributes is an anti-pattern and breaks the API contract.
+- :meth:`~isaaclab.renderers.BaseRenderer.create_render_data` returns an absolute data path for the
+  camera capture. Pass that path to subsequent calls on the same renderer, including cleanup.
+  The path stays valid when a backend changes its native tile layout.
 
 .. note::
 

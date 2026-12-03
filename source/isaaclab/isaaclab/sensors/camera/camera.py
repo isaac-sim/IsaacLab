@@ -315,7 +315,7 @@ class Camera(SensorBase):
         with force_log_level(logging.INFO):
             logger.info("Using renderer: %s", type(self._renderer).__name__)
         # Render data and outputs — assigned in _initialize_impl; processors — at the first capture.
-        self._render_data = None
+        self._render_data: str | None = None
         self._render_outputs: dict[str, ProxyArray] = {}
         self._tensor_processors: list[TensorProcessor] = []
         # Frame view — assigned in _initialize_impl.
@@ -339,9 +339,9 @@ class Camera(SensorBase):
         try:
             self._close_tensor_processors()
         finally:
-            # cleanup render resources, allowing construction to have failed before renderer creation
-            if getattr(self, "_renderer", None) is not None:
-                self._renderer.cleanup(getattr(self, "_render_data", None))
+            render_path = getattr(self, "_render_data", None)
+            if render_path is not None:
+                self._renderer.cleanup(render_path)
 
     def __str__(self) -> str:
         """Returns: A string containing information about the instance."""

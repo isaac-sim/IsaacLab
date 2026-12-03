@@ -504,12 +504,8 @@ class _ReplicatorCameraFeedSource:
     @classmethod
     def try_create(cls, camera_name: str, camera: Any, cfg: Any | None = None) -> _ReplicatorCameraFeedSource | None:
         """Attach to a camera's existing RTX render product when one is available."""
-        # Keep renderer-private discovery contained in this optional presentation adapter.
-        # Backends without this RTX render-product shape use the Camera buffer fallback.
-        render_data = getattr(camera, "_render_data", None)
-        render_product = getattr(render_data, "render_product", None)
-        render_product_path = getattr(render_product, "path", None)
-        if not render_product_path:
+        render_product_path = getattr(camera, "_render_data", None)
+        if not render_product_path or camera.cfg.renderer_cfg.renderer_type != "isaac_rtx":
             return None
 
         annotator = None
@@ -697,11 +693,14 @@ class _KitSceneUiCameraFeedPresenter:
     @staticmethod
     def validate_camera_partition(camera_name: str, camera: Any) -> None:
         """Require an unpartitioned Isaac RTX source camera before displaying its image."""
-        render_data = getattr(camera, "_render_data", None)
-        if getattr(render_data, "render_product", None) is None:
+        # TODO: Read the capture's source cameras and their scene partitions through the data API.
+        # Like annotator attachment, this currently assumes Camera._render_data is a Kit RenderProduct path.
+        render_product_path = getattr(camera, "_render_data", None)
+        if not render_product_path or camera.cfg.renderer_cfg.renderer_type != "isaac_rtx":
             raise ValueError(f"Isolated XR camera feed {camera_name!r} requires an Isaac RTX camera.")
         stage = get_current_stage()
-        for path in render_data.spec.camera_prim_paths:
+        product = stage.GetPrimAtPath(render_product_path)
+        for path in product.GetRelationship("camera").GetTargets():
             prim = stage.GetPrimAtPath(path)
             partition = prim.GetAttribute("omni:scenePartition") if prim else None
             if partition and partition.Get() not in (None, ""):

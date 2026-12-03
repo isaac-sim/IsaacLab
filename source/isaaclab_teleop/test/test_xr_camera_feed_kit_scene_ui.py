@@ -355,6 +355,11 @@ def test_scene_partition_real_usd_keeps_root_layer_clean_and_restores_session_op
     assert session_layer.ExportToString() == session_before
 
 
+def _replicator_camera(path="/Render/Camera"):
+    cfg = SimpleNamespace(renderer_cfg=SimpleNamespace(renderer_type="isaac_rtx"))
+    return SimpleNamespace(_render_data=path, cfg=cfg)
+
+
 @pytest.mark.parametrize("partition", ["env_0", "external"])
 def test_partition_rejects_late_environment_change_without_retaining_overrides(
     scene_ui_module, monkeypatch, create_partition_panel, partition
@@ -553,9 +558,10 @@ def test_isolation_requires_an_unpartitioned_camera(scene_ui_module, monkeypatch
     prim = stage.DefinePrim(path, "Camera")
     if partition is not None:
         prim.CreateAttribute("omni:scenePartition", Sdf.ValueTypeNames.Token).Set(partition)
-    camera = SimpleNamespace(
-        _render_data=SimpleNamespace(render_product=object(), spec=SimpleNamespace(camera_prim_paths=[path]))
-    )
+    camera = _replicator_camera()
+    first = stage.DefinePrim("/World/FirstCamera", "Camera")
+    product = stage.DefinePrim(camera._render_data, "RenderProduct")
+    product.GetRelationship("camera").SetTargets([first.GetPath(), prim.GetPath()])
     presenter = scene_ui_module._KitSceneUiCameraFeedPresenter()
     before = stage.GetRootLayer().ExportToString()
     if partition in (None, ""):
@@ -1060,9 +1066,7 @@ def test_image_source_attaches_rgb_cuda_annotator_and_detaches(scene_ui_module, 
     raw_frame = object()
     annotator.get_data.return_value = raw_frame
     get_annotator = _install_replicator(monkeypatch, annotator)
-    camera = SimpleNamespace(
-        _render_data=SimpleNamespace(render_product=SimpleNamespace(path="/Render/ExistingCamera"))
-    )
+    camera = _replicator_camera("/Render/ExistingCamera")
     fallback = torch.empty((8, 12, 4), dtype=torch.uint8)
     direct = SimpleNamespace(
         shape=fallback.shape,
@@ -1093,7 +1097,7 @@ def test_image_source_authors_feed_settings_after_annotator_attach(scene_ui_modu
     annotator = Mock()
     annotator.attach.side_effect = lambda paths: events.append(("attach", paths))
     _install_replicator(monkeypatch, annotator)
-    camera = SimpleNamespace(_render_data=SimpleNamespace(render_product=SimpleNamespace(path="/Render/Camera")))
+    camera = _replicator_camera()
     cfg = SimpleNamespace(enable_dlss_ray_reconstruction=False, dlss_exec_mode="quality")
     stage = Mock()
     root_edit_target = object()
@@ -1146,7 +1150,7 @@ def test_image_source_authors_feed_settings_after_annotator_attach(scene_ui_modu
 def test_image_source_default_policy_does_not_access_stage(scene_ui_module, monkeypatch):
     annotator = Mock()
     _install_replicator(monkeypatch, annotator)
-    camera = SimpleNamespace(_render_data=SimpleNamespace(render_product=SimpleNamespace(path="/Render/Camera")))
+    camera = _replicator_camera()
     get_current_stage = Mock()
     monkeypatch.setattr(scene_ui_module, "get_current_stage", get_current_stage)
     presenter = scene_ui_module._KitSceneUiCameraFeedPresenter()
@@ -1165,7 +1169,7 @@ def test_image_source_default_policy_does_not_access_stage(scene_ui_module, monk
 def test_image_source_keeps_cuda_source_when_optional_policy_fails(scene_ui_module, monkeypatch, caplog):
     annotator = Mock()
     _install_replicator(monkeypatch, annotator)
-    camera = SimpleNamespace(_render_data=SimpleNamespace(render_product=SimpleNamespace(path="/Render/Camera")))
+    camera = _replicator_camera()
     stage = Mock()
     root_edit_target = object()
     session_edit_target = object()
@@ -1204,7 +1208,7 @@ def test_image_source_keeps_successful_partial_policy_when_second_field_fails(
 ):
     annotator = Mock()
     _install_replicator(monkeypatch, annotator)
-    camera = SimpleNamespace(_render_data=SimpleNamespace(render_product=SimpleNamespace(path="/Render/Camera")))
+    camera = _replicator_camera()
     stage = Mock()
     render_product = stage.GetPrimAtPath.return_value
     render_product.IsValid.return_value = True
@@ -1284,7 +1288,7 @@ def test_image_source_falls_back_when_annotator_has_no_frame(scene_ui_module, mo
     annotator = Mock()
     annotator.get_data.return_value = None
     _install_replicator(monkeypatch, annotator)
-    camera = SimpleNamespace(_render_data=SimpleNamespace(render_product=SimpleNamespace(path="/Render/Camera")))
+    camera = _replicator_camera()
     fallback = torch.empty((8, 12, 4), dtype=torch.uint8)
     presenter = scene_ui_module._KitSceneUiCameraFeedPresenter()
 
@@ -1299,7 +1303,7 @@ def test_image_source_treats_empty_annotator_frame_as_not_ready(scene_ui_module,
     annotator = Mock()
     annotator.get_data.return_value = object()
     _install_replicator(monkeypatch, annotator)
-    camera = SimpleNamespace(_render_data=SimpleNamespace(render_product=SimpleNamespace(path="/Render/Camera")))
+    camera = _replicator_camera()
     fallback = torch.empty((8, 12, 4), dtype=torch.uint8)
     monkeypatch.setattr(
         scene_ui_module,
@@ -1330,7 +1334,7 @@ def test_image_source_authors_feed_policy_when_replicator_attach_falls_back(
     annotator.attach.side_effect = fail_attach
     annotator.detach.side_effect = lambda paths: events.append(("detach", paths))
     _install_replicator(monkeypatch, annotator)
-    camera = SimpleNamespace(_render_data=SimpleNamespace(render_product=SimpleNamespace(path="/Render/Camera")))
+    camera = _replicator_camera()
     stage = Mock()
     render_product = stage.GetPrimAtPath.return_value
     render_product.IsValid.return_value = True
@@ -1362,7 +1366,7 @@ def test_image_source_falls_back_when_replicator_read_fails(scene_ui_module, mon
     annotator = Mock()
     annotator.get_data.side_effect = RuntimeError("read failed")
     _install_replicator(monkeypatch, annotator)
-    camera = SimpleNamespace(_render_data=SimpleNamespace(render_product=SimpleNamespace(path="/Render/Camera")))
+    camera = _replicator_camera()
     fallback = torch.empty((8, 12, 4), dtype=torch.uint8)
     presenter = scene_ui_module._KitSceneUiCameraFeedPresenter()
 

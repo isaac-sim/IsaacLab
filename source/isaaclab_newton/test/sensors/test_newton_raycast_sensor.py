@@ -402,4 +402,6 @@ def test_renderer_and_raycast_share_backend_with_independent_query_graphs(sim):
         camera, raycast = scene["camera"], scene["raycast"]
         assert camera._renderer.backend is raycast.backend is sim.backend_manager.backend
         assert (raycast._graph is not None) == cfg.raycast.use_cuda_graph
-        assert (camera._render_data.graph is not None) == cfg.camera.renderer_cfg.use_cuda_graph
+        assert (
+            camera._renderer._camera_render_data[camera._render_data].graph is not None
+        ) == cfg.camera.renderer_cfg.use_cuda_graph

@@ -134,6 +134,7 @@ def test_create_render_data_uses_unique_sdf_safe_render_product_name(monkeypatch
         ),
     )
     renderer = rtx_renderer.IsaacRtxRenderer.__new__(rtx_renderer.IsaacRtxRenderer)
+    renderer._camera_render_data = {}
     renderer.cfg = IsaacRtxRendererCfg()
 
     # Create many products with the same spec: names must still all differ (the
@@ -146,7 +147,7 @@ def test_create_render_data_uses_unique_sdf_safe_render_product_name(monkeypatch
         patch.object(rtx_renderer.Usd, "EditContext", return_value=nullcontext()),
     ):
         for _ in range(num_names):
-            renderer.create_render_data(spec)
+            assert renderer.create_render_data(spec) == rp.path
             names.append(create_tiled.call_args.kwargs["name"])
 
     # Every call must mint a distinct name — a reused default was the original bug.
@@ -265,6 +266,7 @@ def test_simple_shading_configures_its_render_product(
         ),
     )
     renderer = rtx_renderer.IsaacRtxRenderer.__new__(rtx_renderer.IsaacRtxRenderer)
+    renderer._camera_render_data = {}
     renderer.cfg = IsaacRtxRendererCfg()
     spec.cfg.render_settings = {"omni:rtx:quality": ("Int", 0)}
     IsaacRtxRendererCfg.apply_render_mode(spec.cfg, configured_mode)
@@ -342,6 +344,7 @@ def test_depth_only_camera_color_render_setting(monkeypatch, has_gui, expected_d
         cfg=SimpleNamespace(data_types=["depth"], isp_cfg=None, render_settings={}),
     )
     renderer = rtx_renderer.IsaacRtxRenderer.__new__(rtx_renderer.IsaacRtxRenderer)
+    renderer._camera_render_data = {}
     renderer.cfg = IsaacRtxRendererCfg()
 
     with (
@@ -493,10 +496,11 @@ def test_render_treats_empty_annotator_frame_as_not_ready(monkeypatch, data_type
         patch.object(rtx_renderer, "ensure_isaac_rtx_render_update") as update,
         patch.object(rtx_renderer.wp, "launch") as launch,
     ):
+        renderer._camera_render_data = {"/Render/Camera": render_data}
         if batched:
-            renderer.render_batch([render_data])
+            renderer.render_batch(["/Render/Camera"])
         else:
-            renderer.render(render_data)
+            renderer.render("/Render/Camera")
 
     update.assert_called_once_with()
     output_buffer.zero_.assert_called_once_with()
@@ -529,7 +533,8 @@ def test_render_keeps_leading_channels_of_padded_annotator_tiles(monkeypatch, da
     renderer.cfg = IsaacRtxRendererCfg()
 
     with patch.object(rtx_renderer, "ensure_isaac_rtx_render_update"):
-        renderer.render(render_data)
+        renderer._camera_render_data = {"/Render/Camera": render_data}
+        renderer.render("/Render/Camera")
 
     expected = np.stack(
         [
@@ -582,7 +587,8 @@ def test_render_batch_updates_once_before_extracting_ready_cameras(monkeypatch, 
             expected_outputs.append((output_buffer, frame[np.newaxis]))
 
     with patch.object(rtx_renderer, "ensure_isaac_rtx_render_update", operations.update):
-        renderer.render_batch(render_data_list)
+        renderer._camera_render_data = {f"/Render/Camera_{i}": data for i, data in enumerate(render_data_list)}
+        renderer.render_batch(list(renderer._camera_render_data))
 
     assert operations.mock_calls == expected_calls
     for output_buffer, expected in expected_outputs:
@@ -605,12 +611,14 @@ def test_isaac_rtx_read_output_clears_stale_metadata_and_keeps_seeded_keys(monke
     # Frame 1: the segmentation annotator emits metadata, so its info lands in camera_data.info.
     id_to_labels = {"2": {"class": "cartpole"}}
     render_data = SimpleNamespace(renderer_info={"semantic_segmentation": {"idToLabels": id_to_labels}})
-    renderer.read_output(render_data, camera_data)
+    renderer._camera_render_data = {"/Render/Camera": render_data}
+    renderer.read_output("/Render/Camera", camera_data)
     assert camera_data.info["semantic_segmentation"] == {"idToLabels": id_to_labels}
 
     # Frame 2: the annotator emits no info (``renderer_info`` value is None or the key is gone).
     render_data = SimpleNamespace(renderer_info={"semantic_segmentation": None})
-    renderer.read_output(render_data, camera_data)
+    renderer._camera_render_data = {"/Render/Camera": render_data}
+    renderer.read_output("/Render/Camera", camera_data)
 
     # The stale idToLabels must be cleared, and the seeded keys (rgb, semantic_segmentation) must remain.
     assert camera_data.info == {"rgb": None, "semantic_segmentation": None}

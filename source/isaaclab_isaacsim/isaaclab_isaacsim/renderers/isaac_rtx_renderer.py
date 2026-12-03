@@ -162,6 +162,7 @@ class IsaacRtxRenderer(BaseRenderer):
 
     def __init__(self, cfg: IsaacRtxRendererCfg, *, sim: SimulationContext):
         super().__init__(cfg, sim=sim)
+        self._camera_render_data: dict[str, IsaacRtxRenderData] = {}
         # Camera construction creates this backend before rendering policy is read by the first reset.
         settings = get_settings_manager()
         settings.set("/isaaclab/render/rtx_sensors", True)
@@ -242,7 +243,7 @@ class IsaacRtxRenderer(BaseRenderer):
                         attr_spec = root_layer.GetAttributeAtPath(attr_path)
                     attr_spec.default = token
 
-    def create_render_data(self, spec: CameraRenderSpec) -> IsaacRtxRenderData:
+    def create_render_data(self, spec: CameraRenderSpec) -> str:
         """Create render product and annotators for the tiled camera.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.create_render_data`."""
         import omni.replicator.core as rep
@@ -393,7 +394,9 @@ class IsaacRtxRenderer(BaseRenderer):
         # Annotator attachment may resynchronize global settings; author per-product overrides last.
         self._apply_render_mode_settings(stage, rp.path, render_mode, shading_mode, spec.cfg.render_settings)
 
-        return IsaacRtxRenderData(annotators=annotators, render_product=rp, spec=spec)
+        path = str(rp.path)
+        self._camera_render_data[path] = IsaacRtxRenderData(annotators=annotators, render_product=rp, spec=spec)
+        return path
 
     def _apply_render_mode_settings(
         self,
@@ -415,10 +418,10 @@ class IsaacRtxRenderer(BaseRenderer):
                 rp_prim.CreateAttribute(RTX_RENDER_MODE_ATTR, Sdf.ValueTypeNames.Token).Set(render_mode)
                 rp_prim.CreateAttribute(RTX_MINIMAL_MODE_ATTR, Sdf.ValueTypeNames.Int).Set(shading_mode)
 
-    def set_outputs(self, render_data: IsaacRtxRenderData, output_data: dict[str, ProxyArray]):
+    def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]):
         """Store reference to output buffers for writing during render.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.set_outputs`."""
-        render_data.output_data = output_data
+        self._camera_render_data[render_data].output_data = output_data
 
     def update_transforms(self) -> None:
         """Update shared Fabric transforms and propagate the visual hierarchy."""
@@ -430,7 +433,7 @@ class IsaacRtxRenderer(BaseRenderer):
 
     def update_camera(
         self,
-        render_data: IsaacRtxRenderData,
+        render_data: str,
         positions: ProxyArray,
         orientations: ProxyArray,
         intrinsics: ProxyArray,
@@ -439,33 +442,35 @@ class IsaacRtxRenderer(BaseRenderer):
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.update_camera`."""
         pass
 
-    def update_camera_intrinsics(self, render_data: IsaacRtxRenderData, intrinsics: wp.array, parameters: wp.array):
+    def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array):
         """Write camera projection columns directly into Fabric from device buffers."""
-        selection = render_data.intrinsic_selection
+        data = self._camera_render_data[render_data]
+        selection = data.intrinsic_selection
         selection.PrepareForReuse()
         wp.launch(
             _write_camera_intrinsics,
             dim=selection.GetCount(),
             inputs=[
                 parameters,
-                wp.fabricarray(selection, render_data.intrinsic_row_attribute),
+                wp.fabricarray(selection, data.intrinsic_row_attribute),
                 *[wp.fabricarray(selection, name) for name in _CAMERA_INTRINSIC_ATTRIBUTES],
             ],
             device=parameters.device,
         )
 
-    def render(self, render_data: IsaacRtxRenderData) -> None:
+    def render(self, render_data: str) -> None:
         """Render one camera product into its bound output buffers."""
         self.render_batch((render_data,))
 
-    def render_batch(self, render_data: Sequence[IsaacRtxRenderData]) -> None:
+    def render_batch(self, render_data: Sequence[str]) -> None:
         """Ensure a shared RTX update once, then extract each camera's annotator outputs.
 
         Args:
             render_data: Cameras whose poses and output buffers have been prepared. Entries
                 without a spec or output buffers are skipped. An empty sequence performs no work.
         """
-        cameras = [data for data in render_data if data.output_data is not None and data.spec is not None]
+        products = (self._camera_render_data[path] for path in render_data)
+        cameras = [data for data in products if data.output_data is not None and data.spec is not None]
         if not cameras:
             return
 
@@ -588,7 +593,7 @@ class IsaacRtxRenderer(BaseRenderer):
                 replacement = 0.0 if self.cfg.depth_clipping_behavior == "zero" else cfg.spawn.clipping_range[1]
                 replace_inf_depth_wp(buf_wp, replacement, device=device)
 
-    def read_output(self, render_data: IsaacRtxRenderData, camera_data: CameraData) -> None:
+    def read_output(self, render_data: str, camera_data: CameraData) -> None:
         """Populate per-output metadata collected during render(). Pixel data already written in render().
 
         This is a *replace*, not a *merge*: every seeded output key is reset to this frame's metadata,
@@ -600,29 +605,37 @@ class IsaacRtxRenderer(BaseRenderer):
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.read_output`."""
         assert camera_data.info is not None, "CameraData.info should be created in CameraData.allocate"
         for output_name in camera_data.info:
-            camera_data.info[output_name] = render_data.renderer_info.get(output_name)
+            camera_data.info[output_name] = self._camera_render_data[render_data].renderer_info.get(output_name)
 
-    def cleanup(self, render_data: IsaacRtxRenderData | None):
+    def cleanup(self, render_data: str) -> None:
         """Detach annotators, destroy the owned tiled render product, and drop held refs.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.cleanup`."""
-        if render_data is None:
+        data = self._camera_render_data.get(render_data)
+        if data is None:
             return
 
-        for annotator in render_data.annotators.values():
-            annotator.detach([render_data.render_product.path])
+        for name, annotator in tuple(data.annotators.items()):
+            annotator.detach([data.render_product.path])
+            del data.annotators[name]
 
-        render_data.render_product.destroy()
-        render_data.render_product = None
+        if data.render_product is not None:
+            data.render_product.destroy()
+            data.render_product = None
 
-        render_data.intrinsic_selection = None
-        if render_data.intrinsic_stage is not None and render_data.spec is not None:
-            for path in render_data.spec.camera_prim_paths:
-                prim = render_data.intrinsic_stage.GetPrimAtPath(path)
+        data.intrinsic_selection = None
+        if data.intrinsic_stage is not None and data.spec is not None:
+            for path in data.spec.camera_prim_paths:
+                prim = data.intrinsic_stage.GetPrimAtPath(path)
                 if prim.IsValid():
-                    prim.RemoveProperty(render_data.intrinsic_row_attribute)
-        render_data.intrinsic_stage = None
+                    prim.RemoveProperty(data.intrinsic_row_attribute)
+        data.intrinsic_stage = None
 
-        render_data.annotators.clear()
-        render_data.output_data = None
-        render_data.spec = None
-        render_data.renderer_info.clear()
+        data.output_data = None
+        data.spec = None
+        data.renderer_info.clear()
+        del self._camera_render_data[render_data]
+
+    def close(self) -> None:
+        """Release any products still registered when the simulation closes."""
+        for path in tuple(self._camera_render_data):
+            self.cleanup(path)

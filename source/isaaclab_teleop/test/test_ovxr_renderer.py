@@ -173,7 +173,7 @@ def test_base_renderer_contract_under_the_session_lease(leased_renderer, monkeyp
     renderer = leased_renderer
     stage = renderer._sim.stage
     spec = CameraRenderSpec(_make_camera_cfg(["rgb"]), "cpu", 1, ("/World/envs/env_0/Camera",), 1)
-    camera = object()
+    camera = "/Render/UnknownCamera"
     frame = wp.zeros(1, dtype=wp.int64, device="cpu")
 
     # Without the session's lease the renderer neither prepares a Stage nor writes materials.
@@ -217,7 +217,6 @@ def test_base_renderer_contract_under_the_session_lease(leased_renderer, monkeyp
     assert renderer.reset(camera) is None
 
     # Resources stay alive while the session borrows them.
-    renderer.cleanup(None)
     with pytest.raises(RuntimeError, match="while an OvxrRenderLease is active"):
         renderer.cleanup(camera)
     with pytest.raises(RuntimeError, match="while an OvxrRenderLease is active"):
@@ -1013,7 +1012,7 @@ def test_leased_camera_cleanup_waits_for_lease_release(leased_renderer, monkeypa
         renderer.cleanup(data)
     assert removed == []
     assert data in renderer._camera_render_data
-    assert data.camera_xform_binding is not None
+    assert renderer._camera_render_data[data].camera_xform_binding is not None
 
     lease.release()
     renderer.close()
@@ -1043,23 +1042,24 @@ def test_only_the_session_camera_panel_is_accepted_and_its_pose_waits_for_public
         with pytest.raises(RuntimeError, match="render data already exists"):
             renderer.create_render_data(panel)
         # The application thread only reserves the product; the render owner registers it.
-        assert data.camera_xform_binding is None and not renderer.backend.render_products
+        assert renderer._camera_render_data[data].camera_xform_binding is None and not renderer.backend.render_products
         lease.claim_owner_transfer(lease.offer_owner_transfer())
         assert lease.materialize_deferred_stage(renderer._sim.stage, 1)
-        assert lease.auxiliary_render_product_paths == (data.render_product_path,)
-        assert renderer.backend.render_products == {data.render_product_path}
-        assert data.camera_xform_binding is not None
+        product = renderer._camera_render_data[data].render_product_path
+        assert lease.auxiliary_render_product_paths == (product,)
+        assert renderer.backend.render_products == {product}
+        assert renderer._camera_render_data[data].camera_xform_binding is not None
 
         stage = renderer.scene.stage
         stage.write_attribute.reset_mock()
         position = wp.array([[1.0, 2.0, 3.0]], dtype=wp.vec3f, device="cpu")
         renderer.update_camera(data, position, wp.array([[0.0, 0.0, 0.0, 1.0]], dtype=wp.quatf, device="cpu"), None)
         with pytest.raises(RuntimeError, match="no such camera panel"):
-            renderer.update_camera(object(), position, None, None)
+            renderer.update_camera("/Render/UnknownCamera", position, None, None)
         stage.write_attribute.assert_not_called()
         assert publisher.publish("step", _Ledger(23)) == 23
         (pose,) = [c for c in stage.write_attribute.call_args_list if c.args[1] == "omni:xform"]
-        assert pose.args[0] is data.camera_xform_binding
+        assert pose.args[0] is renderer._camera_render_data[data].camera_xform_binding
         assert pose.kwargs["ordinal"] == 23 and pose.kwargs["cuda_stream"] is None
         # Row-vector transform: translation in the last row.
         np.testing.assert_allclose(pose.kwargs["tensors"].numpy()[0][3, :3], (1.0, 2.0, 3.0))
