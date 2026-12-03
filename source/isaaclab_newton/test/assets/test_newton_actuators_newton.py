@@ -39,6 +39,7 @@ from isaaclab_newton.assets import Articulation
 from isaaclab_newton.assets.articulation.actuator_control import NewtonActuatorControl
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonBuilderCfg
 from newton import JointTargetMode, JointType, ModelBuilder
+from newton.actuators import CommandInterfaceDelay
 from newton.solvers import SolverMuJoCo
 from newton_test_utils import NUM_ENVS, local_usd, newton_sim_cfg, spawn_assets
 
@@ -390,7 +391,7 @@ def _run(
                             "group": group_name,
                             "drive_type": type(act.drive).__name__,
                             "clamping_types": sorted(type(c).__name__ for c in (act.clamping or [])),
-                            "has_delay": act.delay is not None,
+                            "has_delay": isinstance(act.command_interface, CommandInterfaceDelay),
                         }
                     )
         results[name]["actuator_info"] = actuator_info
@@ -998,15 +999,17 @@ def test_newton_state_reset_isolated_to_reset_env(newton_run: _Run) -> None:
     for group_name in articulation.actuators._native_group_names:
         group_actuators = articulation.actuators[group_name]
         own_actuators.extend(group_actuators if isinstance(group_actuators, tuple) else (group_actuators,))
-    stateful_pairs = [
-        (act, st)
+    delay_states = [
+        (act, st.command_interface_state)
         for act, st in zip(adapter.actuators, adapter._states_a)
-        if any(act is own for own in own_actuators) and st is not None and st.delay_state is not None
+        if any(act is own for own in own_actuators)
+        and st is not None
+        and isinstance(st.command_interface_state, CommandInterfaceDelay.State)
     ]
-    assert len(stateful_pairs) > 0, "expected at least one DelayedPD actuator with delay_state"
+    assert delay_states, "expected at least one DelayedPD actuator with delay state"
 
-    for act, state in stateful_pairs:
-        pushes_before = state.delay_state.num_pushes.numpy()
+    for act, delay_state in delay_states:
+        pushes_before = delay_state.num_pushes.numpy()
         assert (pushes_before > 0).all(), "expected non-zero num_pushes for all DOFs after warmup"
 
     articulation.reset(env_ids=torch.tensor([0], device=articulation.device, dtype=torch.long))
@@ -1014,8 +1017,8 @@ def test_newton_state_reset_isolated_to_reset_env(newton_run: _Run) -> None:
     # Map each entry of ``act.indices`` to its env via the adapter's per-env DOF count. The adapter is
     # model-wide (includes free-joint DOFs on floating-base articulations), so ``adapter.num_joints`` is the
     # stride.
-    for act, state in stateful_pairs:
-        pushes_after = state.delay_state.num_pushes.numpy()
+    for act, delay_state in delay_states:
+        pushes_after = delay_state.num_pushes.numpy()
         indices_np = act.indices.numpy()
         for i, global_dof in enumerate(indices_np):
             env = int(global_dof) // adapter.num_joints
