@@ -323,7 +323,7 @@ class ActuatorNetMLP(ActuatorNetBase):
         if self._is_torch_fallback:
             with torch.inference_mode():
                 # keep the torque until the next call, while the kernel that reads it may still run
-                self._torch_torque = self.network(wp.to_torch(self._network_input)).contiguous()
+                self._torch_torque = self.network(wp.to_torch(self._network_input)).reshape(-1).contiguous()
             torque = wp.from_torch(self._torch_torque)
         else:
             torque = self.network({self._network_input_name: self._network_input})[self._network_output_name]

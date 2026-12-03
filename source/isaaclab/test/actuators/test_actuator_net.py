@@ -35,6 +35,12 @@ class _TorqueLSTM(torch.nn.Module):
         return torch.squeeze(self.linear(y)), hc
 
 
+class _SqueezeHeadMLP(torch.nn.Module):
+    def forward(self, features: torch.Tensor) -> torch.Tensor:
+        # Use the newest position error, with a scalar result only for a single joint sample.
+        return features[:, :1].squeeze()
+
+
 class _CumsumHeadLinear(torch.nn.Linear):
     """The linear network with a head that sums its single output cumulatively, which exports to CumSum, an operator
     Warp-NN lacks."""
@@ -298,6 +304,32 @@ def test_lstm_names_the_onnx_file_warp_nn_cannot_run(tmp_path):
     with pytest.raises(ValueError, match="CumSum") as error:
         _actuator(ActuatorNetLSTMCfg, _CumsumHeadLSTM(), tmp_path, "cpu", "onnx")
     assert str(tmp_path) in str(error.value)
+
+
+@pytest.mark.parametrize("num_envs", [1, 2])
+def test_mlp_computes_torque_after_scalar_warmup_fallback(tmp_path, num_envs):
+    checkpoint = tmp_path / "squeezed_torque.pt"
+    torch.jit.script(_SqueezeHeadMLP()).save(str(checkpoint))
+    cfg = ActuatorNetMLPCfg(
+        joint_names_expr=["joint"],
+        network_file=str(checkpoint),
+        saturation_effort=120.0,
+        actuator_effort_limit=80.0,
+        actuator_velocity_limit=7.5,
+        input_idx=[0],
+        pos_scale=1.0,
+        vel_scale=1.0,
+        torque_scale=2.0,
+        input_order="pos_vel",
+    )
+    with pytest.warns(FutureWarning, match=r"Squeeze: scalar") if num_envs == 1 else contextlib.nullcontext():
+        actuator = instantiate(cfg, joint_names=["joint"], joint_ids=[0], num_envs=num_envs, device="cpu")
+    assert actuator.capturable == (num_envs > 1)
+
+    target = torch.arange(1, num_envs + 1, dtype=torch.float32).unsqueeze(1) * 0.25
+    zeros = torch.zeros_like(target)
+    result = actuator.compute(ArticulationActions(joint_positions=target), zeros, zeros)
+    torch.testing.assert_close(result.joint_efforts, target * 2.0)
 
 
 def test_mlp_rejects_invalid_history_before_loading_checkpoint(tmp_path):
