@@ -138,7 +138,7 @@ COPY --parents source/*/pyproject.toml ${ISAACLAB_PATH}/
 
 # The image's package set. Kit ships in the base image, so the teleop stack comes without the
 # ``isaacsim`` wheel; ``teleop`` itself is left exactly as tuned. ``optix`` adds the OptiX backend
-# of ``renderer=newton_optix`` (x86-64 only); it needs an NVIDIA driver of the 590 series or newer.
+# of ``renderer=newton_optix`` on x86-64 and arm64; it needs NVIDIA driver R590 or newer.
 ARG IMAGE_EXTRAS="--extra sb3 --extra skrl --extra rl-games --extra rsl-rl --extra viser --extra rerun --extra mimic --extra teleop --extra test --extra tetrahedralization --extra ov --extra fovi --extra newton-neural --extra optix"
 
 RUN --mount=type=cache,target=/root/.cache/uv \
