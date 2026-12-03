@@ -150,54 +150,6 @@ Custom launchers can call ``isaaclab.cli.load_external_tasks()`` before looking 
 as the built-in CLI and direct RL workers do. A package that fails to import is reported with a
 warning instead of stopping discovery.
 
-Task-owned registration callbacks
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Packages that need command-line arguments to finish building a task can register a lightweight
-Gym specification with a ``task_registration_callback``. Install the registration module through
-an entry point in the package's ``pyproject.toml``:
-
-.. code-block:: toml
-
-   [project.entry-points."isaaclab.tasks"]
-   my_project = "my_project.tasks"
-
-The module should register task names without starting a simulator. For example:
-
-.. code-block:: python
-
-   import gymnasium as gym
-
-   gym.register(
-       id="MyProject-Pick",
-       entry_point="isaaclab.envs:ManagerBasedRLEnv",
-       kwargs={
-           "default_agent": "rsl_rl",
-           "task_registration_callback": "my_project.registration.register_task",
-       },
-   )
-
-The zero-argument callback sees the workflow arguments in ``sys.argv``. It completes or replaces
-the selected Gym specification, supplying ``env_cfg_entry_point`` and the required agent entry
-points, then returns the arguments it did not consume. Return ``None`` when no arguments were
-consumed. The metadata accepts either a callable or a dotted import path. Keep discovery imports
-lightweight; load task-building dependencies inside the callback.
-
-RSL-RL ``train`` and ``play``, and ``teleop run``, ``teleop record``, and ``teleop replay`` invoke
-the callback before preset parsing, including task-specific ``--help``. The callback must tolerate
-help requests and repeated launches in separate processes. No callback is needed for tasks whose
-installed module already registers their complete configuration.
-
-.. code-block:: bash
-
-   uv run isaaclab train --rl_library rsl_rl --task MyProject-Pick
-   uv run isaaclab teleop run --task MyProject-Pick
-
-``--external_callback my_project.registration.register_task`` remains supported and takes
-precedence over the task metadata. For automatic registration, pass ``--task`` explicitly;
-replay does not select a callback from the task name stored inside a dataset. Other RL libraries
-and export commands do not invoke this hook.
-
 Training with SAC
 ~~~~~~~~~~~~~~~~~
 
