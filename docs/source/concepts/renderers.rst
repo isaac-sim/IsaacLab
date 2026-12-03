@@ -568,7 +568,7 @@ Core concepts
 Migrating custom camera renderers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Return a unique absolute USD prim path string from ``create_render_data(spec)`` for each live
+Return a unique absolute data path string from ``create_render_data(spec)`` for each live
 registration, even when two captures share a camera. Accept that path for capture, readout,
 reset and cleanup. Each renderer decides how to resolve the path to its resources. The path
 stays valid until cleanup, including when the native tile layout changes.
@@ -580,7 +580,8 @@ including in ``OVRTXRenderer.drain_pending_renders``. Replace ``cleanup(None)`` 
 that calls ``cleanup(path)`` only after successful registration. Migrate before support for
 legacy handles and ``cleanup(None)`` is removed in a subsequent major release.
 
-For an XR feed backed by Replicator, return the USD path of the Kit ``RenderProduct``.
+Newton, OVRTX and OVXR generate renderer-local capture identifiers. Isaac RTX uses the USD
+path of its Kit ``RenderProduct``. For an XR feed backed by Replicator, return that product path.
 The feed can still attach through a legacy handle's ``render_product.path`` during this transition.
 
 .. note::
