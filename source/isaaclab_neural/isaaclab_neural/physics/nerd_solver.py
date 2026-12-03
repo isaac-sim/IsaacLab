@@ -22,6 +22,8 @@ from newton_neural.systems import SystemArticulation
 
 from isaaclab.cloner import expand_env_regex_ns
 
+from ..nerd import default_compile
+
 if TYPE_CHECKING:
     from .nerd_solver_cfg import NeRDSolverCfg
 
@@ -32,12 +34,6 @@ COUPLING_ERROR = (
     "entry of a coupled solver"
 )
 """Error suffix returned by ``coupling_error()`` for neural solvers."""
-
-_UNWRITTEN_STATE = {
-    "body_qdd": "IMU and PVA sensors",
-    "body_parent_f": "joint wrench sensors and robots with enable_joint_wrench",
-}
-"""Newton state attributes not computed by ``SolverNeRD`` and the Isaac Lab features that read them."""
 
 
 class NeRDSolver(NewtonSolver):
@@ -73,22 +69,15 @@ class NeRDSolver(NewtonSolver):
     def build(self, model: Model, mode: wp.DeterministicMode, env_template: str | None) -> SolverNeRD:
         """Build ``SolverNeRD`` for the configured articulation and validate the Newton model."""
         cfg = self.cfg
-        nerd = load_nerd(cfg.checkpoint, wp.device_to_torch(model.device))
+        device = wp.device_to_torch(model.device)
+        nerd = load_nerd(cfg.checkpoint, device)
         require_articulation(nerd)
-        requested = model.get_requested_state_attributes()
-        unwritten = [f"{name} ({readers})" for name, readers in _UNWRITTEN_STATE.items() if name in requested]
-        if unwritten:
-            raise ValueError(
-                f"the task reads {' and '.join(unwritten)} from the Newton state. A model that predicts the "
-                "next state computes no accelerations and no joint reaction forces, so these would stay zero. "
-                "Remove what reads them from the scene configuration"
-            )
         solver = SolverNeRD(
             model,
             nerd,
             articulation=articulation_pattern(model, cfg.articulation, env_template),
             precision=cfg.precision,
-            compile=cfg.compile,
+            compile=default_compile(device) if cfg.compile is None else cfg.compile,
             # Disable internal solver graphs because Isaac Lab captures the full physics step itself.
             use_cuda_graph=False,
         )

@@ -354,9 +354,9 @@ How-to Guides
 
       .. container:: guide-entry
 
-         :doc:`Training on neural robot dynamics </source/how-to/neural_robot_dynamics>`
+         :doc:`Training on neural robot dynamics (NeRD) </source/how-to/neural_robot_dynamics>`
 
-         Record robot trajectories from a task, train a neural dynamics model, and train RL policies on it.
+         Record robot trajectories from a task, train a neural robot dynamics (NeRD) model, and train RL policies on it.
 
          .. container:: guide-metadata
 
@@ -542,19 +542,29 @@ How-to Guides
 
       .. container:: guide-entry
 
-         :doc:`Setting up Isaac Capture with CloudXR </source/how-to/cloudxr_teleoperation>`
+         :doc:`Teleoperating a robot arm with a keyboard </source/how-to/keyboard_teleoperation>`
 
-         Connect XR devices through CloudXR for immersive teleoperation.
+         Stack cubes with a Franka arm from the keyboard, SpaceMouse, or gamepad, then record demonstrations; no headset needed.
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`OvPhysX` :guide-tag-newton:`Newton`
 
       .. container:: guide-entry
 
-         :doc:`Kitless XR with Isaac Capture </source/how-to/kitless_xr>`
+         :doc:`Teleoperating with an XR headset (OVXR) </source/how-to/ovxr_teleoperation>`
 
-         Install Isaac Capture and OVXR packages for live teleoperation and MCAP replay.
+         Teleoperate a bimanual humanoid from an XR headset, record demonstrations, and replay MCAP captures without Isaac Sim.
+
+         .. container:: guide-metadata
+
+            :guide-tag:`OvPhysX` :guide-tag-newton:`Newton`
+
+      .. container:: guide-entry
+
+         :doc:`Setting up CloudXR and XR devices </source/how-to/cloudxr_teleoperation>`
+
+         Prepare the workstation and network, connect Quest, Pico, or Apple Vision Pro, and add Manus gloves or Haptikos exoskeletons.
 
       .. container:: guide-entry
 
@@ -612,9 +622,3 @@ How-to Guides
 
       This collection is a work in progress. If a question is not answered here, open an issue on the
       `Isaac Lab GitHub repository <https://github.com/isaac-sim/IsaacLab>`_.
-
-.. toctree::
-   :hidden:
-
-   kitless_xr
-   kitless_xr_source
