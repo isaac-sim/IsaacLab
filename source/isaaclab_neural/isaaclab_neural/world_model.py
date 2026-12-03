@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import json
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
 import numpy as np
 import torch
+from isaaclab_world_model_server.spec import TensorSpec
 
 from isaaclab.utils import configclass
 
@@ -47,8 +48,8 @@ class WorldModelSpec:
     fps: int
     """Frame rate of the predicted frames [Hz]."""
 
-    image_size: tuple[int, int]
-    """Height and width of each predicted frame [pixels]."""
+    image_size: tuple[int, int] | None = None
+    """Legacy camera height and width [pixels]. Typed state-only models need no image size."""
 
     max_envs: int | None = None
     """Largest number of environments one model instance serves, or ``None`` for no limit."""
@@ -64,6 +65,22 @@ class WorldModelSpec:
     outputs: tuple[str, ...] = ("rgb",)
     """Camera outputs the model predicts for each view, named as camera data types
     (:class:`~isaaclab.renderers.RenderBufferKind`), such as ``"rgb"`` or ``"depth"``."""
+
+    input_specs: dict[str, TensorSpec] = field(default_factory=dict)
+    """Typed inputs, keyed like :attr:`inputs`. Empty for legacy adapters with scene-dependent joint counts."""
+
+    output_specs: dict[str, TensorSpec] = field(default_factory=dict)
+    """Typed outputs named ``entity/attribute``; camera entities are views, state entities can be robots or objects.
+    Shapes exclude the environment dimension and include the chunk dimension when the output is temporal."""
+
+    reset_specs: dict[str, TensorSpec] = field(default_factory=dict)
+    """Initial conditions accepted by reset, named ``entity/attribute``. Empty selects the legacy image reset."""
+
+    reset_at_chunk_boundary: bool = True
+    """Whether resets must wait until an inference chunk completes."""
+
+    joint_state_source: str = "command"
+    """The articulation compatibility path exposes commanded joint positions; predicted state needs a state binding."""
 
 
 @dataclass(frozen=True)
@@ -109,11 +126,10 @@ def load_reset_records(manifest: str | Path) -> list[ResetRecord]:
 
 
 class WorldModel(ABC):
-    """Interface of a learned model that predicts camera outputs from an articulation's joint targets.
+    """Interface of a learned model with declared inputs and outputs.
 
-    It covers action-conditioned models whose predictions are camera outputs, such as video world models; each
-    implementation maps the joint targets to its own action space. Models that predict state instead, and policies,
-    are not world models of this kind. The model owns only visual dynamics; it never outputs joint state.
+    The neural articulation manager supplies joint commands and consumes camera chunks. Simulation-data adapters
+    can bind other declared inputs and state outputs. Each implementation maps its inputs to its own action space.
 
     An implementation is built as ``class_type(cfg, num_envs, device)`` and keeps what it needs of those.
     Construction is cheap and weights load on the first call. Joint targets and frames are torch tensors on the
