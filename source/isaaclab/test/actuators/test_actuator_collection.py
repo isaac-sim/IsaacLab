@@ -307,16 +307,12 @@ class NativeFakeActuatorControl(FakeActuatorControl):
             actuators=[self.newton_actuator],
         )
 
-
-class NativeGainFakeActuatorControl(NativeFakeActuatorControl):
-    """Native control exposing the Newton drive-owned gain storage."""
-
     @property
     def native_gains(self) -> dict[str, torch.Tensor]:
         """Live torch views over the drive-owned gain storage."""
         shape = (self.num_instances, self.num_joints)
         drive = self.newton_actuator.drive
-        return {attr: wp.to_torch(getattr(drive, attr)).view(shape) for attr in ("kp", "kd") if hasattr(drive, attr)}
+        return {"kp": wp.to_torch(drive.kp).view(shape), "kd": wp.to_torch(drive.kd).view(shape)}
 
 
 def test_implicit_actuator_separate_rated_effort_limit_is_honored():
@@ -553,7 +549,7 @@ def test_native_explicit_groups_zero_solver_drives_and_build_no_lab_model(monkey
 @pytest.mark.parametrize("env_ids", [torch.tensor([0]), slice(0, 1)])
 def test_native_group_parameters_route_through_the_collection_door(env_ids):
     """Read and write native group parameters through the collection's single parameter door."""
-    control = NativeGainFakeActuatorControl()
+    control = NativeFakeActuatorControl()
     control.native_gains["kp"].copy_(torch.tensor([[2.0, 3.0, 4.0], [5.0, 6.0, 7.0]]))
     control.native_gains["kd"].copy_(torch.tensor([[0.2, 0.3, 0.4], [0.5, 0.6, 0.7]]))
 
@@ -598,7 +594,7 @@ def test_native_group_parameters_route_through_the_collection_door(env_ids):
     torch.testing.assert_close(control.native_gains["kd"], torch.full((2, 3), 0.9))
 
     # A parameter the drives do not expose raises instead of falling back to stale values.
-    unsupported_control = NativeGainFakeActuatorControl()
+    unsupported_control = NativeFakeActuatorControl()
     del unsupported_control.newton_actuator.drive.kd
     unsupported = ActuatorCollection(
         {"native": _ideal_cfg([".*"], stiffness=11.0, damping=1.1, effort_limit=100.0)}, unsupported_control
