@@ -290,3 +290,40 @@ def test_class_to_dict_preserves_nonstring_keys() -> None:
     """Nested configuration maps may be indexed by integer IDs or tuple coordinates."""
     cfg = {"envs": {0: {"gain": 2.0, "__internal": 1}, (1, 2): _Flavor.VANILLA}}
     assert dict_utils.class_to_dict(cfg) == {"envs": {0: {"gain": 2.0}, (1, 2): "vanilla"}}
+
+
+@pytest.mark.kitless
+@pytest.mark.parametrize("container", [list, tuple])
+def test_update_class_from_dict_preserves_iterator_values(container: type[list] | type[tuple]) -> None:
+    cfg = {"values": container([1, 2])}
+    dict_utils.update_class_from_dict(cfg, {"values": iter([3, 4, 5])})
+    assert cfg["values"] == container([3, 4, 5])
+
+
+@pytest.mark.kitless
+def test_update_class_from_dict_merges_iterator_mappings() -> None:
+    first = {"gain": 1}
+    last = {"gain": 2}
+    values = [first, "old", last]
+    cfg = {"values": values}
+    dict_utils.update_class_from_dict(cfg, {"values": iter([{"gain": 3}, "new", {"gain": 4}])})
+    assert cfg["values"] is values
+    assert cfg["values"] == [{"gain": 3}, "new", {"gain": 4}]
+    assert values[0] is first
+    assert values[2] is last
+
+
+@pytest.mark.kitless
+def test_update_class_from_dict_iterator_length_mismatch() -> None:
+    cfg = {"values": [{"gain": 1}, {"gain": 2}]}
+    with pytest.raises(ValueError, match="Incorrect length"):
+        dict_utils.update_class_from_dict(cfg, {"values": iter([{"gain": 3}])})
+    assert cfg["values"] == [{"gain": 1}, {"gain": 2}]
+
+
+@pytest.mark.kitless
+def test_update_class_from_dict_restores_enum_iterator_values() -> None:
+    cfg = _EnumCfg()
+    dict_utils.update_class_from_dict(cfg, {"scoops": iter(["strawberry", "chocolate"])})
+    assert cfg.scoops == [_Flavors.STRAWBERRY, _Flavors.CHOCOLATE]
+    assert all(isinstance(el, _Flavors) for el in cfg.scoops)
