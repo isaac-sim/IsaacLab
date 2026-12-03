@@ -23,8 +23,11 @@ The tasks ``Isaac-Cartpole-MDP2``, ``Isaac-Velocity-Flat-UnitreeGo2-MDP2``,
 
 .. code-block:: bash
 
-   uv run python scripts/reinforcement_learning/train.py --rl_library rsl_rl \
-       --task Isaac-Cartpole-MDP2 physics=newton_mjwarp
+   uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-MDP2 physics=newton_mjwarp
+   uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole-MDP2 physics=newton_mjwarp \
+       --checkpoint latest --viz newton
+
+The :ref:`environment browser <environment-browser>` lists every MDP2 task. The tasks run on ``physics=newton_mjwarp``.
 
 
 Terms and uses
@@ -149,6 +152,23 @@ one:
   while any of these tasks runs, so their state and histories carry on; a use of all of them is one of the sequence.
 - **Repeats.** ``repeat=True`` counts a task's completions as ``mdp2.progress.<task>.count``, such as the drops of an
   object: once done, it restarts, with its subtasks and uses, when its completion no longer holds.
+- **Tracked tasks.** ``tracked=True`` keeps a subtask out of its parent's completion and score, for an event to watch
+  rather than a goal. It keeps its own progress, which the environment logs and records like any other, and only a
+  subtask that runs together with others can be tracked, so the task it watches becomes a named subtask too:
+
+  .. code-block:: python
+
+     TASK = mdp2.compose(
+         BASE,
+         place=mdp2.sequence(...),  # Done and scored as the task
+         drops=mdp2.sequence(  # Counted as progress.drops.count; each drop is a row of env.episode_events()["drops"]
+             lifted=mdp2.Milestone(q.lifted, hold=10),
+             dropped=mdp2.Milestone(q.dropped, hold=10),
+             repeat=True,
+             tracked=True,
+         ),
+         slips=mdp2.Milestone(q.slipped, repeat=True, tracked=True),  # An event of one condition
+     )
 - **Names.** The uses of a subtask get its name as a prefix, as in ``rewards.grasp.grasp``, except in a split, whose
   subtasks run apart. A subtask reads its own fields by their names, as a task alone does, so each stage of a
   sequence can have its own ``reached``: its commands and quantities, the ``term_state`` and ``tunable`` values of its
@@ -256,6 +276,10 @@ episode ended.
 - **Episode budget.** With ``episode_budget``, ``MDP2RLEnv`` runs that many episodes over its worlds, then stops them,
   and records each episode on the device: its world, length, how it ended, its ``Quantity(record=True)`` values, and
   the step at which each task was done. :meth:`~isaaclab_experimental.envs.MDP2RLEnv.episode_records` returns them.
+  With ``record_episode_events``, :meth:`~isaaclab_experimental.envs.MDP2RLEnv.episode_events` returns, for each task
+  that repeats, a row per time it was done: its world, episode, and step, which join the episode's record. Its rows
+  fit any run, as a task repeats at most once per step, so they need a time limit and take budget × time-limit steps ×
+  12 bytes per repeating task.
 
 .. code-block:: python
 
@@ -331,7 +355,8 @@ Porting from Arena
    * - ``object_on_destination``
      - :data:`~isaaclab_experimental.mdp2.mdp.resting_on`, held with ``hold``
    * - tracked events
-     - ``repeat=True``, counted as ``progress.<task>.count``
+     - a subtask with ``repeat=True, tracked=True``, counted as ``progress.<task>.count``, each time it was done in
+       ``env.episode_events()[<task>]`` with ``record_episode_events``
    * - run-time variations and their JSONL records
      - :func:`~isaaclab_experimental.mdp2.mdp.variation`, with ``episode_budget`` records
    * - per-episode results

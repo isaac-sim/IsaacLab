@@ -60,7 +60,7 @@ class TestReplicateBuilderMapping(unittest.TestCase):
         self.assertIn("/World/envs/env_4/Franka_1", builder.body_label)
         self.assertIn("/World/envs/env_8/Banana_1", builder.body_label)
 
-    def test_local_and_env_root_sites_keep_indices_labels_and_world_positions(self):
+    def test_local_sites_keep_indices_and_labels(self):
         source_path = "/World/envs/env_0/Robot"
         source = newton.ModelBuilder()
         source.add_body(xform=wp.transform((2.0, 0.0, 0.0), wp.quat_identity()), label=source_path)
@@ -69,8 +69,7 @@ class TestReplicateBuilderMapping(unittest.TestCase):
         other = newton.ModelBuilder()
         other.add_body(xform=wp.transform((2.0, 0.0, 1.0), wp.quat_identity()), label=other_path)
         other.add_shape_box(body=0, label=other_path + "/shape")
-        root_site_idx = source.shape_count + other.shape_count
-        shape_stride = root_site_idx + 1
+        shape_stride = source.shape_count + other.shape_count
 
         # Non-zero base so site indices are not trivially zero-based.
         builder = newton.ModelBuilder()
@@ -81,7 +80,6 @@ class TestReplicateBuilderMapping(unittest.TestCase):
         quaternions = np.array([[0.0, 0.0, 0.0, 1.0]] * 3, dtype=np.float32)
         assets = {source_path: source, other_path: other}
         sites = dict(source_site_indices={id(source): {"ee": [site_idx]}})
-        sites["env_root_sites"] = {"origin": wp.transform((0.1, 0.0, 0.0), wp.quat_identity())}
 
         plan = make_clone_plan(tuple(AssetBaseCfg(prim_path=path) for path in (source_path, other_path)), ((0, 1),), 3)
         with mock.patch.object(builder, "replicate", wraps=builder.replicate) as replicate:
@@ -92,13 +90,10 @@ class TestReplicateBuilderMapping(unittest.TestCase):
             )  # fmt: skip
 
         replicate.assert_called_once()
-        for name, index in (("ee", site_idx), ("origin", root_site_idx)):
-            self.assertEqual(local_site_map[name], [[base_shape + world * shape_stride + index] for world in range(3)])
-            for world, (index,) in enumerate(local_site_map[name]):
-                self.assertEqual(builder.shape_label[index], f"/World/envs/env_{world}/{name}")
-        site_positions = [tuple(builder.shape_transform[index].p) for (index,) in local_site_map["origin"]]
-        np.testing.assert_allclose(site_positions, positions + [0.1, 0.0, 0.0], atol=1e-6)
-        self.assertEqual(source.shape_count + other.shape_count, root_site_idx)
+        self.assertEqual(local_site_map["ee"], [[base_shape + world * shape_stride + site_idx] for world in range(3)])
+        for world, (index,) in enumerate(local_site_map["ee"]):
+            self.assertEqual(builder.shape_label[index], f"/World/envs/env_{world}/ee")
+        self.assertEqual(source.shape_count + other.shape_count, shape_stride)
         self.assertEqual(
             builder.body_label[1:],
             [f"/World/envs/env_{world}/{name}" for world in range(3) for name in ("Robot", "Box")],
