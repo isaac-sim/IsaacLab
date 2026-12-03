@@ -1269,6 +1269,35 @@ def test_command_updates_change_only_their_worlds():
         assert torch.equal(state.arrays[mdp2.commands.count].torch, expected)
 
 
+@wp.func
+def count_steps_warp(world: int, steps: wp.array(dtype=float)):
+    steps[world] = steps[world] + 1.0
+
+
+def count_steps_torch(steps, mask):
+    steps.add_(1.0 if mask is None else mask.float())
+
+
+count_steps = mdp2.Term(
+    torch=mdp2.Implementation(compute=lambda mask: None, update=count_steps_torch),
+    warp=mdp2.Implementation(compute=lambda mask: None, update=count_steps_warp),
+    state={"steps": mdp2.State(persistent=True)},
+)
+"""A reset event that counts the steps it observes."""
+
+
+def test_reset_events_observe_every_step():
+    for backend in ("torch", "warp"):
+        scene = PointMassScene(num_worlds=2, device=DEVICE)
+        builder = mdp2.MDPBuilder(scene.schema)
+        builder.add_event("count", mdp2.Event(count_steps))
+        mdp = builder.finalize(device=DEVICE, backend=backend)
+        state, transition = mdp.state(scene), mdp.transition()
+        for _ in range(3):
+            mdp2.evaluate(mdp, state, transition)
+        assert state.arrays[mdp2.term_state("events.count", "steps")].torch.tolist() == [3.0, 3.0]
+
+
 def test_library_commands():
     """Commands stay in their ranges, agree across backends, and generated_commands observes them."""
     pose_range = ((0.4, 0.6), (-0.2, 0.2), (0.1, 0.3), (-0.5, 0.5), (-0.5, 0.5), (-math.pi, math.pi))
@@ -2004,15 +2033,20 @@ def test_splits_divide_the_same_worlds_and_may_be_steps_of_a_sequence():
 
 
 def test_task_trees_report_errors():
-    """A sequence task without a completion, a task with subtasks and a done, and a choice that cannot draw are
-    errors."""
+    """A sequence task without a completion, a task with subtasks and a done, a choice that cannot draw, and a tracked
+    task that does not run together with others are errors."""
     schema = PointMassScene(num_worlds=2, joint_names=("a",)).schema
     quantities = mdp2.TaskCfg(quantities=above("a"))
     milestone = mdp2.Milestone(mdp2.quantities.a)
+    tracked = mdp2.Milestone(mdp2.quantities.a, tracked=True)
     cases = [
         (mdp2.sequence(first=milestone, second=mdp2.TaskCfg()), "needs a completion"),
         (mdp2.TaskCfg(done=mdp2.quantities.a, subtasks={"first": milestone}), "cannot have a done"),
         (mdp2.choice(weights={"first": 0.0, "second": 0.0}, first=milestone, second=milestone), "weight above 0"),
+        (mdp2.sequence(first=milestone, second=tracked), "can be tracked"),
+        (mdp2.choice(first=milestone, second=tracked), "can be tracked"),
+        (mdp2.split(first=milestone, second=tracked), "can be tracked"),
+        (tracked, "can be tracked"),
     ]
     for task, message in cases:
         with pytest.raises(ValueError, match=message):
@@ -2258,6 +2292,54 @@ def test_tasks_that_repeat_count_each_time_they_are_done():
     assert [step["count"].item() for step in history] == [0, 1, 1, 1, 2]
     assert [step["up.done"].item() for step in history] == [True, True, False, True, True]
     assert [step["stage"].item() for step in history] == [1, 2, 0, 1, 2]
+
+
+def test_tracked_tasks_keep_their_progress_out_of_their_parent():
+    """A tracked subtask, such as the drops of an object, counts its completions, but its parent is done and scored
+    by the other subtasks alone."""
+    task = mdp2.compose(
+        mdp2.TaskCfg(quantities=above("placed", "dropped")),
+        place=mdp2.Milestone(mdp2.quantities.placed),
+        drops=mdp2.Milestone(mdp2.quantities.dropped, repeat=True, tracked=True),
+    )
+    # Dropped at steps 2 and 4, placed at step 5.
+    history = check_progress(task, [[0.0, 0.0], [0.0, 1.0], [0.0, 0.0], [0.0, 1.0], [1.0, 0.0]])
+    assert [step["drops.count"].item() for step in history] == [0, 1, 1, 2, 2]
+    assert history[-1]["drops.done_at"].item() == 2
+    assert [step["score"].item() for step in history] == [0.0, 0.0, 0.0, 0.0, 1.0]
+    assert [step["done"].item() for step in history] == [False] * 4 + [True]
+
+    # Done without any drop.
+    assert check_progress(task, [[1.0, 0.0]])[0]["done"].item()
+
+    # Arena's dropped object: lifted for 2 steps, then dropped for 2 steps, counted each time, beside the task.
+    task = mdp2.compose(
+        mdp2.TaskCfg(quantities=above("placed", "lifted", "dropped")),
+        place=mdp2.Milestone(mdp2.quantities.placed),
+        drops=mdp2.sequence(
+            lifted=mdp2.Milestone(mdp2.quantities.lifted, hold=2),
+            dropped=mdp2.Milestone(mdp2.quantities.dropped, hold=2),
+            repeat=True,
+            tracked=True,
+        ),
+    )
+    cycle = [[0.0, 1.0, 0.0]] * 2 + [[0.0, 0.0, 1.0]] * 3 + [[0.0, 0.0, 0.0]]
+    history = check_progress(task, cycle * 2)
+    assert [step["drops.count"].item() for step in history] == [0] * 3 + [1] * 6 + [2] * 3
+    assert not any(step["done"].item() or step["score"].item() for step in history)
+
+    # The flags of a sequence cannot silently swallow subtasks of their names.
+    with pytest.raises(TypeError, match="cannot name its subtasks"):
+        mdp2.sequence(repeat=mdp2.Milestone(mdp2.quantities.lifted))
+
+    # A task whose only completion is tracked has none of its own.
+    task = mdp2.compose(
+        mdp2.TaskCfg(quantities=above("dropped")),
+        drops=mdp2.Milestone(mdp2.quantities.dropped, repeat=True, tracked=True),
+    )
+    history = check_progress(task, [[1.0], [0.0], [1.0]])
+    assert [step["drops.count"].item() for step in history] == [1, 1, 2]
+    assert not any(step["done"].item() for step in history)
 
 
 def test_tasks_of_a_sequence_take_their_own_actions():

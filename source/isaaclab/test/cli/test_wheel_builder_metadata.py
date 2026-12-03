@@ -198,7 +198,9 @@ def test_wheel_builder_preserves_registry_compatible_torch_requirements(
     ("requirement", "accepted"),
     [
         ("torch==2.11.0", True),
+        ("torch==2.11.0 ; sys_platform == 'linux'", True),
         ("torch @ https://download.pytorch.org/whl/cu130/torch.whl", False),
+        ("torch[cuda] @ https://download.pytorch.org/whl/cu130/torch.whl ; sys_platform == 'linux'", False),
     ],
 )
 def test_pypi_metadata_validator_rejects_direct_urls(
