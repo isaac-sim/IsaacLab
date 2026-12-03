@@ -130,7 +130,8 @@ def _renderer(*, use_ovstage: bool = False):
     renderer.backend.renderer = _NativeRecorder(events)
     renderer._visual_material_writer_ref = None
     renderer.cfg = OVRTXRendererCfg()
-    renderer._sim = SimpleNamespace(get_rendering_dt=lambda: 1.0 / 60.0)
+    renderer._sim = SimpleNamespace(get_physics_dt=lambda: 1.0 / 60.0, get_physics_step_count=lambda: 0)
+    renderer.backend.render_step_count = 0
     renderer._camera_render_data = []
     if use_ovstage:
         from isaaclab_ov.stage import OvstageBackend

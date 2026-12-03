@@ -87,8 +87,8 @@ _SPLIT_CAMERA_POSITIONS = (
 # Tolerances (atol, rtol) of the color means. HDR color scales with the camera exposure, so its tolerance is relative.
 _SPLIT_COLOR_MEAN_TOLERANCES = {"rgb": (8.0, 0.0), "rgba": (8.0, 0.0), "rgb_hdr": (0.0, 0.05)}
 
-_RENDERING_DT = 0.025
-"""Simulated time between rendered frames reported by the fake simulation context [s]."""
+_PHYSICS_DT = 0.005
+"""Physics time step of the fake simulation context [s]."""
 
 
 def _make_camera_cfg(data_types: list[str]) -> CameraCfg:
@@ -125,6 +125,7 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
     renderer.scene.clone_env_paths = ["/World/envs/env_0", "/World/envs/env_1"]
     renderer.backend.attached = False
     renderer.backend.render_products = set()
+    renderer.backend.render_step_count = 0
     renderer.backend.unrendered = {}
     cfg = OVRTXBackendCfg(scene_key=renderer.cfg, use_ovstage=False, read_gpu_transforms=True, device="cpu")
     renderer.scene.stage = renderer.scene.paths = None
@@ -177,7 +178,11 @@ def _simulation_registry(monkeypatch):
     registry = []
     sim = types.SimpleNamespace(
         device="cpu",
-        cfg=types.SimpleNamespace(physics=types.SimpleNamespace(mesh_variant_source_root=None)),
+        cfg=types.SimpleNamespace(
+            dt=_PHYSICS_DT,
+            physics=types.SimpleNamespace(mesh_variant_source_root=None),
+        ),
+        physics_step_count=0,
         _backend_registry=registry,
         _render_context=RenderContext(registry),
         backend_manager=types.SimpleNamespace(clone_context_type=None, backend=None, _clone_recipes=[]),
@@ -186,7 +191,8 @@ def _simulation_registry(monkeypatch):
         plan=None,
     )
     sim.render_context = sim._render_context
-    sim.get_rendering_dt = lambda: _RENDERING_DT
+    sim.get_physics_dt = lambda: sim.cfg.dt
+    sim.get_physics_step_count = lambda: sim.physics_step_count
     sim.get_clone_plan = lambda: sim.plan
     sim.get_scene_data_provider = lambda: types.SimpleNamespace(
         backend=types.SimpleNamespace(transform_paths=[]), get_geometry_points=lambda: {}
@@ -407,6 +413,8 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
     renderer.scene.stage = types.SimpleNamespace(advance_write_floor=advance_write_floor)
     monkeypatch.setattr(renderer, "_process_render_frames", lambda *args: processed.append(args))
 
+    # The cameras render once per environment step of 4 physics steps.
+    renderer._sim.physics_step_count += 4
     render = renderer.render_batch if batch else renderer.render
     request = cameras if batch else cameras[0]
     if missing_output is None:
@@ -421,8 +429,8 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
         assert not processed
 
     assert len(submissions) == 1
-    # Temporal effects advance by the simulated rendering interval, not a fixed frame rate.
-    assert submissions[0]["delta_time"] == _RENDERING_DT
+    # Temporal effects advance by the simulated time since the renderer was created, not a fixed frame rate.
+    assert submissions[0]["delta_time"] == pytest.approx(4 * _PHYSICS_DT)
     # Unrequested products are submitted too, and only the requested cameras are read back.
     assert submissions[0]["render_products"] == {
         *[path for camera in cameras for path in camera.render_product_paths],
@@ -435,6 +443,30 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
     else:
         assert "ordinal" not in submissions[0]
         assert not published_ordinals
+
+
+def test_ovrtx_render_step_is_the_simulated_time_since_the_previous_render():
+    """A camera read less often than it renders, for example by its update period, steps by the time since.
+
+    Renderers with different settings can share one engine, which has one clock, so they share the count.
+    """
+    renderer = _make_ovrtx_renderer_without_backend()
+    other = OVRTXRenderer(OVRTXRendererCfg(enable_shadows=True), sim=SimulationContext.instance())
+    other.backend = renderer.backend
+
+    # The first render counts from the creation of the engine.
+    renderer._sim.physics_step_count += 4
+    assert renderer._render_step_dt() == pytest.approx(4 * _PHYSICS_DT)
+    # A camera with a 100 ms update period renders 20 physics steps later.
+    renderer._sim.physics_step_count += 20
+    assert renderer._render_step_dt() == pytest.approx(20 * _PHYSICS_DT)
+    # A second render in the same physics step, for another camera or another renderer on the engine, steps by zero.
+    assert renderer._render_step_dt() == 0.0
+    assert other._render_step_dt() == 0.0
+    # The other renderer also advances the engine for the first renderer.
+    renderer._sim.physics_step_count += 4
+    assert other._render_step_dt() == pytest.approx(4 * _PHYSICS_DT)
+    assert renderer._render_step_dt() == 0.0
 
 
 def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
@@ -700,9 +732,14 @@ def test_ovrtx_render_batch_halves_envs_per_render_product_while_the_first_frame
     renderer, (camera,) = _make_search_cameras(monkeypatch, use_ovstage, 5, [("auto", 64)])
     renderer.cfg.async_rendering = asynchronous
     # The legacy path fails in its first step with zero time. The asynchronous mode fails in the wait for the operation.
-    renderer._needs_transform_initialization = not use_ovstage and not asynchronous
+    warmup = not use_ovstage and not asynchronous
+    renderer._needs_transform_initialization = warmup
     fail_all = False
     submissions = _install_step(renderer, lambda products: fail_all or len(products) < 3)
+    step_name = "step_async" if asynchronous else "step"
+    native_step = MagicMock(wraps=getattr(renderer.backend.renderer, step_name))
+    monkeypatch.setattr(renderer.backend.renderer, step_name, native_step)
+    renderer._sim.physics_step_count += 4
 
     with caplog.at_level(logging.WARNING):
         renderer.render_batch([camera])
@@ -714,8 +751,15 @@ def test_ovrtx_render_batch_halves_envs_per_render_product_while_the_first_frame
         {"/RenderCamera_1/RenderProduct_0", "/RenderCamera_1/RenderProduct_1"},
         {f"/RenderCamera_2/RenderProduct_{k}" for k in range(3)},
     ]
-    # On the legacy path, the working layout is stepped two times: first with zero time, then for the frame.
-    assert submissions == layouts + ([] if use_ovstage or asynchronous else [layouts[2]])
+    assert submissions == layouts + ([layouts[2]] if warmup else [])
+    deltas = [submission.kwargs["delta_time"] for submission in native_step.call_args_list]
+    elapsed = 4 * _PHYSICS_DT
+    if warmup:
+        # A failed zero-time warmup leaves the elapsed time to the timed step of the working layout.
+        assert deltas == pytest.approx([0.0, 0.0, 0.0, elapsed])
+    else:
+        # OVRTX advances its clock during a timed step whose frame fails, so the retries step by zero.
+        assert deltas == pytest.approx([elapsed, 0.0, 0.0])
     assert [product.num_envs for product in camera.products] == [2, 2, 1]
     # The scene references the layer of the last layout at its scope. The layer defines the stepped render products,
     # and they render the RenderVar that the sensor reads its rgb output from.
@@ -1996,7 +2040,6 @@ def test_async_cameras_publish_independently_with_capture_metadata_and_reset(mon
     ordinal = 0
 
     def submit(render_products, delta_time):
-        assert delta_time == _RENDERING_DT
         operation = MagicMock()
         frames = [types.SimpleNamespace(end_time=float(ordinal), value=ordinal)]
         if batch:

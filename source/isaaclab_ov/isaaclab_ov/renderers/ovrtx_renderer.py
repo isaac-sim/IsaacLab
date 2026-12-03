@@ -320,6 +320,9 @@ class OVRTXBackend:
         self.cfg = cfg
         self.attached = False
         self.render_products: set[str] = set()
+        # Physics step count at this engine's previous camera render step. Every renderer on the engine shares it,
+        # because the engine has one clock. Lidar captures do not update it yet.
+        self.render_step_count = SimulationContext.instance().get_physics_step_count()
         # Camera sensors of every renderer on this engine without a rendered frame, and their renderers.
         self.unrendered: dict[OVRTXCameraRenderData, OVRTXRenderer] = {}
         # Resolve the wheel's native dependency here, including callers without a viewer.
@@ -2048,12 +2051,26 @@ class OVRTXRenderer(BaseRenderer):
                         list(targets), name, np.repeat(value, len(targets), axis=0), semantic=info.semantic
                     )
 
+    def _render_step_dt(self) -> float:
+        """Return the simulated time since the engine's previous render step [s].
+
+        A sensor renders when it is read, for example once per environment step or once per update period,
+        so the time between render steps is the physics steps since the previous one. The count belongs to the
+        engine, which renderers with different settings can share: the first render step counts from the creation
+        of the engine, and a second render step in the same physics step, for example for another camera, steps
+        by zero, so camera render steps keep the engine clock at the simulation time. Lidars keep their own step and
+        do not update this count yet, so a lidar capture on the same engine moves its clock ahead of the simulation.
+
+        Call when submitting the timed native step. Failed scene preparation or a failed zero-time warmup must
+        leave the elapsed time available for the retry.
+        """
+        count = self._sim.get_physics_step_count()
+        previous, self.backend.render_step_count = self.backend.render_step_count, count
+        return (count - previous) * self._sim.get_physics_dt()
+
     def _render_batch_once(self, render_data: Sequence[OVRTXCameraRenderData]) -> None:
         """Render one step with every registered render product, and read back the images of ``render_data``."""
         products = self.backend.render_products.copy()
-        # OVRTX uses the step delta only for temporal effects such as motion blur and motion
-        # vectors, so it must match the simulated time between rendered frames.
-        delta_time = self._sim.get_rendering_dt()
         material_writer = self._visual_material_writer_ref() if self._visual_material_writer_ref is not None else None
         try:
             if material_writer is not None:
@@ -2068,7 +2085,9 @@ class OVRTXRenderer(BaseRenderer):
                 ordinal = self.scene.commit()
             elif self.cfg.async_rendering:
                 unread = {data.ready[0] for data in render_data if data.ready is not None}
-                operation = self.backend.renderer.step_async(render_products=products, delta_time=delta_time)
+                operation = self.backend.renderer.step_async(
+                    render_products=products, delta_time=self._render_step_dt()
+                )
                 if self.backend.unrendered:
                     # While a sensor has no rendered frame, the step waits for its frame, so a failed frame raises
                     # where the search can act.
@@ -2081,7 +2100,7 @@ class OVRTXRenderer(BaseRenderer):
                 for previous in unread:
                     previous.wait().fetch()
             else:
-                result = self.backend.renderer.step(render_products=products, delta_time=delta_time)
+                result = self.backend.renderer.step(render_products=products, delta_time=self._render_step_dt())
                 self._process_render_products(render_data, result)
         finally:
             if material_writer is not None:
@@ -2098,7 +2117,9 @@ class OVRTXRenderer(BaseRenderer):
         if self._use_ovstage:
             # Stage writes and material reads finish before rendering. Consume only after advancing
             # the ordinal so a failed readback cannot leave later writes at the sealed floor.
-            result = self.backend.renderer.step(render_products=products, delta_time=delta_time, ordinal=ordinal)
+            result = self.backend.renderer.step(
+                render_products=products, delta_time=self._render_step_dt(), ordinal=ordinal
+            )
             self._process_render_products(render_data, result)
 
     def cleanup(self, render_data: OVRTXCameraRenderData | None) -> None:
