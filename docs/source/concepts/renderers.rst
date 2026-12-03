@@ -566,7 +566,7 @@ Core concepts
   The path stays valid when a backend changes its native tile layout.
 
 Migrating custom camera renderers
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Return a unique absolute USD prim path string from ``create_render_data(spec)`` for each live
 registration, even when two captures share a camera. Keep the per-capture resources in a
