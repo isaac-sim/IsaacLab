@@ -31,6 +31,7 @@ import os
 import sys
 import tempfile
 import uuid
+import warnings
 import weakref
 from builtins import ExceptionGroup
 from collections import deque
@@ -442,8 +443,6 @@ class OVRTXCameraRenderData:
                 :func:`_max_envs_per_render_product`.
         """
         self.spec = spec
-        # Native tile paths may change after the first frame. Keep the capture identity across retries.
-        self.prim_path = f"/Render/rp_{uuid.uuid4().hex}"
         self.camera_paths = camera_paths
         self.camera_xform_binding: AttributeBinding[wp.array] | ovstage.Query | None = None
         self.resources = contextlib.ExitStack()
@@ -1202,15 +1201,19 @@ class OVRTXRenderer(BaseRenderer):
             render_data.cleanup()
             raise
         self.scene.next_camera_id += 1
-        self._camera_render_data[render_data.prim_path] = render_data
+        # Native product paths can change during the first-frame split search.
+        path = f"/Render/rp_{uuid.uuid4().hex}"
+        self._camera_render_data[path] = render_data
         self.backend.unrendered[render_data] = self
         render_data.resources.callback(self.backend.unrendered.pop, render_data, None)
-        return render_data.prim_path
+        return path
 
     def ready_render_product_paths(self, render_data: str) -> tuple[str, ...]:
         """Return the native tile paths once the first frame has fixed the tile layout."""
-        data = self._camera_render_data[render_data]
-        return () if data in self.backend.unrendered else data.render_product_paths
+        data = self._camera_render_data[self._capture_path(render_data)]
+        return (
+            () if data.first_frame_error is not None or data in self.backend.unrendered else data.render_product_paths
+        )
 
     def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]) -> None:
         """Register pre-allocated warp output buffers for rendering.
@@ -1222,14 +1225,14 @@ class OVRTXRenderer(BaseRenderer):
 
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.set_outputs`.
         """
-        self._camera_render_data[render_data].warp_buffers = {
+        self._camera_render_data[self._capture_path(render_data)].warp_buffers = {
             name: proxy.warp for name, proxy in output_data.items() if name != str(RenderBufferKind.RGB)
         }
 
     def prepare_capture(self, render_data: str, camera_data: CameraData, frame: ProxyArray) -> None:
         """Snapshot delayed-image metadata without changing live camera state."""
         if self.cfg.async_rendering and not self._use_ovstage:
-            self._camera_render_data[render_data].capture = {
+            self._camera_render_data[self._capture_path(render_data)].capture = {
                 name: ProxyArray(wp.clone(value.warp))
                 for name, value in (
                     ("pos_w", camera_data.pos_w),
@@ -1245,7 +1248,7 @@ class OVRTXRenderer(BaseRenderer):
         camera_data: CameraData | None = None,
     ) -> None:
         """Publish the pixels of the render products of this sensor, and copy matching metadata when requested."""
-        data = self._camera_render_data[render_data]
+        data = self._camera_render_data[self._capture_path(render_data)]
         if self.cfg.async_rendering and not self._use_ovstage and data.ready is None:
             return
         capture = {}
@@ -1580,10 +1583,19 @@ class OVRTXRenderer(BaseRenderer):
             with self._map_render_var_to_dlpack(motion_var) as tiled_motion_vectors_data:
                 self._launch_extract_all_tiles(render_data, tiled_motion_vectors_data, output_buffers["motion_vectors"])
 
-    def drain_pending_renders(self, cameras: Sequence[str] | None = None) -> list[Exception]:
+    def drain_pending_renders(self, cameras: Sequence[str | OVRTXCameraRenderData] | None = None) -> list[Exception]:
         """Complete native work without publishing observations into any camera."""
-        paths = self._camera_render_data if cameras is None else cameras
-        products = (self._camera_render_data[path] for path in paths)
+        if cameras is None:
+            products = self._camera_render_data.values()
+        else:
+            if any(isinstance(camera, OVRTXCameraRenderData) for camera in cameras):
+                warnings.warn(
+                    "Passing a render-data object to drain_pending_renders() is deprecated. "
+                    "Pass the path returned by create_render_data().",
+                    FutureWarning,
+                    stacklevel=2,
+                )
+            products = (self._camera_render_data[camera] if isinstance(camera, str) else camera for camera in cameras)
         operations = {frame[0] for data in products for frame in (data.pending, data.ready) if frame is not None}
         errors = []
         for operation in operations:
@@ -1642,9 +1654,10 @@ class OVRTXRenderer(BaseRenderer):
         Pending captures cover every environment tile, so they are not separable per environment
         and ``env_ids`` is not consulted.
         """
-        data = self._camera_render_data[render_data]
+        path = self._capture_path(render_data)
+        data = self._camera_render_data[path]
         del env_ids
-        errors = self.drain_pending_renders((render_data,))
+        errors = self.drain_pending_renders((path,))
         data.pending = data.ready = None
         data.capture = {}
         if errors:
@@ -1833,7 +1846,7 @@ class OVRTXRenderer(BaseRenderer):
         intrinsics: ProxyArray,
     ) -> None:
         """Update camera poses using the camera's reusable conversion buffers."""
-        data = self._camera_render_data[render_data]
+        data = self._camera_render_data[self._capture_path(render_data)]
         binding = data.camera_xform_binding
         if binding is None:
             return
@@ -1859,10 +1872,11 @@ class OVRTXRenderer(BaseRenderer):
 
     def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array):
         """Publish calibration columns from GPU memory into the renderer-owned scene."""
-        data = self._camera_render_data[render_data]
+        path = self._capture_path(render_data)
+        data = self._camera_render_data[path]
         # A runtime calibration change is a scene write for this camera's bindings, so its
         # in-flight renders must finish first. Other cameras keep their pipelines.
-        errors = self.drain_pending_renders((render_data,))
+        errors = self.drain_pending_renders((path,))
         if errors:
             raise ExceptionGroup("OVRTX renders failed before calibration update", errors)
         stream = wp.get_stream(parameters.device).cuda_stream or 1
@@ -1919,7 +1933,7 @@ class OVRTXRenderer(BaseRenderer):
             return
         if not self._initialized_scene:
             raise RuntimeError("Scene not initialized. Call initialize() first.")
-        cameras = [self._camera_render_data[path] for path in render_data]
+        cameras = [self._camera_render_data[self._capture_path(path)] for path in render_data]
         failed = next((data for data in cameras if data.first_frame_error is not None), None)
         if failed is not None:
             raise RuntimeError(
@@ -2121,16 +2135,17 @@ class OVRTXRenderer(BaseRenderer):
         Each camera owns its render products and pose binding. Scene and physics bindings remain alive
         until :meth:`close`, so other cameras can continue rendering.
         """
-        data = self._camera_render_data.get(render_data)
+        path = self._capture_path(render_data)
+        data = self._camera_render_data.get(path)
         if data is None:
             return
         try:
-            self.reset(render_data)
+            self.reset(path)
         finally:
             try:
                 data.cleanup()
             finally:
-                del self._camera_render_data[render_data]
+                del self._camera_render_data[path]
 
     def _add_render_products(self, render_data: OVRTXCameraRenderData, spec: CameraRenderSpec) -> None:
         """Add the render products of ``render_data`` to the scene, and render them in every later step."""

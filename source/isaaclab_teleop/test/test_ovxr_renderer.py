@@ -1008,6 +1008,8 @@ def test_leased_camera_cleanup_waits_for_lease_release(leased_renderer, monkeypa
     lease.claim_owner_transfer(lease.offer_owner_transfer())
     assert lease.materialize_deferred_stage(renderer._sim.stage, 1)
 
+    with pytest.warns(FutureWarning, match=r"cleanup\(None\)"):
+        renderer.cleanup(None)
     with pytest.raises(RuntimeError, match="release camera render data while an OvxrRenderLease is active"):
         renderer.cleanup(data)
     assert removed == []

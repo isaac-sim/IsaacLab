@@ -514,20 +514,19 @@ For RTX renderer settings, see
 Batching camera renders
 -----------------------
 
-:meth:`~isaaclab.renderers.BaseRenderer.render_batch` accepts a sequence of render-data objects
-owned by the same renderer. Prepare the camera poses, intrinsics, and shared scene state before
+:meth:`~isaaclab.renderers.BaseRenderer.render_batch` accepts a sequence of capture paths
+registered with the same renderer. Prepare the camera poses, intrinsics, and shared scene state before
 rendering, then read each camera's output. An empty sequence performs no rendering.
 
 .. code-block:: python
 
-   renderer.render_batch([first_render_data, second_render_data])
-   renderer.read_output(first_render_data, first_camera_data)
-   renderer.read_output(second_render_data, second_camera_data)
+   renderer.render_batch([first_path, second_path])
+   renderer.read_output(first_path, first_camera_data)
+   renderer.read_output(second_path, second_camera_data)
 
-:meth:`~isaaclab.renderers.BaseRenderer.render` continues to accept a single render-data object.
-The default ``render_batch()`` implementation calls ``render()`` for each entry, so existing
-custom renderers and single-camera callers need no changes. OVRTX steps all registered render
-products together but publishes only the requested cameras' observations.
+:meth:`~isaaclab.renderers.BaseRenderer.render` accepts a single capture path.
+The default ``render_batch()`` implementation calls ``render()`` for each entry. OVRTX steps all
+registered render products together and publishes the requested cameras' observations.
 
 With eager sensor updates (``scene.cfg.lazy_sensor_update=False``), ``scene.update()`` advances
 sensor clocks in scene order and collects batch-capable sensors. After the loop, the camera
@@ -565,6 +564,24 @@ Core concepts
 - :meth:`~isaaclab.renderers.BaseRenderer.create_render_data` returns an absolute data path for the
   camera capture. Pass that path to subsequent calls on the same renderer, including cleanup.
   The path stays valid when a backend changes its native tile layout.
+
+Migrating custom camera renderers
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Return a unique absolute USD prim path string from ``create_render_data(spec)`` for each live
+registration, even when two captures share a camera. Keep the per-capture resources in a
+renderer-owned mapping keyed by that path. Use the same key for capture, readout, reset and
+cleanup. A renderer that changes its native tiling keeps the original capture path until cleanup.
+
+Callers that already pass the registration result back unchanged can continue doing so. During
+the transition, Camera forwards a custom renderer's legacy object unchanged and emits a
+``FutureWarning``. Built-in renderers also accept their registered legacy objects with a warning,
+including in ``OVRTXRenderer.drain_pending_renders``. Replace ``cleanup(None)`` with a guard
+that calls ``cleanup(path)`` only after successful registration. Migrate before support for
+legacy handles and ``cleanup(None)`` is removed in a subsequent major release.
+
+For an XR feed backed by Replicator, return the USD path of the Kit ``RenderProduct``.
+The feed can still attach through a legacy handle's ``render_product.path`` during this transition.
 
 .. note::
 

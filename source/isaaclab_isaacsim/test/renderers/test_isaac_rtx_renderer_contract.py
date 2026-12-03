@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import sys
 import types
+from builtins import ExceptionGroup
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
@@ -109,9 +110,7 @@ def test_create_render_data_uses_unique_sdf_safe_render_product_name(monkeypatch
 
     # Capture the ``name=`` kwarg passed to Replicator; the returned HydraTexture
     # and annotator registry only need to exist so create_render_data can finish.
-    rp = MagicMock()
-    rp.path = "/Render/rp_test"
-    create_tiled = MagicMock(return_value=rp)
+    create_tiled = MagicMock(side_effect=lambda *, name, **kwargs: SimpleNamespace(path=f"/Render/{name}"))
     annotator = MagicMock()
     registry = MagicMock()
     registry.get_annotator.return_value = annotator
@@ -140,19 +139,21 @@ def test_create_render_data_uses_unique_sdf_safe_render_product_name(monkeypatch
     # Create many products with the same spec: names must still all differ (the
     # sequential simple_shading_* / multi-camera collision case this fix targets).
     num_names = 256
-    names: list[str] = []
+    paths: list[str] = []
     with (
         patch.object(rtx_renderer, "get_settings_manager", return_value=settings),
         patch.object(stage_utils, "get_current_stage", return_value=stage),
         patch.object(rtx_renderer.Usd, "EditContext", return_value=nullcontext()),
     ):
         for _ in range(num_names):
-            assert renderer.create_render_data(spec) == rp.path
-            names.append(create_tiled.call_args.kwargs["name"])
+            paths.append(renderer.create_render_data(spec))
 
     # Every call must mint a distinct name — a reused default was the original bug.
-    assert len(set(names)) == num_names
-    for name in names:
+    assert len(set(paths)) == num_names
+    assert set(paths) == renderer._camera_render_data.keys()
+    for path, request in zip(paths, create_tiled.call_args_list, strict=True):
+        name = request.kwargs["name"]
+        assert path == f"/Render/{name}"
         # Contract: ``rp_`` + uuid4().hex so the token is a valid USD identifier
         # (no hyphens) and cannot collide with path-derived names.
         assert name.startswith("rp_")
@@ -163,6 +164,32 @@ def test_create_render_data_uses_unique_sdf_safe_render_product_name(monkeypatch
         # Replicator builds a USD prim from this name; reject illegal identifiers.
         assert Sdf.Path.IsValidIdentifier(name)
         assert Sdf.Path.IsValidPathString(f"/Render/{name}")
+
+
+def test_close_releases_other_products_and_retries_failed_cleanup(monkeypatch):
+    """A failed detach or destroy leaves only that capture registered for another close."""
+    _install_omni_stubs(monkeypatch)
+    from isaaclab_isaacsim.renderers.isaac_rtx_renderer import IsaacRtxRenderData, IsaacRtxRenderer
+
+    renderer = IsaacRtxRenderer.__new__(IsaacRtxRenderer)
+    renderer._camera_render_data = {}
+    products = [MagicMock(path=f"/Render/Camera_{i}") for i in range(3)]
+    annotators = [MagicMock() for _ in products]
+    for product, annotator in zip(products, annotators, strict=True):
+        renderer._camera_render_data[product.path] = IsaacRtxRenderData({"rgba": annotator}, product)
+    failures = [RuntimeError("detach failed"), RuntimeError("destroy failed")]
+    annotators[0].detach.side_effect = [failures[0], None]
+    products[1].destroy.side_effect = [failures[1], None]
+
+    with pytest.raises(ExceptionGroup) as raised:
+        renderer.close()
+    assert raised.value.exceptions == tuple(failures)
+    products[2].destroy.assert_called_once()
+
+    renderer.close()
+    renderer.close()
+    assert [p.destroy.call_count for p in products] == [1, 2, 1]
+    assert [a.detach.call_count for a in annotators] == [2, 1, 1]
 
 
 @pytest.mark.parametrize(

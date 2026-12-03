@@ -13,6 +13,8 @@ _SCENE_UI_KIT_ARGS = " ".join(
         "--/rtx/scenePartitioning/showAllPartitionsByDefault=false",
     )
 )
+from types import SimpleNamespace
+
 from isaaclab.test.utils import launch_test_simulation
 
 launch_test_simulation(enable_cameras=True, device="cpu", kit_args=_SCENE_UI_KIT_ARGS)
@@ -153,6 +155,16 @@ def test_real_feed_source_applies_local_policy_and_reads_cuda_from_cpu_camera(us
         presenter = _KitSceneUiCameraFeedPresenter()
         if use_scene_partition:
             presenter.validate_camera_partition("camera", camera)
+            tiled = rep.create.render_product_tiled(
+                cameras=[camera.cfg.prim_path, bystander_camera.cfg.prim_path],
+                tile_resolution=(64, 64),
+                name="partition_validation",
+            )
+            try:
+                with pytest.raises(ValueError, match="unpartitioned camera"):
+                    presenter.validate_camera_partition("tiled", SimpleNamespace(_render_data=str(tiled.path)))
+            finally:
+                tiled.destroy()
         source = presenter.create_image_source(
             "camera",
             camera,

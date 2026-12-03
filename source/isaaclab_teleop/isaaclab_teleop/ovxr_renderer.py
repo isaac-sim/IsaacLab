@@ -1195,7 +1195,7 @@ class OvxrRenderer(BaseRenderer):
         Raises:
             RuntimeError: If ``render_data`` is not a selected camera panel's.
         """
-        data = self._camera_render_data.get(render_data)
+        data = self._camera_render_data.get(self._capture_path(render_data))
         if data is None or not self._panels.queue_update(data, positions, orientations, intrinsics):
             raise RuntimeError("OvxrRenderer has no such camera panel to update")
 
@@ -1219,14 +1219,17 @@ class OvxrRenderer(BaseRenderer):
         Releasing a product removes it from the borrowed Stage, so a panel keeps its resources until the
         lease is released; :meth:`close` releases them afterwards.
         """
+        path = self._capture_path(render_data)
+        if render_data is None:
+            return
         self._render_lease.reject_ordinary_operation("release camera render data")
-        data = self._camera_render_data.get(render_data)
+        data = self._camera_render_data.get(path)
         if data is None:
             return
         try:
             data.cleanup()
         finally:
-            del self._camera_render_data[render_data]
+            del self._camera_render_data[path]
 
     def close(self) -> None:
         """Release panels, queries and markers once the lease is released; the registry owns the engine and Stage."""

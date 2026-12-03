@@ -8,6 +8,7 @@ from __future__ import annotations
 import gc
 import importlib.util
 import sys
+from contextlib import nullcontext
 from enum import IntFlag
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -275,6 +276,9 @@ def scene_ui_module(monkeypatch):
     spec.loader.exec_module(loaded_module)
     loaded_module.Usd = SimpleNamespace(EditContext=_EditContext)
     monkeypatch.setattr(loaded_module, "get_settings_manager", lambda: SimpleNamespace(get=lambda key: False))
+    stage = Usd.Stage.CreateInMemory()
+    stage.DefinePrim("/Render/Camera", "RenderProduct")
+    monkeypatch.setattr(loaded_module, "get_current_stage", lambda: stage)
     return loaded_module
 
 
@@ -356,8 +360,7 @@ def test_scene_partition_real_usd_keeps_root_layer_clean_and_restores_session_op
 
 
 def _replicator_camera(path="/Render/Camera"):
-    cfg = SimpleNamespace(renderer_cfg=SimpleNamespace(renderer_type="isaac_rtx"))
-    return SimpleNamespace(_render_data=path, cfg=cfg)
+    return SimpleNamespace(_render_data=path)
 
 
 @pytest.mark.parametrize("partition", ["env_0", "external"])
@@ -1051,22 +1054,29 @@ def test_panel_upload_uses_cpu_provider_without_cuda(scene_ui_module):
     provider.set_bytes_data_from_gpu.assert_not_called()
 
 
-def test_image_source_is_absent_without_existing_render_product(scene_ui_module):
+@pytest.mark.parametrize("path", [None, "/Render/LogicalCapture", "/World/Camera"])
+def test_image_source_is_absent_without_existing_render_product(scene_ui_module, path):
+    scene_ui_module.get_current_stage().DefinePrim("/World/Camera", "Camera")
+    camera = _replicator_camera(path)
     presenter = scene_ui_module._KitSceneUiCameraFeedPresenter()
 
-    source = presenter.create_image_source("robot_pov_cam", SimpleNamespace())
+    source = presenter.create_image_source("robot_pov_cam", camera)
 
     assert source is None
-    with pytest.raises(ValueError, match="requires an Isaac RTX camera"):
-        presenter.validate_camera_partition("robot_pov_cam", SimpleNamespace())
+    with pytest.raises(ValueError, match="requires a Kit RenderProduct"):
+        presenter.validate_camera_partition("robot_pov_cam", camera)
 
 
-def test_image_source_attaches_rgb_cuda_annotator_and_detaches(scene_ui_module, monkeypatch):
+@pytest.mark.parametrize("legacy_handle", [False, True], ids=["path", "legacy-handle"])
+def test_image_source_attaches_rgb_cuda_annotator_and_detaches(scene_ui_module, monkeypatch, legacy_handle):
     annotator = Mock()
     raw_frame = object()
     annotator.get_data.return_value = raw_frame
     get_annotator = _install_replicator(monkeypatch, annotator)
-    camera = _replicator_camera("/Render/ExistingCamera")
+    path = "/Render/ExistingCamera"
+    scene_ui_module.get_current_stage().DefinePrim(path, "RenderProduct")
+    handle = SimpleNamespace(render_product=SimpleNamespace(path=path)) if legacy_handle else path
+    camera = _replicator_camera(handle)
     fallback = torch.empty((8, 12, 4), dtype=torch.uint8)
     direct = SimpleNamespace(
         shape=fallback.shape,
@@ -1079,7 +1089,8 @@ def test_image_source_attaches_rgb_cuda_annotator_and_detaches(scene_ui_module, 
     monkeypatch.setattr(scene_ui_module, "convert_to_torch", convert)
     presenter = scene_ui_module._KitSceneUiCameraFeedPresenter()
 
-    source = presenter.create_image_source("robot_pov_cam", camera)
+    with pytest.warns(FutureWarning, match="render-data objects") if legacy_handle else nullcontext():
+        source = presenter.create_image_source("robot_pov_cam", camera)
     assert source is not None
     image = source.get_image(tuple(fallback.shape))
     source.close()
@@ -1108,6 +1119,7 @@ def test_image_source_authors_feed_settings_after_annotator_attach(scene_ui_modu
     render_product = stage.GetPrimAtPath.return_value
     render_product.IsValid.return_value = True
     render_product.GetTypeName.return_value = "RenderProduct"
+    render_product.GetPath.return_value = "/Render/Camera"
 
     def apply_schema(schema):
         assert stage._test_edit_target is session_edit_target
@@ -1147,12 +1159,12 @@ def test_image_source_authors_feed_settings_after_annotator_attach(scene_ui_modu
     source.close()
 
 
-def test_image_source_default_policy_does_not_access_stage(scene_ui_module, monkeypatch):
+def test_image_source_default_policy_does_not_edit_product(scene_ui_module, monkeypatch):
     annotator = Mock()
     _install_replicator(monkeypatch, annotator)
     camera = _replicator_camera()
-    get_current_stage = Mock()
-    monkeypatch.setattr(scene_ui_module, "get_current_stage", get_current_stage)
+    stage = scene_ui_module.get_current_stage()
+    before = stage.GetSessionLayer().ExportToString()
     presenter = scene_ui_module._KitSceneUiCameraFeedPresenter()
 
     source = presenter.create_image_source(
@@ -1162,7 +1174,7 @@ def test_image_source_default_policy_does_not_access_stage(scene_ui_module, monk
     )
 
     assert source is not None
-    get_current_stage.assert_not_called()
+    assert stage.GetSessionLayer().ExportToString() == before
     source.close()
 
 
@@ -1178,6 +1190,7 @@ def test_image_source_keeps_cuda_source_when_optional_policy_fails(scene_ui_modu
     render_product = stage.GetPrimAtPath.return_value
     render_product.IsValid.return_value = True
     render_product.GetTypeName.return_value = "RenderProduct"
+    render_product.GetPath.return_value = "/Render/Camera"
 
     def reject_schema(_schema):
         assert stage._test_edit_target is session_edit_target
@@ -1213,6 +1226,7 @@ def test_image_source_keeps_successful_partial_policy_when_second_field_fails(
     render_product = stage.GetPrimAtPath.return_value
     render_product.IsValid.return_value = True
     render_product.GetTypeName.return_value = "RenderProduct"
+    render_product.GetPath.return_value = "/Render/Camera"
     render_product.ApplyAPI.side_effect = [True, False]
     ray_reconstruction_attribute = render_product.GetAttribute.return_value
     ray_reconstruction_attribute.IsValid.return_value = True
@@ -1339,6 +1353,7 @@ def test_image_source_authors_feed_policy_when_replicator_attach_falls_back(
     render_product = stage.GetPrimAtPath.return_value
     render_product.IsValid.return_value = True
     render_product.GetTypeName.return_value = "RenderProduct"
+    render_product.GetPath.return_value = "/Render/Camera"
     render_product.ApplyAPI.side_effect = lambda schema: events.append(("apply", schema)) or True
     attribute = render_product.GetAttribute.return_value
     attribute.IsValid.return_value = True

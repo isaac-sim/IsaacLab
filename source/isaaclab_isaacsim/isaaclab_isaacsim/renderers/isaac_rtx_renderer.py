@@ -11,6 +11,7 @@ import json
 import logging
 import math
 import uuid
+from builtins import ExceptionGroup
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -421,7 +422,7 @@ class IsaacRtxRenderer(BaseRenderer):
     def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]):
         """Store reference to output buffers for writing during render.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.set_outputs`."""
-        self._camera_render_data[render_data].output_data = output_data
+        self._camera_render_data[self._capture_path(render_data)].output_data = output_data
 
     def update_transforms(self) -> None:
         """Update shared Fabric transforms and propagate the visual hierarchy."""
@@ -444,7 +445,7 @@ class IsaacRtxRenderer(BaseRenderer):
 
     def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array):
         """Write camera projection columns directly into Fabric from device buffers."""
-        data = self._camera_render_data[render_data]
+        data = self._camera_render_data[self._capture_path(render_data)]
         selection = data.intrinsic_selection
         selection.PrepareForReuse()
         wp.launch(
@@ -469,7 +470,7 @@ class IsaacRtxRenderer(BaseRenderer):
             render_data: Cameras whose poses and output buffers have been prepared. Entries
                 without a spec or output buffers are skipped. An empty sequence performs no work.
         """
-        products = (self._camera_render_data[path] for path in render_data)
+        products = (self._camera_render_data[self._capture_path(path)] for path in render_data)
         cameras = [data for data in products if data.output_data is not None and data.spec is not None]
         if not cameras:
             return
@@ -604,13 +605,15 @@ class IsaacRtxRenderer(BaseRenderer):
 
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.read_output`."""
         assert camera_data.info is not None, "CameraData.info should be created in CameraData.allocate"
+        info = self._camera_render_data[self._capture_path(render_data)].renderer_info
         for output_name in camera_data.info:
-            camera_data.info[output_name] = self._camera_render_data[render_data].renderer_info.get(output_name)
+            camera_data.info[output_name] = info.get(output_name)
 
     def cleanup(self, render_data: str) -> None:
         """Detach annotators, destroy the owned tiled render product, and drop held refs.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.cleanup`."""
-        data = self._camera_render_data.get(render_data)
+        path = self._capture_path(render_data)
+        data = self._camera_render_data.get(path)
         if data is None:
             return
 
@@ -624,8 +627,8 @@ class IsaacRtxRenderer(BaseRenderer):
 
         data.intrinsic_selection = None
         if data.intrinsic_stage is not None and data.spec is not None:
-            for path in data.spec.camera_prim_paths:
-                prim = data.intrinsic_stage.GetPrimAtPath(path)
+            for camera_path in data.spec.camera_prim_paths:
+                prim = data.intrinsic_stage.GetPrimAtPath(camera_path)
                 if prim.IsValid():
                     prim.RemoveProperty(data.intrinsic_row_attribute)
         data.intrinsic_stage = None
@@ -633,9 +636,16 @@ class IsaacRtxRenderer(BaseRenderer):
         data.output_data = None
         data.spec = None
         data.renderer_info.clear()
-        del self._camera_render_data[render_data]
+        del self._camera_render_data[path]
 
     def close(self) -> None:
         """Release any products still registered when the simulation closes."""
+        errors = []
         for path in tuple(self._camera_render_data):
-            self.cleanup(path)
+            try:
+                self.cleanup(path)
+            except Exception as error:
+                error.add_note(f"While closing Isaac RTX capture {path}")
+                errors.append(error)
+        if errors:
+            raise ExceptionGroup("Failed to close Isaac RTX camera captures", errors)
