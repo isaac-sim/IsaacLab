@@ -7,13 +7,25 @@
 
 import os
 
+import torch
 import yaml
 
 from .. import to_dict
 
 
+class _Dumper(yaml.Dumper):
+    """Writes tensors, such as reset states given as tensors, as their shape and dtype rather than pickled, since
+    :func:`load_yaml` does not read pickled objects back."""
+
+
+_Dumper.add_multi_representer(
+    torch.Tensor,
+    lambda dumper, tensor: dumper.represent_str(f"tensor(shape={list(tensor.shape)}, dtype={tensor.dtype})"),
+)
+
+
 def load_yaml(filename: str) -> dict:
-    """Loads an input YAML file.
+    """Loads a UTF-8 or BOM-marked UTF-16 YAML file, independently of the system encoding.
 
     Args:
         filename: The path to the YAML file.
@@ -26,16 +38,17 @@ def load_yaml(filename: str) -> dict:
     """
     if not os.path.exists(filename):
         raise FileNotFoundError(f"File not found: {filename}")
-    with open(filename) as f:
+    with open(filename, "rb") as f:
         data = yaml.full_load(f)
     return data
 
 
 def dump_yaml(filename: str, data: dict | object, sort_keys: bool = False):
-    """Saves data into a YAML file safely.
+    """Saves data into a UTF-8 encoded YAML file safely.
 
     Note:
-        The function creates any missing directory along the file's path.
+        The function creates any missing directory along the file's path. Tensors are written as their shape and
+        dtype.
 
     Args:
         filename: The path to save the file at.
@@ -53,5 +66,5 @@ def dump_yaml(filename: str, data: dict | object, sort_keys: bool = False):
     if not isinstance(data, dict):
         data = to_dict(data)
     # save data
-    with open(filename, "w") as f:
-        yaml.dump(data, f, default_flow_style=False, sort_keys=sort_keys)
+    with open(filename, "w", encoding="utf-8") as f:
+        yaml.dump(data, f, Dumper=_Dumper, default_flow_style=False, sort_keys=sort_keys)

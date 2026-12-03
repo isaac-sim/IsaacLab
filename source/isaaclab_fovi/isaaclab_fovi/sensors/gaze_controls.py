@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from isaaclab.sim import SimulationContext
 
+from .eyeball import EYEBALL_USD
+
 if TYPE_CHECKING:
     from isaaclab.visualizers import BaseVisualizer
 
@@ -21,6 +23,21 @@ GAZE_LIMIT_DEG = 90.0
 """Largest tilt or pan [deg] the sliders reach."""
 
 
+def eyeball_checkbox(imgui: Any, label: str, shown: bool, available: bool, tooltip: str) -> tuple[bool, bool]:
+    """Draw a checkbox that shows or hides eyeballs, greyed out with an explanation when the eyeball's asset is not
+    available.
+
+    Returns:
+        Whether the checkbox was clicked, and its new state.
+    """
+    imgui.begin_disabled(not available)
+    changed, shown = imgui.checkbox(label, shown)
+    imgui.end_disabled()
+    if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
+        imgui.set_tooltip(tooltip if available else f"The eyeball asset is not available: {EYEBALL_USD}")
+    return changed and available, shown
+
+
 class ViewerGazeControls:
     """Gaze and foveation controls for one foveated camera, in the Camera Sensor section of each Newton viewer window,
     below its Camera Source selector.
@@ -28,7 +45,9 @@ class ViewerGazeControls:
     A window draws the controls while the camera is its camera source, so a camera the viewer cannot show, or another
     camera chosen in the window's camera menu, has none. The tilt and pan sliders show the first environment's gaze
     every frame, so they follow whatever sets it, such as a gaze action or a drag in the viewer. Moving one sets that
-    gaze in every environment; a gaze action that sets the gaze every step overrides them. The foveation slider steps
+    gaze in every environment; a gaze action that sets the gaze every step overrides them. A checkbox switches the
+    camera's debug visualization, an eyeball that the windows draw at the camera, turned with its gaze, and that shows
+    in the perspective view. The foveation slider steps
     through :attr:`cmf_a_values` and the camera's starting CMF constant where :meth:`FoveatedCamera.set_cmf_a` can
     change the retina, and otherwise shows the CMF constant and why it is fixed. A change in any window redraws the
     camera view of every window.
@@ -72,7 +91,7 @@ class ViewerGazeControls:
             imgui.pop_id()
 
     def _draw_controls(self, imgui: Any, camera: FoveatedCamera) -> None:
-        """Draw the gaze sliders, the center button and the foveation control."""
+        """Draw the gaze sliders, the center button, the eyeball checkbox and the foveation control."""
         tilt, pan = camera.gaze_angles.torch[0].tolist()
         tilt_changed, tilt = imgui.slider_float("Gaze tilt", tilt, -GAZE_LIMIT_DEG, GAZE_LIMIT_DEG, "%.1f deg")
         pan_changed, pan = imgui.slider_float("Gaze pan", pan, -GAZE_LIMIT_DEG, GAZE_LIMIT_DEG, "%.1f deg")
@@ -85,6 +104,15 @@ class ViewerGazeControls:
             gaze[:] = gaze.new_tensor((0.0, 0.0) if center else (tilt, pan))
             camera.set_gaze_angles(gaze)
             self._redraw()
+        changed, shown = eyeball_checkbox(
+            imgui,
+            "Show eyeball",
+            camera.shows_eyeball,
+            camera.eyeball_available,
+            "Draw an eyeball at the camera, turned with its gaze; the perspective view shows it.",
+        )
+        if changed:
+            camera.set_debug_vis(shown)
         self._draw_foveation(imgui, camera)
 
     def _draw_foveation(self, imgui: Any, camera: FoveatedCamera) -> None:

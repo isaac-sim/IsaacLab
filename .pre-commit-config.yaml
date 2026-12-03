@@ -88,6 +88,13 @@ repos:
         entry: tools/pre_commit/check_git_lfs_pointers.sh
         language: script
         pass_filenames: true
+      - id: check-uv-version
+        name: check uv version pins and uv.lock revision
+        entry: python tools/pre_commit/check_uv_version.py
+        language: python
+        additional_dependencies: [pyyaml]
+        files: ^(uv\.lock|docker/.*|source/isaaclab/test/install_ci/Dockerfile\.installci|\.github/.*\.ya?ml)$
+        pass_filenames: false
       - id: no-print-warnings
         name: use logger.warning or warnings.warn instead of print for warnings
         # See "Warnings and Logging" in docs/source/refs/contributing.rst.

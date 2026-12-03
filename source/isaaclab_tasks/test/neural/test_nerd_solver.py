@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -225,6 +226,19 @@ def test_nerd_task_without_contact_sensors(checkpoint: Path, device: str):
         assert list(backend.graphs) == [("simulate", 1)]
 
 
+# Windows CI runs this where Triton is really missing, with the model that the scripts record and train there.
+@pytest.mark.windows_ci
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_nerd_task_without_triton(checkpoint: Path, device: str, monkeypatch: pytest.MonkeyPatch):
+    """Without Triton, which PyTorch installs on Linux only, the solver steps the model without ``torch.compile``."""
+    monkeypatch.setitem(sys.modules, "triton", None)  # Importing Triton fails, as where it is not installed
+    with environment(TASK, nerd_task_cfg(TASK, checkpoint, 4, device)) as env:
+        env.reset()
+        observations, *_ = env.step(_random_actions(env))
+        assert observations["policy"].isfinite().all()
+        assert not env.sim.backend_manager.backend.solver.stepper.compiled
+
+
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_step_without_an_environment(checkpoint: Path, device: str):
     """A standalone simulation uses its declared timestep without an environment-specific timing handshake."""
@@ -270,7 +284,7 @@ def test_refusals(checkpoint: Path, device: str, tmp_path: Path):
     env_cfg = nerd_task_cfg(TASK, checkpoint, 4, device)
     env_cfg.scene.imu = ImuCfg(prim_path="{ENV_REGEX_NS}/Robot/base")
     env_cfg.scene.robot.enable_joint_wrench = True
-    refused(TASK, env_cfg, ValueError, r"body_qdd \(.*\) and body_parent_f \(")
+    refused(TASK, env_cfg, ValueError, r"SolverNeRD does not support solver observable.*body_parent_f.*body_qdd")
 
     # A model that was built on the dataset and never fitted, which has no frame to step the task by.
     dataset = TrajectoryDataset(checkpoint.parent / "dataset")
