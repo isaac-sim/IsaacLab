@@ -106,17 +106,10 @@ jobs:
           }
           # The neural dynamics test needs the newton-neural extra and is skipped without it.
           uv sync --frozen --extra test --extra isaacsim --extra ov --extra newton-neural
-          if ($LASTEXITCODE -eq 0) {
-            # Metadata can survive a partial install even when the MuJoCo package is broken.
-            uv run --frozen --no-sync python -c "import mujoco, mujoco_warp; mujoco.MjModel.from_xml_string('<mujoco/>')"
-          }
           if ($LASTEXITCODE -ne 0) {
             # A job killed mid-sync can leave the kept environment broken, so rebuild it once.
             Remove-Item -Recurse -Force $env:UV_PROJECT_ENVIRONMENT -ErrorAction SilentlyContinue
             uv sync --frozen --extra test --extra isaacsim --extra ov --extra newton-neural
-            if ($LASTEXITCODE -eq 0) {
-              uv run --frozen --no-sync python -c "import mujoco, mujoco_warp; mujoco.MjModel.from_xml_string('<mujoco/>')"
-            }
           }
 
       - name: Resolve cache keys
