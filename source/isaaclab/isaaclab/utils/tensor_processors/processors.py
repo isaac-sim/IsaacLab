@@ -12,6 +12,7 @@ import torch
 import warp as wp
 
 from ..array import index_fill_
+from ..configclass import validate
 from .tensor_processor import TensorProcessor
 
 if TYPE_CHECKING:
@@ -142,12 +143,7 @@ class DigitalFilter(TensorProcessor):
         Raises:
             ValueError: If filter coefficients are None or B is empty.
         """
-        # check that filter coefficients are not None
-        if cfg.A is None or cfg.B is None:
-            raise ValueError("Digital filter coefficients A and B must not be None. Please provide valid coefficients.")
-
-        if not cfg.B:
-            raise ValueError("Digital filter coefficients B must contain at least one coefficient.")
+        validate(cfg)
 
         # initialize parent class
         super().__init__(cfg, data_dim, device)

@@ -81,6 +81,13 @@ class DigitalFilterCfg(TensorProcessorCfg):
     It is the numerator coefficients of the transfer function of the filter. At least one coefficient is required.
     """
 
+    def validate_config(self) -> None:
+        """Require input coefficients while allowing filters without feedback."""
+        if self.A is None or self.B is None:
+            raise ValueError("Digital filter coefficients A and B must not be None. Please provide valid coefficients.")
+        if not self.B:
+            raise ValueError("Digital filter coefficients B must contain at least one coefficient.")
+
 
 @configclass
 class IntegratorCfg(TensorProcessorCfg):
