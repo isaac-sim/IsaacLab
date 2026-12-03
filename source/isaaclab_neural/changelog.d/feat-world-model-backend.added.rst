@@ -1,4 +1,4 @@
-* Added the ``isaaclab_neural`` package. Its ``NeuralManager`` physics backend, ``NeuralRenderer`` and virtual
+* Added a world-model backend: the ``NeuralManager`` physics backend, ``NeuralRenderer`` and virtual
   ``Articulation`` let a learned world model supply the joint state and camera frames of a task instead of a physics
   engine, through the task's ``physics=`` and ``renderer=`` presets.
 * Added the ``WorldModel`` interface for models that predict one or more camera outputs, such as RGB or depth, of
