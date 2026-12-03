@@ -504,8 +504,7 @@ class _OvxrLeaseController:
                 log_level=renderer.cfg.log_level,
                 device=sim.device,
                 active_cuda_gpus=renderer.cfg.active_cuda_gpus,
-            ),
-            sim=sim,
+            )
         )
         renderer.scene = scene
         self._created_pair = True

@@ -44,7 +44,6 @@ pytestmark = [
 if not _MISSING_MODULES:
     from isaaclab_ov.renderers import OVRTXBackendCfg, OVRTXRendererCfg, RtxRenderMode  # noqa: E402
     from isaaclab_ov.renderers import ovrtx_renderer as ovrtx_renderer_module  # noqa: E402
-    from isaaclab_ov.renderers import ovrtx_startup as ovrtx_startup_module  # noqa: E402
     from isaaclab_ov.renderers.ovrtx_renderer import (  # noqa: E402
         _DISABLE_LINUX_CUDA_CPU_SYNC_ENV,
         _MAX_ENVS_PER_RENDER_PRODUCT_ENV,
@@ -222,7 +221,7 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
 
     monkeypatch.setenv("ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS", "1")
     # Recorded configurations must not become the process's retained native configuration for later tests.
-    monkeypatch.setattr(ovrtx_startup_module, "_retained_native_cfg", None)
+    monkeypatch.setattr(ovrtx_renderer_module, "_started_native_cfg", None)
     config_kwargs: dict[str, object] = {}
     destroyed, redirected, stage_releases = [], [], []
     dependency = tmp_path / "bin/plugins/libosdCPU.so.3.6.0"
@@ -364,8 +363,8 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     assert not sim._backend_registry
 
 
-def test_ovrtx_startup_mode_changes_wait_for_engines_to_close(monkeypatch):
-    """Native startup modes change only after every engine closes, by releasing the retained graphics first."""
+def test_ovrtx_startup_mode_changes_release_the_retained_modes(monkeypatch):
+    """An engine that needs other startup modes first releases the modes that keep-alive retained."""
     sim = SimulationContext.instance()
     events = []
 
@@ -373,27 +372,21 @@ def test_ovrtx_startup_mode_changes_wait_for_engines_to_close(monkeypatch):
         events.append(("create", native_cfg))
         return types.SimpleNamespace(destroy=lambda: events.append(("destroy", native_cfg)))
 
-    monkeypatch.setattr(ovrtx_startup_module, "_retained_native_cfg", None)
-    monkeypatch.setattr(ovrtx_startup_module, "Renderer", create)
+    monkeypatch.setattr(ovrtx_renderer_module, "_started_native_cfg", None)
     monkeypatch.setattr(ovrtx_renderer_module, "Renderer", create)
     monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", lambda cfg: events.append(("redirect", cfg)))
     all_modes = OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=True, device="cpu")
     minimal = replace(all_modes, minimal_only=True)
 
-    first = sim.get_or_create_backend(all_modes, sim=sim)
-    # An engine with matching modes reuses the retained graphics.
-    second = sim.get_or_create_backend(replace(all_modes, log_level="warn"), sim=sim)
+    first = sim.get_or_create_backend(all_modes)
+    # An engine with matching modes reuses the retained resources.
+    second = sim.get_or_create_backend(replace(all_modes, log_level="warn"))
     assert [event for event, _ in events] == ["redirect", "create"] * 2
-    events.clear()
-    with pytest.raises(ValueError, match="keeps its startup render modes"):
-        sim.get_or_create_backend(minimal, sim=sim)
-    assert not events
-
     sim.close_backend(second)
     sim.close_backend(first)
     for requested, modes in ((minimal, (True, False, False)), (all_modes, (True, True, True))):
         events.clear()
-        backend = sim.get_or_create_backend(requested, sim=sim)
+        backend = sim.get_or_create_backend(requested)
         assert [event for event, _ in events] == ["create", "destroy", "redirect", "create"]
         (_, release), (_, released), (_, redirected), (_, created) = events
         assert released is release

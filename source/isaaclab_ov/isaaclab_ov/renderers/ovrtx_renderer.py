@@ -102,7 +102,6 @@ from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     remap_semantic_colors_kernel,
 )
 from isaaclab_ov.renderers.ovrtx_shader_cache import redirect_shader_cache
-from isaaclab_ov.renderers.ovrtx_startup import startup_render_modes
 from isaaclab_ov.renderers.ovrtx_usd import (
     build_lidar_render_product_as_string,
     build_render_product_as_string,
@@ -171,6 +170,10 @@ _DEPTH_VAR_BUFFER_KEYS: dict[str, tuple[str, ...]] = {
 # Opts Linux out of the host wait, onto the same GPU-side ordering every other platform uses.
 # See :meth:`OVRTXRenderer._map_render_var_to_dlpack`.
 _DISABLE_LINUX_CUDA_CPU_SYNC_ENV = "ISAAC_LAB_OVRTX_DISABLE_LINUX_CUDA_CPU_SYNC"
+
+_STARTUP_MODE_OPTIONS = ("enable_minimal", "enable_realtimepathtracing", "enable_pathtracing")
+_started_native_cfg: RendererConfig | None = None
+"""Native configuration of this process's last OVRTX engine; ``keep_system_alive`` retains its startup modes."""
 
 
 def _tile_columns(num_envs: int) -> int:
@@ -317,9 +320,8 @@ def _resolve_env_light_partitions(
 class OVRTXBackend:
     """Own one native renderer, independently of its camera products and optional OVStage."""
 
-    def __init__(self, cfg: OVRTXBackendCfg, *, sim: SimulationContext | None = None):
-        if sim is None:
-            sim = SimulationContext.instance()
+    def __init__(self, cfg: OVRTXBackendCfg):
+        global _started_native_cfg
         self.cfg = cfg
         self.attached = False
         self.render_products: set[str] = set()
@@ -352,10 +354,18 @@ class OVRTXBackend:
             self.clone_env_paths: list[str] = []
             self.population_env_paths: list[str] = []
             self.clone_positions: np.ndarray | None = None
-        with startup_render_modes(native_cfg, sim):
-            # Redirection may initialize the native library and must use the same settings.
-            redirect_shader_cache(native_cfg)
-            self.renderer = Renderer(native_cfg)
+        started = _started_native_cfg
+        if started is not None and any(
+            getattr(started, option) != getattr(native_cfg, option) for option in _STARTUP_MODE_OPTIONS
+        ):
+            # OVRTX keeps an earlier engine's modes after it closes. A renderer that omits the modes inherits them,
+            # and destroying it without keep-alive releases them.
+            release_cfg = dataclasses.replace(started, keep_system_alive=False, **dict.fromkeys(_STARTUP_MODE_OPTIONS))
+            Renderer(release_cfg).destroy()
+        # Redirection may initialize the native library and must use the same settings.
+        redirect_shader_cache(native_cfg)
+        self.renderer = Renderer(native_cfg)
+        _started_native_cfg = native_cfg
 
     def detach(self) -> None:
         """Release the borrowed stage before it is rebuilt or destroyed."""
