@@ -64,6 +64,11 @@ Select ``newton_steel`` under ``physics=`` for tasks that offer the Steel solver
        <p class="environment-backend-warning" data-backend-warning role="status" hidden>
          This combination of physics, renderer, and preset can't launch. Choose a different option.
        </p>
+       <p class="environment-non-rl-note" data-training-checkpoint-note role="status" hidden>
+         Distillation requires a trained teacher checkpoint. Replace
+         <code>/path/to/teacher/model.pt</code> in the command with your teacher checkpoint path before running.
+         See <a href="#distillation-training">Distillation training</a> below.
+       </p>
        <div class="environment-command-output">
          <code data-command-output></code>
          <div class="environment-command-actions">
@@ -76,6 +81,26 @@ Select ``newton_steel`` under ``physics=`` for tasks that offer the Steel solver
        </div>
      </section>
    </div>
+
+Distillation training
+---------------------
+
+``Isaac-Velocity-Rough-G1-Depth-Student`` requires a checkpoint from the matching
+``Isaac-Velocity-Rough-G1-29DoF`` teacher. Train the teacher first:
+
+.. code-block:: bash
+
+   uv run isaaclab train --rl_library rsl_rl --task Isaac-Velocity-Rough-G1-29DoF physics=newton_steel
+
+Then pass its checkpoint to student training. Replace ``<run>`` and ``<iteration>``
+with the teacher's run directory and saved iteration:
+
+.. code-block:: bash
+
+   uv run --extra isaacsim isaaclab train --rl_library rsl_rl --task Isaac-Velocity-Rough-G1-Depth-Student physics=newton_steel renderer=isaacsim_rtx --checkpoint logs/rsl_rl/g1_rough_teacher/<run>/model_<iteration>.pt --num_envs 512
+
+The teacher checkpoint is required regardless of the physics or renderer selection.
+The Play command uses a trained student checkpoint instead.
 
 Task Preview
 ------------
