@@ -17,10 +17,10 @@ from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.cli import load_external_tasks
 from isaaclab.envs.utils._manual_success import _prepare_success_term
 from isaaclab.utils.datasets import EpisodeData, HDF5DatasetFileHandler
-from isaaclab.utils.string import string_to_callable
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
+from isaaclab_tasks.utils.task_registration import run_task_registration_callback
 
 logger = logging.getLogger(__name__)
 
@@ -81,15 +81,14 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if argv is not None:
         sys.argv = [sys.argv[0], *argv]
     parser = _build_parser()
+    # Registration must precede preset parsing, including task-specific --help.
+    remaining_args_env_registration = run_task_registration_callback(sys.argv[1:])
     args_cli, hydra_args = setup_preset_cli(parser)
+    if remaining_args_env_registration is not None:
+        _, hydra_args = setup_preset_cli(parser, remaining_args_env_registration)
     # The task's physics, cameras and visualizers decide whether Kit runs; the pause/resume keys work
     # with any visualizer.
 
-    # Call an external callback if requested.
-    if args_cli.external_callback:
-        remaining = string_to_callable(args_cli.external_callback, separator=".")()
-        if remaining is not None:
-            _, hydra_args = setup_preset_cli(parser, remaining)
     sys.argv = [sys.argv[0]] + hydra_args
     return args_cli
 
