@@ -37,4 +37,3 @@ include = ["isaaclab_fovi", "isaaclab_fovi.*"]
 
 [tool.setuptools.package-data]
 "*" = ["*.pyi"]
-"isaaclab_fovi.assets" = ["data/*.usda"]

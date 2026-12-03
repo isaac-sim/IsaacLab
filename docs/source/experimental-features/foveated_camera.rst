@@ -23,7 +23,9 @@ the side panel's Camera Source selector, gaze sliders follow the gaze and set it
 camera, turned with its gaze, in the perspective view, and on Newton a foveation slider steps the CMF constant, through
 other stops with ``--cmf_a_values 0.2,2,20`` plus the camera's own. H shows or hides the viewer controls. Every
 foveated camera has these controls in the Newton viewer; the eyeball is its debug visualization, which
-``debug_vis=True`` turns on from the start. Pass ``--target power_drill`` to start fixating the drill.
+``debug_vis=True`` turns on from the start. The eyeball's asset, ``IsaacLab/Foveated/active_camera_eyeball.usda``, comes
+from the Nucleus server; where it is not available, a warning says so and the eyeball checkboxes are greyed out. Pass
+``--target power_drill`` to start fixating the drill.
 
 .. figure:: ../_static/overview/sensors/foveated_camera_overview.jpg
    :alt: A retina behind a 180-degree fisheye lens on the viewing sphere, and its rendered images at two fixations.

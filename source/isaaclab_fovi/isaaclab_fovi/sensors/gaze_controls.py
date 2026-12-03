@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from isaaclab.sim import SimulationContext
 
+from .eyeball import EYEBALL_USD
+
 if TYPE_CHECKING:
     from isaaclab.visualizers import BaseVisualizer
 
@@ -19,6 +21,21 @@ if TYPE_CHECKING:
 
 GAZE_LIMIT_DEG = 90.0
 """Largest tilt or pan [deg] the sliders reach."""
+
+
+def eyeball_checkbox(imgui: Any, label: str, shown: bool, available: bool, tooltip: str) -> tuple[bool, bool]:
+    """Draw a checkbox that shows or hides eyeballs, greyed out with an explanation when the eyeball's asset is not
+    available.
+
+    Returns:
+        Whether the checkbox was clicked, and its new state.
+    """
+    imgui.begin_disabled(not available)
+    changed, shown = imgui.checkbox(label, shown)
+    imgui.end_disabled()
+    if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
+        imgui.set_tooltip(tooltip if available else f"The eyeball asset is not available: {EYEBALL_USD}")
+    return changed and available, shown
 
 
 class ViewerGazeControls:
@@ -87,9 +104,13 @@ class ViewerGazeControls:
             gaze[:] = gaze.new_tensor((0.0, 0.0) if center else (tilt, pan))
             camera.set_gaze_angles(gaze)
             self._redraw()
-        changed, shown = imgui.checkbox("Show eyeball", camera.shows_eyeball)
-        if imgui.is_item_hovered():
-            imgui.set_tooltip("Draw an eyeball at the camera, turned with its gaze; the perspective view shows it.")
+        changed, shown = eyeball_checkbox(
+            imgui,
+            "Show eyeball",
+            camera.shows_eyeball,
+            camera.eyeball_available,
+            "Draw an eyeball at the camera, turned with its gaze; the perspective view shows it.",
+        )
         if changed:
             camera.set_debug_vis(shown)
         self._draw_foveation(imgui, camera)

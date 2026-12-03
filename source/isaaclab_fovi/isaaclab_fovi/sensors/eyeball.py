@@ -7,17 +7,20 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+import logging
 from typing import Any, ClassVar
 
 import torch
 import warp as wp
 
 from isaaclab.sim import SimulationContext
+from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR, check_file_path, retrieve_file_path
 from isaaclab.utils.math import quat_apply, quat_from_matrix, quat_mul
 
-EYEBALL_USD = str(Path(__file__).resolve().parents[1] / "assets" / "data" / "eyeball.usda")
-"""FOVI-Dex's eyeball, about 24 mm across, with its cornea facing +Z."""
+logger = logging.getLogger(__name__)
+
+EYEBALL_USD = f"{ISAACLAB_NUCLEUS_DIR}/Foveated/active_camera_eyeball.usda"
+"""FOVI-Dex's eyeball on the Nucleus server, about 24 mm across, with its cornea facing +Z."""
 EYEBALL_SCALE = 2.0
 """Scale of the drawn eyeball: 48 mm across, which leaves a gap between eyes 65 mm apart."""
 EYEBALL_FRONT = 0.0127
@@ -49,6 +52,8 @@ class ViewerEyeball:
 
     _parts: ClassVar[list[tuple[str, list, list[int], tuple[float, float, float], float, float]] | None] = None
     """Each mesh's name, points, triangle indices, color, opacity and roughness, read from :data:`EYEBALL_USD` once."""
+    _available: ClassVar[bool | None] = None
+    """Whether :data:`EYEBALL_USD` exists, checked once."""
 
     def __init__(self, name: str):
         """Create the eyeball, drawn under the viewer path ``name``."""
@@ -59,6 +64,16 @@ class ViewerEyeball:
         """The logged arrays, which stay alive until the next draw replaces them."""
 
     @classmethod
+    def available(cls) -> bool:
+        """Whether :data:`EYEBALL_USD` exists, locally or on the Nucleus server, checked once per process. A warning
+        is logged when it does not, and the cameras then draw no eyeball."""
+        if cls._available is None:
+            cls._available = check_file_path(EYEBALL_USD) != 0
+            if not cls._available:
+                logger.warning("The eyeball asset is not available, so no eyeball is drawn: %s", EYEBALL_USD)
+        return cls._available
+
+    @classmethod
     def parts(cls) -> list[tuple[str, list, list[int], tuple[float, float, float], float, float]]:
         """The eyeball's meshes: name, points, triangle indices, color, opacity and roughness."""
         if cls._parts is None:
@@ -66,7 +81,7 @@ class ViewerEyeball:
             from pxr import Usd, UsdGeom, UsdShade
 
             parts = []
-            stage = Usd.Stage.Open(EYEBALL_USD)  # The traversal needs the stage alive.
+            stage = Usd.Stage.Open(retrieve_file_path(EYEBALL_USD))  # The traversal needs the stage alive.
             for prim in stage.Traverse():
                 material = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()[0]
                 if not material or not prim.IsA(UsdGeom.Mesh):

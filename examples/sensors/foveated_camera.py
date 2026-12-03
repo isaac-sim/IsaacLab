@@ -51,6 +51,7 @@ import torch
 import warp as wp
 from fovi.sensing.projection import gaze_rotation
 from isaaclab_fovi.sensors import FoveatedCameraCfg
+from isaaclab_fovi.sensors.gaze_controls import eyeball_checkbox
 from isaaclab_fovi.sensors.native_grid import GRID_STYLE, native_grid_exit_uv
 from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
@@ -1077,9 +1078,13 @@ class StereoSteering(GazeSteering):
     def _draw_free_eyes(self, imgui) -> None:
         """Draw the eyeballs' checkbox and the slider for the distance between the eyes."""
         eyes = self.stereo.eyes
-        changed, shown = imgui.checkbox("Show eyeballs", eyes[0].shows_eyeball)
-        if imgui.is_item_hovered():
-            imgui.set_tooltip("Draw an eyeball at each eye in the perspective view, turned with its gaze.")
+        changed, shown = eyeball_checkbox(
+            imgui,
+            "Show eyeballs",
+            eyes[0].shows_eyeball,
+            eyes[0].eyeball_available,
+            "Draw an eyeball at each eye in the perspective view, turned with its gaze.",
+        )
         if changed:
             for eye in eyes:
                 eye.set_debug_vis(shown)

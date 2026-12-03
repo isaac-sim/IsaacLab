@@ -561,6 +561,7 @@ class _SliderCamera:
         self.gaze_angles = SimpleNamespace(torch=torch.tensor([[5.0, -10.0]]).repeat(num_envs, 1))
         self.written = []
         self.shows_eyeball = False
+        self.eyeball_available = True
 
     def set_gaze_angles(self, angles: torch.Tensor) -> None:
         self.written.append(angles.clone())
@@ -586,6 +587,8 @@ class _Imgui:
         self.shown = []
         self.ids = []
         self.scopes = []
+        self.disabled = []
+        self.HoveredFlags_ = SimpleNamespace(allow_when_disabled=1024)
 
     def push_id(self, name):
         self.ids.append(name)
@@ -610,8 +613,14 @@ class _Imgui:
     def text(self, text):
         self.shown.append(text)
 
-    def is_item_hovered(self):
+    def is_item_hovered(self, flags=0):
         return False
+
+    def begin_disabled(self, disabled=True):
+        self.disabled.append(disabled)
+
+    def end_disabled(self):
+        pass
 
     def button(self, label):
         return self.button_pressed
@@ -681,6 +690,12 @@ def test_viewer_gaze_sliders_follow_and_set_the_gaze_in_newton_windows(monkeypat
     imgui = _Imgui(checkbox=False)
     render(imgui)
     assert ("Show eyeball", True) in imgui.shown and not camera.shows_eyeball
+    # Without the eyeball's asset the checkbox is greyed out, and a click changes nothing.
+    camera.eyeball_available = False
+    imgui = _Imgui(checkbox=True)
+    render(imgui)
+    assert imgui.disabled == [True] and not camera.shows_eyeball
+    camera.eyeball_available = True
 
     # The foveation slider steps through ViewerGazeControls.cmf_a_values with the camera's own added, in order.
     imgui = _Imgui()

@@ -266,6 +266,22 @@ class FoveatedCamera(Camera):
         visualization, which ``cfg.debug_vis`` and :meth:`set_debug_vis` switch."""
         return self._is_visualizing
 
+    @property
+    def eyeball_available(self) -> bool:
+        """Whether the eyeball's asset, :data:`~isaaclab_fovi.sensors.eyeball.EYEBALL_USD`, exists. Without it the
+        camera has no debug visualization."""
+        return ViewerEyeball.available()
+
+    def set_debug_vis(self, debug_vis: bool) -> bool:
+        """Show or hide the eyeball that marks the camera in the Newton viewer windows.
+
+        Returns:
+            Whether the visualization was set; False, and the eyeball stays hidden, when its asset is not available.
+        """
+        if debug_vis and not self.eyeball_available:
+            return False
+        return super().set_debug_vis(debug_vis)
+
     def _set_debug_vis_impl(self, debug_vis: bool) -> None:
         """Create the eyeball that marks the camera in the Newton viewer windows, or hide it."""
         if debug_vis and self._eyeball is None:
