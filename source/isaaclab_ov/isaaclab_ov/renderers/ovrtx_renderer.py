@@ -78,6 +78,7 @@ from isaaclab.renderers._rtx_renderer_cfg import _SIMPLE_SHADING_MODES
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sensors.camera.camera_data import CameraData
 from isaaclab.sim import PreviewSurfaceCfg, SimulationContext, use_stage
+from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
 from isaaclab.utils.warp import ProxyArray
 
 from isaaclab_ov.cloner import ovrtx_replicate
@@ -1210,7 +1211,7 @@ class OVRTXRenderer(BaseRenderer):
 
     def ready_render_product_paths(self, render_data: str) -> tuple[str, ...]:
         """Return the native tile paths once the first frame has fixed the tile layout."""
-        data = self._camera_render_data[self._capture_path(render_data)]
+        data = get_camera_capture_data(self._camera_render_data, render_data)
         return (
             () if data.first_frame_error is not None or data in self.backend.unrendered else data.render_product_paths
         )
@@ -1225,14 +1226,14 @@ class OVRTXRenderer(BaseRenderer):
 
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.set_outputs`.
         """
-        self._camera_render_data[self._capture_path(render_data)].warp_buffers = {
+        get_camera_capture_data(self._camera_render_data, render_data).warp_buffers = {
             name: proxy.warp for name, proxy in output_data.items() if name != str(RenderBufferKind.RGB)
         }
 
     def prepare_capture(self, render_data: str, camera_data: CameraData, frame: ProxyArray) -> None:
         """Snapshot delayed-image metadata without changing live camera state."""
         if self.cfg.async_rendering and not self._use_ovstage:
-            self._camera_render_data[self._capture_path(render_data)].capture = {
+            get_camera_capture_data(self._camera_render_data, render_data).capture = {
                 name: ProxyArray(wp.clone(value.warp))
                 for name, value in (
                     ("pos_w", camera_data.pos_w),
@@ -1248,7 +1249,7 @@ class OVRTXRenderer(BaseRenderer):
         camera_data: CameraData | None = None,
     ) -> None:
         """Publish the pixels of the render products of this sensor, and copy matching metadata when requested."""
-        data = self._camera_render_data[self._capture_path(render_data)]
+        data = get_camera_capture_data(self._camera_render_data, render_data)
         if self.cfg.async_rendering and not self._use_ovstage and data.ready is None:
             return
         capture = {}
@@ -1654,7 +1655,9 @@ class OVRTXRenderer(BaseRenderer):
         Pending captures cover every environment tile, so they are not separable per environment
         and ``env_ids`` is not consulted.
         """
-        path = self._capture_path(render_data)
+        path = find_camera_capture_path(self._camera_render_data, render_data)
+        if path is None:
+            raise KeyError(render_data)
         data = self._camera_render_data[path]
         del env_ids
         errors = self.drain_pending_renders((path,))
@@ -1846,7 +1849,7 @@ class OVRTXRenderer(BaseRenderer):
         intrinsics: ProxyArray,
     ) -> None:
         """Update camera poses using the camera's reusable conversion buffers."""
-        data = self._camera_render_data[self._capture_path(render_data)]
+        data = get_camera_capture_data(self._camera_render_data, render_data)
         binding = data.camera_xform_binding
         if binding is None:
             return
@@ -1872,7 +1875,9 @@ class OVRTXRenderer(BaseRenderer):
 
     def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array):
         """Publish calibration columns from GPU memory into the renderer-owned scene."""
-        path = self._capture_path(render_data)
+        path = find_camera_capture_path(self._camera_render_data, render_data)
+        if path is None:
+            raise KeyError(render_data)
         data = self._camera_render_data[path]
         # A runtime calibration change is a scene write for this camera's bindings, so its
         # in-flight renders must finish first. Other cameras keep their pipelines.
@@ -1933,7 +1938,7 @@ class OVRTXRenderer(BaseRenderer):
             return
         if not self._initialized_scene:
             raise RuntimeError("Scene not initialized. Call initialize() first.")
-        cameras = [self._camera_render_data[self._capture_path(path)] for path in render_data]
+        cameras = [get_camera_capture_data(self._camera_render_data, path) for path in render_data]
         failed = next((data for data in cameras if data.first_frame_error is not None), None)
         if failed is not None:
             raise RuntimeError(
@@ -2135,10 +2140,10 @@ class OVRTXRenderer(BaseRenderer):
         Each camera owns its render products and pose binding. Scene and physics bindings remain alive
         until :meth:`close`, so other cameras can continue rendering.
         """
-        path = self._capture_path(render_data)
-        data = self._camera_render_data.get(path)
-        if data is None:
+        path = find_camera_capture_path(self._camera_render_data, render_data)
+        if path is None:
             return
+        data = self._camera_render_data[path]
         try:
             self.reset(path)
         finally:

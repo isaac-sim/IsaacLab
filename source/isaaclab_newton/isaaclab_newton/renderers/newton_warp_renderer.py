@@ -22,6 +22,7 @@ from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.scene_data import REQUIRES_STAGE_AND_MODEL, SceneDataFormat
 from isaaclab.sim import SimulationContext
+from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
 from isaaclab.utils.version import has_kit
 from isaaclab.utils.warp.warp_math import replace_background_depth_wp
 
@@ -380,7 +381,7 @@ class NewtonWarpRenderer(BaseRenderer):
         If the camera has no ray buffer yet, it retains this array until cleanup. Once a buffer
         exists, each call copies into it to preserve the address used by captured renders.
         """
-        data = self._camera_render_data[self._capture_path(render_data)]
+        data = get_camera_capture_data(self._camera_render_data, render_data)
         if data.camera_rays is None:
             data.camera_rays = rays
         else:
@@ -388,7 +389,7 @@ class NewtonWarpRenderer(BaseRenderer):
 
     def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]):
         """Store output buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.set_outputs`."""
-        self._camera_render_data[self._capture_path(render_data)].set_outputs(output_data)
+        get_camera_capture_data(self._camera_render_data, render_data).set_outputs(output_data)
 
     def update_transforms(self) -> None:
         """No-op: the shared sensor pipeline refreshes transforms immediately before rendering."""
@@ -408,11 +409,11 @@ class NewtonWarpRenderer(BaseRenderer):
     ):
         """Update camera poses and initialize the ray field on first use.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.update_camera`."""
-        self._camera_render_data[self._capture_path(render_data)].update(positions, orientations, intrinsics)
+        get_camera_capture_data(self._camera_render_data, render_data).update(positions, orientations, intrinsics)
 
     def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array):
         """Regenerate the shared native ray field in place, preserving captured render pointers."""
-        data = self._camera_render_data[self._capture_path(render_data)]
+        data = get_camera_capture_data(self._camera_render_data, render_data)
         if data._distortion is not None:
             return  # The camera retains its fixed OpenCV calibration.
         if intrinsics.shape[0] > 1:
@@ -437,7 +438,7 @@ class NewtonWarpRenderer(BaseRenderer):
 
     def render(self, render_data: str):
         """Render and write to output buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.render`."""
-        data = self._camera_render_data[self._capture_path(render_data)]
+        data = get_camera_capture_data(self._camera_render_data, render_data)
         backend, provider = self.backend, self._scene_data_provider
         poses = SceneDataFormat.Transform()
         if provider.get_transforms(poses, mapping=self._transform_mapping, count=backend.model.body_count):
@@ -512,14 +513,14 @@ class NewtonWarpRenderer(BaseRenderer):
     def read_output(self, render_data: str, camera_data: CameraData) -> None:
         """Publish segmentation metadata; pixel outputs alias the camera buffers bound in :meth:`set_outputs`.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.read_output`."""
-        camera_data.info.update(self._camera_render_data[self._capture_path(render_data)].segmentation_info())
+        camera_data.info.update(get_camera_capture_data(self._camera_render_data, render_data).segmentation_info())
 
     def cleanup(self, render_data: str) -> None:
         """Release the camera's buffers and captured query.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.cleanup`."""
-        data = self._camera_render_data.pop(self._capture_path(render_data), None)
-        if data is not None:
-            data.graph = None
+        path = find_camera_capture_path(self._camera_render_data, render_data)
+        if path is not None:
+            self._camera_render_data.pop(path).graph = None
 
     def close(self) -> None:
         """Release borrowed native handles and SDP bindings after camera cleanup."""

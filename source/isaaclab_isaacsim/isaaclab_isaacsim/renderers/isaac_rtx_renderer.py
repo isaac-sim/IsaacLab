@@ -27,6 +27,7 @@ from isaaclab.renderers._rtx_renderer_cfg import _resolve_rtx_render_mode
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.sim import SimulationContext
 from isaaclab.sim.utils import enable_extension
+from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
 from isaaclab.utils.warp.kernels import reshape_tiled_image
 from isaaclab.utils.warp.warp_math import clamp_depth_to_inf_wp, replace_inf_depth_wp
 
@@ -422,7 +423,7 @@ class IsaacRtxRenderer(BaseRenderer):
     def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]):
         """Store reference to output buffers for writing during render.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.set_outputs`."""
-        self._camera_render_data[self._capture_path(render_data)].output_data = output_data
+        get_camera_capture_data(self._camera_render_data, render_data).output_data = output_data
 
     def update_transforms(self) -> None:
         """Update shared Fabric transforms and propagate the visual hierarchy."""
@@ -445,7 +446,7 @@ class IsaacRtxRenderer(BaseRenderer):
 
     def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array):
         """Write camera projection columns directly into Fabric from device buffers."""
-        data = self._camera_render_data[self._capture_path(render_data)]
+        data = get_camera_capture_data(self._camera_render_data, render_data)
         selection = data.intrinsic_selection
         selection.PrepareForReuse()
         wp.launch(
@@ -470,7 +471,7 @@ class IsaacRtxRenderer(BaseRenderer):
             render_data: Cameras whose poses and output buffers have been prepared. Entries
                 without a spec or output buffers are skipped. An empty sequence performs no work.
         """
-        products = (self._camera_render_data[self._capture_path(path)] for path in render_data)
+        products = (get_camera_capture_data(self._camera_render_data, path) for path in render_data)
         cameras = [data for data in products if data.output_data is not None and data.spec is not None]
         if not cameras:
             return
@@ -605,17 +606,17 @@ class IsaacRtxRenderer(BaseRenderer):
 
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.read_output`."""
         assert camera_data.info is not None, "CameraData.info should be created in CameraData.allocate"
-        info = self._camera_render_data[self._capture_path(render_data)].renderer_info
+        info = get_camera_capture_data(self._camera_render_data, render_data).renderer_info
         for output_name in camera_data.info:
             camera_data.info[output_name] = info.get(output_name)
 
     def cleanup(self, render_data: str) -> None:
         """Detach annotators, destroy the owned tiled render product, and drop held refs.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.cleanup`."""
-        path = self._capture_path(render_data)
-        data = self._camera_render_data.get(path)
-        if data is None:
+        path = find_camera_capture_path(self._camera_render_data, render_data)
+        if path is None:
             return
+        data = self._camera_render_data[path]
 
         for name, annotator in tuple(data.annotators.items()):
             annotator.detach([data.render_product.path])

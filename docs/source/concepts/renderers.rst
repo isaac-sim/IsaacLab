@@ -569,9 +569,9 @@ Migrating custom camera renderers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Return a unique absolute USD prim path string from ``create_render_data(spec)`` for each live
-registration, even when two captures share a camera. Keep the per-capture resources in a
-renderer-owned mapping keyed by that path. Use the same key for capture, readout, reset and
-cleanup. A renderer that changes its native tiling keeps the original capture path until cleanup.
+registration, even when two captures share a camera. Accept that path for capture, readout,
+reset and cleanup. Each renderer decides how to resolve the path to its resources. The path
+stays valid until cleanup, including when the native tile layout changes.
 
 Callers that already pass the registration result back unchanged can continue doing so. During
 the transition, Camera forwards a custom renderer's legacy object unchanged and emits a

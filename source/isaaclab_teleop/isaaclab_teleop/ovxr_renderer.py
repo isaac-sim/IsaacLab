@@ -50,6 +50,7 @@ from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.renderers.renderer_cfg import RendererCfg
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.utils import configclass
+from isaaclab.utils.renderers import find_camera_capture_path
 
 from .ovxr_gpu_publication import _excludes_simulation_gpu, _GeometryPublicationBuffers, parse_active_cuda_gpus
 from .ovxr_scene import (
@@ -1195,8 +1196,10 @@ class OvxrRenderer(BaseRenderer):
         Raises:
             RuntimeError: If ``render_data`` is not a selected camera panel's.
         """
-        data = self._camera_render_data.get(self._capture_path(render_data))
-        if data is None or not self._panels.queue_update(data, positions, orientations, intrinsics):
+        path = find_camera_capture_path(self._camera_render_data, render_data)
+        if path is None or not self._panels.queue_update(
+            self._camera_render_data[path], positions, orientations, intrinsics
+        ):
             raise RuntimeError("OvxrRenderer has no such camera panel to update")
 
     def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array) -> None:
@@ -1219,13 +1222,13 @@ class OvxrRenderer(BaseRenderer):
         Releasing a product removes it from the borrowed Stage, so a panel keeps its resources until the
         lease is released; :meth:`close` releases them afterwards.
         """
-        path = self._capture_path(render_data)
+        path = find_camera_capture_path(self._camera_render_data, render_data)
         if render_data is None:
             return
         self._render_lease.reject_ordinary_operation("release camera render data")
-        data = self._camera_render_data.get(path)
-        if data is None:
+        if path is None:
             return
+        data = self._camera_render_data[path]
         try:
             data.cleanup()
         finally:

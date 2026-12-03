@@ -7,10 +7,9 @@
 
 from __future__ import annotations
 
-import warnings
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, overload
+from typing import TYPE_CHECKING, Any
 
 from .camera_render_spec import CameraRenderSpec
 from .output_contract import RenderBufferKind, RenderBufferSpec
@@ -40,8 +39,6 @@ class VisualMaterialBatch:
 
 class BaseRenderer(ABC):
     """Abstract base class for renderer implementations."""
-
-    _camera_render_data: dict[str, Any]
 
     def __init__(self, cfg: RendererCfg, *, sim: SimulationContext) -> None:
         """Bind this renderer to its owning simulation.
@@ -104,28 +101,6 @@ class BaseRenderer(ABC):
             legacy object handles from custom implementations during the deprecation period.
         """
         pass
-
-    @overload
-    def _capture_path(self, render_data: str) -> str: ...
-
-    @overload
-    def _capture_path(self, render_data: object) -> str | None: ...
-
-    def _capture_path(self, render_data: object) -> str | None:
-        """Resolve a legacy handle by identity in its owning renderer during the path migration."""
-        if isinstance(render_data, str):
-            return render_data
-        if render_data is None:
-            warnings.warn(
-                "cleanup(None) is deprecated. Call cleanup only for a registered capture.", FutureWarning, stacklevel=3
-            )
-            return None
-        warnings.warn(
-            "Passing a render-data object is deprecated. Pass the path returned by create_render_data().",
-            FutureWarning,
-            stacklevel=3,
-        )
-        return next((path for path, data in self._camera_render_data.items() if data is render_data), None)
 
     @abstractmethod
     def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]) -> None:
