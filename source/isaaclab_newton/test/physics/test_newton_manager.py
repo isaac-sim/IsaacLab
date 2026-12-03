@@ -519,6 +519,87 @@ def _recording_backend(
 # ----- Solver initialization and contacts ----------------------------------------------------
 
 
+@pytest.mark.kitless
+def test_native_state_allocation_waits_for_all_articulations(monkeypatch):
+    """The first activation must not allocate another articulation's actuator state before its prepare hook."""
+    from newton.actuators import Actuator, DrivePD
+
+    from isaaclab.actuators import IdealPDActuator, IdealPDActuatorCfg
+    from isaaclab.actuators.newton.hooks import NativeActuatorHooks, _NativeActuatorLifecycle
+    from isaaclab.sim.schemas import schemas_actuators as schemas
+
+    monkeypatch.setattr(schemas, "_ACTUATOR_REGISTRATIONS", dict(schemas._ACTUATOR_REGISTRATIONS))
+    for name in ("_DRIVE_APIS", "_COMPONENT_APIS", "_KNOWN_ACTUATOR_APIS"):
+        monkeypatch.setattr(schemas, name, getattr(schemas, name))
+    events = []
+    backend = _recording_backend(events)
+
+    class CustomCfg(IdealPDActuatorCfg):
+        pass
+
+    class Hooks(NativeActuatorHooks):
+        def prepare(self, context):
+            events.append(("prepare", context.group_name))
+            assert context.bindings[0].slots == ((1,) if context.group_name == "first" else (0,))
+
+        def solver_init(self, context):
+            assert context.solver is backend.solver
+            events.append(("ready", context.group_name))
+
+    schemas.register_native_actuator(
+        CustomCfg, schemas.ActuatorLayout(IdealPDActuator, "NewtonPDControlAPI", ()), hooks_type=Hooks
+    )
+    actuators = [
+        Actuator(
+            indices=wp.array(columns, dtype=wp.uint32, device="cpu"),
+            drive=DrivePD(kp=wp.ones(len(columns), device="cpu"), kd=wp.zeros(len(columns), device="cpu")),
+        )
+        for columns in ([0, 1], [2])
+    ]
+    backend.model = SimpleNamespace(actuators=actuators, world_count=1, joint_dof_count=3)
+    backend.control = SimpleNamespace()
+    original_state = Actuator.state
+
+    def state(actuator):
+        assert events[:2] == [("prepare", "first"), ("prepare", "second")]
+        events.append(("state", None))
+        return original_state(actuator)
+
+    monkeypatch.setattr(Actuator, "state", state)
+    lifecycles = []
+    for offset, name in ((0, "first"), (2, "second")):
+        collection = SimpleNamespace(
+            _group_joint_names={name: ["joint"]}, _group_joint_indices={name: torch.tensor([0])}
+        )
+        lifecycle = _NativeActuatorLifecycle(
+            SimpleNamespace(num_instances=1, num_joints=2 if name == "first" else 1),
+            collection,
+            {name: CustomCfg(joint_names_expr=["joint"], stiffness=1.0, damping=0.0)},
+            actuators,
+            backend="newton",
+            model=backend.model,
+            control=backend.control,
+            dof_offset=offset,
+            joint_user_to_backend=(1, 0) if name == "first" else None,
+        )
+        lifecycles.append(lifecycle)
+        backend.activate_actuators()
+    assert events == [("prepare", "first"), ("prepare", "second")]
+    for lifecycle in lifecycles:
+        lifecycle.finalize(backend.actuators)
+        backend.solver_init_callbacks.append(lambda lifecycle=lifecycle: lifecycle.solver_init(backend.solver))
+    backend.init_solver()
+    backend.actuators.initialize_states()
+    assert [event for event in events if event[0] in {"state", "ready"}] == [
+        ("state", None),
+        ("state", None),
+        ("state", None),
+        ("state", None),
+        ("ready", "first"),
+        ("ready", "second"),
+    ]
+
+
 @pytest.mark.parametrize(
     "solver_cfg", [KaminoPADMMSolverCfg(), MPMSolverCfg(), MJWarpSolverCfg()], ids=["kamino", "mpm", "mjwarp"]
 )

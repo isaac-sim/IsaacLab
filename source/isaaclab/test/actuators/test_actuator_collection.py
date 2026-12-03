@@ -497,6 +497,64 @@ def test_articulation_control_projects_warp_joint_property_selectors():
     torch.testing.assert_close(defaults["armature"], expected)
 
 
+def test_native_finalize_hooks_can_sample_through_the_public_collection(monkeypatch):
+    """Startup hooks must see bound native groups and public parameter access during collection construction."""
+    backend_control = pytest.importorskip("isaaclab_isaacsim.assets.articulation.actuator_control")
+
+    from pxr import Usd, UsdPhysics
+
+    from isaaclab.actuators import IdealPDActuator
+    from isaaclab.actuators.newton import NativeActuatorHooks
+    from isaaclab.sim.schemas import schemas_actuators as schemas
+
+    monkeypatch.setattr(schemas, "_ACTUATOR_REGISTRATIONS", dict(schemas._ACTUATOR_REGISTRATIONS))
+    for name in ("_DRIVE_APIS", "_COMPONENT_APIS", "_KNOWN_ACTUATOR_APIS"):
+        monkeypatch.setattr(schemas, name, getattr(schemas, name))
+
+    class CustomCfg(IdealPDActuatorCfg):
+        pass
+
+    phases = []
+
+    class Hooks(NativeActuatorHooks):
+        def finalize(self, context):
+            assert context.collection[context.group_name] is context.bindings[0].actuator
+            write_group_parameter(context.collection, context.group_name, "drive", "kp", torch.full((2, 3), 7.0))
+            phases.append("finalize")
+
+        def solver_init(self, context):
+            torch.testing.assert_close(
+                read_group_parameter(context.collection, context.group_name, "drive", "kp"), torch.full((2, 3), 7.0)
+            )
+            phases.append("solver_init")
+
+    schemas.register_native_actuator(
+        CustomCfg,
+        schemas.ActuatorLayout(
+            IdealPDActuator,
+            "NewtonPDControlAPI",
+            (schemas.ActuatorField("stiffness", "NewtonPDControlAPI", "newton:kp"),),
+        ),
+        hooks_type=Hooks,
+    )
+    stage = Usd.Stage.CreateInMemory()
+    robot = stage.DefinePrim("/Robot", "Xform")
+    for i in range(3):
+        UsdPhysics.RevoluteJoint.Define(stage, f"/Robot/joint_{i}")
+    cfgs = {"custom": CustomCfg(joint_names_expr=[".*"], stiffness=2.0, damping=0.0)}
+    schemas.author_actuator_prims(stage, "/Robot", cfgs)
+    articulation = FakeArticulation()
+    articulation._data = articulation.data
+    articulation.joint_names = ["joint_0", "joint_1", "joint_2"]
+    articulation._sim_cfg = SimpleNamespace(use_newton_actuators=True)
+    articulation.cfg = SimpleNamespace(prim_path="/Robot")
+    monkeypatch.setattr(backend_control, "get_current_stage", lambda: stage)
+    monkeypatch.setattr(backend_control, "find_first_matching_prim", lambda path: robot)
+    collection = ActuatorCollection(cfgs, backend_control.PhysxActuatorControl(articulation))
+    assert phases == ["finalize", "solver_init"]
+    torch.testing.assert_close(read_group_parameter(collection, "custom", "drive", "kp"), torch.full((2, 3), 7.0))
+
+
 def test_native_explicit_groups_zero_solver_drives_and_build_no_lab_model(monkeypatch):
     """Zero the solver drives of a native explicit group and expose the Newton actuator."""
     from isaaclab.actuators.newton.adapter import LightArticulationView, NewtonActuatorSelection

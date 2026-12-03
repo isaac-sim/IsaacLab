@@ -212,3 +212,14 @@ Newton Actuator Access
 .. autofunction:: isaaclab.actuators.newton.read_group_parameter
 
 .. autofunction:: isaaclab.actuators.newton.write_group_parameter
+
+.. autoclass:: isaaclab.actuators.newton.NativeActuatorHooks
+  :members:
+
+.. autoclass:: isaaclab.actuators.newton.NativeActuatorContext
+  :members:
+  :exclude-members: __init__
+
+.. autoclass:: isaaclab.actuators.newton.NativeActuatorBinding
+  :members:
+  :exclude-members: __init__

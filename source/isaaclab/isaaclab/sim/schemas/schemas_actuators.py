@@ -27,7 +27,7 @@ import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 from operator import attrgetter
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
 
@@ -59,6 +59,9 @@ from ..simulation_context import SimulationContext
 from ..utils.queries import find_matching_prims
 from ..utils.stage import get_current_stage
 from .schemas import drive_instance_name
+
+if TYPE_CHECKING:
+    from ...actuators.newton.hooks import NativeActuatorHooks
 
 logger = logging.getLogger(__name__)
 
@@ -305,6 +308,77 @@ class ActuatorLayout:
     """Attributes the config type can author; their schemas and the drive are all it keeps."""
 
 
+@dataclass(frozen=True)
+class NativeActuatorAuthoringContext:
+    """One group's USD authoring resources, available before cloning and model import."""
+
+    cfg: ActuatorBaseCfg
+    group_name: str
+    stage: Usd.Stage
+    articulation_prim_path: str
+    joints: dict[str, Usd.Prim]
+    """Selected joints keyed by name."""
+    actuator_prims: dict[str, Usd.Prim]
+    """Authored actuator prim for each selected joint."""
+
+
+@dataclass(frozen=True)
+class _NativeActuatorRegistration:
+    layout: ActuatorLayout
+    hooks_type: type[NativeActuatorHooks] | None = None
+    author: Callable[[NativeActuatorAuthoringContext], None] | None = None
+
+
+def register_native_actuator(
+    cfg_type: type[ActuatorBaseCfg],
+    layout: ActuatorLayout,
+    *,
+    hooks_type: type[NativeActuatorHooks] | None = None,
+    author: Callable[[NativeActuatorAuthoringContext], None] | None = None,
+) -> None:
+    """Register a custom config's Newton authoring layout and optional lifecycle hooks.
+
+    Call before spawning assets. Newton component registration and USD schema discovery are
+    separate prerequisites. Native execution runs the Newton implementation, not the Lab
+    actuator class's ``compute`` method. Config subclasses inherit this registration, but
+    their ``class_type`` must still resolve to exactly :attr:`ActuatorLayout.actuator_class`.
+
+    Args:
+        cfg_type: Config type to register; existing registrations cannot be replaced.
+        layout: Newton drive and component attributes authored by the config.
+        hooks_type: Optional no-argument hook class, instantiated separately for each runtime group.
+        author: Optional callback after authoring each group's actuator prims, before model import.
+
+    Raises:
+        TypeError: If a config, layout, hook type or callback is invalid.
+        ValueError: If the config is already registered or the layout contains invalid fields.
+    """
+    global _DRIVE_APIS, _COMPONENT_APIS, _KNOWN_ACTUATOR_APIS
+    if not isinstance(cfg_type, type) or not issubclass(cfg_type, ActuatorBaseCfg):
+        raise TypeError("cfg_type must derive from ActuatorBaseCfg.")
+    if cfg_type in _ACTUATOR_REGISTRATIONS:
+        raise ValueError(f"{cfg_type.__name__} is already registered for native actuator execution.")
+    if not isinstance(layout, ActuatorLayout):
+        raise TypeError("layout must be an ActuatorLayout.")
+    if layout.actuator_class is not None:
+        _resolve_actuator_class(layout.actuator_class)
+    if not layout.drive or any(not field.schema or not field.name or not field.attr for field in layout.fields):
+        raise ValueError("Actuator layout drive, field names, schemas and attributes must be nonempty.")
+    if len({field.attr for field in layout.fields}) != len(layout.fields):
+        raise ValueError("Actuator layout fields must have unique USD attribute names.")
+    if hooks_type is not None:
+        from ...actuators.newton.hooks import NativeActuatorHooks  # noqa: PLC0415
+
+        if not isinstance(hooks_type, type) or not issubclass(hooks_type, NativeActuatorHooks):
+            raise TypeError("hooks_type must derive from NativeActuatorHooks.")
+    if author is not None and not callable(author):
+        raise TypeError("author must be callable.")
+    _ACTUATOR_REGISTRATIONS[cfg_type] = _NativeActuatorRegistration(layout, hooks_type, author)
+    _DRIVE_APIS = _DRIVE_APIS | {layout.drive}
+    _COMPONENT_APIS = _COMPONENT_APIS | {layout.drive, *(field.schema for field in layout.fields)}
+    _KNOWN_ACTUATOR_APIS = _KNOWN_ACTUATOR_APIS | _COMPONENT_APIS
+
+
 def _author_group(
     stage: Usd.Stage,
     articulation_prim_path: str,
@@ -318,7 +392,9 @@ def _author_group(
     A value the config sets is authored. An unset value keeps the prim's opinion when the prim keeps
     that value's schema; otherwise it takes the field's default.
     """
-    layout = _actuator_layout(cfg)
+    registration = _native_actuator_registration(cfg)
+    layout = registration.layout
+    authored = {}
     configured = {field.attr: field.configured(cfg, list(joints)) for field in layout.fields}
     allowed = {layout.drive, *(field.schema for field in layout.fields)}
     for joint_name, joint_prim in joints.items():
@@ -370,8 +446,8 @@ def _author_group(
         if remove:
             removed_attrs = {
                 field.attr
-                for known_layout in _ACTUATOR_LAYOUTS.values()
-                for field in known_layout.fields
+                for known_registration in _ACTUATOR_REGISTRATIONS.values()
+                for field in known_registration.layout.fields
                 if field.schema in remove
             }
             # Shared attributes, such as BAM's maxEffort, still belong to a retained component.
@@ -391,6 +467,11 @@ def _author_group(
         if layout.drive == BAM_DRIVE_API:
             # Allocate the joint friction constraint; BAM overwrites this seed before each solve.
             joint_prim.CreateAttribute("newton:friction", _FLOAT).Set(1.0)
+        authored[joint_name] = prim
+    if registration.author is not None:
+        registration.author(
+            NativeActuatorAuthoringContext(cfg, group_name, stage, articulation_prim_path, joints, authored)
+        )
 
 
 def _override_target(prims: list[Usd.Prim], drive: str) -> tuple[Usd.Prim | None, str | None]:
@@ -588,21 +669,30 @@ _BAM_FIELDS = (
     ),
 )
 
-_ACTUATOR_LAYOUTS: dict[type, ActuatorLayout] = {
-    IdealPDActuatorCfg: ActuatorLayout(IdealPDActuator, _PD_API, (*_PD_GAINS, _MAX_EFFORT)),
-    DelayedPDActuatorCfg: ActuatorLayout(DelayedPDActuator, _PD_API, (*_PD_GAINS, _MAX_EFFORT, _DELAY)),
-    RemotizedPDActuatorCfg: ActuatorLayout(RemotizedPDActuator, _PD_API, (*_PD_GAINS, *_POSITION_BASED, _DELAY)),
-    DCMotorCfg: ActuatorLayout(DCMotor, _PD_API, (*_PD_GAINS, *_DC_MOTOR)),
-    ActuatorNetMLPCfg: ActuatorLayout(ActuatorNetMLP, _NEURAL_API, (_NEURAL_MODEL, *_DC_MOTOR)),
-    ActuatorNetLSTMCfg: ActuatorLayout(ActuatorNetLSTM, _NEURAL_API, (_NEURAL_MODEL, *_DC_MOTOR)),
-    BamActuatorCfg: ActuatorLayout(None, BAM_DRIVE_API, _BAM_FIELDS),
+_ACTUATOR_REGISTRATIONS: dict[type, _NativeActuatorRegistration] = {
+    cfg_type: _NativeActuatorRegistration(layout)
+    for cfg_type, layout in {
+        IdealPDActuatorCfg: ActuatorLayout(IdealPDActuator, _PD_API, (*_PD_GAINS, _MAX_EFFORT)),
+        DelayedPDActuatorCfg: ActuatorLayout(DelayedPDActuator, _PD_API, (*_PD_GAINS, _MAX_EFFORT, _DELAY)),
+        RemotizedPDActuatorCfg: ActuatorLayout(RemotizedPDActuator, _PD_API, (*_PD_GAINS, *_POSITION_BASED, _DELAY)),
+        DCMotorCfg: ActuatorLayout(DCMotor, _PD_API, (*_PD_GAINS, *_DC_MOTOR)),
+        ActuatorNetMLPCfg: ActuatorLayout(ActuatorNetMLP, _NEURAL_API, (_NEURAL_MODEL, *_DC_MOTOR)),
+        ActuatorNetLSTMCfg: ActuatorLayout(ActuatorNetLSTM, _NEURAL_API, (_NEURAL_MODEL, *_DC_MOTOR)),
+        BamActuatorCfg: ActuatorLayout(None, BAM_DRIVE_API, _BAM_FIELDS),
+    }.items()
 }
 """Newton actuator layout of each supported config type; subclasses use their closest base's layout."""
 
 
 def _actuator_layout(cfg: ActuatorBaseCfg) -> ActuatorLayout | None:
     """Return the Newton actuator layout of *cfg*'s type, or None if Newton cannot author it."""
-    return next((_ACTUATOR_LAYOUTS[cls] for cls in type(cfg).__mro__ if cls in _ACTUATOR_LAYOUTS), None)
+    registration = _native_actuator_registration(cfg)
+    return registration.layout if registration is not None else None
+
+
+def _native_actuator_registration(cfg: ActuatorBaseCfg) -> _NativeActuatorRegistration | None:
+    """Resolve the closest registered config base for authoring and runtime setup."""
+    return next((_ACTUATOR_REGISTRATIONS[cls] for cls in type(cfg).__mro__ if cls in _ACTUATOR_REGISTRATIONS), None)
 
 
 def resave_checkpoint_with_metadata(original_path: str, metadata: dict[str, Any]) -> str:

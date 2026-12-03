@@ -561,6 +561,190 @@ def test_define_actuator_properties_authors_every_spawned_articulation(monkeypat
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.kitless
+def test_registered_native_config_preserves_custom_schemas_and_authors_joint_data(monkeypatch):
+    """External layouts retain asset values, author joint data and execute a registered custom drive."""
+    from newton._src.actuators import usd_parser
+    from newton.actuators import ComponentKind, register_actuator_component
+
+    from isaaclab.actuators import IdealPDActuator
+    from isaaclab.actuators.newton import PhysxActuatorWrapper
+    from isaaclab.sim.schemas import schemas_actuators as schemas
+
+    register = schemas.register_native_actuator
+    monkeypatch.setattr(schemas, "_ACTUATOR_REGISTRATIONS", dict(schemas._ACTUATOR_REGISTRATIONS))
+    for name in ("_DRIVE_APIS", "_COMPONENT_APIS", "_KNOWN_ACTUATOR_APIS"):
+        monkeypatch.setattr(schemas, name, getattr(schemas, name))
+    monkeypatch.setattr(usd_parser, "_SCHEMA_REGISTRY", dict(usd_parser._SCHEMA_REGISTRY))
+
+    class CustomDrive(DrivePD):
+        @classmethod
+        def resolve_arguments(cls, args):
+            values = super().resolve_arguments(args)
+            values["kp"] *= 2
+            return values
+
+    class CustomClamp(ClampingMaxEffort):
+        @classmethod
+        def resolve_arguments(cls, args):
+            values = super().resolve_arguments(args)
+            values["max_effort"] *= 0.5
+            return values
+
+    register_actuator_component("TestCustomDriveAPI", CustomDrive, ComponentKind.DRIVE)
+    register_actuator_component("TestCustomClampAPI", CustomClamp, ComponentKind.CLAMPING)
+
+    class CustomActuator(IdealPDActuator):
+        pass
+
+    class CustomCfg(ActuatorBaseCfg):
+        pass
+
+    def author(context):
+        context.joints["pd_a"].CreateAttribute("custom:setup", Sdf.ValueTypeNames.Float).Set(3.0)
+        assert context.actuator_prims["pd_a"].GetPath() == Sdf.Path("/World/Robot/asset_actuator")
+
+    layout = schemas.ActuatorLayout(
+        CustomActuator,
+        "TestCustomDriveAPI",
+        (
+            schemas.ActuatorField("stiffness", "TestCustomDriveAPI", "newton:kp"),
+            schemas.ActuatorField("actuator_effort_limit", "TestCustomClampAPI", "newton:maxEffort"),
+        ),
+    )
+    register(CustomCfg, layout, author=author)
+    with pytest.raises(ValueError, match="already registered"):
+        register(CustomCfg, layout)
+
+    class DerivedCfg(CustomCfg):
+        pass
+
+    stage = _make_robot_stage()
+    prim = stage.DefinePrim("/World/Robot/asset_actuator", "NewtonActuator")
+    prim.CreateRelationship("newton:targets").SetTargets(["/World/Robot/pd_a"])
+    prim.AddAppliedSchema("TestCustomDriveAPI")
+    prim.AddAppliedSchema("TestCustomClampAPI")
+    prim.CreateAttribute("newton:kp", Sdf.ValueTypeNames.Float).Set(17.0)
+    prim.CreateAttribute("newton:maxEffort", Sdf.ValueTypeNames.Float).Set(30.0)
+    cfg = DerivedCfg(class_type=CustomActuator, joint_names_expr=["pd_a"], stiffness=None, damping=None)
+    author_actuator_prims(stage, "/World/Robot", {"custom": cfg})
+    assert prim.IsActive()
+    assert prim.GetAttribute("newton:kp").Get() == 17.0
+    assert prim.GetAttribute("newton:maxEffort").Get() == 30.0
+    assert stage.GetPrimAtPath("/World/Robot/pd_a").GetAttribute("custom:setup").Get() == 3.0
+    adapter = NewtonActuatorAdapter.from_usd(stage, ["pd_a"], 2, 1, "cpu", "/World/Robot")
+    wrapper = PhysxActuatorWrapper.create(2, 1, "cpu")
+    wrapper.joint_q = wp.zeros(2, device="cpu")
+    wrapper.joint_qd = wp.zeros(2, device="cpu")
+    wrapper.joint_target_pos = wp.array([0.25, 1.0], dtype=wp.float32, device="cpu")
+    wrapper.joint_target_vel = wp.zeros(2, device="cpu")
+    wrapper.joint_act = wp.zeros(2, device="cpu")
+    adapter.finalize(wrapper)
+    adapter.step(wrapper, wrapper, 0.01)
+    np.testing.assert_allclose(wrapper.joint_f.numpy(), [8.5, 15.0])
+
+    class UnregisteredActuator(CustomActuator):
+        pass
+
+    before = stage.GetRootLayer().ExportToString()
+    with pytest.raises(ValueError, match="does not support"):
+        author_actuator_prims(stage, "/World/Robot", {"custom": cfg.replace(class_type=UnregisteredActuator)})
+    assert stage.GetRootLayer().ExportToString() == before
+
+
+@pytest.mark.kitless
+def test_native_hooks_prepare_before_state_and_isolate_merged_groups(monkeypatch):
+    """Host lifecycle hooks see owned slots, independent instances and partial reset selections."""
+    from newton.actuators import Actuator
+
+    from isaaclab.actuators import IdealPDActuator
+    from isaaclab.actuators.newton.hooks import NativeActuatorHooks
+    from isaaclab.sim.schemas import schemas_actuators as schemas
+
+    monkeypatch.setattr(schemas, "_ACTUATOR_REGISTRATIONS", dict(schemas._ACTUATOR_REGISTRATIONS))
+    for name in ("_DRIVE_APIS", "_COMPONENT_APIS", "_KNOWN_ACTUATOR_APIS"):
+        monkeypatch.setattr(schemas, name, getattr(schemas, name))
+
+    class CustomCfg(IdealPDActuatorCfg):
+        pass
+
+    events, instances = [], []
+
+    class Hooks(NativeActuatorHooks):
+        def prepare(self, context):
+            events.append(("prepare", context.group_name))
+            instances.append((self, context))
+            self.extra = torch.ones(2)
+
+        def finalize(self, context):
+            events.append(("finalize", context.group_name))
+            assert context.adapter is not None
+
+        def solver_init(self, context):
+            events.append(("solver_init", context.group_name))
+            assert context.backend == "physx"
+            assert context.model is None and context.solver is None
+
+        def reset(self, context, env_ids, env_mask):
+            self.extra[wp.to_torch(env_mask) if env_mask is not None else env_ids] = 0
+
+    schemas.register_native_actuator(
+        CustomCfg,
+        schemas.ActuatorLayout(
+            IdealPDActuator,
+            "NewtonPDControlAPI",
+            (schemas.ActuatorField("stiffness", "NewtonPDControlAPI", "newton:kp"),),
+        ),
+        hooks_type=Hooks,
+    )
+    cfgs = {name: CustomCfg(joint_names_expr=[name], stiffness=2.0, damping=0.0) for name in ("pd_a", "pd_b")}
+    stage = _make_robot_stage()
+    author_actuator_prims(stage, "/World/Robot", cfgs)
+    state = Actuator.state
+
+    def record_state(actuator):
+        events.append(("state", None))
+        return state(actuator)
+
+    monkeypatch.setattr(Actuator, "state", record_state)
+
+    def buffer():
+        return SimpleNamespace(warp=wp.zeros((2, 2), device="cpu"))
+
+    articulation = SimpleNamespace(
+        device="cpu",
+        num_instances=2,
+        num_joints=2,
+        joint_names=["pd_a", "pd_b"],
+        _data=SimpleNamespace(joint_pos=buffer(), joint_vel=buffer()),
+    )
+    collection = SimpleNamespace(
+        target_command=SimpleNamespace(position=buffer(), velocity=buffer(), effort=buffer()),
+        _group_joint_names={name: [name] for name in cfgs},
+        _group_joint_indices={"pd_a": torch.tensor([0]), "pd_b": torch.tensor([1])},
+        _implicit_group_joint_indices=lambda: [],
+    )
+    runtime = PhysxActuatorRuntime(articulation, logger=logging.getLogger(__name__))
+    runtime.prepare(collection, stage=stage, articulation_prim_path="/World/Robot", actuator_cfgs=cfgs)
+    runtime.finalize(collection)
+    runtime.finalize_hooks()
+
+    assert events[:2] == [("prepare", "pd_a"), ("prepare", "pd_b")]
+    assert events[2:4] == [("state", None), ("state", None)]
+    assert events[4:] == [("finalize", "pd_a"), ("finalize", "pd_b"), ("solver_init", "pd_a"), ("solver_init", "pd_b")]
+    assert instances[0][0] is not instances[1][0]
+    first, second = (context.bindings[0] for _, context in instances)
+    assert first.actuator is second.actuator
+    assert first.slots == (0, 2) and second.slots == (1, 3)
+    runtime.reset([1])
+    for hook, _ in instances:
+        torch.testing.assert_close(hook.extra, torch.tensor([1.0, 0.0]))
+    mask = wp.array([True, False], dtype=wp.bool, device="cpu")
+    runtime.reset([1], mask)
+    for hook, _ in instances:
+        torch.testing.assert_close(hook.extra, torch.zeros(2))
+
+
 def _runtime() -> PhysxActuatorRuntime:
     """Create a runtime for a CUDA articulation with a mocked logger."""
     return PhysxActuatorRuntime(SimpleNamespace(device="cuda:0"), logger=Mock())

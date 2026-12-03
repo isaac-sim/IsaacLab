@@ -70,6 +70,8 @@ class OvPhysxActuatorControl(ArticulationActuatorControl):
             stage=get_current_stage(),
             articulation_prim_path=articulation_prim_path,
             adapt_usd_actuators=bool(native_group_names),
+            actuator_cfgs=actuator_cfgs,
+            backend="ov",
         )
         articulation._physx_actuator_wrapper = self._actuator_runtime.wrapper
         articulation.newton_actuator_adapter = self._actuator_runtime.adapter
@@ -87,6 +89,10 @@ class OvPhysxActuatorControl(ArticulationActuatorControl):
             view=LightArticulationView(articulation.num_instances, articulation.num_joints, articulation.device),
             actuators=adapter.actuators,
         )
+
+    def finalize_native_actuator_hooks(self) -> None:
+        if self._native_actuator_path_active and self._actuator_runtime is not None:
+            self._actuator_runtime.finalize_hooks()
 
     def compute_native_actuators(self, collection: ActuatorCollection, dt: float) -> bool:
         if not self._native_actuator_path_active or self._actuator_runtime is None:

@@ -818,7 +818,8 @@ produces no torque. A warning names the replaced joints. The
 
     With the default ``use_newton_actuators=True``, every explicit actuator config must be
     supported. An unsupported config raises an error before native authoring. Disable
-    ``use_newton_actuators`` to use the Isaac Lab execution path, or select a supported config.
+    ``use_newton_actuators`` to use the Isaac Lab execution path, select a supported config, or
+    register a custom implementation as described below.
 
 .. note::
 
@@ -835,6 +836,85 @@ produces no torque. A warning names the replaced joints. The
     Stateful native actuators, including the BAM drive, support CUDA graph capture at any
     positive decimation. For an odd decimation, Newton copies the final actuator state into the
     starting buffer so its history advances across graph replays.
+
+
+.. _actuators-native-custom:
+
+Custom native actuators
+^^^^^^^^^^^^^^^^^^^^^^^
+
+Use :func:`~isaaclab.sim.schemas.register_native_actuator` to declare how a custom Lab config
+maps to a Newton implementation. Register before spawning assets, on every backend that uses
+the config. Newton itself is unchanged: register the drive or component with its existing
+``newton.actuators.register_actuator_component`` API and arrange any USD schema plugin discovery
+before USD initializes its schema registry.
+
+For example, given project-owned ``MyActuator``, ``MyActuatorCfg`` and ``MyNewtonDrive`` classes:
+
+.. code-block:: python
+
+    from newton.actuators import ComponentKind, register_actuator_component
+
+    from isaaclab.actuators.newton import NativeActuatorHooks
+    from isaaclab.sim.schemas import ActuatorField, ActuatorLayout, register_native_actuator
+
+    class MyHooks(NativeActuatorHooks):
+        def prepare(self, context):
+            # A custom drive may need an environment stride before it allocates state.
+            for binding in context.bindings:
+                drive = binding.actuator.drive
+                drive.env_dof_stride = len(binding.actuator.indices) // context.articulation.num_instances
+
+    register_actuator_component("MyDriveAPI", MyNewtonDrive, ComponentKind.DRIVE)
+    register_native_actuator(
+        MyActuatorCfg,
+        ActuatorLayout(
+            MyActuator,
+            "MyDriveAPI",
+            (
+                ActuatorField("stiffness", "MyDriveAPI", "newton:kp"),
+                ActuatorField("current_limit", "MyDriveAPI", "newton:currentLimit", required=True),
+            ),
+        ),
+        hooks_type=MyHooks,
+    )
+
+``MyActuatorCfg.class_type`` must resolve to exactly ``MyActuator``. Config subclasses inherit the
+closest registration; changing ``class_type`` requires a matching registration. Native execution
+runs ``MyNewtonDrive``, not ``MyActuator.compute()``. Duplicate config registrations raise an error.
+Registration does not make a drive's solver-specific features portable to other backends.
+
+A layout declares the drive and component schemas that its config models. Matching asset prims
+using registered schemas are retained, and fields left unset keep their asset values. Components
+outside the selected layout are removed according to the usual override rules. Use a field's
+``source`` callback for non-scalar values, and ``default`` or ``required`` for components the
+config adds to a prim.
+
+An optional ``author(context)`` callback runs after regular USD authoring for each group, before
+cloning and model import. Its :class:`~isaaclab.sim.schemas.NativeActuatorAuthoringContext`
+contains the config, group name, stage, articulation path, and joint/actuator prim dictionaries
+keyed by joint name. Use it for additional joint attributes or other USD data outside the actuator prim.
+
+Register a :class:`~isaaclab.actuators.newton.NativeActuatorHooks` subclass for Lab-specific runtime work.
+Each group in each articulation gets a separate no-argument instance, with callbacks in this order:
+
+* ``prepare(context)``: parsed actuators exist, before component-state allocation.
+* ``finalize(context)``: group properties and adapter buffers are bound; sample startup parameters here.
+* ``solver_init(context)``: component states and solver resources are ready, before graph capture.
+* ``reset(context, env_ids, env_mask)``: after normal component-state reset; a mask takes precedence.
+
+On Newton, state allocation waits until all articulations prepare, at solver initialization.
+``finalize`` must not assume those states exist yet. On PhysX and OVPhysX, ``solver_init`` runs
+immediately after finalization. The :class:`~isaaclab.actuators.newton.NativeActuatorContext`
+provides the public articulation, collection, backend name, public joint indices, owned actuator
+bindings and native control object. Its ``adapter`` becomes available at finalization; ``model``
+and ``solver`` are Newton-only resources, with ``solver`` available at solver initialization.
+
+Newton can merge groups or articulations into one actuator. A binding's ``slots`` are positions
+in that actuator's arrays across all environments that belong to this group. Restrict writes to
+those slots; shared settings need explicit agreement and idempotent initialization. Prefer Newton
+component state/reset APIs for ordinary drive state. Hooks are recreated on model rebuild and
+must not register callbacks that outlive the backend. There are no new per-step Python callbacks.
 
 
 .. _actuators-bam:
