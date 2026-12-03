@@ -269,7 +269,8 @@ run_tests() {
       -v "${docker_runtime_dir}/isaac-sim/logs:/isaac-sim/.nvidia-omniverse/logs:rw"
       -v "${docker_runtime_dir}/isaac-sim/pkg:/isaac-sim/.local/share/ov/pkg:rw"
     )
-    docker_user_args=(--user "${host_uid}:${host_gid}")
+    # gid 1000 is the image's isaaclab group, which owns the group-writable venv.
+    docker_user_args=(--user "${host_uid}:${host_gid}" --group-add 1000)
     docker_env_args+=(
       -e "HOME=/tmp/isaaclab-ci-home"
       -e "XDG_CACHE_HOME=/tmp/isaaclab-ci-home/.cache"

@@ -12,8 +12,6 @@ import email
 from pathlib import Path
 from zipfile import ZipFile
 
-from packaging.requirements import Requirement
-
 
 def validate_pypi_metadata(wheel_path: Path) -> None:
     """Raise an error when a wheel contains direct URL dependencies."""
@@ -23,7 +21,10 @@ def validate_pypi_metadata(wheel_path: Path) -> None:
             raise ValueError(f"Expected one METADATA file in {wheel_path}, found {len(metadata_paths)}")
         metadata = email.message_from_bytes(wheel.read(metadata_paths[0]))
 
-    direct_urls = [requirement for requirement in metadata.get_all("Requires-Dist", []) if Requirement(requirement).url]
+    # A PEP 508 direct reference is "name [extras] @ url [; marker]": its "@" comes before the marker, where a
+    # registry requirement has none. Standard library only, so the release check installs nothing.
+    requirements = metadata.get_all("Requires-Dist", [])
+    direct_urls = [requirement for requirement in requirements if "@" in requirement.split(";")[0]]
     if direct_urls:
         formatted = "\n".join(f"  - {requirement}" for requirement in direct_urls)
         raise ValueError(f"PyPI does not allow direct URL dependencies in {wheel_path}:\n{formatted}")
