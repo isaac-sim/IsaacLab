@@ -19,7 +19,8 @@ from isaaclab.sim.usd_export.physx_usd_exporter import PhysxUsdExporter
 from isaaclab.sim.utils.queries import path_expr_to_glob
 
 from isaaclab_ov import tensor_types as TT
-from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView, _expand_env_pattern
+
+from ..views.ovphysx_view import OvPhysxView, expand_env_pattern
 
 COLLIDER_TENSORS = {
     "material": TT.RIGID_BODY_SHAPE_FRICTION_AND_RESTITUTION,
@@ -85,7 +86,7 @@ class UsdExporter(PhysxUsdExporter):
     def _open_engine_view(self, path_expr: str, articulation: bool):
         # Bound as the assets bind them: OVPhysX matches globs, one path per environment in environment order.
         pattern = path_expr_to_glob(re.sub(r"\{ENV_REGEX_NS\}", "*", path_expr))
-        paths = _expand_env_pattern(pattern, self.scene.sim.get_clone_plan())
+        paths = expand_env_pattern(pattern, self.scene.sim.get_clone_plan())
         physx = self.scene.sim.backend_manager.get_physx_instance()
         view = OvPhysxView(physx, prim_paths=paths, device=self.scene.sim.device)
         try:

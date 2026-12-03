@@ -6,6 +6,7 @@
 """Golden scenes rendered by Newton Warp without Kit while Newton advances physics."""
 
 import os
+import platform
 
 import pytest
 import rendering_runner
@@ -30,6 +31,11 @@ def test_rendering(
 
 
 @pytest.mark.parametrize("stage_variant,case", [case for case in _CASES if case.values[1].scene == "rendering_scene"])
+@pytest.mark.xfail(
+    platform.machine().lower() in ("aarch64", "arm64"),
+    reason="ARM CI does not have the NVIDIA 590+ driver required by OptiX 9.1.",
+    run=False,
+)
 def test_rendering_optix(
     stage_variant: str, case: RenderCase, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
