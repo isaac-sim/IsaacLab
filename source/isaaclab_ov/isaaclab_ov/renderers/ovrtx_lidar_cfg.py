@@ -32,7 +32,15 @@ class OVRTXLidarCfg(LidarCfg):
     """Configuration for a tiled OvRTX OmniLidar sensor."""
 
     class_type: type[OVRTXLidar] | str = "{DIR}.ovrtx_lidar_sensor:OVRTXLidar"
+
     spawn: OVRTXLidarSpawnerCfg | None = OVRTXLidarSpawnerCfg()
+    """Spawner for the sensor prim. Defaults to :class:`OVRTXLidarSpawnerCfg`.
+
+    The default spawner authors a new ``OmniLidar`` prim from this config. ``None`` binds a prim already present
+    at ``prim_path`` and leaves that prim's authored attributes unchanged. The sensor reads the mount and the
+    sensor attributes from the prim.
+    """
+
     renderer_cfg: OVRTXRendererCfg = OVRTXRendererCfg(motion_bvh="auto")
 
     frame_rate: tuple[float, float] = (10.0, 1.0)
