@@ -155,6 +155,31 @@ def test_class_to_dict_serializes_enums_as_values():
     assert not isinstance(data["level"], dict)
 
 
+class _Source:
+    """A callable config object without a name, such as a reset state source."""
+
+    def __init__(self, path: str = "states.pt"):
+        self.path = path
+
+    def __call__(self):
+        pass
+
+
+def test_callable_instances_round_trip_through_their_dump():
+    """A callable instance dumps as its type and fields, which update the instance it was dumped from, and its
+    ``_type`` must match it."""
+    cfg = {"source": _Source()}
+    data = dict_utils.class_to_dict({"source": _Source("other.pt")})
+    assert data == {"source": {"_type": dict_utils.callable_to_string(_Source), "path": "other.pt"}}
+
+    dict_utils.update_class_from_dict(cfg, data)
+    assert isinstance(cfg["source"], _Source) and cfg["source"].path == "other.pt"
+
+    data["source"]["_type"] = dict_utils.callable_to_string(dict)
+    with pytest.raises(ValueError, match="_type"):
+        dict_utils.update_class_from_dict(cfg, data)
+
+
 def test_update_class_from_dict_restores_enums_from_values():
     """Serializing and reloading a config should hand back enum members, not raw scalars."""
     cfg = _EnumCfg()

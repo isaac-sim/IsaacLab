@@ -3,6 +3,93 @@ Changelog
 
 .. towncrier release notes start
 
+4.2.0 (2026-12-03)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``register_sensor_ui_callback`` to the Newton visualizer, which lets a scene sensor draw its own controls in
+  the Camera Sensor section, below the Camera Source selector, while it is the window's camera source. Foveated
+  cameras use it for their gaze and foveation controls.
+* The Newton GL Camera Source list now reads Perspective, then the scene cameras by their own names
+  (for example "Camera (RGB sensor)"). A scene camera with one image per environment tiles up to ``streaming_envs``
+  random environments (32 by default); "Tiled Envs" sets how many are shown, and "Environment" picks the one shown when
+  it is 1.
+* Added a Lighting & Appearance section to the Newton GL Camera Source, with RTX options instead of the OpenGL ones
+  while the Renderer is RTX. It changes the OVRTX view's lights while
+  running: the scene's own lights (on by default) with an intensity scale and a color tint, a dome light with an
+  intensity, a color, and a sky texture chosen from the HDR skies tasks already use or a file, and a distant light with
+  an intensity, a color, an angle, an elevation, and an azimuth. The dome and distant lights are off by default. The
+  OpenGL options (sky, shadows, wireframe, colors) do not affect the OVRTX image.
+* Added :attr:`~isaaclab_visualizers.newton.NewtonGLBackendCfg.rtx_camera` and a Renderer toggle (OpenGL or RTX)
+  in the Newton GL HUD's Rendering Options section. The toggle keeps the camera pose, and the OVRTX camera renders only
+  while it is selected.
+* Added right-click picking, visualization markers, and a window-filling image to the OVRTX view of the Newton GL
+  window, so switching renderers no longer leaves thin black bars.
+* Added Visible Envs support to the OVRTX view of the Newton GL window.
+* The OVRTX view keeps updating while the simulation is paused, so the drag arrow and camera moves show in it, and the
+  drag arrow appears without a visual overlay being enabled.
+* The window remembers the free Perspective camera's pose and focal length while another camera source is shown.
+* Added joint, contact, spring, center-of-mass, and inertia-box overlays to the Newton visualizer's RTX view. Newton's
+  line and arrow overlays are republished as thin meshes in the OVRTX scene. Collision shapes, visual meshes, edges,
+  and the gap and margin wireframes remain OpenGL only.
+* Added a Channel selector to the Camera Sensor controls of the Newton visualizer: a scene camera can show its color
+  image, depth, normals, or segmentation, or all of them side by side, with a depth range for the color scale. Every
+  scene camera with a displayable output now appears in Camera Source, named by its outputs, such as
+  ``Camera (depth sensor)``, so depth-only and segmentation-only sensors can be viewed.
+  The Renderer selector is greyed out while a scene camera is selected, since the sensor is rendered by its own
+  renderer.
+  A multi-environment scene camera tiles up to ``streaming_envs`` random environments (32 by default), and "Tiled Envs"
+  sets how many are shown side by side (1 shows the single environment chosen with "Environment").
+* Forwarded Newton body-variant model changes to OpenGL and Viser viewers so both refresh their
+  native shape batches after reset-time catalog selection.
+
+Changed
+^^^^^^^
+
+* Batch Newton marker prototypes with shared primitive geometry and pass instance tensors directly to Warp, avoiding repeated host transfers and transform construction. Keep separate draw batches for Rerun prototype colors and skip unsupported prototypes safely.
+* Changed the Newton visualizer to draw the drag of a picked body as a larger arrow, from the picked point to the cursor
+  target, instead of a thin line.
+* Changed the Newton GL HUD to show a "Switching to RTX" message before the first RTX frame, to keep each Perspective's
+  pose and focal length across renderer switches, and to say that RTX lighting and visible environments also affect RTX
+  sensor cameras.
+* Drew every visualized environment's finite lidar hits every tenth step in Newton GL, Viser, and
+  Kit. The camera backs up until those environments fit in view. The hits stay out of the scene
+  the lidar scans.
+* Replaced the every-tenth-step lidar hit upload with an opt-in overlay. Newton GL and Viser expose a
+  checkbox. ``NewtonGLBackendCfg.show_lidar_hits`` and ``ViserBackendCfg.show_lidar_hits`` enable it
+  at launch.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated :class:`~isaaclab_visualizers.kit.KitVisualizer` and
+  :class:`~isaaclab_visualizers.kit.KitBackendCfg` for removal in 3.2. Creating the visualizer, including
+  through ``--viz kit`` and ``viz:kit``, emits a :class:`FutureWarning`. Use the Newton GL visualizer
+  (``--viz newton_gl``) for the interactive window, tracking cameras and RTX rendering, and the OVRTX
+  renderer for Kit-free RTX rendering of sensor cameras. Livestreaming and XR still start Kit and do not warn, because
+  they have no replacement yet; the launcher publishes them in the ``/isaaclab/livestream`` and
+  ``/isaaclab/xr/enabled`` settings, which the visualizer reads.
+
+Removed
+^^^^^^^
+
+* Removed lidar hit drawing from :class:`~isaaclab_visualizers.kit.KitVisualizer` because OvRTX lidars cannot run
+  with Kit. View lidar hits in the Newton GL or Viser visualizer.
+* **Breaking:** Removed ``NewtonRTXVisualizer``, ``NewtonRTXBackendCfg`` and ``NewtonRTXVisualizerCfg``. The Newton
+  visualizer now renders with OpenGL or RTX: use :class:`~isaaclab_visualizers.newton.NewtonGLBackendCfg` and set
+  :attr:`~isaaclab_visualizers.newton.NewtonGLBackendCfg.initial_renderer` to ``"rtx"`` to start in RTX. Move
+  ``renderer_cfg`` and ``render_settings`` to ``rtx_renderer_cfg`` and ``rtx_render_settings``.
+* Added :attr:`~isaaclab_visualizers.newton.NewtonGLBackendCfg.initial_renderer` to open the Newton window in the
+  OpenGL view (default) or the RTX view.
+
+Fixed
+^^^^^
+
+* Fixed a pyglet focus-loss assertion when the Newton viewer shuts down on Windows.
+
+
 4.1.5 (2026-11-19)
 ~~~~~~~~~~~~~~~~~~
 

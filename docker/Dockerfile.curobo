@@ -161,13 +161,15 @@ COPY --parents source/*/pyproject.toml ${ISAACLAB_PATH}/
 # ``_structures.py`` and forced a get-pip.py re-bootstrap). ``quadprog`` is not a lock entry,
 # so it is never installed and needs no uninstall. ``isaaclab_teleop`` (needed by the Pink IK
 # tests) is a workspace member and comes from the sync.
+# The venv is group-writable, not world-writable: CI runs the image as the runner's uid with
+# ``--group-add 1000`` (the isaaclab group) and installs test-only packages into the venv.
 RUN --mount=type=cache,target=/root/.cache/uv \
     cd ${ISAACLAB_PATH} && \
     uv venv --seed "${VIRTUAL_ENV}" && \
     uv sync --frozen --inexact ${IMAGE_EXTRAS} \
       --no-install-workspace --no-install-package imageio-ffmpeg && \
     chown -R isaaclab:isaaclab ${VIRTUAL_ENV} && \
-    chmod -R a+rwX ${VIRTUAL_ENV}/lib ${VIRTUAL_ENV}/bin
+    chmod -R g+rwX ${VIRTUAL_ENV}/lib ${VIRTUAL_ENV}/bin
 
 COPY source/ ${ISAACLAB_PATH}/source/
 COPY tools/ ${ISAACLAB_PATH}/tools/
@@ -187,7 +189,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --inexact ${IMAGE_EXTRAS} \
       --no-install-package imageio-ffmpeg && \
     find ${VIRTUAL_ENV} \! -user isaaclab \
-      -exec chown isaaclab:isaaclab {} + -exec chmod a+rwX {} +
+      -exec chown isaaclab:isaaclab {} + -exec chmod g+rwX {} +
 
 # Isaac Sim's prebundled packages sit on PYTHONPATH ahead of the venv for launch paths that
 # never import isaaclab (``runheadless.sh``, ``isaac-sim.streaming.sh``), so its torch would
@@ -216,7 +218,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --no-build-isolation /tmp/curobo && \
     rm -rf /tmp/curobo \
  && find ${VIRTUAL_ENV} \! -user isaaclab \
-      -exec chown isaaclab:isaaclab {} + -exec chmod a+rwX {} +
+      -exec chown isaaclab:isaaclab {} + -exec chmod g+rwX {} +
 
 # aliasing uv run isaaclab and python for convenience
 RUN echo "export ISAACLAB_PATH=${ISAACLAB_PATH}" >> ${DOCKER_USER_HOME}/.bashrc && \
