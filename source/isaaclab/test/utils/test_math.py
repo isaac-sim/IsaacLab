@@ -632,6 +632,24 @@ def test_interpolate_poses():
         np.testing.assert_array_almost_equal(result_pos, expected_pos, decimal=DECIMAL_PRECISION)
 
 
+@pytest.mark.kitless
+def test_interpolate_poses_perturbs_single_interior_point() -> None:
+    """Perturb the only intermediate position while preserving both endpoints."""
+    start = torch.eye(4)
+    end = start.clone()
+    end[0, 3] = 1.0
+
+    with torch.random.fork_rng(devices=[]):
+        torch.random.default_generator.manual_seed(0)
+        poses, num_steps = math_utils.interpolate_poses(start, end, num_steps=1, perturb=True)
+
+    assert num_steps == 1
+    torch.testing.assert_close(poses[[0, -1]], torch.stack([start, end]))
+    x = poses[1, 0, 3].item()
+    assert 0.25 <= x <= 0.75
+    assert x != 0.5
+
+
 def test_interpolate_poses_without_interpolation():
     """Test that interpolate_poses with num_steps=0 returns just the start and end poses."""
     pose_1 = math_utils.generate_random_transformation_matrix()

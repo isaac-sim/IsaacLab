@@ -1936,9 +1936,9 @@ def interpolate_poses(
     pos_step_size = delta_pos / num_steps
     grid = torch.arange(num_steps, dtype=torch.float32)
     if perturb:
-        # Move interpolation grid points by up to half-size forward or backward
-        perturbations = torch.rand(num_steps - 2) - 0.5
-        grid[1:-1] += perturbations
+        # Keep the start fixed. The endpoint is appended after interpolation.
+        perturbations = torch.rand(num_steps - 1) - 0.5
+        grid[1:] += perturbations
     pos_steps = torch.stack([pos1 + grid[i] * pos_step_size for i in range(num_steps)])
 
     # Add in endpoint
