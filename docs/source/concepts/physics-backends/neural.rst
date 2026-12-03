@@ -197,9 +197,10 @@ Wait for ``World model ready at ...``, then run the task in the Isaac Lab enviro
 controls with the task's ``JointMappingCfg``, so the robot description and the normalization stay with the task.
 
 The service's ``--mode window`` (default) generates any number of environments as one batch, each with its own start
-frame, prompt and seed; ``--mode session`` serves one. A larger batch is faster per environment, and GPU memory limits
-it; ``scripts/benchmarks/benchmark_cosmos3_world_model.py``, run in the Framework environment, measures both for each
-batch size.
+frame, prompt and seed; ``--mode session`` serves one. A batch needs little memory beyond the weights, but is not
+faster per environment on a GPU that one environment already uses fully: on an RTX PRO 6000, a chunk takes about 3 s
+per environment at any batch size. ``scripts/benchmarks/benchmark_cosmos3_world_model.py``, run in the Framework
+environment, measures time and memory for each batch size.
 
 To use several GPUs, start one service per GPU, each in its own terminal with its own device and endpoint; each loads
 its own copy of the model:
