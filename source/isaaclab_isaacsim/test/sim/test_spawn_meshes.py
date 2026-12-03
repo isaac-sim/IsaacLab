@@ -8,7 +8,7 @@ from isaaclab.test.utils import launch_test_simulation
 launch_test_simulation()
 
 import pytest
-from isaaclab_isaacsim.sim.spawners.materials.physics_materials_cfg import PhysxDeformableBodyMaterialCfg
+from isaaclab_ov.sim.spawners.materials.physics_materials_cfg import PhysxDeformableBodyMaterialCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.sim import SimulationCfg, SimulationContext
@@ -82,7 +82,7 @@ def test_spawn_cone_with_deformable_and_collision_fragment_mapping(sim):
     Regression: the mapping was wrapped in a list, failed the fragment type check and raised, and
     the writer call neither dispatched mapping entries nor anchored their patterns.
     """
-    from isaaclab_isaacsim.sim.schemas import PhysxCollisionCfg
+    from isaaclab_ov.sim.schemas import PhysxCollisionCfg
 
     cfg = sim_utils.MeshConeCfg(
         radius=1.0,

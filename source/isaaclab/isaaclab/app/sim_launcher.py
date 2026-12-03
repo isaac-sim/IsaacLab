@@ -47,6 +47,8 @@ from ..visualizers.visualizer_cfg import (
     VISUALIZER_ALIASES,
     migrate_visualizer_cfgs,
 )
+from .launcher_args import add_launcher_args as add_launcher_args
+from .launcher_args import fuse_kit_args as fuse_kit_args
 from .logging_utils import apply_python_logging_level, ensure_console_handlers, resolve_python_logging_level
 from .settings_manager import get_settings_manager
 
@@ -80,42 +82,6 @@ class SimulationLauncher:
         Args:
             exit_code: Exit status of the simulation, for runtimes that end the process.
         """
-
-
-def add_launcher_args(parser: argparse.ArgumentParser) -> None:
-    """Add simulation-launcher CLI arguments (``--device``, ``--viz``, etc.) to *parser*.
-
-    The arguments are defined by the Kit launcher, which consumes most of them.
-    """
-    string_to_callable(_KIT_LAUNCHER).add_launcher_args(parser)
-
-
-def fuse_kit_args(argv: list[str]) -> list[str]:
-    """Fuse ``["--kit_args", "<option-like value>"]`` pairs into single ``--kit_args=<value>`` tokens.
-
-    Argparse rejects a value token that itself looks like an option (starts with ``-`` and contains
-    no space) with "expected one argument", and Kit arguments always start with ``--``. Fusing the
-    pair into the ``=``-attached form before parsing makes the documented space-separated form work
-    for a single Kit argument. All other forms pass through unchanged.
-
-    Args:
-        argv: Command-line tokens, excluding the program name.
-
-    Returns:
-        Tokens with any affected pair replaced by one fused token.
-    """
-    fused: list[str] = []
-    index = 0
-    while index < len(argv):
-        token = argv[index]
-        next_token = argv[index + 1] if index + 1 < len(argv) else None
-        if token == "--kit_args" and next_token is not None and next_token.startswith("-") and " " not in next_token:
-            fused.append(f"--kit_args={next_token}")
-            index += 2
-        else:
-            fused.append(token)
-            index += 1
-    return fused
 
 
 def _walk_runtime_configs(cfg: Any, replacements: dict[int, Any] | None = None) -> tuple[Any, ...]:

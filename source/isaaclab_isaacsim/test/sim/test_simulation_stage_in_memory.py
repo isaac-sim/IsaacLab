@@ -12,8 +12,8 @@ launch_test_simulation(enable_cameras=True)
 
 import numpy as np
 import pytest
-from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 from isaaclab_newton.sim.schemas import NewtonArticulationCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 
 import omni.physx
 import omni.usd

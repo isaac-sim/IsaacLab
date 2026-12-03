@@ -37,7 +37,7 @@ import torch
 import warp as wp
 from isaaclab_isaacsim.renderers.isaac_rtx_renderer import IsaacRtxRenderer, IsaacRtxRendererCfg
 from isaaclab_isaacsim.renderers.isaac_rtx_renderer_cfg import IsaacRtxRendererGlobalSettingsCfg
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg

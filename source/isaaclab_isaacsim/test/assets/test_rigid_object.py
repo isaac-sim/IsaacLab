@@ -31,7 +31,7 @@ import pytest
 import torch
 import warp as wp
 from isaaclab_isaacsim.assets import RigidObject, RigidObjectCollection
-from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 
 import omni.kit.app
 import omni.physx

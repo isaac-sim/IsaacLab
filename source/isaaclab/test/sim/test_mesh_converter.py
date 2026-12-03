@@ -14,7 +14,7 @@ import shutil
 import tempfile
 
 import pytest
-from isaaclab_isaacsim.sim.schemas import PhysxConvexHullCfg
+from isaaclab_ov.sim.schemas import PhysxConvexHullCfg
 
 from pxr import Usd, UsdGeom, UsdPhysics
 

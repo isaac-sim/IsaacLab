@@ -19,7 +19,7 @@ import warp as wp
 from flaky import flaky
 from isaaclab_isaacsim.sensors.contact_sensor import contact_sensor as contact_sensor_module
 from isaaclab_isaacsim.sensors.contact_sensor.contact_sensor import ContactSensor as PhysxContactSensor
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 from omni.physics.tensors.api import RigidContactView
 from pxr import Gf, UsdGeom, UsdPhysics

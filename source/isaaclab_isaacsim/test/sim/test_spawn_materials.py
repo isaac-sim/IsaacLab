@@ -8,7 +8,7 @@ from isaaclab.test.utils import launch_test_simulation
 launch_test_simulation()
 
 import pytest
-from isaaclab_isaacsim.sim.spawners.materials.physics_materials_cfg import (
+from isaaclab_ov.sim.spawners.materials.physics_materials_cfg import (
     PhysxDeformableBodyMaterialCfg,
     PhysxSurfaceDeformableBodyMaterialCfg,
 )

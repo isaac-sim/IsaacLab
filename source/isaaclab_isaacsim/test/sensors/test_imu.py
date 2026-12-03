@@ -12,8 +12,8 @@ import pathlib
 import pytest
 import torch
 from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg
 from isaaclab_newton.sim.schemas import NewtonArticulationCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg
 
 import isaaclab.sim as sim_utils
 import isaaclab.utils.math as math_utils

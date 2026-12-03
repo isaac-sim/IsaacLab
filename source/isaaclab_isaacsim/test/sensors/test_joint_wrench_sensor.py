@@ -21,7 +21,7 @@ from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_isaacsim.sensors.joint_wrench import joint_wrench_sensor as joint_wrench_module
 from isaaclab_isaacsim.sensors.joint_wrench.joint_wrench_sensor import JointWrenchSensor as PhysxJointWrenchSensor
 from isaaclab_isaacsim.sensors.joint_wrench.joint_wrench_sensor_data import JointWrenchSensorData
-from isaaclab_isaacsim.sim.schemas import PhysxJointCfg
+from isaaclab_ov.sim.schemas import PhysxJointCfg
 from joint_wrench_contract import (  # noqa: F401
     assert_sensors_reject_partial_environment_coverage,
     test_joint_wrench_body_ordering,

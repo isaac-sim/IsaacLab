@@ -17,7 +17,7 @@ import warp as wp
 from isaaclab_isaacsim.sensors.frame_transformer import frame_transformer as frame_transformer_module
 from isaaclab_isaacsim.sensors.frame_transformer.frame_transformer import FrameTransformer
 from isaaclab_isaacsim.sensors.frame_transformer.frame_transformer_data import FrameTransformerData
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 from pxr import PhysxSchema, UsdGeom, UsdPhysics
 

@@ -15,7 +15,7 @@ import pytest
 import torch
 import warp as wp
 from isaaclab_isaacsim.cloner import PhysxReplicateContext, physx_replicate
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 from pxr import Sdf
 
