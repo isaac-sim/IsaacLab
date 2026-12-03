@@ -674,7 +674,7 @@ def _under(conditions: Sequence[str], *lines: str) -> list[str]:
 
 
 _PROGRESS_TYPES = {
-    **dict.fromkeys(("done", "holding", "active", "entered", "spent", "restarted"), wp.bool),
+    **dict.fromkeys(("done", "holding", "active", "entered", "spent", "restarted", "occurred"), wp.bool),
     "score": wp.float32,
 }
 """Element types of the progress fields other than the ``int32`` ones."""
@@ -704,7 +704,7 @@ def _update_progress(code: Fusion, trees: tuple[TaskTree, ...]) -> None:
         for node in reversed(tree.nodes):
             if node.path in tree.completes:
                 lines += _node_progress(code, tree, node, length)
-        names = ("done", "holding", "score", "done_at", "streak", "stage", "count", "spent", "restarted")
+        names = ("done", "holding", "score", "done_at", "streak", "stage", "count", "spent", "restarted", "occurred")
         if lines:
             code.world(*_under(_in_tree(trees, tree), *lines), writes=_tree_writes(tree, names))
 
@@ -816,7 +816,8 @@ def _repeat(code: Fusion, tree: TaskTree, node: TaskNode, length: str) -> list[s
     for child in tree.descendants(node):
         restart += _restart_lines(code, child)
     return [
-        f"if {field('active')} and complete and not {spent}:",
+        f"{field('occurred')} = {field('active')} and complete and not {spent}",
+        f"if {field('occurred')}:",
         f"    {spent} = True",
         f"    {field('count')} = {field('count')} + 1",
         f"    if not {done}:",
