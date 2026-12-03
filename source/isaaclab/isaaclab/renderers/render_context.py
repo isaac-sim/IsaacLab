@@ -19,7 +19,7 @@ import warp as wp
 from .. import cloner
 from ..sensors.camera.camera_data import CameraData
 from ..utils.string import string_to_callable
-from .base_renderer import BaseRenderer, VisualMaterialBatch
+from .base_renderer import BaseRenderer, VisualMaterialBatch, _call_render_with_dt
 from .renderer_cfg import RendererCfg
 
 logger = logging.getLogger(__name__)
@@ -390,7 +390,12 @@ class RenderContext:
             groups.setdefault(id(renderer), (renderer, []))[1].append((render_data, camera_data))
 
         for renderer, cameras in groups.values():
-            renderer.render_batch([render_data for render_data, _ in cameras], dt=self.get_render_dt(renderer))
+            _call_render_with_dt(
+                renderer.render_batch,
+                [render_data for render_data, _ in cameras],
+                self.get_render_dt(renderer),
+                keyword=True,
+            )
             for render_data, camera_data in cameras:
                 renderer.read_output(render_data, camera_data)
 

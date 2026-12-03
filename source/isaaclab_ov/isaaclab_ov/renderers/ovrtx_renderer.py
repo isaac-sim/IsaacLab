@@ -30,6 +30,7 @@ import math
 import os
 import sys
 import tempfile
+import warnings
 import weakref
 from builtins import ExceptionGroup
 from collections import deque
@@ -135,7 +136,6 @@ except PackageNotFoundError:
     # Documentation mocks the native runtime without installing its distribution.
     OVRTX_VERSION = None
 
-_RENDER_DELTA_TIME = 1.0 / 60.0
 _FAILED_FRAME_TEXT = "failed to produce a frame"
 _FAILED_FRAME_NOTE = (
     "One cause of a failed frame is a camera sensor with too many environments."
@@ -326,15 +326,17 @@ def _resolve_env_light_partitions(
 class OVRTXBackend:
     """Own one native renderer, independently of its camera products and optional OVStage."""
 
-    def __init__(self, cfg: OVRTXBackendCfg):
+    def __init__(self, cfg: OVRTXBackendCfg, *, initial_time: float = 0.0):
         self.cfg = cfg
         self.attached = False
         self.render_products: set[str] = set()
         # Accepted submission time [s] is shared by every renderer on this engine. Start at the context's
         # current time so a newly created engine does not simulate time from before its creation.
-        self.step_time = SimulationContext.instance().render_context.time
+        self.step_time = initial_time
         # Lidars of every renderer on this engine, and their renderers. Every timed step scans all of them.
         self.lidars: dict[OVRTXLidarRenderData, OVRTXRenderer] = {}
+        # One destination can be reused by different products on this shared engine.
+        self.lidar_output_revisions = weakref.WeakKeyDictionary()
         # Camera sensors of every renderer on this engine without a rendered frame, and their renderers.
         self.unrendered: dict[OVRTXCameraRenderData, OVRTXRenderer] = {}
         # Resolve the wheel's native dependency here, including callers without a viewer.
@@ -554,8 +556,19 @@ class OVRTXCameraRenderData:
 class OVRTXLidarRenderData:
     """Native resources and latest scan of one tiled lidar."""
 
-    def __init__(self, scope: str, lidar_paths: list[str], scan: LidarData):
+    def __init__(
+        self,
+        scope: str,
+        lidar_paths: list[str],
+        scan: LidarData,
+        sample_dt: float = 0.0,
+        scan_period: float = 0.0,
+        instant_lidar: bool = False,
+    ):
         self.lidar_paths = lidar_paths
+        self.sample_dt = sample_dt
+        self.scan_period = scan_period
+        self.instant_lidar = instant_lidar
         self.render_product_path = f"/{scope}/RenderProduct"
         self.point_cloud_path = f"/{scope}/Vars/PointCloud"
         self.xform_binding: AttributeBinding[wp.array] | ovstage.Query | None = None
@@ -563,6 +576,7 @@ class OVRTXLidarRenderData:
         self.pose_writes = _AsyncWriteBuffers[wp.array]()
         self.scan = scan
         """Latest scan. Any sensor's read can step the engine, so the scan waits here until this lidar is read."""
+        self.scan_revision = 0
         self.prepare: Callable[[], None] | None = None
         """Writes the lidar's current pose before a timed step. Cleared when the render product is released."""
 
@@ -631,6 +645,11 @@ class OVRTXRenderer(BaseRenderer):
         self._geometry_points_binding: AttributeBinding[list[wp.array]] | ovstage.Query | None = None
         self._bindings = contextlib.ExitStack()
         self._env_paths: Sequence[str] = ()
+
+    @property
+    def render_time(self) -> float | None:
+        """Simulated time [s] reached by accepted submissions on the shared engine."""
+        return None if self.backend is None else self.backend.step_time
 
     @property
     def visual_material_writer(self):
@@ -871,7 +890,15 @@ class OVRTXRenderer(BaseRenderer):
             )
 
         scope = f"RenderLidar_{self.scene.next_camera_id}"
-        render_data = OVRTXLidarRenderData(scope, lidar_paths, LidarData(num_envs, cfg.num_rays(), self._device))
+        sample_dt = float(cfg.update_period) or self._sim.get_physics_dt()
+        render_data = OVRTXLidarRenderData(
+            scope,
+            lidar_paths,
+            LidarData(num_envs, cfg.num_rays(), self._device),
+            sample_dt,
+            cfg.frame_rate[1] / cfg.frame_rate[0],
+            cfg.instant_lidar,
+        )
         product_path = render_data.render_product_path
 
         usd = build_lidar_render_product_as_string(
@@ -996,12 +1023,14 @@ class OVRTXRenderer(BaseRenderer):
         finally:
             mapping.unmap(stream=stream)
 
-    def render_lidar(self, render_data: OVRTXLidarRenderData, lidar_data: LidarData, dt: float = 0.0) -> None:
+    def render_lidar(self, render_data: OVRTXLidarRenderData, lidar_data: LidarData, dt: float | None = None) -> None:
         """Publish the latest scan of one lidar, after stepping the engine if simulated time advanced since its step.
 
         The engine has one clock, so each timed step scans every lidar on it and renders every camera product. A
         camera or another lidar may have stepped the engine first; this lidar's scan then waits in its render data.
         ``dt`` is the remaining simulated interval supplied by the render context. Zero only copies the cached scan.
+        Omitting it is deprecated: until the next major release it uses the configured sampling interval, or the
+        physics step when that interval is zero.
         """
         if not self._initialized_scene:
             raise RuntimeError("Scene not initialized. Call initialize() first.")
@@ -1012,62 +1041,75 @@ class OVRTXRenderer(BaseRenderer):
         if render_data not in lidars:
             raise RuntimeError(f"OvRTX lidar product {render_data.render_product_path!r} is not registered.")
 
+        if dt is None:
+            warnings.warn(
+                "Omitting dt from render_lidar is deprecated and will be removed in the next major release."
+                " Pass the elapsed simulation interval explicitly.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            dt = render_data.sample_dt
         if dt != 0.0:
             self._render_with_retry((), dt)
-        wp.copy(lidar_data.points.warp, render_data.scan.points.warp)
-        wp.copy(lidar_data.intensity.warp, render_data.scan.intensity.warp)
-        wp.copy(lidar_data.valid.warp, render_data.scan.valid.warp)
-        wp.copy(lidar_data.scan_end_time.warp, render_data.scan.scan_end_time.warp)
+        delivered = self.backend.lidar_output_revisions.get(lidar_data)
+        if delivered is None or delivered[0]() is not render_data or delivered[1] != render_data.scan_revision:
+            wp.copy(lidar_data.points.warp, render_data.scan.points.warp)
+            wp.copy(lidar_data.intensity.warp, render_data.scan.intensity.warp)
+            wp.copy(lidar_data.valid.warp, render_data.scan.valid.warp)
+            wp.copy(lidar_data.scan_end_time.warp, render_data.scan.scan_end_time.warp)
+            self.backend.lidar_output_revisions[lidar_data] = (weakref.ref(render_data), render_data.scan_revision)
 
     def _publish_lidar_output(
         self, render_data: OVRTXLidarRenderData, products: RenderProductSetOutputs, lidar_data: LidarData
-    ) -> None:
-        """Copy the newest complete lidar scan into ``lidar_data``.
+    ) -> bool:
+        """Copy the newest complete lidar scan into ``lidar_data``, returning whether a scan was copied.
 
         A step can return several frames when the render steps across multiple lidar frame boundaries.
         When the product has no frames, the previous returns in ``lidar_data`` stay in place.
 
-        OVRTX 1.0 and newer do not return incomplete lidar scans, so the newest frame is copied directly and a
-        map failure propagates. Pre-1.0 ovrtx can return one incomplete scan, so the first ``Failed to map
-        output`` among the two newest frames is skipped and the older frame is tried. A second failure is raised:
-        the older frame is the one expected to be complete, and swallowing it would hide a real publish error.
-        When the only candidate frame is incomplete, the previous returns in ``lidar_data`` stay in place.
+        OvRTX 1.0 and newer only return completed scans. Pre-1.0 may return one incomplete
+        frame alongside the latest completed scan. Skip an unpublished newest frame in that case,
+        and surface readback errors from completed frames.
         """
-        # The frame array does not promise an order.
         frames = products[render_data.render_product_path].frames
+        complete_only = bool(OVRTX_VERSION and OVRTX_VERSION.major >= 1)
+        if complete_only:
+            candidates = [max(frames, key=lambda frame: frame.end_time)] if frames else []
+        else:
+            candidates = sorted(frames, key=lambda frame: frame.end_time, reverse=True)[:2]
 
-        # ovrtx 1.0 and above will not return incomplete lidar scans.
-        if OVRTX_VERSION and OVRTX_VERSION.major >= 1:
-            if frames:
-                frame = max(frames, key=lambda frame: frame.end_time)
-                self._copy_mapped_lidar_point_cloud(
-                    frame.render_vars[render_data.point_cloud_path], lidar_data, Device.CUDA
-                )
+        for index, frame in enumerate(candidates):
+            if self._copy_lidar_frame(render_data, frame, lidar_data, complete_only, skip_incomplete=index == 0):
                 lidar_data.scan_end_time.warp.fill_(frame.end_time)
+                return True
+        return False
 
-            return
+    @staticmethod
+    def _lidar_frame_is_complete(render_data, frame) -> bool:
+        """A legacy accumulated frame is complete only when it spans a full scan period."""
+        start_time = getattr(frame, "start_time", None)
+        return render_data.instant_lidar or (
+            render_data.scan_period > 0.0
+            and start_time is not None
+            and frame.end_time - start_time >= render_data.scan_period - 1e-9
+        )
 
-        # Pre-1.0 needs the two newest frames to allow one incomplete scan, so sort once. Pre-1.0 ovrtx can pair
-        # the in-progress frame with the previous complete frame, so the first "Failed to map output" skips to
-        # the older frame. A second one is a failure of the frame that should have been complete, and must
-        # propagate.
-        frames = sorted(frames, key=lambda frame: frame.end_time, reverse=True)
-        found_unpublished_output = False
-
-        for frame in frames[:2]:
-            try:
-                self._copy_mapped_lidar_point_cloud(
-                    frame.render_vars[render_data.point_cloud_path], lidar_data, Device.CUDA
-                )
-
-                lidar_data.scan_end_time.warp.fill_(frame.end_time)
-                break
-            except Exception as exc:
-                if not found_unpublished_output and "Failed to map output" in str(exc):
-                    found_unpublished_output = True
-                    continue
-
+    def _copy_lidar_frame(self, render_data, frame, lidar_data, complete_only: bool, *, skip_incomplete: bool) -> bool:
+        """Retry a recoverable CUDA mapping error on CPU only when the frame is known complete."""
+        point_cloud = frame.render_vars[render_data.point_cloud_path]
+        try:
+            self._copy_mapped_lidar_point_cloud(point_cloud, lidar_data, Device.CUDA)
+        except Exception as exc:
+            message = str(exc).lower()
+            if not any(marker in message for marker in ("failed to map", "unpublish", "point cloud was empty")):
                 raise
+            if not complete_only and not self._lidar_frame_is_complete(render_data, frame):
+                if skip_incomplete and "failed to map" in message:
+                    return False
+                raise
+            logger.info("Retrying a completed OvRTX lidar frame on the CPU: %s", exc)
+            self._copy_mapped_lidar_point_cloud(point_cloud, lidar_data, Device.CPU)
+        return True
 
     def _copy_mapped_lidar_point_cloud(
         self, point_cloud: RenderVarOutput, lidar_data: LidarData, device: Device
@@ -1888,7 +1930,7 @@ class OVRTXRenderer(BaseRenderer):
                 for operation in operations:
                     operation.wait()
 
-    def render(self, render_data: OVRTXCameraRenderData, dt: float = 0.0) -> None:
+    def render(self, render_data: OVRTXCameraRenderData, dt: float | None = None) -> None:
         """Submit one camera capture; :meth:`read_output` publishes the available image."""
         self.render_batch((render_data,), dt)
 
@@ -1898,7 +1940,7 @@ class OVRTXRenderer(BaseRenderer):
             self.meshes[name] = OVRTXMesh(self, f"/IsaacLabMeshes/{name.lstrip('/')}")
         self.meshes[name].update(*args, **kwargs)
 
-    def render_batch(self, render_data: Sequence[OVRTXCameraRenderData], dt: float = 0.0) -> None:
+    def render_batch(self, render_data: Sequence[OVRTXCameraRenderData], dt: float | None = None) -> None:
         """Render all requested camera products in one native submission.
 
         Every registered render product is submitted, not just the requested ones: OVRTX
@@ -1911,7 +1953,8 @@ class OVRTXRenderer(BaseRenderer):
         Args:
             render_data: Cameras whose poses and output buffers have been prepared. An empty
                 sequence performs no work.
-            dt: Simulated seconds to advance once for this shared engine.
+            dt: Simulated seconds to advance once for this shared engine. Omitting it is deprecated and uses the
+                simulation rendering interval until the next major release; pass zero to retain the current time.
 
         Raises:
             RuntimeError: If the scene is uninitialized, if a requested product returns no frame, or if the
@@ -1931,6 +1974,14 @@ class OVRTXRenderer(BaseRenderer):
             ) from failed.first_frame_error
         if self.backend.renderer is None or not self._camera_render_data:
             return
+        if dt is None:
+            warnings.warn(
+                "Omitting dt from OVRTX camera captures is deprecated and will be removed in the next major release."
+                " Pass the elapsed simulation interval explicitly.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            dt = self._sim.get_rendering_dt()
         self._render_with_retry(render_data, dt)
 
     def _render_with_retry(self, render_data: Sequence[OVRTXCameraRenderData], dt: float) -> None:
@@ -2149,18 +2200,14 @@ class OVRTXRenderer(BaseRenderer):
         self.backend.step_time += dt
         return operation
 
-    @property
-    def render_time(self) -> float | None:
-        """Simulated time [s] reached by accepted submissions on the shared engine."""
-        return None if self.backend is None else self.backend.step_time
-
     @staticmethod
     def _keep_lidar_scans(
         products: RenderProductSetOutputs, lidars: Sequence[tuple[OVRTXLidarRenderData, OVRTXRenderer]]
     ) -> None:
         """Copy each lidar's scan into its render data before the next step replaces the native output."""
         for data, renderer in lidars:
-            renderer._publish_lidar_output(data, products, data.scan)
+            if renderer._publish_lidar_output(data, products, data.scan):
+                data.scan_revision += 1
 
     def cleanup(self, render_data: OVRTXCameraRenderData | None) -> None:
         """Release the render data's buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.cleanup`.

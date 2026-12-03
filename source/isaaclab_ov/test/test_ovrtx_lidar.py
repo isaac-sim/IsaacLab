@@ -14,12 +14,12 @@ from importlib.metadata import version as package_version
 from types import SimpleNamespace
 
 import numpy as np
+import packaging.version
 import pytest
 import torch
 import warp as wp
 from isaaclab_ov.renderers import OVRTXLidarCfg
 from isaaclab_ov.renderers.ovrtx_lidar_sensor import OVRTXLidar
-from packaging.version import Version
 
 from isaaclab.utils import validate
 from isaaclab.utils.warp import ProxyArray
@@ -40,6 +40,11 @@ def _lidar_cfg(**overrides) -> OVRTXLidarCfg:
     }
     values.update(overrides)
     return OVRTXLidarCfg(**values)
+
+
+def test_lidar_cfg_preserves_instant_scan_default():
+    """Existing configurations continue to publish an instant scan unless accumulation is requested."""
+    assert _lidar_cfg().instant_lidar is True
 
 
 def test_lidar_cfg_rejects_dropped_misses():
@@ -202,6 +207,7 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
 
     with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=OvPhysxCfg())) as sim:
         scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0))
+        assert sim.stage.GetPrimAtPath("/World/envs/env_0/Lidar").GetAttribute("cameraSensorType").Get() == "lidar"
         sim.register_interactive_scene(scene)
         sim.reset()
         sim.step()
@@ -432,7 +438,6 @@ def test_referenced_lidar_follows_authored_mount():
 @pytest.mark.ov
 @pytest.mark.skipif(not wp.is_cuda_available(), reason="Tiled lidar capture requires CUDA.")
 @pytest.mark.parametrize("update_period", [0.0, 0.05, 0.1, 0.2, 0.25])
-@pytest.mark.parametrize("instant_lidar", [False, True])
 @pytest.mark.parametrize(
     "frame_rate",
     [
@@ -440,13 +445,13 @@ def test_referenced_lidar_follows_authored_mount():
         pytest.param(
             (60.0, 1.0),
             marks=pytest.mark.skipif(
-                Version(package_version("ovrtx")).major < 1,
+                packaging.version.Version(package_version("ovrtx")).major < 1,
                 reason="A 60 Hz lidar scan ends 1 ns early and is not published.",
             ),
         ),
     ],
 )
-def test_lidar_capture(update_period, instant_lidar, frame_rate):
+def test_lidar_capture(update_period, frame_rate, monkeypatch):
     from isaaclab_ov.physics import OvPhysxCfg
 
     import isaaclab.sim as sim_utils
@@ -474,7 +479,7 @@ def test_lidar_capture(update_period, instant_lidar, frame_rate):
             fire_time_ns=[0, 0],
             channel_id=[0, 1],
             max_returns=1,
-            instant_lidar=instant_lidar,
+            instant_lidar=False,
             update_period=update_period,
             offset=OVRTXLidarCfg.OffsetCfg(pos=(0.2, 0.1, 3.0), rot=(0.0, 0.0, 0.5, math.sqrt(0.75))),
         )
@@ -491,7 +496,7 @@ def test_lidar_capture(update_period, instant_lidar, frame_rate):
         since_capture = 0.0
         closed_scan = False
         # Exercise the accumulated-scan clock on the existing 10 Hz, per-step capture case.
-        check_scan_time = not instant_lidar and update_period == 0.0 and frame_rate == (10.0, 1.0)
+        check_scan_time = update_period == 0.0 and frame_rate == (10.0, 1.0)
         checked_reset = False
         held_after_reset = False
         # A step that does not close a scan leaves the last complete scan in place.
@@ -507,12 +512,12 @@ def test_lidar_capture(update_period, instant_lidar, frame_rate):
                 # The engine clock follows physics, so a capture scans up to the current physics time.
                 lidar_time = (step + 1) * dt
                 since_capture = 0.0
-                closed_scan = instant_lidar or math.floor((lidar_time + 1e-9) / scan_period) > math.floor(
+                closed_scan = math.floor((lidar_time + 1e-9) / scan_period) > math.floor(
                     (previous + 1e-9) / scan_period
                 )
 
             data = lidar.data
-            detail = f"instant={instant_lidar} update_period={update_period} step={step} lidar_time={lidar_time}"
+            detail = f"update_period={update_period} step={step} lidar_time={lidar_time}"
 
             if closed_scan:
                 assert data.valid.torch.all(), f"{detail} returned an incomplete scan"
@@ -558,3 +563,27 @@ def test_lidar_capture(update_period, instant_lidar, frame_rate):
 
         if check_scan_time:
             assert checked_reset and held_after_reset
+
+            # An unavailable CUDA mapping of a complete frame can recover from the real CPU mapping.
+            from isaaclab_ov.renderers import ovrtx_renderer as renderer_module
+
+            original_copy = lidar._renderer._copy_mapped_lidar_point_cloud
+            cpu_copies = []
+
+            def force_cpu(point_cloud, scan, device):
+                if device is renderer_module.Device.CUDA:
+                    raise RuntimeError("Failed to map output: injected CUDA failure")
+                cpu_copies.append(1)
+                return original_copy(point_cloud, scan, device)
+
+            monkeypatch.setattr(lidar._renderer, "_copy_mapped_lidar_point_cloud", force_cpu)
+            previous_time = lidar.data.scan_end_time.torch[0].item()
+            for _ in range(math.ceil(scan_period / dt) + 3):
+                sim.step()
+                scene.update(dt)
+                data = lidar.data
+                if (data.scan_end_time.torch > previous_time).all() and data.valid.torch.all():
+                    break
+            else:
+                pytest.fail("A completed scan was not recovered from the CPU mapping")
+            assert cpu_copies

@@ -36,15 +36,10 @@ class OVRTXLidarCfg(LidarCfg):
     renderer_cfg: OVRTXRendererCfg = OVRTXRendererCfg(motion_bvh="auto")
 
     frame_rate: tuple[float, float] = (10.0, 1.0)
-    """USD ``omni:sensor:frameRate`` rational ``(numerator, denominator)``, in hertz. Defaults to ``(10.0, 1.0)``.
+    """Scan rate in hertz as ``(numerator, denominator)``; defaults to ``(10.0, 1.0)``.
 
-    ``numerator / denominator`` is the number of scans per second. ``(10.0, 1.0)`` is 10 Hz, so one scan lasts 0.1 s.
-
-    With ``instant_lidar`` left false, rays are spread across that scan duration. The sensor simulation step that
-    closes the scan publishes that complete cloud. A step that closes no scan leaves the previous cloud in place.
-    A shorter simulation step simulates the lidar scan at a finer time resolution, while a new complete scan is still
-    published only as often as ``frame_rate``. A longer simulation step may span more than one scan, and the newest
-    complete scan is the one published.
+    With ``instant_lidar=False``, rays are spread over one scan period. The newest completed scan is
+    published when a step crosses its end; otherwise the preceding scan is retained.
     """
 
     scan_type: Literal["rotary", "solidState"] = "rotary"
@@ -98,10 +93,10 @@ class OVRTXLidarCfg(LidarCfg):
     elements_coords_type: Literal["CARTESIAN", "SPHERICAL"] = "CARTESIAN"
     """Native coordinate encoding. Both modes publish Cartesian XYZ positions in meters. Defaults to ``CARTESIAN``."""
 
-    instant_lidar: bool = False
-    """Whether one render step publishes a complete scan. Defaults to False.
+    instant_lidar: bool = True
+    """Whether one render step publishes a complete scan. Defaults to True.
 
-    If true, all rays are emitted at the frame timestamp.
+    If true, all rays are emitted at the frame timestamp. Set false for a time-resolved scan.
     """
 
     include_invalid_points: bool = True

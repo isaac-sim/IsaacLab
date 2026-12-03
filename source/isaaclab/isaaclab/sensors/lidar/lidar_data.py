@@ -33,10 +33,10 @@ class LidarData:
 
     @property
     def scan_end_time(self) -> ProxyArray:
-        """End of the published scan in renderer simulation seconds, one value per environment.
+        """End of the published scan in renderer simulation time [s].
 
-        A value of -1 indicates no timestamped scan is available. A complete scan has an end time
-        even if all rays missed. The end time stays unchanged while the previous scan is reused.
+        Shape ``(num_envs,)``, dtype ``wp.float64``. A value of -1 indicates no timestamped scan is available.
+        A complete scan has an end time even if all rays missed. Reusing the scan preserves its end time.
         """
         return self._scan_end_time
 

@@ -279,6 +279,48 @@ def test_default_render_batch_preserves_single_camera_render_contract():
     assert renderer.render.call_args_list == [call(render_data[0], 0.1), call(render_data[1], 0.0)]
 
 
+def test_legacy_renderer_overrides_remain_callable():
+    """Old camera and batch overrides still render while callers receive a migration warning."""
+
+    class LegacyRenderer:
+        render_time = None
+        update_transforms = Mock()
+        update_geometries = Mock()
+        read_output = Mock()
+
+        def __init__(self):
+            self.calls = []
+
+        def render_batch(self, data):
+            self.calls.append(data)
+
+    renderer = LegacyRenderer()
+    context = RenderContext([(RendererCfg(), renderer)], lambda: 0.1)
+    data = object()
+    with pytest.warns(DeprecationWarning, match="without a dt parameter"):
+        context.render_into_camera(renderer, data, CameraData(), physics_step_count=1)
+    assert renderer.calls == [[data]]
+
+    class LegacySingle:
+        def __init__(self):
+            self.calls = []
+
+        def render(self, data):
+            self.calls.append(data)
+
+    single = LegacySingle()
+    with pytest.warns(DeprecationWarning, match="without a dt parameter"):
+        BaseRenderer.render_batch(single, (data,), dt=0.1)
+    assert single.calls == [data]
+
+    class BrokenRenderer(LegacySingle):
+        def render(self, data, dt=0.0):
+            raise TypeError("failure inside renderer")
+
+    with pytest.raises(TypeError, match="failure inside renderer"):
+        BaseRenderer.render_batch(BrokenRenderer(), (data,), dt=0.1)
+
+
 def test_render_into_cameras_groups_renderers_and_reads_each_output(sim):
     first = sim.get_or_create_backend(RendererCfg(class_type=_renderer))
     second = sim.get_or_create_backend(RendererCfg(class_type=_renderer, renderer_type="second"))

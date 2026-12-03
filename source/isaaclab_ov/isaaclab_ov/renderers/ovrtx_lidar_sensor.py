@@ -109,6 +109,7 @@ def spawn_lidar(prim_path: str, cfg: OVRTXLidarCfg) -> Usd.Prim:
     xform.AddScaleOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(1.0, 1.0, 1.0))
 
     prim.CreateAttribute("omni:sensor:modelName", Sdf.ValueTypeNames.String).Set("LidarWpm")
+    prim.CreateAttribute("cameraSensorType", Sdf.ValueTypeNames.Token).Set("lidar")
     prim.CreateAttribute("visibility", Sdf.ValueTypeNames.Token).Set("invisible")
     prim.CreateAttribute("omni:sensor:frameRate", Sdf.ValueTypeNames.Double2).Set(Gf.Vec2d(*cfg.frame_rate))
 
@@ -251,6 +252,8 @@ class OVRTXLidar(SensorBase):
                 inputs=[reset_mask, data.points.warp, data.intensity.warp, data.valid.warp, data.scan_end_time.warp],
                 device=self._device,
             )
+        if self._render_data is not None:
+            self._render_data.scan_revision += 1
 
     def _initialize_impl(self):
         """Allocate the return buffers and register the tiled lidar product."""
