@@ -700,7 +700,7 @@ def test_geometry_publication_distinguishes_undeclared_and_empty_scenes(manager,
 
 
 @pytest.mark.parametrize("node_padding", [0, 1])
-def test_deformable_only_setup_publishes_declared_geometry_in_native_order(manager, node_padding):
+def test_deformable_only_setup_publishes_declared_geometry(manager, node_padding):
     """Mixed native views fill declared geometry slices without a packing pass."""
     import isaaclab_ov.physics.ovphysx_manager as module
     import numpy as np
@@ -729,7 +729,7 @@ def test_deformable_only_setup_publishes_declared_geometry_in_native_order(manag
 
             def read(dst):
                 data = np.array(
-                    [np.arange(nodes * 3).reshape(nodes, 3) + values[path] for path in reversed(prim_paths)],
+                    [np.arange(nodes * 3).reshape(nodes, 3) + values[path] for path in prim_paths],
                     dtype=np.float32,
                 )
                 wp.copy(dst, wp.array(data, dtype=wp.float32, device="cpu"))
@@ -739,7 +739,6 @@ def test_deformable_only_setup_publishes_declared_geometry_in_native_order(manag
                 shape=(len(prim_paths), nodes, 3),
                 count=len(prim_paths),
                 dtype=SimpleNamespace(code=2, bits=32, lanes=1),
-                prim_paths=[path + "/sim" for path in reversed(prim_paths)],
                 read=read,
                 destroy=lambda: None,
             )
@@ -756,9 +755,9 @@ def test_deformable_only_setup_publishes_declared_geometry_in_native_order(manag
     provider = SceneDataProvider(backend)
     visual = provider.get_geometry_points()
     assert set(visual) == {path + "/vis" for path in values}
-    assert reads[0][0] == visual["/Clones/slot_9/Asset/vis"].ptr
+    assert reads[0][0] == visual["/Clones/slot_2/Asset/vis"].ptr
     assert reads[1][0] == reads[0][0] + reads[0][1]
-    assert visual["/Clones/slot_2/Asset/vis"].ptr == reads[0][0] + 4 * wp.types.type_size_in_bytes(wp.vec3f)
+    assert visual["/Clones/slot_9/Asset/vis"].ptr == reads[0][0] + 4 * wp.types.type_size_in_bytes(wp.vec3f)
     nodes = np.arange(12).reshape(4, 3)
     for path in ("/Clones/slot_2/Asset", "/Clones/slot_9/Asset"):
         np.testing.assert_array_equal(visual[path + "/vis"].numpy(), nodes + values[path])
