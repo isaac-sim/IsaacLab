@@ -36,7 +36,7 @@ def _register(callback) -> None:
 
 
 @pytest.mark.parametrize("fails", [False, True])
-def test_runs_task_owned_callback_with_workflow_arguments(monkeypatch, fails):
+def test_runs_task_owned_callback_with_workflow_arguments(fails):
     observed_argv = None
 
     def callback():
@@ -47,7 +47,6 @@ def test_runs_task_owned_callback_with_workflow_arguments(monkeypatch, fails):
         return ["agent.seed=3"]
 
     _register(callback)
-    monkeypatch.setattr(task_registration, "load_external_tasks", mock.Mock())
     original_argv = sys.argv
 
     argv = ["--task", _TASK_NAME, "--num_envs", "2"]
@@ -64,9 +63,6 @@ def test_explicit_callback_takes_priority(monkeypatch):
     task_callback = mock.Mock()
     explicit_callback = mock.Mock(return_value=[])
     _register(task_callback)
-    monkeypatch.setattr(
-        task_registration, "load_external_tasks", mock.Mock(side_effect=RuntimeError("unrelated broken plugin"))
-    )
     resolve_callback = mock.Mock(return_value=explicit_callback)
     monkeypatch.setattr(task_registration, "string_to_callable", resolve_callback)
 
@@ -85,15 +81,12 @@ def test_explicit_callback_takes_priority(monkeypatch):
     task_callback.assert_not_called()
 
 
-def test_no_registered_callback_is_a_noop(monkeypatch):
-    monkeypatch.setattr(task_registration, "load_external_tasks", mock.Mock())
-
+def test_no_registered_callback_is_a_noop():
     assert task_registration.run_task_registration_callback(["--task", "missing-task"]) is None
 
 
-def test_rejects_malformed_task_callback(monkeypatch):
+def test_rejects_malformed_task_callback():
     _register(3)
-    monkeypatch.setattr(task_registration, "load_external_tasks", mock.Mock())
 
     with pytest.raises(AssertionError, match="must be a callable or dotted import path"):
         task_registration.run_task_registration_callback(["--task", _TASK_NAME])

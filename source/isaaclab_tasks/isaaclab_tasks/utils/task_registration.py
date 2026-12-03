@@ -12,7 +12,6 @@ import sys
 
 import gymnasium as gym
 
-from isaaclab.cli import load_external_tasks
 from isaaclab.utils.string import string_to_callable
 
 TASK_REGISTRATION_CALLBACK_KEY = "task_registration_callback"
@@ -22,9 +21,11 @@ TASK_REGISTRATION_CALLBACK_KEY = "task_registration_callback"
 def run_task_registration_callback(argv: list[str]) -> list[str] | None:
     """Run the explicit or task-owned registration callback selected by command-line arguments.
 
-    Call before preset parsing or task configuration lookup. The callback sees the complete
-    workflow arguments in ``sys.argv``. Parse its returned arguments with the workflow parser
-    before handing them to Hydra. An explicit ``--external_callback`` takes precedence.
+    Call after loading external task plugins and before preset parsing or task configuration lookup.
+    The caller owns plugin discovery through :func:`isaaclab.cli.load_external_tasks`.
+    The callback sees the complete workflow arguments in ``sys.argv``. Parse its returned arguments
+    with the workflow parser before handing them to Hydra. An explicit ``--external_callback``
+    takes precedence.
 
     Args:
         argv: Command-line arguments excluding the executable name.
@@ -39,7 +40,6 @@ def run_task_registration_callback(argv: list[str]) -> list[str] | None:
 
     callback = args.external_callback
     if callback is None:
-        load_external_tasks()
         if args.task is None:
             return None
         try:

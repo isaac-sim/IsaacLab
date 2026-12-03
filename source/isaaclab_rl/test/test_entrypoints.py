@@ -978,7 +978,6 @@ def test_rsl_task_registration_preserves_remaining_overrides(monkeypatch, mode) 
         gym.register(id=task_name, entry_point="dummy:Env", kwargs={"rsl_rl_cfg_entry_point": "dummy:AgentCfg"})
         return selections
 
-    monkeypatch.setattr(task_registration, "load_external_tasks", mock.Mock())
     monkeypatch.setattr(sys, "argv", ["caller.py"])
     gym.register(
         id=task_name,
