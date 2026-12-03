@@ -190,7 +190,7 @@ jobs:
           (startsWith(github.ref, 'refs/heads/release/') ||
            startsWith(github.base_ref, 'release/'))
         run: >-
-          uv run --no-project --with packaging python tools/wheel_builder/validate_pypi_metadata.py
+          python3 tools/wheel_builder/validate_pypi_metadata.py
           tools/wheel_builder/build/dist/isaaclab-*.whl
 
       - name: Upload wheel artifact
