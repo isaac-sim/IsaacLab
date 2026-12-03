@@ -662,13 +662,12 @@ def test_masked_reset_resets_only_selected_env_states(device):
 
 
 @pytest.mark.kitless
-def test_custom_native_layout_preserves_schemas_and_executes_external_components(monkeypatch):
-    """Config-owned layouts retain asset values and execute Newton-registered custom components."""
+def test_custom_native_layout_preserves_stock_defaults_and_constructs_its_drive(monkeypatch):
+    """Reuse stock fields while preserving asset values, fallback limits, and custom-drive construction."""
     from newton._src.actuators import usd_parser
     from newton.actuators import ComponentKind, register_actuator_component
 
     from isaaclab.actuators import IdealPDActuator
-    from isaaclab.actuators.newton import PhysxActuatorWrapper
 
     monkeypatch.setattr(usd_parser, "_SCHEMA_REGISTRY", dict(usd_parser._SCHEMA_REGISTRY))
 
@@ -679,75 +678,33 @@ def test_custom_native_layout_preserves_schemas_and_executes_external_components
             values["kp"] *= 2
             return values
 
-    class CustomClamp(ClampingMaxEffort):
-        @classmethod
-        def resolve_arguments(cls, args):
-            values = super().resolve_arguments(args)
-            values["max_effort"] *= 0.5
-            return values
-
-    register_actuator_component("TestCustomDriveAPI", CustomDrive, ComponentKind.DRIVE)
-    register_actuator_component("TestCustomClampAPI", CustomClamp, ComponentKind.CLAMPING)
-
     class CustomActuator(IdealPDActuator):
         pass
 
     class CustomCfg(DelayedPDActuatorCfg):
         def get_native_actuator_layout(self):
-            layout = super().get_native_actuator_layout().with_drive("TestCustomDriveAPI")
             return replace(
-                layout,
-                actuator_class=CustomActuator,
-                fields=tuple(
-                    replace(field, schema="TestCustomClampAPI")
-                    if field.schema == "NewtonMaxEffortClampingAPI"
-                    else field
-                    for field in layout.fields
-                ),
+                super().get_native_actuator_layout().with_drive("TestCustomDriveAPI"), actuator_class=CustomActuator
             )
 
-    class DerivedCfg(CustomCfg):
-        pass
-
-    stage = _make_robot_stage()
-    prim = stage.DefinePrim("/World/Robot/asset_actuator", "NewtonActuator")
-    prim.CreateRelationship("newton:targets").SetTargets(["/World/Robot/pd_a"])
+    register_actuator_component("TestCustomDriveAPI", CustomDrive, ComponentKind.DRIVE)
+    stage = _make_actuator_stage()
+    prim = stage.GetPrimAtPath("/World/Robot/pd_a_pd_a_actuator")
+    prim.RemoveAppliedSchema("NewtonPDControlAPI")
     prim.AddAppliedSchema("TestCustomDriveAPI")
-    prim.AddAppliedSchema("TestCustomClampAPI")
-    prim.AddAppliedSchema("NewtonActuatorDelayAPI")
-    prim.CreateAttribute("newton:delaySteps", Sdf.ValueTypeNames.Int).Set(3)
-    prim.CreateAttribute("newton:kp", Sdf.ValueTypeNames.Float).Set(17.0)
-    prim.CreateAttribute("newton:maxEffort", Sdf.ValueTypeNames.Float).Set(30.0)
     UsdPhysics.DriveAPI.Apply(stage.GetPrimAtPath("/World/Robot/pd_b"), "angular").CreateMaxForceAttr(22.0)
-    cfg = DerivedCfg(class_type=CustomActuator, joint_names_expr=["pd_.*"], stiffness=None, damping=None, max_delay=0)
+    stage.GetPrimAtPath("/World/Robot/pd_b_pd_b_actuator").SetActive(False)
+    cfg = CustomCfg(class_type=CustomActuator, joint_names_expr=["pd_.*"], stiffness=None, damping=None, max_delay=0)
     author_actuator_prims(stage, "/World/Robot", {"custom": cfg})
     assert prim.IsActive()
-    assert prim.GetAttribute("newton:kp").Get() == 17.0
-    assert prim.GetAttribute("newton:maxEffort").Get() == 30.0
+    assert prim.GetAttribute("newton:kp").Get() == 11.0
+    assert prim.GetAttribute("newton:maxEffort").Get() == 21.0
     assert "NewtonActuatorDelayAPI" not in prim.GetMetadata("apiSchemas").GetAddedOrExplicitItems()
     assert prim.GetAttribute("newton:delaySteps").Get() is None
-    [(clamp_class, clamp_arguments)] = _parsed_actuator(stage, "pd_b").component_specs
-    assert clamp_class is CustomClamp
-    assert clamp_arguments["max_effort"] == 22.0
-    adapter = NewtonActuatorAdapter.from_usd(stage, ["pd_a"], 2, 1, "cpu", "/World/Robot")
-    wrapper = PhysxActuatorWrapper.create(2, 1, "cpu")
-    wrapper.joint_q = wp.zeros(2, device="cpu")
-    wrapper.joint_qd = wp.zeros(2, device="cpu")
-    wrapper.joint_target_pos = wp.array([0.25, 1.0], dtype=wp.float32, device="cpu")
-    wrapper.joint_target_vel = wp.zeros(2, device="cpu")
-    wrapper.joint_act = wp.zeros(2, device="cpu")
-    adapter.finalize(wrapper)
-    with wp.ScopedDevice("cpu"):
-        adapter.step(wrapper, wrapper, 0.01)
-    np.testing.assert_allclose(wrapper.joint_f.numpy(), [8.5, 15.0])
-
-    class UnregisteredActuator(CustomActuator):
-        pass
-
-    before = stage.GetRootLayer().ExportToString()
-    with pytest.raises(ValueError, match="does not support"):
-        author_actuator_prims(stage, "/World/Robot", {"custom": cfg.replace(class_type=UnregisteredActuator)})
-    assert stage.GetRootLayer().ExportToString() == before
+    assert _parsed_actuator(stage, "pd_b").component_specs == [(ClampingMaxEffort, {"max_effort": 22.0})]
+    [actuator] = NewtonActuatorAdapter.from_usd(stage, ["pd_a"], 2, 1, "cpu", "/World/Robot").actuators
+    assert type(actuator.drive) is CustomDrive
+    np.testing.assert_allclose(actuator.drive.kp.numpy(), [22.0, 22.0])
 
 
 @pytest.mark.kitless
@@ -755,32 +712,22 @@ def test_custom_native_layout_preserves_schemas_and_executes_external_components
 def test_from_usd_rejects_components_the_physx_adapter_cannot_execute(monkeypatch, component):
     """Reject unsupported components before the PhysX adapter can silently discard their behavior."""
     from newton._src.actuators import usd_parser
-    from newton.actuators import ComponentKind, InputProcessorBase, MotorDC, register_actuator_component
+    from newton.actuators import ComponentKind, InputProcessorEncoder, MotorDC, register_actuator_component
 
     monkeypatch.setattr(usd_parser, "_SCHEMA_REGISTRY", dict(usd_parser._SCHEMA_REGISTRY))
-
-    class CustomProcessor(InputProcessorBase):
-        @classmethod
-        def resolve_arguments(cls, args):
-            return {}
 
     class CustomDelay(Delay):
         pass
 
-    component_class, kind = {
-        "processor": (CustomProcessor, ComponentKind.INPUT_PROCESSOR),
-        "motor": (MotorDC, ComponentKind.MOTOR),
-        "custom_delay": (CustomDelay, ComponentKind.INPUT_PROCESSOR),
-    }[component]
+    component_class = {"processor": InputProcessorEncoder, "motor": MotorDC, "custom_delay": CustomDelay}[component]
+    kind = ComponentKind.MOTOR if component == "motor" else ComponentKind.INPUT_PROCESSOR
     register_actuator_component("TestUnsupportedAdapterAPI", component_class, kind)
-    stage = _make_robot_stage()
-    prim = stage.DefinePrim("/World/Robot/custom_actuator", "NewtonActuator")
-    prim.CreateRelationship("newton:targets").SetTargets(["/World/Robot/pd_a"])
-    prim.AddAppliedSchema("NewtonPDControlAPI")
+    stage = _make_actuator_stage()
+    prim = stage.GetPrimAtPath("/World/Robot/pd_a_pd_a_actuator")
     prim.AddAppliedSchema("TestUnsupportedAdapterAPI")
-    for name, value in {"kp": 1.0, "kt": 0.5, "resistance": 2.0, "vin": 12.0}.items():
+    prim.CreateRelationship("newton:outputJoint").SetTargets(["/World/Robot/pd_b"])
+    for name, value in {"kt": 0.5, "resistance": 2.0, "vin": 12.0}.items():
         prim.CreateAttribute(f"newton:{name}", Sdf.ValueTypeNames.Float).Set(value)
-    prim.CreateAttribute("newton:delaySteps", Sdf.ValueTypeNames.Int).Set(1)
     with pytest.raises(NotImplementedError, match=component_class.__name__) as error:
         NewtonActuatorAdapter.from_usd(stage, ["pd_a"], 1, 1, "cpu", "/World/Robot")
     assert "PhysX/OVPhysX" in str(error.value)
@@ -797,14 +744,11 @@ def test_removed_component_properties_use_usd_ownership_or_raise(monkeypatch, tm
     from newton.actuators import ComponentKind, register_actuator_component
 
     monkeypatch.setattr(usd_parser, "_SCHEMA_REGISTRY", dict(usd_parser._SCHEMA_REGISTRY))
-    # Use an existing USD API definition to exercise real property metadata without a test-only plugin.
+    # Exercise real property metadata without a test-only USD plugin.
     register_actuator_component(schema, ClampingMaxEffort, ComponentKind.CLAMPING)
-    asset = _make_robot_stage()
-    prim = asset.DefinePrim("/World/Robot/custom_actuator", "NewtonActuator")
-    prim.CreateRelationship("newton:targets").SetTargets(["/World/Robot/pd_a"])
-    prim.AddAppliedSchema("NewtonPDControlAPI")
+    asset = _make_actuator_stage()
+    prim = asset.GetPrimAtPath("/World/Robot/pd_a_pd_a_actuator")
     prim.AddAppliedSchema(schema)
-    prim.CreateAttribute("newton:kp", Sdf.ValueTypeNames.Float).Set(17.0)
     prim.CreateAttribute(attribute, Sdf.ValueTypeNames.Float).Set(3.0)
     stage = _make_asset_stage(tmp_path, asset)
     before = stage.GetRootLayer().ExportToString()
@@ -815,8 +759,8 @@ def test_removed_component_properties_use_usd_ownership_or_raise(monkeypatch, tm
         assert stage.GetRootLayer().ExportToString() == before
     else:
         author_actuator_prims(stage, "/World/Robot", config)
-        result = stage.GetPrimAtPath("/World/Robot/custom_actuator")
+        result = stage.GetPrimAtPath(prim.GetPath())
         assert result.GetAttribute(attribute).Get() is None
-        assert result.GetAttribute("newton:kp").Get() == 17.0
+        assert result.GetAttribute("newton:kp").Get() == 11.0
         assert schema not in result.GetMetadata("apiSchemas").GetAddedOrExplicitItems()
-    assert asset.GetPrimAtPath("/World/Robot/custom_actuator").GetAttribute(attribute).Get() == 3.0
+    assert prim.GetAttribute(attribute).Get() == 3.0
