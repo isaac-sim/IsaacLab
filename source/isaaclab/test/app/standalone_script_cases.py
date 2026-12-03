@@ -221,7 +221,10 @@ OVERRIDES = {
     "scripts/tutorials/01_assets/add_new_robot.py": ScriptOverride(
         fixed_physics_backend="ovphysx", visualizers=(None, "newton")
     ),
+    # Cold Newton/MJWarp compilation can consume most of the default five-minute budget.
+    "examples/demos/h1_locomotion.py": ScriptOverride(startup_timeout=600.0),
     "examples/demos/nist.py": ScriptOverride(
+        startup_timeout=600.0,
         fixed_physics_backend="newton_mjwarp",
         visualizers=(None, "newton"),
     ),
@@ -235,6 +238,8 @@ OVERRIDES = {
     "examples/haply_teleoperation.py": ScriptOverride(
         skip_reason="requires a physical Haply device and its WebSocket service"
     ),
+    # Cold Warp kernel and OVRTX shader caches take this demo past the default five-minute budget.
+    "examples/bin_packing.py": ScriptOverride(startup_timeout=600.0),
     "examples/heterogeneous_scene.py": ScriptOverride(args=("--num_task", "2")),
     "examples/deformables.py": ScriptOverride(
         case_skip_reasons={
