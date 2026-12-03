@@ -13,7 +13,7 @@ This adapter is optional; importing the neural backend does not import OVStage.
 from __future__ import annotations
 
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import ovstage
@@ -59,8 +59,21 @@ class OvstageModelData:
         if self.device.type == "cuda" and self.device.index is None:
             self.device = torch.device("cuda", torch.cuda.current_device())
         self.spec = model.spec()
-        if not inputs or not outputs:
-            raise ValueError("Simulation-data models require typed input and output bindings.")
+        if not outputs:
+            raise ValueError("Simulation-data models require output bindings.")
+        if not self.spec.input_specs and set(inputs) != set(self.spec.inputs):
+            raise ValueError("Simulation bindings must cover exactly the model's inputs.")
+        if not self.spec.output_specs and set(outputs) != {
+            f"{view}/{output}" for view in self.spec.views for output in self.spec.outputs
+        }:
+            raise ValueError("Simulation bindings must cover exactly the model's outputs.")
+        # Legacy models defer joint dimensions to their scene. Explicit bindings resolve those layouts;
+        # typed declarations remain authoritative and are checked below, including semantic metadata.
+        self.spec = replace(
+            self.spec,
+            input_specs=self.spec.input_specs or {name: binding.layout for name, binding in inputs.items()},
+            output_specs=self.spec.output_specs or {name: binding.layout for name, binding in outputs.items()},
+        )
         for bindings, specs in ((inputs, self.spec.input_specs), (outputs, self.spec.output_specs)):
             if bindings.keys() != specs.keys():
                 raise ValueError("Simulation bindings must cover exactly the model's typed inputs and outputs.")
@@ -89,7 +102,7 @@ class OvstageModelData:
         except Exception:
             self.resources.close()
             raise
-        scene.resources.callback(self.close)
+        scene.resources.callback(self.resources.close)
         self.episode = torch.zeros(self.count, dtype=torch.int64, device=device)
         self.valid = torch.zeros(self.count, dtype=torch.bool, device=device)
         self.values = {
@@ -97,6 +110,50 @@ class OvstageModelData:
             for name, layout in self.spec.output_specs.items()
         }
         self.times = torch.zeros((self.count, self.spec.chunk_length), dtype=torch.int64, device=device)
+        self._dirty = False
+
+    def write_inputs(self, values: dict[str, torch.Tensor]) -> int:
+        """Write and seal a complete input snapshot, returning the ordinal to pass to :meth:`step`."""
+        if values.keys() != self.inputs.keys():
+            raise ValueError("Input values differ from the bound contract.")
+        for name, binding in self.inputs.items():
+            binding.layout.check(values[name], self.count, name)
+            if values[name].device != self.device:
+                raise ValueError("Model inputs must reside on the simulation device.")
+        for name, binding in self.inputs.items():
+            self._write(binding, "", values[name])
+        return self.scene.commit()
+
+    def reset_outputs(self, env_mask: torch.Tensor, initial: dict[str, torch.Tensor], time_ns: int) -> None:
+        """Stage reset observations using a device mask; :meth:`flush` publishes them before consumers run.
+
+        Initial chunks repeat the start frame and its actual timestamp, rather than inventing history.
+        This method neither reads the device nor waits for stage operations. It does not reset the model:
+        the manager retains the model's existing host reset boundary for prompts and seeds.
+        """
+        TensorSpec((), "bool").check(env_mask, self.count, "env_mask")
+        if initial.keys() != self.outputs.keys():
+            raise ValueError("Reset observations differ from the bound contract.")
+        for name, layout in self.spec.output_specs.items():
+            layout.check(initial[name], self.count, name)
+        if any(value.device != self.device for value in (*initial.values(), env_mask)):
+            raise ValueError("Reset observations and mask must reside on the simulation device.")
+        self.episode += env_mask
+        self.valid |= env_mask
+        self.times.masked_fill_(env_mask[:, None], time_ns)
+        for name, value in initial.items():
+            if value is not self.values[name]:
+                torch.where(
+                    env_mask.view(-1, *([1] * (value.ndim - 1))), value, self.values[name], out=self.values[name]
+                )
+        self._dirty = True
+
+    def flush(self) -> None:
+        """Publish pending reset observations at the simulation's forward boundary."""
+        if self._dirty:
+            self._write_outputs()
+            self.scene.commit()
+            self._dirty = False
 
     def read_inputs(self, ordinal: int) -> dict[str, torch.Tensor]:
         """Read a bounded snapshot; fail if a required prim has no value. Reads do not advance simulation time."""
@@ -168,6 +225,7 @@ class OvstageModelData:
         torch.where(current[:, None], sample_times_ns, self.times, out=self.times)
         self.valid |= current
         self._write_outputs()
+        self._dirty = False
         return self.scene.commit()
 
     def reset(self, env_ids: list[int], initial: dict, prompts: list[str], seeds: list[int]) -> None:
@@ -187,7 +245,6 @@ class OvstageModelData:
         self.model.reset(env_ids, initial, prompts, seeds)
 
     def _write_outputs(self) -> None:
-        stream = torch.cuda.current_stream(self.device).cuda_stream if self.device.type == "cuda" else None
         for name, binding in self.outputs.items():
             for suffix, values in (
                 ("", self.values[name]),
@@ -195,15 +252,19 @@ class OvstageModelData:
                 (":time_ns", self.times),
                 (":valid", self.valid[:, None]),
             ):
-                rows = list(values.reshape(self.count, -1).unbind())
-                self.scene.stage.write_attribute(
-                    self.queries[binding],
-                    self.scene.paths.intern_token(binding.attribute + suffix),
-                    self.scene.ordinal,
-                    rows,
-                    is_array=True,
-                    cuda_stream=stream,
-                ).wait()
+                self._write(binding, suffix, values)
+
+    def _write(self, binding: AttributeBinding, suffix: str, values: torch.Tensor) -> None:
+        stream = torch.cuda.current_stream(self.device).cuda_stream if self.device.type == "cuda" else None
+        rows = list(values.reshape(self.count, -1).unbind())
+        self.scene.stage.write_attribute(
+            self.queries[binding],
+            self.scene.paths.intern_token(binding.attribute + suffix),
+            self.scene.ordinal,
+            rows,
+            is_array=True,
+            cuda_stream=stream,
+        ).wait()
 
     def close(self) -> None:
         """Release stage queries. The caller owns the model's lifetime."""

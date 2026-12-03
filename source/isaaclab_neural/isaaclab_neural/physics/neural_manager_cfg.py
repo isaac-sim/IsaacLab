@@ -12,6 +12,7 @@ from dataclasses import MISSING
 from isaaclab.physics import PhysicsCfg
 from isaaclab.utils import configclass
 
+from ..ovstage_data_cfg import OvstageModelDataCfg
 from ..world_model import ModelCfg
 
 
@@ -28,6 +29,10 @@ class NeuralCfg(PhysicsCfg):
 
     model_cfg: ModelCfg = MISSING
     """The world model, built by the manager."""
+
+    data: OvstageModelDataCfg | None = None
+    """Optional stage bindings. The manager writes commands, reads a committed snapshot, steps the model
+    and publishes its outputs for stage-backed cameras. ``None`` keeps direct tensor delivery."""
 
     reset_manifest: str = MISSING
     """JSON file of reset records (``image``, ``state``, ``prompt``, ``split``), see

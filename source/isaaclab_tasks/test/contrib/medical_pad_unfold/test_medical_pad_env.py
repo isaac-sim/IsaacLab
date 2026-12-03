@@ -36,6 +36,8 @@ from isaaclab_tasks.utils.hydra import resolve_presets
 H, W, N = 32, 48, 2
 JOINTS = len(H2_JOINT_NAMES)
 
+pytestmark = pytest.mark.ov
+
 
 def author_robot(path):
     from pxr import Usd, UsdGeom, UsdPhysics
@@ -118,7 +120,7 @@ def make_env(tmp_path, monkeypatch):
     )
     envs = []
 
-    def make(success_class=4, failure_class=0, streak_frames=3, extra_termination=None):
+    def make(success_class=4, failure_class=0, streak_frames=3, extra_termination=None, stage_data=True):
         BrightnessModel.chunks = 0
         cfg = resolve_presets(MedicalPadUnfoldEnvCfg())
         cfg.scene.num_envs = N
@@ -126,6 +128,12 @@ def make_env(tmp_path, monkeypatch):
         cfg.scene.camera.height, cfg.scene.camera.width = H, W
         cfg.sim.device = "cpu"
         cfg.sim.physics.model_cfg = BrightnessModelCfg()
+        cfg.sim.physics.data.inputs = {}
+        if not stage_data:
+            from isaaclab_neural.renderers import NeuralRendererCfg
+
+            cfg.sim.physics.data = None
+            cfg.scene.camera.renderer_cfg = NeuralRendererCfg()
         cfg.sim.physics.reset_manifest = str(manifest)
         classifier = {
             **CLASSIFIER,
@@ -166,6 +174,12 @@ def test_the_task_runs_with_stock_managers(make_env):
     assert BrightnessModel.chunks == 1
     assert all(torch.count_nonzero(reward) == 0 for reward in rewards[:-1]) and rewards[-1].all()
     assert torch.allclose(env.step(action)[0]["policy"], action)
+    # Rebuilding the simulation mid-chunk must rebind assets and cameras and start a fresh chunk clock.
+    env.sim.reset()
+    env.reset()
+    assert (env.scene["camera"].data.output["rgb"].torch == 20).all()
+    rewards = [env.step(action)[1].clone() for _ in range(CHUNK)]
+    assert all(torch.count_nonzero(reward) == 0 for reward in rewards[:-1]) and rewards[-1].all()
 
 
 def test_frames_after_the_success_frame_are_not_rewarded(make_env):
@@ -193,16 +207,27 @@ def test_each_environment_resets_at_its_own_next_boundary(make_env):
         done[0] = True
         return done
 
-    env = make_env(
-        streak_frames=10**6, extra_termination=DoneTerm(func=at_chunk_boundary, params={"term": first_environment})
-    )
-    env.reset()
-    action = torch.zeros(N, JOINTS)
-    for step in range(1, CHUNK + 1):
-        terminated = env.step(action)[2]
-        # The condition holds from the first step, but environment 0 only ends when the chunk completes.
-        assert bool(terminated[0]) == (step == CHUNK) and not terminated[1]
-    assert env.episode_length_buf.tolist() == [0, CHUNK]  # environment 1 goes on
+    rollouts = []
+    for stage_data in (False, True):
+        env = make_env(
+            streak_frames=10**6,
+            extra_termination=DoneTerm(func=at_chunk_boundary, params={"term": first_environment}),
+            stage_data=stage_data,
+        )
+        initial, _ = env.reset()
+        rollout = [initial["image"].clone(), initial["policy"].clone()]
+        action = torch.full((N, JOINTS), 0.25)
+        for step in range(1, 2 * CHUNK + 1):
+            obs, reward, terminated, truncated, _ = env.step(action)
+            assert bool(terminated[0]) == (step % CHUNK == 0) and not terminated[1]
+            rollout.extend(value.clone() for value in (obs["image"], obs["policy"], reward, terminated, truncated))
+            rollout.append(env.scene["camera"].data.frame_history["rgb"].torch.clone())
+        assert env.episode_length_buf.tolist() == [0, 2 * CHUNK]  # environment 1 goes on
+        assert env.scene["camera"].data.output["rgb"].torch[:, 0, 0, 0].tolist() == [20, 130]
+        rollouts.append(rollout)
+        env.close()
+    for direct, staged in zip(*rollouts, strict=True):
+        torch.testing.assert_close(staged, direct, rtol=0, atol=0)
 
 
 def test_the_judgement_starts_again_with_each_episode(make_env):

@@ -25,6 +25,7 @@ from ..world_model_frame_buffer import WorldModelFrameBuffer
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from ..ovstage_data import OvstageModelData
     from ..world_model import ResetRecord, WorldModel, WorldModelSpec
     from .neural_manager_cfg import NeuralCfg
 
@@ -88,6 +89,9 @@ class NeuralManager(PhysicsManager):
         self._generator: torch.Generator
         self._cursor: torch.Tensor
         self._scene_data: SceneDataBackend
+        self._model_data: OvstageModelData | None = None
+        self._stage = None
+        self._frame_index = 0
 
     def bind(self, num_envs: int, num_joints: int) -> None:
         """Size the manager for a scene and build the model. Called by the articulation when it initializes.
@@ -108,6 +112,9 @@ class NeuralManager(PhysicsManager):
             )
         self._bound = True
         # A new initialization, after a full simulation reset, replaces the model of the previous one.
+        if self._model_data is not None:
+            self._model_data.close()
+            self._model_data = None
         if self.model is not None:
             self.model.close()
         self.model = instantiate(self._cfg.model_cfg, num_envs, self._device)
@@ -181,11 +188,59 @@ class NeuralManager(PhysicsManager):
         self._generator = torch.Generator(device).manual_seed(self._cfg.seed)
         self._cursor = torch.zeros((), dtype=torch.int64, device=device)
         self._reset_called = False
+        self._steps_in_chunk = self._frame_index = 0
+        self._draws = 0
+        self.new_frames = False
+        self._sim_time = 0.0
+        if self._cfg.data is not None:
+            self._chunk_offsets = torch.arange(1, self.spec.chunk_length + 1, dtype=torch.float64, device=device)
+            self._bind_stage_data()
+
+    def _bind_stage_data(self) -> None:
+        from isaaclab.sim import find_matching_prim_paths
+
+        from ..ovstage_data import AttributeBinding, OvstageModelData
+
+        outputs = {f"{view}/{output}": buffer.frames for (view, output), buffer in self._frames.items()}
+
+        def bindings(configs, values, specs):
+            if configs.keys() != values.keys():
+                raise ValueError("Stage configuration must bind every model input and output exactly once.")
+            result = {}
+            for name, cfg in configs.items():
+                paths = tuple(find_matching_prim_paths(cfg.prim_path, stage=self._sim.stage))
+                if len(paths) != self.num_envs:
+                    raise ValueError(f"Stage binding {name!r} must match one prim per environment, got {len(paths)}.")
+                value = values[name]
+                semantic = {
+                    WorldModelAttribute.JOINT_TARGETS: "command",
+                    WorldModelAttribute.START_JOINT_STATE: "state",
+                }.get(name, "observation")
+                layout = specs.get(name) or TensorSpec(
+                    tuple(value.shape[1:]), str(value.dtype).split(".")[-1], semantic=semantic
+                )
+                result[name] = AttributeBinding(paths, cfg.attribute, layout)
+            return result
+
+        self._model_data = OvstageModelData(
+            self._stage,
+            self.model,
+            bindings(self._cfg.data.inputs, self._inputs, self.spec.input_specs),
+            bindings(self._cfg.data.outputs, outputs, self.spec.output_specs),
+            self._device,
+        )
+        # Direct readers and stage publication share the same owned chunks, without duplicate image storage.
+        for (view, output), buffer in self._frames.items():
+            buffer.frames = self._model_data.values[f"{view}/{output}"]
 
     def initialize(self, sim_context) -> None:
         super().initialize(sim_context)
-        # World-model frames are not rigid-body poses, so there is no scene data to publish.
+        # The rigid-body scene-data interface is distinct from tensor attributes in OVStage.
         self._scene_data = _EmptySceneData(self._device)
+        if self._cfg.data is not None:
+            from isaaclab_ov.stage import OvstageBackendCfg
+
+            self._stage = sim_context.get_or_create_backend(OvstageBackendCfg())
 
     def frames(self, view: str | None = None, output: str = "rgb") -> WorldModelFrameBuffer:
         """Return the predicted frames of one output of one view; a camera reads them through
@@ -216,6 +271,8 @@ class NeuralManager(PhysicsManager):
         """Dispatch the lifecycle events. Episodes start with :meth:`reset_envs`, called by the articulation's reset."""
         if not soft:
             # The articulation binds again while it initializes.
+            if self._bound:
+                self.dispatch_event(PhysicsEvent.STOP)
             self._bound = False
             self.dispatch_event(PhysicsEvent.MODEL_INIT)
         self.dispatch_event(PhysicsEvent.PHYSICS_READY)
@@ -243,6 +300,12 @@ class NeuralManager(PhysicsManager):
         torch.where(env_mask[:, None], state, self.joint_target, out=self.joint_target)
         for key, buffer in self._frames.items():
             buffer.publish(self._record_images[key][records][:, None], env_mask)
+        if self._model_data is not None:
+            self._model_data.reset_outputs(
+                env_mask,
+                {f"{view}/{output}": buffer.frames for (view, output), buffer in self._frames.items()},
+                round(self._frame_index * self.get_physics_dt() * 1e9),
+            )
 
     def step(self) -> None:
         """Advance one frame; on the last frame of a chunk, predict the chunk with the model."""
@@ -251,14 +314,28 @@ class NeuralManager(PhysicsManager):
         self._targets[:, self._steps_in_chunk] = self.joint_target
         self.joint_state.copy_(self.joint_target)
         self._steps_in_chunk += 1
+        self._frame_index += 1
         self.new_frames = self._steps_in_chunk == self.spec.chunk_length
         self.chunk_boundary.fill_(self.new_frames)
         if self.new_frames:
             if self._reset_called:
                 self._restart_model()
-            for name, value in self._inputs.items():
-                self.model.write(name, value)
-            frames = _flatten(self.model.step())
+            if self._model_data is None:
+                for name, value in self._inputs.items():
+                    self.model.write(name, value)
+                frames = _flatten(self.model.step())
+            else:
+                ordinal = self._model_data.write_inputs(self._inputs)
+                # Derive timestamps from integer frame indices, avoiding accumulated float-clock drift.
+                times = (
+                    (self._chunk_offsets + self._frame_index - self.spec.chunk_length)
+                    .mul(self.get_physics_dt() * 1e9)
+                    .round()
+                    .to(torch.int64)
+                    .expand(self.num_envs, -1)
+                )
+                self._model_data.step(ordinal, times)
+                frames = {tuple(name.split("/")): value for name, value in self._model_data.values.items()}
             if frames.keys() != self._frames.keys():
                 raise RuntimeError(
                     f"The world model returned the views and outputs {list(frames)}, not {list(self._frames)}."
@@ -273,12 +350,15 @@ class NeuralManager(PhysicsManager):
         self._sim_time += self.get_physics_dt()
 
     def forward(self) -> None:
-        pass
+        if self._model_data is not None:
+            self._model_data.flush()
 
     def get_scene_data_backend(self) -> SceneDataBackend:
         return self._scene_data
 
     def close(self) -> None:
+        if self._model_data is not None:
+            self._model_data.close()
         super().close()
         if self.model is not None:
             self.model.close()

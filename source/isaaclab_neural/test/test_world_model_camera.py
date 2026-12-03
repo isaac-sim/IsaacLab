@@ -16,9 +16,10 @@ from isaaclab.renderers import RenderBufferKind, RenderBufferSpec
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg
 from isaaclab.sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
+from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import configclass
 
-from .conftest import DT, H, J, N, T, W, world_model_sim
+from .conftest import DT, FakeModel, H, J, N, T, W, world_model_sim
 
 
 @configclass
@@ -128,3 +129,60 @@ def test_the_mask_is_clear_between_chunks(world):
     data = scene["camera"].data
     assert not data.frame_history_mask.torch.any()
     assert data.frame_history["rgb"].torch[0, -1, 0, 0, 0] == 13
+
+
+@pytest.mark.ov
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_stage_lifecycle_reads_commands_and_preserves_partial_gpu_resets(tmp_path, device):
+    from isaaclab_neural.ovstage_data_cfg import AttributeBindingCfg, OvstageModelDataCfg
+    from isaaclab_ov.renderers import OvstageImageRendererCfg
+
+    bindings = OvstageModelDataCfg(
+        inputs={
+            name: AttributeBindingCfg(prim_path="/World/envs/env_.*/Camera", attribute=f"model:{name}")
+            for name in ("joint_targets", "start_joint_state")
+        },
+        outputs={"camera/rgb": AttributeBindingCfg(prim_path="/World/envs/env_.*/Camera", attribute="sensor:rgb")},
+    )
+    cfg = SceneCfg(num_envs=N, env_spacing=1.0)
+    cfg.camera.renderer_cfg = OvstageImageRendererCfg(chunk_length=T, attributes={"rgb": "sensor:rgb"})
+    with world_model_sim(tmp_path, envs_per_reset_record=1, split="validation", device=device, data=bindings) as sim:
+        scene = InteractiveScene(cfg)
+        manager = sim.backend_manager
+        manager.bind(N, J)
+        sim.reset()
+        manager.reset_envs(torch.ones(N, dtype=torch.bool, device=device))
+        sim.forward()
+        scene.update(DT)
+        camera = scene["camera"]
+        assert camera.data.output["rgb"].torch[:, 0, 0, 0].tolist() == [200, 201]
+        for step in range(T):
+            manager.joint_target.fill_(step + 1)
+            sim.step(render=False)
+            scene.update(DT)
+        targets, start = FakeModel.steps[0]
+        assert targets[:, :, 0].tolist() == [[1, 2, 3, 4]] * N
+        assert start[:, 0].tolist() == pytest.approx([0.1, 0.2])
+        data = camera.data
+        assert data.frame_history["rgb"].torch[:, :, 0, 0, 0].tolist() == [[10, 11, 12, 13]] * N
+        expected_times = [round(frame * DT * 1e9) for frame in range(1, T + 1)]
+        assert data.info["rgb"]["time_ns"].tolist() == [expected_times] * N
+        episode = data.info["rgb"]["episode"].clone()
+        selected = torch.tensor([True, False], device=device)
+        debug_mode = torch.cuda.get_sync_debug_mode()
+        try:
+            torch.cuda.set_sync_debug_mode("error")
+            manager.reset_envs(selected)
+        finally:
+            torch.cuda.set_sync_debug_mode(debug_mode)
+        sim.forward()
+        scene.update(DT)
+        data = camera.data
+        assert data.output["rgb"].torch[:, 0, 0, 0].tolist() == [200, 13]
+        assert data.frame_history["rgb"].torch[0, :, 0, 0, 0].tolist() == [200] * T
+        assert data.frame_history_mask.torch.tolist() == [True, False]
+        assert (data.info["rgb"]["episode"] - episode).tolist() == [1, 0]
+        assert data.info["rgb"]["time_ns"].tolist() == [[expected_times[-1]] * T, expected_times]
+        advance(sim, scene, T)
+        assert FakeModel.resets[-1][0] == [0]
+        assert camera.data.output["rgb"].torch[:, 0, 0, 0].tolist() == [23, 23]

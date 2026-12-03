@@ -16,8 +16,9 @@ from pathlib import Path
 
 from isaaclab_neural.mdp import at_chunk_boundary
 from isaaclab_neural.models.cosmos3 import Cosmos3Cfg
+from isaaclab_neural.ovstage_data_cfg import AttributeBindingCfg, OvstageModelDataCfg
 from isaaclab_neural.physics import NeuralCfg
-from isaaclab_neural.renderers import NeuralRendererCfg
+from isaaclab_ov.renderers import OvstageImageRendererCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg
@@ -78,6 +79,13 @@ class MedicalPadPhysicsCfg(PresetCfg):
             )
         ),
         reset_manifest=str(ASSETS / "resets.json"),
+        data=OvstageModelDataCfg(
+            inputs={
+                name: AttributeBindingCfg(prim_path="/World/envs/env_.*/Robot", attribute=f"model:{name}")
+                for name in ("joint_targets", "start_joint_state")
+            },
+            outputs={"camera/rgb": AttributeBindingCfg(prim_path="/World/envs/env_.*/Camera", attribute="sensor:rgb")},
+        ),
     )
 
 
@@ -99,7 +107,7 @@ class MedicalPadSceneCfg(InteractiveSceneCfg):
         data_types=["rgb"],
         frame_history_length=CHUNK,
         spawn=PinholeCameraCfg(focal_length=13.6, clipping_range=(0.001, 20.0)),
-        renderer_cfg=NeuralRendererCfg(),
+        renderer_cfg=OvstageImageRendererCfg(chunk_length=CHUNK, attributes={"rgb": "sensor:rgb"}),
     )
 
 

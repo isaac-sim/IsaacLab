@@ -235,7 +235,8 @@ frame:
 * The **terminations** report the outcome when the chunk completes. Episodes also time out after 30 chunks.
 
 The URDF import needs the ``importers`` extra. The task fixes the 17 joints that the reset records do not cover, so
-the articulation's joints are exactly the 58 recorded ones.
+the articulation's joints are exactly the 58 recorded ones. The task also needs the ``ov`` extra: its default
+configuration routes commands and generated camera chunks through OVStage, using ``OvstageImageRendererCfg``.
 
 Prepare its checkpoints and start the service from the Isaac Lab checkout, with the Framework environment:
 
@@ -254,7 +255,7 @@ task:
 
 .. code-block:: bash
 
-    uv sync --extra importers --extra video
+    uv sync --extra importers --extra video --extra ov
     uv run python scripts/tools/cosmos/cosmos3_replay.py --output outputs/cosmos3/replay
     uv run python scripts/environments/random_agent.py --task Isaac-Cosmos3-Medical-Pad-Unfold-v0 --num_envs 2
 
@@ -314,6 +315,45 @@ boundary; CUDA IPC avoids host staging for output tensors only.
 OVStage bindings and progression
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+For a task using ``NeuralCfg``, set its optional ``data`` configuration to select stage-backed execution:
+
+.. code-block:: python
+
+    from isaaclab_neural.ovstage_data_cfg import AttributeBindingCfg, OvstageModelDataCfg
+    from isaaclab_ov.renderers import OvstageImageRendererCfg
+
+    physics.data = OvstageModelDataCfg(
+        inputs={
+            name: AttributeBindingCfg(prim_path="/World/envs/env_.*/Robot", attribute=f"model:{name}")
+            for name in ("joint_targets", "start_joint_state")
+        },
+        outputs={
+            "camera/rgb": AttributeBindingCfg(prim_path="/World/envs/env_.*/Camera", attribute="sensor:rgb")
+        },
+    )
+    camera.renderer_cfg = OvstageImageRendererCfg(chunk_length=16, attributes={"rgb": "sensor:rgb"})
+    camera.frame_history_length = 16
+
+Each expression must match one prim per environment in the same traversal order as the articulation and camera.
+Bind exactly the model's input and output names. Typed model layouts remain authoritative; legacy joint and
+camera layouts are resolved from the scene. Configuration alone does not import the OVStage runtime.
+
+The manager creates the shared stage before cameras initialize. At each chunk boundary it writes accumulated
+commands, commits their snapshot, reads that snapshot through ``OvstageModelData``, steps the model, and commits
+the generated outputs. Camera observations and reward terms then read the stage. Model selection and transport
+remain independent of these bindings, so local models and ``RemoteWorldModel`` use the same lifecycle.
+
+An episode reset updates only selected environments through its device mask. ``sim.forward()`` commits their
+starting observations before consumers run; the standard manager-based environment calls it after resets.
+The initial history repeats the starting image with the same physical reset timestamp in every slot. Generated
+chunks carry strictly increasing physical sample times. The model itself receives prompts and seeds at its
+existing host reset boundary, immediately before the next inference. A full simulation reset rebinds assets,
+model data and cameras and restarts the chunk clock.
+
+``data=None`` retains direct delivery through ``NeuralRendererCfg``. The manager still supports joint-command
+inputs and camera outputs only; predicted root/object state and other native inputs use the standalone adapter
+below until their asset views and scheduling are integrated.
+
 ``AttributeBinding`` names one prim per environment, in environment order, a stage attribute and its
 ``TensorSpec``. Construct ``OvstageModelData(stage_backend, model, inputs, outputs, device)`` with a binding
 for every declared input and output. Give each output attribute one writer, using separate attributes for
@@ -321,7 +361,8 @@ commands and predicted state. The adapter checks duplicate output destinations, 
 
 The application owns the progression order:
 
-1. Write input attributes with producer-stream ordering and commit them through ``OvstageBackend.commit()``.
+1. Call ``data.write_inputs(values)`` to write and seal a complete input snapshot, or write input attributes with
+   producer-stream ordering and commit them through ``OvstageBackend.commit()``.
 2. Call ``data.step(input_ordinal, sample_times_ns)``. Times are an ``int64`` device tensor of shape
    ``(num_envs, chunk_length)`` in physical nanoseconds. The ordinal selects the input snapshot; it is not
    interpreted as physical time. The adapter reads inputs, runs the model and commits the outputs.
@@ -365,6 +406,8 @@ Tests
 The tests need no model weights. The typed-model tests exercise deterministic root dynamics, object inputs,
 two RGB/depth views, partial resets, socket sharding and CPU/CUDA OVStage camera publication. CUDA IPC tests
 require Linux and run the service in a separate process. OVStage tests require the ``ov`` dependencies.
+The medical-pad tests compare direct and stage-backed observations, rewards, chunk histories and partial resets
+exactly, and cover a full simulation rebuild. The CUDA camera test checks command reads, provenance and mask resets.
 
 .. code-block:: bash
 

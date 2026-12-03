@@ -104,7 +104,15 @@ def write_manifest(directory, states=None, split="train", views=None, outputs=No
 
 @contextlib.contextmanager
 def world_model_sim(
-    directory, num_envs=N, envs_per_reset_record=N, states=None, split="train", device="cpu", views=None, outputs=None
+    directory,
+    num_envs=N,
+    envs_per_reset_record=N,
+    states=None,
+    split="train",
+    device="cpu",
+    views=None,
+    outputs=None,
+    data=None,
 ):
     """A simulation context on the world-model backend, with a model of one view or of ``views``, predicting RGB or
     ``outputs``. Yields the simulation."""
@@ -116,6 +124,7 @@ def world_model_sim(
         reset_manifest=write_manifest(directory, states, split, views, outputs),
         split=split,
         envs_per_reset_record=envs_per_reset_record,
+        data=data,
     )
     with sim_utils.build_simulation_context(sim_cfg=SimulationCfg(dt=DT, device=device, physics=physics)) as sim:
         yield sim
