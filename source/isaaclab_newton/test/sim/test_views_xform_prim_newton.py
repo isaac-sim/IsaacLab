@@ -307,6 +307,10 @@ def test_interleaved_clone_prototypes_preserve_frame_order(device: str) -> None:
         view = FrameView([f"{env_expr}/Cube/MountB", f"{env_expr}/Cube/MountA"], device=device)
         sim.reset()
         origins = torch.as_tensor(origins, device=device)
+        roots = FrameView(env_expr, device=device)
+        assert roots.count == num_envs
+        torch.testing.assert_close(roots.get_world_transforms().torch[:, :3], origins)
+        roots.close()
         expected = torch.cat(
             (
                 origins + torch.tensor([0.4, 0.5, 1.6], device=device),

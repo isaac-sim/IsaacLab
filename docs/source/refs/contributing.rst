@@ -651,6 +651,7 @@ Shared Warp memory operations
 
 Use native ``wp.copy``, ``array.fill_`` and ``array.zero_`` for ordinary data movement.
 Represent selections with ``wp.indexedarray`` and component layouts with scalar slices/views.
+Preserve source strides with ``array.view(dtype)`` instead of rebuilding typed views from raw pointers.
 Do not add project-owned kernels or forwarding wrappers for operations Warp already provides.
 ``isaaclab.utils.warp.memory`` owns selector normalization, component views, boolean-masked
 updates and fused operations justified by measured launch or memory-access costs. Callers
