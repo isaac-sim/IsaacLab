@@ -1631,6 +1631,8 @@ class OVRTXRenderer(BaseRenderer):
                 " Set ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT to an integer below the group of the sensor"
                 " with the largest image, for example half of it."
                 " The integer needs a camera prim in each environment."
+                " When the preceding errors report out of GPU memory, a smaller group helps only a little,"
+                " because one step renders all groups and a split lowers the total GPU memory only in part."
             )
         paragraphs.append(_OTHER_FIXES)
         error.add_note("\n".join(paragraphs))
