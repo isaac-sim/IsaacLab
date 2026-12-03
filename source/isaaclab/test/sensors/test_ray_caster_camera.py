@@ -218,53 +218,17 @@ def test_depth_clipping(setup_sim):
     camera_none.update(dt)
     camera_max.update(dt)
 
-    # none clipping should contain inf values
-    assert torch.isinf(camera_none.data.output["distance_to_camera"].torch).any()
-    assert torch.isnan(camera_none.data.output["distance_to_image_plane"].torch).any()
-    assert (
-        camera_none.data.output["distance_to_camera"]
-        .torch[~torch.isinf(camera_none.data.output["distance_to_camera"].torch)]
-        .max()
-        > camera_cfg_zero.max_distance
-    )
-    assert (
-        camera_none.data.output["distance_to_image_plane"]
-        .torch[~torch.isnan(camera_none.data.output["distance_to_image_plane"].torch)]
-        .max()
-        > camera_cfg_zero.max_distance
-    )
-
-    # zero clipping should result in zero values
-    assert torch.all(
-        camera_zero.data.output["distance_to_camera"].torch[
-            torch.isinf(camera_none.data.output["distance_to_camera"].torch)
-        ]
-        == 0.0
-    )
-    assert torch.all(
-        camera_zero.data.output["distance_to_image_plane"].torch[
-            torch.isnan(camera_none.data.output["distance_to_image_plane"].torch)
-        ]
-        == 0.0
-    )
-    assert camera_zero.data.output["distance_to_camera"].torch.max() <= camera_cfg_zero.max_distance
-    assert camera_zero.data.output["distance_to_image_plane"].torch.max() <= camera_cfg_zero.max_distance
-
-    # max clipping should result in max values
-    assert torch.all(
-        camera_max.data.output["distance_to_camera"].torch[
-            torch.isinf(camera_none.data.output["distance_to_camera"].torch)
-        ]
-        == camera_cfg_zero.max_distance
-    )
-    assert torch.all(
-        camera_max.data.output["distance_to_image_plane"].torch[
-            torch.isnan(camera_none.data.output["distance_to_image_plane"].torch)
-        ]
-        == camera_cfg_zero.max_distance
-    )
-    assert camera_max.data.output["distance_to_camera"].torch.max() <= camera_cfg_zero.max_distance
-    assert camera_max.data.output["distance_to_image_plane"].torch.max() <= camera_cfg_zero.max_distance
+    for data_type in camera_cfg_zero.data_types:
+        unclipped = camera_none.data.output[data_type].torch
+        assert not torch.isnan(unclipped).any()
+        missed = torch.isinf(unclipped)
+        assert missed.any()
+        assert unclipped[torch.isfinite(unclipped)].max() > camera_cfg_zero.max_distance
+        for camera, fill in ((camera_zero, 0.0), (camera_max, camera_cfg_zero.max_distance)):
+            clipped = camera.data.output[data_type].torch
+            assert torch.isfinite(clipped).all()
+            assert (clipped[missed] == fill).all()
+            assert clipped.max() <= camera_cfg_zero.max_distance
 
 
 @pytest.mark.isaacsim_ci
