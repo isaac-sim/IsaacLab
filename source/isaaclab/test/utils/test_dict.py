@@ -283,3 +283,10 @@ def test_slice_conversion_leaves_tuple_subclasses_unchanged():
 
     assert serialized["pair"] is data["pair"]
     assert restored["pair"] is data["pair"]
+
+
+@pytest.mark.kitless
+def test_class_to_dict_preserves_nonstring_keys() -> None:
+    """Nested configuration maps may be indexed by integer IDs or tuple coordinates."""
+    cfg = {"envs": {0: {"gain": 2.0, "__internal": 1}, (1, 2): _Flavor.VANILLA}}
+    assert dict_utils.class_to_dict(cfg) == {"envs": {0: {"gain": 2.0}, (1, 2): "vanilla"}}
