@@ -20,7 +20,7 @@ Use when preparing the final change for a commit or PR. Follow the user's existi
 3. For changed tests, apply [test audit](../test-audit/SKILL.md). For source package changes, use [changelog fragments](../changelog-fragments/SKILL.md).
 4. For skill changes, inspect the affected examples and evaluation scenarios. Confirm they still match the guidance; read supporting references only when needed.
 5. Inspect staged changes and prepare the authorized commit or PR with the validation results and remaining limitations.
-6. Write the PR description with [SPRI writing](../spri-writing/SKILL.md): the 30-second opening goes first in the template's Description section, then the validation results and limitations from step 5.
+6. Write the PR description to the guide's [Writing the pull request description](../../../docs/source/refs/contributing.rst#writing-the-pull-request-description) section, ordered with [SPRI writing](../spri-writing/SKILL.md) and sized to the change.
 
 ## Validation
 

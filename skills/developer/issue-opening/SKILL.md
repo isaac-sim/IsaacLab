@@ -1,6 +1,6 @@
 ---
 name: isaaclab-opening-issues
-description: Drafts and files a GitHub issue on Isaac Lab or an upstream project (Isaac Sim, Newton, Warp) after a duplicate search, a fact check against the target's current code, and the user's approval of the final text. Use when asked to open, file, raise, or draft an issue, bug report, feature request, or proposal, or to report a problem upstream.
+description: Files a GitHub issue on Isaac Lab or an upstream project after a duplicate search, a fact check, and the user's approval. Use when asked to open, file, or draft an issue, bug report, or feature request.
 audience: developer
 status: experimental
 owners:
@@ -17,22 +17,21 @@ For deciding whether an existing issue is still valid, or drafting the reply bef
 
 ## Core Principle
 
-An issue is a request to a busy team. It is written with `isaaclab-writing-with-spri`, every claim in it is checked against the target's current code, and it is filed only after the user has read the final text. Filing is public: once posted, the issue is emailed to watchers and indexed even if deleted later.
+An issue is a request to a busy team. It is written with `isaaclab-writing-with-spri`, every claim in it is checked against the target's current code, and it is filed only after the user has read the final text. On a public repository, a filed issue is emailed to watchers and indexed even if deleted later.
 
 ## Workflow
 
 1. Load `isaaclab-writing-with-spri` and follow it for the whole body.
-2. Pin the target `owner/repo`. If the user did not name it and the context does not make it certain, ask. Check it with `gh repo view OWNER/REPO --json visibility,hasIssuesEnabled`.
-3. Search for duplicates with two or three different term sets: `gh issue list --repo OWNER/REPO --state all --search "TERMS" --limit 20`. If one matches, show it to the user and propose a comment on it instead of a new issue. Keep related issues for step 6.
-4. Read the target's issue templates and contribution guide. For Isaac Lab, use the [bug, proposal, and question templates](../../../.github/ISSUE_TEMPLATE/) and the [contribution guide](../../../docs/source/refs/contributing.rst). Keep the template's title prefix and fields, put the 30-second SPRI first in its description field, and add sections the template lacks after its fields. Check what you may set with `gh api repos/OWNER/REPO --jq .permissions`; labels and issue types need triage or push rights, so propose none without them.
-5. Check every version, symbol, `file:line`, and behavior against the target's current default branch or the release the issue is about. Prefer running a minimal script over reading code. For Isaac Lab links and paths, apply the URL traps in `isaaclab-auditing-an-issue`. Claims you cannot check go in a "Not verified" section. Where the user's notes disagree with the target, the draft uses the target's facts and the correction is listed for the user in step 7.
+2. Pin the target `owner/repo`. If the user did not name it and the context does not make it certain, ask. Run `gh repo view OWNER/REPO --json visibility,hasIssuesEnabled`. If issues are disabled, stop and ask the user for another target or channel.
+3. Search for duplicates with two or three different term sets: `gh issue list --repo OWNER/REPO --state all --search "TERMS" --limit 20`. If an issue already covers the problem, stop: show it to the user and do not file a new one. A comment on that issue is a separate action that needs its own approval of the comment text. Keep issues that are related but not duplicates for step 6.
+4. Read the target's issue templates and contribution guide. For Isaac Lab, use the [bug, proposal, and question templates](../../../.github/ISSUE_TEMPLATE/) and the [contribution guide](../../../docs/source/refs/contributing.rst). Keep the template's title prefix and fields, put the summary first in its description field, and add sections the template lacks after its fields. Check what you may set with `gh api repos/OWNER/REPO --jq .permissions`; labels and issue types need triage or push rights, so propose none without them.
+5. Check every version, symbol, `file:line`, and behavior against the target's current default branch or the release the issue is about. Prefer running a minimal script over reading code. Cite code with permalinks to a commit on the target, and confirm each one shows the cited lines. Claims you cannot check go in a "Not verified" section. Where the user's notes disagree with the target, the draft uses the target's facts and the correction is listed for the user in step 7.
 6. Write the draft to a scratch file, with these sections where they apply:
 
    | Section | Holds |
    | --- | --- |
-   | **In 30 seconds** | The four-line SPRI, ending with the ask: a decision, a fix, a review, or "is this expected?". |
+   | **Summary** | Two to four sentences in SPRI order, ending with the ask: a decision, a fix, a review, or "is this expected?". |
    | **Reproduce** (bugs) | A minimal script that uses only the target's public API, the command to run it, versions (package, Python, OS, GPU, driver), the expected result, and the actual result with the exact error text. |
-   | **Why it matters** | The stake for the target team's users. |
    | **Proposal** | The suggested change, its rough cost in their code, and the alternatives weighed. Omit for a plain bug report. |
    | **What we need from you** | Numbered questions or decisions, and the date if there is one. |
    | **Not verified** | Claims not checked against the target. |
@@ -48,10 +47,8 @@ When the target is public and the issue comes from private or unreleased work, t
 Before step 7, confirm:
 
 - The duplicate search ran with more than one term set, and its result is reported.
-- The "In 30 seconds" block passes the checks in `isaaclab-writing-with-spri`.
 - Each `file:line`, symbol, and version was checked against the target, or is listed under "Not verified".
 - The reproduction imports only the target project and its documented dependencies.
-- Every link resolves: `curl -s -o /dev/null -w "%{http_code}" -L "URL"` returns 200.
 - `@` mentions name only real logins the user asked to notify.
 
 ## Maintenance

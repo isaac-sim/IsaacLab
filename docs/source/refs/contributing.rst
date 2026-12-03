@@ -54,6 +54,24 @@ as described in `Unit Testing`_ and `Tools`_.
 
 More details on the code style and testing can be found in the `Coding Style`_ and `Unit Testing`_ sections.
 
+Writing the pull request description
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Open with what was true before and what the change does, in a few sentences. Keep the numbers and code
+names that are the point near the top, and size the description to the change: a small fix can be two
+sentences and a table.
+
+Back each claim with evidence a reviewer can check:
+
+* **Performance:** compare against ``main`` on the same machine, give the setup (GPU, number of
+  environments, commits, number of runs), report before and after, and check that paths the change does
+  not touch did not regress.
+* **Alternatives:** list the approaches tried and why they were dropped, with their numbers when measured.
+* **Tests:** name the tests that fail without the change, and any that already fail on ``main``.
+* **Limitations:** state what you know was not run or not verified, such as hosted CI, other backends, or
+  platforms. Do not guess: leave out what you are unsure of, and describe only behavior the diff or a
+  check shows.
+
 
 Agent Development
 -----------------
