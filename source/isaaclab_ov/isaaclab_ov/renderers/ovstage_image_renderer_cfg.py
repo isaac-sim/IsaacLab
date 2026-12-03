@@ -34,12 +34,27 @@ class OvstageImageRendererCfg(RendererCfg):
     attribute: str = "sensor:rgb"
     """Attribute of each camera prim that holds its image."""
 
+    attributes: dict[str, str] = {}
+    """Output name to stage attribute. Empty preserves the legacy RGB attribute."""
+
+    outputs: dict[RenderBufferKind, RenderBufferSpec] = {
+        RenderBufferKind.RGBA: RenderBufferSpec(4, wp.uint8),
+        RenderBufferKind.RGB: RenderBufferSpec(3, wp.uint8),
+    }
+    """Camera output layouts, including float depth when requested."""
+
+    chunk_length: int = 1
+    """Frames stored per attribute. Values greater than one require matching camera history and provenance.
+    Each output then also has ``:episode`` (int64[1]), ``:time_ns`` (int64[T]) and ``:valid`` (bool[1]) attributes."""
+
+    @property
+    def provides_frame_history(self) -> bool:
+        """Chunk consumers fill history from generated samples, rather than repeated latest images."""
+        return self.chunk_length > 1
+
     cloning_contexts: tuple[type | str, ...] = ("isaaclab.cloner:UsdReplicateContext",)
     """Camera prims are replicated in USD; the images come from the producer, not from a native scene."""
 
     def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
         """RGB, with RGBA backing it."""
-        return {
-            RenderBufferKind.RGBA: RenderBufferSpec(4, wp.uint8),
-            RenderBufferKind.RGB: RenderBufferSpec(3, wp.uint8),
-        }
+        return dict(self.outputs)

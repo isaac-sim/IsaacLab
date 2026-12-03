@@ -344,10 +344,27 @@ OVStage's placed reads can own temporary device storage. The adapter waits for i
 releasing that storage, and waits for writes before reusing source buffers. These boundary waits are required
 by the current runtime. Tensor metadata checks and generation masks do not read device values on the host.
 
+Camera chunks
+^^^^^^^^^^^^^
+
+``OvstageImageRendererCfg`` supports an ``attributes`` map from camera output names to stage attributes and
+an ``outputs`` map of ``RenderBufferSpec`` layouts. For chunk output, set ``chunk_length`` and the camera's
+``frame_history_length`` to the same value greater than one. The renderer requires the companion provenance
+attributes above, copies the complete chunk into history, and publishes its last frame as the current output.
+All requested modalities must agree on episode and sample times. Invalid episodes clear their history;
+repeated reads do not report new samples. Provenance is available as device tensors in
+``CameraData.info[output_name]`` under ``episode``, ``time_ns`` and ``valid``.
+
+The default configuration continues to consume one latest RGB image from ``sensor:rgb`` without provenance.
+Its existing behavior retains that image across reset until the producer replaces it. This mode is suitable
+for a latest-image display; use chunk mode when rewards or observations require generated frame history.
+
 Tests
 -----
 
-The tests use fake models, with no weights, GPU or simulation app:
+The tests need no model weights. The typed-model tests exercise deterministic root dynamics, object inputs,
+two RGB/depth views, partial resets, socket sharding and CPU/CUDA OVStage camera publication. CUDA IPC tests
+require Linux and run the service in a separate process. OVStage tests require the ``ov`` dependencies.
 
 .. code-block:: bash
 

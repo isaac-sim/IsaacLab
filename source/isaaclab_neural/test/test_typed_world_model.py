@@ -6,11 +6,14 @@
 """State dynamics and multiple camera modalities through the real model, service and data boundaries."""
 
 from contextlib import ExitStack
+from types import SimpleNamespace
 
 import pytest
 import torch
 from isaaclab_neural.models.remote import RemoteModelCfg, RemoteWorldModel
 from isaaclab_neural.world_model import TensorSpec, WorldModel, WorldModelSpec
+
+from isaaclab.test.utils import DeviceScope, test_devices
 
 from .test_remote_model import fake_service
 
@@ -173,3 +176,104 @@ def test_state_only_service_validates_output_before_publishing() -> None:
                 model.step()
         finally:
             model.close()
+
+
+@pytest.mark.ov
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU_AND_DEFAULT_CUDA))
+def test_simulation_bindings_preserve_chunks_and_reject_results_from_a_reset_episode(device: str) -> None:
+    import warp as wp
+    from isaaclab_neural.ovstage_data import AttributeBinding, OvstageModelData
+    from isaaclab_ov.renderers import OvstageImageRenderer, OvstageImageRendererCfg
+    from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
+
+    from isaaclab.renderers import CameraRenderSpec, RenderBufferKind, RenderBufferSpec
+    from isaaclab.sensors import CameraCfg
+    from isaaclab.sensors.camera.camera_data import CameraData
+
+    stage = OvstageBackend(OvstageBackendCfg())
+    try:
+        paths = tuple(f"/World/env_{i}/Robot" for i in range(2))
+        inputs = {name: AttributeBinding(paths, "model:" + name, layout) for name, layout in INPUTS.items()}
+        outputs = {
+            name: AttributeBinding(
+                tuple(f"/World/env_{i}/{name.split('/')[0]}" for i in range(2)), "sensor:" + name.split("/")[1], layout
+            )
+            for name, layout in OUTPUTS.items()
+        }
+        model = StateModel(2, device)
+        data = OvstageModelData(stage, model, inputs, outputs, device)
+        source = {
+            "root_delta": torch.tensor([[[1.0, 0, 0]] * T, [[2.0, 0, 0]] * T], device=device),
+            "object_position": torch.zeros(2, 3, device=device),
+        }
+        for name, value in source.items():
+            with stage.query(paths) as query:
+                stream = torch.cuda.current_stream(device).cuda_stream if value.is_cuda else None
+                stage.stage.write_attribute(
+                    query,
+                    stage.paths.intern_token(inputs[name].attribute),
+                    stage.ordinal,
+                    list(value.flatten(1).unbind()),
+                    is_array=True,
+                    cuda_stream=stream,
+                ).wait()
+        stage.commit()
+        data.reset(
+            [0, 1], {"robot": {"position": torch.tensor([[1.0, 0, 0], [10.0, 0, 0]], device=device)}}, ["", ""], [0, 1]
+        )
+        # Read the latest snapshot: the runtime only promises retention of each attribute's latest value.
+        data.step(stage.ordinal - 1, torch.tensor([[10, 20], [10, 20]], device=device))
+        cfg = OvstageImageRendererCfg(
+            chunk_length=T,
+            attributes={"rgb": "sensor:rgb", "depth": "sensor:depth"},
+            outputs={
+                RenderBufferKind.RGB: RenderBufferSpec(3, wp.uint8),
+                RenderBufferKind.DEPTH: RenderBufferSpec(1, wp.float32),
+            },
+        )
+        camera_cfg = CameraCfg(
+            prim_path="/World/env_.*/front",
+            height=H,
+            width=W,
+            data_types=["rgb", "depth"],
+            frame_history_length=T,
+            renderer_cfg=cfg,
+        )
+        renderer = OvstageImageRenderer(cfg, sim=SimpleNamespace(get_backends=lambda _: [stage]))
+        render_data = renderer.create_render_data(
+            CameraRenderSpec(
+                cfg=camera_cfg,
+                device=device,
+                num_instances=2,
+                camera_prim_paths=outputs["front/rgb"].prim_paths,
+                view_count=2,
+            )
+        )
+        camera = CameraData.allocate(["rgb", "depth"], H, W, 2, device, cfg.supported_output_types(), history_length=T)
+        renderer.set_outputs(render_data, camera.output)
+        renderer.read_output(render_data, camera)
+        assert camera.frame_history["rgb"].torch[:, :, 0, 0, 0].tolist() == [[2, 3], [12, 14]]
+        assert camera.output["depth"].torch[:, 0, 0, 0].tolist() == [3.0, 14.0]
+        assert camera.info["depth"]["time_ns"].tolist() == [[10, 20], [10, 20]]
+        renderer.read_output(render_data, camera)
+        assert not camera.frame_history_mask.torch.any(), "Repeated reads must not invent new samples."
+        old_generation = data.episode.clone()
+        delayed = {name: value + 1 for name, value in data.values.items()}
+        data.reset([1], {"robot": {"position": torch.zeros(1, 3, device=device)}}, [""], [2])
+        renderer.read_output(render_data, camera)
+        assert camera.info["rgb"]["valid"].tolist() == [True, False]
+        assert camera.frame_history["rgb"].torch[1].count_nonzero() == 0
+        data.publish(delayed, old_generation, torch.tensor([[30, 40], [30, 40]], device=device))
+        renderer.read_output(render_data, camera)
+        assert camera.output["rgb"].torch[:, 0, 0, 0].tolist() == [4, 0]
+        assert camera.frame_history_mask.torch.tolist() == [True, False]
+        data.step(stage.ordinal - 1, torch.tensor([[50, 60], [50, 60]], device=device))
+        renderer.read_output(render_data, camera)
+        assert camera.output["depth"].torch[:, 0, 0, 0].tolist() == [5.0, 4.0]
+        assert camera.info["rgb"]["episode"].tolist() == [1, 2]
+        data.publish(delayed, data.episode.clone(), torch.tensor([[30, 40], [30, 40]], device=device))
+        renderer.read_output(render_data, camera)
+        assert camera.output["depth"].torch[:, 0, 0, 0].tolist() == [5.0, 4.0]
+        assert not camera.frame_history_mask.torch.any(), "An older chunk must not rewind an active episode."
+    finally:
+        stage.close()

@@ -8,7 +8,8 @@
 from __future__ import annotations
 
 import contextlib
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import ovstage
@@ -31,13 +32,12 @@ class _RenderData:
 
     scene: OvstageBackend
     query: ovstage.Query
-    attribute: ovstage.Token
     placement: ovstage.Placement | None
     """Device the read places the images on, or ``None`` for the host."""
     resources: contextlib.ExitStack
     """Releases the query and its path list."""
-    rgb: torch.Tensor | None = None
-    """The camera's RGB output."""
+    outputs: dict[str, torch.Tensor] = field(default_factory=dict)
+    seen: dict[str, tuple[torch.Tensor, torch.Tensor]] = field(default_factory=dict)
 
 
 class OvstageImageRenderer(BaseRenderer):
@@ -80,6 +80,14 @@ class OvstageImageRenderer(BaseRenderer):
                 f" {len(spec.camera_prim_paths)} prims for {spec.view_count} views."
             )
         device = torch.device(spec.device)
+        if self.cfg.chunk_length < 1:
+            raise ValueError("chunk_length must be positive.")
+        if self.cfg.provides_frame_history and spec.cfg.frame_history_length != self.cfg.chunk_length:
+            raise ValueError("A chunk camera's frame_history_length must equal chunk_length.")
+        if self.cfg.provides_frame_history and not set(spec.cfg.data_types) <= set(
+            self.cfg.attributes or {"rgb": self.cfg.attribute}
+        ):
+            raise ValueError("A chunk camera needs an attribute binding for every requested history output.")
         placement = None
         if device.type == "cuda":
             index = torch.cuda.current_device() if device.index is None else device.index
@@ -88,7 +96,6 @@ class OvstageImageRenderer(BaseRenderer):
         render_data = _RenderData(
             scene=scene,
             query=resources.enter_context(scene.query(spec.camera_prim_paths)),
-            attribute=scene.paths.intern_token(self.cfg.attribute),
             placement=placement,
             resources=resources,
         )
@@ -99,8 +106,12 @@ class OvstageImageRenderer(BaseRenderer):
     def set_outputs(self, render_data: _RenderData, output_data: dict[str, Any]) -> None:
         """Keep the camera's RGB output and make its alpha opaque."""
         # RGB is a view of the RGBA buffer and only RGB is written, so alpha is set once.
-        output_data["rgba"].torch[..., 3] = 255
-        render_data.rgb = output_data["rgb"].torch
+        if "rgba" in output_data:
+            output_data["rgba"].torch[..., 3] = 255
+        attributes = self.cfg.attributes or {"rgb": self.cfg.attribute}
+        render_data.outputs = {name: output_data[name].torch for name in attributes if name in output_data}
+        if not render_data.outputs:
+            raise ValueError("The camera requested none of the bound stage outputs.")
 
     def update_transforms(self) -> None:
         pass
@@ -121,37 +132,109 @@ class OvstageImageRenderer(BaseRenderer):
             ValueError: If an image is not ``uint8`` or does not have the camera's size; the camera then keeps its
                 previous images.
         """
-        stage, rgb = render_data.scene.stage, render_data.rgb
-        read = stage.read_attributes(
-            render_data.query,
-            [render_data.attribute],
-            ovstage.OrdinalRange.latest(ovstage.ORDINAL_MAX),
-            placement=render_data.placement,
-        )
-        groups = []
-        try:
-            images = []
+        stage = render_data.scene.stage
+        attributes = self.cfg.attributes or {"rgb": self.cfg.attribute}
+        attributes = {name: attribute for name, attribute in attributes.items() if name in render_data.outputs}
+        groups, reads = [], []
+        device = next(iter(render_data.outputs.values())).device
+
+        def read_attribute(attribute: str, shape: tuple[int, ...], dtype: torch.dtype) -> dict:
+            read = stage.read_attributes(
+                render_data.query,
+                [render_data.scene.paths.intern_token(attribute)],
+                ovstage.OrdinalRange.latest(render_data.scene.ordinal - 1),
+                placement=render_data.placement,
+            )
+            reads.append(read)
+            values = {}
             for group in read.groups():
                 groups.append(group)
                 column = group.columns[0]
                 for row in range(group.prim_count):
-                    image = torch.from_dlpack(column.dlpack(column.data_row_index(row)))
-                    if image.dtype != torch.uint8 or image.numel() != rgb[0].numel():
+                    value = torch.from_dlpack(column.dlpack(column.data_row_index(row)))
+                    if value.dtype != dtype or value.numel() != math.prod(shape):
                         raise ValueError(
-                            f"OvstageImageRenderer expects images of {tuple(rgb.shape[1:])} uint8 values in"
-                            f" '{self.cfg.attribute}', but one holds {image.numel()} values of {image.dtype}."
+                            f"OvstageImageRenderer expects images of {shape} {dtype} values in '{attribute}'."
                         )
-                    images.append((group.prim_index(row), image.view(rgb.shape[1:])))
-            for env, image in images:
-                rgb[env].copy_(image)
-            if render_data.placement is not None and images:
-                # A CUDA read may copy the images into storage the group owns, which the stage frees on release
-                # without waiting for the device; the stage also rejects writes while the read is outstanding.
-                torch.cuda.current_stream(rgb.device).synchronize()
+                    values[group.prim_index(row)] = value.reshape(shape)
+            return values
+
+        try:
+            pending = []
+            for name, attribute in attributes.items():
+                output = render_data.outputs[name]
+                shape = (self.cfg.chunk_length, *output.shape[1:])
+                images = read_attribute(attribute, shape, output.dtype)
+                metadata = None
+                if self.cfg.provides_frame_history:
+                    episodes = read_attribute(attribute + ":episode", (1,), torch.int64)
+                    times = read_attribute(attribute + ":time_ns", (self.cfg.chunk_length,), torch.int64)
+                    valid = read_attribute(attribute + ":valid", (1,), torch.bool)
+                    if not images.keys() == episodes.keys() == times.keys() == valid.keys():
+                        raise ValueError(
+                            "Chunk images require episode, time and validity for every published environment."
+                        )
+                    metadata = episodes, times, valid
+                pending.append((name, images, metadata))
+            # Validate every attribute before copying any camera output.
+            if self.cfg.provides_frame_history:
+                mask = camera_data.frame_history_mask.torch
+                mask.zero_()
+                camera_data.info = camera_data.info or {}
+                common = set.intersection(*(set(images) for _, images, _ in pending))
+                coherent = {}
+                first_episodes, first_times, _ = pending[0][2]
+                for env in common:
+                    aligned = torch.ones((), dtype=torch.bool, device=device)
+                    for _, _, (episodes, times, valid) in pending:
+                        aligned &= valid[env][0]
+                        aligned &= episodes[env][0] == first_episodes[env][0]
+                        aligned &= (times[env] == first_times[env]).all()
+                    coherent[env] = aligned
+            for name, images, metadata in pending:
+                output = render_data.outputs[name]
+                if metadata is None:
+                    for env, chunk in images.items():
+                        output[env].copy_(chunk[-1])
+                    continue
+                episodes, times, valid = metadata
+                if name not in render_data.seen:
+                    render_data.seen[name] = (
+                        torch.full((len(output),), -1, dtype=torch.int64, device=device),
+                        torch.full((len(output),), -1, dtype=torch.int64, device=device),
+                    )
+                seen_episode, seen_time = render_data.seen[name]
+                if camera_data.info.get(name) is None:
+                    camera_data.info[name] = {
+                        "episode": torch.zeros(len(output), dtype=torch.int64, device=device),
+                        "time_ns": torch.zeros((len(output), self.cfg.chunk_length), dtype=torch.int64, device=device),
+                        "valid": torch.zeros(len(output), dtype=torch.bool, device=device),
+                    }
+                info = camera_data.info[name]
+                for env, chunk in images.items():
+                    episode, time, usable = episodes[env][0], times[env], valid[env][0]
+                    usable = usable & coherent[env] if env in coherent else torch.zeros_like(usable)
+                    changed = usable & (
+                        (episode > seen_episode[env]) | ((episode == seen_episode[env]) & (time[-1] > seen_time[env]))
+                    )
+                    history = camera_data.frame_history[name].torch[env]
+                    torch.where(changed, chunk, history, out=history)
+                    history.masked_fill_(~usable, 0)
+                    output[env].copy_(history[-1])
+                    mask[env] |= changed
+                    seen_episode[env] = torch.where(changed, episode, seen_episode[env])
+                    seen_time[env] = torch.where(changed, time[-1], seen_time[env])
+                    info["episode"][env] = episode
+                    info["time_ns"][env].copy_(time)
+                    info["valid"][env] = usable
         finally:
+            if groups and render_data.placement is not None:
+                # Keep group-owned placement buffers alive until all queued consumers finish, including failures.
+                torch.cuda.current_stream(device).synchronize()
             for group in groups:
                 stage.release_group(group)
-            read.release().wait()
+            for read in reads:
+                read.release().wait()
 
     def cleanup(self, render_data: _RenderData | None) -> None:
         if render_data is not None:
