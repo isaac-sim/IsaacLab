@@ -60,7 +60,7 @@ from isaaclab_ov.tensor_types import _CPU_ONLY_TYPES
 logger = logging.getLogger(__name__)
 
 
-def _expand_env_pattern(pattern: str, plan: cloner.ClonePlan | None) -> list[str]:
+def expand_env_pattern(pattern: str, plan: cloner.ClonePlan | None) -> list[str]:
     """Expand planned world instances in world order; leave other native globs unchanged."""
     if plan is None:
         return [pattern]

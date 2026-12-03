@@ -18,6 +18,25 @@ if TYPE_CHECKING:
     from .xform_space_writer import FrameViewLocalSpaceWriter, FrameViewSpaceWriterBase, FrameViewWorldSpaceWriter
 
 
+@wp.kernel(enable_backward=False)
+def _pack_world_transforms_kernel(
+    positions: wp.array2d(dtype=wp.float32),
+    orientations: wp.array2d(dtype=wp.float32),
+    transforms: wp.array(dtype=wp.transformf),
+):
+    """Pack ``(N, 3)`` positions and ``(N, 4)`` xyzw quaternions into Warp transforms."""
+    i = wp.tid()
+    transforms[i] = wp.transformf(
+        wp.vec3f(positions[i, 0], positions[i, 1], positions[i, 2]),
+        wp.quatf(orientations[i, 0], orientations[i, 1], orientations[i, 2], orientations[i, 3]),
+    )
+
+
+def _as_rows(array: wp.array) -> wp.array:
+    """View a vector array of shape ``(N,)`` as float rows of shape ``(N, k)``."""
+    return array if array.ndim == 2 else array.view(wp.float32)
+
+
 class BaseFrameView(abc.ABC):
     """Abstract interface for reading and writing transforms of multiple prims.
 
@@ -49,6 +68,11 @@ class BaseFrameView(abc.ABC):
     # Class-level default; instance-level value is set by the writer's
     # __enter__ / __exit__ to track the active scope on this view.
     _active_writer: FrameViewSpaceWriterBase | None = None
+
+    # View-owned world transforms returned by get_world_transforms. Backends that write their world poses into
+    # the views from _allocate_world_pose_buffers set _poses_alias_world_transforms, so no packing is needed.
+    _world_transforms: ProxyArray | None = None
+    _poses_alias_world_transforms: bool = False
 
     @property
     @abc.abstractmethod
@@ -159,6 +183,60 @@ class BaseFrameView(abc.ABC):
         """
         self._assert_no_active_writer("get_world_poses")
         return self._get_world_poses_impl(indices)
+
+    def get_world_transforms(self) -> ProxyArray:
+        """Get world-space poses of all prims in the view as Warp transforms.
+
+        Returns:
+            A :class:`~isaaclab.utils.warp.ProxyArray` of shape ``(N,)`` and dtype ``wp.transformf``, with ``N``
+            equal to :attr:`count`. Each element is ``(x, y, z, qx, qy, qz, qw)``: the translation [m] and the
+            orientation quaternion. The view owns the array and refreshes it in place on every call (and, on
+            backends whose pose buffers alias it, on :meth:`get_world_poses`); treat it as read-only.
+
+        Raises:
+            RuntimeError: If a writer scope is active on this view.
+        """
+        self._assert_no_active_writer("get_world_transforms")
+        positions, orientations = self._get_world_poses_impl(None)
+        if self._poses_alias_world_transforms:
+            return self._world_transforms
+        count = self.count
+        if self._world_transforms is None or self._world_transforms.warp.shape[0] != count:
+            self._world_transforms = ProxyArray(wp.empty(count, dtype=wp.transformf, device=self.device))
+        if count:
+            wp.launch(
+                _pack_world_transforms_kernel,
+                dim=count,
+                inputs=[_as_rows(positions.warp), _as_rows(orientations.warp)],
+                outputs=[self._world_transforms.warp],
+                device=self.device,
+            )
+        return self._world_transforms
+
+    def _allocate_world_pose_buffers(self, count: int, device: str) -> tuple[wp.array, wp.array]:
+        """Allocate the view-owned world transforms and return position and orientation views into them.
+
+        A backend that writes its world poses into these views (``wp.vec3f`` positions [m] and ``wp.vec4f``
+        xyzw quaternions, both strided over ``wp.transformf`` elements) serves :meth:`get_world_transforms`
+        without packing or allocating.
+
+        Args:
+            count: Number of prims in the view.
+            device: Device of the arrays.
+
+        Returns:
+            ``(positions, orientations)`` views of shape ``(count,)``, owned by the view.
+        """
+        transforms = wp.zeros(count, dtype=wp.transformf, device=device)
+        self._world_transforms = ProxyArray(transforms)
+        self._poses_alias_world_transforms = True
+        if not count:
+            return wp.zeros(0, dtype=wp.vec3f, device=device), wp.zeros(0, dtype=wp.vec4f, device=device)
+        # translation occupies the first 3 floats of each transform, the quaternion the following 4
+        layout = dict(shape=(count,), strides=transforms.strides, device=device)
+        positions = wp.array(ptr=transforms.ptr, dtype=wp.vec3f, **layout)
+        orientations = wp.array(ptr=transforms.ptr + 3 * 4, dtype=wp.vec4f, **layout)
+        return positions, orientations
 
     def get_local_poses(self, indices: wp.array | None = None) -> tuple[ProxyArray, ProxyArray]:
         """Get local-space translations and orientations for prims in the view.
