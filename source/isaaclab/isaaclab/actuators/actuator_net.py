@@ -14,8 +14,9 @@ Currently, the following models are supported:
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import TYPE_CHECKING
+import warnings
+from collections.abc import Iterator, Sequence
+from typing import TYPE_CHECKING, NamedTuple
 
 import torch
 import warp as wp
@@ -33,6 +34,52 @@ if TYPE_CHECKING:
     from .actuator_net_cfg import ActuatorNetLSTMCfg, ActuatorNetMLPCfg
 
 
+class _TensorSpec(NamedTuple):
+    name: str
+    shape: tuple[int, ...]
+
+
+def _flatten(values: torch.Tensor | tuple) -> list[torch.Tensor]:
+    """The tensors of ``values``, a tensor or nested tuples of tensors, in order."""
+    if isinstance(values, torch.Tensor):
+        return [values]
+    return [tensor for value in values for tensor in _flatten(value)]
+
+
+def _unflatten(template: torch.Tensor | tuple, tensors: Iterator[torch.Tensor]) -> torch.Tensor | tuple:
+    """``tensors`` nested as ``template`` nests its tensors."""
+    if isinstance(template, torch.Tensor):
+        return next(tensors)
+    return tuple(_unflatten(value, tensors) for value in template)
+
+
+class _TorchNetwork:
+    """Runs a TorchScript network with Torch behind the Warp-NN runtime calls the network actuators make.
+
+    The inputs and outputs are named in the order the module takes and returns their tensors, nested tuples
+    flattened.
+    """
+
+    def __init__(self, module: torch.jit.ScriptModule, sample: tuple, input_names: list[str], output_names: list[str]):
+        self._module = module
+        self._sample = sample
+        with torch.no_grad():
+            outputs = _flatten(module(*sample))
+        self.inputs = [_TensorSpec(name, tuple(t.shape)) for name, t in zip(input_names, _flatten(sample))]
+        self.outputs = [_TensorSpec(name, tuple(t.shape)) for name, t in zip(output_names, outputs)]
+        self._outputs: list[torch.Tensor] = []
+
+    def prepare(self, inputs: dict[str, wp.array]) -> None:
+        """Nothing to prepare: Torch allocates the outputs on every call."""
+
+    def __call__(self, inputs: dict[str, wp.array]) -> dict[str, wp.array]:
+        args = _unflatten(self._sample, (wp.to_torch(inputs[spec.name]) for spec in self.inputs))
+        with torch.no_grad():
+            # keep the outputs until the next call, while the kernels that read them may still run
+            self._outputs = [output.contiguous() for output in _flatten(self._module(*args))]
+        return {spec.name: wp.from_torch(output) for spec, output in zip(self.outputs, self._outputs)}
+
+
 class ActuatorNetBase(DCMotor):
     """A DC motor whose torque comes from a network that Warp-NN runs, so a Warp graph can record its compute.
 
@@ -47,15 +94,18 @@ class ActuatorNetBase(DCMotor):
         self._computed_effort = wp.zeros((self._num_envs, self.num_joints), dtype=wp.float32, device=self._device)
         self.computed_effort = wp.to_torch(self._computed_effort)
 
-    def _load_network(self, input_names: list[str], output_names: list[str]) -> OnnxRuntime:
+    def _load_network(self, input_names: list[str], output_names: list[str]) -> OnnxRuntime | _TorchNetwork:
         """Load the network file as an ONNX model and build its Warp-NN runtime.
 
         An ONNX file is read as it is. A TorchScript file is exported to ONNX with ``input_names`` and
-        ``output_names``, traced with the inputs :meth:`_export_sample` builds for this actuator.
+        ``output_names``, traced with the inputs :meth:`_export_sample` builds for this actuator. When Warp-NN does
+        not support an operator of a TorchScript network, Torch runs the network, as it did before Warp-NN, and the
+        actuator is no longer :attr:`capturable`; this fallback is deprecated.
 
         Raises:
-            ValueError: If Warp-NN does not support an operator of the network.
+            ValueError: If Warp-NN does not support an operator of an ONNX network file.
         """
+        module = None
         if self.cfg.network_file.endswith(".onnx"):
             model = load_onnx_model(self.cfg.network_file)
         else:
@@ -65,11 +115,21 @@ class ActuatorNetBase(DCMotor):
         try:
             return OnnxRuntime(model, device=self._device)
         except NotImplementedError as error:
-            raise ValueError(
+            message = (
                 f"Warp-NN cannot run the network in '{self.cfg.network_file}': {error}. Rewrite the operation and"
                 " export the network again; for example, an LSTM head that takes its time step by indexing"
                 " (out[:, -1]) exports to Gather, while out.squeeze(1) exports to Squeeze."
-            ) from error
+            )
+            if module is None:
+                raise ValueError(message) from error
+            warnings.warn(
+                f"{message} Until then, Torch runs the network and a CUDA graph cannot record the actuator; running"
+                " actuator networks with Torch is deprecated and will be removed.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            self.capturable = False
+            return _TorchNetwork(module, sample, input_names, output_names)
 
     def _apply_torque(
         self, control_action: ArticulationActions, torque: wp.array, joint_vel: torch.Tensor, torque_scale: float

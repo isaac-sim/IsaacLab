@@ -42,14 +42,15 @@ def _feature_torque_mlp(num_features: int) -> torch.nn.Linear:
     return network
 
 
-class _IndexedHeadLSTM(_TorqueLSTM):
-    """The LSTM with a head that takes its time step by indexing, which exports to an operator Warp-NN lacks."""
+class _CumsumHeadLSTM(_TorqueLSTM):
+    """The LSTM with a head that sums its single time step cumulatively, which exports to CumSum, an operator
+    Warp-NN lacks."""
 
     def forward(
         self, x: torch.Tensor, hc: tuple[torch.Tensor, torch.Tensor]
     ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
         y, hc = self.lstm(x, hc)
-        return self.linear(y[:, -1, :]).squeeze(-1), hc
+        return torch.squeeze(self.linear(y).cumsum(dim=1)), hc
 
 
 def _lstm_sample(network: torch.nn.Module, batch: int) -> tuple:
@@ -204,13 +205,19 @@ def test_compute_replays_from_a_warp_graph(tmp_path, device, model):
 
 
 @pytest.mark.parametrize("device", test_devices())
-@pytest.mark.parametrize("network_format", ["pt", "traced", "onnx"])
+@pytest.mark.parametrize("network_format", ["pt", "traced", "onnx", "torch-fallback"])
 def test_lstm_state_carries_across_steps(tmp_path, device, network_format):
     """Computed torque follows the network with its hidden and cell states carried from step to step and zeroed by
-    partial resets, with a scripted or traced TorchScript or an ONNX network file; the applied torque is clipped to
-    the DC motor's torque-speed curve."""
-    network = _TorqueLSTM()
-    actuator = _actuator(ActuatorNetLSTMCfg, network, tmp_path, device, network_format)
+    partial resets, with a scripted or traced TorchScript or an ONNX network file, and with Torch running a
+    TorchScript network that Warp-NN cannot run; the applied torque is clipped to the DC motor's torque-speed curve."""
+    if network_format == "torch-fallback":
+        network = _CumsumHeadLSTM()
+        with pytest.warns(FutureWarning, match="CumSum"):
+            actuator = _actuator(ActuatorNetLSTMCfg, network, tmp_path, device)
+        assert not actuator.capturable and type(actuator).capturable
+    else:
+        network = _TorqueLSTM()
+        actuator = _actuator(ActuatorNetLSTMCfg, network, tmp_path, device, network_format)
     network = network.to(device)
     state = (torch.zeros(2, 6, 4, device=device), torch.zeros(2, 6, 4, device=device))
     joints = torch.arange(6.0, device=device).reshape(3, 2)
@@ -231,10 +238,11 @@ def test_lstm_state_carries_across_steps(tmp_path, device, network_format):
         torch.testing.assert_close(actuator.applied_effort, _dc_motor_clip(actuator, expected, velocity))
 
 
-def test_lstm_names_the_network_file_warp_nn_cannot_run(tmp_path):
-    """A network with an operator Warp-NN does not support fails to load with an error that names the network file."""
-    with pytest.raises(ValueError, match="Gather") as error:
-        _actuator(ActuatorNetLSTMCfg, _IndexedHeadLSTM(), tmp_path, "cpu")
+def test_lstm_names_the_onnx_file_warp_nn_cannot_run(tmp_path):
+    """An ONNX network with an operator Warp-NN does not support, which no Torch module can run instead, fails to
+    load with an error that names the network file and the operator."""
+    with pytest.raises(ValueError, match="CumSum") as error:
+        _actuator(ActuatorNetLSTMCfg, _CumsumHeadLSTM(), tmp_path, "cpu", "onnx")
     assert str(tmp_path) in str(error.value)
 
 
