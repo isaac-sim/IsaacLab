@@ -60,7 +60,6 @@ def _kamino_newton_cfg() -> NewtonCfg:
             dynamics_solver_cfg=KaminoPADMMCfg(
                 primal_tolerance=1.0e-5,
                 dual_tolerance=1.0e-5,
-                compl_tolerance=1.0e-5,
                 rho_0=0.02,
             ),
         ),

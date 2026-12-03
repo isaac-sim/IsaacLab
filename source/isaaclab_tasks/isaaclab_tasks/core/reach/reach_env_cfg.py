@@ -52,7 +52,6 @@ class ReachPhysicsCfg(PresetCfg):
             cone="pyramidal",
             integrator="implicitfast",
             impratio=1,
-            update_data_interval=2,
         ),
         num_substeps=2,
         debug_mode=False,
