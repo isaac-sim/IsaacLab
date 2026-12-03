@@ -184,8 +184,7 @@ Use the ``apply_render_mode`` and ``apply_minimal_shading_mode`` static methods 
 Import the renderer config and enums from the corresponding backend's ``renderers`` package.
 Shading levels are ``CONSTANT_DIFFUSE``, ``DIFFUSE_MDL``, and
 ``FULL_MDL`` (default). These helpers update ``camera_cfg.render_settings``; cameras can retain
-one shared renderer while using different execution and shading modes, provided those modes were
-enabled at startup (see :ref:`Minimal-only OVRTX startup <ovrtx-minimal-only-startup>`).
+one shared renderer while using different execution and shading modes.
 Ordinary outputs respect these settings. In Minimal mode, ``rgb`` returns the image produced by
 the configured shading mode (``FULL_MDL`` by default).
 

@@ -32,11 +32,9 @@ from isaaclab_visualizers.viser import ViserBackendCfg
 
 from ..envs.utils.video_recorder_cfg import CAPTURE_VISUALIZER_TYPES, VideoRecorderCfg, parse_video_source
 from ..physics.physics_manager_cfg import PhysicsCfg, PhysxAutoCfg, _resolve_physx_auto_cfg
-from ..renderers._rtx_renderer_cfg import _resolve_rtx_render_mode, _RtxRenderMode
 from ..renderers.renderer_cfg import RendererCfg
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
-from ..sensors.camera.camera_cfg import CameraCfg, _render_data_types
-from ..sensors.sensor_base_cfg import SensorBaseCfg
+from ..sensors.camera.camera_cfg import CameraCfg
 from ..sim.simulation_cfg import SimulationCfg
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
 from ..utils.backend_utils import warn_kit_selector
@@ -138,7 +136,7 @@ def _walk_runtime_configs(cfg: Any, replacements: dict[int, Any] | None = None) 
         if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)):
             configs.append(node)
             return node
-        if isinstance(node, (SimulationCfg, InteractiveSceneCfg, VisualizerCfg, SensorBaseCfg, VideoRecorderCfg)):
+        if isinstance(node, (SimulationCfg, InteractiveSceneCfg, VisualizerCfg, CameraCfg, VideoRecorderCfg)):
             configs.append(node)
         if isinstance(node, tuple):
             children = tuple(visit(child) for child in node)
@@ -209,42 +207,6 @@ def _declare_viewer_camera(
     visualizer.streaming_view = True  # The window lists scene cameras, including this one, as view sources.
     visualizer.backend.rtx_camera_path = f"/World/{name}"
     return name, visualizer, *declared
-
-
-def _renders_minimal(camera: CameraCfg) -> bool:
-    """Return whether a camera's render settings and renderer inputs resolve to RTX Minimal."""
-    try:
-        mode, _ = _resolve_rtx_render_mode(camera.render_settings, _render_data_types(camera))
-    except ValueError:
-        # Camera creation may still drop the conflicting processor, such as PPISP without camera attributes.
-        return False
-    return mode == _RtxRenderMode.MINIMAL
-
-
-def _ovrtx_minimal_only(
-    configs: tuple[Any, ...], scene_cfg: InteractiveSceneCfg | None, viewers: list[VisualizerCfg]
-) -> bool:
-    """Return whether every OVRTX consumer is a declared camera that renders in Minimal, including viewer cameras."""
-    sensors = [
-        node
-        for node in configs
-        if isinstance(node, SensorBaseCfg) and isinstance(getattr(node, "renderer_cfg", None), OVRTXRendererCfg)
-    ]
-    consumers = [
-        node
-        for node in configs
-        if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg))
-        and node.launcher_type == OVRTXRendererCfg.launcher_type
-    ]
-    return (
-        bool(sensors)
-        # A lidar keeps every mode, including when it shares a camera's renderer configuration.
-        and all(isinstance(sensor, CameraCfg) for sensor in sensors)
-        and all(any(sensor.renderer_cfg is consumer for sensor in sensors) for consumer in consumers)
-        and all(_renders_minimal(camera) for camera in sensors)
-        # Without a scene, a requested viewer camera cannot be declared before startup.
-        and not (scene_cfg is None and any(_wants_rtx_viewer_camera(viewer) for viewer in viewers))
-    )
 
 
 def validate_launch(  # noqa: C901
@@ -475,10 +437,6 @@ def validate_launch(  # noqa: C901
                 f"({', '.join(kit_sources)}). Use Kit-compatible physics with IsaacRtxRendererCfg, "
                 "or remove the Kit requirements and use a kitless renderer/visualizer."
             )
-    minimal_only = _ovrtx_minimal_only(configs, scene_cfg, viewers)
-    for node in configs:
-        if isinstance(node, OVRTXRendererCfg):
-            node._minimal_only = minimal_only
     launcher_args["livestream"] = livestream
     launcher_args["enable_cameras"] |= any(
         isinstance(node, CameraCfg)

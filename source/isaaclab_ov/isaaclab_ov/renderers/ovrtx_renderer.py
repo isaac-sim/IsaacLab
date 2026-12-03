@@ -1146,8 +1146,8 @@ class OVRTXRenderer(BaseRenderer):
         ):
             logger.warning(
                 "Camera %r requests real-time path tracing, but OVRTX started with only Minimal rendering, so the"
-                " camera is demoted to Minimal mode. Declare it in the configuration passed to launch_simulation() to"
-                " keep its mode, at the cost of the Minimal-only memory saving.",
+                " camera is demoted to Minimal mode. Declare it in the scene to keep its mode, at the cost of the"
+                " Minimal-only memory saving.",
                 spec.cfg.prim_path,
             )
             # OVRTX's native fallback renders Diffuse MDL with shadows, ignoring the camera's Minimal settings.
