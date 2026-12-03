@@ -118,6 +118,9 @@ commit clears the wrench of every row it leaves out, so of two masked writes bef
 session holds a link's pose and velocity read-only, while the binding writes a root link's as its articulation's root
 state. The asset tests compare each type with its binding write."""
 
+_RIGID_BODY_WRITES = frozenset(t for t in WRITES if SESSION_ATTRIBUTES[t][0] == SimObjectType.RIGID_BODY)
+"""Session writes of rigid bodies, which the session cannot take for a view that holds articulation links."""
+
 WRENCH_WRITES = frozenset((TensorType.ARTICULATION_LINK_WRENCH, TensorType.RIGID_BODY_WRENCH))
 """Wrench writes: every view's graphs capture again after a centre-of-mass write (:data:`COM_WRITES`)."""
 
@@ -195,9 +198,13 @@ class OvPhysxCapturedSessions:
         # A host upload is a temporary the graph cannot keep reading.
         if tensor_type not in WRITES or indices is not None or not isinstance(values, wp.array):
             return False
+        if tensor_type not in _RIGID_BODY_WRITES:
+            return True
         # The session holds a link's pose and velocity read-only.
-        rigid_body = SESSION_ATTRIBUTES[tensor_type][0] == SimObjectType.RIGID_BODY
-        return not (rigid_body and self._view_holds_links(view, binding))
+        holds_links = self._holds_links.get(id(view))
+        if holds_links is None:
+            holds_links = self._view_holds_links(view, binding)
+        return not holds_links
 
     def before_binding_write(self, tensor_type: TensorType) -> None:
         """Release every view's wrench writes before a centre-of-mass binding write; other types need nothing.
