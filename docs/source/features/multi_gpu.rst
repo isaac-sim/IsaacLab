@@ -8,6 +8,10 @@ several nodes with ``train_multigpu``. Isaac Lab starts one training process per
 GPU, gives each process its own simulation environments, and synchronizes policy
 updates across the processes.
 
+RLinf uses Ray to schedule workers and has a separate launch path through
+``isaaclab train --rl_library rlinf``; see :ref:`rlinf-multi-gpu`.
+It is not a backend for ``train_multigpu``.
+
 The same launcher model is used in three multi-GPU benchmarks for measuring startup,
 simulation, and end-to-end training performance.
 
@@ -85,7 +89,7 @@ available and have enough free memory.
 Choose an RL library
 ~~~~~~~~~~~~~~~~~~~~
 
-Multi-GPU training supports RSL-RL, RL-Games, and skrl. RSL-RL is the default
+The ``train_multigpu`` command supports RSL-RL, RL-Games, and skrl. RSL-RL is the default
 for most core tasks.
 
 .. list-table::
@@ -118,6 +122,37 @@ coordinator:
       --rl_library skrl --ml_framework jax --num_gpus 4 \
       --coordinator_address localhost:5000 \
       --task Isaac-Cartpole
+
+RLinf with Ray
+~~~~~~~~~~~~~~~
+
+After the model-specific installation in :ref:`rlinf-post-training`, configure
+``cluster.component_placement`` in a copy of the RLinf recipe, then launch one driver:
+
+.. code-block:: bash
+
+   CUDA_VISIBLE_DEVICES=0,1 uv run --no-sync isaaclab train --rl_library rlinf \
+      --config_path /absolute/path/to/rlinf-config \
+      --config_name isaaclab_ppo_gr00t_assemble_trocar \
+      --model_path /absolute/path/to/Assemble_Trocar
+
+Here ``--config_path`` is a directory containing the named YAML and its
+``gr00t_config.py`` module. Set the copied YAML's ``cluster.component_placement``
+to select the intended physical GPUs, for example:
+
+.. code-block:: yaml
+
+   cluster:
+     num_nodes: 1
+     component_placement:
+       actor,env,rollout: "0-1"
+
+The pinned RLinf scheduler can discover physical GPUs and override worker device
+visibility, so ``CUDA_VISIBLE_DEVICES`` alone does not constrain allocation.
+Use matching placement ranks and check the generated placements. RLinf uses Ray
+for actor, rollout and environment workers and FSDP for actor updates; do not wrap
+this command in ``torchrun``. For worker counts, batch sizing and multi-node
+configuration, see :ref:`rlinf-multi-gpu`.
 
 Measure scaling with the three multi-GPU benchmarks
 ---------------------------------------------------

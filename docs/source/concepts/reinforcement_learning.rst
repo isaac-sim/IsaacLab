@@ -231,8 +231,13 @@ Use ``play`` with one of the following checkpoint selectors:
      - Downloads the latest checkpoint of a W&B run (RSL-RL only). A run URL also works; append
        ``?checkpoint=<iteration>`` to choose an iteration.
 
-RLinf accepts a checkpoint path, ``latest``, or ``best``. Both selectors choose the newest saved RLinf checkpoint.
-See :ref:`rlinf-post-training` for examples.
+RLinf accepts a checkpoint path, ``latest``, or ``best``. Its selectors search the
+training manifests (``run.json``) under ``logs/rlinf/`` in the launch directory,
+matching the training task and ``--config_name``. First run training and let it save
+at least one checkpoint; a manifest alone is insufficient. ``latest`` selects the
+highest saved step from the newest compatible run with weights. For RLinf, ``best``
+is currently an alias for ``latest``, not a reward-based selection.
+See :ref:`rlinf-post-training` for paths and examples.
 
 For example, play the best local checkpoint and record a short video:
 
@@ -492,11 +497,13 @@ instructions to robot actions. RLinf uses reinforcement learning to adapt a
 pretrained VLA model to a task, improving its behavior using task rewards
 rather than demonstrations alone.
 
-Provide an RLinf experiment configuration and the base model to post-train:
+First complete the GR00T dependency installation in :ref:`rlinf-post-training`.
+Then provide an RLinf experiment configuration and the base model to post-train;
+``--no-sync`` preserves the manually pinned GR00T packages:
 
 .. code-block:: bash
 
-   uv run --extra rlinf isaaclab train --rl_library rlinf \
+   uv run --no-sync isaaclab train --rl_library rlinf \
        --config_name isaaclab_ppo_gr00t_assemble_trocar \
        --model_path /path/to/base_model
 

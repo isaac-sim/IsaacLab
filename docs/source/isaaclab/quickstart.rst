@@ -97,7 +97,7 @@ and is a good starting point for GPU-based training.
      - ``uv run --extra sb3 isaaclab train --rl_library sb3 ...``
    * - ``rlinf``
      - VLA model fine-tuning
-     - ``uv run --extra rlinf isaaclab train --rl_library rlinf ...``
+     - Follow :ref:`rlinf-post-training`, then use ``uv run --no-sync isaaclab train --rl_library rlinf ...``
    * - ``torchrl``
      - PPO with PyTorch-native RL components
      - ``uv run --extra torchrl isaaclab train --rl_library torchrl ...``

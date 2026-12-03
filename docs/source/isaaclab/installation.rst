@@ -100,6 +100,10 @@ so a separate CUDA Toolkit installation is not needed for standard wheel-based u
 `compatibility <https://nvidia.github.io/warp/v1.17/user_guide/compatibility.html>`__ for its
 platform and GPU requirements.
 
+Building optional CUDA extensions from source, such as ``flash-attn`` for RLinf,
+does require a development toolkit with ``nvcc`` and a matching ``CUDA_HOME``.
+See :ref:`rlinf-flash-attn-toolkit` for CUDA 13.0 setup and the GR00T SDPA alternatives.
+
 .. hint::
 
    The default environment also installs **PyTorch with CUDA 13.0**, which sets the driver
@@ -135,6 +139,9 @@ Optional Isaac Sim and rendering
    not currently supported or validated on DGX Spark. SkillGen depends on native CUDA/C++
    extensions whose toolchain has not been validated on DGX Spark, while XR remains limited by
    unvalidated encoding performance.
+
+   The RLinf page's aarch64 OpenMP note is an experimental troubleshooting workaround,
+   not a supported DGX Spark installation path; see :ref:`rlinf-post-training`.
 
 .. _installation-method-uv:
 
