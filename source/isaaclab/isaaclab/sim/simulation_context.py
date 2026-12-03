@@ -239,7 +239,7 @@ class SimulationContext:
         self._render_generation: int = 0
 
         # Shared renderers for all Camera sensors (compatible renderer_cfg only).
-        self._render_context = RenderContext(self._backend_registry)
+        self._render_context = RenderContext(self._backend_registry, self.get_physics_dt)
 
         # Run renderer post-physics setup.
         self.backend_manager.register_callback(

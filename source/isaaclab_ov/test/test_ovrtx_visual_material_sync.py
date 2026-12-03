@@ -55,6 +55,10 @@ class _NativeRecorder:
         self.events.append("step")
         return {path: SimpleNamespace(frames=[object()]) for path in kwargs["render_products"]}
 
+    def step_async(self, **kwargs):
+        result = self.step(**kwargs)
+        return SimpleNamespace(wait=lambda: SimpleNamespace(fetch=lambda: result))
+
 
 class _NativeBinding:
     def __init__(self, recorder, prim_paths, attribute_name, kwargs):
@@ -122,7 +126,7 @@ class _PathRecorder:
 def _renderer(*, use_ovstage: bool = False):
     events: list[str] = []
     renderer = OVRTXRenderer.__new__(OVRTXRenderer)
-    renderer.backend = SimpleNamespace(render_products=set(), unrendered={})
+    renderer.backend = SimpleNamespace(render_products=set(), unrendered={}, step_time=0.0, lidars={})
     renderer.scene = renderer.backend
     renderer._initialized_scene = True
     renderer._needs_transform_initialization = False
@@ -130,7 +134,7 @@ def _renderer(*, use_ovstage: bool = False):
     renderer.backend.renderer = _NativeRecorder(events)
     renderer._visual_material_writer_ref = None
     renderer.cfg = OVRTXRendererCfg()
-    renderer._sim = SimpleNamespace(get_rendering_dt=lambda: 1.0 / 60.0)
+    renderer._sim = SimpleNamespace()
     renderer._camera_render_data = []
     if use_ovstage:
         from isaaclab_ov.stage import OvstageBackend

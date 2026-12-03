@@ -15,6 +15,7 @@ A renderer that implements lidar capture reads those attributes.
 from __future__ import annotations
 
 import sys
+import weakref
 from typing import TYPE_CHECKING
 
 import torch
@@ -110,7 +111,7 @@ def spawn_lidar(prim_path: str, cfg: OVRTXLidarCfg) -> Usd.Prim:
     prim.CreateAttribute("omni:sensor:modelName", Sdf.ValueTypeNames.String).Set("LidarWpm")
     prim.CreateAttribute("cameraSensorType", Sdf.ValueTypeNames.Token).Set("lidar")
     prim.CreateAttribute("visibility", Sdf.ValueTypeNames.Token).Set("invisible")
-    prim.CreateAttribute("omni:sensor:frameRate", Sdf.ValueTypeNames.Double2).Set(Gf.Vec2d(10.0, 1.0))
+    prim.CreateAttribute("omni:sensor:frameRate", Sdf.ValueTypeNames.Double2).Set(Gf.Vec2d(*cfg.frame_rate))
 
     _author_wpm(prim, cfg)
 
@@ -123,6 +124,7 @@ def _clear_lidar_returns_kernel(
     points: wp.array2d(dtype=wp.vec3f),
     intensity: wp.array2d(dtype=wp.float32),
     valid: wp.array2d(dtype=wp.bool),
+    scan_end_time: wp.array(dtype=wp.float64),
 ):
     """Clear lidar returns for environments selected by ``env_mask``."""
     env_id, ray_id = wp.tid()
@@ -132,6 +134,8 @@ def _clear_lidar_returns_kernel(
     points[env_id, ray_id] = wp.vec3f(wp.inf, wp.inf, wp.inf)
     intensity[env_id, ray_id] = 0.0
     valid[env_id, ray_id] = False
+    if ray_id == 0:
+        scan_end_time[env_id] = wp.float64(-1.0)
 
 
 class OVRTXLidar(SensorBase):
@@ -210,13 +214,13 @@ class OVRTXLidar(SensorBase):
 
         Args:
             dt: Time elapsed since the previous sensor update, in seconds.
-            force_recompute: When True, capture again even if the sampling period has not expired.
+            force_recompute: When True, publish the latest scan even if the sampling period has not expired.
         """
         self._force_capture = force_recompute
         try:
             if force_recompute and self._is_initialized:
-                # A repeated read in this physics step must render again. The base update only
-                # captures when the buffers are dirty.
+                # Another sensor may have stepped the engine and kept a newer scan. The base update only
+                # refreshes when the buffers are dirty.
                 self._data_dirty = True
             super().update(dt, force_recompute=force_recompute)
         finally:
@@ -238,12 +242,18 @@ class OVRTXLidar(SensorBase):
         if self._data is None:
             return
 
-        wp.launch(
-            _clear_lidar_returns_kernel,
-            dim=(self._num_envs, self._data.points.warp.shape[1]),
-            inputs=[reset_mask, self._data.points.warp, self._data.intensity.warp, self._data.valid.warp],
-            device=self._device,
-        )
+        # Clear the kept scan too, so a read before the next timed step cannot restore the old returns.
+        for data in (self._data, self._render_data.scan if self._render_data is not None else None):
+            if data is None:
+                continue
+            wp.launch(
+                _clear_lidar_returns_kernel,
+                dim=(self._num_envs, data.points.warp.shape[1]),
+                inputs=[reset_mask, data.points.warp, data.intensity.warp, data.valid.warp, data.scan_end_time.warp],
+                device=self._device,
+            )
+        if self._render_data is not None:
+            self._render_data.scan_revision += 1
 
     def _initialize_impl(self):
         """Allocate the return buffers and register the tiled lidar product."""
@@ -270,6 +280,15 @@ class OVRTXLidar(SensorBase):
             positions, rotations = self.cfg.offset.pos, self.cfg.offset.rot
         self._local_pos = torch.tensor(positions, dtype=torch.float32, device=self._device)
         self._local_quat = torch.tensor(rotations, dtype=torch.float32, device=self._device)
+        # Any sensor can step the shared engine, without owning this sensor's lifetime.
+        sensor_ref = weakref.ref(self)
+
+        def prepare():
+            sensor = sensor_ref()
+            if sensor is not None:
+                sensor._push_renderer_pose()
+
+        self._render_data.prepare = prepare
         self._push_renderer_pose()
 
     def _invalidate_initialize_callback(self, event):
@@ -289,16 +308,17 @@ class OVRTXLidar(SensorBase):
     def _update_buffers_impl(self, env_mask: wp.array):
         """Capture every tile when any environment is due. A tiled product cannot render one tile.
 
-        A forced capture still renders when the sampling period has not expired. ``update`` marks
+        A forced capture still publishes when the sampling period has not expired. ``update`` marks
         the buffers dirty without filling ``_is_outdated``, so the empty mask is not a reason to
         keep the previous scan.
         """
         if self.cfg.update_period > 0.0 and not self._force_capture and not bool(env_mask.numpy().any()):
             return
 
-        self._push_renderer_pose()
         self._sim.render_context.update_scene_state(self._sim.get_physics_step_count())
-        self._renderer.render_lidar(self._render_data, self._data)
+        self._renderer.render_lidar(
+            self._render_data, self._data, dt=self._sim.render_context.get_render_dt(self._renderer)
+        )
 
     def _push_renderer_pose(self) -> None:
         """Write the current world pose of every tile. Safe to call more than once per step."""

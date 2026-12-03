@@ -104,8 +104,8 @@ def test_profile_renderers_wraps_each_renderer(monkeypatch, capsys):
     second_render = Mock(side_effect=ValueError("render failed"))
 
     class Renderer:
-        def render_batch(self, render_data):
-            second_render(render_data)
+        def render_batch(self, render_data, dt=0.0):
+            second_render(render_data, dt)
 
     first, second = SimpleNamespace(render_batch=Mock()), Renderer()
     originals = [first.render_batch, second.render_batch]
@@ -117,11 +117,11 @@ def test_profile_renderers_wraps_each_renderer(monkeypatch, capsys):
     with pytest.raises(ValueError, match="render failed"):
         with profile_renderers(context, timings=timings) as collected:
             assert collected is timings
-            first.render_batch(["first"])
-            second.render_batch(["second"])
+            first.render_batch(["first"], dt=0.125)
+            second.render_batch(["second"], 0.0)
 
-    originals[0].assert_called_once_with(["first"])
-    second_render.assert_called_once_with(["second"])
+    originals[0].assert_called_once_with(["first"], dt=0.125)
+    second_render.assert_called_once_with(["second"], 0.0)
     assert synchronize.call_count == 4
     assert len(timings) == 2
     assert all(scope == RENDER_PROFILE_SCOPE and elapsed >= 0.0 for scope, elapsed in timings)
@@ -133,8 +133,8 @@ def test_profile_renderers_wraps_each_renderer(monkeypatch, capsys):
     first.render_batch(["unprofiled"])
     for enabled in (True, False):
         with profile_renderers(context, active=enabled) as later_timings:
-            first.render_batch(["first"])
-            second.render_batch(["second"])
+            first.render_batch(["first"], dt=0.125)
+            second.render_batch(["second"], 0.0)
         assert len(later_timings) == 2 * int(enabled)
         assert len(timings) == 2
         assert [first.render_batch, second.render_batch] == originals

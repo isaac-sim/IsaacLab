@@ -35,6 +35,13 @@ class OVRTXLidarCfg(LidarCfg):
     spawn: OVRTXLidarSpawnerCfg | None = OVRTXLidarSpawnerCfg()
     renderer_cfg: OVRTXRendererCfg = OVRTXRendererCfg(motion_bvh="auto")
 
+    frame_rate: tuple[float, float] = (10.0, 1.0)
+    """Scan rate in hertz as ``(numerator, denominator)``; defaults to ``(10.0, 1.0)``.
+
+    With ``instant_lidar=False``, rays are spread over one scan period. The newest completed scan is
+    published when a step crosses its end; otherwise the preceding scan is retained.
+    """
+
     scan_type: Literal["rotary", "solidState"] = "rotary"
     """USD ``scanType`` token. Defaults to ``rotary``.
 
@@ -75,7 +82,7 @@ class OVRTXLidarCfg(LidarCfg):
     """
 
     max_returns: int = 2
-    """Maximum returns stored for each ray. Defaults to 2, matching ``maxReturns``."""
+    """Maximum returns stored for each ray. Defaults to 2."""
 
     output_frame_of_reference: Literal["SENSOR", "WORLD"] = "SENSOR"
     """Coordinate frame of the returned points. Defaults to ``SENSOR``."""
@@ -87,7 +94,10 @@ class OVRTXLidarCfg(LidarCfg):
     """Native coordinate encoding. Both modes publish Cartesian XYZ positions in meters. Defaults to ``CARTESIAN``."""
 
     instant_lidar: bool = True
-    """Whether one render step publishes a complete scan. Defaults to True."""
+    """Whether one render step publishes a complete scan. Defaults to True.
+
+    If true, all rays are emitted at the frame timestamp. Set false for a time-resolved scan.
+    """
 
     include_invalid_points: bool = True
     """Keep missed rays in their original slots. Tiled OvRTX lidar requires True.
@@ -130,6 +140,13 @@ class OVRTXLidarCfg(LidarCfg):
 
         if self.far_range_m <= 0.0:
             raise ValueError(f"Lidar far_range_m must be positive, got {self.far_range_m}.")
+
+        if len(self.frame_rate) != 2 or not (
+            0.0 < self.frame_rate[0] < math.inf and 0.0 < self.frame_rate[1] < math.inf
+        ):
+            raise ValueError(
+                f"Lidar frame_rate must be a finite, positive (numerator, denominator) pair, got {self.frame_rate}."
+            )
 
         if any(time < 0 for time in self.fire_time_ns):
             raise ValueError("Lidar fire_time_ns values cannot be negative.")

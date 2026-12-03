@@ -454,16 +454,17 @@ class IsaacRtxRenderer(BaseRenderer):
             device=parameters.device,
         )
 
-    def render(self, render_data: IsaacRtxRenderData) -> None:
+    def render(self, render_data: IsaacRtxRenderData, dt: float = 0.0) -> None:
         """Render one camera product into its bound output buffers."""
-        self.render_batch((render_data,))
+        self.render_batch((render_data,), dt)
 
-    def render_batch(self, render_data: Sequence[IsaacRtxRenderData]) -> None:
+    def render_batch(self, render_data: Sequence[IsaacRtxRenderData], dt: float = 0.0) -> None:
         """Ensure a shared RTX update once, then extract each camera's annotator outputs.
 
         Args:
             render_data: Cameras whose poses and output buffers have been prepared. Entries
                 without a spec or output buffers are skipped. An empty sequence performs no work.
+            dt: Unused; Kit owns the RTX scene clock.
         """
         cameras = [data for data in render_data if data.output_data is not None and data.spec is not None]
         if not cameras:

@@ -7,8 +7,11 @@
 
 from __future__ import annotations
 
+import inspect
+import warnings
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from .camera_render_spec import CameraRenderSpec
@@ -24,6 +27,46 @@ if TYPE_CHECKING:
     from ..sim import SimulationContext
     from ..utils.warp import ProxyArray
     from .renderer_cfg import RendererCfg
+
+
+def _accepts_render_dt(function, bound: bool, keyword: bool) -> bool:
+    """Check a renderer override's signature without executing it."""
+    args = (None,) * (2 if bound else 1)
+    try:
+        if keyword:
+            inspect.signature(function).bind(*args, dt=0.0)
+        else:
+            inspect.signature(function).bind(*args, 0.0)
+    except TypeError:
+        return False
+    return True
+
+
+_cached_render_dt_support = lru_cache(maxsize=256)(_accepts_render_dt)
+
+
+def _call_render_with_dt(method, render_data, dt: float, *, keyword: bool = False) -> None:
+    """Call current and legacy renderer overrides without hiding errors raised by the override."""
+    function = getattr(method, "__func__", None)
+    target = function if function is not None else method
+    supports_dt = (
+        _cached_render_dt_support(target, True, keyword)
+        if function is not None
+        else _accepts_render_dt(target, False, keyword)
+    )
+    if supports_dt:
+        if keyword:
+            method(render_data, dt=dt)
+        else:
+            method(render_data, dt)
+        return
+    warnings.warn(
+        "Renderer overrides without a dt parameter are deprecated and will be removed in the next major release."
+        " Add dt and advance temporal engines by the supplied interval.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+    method(render_data)
 
 
 @dataclass(frozen=True)
@@ -60,6 +103,16 @@ class BaseRenderer(ABC):
 
         Its writer accepts ``None`` for a full sync or channel-to-material-offset device arrays plus
         one environment-id device array for partial writes, and provides an idempotent ``close()``.
+        """
+        return None
+
+    @property
+    def render_time(self) -> float | None:
+        """Simulated time [s] reached by accepted submissions, or ``None`` for a renderer without a clock.
+
+        Temporal renderers expose the same value for every renderer sharing an engine. Advance it by
+        the supplied ``dt`` only after submission is accepted, before waiting for or reading results.
+        Initialize it to the render context's time when the engine is created.
         """
         return None
 
@@ -185,15 +238,20 @@ class BaseRenderer(ABC):
         raise NotImplementedError(f"{type(self).__name__} does not support runtime camera calibration.")
 
     @abstractmethod
-    def render(self, render_data: Any) -> None:
+    def render(self, render_data: Any, dt: float = 0.0) -> None:
         """Submit a capture; :meth:`read_output` publishes its camera's available observation.
+
+        ``dt`` advances the shared engine once, not each camera. The render context calculates it
+        from :attr:`render_time`. Direct callers must supply the elapsed interval themselves;
+        the default captures at the current engine time.
 
         Args:
             render_data: The render data object from :meth:`create_render_data`.
+            dt: Simulated seconds to advance the engine. Renderers without a clock ignore this.
         """
         pass
 
-    def render_batch(self, render_data: Sequence[Any]) -> None:
+    def render_batch(self, render_data: Sequence[Any], dt: float = 0.0) -> None:
         """Submit captures for a collection of cameras.
 
         All camera poses and shared scene state must be prepared before calling this method.
@@ -203,9 +261,11 @@ class BaseRenderer(ABC):
 
         Args:
             render_data: Renderer-specific objects from :meth:`create_render_data`.
+            dt: Simulated seconds to advance once for the batch, not once per camera.
         """
         for data in render_data:
-            self.render(data)
+            _call_render_with_dt(self.render, data, dt)
+            dt = 0.0
 
     @abstractmethod
     def read_output(self, render_data: Any, camera_data: CameraData) -> None:

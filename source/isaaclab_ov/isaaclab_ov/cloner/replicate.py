@@ -231,7 +231,7 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
                         defer_render_copies=share_ovstage,
                     )
                 )
-            renderer.backend = sim.get_or_create_backend(backend_cfg)
+            renderer.backend = sim.get_or_create_backend(backend_cfg, initial_time=sim.render_context.time)
             renderer.scene = scene if use_ovstage else renderer.backend
             renderer._use_ovstage = use_ovstage
             if renderer.cfg.async_rendering and use_ovstage:

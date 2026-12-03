@@ -412,7 +412,7 @@ class NewtonWarpRenderer(BaseRenderer):
             device=intrinsics.device,
         )
 
-    def render(self, render_data: RenderData):
+    def render(self, render_data: RenderData, dt: float = 0.0):
         """Render and write to output buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.render`."""
         backend, provider = self.backend, self._scene_data_provider
         poses = SceneDataFormat.Transform()

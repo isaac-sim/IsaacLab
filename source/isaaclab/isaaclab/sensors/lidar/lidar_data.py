@@ -29,6 +29,17 @@ class LidarData:
         self._intensity = ProxyArray(wp.zeros((num_envs, num_rays), dtype=wp.float32, device=device))
         self._valid = ProxyArray(wp.zeros((num_envs, num_rays), dtype=wp.bool, device=device))
 
+        self._scan_end_time = ProxyArray(wp.full(num_envs, -1.0, dtype=wp.float64, device=device))
+
+    @property
+    def scan_end_time(self) -> ProxyArray:
+        """End of the published scan in renderer simulation time [s].
+
+        Shape ``(num_envs,)``, dtype ``wp.float64``. A value of -1 indicates no timestamped scan is available.
+        A complete scan has an end time even if all rays missed. Reusing the scan preserves its end time.
+        """
+        return self._scan_end_time
+
     @property
     def points(self) -> ProxyArray:
         """Cartesian XYZ positions in meters in the configured output frame.

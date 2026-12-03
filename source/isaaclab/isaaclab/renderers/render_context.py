@@ -8,8 +8,9 @@
 from __future__ import annotations
 
 import logging
+import math
 import warnings
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import torch
@@ -18,7 +19,7 @@ import warp as wp
 from .. import cloner
 from ..sensors.camera.camera_data import CameraData
 from ..utils.string import string_to_callable
-from .base_renderer import BaseRenderer, VisualMaterialBatch
+from .base_renderer import BaseRenderer, VisualMaterialBatch, _call_render_with_dt
 from .renderer_cfg import RendererCfg
 
 logger = logging.getLogger(__name__)
@@ -66,6 +67,8 @@ class RenderContext:
 
     __slots__ = (
         "clone_contexts",
+        "time",
+        "_physics_dt",
         "_backend_registry",
         "_physics_initialized",
         "_prepared_renderer_ids",
@@ -80,9 +83,12 @@ class RenderContext:
         "_consumers_finalized",
     )
 
-    def __init__(self, backend_registry: list[tuple[Any, Any]]) -> None:
+    def __init__(self, backend_registry: list[tuple[Any, Any]], physics_dt: Callable[[], float] | None = None) -> None:
         self.clone_contexts: set[type[cloner.ReplicateContext] | str] = set()
         """Scene representations declared by camera renderers and visualizers before cloning."""
+        self.time = 0.0
+        """Simulated time [s] of the latest published scene state, which renderers advance their clocks to."""
+        self._physics_dt = physics_dt
         self._backend_registry = backend_registry
         self._physics_initialized: bool = False  # Set to True after the first PHYSICS_READY callback fires.
         self._prepared_renderer_ids: set[int] = set()
@@ -324,13 +330,30 @@ class RenderContext:
             self._prepared_num_envs = num_envs
 
     def update_scene_state(self, physics_step_count: int) -> None:
-        """Publish physics state and refresh renderers through SDP's producer versions.
+        """Refresh scene state through SDP's producer versions and record its simulated time.
 
-        Producer versions also cover geometry writes between physics steps.
+        Producer versions also cover geometry writes between physics steps. The simulated time is the physics
+        steps times the physics time step. Capture calls pass the remaining interval explicitly to renderers.
         """
+        if self._physics_dt is not None:
+            self.time = physics_step_count * self._physics_dt()
         for _cfg, renderer in self._renderer_entries:
             renderer.update_transforms()
             renderer.update_geometries()
+
+    def get_render_dt(self, renderer: BaseRenderer) -> float:
+        """Return simulated seconds not yet submitted to this renderer's shared engine.
+
+        Query immediately before each capture: another camera or lidar may already have advanced
+        the same engine. A renderer without a scene clock receives zero.
+        """
+        render_time = renderer.render_time
+        if render_time is None:
+            return 0.0
+        dt = self.time - render_time
+        # Adding the previous interval can land one float either side of the target time.
+        # Do not submit that rounding residual as another timed step.
+        return 0.0 if abs(dt) <= math.ulp(self.time) else dt
 
     def render_into_camera(
         self,
@@ -367,7 +390,12 @@ class RenderContext:
             groups.setdefault(id(renderer), (renderer, []))[1].append((render_data, camera_data))
 
         for renderer, cameras in groups.values():
-            renderer.render_batch([render_data for render_data, _ in cameras])
+            _call_render_with_dt(
+                renderer.render_batch,
+                [render_data for render_data, _ in cameras],
+                self.get_render_dt(renderer),
+                keyword=True,
+            )
             for render_data, camera_data in cameras:
                 renderer.read_output(render_data, camera_data)
 
