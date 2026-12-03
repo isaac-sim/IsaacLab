@@ -48,6 +48,7 @@ dependencies = [
     "transformers==5.10.4",
     "einops",
     "warp-lang==1.20.0",
+    "warp-nn>=0.5.0",
     "matplotlib>=3.10.3",
     # pillow: floor, not exact — an exact pin below Isaac Sim's prebundled version forces a
     # downgrade that deletes the prebundled copy other extensions symlink into (nvbugs 6410989).
@@ -162,7 +163,7 @@ skrl-jax = ["jax[cuda13] ; sys_platform == 'linux'", "skrl[jax]>=2.1.1"]
 
 rl-games = [
     "aiohttp>=3.14.3",  # security floor; allow Isaac Sim kernels to select their exact version
-    "rl-games @ git+https://github.com/isaac-sim/rl_games.git@5cf4f9ff07e9a01bbefd167cf19b6804b294b51c",
+    "rl-games @ git+https://github.com/isaac-sim/rl_games.git@optional-ray",
     "gym",
     "standard-distutils",
 ]

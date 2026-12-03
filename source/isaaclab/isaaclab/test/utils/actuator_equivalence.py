@@ -227,7 +227,8 @@ class _DummyLSTM(torch.nn.Module):
         hc: tuple[torch.Tensor, torch.Tensor],
     ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
         out, hc_new = self.lstm(x, hc)
-        return self.fc(out[:, -1, :]), hc_new
+        # one time step per call; squeezing it exports to an operator Warp-NN runs (indexing exports to Gather)
+        return self.fc(out.squeeze(1)), hc_new
 
 
 def make_dummy_lstm_checkpoint(device: str = "cpu") -> str:
