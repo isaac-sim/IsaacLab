@@ -198,10 +198,19 @@ def test_scene_state_does_not_skip_writes_within_a_physics_step(sim):
     assert renderer.update_geometries.call_count == 4
 
 
-def test_render_context_passes_elapsed_time_per_shared_engine():
+@pytest.mark.parametrize(
+    ("physics_dt", "steps", "intervals"),
+    [
+        pytest.param(0.025, (4, 4, 6), (0.1, 0.0, 0.05), id="regular"),
+        pytest.param(0.01, (3, 29, 29, 30), (0.03, 0.26, 0.0, 0.01), id="negative-roundoff"),
+        pytest.param(0.01, (5, 21, 21, 22), (0.05, 0.16, 0.0, 0.01), id="positive-roundoff"),
+        pytest.param(1e-10, (4, 4, 6), (4e-10, 0.0, 2e-10), id="sub-nanosecond-interval"),
+    ],
+)
+def test_render_context_passes_elapsed_time_per_shared_engine(physics_dt, steps, intervals):
     """Skipped captures accumulate time; distinct renderer instances on one engine do not count it twice."""
     registry = []
-    context = RenderContext(registry, lambda: 0.025)
+    context = RenderContext(registry, lambda: physics_dt)
 
     class Renderer:
         def __init__(self, clock):
@@ -224,13 +233,14 @@ def test_render_context_passes_elapsed_time_per_shared_engine():
     independent = Renderer(SimpleNamespace(time=0.0))
     for renderer in (first, second, independent):
         registry.append((RendererCfg(), renderer))
-    for step in (4, 4, 6):
+    for step in steps:
         context.render_into_cameras(
             [(renderer, object(), CameraData()) for renderer in (first, second, independent)], step
         )
-    assert first.intervals == pytest.approx([0.1, 0.0, 0.05])
-    assert second.intervals == [0.0, 0.0, 0.0]
-    assert independent.intervals == pytest.approx([0.1, 0.0, 0.05])
+    assert first.intervals == pytest.approx(intervals, rel=1e-12, abs=1e-20)
+    # Residuals must be exactly zero: a nonzero interval would trigger another lidar scan.
+    assert second.intervals == [0.0] * len(steps)
+    assert independent.intervals == pytest.approx(intervals, rel=1e-12, abs=1e-20)
 
 
 @pytest.mark.parametrize("profile", [False, True])

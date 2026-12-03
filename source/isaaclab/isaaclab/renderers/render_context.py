@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import warnings
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -347,7 +348,12 @@ class RenderContext:
         the same engine. A renderer without a scene clock receives zero.
         """
         render_time = renderer.render_time
-        return 0.0 if render_time is None else self.time - render_time
+        if render_time is None:
+            return 0.0
+        dt = self.time - render_time
+        # Adding the previous interval can land one float either side of the target time.
+        # Do not submit that rounding residual as another timed step.
+        return 0.0 if abs(dt) <= math.ulp(self.time) else dt
 
     def render_into_camera(
         self,
