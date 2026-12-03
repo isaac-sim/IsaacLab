@@ -101,7 +101,7 @@ from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     normalize_mesh_normals,
     remap_semantic_colors_kernel,
 )
-from isaaclab_ov.renderers.ovrtx_native_log import prepare_native_log
+from isaaclab_ov.renderers.ovrtx_native_log import NativeMessageHold, prepare_native_log
 from isaaclab_ov.renderers.ovrtx_shader_cache import redirect_shader_cache
 from isaaclab_ov.renderers.ovrtx_usd import (
     build_lidar_render_product_as_string,
@@ -1919,22 +1919,27 @@ class OVRTXRenderer(BaseRenderer):
         if self.backend.renderer is None or not self._camera_render_data:
             return
         # TODO: Remove the split search once OVRTX renders a tiled image of any size.
-        # After _MAX_SMALLER_LAYOUTS smaller layouts, the plan halves no sensor, so the loop ends.
-        for num_smaller_layouts in itertools.count():
-            try:
-                self._render_batch_once(render_data)
-                break
-            except RuntimeError as error:
-                plan = _plan_split(list(self.backend.unrendered), error, num_smaller_layouts)
+        # The renderer messages of a failed first frame print only if the search gives up.
+        with NativeMessageHold(enabled=bool(self.backend.unrendered)) as hold:
+            # After _MAX_SMALLER_LAYOUTS smaller layouts, the plan halves no sensor, so the loop ends.
+            for num_smaller_layouts in itertools.count():
                 try:
+                    self._render_batch_once(render_data)
+                    break
+                except RuntimeError as error:
+                    hold.mark_failure()
+                    plan = _plan_split(list(self.backend.unrendered), error, num_smaller_layouts)
+                    try:
+                        if plan.halved is None:
+                            # The plan removes the sensors that give up from the unrendered ones, so the note comes
+                            # first.
+                            self._note_failed_frame(error, num_smaller_layouts)
+                    finally:
+                        # Even without a halved sensor, the plan moves the other sensors off their failed render
+                        # products.
+                        self._apply_split_plan(plan, error)
                     if plan.halved is None:
-                        # The plan removes the sensors that give up from the unrendered ones, so the note comes first.
-                        self._note_failed_frame(error, num_smaller_layouts)
-                finally:
-                    # Even without a halved sensor, the plan moves the other sensors off their failed render products.
-                    self._apply_split_plan(plan, error)
-                if plan.halved is None:
-                    raise
+                        raise
         for data in self.backend.unrendered:
             if data.searches_split and len(data.products) > 1:
                 logger.warning(

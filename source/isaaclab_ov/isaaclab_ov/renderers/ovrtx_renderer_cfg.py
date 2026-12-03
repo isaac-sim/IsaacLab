@@ -52,7 +52,7 @@ class OVRTXBackendCfg(BackendCfg):
     log_level: str = "error"
     """Native renderer log level."""
     log_to_terminal: bool = False
-    """Whether the native renderer also prints its messages to the terminal."""
+    """Whether the native renderer prints its messages to the terminal itself."""
     use_ovstage: bool = MISSING
     """Whether the engine borrows a simulation-owned OVStage instead of using its internal stage."""
     read_gpu_transforms: bool = MISSING
@@ -112,10 +112,12 @@ class OVRTXRendererCfg(RendererCfg):
     """Path for OVRTX log file. Defaults to ``<system temp>/ovrtx_renderer.log``."""
 
     log_to_terminal: bool = False
-    """Whether OVRTX also prints its messages to the terminal. Defaults to False.
+    """Whether OVRTX prints its messages to the terminal itself. Defaults to False.
 
-    The log file at :attr:`log_file_path` always has them. Without a log file path, OVRTX prints them to the
-    terminal. OVRTX reads this choice once per process, when the first renderer starts.
+    By default, Isaac Lab prints the OVRTX warnings and errors with the Python logger. It leaves out the messages of a
+    failed first frame when a smaller group of environments then renders. The log file at :attr:`log_file_path`
+    always has every message. Without a log file path, OVRTX prints to the terminal itself. OVRTX reads this choice
+    once per process, when the first renderer starts.
     """
 
     enable_shadows: bool = False

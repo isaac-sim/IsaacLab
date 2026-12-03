@@ -43,6 +43,7 @@ pytestmark = [
 
 if not _MISSING_MODULES:
     from isaaclab_ov.renderers import OVRTXBackendCfg, OVRTXRendererCfg  # noqa: E402
+    from isaaclab_ov.renderers import ovrtx_native_log  # noqa: E402
     from isaaclab_ov.renderers import ovrtx_renderer as ovrtx_renderer_module  # noqa: E402
     from isaaclab_ov.renderers.ovrtx_renderer import (  # noqa: E402
         _DISABLE_LINUX_CUDA_CPU_SYNC_ENV,
@@ -688,6 +689,39 @@ def _install_step(renderer: OVRTXRenderer, fails: Callable[[set[str]], bool], er
 def _assert_no_product_stepped_twice(submissions: list[set[str]]) -> None:
     """Check that no render product is in two steps. OVRTX can abort when it renders a failed render product again."""
     assert sum(map(len, submissions)) == len(set().union(*submissions))
+
+
+@pytest.mark.parametrize("gives_up", [False, True], ids=["smaller-group-renders", "search-gives-up"])
+def test_ovrtx_split_search_prints_the_renderer_messages_only_if_it_gives_up(monkeypatch, caplog, gives_up):
+    """The renderer errors of a failed first frame look like a failure of the run. They print only if no smaller
+    group of environments renders, and then before the error. Messages of the layout that renders still print.
+    """
+    monkeypatch.setattr(ovrtx_native_log, "_lib", types.SimpleNamespace(ovrtx_flush_log=lambda timeout: None))
+    monkeypatch.setattr(ovrtx_native_log, "_held", None)
+    renderer, (camera,) = _make_search_cameras(monkeypatch, False, 5, [("auto", 64)])
+
+    def fails(products):
+        failed = gives_up or len(products) < 3
+        if failed:
+            # OVRTX logs the cause on its own thread before the step fails.
+            ovrtx_native_log._receive(logging.ERROR, "[omni.rtx] Path Tracing sample buffer needs 6066995200 bytes.")
+        else:
+            # A message of the layout that renders is not about the failure.
+            ovrtx_native_log._receive(logging.WARNING, "[omni.rtx] Failed to load a texture.")
+        return failed
+
+    submissions = _install_step(renderer, fails)
+    expected_error = pytest.raises(RuntimeError, match="failed to produce a frame")
+
+    with caplog.at_level(logging.WARNING), expected_error if gives_up else contextlib.nullcontext():
+        renderer.render_batch([camera])
+
+    native = [record.getMessage() for record in caplog.records if record.name == ovrtx_native_log.__name__]
+    if gives_up:
+        assert native == ["[omni.rtx] Path Tracing sample buffer needs 6066995200 bytes."] * len(submissions)
+    else:
+        assert native == ["[omni.rtx] Failed to load a texture."]
+    assert ovrtx_native_log._held is None
 
 
 def _referenced_render_vars(add_usd_reference: MagicMock) -> dict[str, list[str]]:
