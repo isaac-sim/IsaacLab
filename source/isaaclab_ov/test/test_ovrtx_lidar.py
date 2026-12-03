@@ -398,4 +398,4 @@ def test_lidar_capture(update_period, instant_lidar, frame_rate):
                 torch.testing.assert_close(data.intensity.torch, intensity, msg=f"{detail} changed a held scan")
                 torch.testing.assert_close(data.valid.torch, valid, msg=f"{detail} changed a held scan")
             else:
-                assert not data.valid.torch.all(), f"{detail} published a finished scan early"
+                assert not data.valid.torch.any(), f"{detail} published a finished scan early"
