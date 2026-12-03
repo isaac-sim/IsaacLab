@@ -39,8 +39,8 @@ class LinearInterpolation:
             ValueError: If the input tensor x is not sorted in ascending order.
         """
         # make sure that input tensors are 1D of size (num_samples,)
-        self._x = x.reshape(-1).clone().to(device=device)
-        self._y = y.reshape(-1).clone().to(device=device)
+        self._x = x.to(device=device).clone(memory_format=torch.contiguous_format).view(-1)
+        self._y = y.to(device=device).clone(memory_format=torch.contiguous_format).view(-1)
 
         # make sure sizes are correct
         if self._x.numel() == 0:

@@ -472,7 +472,7 @@ def euler_xyz_from_quat(
 def _sin_half_angle_over_angle(angle: torch.Tensor, eps: float) -> torch.Tensor:
     """Evaluate ``sin(angle / 2) / angle``, the scale between a rotation vector and its quaternion vector part.
 
-    Below ``eps`` it uses the Taylor expansion ``1/2 - angle^2 / 48``. The exact branch never divides by
+    At or below ``eps`` it uses the Taylor expansion ``1/2 - angle^2 / 48``. The exact branch never divides by
     zero, so gradients stay finite at the identity rotation.
     """
     small = angle.abs() <= eps
@@ -605,7 +605,7 @@ def quat_box_plus(q: torch.Tensor, delta: torch.Tensor, eps: float = 1.0e-6) -> 
     Args:
         q: The initial quaternion in (x, y, z, w). Shape is (N, 4).
         delta: The axis-angle perturbation. Shape is (N, 3).
-        eps: Angle in radians below which the exponential map uses its Taylor expansion. Defaults to 1e-6.
+        eps: Angle in radians at or below which the exponential map uses its Taylor expansion. Defaults to 1e-6.
 
     Returns:
         The updated quaternion after applying the perturbation. Shape is (N, 4).
@@ -1485,8 +1485,8 @@ def sample_gaussian(
         device: Device on which to generate the samples.
 
     Returns:
-        Independently sampled tensor with shape :attr:`size`, in the promoted dtype of the parameters,
-        or the default floating-point dtype when both are integers.
+        Independently sampled tensor with shape :attr:`size` in the dtype of :attr:`mean`. An integer mean takes
+        the dtype of :attr:`std`, or the default floating-point dtype when both are integers.
 
     Raises:
         RuntimeError: If either parameter cannot expand to :attr:`size`, or a standard deviation is negative.
@@ -1495,10 +1495,10 @@ def sample_gaussian(
         size = (size,)
     mean = torch.as_tensor(mean, device=device)
     std = torch.as_tensor(std, device=device)
-    dtype = torch.promote_types(mean.dtype, std.dtype)
-    if not dtype.is_floating_point:
-        dtype = torch.get_default_dtype()
-    return torch.normal(mean=mean.to(dtype).expand(size), std=std.to(dtype).expand(size))
+    # torch.normal samples in the mean's dtype and rejects integer parameters
+    if not mean.is_floating_point():
+        mean = mean.to(std.dtype if std.is_floating_point() else torch.get_default_dtype())
+    return torch.normal(mean=mean.expand(size), std=std.to(mean.dtype).expand(size))
 
 
 def sample_cylinder(

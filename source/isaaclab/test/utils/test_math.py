@@ -248,7 +248,7 @@ def test_quat_unique(device):
 
 
 @pytest.mark.parametrize("device", test_devices())
-def test_quat_mul(device):
+def test_quat_mul(device: str) -> None:
     """quat_mul matches scipy's rotation composition and keeps tiny components exact against the identity."""
     torch.manual_seed(0)
     q1 = math_utils.random_orientation(num=1024, device=device)
@@ -671,7 +671,7 @@ def test_quat_box_minus(device):
     torch.testing.assert_close(expected_diff, axis_diff, atol=1e-06, rtol=1e-06)
 
 
-def test_quat_box_plus_small_increments():
+def test_quat_box_plus_small_increments() -> None:
     """Increments at and below the Taylor threshold keep their magnitude, with finite gradients at zero."""
     angles = torch.tensor([0.0, 1e-12, 1e-6, 1e-3], dtype=torch.float64)
     delta = torch.zeros(4, 3, dtype=torch.float64)
@@ -1231,6 +1231,11 @@ def test_sample_gaussian_parameters():
     mean = torch.tensor([[0], [10]])
     samples = math_utils.sample_gaussian(mean, 0, (2, 3), "cpu")
     torch.testing.assert_close(samples, torch.tensor([[0.0, 0.0, 0.0], [10.0, 10.0, 10.0]]))
+    # floating samples keep the mean's dtype
+    assert (
+        math_utils.sample_gaussian(torch.zeros(1), torch.ones(1, dtype=torch.float64), (3,), "cpu").dtype
+        == torch.float32
+    )
 
     for mean, std, match in ((torch.zeros(4), 1.0, "expand"), (0.0, torch.zeros(4), "expand"), (0.0, -1.0, "std")):
         with pytest.raises(RuntimeError, match=match):

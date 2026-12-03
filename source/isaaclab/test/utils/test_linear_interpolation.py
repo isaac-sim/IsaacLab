@@ -11,7 +11,7 @@ from isaaclab.utils.interpolation import LinearInterpolation
 pytestmark = [pytest.mark.unit, pytest.mark.kitless]
 
 
-def test_compute_interpolates_and_holds_boundaries():
+def test_compute_interpolates_and_holds_boundaries() -> None:
     """Interior queries interpolate; out-of-range and infinite queries hold the boundary with zero gradient."""
     interpolation = LinearInterpolation(torch.tensor([0.0, 1.0, 3.0]), torch.tensor([1.0, 3.0, 11.0]), "cpu")
     q = torch.tensor([[-float("inf"), -2.0, 0.5], [2.0, 4.0, float("inf")]], requires_grad=True)
@@ -21,7 +21,7 @@ def test_compute_interpolates_and_holds_boundaries():
     torch.testing.assert_close(grad, torch.tensor([[0.0, 0.0, 2.0], [4.0, 0.0, 0.0]]))
 
 
-def test_samples_are_copied_from_noncontiguous_inputs():
+def test_samples_are_copied_from_noncontiguous_inputs() -> None:
     """Non-contiguous sample tensors are accepted and later edits to them do not change the interpolation."""
     x = torch.arange(6.0).reshape(2, 3).T.contiguous().T  # values 0..5 in a transposed memory layout
     y = 2 * x + 1
