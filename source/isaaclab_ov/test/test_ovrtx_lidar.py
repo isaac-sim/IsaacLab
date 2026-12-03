@@ -225,11 +225,15 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
 
         # Reset is per environment. Clearing tile 0 leaves the captured returns of tile 1 in place.
         kept = points[1].clone()
+        end_times = data.scan_end_time.torch.clone()
+        assert (end_times >= 0.0).all()
         lidar.reset(env_ids=[0])
         assert not lidar.data.valid.torch[0].any()
         assert not torch.isfinite(lidar.data.points.torch[0]).any()
         assert lidar.data.valid.torch[1].all()
         torch.testing.assert_close(lidar.data.points.torch[1], kept)
+        assert lidar.data.scan_end_time.torch[0].item() == -1.0
+        torch.testing.assert_close(lidar.data.scan_end_time.torch[1], end_times[1])
 
 
 @pytest.mark.integration
@@ -301,14 +305,20 @@ def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monke
         dt = sim.get_physics_dt()
         orders = [(camera, *lidars), (lidars[1], camera, lidars[0]), (*lidars, camera)]
         advances = (1, 3, 1)
+        previous_end_times = [-1.0, -1.0]
         for count, order in zip(advances, orders):
             for _ in range(count):
                 sim.step()
                 scene.update(dt)
             for sensor in order:
                 sensor.data
-            for lidar in lidars:
-                assert lidar.data.valid.torch.all()
+            for index, lidar in enumerate(lidars):
+                data = lidar.data
+                assert data.valid.torch.all()
+                end_times = data.scan_end_time.torch
+                assert (end_times > previous_end_times[index]).all()
+                torch.testing.assert_close(end_times[0], end_times[1])
+                previous_end_times[index] = end_times[0].item()
 
         timed = [(delta, products) for delta, products in steps if delta > 0.0]
         expected_intervals = [count * dt for count in advances] if lazy else [dt] * sum(advances)

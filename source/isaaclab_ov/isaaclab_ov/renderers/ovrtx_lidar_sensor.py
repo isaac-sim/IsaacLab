@@ -122,6 +122,7 @@ def _clear_lidar_returns_kernel(
     points: wp.array2d(dtype=wp.vec3f),
     intensity: wp.array2d(dtype=wp.float32),
     valid: wp.array2d(dtype=wp.bool),
+    scan_end_time: wp.array(dtype=wp.float64),
 ):
     """Clear lidar returns for environments selected by ``env_mask``."""
     env_id, ray_id = wp.tid()
@@ -131,6 +132,8 @@ def _clear_lidar_returns_kernel(
     points[env_id, ray_id] = wp.vec3f(wp.inf, wp.inf, wp.inf)
     intensity[env_id, ray_id] = 0.0
     valid[env_id, ray_id] = False
+    if ray_id == 0:
+        scan_end_time[env_id] = wp.float64(-1.0)
 
 
 class OVRTXLidar(SensorBase):
@@ -244,7 +247,7 @@ class OVRTXLidar(SensorBase):
             wp.launch(
                 _clear_lidar_returns_kernel,
                 dim=(self._num_envs, data.points.warp.shape[1]),
-                inputs=[reset_mask, data.points.warp, data.intensity.warp, data.valid.warp],
+                inputs=[reset_mask, data.points.warp, data.intensity.warp, data.valid.warp, data.scan_end_time.warp],
                 device=self._device,
             )
 

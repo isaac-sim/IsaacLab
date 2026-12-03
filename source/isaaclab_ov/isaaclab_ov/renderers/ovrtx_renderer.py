@@ -1017,6 +1017,7 @@ class OVRTXRenderer(BaseRenderer):
         wp.copy(lidar_data.points.warp, render_data.scan.points.warp)
         wp.copy(lidar_data.intensity.warp, render_data.scan.intensity.warp)
         wp.copy(lidar_data.valid.warp, render_data.scan.valid.warp)
+        wp.copy(lidar_data.scan_end_time.warp, render_data.scan.scan_end_time.warp)
 
     def _publish_lidar_output(
         self, render_data: OVRTXLidarRenderData, products: RenderProductSetOutputs, lidar_data: LidarData
@@ -1042,6 +1043,7 @@ class OVRTXRenderer(BaseRenderer):
                 self._copy_mapped_lidar_point_cloud(
                     frame.render_vars[render_data.point_cloud_path], lidar_data, Device.CUDA
                 )
+                lidar_data.scan_end_time.warp.fill_(frame.end_time)
 
             return
 
@@ -1058,7 +1060,7 @@ class OVRTXRenderer(BaseRenderer):
                     frame.render_vars[render_data.point_cloud_path], lidar_data, Device.CUDA
                 )
 
-                # A complete lidar scan was produced in this step. Break the loop.
+                lidar_data.scan_end_time.warp.fill_(frame.end_time)
                 break
             except Exception as exc:
                 if not found_unpublished_output and "Failed to map output" in str(exc):

@@ -479,17 +479,26 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     for lidar in lidars:
         lidar.prepare = lambda lidar=lidar: prepared.append(lidar)
     native = renderer.backend.renderer
-    native.step_async.return_value = _finished(
-        {_single_render_product(camera).path: types.SimpleNamespace(frames=[object()])}
-    )
+    camera_product = _single_render_product(camera).path
+
+    def rendered_scans(step):
+        outputs = {camera_product: types.SimpleNamespace(frames=[object()])}
+        for index, lidar in enumerate(lidars):
+            frame = types.SimpleNamespace(
+                end_time=(step - index * 0.5) * _PHYSICS_DT,
+                render_vars={lidar.point_cloud_path: step},
+            )
+            outputs[lidar.render_product_path] = types.SimpleNamespace(frames=[frame])
+        return _finished(outputs)
+
+    native.step_async.side_effect = [rendered_scans(2), rendered_scans(3), rendered_scans(3)]
     monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
 
-    # Each kept scan records the physics step that produced it.
-    def keep(data, products, scan):
-        scan.intensity.torch.fill_(round(renderer.render_time / _PHYSICS_DT))
+    def copy_points(point_cloud, scan, _device):
+        scan.intensity.torch.fill_(point_cloud)
 
-    monkeypatch.setattr(renderer, "_publish_lidar_output", keep)
-    monkeypatch.setattr(other, "_publish_lidar_output", keep)
+    monkeypatch.setattr(renderer, "_copy_mapped_lidar_point_cloud", copy_points)
+    monkeypatch.setattr(other, "_copy_mapped_lidar_point_cloud", copy_points)
     products = {*camera.render_product_paths, *(lidar.render_product_path for lidar in lidars)}
     outputs = [LidarData(1, cfg.num_rays(), "cpu") for _ in lidars]
 
@@ -500,10 +509,11 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     _assert_stepped(native, products, 2 * _PHYSICS_DT)
     assert native.step_async.call_count == 1
     assert prepared == lidars
-    for lidar, output in zip(lidars, outputs):
+    for index, (lidar, output) in enumerate(zip(lidars, outputs)):
         owner = renderer.backend.lidars[lidar]
         owner.render_lidar(lidar, output, dt=context.get_render_dt(owner))
         assert (output.intensity.torch == 2).all()
+        assert output.scan_end_time.torch.item() == (2 - index * 0.5) * _PHYSICS_DT
     assert native.step_async.call_count == 1
 
     # A lidar read takes the next timed step; the camera read after it in the same physics step steps by zero.
@@ -511,10 +521,12 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     other.render_lidar(lidars[1], outputs[1], dt=context.get_render_dt(other))
     _assert_stepped(native, products, _PHYSICS_DT)
     assert (outputs[1].intensity.torch == 3).all()
+    assert outputs[1].scan_end_time.torch.item() == 2.5 * _PHYSICS_DT
     renderer.render(camera, dt=context.get_render_dt(renderer))
     _assert_stepped(native, products, 0.0)
     renderer.render_lidar(lidars[0], outputs[0], dt=context.get_render_dt(renderer))
     assert (outputs[0].intensity.torch == 3).all()
+    assert outputs[0].scan_end_time.torch.item() == 3 * _PHYSICS_DT
     assert native.step_async.call_count == 3
     assert prepared == lidars * 2
     # Cleanup drops the pose callback, so the engine no longer keeps the sensor alive.
@@ -550,7 +562,8 @@ def test_step_claims_elapsed_time_once_submitted(monkeypatch):
     assert deltas == pytest.approx([3 * _PHYSICS_DT, 3 * _PHYSICS_DT, _PHYSICS_DT, 0.0])
 
 
-def test_lidar_output_readback(monkeypatch):
+@pytest.mark.parametrize("major", [0, 1], ids=["legacy", "complete-only"])
+def test_lidar_output_readback(monkeypatch, major):
     """Test the lidar output readback - OVRTXRenderer._publish_lidar_output."""
     from isaaclab.sensors import LidarData
 
@@ -572,21 +585,40 @@ def test_lidar_output_readback(monkeypatch):
     lidar = ovrtx_renderer_module.OVRTXLidarRenderData("Lidar", ["/Lidar"], LidarData(1, 1, "cpu"))
     copied = []
 
-    # The newest complete lidar scan is returned.
+    monkeypatch.setattr(ovrtx_renderer_module, "OVRTX_VERSION", types.SimpleNamespace(major=major))
+    lidar_data = LidarData(1, 1, "cpu")
+    assert lidar_data.scan_end_time.torch.item() == -1.0
+
+    # The newest complete scan gets a timestamp even when all rays miss.
     frames = [
         types.SimpleNamespace(end_time=0.3, render_vars={lidar.point_cloud_path: "newest"}),
         types.SimpleNamespace(end_time=0.2, render_vars={lidar.point_cloud_path: "middle"}),
         types.SimpleNamespace(end_time=0.1, render_vars={lidar.point_cloud_path: "oldest"}),
     ]
     products = {lidar.render_product_path: types.SimpleNamespace(frames=frames)}
-    renderer._publish_lidar_output(lidar, products, new_lidar_data())
+    renderer._publish_lidar_output(lidar, products, lidar_data)
     assert copied == ["newest"]
+    assert not lidar_data.valid.torch.any()
+    assert lidar_data.scan_end_time.torch.item() == 0.3
+
+    renderer._publish_lidar_output(lidar, {lidar.render_product_path: types.SimpleNamespace(frames=[])}, lidar_data)
+    assert lidar_data.scan_end_time.torch.item() == 0.3
+    frames[0].end_time = 0.4
+    renderer._publish_lidar_output(lidar, products, lidar_data)
+    assert lidar_data.scan_end_time.torch.item() == 0.4
 
     # If the newest frame is incomplete, the middle frame is returned.
     copied.clear()
     frames[0].render_vars = {lidar.point_cloud_path: "incomplete"}
-    renderer._publish_lidar_output(lidar, products, new_lidar_data())
-    assert copied == ["middle"]
+    if major == 0:
+        renderer._publish_lidar_output(lidar, products, lidar_data)
+        assert copied == ["middle"]
+        assert lidar_data.scan_end_time.torch.item() == 0.2
+    else:
+        with pytest.raises(RuntimeError, match="Failed to map output"):
+            renderer._publish_lidar_output(lidar, products, lidar_data)
+        assert copied == []
+        assert lidar_data.scan_end_time.torch.item() == 0.4
 
     # A second incomplete frame is a real publish failure. The first is skipped, so nothing is copied
     # and the previous returns stay in place.
