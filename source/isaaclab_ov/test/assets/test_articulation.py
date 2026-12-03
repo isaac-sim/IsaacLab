@@ -1098,22 +1098,30 @@ def test_session_kinematic_reads_follow_joint_writes(device: str) -> None:
 
     A binding read refreshes the kinematics itself; a session read does not, so the asset data refreshes them first, as
     for link poses. The test builds its own scene: on the module scene it passed with that refresh removed once other
-    tests had run first.
+    tests had run first. The fixture's joints all sit at the origin, so with every axis along Y the mass matrix would
+    not depend on the joint angles; the elbows turn about Z instead, which makes it depend on theirs.
     """
     sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device=device)
     with build_simulation_context(device=device, sim_cfg=sim_cfg, auto_add_lighting=False) as sim:
         # Without joint or body ordering, the asset's buffers hold the binding's layout.
         island = replace(_ISLANDS["dynamics"], joint_ordering=None, body_ordering=None)
         articulation = _spawn_island("dynamics", island, y_offset=0.0)
+        stage = sim_utils.get_current_stage()
+        for env_index in range(island.num_envs):
+            for side in ("left", "right"):
+                elbow = f"/World/dynamics/Env_{env_index}/Robot/{side}_elbow"
+                UsdPhysics.RevoluteJoint.Get(stage, elbow).GetAxisAttr().Set("Z")
         sim.reset()
         data = articulation.data
+        elbows = [articulation.joint_names.index(f"{side}_elbow") for side in ("left", "right")]
         for tensor_type, read in ((TT.JACOBIAN, "body_com_jacobian_w"), (TT.MASS_MATRIX, "mass_matrix")):
             before = getattr(data, read).torch.clone()
             joints = data.joint_pos.torch.clone()
-            joints[:, 1] += 0.2
+            joints[:, elbows] += 0.5
             articulation.write_joint_position_to_sim_index(position=joints)
             after = getattr(data, read).torch.clone()
-            assert not torch.equal(after, before), f"{read}: the read after the joint write kept the old kinematics"
+            change = (after - before).abs().max().item()
+            assert change > 1e-3, f"{read}: the read after the joint write kept the old kinematics (change {change})"
             expected = wp.to_torch(binding_values(articulation.root_view, tensor_type))
             torch.testing.assert_close(after.reshape(expected.shape), expected, atol=0.0, rtol=0.0, msg=read)
 
