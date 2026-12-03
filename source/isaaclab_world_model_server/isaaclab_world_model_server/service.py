@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Protocol
 import numpy as np
 
 from .protocol import DEFAULT_ENDPOINT, ProtocolError, disable_nagle, parse_endpoint, receive_message, send_message
+from .spec import checked_outputs, host_array, output_specs, tensor_specs
 
 if TYPE_CHECKING:
     import torch
@@ -41,12 +42,14 @@ connection does not hold the model."""
 class ServedSession(Protocol):
     """The environments of one client."""
 
-    def reset(self, env_ids: list[int], images: np.ndarray, prompts: list[str], seeds: list[int]) -> None:
-        """Restart the selected environments from their start images, uint8 ``(K, H, W, 3)``."""
+    def reset(
+        self, env_ids: list[int], images: np.ndarray | dict[str, np.ndarray], prompts: list[str], seeds: list[int]
+    ) -> None:
+        """Restart selected environments from typed reset inputs, or legacy uint8 images ``(K, H, W, 3)``."""
 
-    def step(self, inputs: dict[str, np.ndarray]) -> torch.Tensor | np.ndarray:
+    def step(self, inputs: dict[str, np.ndarray]) -> torch.Tensor | np.ndarray | dict[str, torch.Tensor | np.ndarray]:
         """Predict the next chunk of every environment from the inputs the model declares, each ``(N, *shape)``, and
-        return uint8 RGB frames ``(N, chunk_length, H, W, 3)``, on the model's device or the host."""
+        return declared named tensors, or legacy uint8 RGB frames ``(N, chunk_length, H, W, 3)``."""
 
     def close(self) -> None:
         """Release the session's state; the weights stay loaded."""
@@ -54,6 +57,9 @@ class ServedSession(Protocol):
 
 class ServedModel(Protocol):
     """A resident model the service serves.
+
+    Typed adapters also declare ``outputs`` and ``reset_inputs``, using the same tensor layout dictionaries as
+    inputs, keyed by ``entity/attribute``. Omitting them preserves the single-view RGB interface.
 
     :attr:`capabilities` holds ``device`` (``"cuda:N"`` or ``"cpu"``), ``chunk_length``, ``fps``, ``image_size``
     ``[height, width]``, ``max_envs`` (an integer, or ``None`` for no limit) and ``inputs``: for each input a step
@@ -194,6 +200,9 @@ def _bind_private_unix_socket(listener: socket.socket, path: str) -> None:
 
 class _ServiceState:
     def __init__(self, model: ServedModel):
+        output_specs(model.capabilities)
+        tensor_specs(model.capabilities["inputs"])
+        tensor_specs(model.capabilities.get("reset_inputs", {}))
         self.model = model
         self.stopping = threading.Event()
         self.ownership_lock = threading.Lock()
@@ -237,25 +246,35 @@ class _FrameOutput:
     disconnects, and the service frees them only after that.
     """
 
-    def __init__(self, device: torch.device, shape: tuple[int, ...]):
+    def __init__(self, device: torch.device, count: int, capabilities: dict):
         from . import ipc
 
+        self.device = device
         with ExitStack() as created:
-            self.buffer = ipc.SharedBuffer(device, shape)
-            created.callback(self.buffer.close)
+            self.buffers = {}
+            for name, spec in output_specs(capabilities).items():
+                buffer = ipc.SharedBuffer(device, (count, *spec.shape), dtype=spec.dtype)
+                created.callback(buffer.close)
+                self.buffers[name] = buffer
             self.ready = ipc.SharedEvent(device)
             created.callback(self.ready.close)
             self._created = created.pop_all()
-        self.handles = {"output": self.buffer.handle, "output_ready": self.ready.handle}
+        self.handles = {
+            "outputs": {name: buffer.handle for name, buffer in self.buffers.items()},
+            "output_ready": self.ready.handle,
+        }
+        if "outputs" not in capabilities:
+            self.handles = {"output": self.buffers["camera/rgb"].handle, "output_ready": self.ready.handle}
 
-    def write(self, frames: torch.Tensor) -> None:
+    def write(self, frames: dict) -> None:
         """Copy a chunk into the buffer and record the event for the client's stream (inference thread)."""
         import torch
 
-        self.buffer.tensor.copy_(torch.as_tensor(frames).to(self.buffer.device))
+        for name, buffer in self.buffers.items():
+            buffer.tensor.copy_(torch.as_tensor(frames[name], device=self.device))
         self.ready.record()
         # A GPU fault must reach the client as an error reply; its stream would otherwise wait on the event forever.
-        torch.cuda.current_stream(self.buffer.device).synchronize()
+        torch.cuda.current_stream(self.device).synchronize()
 
     def close(self, *, peer_released: bool) -> None:
         """Free the buffer and event, or keep them until exit if the client may still have them mapped."""
@@ -327,23 +346,21 @@ def _handle_connection(
                 if transport == "cuda_ipc":
                     import torch
 
-                    shape = (num_envs, capabilities["chunk_length"], *capabilities["image_size"], 3)
-                    output = _run_inference(state, _FrameOutput, torch.device(capabilities["device"]), shape)
+                    output = _run_inference(
+                        state, _FrameOutput, torch.device(capabilities["device"]), num_envs, capabilities
+                    )
                     reply["ipc"] = output.handles
                 send_message(connection, reply)
             elif operation == "reset":
-                _check_fields(metadata, {"op", "version", "env_ids", "prompts", "seeds"}, arrays, allow_arrays=True)
+                fields = {"op", "version", "env_ids", "prompts", "seeds"}
+                if capabilities.get("reset_inputs"):
+                    fields.add("inputs")
+                _check_fields(metadata, fields, arrays, allow_arrays=True)
                 if session is None:
                     raise RuntimeError("Open a world-model session before resetting environments.")
                 env_ids, prompts, seeds = _reset_arguments(metadata, num_envs)
-                height, width = capabilities["image_size"]
-                if (
-                    len(arrays) != 1
-                    or arrays[0].dtype != np.uint8
-                    or arrays[0].shape != (len(env_ids), height, width, 3)
-                ):
-                    raise ValueError(f"A reset sends one uint8 start image ({height}, {width}, 3) per environment.")
-                _run_inference(state, session.reset, env_ids, arrays[0], prompts, seeds)
+                initial = _reset_inputs(metadata, arrays, capabilities, len(env_ids))
+                _run_inference(state, session.reset, env_ids, initial, prompts, seeds)
                 send_message(connection, {"ok": True})
             elif operation == "step":
                 _check_fields(metadata, {"op", "version", "inputs"}, arrays, allow_arrays=True)
@@ -351,10 +368,14 @@ def _handle_connection(
                     raise RuntimeError("Open a world-model session before stepping it.")
                 inputs = _step_inputs(metadata["inputs"], arrays, capabilities["inputs"], num_envs)
                 if output is None:
-                    frames = _run_inference(state, session.step, inputs)
-                    send_message(connection, {"ok": True}, [_host_frames(frames, num_envs, capabilities)])
+                    frames = checked_outputs(_run_inference(state, session.step, inputs), capabilities, num_envs)
+                    send_message(
+                        connection, {"ok": True}, [host_array(frames[name]) for name in output_specs(capabilities)]
+                    )
                 else:
-                    _run_inference(state, lambda: output.write(_checked(session.step(inputs), num_envs, capabilities)))
+                    _run_inference(
+                        state, lambda: output.write(checked_outputs(session.step(inputs), capabilities, num_envs))
+                    )
                     send_message(connection, {"ok": True})
             elif operation == "close":
                 _check_fields(metadata, {"op", "version"}, arrays)
@@ -457,22 +478,17 @@ def _step_inputs(names: object, arrays: list[np.ndarray], declared: dict, num_en
     """Pair a step's arrays with their names and check them against the inputs the model declares."""
     if not isinstance(names, list) or len(names) != len(arrays) or sorted(names) != sorted(declared):
         raise ValueError(f"A world-model step sends exactly the inputs {sorted(declared)}, one array each.")
+    specs = tensor_specs(declared)
     for name, array in zip(names, arrays):
-        shape, dtype = (num_envs, *declared[name]["shape"]), declared[name]["dtype"]
-        if array.shape != shape or array.dtype.name != dtype:
-            raise ValueError(f"The world-model input {name!r} must be {dtype} {shape}.")
+        specs[name].check(array, num_envs, name)
     return dict(zip(names, arrays))
 
 
-def _checked(frames, num_envs: int, capabilities: dict):
-    """Check that a step returned uint8 RGB frames ``(N, chunk_length, H, W, 3)``."""
-    shape = (num_envs, capabilities["chunk_length"], *capabilities["image_size"], 3)
-    if tuple(frames.shape) != shape or str(frames.dtype).rpartition(".")[2] != "uint8":
-        raise ValueError(f"The world model must return uint8 RGB frames {shape}.")
-    return frames
-
-
-def _host_frames(frames, num_envs: int, capabilities: dict) -> np.ndarray:
-    """Return a step's frames as a host array, for the socket."""
-    frames = _checked(frames, num_envs, capabilities)
-    return frames if isinstance(frames, np.ndarray) else frames.cpu().numpy()
+def _reset_inputs(metadata: dict, arrays: list[np.ndarray], capabilities: dict, count: int):
+    """Validate typed initial conditions or the original RGB reset."""
+    if capabilities.get("reset_inputs"):
+        return _step_inputs(metadata["inputs"], arrays, capabilities["reset_inputs"], count)
+    height, width = capabilities["image_size"]
+    if len(arrays) != 1 or arrays[0].dtype != np.uint8 or arrays[0].shape != (count, height, width, 3):
+        raise ValueError(f"A reset sends one uint8 start image ({height}, {width}, 3) per environment.")
+    return arrays[0]

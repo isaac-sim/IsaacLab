@@ -329,7 +329,6 @@ def replicate_builder_mapping(
     source_inverse: dict[str, np.ndarray],
     env_ids: np.ndarray,
     source_site_indices: dict[int, dict[str, list[int]]] | None = None,
-    env_root_sites: dict[str, wp.transform] | None = None,
     per_world_builder_hooks: Sequence[Callable[[ModelBuilder, int, np.ndarray, np.ndarray], None]] = (),
     source_builder_added: Callable[[str, str, int, int], None] | None = None,
 ) -> tuple[dict[str, list[list[int]]], list[wp.transform]]:
@@ -337,7 +336,6 @@ def replicate_builder_mapping(
     topology, env_template = plan.topology, plan.env_template
     layout = topology.world_prototype_layout
     source_site_indices = source_site_indices or {}
-    env_root_sites = env_root_sites or {}
     num_worlds = len(layout)
     xforms_np = np.concatenate((positions, quaternions), axis=1).astype(np.float32, copy=False)
     world_xforms = [wp.transform(*xform) for xform in xforms_np]
@@ -370,8 +368,6 @@ def replicate_builder_mapping(
                 for (source, destination), offsets in zip(components, asset_offsets, strict=True):
                     source_builder_added(source, destination, *offsets)
             continue
-        for label, xform in env_root_sites.items():
-            sites.setdefault(label, []).append(prototype.add_site(body=-1, xform=xform, label=label))
         world_builders[prototype_id] = prototype, sites, components, asset_offsets
 
     # Preserve destination order, batching each contiguous run of an identical world prototype.

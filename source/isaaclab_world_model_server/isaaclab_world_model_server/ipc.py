@@ -94,7 +94,9 @@ def _decode(text: str) -> bytes:
 class SharedBuffer:
     """A uint8 GPU buffer allocated here and opened by another process, or opened from a handle."""
 
-    def __init__(self, device: torch.device, shape: tuple[int, ...], handle: str | None = None):
+    def __init__(
+        self, device: torch.device, shape: tuple[int, ...], handle: str | None = None, *, dtype: str = "uint8"
+    ):
         import torch
 
         wp = _warp()
@@ -102,7 +104,8 @@ class SharedBuffer:
         self.shape = tuple(shape)
         warp_device = wp.get_device(f"cuda:{self.device.index or 0}")
         # Warp arrays have at most four dimensions, so the buffer is flat and the tensor gives it its shape.
-        size = math.prod(self.shape)
+        torch_dtype = getattr(torch, dtype)
+        size = math.prod(self.shape) * torch.empty((), dtype=torch_dtype).element_size()
         if handle is None:
             # CUDA IPC shares only memory from the default allocator, not from Warp's memory pool.
             with wp.ScopedMempool(warp_device, False):
@@ -111,7 +114,7 @@ class SharedBuffer:
         else:
             self._array = wp.from_ipc_handle(_decode(handle), wp.uint8, (size,), device=warp_device)
             self.handle = handle
-        self.tensor = wp.to_torch(self._array).view(self.shape)
+        self.tensor = wp.to_torch(self._array).view(torch_dtype).view(self.shape)
 
     def close(self) -> None:
         """Free the memory, or close this process's mapping of it. Repeated calls are safe.

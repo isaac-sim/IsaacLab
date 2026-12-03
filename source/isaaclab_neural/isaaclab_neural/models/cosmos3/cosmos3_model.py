@@ -57,6 +57,10 @@ class Cosmos3Model(RemoteWorldModel):
         controls = np.stack([self.mapping.encode(targets[i], start[i]) for i in range(self.num_envs)])
         return {"controls": controls.astype(np.float32)}
 
+    def input_specs(self, service_inputs: dict) -> dict:
+        """Joint layouts depend on the task's mapping and are checked when the manager binds."""
+        return {}
+
     def step_controls(self, controls: np.ndarray) -> torch.Tensor:
         """Predict the next chunk from normalized ``unified_v1`` controls shaped ``(N, T, 59)``.
 

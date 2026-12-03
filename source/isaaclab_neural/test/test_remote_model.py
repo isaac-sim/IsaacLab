@@ -26,6 +26,7 @@ from isaaclab_world_model_server.service import serve
 from isaaclab.utils import configclass
 
 T, H, W, J = 4, 6, 8, 3
+pytestmark = pytest.mark.kitless
 
 
 class Mapping:
@@ -95,12 +96,12 @@ JOINT_INPUTS = {
 
 
 @contextmanager
-def fake_service(inputs=COSMOS3_INPUTS, first_value=1):
+def fake_service(inputs=COSMOS3_INPUTS, first_value=1, model=None):
     """Serve a fake model on a free local port; yield it and its endpoint."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         endpoint = f"tcp://127.0.0.1:{probe.getsockname()[1]}"
-    model = FakeModel(inputs, first_value)
+    model = FakeModel(inputs, first_value) if model is None else model
     thread = threading.Thread(target=serve, args=(model, endpoint), daemon=True)
     thread.start()
     for _ in range(100):
@@ -255,10 +256,13 @@ def test_any_served_model_runs_behind_the_generic_client(service):
     model.close()
 
 
-def test_a_model_with_inputs_the_backend_does_not_provide_needs_its_own_client(service):
+def test_the_generic_client_accepts_native_inputs_without_a_model_specific_subclass(service):
     _, endpoint = service
-    with pytest.raises(ValueError, match=r"needs inputs \['controls'\]"):
-        RemoteWorldModel(RemoteModelCfg(endpoint=endpoint, timeout=5), 1, "cpu").spec()
+    model = RemoteWorldModel(RemoteModelCfg(endpoint=endpoint, timeout=5), 1, "cpu")
+    model.reset([0], start_images(1), ["unfold"], [0])
+    model.write("controls", torch.zeros(1, T, NUM_CONTROLS))
+    assert (model.step()["camera"]["rgb"] == 1).all()
+    model.close()
 
 
 def test_the_cosmos3_client_steps_with_mapped_controls(service):
@@ -337,6 +341,7 @@ import torch
 from isaaclab_world_model_server.service import serve
 
 T, H, W = 4, 6, 8
+typed = len(sys.argv) > 2
 
 
 class Session:
@@ -347,7 +352,8 @@ class Session:
 
     def step(self, inputs):
         Session.chunks += 1
-        return torch.full((len(inputs["controls"]), T, H, W, 3), Session.chunks, dtype=torch.uint8, device="cuda:0")
+        rgb = torch.full((len(inputs["controls"]), T, H, W, 3), Session.chunks, dtype=torch.uint8, device="cuda:0")
+        return {"camera/rgb": rgb, "camera/depth": rgb[..., :1].float() / 10} if typed else rgb
 
     def close(self):
         pass
@@ -369,17 +375,24 @@ class Model:
         pass
 
 
-serve(Model(), sys.argv[1])
+model = Model()
+if typed:
+    model.capabilities["outputs"] = {
+        "camera/rgb": {"shape": [T, H, W, 3], "dtype": "uint8"},
+        "camera/depth": {"shape": [T, H, W, 1], "dtype": "float32"},
+    }
+serve(model, sys.argv[1])
 """
 
 
 @pytest.mark.skipif(not (torch.cuda.is_available() and ipc.available()), reason="needs CUDA IPC (Linux)")
-def test_chunks_reach_the_simulation_device_through_cuda_ipc():
+@pytest.mark.parametrize("typed", [False, True])
+def test_chunks_reach_the_simulation_device_through_cuda_ipc(typed):
     # CUDA opens an IPC handle only in another process than the one that exported it, so the service runs in its own.
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         endpoint = f"tcp://127.0.0.1:{probe.getsockname()[1]}"
-    service = subprocess.Popen([sys.executable, "-c", _GPU_SERVICE, endpoint])
+    service = subprocess.Popen([sys.executable, "-c", _GPU_SERVICE, endpoint, *(["typed"] if typed else [])])
     try:
         for _ in range(600):
             try:
@@ -392,19 +405,30 @@ def test_chunks_reach_the_simulation_device_through_cuda_ipc():
         model.reset([0, 1], start_images(2), ["unfold", "fold"], [3, 4])
         assert model.transports == ["cuda_ipc"]
         controls = np.zeros((2, T, NUM_CONTROLS), np.float32)
+
+        def step():
+            return model.step_tensors({"controls": controls})
+
         stream = torch.cuda.Stream()
         with torch.cuda.stream(stream):
             # Keep the first copy pending while the next request asks the service to overwrite its buffer.
             torch.cuda._sleep(1_000_000_000)
-            first = model.step_controls(controls)
-        second = model.step_controls(controls)
+            first_outputs = step()
+            first = first_outputs["camera/rgb"]
+        second_outputs = step()
+        second = second_outputs["camera/rgb"]
         stream.synchronize()
         assert first.device == second.device == torch.device("cuda:0")
         assert (first == 1).all(), "The next chunk overwrote the buffer before the client's copy finished."
         assert (second == 2).all()
+        if typed:
+            torch.testing.assert_close(first_outputs["camera/depth"], torch.full((2, T, H, W, 1), 0.1, device="cuda:0"))
+            torch.testing.assert_close(
+                second_outputs["camera/depth"], torch.full((2, T, H, W, 1), 0.2, device="cuda:0")
+            )
         with torch.cuda.stream(stream):
             torch.cuda._sleep(200_000_000)
-            third = model.step_controls(controls)
+            third = step()["camera/rgb"]
         model.close()
         assert (third == 3).all(), "Closing must finish the copy before releasing the service's buffer."
         # The client released the buffer before closing, so the service freed it and serves the next session.

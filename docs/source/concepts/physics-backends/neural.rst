@@ -219,6 +219,130 @@ Start the second with ``--device cuda:2 --endpoint unix:///tmp/isaaclab-cosmos3-
 
     Cosmos3Cfg(endpoint=["unix:///tmp/isaaclab-cosmos3-gpu1.sock", "unix:///tmp/isaaclab-cosmos3-gpu2.sock"], ...)
 
+The medical-pad task
+^^^^^^^^^^^^^^^^^^^^
+
+``Isaac-Cosmos3-Medical-Pad-Unfold-v0`` is a manager-based task on this backend. It uses ``JointPositionAction`` over
+the 58 recorded H2 joints, a ``joint_pos`` observation and the head camera's image, and has no reset event. Its reward
+and its success and failure terminations read one ``ClassifierTracker``, which judges each generated chunk frame by
+frame:
+
+* An episode **succeeds** (**fails**) at the first frame that completes 30 consecutive frames of the classifier's best
+  (worst) class. The streaks continue across chunks and start again with each episode.
+* The **reward** is the sum of the classifier's per-frame progress up to and including that frame; later frames
+  belong to an episode that has already ended. The term's weight is the frame rate, which cancels the reward manager's
+  ``step_dt`` scaling.
+* The **terminations** report the outcome when the chunk completes. Episodes also time out after 30 chunks.
+
+The URDF import needs the ``importers`` extra. The task fixes the 17 joints that the reset records do not cover, so
+the articulation's joints are exactly the 58 recorded ones.
+
+Prepare its checkpoints and start the service from the Isaac Lab checkout, with the Framework environment:
+
+.. code-block:: bash
+
+    cd "$ISAAC_LAB_ROOT"
+    uv run --project "$COSMOS_FRAMEWORK_ROOT" --no-sync python scripts/tools/cosmos/prepare_medical_pad.py --download
+    export LD_LIBRARY_PATH=
+    uv run --project "$COSMOS_FRAMEWORK_ROOT" --no-sync isaaclab-cosmos-world-model-server \
+        --checkpoint .pretrained_checkpoints/medical_pad_unfold/world_model
+
+``prepare_medical_pad.py`` checks the model files listed in the task's ``assets/artifacts.json`` and points the world
+model's config at them; it also copies the Framework's action statistics, which the task's joint mapping reads in the
+Isaac Lab environment. Then, in the Isaac Lab environment, replay recorded controls into ``generated.mp4``, or run the
+task:
+
+.. code-block:: bash
+
+    uv sync --extra importers --extra video
+    uv run python scripts/tools/cosmos/cosmos3_replay.py --output outputs/cosmos3/replay
+    uv run python scripts/environments/random_agent.py --task Isaac-Cosmos3-Medical-Pad-Unfold-v0 --num_envs 2
+
+Train a PPO policy from the head camera's image and the joint positions with ``rsl_rl``. Window mode generates all
+environments as a batch. Start with a few environments and iterations, and use the batching measurements above
+before increasing the batch size:
+
+.. code-block:: bash
+
+    uv run isaaclab train --rl_library rsl_rl --task Isaac-Cosmos3-Medical-Pad-Unfold-v0 --num_envs 2 --max_iterations 3
+
+
+Typed models and simulation attributes
+-------------------------------------
+
+The articulation manager is a compatibility adapter for joint-command-conditioned video models. Its joint
+positions are the commanded positions, not predicted or physically measured positions. It checks this capability
+and typed layouts when binding a model. Models that predict root or object state can instead use
+``isaaclab_neural.ovstage_data.OvstageModelData`` to bind their data directly to simulation attributes.
+This interface remains experimental.
+
+``TensorSpec`` (in ``isaaclab_world_model_server.spec``, also available from ``isaaclab_neural.world_model``)
+describes one tensor per environment. Its shape excludes the environment dimension; temporal outputs include
+the chunk dimension. It declares dtype, units, coordinate frame and semantics (``command``, ``state`` or
+``observation``). Supported dtypes are ``uint8``, ``float32``, ``int64`` and ``bool``. Bindings must match all
+these fields; they do not silently convert coordinates or units.
+
+Local models declare ``WorldModelSpec.input_specs``, ``output_specs`` and ``reset_specs``. Output and reset
+names have the form ``entity/attribute``; ``step()`` returns the corresponding nested dictionaries. A model
+can return different shapes and modalities for different entities, or state alone with ``image_size=None``.
+The legacy ``views``, ``outputs`` and ``image_size`` fields describe the articulation camera adapter.
+
+Served models declare the same layouts as dictionaries in their capabilities: ``inputs``, ``outputs`` and
+``reset_inputs``. For example:
+
+.. code-block:: python
+
+    from isaaclab_world_model_server.spec import TensorSpec
+
+    outputs = {
+        "robot/position": TensorSpec((16, 3), "float32", "m", "world", "state").to_dict(),
+        "front/rgb": TensorSpec((16, 480, 640, 3), "uint8").to_dict(),
+        "wrist/depth": TensorSpec((16, 240, 320, 1), "float32", "m", "camera").to_dict(),
+    }
+
+A typed served session returns a flat dictionary keyed by these names. Its reset receives a flat dictionary
+matching ``reset_inputs``. ``RemoteWorldModel`` forwards native inputs without requiring a subclass and
+reconstructs the local nested output dictionaries. A model-specific encoder such as Cosmos keeps its own
+input mapping. ``step_tensors()`` returns named outputs; ``step_inputs()`` and Cosmos's ``step_controls()``
+retain the single-RGB-tensor return used by existing replay and benchmark scripts.
+
+Adapters that omit ``outputs`` and ``reset_inputs`` retain the original single-view RGB step and image reset.
+Services must agree on the complete typed contract before a multi-service session opens. Both socket and
+CUDA IPC output paths validate shapes and dtypes. Controls and reset inputs still cross the host/socket
+boundary; CUDA IPC avoids host staging for output tensors only.
+
+OVStage bindings and progression
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``AttributeBinding`` names one prim per environment, in environment order, a stage attribute and its
+``TensorSpec``. Construct ``OvstageModelData(stage_backend, model, inputs, outputs, device)`` with a binding
+for every declared input and output. Give each output attribute one writer, using separate attributes for
+commands and predicted state. The adapter checks duplicate output destinations, including metadata attributes.
+
+The application owns the progression order:
+
+1. Write input attributes with producer-stream ordering and commit them through ``OvstageBackend.commit()``.
+2. Call ``data.step(input_ordinal, sample_times_ns)``. Times are an ``int64`` device tensor of shape
+   ``(num_envs, chunk_length)`` in physical nanoseconds. The ordinal selects the input snapshot; it is not
+   interpreted as physical time. The adapter reads inputs, runs the model and commits the outputs.
+3. Update camera or state consumers. Do not commit a shared stage while another producer still intends to
+   write at that ordinal. The adapter does not replace the application's scheduler.
+
+Outputs are explicit chunk arrays, so this does not require OVStage to retain a time series. Each output
+attribute has companion ``:episode`` (``int64[1]``), ``:time_ns`` (``int64[chunk_length]``) and ``:valid``
+(``bool[1]``) arrays. A reset invalidates only the selected environments before calling the model. It occurs
+between synchronous chunks. The existing model reset API takes host IDs; the adapter does not convert GPU
+masks into IDs.
+
+For externally scheduled inference, capture ``generation = data.episode.clone()`` before inference and call
+``data.publish(outputs, generation, sample_times_ns)`` when it completes. Publication drops environments whose
+episode changed, whose time moved backwards or repeated, or whose chunk times are not strictly increasing.
+Generation filtering protects output publication; it does not cancel inference or repair a model's internal
+state. Serialize reset against any outstanding inference on the same stateful model.
+
+OVStage's placed reads can own temporary device storage. The adapter waits for its consumer stream before
+releasing that storage, and waits for writes before reusing source buffers. These boundary waits are required
+by the current runtime. Tensor metadata checks and generation masks do not read device values on the host.
 
 Tests
 -----

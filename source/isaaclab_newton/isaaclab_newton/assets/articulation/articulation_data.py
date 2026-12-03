@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import warp as wp
 from newton import JointType
+from newton.solvers import SolverBase
 
 from isaaclab.assets.articulation import ordering_kernels
 from isaaclab.assets.articulation.base_articulation_data import BaseArticulationData
@@ -1544,6 +1545,12 @@ class ArticulationData(BaseArticulationData):
             self._body_com_quat_b_ta = ProxyArray(self._get_quat_from_transform(body_com_pose_b))
         return self._body_com_quat_b_ta
 
+    def _bind_solver(self) -> None:
+        """Bind the requested joint wrench after solver outputs have been allocated."""
+        observables = self._backend_manager.get_solver_observables()
+        if observables is not None and observables.is_requested(SolverBase.ObservableKind.BODY_PARENT_F):
+            self._sim_bind_body_parent_f = self._root_view.get_attribute("body_parent_f", observables)[:, 0]
+
     def _create_simulation_bindings(self) -> None:
         """Create simulation bindings for the root data.
 
@@ -1593,10 +1600,7 @@ class ArticulationData(BaseArticulationData):
             copy=False,
         )
         self._sim_bind_body_external_wrench = self._root_view.get_attribute("body_f", state)[:, 0]
-        try:
-            self._sim_bind_body_parent_f = self._root_view.get_attribute("body_parent_f", state)[:, 0]
-        except Exception:
-            self._sim_bind_body_parent_f = None
+        self._sim_bind_body_parent_f = None
         # -- joint properties
         if self._num_joints > 0:
             self._sim_bind_joint_pos_limits_lower = self._root_view.get_attribute("joint_limit_lower", model)[:, 0]

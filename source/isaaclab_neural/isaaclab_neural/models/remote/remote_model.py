@@ -26,8 +26,9 @@ from isaaclab_world_model_server.protocol import (
     request,
     send_message,
 )
+from isaaclab_world_model_server.spec import output_specs, tensor_specs
 
-from ...world_model import WorldModel, WorldModelAttribute, WorldModelSpec
+from ...world_model import WorldModel, WorldModelSpec
 
 if TYPE_CHECKING:
     from .remote_model_cfg import RemoteModelCfg
@@ -36,7 +37,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class RemoteWorldModel(WorldModel):
-    """Client of one or more world-model services; the model predicts RGB of one view.
+    """Client of one or more world-model services with typed, named inputs and outputs.
 
     The service declares the inputs a step needs. By default they are :class:`WorldModelAttribute` values, which the
     backend writes and this client sends as they are; a client for a model with other inputs subclasses it and
@@ -82,51 +83,71 @@ class RemoteWorldModel(WorldModel):
         """Read the chunk length, frame rate, image size and inputs from the services, which must agree."""
         if self._spec is None:
             capabilities = [service.status() for service in self._services]
-            keys = ("chunk_length", "fps", "image_size", "inputs")
-            if any([c[key] for key in keys] != [capabilities[0][key] for key in keys] for c in capabilities):
-                raise RuntimeError("The world-model services differ in chunk length, frame rate, image size or inputs.")
+            keys = ("chunk_length", "fps", "image_size", "inputs", "outputs", "reset_inputs", "reset_at_chunk_boundary")
+            if any([c.get(key) for key in keys] != [capabilities[0].get(key) for key in keys] for c in capabilities):
+                raise RuntimeError("The world-model services differ in timing, inputs, outputs or reset capabilities.")
             limits = [c["max_envs"] for c in capabilities]
             self._capabilities = capabilities[0]
             self._spec = WorldModelSpec(
                 chunk_length=self._capabilities["chunk_length"],
                 fps=self._capabilities["fps"],
-                image_size=tuple(self._capabilities["image_size"]),
+                image_size=tuple(self._capabilities["image_size"]) if self._capabilities.get("image_size") else None,
                 max_envs=None if None in limits else sum(limits),
                 inputs=self.model_inputs(self._capabilities["inputs"]),
+                input_specs=self.input_specs(self._capabilities["inputs"]),
+                output_specs=output_specs(self._capabilities),
+                reset_specs=tensor_specs(self._capabilities.get("reset_inputs", {})),
+                views=tuple(dict.fromkeys(name.split("/", 1)[0] for name in output_specs(self._capabilities))),
+                outputs=tuple(dict.fromkeys(name.split("/", 1)[1] for name in output_specs(self._capabilities))),
+                reset_at_chunk_boundary=self._capabilities.get("reset_at_chunk_boundary", True),
             )
         return self._spec
 
     def model_inputs(self, service_inputs: dict) -> tuple[str, ...]:
-        """Return the backend inputs the model needs, from the inputs the service declares.
+        """Return native input names; the selected simulation adapter validates which it can provide."""
+        return tuple(sorted(service_inputs))
 
-        Raises:
-            ValueError: If the service declares an input that is not a :class:`WorldModelAttribute`.
-        """
-        names = set(service_inputs)
-        unknown = names - set(WorldModelAttribute)
-        if unknown:
-            raise ValueError(
-                f"The world-model service at {self.cfg.endpoint} needs inputs {sorted(unknown)} that the backend does"
-                f" not provide ({[str(a) for a in WorldModelAttribute]}); its client must compute them."
-            )
-        return tuple(WorldModelAttribute(name) for name in sorted(names))
+    def input_specs(self, service_inputs: dict) -> dict:
+        """Typed inputs before encoding. Model-specific encoders override this when their inputs differ."""
+        return tensor_specs(service_inputs)
 
     def encode(self, inputs: dict[str, torch.Tensor]) -> dict[str, np.ndarray]:
         """Return the arrays of the inputs the service declares, from the inputs the backend wrote.
 
         The arrays cross to the service through host memory, so the inputs are read once per chunk.
         """
-        declared = self._capabilities["inputs"]
-        return {name: inputs[name].cpu().numpy().astype(declared[name]["dtype"]) for name in declared}
+        declared = self.spec().input_specs
+        if inputs.keys() != declared.keys():
+            raise ValueError(f"The model requires exactly the inputs {list(declared)}.")
+        for name, layout in declared.items():
+            layout.check(inputs[name], self.num_envs, name)
+        return {name: inputs[name].detach().cpu().numpy() for name in declared}
 
     def reset(
         self, env_ids: list[int], images: dict[str, dict[str, torch.Tensor]], prompts: list[str], seeds: list[int]
     ) -> None:
         """Send the start images and prompts of the selected environments to their services."""
+        if (
+            not env_ids
+            or len(set(env_ids)) != len(env_ids)
+            or any(type(i) is not int or not 0 <= i < self.num_envs for i in env_ids)
+        ):
+            raise ValueError("A reset names distinct environments of this model.")
+        if len(prompts) != len(env_ids) or len(seeds) != len(env_ids):
+            raise ValueError("A reset needs one prompt and seed per environment.")
+        spec = self.spec()
+        if spec.reset_specs:
+            initial = {f"{entity}/{name}": value for entity, values in images.items() for name, value in values.items()}
+            if initial.keys() != spec.reset_specs.keys():
+                raise ValueError(f"A reset requires exactly {list(spec.reset_specs)}.")
+            for name, layout in spec.reset_specs.items():
+                layout.check(initial[name], len(env_ids), name)
+            starts = {name: initial[name].detach().cpu().numpy() for name in spec.reset_specs}
+        else:
+            (outputs,) = images.values()
+            starts = {"camera/rgb": outputs["rgb"].cpu().numpy()}
         if self._services[0].connection is None:
             self._open()
-        (outputs,) = images.values()
-        start = outputs["rgb"].cpu().numpy()
         requests = []
         for service in self._services:
             rows = [row for row, env in enumerate(env_ids) if env in service.share]
@@ -137,7 +158,9 @@ class RemoteWorldModel(WorldModel):
                     "prompts": [prompts[row] for row in rows],
                     "seeds": [seeds[row] for row in rows],
                 }
-                requests.append((service, message, [start[rows]], None))
+                if spec.reset_specs:
+                    message["inputs"] = list(starts)
+                requests.append((service, message, [start[rows] for start in starts.values()], None))
         self._exchange(requests)
 
     def write(self, name: str, value: torch.Tensor) -> None:
@@ -146,25 +169,43 @@ class RemoteWorldModel(WorldModel):
 
     def step(self) -> dict[str, dict[str, torch.Tensor]]:
         """Encode the written inputs and predict the chunk."""
-        (view,) = self.spec().views
-        return {view: {"rgb": self.step_inputs(self.encode(self._inputs))}}
+        outputs = self.step_tensors(self.encode(self._inputs))
+        nested = {}
+        for key, value in outputs.items():
+            entity, name = key.split("/", 1)
+            nested.setdefault(entity, {})[name] = value
+        return nested
 
     def step_inputs(self, arrays: dict[str, np.ndarray]) -> torch.Tensor:
         """Predict the next chunk from the service's inputs, each ``(N, *shape)``; return frames on :attr:`device`.
 
         Replay of recorded inputs uses this directly; the backend goes through :meth:`step`.
         """
+        if set(self.spec().output_specs) != {"camera/rgb"}:
+            raise ValueError("step_inputs returns one RGB tensor; use step_tensors for named outputs.")
+        return self.step_tensors(arrays)["camera/rgb"]
+
+    def step_tensors(self, arrays: dict[str, np.ndarray]) -> dict[str, torch.Tensor]:
+        """Predict all declared tensors, preserving their types and environment order across services."""
         spec = self.spec()
         names = list(arrays)
         arrays = {name: np.ascontiguousarray(arrays[name]) for name in names}
-        frames = torch.empty(
-            (self.num_envs, spec.chunk_length, *spec.image_size, 3), dtype=torch.uint8, device=self.device
-        )
+        frames = {
+            name: torch.empty((self.num_envs, *layout.shape), dtype=getattr(torch, layout.dtype), device=self.device)
+            for name, layout in spec.output_specs.items()
+        }
         requests = []
         for service in self._services:
             share = slice(service.share.start, service.share.stop)
             message = {"op": "step", "inputs": names}
-            requests.append((service, message, [arrays[name][share] for name in names], frames[share]))
+            requests.append(
+                (
+                    service,
+                    message,
+                    [arrays[name][share] for name in names],
+                    {name: value[share] for name, value in frames.items()},
+                )
+            )
         self._exchange(requests)
         return frames
 
@@ -184,7 +225,7 @@ class RemoteWorldModel(WorldModel):
                 service.release(notify=False)
             raise
 
-    def _exchange(self, requests: list[tuple[_Service, dict, list[np.ndarray], torch.Tensor | None]]) -> None:
+    def _exchange(self, requests: list[tuple[_Service, dict, list[np.ndarray], dict | None]]) -> None:
         """Send every request before reading any reply, so the services work at the same time; each reply's frames
         fill the request's output, if it has one.
 
@@ -220,7 +261,7 @@ class _Service:
         self.transport: str | None = None
         self.capabilities: dict = {}
         self.connection: socket.socket | None = None
-        self._output = None
+        self._outputs = {}
         self._output_ready = None
         # Recorded after each copy out of the service's buffer, which the next request may overwrite.
         self._output_copied: torch.cuda.Event | None = None
@@ -243,11 +284,18 @@ class _Service:
             from isaaclab_world_model_server import ipc
 
             handles = reply.get("ipc")
-            if not isinstance(handles, dict) or set(handles) != {"output", "output_ready"}:
+            if not isinstance(handles, dict) or "output_ready" not in handles:
                 raise RuntimeError("The world-model service did not return its output buffer and event.")
-            shape = (num_envs, spec.chunk_length, *spec.image_size, 3)
+            buffers = handles.get("outputs", {"camera/rgb": handles.get("output")})
+            if buffers.keys() != spec.output_specs.keys() or any(
+                not isinstance(handle, str) for handle in buffers.values()
+            ):
+                raise RuntimeError("The world-model service returned different output buffers than declared.")
             # The buffer stays on the service's GPU; the event is imported on this one, whose stream waits for it.
-            self._output = ipc.SharedBuffer(service_gpu, shape, handles["output"])
+            for name, layout in spec.output_specs.items():
+                self._outputs[name] = ipc.SharedBuffer(
+                    service_gpu, (num_envs, *layout.shape), buffers[name], dtype=layout.dtype
+                )
             self._output_ready = ipc.SharedEvent(torch.device(self.device), handles["output_ready"])
 
     def send(self, message: dict, arrays: list[np.ndarray]) -> None:
@@ -256,7 +304,7 @@ class _Service:
             self._output_copied.synchronize()
         send_message(self.connection, message, arrays)
 
-    def receive(self, output: torch.Tensor | None) -> None:
+    def receive(self, output: dict[str, torch.Tensor] | None) -> None:
         """Read the reply and copy its frames into ``output`` on :attr:`device`, if given.
 
         With CUDA IPC, the frames are read from the service's GPU buffer instead of the reply.
@@ -265,19 +313,24 @@ class _Service:
         check_reply(reply)
         if output is None:
             return
-        if self._output is not None:
+        if self._outputs:
             if arrays:
                 raise RuntimeError("The world-model service sent frames through the socket in a CUDA IPC session.")
             self._output_ready.wait()
             # From the service's GPU the frames copy directly to this one; the buffer is reused for the next chunk.
-            output.copy_(self._output.tensor)
+            for name, value in output.items():
+                value.copy_(self._outputs[name].tensor)
             if self._output_copied is None:
                 self._output_copied = torch.cuda.Event()
             self._output_copied.record(torch.cuda.current_stream(self.device))
             return
-        if len(arrays) != 1 or arrays[0].dtype != np.uint8 or arrays[0].shape != tuple(output.shape):
-            raise RuntimeError("The world-model service must reply with one uint8 frame array for its environments.")
-        output.copy_(torch.from_numpy(arrays[0]))
+        specs = output_specs(self.capabilities)
+        if len(arrays) != len(specs):
+            raise RuntimeError("The world-model service returned the wrong number of tensors.")
+        for (name, layout), array in zip(specs.items(), arrays):
+            layout.check(array, len(self.share), name)
+        for name, array in zip(specs, arrays):
+            output[name].copy_(torch.from_numpy(array))
 
     def release(self, *, notify: bool) -> None:
         """Release the service's buffer and event, then close the session (``notify``) and the connection.
@@ -287,10 +340,11 @@ class _Service:
         if self._output_copied is not None:
             self._output_copied.synchronize()
             self._output_copied = None
-        for shared in (self._output, self._output_ready):
+        for shared in (*self._outputs.values(), self._output_ready):
             if shared is not None:
                 shared.close()
-        self._output = self._output_ready = None
+        self._outputs.clear()
+        self._output_ready = None
         if self.connection is None:
             return
         try:
