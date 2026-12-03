@@ -15,7 +15,7 @@ Currently, the following models are supported:
 from __future__ import annotations
 
 import warnings
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
 import torch
@@ -50,30 +50,35 @@ class ActuatorNetBase(DCMotor):
         # whether Torch runs the network because Warp-NN cannot (deprecated)
         self._is_torch_fallback = False
 
-    def _load_network(self, input_names: list[str], output_names: list[str]) -> OnnxRuntime | torch.jit.ScriptModule:
+    def _load_network(
+        self, input_names: list[str], output_names: list[str], prepare: Callable[[OnnxRuntime], None]
+    ) -> OnnxRuntime | torch.jit.ScriptModule:
         """Load the network file as an ONNX model and build its Warp-NN runtime.
 
         An ONNX file is read as it is. A TorchScript file is exported to ONNX with ``input_names`` and
         ``output_names``, traced with the inputs :meth:`_export_sample` builds for this actuator. When Warp-NN does
-        not support an operator of a TorchScript network, Torch runs the module, as it did before Warp-NN, and the
-        actuator is no longer :attr:`capturable`; this fallback is deprecated.
+        not support an operator or shape during construction or preparation of a TorchScript network, Torch runs the
+        module and the actuator is no longer :attr:`capturable`; this fallback is deprecated.
 
         Returns:
             The Warp-NN runtime, or the TorchScript module when Torch runs it.
 
         Raises:
-            ValueError: If Warp-NN does not support an operator of an ONNX network file.
+            ValueError: If Warp-NN cannot construct or prepare the runtime for an ONNX network file.
         """
         module = None
         if self.cfg.network_file.endswith(".onnx"):
             model = load_onnx_model(self.cfg.network_file)
         else:
-            module = torch.jit.load(read_file(self.cfg.network_file), map_location=self._device).eval()
+            checkpoint = read_file(self.cfg.network_file)
+            module = torch.jit.load(checkpoint, map_location=self._device).eval()
         try:
             if module is not None:
                 sample = self._export_sample(module)
                 model = export_torchscript_to_onnx(module, sample, input_names=input_names, output_names=output_names)
-            return OnnxRuntime(model, device=self._device)
+            runtime = OnnxRuntime(model, device=self._device)
+            prepare(runtime)
+            return runtime
         except (NotImplementedError, torch.onnx.errors.OnnxExporterError) as error:
             message = (
                 f"Warp-NN cannot run the network in '{self.cfg.network_file}': {error}. Rewrite the operation and"
@@ -90,7 +95,9 @@ class ActuatorNetBase(DCMotor):
             )
             self.capturable = False
             self._is_torch_fallback = True
-            return module
+            # Keep the fallback module independent of the TorchScript ONNX trace.
+            checkpoint.seek(0)
+            return torch.jit.load(checkpoint, map_location=self._device).eval()
 
     def _apply_torque(
         self, control_action: ArticulationActions, torque: wp.array, joint_vel: torch.Tensor, torque_scale: float
@@ -133,24 +140,11 @@ class ActuatorNetLSTM(ActuatorNetBase):
     def __init__(self, cfg: ActuatorNetLSTMCfg, *args, **kwargs):
         super().__init__(cfg, *args, **kwargs)
 
-        batch = self._num_envs * self.num_joints
-
-        # load the network as an ONNX model and run it with Warp-NN, so that a CUDA graph can record the inference
-        self.network = self._load_network(["input", "h0", "c0"], ["torque", "h1", "c1"])
-
-        # create buffers for the network input and the LSTM states, one row per (env, joint); Warp-NN checks the
-        # input names when it prepares
+        self.network = self._load_network(["input", "h0", "c0"], ["torque", "h1", "c1"], self._prepare_network)
         if self._is_torch_fallback:
-            num_layers, _, hidden_dim = self._state_shape(self.network)
-        else:
-            num_layers, _, hidden_dim = {spec.name: spec for spec in self.network.inputs}["h0"].shape
-        self._network_input = wp.zeros((batch, 1, 2), dtype=wp.float32, device=self._device)
-        self._hidden_state = wp.zeros((num_layers, batch, hidden_dim), dtype=wp.float32, device=self._device)
-        self._cell_state = wp.zeros_like(self._hidden_state)
-        self._network_inputs = {"input": self._network_input, "h0": self._hidden_state, "c0": self._cell_state}
-        # run the network once: Warp-NN allocates its outputs and loads its kernels, which a CUDA graph cannot record
-        if not self._is_torch_fallback:
-            self.network.prepare(self._network_inputs)
+            self._allocate_network_inputs(self._state_shape(self.network))
+
+        num_layers, _, hidden_dim = self._hidden_state.shape
         # Torch views of the buffers; the per-env views reshape without changing the memory layout
         self.sea_input = wp.to_torch(self._network_input)
         self.sea_hidden_state = wp.to_torch(self._hidden_state)
@@ -162,6 +156,19 @@ class ActuatorNetLSTM(ActuatorNetBase):
         self._states_per_env = tuple(
             state.reshape((num_layers, self._num_envs, -1)) for state in (self._hidden_state, self._cell_state)
         )
+
+    def _allocate_network_inputs(self, state_shape: tuple[int, int, int]) -> None:
+        batch = self._num_envs * self.num_joints
+        self._network_input = wp.zeros((batch, 1, 2), dtype=wp.float32, device=self._device)
+        self._hidden_state = wp.zeros(state_shape, dtype=wp.float32, device=self._device)
+        self._cell_state = wp.zeros_like(self._hidden_state)
+        self._network_inputs = {"input": self._network_input, "h0": self._hidden_state, "c0": self._cell_state}
+
+    def _prepare_network(self, network: OnnxRuntime) -> None:
+        num_layers, _, hidden_dim = {spec.name: spec for spec in network.inputs}["h0"].shape
+        self._allocate_network_inputs((num_layers, self._num_envs * self.num_joints, hidden_dim))
+        # Allocate outputs and load kernels before a CUDA graph records inference.
+        network.prepare(self._network_inputs)
 
     def _state_shape(self, module: torch.jit.ScriptModule) -> tuple[int, int, int]:
         # (layers, env * joint, hidden); the layer count and hidden size come from the weights, which a traced module
@@ -210,7 +217,7 @@ class ActuatorNetLSTM(ActuatorNetBase):
                     self.sea_input, (self.sea_hidden_state, self.sea_cell_state)
                 )
             # keep the torque until the next call, while the kernel that reads it may still run
-            self._torch_torque = torque.contiguous()
+            self._torch_torque = torque.reshape(-1).contiguous()
             torque = wp.from_torch(self._torch_torque)
         else:
             outputs = self.network(self._network_inputs)
@@ -257,9 +264,6 @@ class ActuatorNetMLP(ActuatorNetBase):
         indices = tuple(index % history_length for index in self.cfg.input_idx)
         input_shape = (self._num_envs * self.num_joints, 2 * len(indices))
 
-        # load the network as an ONNX model and run it with Warp-NN, so that a CUDA graph can record the inference
-        self.network = self._load_network(["input"], ["torque"])
-
         # create buffers for MLP history, newest sample first
         history_shape = (self._num_envs, history_length, self.num_joints)
         self._joint_pos_error_history = wp.zeros(history_shape, dtype=wp.float32, device=self._device)
@@ -267,13 +271,13 @@ class ActuatorNetMLP(ActuatorNetBase):
         self._history_indices = wp.array(indices, dtype=wp.int32, device=self._device)
         # the network input, one row per (env, joint)
         self._network_input = wp.zeros(input_shape, dtype=wp.float32, device=self._device)
-        if not self._is_torch_fallback:
-            # an ONNX file keeps the input and output names it was exported with
-            self._network_input_name = self.network.inputs[0].name
-            self._network_output_name = self.network.outputs[0].name
-            # run the network once: Warp-NN allocates its outputs and loads its kernels, which a CUDA graph cannot
-            # record
-            self.network.prepare({self._network_input_name: self._network_input})
+        self.network = self._load_network(["input"], ["torque"], self._prepare_network)
+
+    def _prepare_network(self, network: OnnxRuntime) -> None:
+        # An ONNX file keeps its exported input and output names.
+        self._network_input_name = network.inputs[0].name
+        self._network_output_name = network.outputs[0].name
+        network.prepare({self._network_input_name: self._network_input})
 
     def _export_sample(self, module: torch.jit.ScriptModule) -> tuple:
         # one input row per (env, joint): the position errors and velocities of the history samples it reads

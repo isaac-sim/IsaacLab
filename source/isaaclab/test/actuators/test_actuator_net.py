@@ -248,6 +248,50 @@ def test_lstm_state_carries_across_steps(tmp_path, device, network_format):
         torch.testing.assert_close(actuator.applied_effort, _dc_motor_clip(actuator, expected, velocity))
 
 
+def test_lstm_torchscript_falls_back_when_warmup_produces_scalar_torque(tmp_path):
+    """The one-joint actuator can compute torque even if Warp-NN cannot prepare its scalar output."""
+    network = _TorqueLSTM()
+    checkpoint = tmp_path / "scalar_torque.pt"
+    torch.jit.script(network).save(str(checkpoint))
+    cfg = ActuatorNetLSTMCfg(
+        joint_names_expr=["joint"],
+        network_file=str(checkpoint),
+        saturation_effort=120.0,
+        actuator_effort_limit=80.0,
+        actuator_velocity_limit=7.5,
+    )
+    with pytest.warns(FutureWarning, match=r"Squeeze: scalar"):
+        actuator = instantiate(cfg, joint_names=["joint"], joint_ids=[0], num_envs=1, device="cpu")
+    assert not actuator.capturable
+
+    zeros = torch.zeros(1, 1)
+    target = torch.full((1, 1), 0.1)
+    state = torch.zeros(network.lstm.num_layers, 1, network.lstm.hidden_size)
+    reference_state = (state, state)
+    for _ in range(3):
+        with torch.inference_mode():
+            expected, reference_state = network(torch.stack((target, zeros), dim=-1), reference_state)
+        control = ArticulationActions(joint_positions=target.clone())
+        result = actuator.compute(control, zeros, zeros)
+        torch.testing.assert_close(result.joint_efforts, expected.reshape(1, 1))
+
+
+def test_lstm_names_the_onnx_file_when_warmup_fails(tmp_path):
+    """An ONNX-only actuator reports the filename and scalar output failure during preparation."""
+    checkpoint = tmp_path / "scalar_torque.onnx"
+    _export_onnx(_TorqueLSTM(), checkpoint)
+    cfg = ActuatorNetLSTMCfg(
+        joint_names_expr=["joint"],
+        network_file=str(checkpoint),
+        saturation_effort=120.0,
+        actuator_effort_limit=80.0,
+        actuator_velocity_limit=7.5,
+    )
+    with pytest.raises(ValueError, match=r"scalar_torque[.]onnx.*Squeeze: scalar") as error:
+        instantiate(cfg, joint_names=["joint"], joint_ids=[0], num_envs=1, device="cpu")
+    assert isinstance(error.value.__cause__, NotImplementedError)
+
+
 def test_lstm_names_the_onnx_file_warp_nn_cannot_run(tmp_path):
     """An ONNX network with an operator Warp-NN does not support, which no Torch module can run instead, fails to
     load with an error that names the network file and the operator."""
