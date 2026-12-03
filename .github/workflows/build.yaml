@@ -403,13 +403,18 @@ jobs:
         container-name: isaac-lab-tasks-3-test
 
   test-isaaclab-core:
-    name: isaaclab (core) [1/3]
+    # TEMP (NVBug 7146725 flake repro, do not merge): 5 copies of the 2026-12-02 core [1/3] file set per run.
+    name: isaaclab (core) [1/3] copy ${{ matrix.copy }}
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
     needs: [build, config]
     if: >-
       github.event_name != 'push' &&
       needs.build.result == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2, 3, 4, 5]
     steps:
     - uses: actions/checkout@v6
       with:
@@ -421,13 +426,40 @@ jobs:
         isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         filter-pattern: "not isaaclab_"
+        # The 84 files core [1/3] ran at 467b34575a0 (2026-12-02), before #8997 moved the HDF5 test to [2/3].
+        # Matched by basename, so the other test_articulation_ordering.py is excluded by path.
+        exclude-pattern: "source/isaaclab/test/assets/test_articulation_ordering.py"
+        include-files: >-
+          test_benchmark_renderer.py, test_nsys_trace.py, test_training_adapters.py, test_nerd_train.py,
+          test_generate_franka_pour_reset_dataset.py, test_process_meshes_to_obj.py, test_dc_motor.py,
+          test_newton_adapter.py, test_loading_screen.py, test_rtx_viewer_camera.py, test_rigid_object_contract.py,
+          test_asset_selector_cache.py, test_asset_suite_definitions.py, test_asset_suite_runner.py, test_builders.py,
+          test_distributed.py, test_metrics.py, test_play_schema.py, test_recorders.py, test_train_checkpoint_path.py,
+          test_junit_summary.py, test_microbenchmark_entrypoint.py, test_prebundles.py, test_template_generator.py,
+          test_uv_run_pyproject.py, test_replicate_session.py, test_differential_ik.py,
+          test_null_space_posture_task.py, test_device_constructors.py, test_terminations.py,
+          test_camera_image_mdp.py, test_direct_marl_env_unit.py, test_env_destructors.py,
+          test_gravity_observations.py, test_manager_based_rl_env_unit.py, test_modify_env_param_curr_term.py,
+          test_reset_state_sampler.py, test_scale_randomization.py, test_viewer_cfg_deprecation.py,
+          test_observation_manager.py, test_reward_manager.py, test_vis_marker_registry.py,
+          test_robot_load_performance.py, test_segmentation_colors.py, test_interactive_scene.py,
+          test_deformable_vis_remap.py, test_camera.py, test_camera_ppisp_gaussian.py,
+          test_contact_sensor_visualization.py, test_multi_mesh_ray_caster.py, test_opencv_distortion.py,
+          test_ray_caster_integration.py, test_ray_caster_sensor.py, test_sensor_update_schedule.py,
+          test_update_ray_caster_kernel.py, test_cloner.py, test_deformable_backend_split.py,
+          test_joint_drive_fragments.py, test_mesh_collision_fragments.py, test_move_rigid_body_to_root.py,
+          test_physics_manager_lifecycle.py, test_schema_fragments.py, test_schemas_deprecation.py,
+          test_simulation_context.py, test_spawn_cable.py, test_spawn_materials.py, test_spawn_shapes.py,
+          test_tendon_fragments_codeless.py, test_utils_prims.py, test_utils_stage.py,
+          test_visual_materials_kitless.py, test_scripts_torcharray_patterns.py, test_articulation_ordering.py,
+          test_circular_buffer.py, test_device.py, test_hdf5_dataset_file_handler.py, test_logger.py,
+          test_renderers.py, test_timer.py, test_warp_math.py, test_wrench_composer_integration.py,
+          test_particle_mesh.py, test_resolve_selection.py, test_streaming_view.py
         extra-uv-packages: "opencv-python-headless==4.13.0.90"
-        shard-index: "0"
-        shard-count: "3"
         warp-cache: restore
         ovrtx-shader-cache: restore
         test-jobs: "4"
-        container-name: isaac-lab-core-1-test
+        container-name: isaac-lab-core-1-test-${{ matrix.copy }}
 
   test-isaaclab-core-2:
     name: isaaclab (core) [2/3]
