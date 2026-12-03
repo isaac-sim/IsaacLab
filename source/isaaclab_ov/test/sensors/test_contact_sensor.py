@@ -409,22 +409,9 @@ def test_first_transition_with_aged_clock(device):
 
 @pytest.mark.parametrize("device", ["cuda:0", "cpu"])
 @pytest.mark.parametrize("missing_filter", [False, True])
-def test_cube_stack_contact_filtering(device, monkeypatch, missing_filter):
+def test_cube_stack_contact_filtering(device, missing_filter):
     """Checks contact sensor reporting for filtering stacked cube prims."""
-    from ovphysx.api import PhysX
-
     num_envs = 6
-    binding_patterns = []
-    create_contact_binding = PhysX.create_contact_binding
-
-    def record_binding_patterns(physx, sensor_patterns, filter_patterns=None, **kwargs):
-        if missing_filter and not binding_patterns:
-            filter_patterns = list(filter_patterns)
-            filter_patterns[3] += "/Missing"
-        binding_patterns.append((sensor_patterns, filter_patterns))
-        return create_contact_binding(physx, sensor_patterns, filter_patterns, **kwargs)
-
-    monkeypatch.setattr(PhysX, "create_contact_binding", record_binding_patterns)
     with _ovphysx_sim_context(device=device, dt=_SIM_DT, add_lighting=True) as sim:
         # Instance new scene for the current terrain and contact prim.
         # OVPhysX uses fnmatch globs (not regex), so ``Env_*`` rather than ``Env_.*``.
@@ -443,7 +430,7 @@ def test_cube_stack_contact_filtering(device, monkeypatch, missing_filter):
             debug_vis=False,
             update_period=0.0,
             history_length=2,
-            filter_prim_paths_expr=["{ENV_REGEX_NS}/Cube_2"],
+            filter_prim_paths_expr=["{ENV_REGEX_NS}/Missing" if missing_filter else "{ENV_REGEX_NS}/Cube_2"],
         )
         # -- contact sensor 2
         scene_cfg.contact_sensor_2 = ContactSensorCfg(
@@ -457,26 +444,13 @@ def test_cube_stack_contact_filtering(device, monkeypatch, missing_filter):
 
         # Play the simulation
         if missing_filter:
-            with pytest.raises(RuntimeError, match="omitted sensor bodies"):
+            with pytest.raises(RuntimeError, match="filter"):
                 sim.reset()
             return
         sim.reset()
 
         contact_sensor: ContactSensor = scene["contact_sensor"]
         contact_sensor_2: ContactSensor = scene["contact_sensor_2"]
-
-        assert len(binding_patterns) == 2
-        if num_envs > 1:
-            for sensor_patterns, filter_patterns in binding_patterns:
-                assert len(sensor_patterns) == num_envs
-                assert len(filter_patterns) == num_envs
-                for env_id, (sensor_path, filter_path) in enumerate(zip(sensor_patterns, filter_patterns, strict=True)):
-                    assert f"/env_{env_id}/" in sensor_path
-                    assert f"/env_{env_id}/" in filter_path
-
-        # Check that the filter binding was created for each sensor
-        assert contact_sensor.contact_view.filter_count == 1
-        assert contact_sensor_2.contact_view.filter_count == 1
 
         # Let the scene settle and accumulate contacts
         scene.reset()
@@ -509,10 +483,18 @@ def test_cube_stack_contact_filtering(device, monkeypatch, missing_filter):
         torch.testing.assert_close(data.normal_force_matrix_w_history.torch[1:], history[1:])
 
 
-@pytest.mark.parametrize("device", ["cuda:0", "cpu"])
-@pytest.mark.parametrize("filter_collisions", [False, True])
-def test_heterogeneous_clone_contact_report_order(device, filter_collisions):
-    """Clone contact reporters retain numeric environment order and per-variant forces."""
+@pytest.mark.parametrize(
+    "device, filter_collisions, manual_environments",
+    [
+        ("cuda:0", False, False),
+        ("cuda:0", True, False),
+        ("cpu", False, False),
+        ("cpu", True, False),
+        ("cpu", False, True),
+    ],
+)
+def test_heterogeneous_clone_contact_report_order(device, filter_collisions, manual_environments):
+    """Cloned and manually authored reporters align forces, poses and points by environment."""
     with _ovphysx_sim_context(device=device, dt=0.01) as sim:
         cfg = ContactSensorSceneCfg(
             num_envs=12, env_spacing=2.0, lazy_sensor_update=False, filter_collisions=filter_collisions
@@ -541,23 +523,56 @@ def test_heterogeneous_clone_contact_report_order(device, filter_collisions):
         cfg.contact_sensor = ContactSensorCfg(
             prim_path="{ENV_REGEX_NS}/Object",
             track_pose=True,
+            track_contact_points=True,
+            max_contact_data_count_per_prim=32,
             filter_prim_paths_expr=["/World/envs/env_*/Support", "/World/ground", "/World/envs/env_0/Object"],
         )
-        scene = InteractiveScene(cfg)
+        if device.startswith("cuda"):
+            from isaaclab_ov.cloner import OvPhysxReplicateContext, OvstageReplicateContext
+            from isaaclab_ov.stage import OvstageBackendCfg
+
+            sim.get_or_create_backend(OvstageBackendCfg(populate_physics=True, defer_render_copies=True))
+            cfg.shape.cloning_contexts = cfg.shape_2.cloning_contexts = (
+                OvPhysxReplicateContext,
+                OvstageReplicateContext,
+            )
+        if manual_environments:
+            origins = torch.zeros((cfg.num_envs, 3), device=device)
+            origins[:, 0] = 2.0 * torch.arange(cfg.num_envs, device=device)
+            ground = sim_utils.GroundPlaneCfg()
+            ground.func("/World/ground", ground)
+            for env_id, origin in enumerate(origins.tolist()):
+                env_path = f"/World/envs/env_{env_id}"
+                UsdGeom.Xform.Define(get_current_stage(), env_path)
+                spawn = cfg.shape.spawn.assets_cfg[0].replace(
+                    mass_props=sim_utils.MassPropertiesCfg(mass=float(env_id + 1)),
+                    rigid_props=sim_utils.RigidBodyBaseCfg(),
+                    collision_props=sim_utils.CollisionBaseCfg(),
+                    activate_contact_sensors=True,
+                )
+                spawn.func(env_path + "/Object", spawn, translation=(origin[0], 0.0, 0.5))
+                cfg.shape_2.spawn.func(env_path + "/Support", cfg.shape_2.spawn, translation=(origin[0], 0.0, 0.2))
+            sensor = ContactSensor(cfg.contact_sensor.replace(prim_path="/World/envs/env_[^/]+/Object"))
+            expected = 9.81 * torch.arange(1, cfg.num_envs + 1, device=device)
+            assert sim.get_clone_plan() is None
+        else:
+            scene = InteractiveScene(cfg)
+            sensor = scene["contact_sensor"]
+            origins = scene.env_origins
+            layout = torch.as_tensor(sim.get_clone_plan().topology.world_prototype_layout, device=device)
+            expected = 9.81 * (layout + 1)
         sim.reset()
-        sensor = scene["contact_sensor"]
-        assert sensor.contact_view.sensor_paths == [f"/World/envs/env_{i}/Object" for i in range(scene.num_envs)]
-        assert sensor.contact_view.filter_paths == [
-            [f"/World/envs/env_{i}/Support", "/World/ground", "/World/envs/env_0/Object"] for i in range(scene.num_envs)
-        ]
         for _ in range(240):
-            _perform_sim_step(sim, scene, sim.get_physics_dt())
-        layout = torch.as_tensor(sim.get_clone_plan().topology.world_prototype_layout, device=device)
-        expected = 9.81 * (layout + 1)
+            sim.step(render=False)
+            sensor.update(sim.get_physics_dt(), force_recompute=True)
         torch.testing.assert_close(sensor.data.net_normal_forces_w.torch[:, 0, 2], expected, atol=0.1, rtol=0.0)
         torch.testing.assert_close(sensor.data.normal_force_matrix_w.torch[:, 0, 0, 2], expected, atol=0.1, rtol=0.0)
         assert torch.count_nonzero(sensor.data.normal_force_matrix_w.torch[:, :, 1:]) == 0
-        torch.testing.assert_close(sensor.data.pos_w.torch[:, 0, :2], scene.env_origins[:, :2], atol=0.01, rtol=0.0)
+        torch.testing.assert_close(sensor.data.pos_w.torch[:, 0, :2], origins[:, :2], atol=0.01, rtol=0.0)
+        points = sensor.data.contact_pos_w.torch[:, 0]
+        assert torch.isnan(points[:, 1:]).all()
+        torch.testing.assert_close(points[:, 0, :2], origins[:, :2], atol=0.1, rtol=0.0)
+        torch.testing.assert_close(points[:, 0, 2], torch.full_like(points[:, 0, 2], 0.3), atol=0.01, rtol=0.0)
 
 
 @pytest.mark.parametrize("device", ["cuda:0", "cpu"])
@@ -565,7 +580,7 @@ def test_heterogeneous_clone_contact_report_order(device, filter_collisions):
 def test_multi_body_per_sensor_indexing(device, detail_mode):
     """Ground-truth body-index check for a single sensor that resolves to two bodies.
 
-    OVPhysX :class:`ContactBinding` returns sensors in **pattern-major** order
+    OVPhysX contact query selects sensors in **pattern-major** order
     (``[env_0/body_0, env_1/body_0, …, env_0/body_1, env_1/body_1, …]``),
     whereas the inherited PhysX kernel formula assumes env-major
     (``[env_0/body_0, env_0/body_1, …, env_1/body_0, …]``).  Single-body
@@ -901,17 +916,14 @@ def test_friction_reporting(device, grav_dir, history_length, max_count):
                     if force is not None:
                         sensor_samples[name].append(force.torch.clone())
 
-        binding, data = sensor.contact_view, sensor.data
-        capacity = binding.max_contact_data_count
-        buffers = [wp.empty((capacity, width), dtype=wp.float32, device=device) for width in (1, 3, 3, 1)]
-        pair_shape = (binding.sensor_count, binding.filter_count)
-        counts, starts = [wp.empty(pair_shape, dtype=wp.uint32, device=device) for _ in range(2)]
-        binding.read_normal_contact_data(*buffers, counts, starts)
-        raw_positions = wp.to_torch(buffers[1])
-        for env, (start, count) in enumerate(zip(starts.numpy()[:, 0], counts.numpy()[:, 0])):
-            # Detailed positions may be truncated; aggregate forces must remain complete.
-            points = raw_positions[int(start) : int(start) + int(count)]
-            torch.testing.assert_close(data.contact_pos_w.torch[env, 0, 0], points.mean(0), equal_nan=True)
+        data = sensor.data
+        points = data.contact_pos_w.torch[:, 0, 0]
+        finite = torch.isfinite(points).all(-1)
+        assert finite.any()
+        assert finite.all() if max_count == 32 else not finite.all()
+        # Reported contact positions lie on the ground and within the cube's footprint.
+        torch.testing.assert_close(points[finite, 2], torch.zeros_like(points[finite, 2]), atol=0.02, rtol=0)
+        assert torch.all((points[finite, :2] - shape.data.root_pos_w.torch[finite, :2]).abs() < 0.4)
 
         for current_sensor, sensor_samples in zip(sensors, samples, strict=True):
             current_data = current_sensor.data

@@ -445,6 +445,8 @@ before changing an interface. Apply these rules when adding code or cleaning up 
   invalidation are clear; do not expose mutable cached results for callers to modify accidentally.
   Complete shared resource initialization at its lifecycle boundary; registering the first consumer
   should not initialize the shared resource or transfer its handles.
+  Use the existing readiness dispatch for consumer initialization; do not add parallel consumer
+  registries or invoke readiness callbacks early to work around binding selection costs.
   Resolve selections once at initialization; backends should consume the final selection without a second
   filtering pass or cache.
   Keep a single representation of the active selection alongside its available choices. Detach borrowed

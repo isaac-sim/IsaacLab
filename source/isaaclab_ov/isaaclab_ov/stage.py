@@ -186,7 +186,7 @@ class OvstageBackendCfg(BackendCfg):
     populate_physics: bool = False
     """Include physics data for OVPhysX, using the OvPhysX population description."""
     defer_render_copies: bool = False
-    """Populate physics originals first, completing render copies only after native physics bindings exist."""
+    """Populate physics originals first; complete render copies after native physics cloning and warmup."""
 
 
 class OvstageBackend:
@@ -218,7 +218,7 @@ class OvstageBackend:
         """Import the exported prototypes and apply the clone context's prepared operations.
 
         Population commits ordinal 1. With early physics attachment, ordinal 2 is reserved for
-        deferred render copies after native physics cloning and binding acquisition. Otherwise,
+        deferred render copies after native physics cloning and warmup. Otherwise,
         consumers may author render products and poses starting at ordinal 2.
 
         Args:
@@ -242,7 +242,7 @@ class OvstageBackend:
         self.commit()
 
     def complete_render_copies(self) -> None:
-        """Seal render copies at ordinal 2 after physics cloning and binding acquisition.
+        """Seal render copies at ordinal 2 after native physics cloning and warmup, before readiness.
 
         This ordinal is rendering-only and must never be passed to OVPhysX's stage-update API.
         Repeated calls after success do nothing. A failure requires a stage reset because native

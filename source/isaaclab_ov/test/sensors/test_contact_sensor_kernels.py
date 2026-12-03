@@ -22,8 +22,8 @@ def test_unpack_contact_buffer_data_pattern_major(device: str, use_mask: bool, c
         [[1, 2, 3], [3, 4, 5], [5, 6, 7], [7, 8, 9], [9, 10, 11], [11, 12, 13], [13, 14, 15], [15, 16, 17]],
         dtype=np.float32,
     )[:capacity]
-    counts = wp.array([[2, 0], [1, 1], [0, 2], [1, 1]], dtype=wp.uint32, device=device)
-    starts = wp.array([[0, 2], [2, 3], [4, 4], [6, 7]], dtype=wp.uint32, device=device)
+    counts = wp.array([[2, 0], [1, 1], [0, 2], [1, 1]], dtype=wp.int32, device=device)
+    starts = wp.array([[0, 2], [2, 3], [4, 4], [6, 7]], dtype=wp.int32, device=device)
     absent = [np.nan, np.nan, np.nan]
     expected = np.array(
         [

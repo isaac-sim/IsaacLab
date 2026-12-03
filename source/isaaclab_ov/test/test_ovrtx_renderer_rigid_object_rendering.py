@@ -261,7 +261,7 @@ def test_shared_stage_isolates_contacts_and_interleaves_rendering_with_gravity(m
 
             def check_supporting_forces(mass: float) -> None:
                 sensor = scene["contact"]
-                assert sensor.contact_view.sensor_count == 2
+                assert sensor.num_instances == 2
                 forces = torch.tensor([[[0.0, 0.0, mass * 10.0]]], device=sim.device).expand(2, -1, -1)
                 torch.testing.assert_close(sensor.data.net_normal_forces_w.torch, forces, atol=0.5, rtol=0.0)
                 torch.testing.assert_close(sensor.data.normal_force_matrix_w.torch[:, :, 0], forces, atol=0.5, rtol=0.0)
