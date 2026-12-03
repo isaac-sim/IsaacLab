@@ -23,8 +23,11 @@ The tasks ``Isaac-Cartpole-MDP2``, ``Isaac-Velocity-Flat-UnitreeGo2-MDP2``,
 
 .. code-block:: bash
 
-   uv run python scripts/reinforcement_learning/train.py --rl_library rsl_rl \
-       --task Isaac-Cartpole-MDP2 physics=newton_mjwarp
+   uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-MDP2 physics=newton_mjwarp
+   uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole-MDP2 physics=newton_mjwarp \
+       --checkpoint latest --viz newton
+
+The :ref:`environment browser <environment-browser>` lists every MDP2 task. The tasks run on ``physics=newton_mjwarp``.
 
 
 Terms and uses
