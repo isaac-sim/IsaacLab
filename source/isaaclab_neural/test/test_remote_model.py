@@ -10,9 +10,9 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pytest
@@ -54,7 +54,8 @@ class FakeSession:
         if self.model.fail:
             raise RuntimeError("generation failed")
         self.model.inputs.append({name: array.copy() for name, array in inputs.items()})
-        return torch.full((self.num_envs, T, H, W, 3), len(self.model.inputs), dtype=torch.uint8)
+        value = self.model.first_value + len(self.model.inputs) - 1
+        return torch.full((self.num_envs, T, H, W, 3), value, dtype=torch.uint8)
 
     def close(self):
         self.model.closed_sessions += 1
@@ -63,7 +64,7 @@ class FakeSession:
 class FakeModel:
     """A served model: Cosmos3's controls, or the backend's joint inputs as they are."""
 
-    def __init__(self, inputs):
+    def __init__(self, inputs, first_value=1):
         self.capabilities = {
             "device": "cpu",
             "chunk_length": T,
@@ -73,6 +74,8 @@ class FakeModel:
             "inputs": inputs,
         }
         self.resets, self.inputs, self.closed_sessions, self.fail = [], [], 0, False
+        # The value of every pixel of the first chunk, one more for each later chunk.
+        self.first_value = first_value
 
     def warmup(self):
         pass
@@ -91,12 +94,13 @@ JOINT_INPUTS = {
 }
 
 
-@pytest.fixture
-def service(request):
+@contextmanager
+def fake_service(inputs=COSMOS3_INPUTS, first_value=1):
+    """Serve a fake model on a free local port; yield it and its endpoint."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         endpoint = f"tcp://127.0.0.1:{probe.getsockname()[1]}"
-    model = FakeModel(getattr(request, "param", COSMOS3_INPUTS))
+    model = FakeModel(inputs, first_value)
     thread = threading.Thread(target=serve, args=(model, endpoint), daemon=True)
     thread.start()
     for _ in range(100):
@@ -105,9 +109,26 @@ def service(request):
             break
         except ConnectionError:
             time.sleep(0.05)
-    yield model, endpoint
-    protocol.request(endpoint, {"op": "shutdown"}, timeout=2)
-    thread.join(timeout=5)
+    try:
+        yield model, endpoint
+    finally:
+        protocol.request(endpoint, {"op": "shutdown"}, timeout=2)
+        thread.join(timeout=5)
+
+
+@pytest.fixture
+def service(request):
+    with fake_service(getattr(request, "param", COSMOS3_INPUTS)) as served:
+        yield served
+
+
+def wait_until_inactive(endpoint):
+    """Wait until the service closed its session, which it does after a failure or disconnect."""
+    for _ in range(100):
+        if not protocol.request(endpoint, {"op": "status"}, timeout=1)[0]["session_active"]:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"The service at {endpoint} kept its session.")
 
 
 def start_images(count):
@@ -167,6 +188,42 @@ def test_a_native_session_removes_its_start_image_on_reset_and_close(native_sess
     assert pipe.paths[1].is_file()
     session.close()
     assert pipe.sessions[1].closed and not pipe.paths[1].parent.exists()
+
+
+def test_window_mode_generates_every_environment_in_one_batch_with_its_own_seed(monkeypatch):
+    # A fake Framework: each environment's data batch names it, and its decoded frames hold 10 times its index.
+    inference = ModuleType("cosmos_framework.inference.inference")
+    inference._merge_data_batches = lambda batches: {"envs": [env for batch in batches for env in batch["envs"]]}
+    inference._finalize_data_batch = lambda batch, batch_size, model: (
+        batch if len(batch["envs"]) == batch_size else None
+    )
+    for name in ("cosmos_framework", "cosmos_framework.inference"):
+        monkeypatch.setitem(sys.modules, name, ModuleType(name))
+    monkeypatch.setitem(sys.modules, inference.__name__, inference)
+    monkeypatch.setattr(Cosmos3Session, "_batch", lambda self, env, controls: {"envs": [env]})
+    calls = []
+
+    class Model:
+        def generate_samples_from_batch(self, batch, *, seed, n_sample, **kwargs):
+            assert len(batch["envs"]) == len(seed) == n_sample
+            calls.append((batch["envs"], seed))
+            return {"vision": [torch.tensor(float(env)) for env in batch["envs"]]}
+
+        def decode(self, latent):
+            return torch.full((1, 3, T + 1, H, W), (float(latent) * 10 + 0.5) / 255 * 2 - 1)
+
+    settings = SimpleNamespace(mode="window", chunk_size=T, guidance=1.0, shift=1.0, num_inference_steps=1)
+    session = Cosmos3Session(SimpleNamespace(settings=settings, pipe=SimpleNamespace(model=Model())), 5)
+    seeds = [10, 20, 30, 40, 2**32 - 1]
+    session.reset(list(range(5)), np.zeros((5, H, W, 3), np.uint8), [""] * 5, seeds)
+    for chunk in range(2):
+        calls.clear()
+        frames = session.step({"controls": np.zeros((5, T, NUM_CONTROLS), np.float32)})
+        # Each environment's seed advances with its own elapsed frames, as when it was generated alone.
+        assert calls == [([0, 1, 2, 3, 4], [(seed + chunk * T) % 2**32 for seed in seeds])]
+        assert frames.shape == (5, T, H, W, 3)
+        assert [int(frame[0, 0, 0, 0]) for frame in frames] == [0, 10, 20, 30, 40]
+        assert [int(condition[0, 0, 0, 0]) for condition in session.condition] == [0, 10, 20, 30, 40]
 
 
 @pytest.mark.parametrize("failure", ["open", "observation"])
@@ -231,20 +288,44 @@ def test_a_failed_step_ends_the_session_and_frees_the_service(service):
         model.step_controls(np.zeros((1, T, NUM_CONTROLS), np.float32))
     # The service closes the failed session, so a new client can open one.
     fake.fail = False
-    for _ in range(100):
-        if not protocol.request(endpoint, {"op": "status"}, timeout=1)[0]["session_active"]:
-            break
-        time.sleep(0.05)
+    wait_until_inactive(endpoint)
     other = Cosmos3Model(Cosmos3Cfg(endpoint=endpoint, timeout=5), 1, "cpu")
     other.reset([0], start_images(1), ["unfold"], [0])
     assert other.step_controls(np.zeros((1, T, NUM_CONTROLS), np.float32)).shape == (1, T, H, W, 3)
     other.close()
 
 
+def test_several_services_each_generate_a_contiguous_share_and_a_failure_closes_all():
+    with (
+        fake_service(first_value=1) as (first, first_endpoint),
+        fake_service(first_value=11) as (second, second_endpoint),
+    ):
+        endpoints = [first_endpoint, second_endpoint]
+        with pytest.raises(ValueError, match="at least one environment each"):
+            Cosmos3Model(Cosmos3Cfg(endpoint=endpoints), 1, "cpu")
+        model = Cosmos3Model(Cosmos3Cfg(endpoint=endpoints, timeout=5), 5, "cpu")
+        model.reset([4, 0, 2], start_images(3), ["e4", "e0", "e2"], [4, 0, 2])
+        # Environments 0-2 go to the first service and 3-4 to the second, which numbers them from 0.
+        assert first.resets == [([0, 2], [101, 102], ["e0", "e2"], [0, 2])]
+        assert second.resets == [([1], [100], ["e4"], [4])]
+        controls = np.arange(5, dtype=np.float32)[:, None, None].repeat(T, 1).repeat(NUM_CONTROLS, 2)
+        frames = model.step_controls(controls)
+        assert first.inputs[0]["controls"][:, 0, 0].tolist() == [0, 1, 2]
+        assert second.inputs[0]["controls"][:, 0, 0].tolist() == [3, 4]
+        assert [int(frame[0, 0, 0, 0]) for frame in frames] == [1, 1, 1, 11, 11]
+        second.fail = True
+        with pytest.raises(RuntimeError, match="generation failed"):
+            model.step_controls(controls)
+        # The first service's session is closed too, since its environments advanced without the others.
+        wait_until_inactive(first_endpoint)
+        wait_until_inactive(second_endpoint)
+        assert first.closed_sessions == 1
+
+
 def test_cuda_ipc_is_refused_with_its_reason_when_unavailable(service):
     _, endpoint = service
     model = Cosmos3Model(Cosmos3Cfg(endpoint=endpoint, timeout=5, transport="cuda_ipc"), 1, "cpu")
-    with pytest.raises(RuntimeError, match="cuda_ipc is unavailable: the simulation does not run on a CUDA device"):
+    with pytest.raises(RuntimeError, match="cuda_ipc is unavailable at .*: the simulation does not run on a CUDA"):
         model.reset([0], start_images(1), ["unfold"], [0])
 
 
@@ -309,7 +390,7 @@ def test_chunks_reach_the_simulation_device_through_cuda_ipc():
                 time.sleep(0.1)
         model = Cosmos3Model(Cosmos3Cfg(endpoint=endpoint, timeout=10, transport="cuda_ipc"), 2, "cuda:0")
         model.reset([0, 1], start_images(2), ["unfold", "fold"], [3, 4])
-        assert model.transport == "cuda_ipc"
+        assert model.transports == ["cuda_ipc"]
         controls = np.zeros((2, T, NUM_CONTROLS), np.float32)
         stream = torch.cuda.Stream()
         with torch.cuda.stream(stream):

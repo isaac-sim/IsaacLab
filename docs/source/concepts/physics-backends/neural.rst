@@ -169,6 +169,13 @@ A request that fails, or gets no reply within ``RemoteModelCfg.timeout``, raises
 already have advanced its environments, so the client does not retry it. The service closes the session and keeps the
 weights loaded, so the next run connects without reloading them.
 
+Several services can share the environments, for example one per GPU: set ``RemoteModelCfg.endpoint`` to a list. The
+environments are split into contiguous shares of near-equal size, one per service in list order: with 5 environments
+and 2 services, 0-2 on the first and 3-4 on the second. Every chunk sends each service its share before waiting for
+any reply, so the services generate at the same time, and a chunk lasts as long as the slowest service. The services
+must agree on chunk length, frame rate, image size and inputs, and each needs at least one environment. If one
+service fails, the client closes every session.
+
 
 Cosmos3
 ^^^^^^^
@@ -189,8 +196,27 @@ Wait for ``World model ready at ...``, then run the task in the Isaac Lab enviro
 ``NeuralCfg(model_cfg=Cosmos3Cfg(joint_mapping=...))``. ``Cosmos3Model`` converts joint targets to 59 normalized
 controls with the task's ``JointMappingCfg``, so the robot description and the normalization stay with the task.
 
-The service's ``--mode window`` (default) serves any number of environments, one after the other; ``--mode session``
-serves one.
+The service's ``--mode window`` (default) generates any number of environments as one batch, each with its own start
+frame, prompt and seed; ``--mode session`` serves one. A larger batch is faster per environment, and GPU memory limits
+it; ``scripts/benchmarks/benchmark_cosmos3_world_model.py``, run in the Framework environment, measures both for each
+batch size.
+
+To use several GPUs, start one service per GPU, each in its own terminal with its own device and endpoint; each loads
+its own copy of the model:
+
+.. code-block:: bash
+
+    cd "$COSMOS_FRAMEWORK_ROOT"
+    export LD_LIBRARY_PATH=
+    uv run --no-sync isaaclab-cosmos-world-model-server --checkpoint "$COSMOS3_CHECKPOINT" --device cuda:1 \
+        --endpoint unix:///tmp/isaaclab-cosmos3-gpu1.sock
+
+Start the second with ``--device cuda:2 --endpoint unix:///tmp/isaaclab-cosmos3-gpu2.sock``, and set
+``Cosmos3Cfg.endpoint`` to the list of both:
+
+.. code-block:: python
+
+    Cosmos3Cfg(endpoint=["unix:///tmp/isaaclab-cosmos3-gpu1.sock", "unix:///tmp/isaaclab-cosmos3-gpu2.sock"], ...)
 
 
 Tests

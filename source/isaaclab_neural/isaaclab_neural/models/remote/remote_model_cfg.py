@@ -26,8 +26,11 @@ class RemoteModelCfg(ModelCfg):
 
     class_type: type | str = "{DIR}.remote_model:RemoteWorldModel"
 
-    endpoint: str = DEFAULT_ENDPOINT
-    """Service endpoint: ``unix:///path`` on this machine or ``tcp://host:port``."""
+    endpoint: str | list[str] = DEFAULT_ENDPOINT
+    """Service endpoint: ``unix:///path`` on this machine or ``tcp://host:port``.
+
+    A list names several services, for example one per GPU. The environments are then split into contiguous shares
+    of near-equal size, one per service in list order, and the services generate their shares at the same time."""
 
     timeout: float = DEFAULT_TIMEOUT_S
     """Wait per service request [s]. A chunk of many environments can take minutes."""
