@@ -122,6 +122,9 @@ use case.
    - **Output coverage:** Provides RTX Minimal and photo-real rendering with geometry, motion, and
      label outputs, plus :ref:`asynchronous rendering <renderers-async-data-flow>`.
    - **Configuration:** :class:`~isaaclab_ov.renderers.OVRTXRendererCfg`
+   - **Renderer messages:** The renderer writes its native messages to the log file at
+     :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.log_file_path`, not to the terminal. Set
+     :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.log_to_terminal` to ``True`` to print them to the terminal too.
    - **Best for:** RTX image quality without running Isaac Sim.
 
 .. dropdown:: Isaac RTX renderer (legacy)

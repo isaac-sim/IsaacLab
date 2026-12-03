@@ -213,6 +213,7 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
                 scene_key=None if share_ovstage else renderer.cfg,
                 log_file_path=renderer.cfg.log_file_path,
                 log_level=renderer.cfg.log_level,
+                log_to_terminal=renderer.cfg.log_to_terminal,
                 use_ovstage=use_ovstage,
                 read_gpu_transforms=read_gpu_transforms == "1",
                 motion_bvh=renderer.cfg.motion_bvh,
