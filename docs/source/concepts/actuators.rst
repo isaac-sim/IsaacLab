@@ -880,6 +880,31 @@ config inherits its layout. Native execution runs ``MyNewtonDrive``. Use its New
 finalization and state/reset APIs for native setup and state, and Lab's existing events for
 environment randomization.
 
+Stock config subclasses can start from ``super().get_native_actuator_layout()`` to retain
+stock defaults, joint-USD effort-limit fallback, and delay handling. Use
+:meth:`~isaaclab.sim.schemas.ActuatorLayout.with_drive` to replace the drive and retarget
+its fields, and ``dataclasses.replace`` to change the actuator class or append fields:
+
+.. code-block:: python
+
+    from dataclasses import replace
+    from isaaclab.actuators import DelayedPDActuatorCfg
+
+    @configclass
+    class MyDelayedCfg(DelayedPDActuatorCfg):
+        class_type: type = MyActuator
+        current_limit: float | None = None
+
+        def get_native_actuator_layout(self):
+            layout = super().get_native_actuator_layout().with_drive("MyDriveAPI")
+            return replace(
+                layout,
+                actuator_class=MyActuator,
+                fields=(*layout.fields, ActuatorField(
+                    "current_limit", "MyDriveAPI", "newton:currentLimit", required=True,
+                )),
+            )
+
 On the Newton backend, custom components can implement ``bind(*, model, solver, actuator)``.
 Lab calls Newton's ``Actuator.bind(model, solver)`` after the solver exists and before
 allocating actuator state buffers or capturing execution. The hook receives the native Newton
@@ -894,6 +919,21 @@ USD attributes, and the components that this config models. Components outside t
 the usual override rules. Use a field's ``source`` callback for non-scalar data, and ``default``
 or ``required`` for components the config adds. Arrange any USD schema plugin discovery before
 USD initializes its schema registry. The schema query requires a compatible Newton version.
+
+When removing a component, Lab uses its USD schema definition to block owned properties,
+including opinions inherited from an asset layer, while preserving properties declared by
+retained schemas and layout fields. Stock layouts provide a fallback when their schema plugin is unavailable.
+Removing an external component whose property ownership is unavailable raises an error;
+register its USD schema plugin before authoring. When retaining a component without a USD
+schema definition, declare every shared property in its layout so removal can preserve it.
+
+On PhysX and OVPhysX, the adapter supports drives, clamping components, and at most one stock
+delay component. Other input processors, motors, custom delay subclasses, and multiple delays
+raise ``NotImplementedError`` with the component and actuator prim identified. Use the Newton
+backend to execute those components. Drive/clamping scalar arguments use ``float32`` arrays,
+including integer-written gains, following Newton's builder convention; delay arguments use
+``int32``. Custom integer-valued drive/clamping storage requires a shared dtype contract and
+is not provided by this adapter.
 
 
 .. _actuators-bam:

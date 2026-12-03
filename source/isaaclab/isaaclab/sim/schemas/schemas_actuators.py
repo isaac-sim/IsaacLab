@@ -25,7 +25,7 @@ import logging
 import tempfile
 import warnings
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from operator import attrgetter
 from typing import Any
 
@@ -292,7 +292,41 @@ class ActuatorLayout:
     """Drive schema; an existing prim is authored onto only when it has this drive."""
 
     fields: tuple[ActuatorField, ...]
-    """Attributes the config type can author; their schemas and the drive are all it keeps."""
+    """Attributes the config type can author; their schemas and the drive are all it keeps.
+
+    For schemas without a USD definition, declare shared properties here so they
+    remain protected when another component is removed.
+    """
+
+    def with_drive(self, drive: str) -> ActuatorLayout:
+        """Return a layout with a different drive schema, preserving its fields and defaults.
+
+        Fields owned by the old drive are retargeted to ``drive``. Fields of
+        other components, including their fallback callbacks, remain unchanged.
+
+        Args:
+            drive: Newton-registered API schema of the replacement drive.
+
+        Returns:
+            Copy of this layout with the drive and its field schemas replaced.
+        """
+        return replace(
+            self,
+            drive=drive,
+            fields=tuple(
+                replace(field, schema=drive) if field.schema == self.drive else field for field in self.fields
+            ),
+        )
+
+
+def _schema_property_names(schema: str) -> set[str] | None:
+    """Return a component's USD properties, or None when their ownership is unknown."""
+    definition = Usd.SchemaRegistry().FindAppliedAPIPrimDefinition(schema)
+    if definition is not None:
+        return set(definition.GetPropertyNames())
+    # Stock layouts also describe their properties when their USD plugin is unavailable.
+    names = {field.attr for layout in _ACTUATOR_LAYOUTS.values() for field in layout.fields if field.schema == schema}
+    return names or None
 
 
 def _author_group(
@@ -322,6 +356,23 @@ def _author_group(
         disabled = {_DELAY_API} if configured.get(_DELAY.attr, {}).get(joint_name) == 0 else set()
         dropped = sorted((present & component_schemas) - allowed)
         remove = sorted({*dropped, *(present & disabled)})
+        removed_properties, kept_properties = set(), set()
+        if remove:
+            for schema in remove:
+                properties = _schema_property_names(schema)
+                if properties is None:
+                    raise ValueError(
+                        f"Actuator group '{group_name}' cannot remove '{schema}' from '{prim.GetPath()}': its USD"
+                        " property ownership is unavailable. Register its USD schema plugin before authoring."
+                    )
+                removed_properties.update(properties)
+            kept_properties = {field.attr for field in layout.fields if field.schema not in disabled}
+            for schema in present - set(remove):
+                kept_properties.update(_schema_property_names(schema) or ())
+            if prim is not None:
+                definition = Usd.SchemaRegistry().FindConcretePrimDefinition(prim.GetTypeName())
+                if definition is not None:
+                    kept_properties.update(definition.GetPropertyNames())
         values = []
         for field in layout.fields:
             value = configured[field.attr].get(joint_name)
@@ -360,18 +411,12 @@ def _author_group(
                 old_prim.SetActive(False)
         for schema in remove:
             prim.RemoveAppliedSchema(schema)
-        if remove:
-            removed_attrs = {
-                field.attr
-                for known_layout in _ACTUATOR_LAYOUTS.values()
-                for field in known_layout.fields
-                if field.schema in remove
-            }
-            # Shared attributes, such as BAM's maxEffort, still belong to a retained component.
-            kept_attrs = {field.attr for field in layout.fields if field.schema not in disabled}
-            for name in sorted(removed_attrs - kept_attrs):
-                if (attr := prim.GetAttribute(name)) and attr.HasAuthoredValue():
-                    attr.Block()
+        for name in sorted(removed_properties - kept_properties):
+            prop = prim.GetProperty(name)
+            if isinstance(prop, Usd.Attribute) and prop.HasAuthoredValue():
+                prop.Block()
+            elif isinstance(prop, Usd.Relationship) and prop.HasAuthoredTargets():
+                prop.SetTargets([])
         for schema in dict.fromkeys([layout.drive, *(f.schema for f, _ in values)]):
             if schema not in present:
                 prim.AddAppliedSchema(schema)
@@ -601,6 +646,11 @@ def _actuator_layout(cfg: ActuatorBaseCfg) -> ActuatorLayout | None:
         if not isinstance(layout, ActuatorLayout):
             raise TypeError("get_native_actuator_layout() must return an ActuatorLayout or None.")
         return layout
+    return _builtin_actuator_layout(cfg)
+
+
+def _builtin_actuator_layout(cfg: ActuatorBaseCfg) -> ActuatorLayout | None:
+    """Return the closest stock layout without calling the config's override."""
     return next((_ACTUATOR_LAYOUTS[cls] for cls in type(cfg).__mro__ if cls in _ACTUATOR_LAYOUTS), None)
 
 
