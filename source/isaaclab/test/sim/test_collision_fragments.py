@@ -48,7 +48,6 @@ def test_mujoco_collision_fragment_writes_mjc_namespace():
             group=2,
             priority=3,
             solimp=(0.9, 0.99, 0.001, 0.5, 2.0),
-            solmix=0.75,
             solref=(0.02, 1.0),
         ),
         "/World/C_mjc",
@@ -59,7 +58,9 @@ def test_mujoco_collision_fragment_writes_mjc_namespace():
     assert prim.GetAttribute("mjc:priority").Get() == 3
     assert prim.GetAttribute("mjc:solimp").GetTypeName() == Sdf.ValueTypeNames.DoubleArray
     assert tuple(prim.GetAttribute("mjc:solimp").Get()) == pytest.approx((0.9, 0.99, 0.001, 0.5, 2.0))
-    assert prim.GetAttribute("mjc:solmix").Get() == pytest.approx(0.75)
+    assert not prim.GetAttribute("mjc:solmix").IsValid()
+    with pytest.raises(TypeError, match="solmix"):
+        MujocoCollisionCfg(solmix=0.75)
     assert prim.GetAttribute("mjc:solref").GetTypeName() == Sdf.ValueTypeNames.DoubleArray
     assert tuple(prim.GetAttribute("mjc:solref").Get()) == pytest.approx((0.02, 1.0))
 
@@ -84,7 +85,6 @@ def test_mujoco_collision_fragment_writes_only_set_fields():
         ({"condim": 2}, "'condim' must be one of"),
         ({"group": 6}, "'group' must be between"),
         ({"priority": -1}, "'priority' must be non-negative"),
-        ({"solmix": -0.1}, "'solmix' must be non-negative"),
         ({"solimp": (0.9, 0.95, 0.001, 0.5)}, "'solimp' must contain exactly 5"),
         ({"solref": (0.02,)}, "'solref' must contain exactly 2"),
     ],

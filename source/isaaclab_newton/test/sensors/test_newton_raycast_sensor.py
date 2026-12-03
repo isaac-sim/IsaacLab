@@ -239,6 +239,9 @@ class MultiMeshTargetSceneCfg(RaycastTestSceneCfg):
         pattern_cfg=GridPatternCfg(resolution=1.0, size=(0.0, 0.0)),
         ray_alignment="world",
     )
+    fixed_scanner = scanner.replace(
+        prim_path="{ENV_REGEX_NS}", offset=MultiMeshRayCasterCfg.OffsetCfg(pos=(3.0, 0.0, RAY_START_HEIGHT))
+    )
     tracked_scanner = scanner.replace(
         mesh_prim_paths=[MultiMeshRayCasterCfg.RaycastTargetCfg(prim_expr="{ENV_REGEX_NS}/Box")]
     )
@@ -256,6 +259,9 @@ def test_legacy_multi_mesh_tracks_cloned_targets(sim):
     hits = scene["scanner"].data.ray_hits_w.torch[:, 0]
     box_top = scene["box"].data.root_pos_w.torch + torch.tensor([0.0, 0.0, 0.5], device=sim.device)
     torch.testing.assert_close(hits, box_top, atol=1e-3, rtol=0)
+    fixed = scene["fixed_scanner"]
+    torch.testing.assert_close(fixed.data.ray_hits_w.torch[:, 0], box_top, atol=1e-3, rtol=0)
+    torch.testing.assert_close(fixed.data.pos_w.torch, scene.env_origins)
     tracked = scene["tracked_scanner"]
     torch.testing.assert_close(tracked.data.ray_hits_w.torch[:, 0], box_top, atol=1e-3, rtol=0)
 
@@ -281,7 +287,7 @@ def test_legacy_multi_mesh_tracks_cloned_targets(sim):
 def test_bvh_refit_tracks_moving_geometry(sim):
     """Sliding a box under the sensor changes the hits, proving the BVH refits live.
 
-    After a carrier pose write, the first sensor read and the pose getter both resolve pending FK.
+    After a carrier pose write, the first sensor read resolves pending FK for both hits and poses.
     """
     scene = InteractiveScene(RaycastTestSceneCfg(num_envs=1))
     sim.reset()
@@ -305,7 +311,7 @@ def test_bvh_refit_tracks_moving_geometry(sim):
     torch.testing.assert_close(distances, torch.full_like(distances, RAY_START_HEIGHT - 1.0), atol=1e-3, rtol=0)
 
     initial_distances = distances.clone()
-    initial_positions = sensor.get_world_poses()[0].torch.clone()
+    initial_positions = sensor.data.pos_w.torch.clone()
 
     # Lift the carrier: the first data read after the write must see the refreshed body_q.
     sensor_body: RigidObject = scene["sensor_body"]
@@ -318,11 +324,12 @@ def test_bvh_refit_tracks_moving_geometry(sim):
     distances = sensor.data.ray_distances.torch
     torch.testing.assert_close(distances, initial_distances + 1.0, atol=1e-3, rtol=0)
 
-    # Shift the carrier sideways: the pose getter must resolve pending FK before reading body_q.
+    # Shift the carrier sideways: the next sensor read must also refresh its mount pose.
     target_pose[:, 0] += 1.0
     sensor_body.write_root_pose_to_sim_index(root_pose=target_pose)
 
-    positions = sensor.get_world_poses()[0].torch
+    sensor.reset()
+    positions = sensor.data.pos_w.torch
     expected_positions = initial_positions.clone()
     expected_positions[:, 0] += 1.0
     expected_positions[:, 2] += 1.0

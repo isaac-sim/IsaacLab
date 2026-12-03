@@ -313,7 +313,7 @@ class DisassemblyEnv(DirectRLEnv):
     def _apply_action(self):
         """Apply actions for policy as delta targets from current position."""
         # Get current yaw for success checking.
-        _, _, curr_yaw = euler_xyz_from_quat(self.fingertip_midpoint_quat)
+        _, _, curr_yaw = euler_xyz_from_quat(self.fingertip_midpoint_quat, wrap_to_2pi=True)
         self.curr_yaw = torch.where(curr_yaw > np.deg2rad(235), curr_yaw - 2 * np.pi, curr_yaw)
 
         # Note: We use finite-differenced velocities for control and observations.
