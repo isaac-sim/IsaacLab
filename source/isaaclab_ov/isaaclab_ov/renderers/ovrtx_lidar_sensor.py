@@ -15,6 +15,7 @@ A renderer that implements lidar capture reads those attributes.
 from __future__ import annotations
 
 import sys
+import weakref
 from typing import TYPE_CHECKING
 
 import torch
@@ -27,6 +28,8 @@ from isaaclab.sim.utils.prims import clone, get_current_stage
 from isaaclab.sim.views import FrameView
 from isaaclab.utils import math as math_utils
 from isaaclab.utils.warp import ProxyArray
+
+from .ovrtx_lidar import lidar_scan_ns
 
 if TYPE_CHECKING:
     from .ovrtx_lidar_cfg import OVRTXLidarCfg
@@ -110,11 +113,15 @@ def spawn_lidar(prim_path: str, cfg: OVRTXLidarCfg) -> Usd.Prim:
     prim.CreateAttribute("omni:sensor:modelName", Sdf.ValueTypeNames.String).Set("LidarWpm")
     prim.CreateAttribute("cameraSensorType", Sdf.ValueTypeNames.Token).Set("lidar")
     prim.CreateAttribute("visibility", Sdf.ValueTypeNames.Token).Set("invisible")
-    prim.CreateAttribute("omni:sensor:frameRate", Sdf.ValueTypeNames.Double2).Set(Gf.Vec2d(10.0, 1.0))
 
     _author_wpm(prim, cfg)
 
     return prim
+
+
+def _frame_rate(cfg: OVRTXLidarCfg, capture_interval: float, physics_dt: float) -> Gf.Vec2d:
+    """Return the native scan rate using the engine's whole-nanosecond physics clock."""
+    return Gf.Vec2d(1e9, lidar_scan_ns(cfg, capture_interval, physics_dt))
 
 
 @wp.kernel
@@ -169,17 +176,25 @@ class OVRTXLidar(SensorBase):
 
         spawn = self.cfg.spawn
         if spawn is None:
-            if not sim_utils.find_matching_prims(self.cfg.prim_path):
+            lidar_prims = sim_utils.find_matching_prims(self.cfg.prim_path)
+            if not lidar_prims:
                 raise RuntimeError(f"Lidar spawn is None, but no lidar prim was found at {self.cfg.prim_path!r}.")
         else:
             spawn_target = spawn.spawn_path or self.cfg.prim_path
             if sim_utils.find_first_matching_prim(spawn_target) is None:
                 spawn.func(spawn_target, self.cfg)
 
-            if not sim_utils.find_matching_prims(spawn_target):
+            lidar_prims = sim_utils.find_matching_prims(spawn_target)
+            if not lidar_prims:
                 raise RuntimeError(f"Could not find a lidar prim at {spawn_target!r}.")
 
         sim_ctx = sim_utils.SimulationContext.instance()
+        frame_rate = _frame_rate(
+            self.cfg, self.cfg.update_period or sim_ctx.cfg.dt * sim_ctx.cfg.render_interval, sim_ctx.get_physics_dt()
+        )
+        for prim in lidar_prims:
+            prim.CreateAttribute("omni:sensor:frameRate", Sdf.ValueTypeNames.Double2).Set(frame_rate)
+
         sim_ctx.require_visual_shapes()
         self._renderer = sim_ctx.get_or_create_backend(self.cfg.renderer_cfg)
 
@@ -210,13 +225,13 @@ class OVRTXLidar(SensorBase):
 
         Args:
             dt: Time elapsed since the previous sensor update, in seconds.
-            force_recompute: When True, capture again even if the sampling period has not expired.
+            force_recompute: When True, publish the latest complete scan even if the sampling period has not
+                expired. Captures advance only with physics time; repeated calls in one physics step reuse the scan.
         """
         self._force_capture = force_recompute
         try:
             if force_recompute and self._is_initialized:
-                # A repeated read in this physics step must render again. The base update only
-                # captures when the buffers are dirty.
+                # Publish a scan cached by a camera or another lidar, even if this sensor is not due.
                 self._data_dirty = True
             super().update(dt, force_recompute=force_recompute)
         finally:
@@ -238,12 +253,19 @@ class OVRTXLidar(SensorBase):
         if self._data is None:
             return
 
-        wp.launch(
-            _clear_lidar_returns_kernel,
-            dim=(self._num_envs, self._data.points.warp.shape[1]),
-            inputs=[reset_mask, self._data.points.warp, self._data.intensity.warp, self._data.valid.warp],
-            device=self._device,
-        )
+        # Complete pending captures before clearing the cache, so a delayed camera cannot restore old returns.
+        if self._render_data is not None:
+            self._renderer._drain_lidar_outputs()
+        outputs = [self._data]
+        if self._render_data is not None:
+            outputs.append(self._render_data.scan_data)
+        for output in outputs:
+            wp.launch(
+                _clear_lidar_returns_kernel,
+                dim=(self._num_envs, output.points.warp.shape[1]),
+                inputs=[reset_mask, output.points.warp, output.intensity.warp, output.valid.warp],
+                device=self._device,
+            )
 
     def _initialize_impl(self):
         """Allocate the return buffers and register the tiled lidar product."""
@@ -270,6 +292,7 @@ class OVRTXLidar(SensorBase):
             positions, rotations = self.cfg.offset.pos, self.cfg.offset.rot
         self._local_pos = torch.tensor(positions, dtype=torch.float32, device=self._device)
         self._local_quat = torch.tensor(rotations, dtype=torch.float32, device=self._device)
+        self._render_data.prepare_capture = weakref.WeakMethod(self._push_renderer_pose)
         self._push_renderer_pose()
 
     def _invalidate_initialize_callback(self, event):
@@ -289,14 +312,13 @@ class OVRTXLidar(SensorBase):
     def _update_buffers_impl(self, env_mask: wp.array):
         """Capture every tile when any environment is due. A tiled product cannot render one tile.
 
-        A forced capture still renders when the sampling period has not expired. ``update`` marks
+        A forced capture still publishes when the sampling period has not expired. ``update`` marks
         the buffers dirty without filling ``_is_outdated``, so the empty mask is not a reason to
         keep the previous scan.
         """
         if self.cfg.update_period > 0.0 and not self._force_capture and not bool(env_mask.numpy().any()):
             return
 
-        self._push_renderer_pose()
         self._sim.render_context.update_scene_state(self._sim.get_physics_step_count())
         self._renderer.render_lidar(self._render_data, self._data)
 

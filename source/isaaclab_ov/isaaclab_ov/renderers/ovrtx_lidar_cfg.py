@@ -87,13 +87,44 @@ class OVRTXLidarCfg(LidarCfg):
     """Native coordinate encoding. Both modes publish Cartesian XYZ positions in meters. Defaults to ``CARTESIAN``."""
 
     instant_lidar: bool = True
-    """Whether one render step publishes a complete scan. Defaults to True."""
+    """Whether each renderer frame traces a complete scan at a single timestamp. Defaults to True.
+
+    When True, all rays have zero firing-time offsets. When False, the renderer follows the scan's
+    firing schedule. :attr:`update_period` controls how often Isaac Lab publishes the cached result in
+    both modes, with zero making the sensor due every physics step. Every initialized lidar participates
+    whenever a camera or lidar advances its shared engine, including between this sensor's reads.
+    """
 
     include_invalid_points: bool = True
     """Keep missed rays in their original slots. Tiled OvRTX lidar requires True.
 
     Missed rays have non-finite coordinates in
     :attr:`~isaaclab.sensors.lidar.LidarData.points`.
+    """
+
+    frame_rate: float | None = None
+    """Renderer scan frequency in Hz. Defaults to None. A specified value must be finite and positive.
+
+    None derives the rate from :attr:`update_period`, or the rendering time step when that period is zero.
+    The rendering time step is ``sim.dt * sim.render_interval``,
+    one environment step when the render interval equals the decimation; otherwise, set
+    :attr:`update_period` to the environment step. For example,
+    ``update_period=0.1`` gives 10 Hz. Zero is not an automatic-rate sentinel and is rejected.
+
+    With :attr:`instant_lidar` False, this rate sets the scan period. Each capture publishes the newest scan
+    cached by any camera or lidar step on the shared engine, and keeps the previous scan when none ended.
+    For example, 10 Hz with 0.05 s
+    captures publishes on every second capture. The firing pattern sets the ray times within the scan;
+    :attr:`fire_time_ns` values are not rescaled.
+
+    With :attr:`instant_lidar` True, each renderer frame is a complete snapshot, including when the
+    capture interval is shorter than one scan period. The rate can still produce multiple frames
+    within one capture. In both modes Isaac Lab returns only the last renderer frame, not a batch
+    or an accumulation of all frames. Scan periods aligned to physics steps use the same whole-nanosecond
+    physics step as the engine. Other periods are rounded to the nearest nanosecond.
+
+    The engine advances only by elapsed physics time. Repeated reads, including forced updates in the same
+    physics step, reuse the latest scan. Advance physics before requesting a new capture after changing poses.
     """
 
     def __post_init__(self):
@@ -130,6 +161,9 @@ class OVRTXLidarCfg(LidarCfg):
 
         if self.far_range_m <= 0.0:
             raise ValueError(f"Lidar far_range_m must be positive, got {self.far_range_m}.")
+
+        if self.frame_rate is not None and not (math.isfinite(self.frame_rate) and self.frame_rate > 0.0):
+            raise ValueError(f"Lidar frame_rate must be finite and positive, got {self.frame_rate}.")
 
         if any(time < 0 for time in self.fire_time_ns):
             raise ValueError("Lidar fire_time_ns values cannot be negative.")

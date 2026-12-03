@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import contextlib
+import math
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
@@ -15,12 +17,28 @@ import warp as wp
 
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import copy_dense_lidar_points_kernel
 
+if TYPE_CHECKING:
+    from isaaclab_ov.renderers.ovrtx_lidar_cfg import OVRTXLidarCfg
+
 # Bit 6 of the PointCloud Flags channel. See omni::sensors::ElementFlags::VALID.
 _VALID_FLAG = 0x40
 # rtx::rtxsensor::SensorFrameData::CompactionType::eCompacted
 _COMPACTED = 2
 # PointCloud coordsType. Spherical Coordinates contain azimuth [deg], elevation [deg], and range [m].
 _SPHERICAL = 1
+
+
+def lidar_scan_ns(cfg: OVRTXLidarCfg, capture_interval: float, physics_dt: float) -> int:
+    """Return the scan period in native nanoseconds, aligned to the shared physics clock when possible.
+
+    The engine uses a whole-nanosecond physics step. A scan that spans a whole number of physics steps
+    must use the same rounded step, independently of which sensor advances the engine or how often it is read.
+    """
+    period = capture_interval if cfg.frame_rate is None else 1.0 / cfg.frame_rate
+    steps = round(period / physics_dt)
+    if steps > 0 and math.isclose(period, steps * physics_dt, rel_tol=1e-6):
+        return steps * round(physics_dt * 1e9)
+    return round(period * 1e9)
 
 
 def _as_torch(value, *, clone: bool = True) -> torch.Tensor:
