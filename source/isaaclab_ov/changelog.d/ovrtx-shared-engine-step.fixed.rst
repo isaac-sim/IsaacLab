@@ -1,5 +1,4 @@
-* Fixed OVRTX cameras and lidars on one engine each stepping its clock on their own reads, which counted the same
-  physics time more than once and left lidars out of each other's steps. A read now steps the engine only when the
-  render context published a later simulated time than its last step, by that time instead of the rendering time
-  step, with every camera and lidar product. The renderer no longer queries physics. Each lidar keeps its scan from
-  that step until its sensor reads it.
+* Fixed OVRTX cameras and lidars on one engine counting the same simulation time more than once and leaving
+  lidars out of each other's steps. The render context now passes the elapsed interval explicitly to captures,
+  using the engine's shared last accepted submission time. Every timed submission includes all camera and lidar
+  products, and each lidar keeps its latest complete scan until captured. The renderer no longer queries physics.

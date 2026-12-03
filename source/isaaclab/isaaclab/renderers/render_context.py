@@ -329,17 +329,25 @@ class RenderContext:
             self._prepared_num_envs = num_envs
 
     def update_scene_state(self, physics_step_count: int) -> None:
-        """Publish physics state and simulated time, and refresh renderers through SDP's producer versions.
+        """Refresh scene state through SDP's producer versions and record its simulated time.
 
         Producer versions also cover geometry writes between physics steps. The simulated time is the physics
-        steps times the physics time step; renderers step their scene clocks to it, so they never query physics.
+        steps times the physics time step. Capture calls pass the remaining interval explicitly to renderers.
         """
         if self._physics_dt is not None:
             self.time = physics_step_count * self._physics_dt()
         for _cfg, renderer in self._renderer_entries:
             renderer.update_transforms()
             renderer.update_geometries()
-            renderer.update_time(self.time)
+
+    def get_render_dt(self, renderer: BaseRenderer) -> float:
+        """Return simulated seconds not yet submitted to this renderer's shared engine.
+
+        Query immediately before each capture: another camera or lidar may already have advanced
+        the same engine. A renderer without a scene clock receives zero.
+        """
+        render_time = renderer.render_time
+        return 0.0 if render_time is None else self.time - render_time
 
     def render_into_camera(
         self,
@@ -376,7 +384,7 @@ class RenderContext:
             groups.setdefault(id(renderer), (renderer, []))[1].append((render_data, camera_data))
 
         for renderer, cameras in groups.values():
-            renderer.render_batch([render_data for render_data, _ in cameras])
+            renderer.render_batch([render_data for render_data, _ in cameras], dt=self.get_render_dt(renderer))
             for render_data, camera_data in cameras:
                 renderer.read_output(render_data, camera_data)
 

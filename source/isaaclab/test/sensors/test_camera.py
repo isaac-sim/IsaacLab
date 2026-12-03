@@ -766,7 +766,7 @@ def test_camera_raises_on_unsupported_data_types(setup_sim_camera):
         def update_camera(self, render_data, positions, orientations, intrinsics):
             pass
 
-        def render(self, render_data):
+        def render(self, render_data, dt=0.0):
             pass
 
         def read_output(self, render_data, camera_data):

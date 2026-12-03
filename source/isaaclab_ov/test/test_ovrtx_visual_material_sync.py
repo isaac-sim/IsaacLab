@@ -126,7 +126,7 @@ class _PathRecorder:
 def _renderer(*, use_ovstage: bool = False):
     events: list[str] = []
     renderer = OVRTXRenderer.__new__(OVRTXRenderer)
-    renderer.backend = SimpleNamespace(render_products=set(), unrendered={}, time=0.0, step_time=0.0, lidars={})
+    renderer.backend = SimpleNamespace(render_products=set(), unrendered={}, step_time=0.0, lidars={})
     renderer.scene = renderer.backend
     renderer._initialized_scene = True
     renderer._needs_transform_initialization = False

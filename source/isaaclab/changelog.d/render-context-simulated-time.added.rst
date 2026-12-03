@@ -1,4 +1,5 @@
-* Added :attr:`~isaaclab.renderers.RenderContext.time` and :meth:`~isaaclab.renderers.BaseRenderer.update_time`.
-  :meth:`~isaaclab.renderers.RenderContext.update_scene_state` publishes the simulated time of the physics step to
-  every renderer, so renderers with temporal effects step their scene clocks without querying physics. Renderers
-  without a scene clock ignore it.
+* **Breaking:** Added explicit ``dt`` arguments to :meth:`~isaaclab.renderers.BaseRenderer.render` and
+  :meth:`~isaaclab.renderers.BaseRenderer.render_batch`. The render context calculates the interval from its
+  simulated time and :attr:`~isaaclab.renderers.BaseRenderer.render_time`, shared by renderers on one engine.
+  Custom renderers must accept ``dt``; temporal renderers must expose their last accepted submission time.
+  Direct calls default to zero time; callers advancing an engine must supply the elapsed interval.

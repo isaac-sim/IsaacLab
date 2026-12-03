@@ -302,7 +302,9 @@ class OVRTXLidar(SensorBase):
             return
 
         self._sim.render_context.update_scene_state(self._sim.get_physics_step_count())
-        self._renderer.render_lidar(self._render_data, self._data)
+        self._renderer.render_lidar(
+            self._render_data, self._data, dt=self._sim.render_context.get_render_dt(self._renderer)
+        )
 
     def _push_renderer_pose(self) -> None:
         """Write the current world pose of every tile. Safe to call more than once per step."""

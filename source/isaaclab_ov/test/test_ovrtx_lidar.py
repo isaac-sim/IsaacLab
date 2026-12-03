@@ -236,7 +236,8 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
 @pytest.mark.rendering
 @pytest.mark.ov
 @pytest.mark.skipif(not wp.is_cuda_available(), reason="Tiled lidar capture requires CUDA.")
-def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monkeypatch):
+@pytest.mark.parametrize("lazy", [True, False], ids=["lazy", "eager"])
+def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monkeypatch, lazy):
     """Reads of a camera and two lidars on one engine, in any order, step its clock once per physics step."""
     import ovrtx
     from isaaclab_ov.physics import OvPhysxCfg
@@ -292,24 +293,27 @@ def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monke
         )
 
     with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=OvPhysxCfg())) as sim:
-        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0))
+        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0, lazy_sensor_update=lazy))
         sim.register_interactive_scene(scene)
         sim.reset()
         camera, lidars = scene["camera"], (scene["lidar"], scene["other_lidar"])
         assert camera._renderer.backend is lidars[0]._renderer.backend is lidars[1]._renderer.backend
         dt = sim.get_physics_dt()
         orders = [(camera, *lidars), (lidars[1], camera, lidars[0]), (*lidars, camera)]
-        for order in orders:
-            sim.step()
-            scene.update(dt)
+        advances = (1, 3, 1)
+        for count, order in zip(advances, orders):
+            for _ in range(count):
+                sim.step()
+                scene.update(dt)
             for sensor in order:
                 sensor.data
             for lidar in lidars:
                 assert lidar.data.valid.torch.all()
 
         timed = [(delta, products) for delta, products in steps if delta > 0.0]
-        assert [delta for delta, _ in timed] == pytest.approx([dt] * len(orders))
-        assert sum(delta for delta, _ in steps) == pytest.approx(len(orders) * dt)
+        expected_intervals = [count * dt for count in advances] if lazy else [dt] * sum(advances)
+        assert [delta for delta, _ in timed] == pytest.approx(expected_intervals)
+        assert sum(delta for delta, _ in steps) == pytest.approx(sum(advances) * dt)
         expected = {lidar._render_data.render_product_path for lidar in lidars}
         expected.update(camera._render_data.render_product_paths)
         assert all(products == expected for _, products in steps)
