@@ -725,6 +725,7 @@ def test_ovrtx_render_batch_halves_envs_per_render_product_while_the_first_frame
     }
     assert renderer.backend.render_products == layouts[2]
     assert not renderer.backend.unrendered
+    assert "camera '/World/envs/env_.*/cam0' rendered all 5 environments in one render product." in caplog.text
     assert "Set ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT=2 to skip this search." in caplog.text
     assert renderer._process_render_frame.call_count == 3
 
@@ -791,7 +792,7 @@ def test_ovrtx_render_batch_stops_the_split_search_after_the_last_smaller_layout
     # with the groups.
     assert camera not in renderer.backend.unrendered
     assert renderer.backend.render_products == set()
-    with pytest.raises(RuntimeError, match="renders no frames") as later:
+    with pytest.raises(RuntimeError, match=r"Camera '/World/envs/env_\.\*/cam0' renders no frames") as later:
         renderer.render_batch([camera])
     assert later.value.__cause__ is error.value
     assert later.value.__cause__.__notes__ == [note]
