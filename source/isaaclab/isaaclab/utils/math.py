@@ -95,10 +95,6 @@ def normalize(x: torch.Tensor, eps: float = 1e-9) -> torch.Tensor:
     Returns:
         Normalized tensor of shape (N, dims).
     """
-    # In float16, the norm can overflow and the default epsilon can underflow.
-    if x.dtype == torch.float16:
-        x_float = x.float()
-        return (x_float / x_float.norm(p=2, dim=-1).clamp_min(eps).unsqueeze(-1)).to(dtype=x.dtype)
     return x / x.norm(p=2, dim=-1).clamp(min=eps, max=None).unsqueeze(-1)
 
 
@@ -473,6 +469,18 @@ def euler_xyz_from_quat(
 
 
 @torch.jit.script
+def _sin_half_angle_over_angle(angle: torch.Tensor, eps: float) -> torch.Tensor:
+    """Evaluate ``sin(angle / 2) / angle``, the scale between a rotation vector and its quaternion vector part.
+
+    Below ``eps`` it uses the Taylor expansion ``1/2 - angle^2 / 48``. The exact branch never divides by
+    zero, so gradients stay finite at the identity rotation.
+    """
+    small = angle.abs() <= eps
+    safe_angle = torch.where(small, torch.ones_like(angle), angle)
+    return torch.where(small, 0.5 - angle * angle / 48.0, torch.sin(0.5 * safe_angle) / safe_angle)
+
+
+@torch.jit.script
 def axis_angle_from_quat(quat: torch.Tensor, eps: float = 1.0e-6) -> torch.Tensor:
     """Convert rotations given as quaternions to axis/angle.
 
@@ -491,18 +499,10 @@ def axis_angle_from_quat(quat: torch.Tensor, eps: float = 1.0e-6) -> torch.Tenso
     # Quaternion is [q_x, q_y, q_z, q_w] = [n_x * sin(theta/2), n_y * sin(theta/2), n_z * sin(theta/2), cos(theta/2)]
     # Axis-angle is [a_x, a_y, a_z] = [theta * n_x, theta * n_y, theta * n_z]
     # Thus, axis-angle is [q_x, q_y, q_z] / (sin(theta/2) / theta)
-    # When theta = 0, (sin(theta/2) / theta) is undefined
-    # However, as theta --> 0, we can use the Taylor approximation 1/2 - theta^2 / 48
     quat = quat * (1.0 - 2.0 * (quat[..., 3:4] < 0.0))
     mag = torch.linalg.norm(quat[..., :3], dim=-1)
-    half_angle = torch.atan2(mag, quat[..., 3])
-    angle = 2.0 * half_angle
-    # Avoid dividing by zero even in the unselected branch of torch.where:
-    # autograd can otherwise propagate NaN gradients at the identity.
-    use_exact = angle.abs() > eps
-    safe_angle = torch.where(use_exact, angle, 1.0)
-    sin_half_angles_over_angles = torch.where(use_exact, torch.sin(half_angle) / safe_angle, 0.5 - angle * angle / 48)
-    return quat[..., :3] / sin_half_angles_over_angles.unsqueeze(-1)
+    angle = 2.0 * torch.atan2(mag, quat[..., 3])
+    return quat[..., :3] / _sin_half_angle_over_angle(angle, eps).unsqueeze(-1)
 
 
 @torch.jit.script
@@ -547,20 +547,7 @@ def quat_mul(q1: torch.Tensor, q2: torch.Tensor) -> torch.Tensor:
     # extract components from quaternions (xyzw format)
     x1, y1, z1, w1 = q1[:, 0], q1[:, 1], q1[:, 2], q1[:, 3]
     x2, y2, z2, w2 = q2[:, 0], q2[:, 1], q2[:, 2], q2[:, 3]
-    # Preserve the legacy arithmetic and floating result for integer inputs.
-    if not (q1.is_floating_point() or q1.is_complex() or q2.is_floating_point() or q2.is_complex()):
-        ww = (z1 + x1) * (x2 + y2)
-        yy = (w1 - y1) * (w2 + z2)
-        zz = (w1 + y1) * (w2 - z2)
-        xx = ww + yy + zz
-        qq = 0.5 * (xx + (z1 - x1) * (x2 - y2))
-        w = qq - ww + (z1 - y1) * (y2 - z2)
-        x = qq - xx + (x1 + w1) * (x2 + w2)
-        y = qq - yy + (w1 - x1) * (y2 + z2)
-        z = qq - zz + (z1 + y1) * (w2 - x2)
-        return torch.stack([x, y, z, w], dim=-1).view(shape)
-    # The direct Hamilton product preserves small vector components without
-    # subtracting nearly equal scalar terms when composing with the identity.
+    # direct Hamilton product; factored forms cancel small components near the identity
     x = w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2
     y = w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2
     z = w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2
@@ -618,7 +605,7 @@ def quat_box_plus(q: torch.Tensor, delta: torch.Tensor, eps: float = 1.0e-6) -> 
     Args:
         q: The initial quaternion in (x, y, z, w). Shape is (N, 4).
         delta: The axis-angle perturbation. Shape is (N, 3).
-        eps: Small-angle threshold for the Taylor expansion, in radians. Defaults to 1e-6.
+        eps: Angle in radians below which the exponential map uses its Taylor expansion. Defaults to 1e-6.
 
     Returns:
         The updated quaternion after applying the perturbation. Shape is (N, 4).
@@ -626,14 +613,8 @@ def quat_box_plus(q: torch.Tensor, delta: torch.Tensor, eps: float = 1.0e-6) -> 
     Reference:
         https://github.com/ANYbotics/kindr/blob/master/doc/cheatsheet/cheatsheet_latest.pdf
     """
-    delta_norm = torch.linalg.norm(delta, dim=-1, keepdim=True)
-    half_angle = delta_norm * 0.5
-    # exp(delta) has vector part delta * sin(|delta| / 2) / |delta|.
-    # Clamping the angle would enlarge small but nonzero perturbations.
-    small = delta_norm <= max(eps, 0.0)
-    safe_norm = torch.where(small, 1.0, delta_norm)
-    scale = torch.where(small, 0.5 - delta_norm.square() / 48.0, half_angle.sin() / safe_norm)
-    delta_quat = normalize(torch.cat((delta * scale, half_angle.cos()), dim=-1))
+    angle = torch.linalg.norm(delta, dim=-1, keepdim=True)
+    delta_quat = torch.cat((delta * _sin_half_angle_over_angle(angle, eps), torch.cos(0.5 * angle)), dim=-1)  # exp(dq)
     new_quat = quat_mul(delta_quat, q)  # Apply perturbation
     return quat_unique(new_quat)
 
@@ -1498,15 +1479,14 @@ def sample_gaussian(
     """Sample using gaussian distribution.
 
     Args:
-        mean: Mean of the gaussian. Integer inputs are converted to floating point.
-            Must be broadcastable to :attr:`size`.
-        std: Non-negative standard deviation. Integer inputs are converted to floating point.
-            Must be broadcastable to :attr:`size`.
+        mean: Mean of the gaussian. Must be broadcastable to :attr:`size`.
+        std: Non-negative standard deviation. Must be broadcastable to :attr:`size`.
         size: The shape of the tensor.
         device: Device on which to generate the samples.
 
     Returns:
-        Independently sampled tensor with shape :attr:`size`.
+        Independently sampled tensor with shape :attr:`size`, in the promoted dtype of the parameters,
+        or the default floating-point dtype when both are integers.
 
     Raises:
         RuntimeError: If either parameter cannot expand to :attr:`size`, or a standard deviation is negative.
@@ -1515,12 +1495,10 @@ def sample_gaussian(
         size = (size,)
     mean = torch.as_tensor(mean, device=device)
     std = torch.as_tensor(std, device=device)
-    # torch.normal requires floating-point parameters.
-    if not (mean.is_floating_point() or mean.is_complex()):
-        mean = mean.to(dtype=std.dtype if std.is_floating_point() else torch.get_default_dtype())
-    if not (std.is_floating_point() or std.is_complex()):
-        std = std.to(dtype=mean.dtype if mean.is_floating_point() else torch.get_default_dtype())
-    return torch.normal(mean=mean.expand(size), std=std.expand(size))
+    dtype = torch.promote_types(mean.dtype, std.dtype)
+    if not dtype.is_floating_point:
+        dtype = torch.get_default_dtype()
+    return torch.normal(mean=mean.to(dtype).expand(size), std=std.to(dtype).expand(size))
 
 
 def sample_cylinder(
@@ -1705,7 +1683,7 @@ def create_rotation_matrix_from_view(
     z_axis = -torch.nn.functional.normalize(forward, eps=1e-5)
     x_axis = torch.nn.functional.normalize(torch.cross(up_axis_vec, z_axis, dim=1), eps=1e-5)
     y_axis = torch.nn.functional.normalize(torch.cross(z_axis, x_axis, dim=1), eps=1e-5)
-    is_close = torch.isclose(x_axis, torch.tensor(0.0, dtype=x_axis.dtype), atol=5e-3).all(dim=1, keepdim=True)
+    is_close = (x_axis.abs() <= 5e-3).all(dim=1, keepdim=True)
     if is_close.any():
         # alt-up substitution when up_axis_vec is parallel to z_axis; both x and y must be recomputed.
         # World X is non-parallel to z whenever the symptom fires for the supported up_axis values.
@@ -1936,7 +1914,7 @@ def interpolate_poses(
     pos_step_size = delta_pos / num_steps
     grid = torch.arange(num_steps, dtype=torch.float32)
     if perturb:
-        # Keep the start fixed. The endpoint is appended after interpolation.
+        # move every interior grid point by up to half a step; the start stays fixed and the end is appended below
         perturbations = torch.rand(num_steps - 1) - 0.5
         grid[1:] += perturbations
     pos_steps = torch.stack([pos1 + grid[i] * pos_step_size for i in range(num_steps)])
