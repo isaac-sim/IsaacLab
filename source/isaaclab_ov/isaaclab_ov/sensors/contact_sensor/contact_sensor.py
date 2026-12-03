@@ -12,7 +12,6 @@ import contextlib
 import logging
 import re
 from collections.abc import Sequence
-from enum import Enum
 from fnmatch import fnmatchcase
 from typing import TYPE_CHECKING, Any
 
@@ -25,8 +24,8 @@ from isaaclab.utils.warp import ProxyArray
 
 import isaaclab_ov.tensor_types as TT
 from isaaclab_ov._clone import ordered_clone_paths
-from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView, _expand_env_pattern
 
+from ...sim.views.ovphysx_view import OvPhysxView, expand_env_pattern
 from .contact_sensor_data import ContactSensorData
 from .kernels import (
     compute_first_transition_kernel,
@@ -133,11 +132,6 @@ class ContactSensor(BaseContactSensor):
         return self._contact_binding.sensor_count
 
     @property
-    def initialize_event(self) -> Enum:
-        """Manager-selected binding event, before the remaining shared-stage render prims are cloned."""
-        return self._backend_manager.binding_init_event
-
-    @property
     def data(self) -> ContactSensorData:
         self._update_outdated_buffers()
         return self._data
@@ -183,6 +177,11 @@ class ContactSensor(BaseContactSensor):
     """
     Implementation.
     """
+
+    def _register_callbacks(self):
+        """Register native physics preparation without exposing another lifecycle event."""
+        super()._register_callbacks()
+        self._backend_manager._register_physics_consumer(self)
 
     def _initialize_impl(self) -> None:
         super()._initialize_impl()
@@ -230,7 +229,7 @@ class ContactSensor(BaseContactSensor):
         # Articulation does.
         sensor_patterns = [path_expr_to_glob(re.sub(r"\{ENV_REGEX_NS\}", "*", expr)) for _, expr in body_matches]
         plan = self._backend_manager._sim.get_clone_plan()
-        sensor_patterns = [path for pattern in sensor_patterns for path in _expand_env_pattern(pattern, plan)]
+        sensor_patterns = [path for pattern in sensor_patterns for path in expand_env_pattern(pattern, plan)]
         filter_globs = [path_expr_to_glob(expr) for expr in self.cfg.filter_prim_paths_expr]
         filters_per_sensor = len(filter_globs)
         filter_worlds = [None] * filters_per_sensor

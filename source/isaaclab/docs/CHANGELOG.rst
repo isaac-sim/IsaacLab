@@ -3,6 +3,252 @@ Changelog
 
 .. towncrier release notes start
 
+48.0.0 (2026-12-03)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :attr:`~isaaclab.sensors.camera.CameraCfg.render_on_demand`, which keeps a camera out of eager sensor updates so it renders only when its data is read. The visualizer's OVRTX viewer camera uses it.
+* Added :attr:`~isaaclab.cloner.InclusionSet.sample_by` with explicit ``"entry"`` (default) and
+  ``"category"`` sampling modes. Category mode samples a ``category`` semantic tag value before a variant
+  within that category. Nested candidate groups stay factorized until clone planning selects concrete
+  worlds, so large categories do not dominate small ones and category combinations need not be enumerated.
+* Added batched mesh variant selection for rigid object collections, with one choice per environment and slot.
+* Added the Conveyor controller API for batched speed commands and selected-environment resets.
+* Added :class:`~isaaclab.actuators.DelayedImplicitActuator` and its configuration to delay solver-side
+  position, velocity, and feed-forward effort targets by a per-environment number of physics steps sampled at reset.
+* Added :func:`~isaaclab.utils.images.display_channels` and :func:`~isaaclab.utils.images.resolve_display_channels`
+  to name the channels a camera sensor can show. Visualizers now list a scene camera that lacks the requested channels
+  with its own channel, and color images such as ``albedo`` and the simple shading outputs display as RGB.
+* Added ``CameraCfg.exposure`` and :class:`~isaaclab.sensors.ExposureCfg`. With ``mode="neutral"``, camera
+  construction disables RTX automatic exposure and authors unit exposure on the camera prims before the scene is
+  cloned, so color outputs keep the scene's linear radiance. ``"default"`` keeps the authored exposure.
+* Added an optional ``prepare_camera`` class method to camera tensor processors, which camera construction calls
+  before the scene is cloned or exported to resolve the processor configuration or remove the processor.
+* Added :meth:`~isaaclab.sim.views.BaseFrameView.get_world_transforms`, which returns the world poses of a view
+  as one view-owned ``wp.transformf`` array, refreshed in place without allocating.
+* Added :meth:`~isaaclab.cloner.path.get_root_worlds` to resolve the environments an environment-root
+  expression names, with one error for an expression that names none of the cloned environments.
+* Added the ``foveated-camera`` example (``isaaclab example foveated-camera``, ``fovi`` extra), which explores a
+  cluttered scene through the experimental foveated camera, with keyboard gaze control and a panel showing the gaze
+  on the fisheye's viewing sphere.
+* Added :attr:`~isaaclab.cloner.InclusionSet.match_tags` to declare variant compatibility using
+  existing semantic tags, including multiple acceptable values. Matching groups stayed factorized
+  until the scene's clone strategy selected concrete worlds, avoiding exhaustive combination
+  expansion without inclusion callbacks, separate variant labels, or inclusion-owned sampling settings.
+* Added :func:`~isaaclab.utils.assets.search_simready_usd_paths` to find SimReady USD assets through the
+  SimReady search service by description, bounding-box size along every axis, authored mass, and SimReady
+  features. Other request fields of the service pass through unchanged.
+* Added :class:`~isaaclab.sim.spawners.wrappers.SimReadyUsdFileCfg` to spawn the USD files found by a SimReady
+  search. The search result is cached in a JSON file, which is rewritten when the search changes, and each
+  file's rigid body is moved onto the spawned prim by default.
+* Added :attr:`~isaaclab.sim.spawners.from_files.UsdFileCfg.move_rigid_body_to_root` and
+  :func:`~isaaclab.sim.utils.move_rigid_body_to_root` to move a file's single nested rigid body onto
+  the spawned prim, so that files nesting their bodies at different paths can be spawned together
+  through :class:`~isaaclab.sim.spawners.wrappers.MultiAssetSpawnerCfg`. A body offset from the prim
+  keeps its geometry in place, and its pose is read at the prim.
+* Added scoped registration for renderers that consume visualization-marker state without an ordinary visualizer.
+* Added optional physical successor observations on every step in manager-based, direct single-agent and direct multi-agent environments for learned dynamics, captured before resets and interval events.
+* Added configurable read-only CSV motion loading and in-memory resampling, with named joint columns, unit and world-frame conversion, and optional supplied velocities.
+* Added a shared read-only motion library with clip boundaries, sharding, and native quaternion storage for compact pose datasets.
+* Allowed a single local motion file as the input to the shared motion library.
+* Validated NPZ reference quaternion norms and reordered named joints to the articulation order.
+* Accepted pose-only NPZ/CSV/NPY references in the shared motion loader with in-memory forward kinematics and per-clip boundaries.
+* Added reset-time rigid-object selection with ``static=False`` on multi-asset spawners. Static choice remained
+  the default; unsupported selection operations raised ``NotImplementedError``.
+* Added a base configuration and batched return buffers for rendered lidar sensors.
+* Added callbacks after physics steps for consumers that advance independently of visualization and observation reads.
+* Added Warp-native ``ResetStateBuffer`` and ``ResetStateSampler`` in ``isaaclab.envs.reset``
+  with preallocated masked replay, explicit catalog IDs, deterministic recent-outcome tracking,
+  and CUDA graph capture. Buffers supported empty state trees and broadcasting one default state.
+* Added metric-based sampling scores with a unit-peak Beta kernel and
+  uniform coverage. Torch inputs and environment IDs were boundary shims into native arrays and masks.
+* Added device-preserving BHWC resizing with nearest rounding for uint8 pixels and an explicit output storage ownership contract.
+* Added an OVRTX viewer camera that the launcher declares in the scene for Newton GL windows, so the window can switch
+  its main view to OVRTX rendering. The window size is fitted to the display so the camera and the window share an
+  aspect ratio.
+* The viewer camera is opt-in with ``--viz newton_rtx``, ``NewtonGLBackendCfg(rtx_camera=True)`` or
+  ``initial_renderer="rtx"``, because the OVRTX renderer adds startup time and keeps a background thread busy. Without
+  it, the HUD shows the Renderer toggle greyed out with the option to use. ``newton_rtx`` stays a supported
+  ``--viz`` name that opens the Newton window in RTX, so it is not deprecated.
+* Added a scene-owned surface-gripper API with native commands, selected resets and backend dispatch. Existing PhysX configuration imports, positional arguments and cfg-only extension constructors remained supported.
+* Added :attr:`~isaaclab.actuators.ActuatorBase.capturable`, which says whether a CUDA graph can replay an actuator's
+  compute and masked reset with Torch work inside it: the implicit, ideal PD, and DC motor actuators. The delayed
+  actuators, whose masked resets draw from Torch's generator, and the network actuators are not capturable.
+* Added :meth:`~isaaclab.physics.PhysicsManager.supports_step_capture` and
+  :meth:`~isaaclab.physics.PhysicsManager.capture`, with which environments that replay their steps as CUDA graphs
+  record them as the physics backend records its own step, and :meth:`~isaaclab.sim.SimulationContext.after_replay`,
+  which does the host work of the physics steps that a replayed graph ran, such as counting them.
+* Added an optional ``rng`` argument to :meth:`~isaaclab.envs.reset.ResetStateSampler.reset` so that callers'
+  per-environment int32 seeds, such as MDP2's random streams, drive the draws.
+* Added :meth:`~isaaclab.envs.reset.ResetStateBuffer.set_state`, the inverse of ``get_state``, to replace stored states
+  while running, and :meth:`~isaaclab.envs.reset.ResetStateSampler.forget` to clear the outcomes of replaced entries.
+* Added ``sample_unrequested`` to :meth:`~isaaclab.envs.reset.ResetStateSampler.reset`, with which a ``state_ids``
+  request of -1 draws from the scores for that environment, so that one captured reset can replay some environments
+  and sample the others.
+* Added explicit per-camera RTX render modes and named Minimal shading modes, with validated output compatibility.
+  Simple-shading output shortcuts overrode the configured render mode and shading level.
+* Added ``apply_render_mode`` and ``apply_minimal_shading_mode`` methods on the RTX renderer configuration classes for per-camera render-product
+  attributes, allowing different modes to share one renderer without RTX fields on its configuration.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed Newton-native actuator authoring to write an explicit actuator configuration onto
+  a joint's USD ``NewtonActuator`` prim with the same drive instead of replacing it, so values left unset
+  keep the asset's value instead of code defaults such as zero gains. Set a value explicitly to restore the
+  previous result; see "Unset values in explicit actuator configurations" in the migration guide.
+* **Breaking:** Changed the :attr:`~isaaclab.actuators.DelayedPDActuatorCfg.max_delay` default from 0 to
+  None, which keeps a USD actuator's delay with native actuators. Set ``max_delay=0`` to remove it.
+* **Breaking:** Changed the :class:`~isaaclab.actuators.BamActuatorCfg` and :class:`~isaaclab.actuators.BamMotorCfg`
+  fields to default to None, which keeps the USD BAM actuator's value, and stopped resetting its runtime
+  scales, sag gain, and delay seed, which now start from the asset's values. Set a field explicitly to
+  restore its previous default.
+* **Breaking:** Changed Newton-native actuator authoring to resolve ``saturation_effort`` and
+  ``actuator_velocity_limit`` mappings strictly: unmatched and overlapping patterns now raise ValueError.
+  A joint that a ``saturation_effort`` mapping skips no longer gets 0; it keeps its USD actuator's value, or
+  raises ValueError when no USD DC motor clamp provides one. Give every joint of the group a value.
+* Changed :attr:`~isaaclab.actuators.DCMotorCfg.saturation_effort`, remotized PD lookup tables, and neural
+  checkpoints with their MLP settings to accept None, which keeps a USD actuator's value with native
+  actuators. New components and Isaac Lab execution still require them.
+* **Breaking:** Renamed the ``newton_gl`` visualizer selector to ``newton``. ``newton_gl`` still selects it, and
+  ``newton_rtx`` stays a supported selector that launches ``newton`` with ``initial_renderer="rtx"``, so the window
+  opens in RTX rendering with the Renderer toggle available. ``viz:<type>`` video sources select ``newton`` with the
+  default OpenGL renderer.
+* Used the shared RSL-RL runner factory in training and playback benchmarks and mapped loaded
+  checkpoints to the selected agent device.
+* Read the ``Performance/*`` and ``Training/*`` TensorBoard tags written by the pinned RSL-RL logger in the
+  RSL-RL training benchmark.
+* Changed :attr:`~isaaclab.visualizers.VisualizerCfg.cameras` to accept at most one
+  :class:`~isaaclab.visualizers.PerspectiveCameraCfg`, the viewer's interactive camera. A second one raises a
+  ``ValueError``; scene and tracking cameras are not limited.
+* **Breaking:** Updated the optional LEAPP integration from 0.7.2 to 0.8.1. New bundles used
+  quantity kinds and per-dimension ``axes`` instead of ``element_names``. Isaac Lab deployment
+  retained support for reading legacy bundles.
+* Retained ``element_names``, ``element_names_resolver``, and the list-returning label helpers.
+  Added optional ``axes`` and ``axes_resolver`` for detailed layouts, taking precedence over simple
+  labels. Converted simple labels to LEAPP axes during export without requiring LEAPP objects in
+  command configurations. Accepted legacy velocity component spellings for built-in velocity kinds.
+* Labeled environment dimensions as ``AxisKind.SYSTEM`` while preserving tensor shapes,
+  explicit user layouts, element ordering, and raw recurrent feedback.
+* Standardized velocity and twist components as ``x``, ``y``, ``z``, ``angular_x``, ``angular_y``,
+  and ``angular_z``. Used released quantity helpers for built-in inputs, commands, and PD gains,
+  including planar twist setpoints with the subset ``x``, ``y``, and ``angular_z``.
+* Added contact-duration kinds, cable and joint-wrench axis labels, and constant metadata
+  for the deprecated default root state.
+  Used built-in quantities for cable pose/velocity and world-frame ray-caster pose inputs.
+* Reduced export adapters to session-scoped RGB normalization and tensor-broadcasting patches.
+  Traced original action processing and destination writes while retaining explicit recurrent,
+  history, and EMA feedback state, including the clone needed to preserve EMA state inputs.
+
+Deprecated
+^^^^^^^^^^
+
+* **Breaking:** Deprecated ``isaaclab.sim.schemas.schemas_actuators.resolve_per_dof`` and retained a
+  functional wrapper using strict joint-name pattern resolution. Unmatched and overlapping patterns
+  now raise ValueError. For regex mappings, migrate to
+  :func:`~isaaclab.utils.string.resolve_matching_names_values`; handle None as an empty mapping and
+  broadcast scalars directly.
+* Deprecated the Kit visualizer; see :class:`~isaaclab_visualizers.kit.KitBackendCfg`. Livestreaming and XR still
+  start Kit, so the Kit visualizer that they add or that is already configured does not emit the deprecation
+  warning.
+* Deprecated the ``isaacsim_physx`` and ``isaacsim_rtx`` selectors, which run on Isaac Sim (Kit). Selecting them by
+  ``physics=``, ``renderer=`` or ``presets=`` still works but emits a :class:`FutureWarning` naming the Kit-free
+  alternatives (``ovphysx`` or ``newton_mjwarp``, and ``ovrtx`` or ``newton_renderer``).
+* Deprecated running on Isaac Sim (Kit). :func:`~isaaclab.app.launch_simulation` emits a :class:`FutureWarning` that
+  lists why Kit is needed, except for livestreaming and XR, which have no replacement yet.
+* Deprecated ``CameraCfg.isp_cfg`` in favor of ``isaaclab_ppisp.PpispProcessorCfg`` in
+  ``CameraCfg.tensor_processors``. Camera construction moves a set value to that processor, sets neutral camera
+  exposure with Isaac RTX and OVRTX, and issues a ``FutureWarning``.
+
+Removed
+^^^^^^^
+
+* Removed the unreleased ``final_obs_every_step`` option of manager-based, direct and multi-agent environments.
+  Learned dynamics in ``rsl-rl-lib-extras`` 6.0.0.2 takes successors from ``extras["final_obs"]`` of finished
+  episodes, so environments only capture final observations before resets.
+* **Breaking:** Removed the deprecated ``"controller"`` actuator component alias. Use ``"drive"``
+  with ``read_group_parameter`` and ``write_group_parameter`` instead.
+* Removed the unreleased internal binding-event plumbing from asset and sensor initialization.
+  Public ``PhysicsEvent.PHYSICS_READY`` subscriptions and callback priorities remained unchanged.
+
+Fixed
+^^^^^
+
+* Fixed Newton-native actuator authoring leaving a joint's ``NewtonActuator`` prims deactivated when a
+  configuration was rejected partway through authoring.
+* Fixed Newton-native actuator authoring deactivating actuator prims whose first ``newton:targets`` target
+  was not covered by a configuration. Newton drives only the first target.
+* Fixed the visual-color randomization example to enable Newton per-shape color events only with Newton physics.
+* Corrected packaged example dependencies and standalone tutorial scene declarations for the OvPhysX/Newton RTX defaults.
+* Preserved camera palettes, legacy RTX settings and shared renderer references when automatically selecting the
+  renderer required by the physics runtime.
+* Fixed :func:`~isaaclab.utils.dict.class_to_dict` failing on a callable object without a ``__name__``, such as a
+  configured reset state source; it is now serialized as its type, under ``_type``, and its fields, so
+  ``params/env.yaml`` can be saved. :func:`~isaaclab.utils.dict.update_class_from_dict` reads such a dump back into
+  the instance, and rejects a ``_type`` that is not the instance's.
+* Fixed :func:`~isaaclab.utils.io.dump_yaml` pickling tensors, which :func:`~isaaclab.utils.io.load_yaml` cannot read
+  back; tensors are written as their shape and dtype.
+* Fixed digital filter dtype mismatches when coefficients are specified using integer literals.
+* Fixed the ``foveated-camera`` example crashing while Kit started with ``renderer=isaacsim_rtx``: its top-level
+  imports loaded USD before Kit, whose own USD then failed to load. It now imports USD once the simulation has
+  launched.
+* Fixed ``extras["final_obs"]`` missing when a reset requested from the viewer ends episodes on a step without an
+  automatic reset, in manager-based, direct and multi-agent environments with ``compute_final_obs`` enabled.
+* Fixed ``extras["final_obs"]`` persisting into later steps without resets and into explicit :meth:`reset` and :meth:`reset_to` calls in
+  manager-based, direct and multi-agent environments; it now only holds terminal observations captured in the current
+  step.
+* Fixed terminal observations of direct and multi-agent environments aliasing task buffers that the following
+  reset could overwrite; they are now copied before the reset.
+* Fixed the RSL-RL training benchmark to resolve ``--checkpoint`` like the training entrypoint, so distillation
+  benchmarks initialize their teacher from an explicit checkpoint instead of searching the student experiment's runs.
+* Fixed overlapping regular expressions going undetected when the first matching pattern was empty.
+* Fixed identity-pose checks rejecting the negative unit quaternion, which represents the same identity rotation.
+* Fixed startup loading-screen summaries failing when redirected consoles cannot encode their text or greeting artwork.
+  Unrepresentable characters are replaced while encodable text and the console's encoding settings are preserved.
+* Fixed image-plane depth for missed rays to remain infinite before applying the configured clipping policy.
+* Fixed OVPhysX and Newton ray-caster mount tracking to use frame views with borrowed Warp transforms.
+* Fixed camera pose reads to preserve frame-view strides, keeping cloned cameras aligned with their mounts.
+* Fixed uniform, triangular and log-uniform sampling for scalar tensor shapes.
+* **Breaking:** Fixed YAML loading to detect UTF-8 and BOM-marked UTF-16 streams and saving to use UTF-8,
+  independently of the system encoding. Convert legacy locale-encoded YAML files to UTF-8 before loading.
+* Recompute derived physics state after automatic RL environment resets and before observations are evaluated.
+* Fixed :class:`~isaaclab.controllers.pink_ik.PinkIKController` raising ``FileNotFoundError`` when
+  :attr:`~isaaclab.controllers.pink_ik.PinkIKControllerCfg.mesh_path` points to a local mesh directory.
+* Fixed :class:`~isaaclab.controllers.pink_ik.PinkIKController` raising ``ValueError: 'floating_base' is not in list``
+  for floating-base robots, loaded from ``usd_path`` or from a URDF with the floating root joint the URDF exporter
+  writes. Pink IK locks that root at the model origin, so the robot base sits there as for a fixed-base robot; a
+  floating root joint with a non-zero origin is rejected.
+* Fixed ``--- Logging error ---`` / ``I/O operation on closed file`` tracebacks on Windows and macOS when a
+  logging handler created during the loading screen wrote after startup finished. The loading screen now
+  points such handlers back at the real ``sys.stdout`` / ``sys.stderr`` when it restores the console.
+* Fixed the Cartpole, floating-cube, and quadruped manager-based tutorials to run with OvPhysX and
+  Newton RTX without Kit, including portable startup color randomization for the cube.
+* Fixed explicit ``newton_gl`` visualization selection to override an existing Newton RTX renderer default.
+* Updated native actuator delays to Newton command interfaces and specialized reset-state copying by array
+  rank for Warp's compile-time checks, preserving masked writes and strided output views.
+* Kept MJCF-to-USD conversion working with MuJoCo 4.1 by supplying the released converter's legacy
+  equal mixing weight only during conversion, then restoring MuJoCo's interface.
+* Fixed perspective-depth conversion for camera intrinsic matrices with nonzero skew.
+* Fixed :class:`~isaaclab.envs.mdp.randomize_visual_shape` raising on Newton physics when the Newton visualizer
+  declares its OVRTX viewer camera.
+* Improved the error for motion references missing root/joint NPZ fields to explain the supported directory layout
+  and how to load a single full-body NPZ file.
+* Fixed :class:`~isaaclab.sim.UsdFileCfg` skipping its ``visual_material`` when Kit is not running, which left
+  visualization markers in kitless renderers such as OVRTX with the asset's own color instead of the configured one.
+* Fixed CUDA misaligned-address faults in the Fabric hierarchy update after Fabric frame views were recreated
+  repeatedly. Their Fabric index attributes are now named after the selected prim paths instead of after each
+  instance, so a rebuilt view no longer adds a new Fabric bucket type, and views over the same prims share them.
+* Labeled contact-sensor pose, force, and contact-point element axes with the resolved sensor
+  order, including history and filtered-force layouts. Preserved known component axes when
+  body or target-frame names were unavailable.
+* Kept shared PVA storage compatible with LEAPP 0.8.1 by inheriting quantity annotations from
+  its base data interface.
+* Kept OSC task-space gains internal to exported effort computation instead of labeling them
+  as joint gains.
+
+
 47.2.0 (2026-11-19)
 ~~~~~~~~~~~~~~~~~~~
 

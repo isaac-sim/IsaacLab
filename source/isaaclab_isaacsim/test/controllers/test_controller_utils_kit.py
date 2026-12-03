@@ -123,3 +123,46 @@ def test_franka_rmpflow_config_resolves_motion_generation_path():
     assert os.path.isabs(resolved_path)
     assert os.path.exists(resolved_path)
     assert not extension_manager.is_extension_enabled("isaacsim.robot_motion.motion_generation")
+
+
+def test_pink_ik_controller_loads_floating_base_usd(tmp_path):
+    """Test that Pink IK loads a floating-base USD with only its articulation joints."""
+    # The Windows uv installation does not provide the Pink IK dependencies.
+    pytest.importorskip("pink")
+    from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
+
+    from isaaclab.assets import ArticulationCfg
+    from isaaclab.controllers.pink_ik import PinkIKController, PinkIKControllerCfg
+
+    usd_path = str(tmp_path / "floating.usda")
+    stage = Usd.Stage.CreateNew(usd_path)
+    stage.SetDefaultPrim(UsdGeom.Xform.Define(stage, "/Robot").GetPrim())
+    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
+    for name in ("base", "tip"):
+        prim = UsdGeom.Xform.Define(stage, f"/Robot/{name}").GetPrim()
+        UsdPhysics.RigidBodyAPI.Apply(prim)
+        mass = UsdPhysics.MassAPI.Apply(prim)
+        mass.CreateMassAttr(1.0)
+        mass.CreateDiagonalInertiaAttr(Gf.Vec3f(0.01))
+    hinge = UsdPhysics.RevoluteJoint.Define(stage, "/Robot/hinge")
+    hinge.CreateBody0Rel().SetTargets(["/Robot/base"])
+    hinge.CreateBody1Rel().SetTargets(["/Robot/tip"])
+    hinge.CreateAxisAttr("Z")
+    hinge.CreateLowerLimitAttr(-90.0)
+    hinge.CreateUpperLimitAttr(90.0)
+    # URDF revolute joints require finite effort and velocity limits.
+    UsdPhysics.DriveAPI.Apply(hinge.GetPrim(), "angular").CreateMaxForceAttr(10.0)
+    hinge.GetPrim().CreateAttribute("newton:velocityLimit", Sdf.ValueTypeNames.Float).Set(100.0)
+    # An articulation rooted at a body, not at a fixed joint, is floating-base.
+    UsdPhysics.ArticulationRootAPI.Apply(stage.GetPrimAtPath("/Robot/base"))
+    stage.GetRootLayer().Save()
+
+    cfg = PinkIKControllerCfg(
+        usd_path=usd_path, urdf_output_dir=str(tmp_path), joint_names=["hinge"], all_joint_names=["hinge"]
+    )
+    controller = PinkIKController(cfg, ArticulationCfg(), "cpu", [0])
+
+    assert controller.pink_configuration.all_joint_names_pinocchio_order == ["hinge"]
+    # The export keeps its floating root for other consumers of the conversion output.
+    export_joints = ET.parse(tmp_path / "urdf" / "floating.urdf").iter("joint")
+    assert "floating" in {joint.get("type") for joint in export_joints}

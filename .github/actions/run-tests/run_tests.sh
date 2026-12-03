@@ -209,6 +209,8 @@ run_tests() {
   [ -z "${ISAACLAB_TEST_REQUIRE_MULTI_GPU:-}" ] || docker_env_args+=(-e ISAACLAB_TEST_REQUIRE_MULTI_GPU)
   # Set by the kitless legacy rendering job: fail rather than skip when OptiX is not importable.
   [ -z "${ISAACLAB_TEST_REQUIRE_OPTIX:-}" ] || docker_env_args+=(-e ISAACLAB_TEST_REQUIRE_OPTIX)
+  # Set by the split-GPU rendering step to select GPUs explicitly; see isaaclab.test.utils.devices.
+  [ -z "${ISAACLAB_TEST_DEVICES:-}" ] || docker_env_args+=(-e ISAACLAB_TEST_DEVICES)
 
   if [ -n "$standalone_script_scope" ]; then
     docker_env_args+=(
@@ -267,7 +269,8 @@ run_tests() {
       -v "${docker_runtime_dir}/isaac-sim/logs:/isaac-sim/.nvidia-omniverse/logs:rw"
       -v "${docker_runtime_dir}/isaac-sim/pkg:/isaac-sim/.local/share/ov/pkg:rw"
     )
-    docker_user_args=(--user "${host_uid}:${host_gid}")
+    # gid 1000 is the image's isaaclab group, which owns the group-writable venv.
+    docker_user_args=(--user "${host_uid}:${host_gid}" --group-add 1000)
     docker_env_args+=(
       -e "HOME=/tmp/isaaclab-ci-home"
       -e "XDG_CACHE_HOME=/tmp/isaaclab-ci-home/.cache"

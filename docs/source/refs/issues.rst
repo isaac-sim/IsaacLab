@@ -248,10 +248,14 @@ memory. The threshold depends on the padded atlas dimensions and rendering setti
 no universal camera-count limit. See `Isaac Lab issue #8412`_ for affected configurations,
 reproduction steps, and fix status.
 
-As a workaround, reduce the camera resolution, camera count, or path-tracing SPP, and inspect
-images from all cameras before training. Reducing the camera count may leave the atlas dimensions
-unchanged because of tile padding. Path-tracing SPP is distinct from the direct-lighting
-``samples_per_pixel`` setting.
+Above the renderer buffer limit, the OVRTX renderer (``renderer=ovrtx``) fails the frame with an
+error. By default, it then renders the camera sensor in smaller groups of environments, and a
+warning names the group size.
+
+With other RTX renderers, or instead of smaller groups, reduce the image size, the number of
+environments, or path-tracing SPP. Then inspect images from all cameras before training. Fewer
+environments can leave the tiled image the same size because of tile padding. Path-tracing SPP is
+distinct from the direct-lighting ``samples_per_pixel`` setting.
 
 If RTX image quality is not required, the Newton Warp and Newton OptiX renderers
 (``renderer=newton_warp`` or ``renderer=newton_optix``) do not render through Vulkan and are not

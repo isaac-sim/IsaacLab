@@ -104,10 +104,24 @@ class CameraCfg(SensorBaseCfg):
         on :attr:`renderer_cfg` instead.
     """
 
+    render_on_demand: bool = False
+    """Whether the camera renders only when its data is read, even when the scene updates its sensors eagerly.
+
+    Defaults to False. A visualizer's viewer camera sets it, so that it renders only while its view is shown.
+    """
+
     data_types: list[str] = ["rgb"]
     """List of sensor names/types to enable for the camera. Defaults to ["rgb"].
 
     Please refer to the :class:`Camera` class for a list of available data types.
+    """
+
+    frame_history_length: int = 0
+    """Number of most recent captures of each output in :attr:`data_types` kept in
+    :attr:`CameraData.frame_history`. Defaults to 0 (disabled).
+
+    The history holds this many copies of every requested output. A renderer that predicts several frames per
+    update, such as a world model, fills the whole history at once; other renderers push one capture per update.
     """
 
     width: int = MISSING
@@ -117,10 +131,11 @@ class CameraCfg(SensorBaseCfg):
     """Height of the image in pixels."""
 
     render_settings: dict[str, tuple[str, Any]] = dict()
-    """Per-camera OVRTX render-product attributes, as ``{name: (USD type name, value)}``.
+    """Per-camera settings consumed by the renderer engine, as ``{name: (type_name, value)}``.
 
-    For example, ``{"omni:rtx:quality": ("Int", 0)}`` disables the path tracer convergence loop
-    for an interactive camera. These settings do not change the shared renderer configuration.
+    The selected renderer defines the supported setting names, type names, and values.
+    These settings apply to this camera without changing the shared renderer configuration.
+    See the renderer's documentation for supported settings and configuration helpers.
     """
 
     update_latest_camera_pose: bool = False
@@ -246,6 +261,9 @@ class CameraCfg(SensorBaseCfg):
     exposure."""
 
     def __post_init__(self):
+        self._forward_deprecated_renderer_fields()
+
+    def _forward_deprecated_renderer_fields(self) -> None:
         """Forward deprecated RTX-flavored fields onto :attr:`renderer_cfg`.
 
         Each deprecated field set to a non-default value emits a
@@ -253,6 +271,9 @@ class CameraCfg(SensorBaseCfg):
         when that cfg defines the same-named field.
         """
         renderer_type = getattr(self.renderer_cfg, "renderer_type", None)
+        if renderer_type == "auto_rtx":
+            # The launcher forwards these fields after choosing the concrete RTX runtime.
+            return
         if renderer_type == "default":
             from ...utils.backend_utils import get_default_renderer_cfg
 
@@ -283,6 +304,8 @@ class CameraCfg(SensorBaseCfg):
                     "Camera tensor processor func must be a TensorProcessor class or an import string"
                     f" 'module:Class', not {processor_cfg.func!r}."
                 )
+        if self.frame_history_length < 0:
+            raise ValueError(f"frame_history_length must be 0 (off) or positive, got {self.frame_history_length}")
         if self.renderer_cfg is None:
             return
         supported_specs = self.renderer_cfg.supported_output_types()

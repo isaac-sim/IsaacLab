@@ -38,7 +38,9 @@ Choosing a renderer backend
       ``renderer=newton_warp``
 
       On RTX GPUs, ``renderer=newton_optix`` traces the same scenes in hardware with OptiX. Install it
-      with ``uv sync --inexact --extra optix``. It does not support particles or deformable surfaces.
+      with ``uv sync --inexact --extra optix``. It requires Python 3.12 on Linux x86-64 or Windows x64;
+      ARM64 systems, including NVIDIA DGX Spark, are not supported. It does not support particles or
+      deformable surfaces.
 
    .. grid-item-card:: OVRTX :bdg-success:`Recommended`
 
@@ -99,8 +101,13 @@ use case.
 .. dropdown:: Newton OptiX renderer
 
    - **Runtime and physics:** The Newton renderer ray traced in hardware with OptiX on RTX GPUs.
-     Install it with ``uv sync --inexact --extra optix`` (Linux x86-64 and Windows x64) and select it
-     with ``renderer=newton_optix``. Pairs with the same physics backends as Newton Warp.
+     Install it with ``uv sync --inexact --extra optix`` (Linux x86-64, Linux ARM64, and Windows x64)
+     and select it with ``renderer=newton_optix``. Both Isaac Lab container images include it on
+     x86-64 and ARM64. Pairs with the same physics backends as Newton Warp. OptiX 9.1 needs
+     an NVIDIA driver of the 590 series or newer: with an older driver, importing it fails with
+     ``ImportError: Unsupported ABI version``.
+   - **Platform limitations:** Requires Python 3.12 and a compatible NVIDIA driver, including on
+     NVIDIA DGX Spark. Use ``renderer=newton_warp`` on systems that cannot meet the driver requirement.
    - **Output coverage:** Same outputs and settings as Newton Warp. It does not render particles,
      deformable surfaces, or Gaussian splats, and it ignores ``use_cuda_graph``.
    - **Configuration:** :class:`~isaaclab_newton.renderers.NewtonOptixRendererCfg`
@@ -172,8 +179,28 @@ Minimal mode, which disables indirect lighting and offers three levels of materi
 - **Diffuse MDL** is Isaac Lab's stable name for textured diffuse shading.
 - **Full MDL** is Isaac Lab's stable name for diffuse, glossy, and emissive material evaluation.
 
-Requesting a ``simple_shading_*`` output switches that camera to RTX Minimal, so request regular color
-from a separate camera. RTX Minimal uses the first distant light in the scene and hard shadows. See
+Use the ``apply_render_mode`` and ``apply_minimal_shading_mode`` static methods on
+``OVRTXRendererCfg`` or ``IsaacRtxRendererCfg`` to set per-camera render-product attributes.
+Import the renderer config and enums from the corresponding backend's ``renderers`` package.
+Shading levels are ``CONSTANT_DIFFUSE``, ``DIFFUSE_MDL``, and
+``FULL_MDL`` (default). These helpers update ``camera_cfg.render_settings``; cameras can retain
+one shared renderer while using different execution and shading modes.
+Ordinary outputs respect these settings. In Minimal mode, ``rgb`` returns the image produced by
+the configured shading mode (``FULL_MDL`` by default).
+
+The ``simple_shading_*`` output names are shortcuts: they override the configured render mode
+with Minimal and select their matching shading mode, even when path tracing was configured.
+Different simple-shading modes cannot share one camera. OVRTX reads these outputs from Minimal's
+LdrColor buffer; Isaac RTX uses its separate SimpleShadingSD AOV. A camera requesting RGB alongside
+a simple-shading output uses Minimal for both. Other cameras and the Kit viewport retain their
+own settings. Without a shortcut, the default execution mode is real-time path tracing.
+
+OVRTX's ``enable_shadows`` controls Minimal hard shadows (default False); path tracing always
+casts shadows. Isaac RTX retains Kit's Minimal shadow settings. HDR outputs and ISP require path
+tracing and cannot be combined with a simple-shading shortcut. See
+:doc:`../how-to/configure_rendering` for configuration examples and shortcut precedence.
+
+RTX Minimal uses the first distant light in the scene. See
 the :ovrtx-docs:`OVRTX Minimal mode <sensors/cameras/render_modes/minimal.rst>` and
 `RTX Minimal renderer <https://docs.omniverse.nvidia.com/materials-and-rendering/latest/rtx-renderer_minimal.html>`_
 documentation for the renderer-level settings and limitations.
@@ -315,8 +342,8 @@ motion vectors, while Newton Warp does not. The :ref:`renderer visual comparison
 .. note::
 
    Visualization markers are debug overlays provided by visualizers, not camera outputs. Their
-   support is independent of the camera renderer: the Kit, Newton GL, Rerun, and Viser visualizers
-   support markers, while the experimental Newton RTX visualizer does not. See
+   support is independent of the camera renderer: the Kit, Newton, Rerun, and Viser visualizers
+   support markers, in both OpenGL and RTX rendering for Newton. See
    :doc:`/source/concepts/visualization` for the visualizer support matrix.
 
 .. note::
