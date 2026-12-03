@@ -66,20 +66,3 @@ Record the Shuffle clip without opening a viewer:
 Recordings are saved under the checkpoint's run directory in ``videos/play/``.
 This starts at frame zero without changing the task's tracking termination conditions.
 See :doc:`Recording Videos </source/how-to/record_video>` for camera and output options.
-
-Assets
-------
-
-The default assets are downloaded and cached on first use from the Isaac Lab asset root:
-
-* Reference: `Motions/MicroDuck/v1/microduck_hiphop_shuffle.npz
-  <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/Motions/MicroDuck/v1/microduck_hiphop_shuffle.npz>`__.
-* Pretrained policy: `PretrainedCheckpoints/rsl_rl/Isaac-Motion-Tracking-MicroDuck_newtonmjwarp_none_rsl_rl.pt
-  <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/PretrainedCheckpoints/rsl_rl/Isaac-Motion-Tracking-MicroDuck_newtonmjwarp_none_rsl_rl.pt>`__.
-
-The 50 Hz reference is retargeted from Bones / BONES-SEED's
-``dance_hiphop_shuffle_square_R_fast_002__A318.bvh``,
-released with `NVIDIA SOMA Retargeter <https://github.com/NVIDIA/soma-retargeter/tree/main/assets/motions/bvh>`__.
-The motion samples retain the `NVIDIA Sample Data Evaluation License
-<https://github.com/NVIDIA/soma-retargeter/blob/main/assets/motions/LICENSE.txt>`__ and source attribution,
-separately from the Isaac Lab code license.
