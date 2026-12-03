@@ -296,8 +296,8 @@ def test_native_actuators_use_current_positions_without_public_state_reads(rollo
     initial_pos = torch.cat([wp.to_torch(probe.get_dof_positions()) for probe in probes]).clone()
     target_pos = initial_pos + 0.1
     robot.set_joint_position_target_index(target=target_pos)
-    robot.set_joint_velocity_target_index(target=0.0)
-    robot.set_joint_effort_target_index(target=0.0)
+    robot.set_joint_velocity_target_index(target=torch.zeros_like(target_pos))
+    robot.set_joint_effort_target_index(target=torch.zeros_like(target_pos))
 
     for step in range(NUM_STEPS):
         position = torch.cat([wp.to_torch(probe.get_dof_positions()) for probe in probes])
