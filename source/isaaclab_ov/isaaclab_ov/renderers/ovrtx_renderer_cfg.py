@@ -115,9 +115,9 @@ class OVRTXRendererCfg(RendererCfg):
     """Whether OVRTX prints its messages to the terminal itself. Defaults to False.
 
     By default, Isaac Lab prints the OVRTX warnings and errors with the Python logger. It leaves out the messages of a
-    failed first frame when a smaller group of environments then renders. The log file at :attr:`log_file_path`
-    always has every message. Without a log file path, OVRTX prints to the terminal itself. OVRTX reads this choice
-    once per process, when the first renderer starts.
+    failed first frame when a smaller group of environments then renders. Fatal messages print natively. The log file
+    at :attr:`log_file_path` keeps the messages at :attr:`log_level`. Without a log file path, OVRTX prints to the
+    terminal itself. OVRTX reads this choice once per process, when the first renderer starts.
     """
 
     enable_shadows: bool = False

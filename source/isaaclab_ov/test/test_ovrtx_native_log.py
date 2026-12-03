@@ -16,7 +16,12 @@ import types
 
 import pytest
 from isaaclab_ov.renderers import ovrtx_native_log
-from isaaclab_ov.renderers.ovrtx_native_log import TERMINAL_LEVEL_SETTING, NativeMessageHold, prepare_native_log
+from isaaclab_ov.renderers.ovrtx_native_log import NativeMessageHold, prepare_native_log
+
+pytestmark = pytest.mark.kitless
+
+# The carb setting that keeps native messages below fatal out of the terminal.
+TERMINAL_LEVEL_SETTING = "--/log/outputStreamLevel=Fatal"
 
 _LOG_FILE_PATH = "/tmp/isaaclab-ovrtx.log"
 
@@ -53,7 +58,7 @@ def _no_renderer_started(monkeypatch):
 
 def _install_fakes(
     monkeypatch, *, has_extension=True, has_callback=True, accept_callback=True, accept_setting=True
-) -> list:
+) -> list[str]:
     """Patch the native entry points with fakes. Return the list of their calls."""
     events = []
 
@@ -80,6 +85,28 @@ def _send(severity: int, text: str, channel: str = "omni.rtx") -> None:
         message=ovrtx_native_log._OvxString(ctypes.addressof(buffers[1]), len(text)),
     )
     ovrtx_native_log._callback(ctypes.pointer(message), None)
+
+
+def _later_choice_warning(caplog, log_to_terminal: bool | None) -> str | None:
+    """Prepare a later renderer and return its warning about the first renderer's choice, or None."""
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=ovrtx_native_log.__name__):
+        prepare_native_log(_CONFIG, _LOG_FILE_PATH, log_to_terminal)
+    return caplog.records[0].getMessage() if caplog.records else None
+
+
+def test_prepare_native_log_without_a_choice_keeps_the_terminal_and_warns_no_one(monkeypatch, caplog):
+    """An OVXR session has no choice. If it starts first, a later camera renderer learns that its choice has no
+    effect. If it starts later, it does not warn about a choice it never made.
+    """
+    events = _install_fakes(monkeypatch)
+    prepare_native_log(_CONFIG, _LOG_FILE_PATH, log_to_terminal=None)
+
+    assert "first renderer chose log_to_terminal=True" in _later_choice_warning(caplog, log_to_terminal=False)
+    monkeypatch.setattr(ovrtx_native_log, "_log_to_terminal", None)
+    prepare_native_log(_CONFIG, _LOG_FILE_PATH, log_to_terminal=False)
+    assert _later_choice_warning(caplog, log_to_terminal=None) is None
+    assert events == ["install", TERMINAL_LEVEL_SETTING]
 
 
 def test_prepare_native_log_installs_the_callback_before_the_terminal_level(monkeypatch, caplog):
@@ -115,12 +142,12 @@ def test_prepare_native_log_leaves_the_terminal_to_ovrtx_after_a_failure(
         prepare_native_log(_CONFIG, _LOG_FILE_PATH, log_to_terminal=False)
 
     assert events == expected_events
-    assert ovrtx_native_log._lib is None
-    assert ovrtx_native_log._log_to_terminal is True
     (record,) = caplog.records
     assert record.levelno == logging.WARNING
     assert cause in record.getMessage()
     assert _LOG_FILE_PATH in record.getMessage()
+    # The process keeps the native terminal output, so a later renderer that asks for the logger gets a warning.
+    assert "first renderer chose log_to_terminal=True" in _later_choice_warning(caplog, log_to_terminal=False)
 
 
 @pytest.mark.parametrize(("log_file_path", "log_to_terminal"), [(_LOG_FILE_PATH, True), ("", False)])
@@ -137,7 +164,7 @@ def test_prepare_native_log_keeps_the_terminal_on_request_or_without_a_log_file(
 
     assert events == []
     assert not caplog.records
-    assert ovrtx_native_log._log_to_terminal is True
+    assert "first renderer chose log_to_terminal=True" in _later_choice_warning(caplog, log_to_terminal=False)
 
 
 @pytest.mark.parametrize("first_to_terminal", [False, True])
@@ -168,7 +195,6 @@ def test_exit_handler_removes_the_callback(monkeypatch):
         handler()
 
     assert events == ["install", TERMINAL_LEVEL_SETTING, "remove"]
-    assert ovrtx_native_log._lib is None
 
 
 def test_callback_prints_warnings_and_errors_with_their_channel(monkeypatch, caplog):

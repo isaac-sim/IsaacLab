@@ -33,6 +33,7 @@ import warp as wp
 # The ovrtx C library links to its own USD libraries; keep it from loading the pxr Python package.
 os.environ["OVRTX_SKIP_USD_CHECK"] = "1"
 
+from isaaclab_ov.renderers.ovrtx_native_log import prepare_native_log
 from isaaclab_ov.renderers.ovrtx_shader_cache import redirect_shader_cache
 from isaaclab_ov.stage import xform_tensor_from_warp
 from ovrtx import Renderer, RendererConfig, TextureStreamingMode
@@ -181,6 +182,9 @@ class _OvxrEngine:
             _initial_gpu_selection = selection
             # Redirection may initialize the native library and must use the same settings.
             redirect_shader_cache(native_cfg)
+            # The OVXR session keeps the native terminal output. If it starts the first renderer, the OVRTX camera
+            # renderers cannot change that output later.
+            prepare_native_log(native_cfg, cfg.log_file_path, log_to_terminal=None)
             self.renderer = Renderer(native_cfg)
 
     def detach(self) -> None:
