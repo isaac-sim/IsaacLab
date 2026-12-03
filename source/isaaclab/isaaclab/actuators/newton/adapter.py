@@ -79,8 +79,6 @@ class NewtonActuatorAdapter:
         num_joints: int,
         dof_offset: int,
         device: str,
-        *,
-        defer_state_initialization: bool = False,
     ):
         self.actuators = actuators
         self.num_joints = num_joints
@@ -106,10 +104,13 @@ class NewtonActuatorAdapter:
         else:
             self.joint_indices = torch.tensor(sorted(managed), dtype=torch.int32, device=device)
 
-        self._states_initialized = False
-        self._states_a = []
-        self._states_b = []
-        self._reset_dof_masks = []
+        self._states_a = [act.state() for act in actuators]
+        self._states_b = [act.state() for act in actuators]
+        # per-DOF reset masks of the stateful actuators, rewritten by every partial reset so a reset does not allocate
+        self._reset_dof_masks = [
+            None if state is None else wp.zeros(act.indices.shape[0], dtype=wp.bool, device=device)
+            for act, state in zip(actuators, self._states_a)
+        ]
 
         # Pre-clamp computed effort buffer. Each Newton actuator scatter-adds
         # its raw drive output to ``sim_control.joint_computed_f`` when
@@ -125,25 +126,6 @@ class NewtonActuatorAdapter:
         self.computed_effort_2d = self._computed_effort.reshape((num_envs, num_joints))
         for act in actuators:
             act.control_computed_output_attr = "joint_computed_f"
-        if not defer_state_initialization:
-            self.initialize_states()
-
-    def initialize_states(self) -> None:
-        """Allocate component states once, after all registered preparation hooks.
-
-        Construction is eager by default. Lab's Newton backend defers this until solver
-        initialization because its adapter is shared by all articulations. Call before step/reset
-        when constructing with ``defer_state_initialization=True``.
-        """
-        if self._states_initialized:
-            return
-        self._states_a = [act.state() for act in self.actuators]
-        self._states_b = [act.state() for act in self.actuators]
-        self._reset_dof_masks = [
-            None if state is None else wp.zeros(act.indices.shape[0], dtype=wp.bool, device=self._device)
-            for act, state in zip(self.actuators, self._states_a)
-        ]
-        self._states_initialized = True
 
     def finalize(self, sim_control: Any) -> None:
         """Bind the pre-clamp computed-effort buffer onto ``sim_control``.
@@ -174,8 +156,6 @@ class NewtonActuatorAdapter:
                 of an odd-length graph to copy the output back into the input buffers instead,
                 keeping their addresses stable across replays.
         """
-        if not self._states_initialized:
-            raise RuntimeError("Native actuator states must be initialized before stepping.")
         # Zero before scatter-add (actuators accumulate into this buffer).
         self._computed_effort.zero_()
         for act in self.actuators:
@@ -217,8 +197,6 @@ class NewtonActuatorAdapter:
         etc.). We therefore build a per-actuator per-DOF mask from the
         env mask before delegating to each state.
         """
-        if not self._states_initialized:
-            raise RuntimeError("Native actuator states must be initialized before reset.")
         if env_mask is not None:
             self._reset_states(env_mask)
             return

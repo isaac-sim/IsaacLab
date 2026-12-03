@@ -6,8 +6,6 @@
 __all__ = [
     "ActuatorField",
     "ActuatorLayout",
-    "NativeActuatorAuthoringContext",
-    "register_native_actuator",
     "MESH_APPROXIMATION_TOKENS",
     "PHYSX_MESH_COLLISION_CFGS",
     "USD_MESH_COLLISION_CFGS",
@@ -117,8 +115,6 @@ from .schemas import (
 from .schemas_actuators import (
     ActuatorField,
     ActuatorLayout,
-    NativeActuatorAuthoringContext,
-    register_native_actuator,
     define_actuator_properties,
 )
 from .schemas_cfg import (

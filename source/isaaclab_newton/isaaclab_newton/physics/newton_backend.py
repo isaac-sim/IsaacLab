@@ -668,11 +668,8 @@ class NewtonBackend:
             num_joints=model.joint_dof_count // num_envs,
             dof_offset=0,
             device=str(self.device),
-            defer_state_initialization=True,
         )
         self.actuators.finalize(self.control)
-        # All articulations prepare before solver initialization; allocate before their solver-ready hooks.
-        self.solver_init_callbacks.insert(0, self.actuators.initialize_states)
         self.invalidate_graph()
 
     def add_contact_sensor(

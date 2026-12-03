@@ -13,13 +13,11 @@ from typing import TYPE_CHECKING, Any
 
 import warp as wp
 
-from .adapter import NewtonActuatorAdapter, _create_actuators_from_usd, build_implicit_dof_mask
-from .hooks import _NativeActuatorLifecycle
+from .adapter import NewtonActuatorAdapter, build_implicit_dof_mask
 from .physx_wrapper import PhysxActuatorWrapper
 
 if TYPE_CHECKING:
     from .. import ActuatorCollection
-    from ..actuator_base_cfg import ActuatorBaseCfg
 
 
 class PhysxActuatorRuntime:
@@ -41,7 +39,6 @@ class PhysxActuatorRuntime:
         self.binding: NewtonActuatorAdapter.ArticulationBinding | None = None
         self.native_actuator_graphs: tuple[wp.Graph, wp.Graph] | None = None
         self._native_actuator_graph_index = 0
-        self._native_hooks: _NativeActuatorLifecycle | None = None
 
     def prepare(
         self,
@@ -50,8 +47,6 @@ class PhysxActuatorRuntime:
         stage: Any,
         articulation_prim_path: str | None,
         adapt_usd_actuators: bool = True,
-        actuator_cfgs: dict[str, ActuatorBaseCfg] | None = None,
-        backend: str = "physx",
     ) -> None:
         """Create and bind the adapter and its pointer-stable host wrapper.
 
@@ -62,8 +57,6 @@ class PhysxActuatorRuntime:
             adapt_usd_actuators: Whether to adapt authored ``NewtonActuator`` prims.
                 Implicit-only articulations author none: the solver applies their
                 drives, and the wrapper alone backs the telemetry fast path.
-            actuator_cfgs: Optional registered groups whose Lab hooks participate in the lifecycle.
-            backend: Host backend name supplied to hooks: ``"physx"`` or ``"ov"``.
         """
         articulation = self._articulation
         self.wrapper = PhysxActuatorWrapper.create(
@@ -80,20 +73,13 @@ class PhysxActuatorRuntime:
         self.wrapper.joint_act = collection.target_command.effort.warp.reshape(-1)
         if not adapt_usd_actuators:
             return
-        actuators = _create_actuators_from_usd(
+        self.adapter = NewtonActuatorAdapter.from_usd(
             stage=stage,
             joint_names=articulation.joint_names,
             num_envs=articulation.num_instances,
-            num_total_joints=articulation.num_joints,
+            num_joints=articulation.num_joints,
             device=articulation.device,
             articulation_prim_path=articulation_prim_path,
-        )
-        if actuator_cfgs:
-            self._native_hooks = _NativeActuatorLifecycle(
-                articulation, collection, actuator_cfgs, actuators, backend=backend, control=self.wrapper
-            )
-        self.adapter = NewtonActuatorAdapter(
-            actuators, articulation.num_instances, articulation.num_joints, 0, articulation.device
         )
         self.adapter.finalize(self.wrapper)
 
@@ -119,12 +105,6 @@ class PhysxActuatorRuntime:
         articulation._implicit_dof_mask = self.binding.implicit_dof_mask
         articulation._implicit_dof_mask_owner = self.binding.implicit_dof_mask_owner
         articulation._data._sim_bind_joint_computed_effort = self.binding.computed_effort_view
-
-    def finalize_hooks(self) -> None:
-        """Run startup hooks once the collection has bound its native groups and parameter selection."""
-        if self._native_hooks is not None:
-            self._native_hooks.finalize(self.adapter)
-            self._native_hooks.solver_init()
 
     def compute(self, collection: ActuatorCollection, dt: float) -> None:
         """Compute native efforts and synchronize telemetry for one physics step."""
@@ -155,8 +135,6 @@ class PhysxActuatorRuntime:
         """
         if self.adapter is not None:
             self.adapter.reset(env_ids, env_mask)
-        if self._native_hooks is not None:
-            self._native_hooks.reset(env_ids, env_mask)
 
     def _run_native_actuator_kernels(self, collection: ActuatorCollection, dt: float) -> None:
         from . import kernels as actuator_kernels  # noqa: PLC0415

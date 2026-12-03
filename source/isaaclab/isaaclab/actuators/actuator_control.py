@@ -286,9 +286,6 @@ class ActuatorControl(ABC):
         """
         return None
 
-    def finalize_native_actuator_hooks(self) -> None:
-        """Run extension startup hooks after collection membership and parameter access are ready."""
-
     def compute_native_actuators(self, collection: ActuatorCollection, dt: float) -> bool:
         """Compute backend-native actuator outputs.
 

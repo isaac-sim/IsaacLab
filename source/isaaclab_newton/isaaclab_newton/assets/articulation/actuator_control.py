@@ -23,7 +23,6 @@ from isaaclab.actuators.actuator_control import ArticulationActuatorControl
 from isaaclab.actuators.newton import build_implicit_dof_mask
 from isaaclab.actuators.newton import kernels as actuator_kernels
 from isaaclab.actuators.newton.adapter import NewtonActuatorSelection
-from isaaclab.actuators.newton.hooks import _NativeActuatorLifecycle
 from isaaclab.assets.articulation import ordering_kernels
 from isaaclab.sim.schemas.schemas_actuators import validate_newton_native_actuator_cfgs
 
@@ -49,7 +48,6 @@ class NewtonActuatorControl(ArticulationActuatorControl):
         super().__init__(articulation)
         self._bam_cfgs: dict[str, BamActuatorCfg] = {}
         self._bam_group_dofs: dict[str, set[int]] = {}
-        self._native_hooks: _NativeActuatorLifecycle | None = None
 
     def prepare_native_actuators(self, collection: ActuatorCollection, actuator_cfgs: dict) -> set[str]:
         articulation = self._articulation
@@ -80,19 +78,6 @@ class NewtonActuatorControl(ArticulationActuatorControl):
         for actuator in model_actuators:
             if isinstance(actuator.drive, DriveBam):
                 actuator.drive.env_dof_stride = len(actuator.indices) // self.num_instances
-        backend = self._articulation._backend_manager.backend
-        ordering = articulation.data.joint_ordering
-        self._native_hooks = _NativeActuatorLifecycle(
-            articulation,
-            collection,
-            actuator_cfgs,
-            model_actuators,
-            backend="newton",
-            control=backend.control,
-            model=backend.model,
-            dof_offset=self._joint_dof_offset(),
-            joint_user_to_backend=ordering.user_to_backend_indices if ordering is not None else None,
-        )
         self._articulation._backend_manager.activate_newton_actuator_path()
 
         return native_group_names
@@ -192,13 +177,6 @@ class NewtonActuatorControl(ArticulationActuatorControl):
             ),
         )
 
-    def finalize_native_actuator_hooks(self) -> None:
-        if self._native_hooks is not None:
-            self._native_hooks.finalize(self._articulation.newton_actuator_adapter)
-            self._articulation._backend_manager.register_solver_init_callback(
-                lambda: self._native_hooks.solver_init(self._articulation._backend_manager.backend.solver)
-            )
-
     def compute_native_actuators(self, collection: ActuatorCollection, dt: float) -> bool:
         return self._native_actuator_path_active
 
@@ -264,8 +242,6 @@ class NewtonActuatorControl(ArticulationActuatorControl):
     def reset_native_actuators(self, env_ids: Sequence[int] | slice, env_mask: wp.array | None = None) -> None:
         if self._native_actuator_path_active and self._articulation._backend_manager.backend.actuators is not None:
             self._articulation._backend_manager.backend.actuators.reset(env_ids, env_mask)
-        if self._native_hooks is not None:
-            self._native_hooks.reset(env_ids, env_mask)
 
     def _bam_actuators(self) -> list[tuple[Actuator, list[str]]]:
         """Return the Newton BAM actuators that drive this articulation, each with the BAM groups it drives.
