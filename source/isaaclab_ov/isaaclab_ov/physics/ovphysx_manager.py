@@ -18,9 +18,9 @@ import logging
 import math
 import os
 import stat
+import weakref
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -242,13 +242,9 @@ class OvPhysxSceneDataBackend(SceneDataBackend):
                 tensor_types=[tensor_type],
                 eager=True,
             )
-            by_path = {path: entry for entry in entries for path in (entry.root_path, entry.sim_mesh_path)}
-            ordered = [by_path[path] for path in view.prim_paths]
-            if sorted(entry.root_path for entry in ordered) != sorted(entry.root_path for entry in entries):
-                raise RuntimeError("OVPhysX deformable binding does not cover the declared clone-plan entries.")
             if tuple(view.binding_for(tensor_type).shape) != (len(entries), count, 3):
                 raise RuntimeError("OVPhysX deformable node counts disagree with the clone plan.")
-            native_entries.extend(ordered)
+            native_entries.extend(entries)
             views.append((view, tensor_type, count))
 
         if not views:
@@ -469,16 +465,6 @@ class OvPhysxBackend:
                 self.stage = None
 
 
-class _OvPhysxEvent(Enum):
-    """Internal binding phase after native cloning and before render expansion.
-
-    It also initializes late consumers on ordinary resets, independently of MODEL_INIT's
-    construction callbacks, which run only during warmup or rebuild.
-    """
-
-    BINDINGS_READY = "ovphysx_bindings_ready"
-
-
 class OvPhysxManager(PhysicsManager):
     """Manages an ovphysx-backed physics simulation lifecycle.
 
@@ -491,6 +477,7 @@ class OvPhysxManager(PhysicsManager):
 
     def __init__(self, cfg: OvPhysxCfg):
         super().__init__(cfg)
+        self._physics_consumers: weakref.WeakValueDictionary[int, Any] = weakref.WeakValueDictionary()
         self._cfg: OvPhysxCfg = cfg
         self.backend: OvPhysxBackend | None = None
         """Native resource borrowed from the context registry after warmup."""
@@ -509,24 +496,6 @@ class OvPhysxManager(PhysicsManager):
 
     backend_name = "ovphysx"
     clone_context_type = OvPhysxReplicateContext
-
-    binding_init_event = _OvPhysxEvent.BINDINGS_READY
-    """Binding phase before render cloning and public readiness when a shared stage is borrowed.
-
-    Otherwise, its subscribers run with PHYSICS_READY subscribers in callback priority order.
-    """
-
-    def dispatch_event(self, event: PhysicsEvent, payload: Any = None) -> None:
-        """Resolve binding readiness using the stage ownership selected after callback registration.
-
-        Args:
-            event: Lifecycle event to dispatch.
-            payload: Optional data to pass to callbacks.
-        """
-        if event == PhysicsEvent.PHYSICS_READY and (self.backend is None or self.backend.owns_scene):
-            self._dispatch_events((self.binding_init_event, event), payload)
-        else:
-            super().dispatch_event(event, payload)
 
     def get_dt(self) -> float:
         """Get the physics timestep. Alias for get_physics_dt()."""
@@ -622,6 +591,22 @@ class OvPhysxManager(PhysicsManager):
         self._scene_data_backend = OvPhysxSceneDataBackend(self)
         self.kinematics_dirty = False
 
+    def _register_physics_consumer(self, consumer: Any) -> None:
+        """Track native consumers in registration order without retaining their lifetime."""
+        self._physics_consumers[consumer._initialize_handle.id] = consumer
+
+    def _initialize_physics_consumers(self) -> None:
+        """Prepare borrowed-stage consumers before render copies and public readiness.
+
+        Normal readiness subscriptions remain installed for owned stages. Initialization
+        is idempotent, so their later invocation on borrowed stages does no further work.
+        Looking up the live subscription also honors explicit callback deregistration.
+        """
+        for callback_id in list(self._physics_consumers):
+            registration = self._callbacks.get(callback_id)
+            if registration is not None:
+                registration[1]({})
+
     def reset(self, soft: bool = False) -> None:
         """Reset physics simulation.
 
@@ -641,8 +626,7 @@ class OvPhysxManager(PhysicsManager):
                     self.dispatch_event(PhysicsEvent.STOP, payload={})
                 self._warmup_and_load()
             elif not self.backend.owns_scene:
-                # Consumers added since the previous reset still need their binding callback.
-                self.dispatch_event(self.binding_init_event, payload={})
+                self._initialize_physics_consumers()
             self.dispatch_event(PhysicsEvent.PHYSICS_READY, payload={})
         self.kinematics_dirty = True
         self._scene_data_backend.transforms_timestamp += 1
@@ -869,7 +853,7 @@ class OvPhysxManager(PhysicsManager):
 
         self.dispatch_event(PhysicsEvent.MODEL_INIT, payload={})
         if not self.backend.owns_scene:
-            self.dispatch_event(self.binding_init_event, payload={})
+            self._initialize_physics_consumers()
         if shared_scene is not None and shared_scene.render_copies_pending:
             # Acquire publication bindings while the stage still contains only originals.
             # Complete the reserved ordinal before public callbacks can author gravity or cameras.

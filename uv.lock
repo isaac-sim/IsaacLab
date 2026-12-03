@@ -2142,8 +2142,8 @@ requires-dist = [
     { name = "numpydantic", marker = "extra == 'rlinf'", specifier = ">=1.7.0" },
     { name = "onnx", specifier = ">=1.18.0" },
     { name = "open3d", marker = "(python_full_version < '3.13' and platform_machine != 'aarch64') or (python_full_version < '3.13' and sys_platform != 'linux')", specifier = ">=0.19.0" },
-    { name = "ovphysx", marker = "extra == 'ov'", specifier = "==0.8.0.43443703471", index = "https://pypi.org/simple" },
-    { name = "ovphysx", marker = "extra == 'ovphysx'", specifier = "==0.8.0.43443703471", index = "https://pypi.org/simple" },
+    { name = "ovphysx", marker = "extra == 'ov'", specifier = "==0.8.1.45833638316", index = "https://pypi.org/simple" },
+    { name = "ovphysx", marker = "extra == 'ovphysx'", specifier = "==0.8.1.45833638316", index = "https://pypi.org/simple" },
     { name = "ovrtx", marker = "extra == 'ov'", specifier = "==0.7.0.1794596436", index = "https://pypi.org/simple" },
     { name = "ovrtx", marker = "extra == 'ovrtx'", specifier = "==0.7.0.1794596436", index = "https://pypi.org/simple" },
     { name = "ovstage", marker = "extra == 'ov'", specifier = "==0.4.0.1794520352", index = "https://pypi.org/simple" },
@@ -2178,8 +2178,8 @@ requires-dist = [
     { name = "rich", marker = "extra == 'sb3'" },
     { name = "rl-games", marker = "extra == 'rl-games'", git = "https://github.com/isaac-sim/rl_games.git?rev=5cf4f9ff07e9a01bbefd167cf19b6804b294b51c" },
     { name = "robomimic", marker = "sys_platform == 'linux' and extra == 'mimic'", git = "https://github.com/ARISE-Initiative/robomimic.git?rev=v0.4.0" },
-    { name = "rsl-rl-lib-extras", specifier = "==6.0.0.1" },
-    { name = "rsl-rl-lib-extras", marker = "extra == 'rsl-rl'", specifier = "==6.0.0.1" },
+    { name = "rsl-rl-lib-extras", specifier = "==6.0.0.2" },
+    { name = "rsl-rl-lib-extras", marker = "extra == 'rsl-rl'", specifier = "==6.0.0.2" },
     { name = "scipy", specifier = ">=1.18.0" },
     { name = "skrl", extras = ["jax"], marker = "extra == 'skrl-jax'", specifier = ">=2.1.1" },
     { name = "skrl", extras = ["torch", "warp"], marker = "extra == 'skrl'", specifier = ">=2.1.1" },
@@ -4161,7 +4161,7 @@ wheels = [
 
 [[package]]
 name = "ovphysx"
-version = "0.8.0.43443703471"
+version = "0.8.1.45833638316"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "ovstage" },
@@ -4169,9 +4169,9 @@ dependencies = [
     { name = "warp-lang" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d7/d3/a1f6843672fcfc7bdd6af1ccbfc8063e61846ca1dda93e689850a33eb94d/ovphysx-0.8.0.43443703471-py3-none-manylinux_2_35_aarch64.whl", hash = "sha256:97823201da0cbe73014ae5218fdcb2bbd22bd6b48ce4e27b0fba39a07771835e", size = 161716252, upload-time = "2026-11-13T21:03:53.538Z" },
-    { url = "https://files.pythonhosted.org/packages/91/99/4949b3d7d5b8e620d385100d1608d9fd7b462ce1af805fdb6f5700c28adc/ovphysx-0.8.0.43443703471-py3-none-manylinux_2_35_x86_64.whl", hash = "sha256:0b3186bae349e003a5e4e70641c2b349935ceb1d67342e2fcfe19960bab43ddd", size = 161284488, upload-time = "2026-11-13T21:01:15.459Z" },
-    { url = "https://files.pythonhosted.org/packages/9e/e8/7c8e76fecd24d0abd9a640af4241aec83fea5ab44480142e458e1d8925c8/ovphysx-0.8.0.43443703471-py3-none-win_amd64.whl", hash = "sha256:25d9004bcb6b649e673cd0a96ea704bb3ad3c3b7a4178b521f716faa76eab841", size = 158498039, upload-time = "2026-11-13T21:05:08.211Z" },
+    { url = "https://files.pythonhosted.org/packages/42/47/35f037c5d43de957ba53f23371a4fdbe9b522ddaed3528120d68a6803bf2/ovphysx-0.8.1.45833638316-py3-none-manylinux_2_35_aarch64.whl", hash = "sha256:9b6f1e814b77fc281edff4885763ed7ed06d8a98cbc6a10d02025a669bd2c7bf", size = 161780950, upload-time = "2026-12-01T13:57:05.89Z" },
+    { url = "https://files.pythonhosted.org/packages/3a/e6/f8873be9fd03438f87a4ab920d1e0620629fc538a768108d7bf78b1f1b1a/ovphysx-0.8.1.45833638316-py3-none-manylinux_2_35_x86_64.whl", hash = "sha256:38e39e1621dc021b0b42974eba3a5f5582c336f6083ba1aca08ca8a6590dac70", size = 161348289, upload-time = "2026-12-01T13:58:00.228Z" },
+    { url = "https://files.pythonhosted.org/packages/1c/31/9191711a2608874ba4a3f9e0b20556202747308ab114e42c137dc3e45783/ovphysx-0.8.1.45833638316-py3-none-win_amd64.whl", hash = "sha256:3876fff8bc478d61025c00d8fa590024bb85b492c64e29c74d0bc1c9c823dcf3", size = 158554865, upload-time = "2026-12-01T13:59:07.498Z" },
 ]
 
 [[package]]
@@ -5241,7 +5241,7 @@ wheels = [
 
 [[package]]
 name = "rsl-rl-lib-extras"
-version = "6.0.0.1"
+version = "6.0.0.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "gitpython" },
@@ -5252,9 +5252,9 @@ dependencies = [
     { name = "tensordict" },
     { name = "torch" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/04/c2/6d2ed3d775e212889facccff81309f282d3573219563bb916711ad02258a/rsl_rl_lib_extras-6.0.0.1.tar.gz", hash = "sha256:08b382ae05077f53fa52691c2cf6882762e196d81c653c3bdd1c75dc6556c094", size = 116008, upload-time = "2026-11-24T21:45:48.418Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4f/44/17605bc86fb3fe14de6731078113a38a38b15d4771885d958fe95a6ce565/rsl_rl_lib_extras-6.0.0.2.tar.gz", hash = "sha256:e05f3cda1598f3463a880780645e97a12aa02a74e8978d51b182b829395994b9", size = 116268, upload-time = "2026-11-25T09:30:06.68Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/80/26/40236d5e90bdf386ecad6b64025173b8740becc2c697449559180db2014d/rsl_rl_lib_extras-6.0.0.1-py3-none-any.whl", hash = "sha256:8ff45f02515162fcc7240ad31c3370d09fe7c66c5aea8620cb617561e7091f32", size = 158407, upload-time = "2026-11-24T21:45:46.681Z" },
+    { url = "https://files.pythonhosted.org/packages/72/b8/5b3b471d4b079fb6f1b89103e949459c31e73517e9fe8d197536f537f576/rsl_rl_lib_extras-6.0.0.2-py3-none-any.whl", hash = "sha256:0a122e27c1198514d18b8030204cac09c0860ae2e6816920791d9090c272b540", size = 158685, upload-time = "2026-11-25T09:30:05.466Z" },
 ]
 
 [[package]]

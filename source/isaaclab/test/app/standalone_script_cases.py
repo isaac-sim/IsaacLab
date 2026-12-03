@@ -176,6 +176,8 @@ class LaunchCase:
             command.extend((self.renderer_option, self.renderer_backend))
         if self.visualizer is not None:
             command.extend((self.spec.visualizer_option, self.visualizer))
+        if self.physics_backend == "isaacsim_physx" or self.renderer_backend == "isaac_rtx" or self.visualizer == "kit":
+            command.insert(5, str(Path(__file__).with_name("_standalone_kit.py")))
         return command
 
 
@@ -219,7 +221,10 @@ OVERRIDES = {
     "scripts/tutorials/01_assets/add_new_robot.py": ScriptOverride(
         fixed_physics_backend="ovphysx", visualizers=(None, "newton")
     ),
+    # Cold Newton/MJWarp compilation can consume most of the default five-minute budget.
+    "examples/demos/h1_locomotion.py": ScriptOverride(startup_timeout=600.0),
     "examples/demos/nist.py": ScriptOverride(
+        startup_timeout=600.0,
         fixed_physics_backend="newton_mjwarp",
         visualizers=(None, "newton"),
     ),
@@ -233,6 +238,8 @@ OVERRIDES = {
     "examples/haply_teleoperation.py": ScriptOverride(
         skip_reason="requires a physical Haply device and its WebSocket service"
     ),
+    # Cold Warp kernel and OVRTX shader caches take this demo past the default five-minute budget.
+    "examples/bin_packing.py": ScriptOverride(startup_timeout=600.0),
     "examples/heterogeneous_scene.py": ScriptOverride(args=("--num_task", "2")),
     "examples/deformables.py": ScriptOverride(
         case_skip_reasons={

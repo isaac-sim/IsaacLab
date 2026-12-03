@@ -1,0 +1,1 @@
+* Improved the performance of :class:`~isaaclab_newton.sensors.ContactSensor` with filter objects: its history update runs one thread per sensor and filter object, about 4x faster for a robot's self-contacts.
