@@ -1048,6 +1048,7 @@ def run_playback(
     dt: float,
     args_cli: argparse.Namespace,
     env_cfg: Any,
+    max_steps: int | None = None,
     is_running: Callable[[], bool] | None = None,
 ) -> None:
     """Step a policy until interrupted, the simulation closes, or the requested video clip completes.
@@ -1059,8 +1060,9 @@ def run_playback(
         args_cli: Parsed command-line arguments providing ``video``, ``video_length`` and ``real_time``.
         env_cfg: Environment config whose video recorders bound a ``--video`` run until each finishes its first clip.
         is_running: Optional simulation lifecycle check. Playback ends when it returns False.
+        max_steps: Optional step limit when not recording a video.
     """
-    max_steps = video_playback_steps(args_cli, env_cfg)
+    max_steps = video_playback_steps(args_cli, env_cfg) or max_steps
     logger.info("Policy playback is running, press Ctrl+C to exit...")
     step_count = 0
     with contextlib.suppress(KeyboardInterrupt):

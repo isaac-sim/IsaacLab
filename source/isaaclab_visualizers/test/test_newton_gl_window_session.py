@@ -28,7 +28,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.kitles
 @pytest.mark.parametrize("failure", [False, True])
 def test_window_session_reuses_native_context_and_releases_scene(monkeypatch, failure):
     """Switching releases the old scene and panels, preserving GL resources until normal or failed exit."""
-    from newton._src.viewer.viewer_gl import ViewerGui
+    from newton._src.viewer.gui.viewer_gui import ViewerGui
 
     # Keep real GL resources and UI callbacks while avoiding a desktop dependency.
     monkeypatch.setenv("PYOPENGL_PLATFORM", "egl")
@@ -39,8 +39,7 @@ def test_window_session_reuses_native_context_and_releases_scene(monkeypatch, fa
     def initialize_egl(viewer, *args, **kwargs):
         kwargs["headless"] = True
         initialize_gl(viewer, *args, **kwargs)
-        gui_options = {"workspace_enabled": True} if hasattr(newton_visualizer.ViewerGL, "set_solver") else {}
-        viewer.gui = ViewerGui(viewer, viewer.renderer.window, **gui_options)
+        viewer.gui = ViewerGui(viewer, viewer.renderer.window, workspace_enabled=True)
 
     monkeypatch.setattr(newton_visualizer.ViewerGL, "__init__", initialize_egl)
     cfg = VisualizerCfg(window=WindowCfg(size=(480, 320)), backend=NewtonGLBackendCfg())
@@ -74,12 +73,38 @@ def test_window_session_reuses_native_context_and_releases_scene(monkeypatch, fa
             program_panel = Mock()
             first.register_ui_callback(program_panel, position="panel")
             assert viewer.objects
+            viewer.gui.workspace.bind()
+            old_history = viewer.gui.workspace.history
+            assert old_history is not None
+            assert not old_history.recording
+            old_history.set_recording(True)
+            state = model.state()
+            with wp.ScopedDevice("cpu"):
+                viewer.begin_frame(0.1)
+                viewer.log_state(state)
+                viewer.end_frame()
+            assert len(old_history.frames) == 1
+            if not failure:
+                state.particle_q.fill_(wp.vec3(0.0, 0.0, 2.0))
+                viewer.begin_frame(0.2)
+                viewer.log_state(state)
+                viewer.end_frame()
+                old_history.select(0)
+
+                viewer.begin_frame(0.2)
+                viewer.log_state(state)
+                viewer.end_frame()
+
+                assert viewer.is_training_paused()
+                assert viewer._last_state.particle_q.numpy()[0, 2] == pytest.approx(1.0)
+                assert state.particle_q.numpy()[0, 2] == pytest.approx(2.0)
 
             first.close()
 
             assert first._viewer is first._sim is None
             assert first.key_event_source is None and first_keys.closed
             assert viewer.model is None
+            assert viewer.gui.workspace.history is None
             assert not viewer.objects
             assert program_panel not in viewer.gui._ui_callbacks["panel"]
             assert viewer._view_controls is None
@@ -123,7 +148,13 @@ def test_window_session_reuses_native_context_and_releases_scene(monkeypatch, fa
                 assert first._draw_streaming_view_controls not in viewer.gui._ui_callbacks["side"]
                 # Exercise real model rebinding: window controls survive exactly once.
                 provider.create_mapping = lambda _labels: None
-                sim.get_or_create_backend = lambda _cfg: SimpleNamespace(model=model, geometry_change_version=0)
+                sim.get_or_create_backend = lambda _cfg: SimpleNamespace(
+                    model=model,
+                    geometry_change_version=0,
+                    solver=None,
+                    control=model.control(),
+                    collision_pipeline=None,
+                )
                 second.newton_cfg = object()
                 second._is_initialized = True
                 second.reset()
@@ -135,6 +166,10 @@ def test_window_session_reuses_native_context_and_releases_scene(monkeypatch, fa
                 )
                 assert viewer._view_controls == second._draw_streaming_view_controls
                 assert tuple(viewer.gui._ui_callbacks.get("free", [])) == branding_callbacks
+                viewer.gui.workspace.bind()
+                assert viewer.gui.workspace.history is not old_history
+                assert viewer.gui.workspace.bindings.control is second.backend.control
+                assert not viewer.gui.workspace.can_edit_control()
             finally:
                 second.close()
             if failure:

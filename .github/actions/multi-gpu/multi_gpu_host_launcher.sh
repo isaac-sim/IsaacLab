@@ -100,6 +100,7 @@ fi
 docker run --rm --gpus all --network=host \
   --entrypoint bash \
   --user "${host_uid}:${host_gid}" \
+  --group-add 1000 \
   --name "isaac-lab-mgpu-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
   -v "$PWD:/workspace/isaaclab:rw" \
   --tmpfs /workspace/isaaclab/.git \

@@ -77,6 +77,7 @@ _RESET_CALLBACK_NAME = "isaaclab.programs"
 """Name of the simulation reset callback installed while a program runs."""
 
 _ISAACSIM = {"extras": ("isaacsim",), "required_modules": ("isaacsim",)}
+_OV = {"extras": ("ov",), "required_modules": ("ovphysx",)}
 _TETRAHEDRALIZATION = {"extras": ("tetrahedralization",), "required_modules": ("pytetwild",)}
 _TELEOP = {"extras": ("teleop",), "required_modules": ("isaaclab_teleop", "websockets")}
 
@@ -88,7 +89,7 @@ DEMOS = (
         "examples/demos/microduck_warehouse.py",
         "View the static MicroDuck Warehouse with renderer and camera presets.",
         extras=("ovrtx",),
-        newton_gl_args=None,
+        newton_gl_args=("renderer=newton_warp",),
     ),
     ProgramSpec("h1-locomotion", "examples/demos/h1_locomotion.py", "Control a trained H1 locomotion policy."),
     ProgramSpec(
@@ -97,20 +98,20 @@ DEMOS = (
         "Run SONIC walking over gravel and sand with Newton MPM or PhysX PBD.",
         extras=("isaacsim",),
         required_modules=("huggingface_hub", "onnxruntime"),
-        newton_gl_args=None,
     ),
     ProgramSpec(
         "nist",
         "examples/demos/nist.py",
         "Assemble ten randomized NIST parts with a pretrained policy.",
         extras=("ovrtx",),
+        required_modules=("ovrtx",),
     ),
     ProgramSpec(
         "pick-and-place",
         "examples/demos/pick_and_place.py",
         "Interactively pick and place a cube.",
-        **_ISAACSIM,
-        newton_gl_args=None,
+        extras=("isaacsim", "teleop"),
+        required_modules=("isaacsim", "isaaclab_teleop", "websockets"),
     ),
     ProgramSpec(
         "newton-block-and-tackle",
@@ -136,7 +137,7 @@ EXAMPLES = (
         "bin-packing",
         "examples/bin_packing.py",
         "Clone heterogeneous randomized bin layouts.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec("cables", "examples/cables.py", "Simulate colliding cables with Newton VBD."),
     ProgramSpec(
@@ -155,7 +156,7 @@ EXAMPLES = (
         "heterogeneous-scene",
         "examples/heterogeneous_scene.py",
         "Compose heterogeneous task scenes.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec(
         "g1-terrain",
@@ -163,7 +164,7 @@ EXAMPLES = (
         "Run a pretrained G1 depth policy over platforms or ramps.",
         newton_gl_args=("--task", "platforms"),
     ),
-    ProgramSpec("markers", "examples/markers.py", "Render reusable visualization markers.", **_ISAACSIM),
+    ProgramSpec("markers", "examples/markers.py", "Render reusable visualization markers.", **_OV),
     ProgramSpec("multi-asset", "examples/multi_asset.py", "Spawn different assets across cloned environments."),
     ProgramSpec("newton-dominoes", "examples/newton_viewer_dominoes.py", "Interact with Newton XPBD dominoes."),
     ProgramSpec(
@@ -176,7 +177,7 @@ EXAMPLES = (
         "procedural-terrain",
         "examples/procedural_terrain.py",
         "Generate procedural terrain meshes.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec(
         "tablecloth",
@@ -209,7 +210,7 @@ EXAMPLES = (
         "camera",
         "examples/sensors/cameras.py",
         "Capture data from several camera configurations.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec(
         "contact-sensor",
@@ -220,13 +221,13 @@ EXAMPLES = (
         "frame-transformer",
         "examples/sensors/frame_transformer_sensor.py",
         "Track transforms between robot frames.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec(
         "imu",
         "examples/sensors/imu_sensor.py",
         "Inspect inertial measurements.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec(
         "multi-mesh-ray-caster",
@@ -248,13 +249,13 @@ EXAMPLES = (
         "pva",
         "examples/sensors/pva_sensor.py",
         "Inspect pose, velocity, and acceleration data.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec(
         "ray-caster",
         "examples/sensors/raycaster_sensor.py",
         "Inspect a lidar-style ray caster.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec(
         "arl-robot-1",
@@ -330,7 +331,7 @@ def run_program(command: str, program: ProgramSpec, args: list[str] | None = Non
 
                 from .program_browser import ProgramBrowser
 
-                browser = ProgramBrowser({"demo": DEMOS, "example": EXAMPLES})
+                browser = ProgramBrowser({"demo": DEMOS, "example": EXAMPLES}, (command, program))
                 sys.argv = [f"isaaclab {command} {program.name}", *forwarded_args]
                 if any(arg in ("-h", "--help") for arg in forwarded_args):
                     _run_script(path)

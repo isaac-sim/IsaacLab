@@ -159,7 +159,7 @@ def test_example_catalog_lists_packaged_examples(capsys):
     assert "newton-dominoes" in output
     assert "mpm-two-way-coupling" in output
     assert "uvx --torch-backend cu130 --from 'isaaclab[isaacsim,rsl-rl]' isaaclab example mpm-g1-coupling" in output
-    assert "uvx --torch-backend cu130 --from 'isaaclab[isaacsim]' isaaclab example camera" in output
+    assert "uvx --torch-backend cu130 --from 'isaaclab[ov]' isaaclab example camera" in output
     assert "teapot-fill" not in output
 
 
@@ -179,31 +179,19 @@ def test_newton_gl_selector_omits_incompatible_programs():
     gl_visualizer = _visualizer("newton")
     kit_visualizer = _visualizer("kit")
     sim = mock.Mock(visualizers=[gl_visualizer, kit_visualizer])
-    imgui = mock.Mock()
-    imgui.collapsing_header.return_value = True
-    imgui.tree_node.return_value = True
-    imgui.selectable.return_value = (False, False)
-    imgui.is_item_hovered.return_value = False
     program_browser = browser.ProgramBrowser({"demo": programs.DEMOS, "example": programs.EXAMPLES})
     program_browser.attach(sim)
     program_browser.attach(sim)
-    callbacks = {call.kwargs["position"]: call.args[0] for call in gl_visualizer.register_ui_callback.call_args_list}
-    callbacks["panel"](imgui)
 
-    labels = {call.args[0] for call in imgui.selectable.call_args_list}
-    assert gl_visualizer.register_ui_callback.call_count == 2
-    assert set(callbacks) == {"panel", "free"}
-    kit_visualizer.register_ui_callback.assert_not_called()
-    assert "Zoo##demo:zoo" in labels
-    assert "Cables##example:cables" in labels
-    assert "G1 Terrain##example:g1-terrain" in labels
-    assert "Newton Dominoes##example:newton-dominoes" in labels
-    assert "Newton Dominoes##demo:newton-dominoes" not in labels
-    assert "H1 Locomotion##demo:h1-locomotion" in labels
-    assert "Pick And Place##demo:pick-and-place" not in labels
-    assert "Ppisp Camera##example:ppisp-camera" not in labels
-    assert "Haply Teleoperation##example:haply-teleoperation" not in labels
-    assert imgui.set_next_item_open.call_count == 2
+    gl_visualizer._configure_program_browser.assert_called_once()
+    kit_visualizer._configure_program_browser.assert_not_called()
+    folders, _, _, _ = gl_visualizer._configure_program_browser.call_args.args
+    demos = dict(folders["Isaac Lab/Demos"])
+    examples = dict(folders["Isaac Lab/Examples"])
+    assert demos["newton-block-and-tackle"] == "demo:newton-block-and-tackle"
+    assert examples["newton-dominoes"] == "example:newton-dominoes"
+    assert "ppisp-camera" not in examples
+    assert "haply-teleoperation" not in examples
 
 
 def test_programs_run_without_warp_backward_kernels(monkeypatch):
@@ -222,10 +210,6 @@ def test_programs_run_without_warp_backward_kernels(monkeypatch):
 def test_newton_gl_selector_switches_programs_after_script_returns(monkeypatch):
     """Repeated selections run in-process after cleanup and keep native windows open."""
     visualizers = [_visualizer("newton") for _ in range(3)]
-    imgui = mock.Mock()
-    imgui.collapsing_header.return_value = True
-    imgui.tree_node.return_value = True
-    imgui.is_item_hovered.return_value = False
     events = []
     launch_args = []
     original_argv = sys.argv
@@ -236,13 +220,14 @@ def test_newton_gl_selector_switches_programs_after_script_returns(monkeypatch):
         launch_args.append(tuple(sys.argv))
         events.append(("run", path.name))
         visualizer = visualizers[index]
-        selected = ("Cables##example:cables", "G1 Terrain##example:g1-terrain", None)[index]
-        imgui.selectable.side_effect = lambda label, _selected: (label == selected, False)
+        selected = ("example:cables", "demo:newton-block-and-tackle", None)[index]
         # Stand in for the program's simulation reset, which fires the launcher's callback.
         for callback in tuple(SimulationContext._reset_callbacks.values()):
             callback(mock.Mock(visualizers=[visualizer]))
-        callbacks = {call.kwargs["position"]: call.args[0] for call in visualizer.register_ui_callback.call_args_list}
-        callbacks["panel"](imgui)
+        _, on_select, _, current = visualizer._configure_program_browser.call_args.args
+        assert current == ("demo:zoo", "example:cables", "demo:newton-block-and-tackle")[index]
+        if selected is not None:
+            on_select(selected)
         events.append(("cleanup", path.name))
         if index == 1:
             raise SystemExit(0)
@@ -256,13 +241,13 @@ def test_newton_gl_selector_switches_programs_after_script_returns(monkeypatch):
         ("cleanup", "zoo.py"),
         ("run", "cables.py"),
         ("cleanup", "cables.py"),
-        ("run", "g1_terrain.py"),
-        ("cleanup", "g1_terrain.py"),
+        ("run", "newton_viewer_block_and_tackle.py"),
+        ("cleanup", "newton_viewer_block_and_tackle.py"),
     ]
     assert launch_args == [
         ("isaaclab demo zoo", "--viz", "newton"),
         ("isaaclab example cables", "--viz", "newton"),
-        ("isaaclab example g1-terrain", "--task", "platforms", "--viz", "newton"),
+        ("isaaclab demo newton-block-and-tackle", "--viz", "newton"),
     ]
     for visualizer in visualizers:
         visualizer.request_close.assert_not_called()
@@ -275,8 +260,6 @@ def test_newton_gl_reset_restarts_current_program_after_cleanup(monkeypatch):
     visualizer = _visualizer("newton")
     other_visualizer = _visualizer("newton")
     kit_visualizer = _visualizer("kit")
-    imgui = mock.Mock()
-    imgui.collapsing_header.return_value = False
     sim = mock.Mock(visualizers=[visualizer, other_visualizer, kit_visualizer])
     events = []
     launch_args = []
@@ -287,9 +270,9 @@ def test_newton_gl_reset_restarts_current_program_after_cleanup(monkeypatch):
         events.append("run")
         for callback in tuple(SimulationContext._reset_callbacks.values()):
             callback(sim)
-        visualizer.is_reset_requested.return_value = len(launch_args) == 1
-        for call in visualizer.register_ui_callback.call_args_list:
-            call.args[0](imgui)
+        if len(launch_args) == 1:
+            _, _, restart, _ = visualizer._configure_program_browser.call_args.args
+            restart()
         events.append("cleanup")
 
     forwarded_args = ["--viz", "newton", "--device", "cuda:1", "--max_steps", "23", "physics=newton_xpbd"]
@@ -299,7 +282,6 @@ def test_newton_gl_reset_restarts_current_program_after_cleanup(monkeypatch):
 
     assert events == ["run", "cleanup", "run", "cleanup"]
     assert launch_args == [("isaaclab demo zoo", *forwarded_args)] * 2
-    sim.consume_reset_request.assert_called_once_with()
     sim.stop.assert_called_once_with()
     visualizer.request_close.assert_not_called()
     other_visualizer.request_close.assert_not_called()
@@ -368,9 +350,10 @@ def test_program_command_rejects_unknown_name(command):
 def test_program_command_reports_missing_optional_dependencies(capsys):
     """A program with missing extras must print its complete uvx installation command."""
     with mock.patch.object(programs, "find_spec", return_value=None), pytest.raises(SystemExit, match="2"):
-        cli.example(["camera"])
+        cli.demo(["pick-and-place"])
 
-    assert "uvx --torch-backend cu130 --from 'isaaclab[isaacsim]' isaaclab example camera" in capsys.readouterr().err
+    command = "uvx --torch-backend cu130 --from 'isaaclab[isaacsim,teleop]' isaaclab demo pick-and-place"
+    assert command in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(("command_name", "args"), [("demo", ["zoo", "--headless"]), ("example", ["cables"])])

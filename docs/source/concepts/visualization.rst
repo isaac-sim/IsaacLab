@@ -147,31 +147,20 @@ For combining visualizers, running headless, and other common use cases, see `Us
 
 .. _newton-viewer-workspace:
 
-Newton viewer workspace preview
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Newton viewer workspace
+~~~~~~~~~~~~~~~~~~~~~~~
 
-Isaac Lab also supports the experimental
-`Newton viewer workspace <https://github.com/newton-physics/newton/pull/4880>`_.
-It opens an Isaac Lab window with dockable viewport, scene tree, inspector, console,
-plots, and a bounded display-history timeline. The regular Newton dependency remains
-the default. To try the workspace at a tested revision, override Newton and its GUI
-binding for the command:
+The Newton visualizer opens a dockable viewport, Scene explorer, inspector, console, and
+display-history timeline. Open a packaged program with:
 
 .. code-block:: bash
 
-   uv run \
-       --with "newton[sim] @ git+https://github.com/eric-heiden/newton.git@b798e43d122cb3aa9c2723ee6b3aa5473b93c3b6" \
-       --with "imgui-bundle==1.92.900" \
-       isaaclab demo newton-block-and-tackle
+   uv run isaaclab demo newton-block-and-tackle --viz newton
 
-Use the same ``--with`` options with other ``isaaclab demo``, ``example``, ``train``,
-and ``play`` commands. Select ``--viz newton`` for task training or playback.
-The packaged demo and example browser remains available in the workspace's Examples tab.
-Selecting a program replaces the simulation in the same viewer window. The window's position,
-size, and workspace layout are retained while the previous scene and solver are released.
-The viewer uses Isaac Lab's green accent colors and CLI robot logo. Startup progress reports
-redraw an Isaac Lab loading splash and elapsed timer in the retained window. Long operations
-can temporarily pause the animation.
+Start a packaged demo or example to browse compatible programs in the viewer's **Examples**
+tab, under **Isaac Lab / Demos** and **Isaac Lab / Examples**. Selecting a program replaces the
+simulation and retains the window, including its size, position, and dock layout.
+Programs that require Kit's viewport or a missing optional dependency are omitted.
 Python imports and compiled Warp kernels stay available across switches. A program's first
 launch can take longer while Newton initializes its solver and compiles new kernels; later
 launches still construct a fresh scene and solver.
@@ -193,7 +182,7 @@ responsive while simulation is paused.
 
 Scrubbing history changes the displayed geometry while retaining the live solver state.
 Resume from the live end of the timeline to continue simulation. History does not rewind
-policy memory, task managers, camera images, or visualization markers. The native state
+policy memory, task managers, or camera images. The native state
 and control inspectors are read-only because direct Newton writes bypass Isaac Lab's
 asset caches and episode lifecycle. Use the OpenGL perspective view to scrub recorded
 geometry. RTX and scene camera views continue to show live camera images.

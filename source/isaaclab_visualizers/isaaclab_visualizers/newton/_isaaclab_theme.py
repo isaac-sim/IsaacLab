@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import weakref
 from functools import wraps
 from typing import TYPE_CHECKING
 
@@ -33,12 +32,9 @@ def install_isaaclab_theme(gui: ViewerGui, *, workspace_enabled: bool = False) -
         workspace_enabled: Whether this Newton version supports the native workspace.
     """
     render_ui = gui._render_ui
-    themed_widgets = None
-    themed_timeline = None
 
     @wraps(render_ui)
     def render() -> None:
-        nonlocal themed_widgets, themed_timeline
         imgui = gui.ui.imgui
         style = imgui.get_style()
         for name, color in (
@@ -69,37 +65,51 @@ def install_isaaclab_theme(gui: ViewerGui, *, workspace_enabled: bool = False) -
                 style.set_color_(getattr(imgui.Col_, name), imgui.ImVec4(*color))
 
         workspace = gui.workspace if workspace_enabled else None
-        if workspace is not None and workspace.widgets is not themed_widgets:
-            themed_widgets = workspace.widgets
-            themed_widgets.accent = _GREEN
-
-            def tab_item(label, *, flags=0, accent=False):
-                if not accent:
-                    return imgui.begin_tab_item(label, flags=flags)
-                imgui.push_style_color(imgui.Col_.tab, imgui.ImVec4(0.20, 0.25, 0.16, 1.0))
-                imgui.push_style_color(imgui.Col_.tab_selected, imgui.ImVec4(*_GREEN_DARK))
-                imgui.push_style_color(imgui.Col_.tab_hovered, imgui.ImVec4(0.29, 0.41, 0.15, 1.0))
-                imgui.push_style_color(imgui.Col_.text, imgui.ImVec4(*_GREEN_LIGHT))
-                try:
-                    return imgui.begin_tab_item(label, flags=flags)
-                finally:
-                    imgui.pop_style_color(4)
-
-            themed_widgets.tab_item = tab_item
-        if workspace is not None and workspace._active_timeline is not None:
-            timeline = workspace._active_timeline
-            if themed_timeline is None or timeline is not themed_timeline():
-                themed_timeline = weakref.ref(timeline)
-                # A new presenter is created when the scene is rebound. Its widgets are local
-                # to each frame. Keep history ownership with the workspace when it is detached.
-                draw_transport = type(timeline)._draw_transport
-
-                @wraps(draw_transport)
-                def transport(ui, viewer, widgets, _draw_transport=draw_transport, _timeline=themed_timeline):
-                    widgets.accent = _GREEN
-                    return _draw_transport(_timeline(), ui, viewer, widgets)
-
-                timeline._draw_transport = transport
+        if workspace is not None:
+            workspace.widgets.accent = _GREEN
         render_ui()
 
     gui._render_ui = render
+
+
+
+class _TimelineDrawList:
+    """Translate Newton's ImGui 1.92.9 draw call for older bindings."""
+
+    def __init__(self, draw_list) -> None:
+        self._draw_list = draw_list
+
+    def __getattr__(self, name):
+        return getattr(self._draw_list, name)
+
+    def add_rect(self, p_min, p_max, col, rounding=0.0, thickness=1.0, flags=0):
+        self._draw_list.add_rect(p_min, p_max, col, rounding=rounding, thickness=thickness, flags=flags)
+
+
+class _TimelineImGui:
+    """Keep the compatibility adapter local to one timeline draw."""
+
+    def __init__(self, imgui) -> None:
+        self._imgui = imgui
+
+    def __getattr__(self, name):
+        return getattr(self._imgui, name)
+
+    def get_window_draw_list(self):
+        return _TimelineDrawList(self._imgui.get_window_draw_list())
+
+
+def bind_timeline_compatibility(workspace) -> None:
+    """Draw Newton's timeline with the ImGui binding also pinned by Isaac Sim."""
+    timeline = workspace._active_timeline
+    if timeline is None or hasattr(timeline, "_isaaclab_draw_gui"):
+        return
+
+    # Newton passes ImDrawList.add_rect's thickness positionally. Dear ImGui
+    # 1.92.8 changed its position. Remove this adapter when Newton uses keywords.
+    draw_gui = type(timeline).draw_gui
+
+    def draw(imgui, viewer, **kwargs):
+        return draw_gui(viewer.gui.workspace._active_timeline, _TimelineImGui(imgui), viewer, **kwargs)
+
+    timeline.draw_gui = timeline._isaaclab_draw_gui = draw

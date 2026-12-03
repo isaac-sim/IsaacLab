@@ -766,8 +766,8 @@ Transformations
 def is_identity_pose(pos: torch.tensor, rot: torch.tensor) -> bool:
     """Checks if input poses are identity transforms.
 
-    The function checks if the input position and orientation are close to zero and
-    identity respectively using L2-norm. It does NOT check the error in the orientation.
+    The function checks whether positions are close to zero and orientations are close to
+    either unit quaternion representing the identity rotation.
 
     Args:
         pos: The cartesian position. Shape is (N, 3).
@@ -781,7 +781,7 @@ def is_identity_pose(pos: torch.tensor, rot: torch.tensor) -> bool:
     rot_identity = torch.zeros_like(rot)
     rot_identity[..., 3] = 1  # w component is 1 for identity quaternion
     # compare input to identity
-    return torch.allclose(pos, pos_identity) and torch.allclose(rot, rot_identity)
+    return torch.allclose(pos, pos_identity) and torch.allclose(quat_unique(rot), rot_identity)
 
 
 @torch.jit.script
@@ -1123,6 +1123,7 @@ def orthogonalize_perspective_depth(depth: torch.Tensor, intrinsics: torch.Tenso
     fy = intrinsics_batch[:, 1, 1].view(-1, 1, 1)
     cx = intrinsics_batch[:, 0, 2].view(-1, 1, 1)
     cy = intrinsics_batch[:, 1, 2].view(-1, 1, 1)
+    skew = intrinsics_batch[:, 0, 1].view(-1, 1, 1)
 
     # Create meshgrid of pixel coordinates
     u_grid = torch.arange(im_width, device=depth.device, dtype=depth.dtype)
@@ -1133,9 +1134,11 @@ def orthogonalize_perspective_depth(depth: torch.Tensor, intrinsics: torch.Tenso
     u_grid = u_grid.unsqueeze(0).expand(perspective_depth_batch.shape[0], -1, -1)
     v_grid = v_grid.unsqueeze(0).expand(perspective_depth_batch.shape[0], -1, -1)
 
-    # Compute the squared terms for efficiency
-    x_term = ((u_grid - cx) / fx) ** 2
-    y_term = ((v_grid - cy) / fy) ** 2
+    # Recover the normalized camera ray from the upper-triangular intrinsics.
+    y = (v_grid - cy) / fy
+    x = (u_grid - cx - skew * y) / fx
+    x_term = x**2
+    y_term = y**2
 
     # Calculate the orthogonal (normal) depth
     orthogonal_depth = perspective_depth_batch / torch.sqrt(1 + x_term + y_term)
@@ -1375,7 +1378,7 @@ def sample_triangle(lower: float, upper: float, size: int | tuple[int, ...], dev
     if isinstance(size, int):
         size = (size,)
     # create random tensor in the range [-1, 1]
-    r = 2 * torch.rand(*size, device=device) - 1
+    r = 2 * torch.rand(size, device=device) - 1
     # convert to a symmetric triangular distribution in [-1, 1] with the inverse CDF
     r = torch.where(r < 0.0, torch.sqrt(1.0 + r) - 1.0, 1.0 - torch.sqrt(1.0 - r))
     # rescale back to [0, 1]
@@ -1402,7 +1405,7 @@ def sample_uniform(
     if isinstance(size, int):
         size = (size,)
     # return tensor
-    return torch.rand(*size, device=device) * (upper - lower) + lower
+    return torch.rand(size, device=device) * (upper - lower) + lower
 
 
 def sample_uniform_from_ranges(

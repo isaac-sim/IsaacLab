@@ -231,6 +231,7 @@ def test_newton_visualizer_set_camera_view_before_and_after_viewer_creation():
 
     viewer = object.__new__(NewtonViewerGL)
     viewer.camera = Camera(width=64, height=64, up_axis="Z")
+    viewer._camera_revision = 0
     visualizer._viewer = viewer
     visualizer.set_camera_view((2, 3, 4), (1, 1, 2))
     assert (viewer.camera.pos.x, viewer.camera.pos.y, viewer.camera.pos.z) == (2.0, 3.0, 4.0)
@@ -346,8 +347,9 @@ def test_newton_viewer_camera_speed_setter_validates(monkeypatch):
 
 
 def test_newton_viewer_camera_keys_ignore_mouse_capture(monkeypatch):
+    """Mouse capture permits camera movement; text entry blocks it."""
     from newton._src.viewer.camera import Camera
-    from newton._src.viewer.viewer_gl import ViewerGui
+    from newton._src.viewer.gui.viewer_gui import ViewerGui
     from newton.viewer import ViewerGL
     from pyglet.window import key
 
@@ -357,6 +359,7 @@ def test_newton_viewer_camera_keys_ignore_mouse_capture(monkeypatch):
     viewer.camera = Camera(width=64, height=64, up_axis="Z")
     viewer._camera_speed = 1.0
     viewer._paused = False
+    viewer._rendering_paused = False
     viewer.renderer = SimpleNamespace(
         window=SimpleNamespace(context=object()), is_key_down=lambda symbol: symbol == key.W, set_title=Mock()
     )
@@ -367,8 +370,8 @@ def test_newton_viewer_camera_keys_ignore_mouse_capture(monkeypatch):
         is_capturing=lambda: True,
         imgui=SimpleNamespace(
             get_current_context=lambda: object(),
-            is_popup_open=lambda *_args: False,
-            PopupFlags_=SimpleNamespace(any_popup=0),
+            is_popup_open=lambda *_: False,
+            PopupFlags_=SimpleNamespace(any_popup=1),
             internal=SimpleNamespace(get_active_id=lambda: 0),
         ),
         io=SimpleNamespace(
@@ -379,6 +382,7 @@ def test_newton_viewer_camera_keys_ignore_mouse_capture(monkeypatch):
     gui._ui_callbacks = {"side": []}
     gui._cam_vel = np.zeros(3, dtype=np.float32)
     gui._cam_damp_tau = 0.01
+    gui._loading_splash_active = False
     fake_implot = SimpleNamespace(create_context=lambda: object(), set_imgui_context=lambda context: None)
     monkeypatch.setitem(sys.modules, "imgui_bundle", SimpleNamespace(implot=fake_implot))
     viewer.gui = gui
@@ -576,6 +580,7 @@ class _Viewer:
     def __init__(self):
         self.device = "cpu"
         self.show_contacts = False
+        self.show_lidar_hits = False
         self.paused = False
         self._workspace_enabled = False
         self.logged_state = None
@@ -809,114 +814,6 @@ def test_newton_visualizer_logs_native_contacts_when_available(monkeypatch):
 
     assert viewer.logged_state is state
     assert viewer.logged_contacts == (contacts, state)
-
-
-def test_newton_workspace_replay_preserves_physics_state_and_transport(monkeypatch):
-    """Workspace playback changes the displayed frame while physics and reset ownership stay in Isaac Lab."""
-    pytest.importorskip("newton._src.viewer.gui.workspace")
-    import newton
-
-    builder = newton.ModelBuilder()
-    builder.add_body()
-    model = builder.finalize(device="cpu")
-    state = model.state()
-    viewer = object.__new__(NewtonViewerGL)
-    viewer._workspace_enabled = True
-    viewer._paused = viewer._rendering_paused = viewer._step_requested = viewer._reset_requested = False
-    viewer.model = model
-    viewer.show_contacts = False
-    viewer.renderer = SimpleNamespace()
-    viewer.gui = SimpleNamespace(
-        _viewer=viewer,
-        workspace=None,
-        console_capture=None,
-        stop_following_selection=lambda: None,
-        ui=SimpleNamespace(section_errors={}),
-    )
-    displayed = []
-    point_batches = {}
-    viewer.device = model.device
-    viewer.log_points = lambda name, points, **kwargs: point_batches.__setitem__(name, points)
-    monkeypatch.setattr(
-        "isaaclab_visualizers.newton.newton_visualizer.collect_lidar_hits",
-        lambda *_: [("scan", np.array([[0, 0, 1]], dtype=np.float32))],
-    )
-    viewer.begin_frame = lambda _time: None
-    viewer.end_frame = lambda: None
-    viewer.is_running = lambda: True
-    viewer.log_state = lambda display: displayed.append(display.body_q.numpy().copy())
-    viewer.log_contacts = lambda *args: None
-    viewer.log_arrows = lambda *args: None
-    cfg = VisualizerCfg(enable_markers=False, backend=NewtonGLBackendCfg(record_history=False))
-    visualizer = _make_newton_visualizer(viewer, state=state, cfg=cfg)
-    visualizer.backend.model = model
-    visualizer.backend.control = model.control()
-    physics_steps = 1
-    visualizer._sim.get_physics_step_count = lambda: physics_steps
-    visualizer._sim.get_physics_dt = lambda: 0.1
-
-    state.body_q.assign(np.array([[1, 0, 0, 0, 0, 0, 1]], dtype=np.float32))
-    visualizer.step(0.1)
-    assert point_batches["lidar/scan"] is not None
-    history = viewer.gui.workspace.history
-    assert not history.recording
-    assert not history.frames  # Opting out must avoid even the initial GPU-to-host snapshot.
-    history.set_recording(True)
-    visualizer.step(0.0)
-    physics_steps = 2
-    state.body_q.assign(np.array([[2, 0, 0, 0, 0, 0, 1]], dtype=np.float32))
-    visualizer.step(0.1)
-    live_array = state.body_q
-    history = viewer.gui.workspace.history
-    viewer._paused = True
-    history.select(0)
-
-    visualizer._render_frame()
-
-    assert displayed[-1][0, 0] == 1
-    assert point_batches["lidar/scan"] is None
-    assert visualizer.backend.state_0 is state
-    assert state.body_q is live_array
-    assert state.body_q.numpy()[0, 0] == 2
-    assert visualizer.is_training_paused()
-    assert not visualizer.is_rendering_paused()
-    assert not viewer.gui.workspace.apply_edit(state, "body_q", 0, [[9, 0, 0, 0, 0, 0, 1]])
-    assert state.body_q.numpy()[0, 0] == 2
-
-    viewer._step_requested = True
-    assert not visualizer.consume_step_request()  # Historical stepping advances playback only.
-    assert not history.replaying
-    viewer._step_requested = True
-    assert visualizer.consume_step_request()
-    assert not visualizer.consume_step_request()
-    visualizer._render_frame()
-    assert displayed[-1][0, 0] == 2
-    assert point_batches["lidar/scan"] is not None
-
-    # A paused physics step redraws with dt=0; history still follows actual physics progress.
-    physics_steps = 3
-    state.body_q.assign(np.array([[3, 0, 0, 0, 0, 0, 1]], dtype=np.float32))
-    visualizer.step(0.0)
-    assert len(history.frames) == 3
-    assert history.frames[-1].time == pytest.approx(0.3)
-    assert history.frames[-1].state["body_q"][0, 0] == 3
-    visualizer.step(0.0)
-    assert len(history.frames) == 3
-
-    viewer._request_reset()
-    assert visualizer.is_reset_requested()
-    assert visualizer.consume_reset_request()
-    assert not visualizer.consume_reset_request()
-    assert viewer.gui.workspace.history is None
-    visualizer._render_frame()
-    assert len(viewer.gui.workspace.history.frames) == 1
-    viewer.gui.workspace.history.set_recording(False)
-    visualizer.reset(soft=True)
-    assert viewer.gui.workspace.history is None
-    assert visualizer.backend.state_0 is state
-    visualizer._render_frame()
-    assert not viewer.gui.workspace.history.recording
-    assert not viewer.gui.workspace.history.frames
 
 
 def test_newton_visualizer_logs_staged_mesh_inside_frame(monkeypatch):
