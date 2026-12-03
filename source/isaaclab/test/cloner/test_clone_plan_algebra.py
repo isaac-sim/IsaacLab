@@ -483,3 +483,15 @@ def test_inclusion_matching_rejects_invalid_definitions(invalid):
         message = "nonempty group"
     with pytest.raises(ValueError, match=message):
         make_valid_clone_combinations(["part", "tool"], candidates, [inclusion])
+
+
+def test_root_worlds_resolve_environment_root_expressions():
+    """Environment-root expressions name their worlds; others are no roots; unknown worlds raise."""
+    plan = make_clone_plan((AssetBaseCfg(prim_path="/World/envs/env_.*/Box"),), ((0,),), 4)
+    np.testing.assert_array_equal(cloner.path.get_root_worlds(plan, "/World/envs/env_.*"), [0, 1, 2, 3])
+    np.testing.assert_array_equal(cloner.path.get_root_worlds(plan, "/World/envs/env_[^/]+"), [0, 1, 2, 3])
+    np.testing.assert_array_equal(cloner.path.get_root_worlds(plan, "/World/envs/env_[13]"), [1, 3])
+    assert cloner.path.get_root_worlds(plan, "/World/envs/env_.*/Box") is None
+    assert cloner.path.get_root_worlds(plan, "/World/ground") is None
+    with pytest.raises(ValueError, match="names environment '99', but the scene clones environments 0 to 3"):
+        cloner.path.get_root_worlds(plan, "/World/envs/env_99")

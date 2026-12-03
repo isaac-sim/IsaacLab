@@ -15,22 +15,20 @@ from isaaclab.sensors.ray_caster.base_multi_mesh_ray_caster_camera import BaseMu
 from isaaclab.sensors.ray_caster.base_ray_caster import BaseRayCaster
 from isaaclab.sensors.ray_caster.base_ray_caster_camera import BaseRayCasterCamera
 
-from .newton_raycast_sensor import _NewtonRayCasterPoseMixin
 
-
-class LegacyRayCaster(_NewtonRayCasterPoseMixin, BaseRayCaster):
+class LegacyRayCaster(BaseRayCaster):
     """Legacy Newton ray caster that queries one configured Warp mesh."""
 
 
-class LegacyRayCasterCamera(_NewtonRayCasterPoseMixin, BaseRayCasterCamera):
+class LegacyRayCasterCamera(BaseRayCasterCamera):
     """Legacy Newton ray-caster camera backed by configured Warp meshes."""
 
 
-class LegacyMultiMeshRayCaster(_NewtonRayCasterPoseMixin, BaseMultiMeshRayCaster):
+class LegacyMultiMeshRayCaster(BaseMultiMeshRayCaster):
     """Legacy Newton ray caster for configured static and dynamic Warp meshes."""
 
 
-class LegacyMultiMeshRayCasterCamera(_NewtonRayCasterPoseMixin, BaseMultiMeshRayCasterCamera):
+class LegacyMultiMeshRayCasterCamera(BaseMultiMeshRayCasterCamera):
     """Legacy Newton ray-caster camera for configured Warp meshes."""
 
 

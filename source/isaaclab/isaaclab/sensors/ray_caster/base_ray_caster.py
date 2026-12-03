@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
 import torch
@@ -152,9 +152,7 @@ class BaseRayCaster(SensorBase):
         super()._initialize_impl()
         self._scene_data_provider = self._sim.get_scene_data_provider()
         self._initialize_pose_tracking()
-        if not hasattr(self, "_view_count"):
-            view: Any = self._view
-            self._view_count = view.count
+        self._view_count = self._view.count
         if self._view_count != self._num_envs:
             raise RuntimeError(
                 f"{type(self).__name__} at '{self.cfg.prim_path}' found {self._view_count} instances in"
@@ -173,15 +171,17 @@ class BaseRayCaster(SensorBase):
         self._invalidate_buffers(self._ALL_ENV_MASK)
 
     def _initialize_pose_tracking(self) -> None:
-        """Initialize backend-specific sensor pose tracking.
-
-        Backend subclasses must set ``_view_count`` and provide transforms
-        through either ``_view.get_world_poses(indices=None)`` or an override of
-        :meth:`_get_view_transforms_wp`. They must also set ``_offset_pos_wp``
-        and ``_offset_quat_wp`` to the sensor-frame offset relative to the
-        tracked backend body/site.
-        """
-        raise NotImplementedError(f"{self.__class__.__name__} must initialize backend pose tracking.")
+        """Resolve the configured mount through the backend frame view."""
+        try:
+            self._view = sim_utils.FrameView(self.cfg.prim_path, device=self._device)
+        except (RuntimeError, ValueError) as error:
+            raise RuntimeError(
+                f"{type(self).__name__} could not resolve its mount '{self.cfg.prim_path}': {error}"
+                " Ray casters spawn no prim and require an existing mount frame: set prim_path to that frame"
+                " (a rigid body, a static prim or the environment root) and place the sensor with offset."
+            ) from error
+        self._offset_pos_wp = wp.zeros(self._view.count, dtype=wp.vec3f, device=self._device)
+        self._offset_quat_wp = wp.full(self._view.count, wp.quatf(0.0, 0.0, 0.0, 1.0), device=self._device)
 
     def _initialize_warp_meshes(self):
         # check number of mesh prims provided
@@ -273,11 +273,7 @@ class BaseRayCaster(SensorBase):
             ``(tx, ty, tz, qx, qy, qz, qw)`` per element, matching the quaternion
             convention returned by the backend pose tracker.
         """
-        pos_w, quat_w = self._view.get_world_poses()
-        pos_torch = pos_w.torch.reshape(-1, 3)
-        quat_torch = quat_w.torch.reshape(-1, 4)
-        poses = torch.cat([pos_torch, quat_torch], dim=-1).contiguous()
-        return wp.from_torch(poses).view(wp.transformf)
+        return self._view.get_world_transforms().warp
 
     def _update_ray_infos(self, env_mask: wp.array):
         """Updates sensor poses and ray world-frame buffers via a single warp kernel."""
