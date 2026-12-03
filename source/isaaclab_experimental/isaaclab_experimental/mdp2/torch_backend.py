@@ -425,6 +425,7 @@ def _repeat(state: MDPState, tree: TaskTree, node, complete: torch.Tensor, lengt
     field = functools.partial(_progress, state, tree, node.path)
     active, done, spent = field("active"), field("done"), field("spent")
     counted = active & complete & ~spent
+    field("occurred").copy_(counted)
     spent.logical_or_(counted)
     field("count").add_(counted.int())
     first = counted & ~done

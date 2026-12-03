@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any
 
 import numpy as np
 import warp as wp
@@ -19,6 +18,7 @@ from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 import isaaclab.sim as sim_utils
 from isaaclab import cloner
 from isaaclab.physics import PhysicsEvent
+from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sim.views.base_frame_view import BaseFrameView
 from isaaclab.sim.views.usd_frame_view import UsdFrameView
 from isaaclab.sim.views.xform_space_writer import FrameViewLocalSpaceWriter, FrameViewWorldSpaceWriter
@@ -325,7 +325,12 @@ class OvPhysxFrameView(BaseFrameView):
                             matches.append((group, index, matched))
         self._source_sites = []
         self._prims: list[Usd.Prim] = []
-        if matches:
+        root_worlds = cloner.path.get_root_worlds(plan, prim_path) if plan is not None else None
+        if root_worlds is not None:
+            source = sim_utils.find_first_matching_prim(plan.env_template.format("[^/]+"), stage=stage)
+            self._prims = [source]
+            self._source_sites = [(str(source.GetPath()), plan.env_template, source, root_worlds)]
+        elif matches:
             suffix = min((matched.suffix for _, _, matched in matches), key=len)
             for group, index, matched in matches:
                 if matched.suffix != suffix:
@@ -353,9 +358,10 @@ class OvPhysxFrameView(BaseFrameView):
 
         # Try synchronous init; defer to PHYSICS_READY if the PhysX instance is not yet alive.
         self._backend_manager = sim.backend_manager
+        self._scene_data_provider = sim.get_scene_data_provider()
         physx = self._backend_manager.get_physx_instance()
         if physx is not None:
-            self._initialize_impl(physx)
+            self._initialize_impl()
         else:
             self._backend_manager.register_callback(
                 self._on_physics_ready,
@@ -364,26 +370,15 @@ class OvPhysxFrameView(BaseFrameView):
             )
 
     def _on_physics_ready(self, _event) -> None:
-        """Replace any prior root view when the OVPhysX ``PhysX`` instance becomes ready."""
-        physx = self._backend_manager.get_physx_instance()
-        if physx is None:
-            raise RuntimeError("OvPhysxFrameView: PHYSICS_READY fired but OvPhysxManager has no PhysX instance.")
-        previous_root_view = getattr(self, "_root_view", None)
-        if previous_root_view is not None:
-            previous_root_view.close()
-            self._root_view = None
-            self._pose_binding = None
-        self._initialize_impl(physx)
+        """Resolve frames when the OVPhysX instance becomes ready."""
+        self._initialize_impl()
 
-    def _initialize_impl(self, physx: Any) -> None:
-        """Resolve prims to rigid-body ancestors and create a RIGID_BODY_POSE tensor binding.
+    def _initialize_impl(self) -> None:
+        """Resolve prims to rigid-body ancestors in the shared scene-data publication.
 
         Site discovery reads authored sources and expands their declared destinations.
-        Native bindings provide the row mapping for those bodies, independent of USD copies.
+        The publication provides the row mapping for those bodies, independent of USD copies.
         """
-        from isaaclab_ov import tensor_types as TT  # noqa: PLC0415
-        from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView  # noqa: PLC0415
-
         xform_cache = UsdGeom.XformCache(Usd.TimeCode.Default())
         identity_xform7 = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 
@@ -452,20 +447,14 @@ class OvPhysxFrameView(BaseFrameView):
             parent_site_local,
         ) = map(list, zip(*sites, strict=True))
 
-        # Bind the declared destinations; native row order is independent of USD discovery order.
+        # Resolve sites against the shared scene-data publication once, in destination order.
         body_paths = list(dict.fromkeys(path for path in (*per_prim_ancestor, *parent_ancestor) if path is not None))
-        if body_paths:
-            self._root_view = OvPhysxView(physx, prim_paths=body_paths, device=self._device)
-            self._pose_binding = self._root_view.binding_for(TT.RIGID_BODY_POSE)
-            self._pose_buf = wp.zeros(self._pose_binding.shape, dtype=wp.float32, device=self._device)
-            binding_paths = list(self._pose_binding.prim_paths)
-        else:
-            self._root_view = self._pose_binding = None
-            self._pose_buf = wp.zeros((1, 7), dtype=wp.float32, device=self._device)
-            binding_paths = []
-
-        # Map each site's body and parent to native binding rows.
-        path_to_row = {p: i for i, p in enumerate(binding_paths)}
+        self._body_count = len(body_paths)
+        self._body_mapping = self._scene_data_provider.create_mapping(body_paths) if body_paths else None
+        self._body_transforms = SceneDataFormat.Transform()
+        # Reads bind the shared publication; a view of static frames only reads none and keeps this empty array.
+        self._body_transforms.transforms = wp.empty(0, dtype=wp.transformf, device=self._device)
+        path_to_row = {path: i for i, path in enumerate(body_paths)}
         site_bodies = [path_to_row[ap] if ap is not None else WORLD_BODY_INDEX for ap in per_prim_ancestor]
         parent_bodies = [path_to_row[pap] if pap is not None else WORLD_BODY_INDEX for pap in parent_ancestor]
 
@@ -479,8 +468,7 @@ class OvPhysxFrameView(BaseFrameView):
         )
 
         count = len(per_prim_ancestor)
-        self._pos_buf = wp.zeros(count, dtype=wp.vec3f, device=device)
-        self._quat_buf = wp.zeros(count, dtype=wp.vec4f, device=device)
+        self._pos_buf, self._quat_buf = self._allocate_world_pose_buffers(count, device)
         self._local_pos_buf = wp.zeros(count, dtype=wp.vec3f, device=device)
         self._local_quat_buf = wp.zeros(count, dtype=wp.vec4f, device=device)
         self._pos_ta = ProxyArray(self._pos_buf)
@@ -565,22 +553,12 @@ class OvPhysxFrameView(BaseFrameView):
             )
 
     def _current_body_q(self) -> wp.array:
-        """Refresh and return the body-pose array sourced from the OVPhysX tensor binding.
-
-        Reads ``RIGID_BODY_POSE`` data into ``self._pose_buf`` and returns a
-        ``wp.transformf`` view. When no rigid-body ancestors were resolved at
-        init time (every prim was world-attached), the binding is ``None`` and
-        the returned view is a single-element placeholder buffer -- kernels
-        access it only via the world-attached (``site_body[i] == -1``) branch.
-
-        Returns:
-            ``wp.array(dtype=wp.transformf)`` -- a view over the binding-pose
-            buffer ``[num_bodies]``.
-        """
-        if self._pose_binding is not None:
-            self._backend_manager.update_kinematics()
-            self._root_view.read_into("rigid_body_pose", self._pose_buf)
-        return self._pose_buf.view(wp.transformf)
+        """Read body poses from the shared scene-data publication."""
+        if self._body_count:
+            self._scene_data_provider.get_transforms(
+                self._body_transforms, mapping=self._body_mapping, count=self._body_count
+            )
+        return self._body_transforms.transforms
 
     # ------------------------------------------------------------------
     # World / local pose APIs (Tasks 5 & 6)

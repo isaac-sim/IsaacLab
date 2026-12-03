@@ -613,10 +613,12 @@ def test_env_runs_the_tasks_of_a_sequence_in_turn_and_logs_their_progress():
 
 def test_progress_is_logged_over_the_episodes_that_ran():
     """Under an episode budget of one episode, the progress of each task is logged over that episode, not over every
-    world, most of which finished none."""
+    world, most of which finished none. A tracked task that is never done leaves the task's progress alone. Events are
+    recorded only on request."""
     cfg = cartpole_cfg()
     cfg.task.terminations["cart_out_of_bounds"] = None
-    cfg.task = mdp2.compose(cfg.task, mdp2.sequence(warm=stage(3), hold=stage(6)))
+    late = replace(stage(10**6), tracked=True)
+    cfg.task = mdp2.compose(cfg.task, steps=mdp2.sequence(warm=stage(3), hold=stage(6)), late=late)
     cfg.episode_budget = 1
     env = MDP2RLEnv(cfg)
     try:
@@ -627,7 +629,56 @@ def test_progress_is_logged_over_the_episodes_that_ran():
                 break
         assert env.episodes_completed == 1
         log = extras["log"]
-        assert log["Progress/warm"] == 1.0 and log["Progress/hold"] == 1.0 and log["Progress/task"] == 1.0
+        assert log["Progress/steps.warm"] == 1.0 and log["Progress/steps.hold"] == 1.0
+        assert log["Progress/task"] == 1.0 and log["Progress/late"] == 0.0
+        records = env.episode_records()
+        assert records["progress/late"].item() == -1 and records["progress/score"].item() == 1.0
+        with pytest.raises(RuntimeError, match="record_episode_events"):
+            env.episode_events()
+    finally:
+        env.close()
+
+
+def test_repeating_tasks_record_each_time_they_were_done():
+    """Under an episode budget that runs a second episode in one world, a repeating task records a row per time it was
+    done, on the first and the last step of an episode too, joined to its episode's record: as many as its count, the
+    first at its done step. A repeating subtask of a repeating task records the time it was done in the step its
+    parent restarts, which clears its count. Worlds whose budget ran out keep stepping but record none."""
+    cfg = cartpole_cfg()
+    cfg.task.terminations["cart_out_of_bounds"] = None
+    every = mdp2.Term(torch=lambda episode_length, *, step: (episode_length % 59 == step).float())
+
+    def on(step: int, **flags) -> mdp2.TaskCfg:
+        """Done on the steps of an episode that are ``step`` modulo 59: of its 60 steps, the first and last for 1."""
+        at = mdp2.Quantity(every, inputs={"episode_length": mdp2.episode_length}, params={"step": step})
+        return mdp2.TaskCfg(quantities={"at": at}, done=mdp2.quantities.at, **flags)
+
+    # The cycle is done on step 1 and restarts on step 2, when its event is done.
+    cycle = mdp2.compose(goal=on(1), event=on(2, repeat=True, tracked=True))
+    cfg.task = mdp2.compose(
+        cfg.task, ticks=on(1, repeat=True, tracked=True), cycle=replace(cycle, repeat=True, tracked=True)
+    )
+    cfg.episode_budget = NUM_ENVS + 1
+    cfg.record_episode_events = True
+    env = MDP2RLEnv(cfg)
+    try:
+        env.reset()
+        for _ in range(3 * env.max_episode_length):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+            if env.episodes_completed == cfg.episode_budget:
+                break
+        records, events = env.episode_records(), env.episode_events()
+        assert len(records["world"]) == cfg.episode_budget
+        episodes = [(int(w), int(e)) for w, e in zip(records["world"], records["episode"])]
+        assert (0, 1) in episodes
+        for path, expected in (("ticks", [1, env.max_episode_length]), ("cycle.event", [2])):
+            rows = list(zip(events[path]["world"].tolist(), events[path]["episode"].tolist()))
+            steps = events[path]["step"].tolist()
+            assert set(rows) == set(episodes)
+            for k, episode in enumerate(episodes):
+                assert [s for row, s in zip(rows, steps) if row == episode] == expected
+                if path == "ticks":
+                    assert records["progress/ticks/count"][k] == 2 and records["progress/ticks"][k] == 1
     finally:
         env.close()
 
