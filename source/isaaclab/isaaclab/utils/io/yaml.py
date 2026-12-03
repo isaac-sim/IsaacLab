@@ -25,7 +25,7 @@ _Dumper.add_multi_representer(
 
 
 def load_yaml(filename: str) -> dict:
-    """Loads an input YAML file.
+    """Loads a UTF-8 or BOM-marked UTF-16 YAML file, independently of the system encoding.
 
     Args:
         filename: The path to the YAML file.
@@ -38,13 +38,13 @@ def load_yaml(filename: str) -> dict:
     """
     if not os.path.exists(filename):
         raise FileNotFoundError(f"File not found: {filename}")
-    with open(filename) as f:
+    with open(filename, "rb") as f:
         data = yaml.full_load(f)
     return data
 
 
 def dump_yaml(filename: str, data: dict | object, sort_keys: bool = False):
-    """Saves data into a YAML file safely.
+    """Saves data into a UTF-8 encoded YAML file safely.
 
     Note:
         The function creates any missing directory along the file's path. Tensors are written as their shape and
@@ -66,5 +66,5 @@ def dump_yaml(filename: str, data: dict | object, sort_keys: bool = False):
     if not isinstance(data, dict):
         data = to_dict(data)
     # save data
-    with open(filename, "w") as f:
+    with open(filename, "w", encoding="utf-8") as f:
         yaml.dump(data, f, Dumper=_Dumper, default_flow_style=False, sort_keys=sort_keys)
