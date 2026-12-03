@@ -43,8 +43,8 @@ def split_flat_pose_to_pos_quat(
 @wp.kernel
 def unpack_contact_buffer_data(
     contact_positions: wp.array(dtype=wp.vec3f),
-    contact_counts: wp.array2d(dtype=wp.uint32),
-    contact_starts: wp.array2d(dtype=wp.uint32),
+    contact_counts: wp.array2d(dtype=wp.int32),
+    contact_starts: wp.array2d(dtype=wp.int32),
     mask: wp.array(dtype=wp.bool),
     num_envs: wp.int32,
     contact_pos_w: wp.array3d(dtype=wp.vec3f),
@@ -244,7 +244,7 @@ def update_net_forces_ovphysx_kernel(
 
     Launch with dim=(num_envs, num_sensors).
 
-    The OVPhysX :class:`ContactBinding` returns sensors in **pattern-major**
+    The OVPhysX contact query selects sensors in **pattern-major**
     order: the flat buffer index for ``(env, sensor)`` is
     ``sensor * num_envs + env``, not the PhysX env-major
     ``env * num_sensors + sensor``.  We pass ``num_envs`` so the kernel can

@@ -155,14 +155,21 @@ def test_data_before_init_is_none():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("device", ["cuda:0", "cpu"])
-def test_initialization_and_shapes(sim, device):
-    """Sensor initializes on sim reset and exposes correctly-shaped buffers."""
-    scene = InteractiveScene(_SingleJointSceneCfg(num_envs=2))
-    sim.reset()
+@pytest.mark.parametrize("device,shared", [("cuda:0", True), ("cpu", False)])
+def test_initialization_and_shapes(sim, device, shared):
+    """Shared and owned stages expose correctly shaped wrench buffers after reset."""
+    from isaaclab_ov.cloner import OvPhysxReplicateContext, OvstageReplicateContext
+    from isaaclab_ov.stage import OvstageBackendCfg
 
+    cfg = _SingleJointSceneCfg(num_envs=2)
+    if shared:
+        sim.get_or_create_backend(OvstageBackendCfg(populate_physics=True, defer_render_copies=True))
+        cfg.robot.cloning_contexts = (OvPhysxReplicateContext, OvstageReplicateContext)
+    scene = InteractiveScene(cfg)
     robot: Articulation = scene["robot"]
     sensor: JointWrenchSensor = scene["wrench"]
+    sim.reset()
+    assert sensor.is_initialized
     sim.step()
     scene.update(sim.get_physics_dt())
 

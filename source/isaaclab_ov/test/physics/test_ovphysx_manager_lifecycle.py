@@ -764,13 +764,18 @@ def test_shared_stage_rejects_joint_only_native_recipe():
 
 @pytest.mark.kitless
 @pytest.mark.integration
-@pytest.mark.skipif(not _CPU_DEVICES, reason="Requires a selected CPU test device")
-@pytest.mark.parametrize("shared", [False, True])
-def test_binding_readiness_preserves_priorities_across_resets(monkeypatch, shared):
-    """Binding callbacks preserve priority and initialize late consumers without replaying construction."""
+@pytest.mark.parametrize(
+    "device,shared",
+    [(device, shared) for device in _CPU_DEVICES for shared in (False, True)]
+    + [(device, True) for device in _CUDA_DEVICES],
+)
+def test_physics_readiness_preserves_priorities_and_stage_writes_across_resets(monkeypatch, device, shared):
+    """Readiness priorities and native buffer access are independent of stage ownership."""
+    import warp as wp
     from isaaclab_ov.assets import RigidObject
     from isaaclab_ov.physics import OvPhysxCfg
     from isaaclab_ov.stage import OvstageBackendCfg
+    from ovphysx.types import TensorType
 
     import isaaclab.sim as sim_utils
     from isaaclab.assets import RigidObjectCfg
@@ -779,7 +784,7 @@ def test_binding_readiness_preserves_priorities_across_resets(monkeypatch, share
 
     # A flag without a shared renderer must not change headless callback ordering.
     monkeypatch.setenv("ISAAC_LAB_SHARE_OVSTAGE", "1")
-    cfg = SimulationCfg(physics=OvPhysxCfg(), device=_CPU_DEVICES[0], gravity=(0.0, 0.0, 0.0))
+    cfg = SimulationCfg(physics=OvPhysxCfg(), device=device, gravity=(0.0, 0.0, 0.0))
     with build_simulation_context(sim_cfg=cfg) as sim:
         consumers = [
             RigidObject(
@@ -795,10 +800,27 @@ def test_binding_readiness_preserves_priorities_across_resets(monkeypatch, share
         ]
         events = []
         manager = sim.backend_manager
+
+        def runtime_ready(_):
+            events.append(("ready_first", tuple(asset.is_initialized for asset in consumers)))
+            # Native buffers are queryable independently of wrapper initialization order.
+            with manager.get_physx_instance().create_tensor_binding(
+                prim_paths=["/World/Cube"], tensor_type=TensorType.RIGID_BODY_POSE
+            ) as binding:
+                assert binding.count == 1
+                poses = wp.zeros(tuple(binding.shape), dtype=wp.float32, device=cfg.device)
+                binding.read(poses)
+                assert wp.to_torch(poses).isfinite().all()
+            if shared:
+                assert not manager.backend.scene.render_copies_pending
+            # A public callback may author a control ordinal immediately. Deferred render
+            # copies must already be sealed, including after a forced runtime rebuild.
+            manager.set_gravity((0.0, 0.0, -3.72))
+            assert manager.get_gravity() == pytest.approx((0.0, 0.0, -3.72))
+
+        manager.register_callback(runtime_ready, PhysicsEvent.PHYSICS_READY, order=-1000)
         for name, event, order in [
             ("model_init", PhysicsEvent.MODEL_INIT, -100),
-            ("ready_first", PhysicsEvent.PHYSICS_READY, 0),
-            ("bindings", manager.binding_init_event, 11),
             ("ready_last", PhysicsEvent.PHYSICS_READY, 20),
         ]:
             manager.register_callback(
@@ -810,13 +832,13 @@ def test_binding_readiness_preserves_priorities_across_resets(monkeypatch, share
         if shared:
             sim.get_or_create_backend(OvstageBackendCfg(populate_physics=True, defer_render_copies=True))
         sim.reset()
-        assert events == [("model_init", (False,))] + (
-            [("bindings", (True,)), ("ready_first", (True,)), ("ready_last", (True,))]
-            if shared
-            else [("ready_first", (False,)), ("bindings", (True,)), ("ready_last", (True,))]
-        )
+        assert events == [
+            ("model_init", (False,)),
+            ("ready_first", (False,)),
+            ("ready_last", (True,)),
+        ]
 
-        # An isolated rendering stage must not change physics ownership or readiness ordering.
+        # Adding an isolated render stage cannot change physics ownership or readiness order.
         sim.get_or_create_backend(OvstageBackendCfg(scene_key=1))
         consumers.append(RigidObject(RigidObjectCfg(prim_path="/World/Cube", spawn=None)))
         for rebuild in (False, True):
@@ -825,15 +847,10 @@ def test_binding_readiness_preserves_priorities_across_resets(monkeypatch, share
                 manager._warmup_done = False
             sim.reset()
             construction = [("model_init", (False, False))] if rebuild else []
-            assert events == construction + (
-                [("bindings", (True, True)), ("ready_first", (True, True)), ("ready_last", (True, True))]
-                if shared
-                else [
-                    ("ready_first", (not rebuild, False)),
-                    ("bindings", (True, True)),
-                    ("ready_last", (True, True)),
-                ]
-            )
+            assert events == construction + [
+                ("ready_first", (not rebuild, False)),
+                ("ready_last", (True, True)),
+            ]
         events.clear()
         sim.reset(soft=True)
         assert events == []
