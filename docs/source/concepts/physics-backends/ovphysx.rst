@@ -347,9 +347,9 @@ Record OVD during a running simulation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Set ``OvPhysxCfg(ovd_recording_capable=True)`` before the first native PhysX
-instance is created. The default is ``False``. Enabling capability provisions
-recording resources and can affect simulation performance while output is
-inactive. An explicit start selects the destination and begins recording. See
+instance is created. By default, Isaac Lab inherits the SDK setting, which is off
+in a fresh process. Enabling capability provisions recording resources and can
+affect simulation performance while output is inactive. An explicit start selects the destination and begins recording. See
 the `OVPhysX recording guide <https://nvidia-omniverse.github.io/PhysX/ovphysx/0.8.0/tutorials/omnipvd_recording.html>`_
 for the runtime's recording and performance details.
 
@@ -407,12 +407,10 @@ close ends its capture without restarting it. Stop explicitly before teardown
 to receive recording errors, and reacquire the native handle in a new context.
 
 The capability setting is shared process-wide and the native value persists
-after the context closes. A default Isaac Lab context resets an unfrozen
-``True`` to ``False``, including a value set directly through the SDK, retained
-from an earlier job, or inherited from host settings. A default context raises
-if an existing capable runtime has frozen the value. Match that runtime's
-capability, complete native shutdown by closing all owners, or run the new
-context in a fresh process with the desired value.
+after the context closes. Leave ``ovd_recording_capable=None`` to inherit a host's
+choice. An explicit ``True`` or ``False`` must match any live native owner.
+To change the setting, close all native owners and complete runtime shutdown,
+or start a fresh process.
 
 Reuse Isaac Lab-owned access
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~

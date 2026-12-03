@@ -331,26 +331,34 @@ def _ovd_recording_capability_conflict(requested: bool, configured: bool) -> str
     )
 
 
+def _configure_ovd_recording_capability(requested: bool) -> None:
+    configured = _read_ovd_recording_capability()
+    if configured == requested:
+        return
+    try:
+        ovphysx.set_global_config(ovphysx.GlobalConfigKey.OVD_RECORDING_CAPABLE, requested)
+    except AttributeError as exc:
+        raise RuntimeError(
+            "Cannot set ovd_recording_capable on OVPhysX. "
+            "Check that the installed ovphysx version matches the pin in Isaac Lab's pyproject.toml."
+        ) from exc
+    except RuntimeError as exc:
+        # The Python SDK exposes the frozen startup key as a RuntimeError without a status field.
+        if str(exc) != "Startup-only process-global configuration cannot change after instance creation":
+            raise
+        raise RuntimeError(_ovd_recording_capability_conflict(requested, configured)) from exc
+
+
 class OvPhysxBackend:
     """Own the native OVPhysX runtime and either own or borrow its stage."""
 
     def __init__(self, cfg: OvPhysxBackendCfg, *, scene: OvstageBackend | None = None):
         requested = cfg.ovd_recording_capable
-        if not isinstance(requested, bool):
-            raise TypeError("ovd_recording_capable must be a bool.")
+        if requested is not None and not isinstance(requested, bool):
+            raise TypeError("ovd_recording_capable must be a bool or None.")
         ovphysx.bootstrap()
-        configured = _read_ovd_recording_capability()
-        # The setting survives shutdown, but the setter is frozen while the native runtime is live.
-        if configured != requested:
-            try:
-                ovphysx.set_global_config(ovphysx.GlobalConfigKey.OVD_RECORDING_CAPABLE, requested)
-            except AttributeError as exc:
-                raise RuntimeError(
-                    "Cannot set ovd_recording_capable on OVPhysX. "
-                    "Check that the installed ovphysx version matches the pin in Isaac Lab's pyproject.toml."
-                ) from exc
-            except (RuntimeError, ValueError) as exc:
-                raise RuntimeError(_ovd_recording_capability_conflict(requested, configured)) from exc
+        if requested is not None:
+            _configure_ovd_recording_capability(requested)
         is_gpu = cfg.device.startswith("cuda:")
         cache_dir = cfg.cooked_collider_cache_dir
         if cache_dir == DEFAULT_COOKED_COLLIDER_CACHE_DIR:
@@ -374,9 +382,10 @@ class OvPhysxBackend:
         )
         try:
             # Another native owner may have selected the configuration before construction completed.
-            configured = _read_ovd_recording_capability()
-            if configured != requested:
-                raise RuntimeError(_ovd_recording_capability_conflict(requested, configured))
+            if requested is not None:
+                configured = _read_ovd_recording_capability()
+                if configured != requested:
+                    raise RuntimeError(_ovd_recording_capability_conflict(requested, configured))
         except Exception as startup_error:
             try:
                 physx.destroy()

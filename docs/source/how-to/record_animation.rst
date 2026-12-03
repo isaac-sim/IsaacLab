@@ -5,8 +5,8 @@ Recording Animations of Simulations
 
 .. currentmodule:: isaaclab
 
-Use Newton RTX to record simulation videos or kit-less OVPhysX to capture live physics data.
-Existing projects can also use the Kit recorders to export USD animations.
+Use Newton RTX to record simulation videos without Isaac Sim. The Kit-based USD animation
+workflows are retained below for existing projects.
 
 Newton RTX video recording
 ---------------------------
@@ -32,7 +32,8 @@ Isaac Sim / Kit USD animation (deprecated)
    workflows. The Stage Recorder and OVD instructions below remain available for projects that
    need their USD animation outputs.
 
-The **Stage Recorder** and the **Isaac Sim OVD Recorder** generate USD animations for playback in Omniverse.
+Isaac Lab supports two approaches for recording animations of physics simulations: the **Stage Recorder** and the **OVD Recorder**.
+Both generate USD outputs that can be played back in Omniverse, but they differ in how they work and when you’d use them.
 
 The `Stage Recorder`_ extension listens to all motion and USD property changes in the stage during simulation
 and records them as **time-sampled data**. The result is a USD file that captures only the animated changes—**not** the
@@ -43,8 +44,8 @@ This method is built into Isaac Lab’s UI through the :class:`~isaaclab.envs.ui
 However, to record the animation of a simulation, you need to disable `Fabric`_ to allow reading and writing
 all the changes (such as motion and USD properties) to the USD stage.
 
-The **Isaac Sim OVD Recorder** uses OmniPVD to capture simulated physics and bake it into an animated USD file.
-It works with Fabric enabled and runs with CLI arguments.
+The **OVD Recorder** is designed for more scalable or automated workflows. It uses OmniPVD to capture simulated physics from a played stage
+and then **bakes** that directly into an animated USD file. It works with Fabric enabled and runs with CLI arguments.
 The animated USD can be quickly replayed and reviewed by scrubbing through the timeline window, without simulating expensive physics operations.
 
 .. note::
@@ -122,15 +123,20 @@ See the `tutorial on layering in Omniverse`_ for more on working with layers.
 OVD Recorder
 ~~~~~~~~~~~~
 
-The animation recording CLI uses the Isaac Sim PhysX backend to capture a single interval and bake it
-into a new USD stage. Use ``--viz kit`` to open a window and leave ``HEADLESS`` unset or set to ``0``.
+The OVD Recorder uses OmniPVD to record simulation data and bake it directly into a new USD stage.
+This method is more scalable and better suited for large-scale training scenarios (e.g. multi-env RL).
+
+It’s not UI-controlled—the whole process is enabled through CLI flags and runs automatically.
 
 .. note::
 
-   Select Isaac Sim PhysX by adding ``physics=isaacsim_physx`` to the command line, as shown below.
-   Kit-less OVPhysX uses the live capture API described below.
+   The OVD Recorder uses OmniPVD, which only records **PhysX** simulations. If the active physics backend is not
+   PhysX (for example, Newton, which is the default for many tasks), Isaac Lab raises an error at startup naming
+   the active backend instead of recording. Select the PhysX backend by adding ``physics=isaacsim_physx`` to the
+   command line, as shown below.
 
-   The examples include the Isaac Sim extra. See :ref:`installation-optional-extras` for details.
+   The PhysX backend requires Isaac Sim. If it isn't installed yet, add ``--extra isaacsim`` to the ``uv run``
+   command; see :ref:`installation-optional-extras` for details.
 
 
 Workflow Summary
@@ -170,8 +176,7 @@ To record an animation:
 
 .. note::
 
-   Set ``--anim_recording_stop_time`` greater than ``--anim_recording_start_time`` and let the process run
-   through the export.
+   The provided ``--anim_recording_stop_time`` should be greater than the simulation time.
 
 .. warning::
 
@@ -187,8 +192,9 @@ After the stop time is reached, a file will be saved to:
 Live OVD capture with kit-less OVPhysX
 --------------------------------------
 
-Use ``OvPhysxCfg(ovd_recording_capable=True)`` before the first native PhysX instance is created. The
-default is ``False``. After the scene's initial reset completes, get the native OVPhysX handle with
+Use ``OvPhysxCfg(ovd_recording_capable=True)`` before the first native PhysX instance is created.
+By default, Isaac Lab inherits the SDK setting, which is off in a fresh process. After the scene's
+initial reset completes, get the native OVPhysX handle with
 ``sim.backend_manager.get_physx_instance()``. Call ``start_recording()`` with an OVD destination and
 ``stop_recording()`` on the stepping thread between completed steps.
 

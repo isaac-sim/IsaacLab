@@ -10,7 +10,7 @@ from __future__ import annotations
 import ast
 import inspect
 import json
-import struct
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -529,7 +529,7 @@ def _run_ovd_child(tmp_path: Path, checks: str) -> None:
                 assert "INVALID_STATE" in str(exc) and "OVD_RECORDING_CAPABLE" in str(exc), exc
             else:
                 physx.stop_recording()
-                raise AssertionError("A default Isaac Lab context recorded after a native SDK opt-in")
+                raise AssertionError("Recording started with capability disabled")
             assert not physx.is_recording() and not capture.exists()
 
         ovphysx.bootstrap()
@@ -543,120 +543,65 @@ def _run_ovd_child(tmp_path: Path, checks: str) -> None:
     _assert_no_atexit_errors(output)
 
 
-def _read_recorded_cube_heights(capture: Path) -> list[tuple[int, float]]:
-    """Read fresh cube poses in completed frames of the single-scene test capture."""
-    # The pinned OVPhysX wheel writes OmniPVD 0.4.0 without shipping a reader.
-    # Command layouts follow PhysX's OmniPvdReaderImpl.cpp at tag ovphysx-0.8.0.
-    with capture.open("rb") as stream:
-
-        def read(size: int) -> bytes:
-            data = stream.read(size)
-            assert len(data) == size, f"Truncated OVD record in {capture}"
-            return data
-
-        def unpack(fmt: str) -> tuple:
-            layout = struct.Struct(f"<{fmt}")
-            return layout.unpack(read(layout.size))
-
-        def read_name() -> bytes:
-            (size,) = unpack("H")
-            return read(size)
-
-        assert unpack("III") == (0, 4, 0), "Expected an OmniPVD 0.4.0 stream"
-        classes = {}
-        attributes = {}
-        dynamic_objects = set()
-        scene = None
-        cube = None
-        frame = None
-        height = None
-        samples = []
-        for opcode in iter(lambda: stream.read(1), b""):
-            match opcode[0]:
-                case 1:  # Register class
-                    class_id, _ = unpack("II")
-                    classes[class_id] = read_name()
-                case 3:  # Register typed attribute
-                    class_id, attribute, datatype, elements = unpack("IIHI")
-                    attributes[attribute] = (classes[class_id], read_name(), datatype, elements)
-                case 4 | 5:  # Register class or list attribute
-                    read(12 if opcode[0] == 4 else 10)
-                    read_name()
-                case 6 | 7 | 8:  # Set an attribute or edit a list attribute
-                    context, obj, depth = unpack("QQB")
-                    handles = unpack(f"{depth}I")
-                    (size,) = unpack("I")
-                    data = read(size)
-                    key = (context, obj)
-                    if opcode[0] != 6 or depth != 1 or key not in dynamic_objects:
-                        continue
-                    attribute = attributes.get(handles[0])
-                    if attribute == (b"PxActor", b"name", 10, 1) and data.rstrip(b"\x00") == b"/World/Cube":
-                        assert cube is None or cube == key, "Expected one recorded cube"
-                        cube = key
-                    elif key == cube and frame is not None and attribute == (b"PxRigidActor", b"globalPose", 8, 7):
-                        # PxTransform stores the quaternion followed by the XYZ position.
-                        height = struct.unpack("<7f", data)[-1]
-                case 9:  # Create object
-                    context, class_id, obj = unpack("QIQ")
-                    read_name()
-                    if classes[class_id] == b"PxScene":
-                        assert scene is None, "Expected a single scene"
-                        scene = obj
-                    elif classes[class_id] == b"PxRigidDynamic":
-                        dynamic_objects.add((context, obj))
-                case 10:  # Destroy object
-                    dynamic_objects.discard(unpack("QQ"))
-                case 11:  # Start frame
-                    context, timestamp = unpack("QQ")
-                    assert context == scene and frame is None, "Expected one open scene frame at a time"
-                    frame = timestamp
-                    height = None
-                case 12:  # Stop frame
-                    context, timestamp = unpack("QQ")
-                    assert context == scene and frame is not None and timestamp >= frame, "Unmatched scene frame"
-                    if height is not None:
-                        samples.append((frame, height))
-                    frame = None
-                case 13:  # Record message
-                    read(8)
-                    read_name()
-                    read_name()
-                    read(12)
-                case other:
-                    raise AssertionError(f"Unexpected OVD 0.4.0 command {other} in {capture}")
-        # The SDK can leave an empty frame open after the final completed step.
-        assert cube is not None, "Expected the existing /World/Cube rigid body"
-        return samples
-
-
 @pytest.mark.kitless
 @pytest.mark.integration
 @pytest.mark.skipif(not _CPU_DEVICES, reason="Requires a selected CPU test device")
-def test_default_ovd_capability_overrides_unfrozen_native_opt_in(tmp_path):
-    """A default Lab job must leave late recording disabled with a pre-set native key."""
+def test_default_ovd_capability_inherits_native_configuration(tmp_path):
+    """A plain Lab job inherits both the SDK default and an opted-in host."""
     _run_ovd_child(
         tmp_path,
         """
+        from contextlib import closing
+
+        from isaaclab_ov.physics import OvPhysxBackendCfg
+        from isaaclab_ov.physics.ovphysx_manager import OvPhysxBackend
+
+        cfg = OvPhysxBackendCfg(device="cpu", cooked_collider_cache_dir=str(output / "cache"))
+        assert initial is False
+        with closing(OvPhysxBackend(cfg)) as backend:
+            disable_check(backend.physx, output / "default.ovd")
         try:
             ovphysx.set_global_config(key, True)
-            physics = OvPhysxCfg(cooked_collider_cache_dir=str(output / "cache"))
-            with build_simulation_context(sim_cfg=SimulationCfg(device="cpu", physics=physics)) as sim:
-                add_cube(sim)
-                sim.reset()
-                sim.step(render=False)
-                disable_check(sim.backend_manager.get_physx_instance(), output / "unexpected.ovd")
+            host = ovphysx.PhysX()
+            try:
+                physics = OvPhysxCfg(cooked_collider_cache_dir=cfg.cooked_collider_cache_dir)
+                with build_simulation_context(sim_cfg=SimulationCfg(device="cpu", physics=physics)) as sim:
+                    add_cube(sim)
+                    sim.reset()
+                    physx = sim.backend_manager.get_physx_instance()
+                    capture = output / "inherited.ovd"
+                    physx.start_recording(ovphysx.OmniPvdDestination.file(str(capture)))
+                    sim.step(render=False)
+                    physx.stop_recording()
+                    assert capture.stat().st_size > 0
+                assert ovphysx.get_global_config(key) is True
+            finally:
+                host.destroy()
         finally:
             ovphysx.set_global_config(key, initial)
         """,
     )
 
 
-@pytest.mark.kitless
-@pytest.mark.integration
-@pytest.mark.skipif(not _CPU_DEVICES, reason="Requires a selected CPU test device")
-def test_ovd_recording_lifecycle_and_conflicting_owner(tmp_path: Path) -> None:
-    """Record on a live shared stage, retain the native owner, and restore the default."""
+@pytest.mark.parametrize("error", [ValueError("Invalid key"), RuntimeError("SDK initialization failed")])
+def test_ovd_setter_preserves_unrelated_errors(monkeypatch, manager_module, error):
+    from isaaclab_ov.physics import OvPhysxBackendCfg
+
+    def reject(key, value):
+        raise error
+
+    native = _fake_ovphysx_module(lambda: None)
+    native.set_global_config = reject
+    monkeypatch.setattr(manager_module, "ovphysx", native)
+    with pytest.raises(type(error)) as raised:
+        manager_module.OvPhysxBackend(OvPhysxBackendCfg(device="cpu", ovd_recording_capable=True))
+    assert raised.value is error
+
+
+@pytest.fixture(scope="module")
+def ovd_captures(tmp_path_factory):
+    """Exercise an opted-in job in an isolated process and retain its recordings."""
+    tmp_path = tmp_path_factory.mktemp("ovd-captures")
     _run_ovd_child(
         tmp_path,
         """
@@ -690,7 +635,9 @@ def test_ovd_recording_lifecycle_and_conflicting_owner(tmp_path: Path) -> None:
                 sim.step(render=False)
                 assert not list(output.glob("*.ovd"))
 
-                conflicting = OvPhysxBackendCfg(device="cpu", cooked_collider_cache_dir=cache)
+                conflicting = OvPhysxBackendCfg(
+                    device="cpu", cooked_collider_cache_dir=cache, ovd_recording_capable=False
+                )
                 with patch.object(ovphysx, "PhysX", wraps=ovphysx.PhysX) as constructor:
                     try:
                         sim.get_or_create_backend(conflicting)
@@ -716,12 +663,11 @@ def test_ovd_recording_lifecycle_and_conflicting_owner(tmp_path: Path) -> None:
                 sim.step(render=False)
                 assert manager.get_simulation_time() > t and manager.get_physx_instance() is physx
 
-                rewarmed = start(physx, "rewarmed")
+                reloaded = start(physx, "reloaded")
                 sim.step(render=False)
-                manager._warmup_done = False
-                sim.reset()
+                manager.backend.load(sim.stage.Flatten().ExportToString())
                 assert manager.get_physx_instance() is physx
-                assert not physx.is_recording() and rewarmed.stat().st_size > 0
+                assert not physx.is_recording() and reloaded.stat().st_size > 0
                 t = manager.get_simulation_time()
                 sim.step(render=False)
                 assert manager.get_simulation_time() > t
@@ -730,7 +676,7 @@ def test_ovd_recording_lifecycle_and_conflicting_owner(tmp_path: Path) -> None:
                 sim.step(render=False)
             assert closed.stat().st_size > 0
 
-            physics = OvPhysxCfg(cooked_collider_cache_dir=cache)
+            physics = OvPhysxCfg(cooked_collider_cache_dir=cache, ovd_recording_capable=False)
             with build_simulation_context(sim_cfg=SimulationCfg(device="cpu", physics=physics)) as sim:
                 add_cube(sim)
                 sim.reset()
@@ -748,12 +694,46 @@ def test_ovd_recording_lifecycle_and_conflicting_owner(tmp_path: Path) -> None:
             ovphysx.set_global_config(key, initial)
         """,
     )
-    samples = _read_recorded_cube_heights(tmp_path / "first.ovd")
-    live_heights = json.loads((tmp_path / "first-heights.json").read_text(encoding="utf-8"))
-    assert len(samples) == len(live_heights) > 1, "Expected a recorded cube pose for each captured step"
-    frames, recorded_heights = zip(*samples)
-    assert all(later > earlier for earlier, later in zip(frames, frames[1:]))
-    assert recorded_heights[-1] < recorded_heights[0], "Expected the cube to fall during recording"
+    return tmp_path
+
+
+@pytest.mark.kitless
+@pytest.mark.integration
+@pytest.mark.skipif(not _CPU_DEVICES, reason="Requires a selected CPU test device")
+def test_ovd_recording_lifecycle_and_conflicting_owner(ovd_captures):
+    """Stopping, replacing the attached scene, and closing the context each finalize a capture."""
+    for name in ("first.ovd", "reloaded.ovd", "closed.ovd"):
+        assert (ovd_captures / name).stat().st_size > 0
+
+
+@pytest.mark.kitless
+@pytest.mark.integration
+@pytest.mark.skipif(not _CPU_DEVICES, reason="Requires a selected CPU test device")
+@pytest.mark.skipif(shutil.which("ovd-inspect") is None, reason="Requires the PhysX SDK ovd-inspect tool")
+def test_delayed_ovd_capture_contains_moving_actor(ovd_captures):
+    """Inspect a late recording of an actor already present when capture started."""
+    capture = str(ovd_captures / "first.ovd")
+    live_heights = json.loads((ovd_captures / "first-heights.json").read_text(encoding="utf-8"))
+    summary = json.loads(subprocess.check_output(["ovd-inspect", "summary", capture]))
+    recorded_heights = []
+    actor = ["--name", "/World/Cube", "--class", "PxRigidDynamic", "--attribute", "globalPose"]
+    for record in summary["frames"]:
+        if not record["completed"]:
+            continue
+        frame = record["frame"]
+        location = [
+            "--segment",
+            frame["recordingSegment"],
+            "--context",
+            frame["context"],
+            "--frame",
+            frame["recordedFrame"],
+        ]
+        pose = json.loads(subprocess.check_output(["ovd-inspect", "inspect", capture, *location, *actor]))
+        if pose["sample"]["state"] == "Exact":
+            recorded_heights.append(pose["position"][2])
+    assert len(recorded_heights) == len(live_heights) > 1
+    assert recorded_heights[-1] < recorded_heights[0]
     assert recorded_heights == pytest.approx(live_heights, abs=1e-5, rel=0)
 
 
@@ -802,7 +782,7 @@ def test_ovd_constructor_releases_candidate_after_failed_readback(
 
 
 def test_ovd_capability_preserves_positional_determinism():
-    """Existing positional construction leaves recording capability off."""
+    """Existing positional construction leaves recording capability unspecified."""
     from isaaclab_ov.physics import OvPhysxCfg
 
     defaults = OvPhysxCfg()
@@ -818,7 +798,7 @@ def test_ovd_capability_preserves_positional_determinism():
 
     cfg = OvPhysxCfg(*args)
     assert cfg.enable_enhanced_determinism is True
-    assert cfg.ovd_recording_capable is False
+    assert cfg.ovd_recording_capable is None
     assert OvPhysxCfg(*args, ovd_recording_capable=True).ovd_recording_capable is True
 
 
@@ -835,7 +815,7 @@ def test_ovd_capability_requires_bool_before_native_startup(monkeypatch, manager
     native.get_global_config = native_call
     native.set_global_config = native_call
     monkeypatch.setattr(manager_module, "ovphysx", native)
-    for value in (0, 1, "false", None, np.bool_(True)):
+    for value in (0, 1, "false", np.bool_(True)):
         cfg = OvPhysxBackendCfg(device="cpu", ovd_recording_capable=value)
         with pytest.raises(TypeError, match="ovd_recording_capable.*bool"):
             manager_module.OvPhysxBackend(cfg)
