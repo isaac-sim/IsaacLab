@@ -343,21 +343,14 @@ class ClassFunctionImplementedDemoCfg:
     def a_proxy(self, value: int):
         self.a = value
 
-
-@configclass
-class ReadOnlyPropertyDemoCfg:
-    """Dummy configuration class with a read-only property."""
-
-    a: int = 5
-
     @property
     def a_doubled(self) -> int:
         return 2 * self.a
 
 
 @configclass
-class ReadOnlyPropertyChildDemoCfg(ReadOnlyPropertyDemoCfg):
-    """Dummy configuration class that inherits a read-only property."""
+class ClassFunctionImplementedChildDemoCfg(ClassFunctionImplementedDemoCfg):
+    """Dummy configuration class inheriting the read-only property of its parent."""
 
     b: int = 3
 
@@ -876,7 +869,7 @@ def test_class_function_impl_config():
     cfg = ClassFunctionImplementedDemoCfg()
 
     # check that the annotations are correct
-    assert cfg.__annotations__ == {"a": "int"}
+    assert type(cfg).__annotations__ == {"a": "int"}
 
     # check value is correct and settable through the property
     assert cfg.a == 5
@@ -884,6 +877,8 @@ def test_class_function_impl_config():
     cfg.a_proxy = 10
     assert cfg.a == 10
     assert cfg.a_proxy == 10
+    # a subclass inherits the read-only property
+    assert ClassFunctionImplementedChildDemoCfg(a=4).a_doubled == 8
 
     # an instance method can mutate a field
     function_cfg = FunctionImplementedDemoCfg()
@@ -891,20 +886,8 @@ def test_class_function_impl_config():
     function_cfg.set_a(10)
     assert function_cfg.a == 10
 
-    new_cfg1 = cfg.class_method(20)
-    # check value is correct
-    assert new_cfg1.a == 20
-
-    # create the same config instance using class method
-    new_cfg2 = ClassFunctionImplementedDemoCfg.class_method(20)
-    # check value is correct
-    assert new_cfg2.a == 20
-
-
-def test_inherited_read_only_property():
-    """Tests that a subclass can be created when its parent defines a read-only property."""
-    cfg = ReadOnlyPropertyChildDemoCfg(a=4)
-    assert cfg.a_doubled == 8
+    # class methods survive the post-init copy
+    assert cfg.class_method(20).a == 20
 
 
 def test_dict_conversion_functions_config():
@@ -1014,7 +997,7 @@ def test_config_with_class_type():
     cfg = DummyClassCfg()
 
     # since python 3.10, annotations are stored as strings
-    annotations = {k: eval(v) if isinstance(v, str) else v for k, v in cfg.__annotations__.items()}
+    annotations = {k: eval(v) if isinstance(v, str) else v for k, v in type(cfg).__annotations__.items()}
     # check types
     assert annotations["class_name_1"] is type
     assert annotations["class_name_2"] == type[DummyClass]
@@ -1057,10 +1040,8 @@ def test_nested_config_class_declarations():
     cfg = OutsideClassCfg()
 
     # check types
-    assert "InsideClassCfg" not in cfg.__annotations__
     assert "InsideClassCfg" not in OutsideClassCfg.__annotations__
     assert "InsideInsideClassCfg" not in OutsideClassCfg.InsideClassCfg.__annotations__
-    assert "InsideInsideClassCfg" not in cfg.inside.__annotations__
     # check values
     assert cfg.inside.class_type == DummyClass
     assert cfg.inside.b == "dummy_changed"

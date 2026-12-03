@@ -31,7 +31,7 @@ Wrapper around dataclass.
 """
 
 
-@dataclass_transform(field_specifiers=(field, Field))
+@dataclass_transform(field_specifiers=(field,))
 def configclass(cls: type[_ConfigT], **kwargs: Any) -> type[_ConfigT]:
     """Wrapper around `dataclass` functionality to add extra checks and utilities.
 
@@ -517,15 +517,12 @@ def _custom_post_init(obj):
     """
     borrowed = {name for name, field in obj.__dataclass_fields__.items() if field.metadata.get("copy") is False}
     for key in dir(obj):
-        # skip dunder members
-        if key.startswith("__") or key in borrowed:
+        # skip dunder members, borrowed fields, and properties (inherited ones included) without evaluating them
+        if key.startswith("__") or key in borrowed or isinstance(getattr(type(obj), key, None), property):
             continue
-        # get data member
-        value = getattr(obj, key)
-        # look up the class member through the MRO so inherited properties are detected
-        ann = getattr(obj.__class__, key, None)
         # duplicate data members that are mutable
-        if not callable(value) and not isinstance(ann, property):
+        value = getattr(obj, key)
+        if not callable(value):
             copied_value = deepcopy(value)
             setattr(obj, key, _wrap_resolvable_strings(copied_value, module_dir=_field_module_dir(obj, key)))
 
