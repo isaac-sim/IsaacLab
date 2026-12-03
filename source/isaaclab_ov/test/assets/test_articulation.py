@@ -549,6 +549,17 @@ def _make_articulation_shell() -> Articulation:
     return articulation
 
 
+@pytest.mark.kitless
+def test_zero_dof_articulation_data_has_empty_joint_properties():
+    """Fixed assembly fixtures can initialize without allocating joint friction storage."""
+    bindings = MockOvPhysxBindingSet(num_instances=2, num_joints=0, num_bodies=1)
+    data = ArticulationData(bindings.view, "cpu", backend_manager=OvPhysxManager(OvPhysxCfg()))
+    assert data.default_joint_pos.shape == (2, 0)
+    assert data.joint_friction_coeff.shape == (2, 0)
+    assert data.joint_dynamic_friction_coeff.shape == (2, 0)
+    assert data.joint_viscous_friction_coeff.shape == (2, 0)
+
+
 def test_process_tendons_scopes_to_articulation_root():
     """Tendon discovery should ignore joints that live outside the current articulation subtree."""
     articulation = _make_articulation_shell()
@@ -948,7 +959,7 @@ def test_set_material_properties(scene: _ArticulationScene) -> None:
     # The ranges exclude the asset's default material, so values inside them prove the write happened.
     static_range, dynamic_range, restitution_range = (1.5, 2.0), (1.2, 1.4), (0.6, 0.8)
     view = articulation.root_view
-    materials_before = wp.to_torch(view.get_attribute(TT.SHAPE_FRICTION_AND_RESTITUTION)).clone()
+    materials_before = wp.to_torch(view.get_material_properties()).clone()
     assert materials_before.shape[1] > 0
     assert (materials_before[..., 0] < static_range[0]).all(), f"default material overlaps: {materials_before}"
     params = {
@@ -972,6 +983,17 @@ def test_set_material_properties(scene: _ArticulationScene) -> None:
     for component, (lo, hi) in enumerate((static_range, dynamic_range, restitution_range)):
         values = materials[-1, :, component]
         assert ((values >= lo - eps) & (values <= hi + eps)).all(), values
+
+    # The shared view interface also writes a selected row without changing restitution.
+    restitution = materials[..., 2].clone()
+    materials[-1, :, :2] = 0.25
+    view.set_material_properties(
+        wp.from_torch(materials.contiguous()), wp.from_torch(torch.tensor([num_articulations - 1], dtype=torch.int32))
+    )
+    actual = wp.to_torch(view.get_attribute(TT.SHAPE_FRICTION_AND_RESTITUTION))
+    torch.testing.assert_close(actual[..., 2], restitution)
+    torch.testing.assert_close(actual[-1, :, :2], torch.full_like(actual[-1, :, :2], 0.25))
+    torch.testing.assert_close(actual[:-1], materials_before[:-1])
 
 
 @pytest.mark.parametrize("scene", _ALL_DEVICES, indirect=True)
@@ -1662,6 +1684,8 @@ def test_native_actuator_submits_real_effort(scene: _ArticulationScene) -> None:
 def test_native_actuator_reset_and_gain_event_are_environment_selective(scene: _ArticulationScene) -> None:
     """Reset and randomize only the selected OVPhysX native-controller environment."""
     # Newton is only needed by the native actuator path.
+    from newton.actuators import CommandInterfaceDelay  # noqa: PLC0415
+
     from isaaclab.actuators.newton import read_group_parameter  # noqa: PLC0415
 
     class Env:
@@ -1681,15 +1705,15 @@ def test_native_actuator_reset_and_gain_event_are_environment_selective(scene: _
     scene.step(articulation, count=3)
 
     adapter = articulation.newton_actuator_adapter
-    stateful_pairs = [
-        state
-        for actuator, state in zip(adapter.actuators, adapter._states_a)
-        if state is not None and getattr(state, "delay_state", None) is not None
+    delay_states = [
+        state.command_interface_state
+        for state in adapter._states_a
+        if state is not None and isinstance(state.command_interface_state, CommandInterfaceDelay.State)
     ]
-    assert len(stateful_pairs) == 1
+    assert len(delay_states) == 1
     articulation.reset(env_ids=torch.tensor([0], device=device, dtype=torch.long))
     # The delay state is flattened environment-major over the group's joints.
-    assert stateful_pairs[0].delay_state.num_pushes.numpy().tolist() == [0] * num_joints + [1] * num_joints
+    assert delay_states[0].num_pushes.numpy().tolist() == [0] * num_joints + [1] * num_joints
 
     env = Env(articulation)
     asset_cfg = SceneEntityCfg("robot")

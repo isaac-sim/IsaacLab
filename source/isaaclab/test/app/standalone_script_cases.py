@@ -63,6 +63,7 @@ class ScriptOverride:
 
     args: tuple[str, ...] = ()
     readiness_pattern: str | None = None
+    run_to_completion: bool = False
     startup_timeout: float | None = None
     skip_reason: str | None = None
     fixed_physics_backend: str | None = None
@@ -79,6 +80,7 @@ class ScriptSpec:
     options: dict[str, tuple[str, ...]]
     args: tuple[str, ...]
     readiness_pattern: str | None
+    run_to_completion: bool
     startup_timeout: float | None
     skip_reason: str | None
     fixed_physics_backend: str | None
@@ -93,9 +95,14 @@ class ScriptSpec:
         return PROGRAMS_BY_PATH.get(self.path)
 
     @property
-    def finite(self) -> bool:
-        """Return whether CLI discovery or an explicit override bounds the script's steps."""
+    def has_step_limit(self) -> bool:
+        """Return whether the launch supports a step limit."""
         return "--max_steps" in self.options or "--max_steps" in self.args
+
+    @property
+    def finite(self) -> bool:
+        """Return whether the launched script must run to completion."""
+        return self.run_to_completion or self.has_step_limit
 
     @property
     def relative_path(self) -> str:
@@ -161,7 +168,7 @@ class LaunchCase:
             ]
         if "--num_envs" in self.spec.options and "--num_envs" not in self.spec.args:
             command.extend(("--num_envs", str(DEFAULT_BATCHED_NUM_ENVS)))
-        if self.spec.finite and "--max_steps" not in self.spec.args:
+        if self.spec.has_step_limit and "--max_steps" not in self.spec.args:
             command.extend(("--max_steps", str(DEFAULT_MAX_STEPS)))
         if self.physics_option is not None:
             command.extend((self.physics_option, self.physics_backend))
@@ -169,6 +176,8 @@ class LaunchCase:
             command.extend((self.renderer_option, self.renderer_backend))
         if self.visualizer is not None:
             command.extend((self.spec.visualizer_option, self.visualizer))
+        if self.physics_backend == "isaacsim_physx" or self.renderer_backend == "isaac_rtx" or self.visualizer == "kit":
+            command.insert(5, str(Path(__file__).with_name("_standalone_kit.py")))
         return command
 
 
@@ -188,7 +197,34 @@ class SmokeResult:
 _NEWTON_MJCF = str(Path(importlib.util.find_spec("newton").origin).parent / "examples" / "assets" / "nv_ant.xml")
 
 OVERRIDES = {
+    "scripts/tutorials/05_controllers/run_osc.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/05_controllers/run_diff_ik.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/04_sensors/run_frame_transformer.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/02_scene/create_scene.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/01_assets/run_rigid_object.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/01_assets/run_deformable_object.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/01_assets/run_articulation.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/01_assets/add_new_robot.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    # Cold Newton/MJWarp compilation can consume most of the default five-minute budget.
+    "examples/demos/h1_locomotion.py": ScriptOverride(startup_timeout=600.0),
     "examples/demos/nist.py": ScriptOverride(
+        startup_timeout=600.0,
         fixed_physics_backend="newton_mjwarp",
         visualizers=(None, "newton"),
     ),
@@ -202,14 +238,11 @@ OVERRIDES = {
     "examples/haply_teleoperation.py": ScriptOverride(
         skip_reason="requires a physical Haply device and its WebSocket service"
     ),
+    # Cold Warp kernel and OVRTX shader caches take this demo past the default five-minute budget.
+    "examples/bin_packing.py": ScriptOverride(startup_timeout=600.0),
     "examples/heterogeneous_scene.py": ScriptOverride(args=("--num_task", "2")),
     "examples/deformables.py": ScriptOverride(
         case_skip_reasons={
-            (
-                "isaacsim_physx",
-                "default",
-                "newton",
-            ): "Newton visualizer requires the Newton VBD physics backend",
             ("isaacsim_physx", "default", "rerun"): "Rerun cannot import PhysX deformable attributes",
             ("isaacsim_physx", "default", "viser"): "Viser cannot import PhysX deformable attributes",
         }
@@ -248,6 +281,12 @@ OVERRIDES = {
     "examples/demos/rizon_sharpa_coffee.py": ScriptOverride(
         fixed_physics_backend="newton_coupler",
         visualizers=(None, "newton", "kit"),
+    ),
+    "scripts/tutorials/01_assets/run_conveyor_suction.py": ScriptOverride(
+        args=("--viz", "none"),
+        run_to_completion=True,
+        fixed_physics_backend="newton_mjwarp",
+        visualizers=(None,),
     ),
     "scripts/tutorials/08_mpm/material_parameters.py": ScriptOverride(
         args=("--max_steps", "2", "--variant_index", "0", "--voxel_size", "0.1"),
@@ -300,7 +339,10 @@ OVERRIDES = {
         visualizers=(None, "newton", "rerun", "viser"),
     ),
     "examples/demos/microduck_warehouse.py": ScriptOverride(fixed_physics_backend="newton_xpbd"),
-    "examples/demos/pick_and_place.py": ScriptOverride(visualizers=("kit",)),
+    "examples/sensors/foveated_camera.py": ScriptOverride(
+        fixed_physics_backend="newton_xpbd", visualizers=(None, "newton")
+    ),
+    "examples/demos/pick_and_place.py": ScriptOverride(visualizers=("newton",)),
     "examples/sensors/ppisp_camera.py": ScriptOverride(
         args=("--max_steps", "3", "--warmup_steps", "1", "--image_width", "64", "--image_height", "64"),
         startup_timeout=600.0,
@@ -319,26 +361,43 @@ OVERRIDES = {
         args=(_NEWTON_MJCF, str(Path(tempfile.gettempdir()) / "isaaclab_converter_smoke" / "mjcf")),
         readiness_pattern=r"Generated USD file:",
     ),
-    "scripts/tutorials/00_sim/create_empty.py": ScriptOverride(visualizers=(None, "kit")),
-    "scripts/tutorials/00_sim/launch_app.py": ScriptOverride(visualizers=(None, "kit")),
-    "scripts/tutorials/00_sim/log_time.py": ScriptOverride(visualizers=(None, "kit")),
-    "scripts/tutorials/00_sim/spawn_prims.py": ScriptOverride(visualizers=(None, "kit")),
-    "scripts/tutorials/01_assets/run_surface_gripper.py": ScriptOverride(
-        args=("--device", "cpu"), visualizers=(None, "kit")
+    "scripts/tutorials/00_sim/create_empty.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
     ),
-    "scripts/tutorials/03_envs/create_cartpole_base_env.py": ScriptOverride(readiness_pattern=r"Resetting environment"),
-    "scripts/tutorials/03_envs/create_cube_base_env.py": ScriptOverride(readiness_pattern=r"Mean position error"),
+    "scripts/tutorials/00_sim/log_time.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/00_sim/spawn_prims.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/01_assets/run_surface_gripper.py": ScriptOverride(
+        args=("--device", "cpu"), visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/03_envs/create_cartpole_base_env.py": ScriptOverride(
+        readiness_pattern=r"Resetting environment", fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/03_envs/create_cube_base_env.py": ScriptOverride(
+        readiness_pattern=r"Mean position error", fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
     "scripts/tutorials/03_envs/create_quadruped_base_env.py": ScriptOverride(
-        readiness_pattern=r"Resetting environment"
+        readiness_pattern=r"Resetting environment", fixed_physics_backend="ovphysx", visualizers=(None, "newton")
     ),
     "scripts/tutorials/03_envs/policy_inference_in_usd.py": ScriptOverride(
         skip_reason="requires a user-supplied TorchScript checkpoint"
     ),
     "scripts/tutorials/03_envs/run_cartpole_rl_env.py": ScriptOverride(readiness_pattern=r"Resetting environment"),
-    "scripts/tutorials/04_sensors/add_sensors_on_robot.py": ScriptOverride(args=("--enable_cameras",)),
-    "scripts/tutorials/04_sensors/run_ray_caster.py": ScriptOverride(visualizers=(None, "kit")),
-    "scripts/tutorials/04_sensors/run_ray_caster_camera.py": ScriptOverride(visualizers=(None, "kit")),
-    "scripts/tutorials/04_sensors/run_usd_camera.py": ScriptOverride(visualizers=(None, "kit")),
+    "scripts/tutorials/04_sensors/add_sensors_on_robot.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/04_sensors/run_ray_caster.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/04_sensors/run_ray_caster_camera.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/04_sensors/run_usd_camera.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
     "scripts/tutorials/07_visualizers/run_tiled_camera_visualizer.py": ScriptOverride(
         readiness_pattern=r"Gym action space",
         visualizers=("kit", "newton"),
@@ -375,6 +434,7 @@ def discover_specs() -> list[ScriptSpec]:
                     options=options,
                     args=override.args,
                     readiness_pattern=readiness_pattern,
+                    run_to_completion=override.run_to_completion,
                     startup_timeout=override.startup_timeout,
                     skip_reason=override.skip_reason,
                     fixed_physics_backend=override.fixed_physics_backend,
