@@ -39,7 +39,7 @@ from isaaclab_newton.assets import Articulation
 from isaaclab_newton.assets.articulation.actuator_control import NewtonActuatorControl
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonBuilderCfg
 from newton import JointTargetMode, JointType, ModelBuilder
-from newton.actuators import InputProcessorDelay
+from newton.actuators import CommandInterfaceDelay
 from newton.solvers import SolverMuJoCo
 from newton_test_utils import NUM_ENVS, local_usd, newton_sim_cfg, spawn_assets
 
@@ -391,7 +391,7 @@ def _run(
                             "group": group_name,
                             "drive_type": type(act.drive).__name__,
                             "clamping_types": sorted(type(c).__name__ for c in (act.clamping or [])),
-                            "has_delay": any(isinstance(p, InputProcessorDelay) for p in act.input_processors),
+                            "has_delay": isinstance(act.command_interface, CommandInterfaceDelay),
                         }
                     )
         results[name]["actuator_info"] = actuator_info
@@ -1000,11 +1000,11 @@ def test_newton_state_reset_isolated_to_reset_env(newton_run: _Run) -> None:
         group_actuators = articulation.actuators[group_name]
         own_actuators.extend(group_actuators if isinstance(group_actuators, tuple) else (group_actuators,))
     delay_states = [
-        (act, delay_state)
+        (act, st.command_interface_state)
         for act, st in zip(adapter.actuators, adapter._states_a)
-        if any(act is own for own in own_actuators) and st is not None
-        for delay_state in st.input_processor_states or ()
-        if isinstance(delay_state, InputProcessorDelay.State)
+        if any(act is own for own in own_actuators)
+        and st is not None
+        and isinstance(st.command_interface_state, CommandInterfaceDelay.State)
     ]
     assert delay_states, "expected at least one DelayedPD actuator with delay state"
 

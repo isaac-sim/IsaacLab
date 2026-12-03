@@ -47,10 +47,7 @@ dependencies = [
     "pyglet>=2.1.6,<3",
     "transformers==5.10.4",
     "einops",
-    # Use the official CUDA 12 build for the CI driver; CUDA 13.4 kernels failed to load.
-    "warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.20.0/warp_lang-1.20.0%2Bcu12-py3-none-manylinux_2_28_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64'",
-    "warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.20.0/warp_lang-1.20.0%2Bcu12-py3-none-manylinux_2_34_aarch64.whl ; sys_platform == 'linux' and platform_machine == 'aarch64'",
-    "warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.20.0/warp_lang-1.20.0%2Bcu12-py3-none-win_amd64.whl ; sys_platform == 'win32'",
+    "warp-lang==1.20.0",
     "matplotlib>=3.10.3",
     # pillow: floor, not exact — an exact pin below Isaac Sim's prebundled version forces a
     # downgrade that deletes the prebundled copy other extensions symlink into (nvbugs 6410989).
@@ -89,7 +86,7 @@ dependencies = [
     "rsl-rl-lib-extras==6.0.0.2",
     "gitpython>=3.1.60",  # used by RL training and experiment logging
     # ----- newton (default physics engine) -----
-    "newton[sim] @ git+https://github.com/newton-physics/newton.git@14e63213378119beeed1b0502f8580b5bad4042f",
+    "newton[sim] @ git+https://github.com/newton-physics/newton.git@838ddf544927333559af894dfba0edb1a9efba04",
     # Import and mesh-processing packages used by Newton, including the ones that honoring
     # USD-authored ``physics:approximation`` requires. Keep these explicit instead of selecting
     # newton[importers], whose standalone USD dependency would overlap with usd-exchange.
@@ -258,7 +255,7 @@ ovphysx = "0.8.1.45833638316"
 ovrtx = "0.7.0.1794596436"
 ovstage = "0.4.0.1794520352"
 newton = "1.9.0.dev0"
-warp = "1.20.0+cu12"
+warp = "1.20.0"
 
 [tool.ruff]
 line-length = 120
@@ -443,8 +440,8 @@ override-dependencies = [
     # Isaac Sim 6.2 pins MuJoCo and MuJoCo Warp 3.12; align them with Newton 4.1.
     "mujoco~=4.1.0",
     "mujoco-warp~=4.1.0",
-    "newton[sim] @ git+https://github.com/newton-physics/newton.git@14e63213378119beeed1b0502f8580b5bad4042f ; extra != 'optix'",
-    "newton[sim,optix] @ git+https://github.com/newton-physics/newton.git@14e63213378119beeed1b0502f8580b5bad4042f ; extra == 'optix'",
+    "newton[sim] @ git+https://github.com/newton-physics/newton.git@838ddf544927333559af894dfba0edb1a9efba04 ; extra != 'optix'",
+    "newton[sim,optix] @ git+https://github.com/newton-physics/newton.git@838ddf544927333559af894dfba0edb1a9efba04 ; extra == 'optix'",
     # Force the Newton-matched schemas over isaacsim's ==0.2.0 pin.
     "newton-usd-schemas>=0.8.0",
     # isaacsim-asset-isolated and isaacsim-robot-schema 6.2 pin usd-exchange ==2.3.0.

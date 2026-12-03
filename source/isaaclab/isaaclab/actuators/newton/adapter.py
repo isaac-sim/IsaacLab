@@ -27,7 +27,7 @@ import torch
 import warp as wp
 from newton import Model
 from newton._src.utils.selection import FrequencyLayout
-from newton.actuators import Actuator, ClampingBase, InputProcessorDelay, parse_actuator_prim
+from newton.actuators import Actuator, ClampingBase, CommandInterfaceDelay, parse_actuator_prim
 from newton.selection import ArticulationView
 
 from ...utils import index_fill_
@@ -457,7 +457,7 @@ def resolve_actuator_component(actuator: Actuator, component: str, attr: str) ->
     if component == "drive":
         owner = actuator.drive
     elif component == "delay":
-        owner = next((entry for entry in actuator.input_processors if isinstance(entry, InputProcessorDelay)), None)
+        owner = actuator.command_interface
     elif component == "clamping":
         matches = [entry for entry in actuator.clamping if hasattr(entry, attr)]
         if len(matches) > 1:
@@ -554,7 +554,7 @@ def _actuator_signature(
     clamping_key: list[tuple] = []
     has_delay = False
     for comp_cls, resolved in component_arguments:
-        if issubclass(comp_cls, InputProcessorDelay):
+        if issubclass(comp_cls, CommandInterfaceDelay):
             has_delay = True
         elif issubclass(comp_cls, ClampingBase):
             clamping_key.append((comp_cls, shared_key(comp_cls, resolved)))
@@ -675,12 +675,12 @@ def _create_actuators_from_usd(
             resolved
             for components in resolved_components
             for comp_cls, resolved in components
-            if issubclass(comp_cls, InputProcessorDelay)
+            if issubclass(comp_cls, CommandInterfaceDelay)
         ]
 
         delay = None
         if delay_arguments:
-            delay = InputProcessorDelay(
+            delay = CommandInterfaceDelay(
                 delay_steps=wp.array(
                     np.tile([arguments["delay_steps"] for arguments in delay_arguments], num_envs),
                     dtype=wp.int32,
@@ -708,7 +708,7 @@ def _create_actuators_from_usd(
         actuator = Actuator(
             indices=indices,
             drive=drive,
-            input_processors=[delay] if delay is not None else [],
+            command_interface=delay,
             clamping=clampings,
             control_target_pos_attr="joint_target_pos",
             control_target_vel_attr="joint_target_vel",

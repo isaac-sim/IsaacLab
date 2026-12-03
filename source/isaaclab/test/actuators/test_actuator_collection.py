@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 import warp as wp
+from newton.actuators import Actuator, DrivePD
 
 import isaaclab.actuators as actuator_api
 from isaaclab.actuators import (
@@ -277,24 +278,14 @@ class FakeActuatorControl(ActuatorControl):
         self.submitted = True
 
 
-class _FakeNewtonActuator:
-    """Newton-actuator stand-in; a plain class so the view's mapping cache can hash it."""
-
-    def __init__(self, drive, indices):
-        self.drive = drive
-        self.input_processors = []
-        self.clamping = []
-        self.indices = indices
-
-
 class NativeFakeActuatorControl(FakeActuatorControl):
     """Control object that handles actuator execution natively."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         size = self.num_instances * self.num_joints
-        self.newton_actuator = _FakeNewtonActuator(
-            drive=SimpleNamespace(),
+        self.newton_actuator = Actuator(
+            drive=DrivePD(kp=wp.zeros(size, device=self.device), kd=wp.zeros(size, device=self.device)),
             indices=wp.array(list(range(size)), dtype=wp.uint32, device=self.device),
         )
 
@@ -318,15 +309,7 @@ class NativeFakeActuatorControl(FakeActuatorControl):
 
 
 class NativeGainFakeActuatorControl(NativeFakeActuatorControl):
-    """Native control backed by one Newton-shaped actuator with drive-owned storage."""
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        size = self.num_instances * self.num_joints
-        self.newton_actuator.drive = SimpleNamespace(
-            kp=wp.zeros(size, dtype=wp.float32, device=self.device),
-            kd=wp.zeros(size, dtype=wp.float32, device=self.device),
-        )
+    """Native control exposing the Newton drive-owned gain storage."""
 
     @property
     def native_gains(self) -> dict[str, torch.Tensor]:
@@ -526,10 +509,11 @@ def test_native_explicit_groups_zero_solver_drives_and_build_no_lab_model(monkey
     articulation.data.joint_stiffness.torch.fill_(17.0)
     articulation.data.joint_damping.torch.fill_(3.0)
     control = FakeArticulationActuatorControl(articulation)
-    newton_actuator = _FakeNewtonActuator(
-        drive=SimpleNamespace(),
+    size = articulation.num_instances * articulation.num_joints
+    newton_actuator = Actuator(
+        drive=DrivePD(kp=wp.zeros(size, device=articulation.device), kd=wp.zeros(size, device=articulation.device)),
         indices=wp.array(
-            list(range(articulation.num_instances * articulation.num_joints)),
+            list(range(size)),
             dtype=wp.uint32,
             device=articulation.device,
         ),

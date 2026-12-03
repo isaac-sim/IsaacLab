@@ -20,8 +20,8 @@ from newton.actuators import (
     ClampingDCMotor,
     ClampingMaxEffort,
     ClampingPositionBased,
+    CommandInterfaceDelay,
     DrivePD,
-    InputProcessorDelay,
     parse_actuator_prim,
 )
 
@@ -248,12 +248,12 @@ def test_from_usd_groups_by_structure_and_preserves_per_dof_values():
     np.testing.assert_allclose(pd.drive.kp.numpy(), [11.0, 22.0, 11.0, 22.0])
     np.testing.assert_allclose(pd.drive.kd.numpy(), [1.5, 2.5, 1.5, 2.5])
     np.testing.assert_allclose(pd.clamping[0].max_effort.numpy(), [21.0, 32.0, 21.0, 32.0])
-    np.testing.assert_array_equal(pd.input_processors[0].delay_steps.numpy(), [2, 4, 2, 4])
-    assert pd.input_processors[0].buf_depth == 4
+    np.testing.assert_array_equal(pd.command_interface.delay_steps.numpy(), [2, 4, 2, 4])
+    assert pd.command_interface.buf_depth == 4
 
     dc = next(actuator for actuator in actuators if [type(c) for c in actuator.clamping] == [ClampingDCMotor])
     assert type(dc.drive) is DrivePD
-    assert not dc.input_processors
+    assert dc.command_interface is None
     np.testing.assert_array_equal(dc.indices.numpy(), [2, 3, 8, 9])
     np.testing.assert_allclose(dc.drive.kp.numpy(), [33.0, 44.0, 33.0, 44.0])
     np.testing.assert_allclose(dc.drive.kd.numpy(), [3.5, 4.5, 3.5, 4.5])
@@ -390,11 +390,11 @@ def test_configuration_overrides_only_the_values_it_sets(tmp_path, caplog):
     expected = {
         "pd_a": (
             {"kp": 99.0, "kd": 1.5},
-            {ClampingMaxEffort: {"max_effort": 5.0}, InputProcessorDelay: {"delay_steps": 2}},
+            {ClampingMaxEffort: {"max_effort": 5.0}, CommandInterfaceDelay: {"delay_steps": 2}},
         ),
         "pd_b": (
             {"kp": 22.0, "kd": 2.5},
-            {ClampingMaxEffort: {"max_effort": 81.0}, InputProcessorDelay: {"delay_steps": 4}},
+            {ClampingMaxEffort: {"max_effort": 81.0}, CommandInterfaceDelay: {"delay_steps": 4}},
         ),
         "dc_a": ({"kp": 33.0, "kd": 3.5}, {ClampingMaxEffort: {"max_effort": 82.0}}),
         "dc_b": ({"kp": 1.0, "kd": 4.5}, {ClampingDCMotor: dc_b_curve}),
@@ -404,7 +404,7 @@ def test_configuration_overrides_only_the_values_it_sets(tmp_path, caplog):
             {"kp": 99.0, "kd": 5.5},
             {
                 ClampingPositionBased: {"lookup_positions": [-1.0, 1.0], "lookup_efforts": [11.0, 21.0]},
-                InputProcessorDelay: {"delay_steps": 1},
+                CommandInterfaceDelay: {"delay_steps": 1},
             },
         ),
         "mlp": (
@@ -651,11 +651,9 @@ def test_masked_reset_resets_only_selected_env_states(device):
         articulation_prim_path="/World/Robot",
     )
     states = [
-        processor_state
+        state.command_interface_state
         for state in (*adapter._states_a, *adapter._states_b)
-        if state is not None
-        for processor_state in state.input_processor_states or ()
-        if isinstance(processor_state, InputProcessorDelay.State)
+        if state is not None and isinstance(state.command_interface_state, CommandInterfaceDelay.State)
     ]
     assert states
     for state in states:
@@ -668,7 +666,5 @@ def test_masked_reset_resets_only_selected_env_states(device):
         envs = torch.as_tensor(actuator.indices.numpy().astype(np.int64), device=device) // len(_JOINT_NAMES)
         expected = torch.where(env_mask[envs], 0, 5).to(torch.int32)
         for state in pair:
-            if state is not None:
-                for processor_state in state.input_processor_states or ():
-                    if isinstance(processor_state, InputProcessorDelay.State):
-                        torch.testing.assert_close(wp.to_torch(processor_state.num_pushes), expected)
+            if state is not None and isinstance(state.command_interface_state, CommandInterfaceDelay.State):
+                torch.testing.assert_close(wp.to_torch(state.command_interface_state.num_pushes), expected)

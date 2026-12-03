@@ -205,14 +205,12 @@ def test_version_single_source_matches_literal_pins(source_checkout_root: Path):
     mjwarp_overrides = [requirement for requirement in overrides if requirement.startswith("mujoco-warp")]
     assert mjwarp_overrides == ["mujoco-warp~=4.1.0"]
 
-    # The official CUDA 12 wheels keep conditional graph compilation compatible with CI drivers.
-    warp_pins = {requirement for requirement in dependencies if requirement.startswith("warp-lang @ ")}
+    # Standard Warp wheels select the platform through the package index.
+    assert f"warp-lang=={versions['warp']}" in dependencies
     assert not any(requirement.startswith("warp-lang") for requirement in overrides)
-    warp_packages = [package for package in lock["package"] if package["name"] == "warp-lang"]
-    assert {package["version"] for package in warp_packages} == {versions["warp"]}
-    assert {package["source"]["url"] for package in warp_packages} == {
-        requirement.split(" @ ")[1].split(" ; ")[0] for requirement in warp_pins
-    }
+    warp = next(package for package in lock["package"] if package["name"] == "warp-lang")
+    assert warp["version"] == versions["warp"]
+    assert "registry" in warp["source"]
 
 
 def test_public_ov_packages_use_public_pypi_index(source_checkout_root: Path):
