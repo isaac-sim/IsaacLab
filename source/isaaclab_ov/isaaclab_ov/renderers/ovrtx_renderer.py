@@ -135,7 +135,6 @@ except PackageNotFoundError:
     # Documentation mocks the native runtime without installing its distribution.
     OVRTX_VERSION = None
 
-_RENDER_DELTA_TIME = 1.0 / 60.0
 _FAILED_FRAME_TEXT = "failed to produce a frame"
 _FAILED_FRAME_NOTE = (
     "One cause of a failed frame is a camera sensor with too many environments."
@@ -1045,10 +1044,11 @@ class OVRTXRenderer(BaseRenderer):
         When the product has no frames, the previous returns in ``lidar_data`` stay in place.
 
         OVRTX 1.0 and newer do not return incomplete lidar scans, so the newest frame is copied directly and a
-        map failure propagates. Pre-1.0 ovrtx can return one incomplete scan, so the first ``Failed to map
-        output`` among the two newest frames is skipped and the older frame is tried. A second failure is raised:
-        the older frame is the one expected to be complete, and swallowing it would hide a real publish error.
-        When the only candidate frame is incomplete, the previous returns in ``lidar_data`` stay in place.
+        map failure propagates. Pre-1.0 ovrtx can return one incomplete scan, so the first failure to get
+        PointCloud AOV render data among the two newest frames is skipped and the older frame is tried. Any other
+        map failure is raised immediately. A second unpublished-AOV failure is also raised: the older frame is
+        the one expected to be complete, and swallowing it would hide a real publish error. When the only
+        candidate frame is incomplete, the previous returns in ``lidar_data`` stay in place.
         """
         # The frame array does not promise an order.
         frames = products[render_data.render_product_path].frames
@@ -1064,26 +1064,28 @@ class OVRTXRenderer(BaseRenderer):
             return
 
         # Pre-1.0 needs the two newest frames to allow one incomplete scan, so sort once. Pre-1.0 ovrtx can pair
-        # the in-progress frame with the previous complete frame, so the first "Failed to map output" skips to
-        # the older frame. A second one is a failure of the frame that should have been complete, and must
-        # propagate.
+        # the in-progress frame with the previous complete frame, so the first unpublished PointCloud AOV skips
+        # to the older frame. A second one is a failure of the frame that should have been complete, and must
+        # propagate. Other map failures are not this incomplete-scan case and propagate immediately.
         frames = sorted(frames, key=lambda frame: frame.end_time, reverse=True)
-        found_unpublished_output = False
+        frames = frames[:2]
 
-        for frame in frames[:2]:
+        for i in range(len(frames)):
             try:
                 self._copy_mapped_lidar_point_cloud(
-                    frame.render_vars[render_data.point_cloud_path], lidar_data, Device.CUDA
+                    frames[i].render_vars[render_data.point_cloud_path], lidar_data, Device.CUDA
                 )
 
                 # A complete lidar scan was produced in this step. Break the loop.
                 break
             except Exception as exc:
-                if not found_unpublished_output and "Failed to map output" in str(exc):
-                    found_unpublished_output = True
-                    continue
-
-                raise
+                # Pre-1.0 reports an incomplete-scan error with this prefix. Any other map error still propagates.
+                # Example: "Failed to map output: ovrtx_map_render_var_output: Failed to get render data for AOV
+                #          'PointCloud' (render_product='...', render_var='...')"
+                if i != 0 or not str(exc).startswith(
+                    "Failed to map output: ovrtx_map_render_var_output: Failed to get render data for AOV"
+                ):
+                    raise
 
     def _copy_mapped_lidar_point_cloud(
         self, point_cloud: RenderVarOutput, lidar_data: LidarData, device: Device

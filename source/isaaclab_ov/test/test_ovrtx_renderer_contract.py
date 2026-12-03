@@ -482,7 +482,11 @@ def test_lidar_output_readback(monkeypatch):
 
     def copy(point_cloud, _lidar_data, _device):
         if point_cloud == "incomplete":
-            raise RuntimeError("Failed to map output")
+            raise RuntimeError(
+                "Failed to map output: ovrtx_map_render_var_output: Failed to get render data for AOV 'PointCloud'"
+            )
+        if point_cloud == "other-map-failure":
+            raise RuntimeError("Failed to map output: something else")
         copied.append(point_cloud)
 
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
@@ -512,12 +516,20 @@ def test_lidar_output_readback(monkeypatch):
     copied.clear()
     frames[1].render_vars = {lidar.point_cloud_path: "incomplete"}
     lidar_data = new_lidar_data()
-    with pytest.raises(RuntimeError, match="Failed to map output"):
+    with pytest.raises(RuntimeError, match="Failed to get render data for AOV"):
         renderer._publish_lidar_output(lidar, products, lidar_data)
     assert copied == []
     assert lidar_data.points.torch.eq(1).all()
     assert lidar_data.intensity.torch.eq(1).all()
     assert lidar_data.valid.torch.all()
+
+    # A different map failure is not an unpublished AOV and is raised on the first frame.
+    copied.clear()
+    frames[0].render_vars = {lidar.point_cloud_path: "other-map-failure"}
+    frames[1].render_vars = {lidar.point_cloud_path: "middle"}
+    with pytest.raises(RuntimeError, match="something else"):
+        renderer._publish_lidar_output(lidar, products, new_lidar_data())
+    assert copied == []
 
     # If the lidar product is empty, the previous returns stay in place.
     lidar_data = new_lidar_data()
