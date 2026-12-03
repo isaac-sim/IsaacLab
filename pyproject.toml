@@ -230,6 +230,7 @@ rlinf = [
     "timm>=1.0.14",
     "peft>=0.17.0",
     "pandas",
+    "tyro==0.9.17",
 ]
 leapp = [
     "leapp==0.8.1",
