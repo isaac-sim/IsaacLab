@@ -28,6 +28,7 @@ from isaaclab.visualizers import VisualizerCfg
 
 import isaaclab_tasks.contrib.deploy.mdp as mdp
 import isaaclab_tasks.contrib.deploy.mdp.terminations as gear_assembly_terminations
+from isaaclab_tasks.contrib.deploy.assets import spawn_stand
 from isaaclab_tasks.contrib.deploy.mdp.noise_models import ResetSampledConstantNoiseModelCfg
 
 # Get the directory where this configuration file is located
@@ -170,7 +171,9 @@ class GearAssemblySceneCfg(InteractiveSceneCfg):
     stand = AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/Stand",
         spawn=sim_utils.UsdFileCfg(
-            usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/Mounts/Stand/stand_instanceable.usd", scale=(2.0, 2.0, 2.0)
+            func=spawn_stand,
+            usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/Mounts/Stand/stand_instanceable.usd",
+            scale=(2.0, 2.0, 2.0),
         ),
     )
 
