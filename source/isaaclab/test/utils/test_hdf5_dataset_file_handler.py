@@ -203,89 +203,111 @@ def test_write_and_load_episode(tmp_path, device):
     dataset_file_handler.close()
 
 
-# TEMP (NVBug 7146725 flake repro, do not merge): which part of the close-then-reopen step the lock needs.
-def _probe_try_lock(path: str, plain: bool) -> bool:
-    """Whether the exclusive lock on ``path`` can be taken now, the way the reopen takes it."""
+# TEMP (NVBug 7146725 flake repro, do not merge): is the lock held by the child still inside posix_spawn's exec?
+def _probe_can_lock(path: str) -> bool:
     import fcntl
 
-    if plain:
-        fd = os.open(path, os.O_RDWR)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return True
-        except BlockingIOError:
-            return False
-        finally:
-            os.close(fd)
+    fd = os.open(path, os.O_RDWR)
     try:
-        with h5py.File(path, "r+"):
-            return True
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
     except BlockingIOError:
         return False
+    finally:
+        os.close(fd)
 
 
-def _probe_inode_locks(path: str) -> list[str]:
-    st = os.stat(path)
-    inode = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
+def _probe_flock_lines(path: str) -> list[str]:
+    ino = str(os.stat(path).st_ino)
     with open("/proc/locks", encoding="utf-8") as locks:
-        return [line.strip() for line in locks if inode in line.split()]
+        return [" ".join(line.split()[1:6]) for line in locks if line.split()[5].rsplit(":", 1)[-1] == ino]
 
 
-def _probe_has_fd(pid: int, path: str) -> bool:
+def _probe_child_state(pid: int, path: str) -> dict:
+    """Child state at the failed relock: wchan (lock-free), then /proc/<pid>/syscall, which waits for exec_update_lock
+    (held by an exec'ing task from exec_mmap to setup_new_exec), with how long that read blocked, then its fd table."""
+    state = {}
+
+    def read(name):
+        try:
+            with open(f"/proc/{pid}/{name}", encoding="utf-8") as f:
+                return f.read().strip()
+        except OSError as e:
+            return repr(e)
+
+    state["wchan"] = read("wchan")
+    t0 = time.perf_counter_ns()
+    state["syscall"] = read("syscall").split(" ")[0]
+    state["syscall_read_us"] = round((time.perf_counter_ns() - t0) / 1000)
+    state["stat"] = read("stat").rsplit(")", 1)[-1].split()[0]
     try:
-        return any(os.readlink(f"/proc/{pid}/fd/{fd}") == path for fd in os.listdir(f"/proc/{pid}/fd"))
-    except OSError:
-        return False
+        state["has_fd"] = any(os.readlink(f"/proc/{pid}/fd/{fd}") == path for fd in os.listdir(f"/proc/{pid}/fd"))
+    except OSError as e:
+        state["has_fd"] = repr(e)
+    return state
+
+
+def _probe_fd_targets() -> list[str]:
+    import contextlib
+
+    targets = []
+    for fd in sorted(os.listdir("/proc/self/fd"), key=int):
+        with contextlib.suppress(OSError):
+            targets.append(f"{fd}:{os.readlink(f'/proc/self/fd/{fd}')}")
+    return targets
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Linux /proc and flock probe")
 def test_zz_lock_race_probe(tmp_path):
-    """TEMP (NVBug 7146725, do not merge): EAGAIN rate of the reopen after close, per variant, for 40 s."""
+    """TEMP (NVBug 7146725, do not merge): EAGAIN rate of the relock after close, per spawn path, for 40 s."""
     import fcntl
     import warnings
 
-    code = "import time; print('ready', flush=True); time.sleep(60)"
-    arms = ("as-test", "child-ready", "child-before-open", "no-child", "plain-flock")
-    stats = {arm: {"n": 0, "eagain": 0, "unlock_us": [], "locks": [], "child_has_fd": []} for arm in arms}
+    code = "import time; time.sleep(60)"
+    arms = ("posix_spawn", "fork_exec", "plain-posix_spawn")
+    stats = {arm: {"n": 0, "eagain": 0, "fails": [], "spawn_us_max": 0, "close_us_max": 0} for arm in arms}
     deadline = time.monotonic() + float(os.environ.get("LOCK_PROBE_SECONDS", "40"))
     i = 0
     while time.monotonic() < deadline:
         arm = arms[i % len(arms)]
         i += 1
         path = os.path.realpath(str(tmp_path / f"p{i}.hdf5"))
-        child = None
-        if arm == "child-before-open":
-            child = subprocess.Popen([sys.executable, "-c", code], close_fds=False, stdout=subprocess.PIPE)
-        if arm == "plain-flock":
+        if arm == "plain-posix_spawn":
             fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC)
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         else:
             handler = HDF5DatasetFileHandler()
             handler.create(path, "probe")
-        if arm == "as-test":
+        fd_targets = _probe_fd_targets() if i <= len(arms) else None
+        subprocess._USE_POSIX_SPAWN = arm != "fork_exec"
+        t_spawn = time.perf_counter_ns()
+        try:
             child = subprocess.Popen([sys.executable, "-c", code], close_fds=False)
-        elif arm == "child-ready":
-            child = subprocess.Popen([sys.executable, "-c", code], close_fds=False, stdout=subprocess.PIPE)
-            child.stdout.readline()
-        if arm == "plain-flock":
+        finally:
+            subprocess._USE_POSIX_SPAWN = True
+        t_close = time.perf_counter_ns()
+        if arm == "plain-posix_spawn":
             os.close(fd)
         else:
             handler.close()
         t0 = time.perf_counter_ns()
-        if not _probe_try_lock(path, arm == "plain-flock"):
-            locks = _probe_inode_locks(path)
-            child_has_fd = child is not None and _probe_has_fd(child.pid, path)
-            while not _probe_try_lock(path, arm == "plain-flock") and time.perf_counter_ns() - t0 < 1e9:
+        spawn_us, close_us = round((t_close - t_spawn) / 1000), round((t0 - t_close) / 1000)
+        stats[arm]["spawn_us_max"] = max(stats[arm]["spawn_us_max"], spawn_us)
+        stats[arm]["close_us_max"] = max(stats[arm]["close_us_max"], close_us)
+        if fd_targets is not None:
+            stats[arm]["fd_targets"] = fd_targets
+        if not _probe_can_lock(path):
+            locks, child_state = _probe_flock_lines(path), _probe_child_state(child.pid, path)
+            while not _probe_can_lock(path) and time.perf_counter_ns() - t0 < 1e9:
                 pass
             stats[arm]["eagain"] += 1
-            stats[arm]["unlock_us"].append(round((time.perf_counter_ns() - t0) / 1000))
-            stats[arm]["locks"].append(locks)
-            stats[arm]["child_has_fd"].append(child_has_fd)
+            unlock_us = round((time.perf_counter_ns() - t0) / 1000)
+            stats[arm]["fails"].append(
+                {"unlock_us": unlock_us, "spawn_us": spawn_us, "close_us": close_us, "locks": locks, "child": child.pid}
+                | child_state
+            )
         stats[arm]["n"] += 1
-        if child is not None:
-            child.kill()
-            child.wait()
-            if child.stdout is not None:
-                child.stdout.close()
+        child.kill()
+        child.wait()
         os.remove(path)
-    warnings.warn(f"LOCKPROBE {json.dumps(stats)}")
+    warnings.warn(f"LOCKPROBE {json.dumps({'parent': os.getpid(), **stats})}")
