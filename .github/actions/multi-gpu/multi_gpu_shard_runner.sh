@@ -8,6 +8,7 @@
 # Container expectations (set by the host launcher):
 #   --gpus all
 #   --user $host_uid:$host_gid
+#   --group-add 1000                   (the image's isaaclab group; owns the venv)
 #   -v <workspace>:/workspace/isaaclab:rw
 #   -v <queue_root>:/mgpu:rw           (subdirs queue/, inflight/, done/)
 #   -v <logs_dir>:/shard-logs:rw       (per-shard tee target)

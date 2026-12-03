@@ -337,6 +337,7 @@ class MDP:
                 details += [f"final {node.final}"] if node.final is not None else []
                 details += ["staged"] if node.staged else []
                 details += ["repeat"] if node.repeat else []
+                details += ["tracked"] if node.tracked else []
                 lines.append(f"  {node.path or '(root)'}  {', '.join(details)}".rstrip())
 
         for phase, ops in self.ops.items():
@@ -538,6 +539,7 @@ class MDP:
                     array(node.path, "count", np.int32)
                     array(node.path, "spent", np.bool_)
                     array(node.path, "restarted", np.bool_)
+                    array(node.path, "occurred", np.bool_)  # Done again this step; restarts keep it
                 values[progress_field(node.path, "active")][worlds] = tree.runs_at_start(node)
 
         dtypes = {np.bool_: wp.bool, np.int32: wp.int32, np.float32: wp.float32}
