@@ -305,14 +305,14 @@ def _replicate_newton(  # noqa: C901 -- Resolve source ownership and native geom
             color = resolve_display_color(stage, entry.vis_mesh_path)
             for source in owners:
                 add_deformable_from_usd(source, stage, entry, color)
-        global_sites, source_sites, root_sites = sim.backend_manager.inject_sites(builder, source_builders)
+        global_sites, source_sites = sim.backend_manager.inject_sites(builder, source_builders)
     else:
         add_visual_deformables_to_sources(source_builders, stage, entries)
         # Clear imported filters before merging into a fresh, compact final filter store.
         for imported in source_builders.values():
             imported.shape_collision_filter_pairs = []
             imported.shape_collision_group[:] = [0] * imported.shape_count
-        global_sites, source_sites, root_sites = {}, {}, {}
+        global_sites, source_sites = {}, {}
 
     particle_ranges, visual_ranges, cable_bindings = {}, {}, {}
     # The USD importer owns simulation ranges; MPM's spawner authors a separate visible point prim.
@@ -333,7 +333,7 @@ def _replicate_newton(  # noqa: C901 -- Resolve source ownership and native geom
             if path in particle_visual_paths:
                 visual_ranges[cloner_path.rebase(particle_visual_paths[path], source, destination)] = native_range
 
-    options = dict(env_ids=env_ids, source_site_indices=source_sites, env_root_sites=root_sites)
+    options = dict(env_ids=env_ids, source_site_indices=source_sites)
     options["per_world_builder_hooks"] = _PER_WORLD_BUILDER_HOOKS if newton_physics else ()
     has_geometry = any(source_cables.values()) or any(result["path_particle_map"] for result in import_results.values())
     options["source_builder_added"] = record_geometry if has_geometry else None
