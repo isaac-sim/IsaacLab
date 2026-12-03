@@ -54,12 +54,12 @@ from isaaclab.envs import DirectRLEnvCfg, ManagerBasedRLEnvCfg
 from isaaclab.envs.mdp.recorders.recorders_cfg import ActionStateRecorderManagerCfg
 from isaaclab.envs.utils._manual_success import _prepare_success_term
 from isaaclab.managers import CommandTermCfg, DatasetExportMode
-from isaaclab.utils.string import string_to_callable
 from isaaclab.utils.version import has_kit
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
+from isaaclab_tasks.utils.task_registration import run_task_registration_callback
 
 from .. import (
     CLOUDXR_AVP_ENV,
@@ -109,7 +109,7 @@ args_cli: argparse.Namespace
 def _build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser, including the simulation launcher arguments."""
     parser = argparse.ArgumentParser(description="Record demonstrations for Isaac Lab environments.")
-    parser.add_argument("--task", type=str, required=True, help="Name of the task.")
+    parser.add_argument("--task", type=str, default=None, help="Name of the task (required).")
     parser.add_argument(
         "--teleop_device",
         type=str,
@@ -230,7 +230,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if argv is not None:
         sys.argv = [sys.argv[0], *argv]
     parser = _build_parser()
+    # Registration must precede preset parsing, including task-specific --help.
+    remaining_args_env_registration = run_task_registration_callback(sys.argv[1:])
     args_cli, hydra_args = setup_preset_cli(parser)
+    if remaining_args_env_registration is not None:
+        _, hydra_args = setup_preset_cli(parser, remaining_args_env_registration)
 
     # Validate required arguments
     if args_cli.task is None:
@@ -252,11 +256,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--ovrtx_active_cuda_gpus requires --ovxr")
     validate_ovxr_presentation_args(parser, args_cli, using_ovxr=args_cli.using_ovxr)
 
-    # Call an external callback if requested.
-    if args_cli.external_callback:
-        remaining = string_to_callable(args_cli.external_callback, separator=".")()
-        if remaining is not None:
-            _, hydra_args = setup_preset_cli(parser, remaining)
     sys.argv = [sys.argv[0]] + hydra_args
 
     # Resolve CLI profile names once; runtime construction receives a path or None.

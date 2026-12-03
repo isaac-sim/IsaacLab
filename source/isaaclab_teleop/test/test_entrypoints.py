@@ -11,6 +11,7 @@ import sys
 from contextlib import contextmanager
 from unittest import mock
 
+import gymnasium as gym
 import pytest
 
 pytestmark = pytest.mark.unit
@@ -109,3 +110,35 @@ def test_live_and_recording_script_help_lists_ovxr(script):
     assert result.returncode == 0, result.stderr
     assert re.search(r"^\s+--ovxr(?:\s|$)", result.stdout, re.MULTILINE)
     assert "--ovxr_camera_feed" in result.stdout
+
+
+@pytest.mark.parametrize("module_name", ["teleop_se3_agent", "record_demos", "replay_demos"])
+def test_task_registration_preserves_remaining_overrides(monkeypatch, module_name):
+    """Callbacks may consume the task argument without losing launcher options or preset aliases."""
+    module = importlib.import_module(f"isaaclab_teleop.entrypoints.{module_name}")
+    task_name = "Isaac-TeleopRegistration-Test"
+    selections = ["--physics", "newton_mjwarp", "--renderer", "newton_warp", "--viz", "none", "env.seed=3"]
+    argv = ["--task", task_name, "--device", "cpu", "--callback_option=42", *selections]
+    observed_argv = []
+
+    def register_task():
+        observed_argv.append(sys.argv[1:])
+        return [*selections, "env.scene.num_envs=2"]
+
+    gym.register(id=task_name, entry_point="unused:Env", kwargs={"task_registration_callback": register_task})
+    monkeypatch.setattr(sys, "argv", ["caller.py"])
+    try:
+        args = module._parse_args(argv)
+    finally:
+        gym.registry.pop(task_name, None)
+
+    assert args.task == task_name
+    assert args.device == "cpu"
+    assert observed_argv == [argv]
+    assert sorted(sys.argv[1:]) == [
+        "env.scene.num_envs=2",
+        "env.seed=3",
+        "physics=newton_mjwarp",
+        "renderer=newton_warp",
+        "visualizer=none",
+    ]

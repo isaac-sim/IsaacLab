@@ -961,6 +961,40 @@ def test_rsl_registers_external_task_before_agent_discovery(monkeypatch, mode) -
     assert not {"physics", "renderer", "visualizer"}.intersection(vars(args))
 
 
+@pytest.mark.parametrize("mode", ["train", "play"])
+def test_rsl_task_registration_preserves_remaining_overrides(monkeypatch, mode) -> None:
+    """Task-owned registration consumes custom arguments while preserving preset aliases for Hydra."""
+    from isaaclab_tasks.utils import task_registration
+
+    entrypoint = importlib.import_module(f"isaaclab_rl.entrypoints.backends.{mode}_rsl_rl")
+    task_name = "Isaac-TaskOwnedCallbackOrderTest"
+    selections = ["--physics", "newton_mjwarp", "--renderer", "newton_warp", "--viz", "none", "agent.seed=3"]
+    argv = ["--task", task_name, "--callback_option=42", *selections]
+    observed_argv = []
+
+    def register_task():
+        observed_argv.append(sys.argv[1:])
+        gym.registry.pop(task_name)
+        gym.register(id=task_name, entry_point="dummy:Env", kwargs={"rsl_rl_cfg_entry_point": "dummy:AgentCfg"})
+        return selections
+
+    monkeypatch.setattr(task_registration, "load_external_tasks", mock.Mock())
+    monkeypatch.setattr(sys, "argv", ["caller.py"])
+    gym.register(
+        id=task_name,
+        entry_point="dummy:Env",
+        kwargs={task_registration.TASK_REGISTRATION_CALLBACK_KEY: register_task},
+    )
+    try:
+        args = entrypoint._parse_args(argv)
+    finally:
+        gym.registry.pop(task_name, None)
+
+    assert args.task == task_name
+    assert observed_argv == [argv]
+    assert sorted(sys.argv[1:]) == ["agent.seed=3", "physics=newton_mjwarp", "renderer=newton_warp", "visualizer=none"]
+
+
 def test_skrl_training_restores_jax_backend(monkeypatch) -> None:
     """SKRL training removes the JAX backend setting it created after an exception."""
     skrl = pytest.importorskip("skrl")

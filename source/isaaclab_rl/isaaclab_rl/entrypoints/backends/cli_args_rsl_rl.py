@@ -16,9 +16,9 @@ import re
 from pathlib import Path
 
 from isaaclab.utils.assets import retrieve_file_path
-from isaaclab.utils.string import string_to_callable
 
 from isaaclab_tasks.utils import get_checkpoint_path
+from isaaclab_tasks.utils.task_registration import run_task_registration_callback
 
 from ...rsl_rl import RslRlBaseRunnerCfg, RslRlDistillationRunnerCfg
 from ...utils.wandb import is_wandb_checkpoint, resolve_wandb_checkpoint
@@ -55,23 +55,15 @@ def add_rsl_rl_args(parser: argparse.ArgumentParser) -> None:
 
 
 def register_external_tasks(argv: list[str]) -> list[str] | None:
-    """Run the ``--external_callback`` named in *argv* and return the arguments it did not consume.
-
-    Downstream code registers its tasks in the callback, so it has to run before the preset setup
-    reads the Gym metadata of those tasks.
+    """Run explicit or task-owned registration before parsing task presets.
 
     Args:
         argv: Command-line arguments excluding the executable name.
 
     Returns:
-        The arguments left for Hydra, or None when no callback was requested.
+        The arguments left for Hydra, or None when no callback is registered.
     """
-    parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--external_callback")
-    args, _ = parser.parse_known_args(argv)
-    if not args.external_callback:
-        return None
-    return string_to_callable(args.external_callback, separator=".")()
+    return run_task_registration_callback(argv)
 
 
 def parse_rsl_rl_cfg(task_name: str, args_cli: argparse.Namespace) -> RslRlBaseRunnerCfg:
