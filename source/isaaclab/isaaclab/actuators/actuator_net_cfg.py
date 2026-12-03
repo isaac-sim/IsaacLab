@@ -23,8 +23,9 @@ class ActuatorNetLSTMCfg(DCMotorCfg):
     damping = None
 
     network_file: str | None = None
-    """Checkpoint path: an ONNX model (``.onnx``), or a TorchScript module exported to ONNX when the actuator loads.
-    Required unless a USD actuator provides one (``use_newton_actuators`` only)."""
+    """Checkpoint path: a TorchScript module, exported to ONNX when the actuator loads, or, with
+    ``use_newton_actuators=False`` only, an ONNX model (``.onnx``). Required unless a USD actuator provides one
+    (``use_newton_actuators`` only)."""
 
 
 @configclass
@@ -38,8 +39,9 @@ class ActuatorNetMLPCfg(DCMotorCfg):
     damping = None
 
     network_file: str | None = None
-    """Checkpoint path: an ONNX model (``.onnx``), or a TorchScript module exported to ONNX when the actuator loads.
-    Required unless a USD actuator provides one (``use_newton_actuators`` only)."""
+    """Checkpoint path: a TorchScript module, exported to ONNX when the actuator loads, or, with
+    ``use_newton_actuators=False`` only, an ONNX model (``.onnx``). Required unless a USD actuator provides one
+    (``use_newton_actuators`` only)."""
 
     pos_scale: float | None = None
     """Scaling of the joint position errors input to the network."""

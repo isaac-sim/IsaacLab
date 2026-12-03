@@ -5,6 +5,8 @@
 
 """Resets of the neural-network actuators by environment mask, recorded in a CUDA graph."""
 
+import contextlib
+
 import pytest
 import torch
 import warp as wp
@@ -33,9 +35,17 @@ class _TorqueLSTM(torch.nn.Module):
         return torch.squeeze(self.linear(y)), hc
 
 
-def _feature_torque_mlp(num_features: int) -> torch.nn.Linear:
+class _CumsumHeadLinear(torch.nn.Linear):
+    """The linear network with a head that sums its single output cumulatively, which exports to CumSum, an operator
+    Warp-NN lacks."""
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return torch.nn.functional.linear(x, self.weight, self.bias).cumsum(dim=1)
+
+
+def _feature_torque_mlp(num_features: int, network_class: type[torch.nn.Linear] = torch.nn.Linear) -> torch.nn.Linear:
     """A linear network that gives every packed history feature a distinct weight in the requested torque."""
-    network = torch.nn.Linear(num_features, 1)
+    network = network_class(num_features, 1)
     with torch.no_grad():
         network.weight.copy_(torch.arange(1.0, num_features + 1).unsqueeze(0))
         network.bias.zero_()
@@ -266,24 +276,28 @@ def test_mlp_rejects_invalid_history_before_loading_checkpoint(tmp_path):
 
 @pytest.mark.parametrize("device", test_devices())
 @pytest.mark.parametrize(
-    "input_idx,input_order,network_format", [([0, 1, 2], "pos_vel", "pt"), ([3, 0, -2, 3], "vel_pos", "onnx")]
+    "input_idx,input_order,network_format",
+    [([0, 1, 2], "pos_vel", "pt"), ([3, 0, -2, 3], "vel_pos", "onnx"), ([0, 1, 2], "vel_pos", "torch-fallback")],
 )
 def test_mlp_history_keeps_its_window(tmp_path, device, input_idx, input_order, network_format):
     """Computed torque follows the selected zero-padded history across wraparound and partial resets, with a
-    TorchScript or an ONNX network file; the applied torque is clipped to the DC motor's torque-speed curve."""
-    network = _feature_torque_mlp(2 * len(input_idx))
-    actuator = _actuator(
-        ActuatorNetMLPCfg,
-        network,
-        tmp_path,
-        device,
-        network_format,
-        input_idx=input_idx,
-        pos_scale=-0.3,
-        vel_scale=1.25,
-        torque_scale=20.0,
-        input_order=input_order,
-    )
+    TorchScript or an ONNX network file, and with Torch running a TorchScript network that Warp-NN cannot run; the
+    applied torque is clipped to the DC motor's torque-speed curve."""
+    is_torch_fallback = network_format == "torch-fallback"
+    network = _feature_torque_mlp(2 * len(input_idx), _CumsumHeadLinear if is_torch_fallback else torch.nn.Linear)
+    with pytest.warns(FutureWarning, match="CumSum") if is_torch_fallback else contextlib.nullcontext():
+        actuator = _actuator(
+            ActuatorNetMLPCfg,
+            network,
+            tmp_path,
+            device,
+            network_format,
+            input_idx=input_idx,
+            pos_scale=-0.3,
+            vel_scale=1.25,
+            torque_scale=20.0,
+            input_order=input_order,
+        )
     network = network.to(device)
     clipped = False
     length = max(input_idx) + 1

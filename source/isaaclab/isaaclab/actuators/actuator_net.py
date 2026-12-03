@@ -69,11 +69,12 @@ class ActuatorNetBase(DCMotor):
             model = load_onnx_model(self.cfg.network_file)
         else:
             module = torch.jit.load(read_file(self.cfg.network_file), map_location=self._device).eval()
-            sample = self._export_sample(module)
-            model = export_torchscript_to_onnx(module, sample, input_names=input_names, output_names=output_names)
         try:
+            if module is not None:
+                sample = self._export_sample(module)
+                model = export_torchscript_to_onnx(module, sample, input_names=input_names, output_names=output_names)
             return OnnxRuntime(model, device=self._device)
-        except NotImplementedError as error:
+        except (NotImplementedError, torch.onnx.errors.UnsupportedOperatorError) as error:
             message = (
                 f"Warp-NN cannot run the network in '{self.cfg.network_file}': {error}. Rewrite the operation and"
                 " export the network again; for example, an LSTM head that takes its time step by indexing"
