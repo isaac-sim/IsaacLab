@@ -400,6 +400,35 @@ class path:
         return TemplateMatch(matched.group(1), suffix)
 
     @staticmethod
+    def get_root_worlds(plan: ClonePlan, path_expr: str) -> np.ndarray | None:
+        """Return the destination worlds whose roots ``path_expr`` names.
+
+        Args:
+            plan: Host topology and naming template.
+            path_expr: Destination path or expression, such as ``"/World/envs/env_.*"`` or ``"/World/envs/env_3"``.
+
+        Returns:
+            Ascending destination world IDs, dtype int32, or ``None`` when ``path_expr`` is not a world root
+            of :attr:`ClonePlan.env_template` (for example a path below a root, or outside the template).
+
+        Raises:
+            ValueError: If ``path_expr`` has the form of a world root but names no world of the plan, such as
+                ``env_99`` in a plan of four worlds.
+        """
+        matched = path.match(path_expr, plan.env_template)
+        if matched is None or matched.suffix:
+            return None
+        num_worlds = len(plan.topology.world_prototype_layout)
+        pattern = re.compile(matched.instance)
+        worlds = np.fromiter((world for world in range(num_worlds) if pattern.fullmatch(str(world))), dtype=np.int32)
+        if not len(worlds):
+            raise ValueError(
+                f"'{path_expr}' names environment '{matched.instance}', but the scene clones environments"
+                f" 0 to {num_worlds - 1} ('{plan.env_template}')."
+            )
+        return worlds
+
+    @staticmethod
     def relative_to(path: str, root: str) -> str | None:
         """Strip a concrete ``root`` prefix off ``path`` on a segment boundary.
 
