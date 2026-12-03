@@ -19,7 +19,7 @@ from isaaclab.scene_data import SceneDataBackend, SceneDataFormat
 from isaaclab.sim.views import FrameView, UsdFrameView
 from isaaclab.utils.configclass import instantiate
 
-from ..world_model import WorldModelAttribute, load_reset_records
+from ..world_model import TensorSpec, WorldModelAttribute, load_reset_records
 from ..world_model_frame_buffer import WorldModelFrameBuffer
 
 if TYPE_CHECKING:
@@ -112,6 +112,18 @@ class NeuralManager(PhysicsManager):
             self.model.close()
         self.model = instantiate(self._cfg.model_cfg, num_envs, self._device)
         self.spec = self.model.spec()
+        if self.spec.image_size is None:
+            raise ValueError(
+                "The articulation compatibility manager requires camera outputs; use OvstageModelData"
+                " for a state-only model."
+            )
+        if self.spec.joint_state_source != "command" or any(
+            layout.semantic == "state" for layout in self.spec.output_specs.values()
+        ):
+            raise ValueError(
+                "The articulation compatibility manager exposes commanded joint positions; use"
+                " OvstageModelData bindings for models that predict state."
+            )
         if self.spec.max_envs is not None and num_envs > self.spec.max_envs:
             raise ValueError(
                 f"The world model serves at most {self.spec.max_envs} environments, but the scene has {num_envs}."
@@ -151,6 +163,17 @@ class NeuralManager(PhysicsManager):
             WorldModelAttribute.START_JOINT_STATE: self._chunk_start,
         }
         self._inputs = {name: buffers[name] for name in self.spec.inputs}
+        if self.spec.input_specs:
+            if self.spec.input_specs.keys() != self._inputs.keys():
+                raise ValueError("Typed model inputs do not match the articulation manager's inputs.")
+            for name, value in self._inputs.items():
+                self.spec.input_specs[name].check(value, num_envs, name)
+        if self.spec.output_specs:
+            expected = {f"{view}/{output}": buffer for (view, output), buffer in self._frames.items()}
+            if self.spec.output_specs.keys() != expected.keys():
+                raise ValueError("Typed model outputs do not match the task's camera outputs.")
+            for name, buffer in expected.items():
+                self.spec.output_specs[name].check(buffer.frames, num_envs, name)
         self._env_record = torch.zeros(num_envs, dtype=torch.int64, device=device)
         self._env_draw = torch.zeros_like(self._env_record)
         self._restart = torch.zeros(num_envs, dtype=torch.bool, device=device)
@@ -239,6 +262,10 @@ class NeuralManager(PhysicsManager):
             if frames.keys() != self._frames.keys():
                 raise RuntimeError(
                     f"The world model returned the views and outputs {list(frames)}, not {list(self._frames)}."
+                )
+            for key, buffer in self._frames.items():
+                TensorSpec(tuple(buffer.frames.shape[1:]), str(buffer.frames.dtype).split(".")[-1]).check(
+                    frames[key], self.num_envs, str(key)
                 )
             for key, buffer in self._frames.items():
                 buffer.publish(frames[key])

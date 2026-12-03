@@ -32,6 +32,7 @@ from isaaclab_isaacsim.assets import Articulation
 from isaaclab_isaacsim.assets.articulation import actuator_control
 from isaaclab_isaacsim.assets.articulation.actuator_control import PhysxActuatorControl
 from isaaclab_isaacsim.physics import PhysxCfg
+from newton.actuators import CommandInterfaceDelay
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import IdealPDActuatorCfg, ImplicitActuatorCfg
@@ -301,9 +302,9 @@ def test_reset_clears_actuator_state_of_selected_envs(rollouts: _Rollouts) -> No
     articulation = rollouts.robots["delayed"]
     adapter = articulation.newton_actuator_adapter
     delay_states = [
-        (actuator, state.delay_state)
+        (actuator, state.command_interface_state)
         for actuator, state in zip(adapter.actuators, adapter._states_a)
-        if state is not None and getattr(state, "delay_state", None) is not None
+        if state is not None and isinstance(state.command_interface_state, CommandInterfaceDelay.State)
     ]
     assert delay_states
     assert all((delay_state.num_pushes.numpy() > 0).all() for _, delay_state in delay_states)

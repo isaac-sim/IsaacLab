@@ -26,6 +26,7 @@ import os
 import sys
 from types import SimpleNamespace
 
+import mujoco
 import newton
 import pytest
 
@@ -78,7 +79,9 @@ def test_converter_loads_importer(test_setup_teardown):
     # already exists, so force it to run
     mjcf_config.force_usd_conversion = True
 
+    solmix = getattr(mujoco.MjsGeom, "solmix", None)
     MjcfConverter(mjcf_config)
+    assert getattr(mujoco.MjsGeom, "solmix", None) is solmix
 
     module_path = sys.modules[_MJCF_IMPORTER_MODULE].__file__
     assert module_path is not None

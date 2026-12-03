@@ -5,7 +5,7 @@
 
 """Bounded messages between a world-model client in Isaac Lab and a world-model service.
 
-Messages consist of a fixed network-order header, UTF-8 JSON metadata, and contiguous uint8 or float32 arrays, such
+Messages consist of a fixed network-order header, UTF-8 JSON metadata, and contiguous typed numeric arrays, such
 as start images, frames or model inputs. Array descriptors carry their shape, type and byte count; no executable
 serialization or compressed payloads are accepted. The protocol has no authentication: use it on one machine, or
 through a trusted tunnel.
@@ -39,12 +39,12 @@ DEFAULT_TIMEOUT_S = 600.0
 MAX_METADATA_BYTES = 64 * 1024
 """Largest JSON metadata of one message [bytes]. Prompts are the only long field; a longer message is rejected."""
 MAX_ARRAYS = 16
-"""Most arrays in one message: a step sends one per model input, a reset one array of start images."""
+"""Most arrays in one message: one per declared input, initial condition or output."""
 MAX_ARRAY_BYTES = 256 * 1024 * 1024
 """Largest array payload of one message [bytes], checked before any buffer is allocated. A chunk of 16 frames at
 480 x 640 is 14.7 MB per environment, so the socket carries the frames of up to 17 environments; larger batches
 need CUDA IPC, which sends no frames through the socket."""
-_DTYPES = {"uint8": np.dtype(np.uint8), "float32": np.dtype(np.float32)}
+_DTYPES = {name: np.dtype(name) for name in ("uint8", "float32", "int64", "bool")}
 """Array types the protocol carries: images and frames are uint8, model inputs float32 or uint8."""
 _MAX_DIMS = 5
 """Most dimensions of one array, enough for a batch of THWC chunks."""
