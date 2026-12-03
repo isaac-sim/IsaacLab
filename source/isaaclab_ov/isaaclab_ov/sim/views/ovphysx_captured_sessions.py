@@ -118,7 +118,9 @@ commit clears the wrench of every row it leaves out, so of two masked writes bef
 session holds a link's pose and velocity read-only, while the binding writes a root link's as its articulation's root
 state. The asset tests compare each type with its binding write."""
 
-_RIGID_BODY_WRITES = frozenset(t for t in WRITES if SESSION_ATTRIBUTES[t][0] == SimObjectType.RIGID_BODY)
+_RIGID_BODY_WRITES = frozenset(
+    t for t, (kind, _) in SESSION_ATTRIBUTES.items() if kind == SimObjectType.RIGID_BODY and t in WRITES
+)
 """Session writes of rigid bodies, which the session cannot take for a view that holds articulation links."""
 
 WRENCH_WRITES = frozenset((TensorType.ARTICULATION_LINK_WRENCH, TensorType.RIGID_BODY_WRENCH))
