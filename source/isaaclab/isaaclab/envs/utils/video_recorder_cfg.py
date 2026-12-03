@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import importlib.util
+
 from ...utils import configclass
 from ...visualizers.visualizer_cfg import VISUALIZER_ALIASES, VISUALIZER_TYPES, ImageViewCfg
 
@@ -19,6 +21,19 @@ VIDEO_EXTRA_MESSAGE = (
     "or drop --video."
 )
 """Error raised when a video is requested but ``moviepy`` is not installed."""
+
+
+def check_video_extra_installed() -> None:
+    """Raise if ``moviepy`` is missing, without importing it.
+
+    Importing ``moviepy`` pulls in SciPy, which must stay out until after the simulation launches (it crashes
+    Isaac Sim in OpenBLAS otherwise), so this only looks the package up.
+
+    Raises:
+        ModuleNotFoundError: If ``moviepy`` is not installed. The message names the ``video`` extra.
+    """
+    if importlib.util.find_spec("moviepy") is None:
+        raise ModuleNotFoundError(VIDEO_EXTRA_MESSAGE, name="moviepy")
 
 
 def import_image_sequence_clip() -> type:

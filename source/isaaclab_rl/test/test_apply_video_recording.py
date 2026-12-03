@@ -40,7 +40,7 @@ _KIT_LAUNCHER = "isaaclab_isaacsim.app:KitLauncher"
 @pytest.fixture(autouse=True)
 def _moviepy_available(monkeypatch: pytest.MonkeyPatch) -> None:
     """Resolving a ``--video`` source must not depend on the optional recording package being installed."""
-    monkeypatch.setattr(common, "import_image_sequence_clip", lambda: object)
+    monkeypatch.setattr(common, "check_video_extra_installed", lambda: None)
 
 
 def _args(**kwargs: object) -> argparse.Namespace:
@@ -299,7 +299,7 @@ def test_missing_moviepy_stops_a_video_run_before_launch(monkeypatch: pytest.Mon
     def missing():
         raise ModuleNotFoundError(VIDEO_EXTRA_MESSAGE, name="moviepy")
 
-    monkeypatch.setattr(common, "import_image_sequence_clip", missing)
+    monkeypatch.setattr(common, "check_video_extra_installed", missing)
 
     with pytest.raises(ModuleNotFoundError, match="'video' extra"):
         pre_launch_video_config(ManagerBasedRLEnvCfg(), _args())
@@ -312,7 +312,7 @@ def test_unsupported_frontend_is_reported_before_the_missing_extra(monkeypatch: 
     def missing():
         raise ModuleNotFoundError(VIDEO_EXTRA_MESSAGE, name="moviepy")
 
-    monkeypatch.setattr(common, "import_image_sequence_clip", missing)
+    monkeypatch.setattr(common, "check_video_extra_installed", missing)
 
     with pytest.raises(ValueError, match="--frontend 'warp'"):
         pre_launch_video_config(ManagerBasedRLEnvCfg(), _args(frontend="warp"))

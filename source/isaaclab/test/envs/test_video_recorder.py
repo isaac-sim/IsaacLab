@@ -20,7 +20,7 @@ import numpy as np
 import pytest
 
 from isaaclab.envs.utils.video_recorder import VideoRecorder
-from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg, parse_video_source
+from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg, check_video_extra_installed, parse_video_source
 from isaaclab.utils import validate
 from isaaclab.visualizers import VisualizerBackendCfg, VisualizerCfg
 
@@ -313,3 +313,18 @@ def test_clip_files_resume_and_prune_only_matching_indices(tmp_path, existing, e
         recorder.step()
 
     assert sorted(path.name for path in tmp_path.iterdir()) == expected
+
+
+def test_video_extra_check_does_not_import_moviepy():
+    """The pre-launch check must not import moviepy: that pulls in SciPy before the simulation launches."""
+    sys.modules.pop("moviepy", None)
+    with patch("importlib.util.find_spec", return_value=object()):
+        check_video_extra_installed()
+    assert "moviepy" not in sys.modules
+
+
+def test_video_extra_check_names_the_extra_when_moviepy_is_missing():
+    with patch("importlib.util.find_spec", return_value=None):
+        with pytest.raises(ModuleNotFoundError, match="'video' extra") as info:
+            check_video_extra_installed()
+    assert info.value.name == "moviepy"
