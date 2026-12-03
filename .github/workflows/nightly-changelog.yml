@@ -187,7 +187,7 @@ jobs:
         with:
           # Keep equal to the uv that generated uv.lock: another uv release can
           # re-serialize the whole lockfile, which ``compile`` then refuses.
-          version: "0.13.1"
+          version: "0.12.9"
 
       - name: Compile fragments
         # Capture the compile exit code so the next step can commit/push
