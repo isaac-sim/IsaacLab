@@ -114,7 +114,10 @@ def copy_tiled_point_cloud(mapped, points: torch.Tensor, intensity: torch.Tensor
     # wait for every read of the mapped views.
     stream_ctx = _consuming_torch_stream(str(points.device)) if on_device else contextlib.nullcontext()
     with stream_ctx:
-        if coordinates.shape[-1] != 3:
+        if coordinates.ndim == 3 and coordinates.shape[:2] == (tile_count, 3):
+            # OVRTX 0.8 publishes per-tile [tile, xyz, point] component planes.
+            coordinates = coordinates.movedim(1, -1).contiguous()
+        elif coordinates.shape[-1] != 3:
             if coordinates.shape[0] == 3:
                 coordinates = coordinates.transpose(0, 1).contiguous()
             else:

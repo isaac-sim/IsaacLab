@@ -28,6 +28,8 @@ from isaaclab.sim.views import FrameView
 from isaaclab.utils import math as math_utils
 from isaaclab.utils.warp import ProxyArray
 
+from .ovrtx_compat import OVRTX_USES_HARMONIZED_SENSOR_SCHEMA
+
 if TYPE_CHECKING:
     from .ovrtx_lidar_cfg import OVRTXLidarCfg
 
@@ -41,12 +43,14 @@ def _apply_api_schemas(prim, names: tuple[str, ...]) -> None:
 
 def _author_output(prim, prefix: str, cfg: OVRTXLidarCfg, ray_type: str) -> None:
     """Write the LidarWpm output contract."""
+    coords_type = cfg.elements_coords_type.lower() if OVRTX_USES_HARMONIZED_SENSOR_SCHEMA else cfg.elements_coords_type
+    frame = (
+        cfg.output_frame_of_reference.lower() if OVRTX_USES_HARMONIZED_SENSOR_SCHEMA else cfg.output_frame_of_reference
+    )
     prim.CreateAttribute(f"{prefix}:scanType", Sdf.ValueTypeNames.Token).Set(cfg.scan_type)
     prim.CreateAttribute(f"{prefix}:rayType", Sdf.ValueTypeNames.Token).Set(ray_type)
-    prim.CreateAttribute(f"{prefix}:elementsCoordsType", Sdf.ValueTypeNames.Token).Set(cfg.elements_coords_type)
-    prim.CreateAttribute(f"{prefix}:outputFrameOfReference", Sdf.ValueTypeNames.Token).Set(
-        cfg.output_frame_of_reference
-    )
+    prim.CreateAttribute(f"{prefix}:elementsCoordsType", Sdf.ValueTypeNames.Token).Set(coords_type)
+    prim.CreateAttribute(f"{prefix}:outputFrameOfReference", Sdf.ValueTypeNames.Token).Set(frame)
     prim.CreateAttribute(f"{prefix}:instantLidar", Sdf.ValueTypeNames.Bool).Set(cfg.instant_lidar)
     prim.CreateAttribute(f"{prefix}:includeInvalidPoints", Sdf.ValueTypeNames.Bool).Set(cfg.include_invalid_points)
     prim.CreateAttribute(f"{prefix}:maxReturns", Sdf.ValueTypeNames.UInt).Set(cfg.max_returns)
@@ -69,12 +73,18 @@ def _author_pattern(prim, prefix: str, cfg: OVRTXLidarCfg) -> None:
 def _author_wpm(prim, cfg: OVRTXLidarCfg) -> None:
     """Write ``LidarWpm`` and its ``p001`` firing pattern."""
     firing_pattern = "p001"
-    _apply_api_schemas(
-        prim, ("OmniSensorGenericLidarWpmAPI", f"OmniSensorGenericLidarWpmFiringPatternAPI:{firing_pattern}")
-    )
-    prefix = "omni:sensor:LidarWpm"
+    if OVRTX_USES_HARMONIZED_SENSOR_SCHEMA:
+        schemas = ("OmniSensorLidarGenericWpmAPI", f"OmniSensorLidarGenericWpmFiringPatternAPI:{firing_pattern}")
+        prefix = "omni:sensor:lidar:generic:wpm"
+        subsampling_attr = f"{prefix}:tiledSubsampling"
+    else:
+        schemas = ("OmniSensorGenericLidarWpmAPI", f"OmniSensorGenericLidarWpmFiringPatternAPI:{firing_pattern}")
+        prefix = "omni:sensor:LidarWpm"
+        subsampling_attr = f"{prefix}:tiledSubSampling"
+    _apply_api_schemas(prim, schemas)
     _author_output(prim, prefix, cfg, "idealized")
-    prim.CreateAttribute(f"{prefix}:tiledSubSampling", Sdf.ValueTypeNames.UInt).Set(int(cfg.tiled_subsampling))
+    # OVRTX 0.8 treats 0 as automatic division by tile count; 1 preserves every authored slot on both runtimes.
+    prim.CreateAttribute(subsampling_attr, Sdf.ValueTypeNames.UInt).Set(max(1, int(cfg.tiled_subsampling)))
     prim.CreateAttribute(f"{prefix}:minDetectableReflectance", Sdf.ValueTypeNames.Float).Set(0.0)
     prim.CreateAttribute(f"{prefix}:detectorNoiseVariance", Sdf.ValueTypeNames.Float).Set(0.0)
     for name in (
@@ -91,15 +101,16 @@ def _author_wpm(prim, cfg: OVRTXLidarCfg) -> None:
 
 @clone
 def spawn_lidar(prim_path: str, cfg: OVRTXLidarCfg) -> Usd.Prim:
-    """Spawn one ``OmniLidar`` prim. The clone decorator replicates it across matching parents.
+    """Spawn one lidar prim. The clone decorator replicates it across matching parents.
 
     The prim is authored with explicit model attributes because the host runtime does not have the
     ``omniSensor`` schema registered. A renderer that supports lidar reads those attributes.
     """
     stage = get_current_stage()
-    prim = stage.DefinePrim(prim_path, "OmniLidar")
+    prim_type = "OmniSensorLidar" if OVRTX_USES_HARMONIZED_SENSOR_SCHEMA else "OmniLidar"
+    prim = stage.DefinePrim(prim_path, prim_type)
     if not prim.IsValid():
-        raise RuntimeError(f"Failed to create an OmniLidar prim at '{prim_path}'.")
+        raise RuntimeError(f"Failed to create an {prim_type} prim at '{prim_path}'.")
 
     xform = UsdGeom.Xformable(prim)
     xform.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(*cfg.offset.pos))
@@ -107,10 +118,16 @@ def spawn_lidar(prim_path: str, cfg: OVRTXLidarCfg) -> Usd.Prim:
     xform.AddOrientOp(UsdGeom.XformOp.PrecisionFloat).Set(Gf.Quatf(float(w), Gf.Vec3f(float(x), float(y), float(z))))
     xform.AddScaleOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(1.0, 1.0, 1.0))
 
-    prim.CreateAttribute("omni:sensor:modelName", Sdf.ValueTypeNames.String).Set("LidarWpm")
+    if OVRTX_USES_HARMONIZED_SENSOR_SCHEMA:
+        prim.CreateAttribute("omni:sensor:modelName", Sdf.ValueTypeNames.String).Set("lidar.generic.wpm")
+        prim.CreateAttribute("omni:sensor:modelVendor", Sdf.ValueTypeNames.String).Set("nvidia")
+        frame_rate_attr = "omni:sensor:frameRateHz"
+    else:
+        prim.CreateAttribute("omni:sensor:modelName", Sdf.ValueTypeNames.String).Set("LidarWpm")
+        frame_rate_attr = "omni:sensor:frameRate"
     prim.CreateAttribute("cameraSensorType", Sdf.ValueTypeNames.Token).Set("lidar")
     prim.CreateAttribute("visibility", Sdf.ValueTypeNames.Token).Set("invisible")
-    prim.CreateAttribute("omni:sensor:frameRate", Sdf.ValueTypeNames.Double2).Set(Gf.Vec2d(10.0, 1.0))
+    prim.CreateAttribute(frame_rate_attr, Sdf.ValueTypeNames.Double2).Set(Gf.Vec2d(10.0, 1.0))
 
     _author_wpm(prim, cfg)
 

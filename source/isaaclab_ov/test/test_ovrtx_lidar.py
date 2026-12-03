@@ -133,26 +133,88 @@ def test_lidar_world_pose_composes_a_rotated_parent():
     torch.testing.assert_close(lidar._quat_w.torch, parent_quat)
 
 
-def test_cpu_mapped_spherical_cloud_preserves_returns():
-    """Decode a CPU fallback map containing an oblique hit and a missed slot."""
+@pytest.mark.parametrize(
+    ("raw_version", "harmonized"),
+    [
+        ("0.7.0.1794596436", False),
+        ("0.8.0.dev1795501657+main.5271b279", True),
+    ],
+)
+def test_spawn_lidar_authors_runtime_schema(monkeypatch, raw_version, harmonized):
+    """Pre-release 0.8 builds select the harmonized OmniSensorLidar schema; 0.7 keeps OmniLidar."""
+    from isaaclab_ov.renderers import ovrtx_lidar_sensor
+    from isaaclab_ov.renderers.ovrtx_compat import uses_harmonized_sensor_schema
+    from packaging.version import Version
+
+    from pxr import Usd
+
+    import isaaclab.sim as sim_utils
+
+    assert uses_harmonized_sensor_schema(Version(raw_version)) is harmonized
+    monkeypatch.setattr(ovrtx_lidar_sensor, "OVRTX_USES_HARMONIZED_SENSOR_SCHEMA", harmonized)
+
+    stage = Usd.Stage.CreateInMemory()
+    with sim_utils.use_stage(stage):
+        prim = ovrtx_lidar_sensor.spawn_lidar(
+            "/World/Lidar",
+            _lidar_cfg(
+                prim_path="/World/Lidar",
+                elements_coords_type="SPHERICAL",
+                output_frame_of_reference="WORLD",
+                tiled_subsampling=0,
+            ),
+        )
+
+    schemas = tuple(prim.GetMetadata("apiSchemas").GetAddedOrExplicitItems())
+    if harmonized:
+        assert prim.GetTypeName() == "OmniSensorLidar"
+        assert schemas == ("OmniSensorLidarGenericWpmAPI", "OmniSensorLidarGenericWpmFiringPatternAPI:p001")
+        assert prim.GetAttribute("omni:sensor:modelName").Get() == "lidar.generic.wpm"
+        assert prim.GetAttribute("omni:sensor:modelVendor").Get() == "nvidia"
+        assert tuple(prim.GetAttribute("omni:sensor:frameRateHz").Get()) == (10.0, 1.0)
+        assert prim.GetAttribute("omni:sensor:lidar:generic:wpm:elementsCoordsType").Get() == "spherical"
+        assert prim.GetAttribute("omni:sensor:lidar:generic:wpm:outputFrameOfReference").Get() == "world"
+        assert prim.GetAttribute("omni:sensor:lidar:generic:wpm:tiledSubsampling").Get() == 1
+    else:
+        assert prim.GetTypeName() == "OmniLidar"
+        assert schemas == ("OmniSensorGenericLidarWpmAPI", "OmniSensorGenericLidarWpmFiringPatternAPI:p001")
+        assert prim.GetAttribute("omni:sensor:modelName").Get() == "LidarWpm"
+        assert tuple(prim.GetAttribute("omni:sensor:frameRate").Get()) == (10.0, 1.0)
+        assert prim.GetAttribute("omni:sensor:LidarWpm:elementsCoordsType").Get() == "SPHERICAL"
+        assert prim.GetAttribute("omni:sensor:LidarWpm:outputFrameOfReference").Get() == "WORLD"
+        assert prim.GetAttribute("omni:sensor:LidarWpm:tiledSubSampling").Get() == 1
+
+
+@pytest.mark.parametrize("planar_tiles", [False, True])
+def test_cpu_mapped_spherical_cloud_preserves_returns(planar_tiles):
+    """Decode interleaved 0.7 and planar 0.8 CPU maps, including three-slot tiles."""
     from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud
 
     from isaaclab.sensors import LidarData
 
     class MappedCloud(dict):
-        params = {"coordsType": np.array([1]), "tileStridePoints": np.array([2])}
+        params = {"coordsType": np.array([1]), "tileStridePoints": np.array([3])}
+        if planar_tiles:
+            params["tileCount"] = np.array([1])
 
-    cloud = MappedCloud(
-        Coordinates=np.array([[90.0, -30.0, 2.0], [10.0, 20.0, 3.0]], dtype=np.float32),
-        Flags=np.array([0x40, 0], dtype=np.int32),
-        Intensity=np.array([0.75, 1.0], dtype=np.float32),
+    coordinates = (
+        np.array([[[90.0, 10.0, 0.0], [-30.0, 20.0, 0.0], [2.0, 3.0, 4.0]]], dtype=np.float32)
+        if planar_tiles
+        else np.array([[90.0, -30.0, 2.0], [10.0, 20.0, 3.0], [0.0, 0.0, 4.0]], dtype=np.float32)
     )
-    data = LidarData(1, 2, "cpu")
+    flags = np.array(
+        [[0x40, 0, 0x40]] if planar_tiles else [0x40, 0, 0x40], dtype=np.uint8 if planar_tiles else np.int32
+    )
+    intensity = np.array([[0.75, 1.0, 0.5]] if planar_tiles else [0.75, 1.0, 0.5], dtype=np.float32)
+    cloud = MappedCloud(Coordinates=coordinates, Flags=flags, Intensity=intensity)
+
+    data = LidarData(1, 3, "cpu")
     copy_tiled_point_cloud(cloud, data.points.torch, data.intensity.torch, data.valid.torch)
     torch.testing.assert_close(data.points.torch[0, 0], torch.tensor([0.0, math.sqrt(3.0), -1.0]))
     assert torch.isinf(data.points.torch[0, 1]).all()
-    torch.testing.assert_close(data.valid.torch, torch.tensor([[True, False]]))
-    torch.testing.assert_close(data.intensity.torch, torch.tensor([[0.75, 0.0]]))
+    torch.testing.assert_close(data.points.torch[0, 2], torch.tensor([4.0, 0.0, 0.0]))
+    torch.testing.assert_close(data.valid.torch, torch.tensor([[True, False, True]]))
+    torch.testing.assert_close(data.intensity.torch, torch.tensor([[0.75, 0.0, 0.5]]))
 
 
 @pytest.mark.integration
