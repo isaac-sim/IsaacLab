@@ -212,9 +212,9 @@ class CircularBuffer:
 
     def _allocate_buffer(self, data: torch.Tensor) -> None:
         """Allocate the internal buffer and finalize the storage layout on first append."""
-        self._frame_shape = data.shape
         if self._stack_dim_arg is None:
             self._buffer = torch.empty((self._max_len_int, *data.shape), dtype=data.dtype, device=self._device)
+            self._frame_shape = data.shape
             return
 
         ndim = data.ndim
@@ -232,6 +232,7 @@ class CircularBuffer:
             dtype=data.dtype,
             device=self._device,
         )
+        self._frame_shape = data.shape
 
     def __getitem__(self, key: torch.Tensor) -> torch.Tensor:
         """Retrieve the data from the circular buffer in last-in-first-out (LIFO) fashion.
