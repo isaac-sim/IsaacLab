@@ -127,7 +127,8 @@ jobs:
     needs: [config, changes]
     # One builder for the image both the unit shards and the Kit smoke run, so a dependency
     # change builds it once instead of in both jobs racing to push the same tag.
-    if: needs.changes.outputs.unit == 'true' || needs.changes.outputs.smoke == 'true'
+    # TEMP (NVBug 7146725 flake repro, do not merge): masked so only isaaclab (core) [1/3] uses GPU runners.
+    if: false
     # Must run on the SAME pool as the test jobs. The ECR cache repo is resolved
     # per runner pool (single-GPU `gpu` runners -> gitci-docker-cache; multi-GPU
     # runners -> multigpu-docker-cache), so an image built on `[self-hosted, gpu]`
@@ -154,7 +155,8 @@ jobs:
     name: Build / cache kit-less image
     needs: [config, changes]
     # Only the training smoke uses this image; the sharded unit tests are Kit-only.
-    if: needs.changes.outputs.smoke == 'true' || needs.changes.outputs.split_gpu == 'true'
+    # TEMP (NVBug 7146725 flake repro, do not merge): masked so only isaaclab (core) [1/3] uses GPU runners.
+    if: false
     # Same pool as the test job for the same reason as ``build`` above -- the ECR cache repo is
     # per pool, so building elsewhere would force a rebuild on the scarce multi-GPU runner.
     runs-on: [self-hosted, linux, x64, multi-gpu]
@@ -180,7 +182,8 @@ jobs:
   test-multi-gpu-pytest:
     name: Multi-GPU unit tests
     needs: [config, build, changes]
-    if: needs.changes.outputs.unit == 'true'
+    # TEMP (NVBug 7146725 flake repro, do not merge): masked so only isaaclab (core) [1/3] uses GPU runners.
+    if: false
     # The ``multi-gpu`` label is the multi-GPU pool. Do NOT add ``gpu`` here:
     # in this fleet ``gpu`` tags single-GPU runners, so requiring it routes the
     # job onto a 1-GPU box and the shard runner aborts with "Need at least 2
@@ -292,7 +295,8 @@ jobs:
     name: Multi-GPU training smoke (Kit)
     needs: [config, build, changes]
     # Its own job so it runs beside the shards instead of after them.
-    if: needs.changes.outputs.smoke == 'true'
+    # TEMP (NVBug 7146725 flake repro, do not merge): masked so only isaaclab (core) [1/3] uses GPU runners.
+    if: false
     runs-on: [self-hosted, linux, x64, multi-gpu]
     timeout-minutes: 60
     steps:
@@ -350,9 +354,8 @@ jobs:
     # that dies under it -- cannot take down the Kit-renderer lane, which needs a different image
     # entirely. When two multi-GPU runners are free the lanes also overlap; when only one is, the
     # scheduler serialises them onto it, which is the previous behaviour.
-    if: >-
-      always() && needs.build-kitless.result == 'success' &&
-      (needs.changes.outputs.smoke == 'true' || needs.changes.outputs.split_gpu == 'true')
+    # TEMP (NVBug 7146725 flake repro, do not merge): masked so only isaaclab (core) [1/3] uses GPU runners.
+    if: false
     runs-on: [self-hosted, linux, x64, multi-gpu]
     timeout-minutes: 60
     steps:
