@@ -20,13 +20,17 @@ requires-python = ">=3.12"
 dependencies = [
     "isaaclab",
     "isaaclab_newton",
-    "isaaclab_world_model_server",
+    "isaaclab_world_model",
 ]
+
+[project.optional-dependencies]
+remote = ["isaaclab_world_model_transport"]
 
 [tool.uv.sources]
 isaaclab = { path = "../isaaclab", editable = true }
 isaaclab_newton = { path = "../isaaclab_newton", editable = true }
-isaaclab_world_model_server = { path = "../isaaclab_world_model_server", editable = true }
+isaaclab_world_model = { path = "../isaaclab_world_model", editable = true }
+isaaclab_world_model_transport = { path = "../isaaclab_world_model_transport", editable = true }
 
 [project.urls]
 Homepage = "https://github.com/isaac-sim/IsaacLab"

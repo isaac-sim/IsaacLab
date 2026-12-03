@@ -149,8 +149,18 @@ first call.
 Models in their own process
 ---------------------------
 
-A model whose framework should not be installed next to Isaac Lab runs in its own process and Python environment,
-served by ``isaaclab_world_model_server``. Its service keeps the weights loaded between sessions and serves one
+``isaaclab_world_model`` owns the transport-independent ``WorldModel``, ``WorldModelSpec`` and ``TensorSpec``
+contracts. It installs no simulation, transport or inference dependencies. Providers can implement ``WorldModel``
+locally or wrap their own client and server. ``isaaclab_neural.world_model`` keeps its existing type exports.
+
+The reference remote implementation is optional. Install the client with ``uv sync --extra world-model-remote``
+in a source checkout, or select ``isaaclab_neural[remote]`` when installing the package. The client installs
+``isaaclab_world_model_transport``, not the server. Install ``isaaclab_world_model_server`` only in the server
+environment (or select the checkout's ``world-model-server`` extra). The ``test`` extra also installs the server
+for integration tests.
+
+A model whose framework should not be installed next to Isaac Lab can run in its own process and Python environment,
+served by the optional ``isaaclab_world_model_server`` reference implementation. Its service keeps the weights loaded between sessions and serves one
 session at a time. ``RemoteWorldModel`` is the client: it reads the chunk length, frame rate, image size and inputs
 from the service, sends start images and inputs, and receives frames.
 
@@ -188,7 +198,9 @@ install the world-model server package into it, and start the service with a ``u
 
     cd "$COSMOS_FRAMEWORK_ROOT"
     uv sync --locked --all-extras --group=cu130-train
-    uv run --no-sync uv pip install --editable "$ISAAC_LAB_ROOT/source/isaaclab_world_model_server"
+    uv run --no-sync uv pip install --editable "$ISAAC_LAB_ROOT/source/isaaclab_world_model" \
+        --editable "$ISAAC_LAB_ROOT/source/isaaclab_world_model_transport" \
+        --editable "$ISAAC_LAB_ROOT/source/isaaclab_world_model_server"
     export LD_LIBRARY_PATH=
     uv run --no-sync isaaclab-cosmos-world-model-server --checkpoint "$COSMOS3_CHECKPOINT"
 
@@ -269,7 +281,7 @@ before increasing the batch size:
 
 
 Typed models and simulation attributes
--------------------------------------
+--------------------------------------
 
 The articulation manager is a compatibility adapter for joint-command-conditioned video models. Its joint
 positions are the commanded positions, not predicted or physically measured positions. It checks this capability
@@ -277,7 +289,7 @@ and typed layouts when binding a model. Models that predict root or object state
 ``isaaclab_neural.ovstage_data.OvstageModelData`` to bind their data directly to simulation attributes.
 This interface remains experimental.
 
-``TensorSpec`` (in ``isaaclab_world_model_server.spec``, also available from ``isaaclab_neural.world_model``)
+``TensorSpec`` (in ``isaaclab_world_model``, also available from ``isaaclab_neural.world_model``)
 describes one tensor per environment. Its shape excludes the environment dimension; temporal outputs include
 the chunk dimension. It declares dtype, units, coordinate frame and semantics (``command``, ``state`` or
 ``observation``). Supported dtypes are ``uint8``, ``float32``, ``int64`` and ``bool``. Bindings must match all
@@ -293,7 +305,7 @@ Served models declare the same layouts as dictionaries in their capabilities: ``
 
 .. code-block:: python
 
-    from isaaclab_world_model_server.spec import TensorSpec
+    from isaaclab_world_model import TensorSpec
 
     outputs = {
         "robot/position": TensorSpec((16, 3), "float32", "m", "world", "state").to_dict(),
@@ -313,7 +325,7 @@ CUDA IPC output paths validate shapes and dtypes. Controls and reset inputs stil
 boundary; CUDA IPC avoids host staging for output tensors only.
 
 OVStage bindings and progression
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 For a task using ``NeuralCfg``, set its optional ``data`` configuration to select stage-backed execution:
 

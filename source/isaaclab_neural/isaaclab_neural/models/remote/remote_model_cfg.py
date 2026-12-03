@@ -9,8 +9,6 @@ from __future__ import annotations
 
 from typing import Literal
 
-from isaaclab_world_model_server.protocol import DEFAULT_ENDPOINT, DEFAULT_TIMEOUT_S
-
 from isaaclab.utils import configclass
 
 from ...world_model import ModelCfg
@@ -26,13 +24,16 @@ class RemoteModelCfg(ModelCfg):
 
     class_type: type | str = "{DIR}.remote_model:RemoteWorldModel"
 
-    endpoint: str | list[str] = DEFAULT_ENDPOINT
+    endpoint: str | list[str] | None = None
     """Service endpoint: ``unix:///path`` on this machine or ``tcp://host:port``.
+
+    ``None`` selects the reference transport's platform default when the client is constructed, so loading a
+    configuration does not require installing the optional transport.
 
     A list names several services, for example one per GPU. The environments are then split into contiguous shares
     of near-equal size, one per service in list order, and the services generate their shares at the same time."""
 
-    timeout: float = DEFAULT_TIMEOUT_S
+    timeout: float = 600.0
     """Wait per service request [s]. A chunk of many environments can take minutes."""
 
     transport: Literal["auto", "cuda_ipc", "socket"] = "auto"

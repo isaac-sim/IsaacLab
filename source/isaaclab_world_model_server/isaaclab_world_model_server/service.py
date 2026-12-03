@@ -25,9 +25,15 @@ from contextlib import ExitStack, suppress
 from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
-
-from .protocol import DEFAULT_ENDPOINT, ProtocolError, disable_nagle, parse_endpoint, receive_message, send_message
-from .spec import checked_outputs, host_array, output_specs, tensor_specs
+from isaaclab_world_model_transport.protocol import (
+    DEFAULT_ENDPOINT,
+    ProtocolError,
+    disable_nagle,
+    parse_endpoint,
+    receive_message,
+    send_message,
+)
+from isaaclab_world_model_transport.spec import checked_outputs, host_array, output_specs, tensor_specs
 
 if TYPE_CHECKING:
     import torch
@@ -219,7 +225,7 @@ def _transports(model: ServedModel) -> tuple[list[str], str | None, list[str]]:
 
     The device is read from its ``cuda:N`` name, so a model on the CPU is served through the socket only.
     """
-    from . import ipc
+    from isaaclab_world_model_transport import ipc
 
     kind, _, index = str(model.capabilities.get("device", "cpu")).partition(":")
     if kind != "cuda" or not ipc.available():
@@ -247,7 +253,7 @@ class _FrameOutput:
     """
 
     def __init__(self, device: torch.device, count: int, capabilities: dict):
-        from . import ipc
+        from isaaclab_world_model_transport import ipc
 
         self.device = device
         with ExitStack() as created:
@@ -278,7 +284,7 @@ class _FrameOutput:
 
     def close(self, *, peer_released: bool) -> None:
         """Free the buffer and event, or keep them until exit if the client may still have them mapped."""
-        from . import ipc
+        from isaaclab_world_model_transport import ipc
 
         if peer_released:
             self._created.close()

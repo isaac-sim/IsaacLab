@@ -16,13 +16,13 @@ authors = [{name = "Isaac Lab Project Developers"}]
 maintainers = [{name = "Isaac Lab Project Developers"}]
 keywords = ["robotics", "simulation", "world-model", "cosmos"]
 requires-python = ">=3.12"
-# A service runs in its model's environment, such as the Cosmos Framework's, which provides Torch and CUDA, without
-# Isaac Lab. Isaac Lab installs this package too, for the protocol its client uses. Warp shares GPU buffers between
-# the two processes and works beside either Torch build.
+# Only server environments install this package; clients depend on the optional transport instead.
 dependencies = [
-    "numpy>=2",
-    "warp-lang>=1.17.0",
+    "isaaclab_world_model_transport",
 ]
+
+[tool.uv.sources]
+isaaclab_world_model_transport = { path = "../isaaclab_world_model_transport", editable = true }
 
 [project.scripts]
 isaaclab-cosmos-world-model-server = "isaaclab_world_model_server.cosmos3:main"

@@ -23,8 +23,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 import numpy as np
+from isaaclab_world_model_transport.protocol import DEFAULT_ENDPOINT
 
-from .protocol import DEFAULT_ENDPOINT
 from .service import serve
 
 if TYPE_CHECKING:

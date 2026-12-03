@@ -18,7 +18,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
-from isaaclab_world_model_server.protocol import (
+from isaaclab_world_model_transport.protocol import (
+    DEFAULT_ENDPOINT,
     check_reply,
     connect,
     parse_endpoint,
@@ -26,7 +27,7 @@ from isaaclab_world_model_server.protocol import (
     request,
     send_message,
 )
-from isaaclab_world_model_server.spec import output_specs, tensor_specs
+from isaaclab_world_model_transport.spec import output_specs, tensor_specs
 
 from ...world_model import WorldModel, WorldModelSpec
 
@@ -52,7 +53,8 @@ class RemoteWorldModel(WorldModel):
     cfg: RemoteModelCfg
 
     def __init__(self, cfg: RemoteModelCfg, num_envs: int, device: str):
-        endpoints = [cfg.endpoint] if isinstance(cfg.endpoint, str) else list(cfg.endpoint)
+        endpoint = DEFAULT_ENDPOINT if cfg.endpoint is None else cfg.endpoint
+        endpoints = [endpoint] if isinstance(endpoint, str) else list(endpoint)
         if not endpoints:
             raise ValueError("A remote world model needs at least one service endpoint.")
         for endpoint in endpoints:
@@ -281,7 +283,7 @@ class _Service:
         reply = receive_message(self.connection)[0]
         check_reply(reply)
         if self.transport == "cuda_ipc":
-            from isaaclab_world_model_server import ipc
+            from isaaclab_world_model_transport import ipc
 
             handles = reply.get("ipc")
             if not isinstance(handles, dict) or "output_ready" not in handles:
@@ -371,7 +373,7 @@ class _Service:
         if device.type != "cuda":
             reason = "the simulation does not run on a CUDA device"
         else:
-            from isaaclab_world_model_server import ipc
+            from isaaclab_world_model_transport import ipc
 
             if not ipc.available():
                 reason = "CUDA IPC is not available on this platform"

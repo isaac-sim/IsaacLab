@@ -1,5 +1,8 @@
 # Isaac Lab: World-model services
 
+Install this package only in the server environment. The Isaac Lab client uses the optional
+`isaaclab_world_model_transport` package; shared model contracts live in `isaaclab_world_model`.
+
 This package runs a world model in its own process and Python environment, so Isaac Lab does not install the model's
 framework, and serves it to `RemoteWorldModel` clients of `isaaclab_neural`.
 
