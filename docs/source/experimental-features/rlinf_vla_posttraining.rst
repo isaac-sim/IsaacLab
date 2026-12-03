@@ -319,7 +319,38 @@ Both recipes use the model download locations above.
    uv run --no-sync isaaclab train --rl_library rlinf --config_name rlinf_gr00t_pick_and_place_apple_ppo_cfg
    uv run --no-sync isaaclab play --rl_library rlinf --config_name rlinf_gr00t_pick_and_place_apple_ppo_cfg --video
 
-Changing ``--num_envs`` alone can break RLinf's batch arithmetic:
+Multi-GPU Training and GPU Selection
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+RLinf selects GPUs through ``cluster.component_placement`` in the task's RLinf YAML.
+The packaged recipes use ``actor,env,rollout: all``, which places all three components across
+all GPUs discovered by RLinf. To use only GPUs 0 and 1 on a single node, change this section to:
+
+.. code-block:: yaml
+
+   cluster:
+     num_nodes: 1
+     component_placement:
+       actor,env,rollout: "0-1"
+
+Use ``"0-3"`` for four GPUs, or ``"2,5"`` for GPUs 2 and 5. These are RLinf's node-local hardware
+ranks in this single-node configuration. For a copied recipe, use ``--config_path`` for its directory
+and ``--config_name`` for its configuration name without the ``.yaml`` extension.
+
+.. note::
+
+   The pinned RLinf scheduler sets ``CUDA_VISIBLE_DEVICES`` for each worker from its placement.
+   Setting this variable on the launch command alone does not restrict workers to that GPU subset.
+
+See RLinf's `Worker Placement Strategy
+<https://rlinf.readthedocs.io/en/latest/rst_source/concepts/placement.html#basic-formats>`_
+for shared or separate component placements, and its `resource and process rank syntax
+<https://rlinf.readthedocs.io/en/latest/rst_source/concepts/placement.html#resource-ranks-and-process-ranks>`_
+for GPU ranges and process mappings.
+
+Changing the GPU count changes the number of workers. Keep the recipe's environment counts and
+batch sizes compatible with the selected placement. Changing ``--num_envs`` alone can break
+RLinf's batch arithmetic:
 ``total_num_envs * max_steps_per_rollout_epoch / num_action_chunks`` must remain a multiple of
 ``actor.global_batch_size``. For a smaller smoke run, copy the YAML, reduce its batch sizes too,
 and select it with ``--config_path``.
