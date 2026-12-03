@@ -43,6 +43,7 @@ pytestmark = [
 
 if not _MISSING_MODULES:
     from isaaclab_ov.renderers import OVRTXBackendCfg, OVRTXRendererCfg  # noqa: E402
+    from isaaclab_ov.renderers import ovrtx_native_log  # noqa: E402
     from isaaclab_ov.renderers import ovrtx_renderer as ovrtx_renderer_module  # noqa: E402
     from isaaclab_ov.renderers.ovrtx_renderer import (  # noqa: E402
         _DISABLE_LINUX_CUDA_CPU_SYNC_ENV,
@@ -197,6 +198,25 @@ def _simulation_registry(monkeypatch):
     monkeypatch.setattr(SimulationContext, "_instance", sim)
 
 
+def test_ovrtx_backend_prepares_the_native_log_before_the_renderer_starts(monkeypatch):
+    """OVRTX reads its terminal level once, when its first renderer starts, so the backend sets it before the start."""
+    calls = []
+    monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", lambda config: calls.append("redirect"))
+    monkeypatch.setattr(
+        ovrtx_renderer_module,
+        "prepare_native_log",
+        lambda config, path, to_terminal: calls.append((path, to_terminal)),
+    )
+    monkeypatch.setattr(ovrtx_renderer_module, "Renderer", lambda config: calls.append("start"))
+    cfg = OVRTXBackendCfg(
+        log_file_path="ovrtx.log", log_to_terminal=True, use_ovstage=True, read_gpu_transforms=True, device="cpu"
+    )
+
+    OVRTXBackend(cfg)
+
+    assert calls == ["redirect", ("ovrtx.log", True), "start"]
+
+
 @pytest.mark.parametrize(
     "settings, with_physics, use_ovstage, shared_physics",
     [
@@ -231,6 +251,7 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     # Cache redirection can load the SDK too; isolate it with the other native entry points.
     monkeypatch.setenv("OVRTX_SHADER_CACHE_PATH", str(tmp_path / "shader-cache"))
     monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", redirected.append)
+    monkeypatch.setattr(ovrtx_renderer_module, "prepare_native_log", lambda config, path, to_terminal: None)
 
     class RecordingRendererConfig:
         def __init__(self, **kwargs):
@@ -670,6 +691,39 @@ def _assert_no_product_stepped_twice(submissions: list[set[str]]) -> None:
     assert sum(map(len, submissions)) == len(set().union(*submissions))
 
 
+@pytest.mark.parametrize("gives_up", [False, True], ids=["smaller-group-renders", "search-gives-up"])
+def test_ovrtx_split_search_prints_the_renderer_messages_only_if_it_gives_up(monkeypatch, caplog, gives_up):
+    """The renderer errors of a failed first frame look like a failure of the run. They print only if no smaller
+    group of environments renders, and then before the error. Messages of the layout that renders still print.
+    """
+    monkeypatch.setattr(ovrtx_native_log, "_lib", types.SimpleNamespace(ovrtx_flush_log=lambda timeout: None))
+    monkeypatch.setattr(ovrtx_native_log, "_held", None)
+    renderer, (camera,) = _make_search_cameras(monkeypatch, False, 5, [("auto", 64)])
+
+    def fails(products):
+        failed = gives_up or len(products) < 3
+        if failed:
+            # OVRTX logs the cause on its own thread before the step fails.
+            ovrtx_native_log._receive(logging.ERROR, "[omni.rtx] Path Tracing sample buffer needs 6066995200 bytes.")
+        else:
+            # A message of the layout that renders is not about the failure.
+            ovrtx_native_log._receive(logging.WARNING, "[omni.rtx] Failed to load a texture.")
+        return failed
+
+    submissions = _install_step(renderer, fails)
+    expected_error = pytest.raises(RuntimeError, match="failed to produce a frame")
+
+    with caplog.at_level(logging.WARNING), expected_error if gives_up else contextlib.nullcontext():
+        renderer.render_batch([camera])
+
+    native = [record.getMessage() for record in caplog.records if record.name == ovrtx_native_log.__name__]
+    if gives_up:
+        assert native == ["[omni.rtx] Path Tracing sample buffer needs 6066995200 bytes."] * len(submissions)
+    else:
+        assert native == ["[omni.rtx] Failed to load a texture."]
+    assert ovrtx_native_log._held is None
+
+
 def _referenced_render_vars(add_usd_reference: MagicMock) -> dict[str, list[str]]:
     """Reference the layer of the last call to ``add_usd_reference`` at the path of that call, like the scene does.
 
@@ -812,6 +866,7 @@ def test_ovrtx_render_batch_does_not_search_without_auto(monkeypatch, caplog, ma
 
     assert submissions == [set(failed)]
     (text,) = error.value.__notes__
+    assert f"The OVRTX log file {renderer.cfg.log_file_path} has the renderer messages" in text
     assert f"{camera.spec.cfg.prim_path!r} ({layout[0]} environments of 64x64 pixels, 1 path-tracing sample" in text
     # The same layout moves to a new scope, so a later render batch does not step the failed products again.
     assert [product.num_envs for product in camera.products] == layout
