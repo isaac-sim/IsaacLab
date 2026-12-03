@@ -18,7 +18,6 @@ from pathlib import Path
 from isaaclab.utils.assets import retrieve_file_path
 
 from isaaclab_tasks.utils import get_checkpoint_path
-from isaaclab_tasks.utils.task_registration import run_task_registration_callback
 
 from ...rsl_rl import RslRlBaseRunnerCfg, RslRlDistillationRunnerCfg
 from ...utils.wandb import is_wandb_checkpoint, resolve_wandb_checkpoint
@@ -52,18 +51,6 @@ def add_rsl_rl_args(parser: argparse.ArgumentParser) -> None:
     arg_group.add_argument(
         "--log_project_name", type=str, default=None, help="Name of the logging project when using wandb or neptune."
     )
-
-
-def register_external_tasks(argv: list[str]) -> list[str] | None:
-    """Run explicit or task-owned registration before parsing task presets.
-
-    Args:
-        argv: Command-line arguments excluding the executable name.
-
-    Returns:
-        The arguments left for Hydra, or None when no callback is registered.
-    """
-    return run_task_registration_callback(argv)
 
 
 def parse_rsl_rl_cfg(task_name: str, args_cli: argparse.Namespace) -> RslRlBaseRunnerCfg:
