@@ -441,6 +441,7 @@ class OvPhysxCapturedSessions:
             #    row mask each commit of a masked write reads.
             rows = self._hold_and_map(tensor_type, binding, captured, write=True)
             if rows is None:
+                # Release what the mapping held; the empty capture sends every later call of this write to the binding.
                 captured.close()
                 return _Capture()
             width = self._binding_width(tensor_type, captured, rows, src.size)
