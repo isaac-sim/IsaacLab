@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
+import gc
 import math
+import weakref
 from importlib.metadata import version as package_version
 from types import SimpleNamespace
 
@@ -327,6 +329,33 @@ def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monke
         expected = {lidar._render_data.render_product_path for lidar in lidars}
         expected.update(camera._render_data.render_product_paths)
         assert all(products == expected for _, products in steps)
+
+        if lazy:
+            # Removing the scene's last reference must release the sensor and its render product.
+            removed_data = lidars[0]._render_data
+            removed_path = removed_data.render_product_path
+            removed_ref = weakref.ref(lidars[0])
+            renderer = lidars[0]._renderer
+            survivor = lidars[1]
+            scene.sensors.pop("lidar")
+            del lidars, orders, order
+            gc.collect()
+            assert removed_ref() is None
+            assert removed_data not in renderer.backend.lidars
+            assert removed_data not in renderer._lidars
+
+            # Scene removal can invalidate one render; the remaining camera and lidar must recover.
+            for _ in range(4):
+                sim.step()
+                scene.update(dt)
+                camera.data
+                data = survivor.data
+                assert removed_path not in steps[-1][1]
+                assert survivor._render_data.render_product_path in steps[-1][1]
+                if data.valid.torch.all() and (data.scan_end_time.torch > previous_end_times[1]).all():
+                    break
+            else:
+                pytest.fail("The remaining lidar did not resume after removing the other sensor")
 
 
 @pytest.mark.integration

@@ -564,7 +564,7 @@ class OVRTXLidarRenderData:
         self.scan = scan
         """Latest scan. Any sensor's read can step the engine, so the scan waits here until this lidar is read."""
         self.prepare: Callable[[], None] | None = None
-        """Writes the lidar's current pose before a timed step. Cleared on cleanup, which releases the sensor."""
+        """Writes the lidar's current pose before a timed step. Cleared when the render product is released."""
 
     def cleanup(self) -> None:
         """Release the pose writes before releasing the binding."""
