@@ -114,9 +114,9 @@ host, stay on the binding. So do articulation root and joint state: a DirectGPU 
 articulation of the scene back, unselected ones with their current values, and the next kinematic refresh then zeroes
 their link accelerations and incoming joint forces until the next step. So do wrench writes by mask: a masked wrench
 commit clears the wrench of every row it leaves out, so of two masked writes before a step only the second would apply
-(ovphysx 0.8.1 ``read_write/writable.md``). So does a rigid-body write over articulation links: the session holds a
-link's pose and velocity read-only, while the binding writes a root link's as its articulation's root state. The asset
-tests compare each type with its binding write."""
+(ovphysx 0.8.1 ``read_write/writable.md``). So does a rigid-body write to a view that holds articulation links: the
+session holds a link's pose and velocity read-only, while the binding writes a root link's as its articulation's root
+state. The asset tests compare each type with its binding write."""
 
 WRENCH_WRITES = frozenset((TensorType.ARTICULATION_LINK_WRENCH, TensorType.RIGID_BODY_WRENCH))
 """Wrench writes: every view's graphs capture again after a centre-of-mass write (:data:`COM_WRITES`)."""
@@ -154,6 +154,7 @@ class OvPhysxCapturedSessions:
         self._reads: dict[tuple[int, TensorType, int], _Capture] = {}  # by (id(view), tensor type, dst.ptr)
         # by (id(view), tensor type, src.ptr, the mask's (ptr, shape, strides) or None)
         self._writes: dict[tuple[int, TensorType, int, tuple | None], _Capture] = {}
+        self._holds_links: dict[int, bool] = {}  # by id(view): whether its prims include articulation links
         self._stream: wp.Stream | None = None  # the one stream every replay runs on: the first replay's
         self._kinematics_query: Any = None  # the held ARTICULATION query update_kinematics refreshes over
         self._usd_stage = usd_stage  # the USD stage ovphysx loaded, for its sim meshes' frames
@@ -181,16 +182,22 @@ class OvPhysxCapturedSessions:
         """Whether a read of ``tensor_type`` replays a captured session read: a type in :data:`READS`."""
         return tensor_type in READS
 
-    @staticmethod
-    def takes_write(tensor_type: TensorType, values: Any, *, indices: Any, mask: Any = None) -> bool:
+    def takes_write(
+        self, view: Any, tensor_type: TensorType, binding: Any, values: Any, *, indices: Any, mask: Any = None
+    ) -> bool:
         """Whether a write replays a captured session write: a type in :data:`WRITES`, whole or by mask, from a Warp
-        array the graph can keep reading. A write by ``indices`` or from host data, and a wrench write by mask, take the
-        binding; the mask must be a ``bool`` array on the simulation device (:meth:`write_from`)."""
+        array the graph can keep reading. A write by ``indices`` or from host data, a wrench write by mask, and a
+        rigid-body write to a view that holds articulation links take the binding; the mask must be a ``bool`` array on
+        the simulation device (:meth:`write_from`)."""
         # An ovphysx 0.8.1 masked wrench commit clears the wrench of the rows it leaves out, earlier writes' included.
         if mask is not None and tensor_type in WRENCH_WRITES:
             return False
         # A host upload is a temporary the graph cannot keep reading.
-        return tensor_type in WRITES and indices is None and isinstance(values, wp.array)
+        if tensor_type not in WRITES or indices is not None or not isinstance(values, wp.array):
+            return False
+        # The session holds a link's pose and velocity read-only.
+        rigid_body = SESSION_ATTRIBUTES[tensor_type][0] == SimObjectType.RIGID_BODY
+        return not (rigid_body and self._view_holds_links(view, binding))
 
     def before_binding_write(self, tensor_type: TensorType) -> None:
         """Release every view's wrench writes before a centre-of-mass binding write; other types need nothing.
@@ -235,7 +242,7 @@ class OvPhysxCapturedSessions:
 
     def write_from(
         self, view: Any, tensor_type: TensorType, binding: Any, src: wp.array, mask: wp.array | None = None
-    ) -> bool:
+    ) -> None:
         """Replay the captured write of ``tensor_type``, a type in :data:`WRITES`, from the flat binding-layout ``src``.
 
         ``src`` holds every binding row, as for the binding write; ``mask`` (one ``bool`` per binding instance) commits
@@ -246,9 +253,6 @@ class OvPhysxCapturedSessions:
         capture it records its graph into the caller's graph, as :meth:`read_into` does, once the same write has run
         outside any capture.
 
-        Returns:
-            Whether the session took the write; a rigid-body write over articulation links is left to the binding.
-
         Raises:
             ValueError: If ``mask`` is not a contiguous array of one ``bool`` per binding instance on the simulation
                 device, or the session's rows cannot be laid out over the binding's.
@@ -257,7 +261,7 @@ class OvPhysxCapturedSessions:
         """
         # 1. Sources with nothing to write, e.g. the joints of an articulation without DOFs.
         if src.size == 0:
-            return True
+            return
         # 2. Capture the write on the first call for this view, type, source and mask buffer, outside any capture.
         stream = self._replay_stream()
         selection = None  # a whole write; a masked one keys on its buffer, so an empty or reshaped mask never hits it
@@ -272,12 +276,8 @@ class OvPhysxCapturedSessions:
                     "any capture from this source and mask first."
                 )
             captured = self._writes[key] = self._capture_write(tensor_type, binding, src, mask)
-        # 3. A write the session leaves to the binding captured nothing.
-        if captured.graph is None:
-            return False
-        # 4. Replay on the replay stream, or record into the caller's capture.
+        # 3. Replay on the replay stream, or record into the caller's capture.
         self._launch(captured.graph, stream)
-        return True
 
     def update_kinematics(self) -> None:
         """Refresh every articulation's link state from its joint state on the caller's stream, for
@@ -312,6 +312,8 @@ class OvPhysxCapturedSessions:
             for key in list(table)
             if (view is None or key[0] == id(view)) and (tensor_types is None or key[1] in tensor_types)
         ]
+        if view is not None and tensor_types is None:
+            self._holds_links.pop(id(view), None)  # the view closes; another view may take its id
         self._close(captures)
 
     def invalidate(self) -> None:
@@ -324,6 +326,7 @@ class OvPhysxCapturedSessions:
         query, self._kinematics_query = self._kinematics_query, None  # the edit may change its articulations
         self._reads.clear()
         self._writes.clear()
+        self._holds_links.clear()
         try:
             self._close(captures)
         finally:
@@ -424,8 +427,7 @@ class OvPhysxCapturedSessions:
         """Map the session's rows onto ``src``, then capture each held write session's fill and commit in one graph.
 
         The graph reads ``src`` and ``mask`` in place on each replay, turning ``mask`` into the one ``bool`` per session
-        row each commit reads. A rigid-body write over articulation links returns a capture without a graph: the binding
-        takes it.
+        row each commit reads.
         """
         instances = binding.shape[0]
         if mask is not None and (
@@ -440,10 +442,6 @@ class OvPhysxCapturedSessions:
             # 1. Hold the queries and their write sessions, map each session row onto its binding row, and allocate the
             #    row mask each commit of a masked write reads.
             rows = self._hold_and_map(tensor_type, binding, captured, write=True)
-            if rows is None:
-                # Release what the mapping held; the empty capture sends every later call of this write to the binding.
-                captured.close()
-                return _Capture()
             width = self._binding_width(tensor_type, captured, rows, src.size)
             if mask is not None:
                 for held in captured.queries:
@@ -467,10 +465,10 @@ class OvPhysxCapturedSessions:
             captured.close()
             raise
 
-    def _hold_and_map(self, tensor_type: TensorType, binding: Any, captured: _Capture, write: bool) -> int | None:
+    def _hold_and_map(self, tensor_type: TensorType, binding: Any, captured: _Capture, write: bool) -> int:
         """Hold the queries of a read or write of ``tensor_type`` and map each session row onto its binding row.
 
-        Returns the binding's rows, or ``None`` for a rigid-body write over articulation links.
+        Returns the binding's rows.
         """
         object_type, names = SESSION_ATTRIBUTES[tensor_type]
         # The setup's warm read runs on the caller's stream, ordered with its work and the replays.
@@ -545,11 +543,11 @@ class OvPhysxCapturedSessions:
         paths: Any,
         captured: _Capture,
         write: bool = False,
-    ) -> int | None:
+    ) -> int:
         """Held queries of a read or write with one binding row per prim, or per link of each articulation for links.
 
         A rigid-body binding's articulation links read as links, through a second query; a write covers rigid bodies
-        only. Returns the binding's rows, or ``None`` for a rigid-body write over articulation links.
+        only. Returns the binding's rows.
         """
         # 1. The binding row of each prim: its own, or each articulation's links in link order, padded to the longest.
         if object_type == SimObjectType.ARTICULATION_LINK:
@@ -580,10 +578,8 @@ class OvPhysxCapturedSessions:
                 held, session_rows, _ = opened
                 self._upload_binding_rows(held, self._lookup_binding_rows(binding_row_of, session_rows))
                 mapped += len(session_rows)
-        # 3. Every row the session holds is mapped; the rows a rigid-body write leaves out are articulation links.
+        # 3. Every row the session holds is mapped.
         if mapped != len(rows):
-            if write and object_type == SimObjectType.RIGID_BODY:
-                return None
             raise ValueError(f"The session holds {mapped} of the binding's {len(rows)} rows.")
         return total
 
@@ -709,6 +705,15 @@ class OvPhysxCapturedSessions:
                     if write:
                         held.write.close().wait()
                     held.query.close().wait()
+
+    def _view_holds_links(self, view: Any, binding: Any) -> bool:
+        """Whether ``binding``'s prims include articulation links, asked of ovphysx once per view."""
+        if id(view) not in self._holds_links:
+            with ovstage.PathDictionary(self._stage) as paths:
+                prims = [paths.intern_path(prim) for prim in binding.prim_paths]
+                with self._physx.query(SimObjectType.ARTICULATION_LINK, prim_paths=prims).wait() as query:
+                    self._holds_links[id(view)] = query.metadata.total_prim_count > 0
+        return self._holds_links[id(view)]
 
     @staticmethod
     def _lookup_binding_rows(binding_row_of: dict[Any, int], keys: list[Any]) -> list[int]:

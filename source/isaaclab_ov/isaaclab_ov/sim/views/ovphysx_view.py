@@ -511,8 +511,8 @@ class OvPhysxView:
           types in :data:`~isaaclab_ov.sim.views.ovphysx_captured_sessions.WRITES`): replays a captured ovphysx session
           write without waiting for the GPU, reading ``values`` and the ``bool`` ``mask`` in place, so pass the same
           buffers on every call; the next step waits for it.
-        - **Every other write, articulation root and joint state, wrenches by mask and rigid-body writes over
-          articulation links included**: a blocking
+        - **Every other write, articulation root and joint state, wrenches by mask and rigid-body writes to a view that
+          holds articulation links included**: a blocking
           ``TensorBinding`` write. A joint or root state write here refreshes no link poses, so the assets mark
           :attr:`~isaaclab_ov.physics.OvPhysxManager.kinematics_dirty`, as a direct caller does; a centre-of-mass write
           makes every view's wrench writes capture again.
@@ -547,11 +547,8 @@ class OvPhysxView:
         # As for reads, a collection key writes the type its binding was created as, in that binding's layout.
         key = self._key_aliases.get(tt, tt)
         sessions = OvPhysxCapturedSessions.for_physx(self._physx)
-        if (
-            sessions is not None
-            and sessions.takes_write(key, values, indices=indices, mask=mask)
-            and sessions.write_from(self, key, binding, view, mask=mask)
-        ):
+        if sessions is not None and sessions.takes_write(self, key, binding, values, indices=indices, mask=mask):
+            sessions.write_from(self, key, binding, view, mask=mask)
             return
         if sessions is not None:
             sessions.before_binding_write(key)  # a centre-of-mass write releases the captured wrench writes
