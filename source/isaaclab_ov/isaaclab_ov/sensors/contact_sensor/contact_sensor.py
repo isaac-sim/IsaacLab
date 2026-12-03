@@ -12,7 +12,6 @@ import contextlib
 import logging
 import re
 from collections.abc import Sequence
-from enum import Enum
 from fnmatch import fnmatchcase
 from typing import TYPE_CHECKING, Any
 
@@ -133,11 +132,6 @@ class ContactSensor(BaseContactSensor):
         return self._contact_binding.sensor_count
 
     @property
-    def initialize_event(self) -> Enum:
-        """Manager-selected binding event, before the remaining shared-stage render prims are cloned."""
-        return self._backend_manager.binding_init_event
-
-    @property
     def data(self) -> ContactSensorData:
         self._update_outdated_buffers()
         return self._data
@@ -183,6 +177,11 @@ class ContactSensor(BaseContactSensor):
     """
     Implementation.
     """
+
+    def _register_callbacks(self):
+        """Register native physics preparation without exposing another lifecycle event."""
+        super()._register_callbacks()
+        self._backend_manager._register_physics_consumer(self)
 
     def _initialize_impl(self) -> None:
         super()._initialize_impl()

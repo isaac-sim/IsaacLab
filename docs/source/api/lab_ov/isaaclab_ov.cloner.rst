@@ -62,7 +62,7 @@ Shared mode uses early physics attachment without an additional flag:
      <desc id="shared-stage-flow-desc">
        Populate original worlds and required render sources, then seal ordinal 1.
        Attach OVPhysX and wait. Execute native physics clones and wait before warmup.
-       Initialize asset and contact bindings, then acquire scene-data bindings.
+       Initialize assets, contacts and joint-wrench bindings, then acquire scene-data bindings.
        Clone remaining render prims, place environments, and seal rendering-only ordinal 2.
        Publish PHYSICS_READY for startup callbacks and camera preparation, then attach
        OVRTX during renderer preparation and continue normal rendering.
@@ -102,15 +102,15 @@ Shared mode uses early physics attachment without an additional flag:
        <text x="300" y="239">Execute native physics clones</text>
        <text x="300" y="263">Wait for completion</text>
        <text x="300" y="351">Run physics warmup</text>
-       <text x="300" y="439">Initialize asset and contact bindings</text>
-       <text x="300" y="463" font-family="monospace">binding_init_event</text>
-       <text x="300" y="551">Acquire scene-data bindings</text>
-       <text x="300" y="639">Clone remaining render prims and place environments</text>
+       <text x="300" y="439">Initialize physics consumers</text>
+       <text x="300" y="463">Acquire scene-data bindings</text>
+       <text x="300" y="551">Clone remaining render prims</text>
+       <text x="300" y="639">Apply environment placement</text>
        <text x="300" y="663" font-weight="bold">Seal ordinal 2 (rendering-only)</text>
        <text x="300" y="739" font-family="monospace">Publish PHYSICS_READY</text>
-       <text x="300" y="763">Startup callbacks and camera preparation can proceed</text>
-       <text x="300" y="835">Attach OVRTX during renderer preparation</text>
-       <text x="300" y="859">Continue normal rendering</text>
+       <text x="300" y="763">Native physics queries and control writes are safe</text>
+       <text x="300" y="835">Initialize cameras and renderer</text>
+       <text x="300" y="859">Physics consumers already initialized</text>
      </g>
    </svg>
 
@@ -119,25 +119,28 @@ Shared mode uses early physics attachment without an additional flag:
    #. Populate complete original worlds and required render sources in the shared OVStage, then seal ordinal 1.
    #. Attach OVPhysX to ordinal 1 and wait for attachment to complete.
    #. Execute native physics clones, wait for completion, and run physics warmup.
-   #. Initialize asset and contact bindings, then acquire scene-data bindings.
+   #. Initialize physics assets, contact sensors, and joint-wrench sensors, then acquire scene-data bindings.
    #. Clone the remaining render prims into the shared OVStage, apply environment placement, and seal ordinal 2.
-   #. Publish ``PHYSICS_READY``, allowing startup gravity callbacks and camera preparation to use the completed stage.
-   #. Attach OVRTX to the shared stage during renderer preparation and continue normal rendering.
+   #. Publish ``PHYSICS_READY`` for startup callbacks, ordinary sensors, and renderer preparation.
+      Startup gravity callbacks and camera preparation use the completed stage.
+   #. Continue normal rendering after OVRTX attaches during renderer preparation.
 
 CPU simulations populate all physics worlds before OVPhysX attachment and skip native physics cloning.
 Deferred render copies still populate any missing render-only prims at ordinal 2.
 
-Sensors select their initialization phase through the
-:attr:`~isaaclab.sensors.SensorBase.initialize_event` attribute. Ordinary sensors use ``PHYSICS_READY``;
-OVPhysX contact sensors use the manager's earlier :attr:`~isaaclab.physics.PhysicsManager.binding_init_event`.
-The earlier phase runs only when OVPhysX borrows a shared stage. Without a shared stage, asset and
-contact initialization callbacks run together with ``PHYSICS_READY`` callbacks in priority order,
-including on resets and forced reinitialization.
+On borrowed/shared physics stages, OVPhysX directly prepares registered assets, contact sensors,
+and joint-wrench sensors after native warmup and before deferred render copies. This internal
+runtime preparation completes before public ``PHYSICS_READY`` callbacks run. Applications continue
+to use ``PhysicsEvent.PHYSICS_READY`` with their existing callback priorities. Cameras and ordinary
+sensors retain their existing readiness subscriptions. Owned stages retain their original callback
+ordering.
+Direct planned paths keep native binding acquisition efficient, including late-created consumers on
+subsequent non-soft resets. The reserved render-copy ordinal is sealed before public callbacks run,
+so initialization and control writes cannot consume it.
 
-``MODEL_INIT`` is a construction hook and may run before native handles exist. In OVPhysX it
-runs during initial warmup and rebuilds. Binding callbacks also run on ordinary non-soft resets,
-allowing late-created assets and contact sensors to initialize without replaying construction
-callbacks. The two phases therefore remain separate even though they are adjacent during startup.
+``MODEL_INIT`` remains a construction hook and may run before native handles exist. In OVPhysX it
+runs during initial warmup and rebuilds. Ordinary non-soft resets dispatch ``PHYSICS_READY`` again,
+allowing late-created consumers to initialize without replaying construction callbacks.
 
 Later physics edits consume their exact update ordinals and exclude the render-copy ordinal 2.
 A failed render copy requires a stage rebuild before retry. A forced reset releases bindings before
