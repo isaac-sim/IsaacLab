@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import contextlib
+import math
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
@@ -15,12 +17,40 @@ import warp as wp
 
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import copy_dense_lidar_points_kernel
 
+if TYPE_CHECKING:
+    from isaaclab_ov.renderers.ovrtx_lidar_cfg import OVRTXLidarCfg
+
 # Bit 6 of the PointCloud Flags channel. See omni::sensors::ElementFlags::VALID.
 _VALID_FLAG = 0x40
 # rtx::rtxsensor::SensorFrameData::CompactionType::eCompacted
 _COMPACTED = 2
 # PointCloud coordsType. Spherical Coordinates contain azimuth [deg], elevation [deg], and range [m].
 _SPHERICAL = 1
+
+
+def lidar_scan_and_step_ns(cfg: OVRTXLidarCfg, capture_interval: float) -> tuple[int, int]:
+    """Return the scan length and the renderer step of one capture, in whole nanoseconds.
+
+    OvRTX times lidar frames in whole nanoseconds, so a scan or step that is not a whole number of nanoseconds
+    can end a capture on a frame shorter than one scan. Without a configured rate, one scan spans one capture.
+    When a capture spans nearly a whole number of scans, or a scan nearly a whole number of captures, the longer
+    one is snapped to that multiple so the scans keep ending exactly on capture ends.
+    """
+    step_ns = round(capture_interval * 1e9)
+    if cfg.frame_rate is None:
+        return step_ns, step_ns
+    scan_ns = round(1e9 / cfg.frame_rate)
+    if cfg.instant_lidar:
+        return scan_ns, step_ns
+    if step_ns >= scan_ns:
+        scans = round(step_ns / scan_ns)
+        if math.isclose(step_ns, scans * scan_ns, rel_tol=1e-6):
+            return scan_ns, scans * scan_ns
+    else:
+        steps = round(scan_ns / step_ns)
+        if math.isclose(scan_ns, steps * step_ns, rel_tol=1e-6):
+            return steps * step_ns, step_ns
+    return scan_ns, step_ns
 
 
 def _as_torch(value, *, clone: bool = True) -> torch.Tensor:
