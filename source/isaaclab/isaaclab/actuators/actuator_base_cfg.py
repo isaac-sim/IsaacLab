@@ -158,7 +158,8 @@ class ActuatorBaseCfg:
     def get_native_actuator_layout(self) -> ActuatorLayout | None:
         """Return this config's stock config-to-USD layout, or None when none is available.
 
-        Override for a custom explicit model. Extend the result from ``super()``
+        Override for a custom explicit model, or return None to declare that a config cannot
+        run natively. Extend the result from ``super()``
         to retain stock fields, defaults, and component behavior. Register native components with
         ``newton.actuators.register_actuator_component``. Newton owns component setup,
         execution and state/reset; this method only declares how Lab config fields map to USD.

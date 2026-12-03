@@ -738,8 +738,8 @@ def test_from_usd_rejects_components_the_physx_adapter_cannot_execute(monkeypatc
 @pytest.mark.parametrize(
     "schema, attribute", [("PhysicsMassAPI", "physics:mass"), ("TestOpaqueRemovalAPI", "newton:customLimit")]
 )
-def test_removed_component_properties_use_usd_ownership_or_raise(monkeypatch, tmp_path, schema, attribute):
-    """Block removed schema properties across asset layers, or reject removal with unknown ownership."""
+def test_removed_component_uses_usd_ownership_or_replaces_the_prim(monkeypatch, tmp_path, caplog, schema, attribute):
+    """Block removed schema properties across asset layers, or replace a prim whose ownership is unknown."""
     from newton._src.actuators import usd_parser
     from newton.actuators import ComponentKind, register_actuator_component
 
@@ -751,16 +751,37 @@ def test_removed_component_properties_use_usd_ownership_or_raise(monkeypatch, tm
     prim.AddAppliedSchema(schema)
     prim.CreateAttribute(attribute, Sdf.ValueTypeNames.Float).Set(3.0)
     stage = _make_asset_stage(tmp_path, asset)
-    before = stage.GetRootLayer().ExportToString()
     config = {"custom": IdealPDActuatorCfg(joint_names_expr=["pd_a"], stiffness=None, damping=None)}
-    if schema == "TestOpaqueRemovalAPI":
-        with pytest.raises(ValueError, match=schema):
-            author_actuator_prims(stage, "/World/Robot", config)
-        assert stage.GetRootLayer().ExportToString() == before
-    else:
+    with caplog.at_level(logging.WARNING):
         author_actuator_prims(stage, "/World/Robot", config)
-        result = stage.GetPrimAtPath(prim.GetPath())
+    result = stage.GetPrimAtPath(prim.GetPath())
+    if schema == "TestOpaqueRemovalAPI":
+        assert not result.IsActive()
+        assert "needs their USD schema definitions" in caplog.text
+        assert _parsed_actuator(stage, "pd_a").drive_kwargs["kp"] == 0.0
+    else:
         assert result.GetAttribute(attribute).Get() is None
         assert result.GetAttribute("newton:kp").Get() == 11.0
         assert schema not in result.GetMetadata("apiSchemas").GetAddedOrExplicitItems()
     assert prim.GetAttribute(attribute).Get() == 3.0
+
+
+@pytest.mark.kitless
+def test_layout_opt_out_and_unregistered_schemas_are_rejected_before_authoring():
+    """A None layout opts out of native execution, and a layout naming an unregistered drive never reaches USD."""
+
+    class OptOutCfg(IdealPDActuatorCfg):
+        def get_native_actuator_layout(self):
+            return None
+
+    class UnregisteredDriveCfg(IdealPDActuatorCfg):
+        def get_native_actuator_layout(self):
+            return super().get_native_actuator_layout().with_drive("TestUnregisteredDriveAPI")
+
+    stage = _make_robot_stage()
+    before = stage.GetRootLayer().ExportToString()
+    for cfg_class, match in ((OptOutCfg, "does not support"), (UnregisteredDriveCfg, "TestUnregisteredDriveAPI")):
+        cfg = cfg_class(joint_names_expr=["pd_a"], stiffness=1.0, damping=0.1)
+        with pytest.raises(ValueError, match=match):
+            author_actuator_prims(stage, "/World/Robot", {"custom": cfg})
+    assert stage.GetRootLayer().ExportToString() == before

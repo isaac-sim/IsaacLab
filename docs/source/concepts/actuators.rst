@@ -876,7 +876,9 @@ Given project-owned ``MyActuator`` and ``MyNewtonDrive`` implementations:
     register_actuator_component("MyDriveAPI", MyNewtonDrive, ComponentKind.DRIVE)
 
 The layout's actuator class must match the config's ``class_type`` exactly, including when a
-config inherits its layout. Native execution runs ``MyNewtonDrive``. Use its Newton component
+config inherits its layout. Every schema a layout names must be registered with Newton before
+spawning; an unregistered one raises an error before authoring. Return ``None`` from the override
+to declare that a config has no native layout. Native execution runs ``MyNewtonDrive``. Use its Newton component
 finalization and state/reset APIs for native setup and state, and Lab's existing events for
 environment randomization.
 
@@ -923,9 +925,11 @@ USD initializes its schema registry. The schema query requires a compatible Newt
 When removing a component, Lab uses its USD schema definition to block owned properties,
 including opinions inherited from an asset layer, while preserving properties declared by
 retained schemas and layout fields. Stock layouts provide a fallback when their schema plugin is unavailable.
-Removing an external component whose property ownership is unavailable raises an error;
-register its USD schema plugin before authoring. When retaining a component without a USD
-schema definition, declare every shared property in its layout so removal can preserve it.
+A component without a USD schema definition cannot be removed in place, because its properties
+cannot be told apart from the ones to keep. Lab then replaces the actuator prim, as it does for a
+mismatched drive, and warns that unset values use code defaults; register the component's USD
+schema plugin to keep the asset's values. When retaining a component without a USD schema
+definition, declare every shared property in its layout so removal can preserve it.
 
 On PhysX and OVPhysX, the adapter supports drives, clamping components, and at most one stock
 delay component. Other input processors, motors, custom delay subclasses, and multiple delays

@@ -102,19 +102,36 @@ def _is_newton_native_actuator_cfg(cfg: ActuatorBaseCfg) -> bool:
 
 def validate_newton_native_actuator_cfgs(actuator_cfgs: dict[str, ActuatorBaseCfg]) -> None:
     """Reject explicit actuator configurations that Newton cannot author."""
+    from newton.actuators import ComponentKind, get_actuator_schemas  # noqa: PLC0415
+
     unsupported_groups = []
+    explicit_cfgs = {}
     for group_name, cfg in actuator_cfgs.items():
         try:
             is_implicit = _is_implicit_actuator_cfg(cfg)
         except ValueError:
             is_implicit = False
-        if not is_implicit and not _is_newton_native_actuator_cfg(cfg):
+        if is_implicit:
+            continue
+        if _is_newton_native_actuator_cfg(cfg):
+            explicit_cfgs[group_name] = cfg
+        else:
             unsupported_groups.append(f"'{group_name}' ({type(cfg).__name__})")
     if unsupported_groups:
         raise ValueError(
             "Newton-native actuator execution does not support "
             f"{', '.join(unsupported_groups)}. Disable 'use_newton_actuators' or use a supported actuator config."
         )
+    drives, known = set(get_actuator_schemas(kind=ComponentKind.DRIVE)), set(get_actuator_schemas())
+    for group_name, cfg in explicit_cfgs.items():
+        layout = _actuator_layout(cfg)
+        unregistered = ({layout.drive} - drives) | ({field.schema for field in layout.fields} - known)
+        if unregistered:
+            raise ValueError(
+                f"Actuator group '{group_name}' ({type(cfg).__name__}) uses schemas {sorted(unregistered)} that are"
+                " not registered with Newton. Register them with newton.actuators.register_actuator_component"
+                " before spawning assets."
+            )
 
 
 def resolve_per_dof(
@@ -356,23 +373,21 @@ def _author_group(
         disabled = {_DELAY_API} if configured.get(_DELAY.attr, {}).get(joint_name) == 0 else set()
         dropped = sorted((present & component_schemas) - allowed)
         remove = sorted({*dropped, *(present & disabled)})
+        unowned = [schema for schema in remove if _schema_property_names(schema) is None]
+        if unowned:
+            # Without a USD definition the component's properties cannot be told apart from the ones to keep.
+            prim, reason = None, f"removing {unowned} in place needs their USD schema definitions"
+            present, dropped, remove = set(), [], []
         removed_properties, kept_properties = set(), set()
         if remove:
             for schema in remove:
-                properties = _schema_property_names(schema)
-                if properties is None:
-                    raise ValueError(
-                        f"Actuator group '{group_name}' cannot remove '{schema}' from '{prim.GetPath()}': its USD"
-                        " property ownership is unavailable. Register its USD schema plugin before authoring."
-                    )
-                removed_properties.update(properties)
+                removed_properties.update(_schema_property_names(schema))
             kept_properties = {field.attr for field in layout.fields if field.schema not in disabled}
             for schema in present - set(remove):
                 kept_properties.update(_schema_property_names(schema) or ())
-            if prim is not None:
-                definition = Usd.SchemaRegistry().FindConcretePrimDefinition(prim.GetTypeName())
-                if definition is not None:
-                    kept_properties.update(definition.GetPropertyNames())
+            definition = Usd.SchemaRegistry().FindConcretePrimDefinition(prim.GetTypeName())
+            if definition is not None:
+                kept_properties.update(definition.GetPropertyNames())
         values = []
         for field in layout.fields:
             value = configured[field.attr].get(joint_name)
@@ -642,11 +657,10 @@ _ACTUATOR_LAYOUTS: dict[type, ActuatorLayout] = {
 
 def _actuator_layout(cfg: ActuatorBaseCfg) -> ActuatorLayout | None:
     """Return the Newton actuator layout of *cfg*'s type, or None if Newton cannot author it."""
-    if (layout := cfg.get_native_actuator_layout()) is not None:
-        if not isinstance(layout, ActuatorLayout):
-            raise TypeError("get_native_actuator_layout() must return an ActuatorLayout or None.")
-        return layout
-    return _builtin_actuator_layout(cfg)
+    layout = cfg.get_native_actuator_layout()
+    if layout is not None and not isinstance(layout, ActuatorLayout):
+        raise TypeError("get_native_actuator_layout() must return an ActuatorLayout or None.")
+    return layout
 
 
 def _builtin_actuator_layout(cfg: ActuatorBaseCfg) -> ActuatorLayout | None:
