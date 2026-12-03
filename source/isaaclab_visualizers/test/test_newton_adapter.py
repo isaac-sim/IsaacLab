@@ -231,6 +231,7 @@ def test_newton_visualizer_set_camera_view_before_and_after_viewer_creation():
 
     viewer = object.__new__(NewtonViewerGL)
     viewer.camera = Camera(width=64, height=64, up_axis="Z")
+    viewer._camera_revision = 0
     visualizer._viewer = viewer
     visualizer.set_camera_view((2, 3, 4), (1, 1, 2))
     assert (viewer.camera.pos.x, viewer.camera.pos.y, viewer.camera.pos.z) == (2.0, 3.0, 4.0)
@@ -346,8 +347,9 @@ def test_newton_viewer_camera_speed_setter_validates(monkeypatch):
 
 
 def test_newton_viewer_camera_keys_ignore_mouse_capture(monkeypatch):
+    """Mouse capture permits camera movement; text entry blocks it."""
     from newton._src.viewer.camera import Camera
-    from newton._src.viewer.viewer_gui import ViewerGui
+    from newton._src.viewer.gui.viewer_gui import ViewerGui
     from newton.viewer import ViewerGL
     from pyglet.window import key
 
@@ -357,19 +359,28 @@ def test_newton_viewer_camera_keys_ignore_mouse_capture(monkeypatch):
     viewer.camera = Camera(width=64, height=64, up_axis="Z")
     viewer._camera_speed = 1.0
     viewer._paused = False
+    viewer._rendering_paused = False
     viewer.renderer = SimpleNamespace(is_key_down=lambda symbol: symbol == key.W)
 
     gui = ViewerGui.__new__(ViewerGui)
     gui.ui = SimpleNamespace(
         is_available=True,
         is_capturing=lambda: True,
-        imgui=SimpleNamespace(get_current_context=lambda: object()),
-        io=SimpleNamespace(want_capture_mouse=True, want_capture_keyboard=False),
+        imgui=SimpleNamespace(
+            get_current_context=lambda: object(),
+            is_popup_open=lambda *_: False,
+            PopupFlags_=SimpleNamespace(any_popup=1),
+            internal=SimpleNamespace(get_active_id=lambda: 0),
+        ),
+        io=SimpleNamespace(
+            want_capture_mouse=True, want_capture_keyboard=False, want_text_input=False, key_ctrl=False, key_super=False
+        ),
     )
     gui._viewer = viewer
     gui._ui_callbacks = {"side": []}
     gui._cam_vel = np.zeros(3, dtype=np.float32)
     gui._cam_damp_tau = 0.01
+    gui._loading_splash_active = False
     fake_implot = SimpleNamespace(create_context=lambda: object(), set_imgui_context=lambda context: None)
     monkeypatch.setitem(sys.modules, "imgui_bundle", SimpleNamespace(implot=fake_implot))
     viewer.gui = gui
@@ -382,6 +393,7 @@ def test_newton_viewer_camera_keys_ignore_mouse_capture(monkeypatch):
     assert not np.array_equal(moved, start)
 
     gui.ui.io.want_capture_keyboard = True
+    gui.ui.io.want_text_input = True
     viewer._update_camera(1.0)
     np.testing.assert_array_equal(viewer.camera.pos, moved)
 
