@@ -476,7 +476,7 @@ def _sin_half_angle_over_angle(angle: torch.Tensor, eps: float) -> torch.Tensor:
     zero, so gradients stay finite at the identity rotation.
     """
     small = angle.abs() <= eps
-    safe_angle = torch.where(small, torch.ones_like(angle), angle)
+    safe_angle = torch.where(small, 1.0, angle)
     return torch.where(small, 0.5 - angle * angle / 48.0, torch.sin(0.5 * safe_angle) / safe_angle)
 
 
@@ -1912,12 +1912,11 @@ def interpolate_poses(
 
     # Linear interpolation of positions
     pos_step_size = delta_pos / num_steps
-    grid = torch.arange(num_steps, dtype=torch.float32)
+    grid = torch.arange(num_steps, dtype=pos1.dtype, device=pos1.device)
     if perturb:
         # move every interior grid point by up to half a step; the start stays fixed and the end is appended below
-        perturbations = torch.rand(num_steps - 1) - 0.5
-        grid[1:] += perturbations
-    pos_steps = torch.stack([pos1 + grid[i] * pos_step_size for i in range(num_steps)])
+        grid[1:] += torch.rand(num_steps - 1, dtype=pos1.dtype, device=pos1.device) - 0.5
+    pos_steps = pos1 + grid.unsqueeze(-1) * pos_step_size
 
     # Add in endpoint
     pos_steps = torch.cat([pos_steps, pos2[None]], dim=0)
