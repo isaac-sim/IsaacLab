@@ -263,7 +263,7 @@ def update_mlp_history(
     history_indices: wp.array(dtype=wp.int32),
     pos_scale: wp.float32,
     vel_scale: wp.float32,
-    pos_first: bool,
+    is_pos_first: bool,
     # output
     joint_pos_error_history: wp.array3d(dtype=wp.float32),
     joint_vel_history: wp.array3d(dtype=wp.float32),
@@ -272,14 +272,14 @@ def update_mlp_history(
     """Record the newest joint position error and velocity, then write the scaled samples the network reads.
 
     Each row of ``network_input`` belongs to one (env, joint): its position errors, then its velocities when
-    ``pos_first``, otherwise the reverse. Launch with ``dim=(num_envs, num_joints)``.
+    ``is_pos_first``, otherwise the reverse. Launch with ``dim=(num_envs, num_joints)``.
     """
     env_id, joint = wp.tid()
     _push_newest(joint_pos_error_history, env_id, joint, joint_pos_target[env_id, joint] - joint_pos[env_id, joint])
     _push_newest(joint_vel_history, env_id, joint, joint_vel[env_id, joint])
     num_samples = history_indices.shape[0]
     row = env_id * joint_pos.shape[1] + joint
-    pos_column = wp.where(pos_first, 0, num_samples)
+    pos_column = wp.where(is_pos_first, 0, num_samples)
     vel_column = num_samples - pos_column
     for i in range(num_samples):
         index = history_indices[i]
