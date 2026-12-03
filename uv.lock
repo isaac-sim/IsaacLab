@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.12.*"
 resolution-markers = [
     "platform_machine == 'x86_64' and sys_platform == 'linux'",
@@ -1872,6 +1872,7 @@ dependencies = [
     { name = "isaaclab-tasks" },
     { name = "isaaclab-tasks-experimental" },
     { name = "isaaclab-visualizers" },
+    { name = "isaaclab-world-model-server" },
     { name = "jinja2" },
     { name = "lazy-loader" },
     { name = "matplotlib" },
@@ -2122,6 +2123,7 @@ requires-dist = [
     { name = "isaaclab-teleop", marker = "extra == 'mimic'", editable = "source/isaaclab_teleop" },
     { name = "isaaclab-teleop", marker = "extra == 'teleop'", editable = "source/isaaclab_teleop" },
     { name = "isaaclab-visualizers", editable = "source/isaaclab_visualizers" },
+    { name = "isaaclab-world-model-server", editable = "source/isaaclab_world_model_server" },
     { name = "isaacsim", extras = ["all", "extscache"], marker = "extra == 'isaacsim'", specifier = "==6.2.0.0" },
     { name = "isaacsim-asset-isolated", marker = "extra == 'importers'", specifier = "==6.2.0.1" },
     { name = "jax", extras = ["cuda13"], marker = "sys_platform == 'linux' and extra == 'skrl-jax'" },
@@ -2278,12 +2280,14 @@ source = { editable = "source/isaaclab_neural" }
 dependencies = [
     { name = "isaaclab" },
     { name = "isaaclab-newton" },
+    { name = "isaaclab-world-model-server" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "isaaclab", editable = "source/isaaclab" },
     { name = "isaaclab-newton", editable = "source/isaaclab_newton" },
+    { name = "isaaclab-world-model-server", editable = "source/isaaclab_world_model_server" },
 ]
 
 [[package]]
@@ -2393,6 +2397,21 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
+
+[[package]]
+name = "isaaclab-world-model-server"
+version = "0.0.0"
+source = { editable = "source/isaaclab_world_model_server" }
+dependencies = [
+    { name = "numpy" },
+    { name = "warp-lang" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=2" },
+    { name = "warp-lang", specifier = ">=1.17.0" },
+]
 
 [[package]]
 name = "isaacsim"
@@ -3942,6 +3961,7 @@ dependencies = [
     { name = "configargparse" },
     { name = "dash" },
     { name = "flask" },
+    { name = "ipywidgets" },
     { name = "matplotlib" },
     { name = "nbformat" },
     { name = "numpy" },

@@ -44,6 +44,10 @@ Components
        terms work unchanged. Its reset starts an episode from a reset record. Everything that needs a body raises.
    * - ``at_chunk_boundary``
      - Termination term that lets a condition fire only where environments can reset.
+   * - ``RemoteModelCfg``, ``RemoteWorldModel``
+     - Client of a world model served by another process (``isaaclab_neural.models.remote``).
+   * - ``Cosmos3Cfg``, ``Cosmos3Model``
+     - Client of the Cosmos3 service (``isaaclab_neural.models.cosmos3``).
 
 
 Using a task's configuration
@@ -141,7 +145,58 @@ chunk, so a model that keeps it copies it. A new input needs the backend to prov
 the manager rejects a model whose spec needs one it does not provide. Construction is cheap; load the weights on the
 first call.
 
-The tests use a fake model, with no weights, GPU or simulation app:
+
+Models in their own process
+---------------------------
+
+A model whose framework should not be installed next to Isaac Lab runs in its own process and Python environment,
+served by ``isaaclab_world_model_server``. Its service keeps the weights loaded between sessions and serves one
+session at a time. ``RemoteWorldModel`` is the client: it reads the chunk length, frame rate, image size and inputs
+from the service, sends start images and inputs, and receives frames.
+
+To serve a model, implement ``ServedModel`` (``isaaclab_world_model_server.service``) in the model's environment:
+``capabilities`` declares the chunk length, frame rate, image size and the inputs a step needs, and a session resets
+environments from start images and returns an RGB chunk for given inputs. Then call ``serve(model, endpoint)``. Inputs
+named like ``WorldModelAttribute`` values reach the service as the backend writes them, and a task selects the model
+with ``NeuralCfg(model_cfg=RemoteModelCfg(endpoint=...))``. A model with other inputs, such as Cosmos3's controls,
+subclasses ``RemoteWorldModel`` and computes them in ``encode``.
+
+With the service on the same machine and a GPU this process can access directly, chunks stay on the GPU (CUDA IPC,
+Linux); otherwise they go through the socket, which carries the frames of up to 17 environments of 16 frames at
+480 x 640 per message. ``RemoteModelCfg.transport`` forces either one.
+
+A request that fails, or gets no reply within ``RemoteModelCfg.timeout``, raises in the simulation: the model may
+already have advanced its environments, so the client does not retry it. The service closes the session and keeps the
+weights loaded, so the next run connects without reloading them.
+
+
+Cosmos3
+^^^^^^^
+
+Cosmos3 runs in the Cosmos Framework's environment. In a server terminal, create that environment at commit
+``3a84cd3b67f60520f523e184fa7b82011bc75cb4`` of `cosmos-framework <https://github.com/NVIDIA/cosmos-framework>`_,
+install the world-model server package into it, and start the service with a ``unified_v1`` checkpoint:
+
+.. code-block:: bash
+
+    cd "$COSMOS_FRAMEWORK_ROOT"
+    uv sync --locked --all-extras --group=cu130-train
+    uv run --no-sync uv pip install --editable "$ISAAC_LAB_ROOT/source/isaaclab_world_model_server"
+    export LD_LIBRARY_PATH=
+    uv run --no-sync isaaclab-cosmos-world-model-server --checkpoint "$COSMOS3_CHECKPOINT"
+
+Wait for ``World model ready at ...``, then run the task in the Isaac Lab environment. A task selects the model with
+``NeuralCfg(model_cfg=Cosmos3Cfg(joint_mapping=...))``. ``Cosmos3Model`` converts joint targets to 59 normalized
+controls with the task's ``JointMappingCfg``, so the robot description and the normalization stay with the task.
+
+The service's ``--mode window`` (default) serves any number of environments, one after the other; ``--mode session``
+serves one.
+
+
+Tests
+-----
+
+The tests use fake models, with no weights, GPU or simulation app:
 
 .. code-block:: bash
 
