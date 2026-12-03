@@ -27,7 +27,7 @@ import numpy as np
 import ovphysx
 import ovstage
 import warp as wp
-from ovphysx.types import CompiledStageCacheMode, GlobalConfigKey
+from ovphysx.types import CompiledStageCacheMode, GlobalConfigKey, TensorType
 
 from pxr import Plug, Sdf, Usd, UsdPhysics
 
@@ -45,7 +45,8 @@ from isaaclab.utils.buffers import TimestampedBuffer
 
 from isaaclab_ov._clone import CloneRecipe, clone_transforms_from_positions
 from isaaclab_ov.cloner import OvPhysxReplicateContext
-from isaaclab_ov.cloner.replicate import _serialize_stage
+from isaaclab_ov.cloner.replicate import _export_stage
+from isaaclab_ov.sim.views.ovphysx_captured_sessions import OvPhysxCapturedSessions
 from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView
 from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
 
@@ -178,7 +179,14 @@ class OvPhysxSceneDataBackend(SceneDataBackend):
                     for group in bodies.groups:
                         body_paths.extend(bodies.dictionary.get_path_strings(group.prim_list))
             if body_paths:
-                backend.rigid_body_view = backend.physx.create_tensor_binding(prim_paths=body_paths)
+                # The poses publish through the view's session reads; the binding gives the rows and their order.
+                backend.rigid_body_view = OvPhysxView(
+                    backend.physx,
+                    prim_paths=body_paths,
+                    device=device,
+                    tensor_types=[TensorType.RIGID_BODY_POSE],
+                    eager=True,
+                )
             self.setup(backend, device, entries)
             self._pending_setup = None
 
@@ -297,12 +305,16 @@ class OvPhysxSceneDataBackend(SceneDataBackend):
 
     @property
     def transforms(self) -> SceneDataFormat.Transform:
-        """Publish native rigid-body poses [m, xyzw]."""
+        """Publish native rigid-body poses [m, xyzw].
+
+        On CUDA the poses are filled on the stream of the call that refreshed them this frame; a reader on another
+        non-blocking stream must first wait for that stream, which the reader arranges.
+        """
         self._ensure_setup()
         if self._transforms.timestamp != self.transforms_timestamp:
             self._manager.pre_render()
             if self._transforms.data.transforms is not None:
-                self.backend.rigid_body_view.read(self._transforms.data.transforms)
+                self.backend.rigid_body_view.read_into(TensorType.RIGID_BODY_POSE, self._transforms.data.transforms)
             self._transforms.timestamp = self.transforms_timestamp
         return self._transforms.data
 
@@ -337,27 +349,35 @@ class OvPhysxBackend:
         self.owns_scene = scene is None
         self.stage: Any = None
         self.rigid_body_view: Any = None
+        self.captured_sessions: OvPhysxCapturedSessions | None = None
+        """Session reads and writes behind :meth:`OvPhysxView.read_into` and :meth:`OvPhysxView.set_attribute`; ``None``
+        before a stage attaches or on a CPU scene."""
+        self.usd_stage: Usd.Stage | None = None
+        """The USD stage the attached scene was populated from: the lookups the ovstage stage cannot answer, such as
+        tendon names and deformable mesh frames; ``None`` before a stage attaches."""
+        self._device = cfg.device
 
-    def load(self, stage_usda: str, *, disable_compiled_stage_cache: bool = False) -> None:
+    def load(self, usd_stage: Usd.Stage, *, disable_compiled_stage_cache: bool = False) -> None:
         """Replace the attached scene after draining its native bindings.
 
         Args:
-            stage_usda: Exported USD scene to populate before physics attaches.
+            usd_stage: Exported USD scene to populate before physics attaches.
             disable_compiled_stage_cache: Bypass the compiled-stage cache for this attachment.
         """
         if self.stage is not None:
             if self.rigid_body_view is not None:
-                self.rigid_body_view.destroy()
+                self.rigid_body_view.close()
                 self.rigid_body_view = None
             OvPhysxView._close_all_for(self.physx)
+            self._close_captured_sessions()
             self.physx.wait_task(self.physx.detach_ovstage())
             self.scene.reset()
-            self.stage = None
+            self.stage = self.usd_stage = None
         if self.scene is None:
             # Include rendering data for native-instance collider dependencies as well as physics.
             self.scene = instantiate(OvstageBackendCfg(populate_physics=True))
         try:
-            self.scene.populate(stage_usda)
+            self.scene.populate(usd_stage.GetRootLayer().ExportToString())
             with _compiled_stage_cache_for_attach(disable_compiled_stage_cache):
                 operation = self.physx.attach_ovstage(self.scene.stage, read_ordinal=self.scene.ordinal - 1)
                 # Accepted attach failures can retain native ownership. Keep the stage for cleanup.
@@ -368,6 +388,9 @@ class OvPhysxBackend:
                 self.scene.close()
                 self.scene = None
             raise
+        self.usd_stage = usd_stage
+        if wp.get_device(self._device).is_cuda:  # a CPU scene reads its bindings
+            self.captured_sessions = OvPhysxCapturedSessions(self.physx, self.stage, self._device, usd_stage)
 
     def close(self) -> None:
         """Release bindings, the runtime, and its stage in native teardown order."""
@@ -375,7 +398,7 @@ class OvPhysxBackend:
         if physx is None:
             if self.owns_scene and self.scene is not None:
                 self.scene.close()
-            self.stage = None
+            self.stage = self.usd_stage = None
             return
 
         # Destroy errors may retain native ownership and require another close.
@@ -383,9 +406,10 @@ class OvPhysxBackend:
         try:
             try:
                 if self.rigid_body_view is not None:
-                    self.rigid_body_view.destroy()
+                    self.rigid_body_view.close()
                     self.rigid_body_view = None
                 OvPhysxView._close_all_for(physx)
+                self._close_captured_sessions()
             finally:
                 try:
                     physx.wait_task(physx.detach_ovstage())
@@ -408,7 +432,15 @@ class OvPhysxBackend:
                 self.physx = None
                 if self.owns_scene and self.scene is not None:
                     self.scene.close()
-                self.stage = None
+                self.stage = self.usd_stage = None
+
+    def _close_captured_sessions(self) -> None:
+        """Release the captured reads and writes after their views and before the stage detaches."""
+        if self.captured_sessions is not None:
+            try:
+                self.captured_sessions.close()
+            finally:
+                self.captured_sessions = None
 
 
 class _OvPhysxEvent(Enum):
@@ -436,7 +468,6 @@ class OvPhysxManager(PhysicsManager):
         self._cfg: OvPhysxCfg = cfg
         self.backend: OvPhysxBackend | None = None
         """Native resource borrowed from the context registry after warmup."""
-        self._stage_usda: str | None = None
         self._warmup_done: bool = False
         self._requires_full_stage: bool = False
         self._clone_recipes: list[CloneRecipe] = []
@@ -558,7 +589,6 @@ class OvPhysxManager(PhysicsManager):
         self._gravity_stage = None
         self._warmup_done = False
         self._requires_full_stage = False
-        self._stage_usda = None
         self._clone_recipes = []
         # SimulationContext retains this backend; native bindings remain deferred until the first SDP read.
         self._scene_data_backend = OvPhysxSceneDataBackend(self)
@@ -605,7 +635,11 @@ class OvPhysxManager(PhysicsManager):
         if not self.kinematics_dirty:
             return
         if self.backend is not None and self.backend.physx is not None:
-            self.backend.physx.update_articulations_kinematic()
+            sessions = self.backend.captured_sessions
+            if sessions is None:
+                self.backend.physx.update_articulations_kinematic()
+            else:
+                sessions.update_kinematics()  # over a held query, on the stream where the link-pose replays read it
             self.kinematics_dirty = False
 
     def step(self) -> None:
@@ -613,6 +647,8 @@ class OvPhysxManager(PhysicsManager):
         if self.backend is None or self.backend.physx is None:
             return
         dt = self.get_physics_dt()
+        if self.backend.captured_sessions is not None:
+            self.backend.captured_sessions.wait()  # ovphysx forbids stepping while a captured replay runs
         self.backend.physx.step_sync(dt=dt)
         self.kinematics_dirty = True
         self.update_kinematics()
@@ -643,7 +679,6 @@ class OvPhysxManager(PhysicsManager):
                         atexit.unregister(self._close_at_exit)
                         self._atexit_registered = False
             finally:
-                self._stage_usda = None
                 self._gravity_stage = None
                 self._warmup_done = False
                 self._requires_full_stage = False
@@ -772,7 +807,7 @@ class OvPhysxManager(PhysicsManager):
 
         self._configure_physics_scenes(sim.stage, sim.cfg.physics_prim_path, self._cfg, ovphysx_device)
 
-        stage_usda, native_clones = _serialize_stage(
+        usd_stage, native_clones = _export_stage(
             sim.stage,
             self._clone_recipes,
             full_stage,
@@ -781,7 +816,6 @@ class OvPhysxManager(PhysicsManager):
             filter_render_only=shared_scene is not None,
             preserve_physics_ancestors=shared_scene is not None,
         )
-        self._stage_usda = stage_usda
 
         self.backend = sim.get_or_create_backend(
             OvPhysxBackendCfg(
@@ -793,7 +827,7 @@ class OvPhysxManager(PhysicsManager):
         if not self._atexit_registered:
             atexit.register(self._close_at_exit)
             self._atexit_registered = True
-        self.backend.load(stage_usda, disable_compiled_stage_cache=self._cfg.disable_compiled_stage_cache)
+        self.backend.load(usd_stage, disable_compiled_stage_cache=self._cfg.disable_compiled_stage_cache)
         logger.info("OvPhysxManager: attached OVStage to ovphysx (device=%s)", ovphysx_device)
 
         for source, targets, transforms, env_ids, _ in native_clones:

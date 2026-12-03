@@ -57,6 +57,8 @@ from isaaclab import cloner
 from isaaclab_ov._clone import ordered_clone_paths
 from isaaclab_ov.tensor_types import _CPU_ONLY_TYPES
 
+from .ovphysx_captured_sessions import OvPhysxCapturedSessions
+
 logger = logging.getLogger(__name__)
 
 
@@ -353,10 +355,12 @@ class OvPhysxView:
                 )
             self._key_aliases[req_tt] = made_tt
         self._bindings: dict[Any, Any] = {}
-        # Cache of binding-scalar reinterpret views for read_into / get_attribute, keyed by the
-        # destination and binding identities. Reusing the same reinterpret object per binding
+        # Cache of binding-scalar reinterpret views for read_into / get_attribute / set_attribute, keyed by the
+        # buffer and binding identities. Reusing the same reinterpret object per binding
         # keeps the wheel's object-identity read cache (the TensorBinding.read fast path) warm.
         self._read_views: dict[tuple[int, int], wp.array] = {}
+        # Layouts of flat binding-scalar buffers already validated against their binding: such a buffer is its own view.
+        self._flat_layouts: set[tuple] = set()
         self._closed = False
 
         if eager:
@@ -385,6 +389,14 @@ class OvPhysxView:
             return
         self._closed = True
 
+        sessions = OvPhysxCapturedSessions.for_physx(self._physx)
+        if sessions is not None:
+            try:
+                sessions.release(self)
+            except Exception:
+                logger.warning(
+                    "Failed to release OVPhysX captured session reads and writes during shutdown.", exc_info=True
+                )
         for binding in self._bindings.values():
             try:
                 binding.destroy()
@@ -392,6 +404,7 @@ class OvPhysxView:
                 logger.warning("Failed to destroy OVPhysX binding during shutdown.", exc_info=True)
         self._bindings.clear()
         self._read_views.clear()
+        self._flat_layouts.clear()
         self._physx = None
         self._live_views.discard(self)
 
@@ -425,32 +438,37 @@ class OvPhysxView:
             a flat array matching the binding shape is allocated with the Warp scalar dtype
             resolved from the binding's DLPack metadata (see :data:`_ATTR_DTYPE`).
         """
+        if out is not None:
+            self.read_into(name, out)
+            return out
         tt = self._resolve(name)
         binding = self._binding(tt)
         device = self._native_device(tt)
-        if out is not None:
-            self._check_device(out, device, tensor_type_name(tt), "destination")
-            binding.read(self._read_view(out, binding))
-            return out
         alloc_shape, dtype = self._attribute_dtype(tt, binding)
         buf = wp.zeros(alloc_shape, dtype=dtype, device=device)
         # ``buf`` is freshly allocated here, so it is never a persistent destination: route it
-        # through ``_as_binding_view`` directly rather than ``_read_view``. Caching by ``id(buf)``
+        # through ``_as_binding_view`` directly rather than ``_binding_view``. Caching by ``id(buf)``
         # could never hit on a later call and would leak one entry (and keep ``buf`` alive) per
         # call in a step loop -- the read cache only pays off for a reused ``out``/``dst`` buffer.
         binding.read(self._as_binding_view(buf, binding, "destination"))
         return buf
 
     def read_into(self, name: str | Any, dst: wp.array) -> None:
-        """Fill ``dst`` in place from the attribute binding (zero-copy).
+        """Fill ``dst`` in place (zero-copy), by one of two paths.
 
-        ``dst`` may be a structured-dtype buffer (e.g. ``wp.transformf``); it is read
-        through a binding-scalar reinterpret view that matches the binding's flat shape, so
-        the structured GPU/CPU buffer is filled directly with no extra copy. This is the
-        path the asset data containers use. The reinterpret view for a given ``dst`` is
-        built once and reused across calls (see :meth:`_read_view`) so the wheel's
-        object-identity read cache stays warm -- callers can pass the structured buffer
-        directly each step without maintaining their own reinterpret cache.
+        ``dst`` may be a structured-dtype buffer (e.g. ``wp.transformf``); it is filled through a binding-scalar
+        reinterpret view that matches the binding's flat shape, with no extra copy. This is the path the asset data
+        containers use.
+
+        - **Simulation state on a CUDA simulation** (the types in
+          :data:`~isaaclab_ov.sim.views.ovphysx_captured_sessions.READS`): replays a captured ovphysx session read into
+          ``dst`` without waiting for the GPU; work queued after it on the same stream sees the values. Each
+          destination captures once, so pass a buffer kept across calls; for a one-off read, call
+          :meth:`get_attribute` without ``out``.
+        - **Every other read, and every read of a CPU simulation**: a blocking ``TensorBinding`` read, through a
+          reinterpret view built once per ``dst`` (see :meth:`_binding_view`).
+
+        Recording these reads into a caller's CUDA graph is covered in the OvPhysX backend guide.
 
         Args:
             name: Lowercased ``TensorType`` name or the member itself.
@@ -462,11 +480,19 @@ class OvPhysxView:
             OvPhysxView.DtypeMismatch: If ``dst``'s scalar element type does not match the
                 binding-reported DLPack scalar dtype.
             OvPhysxView.ShapeMismatch: If ``dst`` is non-contiguous or its element count does not match.
+            RuntimeError: If a captured session read runs on another stream than the session replays.
         """
         tt = self._resolve(name)
         binding = self._binding(tt)
         self._check_device(dst, self._native_device(tt), tensor_type_name(tt), "destination")
-        binding.read(self._read_view(dst, binding))
+        view = self._binding_view(dst, binding, "destination")
+        # A collection key reads the type its binding was created as, in that binding's layout.
+        key = self._key_aliases.get(tt, tt)
+        sessions = OvPhysxCapturedSessions.for_physx(self._physx)
+        if sessions is not None and sessions.takes_read(key):
+            sessions.read_into(self, key, binding, view)
+            return
+        binding.read(view)
 
     def set_attribute(
         self,
@@ -476,12 +502,21 @@ class OvPhysxView:
         indices: wp.array | None = None,
         mask: wp.array | None = None,
     ) -> None:
-        """Write a full attribute tensor; ``indices``/``mask`` select which rows apply.
+        """Write a full attribute tensor; ``indices``/``mask`` select which rows apply, by one of two paths.
 
         ``values`` may be a structured-dtype buffer read through a binding-reported scalar
-        dtype reinterpret view. If both ``indices`` and ``mask`` are given, ``mask`` wins and
-        the wheel emits a ``UserWarning`` -- this view forwards both verbatim to
-        ``TensorBinding.write`` and does not implement the precedence itself.
+        dtype reinterpret view.
+
+        - **Controls and rigid-body state on a CUDA simulation, from a** ``wp.array`` **, whole or by** ``mask`` (the
+          types in :data:`~isaaclab_ov.sim.views.ovphysx_captured_sessions.WRITES`): replays a captured ovphysx session
+          write without waiting for the GPU, reading ``values`` and the ``bool`` ``mask`` in place, so pass the same
+          buffers on every call; the next step waits for it.
+        - **Every other write, articulation root and joint state and wrenches by mask included**: a blocking
+          ``TensorBinding`` write. A joint or root state write here refreshes no link poses, so the assets mark
+          :attr:`~isaaclab_ov.physics.OvPhysxManager.kinematics_dirty`, as a direct caller does; a centre-of-mass write
+          makes every view's wrench writes capture again.
+
+        Recording these writes into a caller's CUDA graph is covered in the OvPhysX backend guide.
 
         Args:
             name: Lowercased ``TensorType`` name or the member itself.
@@ -490,6 +525,9 @@ class OvPhysxView:
             mask: Optional boolean row mask to write.
 
         Raises:
+            ValueError: If a captured session write gets a mask that is not a contiguous ``bool`` array of one entry
+                per instance on the simulation device.
+            RuntimeError: If a captured session write runs on another stream than the session replays.
             OvPhysxView.ReadOnlyAttribute: If the attribute is read-only.
             OvPhysxView.DeviceMismatch: If ``values`` is not on the binding's native device.
             OvPhysxView.DtypeMismatch: If ``values``' scalar element type does not match the
@@ -504,7 +542,16 @@ class OvPhysxView:
         device = self._native_device(tt)
         src = self._as_wp(values, device)
         self._check_device(src, device, attr, "source")
-        binding.write(self._as_binding_view(src, binding, "source"), indices=indices, mask=mask)
+        view = self._binding_view(src, binding, "source")
+        # As for reads, a collection key writes the type its binding was created as, in that binding's layout.
+        key = self._key_aliases.get(tt, tt)
+        sessions = OvPhysxCapturedSessions.for_physx(self._physx)
+        if sessions is not None and sessions.takes_write(key, values, indices=indices, mask=mask):
+            sessions.write_from(self, key, binding, view, mask=mask)
+            return
+        if sessions is not None:
+            sessions.before_binding_write(key)  # a centre-of-mass write releases the captured wrench writes
+        binding.write(view, indices=indices, mask=mask)
 
     def get_material_properties(self) -> wp.array:
         """Read per-shape static friction, dynamic friction and restitution on the CPU.
@@ -546,7 +593,9 @@ class OvPhysxView:
 
         This is a raw escape hatch for asset-internal binding management: the returned
         binding's ``read``/``write`` **bypass** the view's device, dtype-reinterpret, shape,
-        and read-only guards. Prefer :meth:`get_attribute` / :meth:`read_into` /
+        and read-only guards, and the release of every view's captured wrench writes that a
+        centre-of-mass write needs: write a centre of mass through :meth:`set_attribute`.
+        Prefer :meth:`get_attribute` / :meth:`read_into` /
         :meth:`set_attribute` unless you are deliberately managing bindings directly.
         """
         return self._binding(self._resolve(name))
@@ -788,22 +837,28 @@ class OvPhysxView:
             ptr=arr.ptr, shape=tuple(binding.shape), dtype=binding_scalar, device=str(arr.device), copy=False
         )
 
-    def _read_view(self, dst: wp.array, binding: Any) -> wp.array:
-        """Return the binding-scalar view of ``dst`` to hand to ``binding.read``, reused across calls.
+    def _binding_view(self, arr: wp.array, binding: Any, role: str) -> wp.array:
+        """Return the binding-scalar view of a read destination or write source, reused across calls.
 
         The wheel's ``TensorBinding.read`` has an object-identity read cache: it skips DLPack
         acquisition and the attribute-chain lookup when handed the *same* tensor object as the
         previous read. To keep that cache warm, the binding-scalar reinterpret of a structured
-        ``dst`` is built once and reused for that destination buffer; a pointer-staleness guard
-        rebuilds it if the buffer's backing storage moved. A ``dst`` that is already flat
-        binding scalar is its own stable identity, so it is returned directly (and not cached).
+        buffer is built once and reused for that buffer; a pointer-staleness guard rebuilds it
+        if the buffer's backing storage moved. A buffer that is already flat binding scalar is
+        its own view: its layout (address, dtype, shape, strides, device) is validated once and
+        remembered, so the per-call cost of a captured session read or write stays the replay.
         """
-        key = (id(dst), id(binding))
+        key = (id(arr), id(binding))
         cached = self._read_views.get(key)
-        if cached is not None and cached.ptr == dst.ptr:
+        if cached is not None and cached.ptr == arr.ptr:
             return cached
-        view = self._as_binding_view(dst, binding, "destination")
-        if view is not dst:  # structured dst -> cache the reinterpret; a flat scalar dst caches nothing
+        layout = (arr.ptr, arr.dtype, arr.shape, arr.strides, str(arr.device), id(binding))
+        if layout in self._flat_layouts:
+            return arr
+        view = self._as_binding_view(arr, binding, role)
+        if view is arr:
+            self._flat_layouts.add(layout)
+        else:
             self._read_views[key] = view
         return view
 
