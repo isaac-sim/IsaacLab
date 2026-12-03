@@ -76,7 +76,7 @@ from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
 from isaaclab.renderers.rtx_renderer_cfg import SIMPLE_SHADING_MODES, resolve_rtx_render_mode
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sensors.camera.camera_data import CameraData
-from isaaclab.sim import PreviewSurfaceCfg, SimulationContext, path_expr_to_glob, use_stage
+from isaaclab.sim import PreviewSurfaceCfg, SimulationContext, use_stage
 from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
 from isaaclab.utils.warp import ProxyArray
 
@@ -392,12 +392,8 @@ def _path_tracing_spp(data: OVRTXCameraRenderData) -> int:
 
 
 def _camera_name(spec: CameraRenderSpec) -> str:
-    """Return the quoted prim path of a camera sensor for a message, with ``*`` for each wildcard of one path segment.
-
-    For example, the configured path ``/World/envs/env_[^/]+/Camera`` gives ``'/World/envs/env_*/Camera'``.
-    See :func:`~isaaclab.sim.path_expr_to_glob` for the replaced wildcards.
-    """
-    return repr(path_expr_to_glob(spec.cfg.prim_path))
+    """Return the configured prim path of a camera sensor, quoted the same way in every message."""
+    return repr(spec.cfg.prim_path)
 
 
 def _split_priority(data: OVRTXCameraRenderData) -> int:

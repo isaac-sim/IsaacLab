@@ -787,7 +787,7 @@ def _add_search_camera(
     """
     renderer._max_envs_per_render_product = max_envs
     cfg = _make_camera_cfg(["rgb"])
-    cfg.prim_path = f"/World/envs/env_[^/]+/{name}"
+    cfg.prim_path = f"/World/envs/env_.*/{name}"
     cfg.width = cfg.height = width
     paths = tuple(f"/World/envs/env_{i}/{name}" for i in range(num_envs))
     return _register_camera(renderer, CameraRenderSpec(cfg, "cpu", num_envs, paths, num_envs))
@@ -904,8 +904,8 @@ def test_ovrtx_render_batch_halves_envs_per_render_product_while_the_first_frame
     assert renderer.backend.render_products == layouts[2]
     assert set(renderer.ready_render_product_paths(path)) == layouts[2]
     assert not renderer.backend.unrendered
-    # The warning shows the configured regular expression of the environments as "*".
-    assert "camera '/World/envs/env_*/cam0' rendered all 5 environments in one render product." in caplog.text
+    # The warning quotes the configured prim path, as the error note does.
+    assert "camera '/World/envs/env_.*/cam0' rendered all 5 environments in one render product." in caplog.text
     assert "Set ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT=2 to skip this search." in caplog.text
     assert renderer._process_render_frame.call_count == 3
 
@@ -963,7 +963,7 @@ def test_ovrtx_render_batch_stops_the_split_search_after_the_last_smaller_layout
     # The note lists the last group size that failed, which is the value to go below. One environment is no group.
     last_group = num_envs // 2**num_smaller
     entry = (
-        f"'/World/envs/env_*/cam0' ({last_group} environments of 64x64 pixels, 1 path-tracing sample per pixel"
+        f"{camera.spec.cfg.prim_path!r} ({last_group} environments of 64x64 pixels, 1 path-tracing sample per pixel"
         " in the camera configuration)"
     )
     assert (entry in note) == (last_group > 1)
@@ -974,7 +974,7 @@ def test_ovrtx_render_batch_stops_the_split_search_after_the_last_smaller_layout
     (path,) = renderer._camera_render_data
     assert renderer.ready_render_product_paths(path) == ()
     assert renderer.backend.render_products == set()
-    with pytest.raises(RuntimeError, match=r"Camera '/World/envs/env_\*/cam0' renders no frames") as later:
+    with pytest.raises(RuntimeError, match=r"Camera '/World/envs/env_\.\*/cam0' renders no frames") as later:
         renderer.render_batch(tuple(renderer._camera_render_data))
     assert later.value.__cause__ is error.value
     assert later.value.__cause__.__notes__ == [note]
@@ -995,7 +995,7 @@ def test_ovrtx_render_batch_does_not_search_without_auto(monkeypatch, caplog, ma
 
     assert submissions == [set(failed)]
     (text,) = error.value.__notes__
-    assert f"'/World/envs/env_*/cam0' ({layout[0]} environments of 64x64 pixels, 1 path-tracing sample" in text
+    assert f"{camera.spec.cfg.prim_path!r} ({layout[0]} environments of 64x64 pixels, 1 path-tracing sample" in text
     # The same layout moves to a new scope, so a later render batch does not step the failed products again.
     assert [product.num_envs for product in camera.products] == layout
     assert renderer.backend.render_products == set(camera.render_product_paths)
@@ -1300,9 +1300,9 @@ def test_ovrtx_failed_frame_note_names_the_sensors_of_every_renderer_of_a_shared
     (note,) = error.value.__notes__
     assert "tried 4 smaller group size(s)" in note
     entries = (
-        "'/World/envs/env_*/cam0' (64 environments of 32x32 pixels, 1 path-tracing sample per pixel"
+        f"{small.spec.cfg.prim_path!r} (64 environments of 32x32 pixels, 1 path-tracing sample per pixel"
         " in the camera configuration), "
-        "'/World/envs/env_*/large' (4 environments of 64x64 pixels, 1 path-tracing sample per pixel"
+        f"{large.spec.cfg.prim_path!r} (4 environments of 64x64 pixels, 1 path-tracing sample per pixel"
         " in the camera configuration)."
     )
     assert f"per camera sensor: {entries}" in note
