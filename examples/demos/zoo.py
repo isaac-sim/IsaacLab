@@ -212,8 +212,6 @@ def main() -> None:
             physics_cfg.solver_cfg.ls_iterations = 40
             physics_cfg.solver_cfg.cone = "elliptic"
             physics_cfg.solver_cfg.impratio = 10.0
-            physics_cfg.solver_cfg.ls_parallel = False
-            physics_cfg.solver_cfg.update_data_interval = 2
             physics_cfg.solver_cfg.ccd_iterations = 50
             physics_cfg.num_substeps = 2
             physics_cfg.debug_mode = False

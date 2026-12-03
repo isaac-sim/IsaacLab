@@ -447,6 +447,8 @@ have dedicated commands below.
      - The corresponding RL framework.
    * - ``skrl-jax``
      - skrl with CUDA-enabled JAX.
+   * - ``wandb``
+     - Weights & Biases training metrics and experiment tracking.
    * - ``rerun`` / ``viser``
      - The corresponding visualizer.
    * - ``mimic`` / ``teleop``
@@ -469,7 +471,7 @@ have dedicated commands below.
 
 Use ``all`` for the curated list above. Isaac Sim, standalone importers, specialized extras
 (``optix``, ``skrl-jax``, ``rlinf``, ``mimic``, ``teleop``, ``fovi``, ``tetrahedralization``,
-``video``, ``leapp``), and the developer ``test`` tooling remain opt-in.
+``video``, ``leapp``, ``wandb``), and the developer ``test`` tooling remain opt-in.
 
 .. note::
 

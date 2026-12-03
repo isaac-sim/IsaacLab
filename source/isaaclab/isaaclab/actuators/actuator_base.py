@@ -115,7 +115,8 @@ class ActuatorBase(ABC):
     They must then not synchronize with the host, nor draw from Torch's random generators, which cannot record their
     draws when Torch joins the capture on the capturing stream. Environments that replay their steps as
     graphs with Torch work inside them, such as MDP2's, accept only such actuators. Unlike
-    :attr:`~isaaclab.actuators.ActuatorCollection.is_graphable`, Torch models qualify.
+    :attr:`~isaaclab.actuators.ActuatorCollection.is_graphable`, Torch models qualify. An instance turns it off when it
+    cannot be recorded, such as a network actuator whose network Torch runs because Warp-NN cannot.
     """
 
     computed_effort: torch.Tensor
