@@ -41,7 +41,7 @@ def test_rendering_is_downstream_and_task_independent() -> None:
 
 
 def test_case_and_golden_inventory() -> None:
-    """Each case is unique; both OVRTX readers share one complete reference inventory."""
+    """Each case is unique; the rendering paths have one complete reference inventory."""
     kit_ids = [case.id for case in KIT_RENDERING_CASES]
     kitless_ids = [f"{stage}-{case.id}" for stage, case in KITLESS_RENDERING_CASES]
     assert len(kit_ids) == len(set(kit_ids))

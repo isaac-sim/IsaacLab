@@ -264,7 +264,6 @@
             "OVRTXRenderer.render",
             "OVRTXRenderer.render_batch",
             "OVRTXRenderer.read_output",
-            {"module": "isaaclab_ov.cloner.replicate", "function": "ovrtx_replicate"},
             {"module": "isaaclab_ov.stage", "function": "ovstage_replicate"},
             {"module": "isaaclab_ov.stage", "function": "export_stage_to_string"}
         ]

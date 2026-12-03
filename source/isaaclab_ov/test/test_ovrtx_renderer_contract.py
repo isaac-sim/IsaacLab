@@ -12,10 +12,9 @@ import importlib.util
 import logging
 import sys
 import types
-from builtins import ExceptionGroup
 from collections.abc import Callable, Sequence
 from typing import Literal
-from unittest.mock import MagicMock, call
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -50,7 +49,6 @@ if not _MISSING_MODULES:
         OVRTXBackend,
         OVRTXCameraRenderData,
         OVRTXRenderer,
-        _AsyncWriteBuffers,
         _gpu_side_render_var_sync_enabled,
         _max_envs_per_render_product,
     )
@@ -125,32 +123,30 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
     renderer.scene.clone_env_paths = ["/World/envs/env_0", "/World/envs/env_1"]
     renderer.backend.attached = False
     renderer.backend.render_products = set()
+    renderer.backend.wait_for_loading = False
     renderer.backend.unrendered = {}
-    cfg = OVRTXBackendCfg(scene_key=renderer.cfg, use_ovstage=False, read_gpu_transforms=True, device="cpu")
+    cfg = OVRTXBackendCfg(scene_key=renderer.cfg, read_gpu_transforms=True, device="cpu")
     renderer.scene.stage = renderer.scene.paths = None
     renderer.backend.cfg = cfg
     SimulationContext.instance()._backend_registry.append((cfg, renderer.backend))
     return renderer
 
 
-def _camera_scope_exists(renderer: OVRTXRenderer, render_scope_name: str, use_ovstage: bool) -> bool:
+def _camera_scope_exists(renderer: OVRTXRenderer, render_scope_name: str) -> bool:
     scope = f"/{render_scope_name}/"
-    if use_ovstage:
-        import ovstage
+    import ovstage
 
-        camera_filter = ovstage.Filter([ovstage.Predicate("usd-path", ovstage.FilterOp.PREFIX, [scope])])
-        with renderer.scene.stage.query(filter=camera_filter) as query:
-            return query.result().total_prim_count > 0
-    return any(path.startswith(scope) for path in renderer.backend.renderer.query_prims())
+    camera_filter = ovstage.Filter([ovstage.Predicate("usd-path", ovstage.FilterOp.PREFIX, [scope])])
+    with renderer.scene.stage.query(filter=camera_filter) as query:
+        return query.result().total_prim_count > 0
 
 
-def _make_mocked_scene_renderer(monkeypatch, use_ovstage: bool, clone_env_paths: list[str]) -> OVRTXRenderer:
+def _make_mocked_scene_renderer(monkeypatch, clone_env_paths: list[str] = ()) -> OVRTXRenderer:
     """Return a renderer whose scene and backend are mocks, so render data can be created without OVRTX."""
     renderer = _make_ovrtx_renderer_without_backend()
     renderer._initialized_scene = True
     renderer._device = "cpu"
     renderer.scene.clone_env_paths = clone_env_paths
-    renderer._use_ovstage = use_ovstage
     renderer.scene.ordinal = 1
     renderer.backend.renderer = MagicMock()
     renderer.scene.stage = MagicMock()
@@ -169,7 +165,6 @@ def _simulation_registry(monkeypatch):
     from isaaclab.renderers import RenderContext
 
     for name in (
-        "ISAAC_LAB_OVRTX_USE_OVSTAGE",
         "ISAAC_LAB_SHARE_OVSTAGE",
         "ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT",
     ):
@@ -197,21 +192,8 @@ def _simulation_registry(monkeypatch):
     monkeypatch.setattr(SimulationContext, "_instance", sim)
 
 
-@pytest.mark.parametrize(
-    "settings, with_physics, use_ovstage, shared_physics",
-    [
-        pytest.param((None, None), False, False, False, id="other-default"),
-        pytest.param((None, None), True, False, False, id="ovphysx-default"),
-        pytest.param(("1", None), False, True, False, id="other-ovstage"),
-        pytest.param(("1", None), True, True, False, id="ovphysx-render-only"),
-        pytest.param(("0", None), True, False, False, id="ovphysx-native"),
-        pytest.param((None, "1"), True, True, True, id="shared"),
-        pytest.param(("0", "1"), True, True, True, id="shared-override"),
-    ],
-)
-def test_ovrtx_renderer_config_enables_supported_runtime_options(
-    monkeypatch, tmp_path, settings, with_physics, use_ovstage, shared_physics
-):
+@pytest.mark.parametrize("with_physics, shared_physics", [(False, False), (True, False), (True, True)])
+def test_ovrtx_renderer_config_enables_supported_runtime_options(monkeypatch, tmp_path, with_physics, shared_physics):
     """Preparation resolves routes before native allocation; registry ownership outlives borrowers."""
     from isaaclab_ov.cloner import OvPhysxReplicateContext, OvrtxReplicateContext, OvstageReplicateContext
 
@@ -241,15 +223,14 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     monkeypatch.setattr(
         ovrtx_renderer_module, "Renderer", lambda cfg: types.SimpleNamespace(destroy=lambda: destroyed.append(cfg))
     )
-    SimulationContext.instance().device = "cuda:1" if use_ovstage else "cpu"
+    SimulationContext.instance().device = "cuda:1"
     devices = {
         "cpu": types.SimpleNamespace(is_cuda=False),
         "cuda:1": types.SimpleNamespace(is_cuda=True, ordinal=1),
     }
     monkeypatch.setattr(ovrtx_renderer_module.wp, "get_device", devices.__getitem__)
-    for name, value in zip(("ISAAC_LAB_OVRTX_USE_OVSTAGE", "ISAAC_LAB_SHARE_OVSTAGE"), settings):
-        if value is not None:
-            monkeypatch.setenv(name, value)
+    if shared_physics:
+        monkeypatch.setenv("ISAAC_LAB_SHARE_OVSTAGE", "1")
 
     @contextlib.contextmanager
     def stage_resource(label):
@@ -269,11 +250,11 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     sim = SimulationContext.instance()
     if with_physics:
         sim.backend_manager.clone_context_type = OvPhysxReplicateContext
-    if use_ovstage and with_physics:
+    if with_physics:
         # An asset route alone does not configure a renderer or authorize changing physics ownership.
         routes = {OvPhysxReplicateContext: {0}, OvrtxReplicateContext: {1}}
         OvrtxReplicateContext.prepare(sim, routes)
-        assert routes == {OvPhysxReplicateContext: {0}, OvrtxReplicateContext: {1}}
+        assert routes == {OvPhysxReplicateContext: {0}}
     cfg = OVRTXRendererCfg()
     renderer = sim.get_or_create_backend(cfg)
     shared = sim.get_or_create_backend(replace(cfg))
@@ -293,20 +274,27 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     sim.render_context.ensure_initialize()
     # Adding a consumer must retain the route selected before native construction.
     monkeypatch.setenv("ISAAC_LAB_SHARE_OVSTAGE", str(int(not shared_physics)))
-    other = sim.get_or_create_backend(replace(cfg, enable_shadows=True))
+    # The deprecated options only warn; the consumer still renders synchronously through OvStage.
+    monkeypatch.setenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", "0")
+    with (
+        pytest.warns(FutureWarning, match="async_rendering is deprecated"),
+        pytest.warns(UserWarning, match="ISAAC_LAB_OVRTX_USE_OVSTAGE is ignored"),
+    ):
+        other = sim.get_or_create_backend(replace(cfg, enable_shadows=True, async_rendering=True))
+    with pytest.warns(DeprecationWarning, match="drain_pending_renders is deprecated"):
+        assert other.drain_pending_renders() == []
     assert other.backend is not None
     assert (other.backend is renderer.backend) is shared_physics
     assert (other.scene is renderer.scene) is shared_physics
     assert loaded == [str(dependency)] * (1 if shared_physics else 2)
     assert len(redirected) == (1 if shared_physics else 2)
     assert renderer.backend.renderer is not None
-    assert config_kwargs.get("active_cuda_gpus") == ("1" if use_ovstage else None)
+    assert config_kwargs.get("active_cuda_gpus") == ("1")
     # Camera compatibility must retain the requested GPU scene-transform path,
     # including when simulation tensors originate on the CPU.
     assert config_kwargs["read_gpu_transforms"] is True
-    assert config_kwargs["suppress_deprecation_warnings"] is True
     assert config_kwargs["texture_streaming_mode"] is ovrtx_renderer_module.TextureStreamingMode.SYNCHRONOUS
-    expected_contexts = {OvstageReplicateContext if use_ovstage else OvrtxReplicateContext}
+    expected_contexts = {OvstageReplicateContext}
     if with_physics:
         expected_contexts.add(OvPhysxReplicateContext)
     assert set(sim.clone_contexts) == expected_contexts
@@ -317,13 +305,11 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     assert bool(sim.backend_manager._clone_recipes) is with_physics
     # Repeated preparation retains the selected resource identity.
     resources = tuple(sim._backend_registry)
-    monkeypatch.setenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", str(int(not use_ovstage)))
     OvrtxReplicateContext.prepare(sim, {OvrtxReplicateContext: set()})
     assert tuple(sim._backend_registry) == resources
-    if use_ovstage:
-        assert renderer.scene.cfg.population_domains == ovrtx_renderer_module.ovstage.PopulationDomain.RENDERING
-        assert renderer.scene.cfg.populate_physics is shared_physics
-        assert renderer.scene.cfg.defer_render_copies is shared_physics
+    assert renderer.scene.cfg.population_domains == ovrtx_renderer_module.ovstage.PopulationDomain.RENDERING
+    assert renderer.scene.cfg.populate_physics is shared_physics
+    assert renderer.scene.cfg.defer_render_copies is shared_physics
     if shared_physics:
         with pytest.raises(ValueError, match="one OVRTX engine"):
             sim.get_or_create_backend(replace(renderer.cfg, log_level="verbose"))
@@ -345,33 +331,30 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     assert len(destroyed) == (1 if shared_physics else 2)
     assert redirected == destroyed
     assert not stage_releases
-    if use_ovstage:
-        for scene in dict.fromkeys((renderer.scene, other.scene)):
-            SimulationContext.instance().close_backend(scene)
-        assert stage_releases == ["paths", "stage"] * (1 if shared_physics else 2)
+    for scene in dict.fromkeys((renderer.scene, other.scene)):
+        SimulationContext.instance().close_backend(scene)
+    assert stage_releases == ["paths", "stage"] * (1 if shared_physics else 2)
     sim.close_backend(renderer)
     sim.close_backend(other)
     assert not sim._backend_registry
 
 
-# Each missing output runs with and without batching; ``use_ovstage`` only changes the ordinal bookkeeping.
+def test_ovrtx_backend_warns_that_use_ovstage_is_deprecated(monkeypatch):
+    monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", MagicMock())
+    monkeypatch.setattr(ovrtx_renderer_module, "Renderer", MagicMock())
+    cfg = OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=True, device="cpu")
+    with pytest.warns(DeprecationWarning, match="use_ovstage is deprecated"):
+        ovrtx_renderer_module.OVRTXBackend(cfg)
+
+
+# Each missing output runs with and without batching.
 @pytest.mark.parametrize(
-    ("missing_output", "batch", "use_ovstage"),
-    [
-        (None, False, False),
-        (None, True, True),
-        ("product", False, True),
-        ("product", True, False),
-        ("frame", False, False),
-        ("frame", True, True),
-    ],
+    "missing_output, batch",
+    [(None, False), (None, True), ("product", False), ("product", True), ("frame", False), ("frame", True)],
 )
-def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
-    monkeypatch, use_ovstage, missing_output, batch
-):
+def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(monkeypatch, missing_output, batch):
     """A submission covers every registered product, fills each requested camera, and rejects gaps."""
     renderer = _make_ovrtx_renderer_without_backend()
-    renderer._use_ovstage = use_ovstage
     renderer._initialized_scene = True
     renderer._visual_material_writer_ref = None
     renderer.scene.ordinal = 7
@@ -428,13 +411,9 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
         *[path for camera in cameras for path in camera.render_product_paths],
         "/Render/UnrequestedCamera",
     }
-    if use_ovstage:
-        assert submissions[0]["ordinal"] == 7
-        assert published_ordinals == [7]
-        assert renderer.scene.ordinal == 8
-    else:
-        assert "ordinal" not in submissions[0]
-        assert not published_ordinals
+    assert submissions[0]["ordinal"] == 7
+    assert published_ordinals == [7]
+    assert renderer.scene.ordinal == 8
 
 
 def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
@@ -443,8 +422,7 @@ def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
 
     from isaaclab.sensors import LidarData
 
-    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
-    renderer._needs_transform_initialization = False
+    renderer = _make_mocked_scene_renderer(monkeypatch, clone_env_paths=[])
     camera = _make_ovrtx_camera_render_data()
     renderer._camera_render_data.append(camera)
     renderer.backend.render_products.update(camera.render_product_paths)
@@ -465,7 +443,7 @@ def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
 
     data = LidarData(1, 1, "cpu")
     renderer.render_lidar(lidar, data)
-    native.step.assert_called_with(render_products={lidar.render_product_path}, delta_time=0.1)
+    native.step.assert_called_with(render_products={lidar.render_product_path}, delta_time=0.1, ordinal=2)
     publish.assert_called_once_with(lidar, native.step.return_value, data)
 
 
@@ -473,7 +451,7 @@ def test_lidar_readback_propagates_cpu_map_failure(monkeypatch):
     """A failed fallback map must reach the caller rather than publish an all-miss scan."""
     from isaaclab.sensors import LidarData
 
-    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
+    renderer = _make_mocked_scene_renderer(monkeypatch, clone_env_paths=[])
     renderer._warp_device = types.SimpleNamespace(stream=types.SimpleNamespace(cuda_stream=1))
     lidar = ovrtx_renderer_module.OVRTXLidarRenderData("Lidar", 0.1, ["/Lidar"])
     cloud = MagicMock()
@@ -493,7 +471,7 @@ def test_lidar_capture_fails_when_unavailable(monkeypatch, missing):
 
     from isaaclab.sensors import LidarData
 
-    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
+    renderer = _make_mocked_scene_renderer(monkeypatch, clone_env_paths=[])
     cfg = OVRTXLidarCfg(
         prim_path="/Lidar", update_period=0.1, azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
     )
@@ -515,15 +493,12 @@ def test_ovrtx_render_batch_empty_sequence_does_not_require_initialized_backend(
     renderer.render_batch([])
 
 
-@pytest.mark.parametrize("mode", ["sync", "ovstage", "async"])
 @pytest.mark.parametrize("failed_frame", [True, False], ids=["failed-frame", "other-error"])
-def test_ovrtx_failed_frame_error_names_the_render_product_split(mode, failed_frame):
+def test_ovrtx_failed_frame_error_names_the_render_product_split(failed_frame):
     """Only a failed frame gets a note about the render product split, and only one note."""
     renderer = _make_ovrtx_renderer_without_backend()
     renderer._initialized_scene = True
     renderer._visual_material_writer_ref = None
-    renderer._use_ovstage = mode == "ovstage"
-    renderer.cfg.async_rendering = mode == "async"
     renderer.scene.ordinal = 1
     renderer.scene.stage = types.SimpleNamespace(advance_write_floor=lambda *, ordinal: MagicMock())
     unsplit = _make_ovrtx_camera_render_data()
@@ -540,20 +515,12 @@ def test_ovrtx_failed_frame_error_names_the_render_product_split(mode, failed_fr
         renderer.backend.render_products.update(camera.render_product_paths)
     reason = "The renderer failed to produce a frame (render_products='...')." if failed_frame else "device lost"
     error = RuntimeError(f"Operation 'step' failed:\n  {reason}")
-    operation = MagicMock()
-    operation.wait.side_effect = error
-    renderer.backend.renderer = types.SimpleNamespace(
-        step=MagicMock(side_effect=error), step_async=lambda **kwargs: operation
-    )
+    renderer.backend.renderer = types.SimpleNamespace(step=MagicMock(side_effect=error))
 
-    # Under asynchronous rendering, the step failure surfaces when read_output waits for the frame.
     with pytest.raises(RuntimeError) as raised:
         renderer.render(unsplit)
         renderer.read_output(unsplit)
     assert raised.value is error
-    if mode == "async":
-        # The drain gets the same error object again. The note must not repeat.
-        assert renderer.drain_pending_renders() == [error]
     notes = getattr(error, "__notes__", [])
     if failed_frame:
         assert len(notes) == 1
@@ -616,11 +583,9 @@ def _add_search_camera(
     return renderer.create_render_data(CameraRenderSpec(cfg, "cpu", num_envs, paths, num_envs))
 
 
-def _make_search_cameras(
-    monkeypatch, use_ovstage: bool, num_envs: int, cameras: list[tuple[int | Literal["auto", "all"], int]]
-):
+def _make_search_cameras(monkeypatch, num_envs: int, cameras: list[tuple[int | Literal["auto", "all"], int]]):
     """Return a mocked renderer and one registered sensor per ``(max_envs_per_render_product, width)``."""
-    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage, [f"/World/envs/env_{i}" for i in range(num_envs)])
+    renderer = _make_mocked_scene_renderer(monkeypatch, [f"/World/envs/env_{i}" for i in range(num_envs)])
     renderer.scene.paths.intern_path.side_effect = lambda path: types.SimpleNamespace(raw_id=0)
     renderer.scene.paths.intern_token.side_effect = lambda token: types.SimpleNamespace(raw_id=0)
     monkeypatch.setattr(renderer, "_process_render_frame", MagicMock())
@@ -651,17 +616,7 @@ def _install_step(renderer: OVRTXRenderer, fails: Callable[[set[str]], bool], er
             raise RuntimeError(error)
         return {path: types.SimpleNamespace(frames=[object()]) for path in render_products}
 
-    def step_async(**kwargs):
-        # Cameras keep operations in sets, so the fake must be hashable.
-        operation = MagicMock()
-        try:
-            operation.wait.return_value.fetch.return_value = step(**kwargs)
-        except RuntimeError as failure:
-            operation.wait.side_effect = failure
-        return operation
-
     renderer.backend.renderer.step = step
-    renderer.backend.renderer.step_async = step_async
     return submissions
 
 
@@ -690,17 +645,9 @@ def _referenced_render_vars(add_usd_reference: MagicMock) -> dict[str, list[str]
     }
 
 
-@pytest.mark.parametrize(
-    ("use_ovstage", "asynchronous"), [(False, False), (True, False), (False, True)], ids=["legacy", "ovstage", "async"]
-)
-def test_ovrtx_render_batch_halves_envs_per_render_product_while_the_first_frame_fails(
-    monkeypatch, caplog, use_ovstage, asynchronous
-):
+def test_ovrtx_render_batch_halves_envs_per_render_product_while_the_first_frame_fails(monkeypatch, caplog):
     """A sensor with "auto" starts with one product, and each failed first frame halves its environments per product."""
-    renderer, (camera,) = _make_search_cameras(monkeypatch, use_ovstage, 5, [("auto", 64)])
-    renderer.cfg.async_rendering = asynchronous
-    # The legacy path fails in its first step with zero time. The asynchronous mode fails in the wait for the operation.
-    renderer._needs_transform_initialization = not use_ovstage and not asynchronous
+    renderer, (camera,) = _make_search_cameras(monkeypatch, 5, [("auto", 64)])
     fail_all = False
     submissions = _install_step(renderer, lambda products: fail_all or len(products) < 3)
 
@@ -714,12 +661,11 @@ def test_ovrtx_render_batch_halves_envs_per_render_product_while_the_first_frame
         {"/RenderCamera_1/RenderProduct_0", "/RenderCamera_1/RenderProduct_1"},
         {f"/RenderCamera_2/RenderProduct_{k}" for k in range(3)},
     ]
-    # On the legacy path, the working layout is stepped two times: first with zero time, then for the frame.
-    assert submissions == layouts + ([] if use_ovstage or asynchronous else [layouts[2]])
+    assert submissions == layouts
     assert [product.num_envs for product in camera.products] == [2, 2, 1]
     # The scene references the layer of the last layout at its scope. The layer defines the stepped render products,
     # and they render the RenderVar that the sensor reads its rgb output from.
-    population = ovrtx_renderer_module.ovstage.population if use_ovstage else renderer.backend.renderer
+    population = ovrtx_renderer_module.ovstage.population
     assert _referenced_render_vars(population.add_usd_reference_from_string) == {
         path: [camera.render_var_keys["LdrColor"]] for path in layouts[2]
     }
@@ -730,18 +676,9 @@ def test_ovrtx_render_batch_halves_envs_per_render_product_while_the_first_frame
 
     # A layout that rendered is final: a later failure reaches the caller.
     fail_all = True
-    if asynchronous:
+    with pytest.raises(RuntimeError, match="failed to produce a frame"):
         renderer.render_batch([camera])
-        # A camera sensor that registers now first waits for the pending frame. Its error raises before the scene
-        # changes.
-        with pytest.raises(ExceptionGroup, match="before the renderer added the render products") as group:
-            _add_search_camera(renderer, "late", 5, "auto", 64)
-        (failure,) = group.value.exceptions
-        assert "failed to produce a frame" in str(failure)
-        camera.pending = camera.ready = None
-    else:
-        with pytest.raises(RuntimeError, match="failed to produce a frame"):
-            renderer.render_batch([camera])
+
     assert submissions[-1] == layouts[2]
     assert renderer.backend.render_products == layouts[2]
 
@@ -750,24 +687,14 @@ def test_ovrtx_render_batch_halves_envs_per_render_product_while_the_first_frame
     assert renderer.backend.render_products == set()
 
 
-@pytest.mark.parametrize(
-    ("use_ovstage", "asynchronous", "num_envs", "products_per_step"),
-    [
-        # 64 environments stop after the limit of 4 smaller layouts, with 4 environments per render product.
-        pytest.param(False, False, 64, [1, 2, 4, 8, 16], id="limit-legacy"),
-        pytest.param(False, True, 64, [1, 2, 4, 8, 16], id="limit-async"),
-        # 4 environments stop after 2 smaller layouts, because 1 environment per render product cannot be halved.
-        pytest.param(True, False, 4, [1, 2, 4], id="one-env-ovstage"),
-    ],
-)
+@pytest.mark.parametrize("num_envs, products_per_step", [(64, [1, 2, 4, 8, 16]), (4, [1, 2, 4])])
 def test_ovrtx_render_batch_stops_the_split_search_after_the_last_smaller_layout(
-    monkeypatch, caplog, use_ovstage, asynchronous, num_envs, products_per_step
+    monkeypatch, caplog, num_envs, products_per_step
 ):
     """The search tries at most 4 smaller layouts, down to 1 environment per render product, then raises the last
     failure.
     """
-    renderer, (camera,) = _make_search_cameras(monkeypatch, use_ovstage, num_envs, [("auto", 64)])
-    renderer.cfg.async_rendering = asynchronous
+    renderer, (camera,) = _make_search_cameras(monkeypatch, num_envs, [("auto", 64)])
     submissions = _install_step(renderer, lambda products: True)
 
     with pytest.raises(RuntimeError, match="failed to produce a frame") as error:
@@ -803,7 +730,7 @@ def test_ovrtx_render_batch_stops_the_split_search_after_the_last_smaller_layout
 @pytest.mark.parametrize("max_envs, layout", [(4, [4, 4]), ("all", [8])], ids=["integer", "all"])
 def test_ovrtx_render_batch_does_not_search_without_auto(monkeypatch, caplog, max_envs, layout):
     """A failed frame of a sensor with "all" or an integer reaches the caller after one step, with the same layout."""
-    renderer, (camera,) = _make_search_cameras(monkeypatch, False, 8, [(max_envs, 64)])
+    renderer, (camera,) = _make_search_cameras(monkeypatch, 8, [(max_envs, 64)])
     failed = camera.render_product_paths
     submissions = _install_step(renderer, lambda products: True)
 
@@ -822,8 +749,8 @@ def test_ovrtx_render_batch_does_not_search_without_auto(monkeypatch, caplog, ma
 
 
 def test_ovrtx_split_search_names_an_auto_sensor_without_one_camera_path_per_environment(monkeypatch, caplog):
-    """A warning and the error note name an "auto" sensor that the search cannot split for lack of camera paths."""
-    renderer, _ = _make_search_cameras(monkeypatch, False, 8, [])
+    """The search cannot split an "auto" sensor with only one camera path. A warning and the error note name it."""
+    renderer, _ = _make_search_cameras(monkeypatch, 8, [])
     cfg = _make_camera_cfg(["rgb"])
     # The camera is not below an environment root, so the renderer cannot complete its camera paths.
     cfg.prim_path = "/World/Camera"
@@ -850,18 +777,26 @@ def test_ovrtx_split_search_names_an_auto_sensor_without_one_camera_path_per_env
 
 @pytest.mark.parametrize(
     "written, failing_write",
-    [(0, "add_usd_reference_from_string"), (1, "add_usd_reference_from_string"), (1, "query_prims")],
+    [(0, "add_usd_reference_from_string"), (1, "add_usd_reference_from_string"), (1, "read_attributes")],
     ids=["first-write-fails", "last-write-fails", "last-copy-fails"],
 )
 def test_ovrtx_split_search_retires_every_failed_product_before_a_scene_write(monkeypatch, written, failing_write):
-    """A scene write that fails during the search leaves no failed render product in the submitted set."""
-    renderer, cameras = _make_search_cameras(monkeypatch, False, 8, [("auto", 64), ("auto", 64)])
+    """A scene write that fails during the search leaves no failed render product in the submitted set.
+
+    The sensors without new render products leave the search. Their later renders name the write error as the cause.
+    """
+    renderer, cameras = _make_search_cameras(monkeypatch, 8, [("auto", 64), ("auto", 64)])
     failed = set(renderer.backend.render_products)
     submissions = _install_step(renderer, lambda products: True)
-    # The scene writes of the first ``written`` sensors succeed, and the write of the next sensor fails. query_prims
+    # The scene writes of the first ``written`` sensors succeed, and the write of the next sensor fails. The read
     # starts the copy of the render product attributes, after the new render products joined the steps.
     scene_writes = [MagicMock()] * written + [OSError("scene write")]
-    getattr(renderer.backend.renderer, failing_write).side_effect = scene_writes
+    owner = (
+        ovrtx_renderer_module.ovstage.population
+        if failing_write == "add_usd_reference_from_string"
+        else renderer.scene.stage
+    )
+    getattr(owner, failing_write).side_effect = scene_writes
 
     with pytest.raises(OSError, match="scene write") as error:
         renderer.render_batch(cameras)
@@ -883,10 +818,10 @@ def test_ovrtx_split_search_retires_every_failed_product_before_an_interrupted_s
     """An interrupt, which is no ``Exception``, in the first scene write of the search leaves no failed render product
     in the submitted set.
     """
-    renderer, cameras = _make_search_cameras(monkeypatch, False, 8, [("auto", 64), ("auto", 64)])
+    renderer, cameras = _make_search_cameras(monkeypatch, 8, [("auto", 64), ("auto", 64)])
     failed = set(renderer.backend.render_products)
     _install_step(renderer, lambda products: True)
-    renderer.backend.renderer.add_usd_reference_from_string.side_effect = KeyboardInterrupt
+    ovrtx_renderer_module.ovstage.population.add_usd_reference_from_string.side_effect = KeyboardInterrupt
 
     with pytest.raises(KeyboardInterrupt):
         renderer.render_batch(cameras)
@@ -897,17 +832,17 @@ def test_ovrtx_split_search_retires_every_failed_product_before_an_interrupted_s
 
 def test_ovrtx_split_search_leaves_out_a_sensor_removed_before_its_first_frame(monkeypatch):
     """A sensor removed before its first frame gets no new render products when the first frame fails."""
-    renderer, (kept, removed) = _make_search_cameras(monkeypatch, False, 8, [("auto", 64), ("auto", 64)])
+    renderer, (kept, removed) = _make_search_cameras(monkeypatch, 8, [("auto", 64), ("auto", 64)])
     renderer.cleanup(removed)
     failed = kept.render_product_paths
-    add_usd_reference = renderer.backend.renderer.add_usd_reference_from_string
+    add_usd_reference = ovrtx_renderer_module.ovstage.population.add_usd_reference_from_string
     add_usd_reference.reset_mock()
     submissions = _install_step(renderer, lambda products: len(products) < 2)
 
     renderer.render_batch([kept])
 
     # Only the kept sensor gets a new scope, and no step renders a render product of the removed sensor.
-    assert [c.args[1] for c in add_usd_reference.call_args_list] == [f"/{kept.render_scope_name}"]
+    assert [c.args[2] for c in add_usd_reference.call_args_list] == [f"/{kept.render_scope_name}"]
     assert submissions == [set(failed), set(kept.render_product_paths)]
 
 
@@ -920,14 +855,15 @@ def test_ovrtx_split_search_leaves_out_a_sensor_removed_before_its_first_frame(m
 )
 def test_ovrtx_split_search_handles_a_sensor_removed_during_the_search(monkeypatch, num_envs, cameras, layouts):
     """A sensor that a cleanup removes during the search gets no new render products."""
-    renderer, sensors = _make_search_cameras(monkeypatch, False, num_envs, cameras)
+    renderer, sensors = _make_search_cameras(monkeypatch, num_envs, cameras)
     removed = sensors.pop(1)
     failed = set(renderer.backend.render_products)
     removed_paths = removed.render_product_paths
-    add_usd_reference = renderer.backend.renderer.add_usd_reference_from_string
+    add_usd_reference = ovrtx_renderer_module.ovstage.population.add_usd_reference_from_string
     add_usd_reference.reset_mock()
 
-    def write_and_clean_up(usd, path):
+    def write_and_clean_up(stage, usd, path):
+        # The scene write of the first sensor cleans up the second sensor, for example through a callback.
         add_usd_reference.side_effect = None
         renderer.cleanup(removed)
         return MagicMock()
@@ -942,7 +878,7 @@ def test_ovrtx_split_search_handles_a_sensor_removed_during_the_search(monkeypat
     else:
         renderer.render_batch(sensors)
         assert [[product.num_envs for product in camera.products] for camera in sensors] == layouts
-        assert [c.args[1] for c in add_usd_reference.call_args_list] == [f"/{c.render_scope_name}" for c in sensors]
+        assert [c.args[2] for c in add_usd_reference.call_args_list] == [f"/{c.render_scope_name}" for c in sensors]
         assert submissions[-1] == {path for camera in sensors for path in camera.render_product_paths}
 
     assert removed.render_product_paths == removed_paths
@@ -952,7 +888,7 @@ def test_ovrtx_split_search_handles_a_sensor_removed_during_the_search(monkeypat
 
 def test_ovrtx_render_batch_does_not_search_after_another_error(monkeypatch):
     """An error other than a failed frame reaches the caller unchanged and leaves the render products alone."""
-    renderer, (camera,) = _make_search_cameras(monkeypatch, False, 8, [("auto", 64)])
+    renderer, (camera,) = _make_search_cameras(monkeypatch, 8, [("auto", 64)])
     layout = camera.render_product_paths
     submissions = _install_step(renderer, lambda products: True, "Operation 'step' failed: device lost")
 
@@ -1046,7 +982,7 @@ def test_ovrtx_split_search_halves_the_sensor_with_the_largest_buffer_first(
     monkeypatch, caplog, sensors, samples, too_large, layouts
 ):
     """Each failed step halves one sensor with "auto", the highest pixels times samples per pixel first."""
-    renderer, cameras = _make_search_cameras(monkeypatch, False, 16, sensors)
+    renderer, cameras = _make_search_cameras(monkeypatch, 16, sensors)
     for index, spp in samples.items():
         cameras[index].spec.cfg.render_settings = {"omni:rtx:rtpt:spp": ("Int", spp)}
     # A step fails while a sensor of too_large has more than 8 environments in its first and largest render product.
@@ -1067,13 +1003,13 @@ def _add_renderer_on_shared_engine(renderer: OVRTXRenderer, cfg: "OVRTXRendererC
     other = OVRTXRenderer(cfg or OVRTXRendererCfg(), sim=SimulationContext.instance())
     other.backend = other.scene = renderer.backend
     other._device = "cpu"
-    other._use_ovstage = other._initialized_scene = True
+    other._initialized_scene = True
     return other
 
 
 def test_ovrtx_split_search_covers_every_renderer_of_a_shared_engine(monkeypatch):
     """One step renders the products of every renderer on the engine, so the search can halve another one's sensor."""
-    renderer, (small,) = _make_search_cameras(monkeypatch, True, 16, [("auto", 32)])
+    renderer, (small,) = _make_search_cameras(monkeypatch, 16, [("auto", 32)])
     other = _add_renderer_on_shared_engine(renderer, OVRTXRendererCfg(enable_shadows=True))
     large = _add_search_camera(other, "large", 16, "auto", 64)
     shadows = {}
@@ -1101,7 +1037,7 @@ def test_ovrtx_failed_frame_note_names_the_sensors_of_every_renderer_of_a_shared
     """The failed step renders the sensors of every renderer on the engine. The note therefore names the sensors of
     the other renderers without a frame, after the sensors of this renderer.
     """
-    renderer, (small,) = _make_search_cameras(monkeypatch, True, 64, [("all", 32)])
+    renderer, (small,) = _make_search_cameras(monkeypatch, 64, [("all", 32)])
     other = _add_renderer_on_shared_engine(renderer)
     large = _add_search_camera(other, "large", 64, "auto", 64)
     _install_step(renderer, lambda products: True)
@@ -1122,136 +1058,103 @@ def test_ovrtx_failed_frame_note_names_the_sensors_of_every_renderer_of_a_shared
     assert f"per camera sensor: {entries}" in note
 
 
-def _install_attribute_store(renderer: OVRTXRenderer, use_ovstage: bool) -> dict:
-    """Replace the attribute reads and writes of the scene with fakes over a dictionary, which fail like OVRTX and
-    OVStage.
+def _install_attribute_store(renderer: OVRTXRenderer) -> dict:
+    """Replace the attribute reads and writes of the scene with fakes over a dictionary.
+
+    The fake rejects a write of the prim path. Both a write and the release of a read group invalidate borrowed data.
+    A write of the OVStage fake reads its data only in its wait, because only the wait guarantees that OVStage read it.
 
     Returns:
         The attributes of each render product: ``{path: {name: (value, is_array, semantic)}}``.
     """
-    import ovrtx
     import ovstage
 
     store = {}
-    if use_ovstage:
-        renderer.scene.stage.query_from_path_list.side_effect = contextlib.nullcontext
-        renderer.scene.paths.intern_token.side_effect = lambda name: types.SimpleNamespace(raw_id=0, name=name)
-        renderer.scene.paths.token_to_string.side_effect = lambda token: token.name
-        # The data that the read groups borrow. In OVStage, a write that adds attributes to other prims can change the
-        # data of an open read group. So a write invalidates this data like the release of a group.
-        borrowed = []
+    renderer.scene.stage.query_from_path_list.side_effect = contextlib.nullcontext
+    renderer.scene.paths.intern_token.side_effect = lambda name: types.SimpleNamespace(raw_id=0, name=name)
+    renderer.scene.paths.token_to_string.side_effect = lambda token: token.name
+    # The data that the read groups borrow. In OVStage, a write that adds attributes to other prims can change the
+    # data of an open read group. So a write invalidates this data like the release of a group.
+    borrowed = []
 
-        def invalidate_borrowed(*exc_info):
-            # A write that reads invalid data copies the sentinel 99.
-            for tensor in borrowed:
-                tensor[...] = np.array(99).astype(tensor.dtype)
+    def invalidate_borrowed(*exc_info):
+        # A write that reads invalid data copies the sentinel 99.
+        for tensor in borrowed:
+            tensor[...] = np.array(99).astype(tensor.dtype)
 
-        def column(name, value, is_array, semantic):
-            # OVStage can map the row of a prim in the query to another data row of the column. So the fake puts
-            # the value of the one prim after a row of zeros.
-            rows = [np.zeros_like(value), np.array(value)]
-            # An array column has one tensor per data row. A fixed-size column has one tensor with all data rows.
-            tensors = rows if is_array else [np.stack(rows)]
-            borrowed.extend(tensors)
-            return types.SimpleNamespace(
-                attribute=types.SimpleNamespace(name=name),
-                is_array=is_array,
-                semantic=semantic,
-                data_row_index=lambda local: local + 1,
-                # Like OVStage, the NumPy view of a column gives a half as uint16.
-                array=lambda index: tensors[index].view(np.uint16) if value.dtype == np.float16 else tensors[index],
-                # Like the borrowed view of OVStage, a NumPy array supports DLPack and keeps a half as float16.
-                dlpack=lambda index: tensors[index],
+    def column(name, value, is_array, semantic):
+        # OVStage can map the row of a prim in the query to another data row of the column. So the fake puts
+        # the value of the one prim after a row of zeros.
+        rows = [np.zeros_like(value), np.array(value)]
+        # An array column has one tensor per data row. A fixed-size column has one tensor with all data rows.
+        tensors = rows if is_array else [np.stack(rows)]
+        borrowed.extend(tensors)
+        return types.SimpleNamespace(
+            attribute=types.SimpleNamespace(name=name),
+            is_array=is_array,
+            semantic=semantic,
+            data_row_index=lambda local: local + 1,
+            # Like OVStage, the NumPy view of a column gives a half as uint16.
+            array=lambda index: tensors[index].view(np.uint16) if value.dtype == np.float16 else tensors[index],
+            # Like the borrowed view of OVStage, a NumPy array supports DLPack and keeps a half as float16.
+            dlpack=lambda index: tensors[index],
+        )
+
+    def array_values(tensor):
+        # Like OVStage, an array write takes the components of an element only from the lanes, not from the
+        # shape. So a float3[] in the shape (n, 3) without lanes arrives as a float[] of 3 * n values.
+        if not isinstance(tensor, ovstage.DLTensor):
+            return np.from_dlpack(tensor).reshape(-1)
+        values = ovstage.dltensor_to_numpy(tensor)
+        if (tensor.dtype.code, tensor.dtype.bits) == (ovstage.DLDataTypeCode.kDLFloat, 16):
+            # dltensor_to_numpy gives a half as uint16.
+            values = values.view(np.float16)
+        return values.reshape(-1, tensor.dtype.lanes) if tensor.dtype.lanes > 1 else values
+
+    def read_attributes(query, attributes, ordinal_range):
+        assert [token.name for token in attributes] == ["*"]
+        (path,) = query
+        group = MagicMock(columns=[column(name, *entry) for name, entry in store[path].items()])
+        group.__enter__.return_value = group
+        group.__exit__.side_effect = invalidate_borrowed
+        read = MagicMock()
+        read.__enter__.return_value.groups.return_value = [group]
+        return read
+
+    def write_attributes(query, writes, ordinal):
+        if any(write.attribute.name == "usd-path" for write in writes):
+            raise ovstage.OvstageError(
+                ovstage.ErrorCode.NOT_SUPPORTED,
+                "built-in attribute 'usd-path' is derived on demand and cannot be written",
             )
+        invalidate_borrowed()
 
-        def array_values(tensor):
-            # Like OVStage, an array write takes the components of an element only from the lanes, not from the
-            # shape. So a float3[] in the shape (n, 3) without lanes arrives as a float[] of 3 * n values.
-            if not isinstance(tensor, ovstage.DLTensor):
-                return np.from_dlpack(tensor).reshape(-1)
-            values = ovstage.dltensor_to_numpy(tensor)
-            if (tensor.dtype.code, tensor.dtype.bits) == (ovstage.DLDataTypeCode.kDLFloat, 16):
-                # dltensor_to_numpy gives a half as uint16.
-                values = values.view(np.float16)
-            return values.reshape(-1, tensor.dtype.lanes) if tensor.dtype.lanes > 1 else values
+        def wait():
+            for write in writes:
+                # Target i reads the source data row index_map[i]. An array has one tensor per data row. A
+                # fixed-size attribute has all data rows in one tensor. Like OVStage, the write copies the data.
+                tensors = write.tensors if isinstance(write.tensors, (list, tuple)) else [write.tensors]
+                rows = [array_values(tensor) for tensor in tensors] if write.is_array else np.from_dlpack(*tensors)
+                for path, index in zip(query, write.index_map, strict=True):
+                    store[path][write.attribute.name] = (np.array(rows[index]), write.is_array, write.semantic)
 
-        def read_attributes(query, attributes, ordinal_range):
-            assert [token.name for token in attributes] == ["*"]
-            (path,) = query
-            group = MagicMock(columns=[column(name, *entry) for name, entry in store[path].items()])
-            group.__enter__.return_value = group
-            group.__exit__.side_effect = invalidate_borrowed
-            read = MagicMock()
-            read.__enter__.return_value.groups.return_value = [group]
-            return read
+        return types.SimpleNamespace(wait=wait)
 
-        def write_attributes(query, writes, ordinal):
-            if any(write.attribute.name == "usd-path" for write in writes):
-                raise ovstage.OvstageError(
-                    ovstage.ErrorCode.NOT_SUPPORTED,
-                    "built-in attribute 'usd-path' is derived on demand and cannot be written",
-                )
-            invalidate_borrowed()
-
-            def wait():
-                for write in writes:
-                    # Target i reads the source data row index_map[i]. An array has one tensor per data row. A
-                    # fixed-size attribute has all data rows in one tensor. Like OVStage, the write copies the data.
-                    tensors = write.tensors if isinstance(write.tensors, (list, tuple)) else [write.tensors]
-                    rows = [array_values(tensor) for tensor in tensors] if write.is_array else np.from_dlpack(*tensors)
-                    for path, index in zip(query, write.index_map, strict=True):
-                        store[path][write.attribute.name] = (np.array(rows[index]), write.is_array, write.semantic)
-
-            return types.SimpleNamespace(wait=wait)
-
-        renderer.scene.stage.read_attributes.side_effect = read_attributes
-        renderer.scene.stage.write_attributes.side_effect = write_attributes
-        return store
-    native = renderer.backend.renderer
-
-    def write_attribute(prim_paths, attribute_name, tensor, semantic=ovrtx.Semantic.NONE):
-        for path, value in zip(prim_paths, tensor, strict=True):
-            store.setdefault(path, {})[attribute_name] = (np.asarray(value), False, semantic)
-
-    def write_array_attribute(prim_paths, attribute_name, tensors, semantic=ovrtx.Semantic.NONE):
-        for path, value in zip(prim_paths, tensors, strict=True):
-            store.setdefault(path, {})[attribute_name] = (np.asarray(value), True, semantic)
-
-    def read(name, paths):
-        entries = [store[path][name] for path in paths]
-        if any(
-            semantic == ovrtx.Semantic.TAG or (is_array and not value.size) for value, is_array, semantic in entries
-        ):
-            raise RuntimeError(f"Read returned no data for {name!r}")
-        return [value for value, _, _ in entries]
-
-    native.query_prims.side_effect = lambda **kwargs: {
-        path: {
-            name: ovrtx.AttributeInfo(name, None, is_array, semantic)
-            for name, (_, is_array, semantic) in entries.items()
-        }
-        for path, entries in store.items()
-    }
-    native.read_attribute.side_effect = lambda name, paths: np.stack(read(name, paths))
-    native.read_array_attribute.side_effect = lambda name, paths: dict(zip(paths, read(name, paths), strict=True))
-    native.write_attribute.side_effect = write_attribute
-    native.write_array_attribute.side_effect = write_array_attribute
+    renderer.scene.stage.read_attributes.side_effect = read_attributes
+    renderer.scene.stage.write_attributes.side_effect = write_attributes
     return store
 
 
-@pytest.mark.parametrize("use_ovstage", [False, True], ids=["legacy", "ovstage"])
-def test_ovrtx_split_search_copies_the_attributes_of_the_failed_render_product(monkeypatch, use_ovstage):
-    """Attributes written onto the failed render product reach the new ones, which keep their own layout."""
-    import ovrtx
+def test_ovrtx_split_search_copies_the_attributes_of_the_failed_render_product(monkeypatch):
+    """Attributes written onto the failed render product reach the new ones, which keep their own layout.
+
+    The copy skips layout attributes and the derived prim path while preserving scalar, array and half values.
+    """
     import ovstage
 
-    renderer, (camera,) = _make_search_cameras(monkeypatch, use_ovstage, 4, [("auto", 64)])
-    store = _install_attribute_store(renderer, use_ovstage)
-    token, path_id = (
-        (ovstage.AttributeSemantic.TOKEN_ID, ovstage.AttributeSemantic.RELATIONSHIP_PATH_ID)
-        if use_ovstage
-        else (ovrtx.Semantic.TOKEN_ID, ovrtx.Semantic.PATH_ID)
-    )
+    renderer, (camera,) = _make_search_cameras(monkeypatch, 4, [("auto", 64)])
+    store = _install_attribute_store(renderer)
+    token, path_id = (ovstage.AttributeSemantic.TOKEN_ID, ovstage.AttributeSemantic.RELATIONSHIP_PATH_ID)
     add_render_products = renderer._add_render_products
 
     def add_and_author(data, spec):
@@ -1263,8 +1166,7 @@ def test_ovrtx_split_search_copies_the_attributes_of_the_failed_render_product(m
                 "camera": (np.arange(product.num_envs, dtype=np.uint64), True, path_id),
                 "orderedVars": (np.array([f"/{data.render_scope_name}/Vars/LdrColor"]), True, path_id),
             }
-            if use_ovstage:
-                store[product.path]["usd-path"] = (np.array(product.path), False, 0)
+            store[product.path]["usd-path"] = (np.array(product.path), False, 0)
 
     monkeypatch.setattr(renderer, "_add_render_products", add_and_author)
     (failed,) = camera.render_product_paths
@@ -1274,14 +1176,7 @@ def test_ovrtx_split_search_copies_the_attributes_of_the_failed_render_product(m
         "camera": (np.arange(4, dtype=np.uint64), True, path_id),
         "orderedVars": (np.array(["/RenderCamera_0/Vars/LdrColor"]), True, path_id),
     }
-    if use_ovstage:
-        # OVStage reads the path of a prim like an attribute, but rejects a write of it.
-        left_out["usd-path"] = (np.array(failed), False, 0)
-    else:
-        # OVRTX lists an applied schema as a tag without a value. Like OVRTX, the fake raises when it reads the tag
-        # or the array without elements.
-        left_out["OmniRtxSettingsCommonAdvancedAPI_1"] = (None, False, ovrtx.Semantic.TAG)
-        left_out["omni:rtx:debug:view:target"] = (np.array([], dtype=np.uint64), True, 0)
+    left_out["usd-path"] = (np.array(failed), False, 0)
     # A script writes the samples per pixel and the antialiasing mode. The layer authors waitForEvents. These
     # attributes come after the left-out attributes, so the copy must go on after each skipped attribute.
     store[failed] = {
@@ -1290,12 +1185,10 @@ def test_ovrtx_split_search_copies_the_attributes_of_the_failed_render_product(m
         "omni:rtx:post:aa:op": (np.uint64(42), False, token),
         "omni:rtx:waitForEvents": (np.array([7, 8], dtype=np.uint64), True, token),
     }
-    if use_ovstage:
-        # The NumPy view of an OVStage column gives a half as uint16, which OVStage does not write as a half.
-        store[failed]["omni:test:half"] = (np.float16(0.5), False, 0)
-        store[failed]["omni:test:half_array"] = (np.array([0.5, 1.5], dtype=np.float16), True, 0)
-        # An OVStage read gives the 3 components of each element of a float3[] as an axis.
-        store[failed]["omni:test:float3s"] = (np.array([[1, 2, 3], [4, 5, 6]], dtype=np.float32), True, 0)
+    store[failed]["omni:test:half"] = (np.float16(0.5), False, 0)
+    store[failed]["omni:test:half_array"] = (np.array([0.5, 1.5], dtype=np.float16), True, 0)
+    # An OVStage read gives the 3 components of each element of a float3[] as an axis.
+    store[failed]["omni:test:float3s"] = (np.array([[1, 2, 3], [4, 5, 6]], dtype=np.float32), True, 0)
     _install_step(renderer, lambda products: len(products) < 2)
 
     renderer.render_batch([camera])
@@ -1314,31 +1207,23 @@ def test_ovrtx_split_search_copies_the_attributes_of_the_failed_render_product(m
             "omni:rtx:post:aa:op": (42, False, token),
             "omni:rtx:waitForEvents": ([7, 8], True, token),
         }
-        if use_ovstage:
-            expected["usd-path"] = (path, False, 0)
-            expected["omni:test:half"] = (0.5, False, 0)
-            expected["omni:test:half_array"] = ([0.5, 1.5], True, 0)
-            expected["omni:test:float3s"] = ([[1, 2, 3], [4, 5, 6]], True, 0)
+        expected["usd-path"] = (path, False, 0)
+        expected["omni:test:half"] = (0.5, False, 0)
+        expected["omni:test:half_array"] = ([0.5, 1.5], True, 0)
+        expected["omni:test:float3s"] = ([[1, 2, 3], [4, 5, 6]], True, 0)
         # No tag and no array without elements reach the new render products.
         assert attributes == expected
-        if use_ovstage:
-            assert store[path]["omni:test:half"][0].dtype == store[path]["omni:test:half_array"][0].dtype == np.float16
+        assert store[path]["omni:test:half"][0].dtype == store[path]["omni:test:half_array"][0].dtype == np.float16
 
 
 @pytest.mark.integration
 @pytest.mark.rendering
-@pytest.mark.parametrize(
-    "use_ovstage, asynchronous, geometry",
-    [
-        (False, False, "rigid"),
-        (True, False, "rigid"),
-        *[(False, True, kind) for kind in ("mesh", "particles", "cable")],
-    ],
-    ids=["legacy", "ovstage", "async-mesh", "async-particles", "async-cable"],
-)
-def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use_ovstage, asynchronous, geometry):
-    """Cameras preserve independent captures, GPU input lifetimes, and reset/cleanup boundaries."""
-    from ovrtx import PrimMode
+@pytest.mark.parametrize("geometry", ["rigid", "mesh", "particles", "cable"])
+def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, geometry):
+    """Cameras preserve independent captures, GPU input lifetimes, and reset/cleanup boundaries.
+
+    For deformable geometry, the second camera is split across two render products.
+    """
 
     from pxr import Gf, Usd, UsdGeom, UsdLux
 
@@ -1351,14 +1236,11 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
     if not torch.cuda.is_available():
         pytest.skip("OVRTX rendering requires CUDA")
     SimulationContext.instance().device = "cuda:0"
-    monkeypatch.setenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", str(int(use_ovstage)))
-    env_template = "/Lab/Cells/Cell{}" if use_ovstage else "/World/envs/env_{}"
+    env_template = "/Lab/Cells/Cell{}"
     stage = Usd.Stage.CreateInMemory()
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(stage, 1.0)
     UsdGeom.Xform.Define(stage, env_template.format(0))
-    if not use_ovstage:
-        UsdGeom.Xform.Define(stage, env_template.format(1))
     if geometry == "rigid":
         light = UsdLux.DomeLight.Define(stage, env_template.format(0) + "/Dome")
         light.CreateIntensityAttr(300.0)
@@ -1415,7 +1297,7 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
             )
         )
 
-    renderer = SimulationContext.instance().get_or_create_backend(OVRTXRendererCfg(async_rendering=asynchronous))
+    renderer = SimulationContext.instance().get_or_create_backend(OVRTXRendererCfg())
     publication = types.SimpleNamespace(
         transform_paths=[], geometry_timestamp=0, get_geometry_batches=lambda _format: batches
     )
@@ -1451,18 +1333,15 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
                 ["rgb", "distance_to_image_plane"] if index == 0 else ["rgb", "distance_to_image_plane", "normals"]
             )
             cfg.height, cfg.width = height, width
-            # One environment per render product splits the second camera in the asynchronous rows. The test gives
-            # each sensor its own value.
-            split = asynchronous and index == 1
+            # One environment per render product splits the second deformable camera.
+            split = geometry != "rigid" and index == 1
             renderer._max_envs_per_render_product = 1 if split else "auto"
             spec = CameraRenderSpec(
                 cfg=cfg,
                 device="cuda:0",
                 num_instances=2,
                 view_count=2,
-                camera_prim_paths=tuple(
-                    env_template.format(i) + f"/cam{index}" for i in range(1 if use_ovstage else 2)
-                ),
+                camera_prim_paths=(env_template.format(0) + f"/cam{index}",),
             )
             rd = renderer.create_render_data(spec)
             assert len(rd.products) == (2 if split else 1)
@@ -1503,20 +1382,15 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
             noise = np.abs(ordinary - baseline[-8:].mean(axis=0)).mean(axis=(2, 3, 4)).max(axis=0)
             color = np.asarray([[0.9, 0.02, 0.02]], dtype=np.float32)
             dome_path = env_template.format(0) + "/Dome"
-            if use_ovstage:
-                with renderer.scene.query([dome_path]) as query:
-                    renderer.scene.stage.write_attribute(
-                        query,
-                        "inputs:color",
-                        ordinal=renderer.scene.ordinal,
-                        tensors=color,
-                        is_array=False,
-                    ).wait()
-                renderer.scene.commit()
-            else:
-                renderer.backend.renderer.write_attribute(
-                    [dome_path], "inputs:color", color, prim_mode=PrimMode.MUST_EXIST
-                )
+            with renderer.scene.query([dome_path]) as query:
+                renderer.scene.stage.write_attribute(
+                    query,
+                    "inputs:color",
+                    ordinal=renderer.scene.ordinal,
+                    tensors=color,
+                    is_array=False,
+                ).wait()
+            renderer.scene.commit()
             changed = capture_lighting()
             delta = np.abs(changed - before).mean(axis=(2, 3, 4))
             assert delta[-8:, 0].mean() > 15.0, f"Selected dome update was not rendered: {delta[-8:].mean(axis=0)}"
@@ -1537,14 +1411,10 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
         for rd, data in cameras:
             renderer.read_output(rd, data)
         check_depth(*cameras[0], 4.5)
-        check_depth(*cameras[1], 3.5 if asynchronous else 5.5)
+        check_depth(*cameras[1], 5.5)
 
-        if asynchronous:
-            renderer.render_batch([rd for rd, _ in cameras])
-            for rd, data in cameras:
-                renderer.read_output(rd, data)
-            check_depth(*cameras[1], 5.5)
-            # Reuse camera buffers across producer streams without advancing the other camera.
+        if geometry != "rigid":
+            # Reuse camera conversion buffers across producer streams without advancing the other camera.
             for height in (6.0, 8.0, 9.0):
                 with wp.ScopedStream(wp.Stream("cuda:0")):
                     positions = ProxyArray(wp.array([[0.0, 0, height]] * 2, dtype=wp.vec3f, device="cuda:0"))
@@ -1552,48 +1422,148 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
                     renderer.render(cameras[0][0])
                     renderer.read_output(*cameras[0])
                     wp.synchronize_stream()
+                check_depth(*cameras[0], height - 0.5)
                 check_depth(*cameras[1], 5.5)
-            check_depth(*cameras[0], 7.5)
-            renderer.reset(cameras[0][0])
-            renderer.render(cameras[0][0])
-            renderer.read_output(*cameras[0])
-            check_depth(*cameras[0], 8.5)
             for height in (1.0, 2.0, 3.0):
                 with wp.ScopedStream(wp.Stream("cuda:0")):
                     for (source, _), vertices in zip(batches, initial_points, strict=True):
                         source.points.assign(vertices + (0, 0, height))
                     publication.geometry_timestamp += 1
                     renderer.update_geometries()
-                    # Physics may overwrite its storage immediately after SDP snapshots it.
+                    # OvStage must consume the source before physics refills it.
                     for source, _ in batches:
                         source.points.fill_(wp.vec3f(-100))
                     renderer.render_batch([rd for rd, _ in cameras])
                     for rd, data in cameras:
                         renderer.read_output(rd, data)
                     wp.synchronize_stream()
-                check_depth(*cameras[0], 8.5 - (height - 1))
-                check_depth(*cameras[1], 5.5 - (height - 1))
+                check_depth(*cameras[0], 8.5 - height)
+                check_depth(*cameras[1], 5.5 - height)
             renderer.reset(cameras[1][0], [0])
             renderer.render(cameras[1][0])
             renderer.read_output(*cameras[1])
             check_depth(*cameras[1], 2.5)
-        assert all(_camera_scope_exists(renderer, rd.render_scope_name, use_ovstage) for rd, _ in cameras)
+        assert all(_camera_scope_exists(renderer, rd.render_scope_name) for rd, _ in cameras)
         renderer.cleanup(cameras[0][0])
-        assert not _camera_scope_exists(renderer, cameras[0][0].render_scope_name, use_ovstage)
+        assert not _camera_scope_exists(renderer, cameras[0][0].render_scope_name)
         renderer.render(cameras[1][0])
         renderer.read_output(*cameras[1])
-        check_depth(*cameras[1], 2.5 if asynchronous else 5.5)
+        check_depth(*cameras[1], 5.5 if geometry == "rigid" else 2.5)
         renderer.cleanup(cameras[1][0])
         renderer.cleanup(cameras[1][0])
-        assert not _camera_scope_exists(renderer, cameras[1][0].render_scope_name, use_ovstage)
+        assert not _camera_scope_exists(renderer, cameras[1][0].render_scope_name)
     finally:
         renderer.close()
         SimulationContext.instance().close_backend(renderer.backend)
-        if use_ovstage:
-            SimulationContext.instance().close_backend(renderer.scene)
+        SimulationContext.instance().close_backend(renderer.scene)
     # The default log level keeps native cloning quiet; lower levels print a warning per attribute of every cloned
     # environment, over a million lines at 8192 environments.
     assert "has no valid data" not in capfd.readouterr().out
+
+
+@pytest.mark.integration
+@pytest.mark.rendering
+def test_ovrtx_callback_particles_render_their_current_positions():
+    """Particles that a geometry callback adds after the first capture render at their current positions."""
+
+    import ovstage
+    from isaaclab_ov.stage import OVSTAGE_POINT_DTYPE
+
+    from pxr import Gf, Usd, UsdGeom, UsdLux
+
+    from isaaclab.cloner import make_clone_plan, replicate
+    from isaaclab.scene_data import SceneDataProvider
+
+    if not torch.cuda.is_available():
+        pytest.skip("OVRTX rendering requires CUDA")
+    SimulationContext.instance().device = "cuda:0"
+    env_template = "/Lab/Cells/Cell{}"
+    stage = Usd.Stage.CreateInMemory()
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
+    UsdGeom.Xform.Define(stage, env_template.format(0))
+    UsdLux.DomeLight.Define(stage, "/World/Light").CreateIntensityAttr(1000.0)
+    camera = UsdGeom.Camera.Define(stage, env_template.format(0) + "/cam")
+    camera.CreateProjectionAttr("orthographic")
+    camera.CreateHorizontalApertureAttr(20.0)
+    camera.CreateVerticalApertureAttr(20.0)
+    camera.AddTranslateOp().Set(Gf.Vec3d(0, 0, 5))
+
+    renderer = SimulationContext.instance().get_or_create_backend(OVRTXRendererCfg())
+    publication = types.SimpleNamespace(
+        transform_paths=[], geometry_timestamp=0, get_geometry_batches=lambda _format: []
+    )
+    renderer._sdp = SceneDataProvider(publication)
+    plan = make_clone_plan(
+        (AssetBaseCfg(prim_path=env_template.format("[^/]+"), cloning_contexts=renderer.cfg.cloning_contexts),),
+        ((0,),),
+        2,
+        positions=np.zeros((2, 3), dtype=np.float32),
+        env_template=env_template,
+    )
+    SimulationContext.instance().plan = plan
+    replicate(plan)
+    # Like the coffee demo, the callback owns its points and writes them into the shared scene every step.
+    points = wp.zeros(1, dtype=wp.vec3f, device="cuda:0")
+    queries = {}
+
+    def publish(renderer):
+        if not queries:
+            layer = Usd.Stage.CreateInMemory()
+            layer.SetDefaultPrim(UsdGeom.Xform.Define(layer, "/Particles").GetPrim())
+            grains = UsdGeom.Points.Define(layer, "/Particles/Grains")
+            grains.CreatePointsAttr([(0.0, 0.0, 0.0)])
+            grains.CreateWidthsAttr([1.0])
+            usd = layer.GetRootLayer().ExportToString()
+            ovstage.population.add_usd_reference_from_string(renderer.scene.stage, usd, "/Particles")
+            ovstage.population.apply_usd_changes(renderer.scene.stage, ordinal=renderer.scene.ordinal)
+            queries["grains"] = renderer.geometry_resources.enter_context(renderer.scene.query(["/Particles/Grains"]))
+        renderer.scene.stage.write_attribute(
+            queries["grains"],
+            "points",
+            ordinal=renderer.scene.ordinal,
+            tensors=[ovstage.make_dltensor(points, dtype=OVSTAGE_POINT_DTYPE)],
+            is_array=True,
+            semantic=ovstage.AttributeSemantic.POINT,
+            cuda_stream=wp.get_stream("cuda:0").cuda_stream or 1,
+        ).wait()
+
+    try:
+        renderer.prepare_stage(stage, 2)
+        cfg = _make_camera_cfg(["distance_to_image_plane"])
+        spec = CameraRenderSpec(
+            cfg=cfg,
+            device="cuda:0",
+            num_instances=2,
+            view_count=2,
+            camera_prim_paths=(env_template.format(0) + "/cam",),
+        )
+        rd = renderer.create_render_data(spec)
+        data = CameraData.allocate(
+            data_types=cfg.data_types,
+            height=cfg.height,
+            width=cfg.width,
+            num_views=2,
+            device="cuda:0",
+            supported_specs=renderer.supported_output_types(),
+        )
+        renderer.set_outputs(rd, data.output)
+        # The first capture is the only one that waits for loading unless the renderer knows about the particles.
+        renderer.update_geometries()
+        renderer.render(rd)
+        renderer.read_output(rd, data)
+        renderer.geometry_callbacks[publish] = publish
+        for height in (0.0, 1.0, 2.0, 3.0):
+            points.fill_(wp.vec3f(0.0, 0.0, height))
+            renderer.update_geometries()
+            renderer.render(rd)
+            renderer.read_output(rd, data)
+            depth = data.output["distance_to_image_plane"].torch[:, cfg.height // 2, cfg.width // 2, 0]
+            torch.testing.assert_close(depth, torch.full((2,), 4.5 - height, device="cuda:0"), atol=0.02, rtol=0)
+    finally:
+        renderer.close()
+        SimulationContext.instance().close_backend(renderer.backend)
+        SimulationContext.instance().close_backend(renderer.scene)
 
 
 def _assert_split_outputs_match(
@@ -1695,16 +1665,14 @@ def _add_live_camera(
 @pytest.mark.integration
 @pytest.mark.rendering
 @pytest.mark.parametrize(
-    "use_ovstage, colorize_semantic, colorize_instance, simple_shading_types",
+    "colorize_semantic, colorize_instance, simple_shading_types",
     [
-        pytest.param(
-            False, True, False, ("simple_shading_constant_diffuse", "simple_shading_diffuse_mdl"), id="legacy"
-        ),
-        pytest.param(True, False, True, ("simple_shading_full_mdl",), id="ovstage"),
+        (True, False, ("simple_shading_constant_diffuse", "simple_shading_diffuse_mdl")),
+        (False, True, ("simple_shading_full_mdl",)),
     ],
 )
 def test_ovrtx_split_sensor_outputs_match_single_product(
-    monkeypatch, use_ovstage, colorize_semantic, colorize_instance, simple_shading_types
+    monkeypatch, colorize_semantic, colorize_instance, simple_shading_types
 ):
     """A sensor split into render products gives the outputs of one render product, in environment order."""
     import ovrtx
@@ -1718,12 +1686,11 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
         pytest.skip("OVRTX rendering requires CUDA")
     num_envs = len(_SPLIT_CAMERA_POSITIONS)
     SimulationContext.instance().device = "cuda:0"
-    monkeypatch.setenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", str(int(use_ovstage)))
-    env_template = "/Lab/Cells/Cell{}" if use_ovstage else "/World/envs/env_{}"
+    env_template = "/Lab/Cells/Cell{}"
     cfg = OVRTXRendererCfg(
         colorize_semantic_segmentation=colorize_semantic, colorize_instance_segmentation=colorize_instance
     )
-    stage, renderer = _make_live_scene(env_template, num_envs, 1 if use_ovstage else num_envs, cfg)
+    stage, renderer = _make_live_scene(env_template, num_envs, 1, cfg)
     # A render product has at most one simple shading type, and simple shading excludes rgb. So each simple shading
     # type needs a camera kind of its own.
     camera_kinds = [
@@ -1768,7 +1735,7 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
 
         return step
 
-    # Both the legacy and the ovstage path render each frame with step.
+    # Every frame renders synchronously at a sealed stage ordinal.
     monkeypatch.setattr(ovrtx.Renderer, "step", record_products(ovrtx.Renderer.step))
 
     positions = torch.tensor(_SPLIT_CAMERA_POSITIONS, device="cuda:0")
@@ -1783,7 +1750,7 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
         renderer._max_envs_per_render_product = max_envs
         camera_cfg = _make_camera_cfg(data_types)
         camera_cfg.height = camera_cfg.width = _SPLIT_IMAGE_SIZE
-        paths = tuple(env_template.format(i) + f"/cam{len(cameras)}" for i in range(1 if use_ovstage else num_envs))
+        paths = (env_template.format(0) + f"/cam{len(cameras)}",)
         cameras.append(_add_live_camera(renderer, camera_cfg, paths, positions))
         return cameras[-1]
 
@@ -1823,10 +1790,6 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
     def write_texture_settings(path):
         # A script writes the settings with the runtime API, directly onto a render product.
         (scale_name, token_name), (scale, token) = texture_settings, texture_settings.values()
-        if not use_ovstage:
-            renderer.backend.renderer.write_attribute([path], scale_name, np.array([scale], np.float32))
-            renderer.backend.renderer.write_attribute([path], token_name, [token], semantic=ovrtx.Semantic.TOKEN_STRING)
-            return
         token_id = np.array([renderer.scene.paths.intern_token(token).raw_id], np.uint64)
         with renderer.scene.query([path]) as query:
             for name, tensors, semantic in (
@@ -1839,11 +1802,6 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
 
     def read_texture_settings(path):
         # A token reads back as its ID. Render products with the same token have the same ID.
-        if not use_ovstage:
-            return [
-                np.from_dlpack(renderer.backend.renderer.read_attribute(name, [path])).item()
-                for name in texture_settings
-            ]
         names = [renderer.scene.paths.intern_token(name) for name in texture_settings]
         current = ovstage.OrdinalRange.latest(ovstage.ORDINAL_MAX)
         with renderer.scene.query([path]) as query, renderer.scene.stage.read_attributes(query, names, current) as read:
@@ -1902,20 +1860,19 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
 
         # Cleanup discards every render product of the sensor. The failed layout stays in the scene until then.
         # The remaining sensors do not render again here. The multi-camera test checks rendering after a cleanup.
-        assert _camera_scope_exists(renderer, failed_scope, use_ovstage)
+        assert _camera_scope_exists(renderer, failed_scope)
         while cameras:
             rd, _ = cameras.pop()
             renderer.cleanup(rd)
-            assert not _camera_scope_exists(renderer, rd.render_scope_name, use_ovstage)
+            assert not _camera_scope_exists(renderer, rd.render_scope_name)
             assert renderer.backend.render_products == {
                 path for other, _ in cameras for path in other.render_product_paths
             }
-        assert not _camera_scope_exists(renderer, failed_scope, use_ovstage)
+        assert not _camera_scope_exists(renderer, failed_scope)
     finally:
         renderer.close()
         SimulationContext.instance().close_backend(renderer.backend)
-        if use_ovstage:
-            SimulationContext.instance().close_backend(renderer.scene)
+        SimulationContext.instance().close_backend(renderer.scene)
 
 
 @pytest.mark.integration
@@ -1934,7 +1891,7 @@ def test_ovrtx_split_search_recovers_from_a_real_failed_frame(monkeypatch, caplo
     num_envs, image_size, spp = 4, 1024, 40
     SimulationContext.instance().device = device
     env_template = "/World/envs/env_{}"
-    stage, renderer = _make_live_scene(env_template, num_envs, num_envs, OVRTXRendererCfg())
+    stage, renderer = _make_live_scene(env_template, num_envs, 1, OVRTXRendererCfg())
     UsdGeom.Camera.Define(stage, env_template.format(0) + "/cam0").AddTranslateOp().Set(Gf.Vec3d(0, 0, 5))
     UsdGeom.Cube.Define(stage, env_template.format(0) + "/cube").CreateSizeAttr(_SPLIT_CUBE_SIZE)
 
@@ -1955,9 +1912,7 @@ def test_ovrtx_split_search_recovers_from_a_real_failed_frame(monkeypatch, caplo
         camera_cfg.height = camera_cfg.width = image_size
         camera_cfg.render_settings = {"omni:rtx:rtpt:spp": ("Int", spp), "omni:rtx:post:aa:op": ("Token", "rtxaa")}
         positions = torch.tensor([[0.0, 0.0, 5.0]] * num_envs, device=device)
-        rd, data = _add_live_camera(
-            renderer, camera_cfg, tuple(env_template.format(i) + "/cam0" for i in range(num_envs)), positions
-        )
+        rd, data = _add_live_camera(renderer, camera_cfg, (env_template.format(0) + "/cam0",), positions)
 
         with caplog.at_level(logging.WARNING):
             renderer.render_batch([rd])
@@ -1973,98 +1928,7 @@ def test_ovrtx_split_search_recovers_from_a_real_failed_frame(monkeypatch, caplo
     finally:
         renderer.close()
         SimulationContext.instance().close_backend(renderer.backend)
-
-
-@pytest.mark.parametrize("batch", [False, True], ids=["lazy", "batched"])
-def test_async_cameras_publish_independently_with_capture_metadata_and_reset(monkeypatch, batch):
-    """Real captures match delayed metadata; generated images and other cameras cannot replace them."""
-    renderer = _make_ovrtx_renderer_without_backend()
-    renderer.cfg.async_rendering = True
-    renderer._initialized_scene = True
-    renderer._visual_material_writer_ref = None
-    cameras = [_make_ovrtx_camera_render_data(f"RenderCamera_{index}") for index in range(2)]
-    renderer._camera_render_data = cameras.copy()
-    camera_data = []
-    for camera in cameras:
-        data = CameraData.allocate(["rgb"], 2, 2, 2, "cpu", renderer.supported_output_types())
-        data.create_buffers(2, "cpu")
-        renderer.set_outputs(camera, data.output)
-        camera_data.append(data)
-        renderer.backend.render_products.update(camera.render_product_paths)
-    frame = ProxyArray(wp.zeros(2, dtype=wp.int64, device="cpu"))
-    operations = []
-    ordinal = 0
-
-    def submit(render_products, delta_time):
-        assert delta_time == _RENDERING_DT
-        operation = MagicMock()
-        frames = [types.SimpleNamespace(end_time=float(ordinal), value=ordinal)]
-        if batch:
-            # SDK capture times identify the real image independently of the returned list order.
-            frames.insert(0, types.SimpleNamespace(end_time=ordinal - 0.5, value=-ordinal))
-            frames.append(types.SimpleNamespace(end_time=ordinal - 0.25, value=-ordinal))
-        operation.wait.return_value.fetch.return_value = {
-            path: types.SimpleNamespace(frames=frames) for path in render_products
-        }
-        operations.append(operation)
-        return operation
-
-    def consume(camera, frame, buffers):
-        buffers["rgba"].fill_(frame.value)
-
-    renderer.backend.renderer = types.SimpleNamespace(step_async=submit)
-    consume = MagicMock(side_effect=consume)
-    monkeypatch.setattr(renderer, "_process_render_frame", consume)
-
-    def capture(value, indices):
-        nonlocal ordinal
-        ordinal = value
-        frame.warp.fill_(value)
-        for index in indices:
-            data = camera_data[index]
-            data.pos_w.warp.fill_(wp.vec3f(value))
-            data.intrinsic_matrices.warp.fill_(wp.mat33f(value))
-            renderer.prepare_capture(cameras[index], data, frame)
-        if batch:
-            renderer.render_batch([cameras[index] for index in indices])
-        else:
-            for index in indices:
-                renderer.render(cameras[index])
-        for index in indices:
-            renderer.read_output(cameras[index], camera_data[index])
-
-    capture(1, (0, 1))
-    capture(2, (0, 1))
-    capture(3, (0,))
-    assert consume.call_count == 3  # Priming images are not extracted again on the next capture.
-    for index, expected in enumerate((2, 1)):
-        data = camera_data[index]
-        np.testing.assert_array_equal(data.output["rgb"].warp.numpy(), expected)
-        for name in ("frame", "pos_w", "intrinsic_matrices"):
-            np.testing.assert_array_equal(data.info["rgb"]["capture"][name].warp.numpy(), expected)
-    np.testing.assert_array_equal(camera_data[0].pos_w.warp.numpy(), 3)
-    saved_capture = camera_data[0].info["rgb"]["capture"]
-    renderer.read_output(cameras[0], camera_data[0])
-    assert camera_data[0].info["rgb"]["capture"] is saved_capture
-    assert renderer.drain_pending_renders() == []
-    np.testing.assert_array_equal(camera_data[1].output["rgb"].warp.numpy(), 1)
-
-    renderer.reset(cameras[0])
-    capture(4, (0,))
-    np.testing.assert_array_equal(camera_data[0].output["rgb"].warp.numpy(), 4)
-    np.testing.assert_array_equal(saved_capture["pos_w"].warp.numpy(), 2)
-    capture(5, (0, 1))
-    assert consume.call_count == 5
-    np.testing.assert_array_equal(camera_data[0].output["rgb"].warp.numpy(), 4)
-    np.testing.assert_array_equal(camera_data[1].output["rgb"].warp.numpy(), 2)
-    renderer.cleanup(cameras[0])
-
-    monkeypatch.setattr(renderer, "_process_render_frame", MagicMock(side_effect=RuntimeError("output extraction")))
-    with pytest.raises(RuntimeError, match="output extraction"):
-        capture(6, (1,))
-    renderer.cleanup(cameras[1])
-    assert all(operation.wait.called for operation in operations)
-    assert renderer._camera_render_data == []
+        SimulationContext.instance().close_backend(renderer.scene)
 
 
 def test_ovrtx_set_outputs_wraps_caller_torch_zero_copy():
@@ -2148,13 +2012,33 @@ def _tiled_image(num_rows: int, num_cols: int, values: Sequence[int], dtype, cha
     return wp.array(image, dtype=dtype, device="cpu")
 
 
-@pytest.mark.parametrize("use_ovstage", [False, True])
-def test_ovrtx_process_frame_reads_authored_camera_render_vars(monkeypatch, use_ovstage):
-    """Both OVRTX APIs extract each camera's outputs using keys from its authored USD."""
+def test_inactive_ovrtx_route_does_not_acquire_native_resources():
+    """An asset's rendering route is harmless when no OVRTX consumer is configured."""
+    from isaaclab_ov.cloner import OvrtxReplicateContext
+
+    from isaaclab.cloner import make_clone_plan, replicate
+
+    sim = SimulationContext.instance()
+    sim.plan = make_clone_plan(
+        (AssetBaseCfg(prim_path="/World/envs/env_[^/]+/Visual", cloning_contexts=(OvrtxReplicateContext,)),),
+        ((0,),),
+        2,
+    )
+    replicate(sim.plan)
+    assert not sim.clone_contexts
+    assert not sim._backend_registry
+
+
+def test_ovrtx_process_frame_reads_authored_camera_render_vars(monkeypatch):
+    """OVRTX extracts each camera's outputs using keys from its authored USD.
+
+    The 5 environments fill an atlas of 3 x 2 tiles, and each tile has its own value. So a tile that is read
+    from the wrong position gives a wrong value.
+    """
     from pxr import Usd
 
     num_envs = 5
-    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage, [f"/World/envs/env_{i}" for i in range(num_envs)])
+    renderer = _make_mocked_scene_renderer(monkeypatch, [f"/World/envs/env_{i}" for i in range(num_envs)])
 
     stages = {}
     build_render_product = ovrtx_renderer_module.build_render_product_as_string
@@ -2228,14 +2112,13 @@ def test_ovrtx_process_frame_reads_authored_camera_render_vars(monkeypatch, use_
         render_data.cleanup()
 
 
-@pytest.mark.parametrize("use_ovstage", [False, True])
-def test_ovrtx_process_frame_writes_each_render_product_into_its_environment_range(monkeypatch, use_ovstage):
-    """A split sensor registers one render product per environment range and writes each frame into that range."""
+def test_ovrtx_process_frame_stitches_split_frames_in_env_order(monkeypatch):
+    """A split sensor registers one product per environment range and writes each product's frame into that range."""
     from .test_ovrtx_annotator_utils import _encode_identifier_map
 
     num_envs, untouched = 5, 255
     camera_paths = [f"/World/envs/env_{i}/cam" for i in range(num_envs)]
-    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage, [f"/World/envs/env_{i}" for i in range(num_envs)])
+    renderer = _make_mocked_scene_renderer(monkeypatch, [f"/World/envs/env_{i}" for i in range(num_envs)])
     renderer.cfg.colorize_semantic_segmentation = False
     renderer.scene.paths.intern_path.side_effect = lambda path: types.SimpleNamespace(raw_id=camera_paths.index(path))
     renderer.scene.paths.intern_token.side_effect = lambda token: types.SimpleNamespace(
@@ -2249,17 +2132,10 @@ def test_ovrtx_process_frame_writes_each_render_product_into_its_environment_ran
     paths = render_data.render_product_paths
     assert paths == ("/RenderCamera_0/RenderProduct_0", "/RenderCamera_0/RenderProduct_1")
     assert renderer.backend.render_products == set(paths)
-    slices = [camera_paths[0:3], camera_paths[3:5]]
-    if use_ovstage:
-        queried = [c.args[0] for c in renderer.scene.paths.create_path_list_from_strings.call_args_list]
-        assert queried[:2] == [[path] for path in paths]
-        writes = [c for c in renderer.scene.stage.write_attribute.call_args_list if c.args[1] == "camera"]
-        assert [c.kwargs["tensors"].tolist() for c in writes] == [[0, 1, 2], [3, 4]]
-    else:
-        assert renderer.backend.renderer.write_array_attribute.call_args_list == [
-            call(prim_paths=[path], attribute_name="camera", tensors=[cameras])
-            for path, cameras in zip(paths, slices, strict=True)
-        ]
+    queried = [c.args[0] for c in renderer.scene.paths.create_path_list_from_strings.call_args_list]
+    assert queried[:2] == [[path] for path in paths]
+    writes = [c for c in renderer.scene.stage.write_attribute.call_args_list if c.args[1] == "camera"]
+    assert [c.kwargs["tensors"].tolist() for c in writes] == [[0, 1, 2], [3, 4]]
 
     def semantic_map(entries):
         render_var = MagicMock()
@@ -2430,7 +2306,6 @@ def test_segmentation_outputs_share_metadata_and_clear_stale_labels(monkeypatch,
 @pytest.mark.parametrize(
     "setting, value, error",
     [
-        ("ISAAC_LAB_OVRTX_USE_OVSTAGE", "true", "Expected 0 or 1"),
         ("ISAAC_LAB_SHARE_OVSTAGE", "1", "requires OVPhysX"),
     ],
 )
@@ -2503,47 +2378,32 @@ def test_ovrtx_map_render_var_orders_the_read_against_render_completion(
     assert events == ([] if gpu_side else ["wait"]) + ["consume", ("release", expected_stream)]
 
 
-@pytest.mark.parametrize(
-    "use_ovstage, cleanup_directly, failure",
-    [(stage, direct, None) for stage in (False, True) for direct in (False, True)]
-    + [(False, False, "render"), (False, False, "write")],
-)
-def test_ovrtx_cleanup_releases_only_the_given_render_data(monkeypatch, cleanup_directly, use_ovstage, failure):
-    """Release only the given camera, even if its pending native operations fail."""
+@pytest.mark.parametrize("cleanup_directly, failure", [(False, False), (True, False), (False, True)])
+def test_ovrtx_cleanup_releases_only_the_given_render_data(monkeypatch, cleanup_directly, failure):
+    """Release only the given camera, including path handles when its query release fails."""
     events = []
-    renderer = _make_renderer_with_backend(events, use_ovstage)
+    renderer = _make_renderer_with_backend(events)
     other_camera = renderer._camera_render_data[0]
     render_data = _make_ovrtx_camera_render_data("RenderCamera_to_remove")
     renderer._camera_render_data.append(render_data)
     render_data.warp_buffers = {"rgba": wp.zeros((8, 16, 4), dtype=wp.uint8, device="cpu")}
     render_data.renderer_info = {"semantic_segmentation": {"idToLabels": {}}}
-    if use_ovstage:
-        render_data.camera_xform_binding = "to_remove"
-        render_data.resources.callback(renderer.scene.paths.destroy_path_list, "to_remove")
-        render_data.resources.enter_context(renderer.scene.stage.query_from_path_list("to_remove"))
-    else:
-        render_data.camera_xform_binding = _RecordingBinding(events, "pose")
-        render_data.resources.callback(render_data.camera_xform_binding.unbind)
-        render_data.intrinsic_bindings = [_RecordingBinding(events, "intrinsics")]
-        render_data.resources.callback(render_data.intrinsic_bindings[0].unbind)
+    render_data.camera_xform_binding = "to_remove"
+    render_data.resources.callback(renderer.scene.paths.destroy_path_list, "to_remove")
 
-    operations = [MagicMock(), MagicMock()]
-    operations[-1].wait.side_effect = RuntimeError("device lost")
-    if failure == "render":
-        render_data.pending = (operations[-1], {})
-    elif failure == "write":
-        render_data.camera_writes = _AsyncWriteBuffers((object(), object()))
-        binding = MagicMock()
-        binding.write_async.side_effect = operations
-        stream = types.SimpleNamespace(cuda_stream=0)
-        for _ in operations:
-            render_data.camera_writes.submit(binding, object(), stream)
-        monkeypatch.setattr(wp, "synchronize_stream", lambda _stream: None)
+    @contextlib.contextmanager
+    def query():
+        try:
+            yield "to_remove"
+        finally:
+            events.append("release_query:to_remove")
+            if failure:
+                raise RuntimeError("release failed")
+
+    render_data.resources.enter_context(query())
     if failure:
-        with pytest.raises(ExceptionGroup if failure == "render" else RuntimeError):
+        with pytest.raises(RuntimeError, match="release failed"):
             renderer.cleanup(render_data)
-        if failure == "write":
-            operations[0].wait.assert_called_once_with()
 
     if cleanup_directly:
         render_data.cleanup()
@@ -2551,25 +2411,17 @@ def test_ovrtx_cleanup_releases_only_the_given_render_data(monkeypatch, cleanup_
     renderer.cleanup(render_data)
     renderer.cleanup(render_data)
 
-    expected = (
-        ["release_query:to_remove", "destroy_path_list:to_remove"]
-        if use_ovstage
-        else ["unbind:intrinsics", "unbind:pose"]
-    )
+    expected = ["release_query:to_remove", "destroy_path_list:to_remove"]
     assert events == expected
     assert renderer._camera_render_data == [other_camera]
     assert render_data.camera_xform_binding is None
-    assert render_data.intrinsic_bindings == []
     assert render_data.warp_buffers == {}
     assert render_data.renderer_info == {}
-    assert render_data.pending is render_data.ready is None
     assert renderer._initialized_scene is True
 
 
-@pytest.mark.parametrize("stage_mode", ["legacy", "typed_handles"])
-def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_mode):
+def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch):
     """Distinct cameras, including a prototype-only wrist camera, bind every environment independently."""
-    use_ovstage = stage_mode != "legacy"
 
     class Handle:
         def __init__(self, raw_id):
@@ -2578,8 +2430,7 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
         def __int__(self):
             raise TypeError("use .raw_id for explicit numeric conversion")
 
-    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage, ["/Lab/Cell0", "/Lab/Cell1"])
-    renderer.backend.renderer.bind_attribute.side_effect = lambda **kwargs: MagicMock()
+    renderer = _make_mocked_scene_renderer(monkeypatch, ["/Lab/Cell0", "/Lab/Cell1"])
     paths = [[f"/Lab/Cell{i}/{name}" for i in range(2)] for name in ("CameraA", "Robot/ee_link/palm_link/CameraB")]
     paths[0].reverse()
     paths[0][0] = "/Lab/Cell1/Robot/CameraA"
@@ -2588,20 +2439,19 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     renderer.scene.paths.intern_token.side_effect = {"env_0": Handle(10), "env_1": Handle(11)}.__getitem__
     path_ids = {path: 2**63 + i for i, path in enumerate(dict.fromkeys(path for group in paths for path in group))}
     renderer.scene.paths.intern_path.side_effect = lambda path: Handle(path_ids[path])
-    if use_ovstage:
-        renderer.scene.render_copies_pending = False
-        monkeypatch.setattr(renderer, "_setup_xform_bindings", lambda stage: None)
-        monkeypatch.setattr(renderer, "_setup_geometry_bindings", lambda: None)
-        renderer.scene.resources = contextlib.ExitStack()
-        renderer.prepare_stage(SimulationContext.instance().stage, 2)
-        partition_write = next(
-            call
-            for call in renderer.scene.stage.write_attribute.call_args_list
-            if call.args[1] == "primvars:omni:scenePartition"
-        )
-        np.testing.assert_array_equal(partition_write.kwargs["tensors"], [10, 11])
-        assert partition_write.kwargs["tensors"].dtype == np.uint64
-        renderer.scene.paths.create_path_list_from_strings.reset_mock()
+    renderer.scene.render_copies_pending = False
+    monkeypatch.setattr(renderer, "_setup_xform_bindings", lambda stage: None)
+    monkeypatch.setattr(renderer, "_setup_geometry_bindings", lambda: None)
+    renderer.scene.resources = contextlib.ExitStack()
+    renderer.prepare_stage(SimulationContext.instance().stage, 2)
+    partition_write = next(
+        call
+        for call in renderer.scene.stage.write_attribute.call_args_list
+        if call.args[1] == "primvars:omni:scenePartition"
+    )
+    np.testing.assert_array_equal(partition_write.kwargs["tensors"], [10, 11])
+    assert partition_write.kwargs["tensors"].dtype == np.uint64
+    renderer.scene.paths.create_path_list_from_strings.reset_mock()
     cameras = [
         renderer.create_render_data(
             CameraRenderSpec(
@@ -2614,30 +2464,20 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
         )
         for index, camera_paths in enumerate((paths[0], paths[1][1:], paths[2], paths[3]))
     ]
-    if use_ovstage:
-        relationships = [
-            call.kwargs["tensors"]
-            for call in renderer.scene.stage.write_attribute.call_args_list
-            if call.args[1] == "camera"
-        ]
-        for relationship, expected_paths in zip(relationships, paths, strict=True):
-            np.testing.assert_array_equal(
-                relationship, np.array([path_ids[path] for path in expected_paths], np.uint64)
-            )
-            assert relationship.dtype == np.uint64
-        partitions = [
-            call.kwargs["tensors"].tolist()
-            for call in renderer.scene.stage.write_attribute.call_args_list
-            if call.args[1] == "omni:scenePartition"
-        ]
-        assert partitions == [[11, 10], [10, 11], [11]]
-    else:
-        partitions = [
-            call.args[2]
-            for call in renderer.backend.renderer.write_attribute.call_args_list
-            if len(call.args) > 1 and call.args[1] == "omni:scenePartition"
-        ]
-        assert partitions == [["env_1", "env_0"], ["env_0", "env_1"], ["env_1"]]
+    relationships = [
+        call.kwargs["tensors"]
+        for call in renderer.scene.stage.write_attribute.call_args_list
+        if call.args[1] == "camera"
+    ]
+    for relationship, expected_paths in zip(relationships, paths, strict=True):
+        np.testing.assert_array_equal(relationship, np.array([path_ids[path] for path in expected_paths], np.uint64))
+        assert relationship.dtype == np.uint64
+    partitions = [
+        call.kwargs["tensors"].tolist()
+        for call in renderer.scene.stage.write_attribute.call_args_list
+        if call.args[1] == "omni:scenePartition"
+    ]
+    assert partitions == [[11, 10], [10, 11], [11]]
     assert not vars(renderer).keys() & {"_camera_xform_binding", "_camera_xform_query", "_camera_paths_list"}
     monkeypatch.setattr(wp, "get_stream", lambda device: types.SimpleNamespace(cuda_stream=99))
     monkeypatch.setattr(wp, "synchronize_stream", lambda stream: None)
@@ -2647,11 +2487,7 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     rotations = np.array([[1, 2, 3, 4], [0, 0, 0, 1]], dtype=np.float32)
     rotations /= np.linalg.norm(rotations, axis=1, keepdims=True)
     renderer.update_camera(cameras[1], positions, wp.array(rotations, dtype=wp.quatf, device="cpu"), None)
-    matrices = (
-        renderer.scene.stage.write_attribute.call_args.kwargs["tensors"]
-        if use_ovstage
-        else cameras[1].camera_xform_binding.write_async.call_args.args[0]
-    )
+    matrices = renderer.scene.stage.write_attribute.call_args.kwargs["tensors"]
     from pxr import Gf
 
     # OpenGL's right/up/back axes are -Y/+Z/-X in the world camera convention.
@@ -2663,84 +2499,54 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     np.testing.assert_allclose(matrices.numpy(), expected, atol=1e-6, rtol=0)
     parameters = wp.zeros((5, 2), dtype=wp.float32, device="cpu")
     renderer.update_camera_intrinsics(cameras[1], wp.zeros(2, dtype=wp.mat33f, device="cpu"), parameters)
-    if use_ovstage:
-        assert renderer.scene.stage.write_attributes.call_args.args[0] is cameras[1].camera_xform_binding
-        bound_paths = [call.args[0] for call in renderer.scene.paths.create_path_list_from_strings.call_args_list]
-        assert bound_paths == [
-            entry
-            for camera, targets in zip(cameras, paths, strict=True)
-            for entry in ([_single_render_product(camera).path], targets)
-        ]
-    else:
-        bound_paths = [call.kwargs["prim_paths"] for call in renderer.backend.renderer.bind_attribute.call_args_list]
-        binding_count = 1 + len(ovrtx_renderer_module._CAMERA_INTRINSIC_ATTRIBUTES)
-        assert bound_paths == [targets for targets in paths for _ in range(binding_count)]
-        assert all(not binding.write_async.called for binding in cameras[0].intrinsic_bindings)
-        for row, binding in enumerate(cameras[1].intrinsic_bindings):
-            assert binding.write_async.call_args.args[0].ptr == parameters[row].ptr
-        bindings = list(cameras[1].intrinsic_bindings)
-        cameras[1].cleanup()
-        cameras[1].cleanup()
-        assert all(binding.unbind.call_count == 1 for binding in bindings)
-        assert all(not binding.unbind.called for binding in cameras[0].intrinsic_bindings)
+    assert renderer.scene.stage.write_attributes.call_args.args[0] is cameras[1].camera_xform_binding
+    bound_paths = [call.args[0] for call in renderer.scene.paths.create_path_list_from_strings.call_args_list]
+    assert bound_paths == [
+        entry
+        for camera, targets in zip(cameras, paths, strict=True)
+        for entry in ([_single_render_product(camera).path], targets)
+    ]
 
 
-class _RecordingBinding:
-    def __init__(self, events: list[str], name: str):
-        self._events = events
-        self._name = name
-
-    def unbind(self) -> None:
-        self._events.append(f"unbind:{self._name}")
-
-
-def _make_renderer_with_backend(events: list[str], use_ovstage: bool) -> OVRTXRenderer:
+def _make_renderer_with_backend(events: list[str]) -> OVRTXRenderer:
     """Exercise real binding setup with recorded native resource lifetimes."""
     from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
 
     renderer = _make_ovrtx_renderer_without_backend()
     renderer._device = "cpu"
-    renderer._use_ovstage = use_ovstage
     renderer._sdp = types.SimpleNamespace(
         backend=types.SimpleNamespace(transform_paths=["object"]),
         get_geometry_points=lambda: {"geometry": wp.zeros(1, dtype=wp.vec3f, device="cpu")},
     )
     renderer.backend.renderer = types.SimpleNamespace(
-        bind_attribute=lambda **kwargs: _RecordingBinding(events, "object"),
-        bind_array_attribute=lambda **kwargs: _RecordingBinding(events, "geometry"),
-        write_attribute=lambda **kwargs: None,
         destroy=lambda: events.append("destroy_renderer"),
     )
     render_data = _make_ovrtx_camera_render_data("RenderCamera_camera")
-    if use_ovstage:
 
-        @contextlib.contextmanager
-        def query(paths):
-            try:
-                yield paths
-            finally:
-                events.append(f"release_query:{paths}")
+    @contextlib.contextmanager
+    def query(paths):
+        try:
+            yield paths
+        finally:
+            events.append(f"release_query:{paths}")
 
-        renderer.scene = OvstageBackend.__new__(OvstageBackend)
-        SimulationContext.instance()._backend_registry.insert(
-            0, (OvstageBackendCfg(scene_key=renderer.cfg), renderer.scene)
-        )
-        renderer.scene.stage = types.SimpleNamespace(
-            query_from_path_list=query,
-            write_attribute=lambda *args, **kwargs: types.SimpleNamespace(wait=lambda: None),
-        )
-        renderer.scene.paths = types.SimpleNamespace(
-            create_path_list_from_strings=lambda paths: paths[0],
-            destroy_path_list=lambda paths: events.append(f"destroy_path_list:{paths}"),
-        )
-        renderer.scene.resources = contextlib.ExitStack()
-        renderer.scene.resources.callback(events.append, "close_stage")
-        renderer.scene.ordinal = 7
-        render_data.resources.callback(renderer.scene.paths.destroy_path_list, "camera")
-        render_data.camera_xform_binding = render_data.resources.enter_context(query("camera"))
-    else:
-        render_data.camera_xform_binding = _RecordingBinding(events, "camera")
-        render_data.resources.callback(render_data.camera_xform_binding.unbind)
+    renderer.scene = OvstageBackend.__new__(OvstageBackend)
+    SimulationContext.instance()._backend_registry.insert(
+        0, (OvstageBackendCfg(scene_key=renderer.cfg), renderer.scene)
+    )
+    renderer.scene.stage = types.SimpleNamespace(
+        query_from_path_list=query,
+        write_attribute=lambda *args, **kwargs: types.SimpleNamespace(wait=lambda: None),
+    )
+    renderer.scene.paths = types.SimpleNamespace(
+        create_path_list_from_strings=lambda paths: paths[0],
+        destroy_path_list=lambda paths: events.append(f"destroy_path_list:{paths}"),
+    )
+    renderer.scene.resources = contextlib.ExitStack()
+    renderer.scene.resources.callback(events.append, "close_stage")
+    renderer.scene.ordinal = 7
+    render_data.resources.callback(renderer.scene.paths.destroy_path_list, "camera")
+    render_data.camera_xform_binding = render_data.resources.enter_context(query("camera"))
     renderer.scene.clone_copies = []
     renderer._setup_xform_bindings(SimulationContext.instance().stage)
     renderer._setup_geometry_bindings()
@@ -2751,41 +2557,27 @@ def _make_renderer_with_backend(events: list[str], use_ovstage: bool) -> OVRTXRe
     return renderer
 
 
-@pytest.mark.parametrize("use_ovstage", [False, True])
-def test_ovrtx_close_releases_bindings_before_registry_resources(use_ovstage):
+def test_ovrtx_close_releases_bindings_before_registry_resources():
     """Release every binding before its native owners, propagating failures after cleanup."""
     events: list[str] = []
-    renderer = _make_renderer_with_backend(events, use_ovstage)
-    if use_ovstage:
-        renderer.close()
-    else:
-
-        def fail_release():
-            raise RuntimeError("binding release failed")
-
-        renderer._bindings.callback(fail_release)
-        with pytest.raises(RuntimeError, match="binding release failed"):
-            renderer.close()
+    renderer = _make_renderer_with_backend(events)
     renderer.close()
-    if use_ovstage:
-        assert len(events) == 6
-        for name in ("camera", "object", "geometry"):
-            assert events.index(f"release_query:{name}") < events.index(f"destroy_path_list:{name}")
-    else:
-        assert sorted(events) == ["unbind:camera", "unbind:geometry", "unbind:object"]
+    renderer.close()
+    assert len(events) == 6
+    for name in ("camera", "object", "geometry"):
+        assert events.index(f"release_query:{name}") < events.index(f"destroy_path_list:{name}")
     assert renderer._object_xform_binding is renderer._geometry_points_binding is None
     SimulationContext.instance().close_backend(renderer.backend)
     assert events[-1] == "destroy_renderer"
-    if use_ovstage:
-        assert "close_stage" not in events
-        SimulationContext.instance().close_backend(renderer.scene)
-        assert events[-1] == "close_stage"
+    assert "close_stage" not in events
+    SimulationContext.instance().close_backend(renderer.scene)
+    assert events[-1] == "close_stage"
     events.clear()
     renderer.close()
     assert events == []
 
 
-@pytest.mark.parametrize("stage_mode", ["legacy", "independent", "independent-physics", "shared", "shared-debug"])
+@pytest.mark.parametrize("stage_mode", ["independent", "independent-physics", "shared", "shared-debug"])
 def test_scene_preparation_respects_physics_population_and_camera_transform_mode(monkeypatch, tmp_path, stage_mode):
     """Physics population requires composed geometry; camera GPU reads are disabled before attachment."""
     from pxr import Sdf, Usd, UsdGeom, UsdRender
@@ -2806,13 +2598,11 @@ def test_scene_preparation_respects_physics_population_and_camera_transform_mode
     populate_physics = shared or stage_mode == "independent-physics"
     events = []
     renderer = _make_ovrtx_renderer_without_backend()
-    renderer._use_ovstage = stage_mode != "legacy"
     if stage_mode == "shared-debug":
         renderer.cfg.temp_usd_dir = str(tmp_path / "debug")
     monkeypatch.setattr(ovrtx_renderer_module.ovstage, "PopulationDomain", types.SimpleNamespace(NONE=0, RENDERING=1))
     monkeypatch.setattr(renderer, "_setup_xform_bindings", lambda stage: None)
     monkeypatch.setattr(renderer, "_setup_geometry_bindings", lambda: None)
-    monkeypatch.setattr(ovrtx_renderer_module, "ovrtx_replicate", lambda *args: None)
     export_stage = ovrtx_renderer_module.export_stage_to_string
 
     def export(*args, **kwargs):
@@ -2830,7 +2620,7 @@ def test_scene_preparation_respects_physics_population_and_camera_transform_mode
         assert result.GetPrimAtPath("/World/Asset").HasAuthoredReferences() is not populate_physics
         assert (layer.GetPrimAtPath("/World/Asset/Geometry") is not None) is populate_physics
         value = layer.GetAttributeAtPath(Sdf.Path(settings_path).AppendProperty(attribute_name)).default
-        assert value is (stage_mode != "legacy")
+        assert value is True
         events.append("load")
 
     def write(query, name, *, ordinal, tensors, is_array):
@@ -2844,7 +2634,7 @@ def test_scene_preparation_respects_physics_population_and_camera_transform_mode
         assert "disable-camera-reads" in events
         events.append("attach")
 
-    renderer.backend.renderer = types.SimpleNamespace(open_usd_from_string=load, attach_ovstage=attach)
+    renderer.backend.renderer = types.SimpleNamespace(attach_ovstage=attach)
     renderer.scene = types.SimpleNamespace(
         clone_env_paths=[],
         clone_copies=[],
@@ -2860,14 +2650,12 @@ def test_scene_preparation_respects_physics_population_and_camera_transform_mode
         commit=lambda: events.append("commit"),
         resources=contextlib.ExitStack(),
     )
-    if renderer._use_ovstage:
-        renderer.scene.render_copies_pending = False
+    renderer.scene.render_copies_pending = False
     renderer.prepare_stage(stage, 0)
     assert renderer.backend.cfg.read_gpu_transforms is True
     assert events.count("export") == (stage_mode != "shared")
-    assert events.count("disable-camera-reads") == (stage_mode != "legacy")
-    if stage_mode != "legacy":
-        assert events[-2:] == ["commit", "attach"]
+    assert events.count("disable-camera-reads") == 1
+    assert events[-2:] == ["commit", "attach"]
 
 
 @pytest.mark.parametrize(
