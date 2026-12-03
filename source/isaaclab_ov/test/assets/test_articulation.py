@@ -1353,6 +1353,27 @@ def test_session_rigid_body_reads_of_links_match_bindings(scene: _ArticulationSc
 
 
 @pytest.mark.parametrize("scene", _CUDA_DEVICES, indirect=True)
+@pytest.mark.parametrize("tensor_type", [TT.RIGID_BODY_POSE, TT.RIGID_BODY_VELOCITY])
+def test_rigid_body_writes_to_links_take_the_binding(scene: _ArticulationScene, tensor_type: int) -> None:
+    """A rigid-body view over the floating robots' bases moves them as the binding write does: the session holds a
+    link's pose and velocity read-only, so the write stays on the binding."""
+    articulation = scene.islands["floating"]
+    base = BRANCHING_PHYSX_BODY_NAMES[0]
+    paths = [f"/World/floating/Env_{env}/Robot/{base}" for env in range(articulation.num_instances)]
+    view = OvPhysxView(articulation._ovphysx, prim_paths=paths, device=scene.device)
+    try:
+        start = wp.clone(binding_values(view, tensor_type))
+        moved = wp.to_torch(start).clone()
+        moved[:, :3] += 0.3
+        written, expected = session_and_binding_writes(view, tensor_type, start, wp.from_torch(moved))
+        assert not torch.equal(expected, wp.to_torch(start)), "the binding write left the bases in place"
+        _assert_write_matches(written, expected, base)
+        binding_write(view, tensor_type, start)
+    finally:
+        view.close()
+
+
+@pytest.mark.parametrize("scene", _CUDA_DEVICES, indirect=True)
 def test_gravity_force_reads_follow_set_gravity(scene: _ArticulationScene) -> None:
     """The gravity compensation force follows ``set_gravity``: its kernel takes the scene gravity of each launch, which
     a captured read would keep from its capture."""

@@ -441,7 +441,8 @@ session reads and writes captured into CUDA graphs instead of blocking
   targets, actuation forces, rigid-body poses and velocities, and whole wrench
   writes. The next simulation step waits for them.
 - **Still** ``TensorBinding``: articulation root and joint state, masked wrenches,
-  writes by ``indices`` or from host data, properties, and CPU simulations.
+  rigid-body writes to a view that includes articulation links, writes by
+  ``indices`` or from host data, properties, and CPU simulations.
 
 The assets follow these rules; code that drives a view directly follows them too:
 
