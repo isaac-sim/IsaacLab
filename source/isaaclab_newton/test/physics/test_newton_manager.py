@@ -1262,6 +1262,48 @@ def test_captured_step_holds_staged_forces_and_recaptures_after_decimation_chang
         assert substeps.numpy()[0] == 2 * num_substeps * decimation
 
 
+@pytest.mark.kitless
+@pytest.mark.parametrize("activate_before_solver", [True, False])
+def test_custom_actuator_binds_before_state_allocation(activate_before_solver):
+    """Native components can allocate solver-dependent state and keep normal reset semantics."""
+
+    class BoundDrive(DrivePID):
+        def bind(self, *, model, solver, actuator):
+            assert solver.model is model
+            self.bound_solver = solver
+            self.kp.fill_(4.0 * len(actuator.indices))
+
+        def state(self, num_actuators, device):
+            if not hasattr(self, "bound_solver"):
+                raise RuntimeError("State requires model/solver binding")
+            return super().state(num_actuators, device)
+
+    cfg = NewtonCfg(solver_cfg=XPBDSolverCfg(), use_cuda_graph=False)
+    builder = create_builder(cfg)
+    builder.begin_world()
+    body = builder.add_link(mass=1.0)
+    joint = builder.add_joint_prismatic(parent=-1, child=body, axis=(1.0, 0.0, 0.0))
+    builder.add_articulation([joint])
+    builder.add_actuator(BoundDrive, index=0, kp=0.0, kd=0.0, ki=1.0)
+    builder.end_world()
+    backend = NewtonBackend(NewtonBackendCfg(physics_cfg=cfg, device="cpu"), builder=builder, dt=0.01)
+    if activate_before_solver:
+        backend.activate_actuators()
+        backend.activate_actuators()
+    backend.init_solver()
+    backend.activate_actuators()
+    adapter = backend.actuators
+    with wp.ScopedDevice(backend.device):
+        backend.control.joint_target_q.fill_(1.0)
+        adapter.step(backend.state_0, backend.control, 0.01)
+        np.testing.assert_allclose(backend.control.joint_f.numpy(), [4.01], atol=1e-6)
+        adapter.reset()
+        # Repeated activation must preserve state allocation and bindings.
+        backend.activate_actuators()
+        adapter.step(backend.state_0, backend.control, 0.01)
+        np.testing.assert_allclose(backend.control.joint_f.numpy(), [4.01], atol=1e-6)
+
+
 def test_stateful_actuators_replay_like_eager_steps_across_decimation_changes(monkeypatch):
     """PID and delay history survive replay, recapture, and odd and even decimation."""
     trajectories = []

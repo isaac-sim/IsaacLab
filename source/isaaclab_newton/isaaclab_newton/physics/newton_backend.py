@@ -668,8 +668,18 @@ class NewtonBackend:
             num_joints=model.joint_dof_count // num_envs,
             dof_offset=0,
             device=str(self.device),
+            defer_state=True,
         )
-        self.actuators.finalize(self.control)
+
+        def bind_actuators() -> None:
+            for actuator in self.actuators.actuators:
+                actuator.bind(model, self.solver)
+            self.actuators.finalize(self.control)
+
+        if self.solver is None:
+            self.solver_init_callbacks.append(bind_actuators)
+        else:
+            bind_actuators()
         self.invalidate_graph()
 
     def add_contact_sensor(

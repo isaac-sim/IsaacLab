@@ -878,7 +878,16 @@ Given project-owned ``MyActuator`` and ``MyNewtonDrive`` implementations:
 The layout's actuator class must match the config's ``class_type`` exactly, including when a
 config inherits its layout. Native execution runs ``MyNewtonDrive``. Use its Newton component
 finalization and state/reset APIs for native setup and state, and Lab's existing events for
-environment randomization. This translation API adds no runtime lifecycle or solver hooks.
+environment randomization.
+
+On the Newton backend, custom components can implement ``bind(*, model, solver, actuator)``.
+Lab calls Newton's ``Actuator.bind(model, solver)`` after the solver exists and before
+allocating actuator state buffers or capturing execution. The hook receives the native Newton
+model and solver, plus the owning Newton actuator with its index mappings; it can prepare
+shared resources needed by the component's ``state`` method. Use existing state ``reset``
+methods for per-environment reset. Binding must not change model topology or properties
+already compiled by the solver. PhysX and OVPhysX execution do not provide this Newton
+model/solver binding.
 
 Newton owns the component registry and supported schemas. A layout only describes Lab field names,
 USD attributes, and the components that this config models. Components outside the layout follow

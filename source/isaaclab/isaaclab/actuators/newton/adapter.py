@@ -53,6 +53,10 @@ class NewtonActuatorAdapter:
     Owns the actuator-state lifecycle, DOF-to-actuator bookkeeping,
     stepping, reset, and the pre-clamp computed-effort buffer the
     in-graph telemetry kernel reads on the post-actuator hook.
+
+    Set ``defer_state=True`` to allocate states during :meth:`finalize` after
+    Newton components have been bound to their model and solver. Resetting
+    before finalization has no effect because no actuator states exist yet.
     """
 
     @dataclass(frozen=True)
@@ -79,6 +83,8 @@ class NewtonActuatorAdapter:
         num_joints: int,
         dof_offset: int,
         device: str,
+        *,
+        defer_state: bool = False,
     ):
         self.actuators = actuators
         self.num_joints = num_joints
@@ -104,13 +110,9 @@ class NewtonActuatorAdapter:
         else:
             self.joint_indices = torch.tensor(sorted(managed), dtype=torch.int32, device=device)
 
-        self._states_a = [act.state() for act in actuators]
-        self._states_b = [act.state() for act in actuators]
-        # per-DOF reset masks of the stateful actuators, rewritten by every partial reset so a reset does not allocate
-        self._reset_dof_masks = [
-            None if state is None else wp.zeros(act.indices.shape[0], dtype=wp.bool, device=device)
-            for act, state in zip(actuators, self._states_a)
-        ]
+        self._states_a = self._states_b = self._reset_dof_masks = None
+        if not defer_state:
+            self._allocate_states()
 
         # Pre-clamp computed effort buffer. Each Newton actuator scatter-adds
         # its raw drive output to ``sim_control.joint_computed_f`` when
@@ -127,8 +129,21 @@ class NewtonActuatorAdapter:
         for act in actuators:
             act.control_computed_output_attr = "joint_computed_f"
 
+    def _allocate_states(self) -> None:
+        self._states_a = [act.state() for act in self.actuators]
+        self._states_b = [act.state() for act in self.actuators]
+        # per-DOF reset masks of the stateful actuators, rewritten by every partial reset so a reset does not allocate
+        self._reset_dof_masks = [
+            None if state is None else wp.zeros(act.indices.shape[0], dtype=wp.bool, device=self._device)
+            for act, state in zip(self.actuators, self._states_a)
+        ]
+
     def finalize(self, sim_control: Any) -> None:
-        """Bind the pre-clamp computed-effort buffer onto ``sim_control``.
+        """Allocate deferred actuator states and bind the computed-effort buffer onto ``sim_control``.
+
+        Construct with ``defer_state=True`` when components require model/solver
+        binding before state allocation. Call Newton's ``Actuator.bind`` for each
+        actuator before calling this method.
 
         Args:
             sim_control: The ``sim_control`` object that will be passed
@@ -137,6 +152,8 @@ class NewtonActuatorAdapter:
                 :class:`~isaaclab.actuators.newton.physx_wrapper.PhysxActuatorWrapper`
                 on the PhysX backend.
         """
+        if self._states_a is None:
+            self._allocate_states()
         sim_control.joint_computed_f = self._computed_effort
 
     def step(self, sim_state: Any, sim_control: Any, dt: float, *, swap_state: bool = True) -> None:
@@ -156,6 +173,8 @@ class NewtonActuatorAdapter:
                 of an odd-length graph to copy the output back into the input buffers instead,
                 keeping their addresses stable across replays.
         """
+        if self._states_a is None:
+            raise RuntimeError("Deferred actuator states require finalize() before stepping.")
         # Zero before scatter-add (actuators accumulate into this buffer).
         self._computed_effort.zero_()
         for act in self.actuators:
@@ -197,6 +216,8 @@ class NewtonActuatorAdapter:
         etc.). We therefore build a per-actuator per-DOF mask from the
         env mask before delegating to each state.
         """
+        if self._states_a is None:
+            return
         if env_mask is not None:
             self._reset_states(env_mask)
             return
