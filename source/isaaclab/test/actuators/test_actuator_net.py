@@ -293,9 +293,9 @@ def test_lstm_names_the_onnx_file_when_warmup_fails(tmp_path):
         actuator_effort_limit=80.0,
         actuator_velocity_limit=7.5,
     )
-    with pytest.raises(ValueError, match=r"scalar_torque[.]onnx.*Squeeze: scalar") as error:
+    with pytest.raises(NotImplementedError, match=r"Squeeze: scalar") as error:
         instantiate(cfg, joint_names=["joint"], joint_ids=[0], num_envs=1, device="cpu")
-    assert isinstance(error.value.__cause__, NotImplementedError)
+    assert any(str(checkpoint) in note for note in error.value.__notes__)
 
 
 def test_lstm_names_the_onnx_file_warp_nn_cannot_run(tmp_path):

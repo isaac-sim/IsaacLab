@@ -64,9 +64,11 @@ class ActuatorNetBase(DCMotor):
             The Warp-NN runtime, or the TorchScript module when Torch runs it.
 
         Raises:
-            ValueError: If Warp-NN cannot construct or prepare the runtime for an ONNX network file.
+            ValueError: If Warp-NN cannot construct the runtime for an ONNX network file.
+            NotImplementedError: If Warp-NN rejects an operation or shape while preparing an ONNX network file.
         """
         module = None
+        runtime = None
         if self.cfg.network_file.endswith(".onnx"):
             model = load_onnx_model(self.cfg.network_file)
         else:
@@ -80,6 +82,9 @@ class ActuatorNetBase(DCMotor):
             prepare(runtime)
             return runtime
         except (NotImplementedError, torch.onnx.errors.OnnxExporterError) as error:
+            if module is None and runtime is not None:
+                error.add_note(f"Warp-NN could not prepare the network in '{self.cfg.network_file}'.")
+                raise
             message = (
                 f"Warp-NN cannot run the network in '{self.cfg.network_file}': {error}. Rewrite the operation and"
                 " export the network again; for example, an LSTM head that takes its time step by indexing"
@@ -157,30 +162,6 @@ class ActuatorNetLSTM(ActuatorNetBase):
             state.reshape((num_layers, self._num_envs, -1)) for state in (self._hidden_state, self._cell_state)
         )
 
-    def _allocate_network_inputs(self, state_shape: tuple[int, int, int]) -> None:
-        batch = self._num_envs * self.num_joints
-        self._network_input = wp.zeros((batch, 1, 2), dtype=wp.float32, device=self._device)
-        self._hidden_state = wp.zeros(state_shape, dtype=wp.float32, device=self._device)
-        self._cell_state = wp.zeros_like(self._hidden_state)
-        self._network_inputs = {"input": self._network_input, "h0": self._hidden_state, "c0": self._cell_state}
-
-    def _prepare_network(self, network: OnnxRuntime) -> None:
-        num_layers, _, hidden_dim = {spec.name: spec for spec in network.inputs}["h0"].shape
-        self._allocate_network_inputs((num_layers, self._num_envs * self.num_joints, hidden_dim))
-        # Allocate outputs and load kernels before a CUDA graph records inference.
-        network.prepare(self._network_inputs)
-
-    def _state_shape(self, module: torch.jit.ScriptModule) -> tuple[int, int, int]:
-        # (layers, env * joint, hidden); the layer count and hidden size come from the weights, which a traced module
-        # keeps while it drops the LSTM's attributes
-        weights = module.lstm.state_dict()
-        return len(weights) // 4, self._num_envs * self.num_joints, weights["weight_hh_l0"].shape[1]
-
-    def _export_sample(self, module: torch.jit.ScriptModule) -> tuple:
-        # one sample and zero states per (env, joint)
-        state = torch.zeros(self._state_shape(module), device=self._device)
-        return torch.zeros(self._num_envs * self.num_joints, 1, 2, device=self._device), (state, state)
-
     """
     Operations.
     """
@@ -226,6 +207,30 @@ class ActuatorNetLSTM(ActuatorNetBase):
             torque = outputs["torque"]
         # clip the torque based on the motor limits
         return self._apply_torque(control_action, torque, joint_vel, 1.0)
+
+    def _allocate_network_inputs(self, state_shape: tuple[int, int, int]) -> None:
+        batch = self._num_envs * self.num_joints
+        self._network_input = wp.zeros((batch, 1, 2), dtype=wp.float32, device=self._device)
+        self._hidden_state = wp.zeros(state_shape, dtype=wp.float32, device=self._device)
+        self._cell_state = wp.zeros_like(self._hidden_state)
+        self._network_inputs = {"input": self._network_input, "h0": self._hidden_state, "c0": self._cell_state}
+
+    def _prepare_network(self, network: OnnxRuntime) -> None:
+        num_layers, _, hidden_dim = {spec.name: spec for spec in network.inputs}["h0"].shape
+        self._allocate_network_inputs((num_layers, self._num_envs * self.num_joints, hidden_dim))
+        # Allocate outputs and load kernels before a CUDA graph records inference.
+        network.prepare(self._network_inputs)
+
+    def _state_shape(self, module: torch.jit.ScriptModule) -> tuple[int, int, int]:
+        # (layers, env * joint, hidden); the layer count and hidden size come from the weights, which a traced module
+        # keeps while it drops the LSTM's attributes
+        weights = module.lstm.state_dict()
+        return len(weights) // 4, self._num_envs * self.num_joints, weights["weight_hh_l0"].shape[1]
+
+    def _export_sample(self, module: torch.jit.ScriptModule) -> tuple:
+        # one sample and zero states per (env, joint)
+        state = torch.zeros(self._state_shape(module), device=self._device)
+        return torch.zeros(self._num_envs * self.num_joints, 1, 2, device=self._device), (state, state)
 
 
 class ActuatorNetMLP(ActuatorNetBase):
@@ -273,16 +278,6 @@ class ActuatorNetMLP(ActuatorNetBase):
         self._network_input = wp.zeros(input_shape, dtype=wp.float32, device=self._device)
         self.network = self._load_network(["input"], ["torque"], self._prepare_network)
 
-    def _prepare_network(self, network: OnnxRuntime) -> None:
-        # An ONNX file keeps its exported input and output names.
-        self._network_input_name = network.inputs[0].name
-        self._network_output_name = network.outputs[0].name
-        network.prepare({self._network_input_name: self._network_input})
-
-    def _export_sample(self, module: torch.jit.ScriptModule) -> tuple:
-        # one input row per (env, joint): the position errors and velocities of the history samples it reads
-        return (torch.zeros(self._num_envs * self.num_joints, 2 * len(self.cfg.input_idx), device=self._device),)
-
     """
     Operations.
     """
@@ -329,3 +324,13 @@ class ActuatorNetMLP(ActuatorNetBase):
             torque = self.network({self._network_input_name: self._network_input})[self._network_output_name]
         # scale the torque and clip it based on the motor limits
         return self._apply_torque(control_action, torque, joint_vel, self.cfg.torque_scale)
+
+    def _prepare_network(self, network: OnnxRuntime) -> None:
+        # An ONNX file keeps its exported input and output names.
+        self._network_input_name = network.inputs[0].name
+        self._network_output_name = network.outputs[0].name
+        network.prepare({self._network_input_name: self._network_input})
+
+    def _export_sample(self, module: torch.jit.ScriptModule) -> tuple:
+        # one input row per (env, joint): the position errors and velocities of the history samples it reads
+        return (torch.zeros(self._num_envs * self.num_joints, 2 * len(self.cfg.input_idx), device=self._device),)
