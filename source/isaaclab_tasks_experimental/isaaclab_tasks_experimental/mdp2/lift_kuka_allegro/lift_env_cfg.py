@@ -138,7 +138,6 @@ class KukaAllegroLiftPhysicsCfg(PresetCfg):
             nconmax=200,
             impratio=1.0,
             cone="pyramidal",
-            update_data_interval=2,
             iterations=100,
             ls_iterations=50,
             use_mujoco_contacts=False,
