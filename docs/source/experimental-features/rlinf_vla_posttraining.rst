@@ -121,6 +121,8 @@ package with incompatible APIs. After Step 1 above, replace Steps 2–4 with:
 
 .. code-block:: bash
 
+   # Install the GR00T CLI dependency and its transitive dependencies explicitly.
+   uv pip install "tyro==0.9.17"
    GIT_LFS_SKIP_SMUDGE=1 uv pip install --no-deps --no-sources \
        "git+https://github.com/NVIDIA/Isaac-GR00T.git@1a1837f20538b7d7e21f977a11a5aee14f99803c" \
        "transformers==4.57.3" "tokenizers>=0.22,<0.23" "huggingface-hub>=0.34,<1.0"
@@ -129,8 +131,9 @@ package with incompatible APIs. After Step 1 above, replace Steps 2–4 with:
    uv pip install --no-deps --no-build-isolation "flash-attn==2.8.3"
 
 The Git install skips demo LFS assets and upstream uv source overrides. Runtime dependencies
-come from Step 1 and the explicit version pins above. Existing installations missing ``tyro``
-must rerun Step 1 before reapplying these N1.7 pins.
+come from Step 1 and the explicit installation commands above. ``tyro`` is installed separately
+for GR00T N1.7 and is not part of Isaac Lab's ``rlinf`` extra. Existing installations missing
+``tyro`` should run the explicit ``tyro`` installation command above.
 
 Set ``actor.model.model_type: gr00t_n1d7`` in the task YAML. RLinf loads the model and
 processor from ``model_path``; ``data_config_class`` is only used for N1.5. The checkpoint
