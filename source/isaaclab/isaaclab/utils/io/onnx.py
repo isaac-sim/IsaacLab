@@ -9,24 +9,24 @@ import io
 
 import torch
 
-from ..assets import read_file
+from ..assets import retrieve_file_path
 
 
-def load_onnx_model(model_path: str) -> io.BytesIO:
-    """Read an ONNX model file.
+def load_onnx_model(model_path: str) -> str:
+    """Retrieve an ONNX model file.
 
     Args:
         model_path: Path to the ``.onnx`` file, local or on the Nucleus server.
 
     Returns:
-        The ONNX model.
+        The local path to the ONNX model, next to which a local model's external weights (``.onnx.data``) resolve.
 
     Raises:
         ValueError: If the file is not an ``.onnx`` file.
     """
     if not model_path.endswith(".onnx"):
         raise ValueError(f"Expected an ONNX model file (.onnx), got '{model_path}'.")
-    return read_file(model_path)
+    return retrieve_file_path(model_path)
 
 
 def export_torchscript_to_onnx(
