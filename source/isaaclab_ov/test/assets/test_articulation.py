@@ -1684,7 +1684,7 @@ def test_native_actuator_submits_real_effort(scene: _ArticulationScene) -> None:
 def test_native_actuator_reset_and_gain_event_are_environment_selective(scene: _ArticulationScene) -> None:
     """Reset and randomize only the selected OVPhysX native-controller environment."""
     # Newton is only needed by the native actuator path.
-    from newton.actuators import InputProcessorDelay  # noqa: PLC0415
+    from newton.actuators import CommandInterfaceDelay  # noqa: PLC0415
 
     from isaaclab.actuators.newton import read_group_parameter  # noqa: PLC0415
 
@@ -1706,11 +1706,9 @@ def test_native_actuator_reset_and_gain_event_are_environment_selective(scene: _
 
     adapter = articulation.newton_actuator_adapter
     delay_states = [
-        delay_state
+        state.command_interface_state
         for state in adapter._states_a
-        if state is not None
-        for delay_state in state.input_processor_states or ()
-        if isinstance(delay_state, InputProcessorDelay.State)
+        if state is not None and isinstance(state.command_interface_state, CommandInterfaceDelay.State)
     ]
     assert len(delay_states) == 1
     articulation.reset(env_ids=torch.tensor([0], device=device, dtype=torch.long))
