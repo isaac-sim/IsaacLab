@@ -122,7 +122,7 @@ class CameraCfg(SensorBaseCfg):
     height: int = MISSING
     """Height of the image in pixels."""
 
-    render_settings: dict[str, tuple[str, Any]] = dict()
+    render_settings: dict[str, tuple[str, Any] | list[Any]] = dict()
     """Per-camera settings consumed by the renderer engine, as ``{name: (type_name, value)}``.
 
     The pair can also be a list ``[type_name, value]``, which is the form that a command-line override gives.
@@ -294,11 +294,10 @@ class CameraCfg(SensorBaseCfg):
             # A shell can strip the inner quotes of a command-line override, so that the pair arrives as one string.
             if not (isinstance(setting, (tuple, list)) and len(setting) == 2 and isinstance(setting[0], str)):
                 raise ValueError(
-                    f"Camera render setting {name!r} must be a pair of a USD type name and a value,"
-                    f" such as ('Int', 100), not {setting!r}."
-                    " On the command line,"
-                    " put double quotes around the override and single quotes around the type name and any text value,"
-                    " for example \"...omni:rtx:rtpt:spp=['Int',100]\"."
+                    f"Camera render setting {name!r} must be a pair of a USD type name and a value, such as"
+                    f" ('Int', 100), not {setting!r}. On the command line, put double quotes around the override"
+                    " and single quotes around the type name and any text value, for example"
+                    " \"...omni:rtx:rtpt:spp=['Int',100]\"."
                 )
         for processor_cfg in self.tensor_processors:
             # Import strings become callable lazily; any other string fails only at the first capture.
