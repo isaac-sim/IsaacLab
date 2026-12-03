@@ -83,6 +83,8 @@ class RerunBackendCfg(VisualizerBackendCfg):
 class RerunVisualizerCfg(RerunBackendCfg, VisualizerCfg):
     """Deprecated combined configuration; use ``VisualizerCfg(backend=RerunBackendCfg())``.
 
+    Deprecated with the Rerun visualizer in 3.1 and removed with it in 3.2.
+
     Simulation launch translates this declaration before constructing visualizers.
     """
 

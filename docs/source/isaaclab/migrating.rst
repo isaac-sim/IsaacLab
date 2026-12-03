@@ -2710,16 +2710,16 @@ Its ``backend`` contains only implementation-specific options. For example:
    )
 
 The old ``KitVisualizerCfg``, ``NewtonVisualizerCfg``, ``NewtonGLVisualizerCfg``,
-``RerunVisualizerCfg``, and ``ViserVisualizerCfg`` declarations are deprecated in Isaac Lab 3.2
+and ``ViserVisualizerCfg`` declarations are deprecated in Isaac Lab 3.2
 and remain available as configuration-only adapters. Launch translates their fields into ``VisualizerCfg``
 plus the corresponding ``KitBackendCfg``, ``NewtonGLBackendCfg``,
 ``RerunBackendCfg``, or ``ViserBackendCfg``. ``default_visualizer_cfg`` is also deprecated in Isaac Lab 3.2
 and translated once, preserving explicit per-view overrides. Both forms use the same runtime implementation.
 Deprecated declarations emit ``DeprecationWarning``; update the configuration at its declaration site.
 
-Separately from those adapters, the Rerun visualizer (``--viz rerun``, ``RerunBackendCfg``) is deprecated in
-Isaac Lab 3.1 and will be removed in Isaac Lab 3.2. Creating it emits a ``FutureWarning``. Switch to the Viser
-visualizer, which is also web-based and supports recording and replay: use ``--viz viser`` or
+Rerun is handled separately: the Rerun visualizer (``--viz rerun``, ``RerunBackendCfg``, ``RerunVisualizerCfg``)
+is deprecated in Isaac Lab 3.1, and it and its configuration are removed in Isaac Lab 3.2.
+Creating it emits a ``FutureWarning``. Switch to the Viser visualizer, which is also web-based and supports recording and replay: use ``--viz viser`` or
 ``VisualizerCfg(backend=ViserBackendCfg())``.
 
 Old Kit declarations retain their 1280-by-720 default. New shared declarations use
