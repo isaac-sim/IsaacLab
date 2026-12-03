@@ -926,6 +926,79 @@ def set_root_link_velocity_to_sim_mask(
             body_acc_w[i, j] = wp.spatial_vectorf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
 
+@wp.kernel
+def set_body_com_pose_to_sim_mask(
+    data: wp.array2d(dtype=wp.transformf),
+    body_com_pose_b: wp.array2d(dtype=wp.transformf),
+    env_mask: wp.array(dtype=wp.bool),
+    body_mask: wp.array(dtype=wp.bool),
+    body_com_pose_w: wp.array2d(dtype=wp.transformf),
+    body_link_pose_w: wp.array2d(dtype=wp.transformf),
+):
+    """Mask-scatter body COM poses into the cache and derive the corresponding link poses."""
+    env_id, body_id = wp.tid()
+    if env_mask[env_id] and body_mask[body_id]:
+        body_com_pose_w[env_id, body_id] = data[env_id, body_id]
+        body_link_pose_w[env_id, body_id] = get_com_pose_in_link_frame_func(
+            data[env_id, body_id], body_com_pose_b[env_id, body_id]
+        )
+
+
+@wp.kernel
+def set_body_com_velocity_to_sim_mask(
+    data: wp.array2d(dtype=wp.spatial_vectorf),
+    env_mask: wp.array(dtype=wp.bool),
+    body_mask: wp.array(dtype=wp.bool),
+    body_com_velocity_w: wp.array2d(dtype=wp.spatial_vectorf),
+    body_acc_w: wp.array2d(dtype=wp.spatial_vectorf),
+):
+    """Mask-scatter body COM velocities into the cache and zero the body accelerations."""
+    env_id, body_id = wp.tid()
+    if env_mask[env_id] and body_mask[body_id]:
+        body_com_velocity_w[env_id, body_id] = data[env_id, body_id]
+        body_acc_w[env_id, body_id] = wp.spatial_vectorf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+
+@wp.kernel
+def set_body_link_velocity_to_sim_mask(
+    data: wp.array2d(dtype=wp.spatial_vectorf),
+    body_com_pose_b: wp.array2d(dtype=wp.transformf),
+    body_link_pose_w: wp.array2d(dtype=wp.transformf),
+    env_mask: wp.array(dtype=wp.bool),
+    body_mask: wp.array(dtype=wp.bool),
+    body_link_velocity_w: wp.array2d(dtype=wp.spatial_vectorf),
+    body_com_velocity_w: wp.array2d(dtype=wp.spatial_vectorf),
+    body_acc_w: wp.array2d(dtype=wp.spatial_vectorf),
+):
+    """Mask-scatter body link velocities into the cache, derive the COM velocities and zero the accelerations."""
+    env_id, body_id = wp.tid()
+    if env_mask[env_id] and body_mask[body_id]:
+        body_link_velocity_w[env_id, body_id] = data[env_id, body_id]
+        body_com_velocity_w[env_id, body_id] = get_link_velocity_in_com_frame_func(
+            data[env_id, body_id], body_link_pose_w[env_id, body_id], body_com_pose_b[env_id, body_id]
+        )
+        body_acc_w[env_id, body_id] = wp.spatial_vectorf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+
+@wp.kernel
+def reshape_data_to_view_mask(
+    data: wp.array2d(dtype=Any),
+    env_mask: wp.array(dtype=wp.bool),
+    body_mask: wp.array(dtype=wp.bool),
+    view_data: wp.array(dtype=Any),
+    view_mask: wp.array(dtype=wp.bool),
+):
+    """Mask variant of ``RigidObjectCollection.reshape_data_to_view_2d``: copy the selected (env, body) entries of the
+    instance-major ``data`` to their body-major view rows ``view_id = body_id * num_envs + env_id``, and mark those rows
+    in ``view_mask``; the other rows are unmarked."""
+    env_id, body_id = wp.tid()
+    view_id = body_id * data.shape[0] + env_id
+    selected = env_mask[env_id] and body_mask[body_id]
+    view_mask[view_id] = selected
+    if selected:
+        view_data[view_id] = data[env_id, body_id]
+
+
 """
 Articulation-only kernels (used by isaaclab_ov.assets.articulation).
 """
