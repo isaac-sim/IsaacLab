@@ -13,6 +13,7 @@ from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.utils import configclass, replace
+from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
 
 from isaaclab_tasks.contrib.microduck.flat_env_cfg import MicroDuckSceneCfg, MicroDuckVelocityFlatEnvCfg
 
@@ -40,6 +41,7 @@ class MicroDuckMotionCommandCfg(MotionCommandCfg):
     input_velocity_point: Literal["link", "com"] = "link"
 
     asset_name: str = "robot"
+    motion_file: str = f"{ISAACLAB_NUCLEUS_DIR}/Motions/MicroDuck/v1/microduck_hiphop_shuffle.npz"
     resampling_time_range: tuple[float, float] = (1.0e9, 1.0e9)
     anchor_body_name: str = "trunk_base"
     body_names: list[str] = [

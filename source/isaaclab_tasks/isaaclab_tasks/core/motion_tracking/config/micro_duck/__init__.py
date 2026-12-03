@@ -10,7 +10,7 @@ import gymnasium as gym
 from . import agents
 
 gym.register(
-    id="Isaac-Motion-Tracking-MicroDuck-Feet-Head",
+    id="Isaac-Motion-Tracking-MicroDuck",
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     disable_env_checker=True,
     kwargs={

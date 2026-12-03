@@ -3,3 +3,4 @@
   modifying reference files or the shared motion loader.
 * Added a unified MicroDuck foot-and-head-tracking task with independent foot and head
   height-error limits, reusing the shared tracking observations and PPO configuration.
+* Added the default Shuffle reference, Command Builder entry, and MicroDuck motion-tracking guide.
