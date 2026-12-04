@@ -68,6 +68,7 @@ class CircularBuffer:
         self._need_reset: bool = True
         # Lazily allocated on the first ``append``.
         self._buffer: torch.Tensor = None  # type: ignore
+        self._frame_shape: torch.Size | None = None
 
         self._stack_dim_arg: int | None = stack_dim
         # Normalized position of K in internal storage; set on first append. None == legacy mode.
@@ -168,7 +169,7 @@ class CircularBuffer:
                 Shape is (batch_size, ...).
 
         Raises:
-            ValueError: If the input data has a different batch size than the buffer.
+            ValueError: If the input data has a different batch size or frame shape than the buffer.
             IndexError: On the first call, if the configured ``stack_dim`` is invalid for the
                 appended data's rank.
         """
@@ -180,6 +181,8 @@ class CircularBuffer:
 
         if self._buffer is None:
             self._allocate_buffer(data)
+        elif data.shape != self._frame_shape:
+            raise ValueError(f"Expected data shape {self._frame_shape}, received {data.shape}.")
 
         # Drop the oldest slot and write the newest at the last K slot.
         k_pos = 0 if self._stack_dim_internal is None else self._stack_dim_internal
@@ -211,6 +214,7 @@ class CircularBuffer:
         """Allocate the internal buffer and finalize the storage layout on first append."""
         if self._stack_dim_arg is None:
             self._buffer = torch.empty((self._max_len_int, *data.shape), dtype=data.dtype, device=self._device)
+            self._frame_shape = data.shape
             return
 
         ndim = data.ndim
@@ -228,6 +232,7 @@ class CircularBuffer:
             dtype=data.dtype,
             device=self._device,
         )
+        self._frame_shape = data.shape
 
     def __getitem__(self, key: torch.Tensor) -> torch.Tensor:
         """Retrieve the data from the circular buffer in last-in-first-out (LIFO) fashion.
