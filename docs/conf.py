@@ -208,7 +208,6 @@ intersphinx_mapping = {
     "gymnasium": ("https://gymnasium.farama.org/", None),
     # NOTE: pinned to /stable/ because /objects.inv at the root currently 404s
     "warp": ("https://nvidia.github.io/warp/stable/", None),
-    "omniverse": ("https://docs.omniverse.nvidia.com/dev-guide/latest", None),
 }
 
 # Usage: :ovrtx-docs:`Minimal mode <sensors/cameras/render_modes/minimal.rst>`
@@ -426,6 +425,8 @@ html_sidebars = {
 # Keep published links working after guide consolidation.
 isaaclab_doc_redirects = {
     "source/how-to/train_model_based": "source/experimental-features/model_based",
+    "source/how-to/kitless_xr": "source/how-to/ovxr_teleoperation",
+    "source/how-to/kitless_xr_source": "source/how-to/ovxr_teleoperation",
     "source/concepts/schema_fragments": "source/concepts/schema_cfgs",
     "source/migration/migrating_to_isaaclab_3-0": "source/isaaclab/migrating",
     "source/setup/ecosystem": "source/isaaclab/ecosystem",
@@ -580,9 +581,24 @@ isaaclab_doc_redirects.update(
 )
 
 _streaming_how_to = "source/how-to/visualizer_streaming_camera_view"
+_ovxr_how_to = "source/how-to/ovxr_teleoperation"
 
 # Sections of moved or consolidated pages and where they live now.
 isaaclab_doc_redirect_fragments = {
+    "source/how-to/kitless_xr": {
+        "kitless-xr": _ovxr_how_to,
+        "installation": f"{_ovxr_how_to}#install-ovxr",
+        "switching-a-kit-workflow-to-kitless": f"{_ovxr_how_to}#migrate-from-kit-xr",
+        "live-teleoperation": f"{_ovxr_how_to}#run-bimanual-teleoperation",
+        "mcap-replay": f"{_ovxr_how_to}#replay-an-mcap-capture",
+        "demonstration-recording": f"{_ovxr_how_to}#record-demonstrations",
+        "camera-panels-and-desktop-mirror": f"{_ovxr_how_to}#show-camera-panels-and-the-desktop-mirror",
+        "physics-and-rendering-on-separate-gpus": f"{_ovxr_how_to}#split-physics-and-rendering-across-gpus",
+    },
+    "source/how-to/kitless_xr_source": {
+        "": f"{_ovxr_how_to}#install-ovxr",
+        "installing-kitless-xr": f"{_ovxr_how_to}#install-ovxr",
+    },
     "source/concepts/schema_fragments": {
         "the-fragment-model": "source/concepts/schema_cfgs#add-backend-specific-settings",
         "targeting-expressions": "source/concepts/schema_cfgs#configure-an-existing-robot",

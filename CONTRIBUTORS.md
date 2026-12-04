@@ -60,6 +60,7 @@ Guidelines for modifications:
 * Amr Mousa
 * Andrei Aristarkhov
 * Andrej Orsula
+* Angus Forbes
 * Anke Zhao
 * Anthony Clark
 * Anton Bjørndahl Mortensen
@@ -141,6 +142,7 @@ Guidelines for modifications:
 * Johnson Sun
 * Juana Du
 * Kai Pei
+* Kaimeng Jiang
 * Kaixi Bao
 * Kourosh Darvish
 * Kousheek Chakraborty
@@ -215,6 +217,7 @@ Guidelines for modifications:
 * Sergey Grizan
 * Shafeef Omar
 * Shane Reetz
+* Shaofeng Qin
 * Shaoshu Su
 * Shaurya Dewan
 * Shreya Boyane

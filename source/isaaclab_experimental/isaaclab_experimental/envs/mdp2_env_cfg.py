@@ -89,6 +89,9 @@ class MDP2RLEnvCfg(MDP2EnvCfg):
     # Episodes to run from each reset, for evaluation: worlds stop starting episodes once the budget is spent, and
     # each finished episode is recorded, see MDP2RLEnv.episode_records. None for no budget.
     episode_budget: int | None = None
+    # Whether the budget records a row per time each repeating task is done, see MDP2RLEnv.episode_events. Needs a
+    # time limit; holds budget * time-limit steps * 12 bytes per repeating task.
+    record_episode_events: bool = False
     log_dir: str | None = None  # Set by the training scripts
     video_recorders: list = []  # Not supported yet; kept for the training scripts
 

@@ -574,7 +574,6 @@ class PhysicsCfg(PresetCfg):
             nconmax=512,
             impratio=10.0,
             cone="pyramidal",
-            update_data_interval=2,
             iterations=100,
             ls_iterations=15,
             use_mujoco_contacts=False,

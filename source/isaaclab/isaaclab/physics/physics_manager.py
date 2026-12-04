@@ -44,13 +44,14 @@ class PhysicsEvent(Enum):
     """Physics model is being constructed.
     Fired during scene building, before simulation can run. Use this to register
     physics representations (rigid bodies, joints, constraints) with the solver.
-    Native handles need not be available yet; this event does not imply binding readiness.
+    Native handles need not be available yet; this event does not imply runtime readiness.
     """
 
     PHYSICS_READY = "physics_ready"
     """Physics is initialized and queryable.
     Fired after all physics data structures are created and the simulation is
-    ready to step. Assets can now read initial state (positions, velocities).
+    ready to step. Native handles and state buffers are available to callbacks, which
+    initialize consumers in callback priority order.
     """
 
     STOP = "stop"
@@ -149,18 +150,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
 
     backend_name: ClassVar[str]
     """Backend implementation key used by asset and sensor factories."""
-
-    binding_init_event: Enum = PhysicsEvent.PHYSICS_READY
-    """Lifecycle event on which assets and contact sensors acquire native physics bindings.
-
-    Backends may select an earlier event, dispatched after native handles are valid and before
-    public readiness. The manager dispatches the selected event on non-soft resets; consumers use
-    it to register initialization callbacks without depending on backend-specific event names.
-    When early binding is unnecessary, backends may combine this phase with
-    :attr:`PhysicsEvent.PHYSICS_READY` in callback priority order.
-    Construction callbacks on :attr:`PhysicsEvent.MODEL_INIT` need not run on every reset,
-    so they cannot replace this binding-readiness contract for late-created consumers.
-    """
 
     def __init__(self, cfg: PhysicsCfg):
         """Store the physics configuration this manager runs.
@@ -292,12 +281,21 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         )
 
     @staticmethod
-    def _relocate_articulation_root(
+    def relocate_articulation_root(
         articulation_prim: Any,
         companion_schema: str,
         companion_namespace: str,
     ) -> Any:
-        """Move root-bearing schemas and authored properties to the root link's parent."""
+        """Move root-bearing schemas and authored properties to the root link's parent.
+
+        Args:
+            articulation_prim: The root link whose articulation schemas must move.
+            companion_schema: The backend's articulation-root schema.
+            companion_namespace: The attribute namespace owned by that schema.
+
+        Returns:
+            The parent prim carrying the relocated root schemas and properties.
+        """
         # Keep pxr local: this module is imported while environment configs load (via the manager
         # classes), and config loading must not pull USD/omni modules before the simulation app
         # starts.
@@ -320,19 +318,19 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             companion_namespace_override = articulation_root_companion_namespace(schema_name)
             if schema_name == companion_schema:
                 properties = list(articulation_prim.GetAuthoredPropertiesInNamespace(companion_namespace))
-            elif companion_namespace_override is not None:
-                # a backend-registered schema, possibly an unregistered token the registry cannot
-                # describe, so take the namespace the backend declared for it
-                properties = list(articulation_prim.GetAuthoredPropertiesInNamespace(companion_namespace_override))
-            elif schema_name == root_schema or (
-                definition is not None and root_schema in definition.GetAppliedAPISchemas()
+            elif definition is not None and (
+                schema_name == root_schema
+                or root_schema in definition.GetAppliedAPISchemas()
+                or companion_namespace_override is not None
             ):
+                # Schema ownership is narrower than a shared namespace such as `newton`.
                 properties = []
-                if definition is not None:
-                    for property_name in definition.GetPropertyNames():
-                        prop = articulation_prim.GetProperty(property_name)
-                        if prop and prop.IsAuthored():
-                            properties.append(prop)
+                for property_name in definition.GetPropertyNames():
+                    prop = articulation_prim.GetProperty(property_name)
+                    if prop and prop.IsAuthored():
+                        properties.append(prop)
+            elif companion_namespace_override is not None:
+                properties = list(articulation_prim.GetAuthoredPropertiesInNamespace(companion_namespace_override))
             else:
                 continue
             schemas_to_move.append((schema_name, properties))
@@ -343,7 +341,17 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             for prop in properties:
                 if not prop.FlattenTo(new_root):
                     raise RuntimeError(f"Failed to move '{prop.GetPath()}' to '{new_root.GetPath()}'.")
-        for schema_name, _ in schemas_to_move:
+        for schema_name, properties in schemas_to_move:
+            for prop in properties:
+                articulation_prim.RemoveProperty(prop.GetName())
+                # Removing a local spec cannot erase an opinion supplied by a reference.
+                if prop.IsAuthored():
+                    if isinstance(prop, Usd.Attribute):
+                        prop.Block()
+                        if prop.GetConnections():
+                            prop.SetConnections([])
+                    else:
+                        prop.SetTargets([])
             if not articulation_prim.RemoveAppliedSchema(schema_name):
                 raise RuntimeError(f"Failed to remove '{schema_name}' from '{articulation_prim.GetPath()}'.")
         if articulation_prim.HasAPI(UsdPhysics.ArticulationRootAPI) or not new_root.HasAPI(
@@ -353,6 +361,14 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
                 f"Failed to relocate articulation root '{articulation_prim.GetPath()}' to '{new_root.GetPath()}'."
             )
         return new_root
+
+    def _register_physics_consumer(self, consumer: Any) -> None:
+        """Allow a backend to prepare an asset or physics sensor before public readiness.
+
+        Consumers retain their normal readiness subscriptions. Backends that need early
+        native binding acquisition can initialize them directly during runtime construction.
+        The default leaves initialization to the normal callback priority order.
+        """
 
     def register_callback(
         self,
@@ -417,16 +433,7 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             event: The event to dispatch.
             payload: Optional data to pass to callbacks.
         """
-        self._dispatch_events((event,), payload)
-
-    def _dispatch_events(self, events: tuple[Enum, ...], payload: Any = None) -> None:
-        """Dispatch subscribers to the selected events together in callback priority order.
-
-        Args:
-            events: Lifecycle phases whose subscribers should run in one ordered pass.
-            payload: Optional data to pass to callbacks.
-        """
-        matching = [(cid, cb, order) for cid, (ev, cb, order, name, sub) in self._callbacks.items() if ev in events]
+        matching = [(cid, cb, order) for cid, (ev, cb, order, name, sub) in self._callbacks.items() if ev == event]
         matching.sort(key=lambda x: x[2])
 
         for _, callback, _ in matching:

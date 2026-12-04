@@ -47,6 +47,7 @@ from isaaclab_newton.renderers.newton_warp_renderer import NewtonWarpRenderer
 from isaaclab_newton.test.fixtures.mock_newton import backend_stub
 from newton import ModelFlags
 from newton.actuators import DrivePID
+from newton.sensors import SensorContact
 from newton.solvers import SolverImplicitMPM, SolverKamino, SolverMuJoCo, SolverVBD
 
 from isaaclab.managers import (
@@ -652,16 +653,13 @@ def test_collision_cfg_is_rejected_when_the_solver_does_not_use_the_collision_pi
 @pytest.mark.parametrize(
     "substep_consumer", [None, "contact_f", "body_qdd"], ids=["sensor_only", "contact_f", "body_qdd"]
 )
-def test_late_contact_sensor_registration_allocates_observables_and_invalidates_capture(monkeypatch, substep_consumer):
+def test_late_contact_sensor_registration_allocates_observables_and_invalidates_capture(substep_consumer):
     """A new sensor must be included in the next captured step without reallocating existing contacts."""
-    allocated, requests = [], []
+    allocated = []
     contacts = SimpleNamespace(rigid_contact_max=2)
-
-    class RecordingSensor:
-        solver_observable_kinds = frozenset({"contact_f"})
-
-        def __init__(self, model, **kwargs):
-            requests.append(kwargs["request_contact_attributes"])
+    builder = newton.ModelBuilder()
+    for label in ("foot", "hand"):
+        builder.add_shape_sphere(builder.add_body(label=label), radius=0.1)
 
     def allocate(kinds, *, contacts):
         allocated.append((kinds, contacts))
@@ -673,18 +671,15 @@ def test_late_contact_sensor_registration_allocates_observables_and_invalidates_
         existing.body_qdd = wp.zeros(1, dtype=wp.spatial_vector, device="cpu")
     backend = backend_stub(
         cfg=NewtonCfg(solver_cfg=MJWarpSolverCfg()),
-        model=object(),
+        model=builder.finalize(device="cpu"),
         solver=solver,
         contacts=contacts,
         solver_observables=existing,
         graphs={"simulate": object()},
     )
-    monkeypatch.setattr(newton_backend, "SensorContact", RecordingSensor)
-
     backend.add_contact_sensor(body_names_expr="foot")
 
-    assert requests == [False]
-    expected_kinds = RecordingSensor.solver_observable_kinds | (existing.kinds if existing is not None else set())
+    expected_kinds = SensorContact.solver_observable_kinds | (existing.kinds if existing is not None else set())
     assert allocated == ([] if substep_consumer == "contact_f" else [(expected_kinds, contacts)])
     assert backend.contact_observables is not None
     assert backend.solver_observables is existing
@@ -1170,8 +1165,9 @@ def test_queries_share_one_bvh_refit_per_publication(monkeypatch, cloth, device)
 
     monkeypatch.setattr(renderer, "_launch_render", read)
     render_data = SimpleNamespace(graph=None)
-    renderer.render(render_data)
-    renderer.render(render_data)
+    renderer._camera_render_data = {"/Render/Camera": render_data}
+    renderer.render("/Render/Camera")
+    renderer.render("/Render/Camera")
     assert render_data.graph is None
     assert len(refits) == 1
     transforms.transforms = wp.array(
@@ -1180,13 +1176,13 @@ def test_queries_share_one_bvh_refit_per_publication(monkeypatch, cloth, device)
     points.points.assign(np.tile(np.asarray([7.0, 8.0, 9.0], dtype=np.float32), (3, 1)))
     publication.transforms_timestamp += 1
     publication.geometry_timestamp += 1
-    renderer.render(render_data)
+    renderer.render("/Render/Camera")
     assert len(refits) == 2
     np.testing.assert_array_equal(observed[-1][0, :3], [4.0, 5.0, 6.0])
     for expected, attribute in enumerate(("geometry_timestamp", "transforms_timestamp"), start=3):
         setattr(publication, attribute, getattr(publication, attribute) + 1)
-        renderer.render(render_data)
-        renderer.render(render_data)
+        renderer.render("/Render/Camera")
+        renderer.render("/Render/Camera")
         assert len(refits) == expected
     backend.close()
 

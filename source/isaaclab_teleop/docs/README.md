@@ -21,7 +21,7 @@ XR anchor synchronization, retargeting pipelines, and action-tensor generation.
   parameters when `retargeters_to_tune` is provided.
 - **XR camera feedback** -- selected scene cameras can be shown through Kit Scene UI using a
   feed-owned CUDA view of their existing RTX render product, with camera-buffer fallback.
-  The optional [OVXR path](kitless_xr.md) shows them as OpenXR quad layers; its desktop mirror
+  The [OVXR path](../../../docs/source/how-to/ovxr_teleoperation.rst) shows them as OpenXR quad layers; its desktop mirror
   shows eye images without those layers.
 
 ## Architecture
@@ -105,15 +105,17 @@ def my_pipeline_builder():
 The existing teleop scripts automatically detect `isaac_teleop` in the environment config:
 
 ```bash
-uv run python scripts/environments/teleoperation/teleop_se3_agent.py \
-    --task My-Isaac-Capture-Env-v0 --xr
+uv run --extra ovxr isaaclab teleop run \
+    --task My-Isaac-Capture-Env-v0 --ovxr
 ```
 
-For kitless teleoperation, installation, MCAP replay, camera panels and the
-optional desktop mirror, see [Kitless XR teleoperation](kitless_xr.md).
+Kit XR (`--xr` with Isaac Sim) is deprecated.
+
+For OVXR teleoperation, installation, MCAP replay, camera panels and the
+optional desktop mirror, see the [OVXR teleoperation guide](../../../docs/source/how-to/ovxr_teleoperation.rst).
 
 See [XR Camera Feedback](../../../docs/source/features/isaac_teleop.rst#xr-camera-feedback) for
-reference tasks, camera selection, layout, placement, renderer, disable, and kitless behavior.
+reference tasks, camera selection, layout, placement, renderer, disable, and OVXR behavior.
 
 ### 4. Programmatic Usage
 
@@ -188,7 +190,7 @@ fixed-base G1 use this policy.
 MCAP records DeviceIO tracker/control input, not historical simulation scenes.
 Environment/control reset does not rewind MCAP input. `record_demos.py --ovxr` records HDF5
 demonstrations through OVXR, and `replay_demos.py` replays them on the kitless
-backend selected with `--physics`; see the [kitless XR guide](kitless_xr.md).
+backend selected with `physics=`; see the [OVXR teleoperation guide](../../../docs/source/how-to/ovxr_teleoperation.rst).
 PiP and mirror consume latest completed images rather than a history of simulation
 scenes; they are not lossless recorders or rolling-shutter playback.
 
@@ -200,22 +202,8 @@ scenes; they are not lossless recorders or rolling-shutter playback.
 
 ## Run with Docker
 
-Teleoperation with Isaac Lab runs in a **single container**. Build the image yourself and run a single container. **Do not use Docker Compose** for this workflow (no multi-container setup). Everything runs inside one container with Isaac Lab.
-
-Inside the container: install Isaac Capture once (`uv pip install 'isaacteleop[retargeters,cloudxr]~=1.0.0' --extra-index-url https://pypi.nvidia.com`), then start the CloudXR runtime with `--accept-eula` so there is no interactive EULA prompt, and run your teleop script. Example:
-
-```bash
-uv run python -m isaacteleop.cloudxr --accept-eula &
-source ~/.cloudxr/run/cloudxr.env
-uv run python scripts/tools/record_demos.py --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs --num_demos 5 --dataset_file ./datasets/dataset.hdf5 --xr --visualizer kit
-```
-
-In the Isaac Sim UI, set the AR panel to **System OpenXR Runtime** and click **Start XR**. For the full flow and options, see the [CloudXR teleoperation how-to](https://isaac-sim.github.io/IsaacLab/main/source/how-to/cloudxr_teleoperation.html) and [Isaac Capture Quick Start](https://nvidia.github.io/IsaacCapture/main/getting_started/quick_start.html).
-
-For a fully headless experience, omit `--visualizer kit` when running Docker, and the XR teleop session will
-run automatically.
-
-For OVXR, use the separate [kitless XR installation and runtime guide](kitless_xr.md).
+Docker instructions for the deprecated Kit XR workflow are in the
+[CloudXR and XR device setup guide](https://isaac-sim.github.io/IsaacLab/main/source/how-to/cloudxr_teleoperation.html).
 
 ## Dependencies
 

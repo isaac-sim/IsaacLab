@@ -385,17 +385,16 @@ free_thresh: {free_thresh}
             OccupancyMap: The buffered (aka: dilated / padded) occupancy map.
         """
 
-        buffer_distance_pixels = int(buffer_distance_pixels)
-
-        radius = buffer_distance_pixels
-        diameter = radius * 2
+        radius = int(buffer_distance_pixels)
+        # Use an odd kernel size so the disk is centered on the kernel anchor and grows every side equally.
+        # A radius of zero gives a 1x1 kernel (no growth) rather than an empty kernel, which cv2 replaces with 3x3.
+        diameter = 2 * radius + 1
         kernel = np.zeros((diameter, diameter), np.uint8)
         cv2.circle(kernel, (radius, radius), radius, 255, -1)
         occupied = self.occupied_mask().astype(np.uint8) * 255
         occupied_dilated = cv2.dilate(occupied, kernel, iterations=1)
         occupied_mask = occupied_dilated == 255
-        free_mask = self.freespace_mask()
-        free_mask[occupied_mask] = False
+        free_mask = self.freespace_mask() & ~occupied_mask
 
         return OccupancyMap.from_masks(
             freespace_mask=free_mask, occupied_mask=occupied_mask, resolution=self.resolution, origin=self.origin
@@ -458,12 +457,16 @@ free_thresh: {free_thresh}
         Returns:
             np.ndarray: The Nx2 numpy array of pixel coordinates.
         """
-        bot_left_world = self.bottom_left_pixel_world_coords()
-        u = (points[:, 0] - bot_left_world[0]) / self.width_meters()
-        v = 1.0 - (points[:, 1] - bot_left_world[1]) / self.height_meters()
-        x_px = u * self.width_pixels()
-        y_px = v * self.height_pixels()
-        return np.concatenate([x_px[:, None], y_px[:, None]], axis=-1)
+        return _omap_world_to_px(
+            points, self.origin, self.width_meters(), self.height_meters(), self.width_pixels(), self.height_pixels()
+        )
+
+    def world_to_pixel_indices(self, points: np.ndarray) -> np.ndarray:
+        """Return integer (x, y) cells for Nx2 world points, flooring toward the containing cell.
+
+        Indices are not clipped: points outside the map remain outside its bounds.
+        """
+        return np.floor(self.world_to_pixel_numpy(points)).astype(np.intp)
 
     def check_world_point_in_bounds(self, point: Point2d) -> bool:
         """Check if a world coordinate is inside the bounds of the occupancy map.
@@ -476,11 +479,7 @@ free_thresh: {free_thresh}
                 the occupancy map.  False otherwise.
         """
 
-        pixel = self.world_to_pixel_numpy(np.array([[point.x, point.y]]))
-        x_px = int(pixel[0, 0])
-        y_px = int(pixel[0, 1])
-
-        return self.check_pixel_in_bounds(x_px, y_px)
+        return self.check_pixel_in_bounds(*self.world_to_pixel_indices(np.array([[point.x, point.y]]))[0])
 
     def check_world_point_in_freespace(self, point: Point2d) -> bool:
         """Check if a world coordinate is inside the freespace region of the occupancy map
@@ -492,13 +491,10 @@ free_thresh: {free_thresh}
             bool: True if the world coordinate is inside the freespace region of the occupancy map.
                 False otherwise.
         """
-        if not self.check_world_point_in_bounds(point):
+        x_px, y_px = self.world_to_pixel_indices(np.array([[point.x, point.y]]))[0]
+        if not self.check_pixel_in_bounds(x_px, y_px):
             return False
-        pixel = self.world_to_pixel_numpy(np.array([[point.x, point.y]]))
-        x_px = int(pixel[0, 0])
-        y_px = int(pixel[0, 1])
-        freespace = self.freespace_mask()
-        return bool(freespace[y_px, x_px])
+        return bool(self.data[y_px, x_px] == OccupancyMapDataValue.FREESPACE)
 
     def check_pixel_in_bounds(self, x_px: int, y_px: int) -> bool:
         """Check if a pixel coordinate is inside the bounds of the occupancy map.
