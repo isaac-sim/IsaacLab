@@ -36,8 +36,11 @@ import weakref
 from builtins import ExceptionGroup
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar
+
+from packaging.version import Version
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +131,12 @@ if TYPE_CHECKING:
     from isaaclab_ov.stage import OvstageBackend
 
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
+
+try:
+    OVRTX_VERSION = Version(version("ovrtx"))
+except PackageNotFoundError:
+    # Documentation mocks the native runtime without installing its distribution.
+    OVRTX_VERSION = None
 
 _FAILED_FRAME_TEXT = "failed to produce a frame"
 _FAILED_FRAME_NOTE = (
@@ -951,7 +960,7 @@ class OVRTXRenderer(BaseRenderer):
         return render_data
 
     @contextlib.contextmanager
-    def _map_lidar_point_cloud(self, point_cloud, device: Device) -> Iterator[Any]:
+    def _map_lidar_point_cloud(self, point_cloud: RenderVarOutput, device: Device) -> Iterator[Any]:
         """Map a lidar point cloud for reads and release it after the consumer returns.
 
         CUDA maps wait for rendering on the consuming Warp stream, or on the host on Linux unless
@@ -1032,34 +1041,58 @@ class OVRTXRenderer(BaseRenderer):
     def _publish_lidar_output(
         self, render_data: OVRTXLidarRenderData, products: RenderProductSetOutputs, lidar_data: LidarData
     ) -> None:
-        """Split one lidar product's point cloud into ``lidar_data``.
+        """Copy the newest complete lidar scan into ``lidar_data``.
 
-        A missing frame or point-cloud variable raises. If the CUDA map is unavailable,
-        retry on the CPU and propagate any fallback readback error.
+        A step can return several frames when the render steps across multiple lidar frame boundaries.
+        When the product has no frames, the previous returns in ``lidar_data`` stay in place.
+
+        OVRTX 1.0 and newer do not return incomplete lidar scans, so the newest frame is copied directly and a
+        map failure propagates. Pre-1.0 ovrtx can return one incomplete scan, so the first failure to get
+        PointCloud AOV render data among the two newest frames is skipped and the older frame is tried. Any other
+        map failure is raised immediately. A second unpublished-AOV failure is also raised: the older frame is
+        the one expected to be complete, and swallowing it would hide a real publish error. When the only
+        candidate frame is incomplete, the previous returns in ``lidar_data`` stay in place.
         """
-        if render_data.render_product_path not in products or not products[render_data.render_product_path].frames:
-            raise RuntimeError(f"OVRTX returned no frame for lidar product {render_data.render_product_path!r}.")
-
+        # The frame array does not promise an order.
         frames = products[render_data.render_product_path].frames
-        frame = frames[-1]
-        point_cloud = frame.render_vars.get(render_data.point_cloud_path)
-        if point_cloud is None:
-            raise RuntimeError(
-                f"OVRTX lidar frame has no point cloud at {render_data.point_cloud_path!r}. "
-                f"Available render vars: {list(frame.render_vars)}."
-            )
 
-        try:
-            self._copy_mapped_lidar_point_cloud(point_cloud, lidar_data, Device.CUDA)
-        except Exception as exc:
-            message = str(exc).lower()
-            if not ("failed to map" in message or "unpublish" in message or "point cloud was empty" in message):
-                raise
+        # ovrtx 1.0 and above will not return incomplete lidar scans.
+        if OVRTX_VERSION and OVRTX_VERSION.major >= 1:
+            if frames:
+                frame = max(frames, key=lambda frame: frame.end_time)
+                self._copy_mapped_lidar_point_cloud(
+                    frame.render_vars[render_data.point_cloud_path], lidar_data, Device.CUDA
+                )
 
-            logger.info("Retrying OvRTX lidar point-cloud readback on the CPU: %s", exc)
-            self._copy_mapped_lidar_point_cloud(point_cloud, lidar_data, Device.CPU)
+            return
 
-    def _copy_mapped_lidar_point_cloud(self, point_cloud, lidar_data: LidarData, device: Device) -> None:
+        # Pre-1.0 needs the two newest frames to allow one incomplete scan, so sort once. Pre-1.0 ovrtx can pair
+        # the in-progress frame with the previous complete frame, so the first unpublished PointCloud AOV skips
+        # to the older frame. A second one is a failure of the frame that should have been complete, and must
+        # propagate. Other map failures are not this incomplete-scan case and propagate immediately.
+        frames = sorted(frames, key=lambda frame: frame.end_time, reverse=True)
+        frames = frames[:2]
+
+        for i in range(len(frames)):
+            try:
+                self._copy_mapped_lidar_point_cloud(
+                    frames[i].render_vars[render_data.point_cloud_path], lidar_data, Device.CUDA
+                )
+
+                # A complete lidar scan was produced in this step. Break the loop.
+                break
+            except Exception as exc:
+                # Pre-1.0 reports an incomplete-scan error with this prefix. Any other map error still propagates.
+                # Example: "Failed to map output: ovrtx_map_render_var_output: Failed to get render data for AOV
+                #          'PointCloud' (render_product='...', render_var='...')"
+                if i != 0 or not str(exc).startswith(
+                    "Failed to map output: ovrtx_map_render_var_output: Failed to get render data for AOV"
+                ):
+                    raise
+
+    def _copy_mapped_lidar_point_cloud(
+        self, point_cloud: RenderVarOutput, lidar_data: LidarData, device: Device
+    ) -> None:
         """Map one point cloud and copy it into the lidar buffers.
 
         A CUDA map that produces no coordinates raises so the caller can fall back to the CPU map.
