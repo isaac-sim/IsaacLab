@@ -1002,28 +1002,6 @@ class OVRTXRenderer(BaseRenderer):
         finally:
             mapping.unmap(stream=stream)
 
-    def render_lidar(self, render_data: OVRTXLidarRenderData, lidar_data: LidarData, dt: float = 0.0) -> None:
-        """Publish the latest scan of one lidar, after stepping the engine if simulated time advanced since its step.
-
-        The engine has one clock, so each timed step scans every lidar on it and renders every camera product. A
-        camera or another lidar may have stepped the engine first; this lidar's scan then waits in its render data.
-        ``dt`` is the remaining simulated interval supplied by the render context. Zero only copies the cached scan.
-        """
-        if not self._initialized_scene:
-            raise RuntimeError("Scene not initialized. Call initialize() first.")
-
-        lidars = self._lidars
-        if self.backend is None or self.backend.renderer is None:
-            raise RuntimeError(f"Cannot capture {render_data.render_product_path!r}: OvRTX renderer is unavailable.")
-        if render_data not in lidars:
-            raise RuntimeError(f"OvRTX lidar product {render_data.render_product_path!r} is not registered.")
-
-        if dt != 0.0:
-            self._render_with_retry((), dt)
-        wp.copy(lidar_data.points.warp, render_data.scan.points.warp)
-        wp.copy(lidar_data.intensity.warp, render_data.scan.intensity.warp)
-        wp.copy(lidar_data.valid.warp, render_data.scan.valid.warp)
-
     def _publish_lidar_output(
         self, render_data: OVRTXLidarRenderData, products: RenderProductSetOutputs, lidar_data: LidarData
     ) -> None:
@@ -1265,9 +1243,18 @@ class OVRTXRenderer(BaseRenderer):
     def read_output(
         self,
         render_data: str,
-        camera_data: CameraData | None = None,
+        camera_data: CameraData | LidarData | None = None,
     ) -> None:
-        """Publish the pixels of the render products of this sensor, and copy matching metadata when requested."""
+        """Publish the pixels of the render products of this sensor, and copy matching metadata when requested.
+
+        A lidar path publishes the scan that the last timed step kept for it.
+        """
+        lidar = next((data for data in self._lidars if data.render_product_path == render_data), None)
+        if lidar is not None:
+            wp.copy(camera_data.points.warp, lidar.scan.points.warp)
+            wp.copy(camera_data.intensity.warp, lidar.scan.intensity.warp)
+            wp.copy(camera_data.valid.warp, lidar.scan.valid.warp)
+            return
         data = get_camera_capture_data(self._camera_render_data, render_data)
         if self.cfg.async_rendering and not self._use_ovstage and data.ready is None:
             return
@@ -1935,17 +1922,20 @@ class OVRTXRenderer(BaseRenderer):
         self.meshes[name].update(*args, **kwargs)
 
     def render_batch(self, render_data: Sequence[str], dt: float = 0.0) -> None:
-        """Render all requested camera products in one native submission.
+        """Render all requested camera and lidar products in one native submission.
 
         Every registered render product is submitted, not just the requested ones: OVRTX
         batches products within a step, and naming only a subset makes each product that
         re-enters the set on a later step far more expensive. Only ``render_data`` is read
         back, so products left out of the request keep their previous outputs.
 
+        The engine has one clock, so a step that advances it scans every lidar and keeps each scan until
+        :meth:`read_output` publishes it. A request with only lidars at the current engine time does not step.
+
         If the first frame fails, the renderer can move a camera sensor to smaller render products and render again.
 
         Args:
-            render_data: Cameras whose poses and output buffers have been prepared. An empty
+            render_data: Cameras whose poses and output buffers have been prepared, and lidars. An empty
                 sequence performs no work.
             dt: Simulated seconds to advance once for this shared engine.
 
@@ -1958,7 +1948,10 @@ class OVRTXRenderer(BaseRenderer):
             return
         if not self._initialized_scene:
             raise RuntimeError("Scene not initialized. Call initialize() first.")
-        cameras = [get_camera_capture_data(self._camera_render_data, path) for path in render_data]
+        lidars = {data.render_product_path for data in self._lidars}.intersection(render_data)
+        cameras = [
+            get_camera_capture_data(self._camera_render_data, path) for path in render_data if path not in lidars
+        ]
         failed = next((data for data in cameras if data.first_frame_error is not None), None)
         if failed is not None:
             raise RuntimeError(
@@ -1966,14 +1959,17 @@ class OVRTXRenderer(BaseRenderer):
                 " because its first frame failed and no smaller group of environments rendered."
                 " The error above gives the cause."
             ) from failed.first_frame_error
-        if self.backend.renderer is None or not self._camera_render_data:
+        if lidars and (self.backend is None or self.backend.renderer is None):
+            raise RuntimeError(f"Cannot capture {', '.join(sorted(lidars))}: OvRTX renderer is unavailable.")
+        if self.backend.renderer is None:
             return
-        self._render_with_retry(cameras, dt)
+        if cameras or dt != 0.0:
+            self._render_with_retry(cameras, dt)
 
     def _render_with_retry(self, render_data: Sequence[OVRTXCameraRenderData], dt: float) -> None:
         """Step the engine and read back ``render_data``, moving cameras whose first frame fails to smaller layouts.
 
-        A lidar read steps with no cameras requested, but the step still renders every camera product on the engine.
+        A request with only lidars reads back no camera, but the step still renders every camera product on the engine.
         """
         # TODO: Remove the split search once OVRTX renders a tiled image of any size.
         # After _MAX_SMALLER_LAYOUTS smaller layouts, the plan halves no sensor, so the loop ends.

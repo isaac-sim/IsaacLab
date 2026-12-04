@@ -527,21 +527,32 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     assert prepared == lidars
     for lidar, output in zip(lidars, outputs):
         owner = renderer.backend.lidars[lidar]
-        owner.render_lidar(lidar, output, dt=context.get_render_dt(owner))
+        owner.render(lidar.render_product_path, dt=context.get_render_dt(owner))
+        owner.read_output(lidar.render_product_path, output)
         assert (output.intensity.torch == 2).all()
     assert native.step_async.call_count == 1
 
     # A lidar read takes the next timed step; the camera read after it in the same physics step steps by zero.
     context.time = 3 * _PHYSICS_DT
-    other.render_lidar(lidars[1], outputs[1], dt=context.get_render_dt(other))
+    other.render(lidars[1].render_product_path, dt=context.get_render_dt(other))
+    other.read_output(lidars[1].render_product_path, outputs[1])
     _assert_stepped(native, products, _PHYSICS_DT)
     assert (outputs[1].intensity.torch == 3).all()
     renderer.render(path, dt=context.get_render_dt(renderer))
     _assert_stepped(native, products, 0.0)
-    renderer.render_lidar(lidars[0], outputs[0], dt=context.get_render_dt(renderer))
+    renderer.render(lidars[0].render_product_path, dt=context.get_render_dt(renderer))
+    renderer.read_output(lidars[0].render_product_path, outputs[0])
     assert (outputs[0].intensity.torch == 3).all()
     assert native.step_async.call_count == 3
     assert prepared == lidars * 2
+
+    # A camera and a lidar requested together share one timed step, and the lidar reads its scan from it.
+    context.time = 4 * _PHYSICS_DT
+    renderer.render_batch([lidars[0].render_product_path, path], dt=context.get_render_dt(renderer))
+    renderer.read_output(lidars[0].render_product_path, outputs[0])
+    _assert_stepped(native, products, _PHYSICS_DT)
+    assert (outputs[0].intensity.torch == 4).all()
+    assert native.step_async.call_count == 4
     # Cleanup drops the pose callback, so the engine no longer keeps the sensor alive.
     renderer.cleanup_lidar(lidars[0])
     assert lidars[0].prepare is None and lidars[0] not in renderer.backend.lidars
@@ -658,8 +669,6 @@ def test_lidar_output_readback(monkeypatch):
 def test_lidar_capture_fails_when_unavailable(monkeypatch, missing):
     from isaaclab_ov.renderers import OVRTXLidarCfg
 
-    from isaaclab.sensors import LidarData
-
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
     cfg = OVRTXLidarCfg(
         prim_path="/Lidar", update_period=0.1, azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
@@ -672,8 +681,9 @@ def test_lidar_capture_fails_when_unavailable(monkeypatch, missing):
     else:
         renderer.backend = None
 
-    with pytest.raises(RuntimeError, match=lidar.render_product_path):
-        renderer.render_lidar(lidar, LidarData(1, 1, "cpu"))
+    # A released lidar's path is unknown to the renderer, like a released camera's.
+    with pytest.raises(KeyError if missing == "product" else RuntimeError, match=lidar.render_product_path):
+        renderer.render(lidar.render_product_path)
 
 
 def test_ovrtx_render_batch_empty_sequence_does_not_require_initialized_backend():

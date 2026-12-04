@@ -436,6 +436,10 @@ batch implementation prepares the remaining due captures for submission.
 instance, renders each group, and reads its outputs. The context does not retain a pending-camera
 queue. Each camera retains its own update period and reset state.
 
+An OVRTX lidar joins the camera batch with its render product path. Every camera writes its pose
+before the context steps the renderer, so one step renders that renderer's cameras and scans the lidars.
+The sensors do not step the renderer themselves.
+
 With lazy sensor updates, reading a camera's ``data`` refreshes only that camera's sensor buffers
 and capture timestamps. It does not refresh peer camera sensors sharing the renderer.
 

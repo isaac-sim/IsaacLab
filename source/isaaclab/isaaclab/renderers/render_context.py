@@ -356,16 +356,19 @@ class RenderContext:
 
     def render_into_cameras(
         self,
-        requests: Sequence[tuple[BaseRenderer, str, CameraData]],
+        requests: Sequence[tuple[BaseRenderer, str, Any]],
         physics_step_count: int,
     ) -> None:
-        """Render prepared cameras in batches grouped by renderer instance.
+        """Render prepared sensors in batches grouped by renderer instance.
 
-        Camera poses must be updated before this call. Requests are used only for this
-        submission; the context does not retain cameras or manage sensor timing.
+        Sensors capture through this method instead of stepping a renderer themselves. It publishes the
+        scene state, submits each renderer's requests with the simulated time its engine has not rendered
+        yet, and then reads every output. Sensor poses must be updated before this call. Requests are used
+        only for this submission; the context does not retain sensors or manage sensor timing.
 
         Args:
-            requests: Tuples of renderer, capture data path, and output camera data.
+            requests: Tuples of renderer, capture data path, and output sensor data. A path is a camera's,
+                or another sensor's that the renderer captures, such as a lidar's.
                 An empty sequence performs no work.
             physics_step_count: Current physics step for shared scene synchronization.
         """
