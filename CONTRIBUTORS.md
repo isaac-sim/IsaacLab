@@ -144,6 +144,7 @@ Guidelines for modifications:
 * Kai Pei
 * Kaimeng Jiang
 * Kaixi Bao
+* Katy Gu
 * Kourosh Darvish
 * Kousheek Chakraborty
 * Kris Wilson
@@ -183,6 +184,7 @@ Guidelines for modifications:
 * Nuralem Abizov
 * Ori Gadot
 * Oyindamola Omotuyi
+* Zihan Xu
 * Özhan Özen
 * Patrick Yin
 * Patrick-SCH03
