@@ -69,7 +69,7 @@ class BaseRenderer(ABC):
 
         Temporal renderers expose the same value for every renderer sharing an engine. Advance it by
         the supplied ``dt`` only after submission is accepted, before waiting for or reading results.
-        Initialize it to the render context's time when the engine is created.
+        Initialize it to the simulated time when the engine is created.
         """
         return None
 
