@@ -131,10 +131,10 @@ class UsdReplicateContext(ReplicateContext):
         order = [next(ordered_envs) if name in env_names else name for name in order]
         order.extend(ordered_envs)
         with disabled_fabric_change_notifies(self._sim.stage), Sdf.ChangeBlock():
+            # Declare the plan's environment order before copying; USD accepts not-yet-authored child names.
+            Sdf.CreatePrimInLayer(layer, parent_path).nameChildrenOrder = order
             for source, template in sorted(copies, key=lambda copy: copy[1].count("/")):
                 usd_replicate(self._sim.stage, (source,), (template,), np.concatenate(copies[source, template]))
-            # Simulation views list environments in stage order, which follows authoring order, not index.
-            Sdf.CreatePrimInLayer(layer, parent_path).nameChildrenOrder = order
             if plan.positions is not None:
                 # Environment frames come from the plan, not copies of an undeclared USD subtree.
                 for env_id, position in zip(env_ids, plan.positions, strict=True):
