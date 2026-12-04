@@ -99,8 +99,8 @@ def convert_to_torch(
     defaulting to :func:`torch.get_default_dtype`. They follow PyTorch's construction rules,
     including rejecting integer values that overflow the requested dtype.
 
-    If ``device`` is None, then the function deduces the current device of the data. For numpy arrays,
-    and Python sequences this defaults to "cpu", for torch tensors it is "cpu" or "cuda", and for warp arrays it is "cuda".
+    If ``device`` is None, NumPy arrays, Python sequences and scalars use CPU. Torch tensors and Warp arrays
+    retain their existing device.
 
     Note:
         Since PyTorch does not support unsigned integer types, unsigned integer arrays are converted to
