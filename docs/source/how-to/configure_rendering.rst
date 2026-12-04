@@ -103,8 +103,8 @@ training that only needs simplified color, select a ``simple_shading_*`` preset 
 .. code-block:: bash
 
    uv run isaaclab train --rl_library rsl_rl \
-      --task Isaac-Cartpole-Camera \
-      physics=newton_mjwarp renderer=ovrtx \
+      --task Isaac-Cartpole-Camera --visualizer=none \
+      physics=newton_mjwarp renderer=ovrtx_minimal \
       presets=simple_shading_diffuse_mdl
 
 In RTX Minimal mode, :class:`~isaaclab_ov.renderers.OVRTXRendererCfg.enable_shadows` controls
@@ -116,6 +116,59 @@ OVRTX outputs always cast shadows, so this option does not affect regular ``rgb`
    from isaaclab_ov.renderers import OVRTXRendererCfg
 
    renderer_cfg = OVRTXRendererCfg(enable_shadows=True)
+
+Minimal-only startup
+~~~~~~~~~~~~~~~~~~~~
+
+For a workload that only needs Minimal rendering, explicitly set
+:attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.minimal_only` to ``True``. This enables Minimal
+and disables PT/RT2 before native graphics initialization, avoiding their unused pipelines and
+texture buffers. The default, ``False``, leaves native startup settings unchanged.
+
+Startup availability and per-camera render mode are separate. Select Minimal for each camera
+with ``apply_render_mode()`` or a ``simple_shading_*`` output; setting ``minimal_only=True``
+does not change a camera's selected mode or shading level:
+
+.. code-block:: python
+
+   from isaaclab.sensors import CameraCfg
+   from isaaclab_ov.renderers import OVRTXRendererCfg, RtxMinimalShadingMode, RtxRenderMode
+
+   camera_cfg = CameraCfg(
+       prim_path="/World/Camera",
+       width=64,
+       height=64,
+       data_types=["rgb"],
+       renderer_cfg=OVRTXRendererCfg(minimal_only=True),
+   )
+   OVRTXRendererCfg.apply_render_mode(camera_cfg, RtxRenderMode.MINIMAL)
+   OVRTXRendererCfg.apply_minimal_shading_mode(camera_cfg, RtxMinimalShadingMode.FULL_MDL)
+
+For tasks using the shared renderer presets, ``renderer=ovrtx_minimal`` selects
+``OVRTXRendererCfg(minimal_only=True)`` for their cameras. Combine it with a simple-shading
+preset or explicit Minimal camera settings:
+
+.. code-block:: bash
+
+   uv run isaaclab train --rl_library rsl_rl \
+      --task Isaac-Cartpole-Camera --visualizer=none \
+      physics=newton_mjwarp renderer=ovrtx_minimal presets=simple_shading_diffuse_mdl
+
+The existing ``renderer=ovrtx`` preset keeps its startup behavior. To opt in for just a
+specific camera configuration, set ``env.scene.tiled_camera.renderer_cfg.minimal_only=true``
+after selecting ``renderer=ovrtx``; substitute that task's camera field name.
+
+All active Isaac Lab OVRTX renderers, including viewers, must use the same ``minimal_only``
+value because native graphics resources are shared across OVRTX instances in the process.
+A Minimal-only backend rejects an RT2 camera, including one added later in the same simulation,
+instead of silently rendering it in Minimal. Keep ``minimal_only=False`` for mixed workloads
+or applications that intend to add RT2 cameras later.
+
+To change startup availability, close every simulation using OVRTX, then create the next
+simulation with the desired ``minimal_only`` value and camera modes. Isaac Lab reuses retained
+graphics resources when the option is unchanged; when it changes, Isaac Lab releases its
+keep-alive retention and initializes graphics again. Applications owning native OVRTX instances
+outside Isaac Lab must release those instances and their retention before changing modes.
 
 Customize Isaac RTX
 -------------------

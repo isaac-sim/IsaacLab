@@ -227,7 +227,7 @@ def _parse_args() -> argparse.Namespace:
     return args
 
 
-def _make_renderer_cfg(renderer: str, *, enable_shadows: bool = True) -> Any:
+def _make_renderer_cfg(renderer: str, *, capture_group: str = "standard", enable_shadows: bool = True) -> Any:
     """Create the selected renderer configuration."""
     if renderer == "newton":
         from isaaclab_newton.renderers import NewtonWarpRendererCfg
@@ -236,7 +236,8 @@ def _make_renderer_cfg(renderer: str, *, enable_shadows: bool = True) -> Any:
     if renderer == "ovrtx":
         from isaaclab_ov.renderers import OVRTXRendererCfg
 
-        return OVRTXRendererCfg()
+        # Each capture group runs in its own process with one camera and no viewer.
+        return OVRTXRendererCfg(minimal_only=capture_group in _SIMPLE_SHADING_MODES)
     if renderer == "isaac_rtx":
         from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg, IsaacRtxRendererGlobalSettingsCfg
 
@@ -331,7 +332,9 @@ def _capture(args: argparse.Namespace) -> None:
                 height=args.height,
                 data_types=list(data_types),
                 spawn=None,
-                renderer_cfg=_make_renderer_cfg(args.renderer_backend, enable_shadows=args.newton_shadows),
+                renderer_cfg=_make_renderer_cfg(
+                    args.renderer_backend, capture_group=args.capture_group, enable_shadows=args.newton_shadows
+                ),
             )
         ),
         sim.reset,

@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Tests for OVPhysX camera-task preset resolution."""
+"""Tests for OVPhysX and OVRTX camera-task preset resolution."""
 
 import sys
 
@@ -45,6 +45,7 @@ def test_ovphysx_camera_preset_resolves_kitless(task_name: str, presets: str):
 
     assert isinstance(env_cfg.sim.physics, OvPhysxCfg)
     assert isinstance(camera_cfg.renderer_cfg, OVRTXRendererCfg)
+    assert camera_cfg.renderer_cfg.minimal_only is False
 
     if task_name != "Isaac-Reorient-Cube-Shadow-Camera-Direct":
         robot_asset_cfg = env_cfg.events.robot_physics_material.params["asset_cfg"]
@@ -55,3 +56,23 @@ def test_ovphysx_camera_preset_resolves_kitless(task_name: str, presets: str):
         assert object_asset_cfg.body_names == ".*"
         assert env_cfg.events.variable_gravity is not None
         assert env_cfg.curriculum.gravity_adr is not None
+
+
+@pytest.mark.kitless
+@pytest.mark.parametrize(
+    "task, presets, camera_name, size",
+    [
+        ("Isaac-Lift-KukaAllegro-Camera", "cube,single_camera,simple_shading_full_mdl64", "base_camera", 64),
+        ("IsaacContrib-Reorient-Cube-Shadow-Camera-Benchmark-Direct", "simple_shading_full_mdl", "tiled_camera", 120),
+    ],
+)
+def test_minimal_renderer_preset_opts_camera_benchmarks_in(task, presets, camera_name, size):
+    """The explicit renderer selector reaches both benchmark camera layouts without selecting their outputs."""
+    env_cfg, _ = resolve_task_config(
+        task, None, overrides=["physics=newton_mjwarp", "renderer=ovrtx_minimal", f"presets={presets}"]
+    )
+    camera = getattr(env_cfg.scene, camera_name)
+    assert isinstance(camera.renderer_cfg, OVRTXRendererCfg)
+    assert camera.renderer_cfg.minimal_only is True
+    assert camera.data_types == ["simple_shading_full_mdl"]
+    assert (camera.width, camera.height) == (size, size)

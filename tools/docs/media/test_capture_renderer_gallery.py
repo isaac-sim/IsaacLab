@@ -46,6 +46,17 @@ def test_gallery_capture_defaults_to_published_scene():
     )
 
 
+@pytest.mark.parametrize(
+    ("capture_group", "minimal_only"),
+    [("standard", False), ("simple_shading_full_mdl", True)],
+)
+def test_ovrtx_gallery_restricts_startup_only_for_isolated_minimal_captures(capture_group, minimal_only):
+    """The RT2/AOV gallery keeps all modes; a separate simple-shading capture can omit PT/RT2."""
+    cfg = capture_renderer_gallery._make_renderer_cfg("ovrtx", capture_group=capture_group)
+
+    assert cfg.minimal_only is minimal_only
+
+
 def test_gallery_capture_writes_camera_channels(tmp_path, monkeypatch):
     """Exercise the capture entry point and image conversion without starting a renderer."""
     import isaaclab.sim as sim_utils

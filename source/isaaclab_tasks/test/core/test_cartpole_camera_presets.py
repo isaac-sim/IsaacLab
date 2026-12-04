@@ -45,8 +45,10 @@ def test_newton_renderer_rejects_simple_shading(cfg_cls):
             "simple_shading_constant_diffuse",
         ),
         (CartpoleDirectCameraEnvCfg, "ovrtx", "simple_shading_diffuse_mdl"),
+        (CartpoleDirectCameraEnvCfg, "ovrtx_minimal", "simple_shading_constant_diffuse"),
         (CartpoleManagerCameraEnvCfg, "isaacsim_rtx", "simple_shading_full_mdl"),
         (CartpoleManagerCameraEnvCfg, "ovrtx", "simple_shading_full_mdl"),
+        (CartpoleManagerCameraEnvCfg, "ovrtx_minimal", "simple_shading_full_mdl"),
     ],
 )
 def test_rtx_renderers_accept_simple_shading(cfg_cls, renderer_preset, data_type):
@@ -54,6 +56,9 @@ def test_rtx_renderers_accept_simple_shading(cfg_cls, renderer_preset, data_type
     cfg = resolve_presets(cfg_cls(), {renderer_preset, data_type})
     validate(cfg)
     assert cfg.scene.tiled_camera.data_types == [data_type]
+    if renderer_preset.startswith("ovrtx"):
+        # Camera shading shortcuts alone must remain usable alongside RT2 cameras.
+        assert cfg.scene.tiled_camera.renderer_cfg.minimal_only is (renderer_preset == "ovrtx_minimal")
 
 
 @pytest.mark.parametrize("cfg_cls", _ENV_CFG_CLASSES)

@@ -247,26 +247,29 @@ documentation for the renderer-level settings and limitations.
 
    .. tab-item:: OVRTX Minimal
 
+      These headless examples enable Minimal-only native startup to avoid unused PT/RT2
+      resources. For mixed-mode cameras or viewers, keep ``renderer=ovrtx`` instead.
+
       **Constant diffuse**
 
       .. code-block:: bash
 
-         uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Camera \
-            physics=newton_mjwarp renderer=ovrtx presets=simple_shading_constant_diffuse
+         uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Camera --visualizer=none \
+            physics=newton_mjwarp renderer=ovrtx_minimal presets=simple_shading_constant_diffuse
 
       **Textured diffuse**
 
       .. code-block:: bash
 
-         uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Camera \
-            physics=newton_mjwarp renderer=ovrtx presets=simple_shading_diffuse_mdl
+         uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Camera --visualizer=none \
+            physics=newton_mjwarp renderer=ovrtx_minimal presets=simple_shading_diffuse_mdl
 
       **Diffuse, glossy, and emissive material evaluation**
 
       .. code-block:: bash
 
-         uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Camera \
-            physics=newton_mjwarp renderer=ovrtx presets=simple_shading_full_mdl
+         uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Camera --visualizer=none \
+            physics=newton_mjwarp renderer=ovrtx_minimal presets=simple_shading_full_mdl
 
    .. tab-item:: Isaac RTX Minimal
 

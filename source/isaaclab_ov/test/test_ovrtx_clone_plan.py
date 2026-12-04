@@ -96,7 +96,7 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
         clone_positions=None,
         render_products=set(),
         unrendered={},
-        cfg=SimpleNamespace(read_gpu_transforms=False),
+        cfg=SimpleNamespace(read_gpu_transforms=False, minimal_only=False),
     )
     renderer.scene = renderer.backend
     renderer.backend.renderer = SimpleNamespace(
