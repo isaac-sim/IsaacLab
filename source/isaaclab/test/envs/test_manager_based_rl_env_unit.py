@@ -326,9 +326,9 @@ def test_close_retains_borrowed_resources_until_action_terms_release_them():
         "observation_manager",
         "event_manager",
         "recorder_manager",
-        "scene",
     ):
         setattr(env, name, object())
+    env.scene = SimpleNamespace(close=lambda: events.append("scene"))
     with pytest.raises(RuntimeError, match="renderer lease"):
         env.close()
     assert events == ["actions"]
@@ -338,7 +338,7 @@ def test_close_retains_borrowed_resources_until_action_terms_release_them():
     state.fail = False
     env.close()
     env.close()
-    assert events == ["actions", "actions", "stop", "clear"]
+    assert events == ["actions", "actions", "stop", "scene", "clear"]
     assert env.action_space is None
 
 
