@@ -746,6 +746,7 @@ def test_camera_captures_with_legacy_renderer_handle(setup_sim_camera):
 
     sim, cfg, dt = setup_sim_camera
     cfg.renderer_cfg.class_type = LegacyRenderer
+    cfg.offset = CameraCfg.OffsetCfg(pos=POSITION, rot=QUAT_ROS)
     camera = Camera(cfg)
     with pytest.warns(FutureWarning) as warnings:
         sim.reset()
