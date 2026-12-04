@@ -534,9 +534,14 @@ def _omap_world_to_px(
     return np.stack([x_px, y_px], axis=-1)
 
 
-def _num_cells(extent_meters: np.ndarray, resolution: float) -> np.ndarray:
-    """Return the whole-cell counts covering the given extents; the tolerance absorbs floating-point round-off."""
-    return np.ceil(np.asarray(extent_meters) / resolution - 1e-6).astype(int)
+def _num_cells(extent_meters: np.ndarray | list[float], resolution: float) -> np.ndarray:
+    """Return the whole-cell counts covering the given extents.
+
+    Counts within floating-point round-off of a whole number snap to it; any larger fraction rounds up.
+    """
+    cells = np.asarray(extent_meters, dtype=float) / resolution
+    nearest = np.round(cells)
+    return np.where(np.isclose(cells, nearest, rtol=1e-9, atol=1e-9), nearest, np.ceil(cells)).astype(int)
 
 
 def merge_occupancy_maps(
@@ -565,26 +570,33 @@ def merge_occupancy_maps(
         raise ValueError(f"Unsupported merge method: {method}")
 
     for src_omap in src_omaps:
-        omap_corners_in_world_coords = np.array(
-            [src_omap.top_left_pixel_world_coords(), src_omap.bottom_right_pixel_world_coords()]
-        )
-
-        omap_corners_in_dst_image_coords = (
-            _omap_world_to_px(
-                omap_corners_in_world_coords,
-                dst_origin,
-                dst_width_meters,
-                dst_height_meters,
-                dst_width_pixels,
-                dst_height_pixels,
+        omap_top_left_in_dst_image_coords = _omap_world_to_px(
+            np.array([src_omap.top_left_pixel_world_coords()]),
+            dst_origin,
+            dst_width_meters,
+            dst_height_meters,
+            dst_width_pixels,
+            dst_height_pixels,
+        )[0]
+        # Snap the placement to the nearest cell once and size the patch from the source extent, so a half-cell
+        # offset cannot collapse the patch to zero width.
+        omap_dst_x, omap_dst_y = (int(v) for v in np.floor(omap_top_left_in_dst_image_coords + 0.5))
+        omap_dst_width, omap_dst_height = (
+            int(n)
+            for n in np.maximum(
+                _num_cells(
+                    [src_omap.width_pixels() * src_omap.resolution, src_omap.height_pixels() * src_omap.resolution],
+                    dst_resolution,
+                ),
+                1,
             )
-            .round()
-            .astype(np.int64)
-            .flatten()
         )
-
-        omap_dst_width = omap_corners_in_dst_image_coords[2] - omap_corners_in_dst_image_coords[0]
-        omap_dst_height = omap_corners_in_dst_image_coords[3] - omap_corners_in_dst_image_coords[1]
+        omap_corners_in_dst_image_coords = (
+            omap_dst_x,
+            omap_dst_y,
+            omap_dst_x + omap_dst_width,
+            omap_dst_y + omap_dst_height,
+        )
 
         omap_occupied_image = PIL.Image.fromarray(255 * src_omap.occupied_mask().astype(np.uint8)).resize(
             (omap_dst_width, omap_dst_height)

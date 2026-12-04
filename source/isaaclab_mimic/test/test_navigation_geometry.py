@@ -13,6 +13,7 @@ from isaaclab_mimic.locomanipulation_sdg.occupancy_map_utils import (
     OccupancyMap,
     OccupancyMapDataValue,
     Point2d,
+    _num_cells,
     make_rotate_transform,
     make_translate_transform,
     merge_occupancy_maps,
@@ -63,14 +64,14 @@ def test_path_distance_matches_point(length, query, expected_point, expected_dis
 
 
 @pytest.mark.parametrize("quarter_turns", [0, 1, 2, 3])
-def test_occupancy_map_transform_keeps_cells(quarter_turns):
+def test_occupancy_map_transform_keeps_cells(quarter_turns: int) -> None:
     occupied = np.random.default_rng(0).random((6, 9)) < 0.4
     omap = OccupancyMap.from_masks(~occupied, occupied, 0.05, (0.2, -0.1, 0.0))
     transform = make_translate_transform(0.35, -1.2) @ make_rotate_transform(quarter_turns * np.pi / 2)
     np.testing.assert_array_equal(omap.transformed(transform).occupied_mask(), np.rot90(occupied, quarter_turns))
 
 
-def test_occupancy_map_merge_keeps_cells():
+def test_occupancy_map_merge_keeps_cells() -> None:
     occupied = np.random.default_rng(0).random((6, 9)) < 0.4
     first = OccupancyMap.from_masks(~occupied, occupied, 0.05, (0.2, -0.1, 0.0))
     # shifted three cells right and two cells down
@@ -79,3 +80,22 @@ def test_occupancy_map_merge_keeps_cells():
     expected[:6, :9] |= occupied
     expected[2:, 3:] |= occupied
     np.testing.assert_array_equal(merge_occupancy_maps([first, second]).occupied_mask(), expected)
+
+
+def test_occupancy_map_merge_half_cell_offset() -> None:
+    occupied = np.ones((1, 1), dtype=bool)
+    first = OccupancyMap.from_masks(~occupied, occupied, 1.0, (0.0, 0.0, 0.0))
+    second = OccupancyMap.from_masks(~occupied, occupied, 1.0, (1.5, 0.0, 0.0))
+    merged = merge_occupancy_maps([first, second])
+    assert merged.width_pixels() == 3
+    # each source keeps its single cell; the half-cell offset snaps to the nearest cell
+    assert merged.occupied_mask().sum() == 2
+    assert merged.occupied_mask()[0, 0]
+
+
+@pytest.mark.parametrize(
+    ("extent", "resolution", "expected"),
+    [(0.15, 0.05, 3), (0.3 * 3, 0.1, 9), (2.0 + 1e-12, 1.0, 2), (2.0000005, 1.0, 3), (2.4, 1.0, 3)],
+)
+def test_num_cells_only_absorbs_round_off(extent: float, resolution: float, expected: int) -> None:
+    assert int(_num_cells([extent], resolution)[0]) == expected
