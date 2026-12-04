@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import sys
 import types
+from builtins import ExceptionGroup
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
@@ -109,9 +110,7 @@ def test_create_render_data_uses_unique_sdf_safe_render_product_name(monkeypatch
 
     # Capture the ``name=`` kwarg passed to Replicator; the returned HydraTexture
     # and annotator registry only need to exist so create_render_data can finish.
-    rp = MagicMock()
-    rp.path = "/Render/rp_test"
-    create_tiled = MagicMock(return_value=rp)
+    create_tiled = MagicMock(side_effect=lambda *, name, **kwargs: SimpleNamespace(path=f"/Render/{name}"))
     annotator = MagicMock()
     registry = MagicMock()
     registry.get_annotator.return_value = annotator
@@ -134,24 +133,27 @@ def test_create_render_data_uses_unique_sdf_safe_render_product_name(monkeypatch
         ),
     )
     renderer = rtx_renderer.IsaacRtxRenderer.__new__(rtx_renderer.IsaacRtxRenderer)
+    renderer._camera_render_data = {}
     renderer.cfg = IsaacRtxRendererCfg()
 
     # Create many products with the same spec: names must still all differ (the
     # sequential simple_shading_* / multi-camera collision case this fix targets).
     num_names = 256
-    names: list[str] = []
+    paths: list[str] = []
     with (
         patch.object(rtx_renderer, "get_settings_manager", return_value=settings),
         patch.object(stage_utils, "get_current_stage", return_value=stage),
         patch.object(rtx_renderer.Usd, "EditContext", return_value=nullcontext()),
     ):
         for _ in range(num_names):
-            renderer.create_render_data(spec)
-            names.append(create_tiled.call_args.kwargs["name"])
+            paths.append(renderer.create_render_data(spec))
 
     # Every call must mint a distinct name — a reused default was the original bug.
-    assert len(set(names)) == num_names
-    for name in names:
+    assert len(set(paths)) == num_names
+    assert set(paths) == renderer._camera_render_data.keys()
+    for path, request in zip(paths, create_tiled.call_args_list, strict=True):
+        name = request.kwargs["name"]
+        assert path == f"/Render/{name}"
         # Contract: ``rp_`` + uuid4().hex so the token is a valid USD identifier
         # (no hyphens) and cannot collide with path-derived names.
         assert name.startswith("rp_")
@@ -162,6 +164,32 @@ def test_create_render_data_uses_unique_sdf_safe_render_product_name(monkeypatch
         # Replicator builds a USD prim from this name; reject illegal identifiers.
         assert Sdf.Path.IsValidIdentifier(name)
         assert Sdf.Path.IsValidPathString(f"/Render/{name}")
+
+
+def test_close_releases_other_products_and_retries_failed_cleanup(monkeypatch):
+    """A failed detach or destroy leaves only that capture registered for another close."""
+    _install_omni_stubs(monkeypatch)
+    from isaaclab_isaacsim.renderers.isaac_rtx_renderer import IsaacRtxRenderData, IsaacRtxRenderer
+
+    renderer = IsaacRtxRenderer.__new__(IsaacRtxRenderer)
+    renderer._camera_render_data = {}
+    products = [MagicMock(path=f"/Render/Camera_{i}") for i in range(3)]
+    annotators = [MagicMock() for _ in products]
+    for product, annotator in zip(products, annotators, strict=True):
+        renderer._camera_render_data[product.path] = IsaacRtxRenderData({"rgba": annotator}, product)
+    failures = [RuntimeError("detach failed"), RuntimeError("destroy failed")]
+    annotators[0].detach.side_effect = [failures[0], None]
+    products[1].destroy.side_effect = [failures[1], None]
+
+    with pytest.raises(ExceptionGroup) as raised:
+        renderer.close()
+    assert raised.value.exceptions == tuple(failures)
+    products[2].destroy.assert_called_once()
+
+    renderer.close()
+    renderer.close()
+    assert [p.destroy.call_count for p in products] == [1, 2, 1]
+    assert [a.detach.call_count for a in annotators] == [2, 1, 1]
 
 
 @pytest.mark.parametrize(
@@ -265,6 +293,7 @@ def test_simple_shading_configures_its_render_product(
         ),
     )
     renderer = rtx_renderer.IsaacRtxRenderer.__new__(rtx_renderer.IsaacRtxRenderer)
+    renderer._camera_render_data = {}
     renderer.cfg = IsaacRtxRendererCfg()
     spec.cfg.render_settings = {"omni:rtx:quality": ("Int", 0)}
     IsaacRtxRendererCfg.apply_render_mode(spec.cfg, configured_mode)
@@ -342,6 +371,7 @@ def test_depth_only_camera_color_render_setting(monkeypatch, has_gui, expected_d
         cfg=SimpleNamespace(data_types=["depth"], isp_cfg=None, render_settings={}),
     )
     renderer = rtx_renderer.IsaacRtxRenderer.__new__(rtx_renderer.IsaacRtxRenderer)
+    renderer._camera_render_data = {}
     renderer.cfg = IsaacRtxRendererCfg()
 
     with (
@@ -493,10 +523,11 @@ def test_render_treats_empty_annotator_frame_as_not_ready(monkeypatch, data_type
         patch.object(rtx_renderer, "ensure_isaac_rtx_render_update") as update,
         patch.object(rtx_renderer.wp, "launch") as launch,
     ):
+        renderer._camera_render_data = {"/Render/Camera": render_data}
         if batched:
-            renderer.render_batch([render_data])
+            renderer.render_batch(["/Render/Camera"])
         else:
-            renderer.render(render_data)
+            renderer.render("/Render/Camera")
 
     update.assert_called_once_with()
     output_buffer.zero_.assert_called_once_with()
@@ -529,7 +560,8 @@ def test_render_keeps_leading_channels_of_padded_annotator_tiles(monkeypatch, da
     renderer.cfg = IsaacRtxRendererCfg()
 
     with patch.object(rtx_renderer, "ensure_isaac_rtx_render_update"):
-        renderer.render(render_data)
+        renderer._camera_render_data = {"/Render/Camera": render_data}
+        renderer.render("/Render/Camera")
 
     expected = np.stack(
         [
@@ -582,7 +614,8 @@ def test_render_batch_updates_once_before_extracting_ready_cameras(monkeypatch, 
             expected_outputs.append((output_buffer, frame[np.newaxis]))
 
     with patch.object(rtx_renderer, "ensure_isaac_rtx_render_update", operations.update):
-        renderer.render_batch(render_data_list)
+        renderer._camera_render_data = {f"/Render/Camera_{i}": data for i, data in enumerate(render_data_list)}
+        renderer.render_batch(list(renderer._camera_render_data))
 
     assert operations.mock_calls == expected_calls
     for output_buffer, expected in expected_outputs:
@@ -605,12 +638,14 @@ def test_isaac_rtx_read_output_clears_stale_metadata_and_keeps_seeded_keys(monke
     # Frame 1: the segmentation annotator emits metadata, so its info lands in camera_data.info.
     id_to_labels = {"2": {"class": "cartpole"}}
     render_data = SimpleNamespace(renderer_info={"semantic_segmentation": {"idToLabels": id_to_labels}})
-    renderer.read_output(render_data, camera_data)
+    renderer._camera_render_data = {"/Render/Camera": render_data}
+    renderer.read_output("/Render/Camera", camera_data)
     assert camera_data.info["semantic_segmentation"] == {"idToLabels": id_to_labels}
 
     # Frame 2: the annotator emits no info (``renderer_info`` value is None or the key is gone).
     render_data = SimpleNamespace(renderer_info={"semantic_segmentation": None})
-    renderer.read_output(render_data, camera_data)
+    renderer._camera_render_data = {"/Render/Camera": render_data}
+    renderer.read_output("/Render/Camera", camera_data)
 
     # The stale idToLabels must be cleared, and the seeded keys (rgb, semantic_segmentation) must remain.
     assert camera_data.info == {"rgb": None, "semantic_segmentation": None}
