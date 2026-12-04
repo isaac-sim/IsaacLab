@@ -259,12 +259,13 @@ def _probe_fd_targets() -> list[str]:
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Linux /proc and flock probe")
 def test_zz_lock_race_probe(tmp_path):
-    """TEMP (NVBug 7146725, do not merge): EAGAIN rate of the relock after close, per spawn path, for 40 s."""
+    """TEMP (NVBug 7146725, do not merge): EAGAIN rate of the relock after close, with and without waiting for the
+    child's exec through end of file on a close-on-exec pipe, for 40 s."""
     import fcntl
     import warnings
 
     code = "import time; time.sleep(60)"
-    arms = ("posix_spawn", "fork_exec", "plain-posix_spawn")
+    arms = ("posix_spawn", "pipe-eof", "plain-posix_spawn", "plain-pipe-eof")
     stats = {arm: {"n": 0, "eagain": 0, "fails": [], "spawn_us_max": 0, "close_us_max": 0} for arm in arms}
     deadline = time.monotonic() + float(os.environ.get("LOCK_PROBE_SECONDS", "40"))
     i = 0
@@ -272,21 +273,25 @@ def test_zz_lock_race_probe(tmp_path):
         arm = arms[i % len(arms)]
         i += 1
         path = os.path.realpath(str(tmp_path / f"p{i}.hdf5"))
-        if arm == "plain-posix_spawn":
+        plain = arm.startswith("plain")
+        if plain:
             fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC)
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         else:
             handler = HDF5DatasetFileHandler()
             handler.create(path, "probe")
         fd_targets = _probe_fd_targets() if i <= len(arms) else None
-        subprocess._USE_POSIX_SPAWN = arm != "fork_exec"
         t_spawn = time.perf_counter_ns()
-        try:
+        if arm.endswith("pipe-eof"):
+            read_end, write_end = os.pipe()
             child = subprocess.Popen([sys.executable, "-c", code], close_fds=False)
-        finally:
-            subprocess._USE_POSIX_SPAWN = True
+            os.close(write_end)
+            os.read(read_end, 1)
+            os.close(read_end)
+        else:
+            child = subprocess.Popen([sys.executable, "-c", code], close_fds=False)
         t_close = time.perf_counter_ns()
-        if arm == "plain-posix_spawn":
+        if plain:
             os.close(fd)
         else:
             handler.close()
