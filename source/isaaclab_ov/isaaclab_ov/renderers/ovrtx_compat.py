@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import functools
 import importlib.metadata
 import logging
 
@@ -16,8 +15,7 @@ from packaging.version import InvalidVersion, Version
 logger = logging.getLogger(__name__)
 
 
-@functools.cache
-def detect_ovrtx_version() -> Version | None:
+def _detect_ovrtx_version() -> Version | None:
     """Return the installed ``ovrtx`` version from package metadata.
 
     Returns:
@@ -26,6 +24,7 @@ def detect_ovrtx_version() -> Version | None:
     try:
         raw = importlib.metadata.version("ovrtx")
     except importlib.metadata.PackageNotFoundError:
+        # Documentation and kitless environments without ovrtx do not install its distribution.
         return None
     try:
         return Version(raw)
@@ -34,8 +33,12 @@ def detect_ovrtx_version() -> Version | None:
         return None
 
 
-# TODO: Remove once pyproject.toml pins ovrtx >= 0.8.0.
+# Internal pre-1.0 builds report 0.8.0.dev versions; ovrtx 0.8 will not be published externally.
+# TODO: Remove once pyproject.toml pins ovrtx >= 1.0.0.
+OVRTX_VERSION: Version | None = _detect_ovrtx_version()
+"""Installed ``ovrtx`` version, or ``None`` when absent or unparsable."""
+
+
 def uses_ovrtx_08() -> bool:
-    """Return whether the installed ``ovrtx`` runtime uses the 0.8 lidar schema and layout."""
-    ovrtx_version = detect_ovrtx_version()
-    return ovrtx_version is not None and ovrtx_version.release[:2] >= (0, 8)
+    """Return whether :data:`OVRTX_VERSION` uses the post-0.7 lidar contract."""
+    return OVRTX_VERSION is not None and OVRTX_VERSION.release[:2] >= (0, 8)

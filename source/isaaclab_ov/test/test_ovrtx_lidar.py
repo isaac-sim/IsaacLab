@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import contextlib
 import math
-from importlib.metadata import version as package_version
 from types import SimpleNamespace
 
 import numpy as np
@@ -17,8 +16,8 @@ import pytest
 import torch
 import warp as wp
 from isaaclab_ov.renderers import OVRTXLidarCfg
+from isaaclab_ov.renderers.ovrtx_compat import uses_ovrtx_08
 from isaaclab_ov.renderers.ovrtx_lidar_sensor import OVRTXLidar
-from packaging.version import Version
 
 from isaaclab.utils import validate
 from isaaclab.utils.warp import ProxyArray
@@ -138,7 +137,7 @@ def test_lidar_world_pose_composes_a_rotated_parent():
 
 @contextlib.contextmanager
 def _mock_ovrtx_version(monkeypatch, raw_version: str):
-    """Override the reported ``ovrtx`` package version and reset the compat cache."""
+    """Override the reported ``ovrtx`` package version for ``ovrtx_compat``."""
     from isaaclab_ov.renderers import ovrtx_compat
 
     real_version = ovrtx_compat.importlib.metadata.version
@@ -148,11 +147,8 @@ def _mock_ovrtx_version(monkeypatch, raw_version: str):
             "version",
             lambda name: raw_version if name == "ovrtx" else real_version(name),
         )
-        ovrtx_compat.detect_ovrtx_version.cache_clear()
-        try:
-            yield
-        finally:
-            ovrtx_compat.detect_ovrtx_version.cache_clear()
+        patch.setattr(ovrtx_compat, "OVRTX_VERSION", ovrtx_compat._detect_ovrtx_version())
+        yield
 
 
 @pytest.mark.kitless
@@ -403,7 +399,7 @@ def test_referenced_lidar_follows_authored_mount():
         pytest.param(
             (60.0, 1.0),
             marks=pytest.mark.skipif(
-                Version(package_version("ovrtx")).major < 1,
+                not uses_ovrtx_08(),
                 reason="A 60 Hz lidar scan ends 1 ns early and is not published.",
             ),
         ),
