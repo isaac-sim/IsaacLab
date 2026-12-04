@@ -14,7 +14,7 @@ from isaaclab.assets import Asset, AssetBase
 from isaaclab.sim.views import UsdFrameView
 
 from .occupancy_map_utils import OccupancyMap, intersect_occupancy_maps
-from .transform_utils import transform_mul
+from .transform_utils import transform_mul, yaw_from_quat
 
 
 class HasOccupancyMap:
@@ -66,9 +66,8 @@ class HasPose(HasPose2d):
     def get_pose_2d(self):
         """Get the 2D pose of the entity."""
         pose = self.get_pose()
-        axis_angle = math_utils.axis_angle_from_quat(pose[..., 3:])
-
-        yaw = axis_angle[..., 2:3]
+        # Use the euler yaw, not the z component of the rotation vector, which is wrong when roll or pitch is nonzero.
+        yaw = yaw_from_quat(pose[..., 3:]).unsqueeze(-1)
         xy = pose[..., :2]
 
         pose_2d = torch.cat([xy, yaw], dim=-1)

@@ -49,3 +49,14 @@ def transform_relative_pose(world_pose: torch.Tensor, src_frame_pose: torch.Tens
     src_frame_pose = src_frame_pose.to(device)
     pose = transform_mul(dst_frame_pose, transform_mul(transform_inv(src_frame_pose), world_pose))
     return pose
+
+
+def yaw_from_quat(quat: torch.Tensor) -> torch.Tensor:
+    """Extract the euler yaw (rotation about the world z axis) from quaternions in (x, y, z, w) order.
+
+    This is the heading of the body x axis projected onto the xy plane, i.e. the yaw of the extrinsic XYZ euler
+    decomposition. Unlike the z component of the rotation vector returned by
+    :func:`isaaclab.utils.math.axis_angle_from_quat`, it stays correct when the rotation also has roll or pitch.
+    """
+    q_x, q_y, q_z, q_w = quat[..., 0], quat[..., 1], quat[..., 2], quat[..., 3]
+    return torch.atan2(2.0 * (q_w * q_z + q_x * q_y), 1.0 - 2.0 * (q_y * q_y + q_z * q_z))
