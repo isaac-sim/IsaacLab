@@ -91,9 +91,16 @@ def test_convert_dataset_to_xyzw_updates_format_version(tmp_path):
         data = dataset.create_group("data")
         data.attrs["env_args"] = json.dumps({"env_name": "test_env_name"})
         episode = data.create_group("demo_0")
-        episode.create_dataset("root_pose", data=[[1.0, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0]])
+        pose = episode.create_dataset(
+            "root_pose", data=[[1, 2, 3, 1.0, 0, 0, 0]], compression="gzip", compression_opts=9, shuffle=True
+        )
+        pose.attrs["frame"] = "world"
+        episode["a_pose_alias"] = pose
 
     HDF5DatasetFileHandler.convert_dataset_to_xyzw(input_path, output_path)
+    with h5py.File(output_path) as dataset:
+        pose = dataset["data/demo_0/root_pose"]
+        assert pose.compression_opts == 9 and pose.shuffle and pose.attrs["frame"] == "world"
 
     dataset_file_handler = HDF5DatasetFileHandler()
     dataset_file_handler.open(output_path)

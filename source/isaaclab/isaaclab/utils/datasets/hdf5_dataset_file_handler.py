@@ -109,14 +109,11 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
     def add_env_args(self, env_args: dict):
         """Add environment arguments to the dataset."""
         self._raise_if_not_initialized()
-        stored_env_args = self._hdf5_data_group.attrs.get("env_args")
-        merged_env_args = json.loads(stored_env_args) if stored_env_args is not None else {}
-        merged_env_args.update(env_args)
-        self._hdf5_data_group.attrs["env_args"] = json.dumps(merged_env_args)
+        stored_env_args = json.loads(self._hdf5_data_group.attrs.get("env_args", "{}"))
+        self._hdf5_data_group.attrs["env_args"] = json.dumps(stored_env_args | env_args)
 
     def set_env_name(self, env_name: str):
         """Set the environment name."""
-        self._raise_if_not_initialized()
         self.add_env_args({"env_name": env_name})
 
     def get_env_name(self) -> str | None:
@@ -149,9 +146,7 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
             The format version number. Returns 0 for legacy datasets without version info.
         """
         self._raise_if_not_initialized()
-        if "format_version" in self._hdf5_file_stream.attrs:
-            return int(self._hdf5_file_stream.attrs["format_version"])
-        return 0  # Legacy format
+        return int(self._hdf5_file_stream.attrs.get("format_version", 0))
 
     def is_legacy_quaternion_format(self) -> bool:
         """Check if the dataset uses the legacy WXYZ quaternion format.
@@ -188,13 +183,12 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
         episode = EpisodeData()
         h5_episode_group = self._hdf5_data_group[episode_name]
 
-        def load_dataset_helper(group, path=""):
+        def load_dataset_helper(group):
             """Helper method to load dataset that contains recursive dict objects."""
             data = {}
             for key in group:
-                current_path = f"{path}/{key}" if path else key
                 if isinstance(group[key], h5py.Group):
-                    data[key] = load_dataset_helper(group[key], current_path)
+                    data[key] = load_dataset_helper(group[key])
                 else:
                     # Converting group[key] to numpy array greatly improves the performance
                     # when converting to torch tensor
@@ -239,6 +233,7 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
         episode_group_name = f"demo_{demo_id}"
         h5_episode_group = self._hdf5_data_group.create_group(episode_group_name)
         try:
+            compression = {"compression": "gzip", "compression_opts": 2} if dataset_compression else {}
             h5_episode_group.attrs["num_samples"] = len(episode.data.get("actions", ()))
 
             if episode.seed is not None:
@@ -253,10 +248,8 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
                     key_group = group.create_group(key)
                     for sub_key, sub_value in value.items():
                         create_dataset_helper(key_group, sub_key, sub_value)
-                elif dataset_compression:
-                    group.create_dataset(key, data=value.cpu().numpy(), compression="gzip", compression_opts=2)
                 else:
-                    group.create_dataset(key, data=value.cpu().numpy())
+                    group.create_dataset(key, data=value.cpu().numpy(), **compression)
 
             for key, value in episode.data.items():
                 create_dataset_helper(h5_episode_group, key, value)
@@ -313,29 +306,11 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
             base, ext = os.path.splitext(input_path)
             output_path = f"{base}_xyzw{ext}"
 
-        def convert_group_quaternions(src_group, dst_group):
-            """Recursively copy and convert quaternions in groups."""
-            # Copy attributes
-            for attr_name, attr_value in src_group.attrs.items():
-                dst_group.attrs[attr_name] = attr_value
-
-            # Process items
-            for key in src_group:
-                if isinstance(src_group[key], h5py.Group):
-                    # Recursively handle groups
-                    dst_subgroup = dst_group.create_group(key)
-                    convert_group_quaternions(src_group[key], dst_subgroup)
-                else:
-                    # Handle datasets
-                    data = np.array(src_group[key])
-
-                    # Convert root_pose quaternions
-                    if key == "root_pose" and data.shape[-1] == 7:
-                        data = convert_pose_quat_wxyz_to_xyzw(data)
-
-                    # Preserve compression settings if possible
-                    compression = src_group[key].compression
-                    dst_group.create_dataset(key, data=data, compression=compression)
+        def convert_root_pose(name, _link):
+            if name.rsplit("/", 1)[-1] == "root_pose":
+                dataset = src_file[name]
+                if isinstance(dataset, h5py.Dataset) and dataset.shape[-1] == 7:
+                    dst_file[name][...] = convert_pose_quat_wxyz_to_xyzw(dataset[...])
 
         with h5py.File(input_path, "r") as src_file:
             # Check if already converted
@@ -343,10 +318,11 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
                 raise ValueError(f"Dataset is already in XYZW format (version {src_file.attrs['format_version']})")
 
             with h5py.File(output_path, "w") as dst_file:
-                # Copy and convert all data
-                convert_group_quaternions(src_file, dst_file)
-
-                # Set the new format version after copying the source attributes.
+                # Native copies preserve dataset attributes, filters and layout; only poses need rewriting.
+                dst_file.attrs.update(src_file.attrs)
+                for name in src_file:
+                    src_file.copy(name, dst_file, name=name, expand_soft=True, expand_external=True)
+                dst_file.visititems_links(convert_root_pose)
                 dst_file.attrs["format_version"] = DATASET_FORMAT_VERSION
 
         return output_path
