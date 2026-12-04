@@ -17,11 +17,7 @@ import warp as wp
 from golden_image import camera_output_image, compare_to_golden, read_golden_range
 from isaaclab_newton.physics import reset_mpm_solver_state
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
-from isaaclab_ov.renderers import (
-    OVRTXRendererCfg,
-    RtxMinimalShadingMode,
-    RtxRenderMode,
-)
+from isaaclab_ov.renderers import OVRTXRendererCfg, RtxMinimalShadingMode, RtxRenderMode
 from newton import StateFlags
 from rendering_cases import RenderCase
 from rendering_runtime import build_rendering_scene

@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+1.0.0 (2026-12-04)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed OVXR camera panel registration to return a stable capture data path.
+  Pass it to pose updates and cleanup.
+
+
 0.12.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~~
 

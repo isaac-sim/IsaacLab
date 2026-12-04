@@ -262,13 +262,11 @@ def cli() -> None:
     args = parser.parse_args()
 
     if (
-        args.format is not None
-        or args.docs
-        or args.docs_multi
-        or args.docker is not None
-        or args.test is not None
+        args.format is not None or args.docs or args.docs_multi or args.docker is not None or args.test is not None
     ) and not (ISAACLAB_ROOT / "pyproject.toml").is_file():
-        parser.error("This command requires an Isaac Lab source checkout. Run it with uv run isaaclab from that checkout.")
+        parser.error(
+            "This command requires an Isaac Lab source checkout. Run it with uv run isaaclab from that checkout."
+        )
 
     if args.format is not None:
         command_format(args.format)

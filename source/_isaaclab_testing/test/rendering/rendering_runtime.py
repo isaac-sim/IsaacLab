@@ -87,7 +87,7 @@ def build_rendering_scene(
     scene_cfg.camera.background_color = background_color
     if physics_cfg is None:
         physics_cfg = {
-            "physx": PhysxCfg(enable_enhanced_determinism=True, enable_external_forces_every_iteration=True),
+            "physx": OvPhysxCfg(enable_enhanced_determinism=True, enable_external_forces_every_iteration=True),
             "ovphysx": OvPhysxCfg(enable_enhanced_determinism=True, enable_external_forces_every_iteration=True),
             "newton": NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1, debug_mode=False, use_cuda_graph=True),
         }[physics_backend]
