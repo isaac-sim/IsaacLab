@@ -106,8 +106,11 @@ jobs:
           }
           # The neural dynamics test needs the newton-neural extra and is skipped without it.
           uv sync --frozen --extra test --extra isaacsim --extra ov --extra newton-neural
+          # A job killed mid-sync can leave the kept environment broken: the sync fails, or it succeeds while an
+          # installed package has lost its files (seen with pytest), so also import the test stack.
+          if ($LASTEXITCODE -eq 0) { uv run --frozen --no-sync python -c "import pytest, torch, isaaclab" }
           if ($LASTEXITCODE -ne 0) {
-            # A job killed mid-sync can leave the kept environment broken, so rebuild it once.
+            # Rebuild it once.
             Remove-Item -Recurse -Force $env:UV_PROJECT_ENVIRONMENT -ErrorAction SilentlyContinue
             uv sync --frozen --extra test --extra isaacsim --extra ov --extra newton-neural
           }
