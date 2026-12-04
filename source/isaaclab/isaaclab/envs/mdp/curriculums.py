@@ -53,7 +53,8 @@ class modify_env_param(ManagerTermBase):
     This parameter can be any attribute of the environment, such as the physics material properties,
     observation ranges, or any other configurable parameter that can be accessed via a dotted path.
 
-    The term uses the ``address`` parameter to specify the target attribute as a dotted path string.
+    The term uses the ``address`` parameter to specify a dotted path through attributes, dictionaries and
+    sequence indices, including negative indices. Tuple elements are replaced on their owning container.
     For instance, "event_manager.cfg.object_physics_material.func.material_buckets" would
     refer to the attribute ``material_buckets`` in the event manager's event term "object_physics_material",
     which is a tensor of sampled physics material properties.
@@ -127,18 +128,11 @@ class modify_env_param(ManagerTermBase):
 
     def __init__(self, cfg: CurriculumTermCfg, env: ManagerBasedRLEnv):
         super().__init__(cfg, env)
-        if "address" not in cfg.params:
-            raise ValueError("The 'address' parameter must be specified in the curriculum term configuration.")
-        self._address: str = cfg.params["address"]
-        # store accessor functions
-        self._get_fn: callable = None
-        self._set_fn: callable = None
-
-    def __del__(self):
-        """Destructor to clean up the compiled functions."""
-        # clear the getter and setter functions
-        self._get_fn = None
-        self._set_fn = None
+        self._keys: list[str | int] = []
+        for part in cfg.params["address"].split("."):
+            name, *indices = part.replace("]", "").split("[")
+            self._keys.append(name)
+            self._keys.extend(int(index) for index in indices)
 
     """
     Operations.
@@ -152,63 +146,13 @@ class modify_env_param(ManagerTermBase):
         modify_fn: callable,
         modify_params: dict | None = None,
     ):
-        # fetch the getter and setter functions if not already compiled
-        if not self._get_fn:
-            self._get_fn, self._set_fn = self._process_accessors(self._env, self._address)
-
-        # resolve none type
-        modify_params = {} if modify_params is None else modify_params
-
-        # get the current value of the target attribute
-        data = self._get_fn()
-        # modify the value using the provided function
-        new_val = modify_fn(self._env, env_ids, data, **modify_params)
-        # set the modified value back to the target attribute
-        # note: if the modify_fn return NO_CHANGE signal, we do not invoke self.set_fn
+        # Resolve from the owner each time: another curriculum may have replaced an intermediate value.
+        data = self._env
+        for key in self._keys:
+            data = _get_key(data, key)
+        new_val = modify_fn(self._env, env_ids, data, **(modify_params or {}))
         if new_val is not self.NO_CHANGE:
-            self._set_fn(new_val)
-
-    """
-    Helper functions.
-    """
-
-    def _process_accessors(self, root: ManagerBasedRLEnv, path: str) -> tuple[callable, callable]:
-        """Process and return the (getter, setter) functions for a dotted attribute path.
-
-        This function resolves a dotted path string to an attribute in the given root object.
-        The dotted path can include nested attributes, dictionary keys, and sequence indexing.
-
-        For instance, the path "foo.bar[2].baz" would resolve to `root.foo.bar[2].baz`. This
-        allows accessing attributes in a nested structure, such as a dictionary or a list.
-        A path may also end at an element, such as "foo.bar[2]". Setting an element of a tuple
-        replaces the tuple on its owner, since tuples cannot be modified in place.
-
-        Args:
-            root: The main object from which to resolve the attribute.
-            path: Dotted path string to the attribute variable. For e.g., "foo.bar[2].baz".
-
-        Returns:
-            A tuple of two functions (getter, setter), where:
-            the getter retrieves the current value of the attribute, and
-            the setter writes a new value back to the attribute.
-        """
-        keys: list[str | int] = []
-        for part in path.split("."):
-            name, *indices = part.replace("]", "").split("[")
-            keys.append(name)
-            keys.extend(int(index) for index in indices)
-
-        # resolve the path on every access, so values replaced by other writers stay visible
-        def get_value() -> Any:
-            value = root
-            for key in keys:
-                value = _get_key(value, key)
-            return value
-
-        def set_value(value: Any) -> None:
-            _set_path(root, keys, value)
-
-        return get_value, set_value
+            _set_path(self._env, self._keys, new_val)
 
 
 class modify_term_cfg(modify_env_param):
@@ -245,10 +189,8 @@ class modify_term_cfg(modify_env_param):
     """
 
     def __init__(self, cfg, env):
-        # initialize the parent
-        super().__init__(cfg, env)
-        # overwrite the simplified address with the full manager path
-        self._address = self._address.replace("s.", "_manager.cfg.", 1)
+        params = {**cfg.params, "address": cfg.params["address"].replace("s.", "_manager.cfg.", 1)}
+        super().__init__(cfg.replace(params=params), env)
 
 
 def set_value_after_steps(env: ManagerBasedRLEnv, env_ids: Sequence[int], data: Any, value: Any, num_steps: int) -> Any:
