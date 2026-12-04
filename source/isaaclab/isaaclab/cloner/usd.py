@@ -120,13 +120,21 @@ class UsdReplicateContext(ReplicateContext):
                 copies.setdefault((source, template), []).append(targets)
         env_ids = range(len(plan.topology.world_prototype_layout))
         layer = self._sim.stage.GetRootLayer()
+        # Order the segment containing the environment index, even when the world root is below it.
+        prefix, _, suffix = plan.env_template.partition("{}")
+        parent_path, _, stem = prefix.rpartition("/")
+        parent_path = parent_path or "/"
+        names = [f"{stem}{env_id}{suffix.split('/', 1)[0]}" for env_id in env_ids]
+        parent = self._sim.stage.GetPrimAtPath(parent_path)
+        order = list(parent.GetChildrenReorder()) if parent else []
+        env_names, ordered_envs = set(names), iter(names)
+        order = [next(ordered_envs) if name in env_names else name for name in order]
+        order.extend(ordered_envs)
         with disabled_fabric_change_notifies(self._sim.stage), Sdf.ChangeBlock():
             for source, template in sorted(copies, key=lambda copy: copy[1].count("/")):
                 usd_replicate(self._sim.stage, (source,), (template,), np.concatenate(copies[source, template]))
             # Simulation views list environments in stage order, which follows authoring order, not index.
-            parent = Sdf.Path(plan.env_template.format(0)).GetParentPath()
-            names = [Sdf.Path(plan.env_template.format(env_id)).name for env_id in env_ids]
-            Sdf.CreatePrimInLayer(layer, parent).nameChildrenOrder = names
+            Sdf.CreatePrimInLayer(layer, parent_path).nameChildrenOrder = order
             if plan.positions is not None:
                 # Environment frames come from the plan, not copies of an undeclared USD subtree.
                 for env_id, position in zip(env_ids, plan.positions, strict=True):
