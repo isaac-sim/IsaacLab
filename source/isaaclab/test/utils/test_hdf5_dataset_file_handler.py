@@ -6,9 +6,9 @@ import json
 import os
 import subprocess
 import sys
-import time
 
 import h5py
+import psutil
 import pytest
 import torch
 
@@ -55,37 +55,10 @@ def test_env_args_follow_active_file(tmp_path):
     assert env_args == {"env_name": "second_env", "type": 2}
 
 
-def _describe_lock_holders(path: str) -> str:
-    """Describe the locks on ``path`` and the processes that have it open, from Linux ``/proc``.
-
-    Args:
-        path: File to inspect.
-
-    Returns:
-        The matching ``/proc/locks`` lines (lock type and owner pid) and ``pid command`` of each process with the
-        file open.
-    """
-    path = os.path.realpath(path)
-    stat = os.stat(path)
-    inode = f"{os.major(stat.st_dev):02x}:{os.minor(stat.st_dev):02x}:{stat.st_ino}"
-    with open("/proc/locks", encoding="utf-8") as locks:
-        held = [line.strip() for line in locks if inode in line.split()]
-    holders = []
-    for pid in filter(str.isdigit, os.listdir("/proc")):
-        try:
-            if any(os.readlink(f"/proc/{pid}/fd/{fd}") == path for fd in os.listdir(f"/proc/{pid}/fd")):
-                with open(f"/proc/{pid}/cmdline", "rb") as cmdline:
-                    command = cmdline.read().replace(b"\0", b" ").decode(errors="replace").strip()
-                holders.append(f"{pid} {command}")
-        except OSError:
-            continue
-    return f"locks {held}, open by {holders}"
-
-
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file locks are inherited by child processes")
 def test_child_process_does_not_keep_closed_file_locked(tmp_path):
     """A child process started while a file is open must not keep its lock once the file is closed."""
-    dataset_file_path = str(tmp_path / "dataset.hdf5")
+    dataset_file_path = str(tmp_path.resolve() / "dataset.hdf5")
     dataset_file_handler = HDF5DatasetFileHandler()
     children = []
     try:
@@ -99,17 +72,23 @@ def test_child_process_does_not_keep_closed_file_locked(tmp_path):
             try:
                 with h5py.File(dataset_file_path, "r+"):
                     pass
-            except BlockingIOError:
-                # This has failed rarely in CI without reproducing locally: name the lock holder.
-                holders = _describe_lock_holders(dataset_file_path)
-                time.sleep(0.1)
+            except BlockingIOError as error:
+                error.add_note(f"Reopening after {step}; test children: {[child.pid for child in children]}")
                 try:
-                    with h5py.File(dataset_file_path, "r+"):
-                        retry = "reopened 0.1 s later"
-                except BlockingIOError:
-                    retry = "still locked 0.1 s later"
-                children_pids = [child.pid for child in children]
-                pytest.fail(f"Reopening after {step} was blocked: {holders}; test children {children_pids}; {retry}")
+                    stat = os.stat(dataset_file_path)
+                    inode = f"{os.major(stat.st_dev):02x}:{os.minor(stat.st_dev):02x}:{stat.st_ino}"
+                    with open("/proc/locks", encoding="utf-8") as locks:
+                        error.add_note(f"Locks: {[line.strip() for line in locks if inode in line.split()]}")
+                except OSError as diagnostic_error:
+                    error.add_note(f"Lock inspection unavailable: {diagnostic_error}")
+                holders = [
+                    (process.pid, process.info["cmdline"])
+                    for process in psutil.process_iter(["cmdline", "open_files"])
+                    if process.info["open_files"] is not None
+                    and any(file.path == dataset_file_path for file in process.info["open_files"])
+                ]
+                error.add_note(f"Visible processes with file open (pid, command): {holders}")
+                raise
     finally:
         for child in children:
             child.kill()
