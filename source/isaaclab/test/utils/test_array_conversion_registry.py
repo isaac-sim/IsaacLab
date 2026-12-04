@@ -69,7 +69,10 @@ def test_index_fill_rejects_invalid_indices(indices: list, error: type[Exception
 
 def test_convert_to_torch_sequence_dtype() -> None:
     """Sequences use the requested dtype without first inferring a floating-point representation."""
-    assert convert_to_torch([1, 2]).dtype == torch.get_default_dtype()
+    with torch.device("meta"):
+        tensor = convert_to_torch([1, 2])
+    assert tensor.device.type == "cpu"
+    assert tensor.dtype == torch.get_default_dtype()
     assert convert_to_torch([2**63 - 1, 0.0], dtype=torch.long).tolist() == [2**63 - 1, 0]
     assert convert_to_torch([1.0 + 2**-40], dtype=torch.float64).tolist() == [1.0 + 2**-40]
     with pytest.raises(RuntimeError, match="overflow"):
