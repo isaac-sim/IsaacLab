@@ -95,19 +95,27 @@ def test_convert_dataset_to_xyzw_updates_format_version(tmp_path, external_stora
         storage = (
             {"external": [(str(tmp_path / "poses.raw"), 0, h5py.h5f.UNLIMITED)]}
             if external_storage
-            else {"compression": "gzip", "compression_opts": 9, "shuffle": True}
+            else {"compression": "gzip", "compression_opts": 9, "shuffle": True, "chunks": (2, 4), "scaleoffset": 2}
         )
-        pose = episode.create_dataset("root_pose", data=[[1, 2, 3, 1.0, 0, 0, 0]], **storage)
+        pose = episode.create_dataset(
+            "root_pose", data=torch.arange(28, dtype=torch.float64).reshape(4, 7) / 17, **storage
+        )
         pose.attrs["frame"] = "world"
+        time = episode.create_dataset("time", data=torch.arange(4))
+        time.make_scale("time")
+        pose.dims[0].attach_scale(time)
+        pose.dims[0].label = "time"
         episode["a_pose_alias"] = pose
         layout = h5py.VirtualLayout(shape=pose.shape, dtype=pose.dtype)
         layout[:] = h5py.VirtualSource(input_path, pose.name, shape=pose.shape)
         episode.create_virtual_dataset("virtual_pose_alias", layout)
 
+    with h5py.File(input_path) as dataset:
+        decoded = torch.from_numpy(dataset["data/demo_0/root_pose"][...])
     HDF5DatasetFileHandler.convert_dataset_to_xyzw(input_path, output_path)
     with h5py.File(input_path) as dataset:
         assert dataset.attrs["format_version"] == 0
-        assert dataset["data/demo_0/root_pose"][...].tolist() == [[1, 2, 3, 1, 0, 0, 0]]
+        torch.testing.assert_close(torch.from_numpy(dataset["data/demo_0/root_pose"][...]), decoded, rtol=0, atol=0)
     Path(input_path).unlink()
     if external_storage:
         (tmp_path / "poses.raw").unlink()
@@ -116,19 +124,17 @@ def test_convert_dataset_to_xyzw_updates_format_version(tmp_path, external_stora
         assert pose.external is None and pose.attrs["frame"] == "world"
         if not external_storage:
             assert pose.compression_opts == 9 and pose.shuffle
+        assert list(pose.dims[0].items()) == [] and pose.dims[0].label == "time"
+        assert "REFERENCE_LIST" not in dataset["data/demo_0/time"].attrs
 
     dataset_file_handler = HDF5DatasetFileHandler()
     dataset_file_handler.open(output_path)
     try:
         assert dataset_file_handler.get_format_version() == 1
         loaded_episode = dataset_file_handler.load_episode("demo_0", device="cpu")
-        torch.testing.assert_close(
-            loaded_episode.data["root_pose"], torch.tensor([[1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 1.0]], dtype=torch.float64)
-        )
+        torch.testing.assert_close(loaded_episode.data["root_pose"], decoded[:, [0, 1, 2, 4, 5, 6, 3]], rtol=0, atol=0)
         for alias in ("a_pose_alias", "virtual_pose_alias"):
-            torch.testing.assert_close(
-                loaded_episode.data[alias], torch.tensor([[1.0, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0]], dtype=torch.float64)
-            )
+            torch.testing.assert_close(loaded_episode.data[alias], decoded, rtol=0, atol=0)
     finally:
         dataset_file_handler.close()
 

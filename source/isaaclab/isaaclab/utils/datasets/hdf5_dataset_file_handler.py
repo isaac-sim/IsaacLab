@@ -285,6 +285,8 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
         This method reads a dataset file, converts all quaternions from the legacy WXYZ format
         to the current XYZW format, and writes the result to a self-contained file. External and virtual
         datasets are materialized in the output, so it remains readable without the source files.
+        Scale-offset filtering is disabled to preserve decoded values exactly. Dimension-scale links
+        are omitted because their references belong to the source file; axis labels are retained.
 
         Args:
             input_path: Path to the input dataset file (legacy WXYZ format).
@@ -316,7 +318,13 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
                     data = item[...]
                     if name == "root_pose" and item.shape[-1] == 7:
                         data = convert_pose_quat_wxyz_to_xyzw(data)
-                    dst.create_dataset_like(name, item, data=data).attrs.update(item.attrs)
+                    dst.create_dataset_like(name, item, data=data, scaleoffset=None).attrs.update(
+                        {
+                            key: value
+                            for key, value in item.attrs.items()
+                            if key not in ("DIMENSION_LIST", "REFERENCE_LIST")
+                        }
+                    )
 
         with h5py.File(input_path, "r") as src_file:
             # Check if already converted
