@@ -8,9 +8,13 @@ Main data generation script.
 """
 
 import argparse
+import sys
 
 from isaaclab.app import add_launcher_args, launch_simulation
-from isaaclab.utils.string import list_intersection, string_to_callable
+from isaaclab.cli import load_external_tasks
+from isaaclab.utils.string import list_intersection
+
+from isaaclab_tasks.utils.task_registration import run_task_registration_callback
 
 parser = argparse.ArgumentParser(description="Generate demonstrations for Isaac Lab environments.")
 parser.add_argument("--task", type=str, default=None, help="Name of the task.")
@@ -52,6 +56,9 @@ parser.add_argument(
 )
 
 add_launcher_args(parser)
+# Discover plugins and complete the selected task before parsing workflow arguments.
+load_external_tasks()
+remaining_args_env_registration = run_task_registration_callback(sys.argv[1:])
 args_cli, remaining_args = parser.parse_known_args()
 if args_cli.max_num_failures is not None and args_cli.max_num_failures < 1:
     parser.error("--max_num_failures must be positive")
@@ -60,18 +67,11 @@ if args_cli.max_num_failures is not None and args_cli.max_num_failures < 1:
 # rendering support here so callers do not need a legacy CLI flag.
 args_cli.enable_cameras = True
 
-# Call an external callback if requested.
-remaining_args_env_registration = None
-if args_cli.external_callback:
-    external_callback_function = string_to_callable(args_cli.external_callback, separator=".")
-    remaining_args_env_registration = external_callback_function()
-
 # Extras of the form "key=value" are Hydra-style task config overrides forwarded to
 # parse_env_cfg(); everything else must be consumed by the external callback or is an error.
+remaining_args = list_intersection(remaining_args, remaining_args_env_registration)
 hydra_overrides = [arg for arg in remaining_args if "=" in arg]
-unrecognized_args = list_intersection(
-    [arg for arg in remaining_args if arg not in hydra_overrides], remaining_args_env_registration
-)
+unrecognized_args = [arg for arg in remaining_args if arg not in hydra_overrides]
 if unrecognized_args:
     parser.error(f"unrecognized arguments: {' '.join(unrecognized_args)}")
 
