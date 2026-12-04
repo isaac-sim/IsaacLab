@@ -518,8 +518,15 @@ def _lambda_source(value: Callable) -> str:
         # an enclosing lambda's code creates this one with exactly its span; its own code lies strictly inside
         return span not in positions and all(span[:2] <= pos[:2] and pos[2:] <= span[2:] for pos in positions)
 
+    candidates = _lambdas_by_line("".join(lines)).get(code.co_firstlineno, [])
+    # without column positions (python -X no_debug_ranges) lambdas sharing a line cannot be told apart
+    if not positions and len(candidates) > 1:
+        raise ValueError(
+            f"Could not locate the source of lambda {value}: line {code.co_firstlineno} of {code.co_filename} holds"
+            " several lambdas and the interpreter recorded no column positions."
+        )
     # several lambdas may share a line: the innermost one containing the code's positions is the source
-    nodes = [node for node in _lambdas_by_line("".join(lines))[code.co_firstlineno] if contains_code(node)]
+    nodes = [node for node in candidates if contains_code(node)]
     if not nodes:
         raise ValueError(f"Could not locate the source of lambda: {value}.")
     node = nodes[-1]

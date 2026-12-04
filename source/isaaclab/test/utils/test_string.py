@@ -4,6 +4,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import random
+import subprocess
+import sys
 from collections import Counter
 
 import pytest
@@ -90,6 +92,21 @@ def test_string_to_slice_round_trip():
 def test_lambda_serialization(func, expected):
     """Lambdas serialize to their full expression on one line, even when the source line holds other lambdas."""
     assert string_utils.callable_to_string(func) == expected
+
+
+def test_lambda_serialization_without_column_positions(tmp_path):
+    """Without column positions a lone lambda still serializes, and one sharing its line is rejected, not guessed."""
+    script = tmp_path / "lambdas.py"
+    script.write_text(
+        "from isaaclab.utils.string import callable_to_string\n"
+        "single = lambda x: x + 1\n"
+        "pair = (lambda x: x + 1, lambda x: x + 2)\n"
+        "print(callable_to_string(single))\n"
+        "callable_to_string(pair[0])\n"
+    )
+    result = subprocess.run([sys.executable, "-X", "no_debug_ranges", script], capture_output=True, text=True)
+    assert result.stdout == "lambda x: x + 1\n"
+    assert "recorded no column positions" in result.stderr
 
 
 @pytest.mark.parametrize(
