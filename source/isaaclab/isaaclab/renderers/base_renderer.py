@@ -176,41 +176,16 @@ class BaseRenderer(ABC):
     def write(self, write: Sequence[Update], *, simulation_time_ns: int | None = None) -> None:
         """Write data to the renderer.
 
+        For camera poses, target the render product path and supply world positions
+        (``camera:position``, ``wp.vec3f``) and world orientations (``camera:orientation``,
+        ``wp.quatf`` in xyzw order). Each column contains one value per view. Include
+        ``camera:intrinsics`` (``wp.mat33f``) when supplying initial calibration.
+
         Args:
             write: Updates to apply.
             simulation_time_ns: Optional simulation timestamp in nanoseconds.
         """
         raise NotImplementedError(f"{type(self).__name__} does not support renderer writes.")
-
-    def update_camera(
-        self,
-        render_data: str,
-        positions: ProxyArray,
-        orientations: ProxyArray,
-        intrinsics: ProxyArray | None,
-    ) -> None:
-        """Update camera poses and supply initial calibration for the next render.
-
-        Backends may use ``intrinsics`` to initialize projection state. Runtime calibration changes
-        are submitted separately through :meth:`update_camera_intrinsics`.
-
-        Args:
-            render_data: The capture data path from :meth:`create_render_data`.
-            positions: Camera positions in world frame. Shape ``(N,)``, dtype ``wp.vec3f``.
-                Use ``.torch`` for a ``(N, 3)`` tensor view.
-            orientations: Camera orientations as quaternions ``(x, y, z, w)``. Shape ``(N,)``,
-                dtype ``wp.quatf``. Use ``.torch`` for a ``(N, 4)`` tensor view.
-            intrinsics: Initial camera intrinsic matrices, or ``None`` for a pose-only update.
-                Shape ``(N,)``, dtype ``wp.mat33f``.
-                Use ``.torch`` for a ``(N, 3, 3)`` tensor view.
-        """
-        attributes = ("camera:position", "camera:orientation")
-        columns = (positions, orientations)
-        if intrinsics is not None:
-            attributes += ("camera:intrinsics",)
-            columns += (intrinsics,)
-        update = Update(keys=(render_data,), attributes=attributes, columns=columns)
-        self.write((update,))
 
     def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array) -> None:
         """Apply a proposed runtime calibration without accessing the authored USD stage.

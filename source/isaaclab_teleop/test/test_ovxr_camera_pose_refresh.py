@@ -30,8 +30,12 @@ class _RecordingRenderer:
     def __init__(self):
         self.poses = []
 
-    def update_camera(self, render_data, positions, orientations, intrinsics):
-        self.poses.append((render_data, positions.torch.clone(), orientations.torch.clone()))
+    def write(self, updates):
+        for update in updates:
+            columns = dict(zip(update.attributes, update.columns, strict=True))
+            self.poses.append(
+                (update.keys[0], columns["camera:position"].torch.clone(), columns["camera:orientation"].torch.clone())
+            )
 
     def cleanup(self, render_data):
         pass
@@ -52,7 +56,7 @@ class _CpuCamera(Camera):
         self._data_dirty = False
         self._sensor_prims = [object()] * _NUM_CAMERAS
         self._renderer = _RecordingRenderer()
-        self._render_data = object()
+        self._render_data = "/Render/Camera"
         self._data = CameraData()
         self._data.create_buffers(_NUM_CAMERAS, "cpu")
         self._frame = ProxyArray(wp.zeros(_NUM_CAMERAS, dtype=wp.int64, device="cpu"))
@@ -85,7 +89,7 @@ def test_camera_pose_update_reaches_data_and_renderer_without_capturing():
     torch.testing.assert_close(camera.data.pos_w.torch, camera.positions)
     _assert_same_rotations(camera.data.quat_w_world.torch, world_orientations)
     [(render_data, positions, orientations)] = camera._renderer.poses
-    assert render_data is camera._render_data
+    assert render_data == camera._render_data
     torch.testing.assert_close(positions, camera.positions)
     _assert_same_rotations(orientations, world_orientations)
     assert camera.frame.torch.tolist() == [0] * _NUM_CAMERAS

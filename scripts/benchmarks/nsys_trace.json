@@ -260,7 +260,7 @@
             "OVRTXRenderer._setup_geometry_bindings",
             "OVRTXRenderer.update_transforms",
             "OVRTXRenderer.update_geometries",
-            "OVRTXRenderer.update_camera",
+            "OVRTXRenderer.write",
             "OVRTXRenderer.render",
             "OVRTXRenderer.render_batch",
             "OVRTXRenderer.read_output",
