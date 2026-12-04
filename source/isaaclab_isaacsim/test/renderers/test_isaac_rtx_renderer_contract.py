@@ -525,9 +525,9 @@ def test_render_treats_empty_annotator_frame_as_not_ready(monkeypatch, data_type
     ):
         renderer._camera_render_data = {"/Render/Camera": render_data}
         if batched:
-            renderer.render_batch(["/Render/Camera"])
+            renderer.render_batch(["/Render/Camera"], dt=0.025)
         else:
-            renderer.render("/Render/Camera")
+            renderer.render("/Render/Camera", dt=0.025)
 
     update.assert_called_once_with()
     output_buffer.zero_.assert_called_once_with()
@@ -561,7 +561,7 @@ def test_render_keeps_leading_channels_of_padded_annotator_tiles(monkeypatch, da
 
     with patch.object(rtx_renderer, "ensure_isaac_rtx_render_update"):
         renderer._camera_render_data = {"/Render/Camera": render_data}
-        renderer.render("/Render/Camera")
+        renderer.render("/Render/Camera", dt=0.025)
 
     expected = np.stack(
         [
