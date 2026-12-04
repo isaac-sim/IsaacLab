@@ -638,6 +638,11 @@ class OVRTXRenderer(BaseRenderer):
         """Return a writer factory once this renderer has a scene consumer."""
         return self._create_visual_material_writer if self._initialized_scene else None
 
+    @property
+    def render_time(self) -> float | None:
+        """Simulated time [s] reached by accepted submissions on the shared engine."""
+        return None if self.backend is None else self.backend.step_time
+
     def _create_visual_material_writer(self, batches: tuple[VisualMaterialBatch, ...]) -> OVRTXVisualMaterialWriter:
         """Create the detached-scene material writer after scene population."""
         writer = OVRTXVisualMaterialWriter(self, batches)
@@ -2180,11 +2185,6 @@ class OVRTXRenderer(BaseRenderer):
         operation = self.backend.renderer.step_async(render_products=products, delta_time=dt, **kwargs)
         self.backend.step_time += dt
         return operation
-
-    @property
-    def render_time(self) -> float | None:
-        """Simulated time [s] reached by accepted submissions on the shared engine."""
-        return None if self.backend is None else self.backend.step_time
 
     @staticmethod
     def _keep_lidar_scans(
