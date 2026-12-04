@@ -73,14 +73,17 @@ class TensorProcessorTestCfg:
         (tensor_processors.clip, {"bounds": (1.5, 2.5)}, [1.5, 2.0, 2.5]),
         (tensor_processors.clip, {"bounds": (1.5, None)}, [1.5, 2.0, 3.0]),
         (tensor_processors.clip, {"bounds": (None, 2.5)}, [1.0, 2.0, 2.5]),
+        (tensor_processors.clip, {"bounds": (None, None)}, [1.0, 2.0, 3.0]),
     ],
-    ids=["scale", "bias", "clip", "clip_no_upper_bound", "clip_no_lower_bound"],
+    ids=["scale", "bias", "clip", "clip_no_upper_bound", "clip_no_lower_bound", "clip_unbounded"],
 )
 def test_stateless_tensor_processors(func, params, result):
     """Test the stateless scale, bias, and clip tensor processors."""
     cfg = tensor_processors.TensorProcessorCfg(func=func, params=params)
-    output = cfg.func(torch.tensor([1.0, 2.0, 3.0]), **cfg.params)
+    data = torch.tensor([1.0, 2.0, 3.0])
+    output = cfg.func(data, **cfg.params)
     assert torch.allclose(output, torch.tensor(result))
+    assert output.data_ptr() != data.data_ptr()
 
 
 class ScaledSumProcessor(tensor_processors.TensorProcessor):
@@ -252,11 +255,3 @@ def test_stateful_tensor_processor_reset(cfg: tensor_processors.TensorProcessorC
 def test_digital_filter_invalid_coefficients(A: list[float] | None, B: list[float] | None, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         validate(tensor_processors.DigitalFilterCfg(A=A, B=B))
-
-
-def test_unbounded_clip() -> None:
-    """Clipping without bounds returns an unchanged copy."""
-    data = torch.tensor([1.0, -2.0, 3.0])
-    result = tensor_processors.clip(data, (None, None))
-    torch.testing.assert_close(result, data)
-    assert result.data_ptr() != data.data_ptr()

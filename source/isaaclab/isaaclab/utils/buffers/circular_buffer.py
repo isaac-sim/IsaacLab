@@ -68,7 +68,6 @@ class CircularBuffer:
         self._need_reset: bool = True
         # Lazily allocated on the first ``append``.
         self._buffer: torch.Tensor = None  # type: ignore
-        self._frame_shape: torch.Size | None = None
 
         self._stack_dim_arg: int | None = stack_dim
         # Normalized position of K in internal storage; set on first append. None == legacy mode.
@@ -177,16 +176,16 @@ class CircularBuffer:
         if data.shape[0] != self.batch_size:
             raise ValueError(f"The input data has '{data.shape[0]}' batch size while expecting '{self.batch_size}'")
 
-        data = data.to(self._device)
-
         if self._buffer is None:
             self._allocate_buffer(data)
-            self._frame_shape = data.shape
-        elif data.shape != self._frame_shape:
-            raise ValueError(f"Expected data shape {self._frame_shape}, received {data.shape}.")
+
+        k_pos = 0 if self._stack_dim_internal is None else self._stack_dim_internal
+        frame_shape = self._buffer.shape[:k_pos] + self._buffer.shape[k_pos + 1 :]
+        if data.shape != frame_shape:
+            raise ValueError(f"Expected data shape {frame_shape}, received {data.shape}.")
+        data = data.to(self._device)
 
         # Drop the oldest slot and write the newest at the last K slot.
-        k_pos = 0 if self._stack_dim_internal is None else self._stack_dim_internal
         k = self._max_len_int
         if k > 2 and data.numel() * data.element_size() <= _STAGED_SHIFT_MAX_FRAME_BYTES:
             # small frames are launch bound: stage the overlapping shift in two kernels regardless of K
