@@ -95,7 +95,9 @@ def convert_to_torch(
 
     The function tries to convert the array to a torch tensor. If the array is a numpy/warp arrays, or python
     list/tuples, it is converted to a torch tensor. If the array is already a torch tensor, it is returned
-    directly. Python sequences and scalars default to :func:`torch.get_default_dtype`.
+    directly. Python sequences and scalars use :func:`torch.as_tensor` with the requested dtype,
+    defaulting to :func:`torch.get_default_dtype`. They follow PyTorch's construction rules,
+    including rejecting integer values that overflow the requested dtype.
 
     If ``device`` is None, then the function deduces the current device of the data. For numpy arrays,
     this defaults to "cpu", for torch tensors it is "cpu" or "cuda", and for warp arrays it is "cuda".
@@ -127,9 +129,7 @@ def convert_to_torch(
             array = array.view(wp.int32)
         tensor = wp.to_torch(array)
     else:
-        # numpy infers int64 or float64 instead of rounding through torch.Tensor's default float32
-        tensor = torch.from_numpy(np.asarray(array))
-        dtype = torch.get_default_dtype() if dtype is None else dtype
+        return torch.as_tensor(array, dtype=torch.get_default_dtype() if dtype is None else dtype, device=device)
     # Convert tensor to the right device
     if device is not None and str(tensor.device) != str(device):
         tensor = tensor.to(device)
