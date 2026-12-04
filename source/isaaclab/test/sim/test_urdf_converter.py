@@ -27,7 +27,7 @@ import isaaclab.sim as sim_utils
 from isaaclab.sim.converters import UrdfConverter, UrdfConverterCfg
 
 # The Kit-less container mounts the checkout read-only, so ``usd_dir`` goes under ``tmp_path``.
-pytestmark = [pytest.mark.integration, pytest.mark.kitless]
+pytestmark = pytest.mark.integration
 
 
 # Portable Franka URDF with 7 revolute + 2 prismatic joints, readable by either importer.
@@ -62,7 +62,6 @@ def sim_config():
     yield sim, config
 
 
-@pytest.mark.isaacsim_ci
 def test_no_change(sim_config):
     """Call conversion twice. This should not generate a new USD file."""
     sim, config = sim_config
@@ -79,7 +78,6 @@ def test_no_change(sim_config):
     assert time_usd_file_created == new_time_usd_file_created
 
 
-@pytest.mark.isaacsim_ci
 def test_config_change(sim_config, tmp_path):
     """Reuse the importer's numbered output, and reject old records that cannot identify that output."""
 
@@ -114,7 +112,6 @@ def test_config_change(sim_config, tmp_path):
     assert UrdfConverter(new_config).usd_path != urdf_converter.usd_path
 
 
-@pytest.mark.isaacsim_ci
 def test_create_prim_from_usd(sim_config):
     """Call conversion and create a prim from it."""
     sim, config = sim_config
@@ -126,7 +123,6 @@ def test_create_prim_from_usd(sim_config):
     assert sim.stage.GetPrimAtPath(prim_path).IsValid()
 
 
-@pytest.mark.isaacsim_ci
 def test_config_drive_type(sim_config, tmp_path):
     """Verify that ``target_type='position'``, a uniform drive type, and uniform PD gains are written into
     every joint's DriveAPI.
@@ -188,7 +184,6 @@ def test_config_drive_type(sim_config, tmp_path):
     assert prismatic_count == 2, f"Expected 2 prismatic joints, got {prismatic_count}"
 
 
-@pytest.mark.isaacsim_ci
 def test_merge_fixed_joints_converter(sim_config, tmp_path):
     """Test the full URDF converter pipeline with merge_fixed_joints enabled.
 
@@ -228,7 +223,6 @@ def test_merge_fixed_joints_converter(sim_config, tmp_path):
     assert len(movable) == 3, f"Expected 3 movable joints, got {[p.GetName() for p in movable]}"
 
 
-@pytest.mark.isaacsim_ci
 def test_fix_base_creates_fixed_joint(sim_config, tmp_path):
     """Verify that fix_base=True creates a FixedJoint in the output USD."""
     sim, config = sim_config
@@ -254,7 +248,6 @@ def test_fix_base_creates_fixed_joint(sim_config, tmp_path):
     assert len(body1_targets) > 0, "FixedJoint should target a rigid body link via body1"
 
 
-@pytest.mark.isaacsim_ci
 def test_no_fix_base(sim_config, tmp_path):
     """Verify that fix_base=False does not create a fix_base_joint."""
     sim, config = sim_config
@@ -275,7 +268,6 @@ def test_no_fix_base(sim_config, tmp_path):
     assert len(fix_base_prims) == 0, "Expected no fix_base_joint when fix_base=False"
 
 
-@pytest.mark.isaacsim_ci
 def test_collision_from_visuals(sim_config, tmp_path):
     """Verify that collision_from_visuals with a non-default collision type runs and produces valid output.
 
@@ -301,7 +293,6 @@ def test_collision_from_visuals(sim_config, tmp_path):
     assert sim.stage.GetPrimAtPath(prim_path).IsValid()
 
 
-@pytest.mark.isaacsim_ci
 def test_self_collision(sim_config, tmp_path):
     """Verify that ``self_collision=True`` enables self-collision on the Newton articulation root.
 
@@ -341,7 +332,6 @@ def test_self_collision(sim_config, tmp_path):
     assert found_self_collision, "Expected ``newton:selfCollisionEnabled`` to be True on a Newton articulation root"
 
 
-@pytest.mark.isaacsim_ci
 def test_target_type_none_zeros_gains(sim_config, tmp_path):
     """Verify that ``target_type='none'`` zeros the DriveAPI stiffness and damping on every joint."""
     sim, config = sim_config
@@ -376,7 +366,6 @@ def test_target_type_none_zeros_gains(sim_config, tmp_path):
     assert joint_count > 0, "No joints found in the output USD"
 
 
-@pytest.mark.isaacsim_ci
 def test_per_joint_dict_gains(sim_config, tmp_path):
     """Verify that per-joint dict-based gains and drive types are applied correctly."""
     sim, config = sim_config
@@ -451,7 +440,6 @@ def test_per_joint_dict_gains(sim_config, tmp_path):
     assert finger_joint_count == 2, f"Expected 2 finger joints, got {finger_joint_count}"
 
 
-@pytest.mark.isaacsim_ci
 def test_natural_frequency_gains_deprecation(sim_config, tmp_path):
     """Verify that NaturalFrequencyGainsCfg emits a DeprecationWarning and conversion still succeeds."""
     sim, config = sim_config
@@ -480,7 +468,6 @@ def test_natural_frequency_gains_deprecation(sim_config, tmp_path):
     assert sim.stage.GetPrimAtPath(prim_path).IsValid()
 
 
-@pytest.mark.isaacsim_ci
 def test_link_density(sim_config, tmp_path):
     """Verify that link_density applies density to links without an explicit mass.
 
@@ -512,7 +499,6 @@ def test_link_density(sim_config, tmp_path):
         assert link_name not in densities, f"{link_name} has an explicit mass: densities={densities}"
 
 
-@pytest.mark.isaacsim_ci
 def test_unsupported_features_warn(sim_config, tmp_path, caplog):
     """Verify that deprecated config options emit warnings without failing."""
     sim, config = sim_config
@@ -559,7 +545,6 @@ def _count_physics(usd_path: str) -> tuple[int, int]:
     return joints, roots
 
 
-@pytest.mark.isaacsim_ci
 def test_physics_variant_selected_by_default(sim_config, tmp_path):
     """Verify that the converter selects the backend-portable ``"physics"`` variant by default.
 
@@ -582,7 +567,6 @@ def test_physics_variant_selected_by_default(sim_config, tmp_path):
     assert roots > 0, "Expected the converted USD to compose an articulation root"
 
 
-@pytest.mark.isaacsim_ci
 def test_physics_variant_override(sim_config, tmp_path):
     """Verify that ``physics_variant`` selects the requested variant instead of the default."""
     sim, config = sim_config
@@ -602,7 +586,6 @@ def test_physics_variant_override(sim_config, tmp_path):
     assert roots > 0, "Expected the converted USD to compose an articulation root"
 
 
-@pytest.mark.isaacsim_ci
 def test_fixed_only_urdf_supports_physx_variant(tmp_path):
     """Verify that a fixed-joint-only URDF exposes and selects the ``"physx"`` variant."""
     output_dir = os.path.join(str(tmp_path), "urdf_fixed_only_physx_variant")
@@ -621,7 +604,6 @@ def test_fixed_only_urdf_supports_physx_variant(tmp_path):
     assert selection == "physx"
 
 
-@pytest.mark.isaacsim_ci
 def test_physics_variant_raises_again_on_retry(tmp_path):
     """Verify that a conversion which failed on the variant does not count as cached.
 

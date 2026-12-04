@@ -549,7 +549,6 @@ def _make_articulation_shell() -> Articulation:
     return articulation
 
 
-@pytest.mark.kitless
 def test_zero_dof_articulation_data_has_empty_joint_properties():
     """Fixed assembly fixtures can initialize without allocating joint friction storage."""
     bindings = MockOvPhysxBindingSet(num_instances=2, num_joints=0, num_bodies=1)

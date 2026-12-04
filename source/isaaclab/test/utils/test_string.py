@@ -295,7 +295,6 @@ def test_clear_resolve_matching_names_cache():
     assert names == ["a"]
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize("preserve_order", [False, True])
 def test_empty_regex_counts_as_a_match(preserve_order: bool) -> None:
     """An empty pattern matches the empty string and must count as occupied."""

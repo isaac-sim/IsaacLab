@@ -14,7 +14,7 @@ from isaaclab.envs.reset import ResetStateBuffer
 from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils.warp import ProxyArray
 
-pytestmark = [pytest.mark.unit, pytest.mark.kitless, pytest.mark.windows_ci]
+pytestmark = [pytest.mark.unit, pytest.mark.windows_ci]
 
 
 def test_buffer_owns_snapshots_and_returns_selected_copies() -> None:

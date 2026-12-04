@@ -288,7 +288,6 @@ def test_the_launcher_physics_selector_warns_for_isaac_sim_and_still_selects_it(
     assert isinstance(cfg.physics, PhysxCfg)
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize("kit", [False, True], ids=["ovphysx", "isaacsim-physx"])
 def test_automatic_rtx_preserves_camera_palette_and_kit_settings(kit):
     """Runtime selection retains the existing camera palette and explicit Kit renderer tuning."""

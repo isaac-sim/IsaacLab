@@ -23,7 +23,7 @@ from isaaclab.sim.views import UsdFrameView as FrameView
 from isaaclab.test.utils import resolve_test_sim_device
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
-pytestmark = [pytest.mark.integration, pytest.mark.isaacsim_ci]
+pytestmark = pytest.mark.integration
 PARENT_POS = (0.0, 0.0, 1.0)
 USD_ONLY_DEVICES = [resolve_test_sim_device()]
 """UsdFrameView computes on the host and only places its outputs on the device, which the shared

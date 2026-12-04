@@ -23,7 +23,7 @@ from isaaclab_tasks.contrib.locomanip_pick_place.locomanipulation_g1_env_cfg imp
 )
 from isaaclab_tasks.contrib.packing_table import PackingTableUsdFileCfg
 
-pytestmark = [pytest.mark.kitless, pytest.mark.ov]
+pytestmark = pytest.mark.ov
 
 _TASK = "IsaacContrib-PickPlace-Locomanipulation-G1-Abs"
 
@@ -49,7 +49,6 @@ def test_fixed_base_g1_ovphysx_conditions_assets_without_mutating_default_config
     assert not isinstance(default_cfg.scene.packing_table.spawn, PackingTableUsdFileCfg)
 
 
-@pytest.mark.isaacsim_ci
 @pytest.mark.parametrize(
     ("cfg_type", "task", "prepare"),
     [

@@ -126,20 +126,20 @@ jobs:
           restore-keys: ${{ steps.cache-keys.outputs.warp-restore-keys }}
 
       - name: Restore OVRTX shader cache
-        id: restore-kitless
+        id: restore-ovrtx
         uses: actions/cache/restore@v4
         env:
           PATH: ${{ steps.cache-keys.outputs.archive-path }}
         with:
-          path: ${{ steps.cache-keys.outputs.kitless-dir }}
-          key: ${{ steps.cache-keys.outputs.kitless-key }}
-          restore-keys: ${{ steps.cache-keys.outputs.kitless-restore-keys }}
+          path: ${{ steps.cache-keys.outputs.ovrtx-dir }}
+          key: ${{ steps.cache-keys.outputs.ovrtx-key }}
+          restore-keys: ${{ steps.cache-keys.outputs.ovrtx-restore-keys }}
 
       - name: Report restored caches
         id: caches-restored
         env:
           WARP_HIT: ${{ steps.restore-warp.outputs.cache-matched-key }}
-          KITLESS_HIT: ${{ steps.restore-kitless.outputs.cache-matched-key }}
+          OVRTX_HIT: ${{ steps.restore-ovrtx.outputs.cache-matched-key }}
         run: uv run --frozen --no-sync python .github/scripts/windows_ci_caches.py restored
 
       - name: Run windows_ci marker tests
@@ -154,10 +154,10 @@ jobs:
         run: uv run --frozen --no-sync python -m pytest -v source/isaaclab/test/cli/test_test_orchestrator_result_handling.py::test_windows_timeout_keeps_output_and_kills_the_process_tree --junitxml=tests/windows-ci-orchestrator-report.xml
 
       # The orchestrator skips install_ci/, so the Cartpole probes run here; --run-gpu adds camera
-      # training across the non-Kit physics and renderer pairings.
+      # training across the standalone physics and renderer pairings.
       - name: Run Cartpole smoke tests
         if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
-        run: uv run --frozen --no-sync python -m pytest -v source/isaaclab/test/install_ci/misc/cartpole_training_smoke.py --run-gpu -k "not isaacsim_" --junitxml=tests/windows-ci-smoke-report.xml
+        run: uv run --frozen --no-sync python -m pytest -v source/isaaclab/test/install_ci/misc/cartpole_training_smoke.py --run-gpu --junitxml=tests/windows-ci-smoke-report.xml
 
       # Not success(): compiled kernels and shaders stay valid when a test fails. Cancellation still
       # skips, so a cache the run was mid-write on is never published.
@@ -176,13 +176,13 @@ jobs:
           key: ${{ steps.cache-keys.outputs.warp-key }}
 
       - name: Save OVRTX shader cache
-        if: ${{ !cancelled() && steps.caches-growth.outputs.kitless-changed == 'true' }}
+        if: ${{ !cancelled() && steps.caches-growth.outputs.ovrtx-changed == 'true' }}
         uses: actions/cache/save@v4
         env:
           PATH: ${{ steps.cache-keys.outputs.archive-path }}
         with:
-          path: ${{ steps.cache-keys.outputs.kitless-dir }}
-          key: ${{ steps.cache-keys.outputs.kitless-key }}
+          path: ${{ steps.cache-keys.outputs.ovrtx-dir }}
+          key: ${{ steps.cache-keys.outputs.ovrtx-key }}
 
       - name: Upload test reports
         if: always()

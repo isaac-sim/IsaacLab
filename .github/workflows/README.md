@@ -43,8 +43,8 @@ Omniverse Kit-only tests, golden assets, Isaac Sim-only workflows, and Kit shade
 
 - Standalone Newton and OvPhysX/OVRTX suites run directly without runtime AST classification (`requires_kit_runtime` / `TEST_SKIP_KIT`).
 - `Build cuRobo Docker Image` and `test-curobo` run the Newton-backed cuRobo motion-planning suite (`test_curobo_planner_franka.py`).
-- `isaaclab_tasks [1..3/3]` run Newton video-output coverage (`test_video_recording.py`), and `isaaclab_visualizers` runs rendering-architecture and golden-image helper tests alongside the standalone visualizer suite.
-- Windows CI syncs standalone `importers`, `ov`, and `newton-neural` without the `isaacsim` extra and skips `isaacsim_*` Cartpole smoke pairings.
+- `test-contrib-environments` (`continue-on-error: true`) runs contributed-environment smoke coverage (`test_contrib_environments.py`) and Newton video-output coverage (`test_video_recording.py`), and `isaaclab_visualizers` runs rendering-architecture and golden-image helper tests alongside the standalone visualizer suite.
+- Windows CI syncs standalone `importers`, `ov`, and `newton-neural` without the `isaacsim` extra and runs the standalone Cartpole smoke pairings.
 - `Publish Docker Images` expands only the `kitless` image target on the default branch while retaining both `base` and `kitless` targets for release branches.
 
 Temporary minimal `if: false` stubs remain only for retired checks still listed in repository ruleset `16056339`:

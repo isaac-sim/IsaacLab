@@ -14,7 +14,7 @@ from pxr import Usd
 
 import isaaclab.sim as sim_utils
 
-pytestmark = [pytest.mark.integration, pytest.mark.isaacsim_ci]
+pytestmark = pytest.mark.integration
 
 
 def test_create_new_stage():

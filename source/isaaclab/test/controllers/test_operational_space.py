@@ -222,7 +222,6 @@ def sim():
     sim.clear_instance()
 
 
-@pytest.mark.isaacsim_ci
 def test_franka_pose_abs_fixed_impedance_with_gravity_compensation(sim):
     """Test absolute pose control with fixed impedance, gravity compensation, and inertial dynamics decoupling."""
     (
@@ -270,7 +269,6 @@ def test_franka_pose_abs_fixed_impedance_with_gravity_compensation(sim):
     )
 
 
-@pytest.mark.isaacsim_ci
 def test_franka_wrench_abs_closed_loop(sim):
     """Test closed loop absolute force control."""
     (
@@ -356,7 +354,6 @@ def test_franka_wrench_abs_closed_loop(sim):
     )
 
 
-@pytest.mark.isaacsim_ci
 def test_franka_hybrid_decoupled_motion(sim):
     """Test hybrid control with fixed impedance and partial inertial dynamics decoupling."""
     (
@@ -429,7 +426,6 @@ def test_franka_hybrid_decoupled_motion(sim):
     )
 
 
-@pytest.mark.isaacsim_ci
 def test_task_frame_conversion_preserves_absolute_target():
     """A rounded pose command must resolve to the same target through either reference frame."""
     osc_cfg = OperationalSpaceControllerCfg(target_types=["pose_abs"])
@@ -444,7 +440,6 @@ def test_task_frame_conversion_preserves_absolute_target():
     torch.testing.assert_close(resolved_targets[0], resolved_targets[1], atol=1e-6, rtol=0.0)
 
 
-@pytest.mark.isaacsim_ci
 def test_franka_taskframe_pose_rel(sim):
     """Test relative pose control in task frame with fixed impedance and inertial dynamics decoupling."""
     (
@@ -492,7 +487,6 @@ def test_franka_taskframe_pose_rel(sim):
     )
 
 
-@pytest.mark.isaacsim_ci
 def test_franka_taskframe_hybrid(sim):
     """Test hybrid control in task frame with fixed impedance and inertial dynamics decoupling."""
     (
@@ -566,7 +560,6 @@ def test_franka_taskframe_hybrid(sim):
     )
 
 
-@pytest.mark.isaacsim_ci
 def test_franka_pose_abs_with_nullspace_centering(sim):
     """Test absolute pose control with fixed impedance, inertial decoupling and nullspace centering."""
     (
@@ -678,7 +671,6 @@ class _FloatingBaseOscEnvCfg(ManagerBasedEnvCfg):
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(dt=0.01)
 
 
-@pytest.mark.isaacsim_ci
 def test_franka_velocity_feedback_matches_jacobian(sim):
     """The OSC action term must measure velocity at the link origin used by the Jacobian."""
     sim_context, num_envs, robot_cfg, *_ = sim
@@ -718,7 +710,6 @@ def test_franka_velocity_feedback_matches_jacobian(sim):
     torch.testing.assert_close(ee_vel_b, expected_vel_b, atol=1e-4, rtol=1e-4)
 
 
-@pytest.mark.isaacsim_ci
 def test_floating_base_osc_action_term_indexing():
     """Regression test for #4999 / PR #5107: verify OperationalSpaceControllerAction uses correct
     indices for mass matrix and gravity on floating-base robots.

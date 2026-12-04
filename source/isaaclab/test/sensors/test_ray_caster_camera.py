@@ -97,7 +97,6 @@ def setup_sim():
     teardown(sim)
 
 
-@pytest.mark.isaacsim_ci
 def test_camera_init(setup_sim):
     """Test camera initialization, shared mesh loading, and frame counting."""
     sim, camera_cfg, dt = setup_sim
@@ -164,7 +163,6 @@ def test_camera_init(setup_sim):
     assert torch.all(camera.frame == 0), "Frame must be 0 after full reset()"
 
 
-@pytest.mark.isaacsim_ci
 def test_depth_clipping(setup_sim):
     """Test depth clipping.
 
@@ -224,7 +222,6 @@ def test_depth_clipping(setup_sim):
             assert clipped.max() <= camera_cfg_zero.max_distance
 
 
-@pytest.mark.isaacsim_ci
 def test_camera_init_offset(setup_sim):
     """Test camera initialization with offset using different conventions."""
     sim, camera_cfg, dt = setup_sim
@@ -280,7 +277,6 @@ def test_camera_init_offset(setup_sim):
     _assert_quat_close(camera_ros.data.quat_w_world[0], QUAT_WORLD, rtol=1e-5, atol=1e-5)
 
 
-@pytest.mark.isaacsim_ci
 def test_camera_init_intrinsic_matrix(setup_sim):
     """Test camera initialization from intrinsic matrix."""
     sim, camera_cfg, dt = setup_sim
@@ -332,7 +328,6 @@ def test_camera_init_intrinsic_matrix(setup_sim):
     )
 
 
-@pytest.mark.isaacsim_ci
 def test_camera_set_world_poses(setup_sim):
     """Test camera functions to set specific world poses directly and from view."""
     sim, camera_cfg, dt = setup_sim
@@ -361,7 +356,6 @@ def test_camera_set_world_poses(setup_sim):
     _assert_quat_close(camera.data.quat_w_ros, quat_ros_gt)
 
 
-@pytest.mark.isaacsim_ci
 def test_depth_clipping_d2ip_and_d2c_are_independent(setup_sim):
     """Clipping distance_to_image_plane must not corrupt distance_to_camera and vice versa.
 
@@ -428,7 +422,6 @@ def test_depth_clipping_d2ip_and_d2c_are_independent(setup_sim):
     assert d2c_joint.max().item() <= base_cfg.max_distance + 1e-4
 
 
-@pytest.mark.isaacsim_ci
 def test_set_intrinsic_matrices_updates_output(setup_sim):
     """Depth output must change when intrinsics are updated via set_intrinsic_matrices().
 

@@ -26,7 +26,7 @@ import isaaclab.sim as sim_utils
 from isaaclab.sim.converters import MjcfConverter, MjcfConverterCfg
 
 # The Kit-less container mounts the checkout read-only, so ``usd_dir`` goes under ``tmp_path``.
-pytestmark = [pytest.mark.integration, pytest.mark.isaacsim_ci, pytest.mark.kitless]
+pytestmark = pytest.mark.integration
 
 
 _MJCF_IMPORTER_MODULE = "isaacsim.asset.importer.mjcf"
@@ -118,7 +118,6 @@ def test_create_prim_from_usd(test_setup_teardown):
     assert sim.stage.GetPrimAtPath(prim_path).IsValid()
 
 
-@pytest.mark.isaacsim_ci
 def test_self_collision(test_setup_teardown, tmp_path):
     """Verify that ``self_collision=True`` enables self-collisions on the Newton articulation root.
 
@@ -158,7 +157,6 @@ def test_self_collision(test_setup_teardown, tmp_path):
     assert found_self_collision, "Expected ``newton:selfCollisionEnabled`` to be True on a Newton articulation root"
 
 
-@pytest.mark.isaacsim_ci
 def test_collision_from_visuals(test_setup_teardown, tmp_path):
     """Verify that ``collision_from_visuals=True`` with a non-default collision type produces a spawnable USD."""
     sim, config = test_setup_teardown
@@ -178,7 +176,6 @@ def test_collision_from_visuals(test_setup_teardown, tmp_path):
     assert sim.stage.GetPrimAtPath(prim_path).IsValid()
 
 
-@pytest.mark.isaacsim_ci
 def test_link_density(test_setup_teardown, tmp_path):
     """Verify that ``link_density`` applies density to bodies without an explicit mass.
 
@@ -207,7 +204,6 @@ def test_link_density(test_setup_teardown, tmp_path):
     assert sim.stage.GetPrimAtPath(prim_path).IsValid()
 
 
-@pytest.mark.isaacsim_ci
 def test_merge_mesh(test_setup_teardown, tmp_path):
     """Verify that ``merge_mesh=True`` runs successfully and still produces a spawnable USD."""
     sim, config = test_setup_teardown
@@ -226,7 +222,6 @@ def test_merge_mesh(test_setup_teardown, tmp_path):
     assert sim.stage.GetPrimAtPath(prim_path).IsValid()
 
 
-@pytest.mark.isaacsim_ci
 def test_import_physics_scene(test_setup_teardown, tmp_path):
     """Verify that ``import_physics_scene=True`` writes the MJCF physics scene into the converted asset."""
     sim, config = test_setup_teardown
@@ -256,7 +251,6 @@ def test_import_physics_scene(test_setup_teardown, tmp_path):
     assert scene_paths, "Expected the converted asset layers to define a PhysicsScene"
 
 
-@pytest.mark.isaacsim_ci
 def test_run_asset_transformer_disabled(test_setup_teardown, tmp_path):
     """Verify that ``run_asset_transformer=False`` produces a flat USD that is still spawnable."""
     sim, config = test_setup_teardown
@@ -275,7 +269,6 @@ def test_run_asset_transformer_disabled(test_setup_teardown, tmp_path):
     assert sim.stage.GetPrimAtPath(prim_path).IsValid()
 
 
-@pytest.mark.isaacsim_ci
 def test_override_actuator_gains(test_setup_teardown, tmp_path):
     """Verify that actuator gain overrides are written to ``MjcActuator`` prims.
 

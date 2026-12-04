@@ -22,7 +22,7 @@ PER_TEST_TIMEOUTS = {
     "test_environments_newton.py": 10000,
     "test_environments_ovphysx.py": 10000,
     # Bound contrib hangs before the 120-minute CI job timeout so the orchestrator can collect diagnostics.
-    "test_contrib_environments_kitless.py": 1200,
+    "test_contrib_environments.py": 1200,
     "test_environment_determinism.py": 1000,
     "test_multi_agent_environments.py": 800,  # This test runs through multi-agent environments for 100 steps each
     "test_simulation_render_config.py": 1000,
@@ -56,7 +56,7 @@ PYTEST_WORKERS = {
     # Keep standalone launches concurrent within the CI job's existing slot budget.
     "test_standalone_scripts.py": 4,
     # Contributed-environment smoke tests: environment runs of several seconds to 2 min each.
-    "test_contrib_environments_kitless.py": 2,
+    "test_contrib_environments.py": 2,
 }
 """Test files split across ``pytest-xdist`` workers, and how many.
 
@@ -87,7 +87,7 @@ dedicated ``test-curobo`` CI job which uses the cuRobo Docker image.
 """
 
 CONTRIB_ENVIRONMENT_TESTS = [
-    "test_contrib_environments_kitless.py",
+    "test_contrib_environments.py",
 ]
 """Contributed-environment smoke tests.
 

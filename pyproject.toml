@@ -386,7 +386,6 @@ ignore-words-list = "aheared,collet,followng,haa,publically,rouines,slq,collapsa
 [tool.pytest.ini_options]
 
 markers = [
-    "isaacsim_ci: mark test to run in isaacsim ci",
     "windows_ci: mark test to run on Windows platforms in CI",
     "arm_ci: mark test to run on ARM platforms in CI (e.g. NVIDIA DGX Spark)",
     "unit: test exercises isolated logic and does not launch the simulator",
@@ -394,7 +393,6 @@ markers = [
     "benchmark: test covers the Isaac Lab benchmark framework and infrastructure",
     "rendering: test exercises the rendering / camera / visualizer pipeline",
     "smoke: tests for core installation, task, and RL functionality",
-    "kitless: test must pass inside the Kit-less container, which has no Isaac Sim runtime",
     "ov: test runs or imports the OV libraries (ovphysx, ovrtx, ovstage)",
 ]
 

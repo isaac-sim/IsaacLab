@@ -33,7 +33,7 @@ pytest.importorskip("ovrtx")
 from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
 from isaaclab_ov.renderers import OVRTXRendererCfg  # noqa: E402
 
-pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.isaacsim_ci, pytest.mark.ov]
+pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.ov]
 
 BACKEND_CFGS = [OvPhysxCfg(), NewtonCfg(solver_cfg=MJWarpSolverCfg())]
 BACKEND_IDS = ["ovphysx", "newton"]

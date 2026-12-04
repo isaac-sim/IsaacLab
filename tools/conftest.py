@@ -49,16 +49,13 @@ it finishes, the on-disk shader cache is populated and later tests are fast.
 """
 
 STARTUP_DEADLINE = 120
-"""Seconds to wait for Kit launch or pytest collection before declaring a
-startup hang.
+"""Seconds to wait for pytest collection before declaring a startup hang.
 
-The Kit launcher prints ``[ISAACLAB] KitLauncher initialization complete`` to
-``sys.__stderr__`` (never suppressed) when Kit finishes initializing, and pytest
-prints ``collected N items`` to stdout after collection (``N workers [M items]``
-under ``pytest-xdist``, once every worker has collected).  If none appears
-within this deadline the process is treated as hung.  Kit startup can exceed
-60 s on cold CI workers, so this catches real startup hangs without killing
-legitimate slow launches.
+pytest prints ``collected N items`` to stdout after collection (``N workers [M items]``
+under ``pytest-xdist``, once every worker has collected).  If neither appears
+within this deadline the process is treated as hung.  Cold imports and shader or
+kernel initialization on CI workers can take tens of seconds, so this catches real
+startup hangs without killing legitimate slow launches.
 """
 
 TEST_JOBS_ENV_VAR = "TEST_JOBS"
@@ -86,7 +83,7 @@ HANG_DUMP_DIR = "tests/hang-dumps"
 
 Under ``tests/`` alongside the JUnit reports and the renderer logs, because that is what CI collects as a
 job artifact. The reports carry the dump too, but ``_get_diagnostics`` truncates them to 10 000 characters
-and a Kit process has enough threads to exceed that; this is the whole dump.
+and a multi-threaded simulation process can exceed that; this is the whole dump.
 """
 
 TIMEOUT_RETRIES = 0
@@ -113,10 +110,9 @@ SHUTDOWN_GRACE_PERIOD = 30
 """Seconds to wait for clean exit after the JUnit XML report file appears.
 
 When a test completes and writes its JUnit report, the subprocess may hang
-during ``SimulationApp.close()`` or Kit shutdown.  Rather than wasting the
-full hard timeout, we give the process a short grace period to exit, then
-kill it.  The test results are taken from the report file (pass/fail), not
-from the kill.
+during simulator or renderer teardown.  Rather than wasting the full hard
+timeout, we give the process a short grace period to exit, then kill it.
+The test results are taken from the report file (pass/fail), not from the kill.
 """
 
 HANG_DUMP_PASSES = 2
@@ -221,7 +217,7 @@ def _pipe_readable(fd):
 
 
 def _kill_process_tree(process, pgid):
-    """Kill the test process and every process it started (Kit, Isaac Sim)."""
+    """Kill the test process and every child process it started."""
     if pgid is None:
         # Windows has no process groups; taskkill walks the tree from the test process instead.
         result = subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, check=False)
@@ -434,9 +430,8 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
         cmd: Command to execute.
         timeout: Maximum wall-clock seconds before the process is killed.
         env: Environment variables for the subprocess.
-        startup_deadline: If > 0, the process is killed early when neither
-            ``KitLauncher initialization complete`` (stderr) nor ``collected``
-            (stdout) appears within this many seconds.
+        startup_deadline: If > 0, the process is killed early when
+            ``collected`` (stdout) does not appear within this many seconds.
         report_file: Path to the JUnit XML report file.  When set, the process
             is given only :data:`SHUTDOWN_GRACE_PERIOD` seconds to exit after
             the file appears on disk.
@@ -456,8 +451,8 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
     process = None
 
     try:
-        # Each test gets its own session so orphaned Kit/Isaac Sim child
-        # processes cannot send SIGHUP to the next test's process group.
+        # Each test gets its own session so orphaned child processes cannot
+        # send SIGHUP to the next test's process group.
         process = subprocess.Popen(
             cmd,
             env=env,
@@ -490,11 +485,7 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
             # Past the budget, output is still captured but no longer echoed, also while stacks are dumped.
             echo = options.echo and len(stdout_data) + len(stderr_data) <= OUTPUT_BUDGET_BYTES
 
-            if not started and (
-                b"KitLauncher initialization complete" in stderr_data
-                or b"collected " in stdout_data
-                or b" workers [" in stdout_data
-            ):
+            if not started and (b"collected " in stdout_data or b" workers [" in stdout_data):
                 started = True
                 if options.on_started is not None:
                     options.on_started()
@@ -548,7 +539,7 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
         except Exception:
             pass
 
-        # Kill any orphaned child processes (Kit, Isaac Sim) left by the test. On Windows the
+        # Kill any orphaned child processes left by the test. On Windows the
         # tree is unreachable once its root has exited.
         if pgid is not None:
             try:
@@ -941,8 +932,8 @@ class _PassContext:
         file_name: Basename of ``test_file`` (used for JUnit naming).
         workspace_root: Repository root; passed to pytest's ``--config-file``.
         ci_marker: Optional pytest marker expression. When set, adds the
-            ``-m <ci_marker>`` selector (e.g. ``isaacsim_ci``, ``windows_ci``,
-            ``arm_ci``); when falsy, no marker filter is applied.
+            ``-m <ci_marker>`` selector (e.g. ``windows_ci``, ``arm_ci``);
+            when falsy, no marker filter is applied.
         timeout: Per-pass hard timeout in seconds.
         startup_deadline: Per-pass startup-hang deadline in seconds.
         env: Environment passed to the pytest subprocess.
@@ -1107,7 +1098,7 @@ def _run_one_pass(
         sys.executable,
         "-m",
         "pytest",
-        # Keep pytest capture enabled so Kit startup logs are only shown for failed tests.
+        # Keep pytest capture enabled so startup logs are only shown for failed tests.
         "-v",  # per-test names in the log: if a file hangs, the last name pinpoints the culprit
         "--no-header",
         "--show-capture=all",
@@ -1397,7 +1388,7 @@ def _run_one_pass(
 
 
 def _starts_renderer(test_content: str) -> bool:
-    """Return whether a test file's source starts an RTX renderer: Kit's, by enabling cameras, or OVRTX.
+    """Return whether a test file's source starts a camera or RTX renderer.
 
     The direct scene runner selects a renderer from its case matrix.
     """
@@ -1749,13 +1740,8 @@ def pytest_sessionstart(session):
     quarantined_only = os.environ.get("TEST_QUARANTINED_ONLY", "false") == "true"
     curobo_only = os.environ.get("TEST_CUROBO_ONLY", "false") == "true"
 
-    isaacsim_ci = os.environ.get("ISAACSIM_CI_SHORT", "false") == "true"
-
-    # CI_MARKER env var is a separate, parallel mechanism for cross-platform
-    # jobs (arm-ci, windows-ci, ...) to reuse this orchestrator with their own
-    # markers. Deliberately NOT aliased to ISAACSIM_CI_SHORT: the isaacsim_ci
-    # filter is owned by Isaac Sim's external CI pipeline; the CI_MARKER path
-    # leaves that contract untouched.
+    # CI_MARKER allows cross-platform jobs (arm-ci, windows-ci, ...) to select
+    # marker-tagged subsets through this orchestrator.
     ci_marker = os.environ.get("CI_MARKER", "")
     test_node_ids_by_file = _collect_test_node_ids_by_file(workspace_root)
 
@@ -1803,14 +1789,6 @@ def pytest_sessionstart(session):
         curobo_only,
     )
 
-    if isaacsim_ci:
-        new_test_files = []
-        for test_file in test_files:
-            with open(test_file) as f:
-                if "@pytest.mark.isaacsim_ci" in f.read():
-                    new_test_files.append(test_file)
-        test_files = new_test_files
-
     if ci_marker:
         # Match both `@pytest.mark.<marker>` (per-function) and
         # `pytestmark = pytest.mark.<marker>` / `pytestmark = [..., pytest.mark.<marker>, ...]`
@@ -1854,12 +1832,9 @@ def pytest_sessionstart(session):
         suffix = f" ({', '.join(node_ids)})" if node_ids else ""
         logger.info(f"  - {test_file}{suffix}")
 
-    # Run all tests individually. CI_MARKER takes precedence when both env
-    # vars are set; falls back to "isaacsim_ci" when only ISAACSIM_CI_SHORT
-    # is set. The pytest -m flag only accepts one expression.
-    effective_marker = ci_marker or ("isaacsim_ci" if isaacsim_ci else "")
+    # Run all tests individually.
     failed_tests, test_status, xml_reports = run_individual_tests(
-        test_files, workspace_root, effective_marker, test_node_ids_by_file
+        test_files, workspace_root, ci_marker, test_node_ids_by_file
     )
 
     # In work-queue mode this container ran only the files it claimed; report on those.

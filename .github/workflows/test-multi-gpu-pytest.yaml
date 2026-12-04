@@ -8,7 +8,7 @@
 # Runs the non-default-GPU subset of unit tests across the multi-GPU runner
 # pool's GPUs in parallel. Uses the same ECR-pulled isaac-lab image as the
 # single-GPU CI; only diffs are the runner label and the env vars that pin
-# Kit and the test parametrize to the shard's non-default GPU.
+# the test parametrize to the shard's non-default GPU.
 #
 # Adding a new test to multi-GPU coverage: give its device parametrize a
 # non-default-capable scope — argless ``isaaclab.test.utils.test_devices()``
@@ -294,13 +294,10 @@ jobs:
     steps:
       - run: "true"
 
-  test-multi-gpu-smoke-kitless:
+  test-multi-gpu-smoke:
+    # Display name kept until repository ruleset 16056339 is updated.
     name: Multi-GPU training smoke (kit-less)
     needs: [config, build-kitless, changes]
-    # Split out of ``Multi-GPU unit tests`` so a kit-less image build that fails -- or a runner
-    # that dies under it -- cannot take down the Kit-renderer lane, which needs a different image
-    # entirely. When two multi-GPU runners are free the lanes also overlap; when only one is, the
-    # scheduler serialises them onto it, which is the previous behaviour.
     if: >-
       always() && needs.build-kitless.result == 'success' &&
       (needs.changes.outputs.smoke == 'true' || needs.changes.outputs.split_gpu == 'true')
@@ -315,7 +312,7 @@ jobs:
 
       - name: Pull kit-less image from ECR
         # ``build-kitless`` pushes to ECR from whichever multi-GPU runner it landed on, so the
-        # image is not necessarily present locally here. Without this the kitless step's
+        # image is not necessarily present locally here. Without this the step's
         # ``docker run`` fails with ``pull access denied`` whenever the two jobs are scheduled
         # on different runners.
         uses: ./.github/actions/ecr-build-push-pull
@@ -329,25 +326,20 @@ jobs:
           cache-tag: cache-kitless
           pull-on-deps-hit: 'true'
 
-      - name: Multi-GPU training smoke (kitless renderer)
-        # Same tests as the Kit lane with the marker inverted, but run in the kit-less image,
-        # which already carries ``ov[all]``. Each stack runs in the image built for it, and the
-        # job split keeps a kitless-renderer fault from taking down the Kit-renderer coverage
-        # that guards renderer device selection.
+      - name: Multi-GPU training smoke
         if: needs.changes.outputs.smoke == 'true'
         uses: ./.github/actions/run-tests
         env:
-          ISAACLAB_TEST_REQUIRE_MULTI_GPU: "1"  # same as the Kit lane
+          ISAACLAB_TEST_REQUIRE_MULTI_GPU: "1"
         with:
           test-path: source/isaaclab/test/multi_gpu/test_multi_gpu_training_smoke.py
-          result-file: multi-gpu-smoke-kitless-report.xml
-          container-name: isaac-lab-mgpu-smoke-kitless-${{ github.run_id }}-${{ github.run_attempt }}
+          result-file: multi-gpu-smoke-report.xml
+          container-name: isaac-lab-mgpu-smoke-${{ github.run_id }}-${{ github.run_attempt }}
           image-tag: ${{ env.CI_KITLESS_IMAGE_TAG }}
-          pytest-options: -m kitless -n 4
-          # Same reason as the Kit lane.
+          pytest-options: -n 4
           volume-mount-source: ${{ github.workspace }}
 
-      - name: Split physics and rendering GPUs (kitless renderer)
+      - name: Split physics and rendering GPUs
         # These cases need two GPUs at once, which the one-device shards never expose, so they
         # skip everywhere else. This step selects cuda:0 and cuda:1; the next step fails on skips.
         if: ${{ !cancelled() }}
@@ -365,7 +357,6 @@ jobs:
             source/isaaclab_teleop/test/test_ovxr_renderer.py::test_rigid_publication_uses_target_device_and_retains_failed_producer
             source/isaaclab_teleop/test/test_ovxr_renderer.py::test_geometry_publication_cuda_devices_resize_and_failed_consumption
             -o pythonpath=/workspace/isaaclab/source/isaaclab_teleop
-          # Same reason as the Kit lane.
           volume-mount-source: ${{ github.workspace }}
 
       - name: Require the split-GPU cases to run
