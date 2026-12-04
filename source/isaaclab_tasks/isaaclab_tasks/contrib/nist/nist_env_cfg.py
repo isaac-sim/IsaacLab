@@ -230,8 +230,6 @@ class NISTEnvCfg(ManagerBasedRLEnvCfg):
                 nconmax=256,
                 impratio=1.0,
                 cone="pyramidal",
-                update_data_interval=2,
-                ls_parallel=False,
                 use_mujoco_contacts=False,
             ),
             collision_cfg=NewtonCollisionPipelineCfg(

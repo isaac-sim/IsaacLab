@@ -19,6 +19,7 @@ import torch
 import warp as wp
 from newton import JointTargetMode, JointType, ModelFlags
 from newton.selection import ArticulationView
+from newton.solvers import SolverBase
 from prettytable import PrettyTable
 
 from pxr import UsdPhysics
@@ -160,7 +161,7 @@ class Articulation(BaseArticulation):
         super().__init__(cfg)
 
         if cfg.enable_joint_wrench:
-            self._backend_manager.request_extended_state_attribute("body_parent_f")
+            self._backend_manager.request_solver_observables(SolverBase.ObservableKind.BODY_PARENT_F, owner=self)
 
         sim_ctx = SimulationContext.instance()
         self._sim_cfg = sim_ctx.cfg if sim_ctx is not None else None
@@ -3269,6 +3270,7 @@ class Articulation(BaseArticulation):
 
         # container for data access
         self._data = ArticulationData(self.root_view, self.device, backend_manager=self._backend_manager)
+        self._backend_manager.register_solver_init_callback(self._data._bind_solver)
 
         # create buffers
         self._create_buffers()
@@ -3414,9 +3416,6 @@ class Articulation(BaseArticulation):
         # call parent
         super()._invalidate_initialize_callback(event)
         self._root_view = None
-
-        if self.cfg.enable_joint_wrench:
-            self._backend_manager.request_extended_state_attribute("body_parent_f")
 
     """
     Internal helpers -- Actuators.

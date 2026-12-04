@@ -32,6 +32,7 @@ from isaaclab_isaacsim.assets import Articulation
 from isaaclab_isaacsim.assets.articulation import actuator_control
 from isaaclab_isaacsim.assets.articulation.actuator_control import PhysxActuatorControl
 from isaaclab_isaacsim.physics import PhysxCfg
+from newton.actuators import CommandInterfaceDelay
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import IdealPDActuatorCfg, ImplicitActuatorCfg
@@ -217,6 +218,8 @@ class _Rollouts:
     """Traces of the Newton-actuator rollout."""
     robots: dict[str, Articulation]
     """Robots of the Newton-actuator rollout, whose simulation stays alive for the tests."""
+    sim: SimulationContext
+    """Live simulation used to check controller behavior across additional physics steps."""
 
 
 def _simulation(device: str, use_newton_actuators: bool):
@@ -237,7 +240,7 @@ def rollouts(request) -> Iterator[_Rollouts]:
         with _simulation(device, use_newton_actuators=True) as sim:
             sim._app_control_on_stop_handle = None
             robots, newton_traces = _rollout(sim, _robot_cfgs(_NEWTON_ROBOTS, networks))
-            yield _Rollouts(lab_traces, newton_traces, robots)
+            yield _Rollouts(lab_traces, newton_traces, robots, sim)
     finally:
         for path in networks.values():
             os.unlink(path)
@@ -283,6 +286,39 @@ def test_permuted_joint_ordering_uses_current_joint_state(rollouts: _Rollouts) -
         torch.testing.assert_close(applied, expected, atol=1e-3, rtol=1e-3, msg=f"stale joint state at step {step}")
 
 
+def test_native_actuators_use_current_positions_without_public_state_reads(rollouts: _Rollouts) -> None:
+    """Identity-ordered native PD efforts follow physics without caller-driven position refreshes."""
+    robot = rollouts.robots["ideal"]
+    assert not robot.data.has_joint_ordering
+    # Each view owns its TensorAPI buffers. Reading the robot's own view here would refresh the
+    # native controller's aliased position buffer and hide the regression.
+    probes = [rollouts.sim.physics_sim_view.create_articulation_view(path) for path in robot.root_view.prim_paths]
+    initial_pos = torch.cat([wp.to_torch(probe.get_dof_positions()) for probe in probes]).clone()
+    target_pos = initial_pos + 0.1
+    robot.set_joint_position_target_index(target=target_pos)
+    robot.set_joint_velocity_target_index(target=torch.zeros_like(target_pos))
+    robot.set_joint_effort_target_index(target=torch.zeros_like(target_pos))
+
+    for step in range(NUM_STEPS):
+        position = torch.cat([wp.to_torch(probe.get_dof_positions()) for probe in probes])
+        velocity = torch.cat([wp.to_torch(probe.get_dof_velocities()) for probe in probes])
+        robot.write_data_to_sim()
+        expected = (40.0 * (target_pos - position) - 5.0 * velocity).clamp(-80.0, 80.0)
+        torch.testing.assert_close(
+            robot.actuators.applied_effort.torch,
+            expected,
+            atol=1e-3,
+            rtol=1e-3,
+            msg=f"stale joint state at step {step}",
+        )
+        rollouts.sim.step()
+        for articulation in rollouts.robots.values():
+            articulation.update(DT)
+
+    final_pos = torch.cat([wp.to_torch(probe.get_dof_positions()) for probe in probes])
+    assert not torch.allclose(final_pos, initial_pos, atol=1e-4, rtol=0.0), "the joints must move to expose stale state"
+
+
 @pytest.mark.parametrize("robot", ["mlp", "lstm"])
 def test_network_actuators_drive_haa_joints(rollouts: _Rollouts, robot: str) -> None:
     """Network actuators produce finite, non-zero HAA efforts that follow the moving joint state."""
@@ -301,9 +337,9 @@ def test_reset_clears_actuator_state_of_selected_envs(rollouts: _Rollouts) -> No
     articulation = rollouts.robots["delayed"]
     adapter = articulation.newton_actuator_adapter
     delay_states = [
-        (actuator, state.delay_state)
+        (actuator, state.command_interface_state)
         for actuator, state in zip(adapter.actuators, adapter._states_a)
-        if state is not None and getattr(state, "delay_state", None) is not None
+        if state is not None and isinstance(state.command_interface_state, CommandInterfaceDelay.State)
     ]
     assert delay_states
     assert all((delay_state.num_pushes.numpy() > 0).all() for _, delay_state in delay_states)

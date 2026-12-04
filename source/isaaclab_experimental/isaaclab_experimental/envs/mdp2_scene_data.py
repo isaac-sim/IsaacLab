@@ -334,6 +334,6 @@ def _capturable(actuator: Any) -> bool:
     """Return whether a CUDA graph can replay an actuator: an Isaac Lab model that is capturable, or a backend-native
     actuator that is graphable, such as a delayed one that Newton runs."""
     if isinstance(actuator, ActuatorBase):
-        return type(actuator).capturable
+        return actuator.capturable
     # Newton runs and resets its own actuators; where it cannot capture them, the physics runs between the graphs.
     return True
