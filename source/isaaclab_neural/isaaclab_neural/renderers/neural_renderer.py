@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
     from isaaclab.renderers import CameraRenderSpec
     from isaaclab.sensors import CameraCfg
     from isaaclab.sensors.camera.camera_data import CameraData
+    from isaaclab.sim import SimulationContext
     from isaaclab.utils.warp import ProxyArray
 
     from ..world_model_frame_buffer import WorldModelFrameReader
@@ -45,13 +47,17 @@ class NeuralRenderer(BaseRenderer):
 
     cfg: NeuralRendererCfg
 
+    def __init__(self, cfg: NeuralRendererCfg, *, sim: SimulationContext):
+        super().__init__(cfg, sim=sim)
+        self._camera_render_data: dict[str, _RenderData] = {}
+
     def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
         return self.cfg.supported_output_types()
 
     def prepare_stage(self, stage: Any, num_envs: int) -> None:
         pass
 
-    def create_render_data(self, spec: CameraRenderSpec) -> _RenderData:
+    def create_render_data(self, spec: CameraRenderSpec) -> str:
         """Bind each output of the camera to the world model's frames of it, and check that the camera keeps one chunk
         of them at the model's image size and the declared layout.
 
@@ -72,9 +78,11 @@ class NeuralRenderer(BaseRenderer):
             buffer = manager.frames(self.cfg.view, name)
             _check_layout(name, buffer.frames, self.cfg.outputs[RenderBufferKind(name)])
             readers[name] = buffer.reader()
-        return _RenderData(readers=readers)
+        path = f"/Render/rp_{uuid.uuid4().hex}"
+        self._camera_render_data[path] = _RenderData(readers=readers)
+        return path
 
-    def set_outputs(self, render_data: _RenderData, output_data: dict[str, ProxyArray]) -> None:
+    def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]) -> None:
         pass
 
     def update_transforms(self) -> None:
@@ -83,16 +91,17 @@ class NeuralRenderer(BaseRenderer):
     def update_geometries(self) -> None:
         pass
 
-    def update_camera(self, render_data: Any, positions: Any, orientations: Any, intrinsics: Any) -> None:
+    def update_camera(self, render_data: str, positions: Any, orientations: Any, intrinsics: Any) -> None:
         pass
 
-    def render(self, render_data: _RenderData) -> None:
+    def render(self, render_data: str) -> None:
         pass
 
-    def read_output(self, render_data: _RenderData, camera_data: CameraData) -> None:
+    def read_output(self, render_data: str, camera_data: CameraData) -> None:
         """Copy the environments whose frames changed since the last call, and only on steps where any did."""
+        readers = self._camera_render_data[render_data].readers
         mask = wp.to_torch(camera_data.frame_history_mask.warp)
-        for name, reader in render_data.readers.items():
+        for name, reader in readers.items():
             history = camera_data.frame_history[name].torch
             # Every output of a view is published together, so either all of them changed or none did.
             if not reader.read_into(history, mask):
@@ -100,12 +109,12 @@ class NeuralRenderer(BaseRenderer):
             # The newest frame becomes the camera's output, written in place.
             output = wp.to_torch(camera_data.output[name].warp)
             torch.where(mask.view(-1, 1, 1, 1), history[:, -1], output, out=output)
-        if "rgba" in camera_data.output and "rgb" in render_data.readers:
+        if "rgba" in camera_data.output and "rgb" in readers:
             # RGB is a view of the RGBA buffer; its alpha is opaque.
             wp.to_torch(camera_data.output["rgba"].warp)[..., 3].masked_fill_(mask[:, None, None], 255)
 
-    def cleanup(self, render_data: Any) -> None:
-        pass
+    def cleanup(self, render_data: str) -> None:
+        self._camera_render_data.pop(render_data, None)
 
 
 def _check_camera(cfg: CameraCfg, manager: NeuralManager) -> None:
