@@ -16,7 +16,7 @@ pytestmark = pytest.mark.kitless
 def test_modify_env_param_resolves_indexed_addresses() -> None:
     """Indexed addresses resolve through dictionaries and may end at a list or tuple element."""
     env = SimpleNamespace(
-        params={"ranges": [SimpleNamespace(high=1.0), SimpleNamespace(high=2.0)]},
+        params={"ranges": [SimpleNamespace(high=1.0), SimpleNamespace(high=2.0)], "range[high]": 4.0},
         command_manager=SimpleNamespace(cfg=SimpleNamespace(lin_vel_x=(-1.0, 1.0))),
         weights=[1.0, 2.0],
     )
@@ -31,6 +31,7 @@ def test_modify_env_param_resolves_indexed_addresses() -> None:
 
     step("params.ranges[1].high", 1.0)
     step("weights[1]", 1.0)
+    step("params.range[high]", 1.0)
     # two persistent terms rebuild the same tuple in turn, so each must see the other's replacement
     for _ in range(2):
         step("command_manager.cfg.lin_vel_x[0]", -1.0)
@@ -38,4 +39,5 @@ def test_modify_env_param_resolves_indexed_addresses() -> None:
 
     assert env.params["ranges"][1].high == 3.0
     assert env.weights == [1.0, 3.0]
+    assert env.params["range[high]"] == 5.0
     assert env.command_manager.cfg.lin_vel_x == (-3.0, 3.0)

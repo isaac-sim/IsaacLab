@@ -11,6 +11,7 @@ the curriculum introduced by the function.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -130,9 +131,12 @@ class modify_env_param(ManagerTermBase):
         super().__init__(cfg, env)
         self._keys: list[str | int] = []
         for part in cfg.params["address"].split("."):
-            name, *indices = part.replace("]", "").split("[")
-            self._keys.append(name)
-            self._keys.extend(int(index) for index in indices)
+            indexed = re.fullmatch(r"([^[]+)((?:\[-?\d+\])+)", part)
+            if indexed:
+                self._keys.append(indexed[1])
+                self._keys.extend(int(index) for index in re.findall(r"-?\d+", indexed[2]))
+            else:
+                self._keys.append(part)
 
     """
     Operations.

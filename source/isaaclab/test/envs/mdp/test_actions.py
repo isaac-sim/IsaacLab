@@ -349,10 +349,10 @@ def test_reset_refreshes_default_offset(cfg_type, default_name, sign):
         action = cfg.class_type(cfg, env)
         defaults.copy_(sign * torch.arange(6.0).reshape(2, 3))
         expected = torch.full((2, 2), -1.0)
-        for rows in (torch.tensor([1]), None):
+        for rows in (torch.tensor([1]), (0, 1), None):
             action.reset(rows)
             if use_default:
-                selected = slice(None) if rows is None else rows
+                selected = slice(None) if rows is None else torch.as_tensor(rows)
                 expected[selected] = defaults[selected, :2]
             action.process_actions(torch.zeros(2, 2))
             torch.testing.assert_close(action.processed_actions, expected)

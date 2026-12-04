@@ -177,8 +177,10 @@ class JointAction(ActionTerm):
             self._processed_actions.clamp_(min=self._clip[:, :, 0], max=self._clip[:, :, 1])
 
     def reset(self, env_ids: Sequence[int] | None = None) -> None:
-        index_fill_(self._raw_actions, env_ids, 0.0)
+        if isinstance(env_ids, Sequence):
+            env_ids = list(env_ids)
         env_ids = slice(None) if env_ids is None else env_ids
+        index_fill_(self._raw_actions, env_ids, 0.0)
         offset = self._default_offset(env_ids)
         if offset is not None:
             self._offset[env_ids] = offset
