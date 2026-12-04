@@ -7,7 +7,6 @@
 
 import argparse
 import asyncio
-import contextlib
 import importlib
 import re
 import runpy
@@ -62,7 +61,7 @@ def test_teleop_workflow_help_exposes_task_preset_selectors(source_checkout_root
 @pytest.mark.parametrize(("command", "script_parts"), TELEOP_WORKFLOWS.items())
 def test_teleop_dispatches_to_its_workflow(source_checkout_root: Path, command, script_parts, monkeypatch):
     """``isaaclab teleop`` runs each workflow's entrypoint in process with the remaining arguments."""
-    args = [command, "--task", "IsaacContrib-PickPlace-Locomanipulation-G1-Abs", "--xr"]
+    args = [command, "--task", "IsaacContrib-PickPlace-Locomanipulation-G1-Abs", "--ovxr"]
     module_name, entrypoint = TELEOP_ENTRYPOINTS[command]
     workflow = mock.Mock(return_value=0)
     monkeypatch.setattr(importlib.import_module(module_name), entrypoint, workflow)
@@ -207,43 +206,3 @@ def test_mimic_teleop_holds_the_gripper_while_capture_starts_or_pauses(source_ch
         ]
     )
     torch.testing.assert_close(torch.cat(actions), expected[:, :6] if task == "Reach" else expected)
-
-
-@pytest.mark.parametrize("has_gui", [False, True])
-def test_pick_and_place_waits_for_capture_and_closes_it_before_the_environment(
-    source_checkout_root, monkeypatch, has_gui
-):
-    """Windowless demos need no device; GUI input waits through startup/pause and closes before its windows."""
-    import isaaclab_teleop
-
-    script = source_checkout_root / "examples/demos/pick_and_place.py"
-    monkeypatch.setattr(sys, "argv", [str(script), "--max_steps", "1"])
-    run = runpy.run_path(str(script))["main"]
-    closed = []
-    sim = mock.Mock(has_gui=has_gui, visualizers=[])
-    env = mock.Mock(sim=sim, num_envs=1, device="cpu")
-    env.close.side_effect = lambda: closed.append("environment")
-    monkeypatch.setitem(run.__globals__, "PickAndPlaceEnv", lambda cfg: env)
-    monkeypatch.setitem(run.__globals__, "launch_simulation", lambda *args: contextlib.nullcontext())
-    teleop = mock.MagicMock(last_control_events=SimpleNamespace(is_active=None))
-    teleop.__enter__.return_value = teleop
-    teleop.__exit__.side_effect = lambda *args: closed.append("capture")
-    commands = iter([(None, None), (torch.ones(7), False), (torch.tensor([0.25, -0.5, 1, 0, 0, 0, -1]), True)])
-
-    def advance():
-        action, active = next(commands)
-        teleop.last_control_events.is_active = active
-        return action
-
-    teleop.advance.side_effect = advance
-    factory = mock.Mock(return_value=teleop)
-    monkeypatch.setattr(isaaclab_teleop, "create_isaac_teleop_device", factory)
-    run()
-    if has_gui:
-        torch.testing.assert_close(env.step.call_args.args[0], torch.tensor([[0.25, -0.5, -200.0, 1.0]]))
-        assert sim.render.call_count == 2
-        assert closed == ["capture", "environment"]
-    else:
-        factory.assert_not_called()
-        torch.testing.assert_close(env.step.call_args.args[0], torch.zeros(1, 4))
-        assert closed == ["environment"]

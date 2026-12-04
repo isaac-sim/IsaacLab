@@ -7,7 +7,6 @@
 
 from dataclasses import MISSING
 
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_neural.physics import NeRDSolverCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, SteelSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
@@ -24,7 +23,6 @@ from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
@@ -41,9 +39,8 @@ from isaaclab_tasks.utils import PresetCfg, preset
 class ReachPhysicsCfg(PresetCfg):
     """Physics backend presets for the reach environments."""
 
-    isaacsim_physx: PhysxCfg = PhysxCfg(bounce_threshold_velocity=0.2)
     ovphysx: OvPhysxCfg = OvPhysxCfg(bounce_threshold_velocity=0.2)
-    physx: PhysxAutoCfg = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+    physx: OvPhysxCfg = ovphysx
 
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(

@@ -9,15 +9,15 @@
 .. code-block:: bash
 
     # with allegro hand
-    uvx --from 'isaaclab[isaacsim]' isaaclab example multi-mesh-ray-caster-camera \\
+    uvx --from 'isaaclab[ovphysx]' isaaclab example multi-mesh-ray-caster-camera \\
         --num_envs 16 --asset_type allegro_hand
 
     # with anymal-D bodies
-    uvx --from 'isaaclab[isaacsim]' isaaclab example multi-mesh-ray-caster-camera \\
+    uvx --from 'isaaclab[ovphysx]' isaaclab example multi-mesh-ray-caster-camera \\
         --num_envs 16 --asset_type anymal_d
 
     # with random multiple objects
-    uvx --from 'isaaclab[isaacsim]' isaaclab example multi-mesh-ray-caster-camera \\
+    uvx --from 'isaaclab[ovphysx]' isaaclab example multi-mesh-ray-caster-camera \\
         --num_envs 16 --asset_type objects
 
 """
@@ -43,8 +43,8 @@ parser.add_argument("--log_interval", type=int, default=100, help="Steps between
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 parser.add_argument(
     "--physics",
-    default="isaacsim_physx",
-    choices=["isaacsim_physx"],
+    default="ovphysx",
+    choices=["ovphysx"],
     help="Physics backend.",
 )
 add_launcher_args(parser)
@@ -55,7 +55,7 @@ if args_cli.log_interval < 1:
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
 
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import Articulation, AssetBaseCfg, RigidObjectCfg

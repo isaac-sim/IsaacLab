@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation, test_devices
+from isaaclab.test.utils import launch_test_simulation
 from isaaclab.utils import clone, replace
 
 launch_test_simulation()
@@ -12,9 +12,7 @@ from unittest.mock import Mock
 
 import numpy as np
 import pytest
-import warp as wp
-from isaaclab_isaacsim.physics import IsaacEvents, PhysxCfg, PhysxManager
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, XPBDSolverCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.physics import PhysicsEvent
@@ -41,63 +39,10 @@ Basic Configuration Tests
 """
 
 
-@pytest.mark.isaacsim_ci
-@pytest.mark.parametrize("device", test_devices())
-def test_init(device, monkeypatch):
-    """Test the simulation context initialization."""
-    original_initialize = PhysxManager.initialize
-
-    def initialize(self, sim_context):
-        assert wp.get_device() == wp.get_device(device)
-        return original_initialize(self, sim_context)
-
-    monkeypatch.setattr(PhysxManager, "initialize", initialize)
-    cfg = SimulationCfg(
-        device=device,
-        dt=0.005,
-        physics_prim_path="/Physics/PhysX",
-        gravity=(0.0, -0.5, -0.5),
-        render_interval=5,
-    )
-    # sim = SimulationContext(cfg)
-    # TODO: Figure out why keyword argument doesn't work.
-    # note: added a fix in Isaac Sim 2023.1 for this.
-    sim = SimulationContext(cfg=cfg)
-
-    # verify stage is valid
-    assert sim.stage is not None
-    # verify device property
-    assert sim.device == device
-    # verify no RTX sensors are available
-    assert not sim.get_setting("/isaaclab/render/rtx_sensors")
-
-    # obtain physics scene from USD (string-based schema: physxScene:*)
-    from pxr import UsdPhysics
-
-    physics_scene_prim = sim.stage.GetPrimAtPath("/Physics/PhysX")
-    assert physics_scene_prim.IsValid()
-    physics_scene = UsdPhysics.Scene(physics_scene_prim)
-    physics_hz = physics_scene_prim.GetAttribute("physxScene:timeStepsPerSecond").Get()
-    physics_dt = 1.0 / physics_hz
-    assert physics_dt == cfg.dt
-
-    # check valid paths
-    assert sim.stage.GetPrimAtPath("/Physics/PhysX").IsValid()
-    assert sim.stage.GetPrimAtPath("/Physics/PhysX/defaultMaterial").IsValid()
-    # check valid gravity
-    gravity_dir, gravity_mag = (
-        physics_scene.GetGravityDirectionAttr().Get(),
-        physics_scene.GetGravityMagnitudeAttr().Get(),
-    )
-    gravity = np.array(gravity_dir) * gravity_mag
-    np.testing.assert_almost_equal(gravity, cfg.gravity)
-
-
-@pytest.mark.isaacsim_ci
 @pytest.mark.parametrize(
     "physics_cfg",
-    [PhysxCfg(), NewtonCfg(solver_cfg=MJWarpSolverCfg())],
-    ids=["physx", "newton"],
+    [NewtonCfg(solver_cfg=MJWarpSolverCfg())],
+    ids=["newton"],
 )
 def test_stop_is_dispatched_for_lazy_class_type(physics_cfg):
     """``PhysicsEvent.STOP`` must be dispatched even when ``class_type`` is declared lazily.
@@ -119,10 +64,9 @@ def test_stop_is_dispatched_for_lazy_class_type(physics_cfg):
     assert stopped, "PhysicsEvent.STOP was not dispatched at teardown"
 
 
-@pytest.mark.isaacsim_ci
 def test_singleton():
     """Construction creates a context; only instance() retrieves the live context."""
-    sim = SimulationContext(SimulationCfg(dt=0.01))
+    sim = SimulationContext(SimulationCfg(physics=NewtonCfg(solver_cfg=XPBDSolverCfg()), dt=0.01))
     live_device, live_dt = sim.cfg.device, sim.cfg.dt
     other_device = "cpu" if live_device.startswith("cuda") else "cuda:0"
     for args in (
@@ -141,7 +85,7 @@ def test_singleton():
 
     SimulationContext.clear_instance()
     assert SimulationContext.instance() is None
-    replacement = SimulationContext(SimulationCfg(dt=2.0 * live_dt))
+    replacement = SimulationContext(SimulationCfg(physics=NewtonCfg(solver_cfg=XPBDSolverCfg()), dt=2.0 * live_dt))
     assert replacement is not sim
     assert SimulationContext.instance() is replacement
     assert replacement.cfg.dt == 2.0 * live_dt
@@ -152,7 +96,6 @@ Property Tests.
 """
 
 
-@pytest.mark.isaacsim_ci
 def test_carb_setting():
     """Test setting carb settings."""
     sim = SimulationContext()
@@ -164,7 +107,6 @@ def test_carb_setting():
     assert sim.get_setting("/myExt/test_value") == 42
 
 
-@pytest.mark.isaacsim_ci
 def test_headless_mode():
     """Test that render mode is headless since we are running in headless mode."""
     sim = SimulationContext()
@@ -177,7 +119,6 @@ Timeline Operations Tests.
 """
 
 
-@pytest.mark.isaacsim_ci
 def test_timeline_pause():
     """Test timeline pause operation."""
     sim = SimulationContext()
@@ -197,10 +138,9 @@ Reset and Step Tests
 """
 
 
-@pytest.mark.isaacsim_ci
 def test_reset(monkeypatch):
     """Test simulation reset, then soft reset, forward, step, and render on the reset simulation."""
-    cfg = SimulationCfg(dt=0.01)
+    cfg = SimulationCfg(physics=NewtonCfg(solver_cfg=XPBDSolverCfg()), dt=0.01)
     sim = SimulationContext(cfg)
 
     # create a simple cube to test with
@@ -212,9 +152,6 @@ def test_reset(monkeypatch):
 
     # check that simulation is playing after reset
     assert sim.is_playing()
-
-    # check that physics sim view is created
-    assert sim.physics_sim_view is not None
 
     # soft reset keeps the simulation playing
     sim.reset(soft=True)
@@ -241,7 +178,6 @@ Stage Operations Tests
 """
 
 
-@pytest.mark.isaacsim_ci
 def test_clear_stage():
     """Test clearing the stage."""
     sim = SimulationContext()
@@ -271,36 +207,11 @@ Physics Configuration Tests
 """
 
 
-@pytest.mark.isaacsim_ci
-@pytest.mark.parametrize("solver_type", [0, 1])  # 0=PGS, 1=TGS
-def test_solver_type(solver_type):
-    """Test different solver types."""
-    cfg = SimulationCfg(physics=PhysxCfg(solver_type=solver_type))
-    sim = SimulationContext(cfg)
-
-    # obtain physics scene from USD (string-based: physxScene:solverType)
-    physics_scene_prim = sim.stage.GetPrimAtPath(cfg.physics_prim_path)
-    solver_type_str = "PGS" if solver_type == 0 else "TGS"
-    assert physics_scene_prim.GetAttribute("physxScene:solverType").Get() == solver_type_str
-
-
-@pytest.mark.isaacsim_ci
-@pytest.mark.parametrize("use_fabric", [True, False])
-def test_fabric_setting(use_fabric):
-    """Test that fabric setting is properly set."""
-    cfg = SimulationCfg(use_fabric=use_fabric)
-    sim = SimulationContext(cfg)
-
-    # check fabric is enabled via physics setting
-    assert sim.get_setting("/isaaclab/fabric_enabled") == use_fabric
-
-
-@pytest.mark.isaacsim_ci
 def test_zero_gravity():
     """Test that zero gravity (no direction or magnitude) can be set; ``test_init`` covers a non-zero vector."""
     from pxr import UsdPhysics
 
-    cfg = SimulationCfg(gravity=(0.0, 0.0, 0.0))
+    cfg = SimulationCfg(physics=NewtonCfg(solver_cfg=XPBDSolverCfg()), gravity=(0.0, 0.0, 0.0))
     sim = SimulationContext(cfg)
 
     # obtain physics scene from USD
@@ -325,152 +236,9 @@ Isaac Events Callback Tests.
 """
 
 
-@pytest.mark.isaacsim_ci
-@pytest.mark.parametrize(
-    "event_type",
-    [IsaacEvents.PHYSICS_WARMUP, IsaacEvents.SIMULATION_VIEW_CREATED, IsaacEvents.PHYSICS_READY],
-)
-def test_isaac_event_triggered_on_reset(event_type):
-    """Test that Isaac events are triggered during reset."""
-    cfg = SimulationCfg(dt=0.01)
-    sim = SimulationContext(cfg)
-
-    # create simple scene
-    cube_cfg = sim_utils.CuboidCfg(size=(0.1, 0.1, 0.1))
-    cube_cfg.func("/World/Cube", cube_cfg)
-
-    # create callback tracker
-    callback_state = {"called": False}
-
-    def on_event(event):
-        callback_state["called"] = True
-
-    # register callback for the event
-    callback_id = sim.backend_manager.register_callback(lambda event: on_event(event), event=event_type)
-
-    try:
-        # verify callback hasn't been called yet
-        assert not callback_state["called"]
-
-        # reset the simulation - should trigger the event
-        sim.reset()
-
-        # verify callback was triggered
-        assert callback_state["called"]
-
-    finally:
-        # cleanup callback
-        if callback_id is not None:
-            sim.backend_manager.deregister_callback(callback_id)
-
-
-@pytest.mark.isaacsim_ci
-def test_multiple_isaac_event_callbacks():
-    """Test that multiple callbacks can be registered for the same Isaac event."""
-    cfg = SimulationCfg(dt=0.01)
-    sim = SimulationContext(cfg)
-
-    # create simple scene
-    cube_cfg = sim_utils.CuboidCfg(size=(0.1, 0.1, 0.1))
-    cube_cfg.func("/World/Cube", cube_cfg)
-
-    # create tracking for multiple callbacks
-    callback_counts = {"callback1": 0, "callback2": 0, "callback3": 0}
-
-    def callback1(event):
-        callback_counts["callback1"] += 1
-
-    def callback2(event):
-        callback_counts["callback2"] += 1
-
-    def callback3(event):
-        callback_counts["callback3"] += 1
-
-    # register multiple callbacks for PHYSICS_READY event
-    id1 = sim.backend_manager.register_callback(lambda event: callback1(event), event=IsaacEvents.PHYSICS_READY)
-    id2 = sim.backend_manager.register_callback(lambda event: callback2(event), event=IsaacEvents.PHYSICS_READY)
-    id3 = sim.backend_manager.register_callback(lambda event: callback3(event), event=IsaacEvents.PHYSICS_READY)
-
-    try:
-        # verify none have been called
-        assert all(count == 0 for count in callback_counts.values())
-
-        # reset simulation - triggers PHYSICS_READY event
-        sim.reset()
-
-        # all callbacks should have been called (may be called multiple times during warmup sequence)
-        assert callback_counts["callback1"] >= 1
-        assert callback_counts["callback2"] >= 1
-        assert callback_counts["callback3"] >= 1
-
-    finally:
-        # cleanup all callbacks
-        if id1 is not None:
-            sim.backend_manager.deregister_callback(id1)
-        if id2 is not None:
-            sim.backend_manager.deregister_callback(id2)
-        if id3 is not None:
-            sim.backend_manager.deregister_callback(id3)
-
-
 """
 Exception Handling in Callbacks Tests.
 """
-
-
-@pytest.mark.isaacsim_ci
-def test_exception_in_callback_on_reset():
-    """Test that exceptions stored during reset are raised."""
-    cfg = SimulationCfg(dt=0.01)
-    sim = SimulationContext(cfg)
-
-    # create simple scene
-    cube_cfg = sim_utils.CuboidCfg(size=(0.1, 0.1, 0.1))
-    cube_cfg.func("/World/Cube", cube_cfg)
-
-    test_error_message = "Test exception on reset"
-
-    def failing_callback(event):
-        sim.backend_manager.store_callback_exception(RuntimeError(test_error_message))
-
-    handle = sim.backend_manager.register_callback(failing_callback, event=IsaacEvents.PHYSICS_READY)
-
-    try:
-        with pytest.raises(RuntimeError, match=test_error_message):
-            sim.reset()
-    finally:
-        if handle is not None:
-            sim.backend_manager.deregister_callback(handle)
-        SimulationContext.clear_instance()
-
-
-@pytest.mark.isaacsim_ci
-def test_exception_in_callback_on_step():
-    """Test that exceptions stored during step are raised."""
-    cfg = SimulationCfg(dt=0.01)
-    sim = SimulationContext(cfg)
-
-    # create simple scene
-    cube_cfg = sim_utils.CuboidCfg(size=(0.1, 0.1, 0.1))
-    cube_cfg.func("/World/Cube", cube_cfg)
-
-    # reset first to initialize
-    sim.reset()
-
-    test_error_message = "Test exception on step"
-
-    def failing_callback(event):
-        sim.backend_manager.store_callback_exception(RuntimeError(test_error_message))
-
-    handle = sim.backend_manager.register_callback(failing_callback, event=IsaacEvents.POST_PHYSICS_STEP)
-
-    try:
-        with pytest.raises(RuntimeError, match=test_error_message):
-            sim.step()
-    finally:
-        if handle is not None:
-            sim.backend_manager.deregister_callback(handle)
-        SimulationContext.clear_instance()
 
 
 # ------------------------------------------------------------------
@@ -480,18 +248,17 @@ def test_exception_in_callback_on_step():
 
 def test_render_callback_is_invoked_on_render():
     """Callback registered via add_render_callback fires on every render() call."""
-    from unittest.mock import MagicMock, patch
+    from unittest.mock import MagicMock
 
-    cfg = SimulationCfg(dt=0.01)
+    cfg = SimulationCfg(physics=NewtonCfg(solver_cfg=XPBDSolverCfg()), dt=0.01)
     sim = SimulationContext(cfg)
     sim.reset()
 
     cb = MagicMock()
     sim.add_render_callback("test_cb", cb)
 
-    with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.render()
-        sim.render()
+    sim.render()
+    sim.render()
 
     assert cb.call_count == 2
     cb.assert_called_with(None)
@@ -501,9 +268,8 @@ def test_render_callback_is_invoked_on_render():
 
 def test_render_callback_ordering():
     """Callbacks fire in ascending order value; lower order fires first."""
-    from unittest.mock import patch
 
-    cfg = SimulationCfg(dt=0.01)
+    cfg = SimulationCfg(physics=NewtonCfg(solver_cfg=XPBDSolverCfg()), dt=0.01)
     sim = SimulationContext(cfg)
     sim.reset()
 
@@ -512,8 +278,7 @@ def test_render_callback_ordering():
     sim.add_render_callback("first", lambda _: call_log.append("first"), order=0)
     sim.add_render_callback("third", lambda _: call_log.append("third"), order=20)
 
-    with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.render()
+    sim.render()
 
     assert call_log == ["first", "second", "third"]
 
@@ -522,9 +287,9 @@ def test_render_callback_ordering():
 
 def test_render_callback_replace_on_same_name():
     """Re-registering with the same name silently replaces the old callback."""
-    from unittest.mock import MagicMock, patch
+    from unittest.mock import MagicMock
 
-    cfg = SimulationCfg(dt=0.01)
+    cfg = SimulationCfg(physics=NewtonCfg(solver_cfg=XPBDSolverCfg()), dt=0.01)
     sim = SimulationContext(cfg)
     sim.reset()
 
@@ -533,8 +298,7 @@ def test_render_callback_replace_on_same_name():
     sim.add_render_callback("cb", old_cb)
     sim.add_render_callback("cb", new_cb)
 
-    with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.render()
+    sim.render()
 
     old_cb.assert_not_called()
     new_cb.assert_called_once_with(None)
@@ -544,9 +308,9 @@ def test_render_callback_replace_on_same_name():
 
 def test_remove_render_callback_stops_invocation():
     """remove_render_callback prevents a registered callback from firing."""
-    from unittest.mock import MagicMock, patch
+    from unittest.mock import MagicMock
 
-    cfg = SimulationCfg(dt=0.01)
+    cfg = SimulationCfg(physics=NewtonCfg(solver_cfg=XPBDSolverCfg()), dt=0.01)
     sim = SimulationContext(cfg)
     sim.reset()
 
@@ -556,8 +320,7 @@ def test_remove_render_callback_stops_invocation():
     # removing an unknown name is a no-op
     sim.remove_render_callback("nonexistent")
 
-    with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.render()
+    sim.render()
 
     cb.assert_not_called()
 
@@ -571,7 +334,7 @@ def test_reset_callback_registered_before_construction_fires_on_reset():
     cb = MagicMock()
     SimulationContext.add_reset_callback("test_cb", cb)
     try:
-        sim = SimulationContext(SimulationCfg(dt=0.01))
+        sim = SimulationContext(SimulationCfg(physics=NewtonCfg(solver_cfg=XPBDSolverCfg()), dt=0.01))
         sim.reset()
         cb.assert_called_once_with(sim)
     finally:

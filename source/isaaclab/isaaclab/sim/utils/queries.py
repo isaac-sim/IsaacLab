@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING
 
 from ... import cloner
 from ...cloner.cloner_cfg import DEFAULT_ENV_TEMPLATE
-from ..simulation_context import SimulationContext
 from .stage import get_current_stage
 
 if TYPE_CHECKING:
@@ -408,6 +407,8 @@ def resolve_matching_prims_from_source(
     Raises:
         RuntimeError: If no prim matches ``path_expr`` and ``raise_if_no_matches`` is True.
     """
+    from ..simulation_context import SimulationContext  # noqa: PLC0415
+
     plan = SimulationContext.instance().get_clone_plan()
     matches = []
     if plan is not None:

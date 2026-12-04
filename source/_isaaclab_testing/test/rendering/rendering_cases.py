@@ -73,22 +73,6 @@ class RenderCase:
         return f"{prefix}{self.physics}-{self.renderer}-{suffix}.png"
 
 
-_KIT_CASES = [
-    RenderCase("physx", "isaac_rtx", RTX_AOVS),
-    RenderCase("newton", "isaac_rtx", RTX_AOVS),
-    RenderCase("physx", "newton_warp", NEWTON_WARP_AOVS),
-    RenderCase("newton", "newton_warp", NEWTON_WARP_AOVS),
-    *(RenderCase("physx", "isaac_rtx", (aov,)) for aov in SIMPLE_SHADING_AOVS),
-    RenderCase(
-        "physx",
-        "isaac_rtx",
-        (RenderBufferKind.RGB,),
-        variant="yellow-background",
-        background_color=(1.0, 1.0, 0.0),
-    ),
-]
-KIT_CASES = tuple(_KIT_CASES)
-
 _KITLESS_CASES = [
     RenderCase("ovphysx", "ovrtx", OVRTX_AOVS),
     RenderCase("newton", "ovrtx", OVRTX_AOVS),
@@ -115,43 +99,23 @@ KITLESS_CASES = tuple(
 @dataclass(frozen=True)
 class SceneCoverage:
     aovs: tuple[RenderBufferKind, ...]
-    kit_physics: tuple[str, ...]
     kitless_physics: tuple[str, ...]
 
 
 SPECIALIZED_SCENE_COVERAGE = {
     "cartpole": SceneCoverage(
-        (
-            RenderBufferKind.RGB,
-            RenderBufferKind.ALBEDO,
-            RenderBufferKind.DEPTH,
-            RenderBufferKind.SEMANTIC_SEGMENTATION,
-        ),
-        ("physx",),
+        (RenderBufferKind.RGB, RenderBufferKind.ALBEDO, RenderBufferKind.DEPTH, RenderBufferKind.SEMANTIC_SEGMENTATION),
         ("ovphysx", "newton"),
     ),
     "shadow_hand": SceneCoverage(
         (RenderBufferKind.RGB, RenderBufferKind.SEMANTIC_SEGMENTATION, RenderBufferKind.INSTANCE_SEGMENTATION),
-        ("physx", "newton"),
         ("ovphysx", "newton"),
     ),
-    "kuka_heterogeneous": SceneCoverage(
-        (RenderBufferKind.RGB, RenderBufferKind.INSTANCE_SEGMENTATION), ("physx",), ("newton",)
-    ),
-    "franka_cloth": SceneCoverage((RenderBufferKind.RGB, RenderBufferKind.MOTION_VECTORS), ("newton",), ("newton",)),
-    "franka_soft": SceneCoverage((RenderBufferKind.RGB, RenderBufferKind.MOTION_VECTORS), ("newton",), ("newton",)),
+    "kuka_heterogeneous": SceneCoverage((RenderBufferKind.RGB, RenderBufferKind.INSTANCE_SEGMENTATION), ("newton",)),
+    "franka_cloth": SceneCoverage((RenderBufferKind.RGB, RenderBufferKind.MOTION_VECTORS), ("newton",)),
+    "franka_soft": SceneCoverage((RenderBufferKind.RGB, RenderBufferKind.MOTION_VECTORS), ("newton",)),
 }
-SPECIALIZED_KIT_CASES = tuple(
-    RenderCase(
-        physics,
-        renderer,
-        tuple(aov for aov in coverage.aovs if renderer != "newton_warp" or aov in NEWTON_WARP_AOVS),
-        scene=scene,
-    )
-    for scene, coverage in SPECIALIZED_SCENE_COVERAGE.items()
-    for physics in coverage.kit_physics
-    for renderer in ("isaac_rtx", "newton_warp")
-)
+
 SPECIALIZED_KITLESS_CASES = tuple(
     (stage, case)
     for scene, coverage in SPECIALIZED_SCENE_COVERAGE.items()
@@ -166,7 +130,7 @@ SPECIALIZED_KITLESS_CASES = tuple(
                 for aov in coverage.aovs
                 if aov in NEWTON_WARP_AOVS
                 # Legacy USD cloning exposes either env_0 or its clones in semantic color depending on GPU.
-                # The shared legacy and specialized Kit cases retain stable Newton-Warp semantic coverage.
+                # The separate semantic-only case retains the established Newton-Warp reference.
                 and not (scene == "shadow_hand" and aov == RenderBufferKind.SEMANTIC_SEGMENTATION)
             ),
             scene=scene,
@@ -182,40 +146,7 @@ _GAUSSIAN_COLOR_DEPTH = (
     RenderBufferKind.RGB_HDR,
     RenderBufferKind.DISTANCE_TO_IMAGE_PLANE,
 )
-GAUSSIAN_KIT_CASES = (
-    RenderCase(
-        "physx",
-        "isaac_rtx",
-        (RenderBufferKind.RGB,),
-        scene="gaussian_splats_valiant_1env",
-        marks=(
-            pytest.mark.xfail(
-                reason="NVBUG 7071342: Valiant RTX RGB can mismatch the golden.",
-                raises=AssertionError,
-                strict=False,
-            ),
-        ),
-    ),
-    RenderCase(
-        "physx",
-        "isaac_rtx",
-        (RenderBufferKind.RGB_HDR,),
-        scene="gaussian_splats_valiant_1env",
-        marks=(
-            pytest.mark.xfail(
-                reason="NVBUG 7071342: Valiant RTX HDR can mismatch the golden.",
-                raises=AssertionError,
-                strict=False,
-            ),
-        ),
-    ),
-    RenderCase("physx", "isaac_rtx", (RenderBufferKind.DISTANCE_TO_IMAGE_PLANE,), scene="gaussian_splats_valiant_1env"),
-    RenderCase("newton", "newton_warp", _GAUSSIAN_COLOR_DEPTH, scene="gaussian_splats_valiant_1env"),
-    *(
-        RenderCase(physics, renderer, _GAUSSIAN_COLOR_DEPTH, scene="gaussian_splats_endeavor_4envs")
-        for physics, renderer in (("physx", "isaac_rtx"), ("newton", "newton_warp"))
-    ),
-)
+
 # OVRTX 0.6 returns no finite splat depth, so these scenes are compared on color only.
 GAUSSIAN_KITLESS_CASES = tuple(
     (stage, case)
@@ -235,36 +166,39 @@ GAUSSIAN_KITLESS_CASES = tuple(
     )
     for stage in ("legacy", "ovstage")
 )
-KIT_RENDERING_CASES = (
-    KIT_CASES
-    + SPECIALIZED_KIT_CASES
-    + GAUSSIAN_KIT_CASES
-    + (
-        RenderCase(
-            "newton",
-            "isaac_rtx",
-            (RenderBufferKind.RGB, RenderBufferKind.INSTANCE_SEGMENTATION),
-            scene="kuka_heterogeneous",
-        ),
-        *(
-            RenderCase("physx", renderer, (RenderBufferKind.RGB,), scene="franka_cloth")
-            for renderer in ("isaac_rtx", "newton_warp")
-        ),
-        RenderCase(
-            "newton", "isaac_rtx", _CABLE_AOVS + (RenderBufferKind.INSTANCE_ID_SEGMENTATION_FAST,), scene="franka_cable"
-        ),
-        RenderCase("newton", "newton_warp", (RenderBufferKind.RGB, RenderBufferKind.DEPTH), scene="franka_cable"),
-        RenderCase(
-            "newton", "isaac_rtx", (RenderBufferKind.RGB, RenderBufferKind.INSTANCE_ID_SEGMENTATION_FAST), scene="mpm"
-        ),
-        RenderCase("physx", "isaac_rtx", (RenderBufferKind.RGB,), scene="kuka_materials"),
-    )
-)
+
 KITLESS_RENDERING_CASES = (
     KITLESS_CASES
     + SPECIALIZED_KITLESS_CASES
     + GAUSSIAN_KITLESS_CASES
     + (
+        ("legacy", RenderCase("newton", "newton_warp", (RenderBufferKind.SEMANTIC_SEGMENTATION,), scene="shadow_hand")),
+        (
+            "legacy",
+            RenderCase(
+                "newton",
+                "newton_warp",
+                (
+                    RenderBufferKind.RGB,
+                    RenderBufferKind.RGB_HDR,
+                    RenderBufferKind.DISTANCE_TO_IMAGE_PLANE,
+                ),
+                scene="gaussian_splats_valiant_1env",
+            ),
+        ),
+        (
+            "legacy",
+            RenderCase(
+                "newton",
+                "newton_warp",
+                (
+                    RenderBufferKind.RGB,
+                    RenderBufferKind.RGB_HDR,
+                    RenderBufferKind.DISTANCE_TO_IMAGE_PLANE,
+                ),
+                scene="gaussian_splats_endeavor_4envs",
+            ),
+        ),
         *((stage, RenderCase("newton", "ovrtx", _CABLE_AOVS, scene="franka_cable")) for stage in ("legacy", "ovstage")),
         ("legacy", RenderCase("newton", "newton_warp", (RenderBufferKind.RGB,), scene="kuka_materials")),
         (

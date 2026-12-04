@@ -175,10 +175,9 @@ class ShadowHandCameraEnvCfg(ShadowHandEnvCfg):
     scene: ShadowHandCameraSceneCfg = ShadowHandCameraSceneCfg()
 
     feature_extractor: FeatureExtractorCfg = FeatureExtractorCfg(
-        pretrained_checkpoint=preset(  # type: ignore[arg-type]
+        pretrained_checkpoint=preset(
             default=_DIRECT_NEWTON_FEATURE_EXTRACTOR_CHECKPOINT,
             newton_mjwarp=_DIRECT_NEWTON_FEATURE_EXTRACTOR_CHECKPOINT,
-            isaacsim_physx=_DIRECT_PHYSX_FEATURE_EXTRACTOR_CHECKPOINT,
             ovphysx=_DIRECT_PHYSX_FEATURE_EXTRACTOR_CHECKPOINT,
             physx=_DIRECT_PHYSX_FEATURE_EXTRACTOR_CHECKPOINT,
         )

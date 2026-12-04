@@ -6,7 +6,6 @@
 from types import SimpleNamespace
 
 import pytest
-from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
 
@@ -35,7 +34,7 @@ def test_xr_camera_reference_task_selects_recorded_camera():
 def test_g1_xr_camera_uses_calibration_and_head_locked_panel(env_cfg_type):
     """Both G1 tasks present the calibrated camera in a headset-following panel."""
     cfg = env_cfg_type()
-    assert cfg.scene.robot_pov_cam.renderer_cfg.isaacsim_rtx == IsaacRtxRendererCfg()
+    assert cfg.scene.robot_pov_cam.renderer_cfg.ovrtx == OVRTXRendererCfg()
     cfg = resolve_presets(cfg)
     validate_launch(cfg, {"visualizer": []})
     camera_cfg = cfg.scene.robot_pov_cam
@@ -102,15 +101,15 @@ def test_xr_camera_reference_renderer_resolves_for_supported_backends():
     camera_renderer_cfg = PickPlaceGR1T2EnvCfg().scene.robot_pov_cam.renderer_cfg
     default = SimpleNamespace(sim=SimulationCfg(physics=OvPhysxCfg()), renderer=resolve_presets(camera_renderer_cfg))
     validate_launch(default)
-    isaacsim_rtx = resolve_presets(
+    ovrtx = resolve_presets(
         camera_renderer_cfg,
-        selected=("isaacsim_rtx",),
+        selected=("ovrtx",),
     )
     ovrtx = resolve_presets(camera_renderer_cfg, selected=("ovrtx",))
-    expected_rtx = IsaacRtxRendererCfg()
+    expected_rtx = OVRTXRendererCfg()
 
     assert default.renderer == OVRTXRendererCfg()
-    assert isaacsim_rtx == expected_rtx
+    assert ovrtx == expected_rtx
     assert isinstance(ovrtx, OVRTXRendererCfg)
 
 

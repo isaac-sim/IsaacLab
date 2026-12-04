@@ -732,7 +732,7 @@ def test_external_git_asset_tests_receive_extended_startup_deadline():
     orchestrator = _load_orchestrator_module()
 
     startup_deadline = orchestrator._resolve_startup_deadline(
-        "test_environments_isaacsim_physx.py", timeout=10000, is_cold_cache_test=False
+        "test_environments_ovphysx.py", timeout=10000, is_cold_cache_test=False
     )
 
     assert startup_deadline == orchestrator.test_settings.GIT_ASSET_STARTUP_TIMEOUT

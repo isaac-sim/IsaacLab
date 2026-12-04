@@ -210,9 +210,6 @@ without spaces, such as ``--viz newton,viser``.
    * - ``--viz rerun``
      - Stream the task to the Rerun visualizer. Deprecated in Isaac Lab 3.2 and removed in 3.3; use ``--viz viser``.
      - ``rerun``
-   * - ``--viz kit``
-     - Open the Kit visualizer when it is available in your environment.
-     - ``isaacsim``
    * - Omit ``--viz``
      - Run without a visualizer.
      - None
@@ -336,7 +333,7 @@ Isaac Sim extensions:
 
 .. code-block:: bash
 
-   uv run --extra isaacsim isaaclab --editor
+   uv run --extra ovphysx --extra ovrtx isaaclab --editor
 
 VS Code uses Pylance. Cursor users should install basedpyright instead. See
 :ref:`setup-vs-code` for complete editor and troubleshooting instructions.

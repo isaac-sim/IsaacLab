@@ -25,16 +25,13 @@ from collections.abc import Callable
 
 import gymnasium as gym
 import torch
-from isaaclab_isaacsim.renderers import IsaacRtxRendererGlobalSettingsCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation, validate_launch
 from isaaclab.cli import load_external_tasks
 from isaaclab.devices import DeviceCfg
-from isaaclab.devices.openxr import remove_camera_configs
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.utils.string import string_to_callable
-from isaaclab.utils.version import has_kit
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.core.lift import mdp
@@ -51,7 +48,7 @@ from .. import (
     se3_spacemouse_teleop_cfg,
 )
 from ..action_policy import initial_hand_tracking_issue, prepare_teleop_action
-from ..device_selection import create_teleop_device, select_teleop_cfg
+from ..device_selection import create_teleop_device, select_teleop_cfg, validate_target_frame
 from ._ovxr_launch import (
     add_ovxr_presentation_args,
     cuda_index_list,
@@ -109,7 +106,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help=(
             "Path to a CloudXR .env file, or a shorthand: 'cloudxrjs' (Quest/Pico), 'avp' (Apple Vision Pro),"
             " or 'standalone' (headless, no XR client). Set to 'none' to disable CloudXR auto-launch entirely."
-            " When unset, defaults to 'cloudxrjs' with --xr or --ovxr and 'standalone' otherwise."
+            " When unset, defaults to 'cloudxrjs' with --ovxr and 'standalone' otherwise."
         ),
     )
     parser.add_argument(
@@ -144,7 +141,7 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="using_ovxr",
         action="store_true",
         default=False,
-        help="Use the OVXR OVRTX/OVStage/OVXR path instead of Kit XR.",
+        help="Use standalone OVRTX/OVStage/OVXR presentation.",
     )
     parser.add_argument(
         "--ovxr_session_mode",
@@ -177,8 +174,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     # the launcher; this selects a camera-rendering experience that provides RTX/DLSS support.
     # Everywhere else we read ``args_cli.disable_external_cameras`` directly.
     args_cli.enable_cameras = not args_cli.disable_external_cameras
-    if args_cli.xr and args_cli.using_ovxr:
-        parser.error("--xr and --ovxr are mutually exclusive OpenXR frame-loop owners")
     if args_cli.ovxr_step_hz is not None:
         if not math.isfinite(args_cli.ovxr_step_hz) or args_cli.ovxr_step_hz < 0.0:
             parser.error("--ovxr_step_hz must be finite and non-negative; 0 disables active-control pacing")
@@ -197,7 +192,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     # Resolve CLI profile names once; runtime construction receives a path or None.
     if args_cli.cloudxr_env is None:
-        args_cli.cloudxr_env = "cloudxrjs" if args_cli.xr or args_cli.using_ovxr else "standalone"
+        args_cli.cloudxr_env = "cloudxrjs" if args_cli.using_ovxr else "standalone"
     if not args_cli.cloudxr_env.strip() or args_cli.cloudxr_env.lower() == "none":
         args_cli.cloudxr_env = None
     else:
@@ -274,14 +269,7 @@ def _resolve_env_cfg() -> tuple[
     use_isaac_teleop = isinstance(teleop_cfg, IsaacTeleopCfg)
     if args_cli.using_ovxr and not use_isaac_teleop:
         raise ValueError("--ovxr requires a task configured with env_cfg.isaac_teleop")
-    # XR-rendering setup (camera removal + DLSS) is only needed for the Kit XR
-    # path. Without --xr, Isaac Capture runs standalone (I/O only) and renders
-    # normally, so gate on --xr alone.
-    if args_cli.xr:
-        # Keep camera configs when external cameras are enabled (defaulted on); otherwise
-        # strip them so the XR headset view is the sole render product.
-        if args_cli.disable_external_cameras:
-            env_cfg = remove_camera_configs(env_cfg)
+    validate_target_frame(teleop_cfg, using_ovxr=args_cli.using_ovxr, task=args_cli.task)
     selected_cameras = ()
     if args_cli.using_ovxr:
         if args_cli.ovxr_camera_feed is not None:
@@ -293,10 +281,10 @@ def _resolve_env_cfg() -> tuple[
         env_cfg = prepare_ovxr_launch(
             env_cfg, args_cli.task, args_cli.num_envs, keep=tuple(args_cli.ovxr_camera_feed or ())
         )
-    # A task without a physics selection keeps None: SimulationContext defaults it to PhysxCfg.
-    configs, kit_sources = validate_launch(env_cfg, vars(args_cli).copy())
+    # Resolve the shared standalone backend defaults before task preparation.
+    configs = validate_launch(env_cfg, vars(args_cli).copy())
     if args_cli.using_ovxr:
-        reject_ovxr_runtime_conflicts(configs, kit_sources)
+        reject_ovxr_runtime_conflicts(configs)
     if use_isaac_teleop and teleop_cfg.prepare_environment is not None:
         teleop_cfg.prepare_environment(env_cfg)
     return env_cfg, teleop_cfg, use_isaac_teleop, selected_cameras
@@ -335,36 +323,15 @@ def run_teleoperation(  # noqa: C901
 
     from isaaclab.sim import SimulationContext
 
-    from .. import XrCameraFeedSession, poll_control_events
+    from .. import poll_control_events
 
     previous_context = SimulationContext.instance()
-    camera_feed_session = XrCameraFeedSession.prepare(
-        env_cfg,
-        enabled=args_cli.xr and use_isaac_teleop,
-        camera_rendering_enabled=not args_cli.disable_external_cameras and not args_cli.using_ovxr,
-    )
 
     env = None
     teleop_interface = None
     presentation = None
     shutdown_signals = OvxrShutdownSignals()
     try:
-        # Apply the RTX/DLSS global settings when Kit runs an RTX render pipeline (Kit visualizer,
-        # external cameras, or XR).
-        if has_kit() and (not args_cli.disable_external_cameras or args_cli.kit_visualizer or args_cli.xr):
-            from isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils import apply_isaac_rtx_global_settings
-
-            apply_isaac_rtx_global_settings(
-                IsaacRtxRendererGlobalSettingsCfg(
-                    antialiasing_mode="DLSS",
-                    carb_settings=(
-                        {"/rtx/dldenoiser/responsiveDenoising": True}
-                        if camera_feed_session.requires_responsive_denoising
-                        else None
-                    ),
-                ),
-            )
-
         if args_cli.using_ovxr:
             presentation = OvxrPresentation.prepare(
                 env_cfg,
@@ -442,10 +409,10 @@ def run_teleoperation(  # noqa: C901
         }
 
         # For XR devices (hand tracking or Isaac Capture), default to inactive. Without
-        # --xr, teleop is started locally (see ``request_start`` below) rather than by
+        # --ovxr, teleop is started locally (see ``request_start`` below) rather than by
         # a headset, so it still begins running -- but it flows through the same state
         # machine, so keyboard/host pause/resume keeps working.
-        if use_isaac_teleop or args_cli.xr:
+        if use_isaac_teleop:
             teleoperation_active = env_cfg.isaac_teleop.teleoperation_active_default if use_isaac_teleop else False
         else:
             # Always active for other devices
@@ -461,7 +428,6 @@ def run_teleoperation(  # noqa: C901
                 cloudxr_env_file=(None if args_cli.using_ovxr else args_cli.cloudxr_env),
                 auto_launch_cloudxr=args_cli.auto_launch_cloudxr and not args_cli.using_ovxr,
                 enable_debug_visualization=args_cli.enable_debug_visualization,
-                use_kit_xr_bridge=args_cli.xr,
                 external_oxr_handles_provider=(
                     presentation.session.external_oxr_handles if presentation is not None else None
                 ),
@@ -506,10 +472,10 @@ def run_teleoperation(  # noqa: C901
             if presentation is not None:
                 presentation.mark_changed(env, reset=True)
 
-            # Without --xr there is no headset to send START, so start locally ([B]/[P] can
+            # Without --ovxr there is no headset to send START, so start locally ([B]/[P] can
             # still pause/resume). The reset() above is a host reset (a pure pulse), so it does
             # not cancel this start.
-            if use_isaac_teleop and not (args_cli.xr or args_cli.using_ovxr):
+            if use_isaac_teleop and not (args_cli.using_ovxr):
                 teleop_interface.request_start()
 
             stack_name = "Isaac Capture" if use_isaac_teleop else "native"
@@ -587,7 +553,6 @@ def run_teleoperation(  # noqa: C901
                                 teleop_interface.reset()
                             initialized_hand_tracking.clear()
                             action_state.clear()
-                            camera_feed_session.refresh()
                             should_reset_recording_instance = False
                             print("Environment reset complete")
 
@@ -621,7 +586,7 @@ def run_teleoperation(  # noqa: C901
             if presentation is not None:
                 # Capture releases borrowed handles before the outer cleanup
                 # closes OVXR and then the environment.
-                with teleop_interface, camera_feed_session.bind(env):
+                with teleop_interface:
                     if presentation.start(
                         env,
                         timeout_s=RENDERER_ATTACH_TIMEOUT_S,
@@ -629,16 +594,14 @@ def run_teleoperation(  # noqa: C901
                     ):
                         run_loop()
             else:
-                with teleop_interface, camera_feed_session.bind(env):
+                with teleop_interface:
                     run_loop()
         else:
-            with camera_feed_session.bind(env):
-                run_loop()
+            run_loop()
     finally:
         shutdown_signals.shutting_down = True
         close_teleop_resources(
             env,
-            camera_feed_session,
             presentation,
             shutdown_signals.previous_handlers,
             teleop_interface,

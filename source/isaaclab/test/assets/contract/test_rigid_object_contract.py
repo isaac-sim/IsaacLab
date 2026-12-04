@@ -14,7 +14,7 @@ quantities of shape ``(N, B)``. Bookkeeping runs on CPU; getters and writers run
 stages writes through pinned CPU buffers on CUDA.
 """
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -338,13 +338,7 @@ _PARTIAL_WRITES = {"pose": ("link_pose", (7,)), "velocity": ("com_velocity", (6,
 
 def _read_backend(backend: str, asset: str, raw, quantity: str, num_bodies: int) -> torch.Tensor:
     """Read one quantity from backend storage as an ``(env, body, -1)`` tensor."""
-    if backend == "physx":
-        values = {"pose": raw.get_transforms, "velocity": raw.get_velocities, "mass": raw.get_masses}[quantity]()
-        values = wp.to_torch(values)
-        if asset == "collection":
-            # PhysX collection views are body-major.
-            values = values.reshape(num_bodies, _NUM_INSTANCES, -1).transpose(0, 1)
-    elif backend == "newton":
+    if backend == "newton":
         if quantity == "mass":
             values = wp.to_torch(raw.get_attribute("body_mass", None))
         else:
@@ -406,8 +400,6 @@ def test_rigid_object_external_wrench_frames(monkeypatch, backend):
     if backend == "newton":
         # Seed the body pose the native forward kinematics would publish.
         obj.data._sim_bind_body_link_pose_w.assign(wp.from_torch(root_pose, dtype=wp.transformf))
-    if backend == "physx":
-        raw.apply_forces_and_torques_at_position = MagicMock()
     composer = obj.permanent_wrench_composer
     forces = torch.arange(1.0, 7.0).reshape(2, 1, 3)
     torques = forces + 10.0
@@ -420,24 +412,18 @@ def test_rigid_object_external_wrench_frames(monkeypatch, backend):
         assert compose.call_count == int(is_global and backend == "newton")
 
         expected_force, expected_torque = forces, torques
-        if backend == "physx":
-            call = raw.apply_forces_and_torques_at_position.call_args.kwargs
-            assert call["is_global"] is is_global
-            assert call["position_data"] is None
-            actual_force, actual_torque = call["force_data"].numpy(), call["torque_data"].numpy()
+        if not is_global:
+            # A 90-degree Z rotation maps body (x, y, z) to world (-y, x, z).
+            expected_force = torch.stack((-forces[..., 1], forces[..., 0], forces[..., 2]), dim=-1)
+            expected_torque = torch.stack((-torques[..., 1], torques[..., 0], torques[..., 2]), dim=-1)
+        if backend == "newton":
+            packed = obj.data._sim_bind_body_external_wrench.numpy()
         else:
-            if not is_global:
-                # A 90-degree Z rotation maps body (x, y, z) to world (-y, x, z).
-                expected_force = torch.stack((-forces[..., 1], forces[..., 0], forces[..., 2]), dim=-1)
-                expected_torque = torch.stack((-torques[..., 1], torques[..., 0], torques[..., 2]), dim=-1)
-            if backend == "newton":
-                packed = obj.data._sim_bind_body_external_wrench.numpy()
-            else:
-                from isaaclab_ov import tensor_types as TT
+            from isaaclab_ov import tensor_types as TT
 
-                packed = raw.bindings[TT.RIGID_BODY_WRENCH]._data.reshape(2, 1, 9)
-                np.testing.assert_allclose(packed[..., 6:9], root_pose[:, None, :3].numpy())
-            actual_force, actual_torque = packed[..., :3], packed[..., 3:6]
+            packed = raw.bindings[TT.RIGID_BODY_WRENCH]._data.reshape(2, 1, 9)
+            np.testing.assert_allclose(packed[..., 6:9], root_pose[:, None, :3].numpy())
+        actual_force, actual_torque = packed[..., :3], packed[..., 3:6]
         np.testing.assert_allclose(actual_force.reshape(2, 1, 3), expected_force.numpy(), atol=1e-5, rtol=1e-5)
         np.testing.assert_allclose(actual_torque.reshape(2, 1, 3), expected_torque.numpy(), atol=1e-5, rtol=1e-5)
 

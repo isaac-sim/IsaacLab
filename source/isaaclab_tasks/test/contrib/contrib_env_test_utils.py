@@ -5,31 +5,18 @@
 
 """Shared parametrization for the contributed-environment smoke tests.
 
-The smoke tests are split by the runtime each environment needs, so a test process only starts what its
-environments use: ``kitless`` environments run without Isaac Sim, ``kit`` environments need Isaac Sim for
-PhysX but no renderer, and ``kit_cameras`` environments also need the RTX renderer, the expensive part of
-starting Isaac Sim. The runtime comes from the requirements ``launch_simulation`` checks to decide
-whether to start Isaac Sim, so a new environment lands in the right file
-without being listed anywhere.
-
-Contributed environments are intentionally sampled once per task package, robot directory, and runtime.
+Contributed environments use standalone runtimes and are sampled once per task package and robot directory.
 Additional variants in the same family do not add smoke tests.
 """
 
 from collections import defaultdict
-from typing import Literal
 
 import gymnasium as gym
 import pytest
 
-from isaaclab.app import validate_launch
-
-from isaaclab_tasks.utils.parse_cfg import parse_env_cfg
-
 # Local imports should be imported last
 from env_test_utils import setup_environment  # isort: skip
 
-Runtime = Literal["kitless", "kit", "kit_cameras"]
 
 _SKIPPED_TASKS = {
     "IsaacContrib-AutoMate-Assembly-Direct": "Requires CUDA support outside the standard environment test runner.",
@@ -58,15 +45,6 @@ def _skip_reason(task_name: str) -> str | None:
     return next((reason for substring, reason in _SKIPPED_TASK_SUBSTRINGS.items() if substring in task_name), None)
 
 
-def task_runtime(task_name: str) -> Runtime:
-    """Return the runtime an environment's default configuration launches with."""
-    args = {}
-    _, kit_sources = validate_launch(parse_env_cfg(task_name), args)
-    if not kit_sources:
-        return "kitless"
-    return "kit_cameras" if args["enable_cameras"] else "kit"
-
-
 def _variant_family(task_name: str) -> tuple[str, str]:
     """Return the task package and robot directory an environment's configuration is defined in.
 
@@ -84,24 +62,22 @@ def _variant_family(task_name: str) -> tuple[str, str]:
     return ".".join(parts[:config_index]), robot
 
 
-def contrib_environment_params(runtime: Runtime) -> list:
-    """Return exactly one environment per task package and robot directory for ``runtime``.
+def contrib_environment_params() -> list:
+    """Return exactly one environment per task package and robot directory on the standalone runtime.
 
     Prefer runnable rough-terrain variants, which also exercise the height scanner, then the shortest task ID.
     Keep one entry for all-skipped families so their skip reason stays visible.
     """
-    tasks_by_family: dict[tuple[str, str, Runtime], list[str]] = defaultdict(list)
+    tasks_by_family: dict[tuple[str, str], list[str]] = defaultdict(list)
     task_marks = {}
     covered = [*_COVERED_TASKS, *(name for name in gym.registry if name.startswith(_COVERED_TASK_PREFIXES))]
     for task_param in setup_environment(multi_agent=False, tier="contrib", exclude_task_names=covered):
         task_name = getattr(task_param, "values", (task_param,))[0]
         task_marks[task_name] = getattr(task_param, "marks", ())
-        tasks_by_family[(*_variant_family(task_name), task_runtime(task_name))].append(task_name)
+        tasks_by_family[_variant_family(task_name)].append(task_name)
 
     params = []
-    for (_, _, family_runtime), task_names in sorted(tasks_by_family.items()):
-        if family_runtime != runtime:
-            continue
+    for _, task_names in sorted(tasks_by_family.items()):
         task_name = min(
             task_names, key=lambda name: (_skip_reason(name) is not None, "-Rough-" not in name, len(name), name)
         )

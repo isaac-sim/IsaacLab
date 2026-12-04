@@ -3,38 +3,11 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Test that env_cfg construction does not import forbidden backend modules.
+"""Verify task configuration construction stays independent of heavyweight runtime imports.
 
-``load_cfg_from_registry`` runs BEFORE SimulationApp is launched to inspect
-the physics backend and decide whether Kit is needed at all.  Config classes
-are pure data — they must be constructable without any runtime dependencies
-that conflict with Kit's internal ``fork()`` or that require a running
-simulator.
-
-Forbidden categories
---------------------
-1. **Backend / simulator runtime** (``pxr``, ``omni``, ``carb``, ``isaacsim``)
-   — require SimulationApp / Kit to be initialized first.
-2. **SciPy** — loads OpenBLAS which registers ``atfork`` handlers that crash
-   Kit's internal ``fork()`` during startup.
-
-Remediation patterns
---------------------
-* Use ``lazy_loader.attach_stub`` in ``__init__.py`` files with a
-  corresponding ``.pyi`` stub so that implementation modules are only
-  imported when first accessed.
-* Guard annotation-only imports with ``TYPE_CHECKING``.
-* Store ``class_type`` / ``func`` fields as fully-qualified strings
-  (e.g. ``"isaaclab.assets.articulation:Articulation"``); ``cfg.validate()``
-  resolves them to callables after Kit has launched.
-* Use local ``# noqa: PLC0415`` imports inside functions for Kit-dependent
-  symbols that cannot be imported at module level before Kit is running.
-
-Performance note
-----------------
-All task checks are batched into a **single subprocess** so that
-``import isaaclab_tasks`` (~1.6 s) is paid only once instead of once per test.
-Results are returned as JSON and cached for the parametrized test functions.
+Configuration discovery must remain usable without initializing a simulator. Backends
+are resolved lazily when constructing runtime objects; configuration modules carry data
+and string references instead. Task checks share one subprocess to amortize imports.
 """
 
 import json
@@ -53,12 +26,12 @@ import isaaclab_tasks  # noqa: F401 -- triggers task registration
 # backend to be started first, or because they are heavyweight runtime
 # libraries that should never be needed to construct pure-data config objects.
 _FORBIDDEN_PREFIXES = (
-    # Backend / simulator runtime (require SimulationApp / Kit)
+    # Backend / simulator runtime
     "pxr",  # USD Python bindings
     "omni",  # Omniverse runtime
     "carb",  # Carbonite framework
     "isaacsim",  # Isaac Sim modules
-    # SciPy loads OpenBLAS which crashes Kit's fork()
+    # Numerical runtime dependencies are unnecessary for pure-data configuration loading.
     "scipy",
 )
 

@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 # Default values for the RTX-flavored fields kept on :class:`CameraCfg` for
 # backward compatibility. These mirror the defaults on
-# :class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg`.
+# :class:`~isaaclab_ov.renderers.OVRTXRendererCfg`.
 _DEPRECATED_RENDERER_FIELD_DEFAULTS: dict = {
     "semantic_filter": "*:*",
     "colorize_semantic_segmentation": True,
@@ -99,9 +99,8 @@ class CameraCfg(SensorBaseCfg):
     - ``"none``: No clipping is applied. Values will be returned as ``inf``.
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.depth_clipping_behavior`
-        on :attr:`renderer_cfg` instead.
+        Set :attr:`~isaaclab_newton.renderers.NewtonWarpRendererCfg.depth_clipping_behavior`
+        on :attr:`renderer_cfg` for Newton. OVRTX does not expose this option.
     """
 
     render_on_demand: bool = False
@@ -159,9 +158,8 @@ class CameraCfg(SensorBaseCfg):
     .. _Replicator Semantics Schema Editor: https://docs.omniverse.nvidia.com/extensions/latest/ext_replicator/semantics_schema_editor.html#semantics-filtering
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.semantic_filter` on
-        :attr:`renderer_cfg` instead.
+        Set :attr:`~isaaclab_newton.renderers.NewtonWarpRendererCfg.semantic_filter` on
+        :attr:`renderer_cfg` for Newton. OVRTX does not expose this option.
     """
 
     colorize_semantic_segmentation: bool = True
@@ -172,7 +170,7 @@ class CameraCfg(SensorBaseCfg):
 
     .. deprecated:: 4.6.22
         This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.colorize_semantic_segmentation`
+        :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.colorize_semantic_segmentation`
         on :attr:`renderer_cfg` instead.
     """
 
@@ -184,7 +182,7 @@ class CameraCfg(SensorBaseCfg):
 
     .. deprecated:: 4.6.22
         This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.colorize_instance_id_segmentation`
+        :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.colorize_instance_id_segmentation`
         on :attr:`renderer_cfg` instead.
     """
 
@@ -196,7 +194,7 @@ class CameraCfg(SensorBaseCfg):
 
     .. deprecated:: 4.6.22
         This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.colorize_instance_segmentation`
+        :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.colorize_instance_segmentation`
         on :attr:`renderer_cfg` instead.
     """
 
@@ -218,7 +216,7 @@ class CameraCfg(SensorBaseCfg):
 
     .. deprecated:: 4.6.22
         This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.semantic_segmentation_mapping`
+        :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.semantic_segmentation_mapping`
         on :attr:`renderer_cfg` instead.
     """
 

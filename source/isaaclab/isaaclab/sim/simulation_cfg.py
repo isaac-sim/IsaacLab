@@ -46,7 +46,7 @@ class SimulationCfg:
     Valid options are:
 
     - ``"cpu"``: Use CPU.
-    - ``"cuda"``: Use GPU, where the device ID is inferred from :class:`~isaaclab_isaacsim.app.KitLauncher`'s config.
+    - ``"cuda"``: Use GPU, where the device ID is inferred from the launcher configuration.
     - ``"cuda:N"``: Use GPU, where N is the device ID. For example, "cuda:0".
     """
 
@@ -66,17 +66,6 @@ class SimulationCfg:
     physics material specified on them.
 
     The material is created at the path: ``{physics_prim_path}/defaultMaterial``.
-    """
-
-    use_fabric: bool = True
-    """Enable/disable reading of physics buffers directly. Default is True.
-
-    When running the simulation, updates in the states in the scene is normally synchronized with USD.
-    This leads to an overhead in reading the data and does not scale well with massive parallelization.
-    This flag allows disabling the synchronization and reading the data directly from the physics buffers.
-
-    It is recommended to set this flag to :obj:`True` when running the simulation with a large number
-    of primitives in the scene.
     """
 
     render_interval: int = 1

@@ -36,7 +36,7 @@ PhysX backends
 Surface grippers require CPU simulation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** ``physics=isaacsim_physx`` surface-gripper tasks.
+**Affects:** ``physics=ovphysx`` surface-gripper tasks.
 
 Surface grippers require CPU simulation. This includes the UR10 Long/Short Suction stacking tasks,
 the Galbot Right Arm Suction stacking task, and its relative and absolute Mimic variants.
@@ -46,7 +46,7 @@ CPU defaults when ``--device`` is omitted; an explicit GPU override is unsupport
 GPU articulation solver partition aliasing
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** ``physics=isaacsim_physx`` on CUDA when
+**Affects:** ``physics=ovphysx`` on CUDA when
 ``PhysxCfg.gpu_max_num_partitions > 1``.
 
 The PhysX GPU articulation solver can corrupt articulation state when a scene contains
@@ -61,7 +61,7 @@ issue is fixed. Isaac Lab logs a warning for managed PhysX
 Sensor readings are stale immediately after a reset
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** ``physics=isaacsim_physx``, ``physics=ovphysx``, and any RTX-based renderer.
+**Affects:** ``physics=ovphysx``, ``physics=ovphysx``, and any RTX-based renderer.
 
 Many physics engines do a simulation step as a two-level call: ``forward()`` and ``simulate()``,
 where the kinematic and dynamic states are updated respectively. PhysX has only a single
@@ -87,7 +87,7 @@ agent learns successfully, the termination rate drops and the effect becomes les
 Exiting the process
 ~~~~~~~~~~~~~~~~~~~
 
-**Affects:** ``physics=isaacsim_physx``.
+**Affects:** ``physics=ovphysx``.
 
 When exiting a process with ``Ctrl+C``, occasionally the below error may appear:
 
@@ -165,7 +165,7 @@ Renderers
 Blank initial frames from the camera
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** RTX-based renderers (``renderer=isaacsim_rtx``, ``renderer=ovrtx``).
+**Affects:** RTX-based renderers (``renderer=ovrtx``, ``renderer=ovrtx``).
 
 When using the :class:`~isaaclab.sensors.Camera` sensor in standalone scripts, the first few frames
 may be blank. This is a known issue with the simulator where it needs a few steps to load the material
@@ -210,7 +210,7 @@ for the affected version.
 Scene partitioning is capped at 15625 partitions
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** ``renderer=isaacsim_rtx`` with scene partitioning enabled, and ``renderer=ovrtx``.
+**Affects:** ``renderer=ovrtx`` with scene partitioning enabled, and ``renderer=ovrtx``.
 
 The underlying ``rtx.scenedb.plugin`` allocates a fixed-size pool of scene partitions and
 caps it at 15625, regardless of which renderer requests them. Isaac Lab assigns one scene
@@ -234,7 +234,7 @@ geometry instead of their own.
 Large RTX camera workloads can return black or corrupted images
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** RTX-based renderers (``renderer=isaacsim_rtx``, ``renderer=ovrtx``), independent of
+**Affects:** RTX-based renderers (``renderer=ovrtx``, ``renderer=ovrtx``), independent of
 the physics backend.
 
 Increasing the camera count, resolution, or path-tracing samples per pixel (SPP) can cause camera

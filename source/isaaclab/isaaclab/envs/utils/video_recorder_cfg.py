@@ -10,7 +10,7 @@ from __future__ import annotations
 from ...utils import configclass
 from ...visualizers.visualizer_cfg import VISUALIZER_ALIASES, VISUALIZER_TYPES, ImageViewCfg
 
-CAPTURE_VISUALIZER_TYPES = ("kit", "newton")
+CAPTURE_VISUALIZER_TYPES = ("newton",)
 """Visualizer types a video can be recorded from; the streaming ``rerun`` and ``viser`` cannot."""
 
 SENSOR_CHANNELS = ("rgb", "depth", "segmentation", "normals")
@@ -76,8 +76,8 @@ class VideoRecorderCfg:
     :func:`~isaaclab.app.launch_simulation` resolves ``"viz"`` and ``"viz:<type>"`` to the visualizer the
     recording uses. The camera position and resolution are configured on the visualizer cfg, not here.
 
-    ``visualizer`` is the long form of the ``viz`` prefix (``"visualizer:kit"`` is ``"viz:kit"``). ``newton_gl`` and
-    ``newton_rtx`` are aliases of ``newton``. A bare visualizer type
+    ``visualizer`` is the long form of the ``viz`` prefix (``"visualizer:newton"`` is ``"viz:newton"``).
+    ``newton_gl`` and ``newton_rtx`` are aliases of ``newton``. A bare visualizer type
     is shorthand for ``viz:<type>`` (e.g. ``"newton"`` is ``"viz:newton"``).
     """
 
@@ -137,7 +137,7 @@ class VideoRecorderCfg:
     Set a descriptive prefix when multiple recorders share the same ``output_dir`` so their
     clips do not overwrite each other.  For example, with two recorders::
 
-        VideoRecorderCfg(source="viz:kit",           output_dir="videos", output_filename_prefix="viewport"),
+        VideoRecorderCfg(source="viz:newton",           output_dir="videos", output_filename_prefix="viewport"),
         VideoRecorderCfg(source="sensor:wrist_cam",  output_dir="videos", output_filename_prefix="wrist"),
 
     produces ``videos/viewport_0000.mp4`` and ``videos/wrist_0000.mp4`` side-by-side.

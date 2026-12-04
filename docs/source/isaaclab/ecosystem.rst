@@ -16,8 +16,8 @@ runtimes. Choose the combination your task needs. See
 Modular Multi-Backend Physics and Rendering
 -------------------------------------------
 
-Isaac Lab supports two physics backends, with PhysX support available through either a Kit-based
-Isaac Sim PhysX implementation and a standalone (Kit-less) OvPhysX implementation.
+Isaac Lab supports two physics backends: Newton and PhysX, which runs through the standalone OvPhysX
+runtime.
 
 .. list-table::
    :header-rows: 1
@@ -33,13 +33,9 @@ Isaac Sim PhysX implementation and a standalone (Kit-less) OvPhysX implementatio
        paths
      - Task and feature coverage varies by solver, and changing solvers can require retuning
    * - **OvPhysX**
-     - Kit-less PhysX workflows
-     - PhysX SDK available through a standalone runtime and can pair with kit-less OVRTX rendering
-     - Cannot be mixed together with Isaac Sim workflows
-   * - **Isaac Sim PhysX**
-     - Isaac Sim workflows that require full Kit integration
-     - PhysX SDK through Isaac Sim and Kit
-     - Requires the larger Isaac Sim and Kit runtime
+     - PhysX workflows
+     - PhysX SDK available through a standalone runtime and can pair with OVRTX rendering
+     - Requires the optional ``ovphysx`` runtime
 
 .. raw:: html
 
@@ -48,7 +44,7 @@ Isaac Sim PhysX implementation and a standalone (Kit-less) OvPhysX implementatio
    </video>
 
 Additionally, Isaac Lab provides multiple rendering options through the Newton Tiled Camera sensor and
-RTX, available as a standalone library OvRTX, as well as Isaac Sim Kit-based Isaac Sim RTX.
+RTX, available as the standalone library OvRTX.
 
 .. list-table::
    :header-rows: 1
@@ -68,11 +64,6 @@ RTX, available as a standalone library OvRTX, as well as Isaac Sim Kit-based Isa
      - Provides higher throughput minimal mode; supports photo-real rendering and can be combined
        with Newton or OvPhysX without requiring Isaac Sim
      - Requires the optional ``ovrtx`` runtime; may require higher VRAM for high fidelity rendering
-   * - **Isaac RTX**
-     - Isaac Sim-based workflows that require full RTX fidelity and the broadest sensor-output coverage
-     - Provides higher throughput minimal mode and photo-real rendering integrated with PhysX, Kit, and the Isaac Sim toolchain
-     - Requires the larger Isaac Sim and Kit runtime
-
 .. grid:: 1 1 3 3
    :gutter: 2
 
@@ -91,14 +82,6 @@ RTX, available as a standalone library OvRTX, as well as Isaac Sim Kit-based Isa
          :width: 100%
 
       Kit-less RTX materials, lighting, and camera outputs.
-
-   .. grid-item-card:: Isaac RTX
-
-      .. image:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/renderers/camera_renderer_isaac_rtx.webp
-         :alt: Material spheres rendered with Isaac RTX in Isaac Sim
-         :width: 100%
-
-      Full RTX fidelity and camera-output coverage in Isaac Sim.
 
 See :ref:`renderer-visual-comparison` for the complete output gallery.
 
@@ -171,7 +154,7 @@ learning applications on top of a simulator. An analogous example is `RoboSuite`
 built on top of `MuJoCo`_ for fixed-base manipulation. Other examples include
 `MuJoCo Playground`_ (built on `MJX`_) and Isaac Gym (built on `PhysX`_).
 
-Isaac Lab's shared interfaces cover the Newton, Kit-based PhysX, and OvPhysX backends without
+Isaac Lab's shared interfaces cover the Newton and OvPhysX backends without
 requiring environment code to import backend-specific modules directly.
 
 The framework addresses a recurring problem with standalone task implementations: because each
@@ -209,9 +192,9 @@ Concretely, Isaac Lab offers:
 
 * **Two authoring patterns** — manager-based for modular research and direct for rapid
   prototyping — with a shared :class:`~isaaclab.scene.InteractiveScene` and sensor stack.
-* **Multi-backend simulation** — select Newton, Kit-based PhysX or OvPhysX from the command
-  line when the task provides the corresponding preset. Additionally, choose from Newton rendering sensor,
-  Kit-based RTX, or OvRTX for rendering pipelines.
+* **Multi-backend simulation** — select Newton or OvPhysX from the command
+  line when the task provides the corresponding preset. Additionally, choose the Newton rendering sensor
+  or OvRTX for rendering pipelines.
 * **Rich sensor suite** — cameras, ray-casters, contact sensors, IMU,
   frame transformers, joint-wrench sensors, and visuo-tactile sensors.
 * **Imitation learning tooling** — ``isaaclab_mimic`` (deprecated) provides cuRobo-based planners

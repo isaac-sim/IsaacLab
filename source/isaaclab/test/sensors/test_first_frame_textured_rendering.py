@@ -9,7 +9,8 @@ launch_test_simulation(enable_cameras=True)
 
 import pytest
 import torch
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.renderers import OVRTXRendererCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import RigidObjectCfg
@@ -62,8 +63,8 @@ def setup_sim(device):
     sim_utils.create_new_stage()
     # Simulation time-step
     dt = 0.01
-    # Load kit helper
-    sim_cfg = sim_utils.SimulationCfg(dt=dt, device=device)
+    # Configure standalone physics
+    sim_cfg = sim_utils.SimulationCfg(dt=dt, device=device, physics=OvPhysxCfg())
     sim = sim_utils.SimulationContext(sim_cfg)
     # populate scene
     _populate_scene()
@@ -81,7 +82,7 @@ def _assert_first_frame_textured(first_frame: torch.Tensor, stable_frame: torch.
     assert not _is_grey(mean_first), (
         f"First frame looks like the grey default material "
         f"(mean RGB: {mean_first[0]:.1f}, {mean_first[1]:.1f}, {mean_first[2]:.1f}). "
-        "The renderer's streaming wait (ensure_isaac_rtx_render_update) "
+        "The renderer's streaming wait (ensure_ovrtx_render_update) "
         "may not have completed texture loading before the first capture."
     )
 
@@ -97,11 +98,12 @@ def _assert_first_frame_textured(first_frame: torch.Tensor, stable_frame: torch.
 
 
 @pytest.mark.parametrize("device", ["cuda:0"])
-@pytest.mark.isaacsim_ci
+@pytest.mark.ov
 def test_first_frame_is_textured_camera(setup_sim, device):
     """First RTX frame from a USD Camera must show loaded textures, not a grey placeholder."""
     sim, dt = setup_sim
     camera_cfg = CameraCfg(
+        renderer_cfg=OVRTXRendererCfg(),
         height=HEIGHT,
         width=WIDTH,
         offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 0.75), rot=(0.0, 1.0, 0.0, 0.0), convention="ros"),
@@ -137,7 +139,7 @@ def test_first_frame_is_textured_camera(setup_sim, device):
 
 
 @pytest.mark.parametrize("device", ["cuda:0"])
-@pytest.mark.isaacsim_ci
+@pytest.mark.ov
 def test_env_reset_restores_initial_pose_in_camera_observation(device: str):
     """The first and subsequent resets must publish the reset pose to Fabric and return it in the camera observation.
 
@@ -159,8 +161,7 @@ def test_env_reset_restores_initial_pose_in_camera_observation(device: str):
     cfg.seed = 0
     cfg.decimation = 1
     cfg.sim.render_interval = 1
-    cfg.sim.physics = PhysxCfg()
-    cfg.sim.use_fabric = True
+    cfg.sim.physics = OvPhysxCfg()
     cfg.sim.gravity = (0.0, 0.0, 0.0)
     cfg.sim.visualizer_cfgs = []
     cfg.num_rerenders_on_reset = 2
@@ -187,6 +188,7 @@ def test_env_reset_restores_initial_pose_in_camera_observation(device: str):
         init_state=RigidObjectCfg.InitialStateCfg(pos=(-0.35, 0.0, 0.2)),
     )
     cfg.scene.camera = CameraCfg(
+        renderer_cfg=OVRTXRendererCfg(),
         prim_path="{ENV_REGEX_NS}/Camera",
         height=HEIGHT,
         width=WIDTH,
@@ -204,7 +206,7 @@ def test_env_reset_restores_initial_pose_in_camera_observation(device: str):
         first_reset_depth = first_reset_obs["camera"]["depth"].clone()
         assert env.sim.get_physics_step_count() == 0
         torch.testing.assert_close(cube.data.root_link_pose_w.torch, initial_pose)
-        _assert_fabric_world_poses(cube.root_view.prim_paths, initial_pose)
+        _assert_published_world_poses(cube.root_view.prim_paths, initial_pose)
 
         action = torch.zeros_like(env.action_manager.action)
         # Establish rendered references at both poses before testing the reset boundary.
@@ -220,7 +222,7 @@ def test_env_reset_restores_initial_pose_in_camera_observation(device: str):
         moved_depth = moved_obs["camera"]["depth"].clone()
         torch.testing.assert_close(cube.data.root_link_pose_w.torch, moved_pose)
         # Fabric must show a different pose before the later reset, so a stale Fabric cannot match the reset pose.
-        _assert_fabric_world_poses(cube.root_view.prim_paths, moved_pose)
+        _assert_published_world_poses(cube.root_view.prim_paths, moved_pose)
 
         step_before_reset = env.sim.get_physics_step_count()
         reset_obs, _ = env.reset()
@@ -228,7 +230,7 @@ def test_env_reset_restores_initial_pose_in_camera_observation(device: str):
 
         assert env.sim.get_physics_step_count() == step_before_reset
         torch.testing.assert_close(cube.data.root_link_pose_w.torch, initial_pose)
-        _assert_fabric_world_poses(cube.root_view.prim_paths, initial_pose)
+        _assert_published_world_poses(cube.root_view.prim_paths, initial_pose)
 
         # Depth silhouettes check geometry, independent of RGB exposure and temporal denoising.
         initial_mask = torch.isfinite(initial_depth) & (initial_depth > 0.0) & (initial_depth < 10.0)
@@ -248,22 +250,20 @@ Helper functions.
 """
 
 
-def _assert_fabric_world_poses(prim_paths: list[str], poses: torch.Tensor) -> None:
-    """Assert that the Fabric world matrices of prims equal poses given as position [m] and quaternion (x, y, z, w).
+def _assert_published_world_poses(prim_paths: list[str], poses: torch.Tensor) -> None:
+    """Assert renderer-consumer world matrices without advancing physics."""
+    import warp as wp
 
-    The renderer reads these matrices. This helper does not prefetch USD data into Fabric, and it does not use
-    Fabric frame views, because both seed Fabric with the authored spawn pose.
-    """
-    stage = sim_utils.get_current_stage(fabric=True)
-    attributes = [
-        stage.GetPrimAtPath(path, prefetchFromUsd=False).GetAttribute("omni:fabric:worldMatrix") for path in prim_paths
-    ]
-    assert all(attributes), f"Fabric has no omni:fabric:worldMatrix attribute at {prim_paths}."
-    matrices = torch.tensor([[list(row) for row in attribute.Get()] for attribute in attributes], dtype=torch.float32)
-    # USD matrices use row vectors: the rows of the upper 3x3 block are the scaled axes of the prim frame.
-    torch.testing.assert_close(matrices[:, 3, :3], poses[:, :3].cpu())
-    orientation_matrices = torch.nn.functional.normalize(matrices[:, :3, :3], dim=-1).transpose(1, 2)
-    torch.testing.assert_close(orientation_matrices, matrix_from_quat(poses[:, 3:]).cpu())
+    from isaaclab.scene_data import SceneDataFormat
+
+    provider = sim_utils.SimulationContext.instance().get_scene_data_provider()
+    output = SceneDataFormat.Matrix44()
+    assert provider.get_transforms(output)
+    indices = [provider.backend.transform_paths.index(path) for path in prim_paths]
+    matrices = wp.to_torch(output.matrices)[indices]
+    torch.testing.assert_close(matrices[:, :3, 3], poses[:, :3])
+    orientations = torch.nn.functional.normalize(matrices[:, :3, :3], dim=-2)
+    torch.testing.assert_close(orientations, matrix_from_quat(poses[:, 3:]))
 
 
 def _populate_scene():

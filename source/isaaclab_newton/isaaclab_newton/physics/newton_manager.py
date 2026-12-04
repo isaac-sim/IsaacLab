@@ -27,7 +27,6 @@ from isaaclab.scene_data import SceneDataBackend, SceneDataProvider
 from isaaclab.sim import SimulationContext
 from isaaclab.utils.string import resolve_matching_names
 from isaaclab.utils.timer import Timer
-from isaaclab.utils.version import has_kit
 
 from isaaclab_newton.physics.newton_backend_cfg import NewtonBackendCfg
 from isaaclab_newton.physics.newton_builder_cfg import NewtonBuilderCfg
@@ -509,18 +508,12 @@ class NewtonManager(PhysicsManager):
         ):
             backend.init_solver(
                 None if plan is None else plan.env_template,
-                relaxed_capture=self._relaxed_capture,
                 observable_kinds=set().union(*self._requested_solver_observables.values()),
                 initial_body_variants=() if self._clone is None else self._clone.initial_body_variants,
             )
         if self._handled_actions is not None:
             self._handle_actions()
         self._mark_transforms_changed()
-
-    def _relaxed_capture(self) -> bool:
-        """Whether Kit rendering requires relaxed CUDA graph capture."""
-        sim = self._sim
-        return sim is not None and has_kit() and (sim.has_gui or sim.has_offscreen_render)
 
     def _prepare_visualizer_for_capture(self) -> None:
         """Let the Newton visualizer register picking forces before the step is captured."""

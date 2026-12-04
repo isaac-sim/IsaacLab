@@ -197,7 +197,7 @@ def clamp_default_joint_pos_and_update_soft_limits_index(
 ):
     """Clamp default joint positions to new limits and refresh soft limits over (env_ids x joint_ids).
 
-    Mirrors PhysX's :func:`isaaclab_isaacsim.assets.articulation.kernels.write_joint_limit_data_to_buffer`
+    Mirrors PhysX's the original PhysX implementation
     side-effects, minus the limit-write itself (the existing
     :func:`shared_kernels.write_joint_position_limit_to_buffer_index` launch handles that).
 
@@ -323,7 +323,7 @@ def write_joint_friction_data_to_buffer_index(
 ):
     """Conditionally update the static / dynamic / viscous slots of the friction buffer.
 
-    Mirrors :func:`isaaclab_isaacsim.assets.articulation.kernels.write_joint_friction_data_to_buffer`:
+    Mirrors the original PhysX implementation:
     each input accepts a scalar, an array, or ``None`` (a null array).
     Scalars are broadcast directly, including zero, so callers can update any subset
     of the friction components without disturbing the others.
@@ -333,7 +333,7 @@ def write_joint_friction_data_to_buffer_index(
             unchanged. Shape is (num_selected_envs, num_selected_joints).
         in_dynamic: Scalar or array of dynamic friction coefficients, or ``None``. Same shape as
             :paramref:`in_static`.
-        in_viscous: Scalar or array of viscous friction coefficients [N·s/m or N·m·s/rad, depending on
+        in_viscous: Scalar or array of viscous friction coefficients [NÂ·s/m or NÂ·mÂ·s/rad, depending on
             joint type], or ``None``. Same shape as :paramref:`in_static`.
         env_ids: Environment indices to write. Shape is (num_selected_envs,).
         joint_ids: Joint indices to write. Shape is (num_selected_joints,).
@@ -394,7 +394,7 @@ def write_joint_friction_data_to_buffer_mask(
             unchanged. Shape is (num_envs, num_joints).
         in_dynamic: Scalar or array of dynamic friction coefficients, or ``None``. Same shape as
             :paramref:`in_static`.
-        in_viscous: Scalar or array of viscous friction coefficients [N·s/m or N·m·s/rad, depending on
+        in_viscous: Scalar or array of viscous friction coefficients [NÂ·s/m or NÂ·mÂ·s/rad, depending on
             joint type], or ``None``. Same shape as :paramref:`in_static`.
         env_mask: Boolean mask over environments. Shape is (num_envs,).
         joint_mask: Boolean mask over joints. Shape is (num_joints,).

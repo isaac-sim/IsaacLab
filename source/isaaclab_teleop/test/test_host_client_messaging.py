@@ -80,7 +80,7 @@ def _make_lifecycle(teleop, control_channel_uuid: bytes | None = _UNSET):
         pipeline_builder=lambda: MagicMock(),
         control_channel_uuid=control_channel_uuid,
     )
-    return teleop.TeleopSessionLifecycle(cfg, cloudxr_env_file=None, use_kit_xr_bridge=False)
+    return teleop.TeleopSessionLifecycle(cfg, cloudxr_env_file=None)
 
 
 class TestConstructionWithoutAKitApp:

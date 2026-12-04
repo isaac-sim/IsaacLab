@@ -151,4 +151,4 @@ The packaged Zoo demo also animates several robot families in one scene:
 
       .. code-block:: bash
 
-         uv run --extra isaacsim isaaclab demo zoo --viz kit
+         uv run --extra ovphysx --extra ovrtx isaaclab demo zoo --viz newton_rtx

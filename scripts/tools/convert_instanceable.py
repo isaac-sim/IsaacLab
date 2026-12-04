@@ -36,9 +36,6 @@ parser = argparse.ArgumentParser(description="Utility to convert a URDF or mesh 
 parser.add_argument("input", type=str, help="The path to the input directory.")
 parser.add_argument("output", type=str, help="The path to directory to store converted instanceable files.")
 parser.add_argument(
-    "--conversion-type", type=str, default="both", help="Select file type to convert, urdf, mesh, or both."
-)
-parser.add_argument(
     "--merge-joints",
     action="store_true",
     default=False,
@@ -51,43 +48,20 @@ parser.add_argument(
     default=True,
     help="Make the asset instanceable for efficient cloning.",
 )
-parser.add_argument(
-    "--collision-approximation",
-    type=str,
-    default="convexDecomposition",
-    choices=["convexDecomposition", "convexHull", "none"],
-    help=(
-        'The method used for approximating collision mesh. Set to "none" '
-        "to not add a collision mesh to the converted mesh."
-    ),
-)
-parser.add_argument(
-    "--mass",
-    type=float,
-    default=None,
-    help="The mass (in kg) to assign to the converted asset. If not provided, then no mass is added.",
-)
 
 add_launcher_args(parser)
 args_cli = parser.parse_args()
 # the URDF importer and mesh asset converter are Kit extensions
-args_cli.require_kit = True
+
 
 import os
 
-from isaaclab.sim.converters import MeshConverterCfg, UrdfConverterCfg
-from isaaclab.sim.schemas import schemas_cfg
+from isaaclab.sim.converters import UrdfConverterCfg
 
 
 def main():
     # the mesh converter imports Kit modules, so load it after Kit starts
-    from isaaclab.sim.converters import MeshConverter, UrdfConverter
-
-    # Define conversion time given
-    conversion_type = args_cli.conversion_type.lower()
-    # Warning if conversion type input is not valid
-    if conversion_type != "urdf" and conversion_type != "mesh" and conversion_type != "both":
-        raise Warning("Conversion type is not valid, please select either 'urdf', 'mesh', or 'both'.")
+    from isaaclab.sim.converters import UrdfConverter
 
     if not os.path.exists(args_cli.input):
         print(f"Error: The directory {args_cli.input} does not exist.")
@@ -97,7 +71,7 @@ def main():
         # For each file
         for filename in files:
             # Check for URDF extensions
-            if (conversion_type == "urdf" or conversion_type == "both") and filename.lower().endswith(".urdf"):
+            if filename.lower().endswith(".urdf"):
                 # URDF converter call
                 urdf_converter_cfg = UrdfConverterCfg(
                     asset_path=f"{root}/{filename}",
@@ -111,44 +85,6 @@ def main():
                 # Create Urdf converter and import the file
                 urdf_converter = UrdfConverter(urdf_converter_cfg)
                 print(f"Generated USD file: {urdf_converter.usd_path}")
-
-            elif (conversion_type == "mesh" or conversion_type == "both") and (
-                filename.lower().endswith(".fbx")
-                or filename.lower().endswith(".obj")
-                or filename.lower().endswith(".dae")
-                or filename.lower().endswith(".stl")
-            ):
-                # Mass properties
-                if args_cli.mass is not None:
-                    mass_props = schemas_cfg.MassCfg(mass=args_cli.mass)
-                    rigid_props = schemas_cfg.UsdPhysicsRigidBodyCfg()
-                else:
-                    mass_props = None
-                    rigid_props = None
-
-                # Collision properties
-                collision_props = schemas_cfg.UsdPhysicsCollisionCfg(
-                    collision_enabled=args_cli.collision_approximation != "none"
-                )
-                # Mesh converter call
-                mesh_converter_cfg = MeshConverterCfg(
-                    mass_props=mass_props,
-                    rigid_props=rigid_props,
-                    collision_props=collision_props,
-                    asset_path=f"{root}/{filename}",
-                    force_usd_conversion=True,
-                    usd_dir=f"{args_cli.output}/{filename[:-4]}",
-                    usd_file_name=f"{filename[:-4]}.usd",
-                    make_instanceable=args_cli.make_instanceable,
-                    mesh_collision_props=(
-                        schemas_cfg.UsdPhysicsMeshCollisionCfg(mesh_approximation_name=args_cli.collision_approximation)
-                        if args_cli.collision_approximation != "none"
-                        else None
-                    ),
-                )
-                # Create mesh converter and import the file
-                mesh_converter = MeshConverter(mesh_converter_cfg)
-                print(f"Generated USD file: {mesh_converter.usd_path}")
 
 
 if __name__ == "__main__":

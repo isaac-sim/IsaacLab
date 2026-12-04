@@ -38,6 +38,6 @@ def test_nist_registration():
         assert not (task_root / old_file).exists()
 
 
-@pytest.mark.parametrize("task_name", contrib_environment_params("kitless"))
+@pytest.mark.parametrize("task_name", contrib_environment_params())
 def test_contrib_environments_kitless(task_name):
     _run_environments(task_name, device="cuda", num_envs=num_envs(task_name))

@@ -191,7 +191,7 @@ def test_pva_rejects_unsupported_features_before_backend_initialization():
 
 
 def test_frame_outputs_preserve_coordinates_and_masked_rows():
-    from isaaclab_isaacsim.sensors.frame_transformer.frame_transformer_data import FrameTransformerData
+    from isaaclab_ov.sensors.frame_transformer.frame_transformer_data import FrameTransformerData
 
     device = "cpu"
     with wp.ScopedDevice(device):

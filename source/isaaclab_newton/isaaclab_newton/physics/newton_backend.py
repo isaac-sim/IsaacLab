@@ -28,7 +28,6 @@ from isaaclab.sim import SimulationContext
 from isaaclab.utils import instantiate
 from isaaclab.utils.buffers import TimestampedBuffer
 from isaaclab.utils.timer import Timer
-from isaaclab.utils.version import has_kit
 
 from isaaclab_newton.renderers.visual_material import VisualMaterialWriter
 
@@ -847,7 +846,7 @@ class NewtonBackend:
             return
         pointers = self.state_pointers()
         if cache.data is None or cache.data[0] != pointers:
-            cache.data = pointers, capture_graph(self.device, self._refit_bvh, relaxed=has_kit())
+            cache.data = pointers, capture_graph(self.device, self._refit_bvh)
         wp.capture_launch(cache.data[1])
         cache.timestamp = timestamp
 

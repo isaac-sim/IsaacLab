@@ -9,8 +9,6 @@ import numpy as np
 import pytest
 import torch
 import warp as wp
-from isaaclab_isaacsim.assets import SurfaceGripper as PhysxSurfaceGripper
-from isaaclab_isaacsim.assets import SurfaceGripperCfg as PhysxSurfaceGripperCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonBuilderCfg, NewtonCfg
 from newton import eval_fk
 
@@ -25,15 +23,6 @@ pytestmark = pytest.mark.kitless
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_box_acquisition_lift_release_and_rebind(device):
     """Payloads lift after hard resets, release on command, and reset independently."""
-    legacy_cfg = PhysxSurfaceGripperCfg(*([None] * 8), 0.01, 5.0, 3.0, 0.1)
-    assert (
-        legacy_cfg.max_grip_distance,
-        legacy_cfg.coaxial_force_limit,
-        legacy_cfg.shear_force_limit,
-        legacy_cfg.retry_interval,
-    ) == (0.01, 5.0, 3.0, 0.1)
-    with pytest.raises(NotImplementedError, match="Newton property 'pad_radius'"):
-        PhysxSurfaceGripper(legacy_cfg.replace(pad_radius=0.02))
     cfg = SimulationCfg(
         device=device,
         dt=1 / 120,

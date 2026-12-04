@@ -21,14 +21,12 @@ import numpy as np
 import pytest
 import torch
 import warp as wp
-from isaaclab_visualizers.kit.kit_visualizer import KitVisualizer
-from isaaclab_visualizers.kit.kit_visualizer_cfg import KitBackendCfg
+from isaaclab_newton.physics import NewtonCfg, XPBDSolverCfg
 from isaaclab_visualizers.newton.newton_visualizer_cfg import NewtonGLBackendCfg
 from isaaclab_visualizers.rerun.rerun_visualizer_cfg import RerunBackendCfg
 from isaaclab_visualizers.viser.viser_visualizer_cfg import ViserBackendCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.cloner import make_clone_plan
 from isaaclab.markers import VisualizationMarkers, VisualizationMarkersCfg
 from isaaclab.markers.config import FRAME_MARKER_CFG, POSITION_GOAL_MARKER_CFG
 from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
@@ -47,25 +45,20 @@ def sim():
     # Open a new stage
     sim_utils.create_new_stage()
     # Load kit helper
-    sim_context = SimulationContext(SimulationCfg(dt=dt))
+    sim_context = SimulationContext(SimulationCfg(physics=NewtonCfg(solver_cfg=XPBDSolverCfg()), dt=dt))
     yield sim_context
     # Cleanup
-    sim_context._disable_app_control_on_stop_handle = True  # prevent timeout
     sim_context.stop()
     sim_context.clear_instance()
     sim_utils.close_stage()
 
 
 class _FakeMarkerVisualizer:
-    def __init__(self, *, enable_markers: bool = True, pumps_app_update: bool = False):
+    def __init__(self, *, enable_markers: bool = True):
         self.cfg = type("Cfg", (), {"enable_markers": enable_markers})()
-        self._pumps_app_update = pumps_app_update
 
     def supports_markers(self):
         return True
-
-    def pumps_app_update(self):
-        return self._pumps_app_update
 
     def stop(self):
         pass
@@ -77,12 +70,11 @@ class _FakeMarkerVisualizer:
 @pytest.mark.parametrize(
     ("has_gui", "rtx_sensors", "xr_enabled", "has_offscreen_render", "visualizers", "expected_backends"),
     [
-        (True, False, False, False, [], ["kit"]),
-        (False, True, False, False, [], ["kit"]),
-        (False, False, True, False, [], ["kit"]),
-        (False, False, False, True, [], ["kit"]),
+        (True, False, False, False, [], []),
+        (False, True, False, False, [], []),
+        (False, False, True, False, [], []),
+        (False, False, False, True, [], []),
         (False, False, False, False, [], []),
-        (False, False, False, False, [KitVisualizer(VisualizerCfg(backend=KitBackendCfg()))], ["kit"]),
         (
             False,
             False,
@@ -143,9 +135,6 @@ def test_marker_backend_selection(
     )()
 
     monkeypatch.setattr(sim_utils.SimulationContext, "instance", staticmethod(lambda: fake_sim))
-    monkeypatch.setattr(
-        VisualizationMarkers, "_ensure_kit_backend", lambda self, sim=None: self._backends.append("kit")
-    )
     monkeypatch.setattr(VisualizationMarkers, "_ensure_newton_backend", lambda self: self._backends.append("newton"))
 
     marker._ensure_backends_initialized()
@@ -153,119 +142,9 @@ def test_marker_backend_selection(
     assert marker._backends == expected_backends
 
 
-def test_rendering_context_authors_visible_usd_point_instancer(sim):
-    """Rendering-active contexts should create visible USD marker prims."""
-    from pxr import UsdGeom
-
-    sim._has_offscreen_render = True
-    config = VisualizationMarkersCfg(
-        prim_path="/World/Visuals/rendered_marker",
-        markers={
-            "failure": sim_utils.CuboidCfg(
-                size=(0.1, 0.1, 0.1),
-                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.25, 0.15, 0.15)),
-                visible=True,
-            ),
-            "success": sim_utils.CuboidCfg(
-                size=(0.1, 0.1, 0.1),
-                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.15, 0.25, 0.15)),
-                visible=True,
-            ),
-        },
-    )
-    test_marker = VisualizationMarkers(config)
-    assert test_marker.num_prototypes == 2
-    test_marker.visualize(
-        translations=torch.tensor([[0.0, 0.0, 0.0], [0.2, 0.0, 0.0]], device=sim.device),
-        marker_indices=torch.tensor([0, 1], device=sim.device),
-    )
-
-    stage = sim_utils.get_current_stage()
-    instancer_prim = stage.GetPrimAtPath(test_marker.prim_path)
-    instancer = UsdGeom.PointInstancer(instancer_prim)
-
-    assert instancer_prim.IsValid()
-    assert instancer
-    assert UsdGeom.Imageable(instancer_prim).GetVisibilityAttr().Get() != UsdGeom.Tokens.invisible
-    assert len(instancer.GetPositionsAttr().Get()) == 2
-    assert list(instancer.GetProtoIndicesAttr().Get()) == [0, 1]
-
-
-def test_environment_ids_author_scene_partitions_and_rebuild_only_on_change(sim, monkeypatch):
-    """Per-instance environment IDs author vertex-interpolated scene-partition tokens, rebuilt only on change.
-
-    Marker ownership is static in most tasks, but ``visualize`` runs every frame. Rebuilding the
-    token array anyway costs a device synchronization and one string per marker per frame.
-    """
-    from pxr import Sdf, UsdGeom, Vt
-
-    sim._has_offscreen_render = True
-    stage = sim_utils.get_current_stage()
-    config = VisualizationMarkersCfg(
-        prim_path="/World/Visuals/cached_partition_marker",
-        markers={"test": sim_utils.SphereCfg(radius=0.1)},
-    )
-    test_marker = VisualizationMarkers(config)
-    translations = torch.tensor([[0.0, 0.0, 0.0], [0.2, 0.0, 0.0]], device=sim.device)
-    environment_ids = torch.tensor([1, 0], device=sim.device)
-    test_marker.visualize(translations=translations, environment_ids=environment_ids)
-    primvar = UsdGeom.PrimvarsAPI(stage.GetPrimAtPath(test_marker.prim_path)).GetPrimvar("omni:scenePartition")
-    assert not primvar or not primvar.GetAttr().HasAuthoredValueOpinion()
-    plan = make_clone_plan((), ((),), 2, env_template="/Lab/Cells/Cell{}")
-    sim.set_clone_plan(plan)
-    for env_id in range(2):
-        env_prim = stage.DefinePrim(plan.env_template.format(env_id), "Xform")
-        env_prim.CreateAttribute("primvars:omni:scenePartition", Sdf.ValueTypeNames.Token).Set(f"env_{env_id}")
-    test_marker.visualize(translations=translations, environment_ids=environment_ids)
-
-    primvar = UsdGeom.PrimvarsAPI(stage.GetPrimAtPath(test_marker.prim_path)).GetPrimvar("omni:scenePartition")
-    assert primvar
-    assert primvar.GetTypeName() == Sdf.ValueTypeNames.TokenArray
-    assert primvar.GetInterpolation() == UsdGeom.Tokens.vertex
-    assert list(primvar.Get()) == ["env_1", "env_0"]
-
-    rebuilt_token_arrays = []
-    original_token_array = Vt.TokenArray
-
-    def _counting_token_array(*args, **kwargs):
-        rebuilt_token_arrays.append(args)
-        return original_token_array(*args, **kwargs)
-
-    monkeypatch.setattr(Vt, "TokenArray", _counting_token_array)
-    # Markers move every frame while their environment ownership stays fixed.
-    test_marker.visualize(translations=translations + 0.1, environment_ids=environment_ids)
-
-    assert rebuilt_token_arrays == []
-    assert list(primvar.Get()) == ["env_1", "env_0"]
-
-    # New environment IDs still re-author the partition tokens.
-    test_marker.visualize(translations=translations, environment_ids=torch.tensor([0, 1], device=sim.device))
-    assert list(primvar.Get()) == ["env_0", "env_1"]
-
-
-def test_environment_ids_require_active_scene_partitions(sim):
-    """Environment IDs should not partition markers when renderer stage preparation is inactive."""
-    from pxr import UsdGeom
-
-    sim._has_offscreen_render = True
-    config = VisualizationMarkersCfg(
-        prim_path="/World/Visuals/unpartitioned_marker",
-        markers={"test": sim_utils.SphereCfg(radius=0.1)},
-    )
-    test_marker = VisualizationMarkers(config)
-    test_marker.visualize(
-        translations=torch.tensor([[0.0, 0.0, 0.0]], device=sim.device),
-        environment_ids=torch.tensor([0], device=sim.device),
-    )
-
-    instancer_prim = sim_utils.get_current_stage().GetPrimAtPath(test_marker.prim_path)
-    primvar = UsdGeom.PrimvarsAPI(instancer_prim).GetPrimvar("omni:scenePartition")
-    assert not primvar or not primvar.GetAttr().HasAuthoredValueOpinion()
-
-
 def test_environment_ids_must_match_marker_count(sim):
     """Each marker instance should require one environment ID."""
-    sim._has_offscreen_render = True
+    sim.vis_marker_registry.register_consumer()
     config = VisualizationMarkersCfg(
         prim_path="/World/Visuals/mismatched_partition_marker",
         markers={"test": sim_utils.SphereCfg(radius=0.1)},
@@ -279,29 +158,9 @@ def test_environment_ids_must_match_marker_count(sim):
         )
 
 
-def test_first_visualize_defaults_to_first_prototype_when_count_matches_prototypes(sim):
-    """Omitted marker indices should not preserve initialization prototype placeholders."""
-    from pxr import UsdGeom
-
-    sim._has_offscreen_render = True
-    config = VisualizationMarkersCfg(
-        prim_path="/World/Visuals/default_marker_indices",
-        markers={
-            "frame": sim_utils.SphereCfg(radius=0.1),
-            "line": sim_utils.CuboidCfg(size=(0.1, 0.1, 0.1)),
-        },
-    )
-    test_marker = VisualizationMarkers(config)
-
-    test_marker.visualize(translations=torch.tensor([[0.0, 0.0, 0.0], [0.2, 0.0, 0.0]], device=sim.device))
-
-    instancer = UsdGeom.PointInstancer(sim_utils.get_current_stage().GetPrimAtPath(test_marker.prim_path))
-    assert list(instancer.GetProtoIndicesAttr().Get()) == [0, 0]
-
-
 def test_usd_marker(sim):
     """Test with marker from a USD."""
-    sim._has_offscreen_render = True
+    sim.vis_marker_registry.register_consumer()
     # create a marker
     config = clone(FRAME_MARKER_CFG)
     config.prim_path = "/World/Visuals/test_frames"
@@ -332,7 +191,7 @@ def test_visualization_skips_updates_when_invisible(sim):
         translations=torch.zeros(3, 3, device=sim.device), orientations=torch.zeros(2, 4, device=sim.device)
     )
     assert test_marker.count == initial_count
-    sim._has_offscreen_render = True
+    sim.vis_marker_registry.register_consumer()
     test_marker.visualize(translations=torch.zeros(3, 3, device=sim.device))
     assert test_marker.count == 3
 
@@ -363,7 +222,7 @@ def test_visualization_skips_updates_when_invisible(sim):
 
 def test_newton_marker_backend_registers_and_updates_state_without_frame_capture(sim):
     """Newton marker backend state should be registered and ready for Newton-family viewers."""
-    sim._visualizers.append(_FakeMarkerVisualizer(pumps_app_update=False))
+    sim._visualizers.append(_FakeMarkerVisualizer())
     config = clone(POSITION_GOAL_MARKER_CFG)
     config.prim_path = "/World/Visuals/newton_marker_state"
     test_marker = VisualizationMarkers(config)

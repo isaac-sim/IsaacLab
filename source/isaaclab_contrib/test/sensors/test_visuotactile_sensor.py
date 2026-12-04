@@ -15,9 +15,8 @@ import math
 import pytest
 import torch
 import warp as wp
-from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 
-import omni.replicator.core as rep
 from pxr import UsdPhysics
 
 import isaaclab.sim as sim_utils
@@ -185,8 +184,6 @@ def setup(sensor_type: str = "cube"):
 
 def teardown(sim):
     """Teardown simulation environment."""
-    # close all the opened viewport from before.
-    rep.vp_manager.destroy_hydra_textures("Replicator")
     # stop simulation
     sim.stop()
     # clear the stage

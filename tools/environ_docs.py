@@ -46,8 +46,6 @@ if TYPE_CHECKING:
 # under their typed ``physics=`` or ``renderer=`` selectors, never ``presets=``.
 _BACKEND_MIRROR_NAMES = frozenset(
     {
-        "isaacsim_physx",
-        "isaacsim_rtx",
         "newton_kamino",
         "newton_mjwarp",
         "newton_mjwarp_nerd",
@@ -286,11 +284,11 @@ def format_rl_libraries(agents: dict[str, list[str]]) -> str:
 def _infer_implicit_physics_names(task_name: str) -> set[str]:
     """Return physics preset names implied by ``PresetCfg.default`` fields.
 
-    Many env cfgs set ``default = PhysxCfg(...)`` without an explicit ``physx``
+    Many env cfgs set ``default = OvPhysxCfg(...)`` without an explicit ``physx``
     alias. The preset CLI excludes ``default`` from help listings, but users
     still select PhysX via ``physics=physx`` (or by falling back to default).
     """
-    from isaaclab_isaacsim.physics import PhysxCfg
+    from isaaclab_ov.physics import OvPhysxCfg
 
     from isaaclab.physics import PhysicsCfg
 
@@ -300,7 +298,7 @@ def _infer_implicit_physics_names(task_name: str) -> set[str]:
     names: set[str] = set()
     for fields in collect_presets(env_cfg).values():
         default = fields.get("default")
-        if default is None or not isinstance(default, PhysxCfg):
+        if default is None or not isinstance(default, OvPhysxCfg):
             continue
         has_physics_variant = any(name != "default" and isinstance(value, PhysicsCfg) for name, value in fields.items())
         if has_physics_variant:

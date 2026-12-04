@@ -22,7 +22,6 @@ import logging
 import ntpath
 import os
 import posixpath
-import re
 import shutil
 import tempfile
 import threading
@@ -37,37 +36,10 @@ from filelock import FileLock
 from ovstorage.plugin import PluginBackend
 from ovstorage.redirect_follower import RedirectFollower
 
-from ..paths import ISAACLAB_ROOT
-
 logger = logging.getLogger(__name__)
 
 # USDZ packages own their internal dependency layout and must not be rewritten.
 _USD_EXTENSIONS = {".usd", ".usda", ".usdc"}
-
-
-_KIT_EXPERIENCE_PATH = str(ISAACLAB_ROOT / "apps" / "isaaclab.python.kit")
-
-# Isaac Sim resolves ``persistent.isaac.asset_root.default``, so it is read first. The
-# legacy ``cloud`` setting is only consulted for experience files that predate it.
-_KIT_ASSET_ROOT_SETTINGS = ("default", "cloud")
-
-
-def _parse_kit_asset_root() -> str:
-    """Parse the configured Isaac asset root.
-
-    Returns:
-        Value of ``persistent.isaac.asset_root.default``, or of the legacy
-        ``persistent.isaac.asset_root.cloud``, from ``isaaclab.python.kit``.
-    """
-    with open(_KIT_EXPERIENCE_PATH) as f:
-        lines = f.readlines()
-    for setting in _KIT_ASSET_ROOT_SETTINGS:
-        pattern = re.compile(rf'\s*persistent\.isaac\.asset_root\.{setting}\s*=\s*"([^"]*)"')
-        for line in reversed(lines):  # read from the last line since it's the last setting defined
-            m = pattern.match(line)
-            if m:
-                return m.group(1)
-    return ""
 
 
 _ASSET_REGION_PROFILE_ENV_VAR = "ISAACSIM_ASSET_REGION_PROFILE"
@@ -75,7 +47,7 @@ _ASSET_REGION_PROFILE_ENV_VAR = "ISAACSIM_ASSET_REGION_PROFILE"
 _ISAAC_SIM_ASSET_RELEASE = "6.2"
 _CHINA_ASSET_ENDPOINT = "simready-cn.s3.oss-cn-shanghai.aliyuncs.com"
 _US_ASSET_ENDPOINT = "omniverse-content-production.s3-us-west-2.amazonaws.com"
-_US_ASSET_ROOT = _parse_kit_asset_root()
+_US_ASSET_ROOT = f"https://{_US_ASSET_ENDPOINT}/Assets/Isaac/{_ISAAC_SIM_ASSET_RELEASE}"
 
 
 class _StorageProfile(TypedDict):
@@ -238,13 +210,11 @@ def _resolve_asset_root() -> str:
 
     The ``ISAACSIM_ASSET_ROOT`` environment variable follows the public Isaac Sim
     asset-root precedence. When it is unset, the asset root from the asset region profile
-    named by ``ISAACSIM_ASSET_REGION_PROFILE`` is used. The kit file remains the fallback
-    for kitless use.
+    named by ``ISAACSIM_ASSET_REGION_PROFILE`` is used, falling back to the default US root.
 
     Returns:
         Value of ``ISAACSIM_ASSET_ROOT`` without its trailing separator, or the value
-        selected by ``ISAACSIM_ASSET_REGION_PROFILE``, or the value configured in
-        ``isaaclab.python.kit``.
+        selected by ``ISAACSIM_ASSET_REGION_PROFILE``, or the default US asset root.
     """
     # the value is used exactly as ``isaacsim.storage.native`` uses it, so both sides resolve
     # the same root; only the trailing separator is dropped, for ``/`` and for the documented
@@ -257,7 +227,7 @@ def _resolve_asset_root() -> str:
     if selected_profile is not None:
         return selected_profile[1]["asset_root"]
 
-    return _parse_kit_asset_root()
+    return _US_ASSET_ROOT
 
 
 NUCLEUS_ASSET_ROOT_DIR: str = _resolve_asset_root()

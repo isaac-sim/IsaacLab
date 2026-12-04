@@ -32,10 +32,10 @@ same backend extra and backend selector that you used for training and export, a
              --viz newton_rtx physics=ovphysx
 
          # Isaac Sim PhysX backend
-         OMNI_KIT_ACCEPT_EULA=Y ACCEPT_EULA=Y uv run --extra isaacsim --extra leapp isaaclab leapp deploy \
+         ACCEPT_EULA=Y uv run --extra ovphysx --extra ovrtx --extra leapp isaaclab leapp deploy \
              --task <TASK_NAME> \
              --pipeline <PATH_TO_EXPORTED_LEAPP_YAML> \
-             --viz kit physics=isaacsim_physx
+             --viz newton_rtx physics=ovphysx
 
    .. tab-item:: :icon:`fa-brands fa-windows` Windows
       :sync: windows
@@ -57,10 +57,10 @@ same backend extra and backend selector that you used for training and export, a
          :: Isaac Sim PhysX backend
          set OMNI_KIT_ACCEPT_EULA=Y
          set ACCEPT_EULA=Y
-         uv run --extra isaacsim --extra leapp isaaclab leapp deploy ^
+         uv run --extra ovphysx --extra ovrtx --extra leapp isaaclab leapp deploy ^
              --task <TASK_NAME> ^
              --pipeline <PATH_TO_EXPORTED_LEAPP_YAML> ^
-             --viz kit physics=isaacsim_physx
+             --viz newton_rtx physics=ovphysx
 
 What the Deployment Environment Does
 ------------------------------------
@@ -106,7 +106,7 @@ Visualization Options
 ^^^^^^^^^^^^^^^^^^^^^
 
 Visualization does not change the policy or its LEAPP inputs. Omit ``--viz`` for headless
-execution, use ``--viz kit`` for the Omniverse Kit viewport, or select ``newton``,
+execution, use ``--viz newton_rtx`` for a standalone RTX viewport, or select ``newton``,
 ``rerun``, or ``viser`` when those visualizers are installed.
 Use ``--max_visible_envs <COUNT>`` to limit displayed environments. Choose a visualizer compatible with the selected physics and
 renderer backend.

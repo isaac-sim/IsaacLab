@@ -53,7 +53,7 @@ from isaaclab.utils import (
     update_from_dict,
     validate,
 )
-from isaaclab.utils.backend_utils import warn_kit_selector
+from isaaclab.utils.backend_utils import reject_removed_backend
 from isaaclab.visualizers import VisualizerBackendCfg, VisualizerCfg
 from isaaclab.visualizers.visualizer_cfg import migrate_visualizer_cfgs
 
@@ -64,7 +64,6 @@ _LEGACY_PRESET_ALIASES = {
     "newton": "newton_mjwarp",
     "kamino": "newton_kamino",
     "ovrtx_renderer": "ovrtx",
-    "isaacsim_rtx_renderer": "isaacsim_rtx",
     "newton_renderer": "newton_warp",
 }
 
@@ -151,25 +150,6 @@ def _normalize_preset_name(
             stacklevel=user_stacklevel(),
         )
     return replacement
-
-
-def _kit_selectors_in_use(env_cfg) -> set[str]:
-    """Names of the Kit selectors whose backend the resolved *env_cfg* uses.
-
-    A preset named like a Kit selector can change an unrelated field, so the warning follows the resolved backend.
-    """
-    from isaaclab_isaacsim.physics import PhysxCfg
-    from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
-
-    from isaaclab.app.sim_launcher import _walk_runtime_configs
-
-    nodes = _walk_runtime_configs(env_cfg)
-    in_use = set()
-    if any(isinstance(node, PhysxCfg) for node in nodes):
-        in_use.add("isaacsim_physx")
-    if any(isinstance(node, IsaacRtxRendererCfg) for node in nodes):
-        in_use.add("isaacsim_rtx")
-    return in_use
 
 
 @configclass
@@ -615,9 +595,12 @@ def register_task(
             names = [name.strip() for name in val.split(",") if name.strip()]
             if not names:
                 raise ValueError("visualizer= requires a preset name; use visualizer=none to disable viewers.")
+            for name in names:
+                reject_removed_backend(name)
             selectors[PresetTarget.VISUALIZER.matches] = names if len(names) > 1 else names[0]
         elif token in typed_labels:
             for name in (v.strip() for v in val.split(",") if v.strip()):
+                reject_removed_backend(name)
                 global_presets.append(name)
                 requested_targets.setdefault(typed_labels[token], set()).add(name)
         else:
@@ -718,12 +701,6 @@ def register_task(
             viewer.backend = resolve_presets(choices, overrides={"": selectors[PresetTarget.VISUALIZER.matches]})
         env_cfg.sim.visualizer_cfgs = viewers
 
-    # A deprecated Kit backend warns once its selection resolved, so a rejected choice reports only its own error.
-    kit_selectors = _kit_selectors_in_use(env_cfg)
-    for name in dict.fromkeys(global_presets):
-        if name in consumed_presets and name in kit_selectors:
-            warn_kit_selector(name, stacklevel=user_stacklevel() - 1)
-
     # apply play-mode overrides after preset resolution so they act on the resolved
     # config, and before scalar overrides so explicit user values still win
     if play_mode and hasattr(env_cfg, "play_mode"):
@@ -807,7 +784,7 @@ def setup_preset_cli(
     ``parse_known_args``'s remainder.
 
     The remainder contains canonical preset selectors, Hydra path overrides,
-    and unknown flags. Launcher arguments, including ``--kit_args``, are parsed
+    and unknown flags. Launcher arguments, including ``--device``, are parsed
     first so their values are never interpreted as task selectors.
 
     Does not mutate ``sys.argv``; the caller assigns
@@ -909,9 +886,6 @@ def enumerate_task_presets(task_name: str) -> dict[PresetTarget, list[str]] | No
     using the same logic that the CLI help-text renderer uses, so the returned
     view matches what ``--task=<name> --help`` shows at the command line.
 
-    This function is safe to call after :class:`~isaaclab_isaacsim.app.KitLauncher` has
-    booted (i.e. inside a running Isaac Sim session).
-
     Args:
         task_name: Gymnasium task ID (e.g. ``"Isaac-Cartpole"``).
 
@@ -976,7 +950,7 @@ def _launchable_env_cfg(task_name: str, run: tuple[str | None, str | None, str |
             warnings.filterwarnings("ignore", message="Selecting '.*' runs on Isaac Sim")
             env_cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
         validate(env_cfg)
-        validate_launch(env_cfg, {"livestream": 0})
+        validate_launch(env_cfg)
     except ValueError:
         return None
     return env_cfg

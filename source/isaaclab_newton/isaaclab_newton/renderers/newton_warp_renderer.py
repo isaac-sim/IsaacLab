@@ -23,7 +23,6 @@ from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.scene_data import REQUIRES_STAGE_AND_MODEL, SceneDataFormat
 from isaaclab.sim import SimulationContext
 from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
-from isaaclab.utils.version import has_kit
 from isaaclab.utils.warp.warp_math import replace_background_depth_wp
 
 from ..physics import NewtonBackendCfg, newton_backend
@@ -329,7 +328,6 @@ class NewtonWarpRenderer(BaseRenderer):
     def prepare_stage(self, stage: Any, num_envs: int) -> None:
         """No-op: Newton renders its own model without a stage export.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.prepare_stage`."""
-        pass
 
     def create_render_data(self, spec: CameraRenderSpec) -> str:
         """Create render data for the Newton tiled camera.
@@ -393,12 +391,10 @@ class NewtonWarpRenderer(BaseRenderer):
 
     def update_transforms(self) -> None:
         """No-op: the shared sensor pipeline refreshes transforms immediately before rendering."""
-        pass
 
     def update_geometries(self) -> None:
         """No-op: geometry is read from the Newton state during rendering.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.update_geometries`."""
-        pass
 
     def update_camera(
         self,
@@ -459,9 +455,7 @@ class NewtonWarpRenderer(BaseRenderer):
             else:
                 pointers = backend.state_pointers()
                 if data.graph is None or data.graph[0] != pointers:
-                    graph = newton_backend.capture_graph(
-                        backend.device, partial(self._launch_render, data), relaxed=has_kit()
-                    )
+                    graph = newton_backend.capture_graph(backend.device, partial(self._launch_render, data))
                     data.graph = pointers, graph
                 wp.capture_launch(data.graph[1])
 

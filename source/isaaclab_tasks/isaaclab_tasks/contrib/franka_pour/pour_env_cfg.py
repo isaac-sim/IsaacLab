@@ -15,13 +15,12 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Literal
 
-from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg
 from isaaclab_newton.assets import MPMObjectCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg
 from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
 from isaaclab_newton.sim.schemas import MujocoJointCfg, NewtonArticulationCfg
 from isaaclab_newton.sim.spawners.mpm import MPMParticleMaterialCfg
-from isaaclab_visualizers.kit import KitBackendCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
@@ -535,7 +534,7 @@ class FrankaPourResetDatasetEnvCfg(ManagerBasedRLEnvCfg):
         visualizer_cfgs=VisualizerCfg(
             eye=(1.4, 1.4, 0.9),
             lookat=(0.5, 0.0, 0.1),
-            backend=MultiBackendVisualizerCfg(kit=KitBackendCfg(origin_type="env", origin_env_index=0)),
+            backend=MultiBackendVisualizerCfg(),
         )
     )
     observations: ResetDatasetObservationsCfg = ResetDatasetObservationsCfg()

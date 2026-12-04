@@ -185,12 +185,10 @@ def spawn_from_mesh(
     orientation: tuple[float, float, float, float] | None = None,
     **kwargs,
 ) -> Usd.Prim:
-    """Spawn a mesh from a mesh file or from in-memory triangle data.
+    """Spawn a mesh from in-memory triangle data.
 
-    A mesh file path is converted to USD with :class:`~isaaclab.sim.converters.MeshConverter`, which
-    also applies the collision, mass, and rigid body properties, and the result is referenced at
-    ``prim_path``. In-memory meshes are authored as an Xform at ``prim_path`` with a USD mesh prim at
-    ``{prim_path}/mesh``.
+    Meshes are authored as an Xform at ``prim_path`` with a USD mesh prim at ``{prim_path}/mesh``.
+    Convert mesh files to USD separately and load them with :class:`~isaaclab.sim.UsdFileCfg`.
 
     .. note::
         This function is decorated with :func:`clone` that resolves prim path into list of paths
@@ -210,29 +208,12 @@ def spawn_from_mesh(
         The prim of the spawned mesh root.
 
     Raises:
+        TypeError: If a mesh file path is supplied instead of in-memory data.
         ValueError: If the in-memory mesh data does not have the expected shapes.
     """
-    from . import from_files_cfg  # noqa: PLC0415
 
     if isinstance(cfg.mesh, str):
-        mesh_converter = converters.MeshConverter(
-            converters.MeshConverterCfg(
-                asset_path=cfg.mesh,
-                mass_props=cfg.mass_props,
-                rigid_props=cfg.rigid_props,
-                collision_props=cfg.collision_props,
-                mesh_collision_props=cfg.mesh_collision_props if cfg.collision_props is not None else None,
-            )
-        )
-        usd_cfg = from_files_cfg.UsdFileCfg(
-            usd_path=mesh_converter.usd_path,
-            scale=cfg.scale,
-            visual_material_path=cfg.visual_material_path,
-            visual_material=cfg.visual_material,
-            physics_material_path=cfg.physics_material_path,
-            physics_material=cfg.physics_material,
-        )
-        return spawn_from_usd_file(prim_path, mesh_converter.usd_path, usd_cfg, translation, orientation)
+        raise TypeError("MeshFileCfg accepts in-memory mesh data. Convert files to USD and use UsdFileCfg.")
 
     return _spawn_mesh_data(prim_path, cfg, translation, orientation)
 
@@ -833,7 +814,7 @@ def spawn_from_usd_with_compliant_contact_material(
         prim_paths = cfg.physics_material_prim_path
 
     if stiff is not None or damp is not None:
-        from isaaclab_isaacsim.sim.spawners.materials import PhysxRigidBodyMaterialCfg  # noqa: PLC0415
+        from isaaclab_ov.sim.spawners.materials import PhysxRigidBodyMaterialCfg  # noqa: PLC0415
 
         material_kwargs = {}
         if stiff is not None:

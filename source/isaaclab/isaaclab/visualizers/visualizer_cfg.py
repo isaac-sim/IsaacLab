@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from .base_visualizer import BaseVisualizer
 
 
-VISUALIZER_TYPES = ("kit", "newton", "rerun", "viser")
+VISUALIZER_TYPES = ("newton", "rerun", "viser")
 """Built-in visualizer identifiers accepted by legacy recording sources."""
 
 VISUALIZER_ALIASES = {"newton_gl": "newton", "newton_rtx": "newton"}

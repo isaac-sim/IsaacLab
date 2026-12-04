@@ -172,7 +172,6 @@ def parse_env_cfg(
     task_name: str,
     device: str | None = None,
     num_envs: int | None = None,
-    use_fabric: bool | None = None,
     overrides: Sequence[str] = (),
 ) -> ManagerBasedRLEnvCfg | DirectRLEnvCfg:
     """Parse configuration for an environment and override based on inputs.
@@ -181,14 +180,11 @@ def parse_env_cfg(
         task_name: The name of the environment.
         device: The device to run the simulation on. Defaults to None, in which case it is left unchanged.
         num_envs: Number of environments to create. Defaults to None, in which case it is left unchanged.
-        use_fabric: Whether to enable/disable fabric interface. If false, all read/write operations go through USD.
-            This slows down the simulation but allows seeing the changes in the USD through the USD stage.
-            Defaults to None, in which case it is left unchanged.
-        overrides: Hydra-style ``key=value`` overrides (e.g. ``["physics=isaacsim_physx"]``) applied on top of the
+        overrides: Hydra-style ``key=value`` overrides (e.g. ``["physics=ovphysx"]``) applied on top of the
             task's registered configuration, using the same syntax as the ``physics=``/``renderer=``/``presets=``
             selectors documented for Hydra-driven scripts. Defaults to an empty sequence, in which case the task's
             registered defaults are used unchanged. A single override must still be wrapped in a list or tuple
-            (e.g. ``["physics=isaacsim_physx"]``, not ``"physics=isaacsim_physx"``); a bare string is itself a
+            (e.g. ``["physics=ovphysx"]``, not ``"physics=ovphysx"``); a bare string is itself a
             ``Sequence[str]`` of characters and would otherwise be split one character at a time.
 
     Returns:
@@ -217,8 +213,6 @@ def parse_env_cfg(
     if device is not None:
         cfg.sim.device = device
     # disable fabric to read/write through USD
-    if use_fabric is not None:
-        cfg.sim.use_fabric = use_fabric
     # number of environments
     if num_envs is not None:
         cfg.scene.num_envs = num_envs

@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Render tests for the foveated camera on the Newton (Warp and OptiX) and Isaac RTX renderers.
+"""Render tests for the foveated camera on the Newton (Warp and OptiX) and OVRTX renderers.
 
 The cases live in :mod:`foveated_render_cases`; OVRTX runs them without Kit in ``test_foveated_camera_render_ovrtx``.
 """
@@ -17,10 +17,10 @@ launch_test_simulation(enable_cameras=True)
 import foveated_render_cases as cases  # noqa: E402
 import pytest  # noqa: E402
 from isaaclab_fovi.sensors import FoveatedNewtonCamera, FoveatedRTXCamera  # noqa: E402
-from isaaclab_isaacsim.physics import PhysxCfg  # noqa: E402
-from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg  # noqa: E402
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg  # noqa: E402
 from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg  # noqa: E402
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+from isaaclab_ov.renderers import OVRTXRendererCfg  # noqa: E402
 
 pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.isaacsim_ci]
 
@@ -28,7 +28,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.isaacs
 BACKENDS = {
     "newton_warp": (NewtonCfg(solver_cfg=MJWarpSolverCfg()), NewtonWarpRendererCfg, FoveatedNewtonCamera),
     "newton_optix": (NewtonCfg(solver_cfg=MJWarpSolverCfg()), NewtonOptixRendererCfg, FoveatedNewtonCamera),
-    "isaac_rtx": (PhysxCfg(), IsaacRtxRendererCfg, FoveatedRTXCamera),
+    "ovrtx": (OvPhysxCfg(), OVRTXRendererCfg, FoveatedRTXCamera),
 }
 
 
@@ -46,15 +46,15 @@ def backend_cfg(name: str):
     return BACKENDS[name]
 
 
-@pytest.mark.parametrize("backend", ["newton_warp", "isaac_rtx"])
+@pytest.mark.parametrize("backend", ["newton_warp", "ovrtx"])
 def test_hybrid_gaze_turns_the_head_onto_the_fixation(backend):
-    # Gaze that turns a rig tracks the camera's mount: Newton turns the pose it reads by the gaze, and Isaac RTX reads
+    # Gaze that turns a rig tracks the camera's mount: Newton turns the pose it reads by the gaze, and OVRTX reads
     # the mount back from the camera prim, which holds the gaze. The case builds its own environment around the rig,
     # so it runs before the shared ground scenes below.
     cases.hybrid_gaze_turns_the_head_onto_the_fixation(backend_cfg(backend))
 
 
-@pytest.mark.parametrize("backend", ["newton_warp", "isaac_rtx"])
+@pytest.mark.parametrize("backend", ["newton_warp", "ovrtx"])
 def test_binocular_gaze_fixates_a_near_point_with_both_eyes(backend):
     cases.binocular_gaze_fixates_a_near_point_with_both_eyes(backend_cfg(backend))
 

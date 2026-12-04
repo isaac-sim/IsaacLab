@@ -17,10 +17,10 @@ from isaaclab.benchmark.microbenchmark import MicrobenchmarkFactory, run_microbe
     ("physics", "component", "relative_script", "prefix_args"),
     [
         (
-            "physx",
+            "ovphysx",
             "articulation",
-            "source/isaaclab_isaacsim/benchmark/assets/benchmark_articulation.py",
-            ["--physics_variant", "physx"],
+            "source/isaaclab_ov/benchmark/assets/benchmark_articulation.py",
+            ["--physics_variant", "ovphysx"],
         ),
         (
             "ovphysx",
@@ -75,7 +75,7 @@ def test_factory_rejects_unknown_variant_without_substitution() -> None:
 def test_factory_rejects_unknown_component_with_available_choices() -> None:
     """An invalid component should report the discoverable component names."""
     with pytest.raises(ValueError, match="rigid_object"):
-        MicrobenchmarkFactory().build_command("physx", "unknown", [])
+        MicrobenchmarkFactory().build_command("ovphysx", "unknown", [])
 
 
 @pytest.mark.parametrize("override", [["--physics_variant", "newton_mjwarp"], ["--physics_variant=newton_mjwarp"]])

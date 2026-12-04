@@ -12,7 +12,6 @@ import random
 from typing import TYPE_CHECKING
 
 import torch
-import warp as wp
 
 import isaaclab.utils.math as math_utils
 from isaaclab.managers import SceneEntityCfg
@@ -28,25 +27,9 @@ def set_default_joint_pose(
     default_pose: torch.Tensor,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
 ):
-    # Set the default pose for robots in all envs
     asset = env.scene[asset_cfg.name]
-    # Convert default_pose to 1D array and create joint indices
-    default_pose_1d = torch.tensor(default_pose, device=env.device).repeat(env.num_envs, 1).flatten()
-    num_joints = len(default_pose)
-    joint_ids = torch.arange(num_joints, device=env.device, dtype=torch.int32)
-    # Use update_default_joint_values kernel to update all joints for all environments
-    from isaaclab_isaacsim.assets.articulation.kernels import update_default_joint_values
-
-    wp.launch(
-        update_default_joint_values,
-        dim=(env.num_envs, num_joints),
-        inputs=[
-            default_pose_1d,
-            joint_ids,
-        ],
-        outputs=[asset.data.default_joint_pos],
-        device=env.device,
-    )
+    # Assign through the shared device-resident view; no legacy PhysX kernel is needed.
+    asset.data.default_joint_pos.torch[:] = torch.as_tensor(default_pose, device=env.device)
 
 
 def randomize_joint_by_gaussian_offset(
@@ -281,70 +264,3 @@ def randomize_rigid_objects_in_focus(
             )
 
         env.rigid_objects_in_focus.append(selected_ids)
-
-
-def randomize_visual_texture_material(
-    env: ManagerBasedEnv,
-    env_ids: torch.Tensor,
-    asset_cfg: SceneEntityCfg,
-    textures: list[str],
-    default_texture: str = "",
-    texture_rotation: tuple[float, float] = (0.0, 0.0),
-):
-    """Randomize the visual texture of bodies on an asset using Replicator API.
-
-    This function randomizes the visual texture of the bodies of the asset using the Replicator API.
-    The function samples random textures from the given texture paths and applies them to the bodies
-    of the asset. The textures are projected onto the bodies and rotated by the given angles.
-
-    .. note::
-        The function assumes that the asset follows the prim naming convention as:
-        "{asset_prim_path}/{body_name}/visuals" where the body name is the name of the body to
-        which the texture is applied. This is the default prim ordering when importing assets
-        from the asset converters in Isaac Lab.
-
-    """
-    if hasattr(env.cfg, "eval_mode") and (
-        not env.cfg.eval_mode or env.cfg.eval_type not in [f"{asset_cfg.name}_texture", "all"]
-    ):
-        return
-
-    # enable replicator extension if not already enabled
-    from isaaclab.sim.utils import enable_extension
-
-    enable_extension("omni.replicator.core")
-    # we import the module here since we may not always need the replicator
-    import omni.replicator.core as rep
-
-    if env.cfg.seed is not None:
-        rep.set_global_seed(env.cfg.seed)
-
-    # convert from radians to degrees
-    texture_rotation = tuple(math.degrees(angle) for angle in texture_rotation)
-
-    # obtain the asset entity
-    asset = env.scene[asset_cfg.name]
-
-    # join all bodies in the asset
-    body_names = asset_cfg.body_names
-    if isinstance(body_names, str):
-        body_names_regex = body_names
-    elif isinstance(body_names, list):
-        body_names_regex = "|".join(body_names)
-    else:
-        body_names_regex = ".*"
-
-    if not hasattr(asset, "cfg"):
-        # Static assets carry no runtime view; 'asset' is the spawned cfg. Resolve the prim from
-        # the stage by its spawned path. Local import: keep USD out of module load for pure cfg loading.
-        from isaaclab.sim.utils import find_matching_prims
-
-        asset_prim_path = find_matching_prims(asset.prim_path)[0].GetPath().pathString
-        prims_group = rep.get.prims(path_pattern=f"{asset_prim_path}/visuals")
-    else:
-        prims_group = rep.get.prims(path_pattern=f"{asset.cfg.prim_path}/{body_names_regex}/visuals")
-
-    with prims_group:
-        rep.randomizer.texture(
-            textures=textures, project_uvw=True, texture_rotate=rep.distribution.uniform(*texture_rotation)
-        )

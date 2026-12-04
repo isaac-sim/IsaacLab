@@ -197,8 +197,8 @@ def _kinematic_box(
     contact_margin: float,
 ) -> Any:
     """Create one visible kinematic collider."""
-    from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
     from isaaclab_newton.sim.schemas import NewtonCollisionCfg
+    from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
     import isaaclab.sim as sim_utils
     from isaaclab.assets import RigidObjectCfg
@@ -504,7 +504,7 @@ def main() -> None:
             from isaaclab_rl.utils.pretrained_checkpoint import get_published_pretrained_checkpoint
 
             # Download only after the application is running so remote asset
-            # access does not import Kit modules before SimulationApp starts.
+            # access does not import runtime dependencies before launch configuration is resolved.
             published_checkpoint = get_published_pretrained_checkpoint("rsl_rl", TASK, *POLICY_BACKEND_NAMES)
             if published_checkpoint is None:
                 raise FileNotFoundError(f"No published rsl_rl checkpoint is available for {TASK!r}.")

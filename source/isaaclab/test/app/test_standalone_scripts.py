@@ -13,8 +13,6 @@ GUI cases additionally require ``DISPLAY`` or ``WAYLAND_DISPLAY``.
 may be used to tune the default five-second soak and five-minute time limit.
 Set ``ISAACLAB_STANDALONE_VISUALIZER`` to run one visualizer slice of the matrix, or ``default`` for the
 launches without ``--viz``.
-Set ``ISAACLAB_STANDALONE_SCRIPT_RUNTIME_GROUP`` to ``kit`` or ``non-kit`` to
-run the corresponding backend-runtime group.
 ``ISAACLAB_STANDALONE_SCREENSHOT_DIR`` captures a screenshot of soaked visual
 launches; ``ISAACLAB_STANDALONE_SCREENSHOT_DELAY`` controls when.
 """
@@ -41,7 +39,6 @@ from standalone_script_cases import (
     discover_specs,
     gui_is_available,
     run_until_ready,
-    select_runtime_group,
     select_script_scope,
     visualizer_is_available,
 )
@@ -56,9 +53,6 @@ if VISUALIZER:
     if selected_visualizer not in script_cases.VISUALIZERS:
         raise ValueError(f"unsupported ISAACLAB_STANDALONE_VISUALIZER: {VISUALIZER!r}")
     CASES = [case for case in CASES if case.visualizer == selected_visualizer]
-RUNTIME_GROUP = os.environ.get("ISAACLAB_STANDALONE_SCRIPT_RUNTIME_GROUP")
-if RUNTIME_GROUP:
-    CASES = select_runtime_group(CASES, RUNTIME_GROUP)
 MULTI_MESH_RAYCASTER_CASES = [
     case
     for case in CASES
@@ -147,7 +141,7 @@ def check_launch(cfg, args):
         shared, = shared
     assert isinstance(shared, VisualizerCfg)
     assert [backend.visualizer_type for backend in shared.backend] == ['newton', 'rerun']
-    configs, _ = isaaclab.app.validate_launch(cfg, args)
+    configs = isaaclab.app.validate_launch(cfg, args)
     viewers = [cfg for cfg in configs if isinstance(cfg, VisualizerCfg)]
     assert [cfg.backend.visualizer_type for cfg in viewers] == ['newton', 'rerun']
     assert all(viewer.eye == shared.eye and viewer.focal_length == shared.focal_length for viewer in viewers)
@@ -194,7 +188,7 @@ sys.argv = [script, '--visualizer', 'newton', '--fluid_render_mode', 'both']
 namespace = runpy.run_path(script)
 parser = namespace['parser']
 for option, value in (
-    ('--visualizer', 'newton_rtx'), ('--viz', 'kit'), ('--viz', 'newton_gl,rerun'), ('--viz', 'none')
+    ('--visualizer', 'newton_rtx'), ('--viz', 'newton_gl,rerun'), ('--viz', 'none')
 ):
     try:
         parser.parse_args([option, value])
@@ -289,7 +283,7 @@ def test_every_packaged_script_is_registered_for_cli_launch():
     ("extra_args", "expected_visualizers", "expected_overrides"),
     [
         ((), ["newton"], ["presets=platforms"]),
-        (("physics=isaacsim_physx",), ["newton"], ["presets=platforms", "physics=isaacsim_physx"]),
+        (("physics=ovphysx",), ["newton"], ["presets=platforms", "physics=ovphysx"]),
         (("--viz", "none"), [], ["presets=platforms", "visualizer=none"]),
     ],
     ids=("newton-default", "physx-default", "explicit-none"),
@@ -337,11 +331,11 @@ def test_g1_terrain_forwards_visualizer_selection(monkeypatch, extra_args, expec
         (("--viz", "newton"), ["newton"], ["presets=granular", "visualizer=newton"], None, ["opengl"]),
         (("--viz", "none"), [], ["presets=granular", "visualizer=none"], None, []),
         (("--viz", "rerun", "--video"), ["rerun"], ["presets=granular", "visualizer=rerun"], "viz", [None]),
-        (("physics=isaacsim_physx",), ["newton"], ["presets=granular", "physics=isaacsim_physx"], None, ["opengl"]),
+        (("physics=ovphysx",), ["newton"], ["presets=granular", "physics=ovphysx"], None, ["opengl"]),
         (
-            ("--physics", "isaacsim_physx", "--video"),
+            ("--physics", "ovphysx", "--video"),
             ["newton"],
-            ["presets=granular", "physics=isaacsim_physx"],
+            ["presets=granular", "physics=ovphysx"],
             "viz:newton",
             ["opengl"],
         ),
@@ -493,17 +487,6 @@ def test_nist_reset_samples_separated_loose_parts_in_square(nist_demo):
 # Launch matrix selection.
 
 
-def test_runtime_groups_partition_matrix_without_overlap():
-    """Kit and non-Kit groups must cover every launch case exactly once."""
-    cases = build_cases(SPECS)
-    grouped_ids = [
-        case.id for runtime_group in ("kit", "non-kit") for case in select_runtime_group(cases, runtime_group)
-    ]
-    assert sorted(grouped_ids) == sorted(case.id for case in cases)
-    with pytest.raises(ValueError, match="runtime group"):
-        select_runtime_group(cases, "invalid")
-
-
 def test_script_scope_selects_matching_scripts_and_rejects_empty_selection():
     """Scopes select their scripts, and a stale or misspelled scope must not produce a vacuously green matrix."""
     assert {spec.path for spec in select_script_scope(SPECS, "demos")} == set(script_cases.PROGRAMS_BY_PATH)
@@ -522,14 +505,14 @@ def test_ast_discovery_recognizes_main_guards_and_literal_choices():
 import argparse
 parser = argparse.ArgumentParser()
 parser.add_argument('--physics', choices=['physx', 'newton_mjwarp'])
-parser.add_argument('--viz', choices=('kit',))
+parser.add_argument('--viz', choices=('rerun',))
 parser.add_argument('positional')
 if __name__ == '__main__':
     pass
 """
     )
     assert script_cases._has_main_guard(tree)
-    assert script_cases._literal_cli_options(tree) == {"--physics": ("physx", "newton_mjwarp"), "--viz": ("kit",)}
+    assert script_cases._literal_cli_options(tree) == {"--physics": ("physx", "newton_mjwarp"), "--viz": ("rerun",)}
     assert not script_cases._has_main_guard(ast.parse("print('library module')"))
 
 
@@ -644,7 +627,7 @@ def _skip_unsupported(case) -> None:
     missing_modules = [module for module in case.spec.required_modules if not script_cases.module_is_available(module)]
     if missing_modules:
         pytest.skip(f"required runtime module(s) not installed: {', '.join(missing_modules)}")
-    if case.visualizer in {"kit", "newton"} and not gui_is_available():
+    if case.visualizer in {"newton"} and not gui_is_available():
         pytest.skip("GUI smoke test requires DISPLAY or WAYLAND_DISPLAY")
     if not backend_is_available(case.physics_backend):
         pytest.skip(f"physics backend package for {case.physics_backend!r} is not installed")

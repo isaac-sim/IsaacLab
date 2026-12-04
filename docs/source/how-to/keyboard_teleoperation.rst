@@ -106,7 +106,7 @@ releases held keys when the window loses focus. It needs no ``input`` group memb
      - Keys typed into the Newton viewer, except keys typed into its UI. While a keyboard session
        runs, the viewer's WASD/QE and arrow-key camera movement is off; the mouse still moves the
        camera.
-   * - ``--visualizer kit``
+   * - ``--visualizer newton_rtx``
      - Keys typed into the Kit window, including Kit's own UI fields. Requires the ``isaacsim``
        extra.
    * - ``--visualizer viser`` / ``rerun`` / none

@@ -64,24 +64,15 @@ To use the wrapper, you need to first install ``ffmpeg``. On Ubuntu, you can ins
   * GUI execution with full rendering: ~13,000 FPS
 
 
-The viewport camera used for rendering is the default camera in the scene called ``"/OmniverseKit_Persp"``.
-The camera's pose and image resolution can be configured through the
-:class:`~envs.ViewerCfg` class.
-
-
-.. dropdown:: Default parameters of the ViewerCfg class:
-    :icon: code
-
-    .. literalinclude:: ../../../source/isaaclab/isaaclab/envs/common.py
-        :language: python
-        :pyobject: ViewerCfg
+The visualizer camera pose is set with the ``eye`` and ``lookat`` fields of
+:class:`~visualizers.VisualizerCfg`, as in the example below.
 
 
 To record videos, add a :class:`~envs.utils.video_recorder_cfg.VideoRecorderCfg` to the environment
 configuration. It records from a visualizer (or a camera sensor) into ``mp4`` clips while the environment steps,
 so no wrapper or ``render_mode`` is needed, and the runtime the visualizer needs starts automatically.
 
-As an example, the following code records 200-step clips of the ``Isaac-Reach-Franka`` environment from a Kit
+As an example, the following code records 200-step clips of the ``Isaac-Reach-Franka`` environment from the Newton
 visualizer every 1500 steps into the ``videos/train`` folder. See :ref:`how_to_record_video` for the other
 sources and clip options.
 
@@ -89,21 +80,20 @@ sources and clip options.
 
     import gymnasium as gym
 
-    from isaaclab_visualizers.kit import KitBackendCfg
+    from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
     from isaaclab.app import launch_simulation
     from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
     from isaaclab.visualizers import VisualizerCfg
 
-    # record from a Kit visualizer with this camera pose
+    # record from the Newton visualizer with this camera pose
     env_cfg.sim.visualizer_cfgs = VisualizerCfg(
-        eye=(1.0, 1.0, 1.0), lookat=(0.0, 0.0, 0.0), backend=KitBackendCfg()
+        eye=(1.0, 1.0, 1.0), lookat=(0.0, 0.0, 0.0), backend=NewtonGLBackendCfg()
     )
     env_cfg.video_recorders = [
-        VideoRecorderCfg(source="viz:kit", output_dir="videos/train", video_length=200, video_interval=1500)
+        VideoRecorderCfg(source="viz:newton", output_dir="videos/train", video_length=200, video_interval=1500)
     ]
-    # select the Kit visualizer, as ``--viz kit`` does; the config above only sets its camera pose
-    with launch_simulation(env_cfg, {"visualizer": "kit"}):
+    with launch_simulation(env_cfg):
         env = gym.make(task_name, cfg=env_cfg)
 
 

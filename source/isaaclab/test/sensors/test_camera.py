@@ -326,14 +326,8 @@ def test_intrinsic_matrix(setup_sim_camera):
     torch.testing.assert_close(camera.data.intrinsic_matrices.torch, wider)
     assert [attr.Get() for attr in camera._sensor_prims[0].GetPrim().GetAttributes()] == authored
 
-    render_data = camera._renderer._camera_render_data[camera._render_data]
-    fabric = render_data.intrinsic_stage
-    row_attribute = render_data.intrinsic_row_attribute
     sim.stop()
-    assert not fabric.GetPrimAtPath(camera_cfg.prim_path).GetAttribute(row_attribute).IsValid()
     sim.reset()
-    # Reinitialization must not grow Fabric's attribute-name/bucket registry (#9066).
-    assert camera._renderer._camera_render_data[camera._render_data].intrinsic_row_attribute == row_attribute
     torch.testing.assert_close(camera.data.intrinsic_matrices.torch, original)
     torch.testing.assert_close(width(), before)
 
@@ -573,15 +567,23 @@ def test_camera_multi_regex_init(setup_camera_device, device, monkeypatch):
                     assert im_data[i].mean() > 0.0
     # an rgb request without rgba is still served (through the rgba buffer)
     assert camera.data.output["rgb"].dtype == wp.uint8
-    # Distinct selected rows must reach the matching Fabric prims, regardless of bucket order.
+    # Distinct selected rows must reach the matching camera rows, regardless of bucket order.
     matrices = camera.data.intrinsic_matrices.torch[[8, 0, 4]].clone()
     matrices[:, 0, 0] = matrices[:, 1, 1] = torch.tensor([100.0, 200.0, 300.0], device=device)
+    handed = {}
+    update = camera._renderer.update_camera_intrinsics
+
+    def record(render_data, intrinsics, parameters):
+        # The camera reuses this storage on the next call, so keep a host copy.
+        handed["parameters"] = parameters.numpy().copy()
+        update(render_data, intrinsics, parameters)
+
+    monkeypatch.setattr(camera._renderer, "update_camera_intrinsics", record)
     camera.set_intrinsic_matrices(matrices, env_ids=[8, 0, 4])
-    fabric = sim_utils.get_current_stage(fabric=True)
-    for row, index in enumerate((8, 0, 4)):
-        prim = fabric.GetPrimAtPath(camera._sensor_prims[index].GetPath().pathString)
-        fx = camera_cfg.width * prim.GetAttribute("focalLength").Get() / prim.GetAttribute("horizontalAperture").Get()
-        assert fx == pytest.approx(matrices[row, 0, 0].item())
+    torch.testing.assert_close(camera.data.intrinsic_matrices.torch[[8, 0, 4]], matrices)
+    # The renderer must receive the projection that reproduces each selected row.
+    focal, horizontal_aperture = handed["parameters"][:2, [8, 0, 4]]
+    assert (camera_cfg.width * focal / horizontal_aperture).tolist() == pytest.approx(matrices[:, 0, 0].tolist())
     del camera
 
 
@@ -737,9 +739,9 @@ def test_camera_data_types_ordering(setup_camera_device, device):
 
 def test_camera_captures_with_legacy_renderer_handle(setup_sim_camera):
     """An object-returning custom renderer can still publish a frame and release the capture."""
-    from isaaclab_isaacsim.renderers.isaac_rtx_renderer import IsaacRtxRenderer
+    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXRenderer
 
-    class LegacyRenderer(IsaacRtxRenderer):
+    class LegacyRenderer(OVRTXRenderer):
         def create_render_data(self, spec):
             path = super().create_render_data(spec)
             return self._camera_render_data[path]

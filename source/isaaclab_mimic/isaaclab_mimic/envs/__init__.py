@@ -103,16 +103,6 @@ gym.register(
     disable_env_checker=True,
 )
 
-gym.register(
-    id="Isaac-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow-Rel-Mimic-v0",
-    entry_point=f"{__name__}.galbot_stack_rmp_rel_mimic_env:RmpFlowGalbotCubeStackRelMimicEnv",
-    kwargs={
-        "env_cfg_entry_point": (
-            f"{__name__}.galbot_stack_rmp_rel_mimic_env_cfg:RmpFlowGalbotRightArmSuctionCubeStackRelMimicEnvCfg"
-        ),
-    },
-    disable_env_checker=True,
-)
 
 ##
 # Galbot Stack Cube with RmpFlow - Absolute Pose Control
@@ -129,16 +119,6 @@ gym.register(
     disable_env_checker=True,
 )
 
-gym.register(
-    id="Isaac-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow-Abs-Mimic-v0",
-    entry_point=f"{__name__}.galbot_stack_rmp_abs_mimic_env:RmpFlowGalbotCubeStackAbsMimicEnv",
-    kwargs={
-        "env_cfg_entry_point": (
-            f"{__name__}.galbot_stack_rmp_abs_mimic_env_cfg:RmpFlowGalbotRightArmSuctionCubeStackAbsMimicEnvCfg"
-        ),
-    },
-    disable_env_checker=True,
-)
 
 ##
 # Agibot Left Arm: Place Upright Mug with RmpFlow - Relative Pose Control

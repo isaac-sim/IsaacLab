@@ -16,7 +16,7 @@ Developer skills:
 
 User skills:
 
-- `user/install-isaac-lab/`: install Isaac Lab following the current install docs — automatic or explicit uv environments, Isaac Sim source builds, uv-installed wheels, or Docker — across Linux (x86_64, aarch64) and Windows 11.
+- `user/install-isaac-lab/`: install Isaac Lab following the current install docs — automatic or explicit uv environments, standalone backend extras, uv-installed wheels, or Docker — across Linux (x86_64, aarch64) and Windows 11.
 - `user/migrate-from-isaac-gym/`: migrate Isaac Gym tasks, assets, and training workflows to Isaac Lab.
 - `user/migrate-2x-to-3x/`: migrate Isaac Lab 2.x projects to Isaac Lab 3.0 using the official migration guide.
 - `user/domain-randomization-events/`: implement fixed and adaptive domain randomization through event and curriculum terms.
@@ -62,16 +62,16 @@ Use these current import paths before searching for alternatives:
 | Scene entity config | `from isaaclab.managers import SceneEntityCfg` |
 | Preset config | `from isaaclab_tasks.utils import PresetCfg` |
 | Simulation config | `from isaaclab.sim import SimulationCfg` |
-| PhysX physics config | `from isaaclab_isaacsim.physics import PhysxCfg` |
+| PhysX physics config | `from isaaclab_ov.physics import OvPhysxCfg` |
 | Newton physics config | `from isaaclab_newton.physics import NewtonCfg` |
 | Base contact sensor config | `from isaaclab.sensors import ContactSensorCfg` |
-| PhysX contact sensor config | `from isaaclab_isaacsim.sensors import ContactSensorCfg as PhysXContactSensorCfg` |
+| PhysX contact sensor config | `from isaaclab_ov.sensors import ContactSensorCfg as PhysXContactSensorCfg` |
 | Newton contact sensor config | `from isaaclab_newton.sensors import ContactSensorCfg as NewtonContactSensorCfg` |
 | Ray caster config | `from isaaclab.sensors import RayCasterCfg` |
 | Tiled camera config | `from isaaclab.sensors import TiledCameraCfg` |
 | Implicit actuator config | `from isaaclab.actuators import ImplicitActuatorCfg` |
 | Core schema fragments and base cfgs | `from isaaclab.sim import schemas` |
-| PhysX schema cfgs | `from isaaclab_isaacsim.sim import schemas as physx_schemas` |
+| PhysX schema cfgs | `from isaaclab_ov.sim import schemas as physx_schemas` |
 | Newton schema cfgs | `from isaaclab_newton.sim import schemas as newton_schemas` |
 
 ## Authoring Rules

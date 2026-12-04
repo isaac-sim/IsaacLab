@@ -3,15 +3,6 @@
 OvPhysX
 ========
 
-.. warning::
-
-    Do not combine OvPhysX with the Kit visualizer. Commands such as
-    ``physics=ovphysx --visualizer kit`` are unsupported because ovphysx
-    loads USD-dependent PhysX plugins from its own package, while Kit already
-    owns a separate USD/plugin stack in the same process. Use
-    ``--visualizer newton_gl``, ``--visualizer rerun``, ``--visualizer viser``,
-    or omit ``--visualizer`` for headless execution.
-
 OvPhysX runs PhysX without Omniverse Kit. It reads scene-level solver settings
 from the USD ``PhysicsScene`` prim. :class:`~isaaclab_ov.physics.OvPhysxCfg` holds
 GPU buffer settings that USD does not represent.
@@ -45,27 +36,24 @@ Migrating existing commands
 
 Supported contributed tasks and examples now default to OvPhysX and OVRTX.
 Install the ``ov`` extra for these defaults, and use ``--viz newton_rtx`` for
-Newton RTX visualization. Tasks with renderer presets keep an explicit Isaac RTX
-alternative for their retained Isaac Sim physics path:
+Newton RTX visualization. For tasks with renderer presets, select OVRTX explicitly:
 
 .. code-block:: bash
 
    uv run python scripts/environments/random_agent.py --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor \
       physics=ovphysx renderer=ovrtx --viz newton_rtx
 
-   uv run --extra isaacsim python scripts/environments/random_agent.py \
+   uv run --extra ovphysx --extra ovrtx python scripts/environments/random_agent.py \
       --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor \
-      physics=isaacsim_physx renderer=isaacsim_rtx --viz newton_gl
+      physics=ovphysx renderer=ovrtx --viz newton_gl
 
 Use only presets listed by the task's ``--help``. Migrated examples that already
-accepted ``--physics isaacsim_physx`` retain that explicit option and choose Newton
-OpenGL for its default viewer. The launcher warns when an Isaac Sim backend is
-selected: the Kit path is deprecated in 3.1 and scheduled for removal in 3.2.
-OVRTX and Newton RTX cannot share a process with Kit.
+accepted ``--physics ovphysx`` retain that explicit option and choose Newton
+OpenGL for its default viewer. Kit runtime selectors are no longer supported.
 
 The deprecated Franka absolute-IK alias follows the migrated OvPhysX default.
 Prefer its canonical command, ``--task Isaac-Reach-Franka physics=ovphysx presets=diffik_abs``;
-the canonical task also exposes ``physics=isaacsim_physx`` during the transition.
+the canonical task also exposes ``physics=ovphysx`` during the transition.
 
 What works today
 ----------------

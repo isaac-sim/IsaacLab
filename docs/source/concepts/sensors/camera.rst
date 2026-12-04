@@ -33,9 +33,6 @@ when the renderer must be fixed:
    * - Renderer configuration
      - Requires Isaac Sim
      - Characteristics
-   * - :class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg`
-     - Yes
-     - Replicator and RTX rendering through Isaac Sim
    * - :class:`~isaaclab_ov.renderers.OVRTXRendererCfg`
      - No
      - Kit-less RTX rendering through ``isaaclab_ov``
@@ -46,7 +43,7 @@ when the renderer must be fixed:
 For an environment that exposes renderer presets, select the renderer at launch instead of editing
 the scene configuration. Pass ``physics=`` and ``renderer=`` together, since the renderer must match
 your setup path. The command below is for the kit-less Newton path; for Isaac Sim, use
-``physics=isaacsim_physx renderer=isaacsim_rtx`` with ``--extra isaacsim``. See
+``physics=ovphysx renderer=ovrtx`` with ``--extra ovphysx --extra ovrtx``. See
 :doc:`/source/how-to/configure_rendering` for each pairing:
 
 .. tab-set::
@@ -426,10 +423,10 @@ this with ``--warmup_steps``.
 
       .. code-block:: bash
 
-         uv run --extra isaacsim isaaclab example ppisp-camera \
+         uv run --extra ovphysx --extra ovrtx isaaclab example ppisp-camera \
              --renderer newton_warp --max_steps 60
 
-         uv run --extra isaacsim isaaclab example ppisp-camera \
+         uv run --extra ovphysx --extra ovrtx isaaclab example ppisp-camera \
              --input_scene /path/to/scene.usd --renderer isaac_rtx \
              --camera_prim_path /usd/path/to/camera --max_steps 60
 
@@ -438,10 +435,10 @@ this with ``--warmup_steps``.
 
       .. code-block:: batch
 
-         uv run --extra isaacsim isaaclab example ppisp-camera ^
+         uv run --extra ovphysx --extra ovrtx isaaclab example ppisp-camera ^
              --renderer newton_warp --max_steps 60
 
-         uv run --extra isaacsim isaaclab example ppisp-camera ^
+         uv run --extra ovphysx --extra ovrtx isaaclab example ppisp-camera ^
              --input_scene C:/path/to/scene.usd --renderer isaac_rtx ^
              --camera_prim_path /usd/path/to/camera --max_steps 60
 
@@ -459,7 +456,7 @@ the camera must be a descendant of it (for example, a camera at ``/World/Cameras
 Images are saved to ``output/ppisp_camera`` in the current working directory; use ``--output_dir``
 to change it. ``--max_steps`` sets the number of steps after warmup (default: 120), and
 ``--save_interval`` sets the image-saving interval in steps (default: 20).
-For all options, run ``uv run --extra isaacsim isaaclab example ppisp-camera --help``.
+For all options, run ``uv run --extra ovphysx --extra ovrtx isaaclab example ppisp-camera --help``.
 
 Performance and validation
 --------------------------
@@ -478,7 +475,7 @@ A runnable camera example is available as ``camera``:
 
 .. code-block:: bash
 
-   uv run --extra isaacsim isaaclab example camera
+   uv run --extra ovphysx --extra ovrtx isaaclab example camera
 
 For saving output to disk, see :doc:`/source/how-to/save_camera_output`. For renderer selection
 and customization, see :doc:`/source/how-to/configure_rendering`.

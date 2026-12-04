@@ -9,11 +9,9 @@
 import argparse
 from types import SimpleNamespace
 
-import isaaclab_isaacsim.app as physx_app
 import isaaclab_ov.app as ov_app
 import pytest
 from isaaclab_newton.physics import NewtonCfg
-from isaaclab_visualizers.kit import KitBackendCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 from isaaclab_visualizers.rerun import RerunBackendCfg
 
@@ -28,11 +26,9 @@ from isaaclab_tasks.utils.hydra import register_task
 from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
 
 
-@pytest.mark.parametrize("selection", ["kit", "newton", "newton_gl", "rerun", "viser", "none", "kit,newton_gl"])
+@pytest.mark.parametrize("selection", ["newton", "newton_gl", "rerun", "viser", "none", "rerun,newton_gl"])
 def test_visualizer_aliases_compose_the_same_task(selection, monkeypatch, recwarn):
     """All selector spellings compose cameras and viewers before runtime selection, without a deprecation warning."""
-    monkeypatch.setattr(physx_app.KitLauncher, "__init__", SimulationLauncher.__init__)
-    monkeypatch.setattr(physx_app.KitLauncher, "close", SimulationLauncher.close)
     monkeypatch.setattr(ov_app, "OvrtxLauncher", SimulationLauncher)
     options = (
         ["physics=newton_mjwarp", "renderer=newton_warp", f"visualizer={selection}"],
@@ -54,7 +50,7 @@ def test_visualizer_aliases_compose_the_same_task(selection, monkeypatch, recwar
         assert cfg.sim.physics is physics and isinstance(physics, NewtonCfg)
         assert cfg.scene.tiled_camera.renderer_cfg is renderer and renderer.renderer_type == "newton_warp"
         if selection == "none":
-            with pytest.raises(ValueError, match="Livestreaming requires the Kit visualizer"):
+            with pytest.raises(ValueError, match="Kit livestreaming has been removed"):
                 with sim_launcher.launch_simulation(cfg, {"livestream": 2, "visualizer": []}):
                     pass
 
@@ -93,7 +89,7 @@ def test_visualizer_preset_preserves_custom_settings_and_validates_selection(mon
             assert cfg.visualizer_cfgs == []
     cfg.visualizer_cfgs = VisualizerCfg(backend=MultiBackendVisualizerCfg())
     cfg = resolve_presets(cfg, overrides={"visualizer_cfgs.backend": "none"})
-    with pytest.raises(ValueError, match="Livestreaming requires the Kit visualizer"):
+    with pytest.raises(ValueError, match="Kit livestreaming has been removed"):
         with sim_launcher.launch_simulation(cfg, {"visualizer": "none", "livestream": 2}):
             pass
 
@@ -111,13 +107,13 @@ def test_visualizer_preset_preserves_custom_settings_and_validates_selection(mon
     for declaration, overrides, expected in (
         ([viewer, other], ["visualizer=newton"], [viewer, other]),
         (
-            VisualizerCfg(max_visible_envs=3, backend=[viewer.backend, KitBackendCfg()]),
+            VisualizerCfg(max_visible_envs=3, backend=[viewer.backend, RerunBackendCfg()]),
             ["visualizer=newton"],
             [viewer],
         ),
         (
             VisualizerCfg(max_visible_envs=3, backend=MultiBackendVisualizerCfg(newton_gl=viewer.backend)),
-            ["visualizer=kit", "env.sim.visualizer_cfgs.backend=newton"],
+            ["visualizer=rerun", "env.sim.visualizer_cfgs.backend=newton"],
             [viewer],
         ),
         (
@@ -136,31 +132,9 @@ def test_visualizer_preset_preserves_custom_settings_and_validates_selection(mon
 
 def test_launch_simulation_uses_configured_viewers_and_releases_runtime(monkeypatch):
     """Runtime metadata belongs to the selected cfg, not settings or a caller-supplied intent dictionary."""
-    launches, closed = [], []
-
-    class KitRuntime(SimulationLauncher):
-        def __init__(self, launcher_args):
-            launches.append(launcher_args)
-
-        def close(self, exit_code=0):
-            closed.append(exit_code)
-
-    monkeypatch.setattr(physx_app, "KitLauncher", KitRuntime)
-    cfg = SimulationCfg(
-        physics=NewtonCfg(),
-        visualizer_cfgs=[VisualizerCfg(backend=KitBackendCfg()), VisualizerCfg(backend=NewtonGLBackendCfg())],
-    )
-    args = argparse.Namespace(max_visible_envs=3)
-    with sim_launcher.launch_simulation(cfg, args):
-        assert launches == [vars(args)]
-        assert args.kit_visualizer
-        assert all(viewer.max_visible_envs == 3 for viewer in cfg.visualizer_cfgs)
-    assert closed == [0]
-
     monkeypatch.setattr(sim_launcher, "resolve_python_logging_level", lambda _: 42)
     levels = []
     monkeypatch.setattr(sim_launcher, "apply_python_logging_level", levels.append)
     with sim_launcher.launch_simulation(SimulationCfg(physics=NewtonCfg()), {}):
         pass
     assert levels == [42]
-    assert len(launches) == 1

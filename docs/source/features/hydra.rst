@@ -227,13 +227,13 @@ override is given:
     from isaaclab.sim import SimulationCfg
     from isaaclab.utils import configclass
     from isaaclab_newton.physics import NewtonCfg
-    from isaaclab_isaacsim.physics import PhysxCfg
+    from isaaclab_ov.physics import OvPhysxCfg
     from isaaclab_tasks.utils import PresetCfg
 
     @configclass
     class PhysicsPresetsCfg(PresetCfg):
-        isaacsim_physx: PhysxCfg = PhysxCfg()
-        default: PhysxCfg = isaacsim_physx
+        ovphysx: OvPhysxCfg = OvPhysxCfg()
+        default: OvPhysxCfg = ovphysx
         newton_mjwarp: NewtonCfg = NewtonCfg()
 
     @configclass
@@ -337,7 +337,7 @@ For simple values (scalars, lists) that don't warrant a full subclass, use the
 
     # Scalar preset -- no boilerplate subclass
     self.scene.robot.actuators["legs"].armature = preset(
-        default=0.0, isaacsim_physx=0.0, newton_mjwarp=0.01, physx=0.0
+        default=0.0, ovphysx=0.0, newton_mjwarp=0.01, physx=0.0
     )
 
 This creates the same fields as a ``PresetCfg`` subclass. The ``default`` argument
@@ -413,7 +413,7 @@ task-specific modes.
 
    * - Name
      - Backend
-   * - ``isaacsim_physx``
+   * - ``ovphysx``
      - Concrete Isaac Sim PhysX configuration
    * - ``physx``
      - Automatic PhysX-family selection between configured alternatives
@@ -433,7 +433,7 @@ task-specific modes.
 
    * - Name
      - Renderer
-   * - ``isaacsim_rtx``
+   * - ``ovrtx``
      - Concrete Isaac Sim RTX renderer
    * - ``rtx``
      - Automatic RTX-family selection between configured alternatives
@@ -487,7 +487,7 @@ discovery.
 
     Legacy aliases ``newton`` → ``newton_mjwarp`` and ``kamino`` → ``newton_kamino``
     are still accepted but emit a :class:`FutureWarning`. The renderer aliases
-    ``isaacsim_rtx_renderer`` → ``isaacsim_rtx`` and ``ovrtx_renderer`` → ``ovrtx``
+    ``ovrtx_renderer`` → ``ovrtx`` and ``ovrtx_renderer`` → ``ovrtx``
     behave the same way. Prefer the canonical names.
 
 

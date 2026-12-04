@@ -47,7 +47,6 @@ def test_resolves_partial_source_checkout_root(tmp_path):
 
 def test_top_level_compatibility_api_is_preserved():
     """The flattened package must retain the aggregate wheel's public shims."""
-    assert callable(isaaclab.bootstrap_kernel)
     with mock.patch.object(package_main, "main", return_value=0) as main, pytest.raises(SystemExit, match="0"):
         isaaclab.main()
 
@@ -57,12 +56,12 @@ def test_top_level_compatibility_api_is_preserved():
 def test_editor_option_uses_cli_dispatcher():
     """The installed CLI must forward editor-specific arguments to the editor command."""
     with (
-        mock.patch.object(sys, "argv", ["isaaclab", "--editor", "--isaac_path", "/sim", "--verbose"]),
+        mock.patch.object(sys, "argv", ["isaaclab", "--editor", "--verbose"]),
         mock.patch.object(cli, "command_editor") as editor,
     ):
         cli.cli()
 
-    editor.assert_called_once_with(["--isaac_path", "/sim", "--verbose"])
+    editor.assert_called_once_with(["--verbose"])
 
 
 _RL_ENTRYPOINTS = "isaaclab_rl.entrypoints"
@@ -157,7 +156,7 @@ def test_example_catalog_lists_packaged_examples(capsys):
     assert "bin-packing" in output
     assert "newton-dominoes" in output
     assert "mpm-two-way-coupling" in output
-    assert "uvx --torch-backend cu130 --from 'isaaclab[isaacsim,rsl-rl]' isaaclab example mpm-g1-coupling" in output
+    assert "uvx --torch-backend cu130 --from 'isaaclab[rsl-rl]' isaaclab example mpm-g1-coupling" in output
     assert "uvx --torch-backend cu130 --from 'isaaclab[ov]' isaaclab example camera" in output
     assert "teapot-fill" not in output
 
@@ -170,10 +169,10 @@ def _visualizer(visualizer_type: str) -> mock.Mock:
 
 
 def test_newton_gl_selector_omits_incompatible_programs():
-    """The selector must feature GL-compatible showcases and omit Kit-only programs."""
+    """The selector must feature GL-compatible showcases and omit programs incompatible with GL."""
     gl_visualizer = _visualizer("newton")
-    kit_visualizer = _visualizer("kit")
-    sim = mock.Mock(visualizers=[gl_visualizer, kit_visualizer])
+    rerun_visualizer = _visualizer("rerun")
+    sim = mock.Mock(visualizers=[gl_visualizer, rerun_visualizer])
     imgui = mock.Mock()
     imgui.collapsing_header.return_value = True
     imgui.tree_node.return_value = True
@@ -187,7 +186,7 @@ def test_newton_gl_selector_omits_incompatible_programs():
     labels = {call.args[0] for call in imgui.selectable.call_args_list}
     gl_visualizer.register_ui_callback.assert_called_once()
     assert gl_visualizer.register_ui_callback.call_args.kwargs == {"position": "panel"}
-    kit_visualizer.register_ui_callback.assert_not_called()
+    rerun_visualizer.register_ui_callback.assert_not_called()
     assert "Zoo##demo:zoo" in labels
     assert "Cables##example:cables" in labels
     assert "G1 Terrain##example:g1-terrain" in labels
@@ -300,10 +299,11 @@ def test_program_command_rejects_unknown_name(command):
 def test_program_command_reports_missing_optional_dependencies(capsys):
     """A program with missing extras must print its complete uvx installation command."""
     with mock.patch.object(programs, "find_spec", return_value=None), pytest.raises(SystemExit, match="2"):
-        cli.demo(["pick-and-place"])
+        cli.example(["mpm-g1-coupling"])
 
     assert (
-        "uvx --torch-backend cu130 --from 'isaaclab[isaacsim]' isaaclab demo pick-and-place" in capsys.readouterr().err
+        "uvx --torch-backend cu130 --from 'isaaclab[rsl-rl]' isaaclab example mpm-g1-coupling"
+        in capsys.readouterr().err
     )
 
 

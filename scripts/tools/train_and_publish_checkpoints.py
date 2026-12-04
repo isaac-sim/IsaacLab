@@ -182,8 +182,8 @@ def _create_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--physics_backends",
-        default="physx,newtonmjwarp",
-        help="Comma-separated normalized physics backends for --core (default: physx,newtonmjwarp).",
+        default="ovphysx,newtonmjwarp",
+        help="Comma-separated normalized physics backends for --core (default: ovphysx,newtonmjwarp).",
     )
     parser.add_argument(
         "--render_backends",
@@ -264,8 +264,8 @@ def _select_physics_variants(
     for backend in requested_backends:
         selector = None
         if variants:
-            if backend == "physx" and "isaacsim_physx" in variants:
-                selector = "isaacsim_physx"
+            if backend == "ovphysx" and "ovphysx" in variants:
+                selector = "ovphysx"
             elif backend == "newtonmjwarp":
                 selector = next(
                     (candidate for candidate in ("newton_mjwarp", "newton_mjwarp_vbd_proxy") if candidate in variants),
@@ -304,9 +304,7 @@ def _select_render_variants(
     for backend in requested_backends:
         selector = None
         if backend == "rtx":
-            selector = next(
-                (candidate for candidate in ("isaacsim_rtx", "rtx", "ovrtx") if candidate in variants), None
-            )
+            selector = next((candidate for candidate in ("ovrtx", "rtx") if candidate in variants), None)
         elif backend == "newton" and "newton_warp" in variants:
             selector = "newton_warp"
         if selector is not None:
@@ -318,7 +316,7 @@ def _build_core_jobs(args: argparse.Namespace) -> list[CheckpointJob]:
     """Build the supported preferred-workflow matrix for core tasks."""
     physics_backends = _parse_backend_list(
         args.physics_backends,
-        {"newtonmjwarp", "physx"},
+        {"newtonmjwarp", "ovphysx"},
         "--physics_backends",
     )
     render_backends = _parse_backend_list(

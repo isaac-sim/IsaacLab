@@ -1,0 +1,1 @@
+* Reject live teleoperation and demonstration recording with ``target_frame_prim_path`` unless ``--ovxr`` supplies the target-frame transform, matching replay validation and preventing actions from silently using world coordinates.

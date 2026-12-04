@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import os
 
-from ...utils.version import has_kit
 from .asset_converter_base import AssetConverterBase
 from .mjcf_converter_cfg import MjcfConverterCfg
 
@@ -62,12 +61,7 @@ class MjcfConverter(AssetConverterBase):
         Args:
             cfg: The configuration instance for MJCF to USD conversion.
         """
-        # Inside Kit the importer ships as an extension and must be enabled before it can be
-        # imported; kitlessly the same module resolves from the standalone importer wheel.
-        if has_kit():
-            from ..utils import enable_extension  # noqa: PLC0415
-
-            enable_extension("isaacsim.asset.importer.mjcf")
+        # Load the isolated importer wheel without starting a Kit application.
         from isaacsim.asset.importer.mjcf import MJCFImporter, MJCFImporterConfig  # noqa: PLC0415
 
         import_config = MJCFImporterConfig(

@@ -63,7 +63,6 @@ add_launcher_args(parser)
 # parse the arguments, forwarding unrecognized ones as Hydra-style task config overrides
 args_cli, hydra_overrides = parser.parse_known_args()
 # The environment and data generation use the Kit runtime.
-args_cli.require_kit = True
 
 import asyncio
 import contextlib
@@ -436,7 +435,6 @@ def run_consolidated_demo(env_cfg, success_term, teleop_cfg, cleanup):
             create_isaac_teleop_device(
                 teleop_cfg,
                 visualizers=env.unwrapped.sim.visualizers,
-                use_kit_xr_bridge=False,
                 cloudxr_env_file=CLOUDXR_STANDALONE_ENV,
             )
         )

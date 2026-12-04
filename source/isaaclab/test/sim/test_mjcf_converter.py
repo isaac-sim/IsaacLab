@@ -3,24 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Run the converter from the standalone importer wheel when installed; otherwise launch the default runtime."""
-
-from isaaclab.test.utils import launch_test_simulation
-from isaaclab.utils.version import standalone_importers_available
-
-# The standalone importers need no runtime; without them the default runtime provides the importer.
-_USE_RUNTIME = not standalone_importers_available()
-if _USE_RUNTIME:
-    try:
-        launch_test_simulation()
-    except SystemExit:
-        # the launcher exits when its runtime is not installed; without either importer there is nothing to test
-        import pytest
-
-        pytest.skip(
-            "Needs the MJCF importer: install isaacsim-asset-isolated or the Isaac Sim runtime.",
-            allow_module_level=True,
-        )
+"""Test conversion using the isolated asset-importer wheel without a simulator."""
 
 import os
 import sys
@@ -30,8 +13,11 @@ import newton
 import pytest
 
 import isaaclab.sim as sim_utils
-from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.sim.converters import MjcfConverter, MjcfConverterCfg
+from isaaclab.utils.version import standalone_importers_available
+
+if not standalone_importers_available():
+    pytest.skip("Requires the standalone importers extra (uv sync --extra importers).", allow_module_level=True)
 
 # The Kit-less container mounts the checkout read-only, so ``usd_dir`` goes under ``tmp_path``.
 pytestmark = [pytest.mark.integration, pytest.mark.isaacsim_ci, pytest.mark.kitless]
@@ -48,12 +34,8 @@ def test_setup_teardown():
     """Setup and teardown for each test."""
     # Setup: Create a new stage
     stage = sim_utils.create_new_stage()
-    if _USE_RUNTIME:
-        sim = SimulationContext(SimulationCfg(dt=0.01))
-    else:
-        # Spawning and inspecting prims needs a USD stage but no physics, so the plain stage
-        # stands in for the simulation context.
-        sim = SimpleNamespace(stage=stage)
+    # Authoring and inspecting prims needs only a USD stage.
+    sim = SimpleNamespace(stage=stage)
 
     # Setup: Create MJCF config
     config = MjcfConverterCfg(
@@ -64,15 +46,9 @@ def test_setup_teardown():
     # Yield the resources for the test
     yield sim, config
 
-    # Teardown: Cleanup simulation
-    if _USE_RUNTIME:
-        sim._disable_app_control_on_stop_handle = True  # prevent timeout
-        sim.stop()
-        sim.clear_instance()
-
 
 def test_converter_loads_importer(test_setup_teardown):
-    """Converting loads the importer module on the active runtime."""
+    """Converting loads the isolated importer module."""
     _, mjcf_config = test_setup_teardown
     # the importer is loaded lazily during conversion, which is skipped when a matching USD
     # already exists, so force it to run
@@ -82,9 +58,8 @@ def test_converter_loads_importer(test_setup_teardown):
 
     module_path = sys.modules[_MJCF_IMPORTER_MODULE].__file__
     assert module_path is not None
-    if not _USE_RUNTIME:
-        # without a runtime the importer must come from the installed wheel
-        assert "site-packages" in module_path, f"expected a wheel-provided importer, got {module_path}"
+    # The importer must come from the isolated wheel.
+    assert "site-packages" in module_path, f"expected a wheel-provided importer, got {module_path}"
 
 
 def test_no_change(test_setup_teardown):
@@ -121,7 +96,7 @@ def test_config_change(test_setup_teardown):
 
     assert new_mjcf_converter.usd_path != mjcf_converter.usd_path
     lazy_mjcf_converter = MjcfConverter(new_config)
-    assert lazy_mjcf_converter.usd_path == new_mjcf_converter.usd_path
+    assert os.path.samefile(lazy_mjcf_converter.usd_path, new_mjcf_converter.usd_path)
     assert os.stat(lazy_mjcf_converter.usd_path).st_mtime_ns == new_time_usd_file_created
 
 

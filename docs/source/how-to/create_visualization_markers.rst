@@ -29,7 +29,7 @@ Run the packaged ``markers`` example:
 
       .. code-block:: bash
 
-          uv run --extra isaacsim isaaclab example markers
+          uv run --extra ovphysx --extra ovrtx isaaclab example markers
 
 Pass ``--visualizer newton_gl`` (or another supported backend) to switch visualizers; defaults
 to ``kit``.

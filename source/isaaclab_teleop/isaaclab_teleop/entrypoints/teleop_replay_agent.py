@@ -155,7 +155,6 @@ Stats output:
               "dt": 0.016666...,
               "render_interval": 2,
               "device": "cuda:0",
-              "use_fabric": true,
               "antialiasing_mode": "DLSS"
             },
             "derived": {
@@ -212,74 +211,15 @@ Exit codes:
     * ``2`` -- one or more runs hit ``--max_replay_duration_s``.
 
 Warmup:
-    Before stepping the env, the agent waits deterministically for the
-    simulator to finish loading the USD stage by polling
-    ``omni.usd.UsdContext.get_stage_loading_status()`` until no assets
-    are pending (bounded by ``--max_stage_load_wait_s`` as a safety net).
-    It then pumps a fixed number of additional renderer-settle frames so
-    shaders / articulation views finish warming up before any action
-    lands. ``--replay_start_delay_s`` is available as an optional
-    wall-clock buffer on top of the deterministic wait for hardware
-    that needs more grace. During warmup the agent does not call
-    :meth:`IsaacTeleopDevice.advance`, so ``ReplaySession.update()``
-    does not advance through the MCAP.
+    Standalone scene construction is synchronous. The agent pumps renderer-settle
+    frames before advancing recorded actions. ``--replay_start_delay_s`` adds an
+    optional wall-clock delay without advancing the MCAP stream.
 
-XR-active replay:
-    Pass ``--cloudxr_env <shorthand-or-path>`` (and optionally
-    ``--no-auto_launch_cloudxr``) to auto-spawn the CloudXR runtime and
-    engage the simulator's XR pipeline during replay. ``--cloudxr_env`` mirrors
-    the flag on ``record_demos.py`` and accepts the same ``cloudxrjs``
-    / ``avp`` shorthands. This is required (not optional) for two
-    distinct reasons:
+XR replay:
+    Use ``--ovxr`` to view replay through the standalone OVXR session. Configure
+    CloudXR with ``--cloudxr_env`` and ``--auto_launch_cloudxr`` when needed. The
+    recorded MCAP remains the action source; spectator input does not replace it.
 
-    A. **Performance parity with live teleop.** A pure-replay run (no
-       XR, no CloudXR) skips the entire simulator XR rendering pipeline,
-       so frame timings, render load, GPU/CPU contention, and any
-       XR-side bottlenecks do not appear -- a captured trajectory
-       that replayed at 90Hz under those conditions could easily run
-       at 30Hz once XR is actually active. For perf regression or
-       benchmarking the replay loop must reproduce the same simulator
-       configuration the original recording ran under.
-
-    B. **Correct ``world_T_anchor`` for playback.** The recorded
-       tracker stream (head / hands / controllers) lives in
-       OpenXR-local space; the world-frame poses the env consumes
-       come from ``world_T_anchor @ oxr_pose``. With XR active,
-       :class:`~isaaclab_teleop.xr_anchor_manager.XrAnchorManager` resolves
-       ``world_T_anchor`` through ``XrAnchorSynchronizer`` (the same
-       path used at record time), so the live anchor semantics --
-       including any dynamic-anchor following of a prim and runtime
-       recentering -- are reproduced. Without XR active, the manager
-       falls back to the static :class:`~isaaclab_teleop.XrCfg`
-       values, which only happen to match record-time semantics when
-       the anchor never moved.
-
-    The full incantation also needs the launcher's ``--xr`` flag
-    plus a few simulator-side carb settings to flip the AR profile and
-    load the teleop XR bridge (the replay path skips both for the
-    headless-CI default; we have not yet promoted them to a single
-    ``--xr_active`` knob)::
-
-        uv run python teleop_replay_agent.py \\
-            --task <task> --replay_file <X.mcap> \\
-            --xr --device cuda:0 \\
-            --cloudxr_env cloudxrjs \\
-            --kit_args="--/xr/profile/ar/enabled=true \\
-                        --enable isaacsim.kit.xr.teleop.bridge \\
-                        --/persistent/xr/openxr/disableInputBindings=true"
-
-    The headset is purely a viewer / anchor source -- the recorded MCAP
-    remains the sole source of action; live controller input from the
-    spectator's headset does not displace the replayed trajectory.
-
-    Multi-run note: ``--num_replays > 1`` IS supported in XR-active
-    mode. The CloudXR runtime is launched once at the agent (batch)
-    scope and shared across runs (``_maybe_launch_cloudxr``); each
-    per-run :class:`~isaaclab_teleop.IsaacTeleopDevice` is constructed
-    with ``auto_launch_cloudxr=False`` so the per-run lifecycle does
-    not stop the runtime on teardown. Only the per-run
-    ``TeleopSession`` is torn down between replays; the OpenXR
-    instance/session stay alive.
 """
 
 import argparse
@@ -298,18 +238,17 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 import gymnasium as gym
 import torch
-from isaaclab_isaacsim.renderers import IsaacRtxRendererGlobalSettingsCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation, validate_launch
 from isaaclab.cli import load_external_tasks
-from isaaclab.devices.openxr import remove_camera_configs
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.envs.utils._manual_success import _prepare_success_term
 from isaaclab.utils import replace
-from isaaclab.utils.version import has_kit
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import parse_env_cfg, setup_preset_cli
+
+from isaaclab_teleop.xr_cfg import remove_camera_configs
 
 from .. import (
     CLOUDXR_AVP_ENV,
@@ -318,6 +257,7 @@ from .. import (
     OvLibrariesXrCameraFeedCfg,
 )
 from ..action_policy import initial_hand_tracking_issue, prepare_teleop_action
+from ..device_selection import validate_target_frame
 from ._ovxr_launch import (
     add_ovxr_presentation_args,
     prepare_ovxr_launch,
@@ -326,7 +266,7 @@ from ._ovxr_launch import (
     validate_ovxr_presentation_args,
 )
 from ._ovxr_presentation import OvxrPresentation, admit_reset_publication, update_idle_presentation
-from ._ovxr_runtime import RENDERER_ATTACH_TIMEOUT_S, requires_hard_sim_reset
+from ._ovxr_runtime import RENDERER_ATTACH_TIMEOUT_S
 
 logger = logging.getLogger(__name__)
 
@@ -473,7 +413,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help=(
             "Path to a CloudXR ``.env`` file, or a shorthand: 'cloudxrjs' (Quest/Pico) or 'avp'"
             " (Apple Vision Pro). Default is None -- CloudXR is not launched. Pair with"
-            " the launcher's ``--xr`` and simulator-side AR-profile settings for spectate-on-headset"
+            " ``--ovxr`` for standalone headset viewing"
             " replay; see the script docstring for the full command."
         ),
     )
@@ -871,7 +811,6 @@ def _extract_env_perf_cfg(env_cfg) -> dict:
             "dt": sim_dt,
             "render_interval": render_interval,
             "device": _safe(sim, "device", str),
-            "use_fabric": _safe(sim, "use_fabric", bool),
             "antialiasing_mode": _safe(render, "antialiasing_mode"),
         },
         "derived": {
@@ -1170,11 +1109,11 @@ def _prepare_env_cfg(
     :attr:`~isaaclab_teleop.IsaacTeleopCfg.prepare_environment` hook, which may
     modify the returned configuration. With ``--ovxr`` it also removes camera
     sensors other than the selected PiP cameras and rejects a launch that needs
-    more than one environment, a stage path other than OVStage, Kit or a local
+    more than one environment, a stage path other than OVStage, or a local
     visualizer.
-    Without ``--ovxr`` it rejects a launch without Kit for a task that sets
+    Without ``--ovxr`` it rejects a task that sets
     :attr:`~isaaclab_teleop.IsaacTeleopCfg.target_frame_prim_path`, because only
-    Kit or the OVXR session reads that frame.
+    the OVXR session reads that frame.
 
     Args:
         task: Registered task name to load the env config for.
@@ -1208,8 +1147,6 @@ def _prepare_env_cfg(
         env_cfg = remove_camera_configs(env_cfg)
     selected_cameras = ()
     if args_cli.ovxr:
-        if args_cli.xr:
-            raise ValueError("--xr and --ovxr are mutually exclusive OpenXR frame-loop owners")
         if args_cli.ovxr_camera_feed is not None:
             from ..ovxr_renderer import OvxrRendererCfg
 
@@ -1217,17 +1154,11 @@ def _prepare_env_cfg(
             # invalid selection or task layout fails before launch.
             selected_cameras = resolve_ovxr_camera_feeds(env_cfg, args_cli, OvxrRendererCfg())
         env_cfg = prepare_ovxr_launch(env_cfg, task, num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
-    # A task without a physics selection keeps None: SimulationContext defaults it to PhysxCfg.
-    configs, kit_sources = validate_launch(env_cfg, vars(args_cli).copy())
+    # A task without a physics selection keeps None: SimulationContext defaults it to NewtonCfg.
+    configs = validate_launch(env_cfg, vars(args_cli).copy())
     if args_cli.ovxr:
-        reject_ovxr_runtime_conflicts(configs, kit_sources)
-    elif not kit_sources and env_cfg.isaac_teleop is not None and env_cfg.isaac_teleop.target_frame_prim_path:
-        raise ValueError(
-            f"Task '{task}' sets isaac_teleop.target_frame_prim_path"
-            f" ({env_cfg.isaac_teleop.target_frame_prim_path!r}), which a replay without Kit can read only"
-            " through the OVXR session. Add --ovxr, or replay this task with Kit (for example with Isaac Sim"
-            " PhysX)."
-        )
+        reject_ovxr_runtime_conflicts(configs)
+    validate_target_frame(env_cfg.isaac_teleop, using_ovxr=args_cli.ovxr, task=task)
     if env_cfg.isaac_teleop is not None and env_cfg.isaac_teleop.prepare_environment is not None:
         env_cfg.isaac_teleop.prepare_environment(env_cfg)
     return env_cfg, success_term, selected_cameras
@@ -1372,22 +1303,8 @@ Used only when Kit is active.
 
 
 def _warmup_replay(env: gym.Env, run_index: int, presentation: OvxrPresentation | None) -> None:
-    """Wait for Kit assets or pump the independently owned viewer before input."""
-    # Deterministic warmup is only required on the first run -- once the
-    # stage has been streamed in and the renderer settled, subsequent
-    # runs share the same stage and only need the per-run reset in
-    # ``_run_single_replay``. Skipping it on later runs saves the
-    # renderer-settle frames at the cost of doing nothing measurable (the
-    # wait returns immediately on a fully-loaded stage anyway).
+    """Apply the requested first-run presentation delay before consuming recorded input."""
     if run_index == 0:
-        # Only an active Kit application owns the asynchronous USD loader.
-        # Kitless environments finish their stage construction before this call.
-        if has_kit():
-            from isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils import wait_for_stage_load
-
-            print("Waiting for USD stage to finish loading...")
-            wait_for_stage_load(args_cli.max_stage_load_wait_s, settle_frames=_RENDERER_SETTLE_FRAMES)
-
         # Optional extra wall-clock buffer on top of the deterministic
         # wait. Useful as an escape hatch when the deterministic check
         # is not enough (e.g. very slow shader compilation paths).
@@ -1524,7 +1441,7 @@ def _run_single_replay(  # noqa: C901
         # Kitless backends retain the constructed solver and leased stage.
         _reset_replay_environment(
             env,
-            hard_sim_reset=requires_hard_sim_reset(env.scene.physics_backend),
+            hard_sim_reset=False,
             reset_recorder=False,
         )
         teleop_interface.reset()
@@ -1626,7 +1543,7 @@ def _run_single_replay(  # noqa: C901
                         _handle_reset(
                             env,
                             teleop_interface,
-                            hard_sim_reset=requires_hard_sim_reset(env.scene.physics_backend),
+                            hard_sim_reset=False,
                         )
                         if args_cli.start_on_replay:
                             teleop_interface.request_start()
@@ -1755,9 +1672,6 @@ def _run_single_replay(  # noqa: C901
 
     # Fail loud before returning so the next replay never starts and
     # the batch produces no partial report. See _assert_run_measured.
-    # Only Kit runs an application render loop to time.
-    if presentation is None and has_kit():
-        _assert_run_measured(stats, run_index)
     return stats
 
 
@@ -1771,15 +1685,8 @@ def main() -> int:
     multi-run batches start essentially instantly.
 
     Per-replay control flow (see :func:`_run_single_replay` for details):
-        * Pre-loop warmup: ``wait_for_stage_load`` polls
-          ``omni.usd.UsdContext.get_stage_loading_status`` until the
-          simulator reports zero pending assets, then renders a fixed number of
-          settle frames (only on ``run_index == 0`` and only when Kit is
-          active; kitless runs do not import Kit's asset loader). An optional
-          ``--replay_start_delay_s`` buffer can be appended for hardware
-          that needs more grace. ``advance()`` is not called during
-          warmup so ``ReplaySession.update`` does not consume MCAP
-          frames yet.
+        * Pre-loop warmup renders settle frames and applies the optional
+          ``--replay_start_delay_s`` delay without consuming recorded actions.
         * Main loop: :meth:`IsaacTeleopDevice.advance` returns an action
           tensor derived from the MCAP-replayed tracker stream and
           :func:`poll_control_events` returns the START / STOP / RESET
@@ -1926,11 +1833,6 @@ def _run_replay_batch(
             install_shutdown_handlers()
         else:
             cloudxr_launcher = _maybe_launch_cloudxr(args_cli.cloudxr_env, args_cli.auto_launch_cloudxr)
-
-        if has_kit() and (not args_cli.disable_external_cameras or args_cli.kit_visualizer or args_cli.xr):
-            from isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils import apply_isaac_rtx_global_settings
-
-            apply_isaac_rtx_global_settings(IsaacRtxRendererGlobalSettingsCfg(antialiasing_mode="DLSS"))
 
         env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
 

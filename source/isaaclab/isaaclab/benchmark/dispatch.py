@@ -81,7 +81,6 @@ def run_benchmark_cli(argv: list[str] | None = None) -> int:
     configure_console_logging()
     if argv is None:
         argv = sys.argv[1:]
-    argv = _fuse_kit_args(argv)
     multigpu_workflows = tuple(f"{name}{multigpu.MULTIGPU_SUFFIX}" for name in multigpu.MULTIGPU_WORKFLOWS)
     legacy_multigpu_workflows = tuple(
         f"{name}{multigpu.LEGACY_MULTIGPU_SUFFIX}" for name in multigpu.MULTIGPU_WORKFLOWS
@@ -125,7 +124,6 @@ def run_play_cli(argv: list[str] | None = None) -> int:
 def _run_rl_cli(workflow: str, argv: list[str] | None) -> int:
     if argv is None:
         argv = sys.argv[1:]
-    argv = _fuse_kit_args(argv)
     backends = _RL_WORKFLOW_MODULES[workflow]
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--rl_library", choices=sorted(backends))
@@ -204,7 +202,7 @@ def _request_argv(request: BenchmarkRequest) -> list[str]:
     if request.presets:
         argv.append(f"presets={','.join(request.presets)}")
     argv.extend(request.hydra_args)
-    return _fuse_kit_args(argv)
+    return argv
 
 
 def _output_argv(output: Any) -> list[str]:
@@ -214,36 +212,18 @@ def _output_argv(output: Any) -> list[str]:
 def _launcher_argv(launcher: BenchmarkLauncherConfig) -> list[str]:
     argv: list[str] = []
     _append_value(argv, "--device", launcher.device)
-    if launcher.enable_cameras:
-        argv.append("--enable_cameras")
     if launcher.visualizers:
         argv.extend(("--visualizer", ",".join(launcher.visualizers)))
     _append_value(argv, "--max_visible_envs", launcher.max_visible_envs)
-    _append_value(argv, "--experience", launcher.experience)
-    if launcher.animation_recording:
-        argv.append("--anim_recording_enabled")
-    _append_value(argv, "--anim_recording_start_time", launcher.animation_recording_start_time)
-    _append_value(argv, "--anim_recording_stop_time", launcher.animation_recording_stop_time)
     if launcher.deterministic:
         argv.append("--deterministic")
-    _append_value(argv, "--kit_args", launcher.kit_args)
-    _append_value(argv, "--livestream", launcher.livestream)
-    if launcher.xr:
-        argv.append("--xr")
     if launcher.verbose:
         argv.append("--verbose")
     if launcher.info:
         argv.append("--info")
-    return _fuse_kit_args(argv)
+    return argv
 
 
 def _append_value(argv: list[str], option: str, value: object | None) -> None:
     if value is not None:
         argv.extend((option, str(value)))
-
-
-def _fuse_kit_args(argv: list[str]) -> list[str]:
-    # imported here so that importing this module stays lightweight
-    from ..app.sim_launcher import fuse_kit_args
-
-    return fuse_kit_args(argv)

@@ -20,14 +20,14 @@ requires-python = ">=3.12"
 dependencies = [
     "isaaclab",
     "isaaclab_contrib",
-    "isaaclab_isaacsim",
+    "isaaclab_ov",
     "isaaclab_newton",
 ]
 
 [tool.uv.sources]
 isaaclab = { path = "../isaaclab", editable = true }
 isaaclab_contrib = { path = "../isaaclab_contrib", editable = true }
-isaaclab_isaacsim = { path = "../isaaclab_isaacsim", editable = true }
+isaaclab_ov = { path = "../isaaclab_ov", editable = true }
 isaaclab_newton = { path = "../isaaclab_newton", editable = true }
 
 [project.urls]

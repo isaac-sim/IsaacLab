@@ -28,7 +28,7 @@ CLOUDXR_JS_ENV: str = str(_CLOUDXR_ENV_DIR / "cloudxrjs-cloudxr.env")
 CLOUDXR_STANDALONE_ENV: str = str(_CLOUDXR_ENV_DIR / "cloudxr-standalone.env")
 """Absolute path to the standalone (headless, no XR client) CloudXR ``.env`` profile.
 
-Default profile for teleop scripts run without ``--xr``, where Isaac Capture is a
+Default profile for teleop scripts run without ``--ovxr``, where Isaac Capture is a
 pure input/output transport and creates its own OpenXR session. It forces a
 ``quest3`` device profile so the CloudXR runtime advertises an OpenXR system with
 no client connected, working around ``XR_ERROR_FORM_FACTOR_UNAVAILABLE`` (``-35``).

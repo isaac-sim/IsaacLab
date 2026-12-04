@@ -12,7 +12,7 @@ sequence. The managed dependencies include the Newton hydroelastic contact corre
 .. code-block:: bash
 
     uv run isaaclab example sharpa-rj45
-    uv run --extra isaacsim --extra video isaaclab example sharpa-rj45 --viz kit --video
+    uv run --extra ov --extra video isaaclab example sharpa-rj45 --viz newton_rtx --video
     uv run isaaclab example sharpa-rj45 --viz none
 
 """

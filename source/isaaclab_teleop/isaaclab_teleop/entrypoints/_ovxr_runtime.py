@@ -29,13 +29,6 @@ waits for it before it exits.
 """
 
 
-def requires_hard_sim_reset(physics_backend: str | None) -> bool:
-    """Return whether the simulator must be rebuilt before an environment reset."""
-    # Only Kit PhysX needs articulation-view rebinding for Pink IK. Both kitless
-    # backends retain their constructed solver and any leased presentation stage.
-    return physics_backend in (None, "physx")
-
-
 def pace_ovxr_control_loop(
     using_ovxr: bool,
     action_applied: bool,
@@ -122,7 +115,6 @@ def restore_ovxr_shutdown_handlers(previous_handlers: dict) -> None:
 
 def close_teleop_resources(
     env,
-    camera_feed_session,
     presentation: OvxrPresentation | None,
     previous_shutdown_handlers,
     teleop_interface=None,
@@ -160,13 +152,6 @@ def close_teleop_resources(
             report_cleanup_error(
                 RuntimeError("Isaac Capture cleanup failed; borrowed XR/environment drain is unproved")
             )
-        if not input_drain_failed:
-            # A successfully bound feed exits before Capture. This is also the
-            # cleanup path for preparation that never reached bind().
-            try:
-                camera_feed_session.close()
-            except Exception as error:
-                report_cleanup_error(error)
         if env is not None:
             try:
                 env.close()

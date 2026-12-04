@@ -23,7 +23,7 @@ parser = argparse.ArgumentParser(
 parser.add_argument(
     "--physics",
     default="newton_vbd",
-    choices=["isaacsim_physx", "newton_vbd", "ovphysx"],
+    choices=["ovphysx", "newton_vbd"],
     help="Physics backend.",
 )
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
@@ -62,11 +62,11 @@ if args_cli.physics == "newton_vbd":
     # Newton needs no deformable-body attributes; an empty slot still creates the deformable body
     DEFORMABLE_BODY_PROPS = []
 else:
-    from isaaclab_isaacsim.sim.schemas import PhysxDeformableBodyCfg
-    from isaaclab_isaacsim.sim.spawners.materials import (
+    from isaaclab_ov.sim.schemas import PhysxDeformableBodyCfg
+    from isaaclab_ov.sim.spawners.materials import (
         PhysxDeformableBodyMaterialCfg as VolumeDeformableMaterialCfg,
     )
-    from isaaclab_isaacsim.sim.spawners.materials import (
+    from isaaclab_ov.sim.spawners.materials import (
         PhysxSurfaceDeformableBodyMaterialCfg as SurfaceDeformableMaterialCfg,
     )
 
@@ -205,7 +205,7 @@ def run_simulator(sim: "sim_utils.SimulationContext", entities: dict[str, "Defor
     count = 0
 
     step_count = 0
-    # Step while a visualizer window is still open (or none exist, e.g. headless); works for kit and newton.
+    # Step while a visualizer window is still open (or none exist, e.g. headless).
     while sim.is_running() and (args_cli.max_steps < 0 or step_count < args_cli.max_steps):
         # reset
         if count % int(3.0 / sim_dt) == 0:

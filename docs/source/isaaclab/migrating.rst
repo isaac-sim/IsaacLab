@@ -1,3 +1,8 @@
+.. important::
+
+   For current main, start with :ref:`kit-removal-migration`. Earlier sections below
+   describe migrations between released versions and can refer to retired Kit APIs.
+
 .. _migrating-to-isaaclab-3-0:
 
 Migrating To 3.0
@@ -5156,3 +5161,35 @@ For runnable volume, surface, and USD-asset examples, see the
 
 
 .. _PhysX deformable schema: https://docs.omniverse.nvidia.com/kit/docs/omni_physics/110.0/dev_guide/deformables/physx_deformable_schema.html#physxbasedeformablebodyapi
+
+.. _kit-removal-migration:
+
+Migrating from Kit runtimes
+-----------------------------
+
+Main now runs standalone backends. The ``isaaclab_isaacsim`` package, Kit
+experiences, Kit visualizer, legacy XR bridge, and full ``isaacsim`` dependency
+extra have been removed. A configuration without explicit physics uses Newton.
+
+* Use ``physics=ovphysx`` (or the task's ``physx`` alias) for standalone PhysX,
+  or a supported Newton solver such as ``physics=newton_mjwarp``.
+* Use ``renderer=ovrtx`` (or ``rtx``), ``newton_warp``, or ``newton_optix``.
+  Camera configurations no longer choose a renderer based on Kit availability.
+* Use ``--viz newton``, ``newton_rtx``, ``rerun``, or ``viser``.
+  Kit livestreaming, ``--experience``, ``--kit_args``, legacy ``--xr``, and
+  Kit animation recording are removed. See :doc:`/source/how-to/ovxr_teleoperation`
+  for the standalone XR workflow and :doc:`/source/how-to/record_video` for video.
+* Import shared PhysX USD schemas from ``isaaclab_ov.sim.schemas`` and material
+  configurations from ``isaaclab_ov.sim.spawners.materials``. These are authoring
+  utilities and do not start a simulation runtime.
+* Keep using ``--extra importers`` for standalone URDF/MJCF conversion and USD
+  export. These isolated tools retain the ``isaacsim.asset`` namespace and do
+  not require the removed Kit runtime.
+* Convert file-based meshes to USD externally before spawning them. In-memory
+  triangle meshes remain supported; the Kit mesh converter has been removed.
+* Use the Newton surface-gripper API for standalone suction. The old authored
+  Kit-gripper tasks and demo are retired. Kit-only multirotor assets/tasks and
+  MobilityGen SDG workflows are also retired.
+
+Task defaults and available selectors are task-specific; inspect ``--help``
+before moving an existing trained policy to a different physics backend.

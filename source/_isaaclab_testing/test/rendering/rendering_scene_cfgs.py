@@ -14,9 +14,6 @@ from functools import partial
 from typing import Any
 
 import torch
-from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_isaacsim.sim.schemas import PhysxCollisionCfg, PhysxDeformableBodyPropertiesCfg
-from isaaclab_isaacsim.sim.spawners.materials import PhysxSurfaceDeformableBodyMaterialCfg
 from isaaclab_newton.assets import MPMObjectCfg
 from isaaclab_newton.physics import (
     MJWarpSolverCfg,
@@ -35,6 +32,8 @@ from isaaclab_newton.sim.spawners.materials import (
 )
 from isaaclab_newton.sim.spawners.mpm import MPMGridCfg, MPMParticleMaterialCfg
 from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.sim.schemas import PhysxCollisionCfg, PhysxDeformableBodyPropertiesCfg
+from isaaclab_ov.sim.spawners.materials import PhysxSurfaceDeformableBodyMaterialCfg
 from rendering_runtime import RenderingScene
 
 import isaaclab.sim as sim_utils
@@ -731,7 +730,6 @@ class AnymalRenderingSceneCfg(RenderingSceneCfg):
 # Per-pixel L2 limit for Isaac RTX color comparisons, in place of the default (10). Isaac RTX speckles splats
 # with low-amplitude noise from stochastic transparency: its RGB render differs from the golden on 34 % (Valiant) and
 # 41 % (Endeavor) of pixels at the default limit, but on 5.3 % and 9.9 % at 30.
-_GAUSSIAN_SPLATS_COLOR_PIXEL_L2_THRESHOLD = 30.0
 
 
 def _gaussian_splats_asset(asset: str) -> AssetBaseCfg:
@@ -927,27 +925,12 @@ def _make_gaussian_splats_spec(scene: str) -> RenderingSceneSpec:
     """Resolve a Gaussian-splat scene's configuration, hooks and golden-image tolerances."""
     config: dict[str, Any] = _GAUSSIAN_SPLATS_SCENES[scene]
     cfg = config["cfg"](num_envs=config["num_envs"], env_spacing=config["env_spacing"])
-    # Splat sorting and shader warm-up vary across GPUs. After Valiant camera warm-up, CI measured 7.4% differing
-    # pixels and 0.9155 SSIM; retain separate pixel and structural gates with room for that variation.
-    # Isaac RTX depth is stochastic and speckled; SSIM is not enforced on depth.
-    tolerances = {
-        ("gaussian_splats_valiant_1env", "isaac_rtx"): (12.0, 0.90),
-        ("gaussian_splats_endeavor_4envs", "isaac_rtx"): (20.0, 0.70),
-    }
-    overrides = {
-        (renderer, aov): tol
-        for (name, renderer), tol in tolerances.items()
-        if name == scene
-        for aov in (RenderBufferKind.RGB, RenderBufferKind.RGB_HDR)
-    }
-    pixel_l2_thresholds = {key: _GAUSSIAN_SPLATS_COLOR_PIXEL_L2_THRESHOLD for key in overrides}
+    overrides = {}
     if scene == "gaussian_splats_raspberry_4envs":
         # The legacy and ovstage scene readers share one golden and shade the berries slightly differently: 7.06 % of
         # pixels at 0.975 SSIM, above the 3 % cap OVRTX otherwise gets.
         for aov in (RenderBufferKind.RGB, RenderBufferKind.RGB_HDR):
             overrides[("ovrtx", aov)] = (10.0, 0.95)
-    else:
-        overrides[("isaac_rtx", RenderBufferKind.DISTANCE_TO_IMAGE_PLANE)] = (40.0, 0.0)
     animated_xform = config["animated_xform"]
     orbit_step_deg = config["orbit_step_deg"]
     return RenderingSceneSpec(
@@ -955,7 +938,6 @@ def _make_gaussian_splats_spec(scene: str) -> RenderingSceneSpec:
         image_max_diff_pct=8.0,
         min_ssim=0.95,
         image_tolerance_overrides=overrides,
-        pixel_l2_thresholds=pixel_l2_thresholds,
         on_scene_created=(
             partial(_freeze_gaussian_splats_xform, prim_rel_path=animated_xform) if animated_xform else None
         ),
@@ -1154,7 +1136,6 @@ def make_rendering_scene_spec(scene: str, physics: str) -> RenderingSceneSpec:
                 "/World/envs/env_0/Sphere": "sphere",
             },
             min_semantic_pixels={"table": 500},
-            image_tolerance_overrides={("isaac_rtx", RenderBufferKind.RGB): (8.0, 0.975)},
         )
     if scene == "cartpole":
         return RenderingSceneSpec(
@@ -1194,7 +1175,7 @@ def make_rendering_scene_spec(scene: str, physics: str) -> RenderingSceneSpec:
                 static_friction=10.0,
                 dynamic_friction=10.0,
             )
-            physics_cfg = PhysxCfg(gpu_found_lost_pairs_capacity=2**22)
+            physics_cfg = OvPhysxCfg(gpu_found_lost_pairs_capacity=2**22)
         cfg.fill_light.spawn.texture_file = retrieve_file_path(cfg.fill_light.spawn.texture_file)
         return RenderingSceneSpec(
             cfg=cfg,
@@ -1202,11 +1183,6 @@ def make_rendering_scene_spec(scene: str, physics: str) -> RenderingSceneSpec:
             image_max_diff_pct=max_diff_pct,
             dt=1.0 / 120.0,
             steps_before_capture=4 if scene == "franka_cloth" else 0,
-            image_tolerance_overrides=(
-                {("isaac_rtx", RenderBufferKind.RGB): (20.0, 0.96)}
-                if scene == "franka_cloth" and physics == "newton"
-                else {}
-            ),
         )
     if scene == "kuka_heterogeneous":
         cfg = KukaHeterogeneousRenderingSceneCfg(num_envs=4, env_spacing=3.0, lazy_sensor_update=True)
@@ -1232,8 +1208,5 @@ def make_rendering_scene_spec(scene: str, physics: str) -> RenderingSceneSpec:
             ),
             image_max_diff_pct=5.0,
             dt=1.0 / 120.0,
-            image_tolerance_overrides={
-                ("isaac_rtx", RenderBufferKind.RGB): (7.0 if physics == "newton" else 5.0, 0.985)
-            },
         )
     raise ValueError(f"Unknown rendering scene: {scene!r}")

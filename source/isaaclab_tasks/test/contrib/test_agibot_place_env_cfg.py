@@ -6,7 +6,6 @@
 """Tests for Agibot place environment backend compatibility."""
 
 import pytest
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
@@ -36,15 +35,10 @@ def test_agibot_place_scene_contains_only_task_objects(env_cfg_cls, expected_obj
     assert rigid_objects == expected_objects
 
 
-@pytest.mark.parametrize(
-    "physics_cfg",
-    (PhysxCfg(), OvPhysxCfg()),
-    ids=("isaacsim_physx", "ovphysx"),
-)
-def test_agibot_accepts_newton_visualizer_with_physx_backends(physics_cfg) -> None:
-    """NewtonGL visualization should remain available with either supported PhysX backend."""
+def test_agibot_accepts_newton_visualizer_with_ovphysx() -> None:
+    """NewtonGL visualization should remain available with standalone OVPhysX."""
     env_cfg = RmpFlowAgibotPlaceToy2BoxEnvCfg()
-    env_cfg.sim.physics = physics_cfg
+    env_cfg.sim.physics = OvPhysxCfg()
     env_cfg.sim.visualizer_cfgs = VisualizerCfg(headless=True, backend=NewtonGLBackendCfg())
 
     env_cfg.validate_config()

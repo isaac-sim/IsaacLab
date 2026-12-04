@@ -74,7 +74,7 @@ def get_stage_up_axis() -> str:
     return UsdGeom.GetStageUpAxis(get_current_stage())
 
 
-def traverse_stage(fabric: bool = False) -> Iterable[Usd.Prim]:
+def traverse_stage() -> Iterable[Usd.Prim]:
     """Traverses the stage and returns all the prims.
 
     .. deprecated:: 2.3.0
@@ -90,9 +90,6 @@ def traverse_stage(fabric: bool = False) -> Iterable[Usd.Prim]:
         Usd.Prim(</World/Cube_01>)
         Usd.Prim(</World/Cube_02>)
 
-    Args:
-        fabric: True for fabric stage and False for USD stage. Defaults to False.
-
     Returns:
         An iterable of all the prims in the stage.
     """
@@ -107,7 +104,7 @@ def traverse_stage(fabric: bool = False) -> Iterable[Usd.Prim]:
     """
     logger.warning(msg)
     # get current stage
-    stage = get_current_stage(fabric=fabric)
+    stage = get_current_stage()
     # traverse stage
     return stage.Traverse()
 
@@ -117,7 +114,7 @@ Prims utilities.
 """
 
 
-def get_prim_at_path(prim_path: str, fabric: bool = False) -> Usd.Prim | None:
+def get_prim_at_path(prim_path: str) -> Usd.Prim | None:
     """Gets the USD prim at the specified path.
 
     .. deprecated:: 2.3.0
@@ -131,7 +128,6 @@ def get_prim_at_path(prim_path: str, fabric: bool = False) -> Usd.Prim | None:
 
     Args:
         prim_path: The path of the prim to get.
-        fabric: Whether to get the prim from the fabric stage. Defaults to False.
 
     Returns:
         The USD prim at the specified path. If stage is not found, returns None.
@@ -147,7 +143,7 @@ def get_prim_at_path(prim_path: str, fabric: bool = False) -> Usd.Prim | None:
     """
     logger.warning(msg)
     # get current stage
-    stage = get_current_stage(fabric=fabric)
+    stage = get_current_stage()
     if stage is not None:
         return stage.GetPrimAtPath(prim_path)
     return None
@@ -186,7 +182,7 @@ def get_prim_path(prim: Usd.Prim) -> str:
     return prim.GetPath().pathString if prim.IsValid() else ""
 
 
-def is_prim_path_valid(prim_path: str, fabric: bool = False) -> bool:
+def is_prim_path_valid(prim_path: str) -> bool:
     """Check if a path has a valid USD Prim on the specified stage.
 
     .. deprecated:: 2.3.0
@@ -201,7 +197,6 @@ def is_prim_path_valid(prim_path: str, fabric: bool = False) -> bool:
 
     Args:
         prim_path: path of the prim in the stage
-        fabric: True for fabric stage and False for USD stage. Defaults to False.
 
     Returns:
         True if the path points to a valid prim. False otherwise.
@@ -218,12 +213,12 @@ def is_prim_path_valid(prim_path: str, fabric: bool = False) -> bool:
     """
     logger.warning(msg)
     # get prim at path
-    prim = get_prim_at_path(prim_path, fabric=fabric)
+    prim = get_prim_at_path(prim_path)
     # return validity
     return prim.IsValid() if prim else False
 
 
-def define_prim(prim_path: str, prim_type: str = "Xform", fabric: bool = False) -> Usd.Prim:
+def define_prim(prim_path: str, prim_type: str = "Xform") -> Usd.Prim:
     """Create a USD Prim at the given prim_path of type prim type unless one already exists.
 
     This function creates a prim of the specified type in the specified path. To apply a
@@ -244,7 +239,6 @@ def define_prim(prim_path: str, prim_type: str = "Xform", fabric: bool = False) 
     Args:
         prim_path: path of the prim in the stage
         prim_type: The type of the prim to create. Defaults to "Xform".
-        fabric: True for fabric stage and False for USD stage. Defaults to False.
 
     Returns:
         The created USD prim.
@@ -263,7 +257,7 @@ def define_prim(prim_path: str, prim_type: str = "Xform", fabric: bool = False) 
     """
     logger.warning(msg)
     # get current stage
-    stage = get_current_stage(fabric=fabric)
+    stage = get_current_stage()
     # check if prim path is valid
     if stage.GetPrimAtPath(prim_path).IsValid():
         raise ValueError(f"A prim already exists at prim path: {prim_path}")
@@ -271,7 +265,7 @@ def define_prim(prim_path: str, prim_type: str = "Xform", fabric: bool = False) 
     return stage.DefinePrim(prim_path, prim_type)
 
 
-def get_prim_type_name(prim_path: str | Usd.Prim, fabric: bool = False) -> str:
+def get_prim_type_name(prim_path: str | Usd.Prim) -> str:
     """Get the type name of the USD Prim at the provided path.
 
     .. deprecated:: 2.3.0
@@ -286,7 +280,6 @@ def get_prim_type_name(prim_path: str | Usd.Prim, fabric: bool = False) -> str:
 
     Args:
         prim_path: path of the prim in the stage or the prim itself
-        fabric: True for fabric stage and False for USD stage. Defaults to False.
 
     Returns:
         The type name of the USD Prim at the provided path.
@@ -307,7 +300,7 @@ def get_prim_type_name(prim_path: str | Usd.Prim, fabric: bool = False) -> str:
     logger.warning(msg)
     # check if string
     if isinstance(prim_path, str):
-        stage = get_current_stage(fabric=fabric)
+        stage = get_current_stage()
         prim = stage.GetPrimAtPath(prim_path)
     else:
         prim = prim_path

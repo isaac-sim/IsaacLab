@@ -12,8 +12,8 @@ launch_test_simulation(enable_cameras=True)
 
 import pytest
 import torch
-from isaaclab_isaacsim.physics import IsaacEvents
-from isaaclab_visualizers.kit import KitBackendCfg, KitVisualizer
+from isaaclab_newton.physics import NewtonCfg, XPBDSolverCfg
+from isaaclab_visualizers.newton import NewtonGLBackendCfg, NewtonGLVisualizer
 
 import isaaclab.sim as sim_utils
 from isaaclab.envs import (
@@ -28,14 +28,12 @@ from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.utils import configclass
 
-pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.isaacsim_ci]
+pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.kitless]
 
 
 @configclass
 class EmptyManagerCfg:
     """Empty specifications for the environment."""
-
-    pass
 
 
 def create_manager_based_env(render_interval: int):
@@ -48,7 +46,10 @@ def create_manager_based_env(render_interval: int):
         decimation: int = 4
         episode_length_s: float = 100.0
         sim: SimulationCfg = SimulationCfg(
-            dt=0.005, render_interval=render_interval, visualizer_cfgs=VisualizerCfg(backend=KitBackendCfg())
+            physics=NewtonCfg(solver_cfg=XPBDSolverCfg()),
+            dt=0.005,
+            render_interval=render_interval,
+            visualizer_cfgs=VisualizerCfg(backend=NewtonGLBackendCfg()),
         )
         scene: InteractiveSceneCfg = InteractiveSceneCfg(num_envs=1, env_spacing=1.0)
         actions: EmptyManagerCfg = EmptyManagerCfg()
@@ -67,7 +68,10 @@ def create_manager_based_rl_env(render_interval: int):
         decimation: int = 4
         episode_length_s: float = 100.0
         sim: SimulationCfg = SimulationCfg(
-            dt=0.005, render_interval=render_interval, visualizer_cfgs=VisualizerCfg(backend=KitBackendCfg())
+            physics=NewtonCfg(solver_cfg=XPBDSolverCfg()),
+            dt=0.005,
+            render_interval=render_interval,
+            visualizer_cfgs=VisualizerCfg(backend=NewtonGLBackendCfg()),
         )
         scene: InteractiveSceneCfg = InteractiveSceneCfg(num_envs=1, env_spacing=1.0)
         actions: EmptyManagerCfg = EmptyManagerCfg()
@@ -101,7 +105,10 @@ def create_direct_rl_env(render_interval: int, episode_length_steps: int | None 
         observation_space: int = 0
         episode_length_s: float = _episode_length_s
         sim: SimulationCfg = SimulationCfg(
-            dt=_dt, render_interval=render_interval, visualizer_cfgs=VisualizerCfg(backend=KitBackendCfg())
+            physics=NewtonCfg(solver_cfg=XPBDSolverCfg()),
+            dt=_dt,
+            render_interval=render_interval,
+            visualizer_cfgs=VisualizerCfg(backend=NewtonGLBackendCfg()),
         )
         scene: InteractiveSceneCfg = InteractiveSceneCfg(num_envs=1, env_spacing=1.0)
 
@@ -159,14 +166,13 @@ def render_callback():
 # so render boundaries fall mid-block and a dropped modulo check renders on every sub-step.
 @pytest.mark.parametrize("env_type", ["manager_based_env", "manager_based_rl_env", "direct_rl_env"])
 @pytest.mark.parametrize("render_interval", [10])
-def test_env_rendering_logic(env_type, render_interval, physics_callback, render_callback):
+def test_env_rendering_logic(env_type, render_interval, physics_callback, render_callback, monkeypatch):
     """Test the rendering logic of the different environment workflows, and that disabling rendering
     between steps skips rendering while physics continues."""
     physics_cb, get_physics_stats = physics_callback
     render_cb, get_render_stats = render_callback
 
     env = None
-    physics_handle = None
     original_step = None
     viz = None
 
@@ -190,18 +196,21 @@ def test_env_rendering_logic(env_type, render_interval, physics_callback, render
         # disable the app from shutting down when the environment is closed
         # FIXME: Why is this needed in this test but not in the other tests?
         #   Without it, the test will exit after the environment is closed
-        env.sim._app_control_on_stop_handle = None  # type: ignore
 
         # Reset to initialize visualizers (they're created lazily in reset())
         env.reset()
 
-        # Ensure the default Kit visualizer is active for rendering callbacks.
-        assert isinstance(env.sim.visualizers[0], KitVisualizer)
+        # Ensure the Newton visualizer is active for rendering callbacks.
+        assert isinstance(env.sim.visualizers[0], NewtonGLVisualizer)
 
-        # add physics callback via physics manager (IsaacEvents is PhysX-specific)
-        physics_handle = env.sim.backend_manager.register_callback(
-            physics_cb, IsaacEvents.POST_PHYSICS_STEP, name="physics_step"
-        )
+        # add physics callback around the physics manager step
+        backend_step = env.sim.backend_manager.step
+
+        def counted_physics_step():
+            backend_step()
+            physics_cb(env.cfg.sim.dt)
+
+        monkeypatch.setattr(env.sim.backend_manager, "step", counted_physics_step)
 
         # Wrap visualizer step to track render calls
         viz = env.sim.visualizers[0]
@@ -256,8 +265,6 @@ def test_env_rendering_logic(env_type, render_interval, physics_callback, render
         if viz is not None and original_step is not None:
             viz.step = original_step
         # Deregister physics callback
-        if physics_handle is not None:
-            physics_handle.deregister()
         # Close environment (this also clears SimulationContext)
         if env is not None:
             env.close()
@@ -276,7 +283,9 @@ def create_manager_based_env_no_visualizer(render_interval: int):
         decimation: int = 4
         episode_length_s: float = 100.0
         # empty visualizer_cfgs => offscreen render is the only possible rendering path
-        sim: SimulationCfg = SimulationCfg(dt=0.005, render_interval=render_interval, visualizer_cfgs=[])
+        sim: SimulationCfg = SimulationCfg(
+            physics=NewtonCfg(solver_cfg=XPBDSolverCfg()), dt=0.005, render_interval=render_interval, visualizer_cfgs=[]
+        )
         scene: InteractiveSceneCfg = InteractiveSceneCfg(num_envs=1, env_spacing=1.0)
         actions: EmptyManagerCfg = EmptyManagerCfg()
         observations: EmptyManagerCfg = EmptyManagerCfg()
@@ -284,15 +293,15 @@ def create_manager_based_env_no_visualizer(render_interval: int):
     return ManagerBasedEnv(cfg=EnvCfg())
 
 
-def test_headless_offscreen_render_does_not_pump_kit_every_step():
+def test_headless_offscreen_render_does_not_render_every_step():
     """Regression test for issue #6316.
 
     With headless video recording (offscreen render enabled) but no continuous-rendering
     consumer (GUI, RTX sensors, visualizers, XR), the per-step decimation loop must NOT call
-    :meth:`~isaaclab.sim.SimulationContext.render` (which pumps Kit's ``app.update()``). Frames
+    :meth:`~isaaclab.sim.SimulationContext.render` . Frames
     are produced on demand only when :meth:`render` is explicitly called (e.g. by the
     ``RecordVideo`` wrapper). Before the fix, ``is_rendering`` reported offscreen rendering as
-    continuous rendering, so Kit was pumped on every environment step.
+    continuous rendering, so rendering ran on every environment step.
     """
     env = None
     original_render = None
@@ -302,7 +311,7 @@ def test_headless_offscreen_render_does_not_pump_kit_every_step():
         env = create_manager_based_env_no_visualizer(render_interval=1)
         # simulate ``--video``; leave rtx_sensors False so offscreen is the only render reason
         env.sim.set_setting("/isaaclab/video/enabled", True)
-        env.sim._app_control_on_stop_handle = None  # type: ignore
+        env.sim._has_offscreen_render = True
 
         env.reset()
 
@@ -312,7 +321,7 @@ def test_headless_offscreen_render_does_not_pump_kit_every_step():
         assert not env.sim.is_rendering, "offscreen-only rendering must not report is_rendering=True (issue #6316)"
         assert not env.sim.visualizers, "expected no visualizers for the offscreen-only case"
 
-        # Count calls into sim.render() (each in-loop call would pump Kit).
+        # Count calls into sim.render() .
         render_calls = {"n": 0}
         original_render = env.sim.render
 
@@ -326,7 +335,7 @@ def test_headless_offscreen_render_does_not_pump_kit_every_step():
         for _ in range(10):
             env.step(action=actions)
 
-        # No per-step rendering / Kit pumping while no frame is requested.
+        # No per-step rendering / rendering while no frame is requested.
         assert render_calls["n"] == 0, (
             f"offscreen-only stepping must not call sim.render() (issue #6316), got {render_calls['n']} calls"
         )
@@ -344,7 +353,7 @@ def test_headless_offscreen_render_does_not_pump_kit_every_step():
             SimulationContext.clear_instance()
 
 
-def test_env_render_false_with_resets(physics_callback, render_callback):
+def test_env_render_false_with_resets(physics_callback, render_callback, monkeypatch):
     """Test that render_enabled=False skips post-reset re-renders during short episodes.
 
     Uses a direct RL env with a 3-step episode so that resets occur during the
@@ -354,7 +363,6 @@ def test_env_render_false_with_resets(physics_callback, render_callback):
     render_cb, get_render_stats = render_callback
 
     env = None
-    physics_handle = None
     original_step = None
     viz = None
 
@@ -365,14 +373,17 @@ def test_env_render_false_with_resets(physics_callback, render_callback):
         env = create_direct_rl_env(render_interval=1, episode_length_steps=3)
 
         env.sim.set_setting("/isaaclab/render/rtx_sensors", True)
-        env.sim._app_control_on_stop_handle = None  # type: ignore
 
         env.reset()
-        assert isinstance(env.sim.visualizers[0], KitVisualizer)
+        assert isinstance(env.sim.visualizers[0], NewtonGLVisualizer)
 
-        physics_handle = env.sim.backend_manager.register_callback(
-            physics_cb, IsaacEvents.POST_PHYSICS_STEP, name="physics_step"
-        )
+        backend_step = env.sim.backend_manager.step
+
+        def counted_physics_step():
+            backend_step()
+            physics_cb(env.cfg.sim.dt)
+
+        monkeypatch.setattr(env.sim.backend_manager, "step", counted_physics_step)
 
         viz = env.sim.visualizers[0]
         original_step = viz.step
@@ -395,7 +406,7 @@ def test_env_render_false_with_resets(physics_callback, render_callback):
             _, num_physics_steps = get_physics_stats()
             assert num_physics_steps == (i + 1) * env.cfg.decimation, f"Physics steps mismatch at step {i} with resets"
 
-            # No Kit rendering should occur — including post-reset re-renders
+            # No rendering should occur — including post-reset re-renders
             _, num_render_steps = get_render_stats()
             assert num_render_steps == 0, (
                 f"Expected 0 render steps with render_enabled=False and resets, got {num_render_steps} at step {i}"
@@ -404,8 +415,6 @@ def test_env_render_false_with_resets(physics_callback, render_callback):
     finally:
         if viz is not None and original_step is not None:
             viz.step = original_step
-        if physics_handle is not None:
-            physics_handle.deregister()
         if env is not None:
             env.close()
         else:

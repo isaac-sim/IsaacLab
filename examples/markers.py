@@ -23,12 +23,12 @@ parser = argparse.ArgumentParser(
     description="This script demonstrates different types of markers.",
     conflict_handler="resolve",
 )
-parser.add_argument("--physics", default="ovphysx", choices=["isaacsim_physx", "ovphysx"], help="Physics backend.")
+parser.add_argument("--physics", default="ovphysx", choices=["ovphysx"], help="Physics backend.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
 args_cli = parser.parse_args()
 if args_cli.visualizer is None:
-    args_cli.visualizer = ["newton_gl" if args_cli.physics == "isaacsim_physx" else "newton_rtx"]
+    args_cli.visualizer = ["newton_rtx"]
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
 
@@ -139,7 +139,7 @@ def main():
         # Yaw angle
         yaw = torch.zeros_like(marker_locations[:, 0])
         step_count = 0
-        # Step while a visualizer window is still open (or none exist, e.g. headless); works for kit and newton.
+        # Step while a visualizer window is still open (or none exist, e.g. headless).
         while sim.is_running() and (args_cli.max_steps < 0 or step_count < args_cli.max_steps):
             # rotate the markers around the z-axis for visualization
             marker_orientations = quat_from_angle_axis(yaw, torch.tensor([0.0, 0.0, 1.0]))

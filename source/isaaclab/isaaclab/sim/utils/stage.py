@@ -368,14 +368,11 @@ def clear_stage(predicate: Callable[[Usd.Prim], bool] | None = None) -> None:
     delete_prim([prim.GetPath().pathString for prim in prims])
 
 
-def get_current_stage(fabric: bool = False) -> Usd.Stage:
-    """Get the current open USD or Fabric stage
-
-    Args:
-        fabric: True to get the fabric stage. False to get the USD stage. Defaults to False.
+def get_current_stage() -> Usd.Stage:
+    """Get the current open USD stage.
 
     Returns:
-        The USD or Fabric stage as specified by the input arg fabric.
+        The current USD stage.
 
     Example:
         >>> import isaaclab.sim as sim_utils
@@ -387,10 +384,6 @@ def get_current_stage(fabric: bool = False) -> Usd.Stage:
     """
     # First check thread-local context for an in-memory stage
     stage = getattr(_context, "stage", None)
-    if fabric and stage is not None:
-        import usdrt
-
-        return usdrt.Usd.Stage.Attach(get_current_stage_id())
     return stage
 
 

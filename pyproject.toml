@@ -28,7 +28,6 @@ dependencies = [
     "isaaclab-neural",
     "isaaclab-newton",
     "isaaclab-ov",
-    "isaaclab-isaacsim",
     "isaaclab-ppisp",
     "isaaclab-rl",
     "isaaclab-tasks",
@@ -181,11 +180,6 @@ rerun = [
     "pyarrow==23.0.1",
 ]
 
-isaacsim = [
-    "isaacsim[all,extscache]==6.2.0.0",
-    "PyJWT[crypto]>=2.15.1,<3",
-]
-
 ov = [
     "ovphysx==0.8.1.45833638316",
     "ovrtx==0.7.0.1794596436",
@@ -202,9 +196,7 @@ mimic = [
     "robomimic @ git+https://github.com/ARISE-Initiative/robomimic.git@v0.4.0 ; sys_platform == 'linux'",
 ]
 
-# Capture teleop is shared by Kit and standalone OVXR. Isaac Sim remains a separate extra
-# so environments that already provide Kit can use it without a second copy.
-# Kit users who need the wheel install ``--extra teleop --extra isaacsim``.
+# Capture teleop supports standalone sessions and OVXR.
 teleop = [
     "isaaclab-teleop",
     "isaaclab-mimic",
@@ -403,7 +395,7 @@ markers = [
     "ov: test runs or imports the OV libraries (ovphysx, ovrtx, ovstage)",
 ]
 
-# Add pypi.nvidia.com so that `uv pip install isaaclab[isaacsim]` works without --extra-index-url.
+# NVIDIA packages are resolved from pypi.nvidia.com without a separate --extra-index-url.
 # Pip still needs "--extra-index-url https://pypi.nvidia.com".
 [[tool.uv.index]]
 url = "https://pypi.nvidia.com"
@@ -487,7 +479,6 @@ isaaclab = { path = "source/isaaclab", editable = true }
 "isaaclab-neural" = { path = "source/isaaclab_neural", editable = true }
 "isaaclab-newton" = { path = "source/isaaclab_newton", editable = true }
 "isaaclab-ov" = { path = "source/isaaclab_ov", editable = true }
-"isaaclab-isaacsim" = { path = "source/isaaclab_isaacsim", editable = true }
 "isaaclab-ppisp" = { path = "source/isaaclab_ppisp", editable = true }
 "isaaclab-rl" = { path = "source/isaaclab_rl", editable = true }
 "isaaclab-tasks" = { path = "source/isaaclab_tasks", editable = true }

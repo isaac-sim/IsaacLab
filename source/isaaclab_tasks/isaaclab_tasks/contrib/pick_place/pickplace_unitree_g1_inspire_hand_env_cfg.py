@@ -5,7 +5,7 @@
 import os
 import tempfile
 
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.envs.mdp as base_mdp
 import isaaclab.sim as sim_utils
@@ -103,11 +103,8 @@ def _build_g1_inspire_pickplace_pipeline():
     # -------------------------------------------------------------------------
     # DexHand Retargeters (left and right hands)
     # -------------------------------------------------------------------------
-    # Resolve dex-retargeting YAML config paths from the Unitree inspire retargeter data directory
-    import isaaclab.devices.openxr.retargeters.humanoid.unitree.inspire.g1_dex_retargeting_utils as _dex_utils
-
-    _data_dir = os.path.abspath(os.path.join(os.path.dirname(_dex_utils.__file__), "data"))
-    _config_dir = os.path.join(_data_dir, "configs", "dex-retargeting")
+    # Standalone Capture uses the task-owned dex-retargeting configurations.
+    _config_dir = os.path.join(os.path.dirname(__file__), "data")
     left_yaml_path = os.path.join(_config_dir, "unitree_hand_left_dexpilot.yml")
     right_yaml_path = os.path.join(_config_dir, "unitree_hand_right_dexpilot.yml")
 
@@ -583,7 +580,7 @@ class PickPlaceG1InspireFTPEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.dt = 1 / 120  # 120Hz
         self.sim.render_interval = 2
 
-        self.sim.physics = PhysxCfg(
+        self.sim.physics = OvPhysxCfg(
             gpu_found_lost_pairs_capacity=2**26,
             gpu_found_lost_aggregate_pairs_capacity=2**25,
         )

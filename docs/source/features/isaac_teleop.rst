@@ -361,7 +361,7 @@ for the run command and pipeline.
    * - Task ID
      - Device
      - Operator Interaction
-   * - ``IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0`` with ``physics=isaacsim_physx``
+   * - ``IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0`` with ``physics=ovphysx``
      - SO-101 leader arm
      - **Arm + gripper:** the leader arm's six joint angles (five arm DOF + gripper) are mirrored
        onto the follower via ``JointStateRetargeter`` (``mode="joint"``).
@@ -693,7 +693,7 @@ headset available:
 
 Omit ``--xr``. The sim runs in standalone mode and the teleop state machine starts automatically
 on launch -- no headset connection is needed (see :ref:`isaac-teleop-standalone`). Pass
-``--visualizer kit`` to watch the follower in the local Kit viewport; headless is the default.
+``--visualizer newton_rtx`` to watch the follower in the local Kit viewport; headless is the default.
 
 .. tab-set::
 
@@ -704,8 +704,8 @@ on launch -- no headset connection is needed (see :ref:`isaac-teleop-standalone`
          uv run --extra teleop,isaacsim isaaclab teleop run \
              --task IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0 \
              --num_envs 1 \
-             --visualizer kit \
-             physics=isaacsim_physx
+             --visualizer newton_rtx \
+             physics=ovphysx
 
 **With a headset (Kit XR, deprecated)**
 
@@ -725,8 +725,8 @@ the controller-driven ``IsaacContrib-Stack-Cube-SO101-IK-Abs-v0`` task does (see
          uv run --extra teleop,isaacsim isaaclab teleop run \
              --task IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0 \
              --num_envs 1 \
-             --visualizer kit --xr \
-             physics=isaacsim_physx
+             --visualizer newton_rtx --xr \
+             physics=ovphysx
 
 Start the plugin
 ^^^^^^^^^^^^^^^^
@@ -1112,7 +1112,7 @@ To run fixed-base G1 upper-body teleoperation with its default head-locked PiP:
 
    uv run --extra teleop,isaacsim isaaclab teleop run \
        --task IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs \
-       --xr --device cpu physics=isaacsim_physx
+       --xr --device cpu physics=ovphysx
 
 This task uses motion controllers for the arms and TriHand fingers while the robot root remains
 fixed. The panel follows the headset, but its image comes from the robot's head camera, not the
@@ -1161,7 +1161,7 @@ their existing behavior because ``use_scene_partition`` defaults to ``False``.
 
    uv run --extra teleop,isaacsim isaaclab teleop run \
        --task IsaacContrib-PickPlace-GR1T2-Abs \
-       --xr --device cpu physics=isaacsim_physx
+       --xr --device cpu physics=ovphysx
 
 The reference feeds request render-product-local DLSS Ray Reconstruction and ``quality`` execution
 mode through :class:`~isaaclab_teleop.XrCameraFeedCfg`. The Kit Scene UI presenter authors those two
@@ -1518,7 +1518,7 @@ Optimize XR Performance
    :open:
 
    OVXR opens no local window unless you pass ``--ovxr_desktop_mirror``. With Kit XR, passing
-   ``--visualizer kit`` opens the local Kit viewport, which renders a window on the host
+   ``--visualizer newton_rtx`` opens the local Kit viewport, which renders a window on the host
    in addition to the XR view. On a server or cloud instance -- or whenever you do not need the
    local window -- run headless so only the XR view is rendered, freeing GPU for the headset:
 
@@ -1526,7 +1526,7 @@ Optimize XR Performance
 
       uv run --extra teleop,isaacsim isaaclab teleop run \
           --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
-          --xr physics=isaacsim_physx
+          --xr physics=ovphysx
 
    In headless Kit XR the OpenXR/AR session **starts automatically** -- there is no local viewport to
    click **Start XR**, so Isaac Lab begins streaming as soon as a CloudXR client connects.

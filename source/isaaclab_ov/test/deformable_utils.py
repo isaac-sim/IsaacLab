@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from isaaclab_isaacsim.sim.spawners.materials import (
+from isaaclab_ov.sim.spawners.materials import (
     PhysxDeformableBodyMaterialCfg,
     PhysxSurfaceDeformableBodyMaterialCfg,
 )

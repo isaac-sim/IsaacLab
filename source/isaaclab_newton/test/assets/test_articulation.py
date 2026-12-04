@@ -42,7 +42,6 @@ import numpy as np
 import pytest
 import torch
 import warp as wp
-from isaaclab_isaacsim.sim.schemas import PhysxJointCfg
 from isaaclab_newton.assets import Articulation, RigidObject
 from isaaclab_newton.assets.articulation import articulation as articulation_module
 from isaaclab_newton.assets.articulation import kernels as articulation_kernels
@@ -50,6 +49,7 @@ from isaaclab_newton.assets.articulation.articulation_data import ArticulationDa
 from isaaclab_newton.controllers.ik import NewtonIKPoseObjectiveCfg
 from isaaclab_newton.envs.mdp.actions.newton_ik_actions import NewtonInverseKinematicsAction
 from isaaclab_newton.envs.mdp.actions.newton_ik_actions_cfg import NewtonInverseKinematicsActionCfg
+from isaaclab_ov.sim.schemas import PhysxJointCfg
 from newton import JointTargetMode, JointType, ModelBuilder, ModelFlags, ShapeFlags
 from newton.selection import ArticulationView
 from newton.solvers import SolverMuJoCo
@@ -89,7 +89,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.kitless]
 _GRAVITY = (0.0, 0.0, -9.81)
 
 _USD_LIMIT_PROPS = [sim_utils.UsdPhysicsDriveCfg(max_force=80.0), PhysxJointCfg(max_joint_velocity=5.0)]
-"""Solver clamps authored on the limit islands' joints [N·m, rad/s]."""
+"""Solver clamps authored on the limit islands' joints [NÂ·m, rad/s]."""
 
 _LEG_PUBLIC_JOINT_NAMES = ("LF_KFE", "RH_HAA", "LF_HAA", "RH_KFE", "LF_HFE", "RH_HFE")
 _LEG_PUBLIC_BODY_NAMES = ("base", "RH_THIGH", "LF_SHANK", "RH_HIP", "LF_HIP", "RH_SHANK", "LF_THIGH")
@@ -1492,7 +1492,7 @@ def test_floating_articulation_root_and_wrench_response(scene: _Scene, monkeypat
 def test_branching_fixture_physx_ordering_reorders_newton_to_bfs(scene: _Scene) -> None:
     """Resolve the documented Newton ``joint_ordering="physx"`` sim-to-sim workflow on a branching asset.
 
-    Mirrors :func:`isaaclab_isaacsim.test.assets.test_articulation.test_branching_fixture_resolves_distinct_conventions`
+    Mirrors the original PhysX implementation
     with the backend roles swapped: here the live backend is Newton (depth-first, so its native view is
     the MJWarp order), and the request is ``physx``/``body_ordering="physx"``. Cross-backend discovery must
     resolve the breadth-first PhysX order and reorder the public joint/body axes to it. This is the headline
@@ -1902,7 +1902,7 @@ def test_get_gravity_compensation_forces_matches_jacobian_gravity(scene: _Scene,
     quantity independently from the COM-referenced Jacobian and the per-body masses,
     pinning the sign convention, the DoF ordering (including the 6 floating-base
     entries), and the flat-buffer view gather in one assertion. Non-default joint
-    positions and — for floating-base — a rotated, lifted root pose guard the corner
+    positions and â€” for floating-base â€” a rotated, lifted root pose guard the corner
     fixed upstream in newton#2625 (wrong gravity compensation under non-identity
     root pose).
 
@@ -1921,8 +1921,8 @@ def test_get_gravity_compensation_forces_matches_jacobian_gravity(scene: _Scene,
       model-wide sizing would surface as wrong shapes or non-positive mass-matrix diagonals;
     * that every dynamics accessor reflects a manual joint write without a sim step (the FK
       trigger before ``eval_jacobian``, ``eval_mass_matrix`` and the RNEA pass);
-    * the link-origin Jacobian contract: ``J · q_dot`` must encode the link-origin twist
-      ``v_origin = v_com - omega x (R · body_com_pos_b)``, which the IsaacLab task-space
+    * the link-origin Jacobian contract: ``J Â· q_dot`` must encode the link-origin twist
+      ``v_origin = v_com - omega x (R Â· body_com_pos_b)``, which the IsaacLab task-space
       controllers (IK / OSC / RMPFlow) rely on. Newton's ``eval_jacobian`` natively produces
       COM-referenced rows, so the ground truth reads Newton's per-body twist directly from the
       ArticulationView state. The fixed island's links carry center-of-mass offsets.
@@ -1962,7 +1962,7 @@ def test_get_gravity_compensation_forces_matches_jacobian_gravity(scene: _Scene,
         # The joint-space inertia is symmetric by construction; asymmetry means a wrong-axis gather or a
         # half-populated buffer. OSC inverts ``J M^-1 J^T`` every step, so ``M`` must also be positive-definite.
         asym = (M - M.transpose(-1, -2)).abs().max().item()
-        assert asym < 1e-4, f"|M - M^T|_max = {asym:.3e} — mass matrix is not symmetric"
+        assert asym < 1e-4, f"|M - M^T|_max = {asym:.3e} â€” mass matrix is not symmetric"
         # A tiny jitter tolerates the float32 eigenvalue floor without masking real non-PD bugs.
         eye = torch.eye(M.shape[-1], device=M.device, dtype=M.dtype).expand_as(M)
         torch.linalg.cholesky(M + 1e-6 * eye)
@@ -1984,7 +1984,7 @@ def test_get_gravity_compensation_forces_matches_jacobian_gravity(scene: _Scene,
         if not articulation.is_fixed_base:
             root_pose = scene.default_root_pose_w(articulation)
             root_pose[:, 2] += 1.0
-            # (x, y, z, w) quaternion — 30 deg roll about x.
+            # (x, y, z, w) quaternion â€” 30 deg roll about x.
             root_pose[:, 3:] = torch.tensor([0.2588, 0.0, 0.0, 0.9659], device=device)
             articulation.write_root_pose_to_sim_index(root_pose=root_pose)
             # Guard against a vacuous identity: if root-pose FK invalidation ever
@@ -2024,7 +2024,7 @@ def test_get_gravity_compensation_forces_matches_jacobian_gravity(scene: _Scene,
 
         torch.testing.assert_close(g_meas, g_expected, atol=1e-2, rtol=1e-3)
 
-    # Link-origin Jacobian contract. Reproducible non-trivial q_dot — large enough to drive omega
+    # Link-origin Jacobian contract. Reproducible non-trivial q_dot â€” large enough to drive omega
     # well above the floor where COM offset effects would round into noise. The root is at rest so
     # the actuated-only J slice predicts the whole body twist.
     qdot = torch.randn(num_articulations, articulation.num_joints, device=device) * 0.5
@@ -2045,8 +2045,8 @@ def test_get_gravity_compensation_forces_matches_jacobian_gravity(scene: _Scene,
     v_pred_ang = v_pred[..., 3:6]
 
     # Ground truth from Newton state. ``get_link_velocities`` returns shape
-    # (num_instances, 1, num_bodies, 6) — per-articulation grouping with
-    # one articulation per instance — so we squeeze the inner dim.
+    # (num_instances, 1, num_bodies, 6) â€” per-articulation grouping with
+    # one articulation per instance â€” so we squeeze the inner dim.
     state = scene.sim.backend_manager.backend.state_0
     body_qd_view = wp.to_torch(articulation.root_view.get_link_velocities(state)).squeeze(1)
     body_v_com = body_qd_view[..., :3]
@@ -2195,7 +2195,7 @@ def test_gravity_vec_w_tracks_model_gravity(scene: _Scene) -> None:
         # Recompute the lazily-cached projected_gravity_b without sim.step. Project against the same quat
         # buffer the kernel reads so the expectation holds for any orientation.
         root_pose = scene.default_root_pose_w(articulation)
-        # (x, y, z, w) quaternion — 30 deg roll about x.
+        # (x, y, z, w) quaternion â€” 30 deg roll about x.
         half_angle = torch.tensor(torch.pi / 12.0, device=device)
         root_pose[:, 3:] = torch.stack(
             (half_angle.sin(), torch.zeros_like(half_angle), torch.zeros_like(half_angle), half_angle.cos())
@@ -2354,7 +2354,7 @@ def _run_osc(
         gravity_forces = robot.data.gravity_compensation_forces.torch[:, arm_joint_ids] if gravity else None
         ee_pos_b, ee_quat_b = _compute_ee_pose_root(robot, ee_frame_idx)
         ee_pose_b = torch.cat([ee_pos_b, ee_quat_b], dim=-1)
-        # OSC's damping term ``kd * ee_vel_b`` needs the end-effector velocity ``J · q_dot``; a zero velocity
+        # OSC's damping term ``kd * ee_vel_b`` needs the end-effector velocity ``J Â· q_dot``; a zero velocity
         # leaves the impedance undamped.
         joint_vel = robot.data.joint_vel.torch[:, arm_joint_ids]
         ee_vel_b = torch.bmm(jacobian_b, joint_vel.unsqueeze(-1)).squeeze(-1)
@@ -2384,7 +2384,7 @@ def test_osc_tracking_accuracy(scene: _Scene) -> None:
 
     OSC runs with ``gravity_compensation=False`` and scene gravity disabled so the sentinel isolates the J/M
     bridge; the gravity-compensation path is covered by :func:`test_osc_gravity_compensation_precision`.
-    ``inertial_dynamics_decoupling=True`` exercises ``mass_matrix`` and the COM-referenced J → M_b → J product.
+    ``inertial_dynamics_decoupling=True`` exercises ``mass_matrix`` and the COM-referenced J â†’ M_b â†’ J product.
     """
     robot, ee_frame_idx, _, _ = _osc_chain(scene)
     ee_pos_b, ee_quat_b = _compute_ee_pose_root(robot, ee_frame_idx)
@@ -2394,12 +2394,12 @@ def test_osc_tracking_accuracy(scene: _Scene) -> None:
     pos_mean = sum(pos_history[-100:]) / 100
     rot_mean = sum(rot_history[-100:]) / 100
 
-    # Regression sentinel: assert on tail mean rather than min. With ``current_ee_vel_b = J · q_dot`` providing
+    # Regression sentinel: assert on tail mean rather than min. With ``current_ee_vel_b = J Â· q_dot`` providing
     # OSC's damping term and no joint PD, the impedance settles to machine precision. A wrong J, wrong mass
     # matrix, or DoF mis-ordering pushes the steady-state error well past the 5 mm bound because OSC consumes
     # both ``body_link_jacobian_w`` and ``mass_matrix`` per step.
-    assert pos_mean < 5e-3, f"OSC pos_mean {pos_mean:.5f} > 5 mm — bridge regression?"
-    assert rot_mean < 5e-2, f"OSC rot_mean {rot_mean:.5f} > 0.05 rad — bridge regression?"
+    assert pos_mean < 5e-3, f"OSC pos_mean {pos_mean:.5f} > 5 mm â€” bridge regression?"
+    assert rot_mean < 5e-2, f"OSC rot_mean {rot_mean:.5f} > 0.05 rad â€” bridge regression?"
 
 
 @pytest.mark.isaacsim_ci
@@ -2409,8 +2409,8 @@ def test_osc_gravity_compensation_precision(scene: _Scene) -> None:
     Same OSC pose-hold loop as :func:`test_osc_tracking_accuracy`, but with gravity on and the target pinned
     to the initial EE pose, so any steady-state error is pure gravity sag. Phase 1 runs with
     ``gravity_compensation=False`` and must sag past a floor; phase 2 flips ``osc.cfg.gravity_compensation``
-    — read per :meth:`compute` call, so the flag is the only variable across phases (the gravity tensor is
-    fetched and passed in both) — and must recover the hold to under 0.1 mm.
+    â€” read per :meth:`compute` call, so the flag is the only variable across phases (the gravity tensor is
+    fetched and passed in both) â€” and must recover the hold to under 0.1 mm.
 
     The floor assertion keeps the test discriminating: if the task stiffness is ever raised high enough to
     mask gravity, phase 1 stops clearing the floor and the test fails loudly instead of silently passing on a
@@ -2427,14 +2427,14 @@ def test_osc_gravity_compensation_precision(scene: _Scene) -> None:
     def _stationary_tail_mean(history: list[float], label: str) -> float:
         """Mean of the last 100 samples, asserting the two tail halves agree within 25%.
 
-        The relative check carries a 10 µm absolute floor: at the solver noise floor of the compensated hold,
+        The relative check carries a 10 Âµm absolute floor: at the solver noise floor of the compensated hold,
         tail jitter is far below the 0.1 mm verdict threshold and cannot flip the outcome.
         """
         a = sum(history[-100:-50]) / 50
         b = sum(history[-50:]) / 50
         mean = (a + b) / 2.0
         assert abs(a - b) < 0.25 * max(mean, 1e-5), (
-            f"{label} not stationary: tail halves {a:.6f} vs {b:.6f} — extend the phase"
+            f"{label} not stationary: tail halves {a:.6f} vs {b:.6f} â€” extend the phase"
         )
         return mean
 
@@ -2446,6 +2446,6 @@ def test_osc_gravity_compensation_precision(scene: _Scene) -> None:
     pos_off = _stationary_tail_mean(hist_off, "phase-1 sag")
     pos_on = _stationary_tail_mean(hist_on, "phase-2 hold")
 
-    assert pos_off > 1.2e-2, f"uncompensated sag {pos_off:.5f} < 1.2 cm — setup no longer discriminates gravity"
-    assert pos_on < 1e-4, f"compensated hold {pos_on:.6f} > 0.1 mm — gravity compensation inaccurate"
+    assert pos_off > 1.2e-2, f"uncompensated sag {pos_off:.5f} < 1.2 cm â€” setup no longer discriminates gravity"
+    assert pos_on < 1e-4, f"compensated hold {pos_on:.6f} > 0.1 mm â€” gravity compensation inaccurate"
     assert pos_on < pos_off / 10.0, f"compensation only improved sag {pos_off:.5f} -> {pos_on:.6f} (<10x)"

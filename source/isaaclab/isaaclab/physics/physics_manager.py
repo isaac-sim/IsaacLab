@@ -202,16 +202,9 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
 
     clone_context_type: ClassVar[type[ReplicateContext] | None] = None
 
-    supports_anim_recording: ClassVar[bool] = False
-    """Whether this backend can service ``--anim_recording_enabled`` (OVD Recorder).
-
-    Overridden by backends that implement the recorder (currently PhysX-only).
-    """
-
     @classmethod
     def _prepare_stage_creation(cls) -> None:
         """Perform backend-specific setup required before the USD stage is created."""
-        pass
 
     @classmethod
     def fix_articulation_root(cls, articulation_prim: Any, stage: Any = None) -> Any:
@@ -493,7 +486,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             event: The event that was subscribed to.
             subscription: The subscription object from _subscribe_to_event().
         """
-        pass
 
     def initialize(self, sim_context: SimulationContext) -> None:
         """Attach the manager to its simulation context.
@@ -509,19 +501,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         self._device = sim_context.cfg.device
         self._sim_time = 0.0
 
-        # The OVD Recorder (omni.physx.pvd) only records PhysX simulations. On other backends the
-        # recording would silently never start, so the process would run until manually killed
-        # instead of stopping at `--anim_recording_stop_time` and saving the animation.
-        # ``get_setting`` may be absent on lightweight sim_context test doubles that only
-        # implement the ``cfg``/``device`` surface this method also reads above.
-        get_setting = getattr(sim_context, "get_setting", None)
-        if get_setting and get_setting("/isaaclab/anim_recording/enabled") and not self.supports_anim_recording:
-            raise ValueError(
-                f"'--anim_recording_enabled' was set, but the active physics backend ('{type(self).__name__}') does not"
-                " support the OVD Recorder. Select the PhysX backend, e.g. by appending"
-                " 'physics=isaacsim_physx' to the command line."
-            )
-
     @abstractmethod
     def reset(self, soft: bool = False) -> None:
         """Reset physics simulation.
@@ -529,22 +508,18 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         Args:
             soft: If True, skip full reinitialization.
         """
-        pass
 
     @abstractmethod
     def forward(self) -> None:
         """Update kinematics without stepping physics (for rendering)."""
-        pass
 
     @abstractmethod
     def get_scene_data_backend(self) -> SceneDataBackend:
         """Return the SceneDataBackend for the SceneDataProvider."""
-        pass
 
     @abstractmethod
     def step(self) -> None:
         """Step physics simulation by one timestep (physics only, no rendering)."""
-        pass
 
     def pre_render(self) -> None:
         """Sync deferred physics state to the rendering backend.
@@ -554,14 +529,12 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         Backends that defer transform writes (e.g. Newton's dirty-flag pattern)
         should override this to flush pending updates.
         """
-        pass
 
     def after_visualizers_render(self) -> None:
         """Hook after visualizers have stepped during :meth:`~isaaclab.sim.SimulationContext.render`.
 
-        Use for physics-backend sync (e.g. fabric) if needed. Default is a no-op.
+        Use for physics-backend synchronization if needed. Default is a no-op.
         """
-        pass
 
     def video_capture_backend(self) -> str | None:
         """Return the video capture backend identifier for this physics manager.
@@ -570,7 +543,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         how perspective video frames are captured when no visualizer is active.
 
         Returns:
-            ``"kit"`` for backends that use Kit/Replicator (e.g. :class:`~isaaclab_isaacsim.physics.PhysxManager`),
             ``"newton"`` for backends that use a headless Newton GL viewer
             (e.g. :class:`~isaaclab_newton.physics.NewtonManager`),
             or ``None`` if the backend does not support perspective video capture.
@@ -646,19 +618,15 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
 
     def play(self) -> None:
         """Start or resume physics simulation. Default is no-op."""
-        pass
 
     def pause(self) -> None:
         """Pause physics simulation. Default is no-op."""
-        pass
 
     def stop(self) -> None:
         """Stop physics simulation. Default is no-op."""
-        pass
 
     def wait_for_playing(self) -> None:
         """Block until the timeline is playing. Default is no-op."""
-        pass
 
     def set_decimation(self, decimation: int) -> None:
         """Inform the physics backend how many substeps the environment runs per policy step.
@@ -671,7 +639,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         Args:
             decimation: Number of physics steps per environment step.
         """
-        pass
 
     def handles_decimation(self) -> bool:
         """``True`` when :meth:`step` executes the full decimation loop internally.

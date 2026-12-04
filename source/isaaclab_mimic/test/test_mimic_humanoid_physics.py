@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Humanoid Mimic tasks prepare their selected physics backend on construction; the SDG task keeps Isaac Sim PhysX."""
+"""Humanoid Mimic tasks prepare their selected physics backend on construction."""
 
 from copy import deepcopy
 
@@ -38,10 +38,9 @@ def _construct(monkeypatch, task, cfg, inspect=lambda cfg: None):
         "Isaac-Locomanipulation-G1-Abs-Mimic-v0",
     ],
 )
-@pytest.mark.parametrize("physics", [None, "isaacsim_physx", "ovphysx", "newton_mjwarp"])
+@pytest.mark.parametrize("physics", [None, "ovphysx", "newton_mjwarp"])
 def test_humanoid_mimic_construction_prepares_only_standalone_backends(monkeypatch, task, physics):
     """Mimic tasks offer the teleoperation task's physics selectors and prepare a standalone backend."""
-    from isaaclab_isaacsim.physics import PhysxCfg
     from isaaclab_newton.physics import NewtonCfg
     from isaaclab_ov.physics import OvPhysxCfg
 
@@ -52,7 +51,7 @@ def test_humanoid_mimic_construction_prepares_only_standalone_backends(monkeypat
 
     overrides = [] if physics is None else [f"physics={physics}"]
     cfg = parse_env_cfg(task, device="cpu", num_envs=1, overrides=overrides)
-    expected_type = {None: OvPhysxCfg, "isaacsim_physx": PhysxCfg, "ovphysx": OvPhysxCfg, "newton_mjwarp": NewtonCfg}
+    expected_type = {None: OvPhysxCfg, "ovphysx": OvPhysxCfg, "newton_mjwarp": NewtonCfg}
     assert type(cfg.sim.physics) is expected_type[physics]
     selected_physics = "ovphysx" if physics is None else physics
     prepared = selected_physics if selected_physics in ("ovphysx", "newton_mjwarp") else None
@@ -77,20 +76,3 @@ def test_gr1t2_mimic_environment_constructs_tasks_without_backend_preparation(mo
     cfg = parse_env_cfg(task, device="cpu", num_envs=1)
     assert not hasattr(cfg, "backend_preparation")
     _construct(monkeypatch, task, cfg)
-
-
-def test_humanoid_sdg_task_offers_only_isaac_sim_physx():
-    """The SDG environment does not run the standalone backend preparation, so it keeps Isaac Sim PhysX."""
-    from isaaclab_isaacsim.physics import PhysxCfg
-
-    import isaaclab_mimic.locomanipulation_sdg.envs  # noqa: F401 -- registers the SDG task ID
-
-    import isaaclab_tasks  # noqa: F401
-    from isaaclab_tasks.utils import parse_env_cfg
-
-    task = "Isaac-G1-SteeringWheel-Locomanipulation"
-    cfg = parse_env_cfg(task, device="cpu", num_envs=1)
-    assert type(cfg.sim.physics) is PhysxCfg
-    for selector in ("physics=ovphysx", "physics=newton_mjwarp"):
-        with pytest.raises(ValueError, match="did not match a selectable preset"):
-            parse_env_cfg(task, device="cpu", num_envs=1, overrides=[selector])

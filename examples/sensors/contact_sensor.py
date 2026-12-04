@@ -19,7 +19,7 @@ parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this m
 parser.add_argument(
     "--physics",
     default="newton_mjwarp",
-    choices=["isaacsim_physx", "newton_mjwarp"],
+    choices=["ovphysx", "newton_mjwarp"],
     help="Physics backend.",
 )
 add_launcher_args(parser)

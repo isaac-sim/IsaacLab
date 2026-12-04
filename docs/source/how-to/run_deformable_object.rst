@@ -24,7 +24,7 @@ collision mesh details, see the `PhysX documentation`_.
 
    .. code-block:: bash
 
-      uv run --extra isaacsim --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py --visualizer kit
+      uv run --extra ovphysx --extra ovrtx --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py --visualizer newton_rtx
 
    To install the optional dependencies explicitly:
 
@@ -179,7 +179,7 @@ Now that we have gone through the code, let's run the script and see the result:
 
       .. code-block:: bash
 
-         uv run --extra isaacsim --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py --visualizer kit
+         uv run --extra ovphysx --extra ovrtx --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py --visualizer newton_rtx
 
 To run the same tutorial with the experimental Newton deformable backend:
 
@@ -189,7 +189,7 @@ To run the same tutorial with the experimental Newton deformable backend:
 
       .. code-block:: bash
 
-         uv run --extra isaacsim --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py --backend newton_vbd --visualizer kit
+         uv run --extra ovphysx --extra ovrtx --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py --backend newton_vbd --visualizer newton_rtx
 
 
 This should open a stage with a ground plane, lights, and several cubes. Two of the four cubes must be dropping

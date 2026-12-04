@@ -163,13 +163,6 @@ class CoffeeRendering:
         self._visualizers = [
             visualizer for visualizer in env.sim.visualizers if isinstance(visualizer, CoffeeGLVisualizer)
         ]
-        if any(visualizer.cfg.backend.visualizer_type == "kit" for visualizer in env.sim.visualizers):
-            # Defer the optional runtime implementation until Kit has launched.
-            from .kit_rendering import CoffeeKitVisualizer
-
-            self._visualizers.extend(
-                visualizer for visualizer in env.sim.visualizers if isinstance(visualizer, CoffeeKitVisualizer)
-            )
         solvers = [
             solver
             for solver in implicit_mpm_solvers(self._backend_manager.backend.solver)
@@ -178,7 +171,7 @@ class CoffeeRendering:
         if len(solvers) != 1 or solvers[0].grains is None:
             raise ValueError("CoffeeRendering requires one SolverCoffeeMPM with grains_per_particle > 0.")
         if not self._visualizers:
-            raise ValueError("CoffeeRendering requires a coffee GL, RTX or Kit visualizer.")
+            raise ValueError("CoffeeRendering requires a coffee GL or RTX visualizer.")
         self._solver = solvers[0]
         self._dissolution = self._solver.dissolution
         device = self._model.device

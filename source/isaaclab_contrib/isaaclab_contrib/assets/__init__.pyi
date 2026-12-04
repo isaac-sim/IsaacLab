@@ -3,10 +3,4 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-__all__ = [
-    "Multirotor",
-    "MultirotorCfg",
-    "MultirotorData",
-]
-
-from .multirotor import Multirotor, MultirotorCfg, MultirotorData
+__all__ = []
