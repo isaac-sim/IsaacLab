@@ -44,8 +44,6 @@ checkpoint's joint or body ordering differs from the target backend, use the
 :ref:`articulation ordering guide <joint-and-body-ordering>`.
 
 
-.. _physics-backends-physx:
-
 The Isaac Sim backend has been removed; see :ref:`kit-removal-migration`.
 
 .. _physics-backends-newton:

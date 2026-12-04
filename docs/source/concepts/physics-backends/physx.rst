@@ -3,6 +3,7 @@
 ..
 .. SPDX-License-Identifier: BSD-3-Clause
 
+.. _physics-backends-physx:
 .. _physx-backend:
 .. _physx-native-access:
 
@@ -16,5 +17,5 @@ Check the task's ``--help`` output for supported presets.
 
 USD PhysX authoring schemas and material configurations remain available under
 ``isaaclab_ov.sim.schemas`` and ``isaaclab_ov.sim.spawners.materials``.
-The ``isaaclab_isaacsim`` package and ``ovphysx`` selector no longer exist.
+The ``isaaclab_isaacsim`` package and ``isaacsim_physx`` selector no longer exist.
 See :ref:`kit-removal-migration` for other removed features and replacements.

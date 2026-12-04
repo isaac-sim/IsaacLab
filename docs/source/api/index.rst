@@ -45,6 +45,7 @@ The following modules are available in the ``isaaclab`` extension:
    lab/isaaclab.sim.views
    lab/isaaclab.sim.utils
    lab/isaaclab.sim.usd_export
+   lab_ov/isaaclab_ov.sim.schemas
 
 
 isaaclab_rl extension

@@ -426,7 +426,7 @@ not need these details for the examples above.
 
        These tables summarize common fields. For the full field lists and defaults, see
        :doc:`/source/api/lab/isaaclab.sim.schemas`,
-       :doc:`/source/api/lab_isaacsim/isaaclab_ov.sim.schemas`, and
+       :doc:`/source/api/lab_ov/isaaclab_ov.sim.schemas`, and
        :doc:`/source/api/lab_newton/isaaclab_newton.sim.schemas`, which are generated
        from the configuration classes.
 
@@ -727,5 +727,5 @@ Where to go next
 * :doc:`actuators` — understand how actuators resolve joint drive properties.
 * :ref:`schemas-cfg-refactor` — migrate older schema configurations to 3.0.
 * :doc:`/source/api/lab/isaaclab.sim.schemas` — shared configurations and writers.
-* :doc:`/source/api/lab_isaacsim/isaaclab_ov.sim.schemas` — PhysX configurations.
+* :doc:`/source/api/lab_ov/isaaclab_ov.sim.schemas` — PhysX configurations.
 * :doc:`/source/api/lab_newton/isaaclab_newton.sim.schemas` — Newton and MuJoCo configurations.

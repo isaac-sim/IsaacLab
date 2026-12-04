@@ -63,8 +63,7 @@ class NewtonWarpRendererCfg(RendererCfg):
 
     - ``"none"``: leave background depth at ``0.0``.
     - ``"zero"``: leave background depth at ``0.0`` (identical to ``"none"`` for this backend).
-    - ``"max"``: replace background depth with the far clip [m], mirroring
-      :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.depth_clipping_behavior`.
+    - ``"max"``: replace background depth with the far clip [m].
     """
 
     create_default_light: bool = True
@@ -74,8 +73,8 @@ class NewtonWarpRendererCfg(RendererCfg):
     """A string or list specifying a semantic filter predicate for :attr:`semantic_segmentation` and
     :attr:`instance_segmentation`. Defaults to ``"*:*"`` (all semantic types and labels).
 
-    Mirrors :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.semantic_filter`. If a string, it is a
-    disjunctive-normal-form predicate over ``(semantic_type, labels)`` clauses separated by ``;``. Each
+    If a string, it is a disjunctive-normal-form predicate over ``(semantic_type, labels)`` clauses
+    separated by ``;``. Each
     clause is ``type:labels`` where ``labels`` supports ``&`` (and), ``|`` / ``,`` (or), ``!`` (not), and
     ``*`` (any); ``type`` may be ``*``. For example ``"class:* ; * : shelf"`` keeps every prim with a
     ``class`` label or any prim carrying the label ``shelf``. If a list, each entry is a bare semantic

@@ -99,9 +99,8 @@ class CameraCfg(SensorBaseCfg):
     - ``"none``: No clipping is applied. Values will be returned as ``inf``.
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.depth_clipping_behavior`
-        on :attr:`renderer_cfg` instead.
+        Set :attr:`~isaaclab_newton.renderers.NewtonWarpRendererCfg.depth_clipping_behavior`
+        on :attr:`renderer_cfg` for Newton. OVRTX does not expose this option.
     """
 
     render_on_demand: bool = False
@@ -159,9 +158,8 @@ class CameraCfg(SensorBaseCfg):
     .. _Replicator Semantics Schema Editor: https://docs.omniverse.nvidia.com/extensions/latest/ext_replicator/semantics_schema_editor.html#semantics-filtering
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.semantic_filter` on
-        :attr:`renderer_cfg` instead.
+        Set :attr:`~isaaclab_newton.renderers.NewtonWarpRendererCfg.semantic_filter` on
+        :attr:`renderer_cfg` for Newton. OVRTX does not expose this option.
     """
 
     colorize_semantic_segmentation: bool = True

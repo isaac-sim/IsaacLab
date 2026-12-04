@@ -97,7 +97,7 @@ def test_camera_isp_is_resolved_during_construction(caplog, monkeypatch):
                 cfg, prim_path="/World/DiscoveredPlainCamera", tensor_processors=[], isp_cfg=CameraISPMode.AUTO_CAMERA,
             ))  # fmt: skip
         rebuilt = instantiate(spawned.cfg)
-        # Isaac RTX applies the camera's exposure, so there the deprecated path neutralizes it. The renderer
+        # OVRTX applies the camera's exposure, so there the deprecated path neutralizes it. The renderer
         # itself is not needed to author the camera.
         with monkeypatch.context() as patched, pytest.warns(FutureWarning, match="isp_cfg is deprecated"):
             patched.setattr(
@@ -105,7 +105,7 @@ def test_camera_isp_is_resolved_during_construction(caplog, monkeypatch):
             )
             rtx = instantiate(replace(
                 cfg, prim_path="/World/RtxCamera", spawn=_SPAWN, tensor_processors=[],
-                isp_cfg=PpispCfg(inputs={"exposureOffset": 2.0}), renderer_cfg=RendererCfg(renderer_type="isaac_rtx"),
+                isp_cfg=PpispCfg(inputs={"exposureOffset": 2.0}), renderer_cfg=RendererCfg(renderer_type="ovrtx"),
             ))  # fmt: skip
         # isp_cfg next to a PpispProcessorCfg would run PPISP twice, so camera construction rejects it.
         with pytest.warns(FutureWarning, match="isp_cfg is deprecated"), pytest.raises(ValueError, match="twice"):
@@ -262,6 +262,8 @@ def test_newton_hdr_background_preserves_unlit_geometry(background, device):
 )
 def test_camera_cfg_forwards_deprecated_fields_to_renderer_cfg(field_name, deprecated_value):
     """Deprecated CameraCfg field is forwarded to renderer_cfg with a warning."""
+    from isaaclab_newton.renderers import NewtonWarpRendererCfg
+
     kwargs = {
         "height": 64,
         "width": 64,
@@ -270,6 +272,8 @@ def test_camera_cfg_forwards_deprecated_fields_to_renderer_cfg(field_name, depre
         "data_types": ["rgb"],
         field_name: deprecated_value,
     }
+    if field_name in {"semantic_filter", "depth_clipping_behavior"}:
+        kwargs["renderer_cfg"] = NewtonWarpRendererCfg()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         cfg = CameraCfg(**kwargs)

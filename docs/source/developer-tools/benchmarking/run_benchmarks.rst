@@ -471,14 +471,12 @@ and sensor preset explicitly:
        --warmup_steps 50 \
        --num_steps 1000 \
        --seed 42 \
-       --enable_cameras \
        --benchmark_formatter schema,summary \
        --output_path ./benchmark_results/rendered \
        physics=ovphysx renderer=ovrtx presets=rgb
 
-Selecting ``summary`` enables the available Kit physics, rendering,
-application, and GPU frame-time recorders. Some recorders may be unavailable in
-a particular installation or backend combination. The camera task, 1024
+Selecting ``summary`` writes the collected benchmark measurements as a summary.
+The camera task, 1024
 environments, RTX renderer, and RGB preset make this a different workload from
 the headless ``Isaac-Cartpole-Direct`` walkthrough. Do not compare their FPS as
 a backend-only delta.
