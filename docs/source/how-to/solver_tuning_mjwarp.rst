@@ -145,24 +145,21 @@ Optimize only after validation
 
 After the task is stable over its full distribution, measure the cost of each
 change and retain only work that improves the recorded outcome. Reduce excess
-capacity, line-search work, collision refresh, substeps, and state
-synchronization frequency one at a time.
+capacity, line-search work, collision refresh, and substeps one at a time.
 
 ``ccd_iterations`` is a GJK/EPA collision-convergence cap, not a PhysX-style
 continuous-collision-detection switch. Increase it only for a warning or a
-reproducible complex-geometry collision failure. Keep
-``update_data_interval=1`` until resets, Newton-side state writes, contact
-reporting, and sensors are verified; a larger interval reduces synchronization
-work but can expose stale data. ``save_to_mjcf``, ``use_mujoco_cpu``, and
+reproducible complex-geometry collision failure. ``save_to_mjcf``, ``use_mujoco_cpu``, and
 ``disable_contacts`` are diagnostic tools, not production tuning targets.
 
-``update_data_interval`` counts solver substeps, with
-``decimation * num_substeps`` solver steps per control step. ``0`` disables
-periodic imports. With MuJoCo Warp, state writes through Isaac Lab's asset APIs
-still synchronize flagged worlds at the next ``forward()`` or physics-step
-boundary, including environment resets. The native MuJoCo CPU backend only
-synchronizes template world 0 when that world is flagged. Raw Newton state writes
-must also flag the manager's reset masks through ``sim.backend_manager.invalidate_fk()``.
+Newton synchronizes state into MuJoCo on every solver step; ``update_data_interval``
+has been removed from ``MJWarpSolverCfg``. The ignored ``ls_parallel`` option has
+also been removed; use ``ls_iterations`` to tune iterative line search. World separation
+is inferred from the model. The native MuJoCo CPU backend requires a single-world model.
+State writes through Isaac Lab's asset APIs flag affected worlds for forward kinematics
+and clear their solver history at the next ``forward()`` or physics-step boundary.
+Raw Newton state writes must also flag the manager's reset masks through
+``sim.backend_manager.invalidate_fk()``.
 
 The diagnose-first order is: validate the model and fixed reproduction; choose
 timestep and substeps; size capacities; validate convergence; tune contact

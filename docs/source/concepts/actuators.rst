@@ -112,8 +112,9 @@ The delay is sampled uniformly from ``[min_delay, max_delay]`` at reset.
 for linkages whose effective lever arm changes through their range of motion.
 
 **ActuatorNetMLP / ActuatorNetLSTM.** Learned torque models that use joint-position error and
-velocity history and clip output with the DC-motor envelope. ``network_file`` is a TorchScript
-checkpoint. See the :mod:`isaaclab.actuators` API reference for configuration details.
+velocity history and clip output with the DC-motor envelope. ``network_file`` is an ONNX model, or a
+TorchScript checkpoint exported to ONNX when the actuator loads; the network runs with Warp-NN, so it must use
+operators that Warp-NN supports. See the :mod:`isaaclab.actuators` API reference for configuration details.
 
 **BamActuatorCfg.** A parameter-identified model of a small voltage-controlled servo, described in
 :ref:`actuators-bam`. Unlike the PD models it takes no stiffness or damping: its position loop is
