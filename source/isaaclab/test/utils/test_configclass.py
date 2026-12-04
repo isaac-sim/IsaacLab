@@ -328,13 +328,6 @@ class ClassFunctionImplementedDemoCfg:
 
     a: int = 5
 
-    def instance_method(self):
-        print("Value of a: ", self.a)
-
-    @classmethod
-    def class_method(cls, value: int) -> ClassFunctionImplementedDemoCfg:
-        return cls(a=value)
-
     @property
     def a_proxy(self) -> int:
         return self.a
@@ -344,15 +337,20 @@ class ClassFunctionImplementedDemoCfg:
         self.a = value
 
     @property
-    def a_doubled(self) -> int:
-        return 2 * self.a
+    def unread_at_construction(self) -> int:
+        raise AssertionError("construction must not read properties")
+
+    def instance_method(self):
+        print("Value of a: ", self.a)
+
+    @classmethod
+    def class_method(cls, value: int) -> ClassFunctionImplementedDemoCfg:
+        return cls(a=value)
 
 
 @configclass
 class ClassFunctionImplementedChildDemoCfg(ClassFunctionImplementedDemoCfg):
     """Dummy configuration class inheriting the read-only property of its parent."""
-
-    b: int = 3
 
 
 """
@@ -877,10 +875,8 @@ def test_class_function_impl_config():
     cfg.a_proxy = 10
     assert cfg.a == 10
     assert cfg.a_proxy == 10
-    # a subclass inherits the read-only property
-    assert ClassFunctionImplementedChildDemoCfg(a=4).a_doubled == 8
+    assert ClassFunctionImplementedChildDemoCfg(a=4).a == 4
 
-    # an instance method can mutate a field
     function_cfg = FunctionImplementedDemoCfg()
     assert function_cfg.a == 5
     function_cfg.set_a(10)

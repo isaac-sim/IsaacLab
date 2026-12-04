@@ -517,7 +517,7 @@ def _custom_post_init(obj):
     """
     borrowed = {name for name, field in obj.__dataclass_fields__.items() if field.metadata.get("copy") is False}
     for key in dir(obj):
-        # skip dunder members, borrowed fields, and properties (inherited ones included) without evaluating them
+        # check properties on the class so getters never run and inherited read-only ones are not assigned
         if key.startswith("__") or key in borrowed or isinstance(getattr(type(obj), key, None), property):
             continue
         # duplicate data members that are mutable
