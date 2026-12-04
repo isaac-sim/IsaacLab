@@ -503,9 +503,8 @@ training, pass a ``global_step_<N>`` directory via ``--checkpoint``.
 For playback, ``--checkpoint latest`` and ``--checkpoint best`` search training runs
 under ``logs/rlinf/`` relative to the launch directory. A run must have a compatible
 ``run.json`` with library ``rlinf``, the same ``--config_name`` and training task,
-and at least one saved ``full_weights.pt``. Run training and let it save a checkpoint
-before using these selectors. A completed training run with no saved checkpoint is
-insufficient; the resolver does not require a completion marker once a checkpoint exists.
+and at least one saved ``full_weights.pt``. The resolver does not require a training
+completion marker.
 Playback uses the recipe's training task for matching, even when its evaluation task
 has an ``-Eval`` suffix. An explicit ``--task`` must match the manifest's task.
 

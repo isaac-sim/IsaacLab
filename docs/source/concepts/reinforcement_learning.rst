@@ -497,9 +497,11 @@ instructions to robot actions. RLinf uses reinforcement learning to adapt a
 pretrained VLA model to a task, improving its behavior using task rewards
 rather than demonstrations alone.
 
-First complete the GR00T dependency installation in :ref:`rlinf-post-training`.
-Then provide an RLinf experiment configuration and the base model to post-train;
-``--no-sync`` preserves the manually pinned GR00T packages:
+First complete the dependency installation in :ref:`rlinf-post-training`, including
+``uv sync --inexact --extra rlinf --extra video --extra ov`` and the subsequent
+GR00T version-pinning steps for your model. Then provide an RLinf experiment
+configuration and the base model to post-train. The launch command uses the
+installed dependencies; ``--no-sync`` preserves the manually pinned GR00T packages:
 
 .. code-block:: bash
 
