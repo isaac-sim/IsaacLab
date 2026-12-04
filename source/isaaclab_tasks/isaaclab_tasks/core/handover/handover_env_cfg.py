@@ -145,7 +145,6 @@ class PhysicsCfg(PresetCfg):
             nconmax=70,
             impratio=10.0,
             cone="elliptic",
-            update_data_interval=4,
             ccd_iterations=50,  # bumped from default 35 for multi-finger contact geometry
         ),
         # 4 substeps (vs reorient's 2): sustained ball-palm contact drives a small fraction of

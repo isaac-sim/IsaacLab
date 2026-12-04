@@ -60,7 +60,7 @@ COPY source/ source/
 
 # Install the locked dependency graph and its resolver overrides. The curated all extra
 # excludes Isaac Sim; importers adds the standalone importers; optix adds the OptiX backend of
-# ``renderer=newton_optix`` on x86-64 (nothing on arm64). UV_PYTHON pins the
+# ``renderer=newton_optix`` on x86-64 and arm64 (NVIDIA driver R590 or newer). UV_PYTHON pins the
 # environment to the runtime stage's Python ABI.
 # ``--frozen`` is load-bearing: without it uv re-resolves whenever it judges the lock stale, which
 # would silently defeat the point of installing from it. ``--inexact`` keeps the seeded pip, which
