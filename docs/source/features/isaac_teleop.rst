@@ -59,6 +59,12 @@ Prepare the workstation and connect a headset with :ref:`cloudxr-teleoperation`,
 :ref:`ovxr-teleoperation` to run, record, and replay XR sessions. Kit XR (``--xr`` with Isaac Sim)
 is deprecated; see :ref:`ovxr-teleoperation-migrate-from-kit`.
 
+Teleoperation in an ordinary RL task
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+To add desktop or XR input to an ordinary RL task through ``isaaclab play``, see
+:ref:`teleop-rl-env`.
+
 
 .. _isaac-teleop-supported-devices:
 

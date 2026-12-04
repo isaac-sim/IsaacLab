@@ -542,6 +542,12 @@ How-to Guides
 
       .. container:: guide-entry
 
+         :doc:`Adding teleoperation to an RL environment </source/how-to/teleop_rl_env>`
+
+         Declare an input source on an ordinary RL task and combine it with policy playback.
+
+      .. container:: guide-entry
+
          :doc:`Teleoperating a robot arm with a keyboard </source/how-to/keyboard_teleoperation>`
 
          Stack cubes with a Franka arm from the keyboard, SpaceMouse, or gamepad, then record demonstrations; no headset needed.
