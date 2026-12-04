@@ -117,7 +117,7 @@ def test_empty_buffer_access(circular_buffer):
         _ = circular_buffer.buffer
 
 
-def test_invalid_inputs():
+def test_invalid_inputs() -> None:
     """Test that data and keys not matching the buffer layout are rejected."""
     # two slots shift by slot copies, which would broadcast a narrower frame
     circular_buffer = CircularBuffer(max_len=2, batch_size=3, device="cpu")

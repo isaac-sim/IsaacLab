@@ -59,7 +59,7 @@ def test_index_fill(device, dim, dtype, value, indices):
 
 
 @pytest.mark.parametrize(("indices", "error"), [([True], ValueError), ([1.9], TypeError)])
-def test_index_fill_rejects_invalid_indices(indices, error):
+def test_index_fill_rejects_invalid_indices(indices: list, error: type[Exception]) -> None:
     """A short mask would broadcast and float indices would truncate."""
     data = torch.zeros(3, 2)
     with pytest.raises(error):
@@ -67,7 +67,7 @@ def test_index_fill_rejects_invalid_indices(indices, error):
     assert not data.any()
 
 
-def test_convert_to_torch_sequence_dtype():
+def test_convert_to_torch_sequence_dtype() -> None:
     """Sequences convert without a float32 round trip and keep the narrowing cast."""
     assert convert_to_torch([1, 2]).dtype == torch.get_default_dtype()
     assert convert_to_torch([16777217], dtype=torch.long).tolist() == [16777217]

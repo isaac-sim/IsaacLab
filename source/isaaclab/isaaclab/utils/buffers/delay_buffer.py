@@ -130,8 +130,7 @@ class DelayBuffer:
 
               * If an integer is provided, the same delay is set for the provided batch indices.
               * If a tensor is provided, the delay is set for each batch index separately. The shape of the tensor
-                must be one-dimensional with one entry per selected batch. Use an integer to set the same lag
-                for every selected batch.
+                must be one-dimensional with one entry per selected batch.
 
             batch_ids: Batch indices or a boolean mask. Default is None, which sets the time lag
                 for all batch indices.

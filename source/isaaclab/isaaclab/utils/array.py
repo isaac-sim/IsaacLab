@@ -127,7 +127,7 @@ def convert_to_torch(
             array = array.view(wp.int32)
         tensor = wp.to_torch(array)
     else:
-        # numpy infers a lossless dtype, so the cast below is the only rounding
+        # numpy infers int64 or float64 instead of rounding through torch.Tensor's default float32
         tensor = torch.from_numpy(np.asarray(array))
         dtype = torch.get_default_dtype() if dtype is None else dtype
     # Convert tensor to the right device

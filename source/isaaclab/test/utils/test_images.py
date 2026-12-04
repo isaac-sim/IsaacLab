@@ -230,7 +230,7 @@ class TestNormalizeDepth:
         ("name", "scale"),
         [("max_depth", 0.0), ("max_depth", float("nan")), ("tanh_scale", -1.0), ("tanh_scale", math.inf)],
     )
-    def test_rejects_invalid_rescaling(self, device, name, scale):
+    def test_rejects_invalid_rescaling(self, device: str, name: str, scale: float) -> None:
         from isaaclab.utils.images import normalize_depth
 
         with pytest.raises(ValueError, match=name):

@@ -147,7 +147,7 @@ def test_additive_bias_mask_reset():
     torch.testing.assert_close(output, torch.tensor([[1.0, 1.0], [0.0, 0.0], [1.0, 1.0]]))
 
 
-def test_component_bias_reset_before_first_observation():
+def test_component_bias_reset_before_first_observation() -> None:
     """A reset before the first observation must accept component-valued bias parameters."""
     cfg = noise.NoiseModelWithAdditiveBiasCfg(
         noise_cfg=noise.ConstantNoiseCfg(bias=0.0),

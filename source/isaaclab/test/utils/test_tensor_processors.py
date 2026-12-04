@@ -254,7 +254,7 @@ def test_digital_filter_invalid_coefficients(A: list[float] | None, B: list[floa
         validate(tensor_processors.DigitalFilterCfg(A=A, B=B))
 
 
-def test_unbounded_clip():
+def test_unbounded_clip() -> None:
     """Clipping without bounds returns an unchanged copy."""
     data = torch.tensor([1.0, -2.0, 3.0])
     result = tensor_processors.clip(data, (None, None))
