@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import tempfile
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -276,6 +277,25 @@ def test_configure_logging_with_file():
             # above from leaving the file open and masking the real failure with a PermissionError.
             configure_logging(logging_level="DEBUG", save_logs_to_file=False)
         assert file_handler.stream is None
+
+
+@pytest.mark.kitless
+def test_configure_logging_preserves_existing_file(monkeypatch, tmp_path):
+    """Reconfiguring with the same timestamp must not discard previously logged records."""
+    fixed_time = datetime(2026, 1, 1, 12, 0, 0)
+    monkeypatch.setattr(logger_module, "datetime", SimpleNamespace(now=lambda: fixed_time))
+
+    try:
+        logger = configure_logging(logging_level="INFO", log_dir=str(tmp_path))
+        logger.info("before reconfigure")
+        logger = configure_logging(logging_level="DEBUG", log_dir=str(tmp_path))
+        logger.debug("after reconfigure")
+    finally:
+        configure_logging(save_logs_to_file=False)
+
+    log = (tmp_path / "isaaclab_2026-01-01_12-00-00.log").read_text(encoding="utf-8")
+    assert "before reconfigure" in log
+    assert "after reconfigure" in log
 
 
 def test_configure_logging_levels():
