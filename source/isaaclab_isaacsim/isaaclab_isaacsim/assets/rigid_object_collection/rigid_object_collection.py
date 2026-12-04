@@ -1424,33 +1424,26 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         self._root_view = None
 
     def _on_prim_deletion(self, event) -> None:
-        """Invalidates and deletes the callbacks when a prim is deleted.
+        """Invalidates and deletes the callbacks when the prim is deleted.
 
         Args:
-            event: A legacy prim-path string, a deletion payload dictionary, or a deletion event
-                whose payload contains the deleted prim path.
+            event: The prim deletion event containing the prim path in its payload.
 
         .. note::
-            This function is called when a prim is deleted.
+            This function is called when the prim is deleted.
         """
-        if isinstance(event, str):
-            prim_path = event
-        else:
-            payload = getattr(event, "payload", event) if not isinstance(event, dict) else event
-            prim_path = payload.get("prim_path", "") if isinstance(payload, dict) else ""
-        if prim_path == "/":
-            matches_collection = True
-        else:
-            matches_collection = any(
-                sim_utils.matches_path_expr_prefix(obj.prim_path, prim_path)
-                for obj in self.cfg.rigid_objects.values()
-            )
-        if not matches_collection:
+        payload = getattr(event, "payload", event) if not isinstance(event, dict) else event
+        prim_path = payload.get("prim_path", "") if isinstance(payload, dict) else ""
+        if not prim_path:
             return
-        try:
-            self._invalidate_initialize_callback(event)
-        finally:
-            self._clear_callbacks()
+        matches_collection = prim_path == "/" or any(
+            sim_utils.matches_path_expr_prefix(obj.prim_path, prim_path) for obj in self.cfg.rigid_objects.values()
+        )
+        if matches_collection:
+            try:
+                self._invalidate_initialize_callback(event)
+            finally:
+                self._clear_callbacks()
 
     """
     Deprecated properties and methods.
