@@ -593,8 +593,10 @@ def modify_articulation_root_properties(
                 for prop in newton_properties:
                     if not prop.FlattenTo(parent_prim):
                         raise RuntimeError(f"Failed to move '{prop.GetPath()}' to '{parent_prim.GetPath()}'.")
-                    # a block also hides opinions from referenced layers, which the edit target cannot remove
-                    prop.Block()
+                    articulation_prim.RemoveProperty(prop.GetName())
+                    # an opinion from a referenced layer survives the removal and can only be blocked
+                    if prop.IsAuthored():
+                        prop.Block()
                 if not articulation_prim.RemoveAppliedSchema(newton_root_schema):
                     raise RuntimeError(f"Failed to remove '{newton_root_schema}' from '{articulation_prim.GetPath()}'.")
 

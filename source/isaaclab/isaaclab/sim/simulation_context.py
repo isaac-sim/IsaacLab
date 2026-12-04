@@ -508,8 +508,8 @@ class SimulationContext:
         """Set camera view on all visualizers that support it.
 
         Args:
-            eye: Camera eye position [m] as a three-element sequence.
-            target: Camera target position [m] as a three-element sequence.
+            eye: Camera eye position in the world frame [m], as a three-element sequence.
+            target: Camera target position in the world frame [m], as a three-element sequence.
         """
         eye, target = tuple(eye), tuple(target)
         self._pending_camera_view = (eye, target)

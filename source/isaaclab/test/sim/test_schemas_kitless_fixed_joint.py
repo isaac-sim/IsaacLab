@@ -20,6 +20,8 @@ from pxr import Gf, Usd, UsdGeom, UsdPhysics
 from isaaclab.sim.schemas.schemas import create_world_fixed_joint
 from isaaclab.sim.utils.queries import find_global_fixed_joint_prim
 
+pytestmark = pytest.mark.kitless
+
 
 def _make_root_prim(stage: Usd.Stage, path: str, translation: tuple[float, float, float]) -> Usd.Prim:
     """Create an xform articulation-root prim with a rigid body and a world translation."""

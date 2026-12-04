@@ -2,7 +2,7 @@
   endpoint targets the asset's non-rigid Xform, so ``fix_root_link=True`` no longer adds a second world joint.
 * Fixed ``fix_root_link=True`` raising ``RuntimeError`` in :func:`~isaaclab.sim.schemas.modify_articulation_root_properties`
   when the root link's ``NewtonArticulationRootAPI`` properties come from a referenced layer. The former root's
-  properties are now blocked instead of removed, which also hides referenced opinions.
+  properties are removed, and blocked when a referenced layer still provides them.
 * Fixed :func:`~isaaclab.sim.utils.resolve_matching_prims_from_source` traversing the whole stage without a clone
   plan. A concrete path is looked up directly, and an expression walks only its source instance.
 * Relaxed :meth:`~isaaclab.sim.SimulationContext.set_camera_view` type hints to accept any float sequence.

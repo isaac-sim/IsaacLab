@@ -28,4 +28,6 @@ def test_converted_asset_make_uninstanceable(tmp_path):
     with use_stage(stage):
         spawn_from_usd_file("/World/Robot", asset_path, MjcfFileCfg(asset_path="unused", make_uninstanceable=True))
 
-    assert not stage.GetPrimAtPath("/World/Robot/body/geom").IsInstanceProxy()
+    geom = stage.GetPrimAtPath("/World/Robot/body/geom")
+    assert geom.IsValid()
+    assert not geom.IsInstanceProxy()

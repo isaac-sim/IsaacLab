@@ -450,16 +450,11 @@ def resolve_matching_prims_from_source(
         else:
             instance_seg = next((i for i, seg in enumerate(segments) if not seg.isidentifier()), None)
         if instance_seg is None:
-            # a concrete path names its prim; do not scan the stage for it
-            first = get_current_stage().GetPrimAtPath(path_expr)
-            first = first if first.IsValid() else None
-        else:
-            first = find_first_matching_prim(path_expr)
-        if first is None:
+            # a concrete path names its single prim, mapped to itself; do not scan the stage for it
+            prim = get_current_stage().GetPrimAtPath(path_expr)
+            results = [(prim, prim.GetPath().pathString)] if prim.IsValid() else []
+        elif (first := find_first_matching_prim(path_expr)) is None:
             results = []
-        elif instance_seg is None:
-            # Fully concrete path: a single instance, mapped to itself.
-            results = [(first, first.GetPath().pathString)]
         else:
             instance_expr = "/" + "/".join(segments[: instance_seg + 1])
             match_segments = first.GetPath().pathString.strip("/").split("/")
@@ -515,8 +510,8 @@ def find_global_fixed_joint_prim(
 
     Fixed joints on the prim itself or below it are recognized as world attachments using
     :func:`_is_world_fixed_joint`, including joints whose world endpoint targets a non-rigid Xform.
-    For compatibility with assets using generic joint schemas, descendant joints with an empty body target
-    are also returned. If no such joint prim exists, this function returns None.
+    For compatibility with assets using generic joint schemas, joints at or below the prim with an empty body
+    target are also returned. If no such joint prim exists, this function returns None.
 
     Args:
         prim_path: The prim path to search for the fixed joint prim.
