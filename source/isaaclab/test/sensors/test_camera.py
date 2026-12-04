@@ -6,10 +6,16 @@
 # ignore private usage of variables warning
 # pyright: reportPrivateUsage=none
 
-from isaaclab.test.utils import launch_test_simulation
+from types import SimpleNamespace
+
+from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.renderers import OVRTXRendererCfg
+
+from isaaclab.sim import SimulationCfg
+from isaaclab.test.utils import launch_test_simulation, resolve_test_sim_device
 from isaaclab.utils import replace
 
-launch_test_simulation(enable_cameras=True)
+launch_test_simulation(SimpleNamespace(sim=SimulationCfg(physics=OvPhysxCfg()), renderer=OVRTXRendererCfg()))
 
 import copy
 import random
@@ -23,10 +29,12 @@ import warp as wp
 from pxr import Gf, Usd, UsdGeom
 
 import isaaclab.sim as sim_utils
+from isaaclab import cloner
+from isaaclab.assets import AssetBaseCfg
 from isaaclab.sensors.camera import Camera, CameraCfg
 from isaaclab.test.utils import DeviceScope, test_devices
 
-pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.isaacsim_ci]
+pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.kitless, pytest.mark.ov]
 
 # sample camera poses
 POSITION = (2.5, 2.5, 2.5)
@@ -70,8 +78,7 @@ def setup() -> tuple[sim_utils.SimulationContext, CameraCfg, float]:
     sim_utils.create_new_stage()
     # Simulation time-step
     dt = 0.01
-    # Load kit helper
-    sim_cfg = sim_utils.SimulationCfg(dt=dt)
+    sim_cfg = sim_utils.SimulationCfg(dt=dt, device=resolve_test_sim_device(), physics=OvPhysxCfg())
     sim = sim_utils.SimulationContext(sim_cfg)
     # populate scene
     _populate_scene()
@@ -98,12 +105,8 @@ def test_camera_init(setup_sim_camera):
     """Test camera initialization."""
     # Create camera configuration
     sim, camera_cfg, dt = setup_sim_camera
-    sim.set_setting("/physics/fabricUpdateTransformations", False)
     # Create camera
     camera = Camera(camera_cfg)
-    # Check simulation parameter is set correctly
-    assert sim.get_setting("/isaaclab/render/rtx_sensors")
-    assert sim.get_setting("/physics/fabricUpdateTransformations")
     # Play sim
     sim.reset()
     # Check if camera is initialized
@@ -332,113 +335,6 @@ def test_intrinsic_matrix(setup_sim_camera):
     torch.testing.assert_close(width(), before)
 
 
-def test_depth_clipping(setup_sim_camera):
-    """Test depth clipping.
-
-    .. note::
-
-        This test is the same for all camera models to enforce the same clipping behavior.
-    """
-    # get camera cfgs
-    sim, _, dt = setup_sim_camera
-    camera_cfg_zero = CameraCfg(
-        prim_path="/World/CameraZero",
-        offset=CameraCfg.OffsetCfg(pos=(2.5, 2.5, 6.0), rot=(0.362, 0.873, -0.302, -0.125), convention="ros"),
-        spawn=sim_utils.PinholeCameraCfg().from_intrinsic_matrix(
-            focal_length=38.0,
-            intrinsic_matrix=[380.08, 0.0, 467.79, 0.0, 380.08, 262.05, 0.0, 0.0, 1.0],
-            height=540,
-            width=960,
-            clipping_range=(0.1, 10),
-        ),
-        height=540,
-        width=960,
-        data_types=["distance_to_image_plane", "distance_to_camera"],
-        depth_clipping_behavior="zero",
-    )
-    camera_zero = Camera(camera_cfg_zero)
-
-    camera_cfg_none = copy.deepcopy(camera_cfg_zero)
-    camera_cfg_none.prim_path = "/World/CameraNone"
-    camera_cfg_none.renderer_cfg.depth_clipping_behavior = "none"
-    camera_none = Camera(camera_cfg_none)
-
-    camera_cfg_max = copy.deepcopy(camera_cfg_zero)
-    camera_cfg_max.prim_path = "/World/CameraMax"
-    camera_cfg_max.renderer_cfg.depth_clipping_behavior = "max"
-    camera_max = Camera(camera_cfg_max)
-
-    # Play sim
-    sim.reset()
-
-    camera_zero.update(dt)
-    camera_none.update(dt)
-    camera_max.update(dt)
-
-    # none clipping should contain inf values
-    assert torch.isinf(camera_none.data.output["distance_to_camera"]).any()
-    assert torch.isinf(camera_none.data.output["distance_to_image_plane"]).any()
-    assert (
-        camera_none.data.output["distance_to_camera"][~torch.isinf(camera_none.data.output["distance_to_camera"])].min()
-        >= camera_cfg_zero.spawn.clipping_range[0]
-    )
-    assert (
-        camera_none.data.output["distance_to_camera"][~torch.isinf(camera_none.data.output["distance_to_camera"])].max()
-        <= camera_cfg_zero.spawn.clipping_range[1]
-    )
-    assert (
-        camera_none.data.output["distance_to_image_plane"][
-            ~torch.isinf(camera_none.data.output["distance_to_image_plane"])
-        ].min()
-        >= camera_cfg_zero.spawn.clipping_range[0]
-    )
-    assert (
-        camera_none.data.output["distance_to_image_plane"][
-            ~torch.isinf(camera_none.data.output["distance_to_image_plane"])
-        ].max()
-        <= camera_cfg_zero.spawn.clipping_range[1]
-    )
-
-    # zero clipping should result in zero values
-    assert torch.all(
-        camera_zero.data.output["distance_to_camera"][torch.isinf(camera_none.data.output["distance_to_camera"])] == 0.0
-    )
-    assert torch.all(
-        camera_zero.data.output["distance_to_image_plane"][
-            torch.isinf(camera_none.data.output["distance_to_image_plane"])
-        ]
-        == 0.0
-    )
-    assert (
-        camera_zero.data.output["distance_to_camera"][camera_zero.data.output["distance_to_camera"] != 0.0].min()
-        >= camera_cfg_zero.spawn.clipping_range[0]
-    )
-    assert camera_zero.data.output["distance_to_camera"].max() <= camera_cfg_zero.spawn.clipping_range[1]
-    assert (
-        camera_zero.data.output["distance_to_image_plane"][
-            camera_zero.data.output["distance_to_image_plane"] != 0.0
-        ].min()
-        >= camera_cfg_zero.spawn.clipping_range[0]
-    )
-    assert camera_zero.data.output["distance_to_image_plane"].max() <= camera_cfg_zero.spawn.clipping_range[1]
-
-    # max clipping should result in max values
-    assert torch.all(
-        camera_max.data.output["distance_to_camera"][torch.isinf(camera_none.data.output["distance_to_camera"])]
-        == camera_cfg_zero.spawn.clipping_range[1]
-    )
-    assert torch.all(
-        camera_max.data.output["distance_to_image_plane"][
-            torch.isinf(camera_none.data.output["distance_to_image_plane"])
-        ]
-        == camera_cfg_zero.spawn.clipping_range[1]
-    )
-    assert camera_max.data.output["distance_to_camera"].min() >= camera_cfg_zero.spawn.clipping_range[0]
-    assert camera_max.data.output["distance_to_camera"].max() <= camera_cfg_zero.spawn.clipping_range[1]
-    assert camera_max.data.output["distance_to_image_plane"].min() >= camera_cfg_zero.spawn.clipping_range[0]
-    assert camera_max.data.output["distance_to_image_plane"].max() <= camera_cfg_zero.spawn.clipping_range[1]
-
-
 def test_camera_resolution_albedo_only(setup_sim_camera):
     """Test albedo-only cameras produce albedo content with the correct shape and dtype."""
     # Add all types
@@ -503,7 +399,7 @@ def setup_with_device(device) -> tuple[sim_utils.SimulationContext, CameraCfg, f
     )
     sim_utils.create_new_stage()
     dt = 0.01
-    sim_cfg = sim_utils.SimulationCfg(dt=dt, device=device)
+    sim_cfg = sim_utils.SimulationCfg(dt=dt, device=device, physics=OvPhysxCfg())
     sim = sim_utils.SimulationContext(sim_cfg)
     _populate_scene()
     return sim, camera_cfg, dt
@@ -517,7 +413,7 @@ def setup_camera_device(device):
     teardown(sim)
 
 
-@pytest.mark.parametrize("device", ["cuda:0", "cpu"])
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU_AND_DEFAULT_CUDA))
 def test_camera_multi_regex_init(setup_camera_device, device, monkeypatch):
     """Test multi-camera initialization with regex prim paths and content validation."""
     sim, camera_cfg, dt = setup_camera_device
@@ -587,7 +483,7 @@ def test_camera_multi_regex_init(setup_camera_device, device, monkeypatch):
     del camera
 
 
-@pytest.mark.parametrize("device", ["cuda:0", "cpu"])
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU_AND_DEFAULT_CUDA))
 def test_camera_all_annotators(setup_camera_device, device):
     """Test all supported annotators produce correct shapes, dtypes, content, and info.
 
@@ -605,7 +501,6 @@ def test_camera_all_annotators(setup_camera_device, device):
         "motion_vectors",
         "semantic_segmentation",
         "instance_segmentation",
-        "instance_id_segmentation_fast",
     ]
 
     num_cameras = 9
@@ -638,7 +533,6 @@ def test_camera_all_annotators(setup_camera_device, device):
                 "albedo",
                 "semantic_segmentation",
                 "instance_segmentation",
-                "instance_id_segmentation_fast",
             ]:
                 assert im_data.shape == (num_cameras, camera_cfg.height, camera_cfg.width, 4)
                 for i in range(num_cameras):
@@ -664,10 +558,8 @@ def test_camera_all_annotators(setup_camera_device, device):
     assert output["motion_vectors"].dtype == wp.float32
     assert output["semantic_segmentation"].dtype == wp.uint8
     assert output["instance_segmentation"].dtype == wp.uint8
-    assert output["instance_id_segmentation_fast"].dtype == wp.uint8
     assert isinstance(info["semantic_segmentation"], dict)
     assert isinstance(info["instance_segmentation"], dict)
-    assert isinstance(info["instance_id_segmentation_fast"], dict)
 
     del camera
 
@@ -681,11 +573,10 @@ def test_camera_segmentation_non_colorize(setup_camera_device, device):
         sim_utils.create_prim(f"/World/Origin_{i}", "Xform")
 
     camera_cfg = copy.deepcopy(camera_cfg)
-    camera_cfg.data_types = ["semantic_segmentation", "instance_segmentation", "instance_id_segmentation_fast"]
+    camera_cfg.data_types = ["semantic_segmentation", "instance_segmentation"]
     camera_cfg.prim_path = "/World/Origin_[^/]*/CameraSensor"
     camera_cfg.renderer_cfg.colorize_semantic_segmentation = False
     camera_cfg.renderer_cfg.colorize_instance_segmentation = False
-    camera_cfg.renderer_cfg.colorize_instance_id_segmentation = False
     camera = Camera(camera_cfg)
 
     sim.reset()
@@ -822,75 +713,6 @@ def test_camera_raises_on_instance_segmentation_fast(setup_sim_camera):
         Camera(camera_cfg)
 
 
-@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))
-@pytest.mark.isaacsim_ci
-def test_camera_pose_update_reflected_in_render(setup_camera_device, device):
-    """Camera pose changes via FrameView should be visible in rendered depth.
-
-    Runs on CPU only: the CUDA pose-write path is covered on every backend by
-    ``test_camera_pose_write_across_backends.py``; this covers the CPU Fabric write from ``set_world_poses_from_view``.
-
-    Moves the camera close then far, renders depth, and verifies that the mean
-    valid depth from the far position is significantly larger (>1.5×) than the
-    close position.  This validates that Fabric-side pose writes (via
-    PrepareForReuse) and USD writes are correctly propagated to the RTX
-    renderer.
-    """
-    sim, _unused_cam_cfg, dt = setup_camera_device
-
-    cam_cfg = CameraCfg(
-        prim_path="/World/PoseTestCam",
-        height=128,
-        width=256,
-        update_period=0,
-        update_latest_camera_pose=True,
-        data_types=["distance_to_camera"],
-        spawn=sim_utils.PinholeCameraCfg(
-            focal_length=24.0,
-            focus_distance=400.0,
-            horizontal_aperture=20.955,
-            clipping_range=(0.1, 1.0e5),
-        ),
-    )
-    camera = Camera(cam_cfg)
-    try:
-        sim.reset()
-
-        target = np.asarray([[0.0, 0.0, 0.0]], dtype=np.float32)
-        max_range = cam_cfg.spawn.clipping_range[1]
-
-        # -- close position --
-        eyes_close = np.asarray([[2.0, 2.0, 2.0]], dtype=np.float32)
-        camera.set_world_poses_from_view(eyes_close, target)
-        sim.step()
-        camera.update(dt)
-        depth_close = camera.data.output["distance_to_camera"].clone()
-
-        # -- far position --
-        eyes_far = np.asarray([[8.0, 8.0, 8.0]], dtype=np.float32)
-        camera.set_world_poses_from_view(eyes_far, target)
-        sim.step()
-        camera.update(dt)
-        depth_far = camera.data.output["distance_to_camera"].clone()
-
-        # -- validate --
-        valid_close = depth_close[depth_close < max_range]
-        valid_far = depth_far[depth_far < max_range]
-
-        assert valid_close.numel() > 0, "No valid close-range depth pixels"
-        assert valid_far.numel() > 0, "No valid far-range depth pixels"
-
-        mean_close = valid_close.mean().item()
-        mean_far = valid_far.mean().item()
-
-        assert mean_far > mean_close * 1.5, (
-            f"Far depth ({mean_far:.2f}) should be > 1.5× close depth ({mean_close:.2f}). "
-            "Camera pose change may not be reaching the renderer."
-        )
-    finally:
-        del camera
-
-
 def test_camera_invalidate_before_initialize(setup_sim_camera):
     """Invalidation on a camera that never initialized does not raise."""
     _, camera_cfg, _ = setup_sim_camera
@@ -937,3 +759,14 @@ def _populate_scene():
         sim_utils.apply_rigid_body_properties(prim_path, [sim_utils.UsdPhysicsRigidBodyCfg()], create_if_missing=True)
         sim_utils.apply_mass_properties(prim_path, [sim_utils.MassCfg(mass=5.0)], create_if_missing=True)
         sim_utils.apply_collision_properties(prim_path, [sim_utils.UsdPhysicsCollisionCfg()], create_if_missing=True)
+
+    # These directly authored bodies share one scene. Declare them before native scene loading.
+    sim = sim_utils.SimulationContext.instance()
+    sim.get_or_create_backend(OVRTXRendererCfg())
+    plan = cloner.clone_plan_from_env_0(
+        cloner.CloneCfg(),
+        [AssetBaseCfg(prim_path=path) for path in ("/World/Objects", "/World/defaultGroundPlane", "/World/Light")],
+        num_envs=1,
+        env_spacing=0.0,
+    )
+    cloner.replicate(plan)

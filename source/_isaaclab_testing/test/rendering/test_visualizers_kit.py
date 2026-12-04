@@ -177,7 +177,14 @@ def test_visualizer_images_and_motion(scene, mode, physics, request, caplog, cap
             return visualizer.render_tiled_rgb_array().copy()
 
         states = np.load(Path(__file__).parent / "golden_images/visualizers/scene_states.npz")
-        captures = ((kit, "kit"),) if mode == "all_envs" else ((kit, "kit"), (gl, "newton_gl"))
+        # Kit tiled references used the removed Isaac RTX camera renderer. Keep the Newton
+        # tiled references and Kit viewport coverage until the visualizer is retired.
+        if mode == "tiled":
+            captures = ((gl, "newton_gl"),)
+        elif mode == "all_envs":
+            captures = ((kit, "kit"),)
+        else:
+            captures = ((kit, "kit"), (gl, "newton_gl"))
         for visualizer, name in captures:
             if visualizer is gl:
                 gl._select_camera(int(mode == "tiled"))
@@ -223,16 +230,13 @@ def test_visualizer_images_and_motion(scene, mode, physics, request, caplog, cap
             image_mode = "viewport" if mode == "all_envs" else mode
             max_diff_pct, min_ssim = {
                 ("cartpole", "kit", "viewport"): (7.0, 0.87),
-                ("cartpole", "kit", "tiled"): (3.0, 0.96),
                 ("cartpole", "newton_gl", "viewport"): (0.5, 0.99),
                 ("cartpole", "newton_gl", "tiled"): (0.5, 0.99),
                 ("cartpole_all_envs", "kit", "viewport"): (1.0, 0.985),
                 ("anymal_d", "kit", "viewport"): (4.5, 0.96),
-                ("anymal_d", "kit", "tiled"): (12.0, 0.91),
                 ("anymal_d", "newton_gl", "viewport"): (0.5, 0.99),
                 ("anymal_d", "newton_gl", "tiled"): (1.0, 0.98),
                 ("shadow_hand", "kit", "viewport"): (2.0, 0.95),
-                ("shadow_hand", "kit", "tiled"): (7.0, 0.935),
                 ("shadow_hand", "newton_gl", "viewport"): (2.0, 0.97),
                 ("shadow_hand", "newton_gl", "tiled"): (2.0, 0.97),
             }[image_scene, name, image_mode]
