@@ -227,16 +227,16 @@ class BaseRenderer(ABC):
             dt = 0.0
 
     @abstractmethod
-    def read_output(self, render_data: str, camera_data: CameraData) -> None:
-        """Read rendered outputs from the renderer into the camera data container.
+    def read_output(self, render_data: str, sensor_data: Any) -> None:
+        """Read rendered outputs from the renderer into the sensor's data container.
 
-        Asynchronous renderers may return the previous capture with its matching metadata in
-        ``camera_data.info``. Publishing one camera must not change another camera's observations.
+        Asynchronous renderers may return a camera's previous capture with its matching metadata in
+        ``sensor_data.info``. Publishing one sensor must not change another sensor's observations.
 
         Args:
-            render_data: The capture data path from :meth:`create_render_data`.
-            camera_data: The :class:`~isaaclab.sensors.camera.camera_data.CameraData`
-                instance to populate.
+            render_data: The capture data path of the sensor, such as a camera's from :meth:`create_render_data`.
+            sensor_data: The data container to populate, such as a camera's
+                :class:`~isaaclab.sensors.camera.camera_data.CameraData`.
         """
         pass
 

@@ -780,8 +780,8 @@ class Camera(SensorBase):
             return
         self._prepare_camera(env_mask)
 
-        self._sim.render_context.render_into_camera(
-            self._renderer, self._render_data, self._data, self._sim.get_physics_step_count()
+        self._sim.render_context.capture(
+            [(self._renderer, self._render_data, self._data)], self._sim.get_physics_step_count()
         )
         self._apply_tensor_processors(env_mask)
 

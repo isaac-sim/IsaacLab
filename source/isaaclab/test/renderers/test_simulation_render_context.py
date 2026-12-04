@@ -219,9 +219,7 @@ def test_render_context_passes_elapsed_time_per_shared_engine(physics_dt, steps,
     for renderer in (first, second, independent):
         registry.append((RendererCfg(), renderer))
     for step in steps:
-        context.render_into_cameras(
-            [(renderer, object(), CameraData()) for renderer in (first, second, independent)], step
-        )
+        context.capture([(renderer, object(), CameraData()) for renderer in (first, second, independent)], step)
     assert first.intervals == pytest.approx(intervals, rel=1e-12, abs=1e-20)
     # Residuals must be exactly zero: a nonzero interval would trigger another lidar scan.
     assert second.intervals == [0.0] * len(steps)
@@ -236,14 +234,14 @@ def test_render_context_passes_zero_while_the_engine_is_ahead():
 
 
 @pytest.mark.parametrize("profile", [False, True])
-def test_render_into_camera_call_order_and_profile_output(sim, capsys, profile):
+def test_capture_call_order_and_profile_output(sim, capsys, profile):
     """Profiling preserves call order and collects timings without printing."""
     renderer = sim.get_or_create_backend(RendererCfg(class_type=_renderer))
     data, camera = object(), CameraData()
 
     with profile_renderers(sim.render_context, active=profile) as timings:
-        sim.render_context.render_into_camera(renderer, data, camera, physics_step_count=1)
-        sim.render_context.render_into_camera(renderer, data, camera, physics_step_count=1)
+        sim.render_context.capture([(renderer, data, camera)], physics_step_count=1)
+        sim.render_context.capture([(renderer, data, camera)], physics_step_count=1)
 
     assert renderer.mock_calls == [
         call.update_transforms(),
@@ -271,16 +269,16 @@ def test_default_render_batch_preserves_single_camera_render_contract():
     assert renderer.render.call_args_list == [call(render_data[0], 0.1), call(render_data[1], 0.0)]
 
 
-def test_render_into_cameras_groups_renderers_and_reads_each_output(sim):
+def test_capture_groups_renderers_and_reads_each_output(sim):
     first = sim.get_or_create_backend(RendererCfg(class_type=_renderer))
     second = sim.get_or_create_backend(RendererCfg(class_type=_renderer, renderer_type="second"))
     data = [object() for _ in range(3)]
     cameras = [CameraData() for _ in data]
 
-    sim.render_context.render_into_cameras([], physics_step_count=1)
+    sim.render_context.capture([], physics_step_count=1)
     first.render_batch.assert_not_called()
     second.render_batch.assert_not_called()
-    sim.render_context.render_into_cameras(
+    sim.render_context.capture(
         [(first, data[0], cameras[0]), (second, data[1], cameras[1]), (first, data[2], cameras[2])],
         physics_step_count=1,
     )
@@ -293,6 +291,13 @@ def test_render_into_cameras_groups_renderers_and_reads_each_output(sim):
         renderer.render.assert_not_called()
         renderer.update_transforms.assert_called_once_with()
         renderer.update_geometries.assert_called_once_with()
+
+    # The camera-named methods still capture, and warn that they are deprecated.
+    with pytest.deprecated_call():
+        sim.render_context.render_into_cameras([(second, data[1], cameras[1])], physics_step_count=1)
+    with pytest.deprecated_call():
+        sim.render_context.render_into_camera(second, data[1], cameras[1], physics_step_count=1)
+    assert second.render_batch.call_args_list == [call([data[1]], dt=0.0)] * 3
 
 
 def test_legacy_render_profile_scope_warns_and_preserves_import():
@@ -566,7 +571,6 @@ def test_eager_scene_captures_another_rendered_sensor_with_the_cameras(camera_ba
             pass
 
     scan = ScanSensor("scan")
-    scan._sim = renderer._sim
     scan._render_data = SimpleNamespace(name="scan", pose=None)
     scan._data = SimpleNamespace(info={})
     cameras = [_CpuCamera(renderer, "wide"), _CpuCamera(renderer, "tele")]

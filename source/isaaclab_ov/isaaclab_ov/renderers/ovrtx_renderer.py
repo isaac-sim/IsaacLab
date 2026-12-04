@@ -1243,7 +1243,7 @@ class OVRTXRenderer(BaseRenderer):
     def read_output(
         self,
         render_data: str,
-        camera_data: CameraData | LidarData | None = None,
+        sensor_data: CameraData | LidarData | None = None,
     ) -> None:
         """Publish the pixels of the render products of this sensor, and copy matching metadata when requested.
 
@@ -1251,9 +1251,9 @@ class OVRTXRenderer(BaseRenderer):
         """
         lidar = next((data for data in self._lidars if data.render_product_path == render_data), None)
         if lidar is not None:
-            wp.copy(camera_data.points.warp, lidar.scan.points.warp)
-            wp.copy(camera_data.intensity.warp, lidar.scan.intensity.warp)
-            wp.copy(camera_data.valid.warp, lidar.scan.valid.warp)
+            wp.copy(sensor_data.points.warp, lidar.scan.points.warp)
+            wp.copy(sensor_data.intensity.warp, lidar.scan.intensity.warp)
+            wp.copy(sensor_data.valid.warp, lidar.scan.valid.warp)
             return
         data = get_camera_capture_data(self._camera_render_data, render_data)
         if self.cfg.async_rendering and not self._use_ovstage and data.ready is None:
@@ -1274,11 +1274,11 @@ class OVRTXRenderer(BaseRenderer):
                 # Retain the native operation, but do not publish this priming image twice.
                 data.pending = (operation, None)
             data.ready = None
-        if camera_data is not None:
-            assert camera_data.info is not None, "CameraData.info should be created in CameraData.allocate"
-            for output_name in camera_data.info:
+        if sensor_data is not None:
+            assert sensor_data.info is not None, "CameraData.info should be created in CameraData.allocate"
+            for output_name in sensor_data.info:
                 info = data.renderer_info.get(output_name)
-                camera_data.info[output_name] = {**(info or {}), "capture": capture} if capture else info
+                sensor_data.info[output_name] = {**(info or {}), "capture": capture} if capture else info
 
     @contextlib.contextmanager
     def _map_render_var_to_dlpack(self, render_var: RenderVarOutput) -> Iterator[wp.array]:

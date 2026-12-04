@@ -432,13 +432,14 @@ registered render products together and publishes the requested cameras' observa
 With eager sensor updates (``scene.cfg.lazy_sensor_update=False``), ``scene.update()`` advances
 sensor clocks in scene order and collects batch-capable sensors. After the loop, the camera
 batch implementation prepares the remaining due captures for submission.
-:meth:`~isaaclab.renderers.RenderContext.render_into_cameras` groups these requests by renderer
+:meth:`~isaaclab.renderers.RenderContext.capture` groups these requests by renderer
 instance, renders each group, and reads its outputs. The context does not retain a pending-camera
 queue. Each camera retains its own update period and reset state.
 
-An OVRTX lidar joins the camera batch with its render product path. Every camera writes its pose
-before the context steps the renderer, so one step renders that renderer's cameras and scans the lidars.
-The sensors do not step the renderer themselves.
+Rendered sensors of any type share this batch through
+:meth:`~isaaclab.renderers.RenderContext.capture_sensors`. An OVRTX lidar joins it with its render
+product path. Every camera writes its pose before the context steps the renderer, so one step renders
+that renderer's cameras and scans the lidars. The sensors do not step the renderer themselves.
 
 With lazy sensor updates, reading a camera's ``data`` refreshes only that camera's sensor buffers
 and capture timestamps. It does not refresh peer camera sensors sharing the renderer.

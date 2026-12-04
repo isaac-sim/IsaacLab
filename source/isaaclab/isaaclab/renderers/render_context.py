@@ -11,7 +11,7 @@ import logging
 import math
 import warnings
 from collections.abc import Callable, Sequence
-from typing import Any
+from typing import Any, Protocol
 
 import torch
 import warp as wp
@@ -56,6 +56,23 @@ _MATERIAL_WRITES = {
     (2,): wp.vec2f,
     (3,): wp.vec3f,
 }
+
+
+class RenderedSensor(Protocol):
+    """A sensor whose output a renderer captures, such as a camera or a lidar.
+
+    :meth:`RenderContext.capture_sensors` captures these sensors together, whatever their type.
+    """
+
+    def _prepare_capture(self) -> tuple[BaseRenderer, str, Any] | None:
+        """Write the sensor's pose and return its request for :meth:`RenderContext.capture`.
+
+        Returns:
+            The renderer, the capture data path, and the output sensor data. None when no environment is due.
+        """
+
+    def _finish_capture(self) -> None:
+        """Process the output that the capture published."""
 
 
 class RenderContext:
@@ -344,22 +361,8 @@ class RenderContext:
         # can advance the engine past it. Submit neither the rounding residual nor a negative interval.
         return 0.0 if dt <= math.ulp(self.time) else dt
 
-    def render_into_camera(
-        self,
-        renderer: BaseRenderer,
-        render_data: str,
-        camera_data: CameraData,
-        physics_step_count: int,
-    ) -> None:
-        """Sync scene state and capture one camera through :meth:`render_into_cameras`."""
-        self.render_into_cameras([(renderer, render_data, camera_data)], physics_step_count)
-
-    def render_into_cameras(
-        self,
-        requests: Sequence[tuple[BaseRenderer, str, Any]],
-        physics_step_count: int,
-    ) -> None:
-        """Render prepared sensors in batches grouped by renderer instance.
+    def capture(self, requests: Sequence[tuple[BaseRenderer, str, Any]], physics_step_count: int) -> None:
+        """Capture prepared sensors in batches grouped by renderer instance.
 
         Sensors capture through this method instead of stepping a renderer themselves. It publishes the
         scene state, submits each renderer's requests with the simulated time its engine has not rendered
@@ -377,23 +380,21 @@ class RenderContext:
 
         self.update_scene_state(physics_step_count)
 
-        groups: dict[int, tuple[BaseRenderer, list[tuple[str, CameraData]]]] = {}
-        for renderer, render_data, camera_data in requests:
-            groups.setdefault(id(renderer), (renderer, []))[1].append((render_data, camera_data))
+        groups: dict[int, tuple[BaseRenderer, list[tuple[str, Any]]]] = {}
+        for renderer, render_data, sensor_data in requests:
+            groups.setdefault(id(renderer), (renderer, []))[1].append((render_data, sensor_data))
 
-        for renderer, cameras in groups.values():
-            renderer.render_batch([render_data for render_data, _ in cameras], dt=self.get_render_dt(renderer))
-            for render_data, camera_data in cameras:
-                renderer.read_output(render_data, camera_data)
+        for renderer, sensors in groups.values():
+            renderer.render_batch([render_data for render_data, _ in sensors], dt=self.get_render_dt(renderer))
+            for render_data, sensor_data in sensors:
+                renderer.read_output(render_data, sensor_data)
 
     @staticmethod
-    def capture_sensors(sensors: Sequence[Any]) -> None:
-        """Capture the due rendered sensors of any type together through their shared context.
+    def capture_sensors(sensors: Sequence[RenderedSensor]) -> None:
+        """Capture the due rendered sensors of any type together.
 
-        Rendered sensors use this method as their batch update. A sensor's ``_prepare_capture`` writes its pose
-        and returns its request for :meth:`render_into_cameras`, or None when it is not due. Every pose is written
-        before the context steps a renderer, so one step serves that renderer's sensors. A sensor's
-        ``_finish_capture`` then processes what the capture published.
+        Rendered sensors use this method as their batch update. Every sensor writes its pose before
+        :meth:`capture` steps a renderer, so one step serves that renderer's sensors.
 
         Args:
             sensors: Initialized sensors of one simulation. An empty sequence performs no work.
@@ -402,10 +403,38 @@ class RenderContext:
         if not ready:
             return
 
-        sim = ready[0][0]._sim
-        sim.render_context.render_into_cameras([request for _, request in ready], sim.get_physics_step_count())
+        sim = ready[0][1][0]._sim
+        sim.render_context.capture([request for _, request in ready], sim.get_physics_step_count())
         for sensor, _ in ready:
             sensor._finish_capture()
+
+    def render_into_camera(
+        self,
+        renderer: BaseRenderer,
+        render_data: str,
+        camera_data: CameraData,
+        physics_step_count: int,
+    ) -> None:
+        """Deprecated alias of :meth:`capture` for one camera."""
+        warnings.warn(
+            "RenderContext.render_into_camera is deprecated; use RenderContext.capture instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        self.capture([(renderer, render_data, camera_data)], physics_step_count)
+
+    def render_into_cameras(
+        self,
+        requests: Sequence[tuple[BaseRenderer, str, CameraData]],
+        physics_step_count: int,
+    ) -> None:
+        """Deprecated alias of :meth:`capture`."""
+        warnings.warn(
+            "RenderContext.render_into_cameras is deprecated; use RenderContext.capture instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        self.capture(requests, physics_step_count)
 
     def reset_stage_prepare_flag(self) -> None:
         """Allow :meth:`ensure_prepare_stage` to run ``prepare_stage`` again (e.g. a new USD stage)."""

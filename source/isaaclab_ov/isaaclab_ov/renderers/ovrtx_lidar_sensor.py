@@ -318,7 +318,7 @@ class OVRTXLidar(SensorBase):
         """Capture this lidar alone through the render context, which steps the engine if simulated time advanced."""
         request = self._prepare_capture()
         if request is not None:
-            self._sim.render_context.render_into_cameras([request], self._sim.get_physics_step_count())
+            self._sim.render_context.capture([request], self._sim.get_physics_step_count())
 
     # Rendered sensors of any type share this batch update, so one step of the engine serves all of them.
     _update_buffers_batch_impl = staticmethod(RenderContext.capture_sensors)
