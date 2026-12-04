@@ -183,7 +183,8 @@ def test_gravity_distribution(env: ManagerBasedEnv) -> None:
     gravity = mdp.randomize_physics_scene_gravity(
         EventTermCfg(func=mdp.randomize_physics_scene_gravity, params=gravity_params), env
     )
-    gravity(env, torch.tensor([0], device=env.device), **gravity_params)
+    with torch.device("meta"):
+        gravity(env, torch.tensor([0], device=env.device), **gravity_params)
     cube = env.scene["cube"]
     for _ in range(2):
         env.sim.step()

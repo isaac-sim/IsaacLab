@@ -337,7 +337,7 @@ class randomize_physics_scene_gravity(_GravityRandomization):
             operation: Apply absolute values, add to the baseline, or scale the baseline.
             distribution: Sampling distribution; gravity terms cache this at construction.
         """
-        gravity = torch.empty(1, 3)
+        gravity = torch.empty(1, 3, device="cpu")
         self._sample_gravity(gravity, slice(None), gravity_distribution_params, operation)
         gravity = gravity[0].tolist()
         self._manager.set_gravity(tuple(gravity))

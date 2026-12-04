@@ -632,8 +632,8 @@ class randomize_physics_scene_gravity(ManagerTermBase):
 
     The distribution parameters are tuples of two lists with three floats each,
     representing the lower and upper bounds for the x, y, and z gravity components [m/s^2].
-    ``"add"`` and ``"scale"`` apply to the configured gravity, ``env.sim.cfg.gravity``, so repeated
-    calls do not accumulate.
+    ``"add"`` and ``"scale"`` apply to ``env.sim.cfg.gravity`` captured when the term is constructed,
+    so repeated calls do not accumulate. Curricula can change the distribution parameters at runtime.
 
     Args:
         cfg: The configuration of the event term.
