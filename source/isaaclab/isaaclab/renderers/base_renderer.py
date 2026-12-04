@@ -181,33 +181,20 @@ class BaseRenderer(ABC):
         ``wp.quatf`` in xyzw order). Each column contains one value per view. Include
         ``camera:intrinsics`` (``wp.mat33f``) when supplying initial calibration.
 
+        For runtime calibration, send ``camera:intrinsics`` and ``camera:projectionParameters``
+        together for all views, preserving unselected values. The latter is a ``(5, N)``
+        ``wp.float32`` array with rows for focal length, horizontal and vertical aperture, then
+        horizontal and vertical aperture offsets, all in the scene's camera length units.
+        Apply calibration to runtime state without editing the authored USD stage. Validate
+        before changing state, since the camera commits its buffers only after the write succeeds.
+        Consume the arrays before returning or order reads on the producing Warp stream so
+        the camera can reuse their storage.
+
         Args:
             write: Updates to apply.
             simulation_time_ns: Optional simulation timestamp in nanoseconds.
         """
         raise NotImplementedError(f"{type(self).__name__} does not support renderer writes.")
-
-    def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array) -> None:
-        """Apply a proposed runtime calibration without accessing the authored USD stage.
-
-        Called only for calibration changes, independently of pose updates. The camera commits its
-        public buffers after this succeeds. Backends validate restrictions before modifying runtime
-        state, and consume the arrays before returning or order their reads on the producing Warp
-        stream; the camera reuses their storage on the next call.
-
-        Args:
-            render_data: The capture data path.
-            intrinsics: Complete proposed calibration, shape (N,), dtype ``wp.mat33f``.
-            parameters: Complete physical projection parameters, shape (5, N), dtype ``wp.float32``.
-                Rows are focal length, horizontal/vertical aperture, and horizontal/vertical aperture
-                offsets, in the scene's camera length units. Unselected cameras retain their values.
-        """
-        update = Update(
-            keys=(render_data,),
-            attributes=("camera:intrinsics", "camera:projectionParameters"),
-            columns=(intrinsics, parameters),
-        )
-        self.write((update,))
 
     @abstractmethod
     def render(self, render_data: str) -> None:

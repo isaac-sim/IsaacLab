@@ -197,11 +197,8 @@ def _camera_for_prims(prims, width=640, height=480, device="cpu"):
     fake._invalidate_initialize_handle = None
     fake._prim_deletion_handle = None
     fake._debug_vis_handle = None
-    fake._render_data = SimpleNamespace(parameters=None)
-    fake._renderer = SimpleNamespace(
-        update_camera_intrinsics=lambda data, _matrices, parameters: setattr(data, "parameters", wp.clone(parameters)),
-        cleanup=lambda _data: None,
-    )
+    fake._render_data = "/Render/Camera"
+    fake._renderer = SimpleNamespace(write=Mock(), cleanup=lambda _data: None)
     with (
         patch.object(wp, "launch", side_effect=AssertionError("Initialization must prepare calibration on the CPU")),
         patch.object(wp, "load_module", side_effect=AssertionError("Initialization must not preload runtime kernels")),
@@ -362,7 +359,7 @@ def test_intrinsic_batch_rejection_is_atomic(intrinsic_camera, env_ids, batch_de
     data_before = camera._data.intrinsic_matrices.warp.numpy().copy()
     parameters_before = camera._intrinsic_parameters.numpy().copy()
     if batch_delta == 0:
-        camera._renderer.update_camera_intrinsics = Mock(side_effect=ValueError("Backend calibration constraint"))
+        camera._renderer.write.side_effect = ValueError("Backend calibration constraint")
 
     with pytest.raises(ValueError, match="Backend calibration constraint|number of intrinsic matrices"):
         camera.set_intrinsic_matrices(matrices, env_ids=env_ids)
@@ -418,10 +415,15 @@ def test_intrinsic_batch_matches_runtime_projection(intrinsic_camera, input_kind
     assert sum("aperture offsets" in message for message in caplog.messages) == 1
     actual = camera._data.intrinsic_matrices.warp.numpy()
     np.testing.assert_array_equal(actual[1], untouched)
+    (update,) = camera._renderer.write.call_args.args[0]
+    assert update.keys == (camera._render_data,)
+    columns = dict(zip(update.attributes, update.columns, strict=True))
+    np.testing.assert_array_equal(columns["camera:intrinsics"].numpy(), actual)
+    projection_parameters = columns["camera:projectionParameters"].numpy()
     for row, env_id in enumerate([2, 0]):
         mean_focal = float((requested[row, 0, 0] + requested[row, 1, 1]).item()) / 2
         pixel_size = 1 / 640 if focal_length is None else focal_length / mean_focal
-        parameters = camera._render_data.parameters.numpy()[:, env_id]
+        parameters = projection_parameters[:, env_id]
         np.testing.assert_allclose(parameters, [pixel_size * mean_focal, pixel_size * 640, pixel_size * 480, 0, 0])
         effective_focal = 640 * float(parameters[0]) / float(parameters[1])
         expected = [[effective_focal, 0, 320], [0, effective_focal, 240], [0, 0, 1]]

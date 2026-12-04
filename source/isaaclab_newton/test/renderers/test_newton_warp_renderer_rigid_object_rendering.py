@@ -19,7 +19,7 @@ import warp as wp
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_newton.renderers.newton_warp_renderer import NewtonWarpRenderer, RenderData
 
-from isaaclab.renderers import CameraRenderSpec
+from isaaclab.renderers import CameraRenderSpec, Update
 from isaaclab.sensors.camera import CameraCfg
 from isaaclab.sim import build_simulation_context
 from isaaclab.test.utils import DeviceScope, test_devices
@@ -64,12 +64,13 @@ def test_intrinsic_updates_preserve_shared_ray_storage(device):
     matrix = np.array([[20.0, 0, 8], [0, 20.0, 4], [0, 0, 1]], dtype=np.float32)
     matrices = wp.array([matrix, matrix], dtype=wp.mat33f, device=device)
     parameters = wp.empty((5, 2), dtype=wp.float32, device=device)
-    renderer.update_camera_intrinsics("/Render/Camera", matrices, parameters)
+    update = Update(("/Render/Camera",), ("camera:intrinsics", "camera:projectionParameters"), (matrices, parameters))
+    renderer.write((update,))
     pointer = data.camera_rays.ptr
     before = data.camera_rays.numpy().copy()
     matrix[0, 0] *= 0.5
     matrices.assign(np.stack([matrix, matrix]))
-    renderer.update_camera_intrinsics("/Render/Camera", matrices, parameters)
+    renderer.write((update,))
     after = data.camera_rays.numpy().copy()
     assert data.camera_rays.ptr == pointer
     assert not np.array_equal(before, after)
@@ -77,5 +78,5 @@ def test_intrinsic_updates_preserve_shared_ray_storage(device):
     different[1, 0, 0] *= 0.5
     matrices.assign(different)
     with pytest.raises(ValueError, match="identical camera intrinsics"):
-        renderer.update_camera_intrinsics("/Render/Camera", matrices, parameters)
+        renderer.write((update,))
     np.testing.assert_array_equal(data.camera_rays.numpy(), after)

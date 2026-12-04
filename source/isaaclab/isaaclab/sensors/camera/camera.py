@@ -518,9 +518,12 @@ class Camera(SensorBase):
             device=self._device,
         )
         # Let the backend validate its constraints before committing the public calibration buffers.
-        self._renderer.update_camera_intrinsics(
-            self._render_data, self._intrinsic_pending, self._intrinsic_parameters_pending
+        update = Update(
+            keys=(self._render_data,),
+            attributes=("camera:intrinsics", "camera:projectionParameters"),
+            columns=(self._intrinsic_pending, self._intrinsic_parameters_pending),
         )
+        self._renderer.write((update,))
         wp.launch(
             _camera_commit_intrinsics_kernel, self._view.count,
             [self._intrinsic_rows, self._intrinsic_pending, self._intrinsic_parameters_pending,

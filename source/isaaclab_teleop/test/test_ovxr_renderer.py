@@ -203,11 +203,12 @@ def test_base_renderer_contract_under_the_session_lease(leased_renderer, monkeyp
         renderer.create_render_data(spec)
     with pytest.raises(RuntimeError, match="no such camera panel"):
         renderer.write((Update((camera,), ("camera:position", "camera:orientation"), (None, None)),))
+    calibration = Update((camera,), ("camera:intrinsics", "camera:projectionParameters"), (None, None))
     for name, operation in {
         "render": lambda: renderer.render(camera),
         "render_batch": lambda: renderer.render_batch((camera,)),
         "read_output": lambda: renderer.read_output(camera, None),
-        "update_camera_intrinsics": lambda: renderer.update_camera_intrinsics(camera, None, None),
+        "write": lambda: renderer.write((calibration,)),
     }.items():
         with pytest.raises(RuntimeError, match="produces no camera images"):
             operation()
