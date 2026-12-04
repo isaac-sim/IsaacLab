@@ -151,14 +151,24 @@ class DigitalFilter(TensorProcessor):
         # initialize parent class
         super().__init__(cfg, data_dim, device)
 
-        # Use the floating-point history dtype even for integer-valued coefficients.
+        # Inputs and previous outputs share ring slots (L, 2) whose head moves backward, so the sample of lag j sits at
+        # slot (head + j) mod L. Doubling the lag-ordered coefficients turns every head's coefficients into one
+        # contiguous slice, so one matmul evaluates X B - Y A without shifting the history.
         dtype = torch.get_default_dtype()
-        self.A = torch.tensor(self._cfg.A, device=self._device, dtype=dtype).unsqueeze(1)
-        self.B = torch.tensor(self._cfg.B, device=self._device, dtype=dtype).unsqueeze(1)
-
-        # create buffer for input and output history
-        self.x_n = torch.zeros(self._data_dim + (self.B.shape[0],), device=self._device)
-        self.y_n = torch.zeros(self._data_dim + (self.A.shape[0],), device=self._device)
+        num_outputs = len(self._cfg.A)
+        self._history_len = max(len(self._cfg.B), num_outputs)
+        self._has_feedback = num_outputs > 0
+        b = torch.zeros(self._history_len, dtype=dtype)
+        b[: len(self._cfg.B)] = torch.tensor(self._cfg.B, dtype=dtype)
+        coeffs = [b]
+        if self._has_feedback:
+            # the output at the head slot is the one from L steps ago, read before it is overwritten
+            a = torch.zeros(self._history_len, dtype=dtype)
+            a[:num_outputs] = -torch.tensor(self._cfg.A, dtype=dtype)
+            coeffs.append(a.roll(1))
+        self._coeffs = torch.stack(coeffs, dim=-1).repeat(2, 1).to(self._device)
+        self._history = torch.zeros(self._data_dim + (self._history_len, len(coeffs)), device=self._device)
+        self._head = 0
 
     def reset(self, env_ids: Sequence[int] | None = None, env_mask: wp.array | None = None) -> None:
         """Resets digital filter history.
@@ -171,8 +181,7 @@ class DigitalFilter(TensorProcessor):
         """
         selection = env_ids if env_mask is None else wp.to_torch(env_mask)
         # reset history buffers
-        index_fill_(self.x_n, selection, 0.0)
-        index_fill_(self.y_n, selection, 0.0)
+        index_fill_(self._history, selection, 0.0)
 
     def __call__(self, data: torch.Tensor) -> torch.Tensor:
         """Applies digital filter modification with a rolling history window inputs and outputs.
@@ -183,20 +192,13 @@ class DigitalFilter(TensorProcessor):
         Returns:
             Filtered data. Shape is the same as data.
         """
-        # move history window for input
-        self.x_n = torch.roll(self.x_n, shifts=1, dims=-1)
-        self.x_n[..., 0] = data
-
-        y_i = torch.matmul(self.x_n, self.B).squeeze_(-1)
-        # FIR filters (empty A) have no feedback or output history
-        if self.A.shape[0] == 0:
-            return y_i
-        y_i -= torch.matmul(self.y_n, self.A).squeeze_(-1)
-
-        # move history window for output and add current filter value to history
-        self.y_n = torch.roll(self.y_n, shifts=1, dims=-1)
-        self.y_n[..., 0] = y_i
-
+        head = self._head
+        self._head = (head - 1) % self._history_len
+        self._history[..., head, 0] = data
+        coeffs = self._coeffs[self._history_len - head : 2 * self._history_len - head]
+        y_i = torch.matmul(self._history.flatten(-2), coeffs.flatten())
+        if self._has_feedback:
+            self._history[..., head, 1] = y_i
         return y_i
 
 

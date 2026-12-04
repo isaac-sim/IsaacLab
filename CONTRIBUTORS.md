@@ -144,6 +144,7 @@ Guidelines for modifications:
 * Kai Pei
 * Kaimeng Jiang
 * Kaixi Bao
+* Katy Gu
 * Kourosh Darvish
 * Kousheek Chakraborty
 * Kris Wilson
@@ -258,6 +259,7 @@ Guidelines for modifications:
 * YuTeh Shen
 * Zehao Wang
 * Zeng Qingcheng
+* Zihan Xu
 * Zijian Li
 * Ziqi Fan
 * Zoe McCarthy

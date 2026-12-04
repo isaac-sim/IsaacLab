@@ -419,17 +419,18 @@ class AssetBase(Asset, ABC):
         self._clear_debug_vis_handle()
 
     def _on_prim_deletion(self, event) -> None:
-        """Invalidates and clears callbacks when the prim is deleted.
+        """Clears callbacks when the stage or one of the asset's prims is deleted.
 
         Only used when the backend supports prim deletion events (e.g. PhysX).
         """
         payload = getattr(event, "payload", event) if not isinstance(event, dict) else event
         prim_path = payload.get("prim_path", "") if isinstance(payload, dict) else ""
-        if prim_path == "/":
+        if prim_path == "/" or self._owns_prim_path(prim_path):
             self._clear_callbacks()
-            return
-        if sim_utils.matches_path_expr_prefix(self.cfg.prim_path, prim_path):
-            self._clear_callbacks()
+
+    def _owns_prim_path(self, prim_path: str) -> bool:
+        """Return whether deleting ``prim_path`` removes a prim of this asset."""
+        return sim_utils.matches_path_expr_prefix(self.cfg.prim_path, prim_path)
 
     def _clear_callbacks(self) -> None:
         """Clears all registered callbacks."""
