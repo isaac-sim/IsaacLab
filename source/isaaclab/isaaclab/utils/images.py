@@ -174,10 +174,13 @@ def normalize_depth(
         A new float image; metric [m] unless a rescaling is selected.
 
     Raises:
-        ValueError: If both ``max_depth`` and ``tanh_scale`` are set.
+        ValueError: If both rescalings are set, or the selected scale is not positive and finite.
     """
     if max_depth is not None and tanh_scale is not None:
         raise ValueError("Set at most one of max_depth and tanh_scale.")
+    for name, scale in (("max_depth", max_depth), ("tanh_scale", tanh_scale)):
+        if scale is not None and not (scale > 0.0 and isfinite(scale)):
+            raise ValueError(f"{name} must be positive and finite, received {scale}.")
     images = torch.nan_to_num(images, nan=invalid_value, posinf=invalid_value, neginf=invalid_value)
     if max_depth is not None:
         images.clamp_(max=max_depth).div_(max_depth)

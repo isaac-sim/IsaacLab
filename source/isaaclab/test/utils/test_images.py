@@ -226,6 +226,17 @@ class TestNormalizeDepth:
         torch.testing.assert_close(out, torch.tensor([-0.5, math.tanh(1.0) - 0.5, 0.5], device=device))
 
     @cpu_only
+    @pytest.mark.parametrize(
+        ("name", "scale"),
+        [("max_depth", 0.0), ("max_depth", float("nan")), ("tanh_scale", -1.0), ("tanh_scale", math.inf)],
+    )
+    def test_rejects_invalid_rescaling(self, device: str, name: str, scale: float) -> None:
+        from isaaclab.utils.images import normalize_depth
+
+        with pytest.raises(ValueError, match=name):
+            normalize_depth(torch.ones(2, device=device), **{name: scale})
+
+    @cpu_only
     def test_rejects_both_rescalings(self, device):
         from isaaclab.utils.images import normalize_depth
 

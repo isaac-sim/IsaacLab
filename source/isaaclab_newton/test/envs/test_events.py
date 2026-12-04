@@ -191,6 +191,8 @@ def test_gravity_selectors_preserve_global_world(event_env: ManagerBasedEnv):
         (slice(1, None, 2), [1, 3]),
         (slice(-2, None), [2, 3]),
         (torch.tensor([1, 3], dtype=torch.int32, device=env.device), [1, 3]),
+        (torch.tensor([True, False, True, False], device=env.device), [0, 2]),
+        ([True, False, True, False], [0, 2]),
         (slice(0, 0), []),
     ):
         gravity.copy_(original)
@@ -198,19 +200,20 @@ def test_gravity_selectors_preserve_global_world(event_env: ManagerBasedEnv):
         expected = original.clone()
         expected[rows] = torch.tensor([1.0, 2.0, 3.0], device=env.device)
         torch.testing.assert_close(gravity, expected)
+    baseline = torch.tensor(env.sim.cfg.gravity, dtype=gravity.dtype, device=env.device)
     gravity.copy_(original)
     bounds = ([1.0, 2.0, 3.0], [1.0, 2.0, 3.0])
     selection = torch.tensor([1], device=env.device)
     for _ in range(2):
         term(env, selection, bounds, operation="add")
     expected = original.clone()
-    expected[1] += torch.tensor([2.0, 4.0, 6.0], device=env.device)
+    expected[1] = baseline + torch.tensor([1.0, 2.0, 3.0], device=env.device)
     torch.testing.assert_close(gravity, expected)
     bounds[0][:] = [2.0, 2.0, 2.0]
     bounds[1][:] = [2.0, 2.0, 2.0]
     for _ in range(2):
         term(env, selection, bounds, operation="scale")
-    expected[1] *= 4
+    expected[1] = baseline * 2.0
     torch.testing.assert_close(gravity, expected)
     gravity.copy_(original)
 

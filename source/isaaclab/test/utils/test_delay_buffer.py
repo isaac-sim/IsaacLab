@@ -107,6 +107,7 @@ def test_random_time_lags(delay_buffer, hold_prob, monkeypatch):
         (5, [2]),
         (-1, [2]),
         (torch.tensor([5, 1], dtype=torch.int), [2, 3]),
+        (torch.tensor([2]), [2, 3]),
     ],
 )
 def test_invalid_time_lag_does_not_mutate_state(delay_buffer, time_lag, batch_ids, monkeypatch):

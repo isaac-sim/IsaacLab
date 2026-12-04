@@ -14,11 +14,7 @@ from typing import Any
 import torch
 from golden_image import camera_output_image, compare_to_golden, read_golden_range
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
-from isaaclab_ov.renderers import (
-    OVRTXRendererCfg,
-    RtxMinimalShadingMode,
-    RtxRenderMode,
-)
+from isaaclab_ov.renderers import OVRTXRendererCfg, RtxMinimalShadingMode, RtxRenderMode
 from rendering_cases import RenderCase
 from rendering_runtime import build_rendering_scene
 from rendering_scene_cfgs import make_rendering_scene_spec

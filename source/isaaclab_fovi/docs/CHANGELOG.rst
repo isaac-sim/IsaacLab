@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+0.2.1 (2026-12-04)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Bound foveated camera ray buffers through the Newton capture path.
+
+
 0.2.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~
 
