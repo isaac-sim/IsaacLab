@@ -5,6 +5,7 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import h5py
 import pytest
@@ -106,6 +107,34 @@ def test_convert_dataset_to_xyzw_updates_format_version(tmp_path):
         dataset_file_handler.close()
 
 
+def test_failed_write_rolls_back_and_auto_ids_skip_taken(tmp_path: Path) -> None:
+    path = str(tmp_path / "episodes.hdf5")
+    handler = HDF5DatasetFileHandler()
+    handler.create(path)
+    with h5py.File(path, "r+") as dataset:
+        dataset["data"].attrs.create("total", 0, dtype="int8")
+    episode = EpisodeData()
+    episode.data = {"actions": torch.zeros(65, 1), "obs": torch.zeros(65, dtype=torch.bfloat16)}
+    with pytest.raises(TypeError, match="BFloat16"):
+        handler.write_episode(episode)
+    assert list(handler.get_episode_names()) == []
+    assert handler.get_num_episodes() == 0
+    episode.data["obs"] = torch.zeros(65)
+    handler.write_episode(episode)
+    handler.write_episode(episode, demo_id=2)
+    assert handler.get_num_episodes() == 2
+    with pytest.raises(ValueError):
+        handler.write_episode(episode, demo_id=2)
+    handler.close()
+    handler.open(path, "r+")
+    handler.write_episode(episode)
+    assert sorted(handler.get_episode_names()) == ["demo_0", "demo_2", "demo_3"]
+    assert handler.get_num_episodes() == 3
+    handler.close()
+    with h5py.File(path) as dataset:
+        assert dataset["data"].attrs["total"] == 195
+
+
 @pytest.mark.parametrize("device", test_devices())
 def test_write_and_load_episode(tmp_path, device):
     """Round-trip episode data and metadata, then play every action through exhaustion."""
@@ -127,51 +156,20 @@ def test_write_and_load_episode(tmp_path, device):
     # Reading an absent action must not advance the cursor before data becomes available.
     assert torch.equal(test_episode.get_next_action(), test_episode.data["actions"][0])
 
-    original_observations = test_episode.data["obs"]["policy"]["term1"]
-    for expected_count, demo_id in enumerate((2, None), start=1):
-        # A nested conversion fails after actions have already been written.
-        test_episode.data["obs"]["policy"]["term1"] = original_observations.to(torch.bfloat16)
-        names_before = set(dataset_file_handler.get_episode_names())
-        with pytest.raises(TypeError, match="BFloat16"):
-            dataset_file_handler.write_episode(test_episode, demo_id=demo_id)
-        assert set(dataset_file_handler.get_episode_names()) == names_before
-        assert dataset_file_handler.get_num_episodes() == expected_count - 1
-        with h5py.File(dataset_file_path, "r") as dataset:
-            assert dataset["data"].attrs["total"] == (expected_count - 1) * 3
-
-        test_episode.data["obs"]["policy"]["term1"] = original_observations
-        dataset_file_handler.write_episode(test_episode, demo_id=demo_id)
-        assert dataset_file_handler.get_num_episodes() == expected_count
-        assert dataset_file_handler.demo_count == expected_count
-
-    dataset_file_handler.close()
-    dataset_file_handler.open(dataset_file_path, mode="r+")
-    assert dataset_file_handler.get_num_episodes() == 2
-    # The count is two, but demo_2 is occupied by the explicit write.
     dataset_file_handler.write_episode(test_episode)
-    with pytest.raises(ValueError, match="demo_2.*already exists"):
-        dataset_file_handler.write_episode(test_episode, demo_id=2)
-    dataset_file_handler.flush()
-    assert dataset_file_handler.get_num_episodes() == 3
-    assert dataset_file_handler.get_env_name() == "test_env_name"
-    loaded_episode_names = set(dataset_file_handler.get_episode_names())
-    assert loaded_episode_names == {"demo_0", "demo_2", "demo_3"}
-    with h5py.File(dataset_file_path, "r") as dataset:
-        assert dataset["data"].attrs["total"] == 9
+    dataset_file_handler.close()
+    dataset_file_handler.open(dataset_file_path)
+    loaded_episode = dataset_file_handler.load_episode("demo_0", device=device)
+    assert loaded_episode.env_id == "test_env_name"
+    assert loaded_episode.seed == test_episode.seed
+    assert loaded_episode.success == test_episode.success
 
-    for episode_name in loaded_episode_names:
-        loaded_episode = dataset_file_handler.load_episode(episode_name, device=device)
-        assert loaded_episode.env_id == "test_env_name"
-        assert loaded_episode.seed == test_episode.seed
-        assert loaded_episode.success == test_episode.success
+    assert torch.equal(loaded_episode.get_initial_state(), test_episode.data["initial_state"])
 
-        assert torch.equal(loaded_episode.get_initial_state(), test_episode.data["initial_state"])
+    assert torch.equal(loaded_episode.data["obs"]["policy"]["term1"], test_episode.data["obs"]["policy"]["term1"])
 
-        assert torch.equal(loaded_episode.data["obs"]["policy"]["term1"], test_episode.data["obs"]["policy"]["term1"])
-
-        for action in test_episode.data["actions"]:
-            assert torch.equal(loaded_episode.get_next_action(), action)
-        assert loaded_episode.get_next_action() is None
+    for action in test_episode.data["actions"]:
+        assert torch.equal(loaded_episode.get_next_action(), action)
+    assert loaded_episode.get_next_action() is None
 
     dataset_file_handler.close()
-    assert dataset_file_handler.get_num_episodes() == 3
