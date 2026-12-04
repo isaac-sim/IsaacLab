@@ -1260,7 +1260,7 @@ def test_sample_triangle_distribution():
 
 
 def test_apply_delta_pose_zero_rotation_gradients():
-    """A translation-only command preserves orientation and has finite gradients at zero rotation."""
+    """A translation-only command preserves orientation with finite gradients, and tiny rotations still apply."""
     source_pos = torch.tensor([[1.0, 2.0, 3.0]])
     source_rot = torch.tensor([[0.0, 0.0, 1.0, 0.0]])
     delta = torch.tensor([[0.5, -0.5, 1.0, 0.0, 0.0, 0.0]], requires_grad=True)
@@ -1269,3 +1269,8 @@ def test_apply_delta_pose_zero_rotation_gradients():
     torch.testing.assert_close(target_rot, source_rot)
     (target_pos.sum() + target_rot.sum()).backward()
     assert torch.isfinite(delta.grad).all()
+    # a rotation at or below eps is applied rather than dropped
+    small = torch.tensor([[0.0, 0.0, 0.0, 0.0, 0.0, 1.0e-7]], dtype=torch.float64)
+    _, small_rot = math_utils.apply_delta_pose(source_pos.double(), source_rot.double(), small)
+    applied = math_utils.axis_angle_from_quat(math_utils.quat_mul(small_rot, math_utils.quat_inv(source_rot.double())))
+    torch.testing.assert_close(applied, small[:, 3:], atol=0.0, rtol=1.0e-6)

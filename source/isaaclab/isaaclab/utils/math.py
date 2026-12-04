@@ -956,26 +956,18 @@ def apply_delta_pose(
         source_pos: Position of source frame. Shape is (N, 3).
         source_rot: Quaternion orientation of source frame in (x, y, z, w). Shape is (N, 4)..
         delta_pose: Position and orientation displacements. Shape is (N, 6).
-        eps: The tolerance to consider orientation displacement as zero. Defaults to 1.0e-6.
+        eps: Rotation angle at or below which a series expansion keeps the conversion stable. Defaults to 1.0e-6.
 
     Returns:
         A tuple containing the displaced position and orientation frames.
         Shape of the tensors are (N, 3) and (N, 4) respectively.
     """
-    # number of poses given
-    num_poses = source_pos.shape[0]
-    device = source_pos.device
-
     # interpret delta_pose[:, 0:3] as target position displacements
     target_pos = source_pos + delta_pose[:, 0:3]
-    # interpret delta_pose[:, 3:6] as target rotation displacements
+    # interpret delta_pose[:, 3:6] as target rotation displacements (axis-angle to xyzw quaternion)
     rot_actions = delta_pose[:, 3:6]
-    angle = torch.linalg.vector_norm(rot_actions, dim=1)
-    # Keep the unselected branch finite for autograd at zero rotation.
-    axis = rot_actions / angle.clamp_min(eps).unsqueeze(-1)
-    # change from axis-angle to quat convention (xyzw format: identity is [0, 0, 0, 1])
-    identity_quat = torch.tensor([0.0, 0.0, 0.0, 1.0], device=device).repeat(num_poses, 1)
-    rot_delta_quat = torch.where(angle.unsqueeze(-1) > eps, quat_from_angle_axis(angle, axis), identity_quat)
+    angle = torch.linalg.vector_norm(rot_actions, dim=1, keepdim=True)
+    rot_delta_quat = torch.cat((rot_actions * _sin_half_angle_over_angle(angle, eps), torch.cos(0.5 * angle)), dim=-1)
     # TODO: Check if this is the correct order for this multiplication.
     target_rot = quat_mul(rot_delta_quat, source_rot)
 
