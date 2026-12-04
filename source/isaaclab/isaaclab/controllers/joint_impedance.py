@@ -87,9 +87,11 @@ class JointImpedanceController:
 
     def initialize(self):
         """Initialize the internals."""
+        pass
 
     def reset_idx(self, robot_ids: torch.Tensor = None):
         """Reset the internals."""
+        pass
 
     @torch.no_grad()
     def set_command(self, command: torch.Tensor):

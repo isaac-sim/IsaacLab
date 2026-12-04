@@ -106,6 +106,7 @@ class DeformableObject(BaseDeformableObject):
             env_mask: Environment mask. If None, then all the instances are updated.
                 Shape is (num_instances,).
         """
+        pass
 
     def write_data_to_sim(self):
         """Apply kinematic targets to the Newton simulation.

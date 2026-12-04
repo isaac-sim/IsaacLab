@@ -417,6 +417,7 @@ class _TorchTaskHeadedMLPModel(nn.Module):
     @torch.jit.export
     def reset(self) -> None:
         """Reset recurrent export state (no-op for the feed-forward model)."""
+        pass
 
 
 class _OnnxTaskHeadedMLPModel(_TorchTaskHeadedMLPModel):

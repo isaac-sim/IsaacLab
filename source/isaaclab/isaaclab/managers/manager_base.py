@@ -97,6 +97,7 @@ class ManagerTermBase(ABC):
             env_ids: The environment ids. Defaults to None, in which case
                 all environments are considered.
         """
+        pass
 
     def serialize(self) -> dict:
         """General serialization call. Includes the configuration dict."""

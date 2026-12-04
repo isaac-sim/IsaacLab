@@ -189,6 +189,7 @@ class NoiseModel:
                 to reset. Defaults to None, in which case all environments are
                 considered.
         """
+        pass
 
     def __call__(self, data: wp.array) -> None:
         """Apply the noise to the data in-place.

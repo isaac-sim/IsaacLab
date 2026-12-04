@@ -249,6 +249,7 @@ class _TorchSpatialSoftmaxModel(nn.Module):
     @torch.jit.export
     def reset(self) -> None:
         """Reset recurrent export state (no-op for feed-forward exports)."""
+        pass
 
 
 class _OnnxSpatialSoftmaxModel(_TorchSpatialSoftmaxModel):

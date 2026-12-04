@@ -148,9 +148,11 @@ class DeformableObject(BaseDeformableObject):
             env_ids: Environment indices. If None, all indices are used.
             env_mask: Environment mask. If None, all instances are used.
         """
+        pass
 
     def write_data_to_sim(self) -> None:
         """Write pending deformable commands to the simulator."""
+        pass
 
     def update(self, dt: float) -> None:
         """Update the internal simulation timestamp.
