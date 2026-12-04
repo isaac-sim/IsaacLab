@@ -39,7 +39,8 @@ from isaaclab.sensors.ray_caster import (
 from isaaclab.sensors.ray_caster.patterns import GridPatternCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.terrains import TerrainImporterCfg
-from isaaclab.utils import configclass
+from isaaclab.utils import configclass, replace
+from isaaclab.utils.seed import configure_seed
 
 SENSOR_HEIGHT = 2.0
 RAY_OFFSET = 0.2
@@ -226,6 +227,69 @@ def test_legacy_multi_mesh_tracks_ad_hoc_regex_target(sim):
     torch.testing.assert_close(sensor.data.pos_w.torch, pose[:, :3])
 
 
+@pytest.mark.parametrize("sim", [pytest.param(False, id="eager")], indirect=True)
+def test_partial_reset_resamples_drift_of_selected_envs_only(sim):
+    """A replayed masked reset resamples the drift of the selected environments only."""
+    scene_cfg = RaycastTestSceneCfg(num_envs=3)
+    scene_cfg.raycast.drift_range = (0.01, 0.05)
+    scene_cfg.raycast.ray_cast_drift_range = {"z": (0.1, 0.2)}
+    scene = InteractiveScene(scene_cfg)
+    sim.reset()
+    sensor: NewtonRaycastSensor = scene["raycast"]
+    sensor.reset()
+
+    # The masked reset records into a CUDA graph without allocating (the disabled memory pool makes an
+    # allocation raise), and every replay draws new drift for the masked environment only.
+    env_mask = wp.array([True, False, False], dtype=wp.bool, device=sensor.device)
+    with wp.ScopedMempool(sensor.device, False), wp.ScopedCapture(sensor.device) as capture:
+        sensor.reset(env_mask=env_mask)
+    for _ in range(2):
+        drift = sensor.drift.torch.clone()
+        ray_cast_drift = sensor.ray_cast_drift.torch.clone()
+        wp.capture_launch(capture.graph)
+        torch.testing.assert_close(sensor.drift.torch[1:], drift[1:])
+        torch.testing.assert_close(sensor.ray_cast_drift.torch[1:], ray_cast_drift[1:])
+        assert not torch.allclose(sensor.drift.torch[0], drift[0])
+        assert not torch.allclose(sensor.ray_cast_drift.torch[0, 2], ray_cast_drift[0, 2])
+    assert ((sensor.drift.torch >= 0.01) & (sensor.drift.torch <= 0.05)).all()
+    assert ((sensor.ray_cast_drift.torch[:, 2] >= 0.1) & (sensor.ray_cast_drift.torch[:, 2] <= 0.2)).all()
+
+
+@pytest.mark.parametrize("sim", [pytest.param(False, id="eager")], indirect=True)
+def test_drift_follows_the_environment_seed(sim):
+    """The environment seed fixes each ray caster's drift sequence when its rays initialize; resets advance it.
+
+    Resets do not draw from torch's generator, and new storage, as after a simulation stop and play, starts the
+    drift sequence again. Two ray casters on the same prim at different offsets draw different drift, and a ray
+    caster on the same prim at the same offset, as in a second environment instance, repeats the drift.
+    """
+    scene_cfg = RaycastTestSceneCfg(num_envs=2)
+    scene_cfg.raycast.drift_range = (0.01, 0.05)
+    twin_offset = NewtonRaycastSensorCfg.OffsetCfg(pos=(0.1, 0.0, -RAY_OFFSET))
+    scene_cfg.raycast_twin = replace(scene_cfg.raycast, offset=twin_offset)
+    scene_cfg.raycast_copy = scene_cfg.raycast.copy()
+    scene = InteractiveScene(scene_cfg)
+    configure_seed(123)
+    sim.reset()
+    sensor: NewtonRaycastSensor = scene["raycast"]
+    twin: NewtonRaycastSensor = scene["raycast_twin"]
+
+    state = torch.cuda.get_rng_state(sensor.device)
+    sensor.reset()
+    first = sensor.drift.torch.clone()
+    twin.reset()
+    assert not torch.allclose(twin.drift.torch, first)
+    scene["raycast_copy"].reset()
+    torch.testing.assert_close(scene["raycast_copy"].drift.torch, first)
+    sensor.reset()
+    assert not torch.allclose(sensor.drift.torch, first)
+    sensor._initialize_rays_impl()
+    sensor.reset()
+    torch.testing.assert_close(sensor.drift.torch, first)
+    assert ((first >= 0.01) & (first <= 0.05)).all()
+    assert torch.equal(torch.cuda.get_rng_state(sensor.device), state)
+
+
 @configclass
 class MultiMeshTargetSceneCfg(RaycastTestSceneCfg):
     """Read the same box through a static target and a tracked target."""
@@ -238,6 +302,9 @@ class MultiMeshTargetSceneCfg(RaycastTestSceneCfg):
         ],
         pattern_cfg=GridPatternCfg(resolution=1.0, size=(0.0, 0.0)),
         ray_alignment="world",
+    )
+    fixed_scanner = scanner.replace(
+        prim_path="{ENV_REGEX_NS}", offset=MultiMeshRayCasterCfg.OffsetCfg(pos=(3.0, 0.0, RAY_START_HEIGHT))
     )
     tracked_scanner = scanner.replace(
         mesh_prim_paths=[MultiMeshRayCasterCfg.RaycastTargetCfg(prim_expr="{ENV_REGEX_NS}/Box")]
@@ -256,6 +323,9 @@ def test_legacy_multi_mesh_tracks_cloned_targets(sim):
     hits = scene["scanner"].data.ray_hits_w.torch[:, 0]
     box_top = scene["box"].data.root_pos_w.torch + torch.tensor([0.0, 0.0, 0.5], device=sim.device)
     torch.testing.assert_close(hits, box_top, atol=1e-3, rtol=0)
+    fixed = scene["fixed_scanner"]
+    torch.testing.assert_close(fixed.data.ray_hits_w.torch[:, 0], box_top, atol=1e-3, rtol=0)
+    torch.testing.assert_close(fixed.data.pos_w.torch, scene.env_origins)
     tracked = scene["tracked_scanner"]
     torch.testing.assert_close(tracked.data.ray_hits_w.torch[:, 0], box_top, atol=1e-3, rtol=0)
 
@@ -281,7 +351,7 @@ def test_legacy_multi_mesh_tracks_cloned_targets(sim):
 def test_bvh_refit_tracks_moving_geometry(sim):
     """Sliding a box under the sensor changes the hits, proving the BVH refits live.
 
-    After a carrier pose write, the first sensor read and the pose getter both resolve pending FK.
+    After a carrier pose write, the first sensor read resolves pending FK for both hits and poses.
     """
     scene = InteractiveScene(RaycastTestSceneCfg(num_envs=1))
     sim.reset()
@@ -305,7 +375,7 @@ def test_bvh_refit_tracks_moving_geometry(sim):
     torch.testing.assert_close(distances, torch.full_like(distances, RAY_START_HEIGHT - 1.0), atol=1e-3, rtol=0)
 
     initial_distances = distances.clone()
-    initial_positions = sensor.get_world_poses()[0].torch.clone()
+    initial_positions = sensor.data.pos_w.torch.clone()
 
     # Lift the carrier: the first data read after the write must see the refreshed body_q.
     sensor_body: RigidObject = scene["sensor_body"]
@@ -318,11 +388,12 @@ def test_bvh_refit_tracks_moving_geometry(sim):
     distances = sensor.data.ray_distances.torch
     torch.testing.assert_close(distances, initial_distances + 1.0, atol=1e-3, rtol=0)
 
-    # Shift the carrier sideways: the pose getter must resolve pending FK before reading body_q.
+    # Shift the carrier sideways: the next sensor read must also refresh its mount pose.
     target_pose[:, 0] += 1.0
     sensor_body.write_root_pose_to_sim_index(root_pose=target_pose)
 
-    positions = sensor.get_world_poses()[0].torch
+    sensor.reset()
+    positions = sensor.data.pos_w.torch
     expected_positions = initial_positions.clone()
     expected_positions[:, 0] += 1.0
     expected_positions[:, 2] += 1.0
@@ -395,4 +466,6 @@ def test_renderer_and_raycast_share_backend_with_independent_query_graphs(sim):
         camera, raycast = scene["camera"], scene["raycast"]
         assert camera._renderer.backend is raycast.backend is sim.backend_manager.backend
         assert (raycast._graph is not None) == cfg.raycast.use_cuda_graph
-        assert (camera._render_data.graph is not None) == cfg.camera.renderer_cfg.use_cuda_graph
+        assert (
+            camera._renderer._camera_render_data[camera._render_data].graph is not None
+        ) == cfg.camera.renderer_cfg.use_cuda_graph

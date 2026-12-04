@@ -4,19 +4,35 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import pytest
+import yaml
 
+from isaaclab.utils.io import yaml as yaml_io
 from isaaclab.utils.io.yaml import dump_yaml, load_yaml
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.kitless]
 
 
 def test_dump_yaml_supports_current_working_directory(monkeypatch, tmp_path):
+    # A non-UTF-8 text default makes implicit encoding observable even for escaped YAML output.
+    def locale_open(filename, mode="r", *, encoding=None):
+        return open(filename, mode, encoding=None if "b" in mode else encoding or "utf-16")
+
+    monkeypatch.setattr(yaml_io, "open", locale_open, raising=False)
     monkeypatch.chdir(tmp_path)
 
-    dump_yaml("config.yaml", {"value": 42})
+    data = {"name": "café", "label": "日本語"}
+    dump_yaml("config.yaml", data)
 
     assert (tmp_path / "config.yaml").is_file()
-    assert load_yaml("config.yaml") == {"value": 42}
+    assert yaml.safe_load((tmp_path / "config.yaml").read_text(encoding="utf-8")) == data
+    assert load_yaml("config.yaml") == data
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16"])
+def test_load_yaml_unicode_encodings(tmp_path, encoding):
+    path = tmp_path / "unicode.yaml"
+    path.write_bytes("name: café\nlabel: 日本語\n".encode(encoding))
+    assert load_yaml(str(path)) == {"name": "café", "label": "日本語"}
 
 
 def test_dump_yaml_adds_extension_in_current_working_directory(monkeypatch, tmp_path):

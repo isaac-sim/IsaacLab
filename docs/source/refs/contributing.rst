@@ -421,6 +421,7 @@ before changing an interface. Apply these rules when adding code or cleaning up 
 * Place shared operations in the existing module that owns their contract before adding a new file.
   Reuse existing mechanisms before introducing helpers, configuration options, or abstractions. Extract
   shared logic when it has the same contract; keep helpers private unless callers need a public API.
+  Functions shared across modules must use public names without a leading underscore.
   Prefer direct control flow and early returns when they remove unnecessary nesting.
 * Use predicates or optional lookup results for expected incompatibility, such as filtering available
   camera channels. Do not raise and catch exceptions for routine selection or capability checks.
@@ -650,6 +651,7 @@ Shared Warp memory operations
 
 Use native ``wp.copy``, ``array.fill_`` and ``array.zero_`` for ordinary data movement.
 Represent selections with ``wp.indexedarray`` and component layouts with scalar slices/views.
+Preserve source strides with ``array.view(dtype)`` instead of rebuilding typed views from raw pointers.
 Do not add project-owned kernels or forwarding wrappers for operations Warp already provides.
 ``isaaclab.utils.warp.memory`` owns selector normalization, component views, boolean-masked
 updates and fused operations justified by measured launch or memory-access costs. Callers
