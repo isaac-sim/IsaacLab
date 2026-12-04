@@ -1,0 +1,123 @@
+.. _experimental_features_trail:
+
+Trail Terrains
+==============
+
+.. currentmodule:: isaaclab_contrib.terrains
+
+Trail terrains are procedurally generated mountain-bike trails for the :class:`~isaaclab.terrains.TerrainGenerator`.
+Each terrain leads from a start platform to a goal platform along a trail holding repeated features, such as
+roots, jumps, skinnies, or curves. The terrain is one mesh whose vertex colors label its semantic regions.
+
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/experimental-features/trail/concept.jpeg
+   :align: center
+   :figwidth: 95%
+   :alt: Stages of trail terrain generation
+
+   A cross-section is swept along a path through the features, between the two platforms. The floor beside the
+   trail is stretched to the terrain border, decorations are placed beside the trail, and the semantic regions are
+   colored.
+
+Trail terrains were contributed by the Robotics and AI Institute.
+
+
+Configuration
+-------------
+
+:class:`TrailTerrainCfg` is a sub-terrain configuration, so trails mix freely with other sub-terrains of a
+:class:`~isaaclab.terrains.TerrainGeneratorCfg`. Its :attr:`~TrailTerrainCfg.feature` selects the feature repeated
+along the trail; the others shape the trail itself:
+
+- :attr:`~TrailTerrainCfg.walls` join the trail to the floor, with randomly drawn shapes and directions.
+- :attr:`~TrailTerrainCfg.roll` banks the trail about its heading.
+- :attr:`~TrailTerrainCfg.deformations` displace the whole terrain with sinusoids, ripples, a slope, and noise.
+- :attr:`~TrailTerrainCfg.decorations` place trees, roots, and rocks beside the trail.
+
+Roll and deformation terms are named; set one to ``None`` to disable it.
+
+Every numeric parameter is a constant, a ``(low, high)`` range drawn uniformly, or a :class:`Curriculum` that
+interpolates from an easy value at difficulty 0 to a hard value at difficulty 1. Either end of a curriculum may itself
+be a range.
+
+.. code-block:: python
+
+   from isaaclab.terrains import TerrainGeneratorCfg
+   from isaaclab_contrib.terrains import Curriculum, TrailRootsCfg, TrailTerrainCfg, TrailWavesCfg
+
+   TERRAINS_CFG = TerrainGeneratorCfg(
+       size=(50.0, 40.0),
+       num_rows=10,
+       num_cols=20,
+       curriculum=True,
+       sub_terrains={
+           "roots": TrailTerrainCfg(
+               width=Curriculum(2.0, (0.5, 1.0)),
+               feature=TrailRootsCfg(
+                   length=(0.18, 0.25),
+                   spacing=(0.4, 3.0),
+                   height=Curriculum(0.01, (0.03, 0.1)),
+                   amplitude_x=Curriculum(0.0, (0.0, 0.2)),
+                   amplitude_z=Curriculum(0.0, (0.0, 0.03)),
+                   period=(0.3, 1.5),
+               ),
+           ),
+           "waves": TrailTerrainCfg(
+               width=Curriculum(2.0, (1.2, 2.0)),
+               feature=TrailWavesCfg(length=(3.0, 3.5), height=Curriculum(0.0, (0.3, 0.6))),
+           ),
+       },
+   )
+
+``isaaclab_contrib.terrains.config.TRAIL_TERRAINS_CFG`` holds a mix of all features.
+
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/experimental-features/trail/presets.jpeg
+   :align: center
+   :figwidth: 95%
+   :alt: Trail features
+
+   Stairs, pump-track waves, jumps, drops, rocks, curves, skinnies, roots, and ramps.
+
+The features are :class:`TrailWavesCfg`, :class:`TrailJumpsCfg`, :class:`TrailStonesCfg`, :class:`TrailRootsCfg`,
+:class:`TrailRampsCfg`, :class:`TrailParallelRampsCfg`, :class:`TrailSineCurvesCfg`, :class:`TrailDropsCfg`,
+:class:`TrailWingsCfg`, :class:`TrailSkinnyCfg`, :class:`TrailLoopsCfg`, :class:`TrailStairsCfg`, and
+:class:`TrailSlalomCfg`. To add a feature, subclass :class:`TrailFeatureCfg` with a function that returns a
+:class:`TrailSegment`: a ground path, a mesh placed on the trail, or heights added to the trail surface.
+
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/experimental-features/trail/curriculum.jpeg
+   :align: center
+   :figwidth: 95%
+   :alt: Trail terrain curriculum
+
+   Trail terrains laid out by the terrain generator, with difficulty increasing along each column.
+
+
+Semantics
+---------
+
+:attr:`~TrailTerrainCfg.colors` colors the trail, the floor, and the start and goal platforms, and
+:attr:`TrailFeatureCfg.color` colors the features. Choose distinct colors to decode regions from the mesh, for
+example with a color-sensitive ray caster, to reward staying on the trail or to end episodes at the goal. Set
+``visual_material=None`` in the :class:`~isaaclab.terrains.TerrainImporterCfg` to render the vertex colors.
+
+Robots spawn on the start platform, and the trail leads along +x to the goal platform. With
+:attr:`~TrailTerrainCfg.downhill`, the default, the terrain is turned so that its slope descends towards the goal.
+
+
+Decorations
+-----------
+
+Decorations are loaded from ``decorations.glb``, or ``decorations_detailed.glb`` for rendering, in
+:attr:`TrailDecorationsCfg.asset_dir`. Each file holds one mesh per decoration, named ``<category>/<name>``, with the
+categories ``evergreen``, ``summer``, ``winter``, ``roots``, and ``rocks``.
+
+
+Example Task
+------------
+
+``IsaacContrib-Velocity-Trail-AnymalC`` tracks velocity commands with ANYmal-C on
+``isaaclab_contrib.terrains.config.TRAIL_TERRAINS_CFG``. It demonstrates the terrain integration rather than a
+trail-riding task:
+
+.. code-block:: bash
+
+   uv run python scripts/environments/zero_agent.py --task IsaacContrib-Velocity-Trail-AnymalC --num_envs 4
