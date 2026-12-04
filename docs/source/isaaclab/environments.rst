@@ -64,6 +64,11 @@ Select ``newton_steel`` under ``physics=`` for tasks that offer the Steel solver
        <p class="environment-backend-warning" data-backend-warning role="status" hidden>
          This combination of physics, renderer, and preset can't launch. Choose a different option.
        </p>
+       <p class="environment-non-rl-note" data-training-checkpoint-note role="status" hidden>
+         Distillation requires a trained teacher checkpoint. Replace
+         <code>/path/to/teacher/model.pt</code> in the command with your teacher checkpoint path before running.
+         See the <a href="../concepts/reinforcement_learning.html#rsl-rl-distillation">distillation workflow</a>.
+       </p>
        <div class="environment-command-output">
          <code data-command-output></code>
          <div class="environment-command-actions">
