@@ -23,7 +23,9 @@ from isaaclab_tasks.utils import resolve_task_config
 pytestmark = [pytest.mark.unit, pytest.mark.kitless]
 
 
-@pytest.mark.parametrize("controller,input_preset", [(None, None), ("diffik", "keyboard"), ("diffik_abs", "xr")])
+@pytest.mark.parametrize(
+    "controller,input_preset", [(None, None), ("diffik", "keyboard"), ("diffik_abs", "xr"), ("diffik_abs", "agent")]
+)
 def test_task_presets_preserve_original_controllers_and_rl_configuration(controller, input_preset):
     import isaaclab_teleop_franka  # noqa: F401
 
@@ -42,9 +44,11 @@ def test_task_presets_preserve_original_controllers_and_rl_configuration(control
     assert type(example.actions.arm_action) is type(original.actions.arm_action)
     assert (example.actions.arm_action.input is not None) == (input_preset is not None)
     assert (example.observations.operator is not None) == (input_preset == "xr")
+    assert (example.observations.agent is not None) == (input_preset == "agent")
     example_dict = to_dict(example)
     example_dict["actions"]["arm_action"]["input"] = None
     example_dict["observations"].pop("operator")
+    example_dict["observations"].pop("agent")
     assert example_dict == to_dict(original)
     assert to_dict(example_agent) == to_dict(original_agent)
     assert gym.spec("Isaac-Reach-Franka-Teleop").entry_point == gym.spec("Isaac-Reach-Franka").entry_point
@@ -77,12 +81,33 @@ def test_discovery_preserves_original_registration_without_loading_capture():
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_xr_presentation_requires_the_absolute_controller_input():
+@pytest.mark.parametrize("input_preset", ["xr", "agent"])
+def test_absolute_pose_inputs_require_the_absolute_controller(input_preset):
     import isaaclab_teleop_franka  # noqa: F401
 
-    cfg, _ = resolve_task_config("Isaac-Reach-Franka-Teleop", None, overrides=["presets=diffik,xr"])
-    with pytest.raises(ValueError, match="requires presets=diffik_abs,xr"):
+    cfg, _ = resolve_task_config("Isaac-Reach-Franka-Teleop", None, overrides=[f"presets=diffik,{input_preset}"])
+    with pytest.raises(ValueError, match=f"requires presets=diffik_abs,{input_preset}"):
         validate(cfg)
+
+
+def test_agent_pose_targets_reach_the_absolute_controller_in_its_own_units():
+    """The agent sends meters and any nonzero quaternion; the controller keeps its scale and offset."""
+    import isaaclab_teleop_franka  # noqa: F401
+    from isaaclab_teleop_franka.agent import metric_pose_action
+
+    cfg, _ = resolve_task_config(
+        "Isaac-Reach-Franka-Teleop", None, overrides=["physics=newton_mjwarp", "presets=diffik_abs,agent"]
+    )
+    controller = cfg.actions.arm_action
+    assert cfg.actions.arm_action.input.action_adapter is metric_pose_action
+    env = SimpleNamespace(action_manager=SimpleNamespace(get_term=lambda name: SimpleNamespace(cfg=controller)))
+    poses = torch.tensor([[0.6, -0.1, 0.4, 0.0, 2.0, 0.0, 0.0], [0.4, 0.1, 0.2, 0.0, 0.0, 0.0, 0.0]])
+    raw = metric_pose_action(poses.clone(), env, torch.tensor([0, 1]))
+    # The controller commands raw * scale + offset; a zero quaternion falls back to identity.
+    commanded = raw * torch.tensor(controller.scale) + torch.tensor(controller.offset)
+    torch.testing.assert_close(
+        commanded, torch.tensor([[0.6, -0.1, 0.4, 0.0, 1.0, 0.0, 0.0], [0.4, 0.1, 0.2, 0.0, 0.0, 0.0, 1.0]])
+    )
 
 
 @pytest.fixture

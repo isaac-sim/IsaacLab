@@ -13,6 +13,9 @@ isaaclab_teleop
     IsaacTeleopDevice
     CaptureTeleopSourceCfg
     CaptureTeleopSource
+    AgentSourceCfg
+    AgentSource
+    AgentClient
     TeleopInputCfg
     TeleopInput
     TeleopObservationCfg
@@ -142,6 +145,17 @@ is selected. An explicit renderer configuration can customize the active XR runt
 .. autoclass:: CaptureTeleopSource
     :members:
     :show-inheritance:
+
+.. autoclass:: AgentSourceCfg
+    :members:
+    :show-inheritance:
+
+.. autoclass:: AgentSource
+    :members:
+    :show-inheritance:
+
+.. autoclass:: AgentClient
+    :members:
 
 Keyboard
 --------

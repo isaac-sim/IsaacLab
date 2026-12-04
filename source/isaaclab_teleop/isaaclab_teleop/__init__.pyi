@@ -4,6 +4,9 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 __all__ = [
+    "AgentClient",
+    "AgentSource",
+    "AgentSourceCfg",
     "CLOUDXR_AVP_ENV",
     "CLOUDXR_JS_ENV",
     "CLOUDXR_STANDALONE_ENV",
@@ -50,6 +53,9 @@ __all__ = [
     "se3_spacemouse_teleop_cfg",
 ]
 
+from .agent_client import AgentClient
+from .agent_source import AgentSource
+from .agent_source_cfg import AgentSourceCfg
 from .input import TeleopInput
 from .input_cfg import TeleopInputCfg
 from .observation_cfg import TeleopObservationCfg

@@ -47,6 +47,9 @@ The device, input mapping, and robot controller have separate responsibilities:
    * - ``CaptureTeleopSourceCfg``
      - One Capture session: its device/pipeline configuration and startup behavior.
      - The ``source`` of exactly one participating ``TeleopInputCfg``.
+   * - ``AgentSourceCfg``
+     - One external agent process: its action layout, address, and whether playback waits for it.
+     - The ``source`` of the ``TeleopInputCfg`` on a controller the agent drives; see `Agent input`_.
    * - ``TeleopInputCfg``
      - Which environment row receives operator input, and any conversion to controller inputs.
      - The existing action configuration's ``input`` field.
@@ -210,6 +213,7 @@ input an optional CLI choice:
 
 * ``presets=diffik,keyboard`` selects relative IK and keyboard input.
 * ``presets=diffik_abs,xr`` selects absolute IK and Quest input plus operator presentation.
+* ``presets=diffik_abs,agent`` selects absolute IK and an external agent; see `Agent input`_.
 * No presets selects the original joint-position controller without Capture or XR.
 
 The simple Cartpole attachment above uses neither helper. Both approaches attach the same
@@ -303,6 +307,143 @@ independent copies of that sample, and the source is reset and closed once. The 
 remains responsible for matching units, frames, and controller scaling. The same
 declarations work when the original controllers name different assets; asset selection
 does not belong to the Capture source.
+
+Agent input
+-----------
+
+An external program can drive a controller through the same attachment. Declare an
+:class:`~isaaclab_teleop.AgentSourceCfg` as the input's ``source``; playback then listens on
+a local socket, and the program reads observations and sends actions with
+:class:`~isaaclab_teleop.AgentClient`. The task keeps its controllers, rewards, terminations,
+resets, and recorders, so an agent's episodes end and export exactly as an operator's do.
+The agent is a separate process and may live in a different Python environment. This suits
+programs that run model-written code, which should not share the simulator's process.
+
+.. code-block:: python
+
+   from isaaclab_teleop import AgentSourceCfg, TeleopInputCfg
+
+   self.actions.arm.input = TeleopInputCfg(
+       source=AgentSourceCfg(
+           action_dim=7,
+           action_description="Hand pose in the base frame: [x, y, z] in m, then [qx, qy, qz, qw].",
+           observation_groups=["agent"],
+       ),
+       action_adapter=metric_pose_action,
+   )
+
+``action_dim`` and ``action_description`` state the vector the agent sends; the description
+is reported to the agent verbatim. As with Capture, the optional ``action_adapter`` converts
+that vector to the controller's raw input, so an agent can use meters while the controller
+keeps its scale and offset. ``observation_groups`` names the task's ordinary observation
+groups the agent may read. A group with ``concatenate_terms=False`` gives it named terms.
+
+Run the Franka example
+^^^^^^^^^^^^^^^^^^^^^^
+
+``presets=diffik_abs,agent`` attaches an agent to the Franka example's absolute IK controller
+and adds an ``agent`` observation group with the hand pose, the commanded target pose, and the
+joint positions. Start playback, then the example agent from a second terminal:
+
+.. code-block:: bash
+
+   uv run --extra teleop --with-editable examples/teleop_franka isaaclab play \
+       --task Isaac-Reach-Franka-Teleop --num_envs 1 --viz newton_gl \
+       physics=newton_mjwarp presets=diffik_abs,agent \
+       env.actions.arm_action.input.source.wait_for_agent=true
+
+   uv run --extra teleop python examples/teleop_franka/reach_agent.py --episodes 3 --stop
+
+The agent sends the commanded target as its action until the task's own ``success`` or
+``time_out`` term ends the episode, and prints each episode's termination terms. Omit
+``--viz newton_gl`` to run headless. Add ``--dataset_file`` to export the agent's episodes
+as demonstrations with the options described under `Record demonstrations`_.
+
+Wait for the agent, or run in real time
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``AgentSourceCfg.wait_for_agent`` selects between two ways of sharing time:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 41 41
+
+   * - Setting
+     - ``wait_for_agent=True``
+     - ``wait_for_agent=False`` (default)
+   * - Environment steps
+     - Only while the agent has a command; otherwise playback waits at the step boundary.
+     - Continuously. Add ``--real-time`` to pace them to the control period.
+   * - Steps without a command
+     - Do not happen.
+     - Go to the policy or the checkpoint-free baseline.
+   * - Use it for
+     - Agents that deliberate for an unbounded time, and repeatable rollouts.
+     - An agent beside an operator or a policy, on a robot that cannot be paused.
+
+Waiting pauses every environment row and every other input source, including an operator's.
+``wait_timeout_s`` bounds the wait; when it expires playback fails instead of stepping
+without the agent.
+
+What an agent can request
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 72
+
+   * - ``AgentClient`` method
+     - Effect
+   * - ``describe()``
+     - Action layout, observation groups and term shapes, termination terms, and control period.
+   * - ``observe(groups)``
+     - The controlled row's latest observations, as NumPy arrays named ``group/term``.
+   * - ``act(actions, steps=N)``
+     - Applies the action for ``N`` control steps. By default the reply arrives when they have
+       been applied and can carry observations. ``steps=None, wait=False`` holds the action
+       until it is replaced.
+   * - ``release(steps=N)``
+     - Yields the controller to the policy for ``N`` steps.
+   * - ``reset()``
+     - Ends the episode through the task's ordinary reset, as an operator reset does.
+   * - ``stop()``
+     - Ends playback in an orderly way, flushing completed demonstrations.
+
+Requests are answered in order at the boundary between two control steps, so an agent never
+reads a half-updated scene. Every reply carries the step counters, the number of finished
+episodes, and the last episode's termination terms. An episode can end between two commands
+when playback does not wait, so compare the episode count instead of relying on one reply.
+An episode that ends while a command is in flight ends that command; its reply reports
+``reset``. Playback that ends on its own, for example at its demonstration count, answers a
+command in flight with ``stopped``.
+
+The source serves one agent at a time and controls one environment row. Anyone who can reach
+its address can drive the controller, so it listens on the loopback interface by default.
+Messages are a length-prefixed JSON header followed by raw numeric array bytes; the simulator
+never unpickles or evaluates what an agent sends. A client for another language or
+environment needs only that format, which ``isaaclab_teleop.agent_client`` documents and
+implements with NumPy alone.
+
+An agent and an operator in one environment
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+A task may declare several sources, each on the controller it drives, for example an agent
+on one robot and an operator on another. Every source is polled once per control step. At
+most one source may be a Capture session.
+
+.. code-block:: python
+
+   self.actions.left_arm.input = TeleopInputCfg(
+       source=CaptureTeleopSourceCfg(device=se3_keyboard_teleop_cfg()),
+       action_adapter=arm_input,
+   )
+   self.actions.left_gripper.input = TeleopInputCfg(source_term="left_arm", action_adapter=gripper_input)
+   self.actions.right_arm.input = TeleopInputCfg(source=AgentSourceCfg(action_dim=7))
+
+An input without its own ``source`` shares the one named by ``source_term``. The name is
+required only when the task declares more than one source; inputs that share a source
+select the same ``env_ids``. Leave ``wait_for_agent`` unset in this arrangement so the
+operator's robot keeps moving while the agent thinks.
 
 Package your task
 -----------------
@@ -432,6 +573,11 @@ tracking, and fall back to the policy. ``P`` releases input to the policy; it do
 recording or physics. Capture's operator view is never a recorded learning observation.
 Independent learning cameras and task recorder terms remain available.
 
+The same label covers an agent source. When a task declares several sources,
+``metadata/teleop_active`` is set while any of them supplies actions, and
+``metadata/source_active/<action term>`` records each source separately under the action
+term that declares it.
+
 The output must be a new dataset: existing files are rejected before launch. Completed
 episodes are flushed as they export. An unfinished episode is discarded on exit, and resets
 without any physical steps do not create empty demonstrations. The recorder manager owns
@@ -449,11 +595,13 @@ Before resolving any controller input, the action manager calls
 ``TeleopInput`` polls Capture once and shares the sample with the other participating inputs.
 The manager then selects raw input, records it in its history, and runs the original
 controllers. The core manager uses a generic input interface without importing Capture.
+Each declared source is polled once per step by the input that owns it. An agent source
+answers its agent's requests during that poll, on the simulation thread.
 
 The Capture source owns its input device and optional XR presentation. Ordinary environment
 steps, resets, and close calls drive these resources through the action manager; playback
 does not install a separate environment wrapper or step/reset coordinator. Playback's
-``activate_capture`` scope prepares optional XR resources, activates inputs after the scene
+``activate_inputs`` scope prepares optional XR resources, activates inputs after the scene
 exists, and performs ordered teardown on exit. It also handles cleanup if construction or
 activation fails before the environment takes ownership.
 Normal task resets reset the controllers before notifying their active inputs. Input and XR
@@ -499,7 +647,8 @@ Current boundaries
 Active Capture input supports the Torch frontend, a non-Kit runtime, and one Capture session
 controlling task-selected assets in one environment row, across any number of action terms.
 Desktop playback can retain a larger policy-controlled batch; XR and dataset collection
-currently use one environment.
+currently use one environment. Agent input has the same frontend and runtime requirements;
+each agent source serves one agent and one environment row.
 Direct RL and multi-agent environments do not have action managers and need a separate task
 integration. Keyboard, gamepad, and SpaceMouse pipelines are supported on the desktop;
 XR input uses the task's compatible Capture pipeline and the operator presentation session.
@@ -513,5 +662,7 @@ Warp task compatibility: use ``--no-teleop`` for policy playback, or the usual t
 Newton and other Warp-based physics remain available through the supported Torch frontend.
 
 RLinf remote workers require a separate input integration; use ``--no-teleop`` with that
-backend. This path does not implement agent orchestration, multiple simultaneous operators,
-online intervention training, or rewind/resume from recorded scene state.
+backend. Agent input carries an external agent's observations and actions; planning, model
+calls, and running generated code stay in the agent's own process. This path does not
+implement multiple simultaneous operators, online intervention training, or rewind/resume
+from recorded scene state.

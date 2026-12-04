@@ -3,10 +3,11 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Attach keyboard or Quest controller input to the original Franka Reach actions.
+"""Attach keyboard, Quest controller, or agent input to the original Franka Reach actions.
 
-Select ``presets=diffik,keyboard`` for keyboard control or
-``presets=diffik_abs,xr`` for calibrated absolute pose control from Quest.
+Select ``presets=diffik,keyboard`` for keyboard control,
+``presets=diffik_abs,xr`` for calibrated absolute pose control from Quest, or
+``presets=diffik_abs,agent`` for absolute pose targets from an external agent.
 Without these selections the task retains its original joint-position controller.
 """
 
@@ -17,6 +18,7 @@ from typing import TYPE_CHECKING
 
 from isaaclab_teleop import (
     CLOUDXR_JS_ENV,
+    AgentSourceCfg,
     CaptureTeleopSourceCfg,
     IsaacTeleopCfg,
     OvLibrariesXrCfg,
@@ -30,6 +32,8 @@ from isaaclab.utils import configclass, replace
 
 from isaaclab_tasks.core.reach.config.franka.franka_reach_env_cfg import FrankaArmActionCfg, FrankaReachEnvCfg
 from isaaclab_tasks.utils import preset
+
+from .agent import ACTION_DESCRIPTION, AgentObservationsCfg, metric_pose_action
 
 if TYPE_CHECKING:
     from isaaccapture.retargeting_engine.interface import OutputCombiner
@@ -83,6 +87,13 @@ class FrankaTeleopArmActionCfg(FrankaArmActionCfg):
                 ),
                 env_ids=[0],
             ),
+            agent=TeleopInputCfg(
+                source=AgentSourceCfg(
+                    action_dim=7, action_description=ACTION_DESCRIPTION, observation_groups=["agent"]
+                ),
+                action_adapter=metric_pose_action,
+                env_ids=[0],
+            ),
         ),
     )
 
@@ -107,9 +118,14 @@ class FrankaTeleopEnvCfg(FrankaReachEnvCfg):
                 startup_timeout_s=600.0,
             ),
         )
+        self.observations.agent = preset(default=None, agent=AgentObservationsCfg())
 
     def validate_config(self) -> None:
         super().validate_config()
+        if (self.observations.agent is not None) != isinstance(
+            getattr(self.actions.arm_action.input, "source", None), AgentSourceCfg
+        ):
+            raise ValueError("The Franka agent example requires presets=diffik_abs,agent.")
         if self.observations.operator is not None and (
             not isinstance(self.actions.arm_action.input, TeleopInputCfg)
             or self.actions.arm_action.input.class_type != "isaaclab_teleop_franka.xr:CalibratedAbsolutePoseInput"
