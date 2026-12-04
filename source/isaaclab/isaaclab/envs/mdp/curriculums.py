@@ -378,7 +378,9 @@ def _set_path(obj: Any, keys: list[str | int], value: Any) -> Any:
         if value is child:
             return obj
     if isinstance(obj, tuple):
-        return (*obj[:key], value, *obj[key:][1:])
+        items = list(obj)
+        items[key] = value
+        return tuple(items)
     if isinstance(key, int) or isinstance(obj, dict):
         obj[key] = value
     else:
