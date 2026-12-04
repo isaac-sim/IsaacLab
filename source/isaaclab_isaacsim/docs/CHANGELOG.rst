@@ -3,6 +3,24 @@ Changelog
 
 .. towncrier release notes start
 
+15.0.0 (2026-12-04)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed Isaac RTX camera registration to return the Replicator render product path.
+  Pass it to subsequent renderer calls.
+
+Fixed
+^^^^^
+
+* Fixed Newton-native actuators on PhysX using stale joint positions when joint ordering was identity
+  and callers did not read the joint state between physics steps.
+* Fixed unbounded Fabric calibration attribute names during repeated camera reinitialization by reusing
+  tags after they have been removed from every camera prim, preventing Fabric bucket growth across resets.
+
+
 14.0.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~~
 
