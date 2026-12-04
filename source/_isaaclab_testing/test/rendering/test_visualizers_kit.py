@@ -27,8 +27,6 @@ from golden_image import compare_to_golden
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_visualizers.kit import KitBackendCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
-from isaaclab_visualizers.rerun import RerunBackendCfg
-from isaaclab_visualizers.viser import ViserBackendCfg
 from PIL import Image
 from rendering_runtime import build_rendering_scene
 from rendering_scene_cfgs import AnymalRenderingSceneCfg, make_rendering_scene_spec
@@ -309,28 +307,3 @@ def test_visualizer_images_and_motion(scene, mode, physics, request, caplog, cap
     ]
     captured = capsys.readouterr()
     assert "imgui_bundle not found" not in captured.out + captured.err + caplog.text
-
-
-@pytest.mark.parametrize("physics", ("physx", "newton"))
-def test_remote_visualizers_step(physics, caplog):
-    """Native remote servers start and accept simulation steps without a task or browser."""
-    cfg = make_rendering_scene_spec("cartpole", physics).cfg
-    viewers = [
-        VisualizerCfg(backend=backend)
-        for backend in (
-            RerunBackendCfg(grpc_port=0, web_port=0, bind_address="127.0.0.1"),
-            ViserBackendCfg(port=0, bind_address="127.0.0.1"),
-        )
-    ]
-    cfg.camera.renderer_cfg = NewtonWarpRendererCfg()
-    with build_rendering_scene(cfg, physics, data_types=("rgb",), visualizer_cfgs=viewers) as runtime:
-        for _ in range(5):
-            runtime.step()
-        assert len(runtime.sim.visualizers) == 2
-        assert all(visualizer._viewer is not None for visualizer in runtime.sim.visualizers)
-    assert not [
-        record
-        for record in caplog.records
-        if record.levelno >= logging.ERROR
-        and ("visualizer" in record.name or record.name == "isaaclab.sim.simulation_context")
-    ]

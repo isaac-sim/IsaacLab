@@ -438,3 +438,36 @@ def test_newton_rtx_scene_sky_and_background_override(tmp_path, monkeypatch, lig
         assert renderer.backend.renderer is native_renderer
         camera.update(cfg.sim.dt)
         assert np.ptp(camera.data.output["rgba"].warp.numpy()) > 0
+
+
+@pytest.mark.parametrize("physics", ("ovphysx", "newton"))
+def test_remote_visualizers_step(physics, caplog):
+    """Native remote servers start and accept simulation steps without a task or browser."""
+    import logging
+
+    from isaaclab_newton.renderers import NewtonWarpRendererCfg
+    from isaaclab_visualizers.rerun import RerunBackendCfg
+    from isaaclab_visualizers.viser import ViserBackendCfg
+    from rendering_scene_cfgs import make_rendering_scene_spec
+
+    cfg = make_rendering_scene_spec("cartpole", physics).cfg
+    viewers = [
+        VisualizerCfg(backend=backend)
+        for backend in (
+            RerunBackendCfg(grpc_port=0, web_port=0, bind_address="127.0.0.1"),
+            ViserBackendCfg(port=0, bind_address="127.0.0.1"),
+        )
+    ]
+    # OVRTX renders with OvPhysX; Newton physics keeps its own renderer.
+    cfg.camera.renderer_cfg = OVRTXRendererCfg() if physics == "ovphysx" else NewtonWarpRendererCfg()
+    with build_rendering_scene(cfg, physics, data_types=("rgb",), visualizer_cfgs=viewers) as runtime:
+        for _ in range(5):
+            runtime.step()
+        assert len(runtime.sim.visualizers) == 2
+        assert all(visualizer._viewer is not None for visualizer in runtime.sim.visualizers)
+    assert not [
+        record
+        for record in caplog.records
+        if record.levelno >= logging.ERROR
+        and ("visualizer" in record.name or record.name == "isaaclab.sim.simulation_context")
+    ]
