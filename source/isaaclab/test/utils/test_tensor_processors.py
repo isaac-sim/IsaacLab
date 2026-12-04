@@ -254,3 +254,18 @@ def test_stateful_tensor_processor_reset(cfg: tensor_processors.TensorProcessorC
 def test_digital_filter_invalid_coefficients(A: list[float] | None, B: list[float] | None, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         validate(tensor_processors.DigitalFilterCfg(A=A, B=B))
+
+
+    torch.testing.assert_close(output, torch.tensor([first, third, first])[:, None].expand(3, 2))
+
+
+@pytest.mark.kitless
+@pytest.mark.parametrize("device", test_devices())
+def test_unbounded_clip_preserves_data_and_gradient(device: str) -> None:
+    """Unbounded clipping returns independent storage while preserving values and gradients."""
+    data = torch.tensor([1.0, -2.0, 3.0], device=device, requires_grad=True)
+    result = tensor_processors.clip(data, (None, None))
+    torch.testing.assert_close(result, data)
+    assert result.data_ptr() != data.data_ptr()
+    result.sum().backward()
+    torch.testing.assert_close(data.grad, torch.ones_like(data))
