@@ -36,10 +36,9 @@ is task-specific.
      - Uses more VRAM than Newton Warp. Choose RTX Minimal outputs when throughput matters more
        than photo-real appearance.
      - ``physics=newton_mjwarp renderer=ovrtx presets=rgb``
-   * - Isaac RTX (legacy)
-     - A workflow must run through Isaac Sim/Kit or needs its broad RTX and Replicator output set.
-     - Requires Isaac Sim; do not use it as the default performance path for new work.
-     - ``physics=isaacsim_physx renderer=isaacsim_rtx presets=rgb``
+
+OVRTX cannot share a process with Kit. Runs that start Kit, such as ``physics=isaacsim_physx`` or
+``visualizer=kit``, must render cameras with ``renderer=newton_warp``.
 
 For example, start a camera task with the low-VRAM Newton renderer:
 
@@ -117,20 +116,12 @@ OVRTX outputs always cast shadows, so this option does not affect regular ``rgb`
 
    renderer_cfg = OVRTXRendererCfg(enable_shadows=True)
 
-Customize Isaac RTX
--------------------
-
-Isaac RTX remains available for Isaac Sim workflows. The settings below are specific to
-that legacy renderer; use Newton Warp or OVRTX for new Newton and kit-less workloads.
-
 RTX render modes
 ~~~~~~~~~~~~~~~~
 
 Each camera selects the render mode and shading level for its render product through
-``CameraCfg.render_settings``. Cameras that share a renderer can use different settings,
-and the Kit viewport keeps its own settings. Both ``isaaclab_ov.renderers`` and
-``isaaclab_isaacsim.renderers`` export the enums. Use the static methods on ``OVRTXRendererCfg``
-or ``IsaacRtxRendererCfg``.
+``CameraCfg.render_settings``. Cameras that share a renderer can use different settings.
+``isaaclab_ov.renderers`` exports the enums. Use the static methods on ``OVRTXRendererCfg``.
 
 .. code-block:: python
 
@@ -151,7 +142,7 @@ evaluates full MDL materials (the default).
 
 The helpers store native values under ``omni:rtx:rendermode`` (USD ``Token``) and
 ``omni:rtx:minimal:mode`` (USD ``Int``). Serialized configurations can supply these entries in
-``render_settings`` directly. Both backends validate these attributes before creating a product.
+``render_settings`` directly. OVRTX validates these attributes before creating a product.
 
 Simple-shading output shortcuts
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -168,10 +159,8 @@ path tracing with full MDL still renders in Minimal mode with diffuse MDL. The s
 the effective render-product settings; it does not mutate the camera configuration object.
 Requesting different simple-shading modes from the same camera is rejected; use separate cameras.
 
-OVRTX reads these outputs from Minimal's ``LdrColor`` buffer. Isaac RTX uses its separate
-``SimpleShadingSD`` AOV. RGB and a simple-shading output can share a camera, but that camera
-uses Minimal mode for both. Use a separate path-tracing camera when full path-traced RGB is needed.
-Isaac RTX Minimal requires Isaac Sim 6.0 or newer.
+OVRTX reads these outputs from Minimal's ``LdrColor`` buffer. RGB and a simple-shading output can
+share a camera, but that camera uses Minimal mode for both. Use a separate path-tracing camera when full path-traced RGB is needed.
 
 HDR outputs and ISP require path tracing. They cannot be combined with a simple-shading shortcut,
 because the shortcut always selects Minimal. Remove the shortcut and configure path tracing for
@@ -180,7 +169,6 @@ HDR or ISP, or request a non-HDR output instead.
 RTX Minimal uses the first ``DistantLight`` prim, ignores ``DomeLight`` prims, and may use
 configured ambient lighting. OVRTX's ``enable_shadows`` (default False) controls hard shadows
 for all outputs in Minimal mode, including RGB. OVRTX path tracing always casts shadows.
-Isaac RTX uses Kit's Minimal shadow settings. Its quality settings apply process-wide.
 
 Render a foveated camera
 ------------------------

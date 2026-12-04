@@ -1075,7 +1075,7 @@ def test_ovxr_rejects_task_conflicts_before_generic_launch_validation(monkeypatc
 def test_teleop_launcher_prepares_humanoid_backends(monkeypatch, task_name, physics):
     """The entrypoint runs the task's preparation hook for the selected standalone backend."""
     # Standalone backends run under --ovxr, which removes the task cameras before launch validation.
-    runtime_args = ("--renderer", "isaacsim_rtx") if physics == "isaacsim_physx" else ("--ovxr",)
+    runtime_args = ("--renderer", "newton_warp") if physics == "isaacsim_physx" else ("--ovxr",)
     agent = _load_teleop_agent(monkeypatch, "--task", task_name, "--physics", physics, *runtime_args)
     env_cfg, _teleop_cfg, _use_isaac_teleop, _selected_cameras = agent._resolve_env_cfg()
     assert env_cfg._prepared_physics_backend == (None if physics == "isaacsim_physx" else physics)
@@ -1644,7 +1644,6 @@ def test_task_preparation_precedes_ovxr_simulation_context(monkeypatch, entrypoi
 
 
 _UNSET_PHYSICS_TASK = "IsaacContrib-PickPlace-GR1T2-Abs"
-_UNSET_PHYSICS_OVXR_ERROR = rf"task '{_UNSET_PHYSICS_TASK}' leaves sim.physics unset.*Run this task with --xr"
 
 
 def _unset_task_physics(monkeypatch, module):
@@ -1652,7 +1651,6 @@ def _unset_task_physics(monkeypatch, module):
     real_resolve = module.resolve_task_config
 
     def resolve(*args, **kwargs):
-        kwargs["overrides"] = [*(kwargs.get("overrides") or ()), "renderer=isaacsim_rtx"]
         env_cfg, agent_cfg = real_resolve(*args, **kwargs)
         env_cfg.sim.physics = None
         return env_cfg, agent_cfg
@@ -1660,16 +1658,17 @@ def _unset_task_physics(monkeypatch, module):
     monkeypatch.setattr(module, "resolve_task_config", resolve)
 
 
-def test_live_unset_task_physics_keeps_simulation_default(monkeypatch):
-    """``physics=None`` must reach SimulationContext's PhysxCfg default and launch Kit for it."""
-    from isaaclab.app.sim_launcher import validate_launch
+@pytest.mark.parametrize("ovxr", [False, True])
+def test_live_unset_task_physics_prepares_the_simulation_default(monkeypatch, ovxr):
+    """``physics=None`` prepares the Newton default that SimulationContext would select."""
+    from isaaclab_newton.physics import NewtonCfg
 
-    agent = _load_teleop_agent(monkeypatch, "--task", _UNSET_PHYSICS_TASK, "--disable_external_cameras")
+    runtime_args = ("--ovxr",) if ovxr else ("--disable_external_cameras",)
+    agent = _load_teleop_agent(monkeypatch, "--task", _UNSET_PHYSICS_TASK, *runtime_args)
     _unset_task_physics(monkeypatch, agent)
     env_cfg = agent._resolve_env_cfg()[0]
-    assert env_cfg.sim.physics is None
-    _configs, kit_sources = validate_launch(env_cfg, vars(agent.args_cli).copy())
-    assert kit_sources
+    assert isinstance(env_cfg.sim.physics, NewtonCfg)
+    assert env_cfg._prepared_physics_backend == "newton_mjwarp"
 
 
 def test_ovxr_omitted_launch_options_match_documented_defaults(monkeypatch):
@@ -1695,15 +1694,9 @@ def test_ovxr_omitted_launch_options_match_documented_defaults(monkeypatch):
     assert parse("--ovxr", "--cloudxr_env", "none").cloudxr_env is None
 
 
-def test_live_ovxr_rejects_unset_task_physics_before_launch(monkeypatch):
-    agent = _load_teleop_agent(monkeypatch, "--task", _UNSET_PHYSICS_TASK, "--ovxr")
-    _unset_task_physics(monkeypatch, agent)
-    with pytest.raises(ValueError, match=_UNSET_PHYSICS_OVXR_ERROR):
-        agent._resolve_env_cfg()
-
-
 @pytest.mark.parametrize("ovxr", [False, True])
-def test_replay_unset_task_physics_keeps_simulation_default_or_rejects_ovxr(monkeypatch, ovxr):
+def test_replay_unset_task_physics_prepares_the_simulation_default(monkeypatch, ovxr):
+    from isaaclab_newton.physics import NewtonCfg
     from isaaclab_teleop.entrypoints import teleop_replay_agent as replay
 
     from isaaclab_tasks.utils import parse_cfg
@@ -1716,15 +1709,10 @@ def test_replay_unset_task_physics_keeps_simulation_default_or_rejects_ovxr(monk
     monkeypatch.setattr(replay, "hydra_overrides", None, raising=False)
     replay._parse_args()
     _unset_task_physics(monkeypatch, parse_cfg)
-    if ovxr:
-        with pytest.raises(ValueError, match=_UNSET_PHYSICS_OVXR_ERROR):
-            replay._prepare_env_cfg(_UNSET_PHYSICS_TASK, 1, None, overrides=replay.hydra_overrides)
-        return
     env_cfg, _success, _cameras = replay._prepare_env_cfg(
         _UNSET_PHYSICS_TASK, 1, None, overrides=replay.hydra_overrides
     )
-    # No physics selection defaults to Isaac Sim PhysX, which launches Kit without a forced requirement.
-    assert env_cfg.sim.physics is None
+    assert isinstance(env_cfg.sim.physics, NewtonCfg)
     assert not getattr(replay.args_cli, "require_kit", False)
 
 

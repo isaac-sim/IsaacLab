@@ -90,7 +90,7 @@ def _cartpole_camera_cfg_physx(*, num_envs: int = 1):
     cfg, _ = resolve_task_config(
         "Isaac-Cartpole-Camera-Direct",
         "",
-        overrides=("physics=isaacsim_physx", "renderer=isaacsim_rtx"),
+        overrides=("physics=isaacsim_physx", "renderer=newton_warp"),
     )
     cfg.seed = _SEED
     cfg.scene.num_envs = num_envs
@@ -117,7 +117,7 @@ def _run_cartpole_camera(env_cfg) -> None:
     sim_utils.create_new_stage()
     env = CartpoleCameraEnv(env_cfg)
     try:
-        assert env.cfg.scene.tiled_camera.renderer_cfg.renderer_type == "isaac_rtx"
+        assert env.cfg.scene.tiled_camera.renderer_cfg.renderer_type == "newton_warp"
         env.reset()
         # Nonzero action: guarantees clip motion instead of relying on passive pole fall.
         actions = torch.ones(env.num_envs, *env.action_space.shape[1:], device=env.device)

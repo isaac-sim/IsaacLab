@@ -15,7 +15,6 @@ import numpy as np
 import torch
 import warp as wp
 from golden_image import camera_output_image, compare_to_golden, read_golden_range
-from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
 from isaaclab_newton.physics import reset_mpm_solver_state
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg, RtxMinimalShadingMode, RtxRenderMode
@@ -61,7 +60,6 @@ def run_rendering_case(
     configure_seed(42, torch_deterministic=True)
     scene = make_rendering_scene_spec(case.scene, case.physics)
     scene.cfg.camera.renderer_cfg = {
-        "isaac_rtx": IsaacRtxRendererCfg(),
         "newton_warp": NewtonWarpRendererCfg(),
         "ovrtx": OVRTXRendererCfg(async_rendering=case.variant == "async"),
     }[case.renderer]
@@ -69,7 +67,7 @@ def run_rendering_case(
         # Explicit colors and shadows belong to this synthetic fixture, not every scene.
         if case.renderer == "ovrtx":
             scene.cfg.camera.renderer_cfg.enable_shadows = True
-            # OVRTX references use this explicit color; Isaac RTX references use Kit's defaults.
+            # OVRTX references use this explicit constant color.
             scene.cfg.camera.render_settings["omni:rtx:minimal:constantColor"] = ("Color3f", (0.5, 0.5, 0.5))
         else:
             scene.cfg.camera.renderer_cfg.semantic_filter = ["class"]
@@ -167,13 +165,6 @@ def run_rendering_case(
         if case.scene == "kuka_materials":
             before = runtime.camera.data.output["rgb"].torch.clone()
             materials = tuple(runtime.scene.visual_materials.values())
-            if case.renderer == "isaac_rtx":
-                usd_inputs = tuple(
-                    runtime.sim.stage.GetAttributeAtPath(f"{path}.inputs:{material._input_names['color']}")
-                    for material in materials
-                    for path in material._shader_paths
-                )
-                authored_colors = tuple(attribute.Get() for attribute in usd_inputs)
             generator = torch.Generator(device="cpu").manual_seed(42)
             colors = (torch.rand((len(materials), runtime.scene.num_envs, 3), generator=generator) * 0.9 + 0.05).to(
                 runtime.sim.device
@@ -181,8 +172,6 @@ def run_rendering_case(
             VisualMaterial.write_channels(materials, {"color": colors})
             runtime.stabilize_camera()
             assert (before != runtime.camera.data.output["rgb"].torch).any(), "Material writes did not reach pixels"
-            if case.renderer == "isaac_rtx":
-                assert tuple(attribute.Get() for attribute in usd_inputs) == authored_colors
         outputs, info = runtime.camera_outputs()
         # Preserve first-frame references; only wait when an RTX output has not been populated yet.
         for _ in range(10):

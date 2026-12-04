@@ -23,7 +23,7 @@ def test_isaaclab_physx_warns_and_resolves_to_the_renamed_modules():
     renamed = importlib.import_module("isaaclab_isaacsim.physics")
     assert importlib.import_module("isaaclab_physx.physics") is renamed
     assert renamed.__spec__.name == "isaaclab_isaacsim.physics"  # the alias import keeps the canonical metadata
-    from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg as renamed_cfg
-    from isaaclab_physx.renderers import IsaacRtxRendererCfg
+    from isaaclab_isaacsim.renderers import IsaacRtxRendererGlobalSettingsCfg as renamed_cfg
+    from isaaclab_physx.renderers import IsaacRtxRendererGlobalSettingsCfg
 
-    assert IsaacRtxRendererCfg is renamed_cfg
+    assert IsaacRtxRendererGlobalSettingsCfg is renamed_cfg

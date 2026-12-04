@@ -488,7 +488,7 @@ Benchmark capture uses a local lookup of concrete configuration types to identif
 active solvers and their coupling method. It follows only the selected Newton
 solver and coupler entries, so incidental or inactive configurations do not affect
 the recorded identity. Runtime implementation classes are not imported. When
-simulation physics is unspecified, capture records the existing PhysX default.
+simulation physics is unspecified, capture records the default Newton MJWarp physics.
 
 Schema 1.5 stores both fields in ``run.config``. For example, a proxy-coupled
 MJWarp/VBD configuration records ``["newton_mjwarp", "newton_vbd"]`` and

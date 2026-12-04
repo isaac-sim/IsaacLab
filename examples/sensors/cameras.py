@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
-from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
+from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -91,7 +91,8 @@ class SensorsSceneCfg(InteractiveSceneCfg):
 
     # sensors
     camera = CameraCfg(
-        renderer_cfg=IsaacRtxRendererCfg() if args_cli.physics == "isaacsim_physx" else OVRTXRendererCfg(),
+        # Kit PhysX shares its process with Kit, so it renders with the Kit-compatible Newton Warp renderer.
+        renderer_cfg=NewtonWarpRendererCfg() if args_cli.physics == "isaacsim_physx" else OVRTXRendererCfg(),
         prim_path="{ENV_REGEX_NS}/Robot/base/front_cam",
         update_period=0.1,
         height=480,

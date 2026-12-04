@@ -191,11 +191,11 @@ View the static MicroDuck Warehouse through selectable renderers and saved camer
 .. code-block:: bash
 
    uv run --extra ovrtx isaaclab demo microduck-warehouse
-   uv run --extra isaacsim isaaclab demo microduck-warehouse renderer=isaacsim_rtx presets=path_traced
+   uv run --extra ovrtx isaaclab demo microduck-warehouse renderer=ovrtx presets=path_traced
    uv run isaaclab demo microduck-warehouse renderer=newton_warp presets=aisle,depth
 
 Use ``presets=aisle`` for the alternate camera and output presets such as ``depth`` or ``normals``.
-For full MDL minimal shading, select ``renderer=isaacsim_rtx presets=minimal``.
+For full MDL minimal shading, select ``renderer=ovrtx presets=minimal``.
 
 
 .. _demo-sonic:

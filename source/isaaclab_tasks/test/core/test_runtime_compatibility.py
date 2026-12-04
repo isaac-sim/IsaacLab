@@ -14,20 +14,17 @@ concrete renderer configurations. No Kit/GPU required.
 import argparse
 from collections import namedtuple
 
-import isaaclab_isaacsim.app as physx_app
 import pytest
 from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
 from isaaclab_newton.physics import NewtonCfg
+from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.renderers import (
     OVRTXRendererCfg,
-    RtxMinimalShadingMode,
-    RtxRenderMode,
 )
 from isaaclab_visualizers.kit import KitBackendCfg
 
-from isaaclab.app import SimulationLauncher, launch_simulation, validate_launch
+from isaaclab.app import validate_launch
 from isaaclab.physics import PhysxAutoCfg
 from isaaclab.visualizers import VisualizerCfg
 
@@ -49,7 +46,7 @@ def test_isaacsim_physx_plus_ovrtx_raises():
         validate_launch(env_cfg)
     msg = str(excinfo.value)
     assert "PhysxCfg" in msg
-    assert "IsaacRtxRendererCfg" in msg
+    assert "Newton Warp" in msg
 
 
 @pytest.mark.parametrize("visualizer", ["kit", "kit,newton_gl"])
@@ -68,20 +65,7 @@ def test_kit_visualizer_plus_ovrtx_raises(visualizer):
         validate_launch(env_cfg)
     msg = str(excinfo.value)
     assert "Kit visualizer" in msg
-    assert "IsaacRtxRendererCfg" in msg
-
-
-def test_kit_renderer_plus_ovrtx_raises():
-    """A Kit renderer and OVRTX cannot initialize in the same process."""
-    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=newton,isaacsim_rtx"])
-    mixed_cfg = argparse.Namespace(
-        physics=env_cfg.sim.physics,
-        kit_camera=env_cfg.scene.tiled_camera,
-        ovrtx_renderer=OVRTXRendererCfg(),
-    )
-
-    with pytest.raises(ValueError, match="Kit-based renderer"):
-        validate_launch(mixed_cfg)
+    assert "Newton Warp" in msg
 
 
 @pytest.mark.parametrize(
@@ -99,15 +83,6 @@ def test_launcher_kit_source_plus_ovrtx_raises(launcher_args, source):
         validate_launch(env_cfg, launcher_args)
 
 
-def test_default_kit_runtime_plus_ovrtx_raises(monkeypatch: pytest.MonkeyPatch):
-    """A config without physics defaults to Kit, which cannot share OVRTX."""
-    monkeypatch.delenv("LIVESTREAM", raising=False)
-    renderer_only_cfg = argparse.Namespace(renderer=OVRTXRendererCfg())
-
-    with pytest.raises(ValueError, match="default Isaac Sim / Kit runtime"):
-        validate_launch(renderer_only_cfg)
-
-
 # ---------------------------------------------------------------------------
 # Invalid: OvPhysX physics + Isaac Sim / Kit
 # ---------------------------------------------------------------------------
@@ -118,7 +93,7 @@ def test_ovphysx_plus_kit_visualizer_raises():
     env_cfg, _ = resolve_task_config(
         _CAMERA_PRESETS_TASK,
         None,
-        overrides=["physics=ovphysx", "renderer=isaacsim_rtx", "visualizer=kit"],
+        overrides=["physics=ovphysx", "renderer=newton_warp", "visualizer=kit"],
     )
     with pytest.raises(ValueError) as excinfo:
         validate_launch(env_cfg)
@@ -147,20 +122,6 @@ def test_explicit_kit_experience_plus_ovphysx_raises():
         validate_launch(env_cfg, launcher_args)
 
 
-def test_ovphysx_plus_kit_camera_without_visualizer_raises():
-    """A Kit-based renderer pulls in Kit even with no visualizer, which OvPhysX cannot share.
-
-    Without a visualizer the only Kit signal is the camera, so this is the case the visualizer-only
-    guard missed: it previously reached OvPhysX's own initialization and failed there instead.
-    """
-    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=ovphysx,isaacsim_rtx"])
-    with pytest.raises(ValueError) as excinfo:
-        validate_launch(env_cfg, argparse.Namespace(visualizer=None))
-    msg = str(excinfo.value)
-    assert "OvPhysX" in msg
-    assert "renderer" in msg
-
-
 # ---------------------------------------------------------------------------
 # Valid combinations: must NOT raise
 # ---------------------------------------------------------------------------
@@ -176,6 +137,16 @@ def test_default_newton_plus_ovrtx_is_valid():
     assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, OVRTXRendererCfg)
 
 
+def test_default_physics_plus_ovrtx_is_valid(monkeypatch: pytest.MonkeyPatch):
+    """A config without physics defaults to Newton, which shares its process with OVRTX."""
+    monkeypatch.delenv("LIVESTREAM", raising=False)
+    renderer_only_cfg = argparse.Namespace(renderer=OVRTXRendererCfg())
+
+    _, kit_sources = validate_launch(renderer_only_cfg)
+
+    assert not kit_sources
+
+
 def test_explicit_auto_physx_plus_ovrtx_resolves_to_ovphysx():
     """The ``physx`` preset remains automatic when paired with OVRTX."""
     env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=physx,ovrtx"])
@@ -188,45 +159,45 @@ def test_explicit_auto_physx_plus_ovrtx_resolves_to_ovphysx():
     assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, OVRTXRendererCfg)
 
 
-def test_physx_plus_isaacsim_rtx_is_valid():
-    """PhysX physics + Isaac RTX renderer is the supported Kit combination."""
-    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=physx,isaacsim_rtx"])
+def test_isaacsim_physx_plus_newton_warp_is_valid():
+    """Isaac Sim PhysX renders cameras with the Newton Warp renderer, which can share the Kit process."""
+    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=isaacsim_physx,newton_warp"])
     validate_launch(env_cfg)
 
     assert isinstance(env_cfg.sim.physics, PhysxCfg)
-    assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, IsaacRtxRendererCfg)
+    assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, NewtonWarpRendererCfg)
 
 
 def test_auto_physx_configured_kit_visualizer_resolves_to_isaac_sim_backends():
-    """Config-declared Kit visualizers should drive automatic PhysX and RTX resolution."""
+    """Config-declared Kit visualizers should drive automatic PhysX resolution."""
 
-    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["physics=physx", "renderer=rtx"])
+    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["physics=physx", "renderer=newton_warp"])
     env_cfg.sim.visualizer_cfgs = VisualizerCfg(backend=KitBackendCfg())
     validate_launch(env_cfg)
 
     assert isinstance(env_cfg.sim.physics, PhysxCfg)
-    assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, IsaacRtxRendererCfg)
+    assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, NewtonWarpRendererCfg)
 
 
 def test_auto_physx_livestream_without_launcher_args_resolves_to_isaac_sim_backends(
     monkeypatch: pytest.MonkeyPatch,
 ):
     """Livestream env vars should require Kit even when no launcher args object is provided."""
-    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["physics=physx", "renderer=rtx"])
+    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["physics=physx", "renderer=newton_warp"])
     monkeypatch.setenv("LIVESTREAM", "2")
     validate_launch(env_cfg)
 
     assert isinstance(env_cfg.sim.physics, PhysxCfg)
-    assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, IsaacRtxRendererCfg)
+    assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, NewtonWarpRendererCfg)
 
 
 def test_auto_physx_explicit_experience_resolves_to_isaac_sim_backends():
-    """An explicit Kit experience should drive automatic PhysX and RTX resolution."""
-    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["physics=physx", "renderer=rtx"])
+    """An explicit Kit experience should drive automatic PhysX resolution."""
+    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["physics=physx", "renderer=newton_warp"])
     validate_launch(env_cfg, argparse.Namespace(experience="custom.kit"))
 
     assert isinstance(env_cfg.sim.physics, PhysxCfg)
-    assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, IsaacRtxRendererCfg)
+    assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, NewtonWarpRendererCfg)
 
 
 def test_default_preset_is_valid():
@@ -256,17 +227,6 @@ def test_renderer_selector_physx_rtx_is_valid_and_resolves_to_ovphysx_and_ovrtx(
     assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, OVRTXRendererCfg)
 
 
-def test_renderer_selector_physx_rtx_with_kit_visualizer_resolves_to_isaac_sim_backends():
-    """The automatic PhysX and RTX selectors choose Isaac Sim backends when the Kit viewer is requested."""
-    env_cfg, _ = resolve_task_config(
-        _CAMERA_PRESETS_TASK, None, overrides=["physics=physx", "renderer=rtx", "visualizer=kit"]
-    )
-    validate_launch(env_cfg)
-
-    assert isinstance(env_cfg.sim.physics, PhysxCfg)
-    assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, IsaacRtxRendererCfg)
-
-
 def test_rtx_with_ovphysx_is_valid_and_resolves_to_ovrtx():
     """The RTX preset chooses OVRTX for an OvPhysX kitless run."""
     env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=ovphysx,rtx"])
@@ -277,7 +237,7 @@ def test_rtx_with_ovphysx_is_valid_and_resolves_to_ovrtx():
 
 @pytest.mark.parametrize(
     "presets, expected_renderer",
-    [("physx,rtx", OVRTXRendererCfg), ("isaacsim_physx,rtx", IsaacRtxRendererCfg)],
+    [("physx,rtx", OVRTXRendererCfg), ("isaacsim_physx,newton_warp", NewtonWarpRendererCfg)],
 )
 def test_repeated_launch_preserves_selected_configs_and_aliases(presets, expected_renderer):
     """Replace shared renderer references without rebuilding unrelated named tuples."""
@@ -296,50 +256,11 @@ def test_repeated_launch_preserves_selected_configs_and_aliases(presets, expecte
     assert env_cfg.sim.physics is physics and env_cfg.scene.tiled_camera.renderer_cfg is renderer
 
 
-def test_rtx_with_kit_visualizer_is_valid_and_resolves_to_isaac_rtx():
-    """The RTX preset chooses Isaac RTX when the Kit visualizer is requested."""
-    env_cfg, _ = resolve_task_config(
-        _CAMERA_PRESETS_TASK,
-        None,
-        overrides=["physics=newton_mjwarp", "renderer=rtx", "visualizer=kit"],
-    )
-    validate_launch(env_cfg)
-
-    assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, IsaacRtxRendererCfg)
-
-
-def test_livestream_rtx_injects_kit_before_auto_rtx_resolution(monkeypatch: pytest.MonkeyPatch):
-    """Livestreaming should make ``presets=newton_mjwarp,rtx`` choose Isaac RTX."""
-    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=newton_mjwarp,rtx"])
-    camera_cfg = env_cfg.scene.tiled_camera
-    IsaacRtxRendererCfg.apply_render_mode(camera_cfg, RtxRenderMode.MINIMAL)
-    IsaacRtxRendererCfg.apply_minimal_shading_mode(camera_cfg, RtxMinimalShadingMode.DIFFUSE_MDL)
-    settings = camera_cfg.render_settings.copy()
-    launcher_args = argparse.Namespace(livestream=2, visualizer=None)
-    received = {}
-
-    class KitRuntime(SimulationLauncher):
-        def __init__(self, args):
-            received.update(args)
-
-    monkeypatch.setattr(physx_app, "KitLauncher", KitRuntime)
-
-    with launch_simulation(env_cfg, launcher_args) as physics_cfg:
-        assert type(physics_cfg).__name__ == "NewtonCfg"
-
-    assert isinstance(env_cfg.sim.visualizer_cfgs[0].backend, KitBackendCfg)
-    assert received["enable_cameras"] is True
-    assert launcher_args.visualizer is None
-    assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, IsaacRtxRendererCfg)
-
-    assert env_cfg.scene.tiled_camera.render_settings == settings
-
-
-def test_kit_visualizer_with_isaacsim_rtx_is_valid():
+def test_kit_visualizer_with_newton_warp_is_valid():
     """``--visualizer kit`` is fine as long as no OVRTX renderer is configured."""
     env_cfg, _ = resolve_task_config(
         _CAMERA_PRESETS_TASK,
         None,
-        overrides=["physics=newton_mjwarp", "renderer=isaacsim_rtx", "visualizer=kit"],
+        overrides=["physics=newton_mjwarp", "renderer=newton_warp", "visualizer=kit"],
     )
     validate_launch(env_cfg)

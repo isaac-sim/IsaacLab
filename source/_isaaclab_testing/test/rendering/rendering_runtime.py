@@ -58,10 +58,6 @@ class RenderingScene:
 
     def stabilize_camera(self, render_updates: int = 5) -> None:
         """Prime renderer history without advancing physics."""
-        if self.camera.cfg.renderer_cfg.renderer_type == "isaac_rtx":
-            import omni.usd
-
-            omni.usd.get_context().reset_renderer_accumulation()
         for _ in range(render_updates):
             self.render_camera()
 

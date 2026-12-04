@@ -24,7 +24,6 @@ import numpy as np
 import pytest
 import torch
 from golden_image import compare_to_golden
-from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_visualizers.kit import KitBackendCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
@@ -136,7 +135,7 @@ def test_visualizer_images_and_motion(scene, mode, physics, request, caplog, cap
         )
         for backend, camera in ((KitBackendCfg(), cfg.camera), (NewtonGLBackendCfg(), cfg.gl_camera))
     ]
-    cfg.camera.renderer_cfg = IsaacRtxRendererCfg()
+    cfg.camera.renderer_cfg = NewtonWarpRendererCfg()
     with build_rendering_scene(cfg, physics, data_types=("rgb",), visualizer_cfgs=viewers) as runtime:
         # Pin the tiled presentation fixture to the native lighting used by its image references.
         # Kit and Newton share the stage but have different exposure; light import is tested separately.
@@ -319,7 +318,7 @@ def test_remote_visualizers_step(physics, caplog):
             ViserBackendCfg(port=0, bind_address="127.0.0.1"),
         )
     ]
-    cfg.camera.renderer_cfg = IsaacRtxRendererCfg()
+    cfg.camera.renderer_cfg = NewtonWarpRendererCfg()
     with build_rendering_scene(cfg, physics, data_types=("rgb",), visualizer_cfgs=viewers) as runtime:
         for _ in range(5):
             runtime.step()

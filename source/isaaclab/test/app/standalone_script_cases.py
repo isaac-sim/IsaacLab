@@ -176,7 +176,7 @@ class LaunchCase:
             command.extend((self.renderer_option, self.renderer_backend))
         if self.visualizer is not None:
             command.extend((self.spec.visualizer_option, self.visualizer))
-        if self.physics_backend == "isaacsim_physx" or self.renderer_backend == "isaac_rtx" or self.visualizer == "kit":
+        if self.physics_backend == "isaacsim_physx" or self.visualizer == "kit":
             command.insert(5, str(Path(__file__).with_name("_standalone_kit.py")))
         return command
 
@@ -503,10 +503,7 @@ def select_runtime_group(cases: list[LaunchCase], runtime_group: str) -> list[La
     return [
         case
         for case in cases
-        if (
-            case.physics_backend == "isaacsim_physx" or case.renderer_backend == "isaac_rtx" or case.visualizer == "kit"
-        )
-        == (runtime_group == "kit")
+        if (case.physics_backend == "isaacsim_physx" or case.visualizer == "kit") == (runtime_group == "kit")
     ]
 
 
@@ -514,8 +511,6 @@ def backend_is_available(backend: str) -> bool:
     """Return whether the package implementing a selected backend is importable."""
     if backend == "default":
         return True
-    if backend == "isaac_rtx":
-        return importlib.util.find_spec("isaacsim") is not None or (ROOT / "_isaac_sim").exists()
     if backend in {"physx", "isaacsim_physx"}:
         package = "isaaclab_isaacsim"
     elif backend == "ovphysx":

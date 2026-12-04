@@ -21,7 +21,6 @@ from typing import Any
 
 import torch
 from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
@@ -53,7 +52,7 @@ from .settings_manager import get_settings_manager
 logger = logging.getLogger(__name__)
 
 _KIT_LAUNCHER = "isaaclab_isaacsim.app:KitLauncher"
-"""Launcher for Kit needs that no config names, e.g. a default-renderer camera or ``require_kit``."""
+"""Launcher for Kit needs that no config names, e.g. ``require_kit``."""
 
 
 class SimulationLauncher:
@@ -374,15 +373,9 @@ def validate_launch(  # noqa: C901
     kit_sources = []
     launcher_args["kit_visualizer"] = False
     launcher_args.setdefault("enable_cameras", False)
-    if not any(isinstance(node, PhysicsCfg) for node in configs):
-        kit_sources.append("the default Isaac Sim / Kit runtime")
     for node in configs:
         if isinstance(node, PhysxAutoCfg) and node.ovphysx is None:
             kit_sources.append("Isaac Sim PhysX physics (PhysxCfg)")
-        elif isinstance(node, CameraCfg) and (
-            node.renderer_cfg is None or node.renderer_cfg.renderer_type in ("default", "isaac_rtx")
-        ):
-            kit_sources.append("a Kit-based renderer (IsaacRtxRendererCfg)")
         elif isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)) and node.launcher_type == _KIT_LAUNCHER:
             kit_sources.append("the Kit visualizer" if isinstance(node, VisualizerBackendCfg) else type(node).__name__)
         elif isinstance(node, VisualizerCfg) and isinstance(node.backend, KitBackendCfg):
@@ -396,25 +389,13 @@ def validate_launch(  # noqa: C901
         if enabled:
             kit_sources.append(source)
     kit_sources = tuple(dict.fromkeys(kit_sources))
-    auto_rtx_cameras = tuple(
-        node
-        for node in configs
-        if isinstance(node, CameraCfg) and getattr(node.renderer_cfg, "renderer_type", None) == "auto_rtx"
-    )
     for node in configs:
         if isinstance(node, PhysxAutoCfg):
             replacements[id(node)] = _resolve_physx_auto_cfg(node, bool(kit_sources))
-        elif isinstance(node, RendererCfg) and node.renderer_type == "auto_rtx":
-            renderer = IsaacRtxRendererCfg() if kit_sources else OVRTXRendererCfg()
-            if kit_sources and hasattr(node, "global_settings"):
-                renderer.global_settings = node.global_settings
-            replacements[id(node)] = renderer
         elif isinstance(node, VisualizerCfg) and max_visible is not None:
             node.max_visible_envs = max_visible
 
     configs = _walk_runtime_configs(cfg, replacements)
-    for camera in auto_rtx_cameras:
-        camera._forward_deprecated_renderer_fields()
     if kit_sources and implicit_viewer_cameras:
         # The OVRTX runtime cannot share a process with Kit, so a Kit run keeps the OpenGL view only.
         for name, visualizer, window_size, streaming_view in implicit_viewer_cameras:
@@ -434,15 +415,10 @@ def validate_launch(  # noqa: C901
                 continue
             raise ValueError(
                 f"Invalid backend combination: {conflict} cannot be used together with Isaac Sim / Kit "
-                f"({', '.join(kit_sources)}). Use Kit-compatible physics with IsaacRtxRendererCfg, "
+                f"({', '.join(kit_sources)}). Render cameras with the Newton Warp renderer, "
                 "or remove the Kit requirements and use a kitless renderer/visualizer."
             )
     launcher_args["livestream"] = livestream
-    launcher_args["enable_cameras"] |= any(
-        isinstance(node, CameraCfg)
-        and (node.renderer_cfg is None or node.renderer_cfg.renderer_type in ("default", "isaac_rtx"))
-        for node in configs
-    )
 
     return configs, kit_sources
 
@@ -455,7 +431,7 @@ def launch_simulation(
     """Context manager that launches the appropriate simulation runtime for *cfg*.
 
     Resolves configured consumers before starting their required runtimes. Each runtime starts
-    once and closes on exit. Cameras are auto-enabled for Kit-renderer sensors.
+    once and closes on exit.
 
     Resolve viewer and physics choices on the same config used to construct the simulation::
 

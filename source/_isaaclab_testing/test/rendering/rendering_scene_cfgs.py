@@ -701,12 +701,8 @@ class AnymalRenderingSceneCfg(RenderingSceneCfg):
 
 # Gaussian-splat scenes: one asset referenced under each environment, one camera per environment, no task.
 #
-# Which scene runs on which renderer follows from three limitations of the assets and renderers:
+# Which scene runs on which renderer follows from two limitations of the assets and renderers:
 #
-# * Raspberry animation (Isaac RTX): the raspberry authors two identical time samples on its splat arrays. While the
-#   Kit timeline advances, RTX re-reads that data whenever the time changes and returns empty frames in between, so
-#   the capture is black. Avoiding it needs a test-side timeline freeze, which we do not want, so the raspberry does
-#   not run on Isaac RTX. OVRTX has no timeline and the two samples are identical, so it renders correctly.
 # * Raspberry mesh (Newton Warp): the raspberry carries a physics-only ``SimulationMesh`` TetMesh (``purpose=guide``).
 #   Newton imports it as a soft body and its Warp raytracer draws every soft-body triangle, with no purpose or
 #   visibility check, so the mesh is drawn over the splats. The raspberry therefore does not run on Newton Warp.
@@ -716,22 +712,14 @@ class AnymalRenderingSceneCfg(RenderingSceneCfg):
 #   Gaussian scenes whose bounds overlap across environments bleed into each other's views. The Valiant bounds span
 #   about 660 m and the Endeavor background about 3000 m, against environment spacings of tens of meters, so neither
 #   runs on OVRTX across several environments. Valiant runs with one environment there, and the compact raspberry
-#   (a few centimeters) runs with several. Isaac RTX and Newton Warp isolate environments structurally and are not
-#   affected.
+#   (a few centimeters) runs with several. Newton Warp isolates environments structurally and is not affected.
 #
 # Known-bad splat depth, kept out of the cases until it is fixed:
 #
 # * OVRTX 0.6 returns no finite depth for splats in RealTimePathTracing: the synthetic-data depth pass only traces
 #   Gaussians when ``omni:rtx:minimal:mode`` is 3, so every ray misses and the output is blank. Fixed in kit-public
 #   (OMPE-116439); expected in OVRTX 0.7, when the OVRTX Valiant depth case can be added.
-# * Isaac RTX returns stochastic, speckled depth (the accumulated-depth settings have no effect), so its depth
-#   comparison uses a loose pixel tolerance and no SSIM.
 # * Newton Warp depth is smooth but inherits the camera FOV mismatch on Valiant.
-
-# Per-pixel L2 limit for Isaac RTX color comparisons, in place of the default (10). Isaac RTX speckles splats
-# with low-amplitude noise from stochastic transparency: its RGB render differs from the golden on 34 % (Valiant) and
-# 41 % (Endeavor) of pixels at the default limit, but on 5.3 % and 9.9 % at 30.
-_GAUSSIAN_SPLATS_COLOR_PIXEL_L2_THRESHOLD = 30.0
 
 
 def _gaussian_splats_asset(asset: str) -> AssetBaseCfg:
@@ -927,27 +915,12 @@ def _make_gaussian_splats_spec(scene: str) -> RenderingSceneSpec:
     """Resolve a Gaussian-splat scene's configuration, hooks and golden-image tolerances."""
     config: dict[str, Any] = _GAUSSIAN_SPLATS_SCENES[scene]
     cfg = config["cfg"](num_envs=config["num_envs"], env_spacing=config["env_spacing"])
-    # Splat sorting and shader warm-up vary across GPUs. After Valiant camera warm-up, CI measured 7.4% differing
-    # pixels and 0.9155 SSIM; retain separate pixel and structural gates with room for that variation.
-    # Isaac RTX depth is stochastic and speckled; SSIM is not enforced on depth.
-    tolerances = {
-        ("gaussian_splats_valiant_1env", "isaac_rtx"): (12.0, 0.90),
-        ("gaussian_splats_endeavor_4envs", "isaac_rtx"): (20.0, 0.70),
-    }
-    overrides = {
-        (renderer, aov): tol
-        for (name, renderer), tol in tolerances.items()
-        if name == scene
-        for aov in (RenderBufferKind.RGB, RenderBufferKind.RGB_HDR)
-    }
-    pixel_l2_thresholds = {key: _GAUSSIAN_SPLATS_COLOR_PIXEL_L2_THRESHOLD for key in overrides}
+    overrides = {}
     if scene == "gaussian_splats_raspberry_4envs":
         # The legacy and ovstage scene readers share one golden and shade the berries slightly differently: 7.06 % of
         # pixels at 0.975 SSIM, above the 3 % cap OVRTX otherwise gets.
         for aov in (RenderBufferKind.RGB, RenderBufferKind.RGB_HDR):
             overrides[("ovrtx", aov)] = (10.0, 0.95)
-    else:
-        overrides[("isaac_rtx", RenderBufferKind.DISTANCE_TO_IMAGE_PLANE)] = (40.0, 0.0)
     animated_xform = config["animated_xform"]
     orbit_step_deg = config["orbit_step_deg"]
     return RenderingSceneSpec(
@@ -955,7 +928,6 @@ def _make_gaussian_splats_spec(scene: str) -> RenderingSceneSpec:
         image_max_diff_pct=8.0,
         min_ssim=0.95,
         image_tolerance_overrides=overrides,
-        pixel_l2_thresholds=pixel_l2_thresholds,
         on_scene_created=(
             partial(_freeze_gaussian_splats_xform, prim_rel_path=animated_xform) if animated_xform else None
         ),
@@ -1154,7 +1126,6 @@ def make_rendering_scene_spec(scene: str, physics: str) -> RenderingSceneSpec:
                 "/World/envs/env_0/Sphere": "sphere",
             },
             min_semantic_pixels={"table": 500},
-            image_tolerance_overrides={("isaac_rtx", RenderBufferKind.RGB): (8.0, 0.975)},
         )
     if scene == "cartpole":
         return RenderingSceneSpec(
@@ -1202,11 +1173,6 @@ def make_rendering_scene_spec(scene: str, physics: str) -> RenderingSceneSpec:
             image_max_diff_pct=max_diff_pct,
             dt=1.0 / 120.0,
             steps_before_capture=4 if scene == "franka_cloth" else 0,
-            image_tolerance_overrides=(
-                {("isaac_rtx", RenderBufferKind.RGB): (20.0, 0.96)}
-                if scene == "franka_cloth" and physics == "newton"
-                else {}
-            ),
         )
     if scene == "kuka_heterogeneous":
         cfg = KukaHeterogeneousRenderingSceneCfg(num_envs=4, env_spacing=3.0, lazy_sensor_update=True)
@@ -1232,8 +1198,5 @@ def make_rendering_scene_spec(scene: str, physics: str) -> RenderingSceneSpec:
             ),
             image_max_diff_pct=5.0,
             dt=1.0 / 120.0,
-            image_tolerance_overrides={
-                ("isaac_rtx", RenderBufferKind.RGB): (7.0 if physics == "newton" else 5.0, 0.985)
-            },
         )
     raise ValueError(f"Unknown rendering scene: {scene!r}")

@@ -71,22 +71,14 @@ _CAMERA_TASK = "Isaac-Cartpole-Camera-Direct"
 # Fewest ranks a multi-GPU case can launch; below this every case skips (fails in multi-GPU CI).
 _MIN_RANKS = 2
 
-# The backend grid is 3 physics x 3 renderers; two of the nine cells cannot run at all, rejected
-# before launch by ``sim_launcher._validate_runtime`` because OVRTX and OvPhysX are kitless and
-# cannot share a process with Kit: ``isaacsim_physx,ovrtx`` and ``ovphysx,isaacsim_rtx``. The
-# Newton renderer pairs with every physics backend -- ``NewtonManager.get_model`` builds a shadow
-# model when the active backend is not Newton -- so it appears three times here. The ``kitless``
-# marker routes each stack to the CI image that carries its runtime. Every stack names both
-# backends: camera tasks default to the Newton renderer, so a physics-only preset never runs RTX.
+# The backend grid is 3 physics x 2 renderers; one of the six cells cannot run at all, rejected
+# before launch by ``sim_launcher._validate_runtime`` because OVRTX is kitless and cannot share a
+# process with Kit: ``isaacsim_physx,ovrtx``. The Newton renderer pairs with every physics
+# backend -- ``NewtonManager.get_model`` builds a shadow model when the active backend is not
+# Newton -- so it appears three times here. The ``kitless`` marker routes each stack to the CI
+# image that carries its runtime. Every stack names both backends: camera tasks default to the
+# Newton renderer, so a physics-only preset never runs RTX.
 _STACKS = [
-    pytest.param(
-        "isaacsim_physx,isaacsim_rtx",
-        id="isaacsim_physx-kit_rtx",
-        marks=pytest.mark.skip(reason="Kit-based tests are disabled"),
-    ),
-    pytest.param(
-        "newton_mjwarp,isaacsim_rtx", id="newton-kit_rtx", marks=pytest.mark.skip(reason="Kit-based tests are disabled")
-    ),
     # Kit physics with a kitless renderer: still a Kit process, so it stays in the Kit lane.
     pytest.param(
         "isaacsim_physx,newton_warp",

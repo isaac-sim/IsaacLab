@@ -16,6 +16,7 @@ from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab.physics import PhysxAutoCfg
 from isaaclab.physics.physics_manager_cfg import _resolve_physx_auto_cfg
 from isaaclab.utils import configclass, string_to_callable
+from isaaclab.utils.backend_utils import get_default_physics_cfg
 from isaaclab.utils.version import has_kit
 
 from isaaclab_tasks.utils import PresetCfg, resolve_presets
@@ -45,13 +46,15 @@ def prepare_humanoid_teleop_environment(cfg: ManagerBasedRLEnvCfg) -> None:
     if isinstance(cfg.sim.physics, PhysxAutoCfg):
         # A direct construction resolves this only inside SimulationContext, after preparation.
         cfg.sim.physics = _resolve_physx_auto_cfg(cfg.sim.physics, use_isaac_sim=has_kit())
+    if cfg.sim.physics is None:
+        # Prepare the backend SimulationContext would select for a missing physics configuration.
+        cfg.sim.physics = get_default_physics_cfg()
     physics = cfg.sim.physics
     if isinstance(physics, OvPhysxCfg):
         backend = "ovphysx"
     elif isinstance(physics, NewtonCfg) and isinstance(physics.solver_cfg, MJWarpSolverCfg):
         backend = "newton_mjwarp"
-    elif physics is None or isinstance(physics, PhysxCfg):
-        # SimulationContext defaults a missing selection to Kit PhysX.
+    elif isinstance(physics, PhysxCfg):
         check_backend_preparation(cfg, None)
         return
     else:

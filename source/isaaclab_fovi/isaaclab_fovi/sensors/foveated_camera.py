@@ -95,7 +95,7 @@ class FoveatedCamera(Camera):
 
     * ``newton_warp`` and ``newton_optix``: :class:`~isaaclab_fovi.sensors.foveated_newton_camera.FoveatedNewtonCamera`,
       which injects the foveated rays into Newton's renderer.
-    * ``isaac_rtx`` and ``ovrtx``: :class:`~isaaclab_fovi.sensors.foveated_rtx_camera.FoveatedRTXCamera`, which
+    * ``ovrtx``: :class:`~isaaclab_fovi.sensors.foveated_rtx_camera.FoveatedRTXCamera`, which
       authors a lens lookup table on the camera prim.
 
     Both are subclasses of this class and are imported on first use, so selecting one renderer does not load the
@@ -129,13 +129,12 @@ class FoveatedCamera(Camera):
             from .foveated_newton_camera import FoveatedNewtonCamera
 
             return super().__new__(FoveatedNewtonCamera)
-        if renderer_type in ("isaac_rtx", "ovrtx"):
+        if renderer_type == "ovrtx":
             from .foveated_rtx_camera import FoveatedRTXCamera
 
             return super().__new__(FoveatedRTXCamera)
         raise ValueError(
-            f"Unsupported foveated renderer {renderer_type!r}; select 'newton_warp', 'newton_optix', 'isaac_rtx', or"
-            " 'ovrtx'."
+            f"Unsupported foveated renderer {renderer_type!r}; select 'newton_warp', 'newton_optix', or 'ovrtx'."
         )
 
     def __init__(self, cfg: FoveatedCameraCfg, *, turns_pose_by_gaze: bool = False):

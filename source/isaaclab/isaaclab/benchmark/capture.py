@@ -285,16 +285,17 @@ def run_config_from_env_cfg(env_cfg: object) -> RunConfig:
         "isaaclab_newton.physics.coupling.coupler_cfg.CouplerAdmmCfg": "admm",
     }
     physics_cfg = getattr(getattr(env_cfg, "sim", None), "physics", None)
+    if physics_cfg is None:
+        # Match SimulationContext, which fills a missing physics config with the default.
+        from isaaclab.utils.backend_utils import get_default_physics_cfg  # noqa: PLC0415
+
+        physics_cfg = get_default_physics_cfg()
     solvers = set()
     coupling = None
     stack = [physics_cfg]
     visited = set()
     while stack:
         node = stack.pop()
-        if node is None and physics_cfg is None:
-            # Match SimulationContext's existing default without importing PhysX.
-            solvers.add("physx")
-            continue
         if id(node) in visited:
             continue
         visited.add(id(node))
@@ -321,7 +322,6 @@ def run_config_from_env_cfg(env_cfg: object) -> RunConfig:
     physics = next(name for name in physics_names.values() if name in solvers)
 
     renderer_names = {
-        "isaac_rtx": "isaacsim_rtx",
         "ovrtx": "ovrtx",
         "newton_warp": "newton",
         "newton_optix": "newton_optix",
