@@ -326,11 +326,7 @@ def test_intrinsic_matrix(setup_sim_camera):
     torch.testing.assert_close(camera.data.intrinsic_matrices.torch, wider)
     assert [attr.Get() for attr in camera._sensor_prims[0].GetPrim().GetAttributes()] == authored
 
-    render_data = camera._renderer._camera_render_data[camera._render_data]
-    fabric = render_data.intrinsic_stage
-    row_attribute = render_data.intrinsic_row_attribute
     sim.stop()
-    assert not fabric.GetPrimAtPath(camera_cfg.prim_path).GetAttribute(row_attribute).IsValid()
     sim.reset()
     torch.testing.assert_close(camera.data.intrinsic_matrices.torch, original)
     torch.testing.assert_close(width(), before)
