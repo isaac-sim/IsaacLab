@@ -5,8 +5,7 @@
   properties are now blocked instead of removed, which also hides referenced opinions.
 * Fixed :func:`~isaaclab.sim.utils.resolve_matching_prims_from_source` traversing the whole stage without a clone
   plan. A concrete path is looked up directly, and an expression walks only its source instance.
-* Fixed :meth:`~isaaclab.sim.SimulationContext.set_camera_view` passing non-tuple sequences to visualizers, and
-  widened its type hints to float sequences.
+* Relaxed :meth:`~isaaclab.sim.SimulationContext.set_camera_view` type hints to accept any float sequence.
 * Fixed startup activity labels staying active when a :class:`~isaaclab.utils.timer.Timer` fails to start or stop.
 * Fixed :func:`~isaaclab.utils.logger.configure_logging` truncating the log file when reconfigured within the
   same second.

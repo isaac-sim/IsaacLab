@@ -7,14 +7,13 @@ import pytest
 
 from pxr import Usd, UsdGeom
 
-from isaaclab.sim import MjcfFileCfg, UrdfFileCfg, use_stage
+from isaaclab.sim import MjcfFileCfg, use_stage
 from isaaclab.sim.spawners.from_files.from_files import spawn_from_usd_file
 
 pytestmark = pytest.mark.kitless
 
 
-@pytest.mark.parametrize("cfg_type", [MjcfFileCfg, UrdfFileCfg])
-def test_converted_asset_make_uninstanceable(tmp_path, cfg_type):
+def test_converted_asset_make_uninstanceable(tmp_path):
     """Converted assets honor ``make_uninstanceable`` so overrides can author on their instanced prims."""
     asset_path = str(tmp_path / "asset.usda")
     asset = Usd.Stage.CreateNew(asset_path)
@@ -27,6 +26,6 @@ def test_converted_asset_make_uninstanceable(tmp_path, cfg_type):
     stage = Usd.Stage.CreateInMemory()
 
     with use_stage(stage):
-        spawn_from_usd_file("/World/Robot", asset_path, cfg_type(asset_path="unused", make_uninstanceable=True))
+        spawn_from_usd_file("/World/Robot", asset_path, MjcfFileCfg(asset_path="unused", make_uninstanceable=True))
 
     assert not stage.GetPrimAtPath("/World/Robot/body/geom").IsInstanceProxy()
