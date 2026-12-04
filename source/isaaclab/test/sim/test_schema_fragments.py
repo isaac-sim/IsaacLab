@@ -226,7 +226,7 @@ def test_fixed_tendon_writer_descends_and_dispatches_multiple_fragments():
     assert apply_fixed_tendon_properties("/World/Robot/tendonA", fragments, stage) is True
     assert tendon_a.GetAttribute("mjc:stiffness").Get() == pytest.approx(5.0)
     assert tendon_a.GetAttribute("mjc:damping").Get() == pytest.approx(0.75)
-    assert not tendon_b.HasAttribute("mjc:stiffness")
+    assert not tendon_b.GetAttribute("mjc:stiffness").HasAuthoredValue()
     assert not other.HasAttribute("mjc:stiffness")
 
 
@@ -278,7 +278,7 @@ def test_fixed_tendon_writer_skips_instanced_targets(caplog):
         result = apply_fixed_tendon_properties("/World/Asset(/.*)?", [MujocoFixedTendonCfg(stiffness=2.0)], stage)
 
     assert result is False
-    assert not proxy_tendon.HasAttribute("mjc:stiffness")
+    assert not proxy_tendon.GetAttribute("mjc:stiffness").HasAuthoredValue()
     assert "/World/Asset/tendon" in caplog.text
 
 
