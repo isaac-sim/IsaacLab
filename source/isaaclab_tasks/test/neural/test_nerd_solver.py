@@ -284,7 +284,7 @@ def test_refusals(checkpoint: Path, device: str, tmp_path: Path):
     env_cfg = nerd_task_cfg(TASK, checkpoint, 4, device)
     env_cfg.scene.imu = ImuCfg(prim_path="{ENV_REGEX_NS}/Robot/base")
     env_cfg.scene.robot.enable_joint_wrench = True
-    refused(TASK, env_cfg, ValueError, r"body_qdd \(.*\) and body_parent_f \(")
+    refused(TASK, env_cfg, ValueError, r"SolverNeRD does not support solver observable.*body_parent_f.*body_qdd")
 
     # A model that was built on the dataset and never fitted, which has no frame to step the task by.
     dataset = TrajectoryDataset(checkpoint.parent / "dataset")

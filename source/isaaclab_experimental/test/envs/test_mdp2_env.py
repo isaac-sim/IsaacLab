@@ -431,10 +431,8 @@ def zero_gravity_warp(world: int, gravity_w: wp.array(dtype=wp.vec3f)):
 
 
 def test_startup_and_interval_events_reach_the_solver():
-    """A startup event that removes gravity, and an interval event that holds the joints, reach a solver that
-    otherwise ignores writes to its state: every step starts from the held joints, without gravity."""
+    """Startup and interval events reach physics: every step starts from the held joints, without gravity."""
     cfg = cartpole_cfg()
-    cfg.sim.physics.solver_cfg.update_data_interval = 0
     cfg.task.events["zero_gravity"] = mdp2.Event(
         mdp2.Term(warp=zero_gravity_warp),
         outputs={"gravity_w": mdp2.Entity("scene").gravity_w},

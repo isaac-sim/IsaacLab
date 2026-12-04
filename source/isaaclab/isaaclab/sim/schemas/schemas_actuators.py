@@ -632,7 +632,10 @@ def resave_checkpoint_with_metadata(original_path: str, metadata: dict[str, Any]
         net = torch.jit.load(local_path, map_location="cpu", _extra_files=extra_files)
         existing_meta = json.loads(extra_files["metadata.json"]) if extra_files["metadata.json"] else {}
     except Exception as exc:
-        raise ValueError(f"Cannot load checkpoint at '{original_path}'; expected a TorchScript archive") from exc
+        raise ValueError(
+            f"Cannot load checkpoint at '{original_path}'; expected a TorchScript archive. An ONNX network file needs"
+            " SimulationCfg.use_newton_actuators=False."
+        ) from exc
 
     merged = {**existing_meta, **metadata}
     batch = torch.export.Dim("batch")

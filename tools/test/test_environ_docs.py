@@ -327,6 +327,23 @@ def test_collect_environment_doc_rows_includes_checkpoint_preset_compatibility()
     }
 
 
+@pytest.mark.parametrize(
+    "task_name, expected_libraries",
+    [
+        ("Isaac-Velocity-Rough-G1-Depth-Student", ["rsl_rl"]),
+        ("Isaac-Velocity-Rough-G1-29DoF", []),
+        ("Isaac-Velocity-Flat-AnymalD", []),  # Distillation is an alternate agent, not the builder's default.
+    ],
+)
+def test_environment_browser_training_checkpoint_requirement(task_name, expected_libraries):
+    """Only a default distillation runner requires a teacher in generated training commands."""
+    row = collect_environment_doc_rows([gym.spec(task_name)])[0]
+    rendered = render_environment_browser_task_rows([row])
+    browser_row = json.loads(rendered.splitlines()[1].strip().removesuffix(","))
+
+    assert (browser_row[12] if len(browser_row) > 12 else []) == expected_libraries
+
+
 def test_franka_browser_presets_follow_frontend_and_publication_support():
     """Holding remains selectable in Torch without advertising Warp support or an unpublished checkpoint."""
     spec = gym.spec("Isaac-Reach-Franka")
