@@ -338,6 +338,24 @@ class TestVersionInfoRecorder:
             assert versions[distribution] == versions_by_distribution.get(distribution)
             assert metadata[f"{distribution}_version"] == versions_by_distribution.get(distribution)
 
+    @pytest.mark.parametrize(
+        ("versions_by_distribution", "expected"),
+        [
+            ({"mujoco-core": "4.1.0"}, "4.1.0"),
+            ({"mujoco": "3.17.0"}, "3.17.0"),
+            ({"mujoco-core": "4.1.0", "mujoco": "3.17.0"}, "4.1.0"),
+        ],
+    )
+    def test_captures_mujoco_version_from_either_distribution(self, monkeypatch, versions_by_distribution, expected):
+        """MuJoCo's version is recorded whether it is installed as mujoco-core (4.1+) or mujoco."""
+        monkeypatch.setattr(
+            VersionInfoRecorder,
+            "_get_pkg_version",
+            lambda _self, distribution: versions_by_distribution.get(distribution),
+        )
+
+        assert VersionInfoRecorder().get_initial_data()["version_metadata"]["mujoco"] == expected
+
     def test_captures_active_kit_versions(self, monkeypatch, tmp_path):
         """Test that versions are captured from an active Kit runtime."""
         isaac_path = tmp_path / "isaacsim"
