@@ -12,6 +12,8 @@ import torch
 from isaaclab.envs.mdp.actions import JointPositionAction
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from isaaclab.envs import ManagerBasedEnv
 
     from .actions_cfg import JointZeroOffsetPositionActionCfg
@@ -31,10 +33,14 @@ class JointZeroOffsetPositionAction(JointPositionAction):
 
     def __init__(self, cfg: JointZeroOffsetPositionActionCfg, env: ManagerBasedEnv):
         super().__init__(cfg, env)
-        zero_offset = torch.empty_like(self._raw_actions).uniform_(*cfg.zero_offset_range)
+        self._zero_offset = torch.empty_like(self._raw_actions).uniform_(*cfg.zero_offset_range)
         self._joint_zero_offset = torch.zeros(self.num_envs, self._asset.num_joints, device=self.device)
-        self._joint_zero_offset[:, self._joint_ids] = zero_offset
-        self._offset = self._offset + zero_offset
+        self._joint_zero_offset[:, self._joint_ids] = self._zero_offset
+        self._offset = self._offset + self._zero_offset
+
+    def _default_offset(self, env_ids: Sequence[int] | slice) -> torch.Tensor | None:
+        offset = super()._default_offset(env_ids)
+        return None if offset is None else offset + self._zero_offset[env_ids]
 
     @property
     def joint_zero_offset(self) -> torch.Tensor:

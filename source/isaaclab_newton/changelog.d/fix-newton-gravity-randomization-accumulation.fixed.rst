@@ -1,1 +1,0 @@
-* Fixed ``randomize_physics_scene_gravity`` on the Newton backend so ``operation="add"`` and ``operation="scale"`` start from ``env.sim.cfg.gravity`` on each call (matching the PhysX and OvPhysX backends) instead of accumulating across repeated interval/reset triggers.

@@ -281,17 +281,8 @@ class randomize_physics_scene_gravity(_GravityRandomization):
             raise RuntimeError("Newton model is not initialized. Cannot randomize gravity.")
         # The trailing global-world row is not an environment.
         gravity = wp.to_torch(model.gravity)[: env.num_envs]
-        if env_ids is None:
-            env_ids = slice(None)
-        selected = gravity[env_ids]
-        if selected.shape[0] == 0:
-            return
-        baseline = (
-            torch.tensor(env.sim.cfg.gravity, dtype=selected.dtype, device=selected.device)
-            .unsqueeze(0)
-            .expand_as(selected)
-        )
-        gravity[env_ids] = self._sample_gravity(baseline, gravity_distribution_params, operation)
+        rows = slice(None) if env_ids is None else env_ids
+        self._sample_gravity(gravity, rows, gravity_distribution_params, operation)
         self._manager.add_model_change(ModelFlags.MODEL_PROPERTIES)
 
 

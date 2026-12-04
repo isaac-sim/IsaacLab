@@ -1,0 +1,36 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+from types import SimpleNamespace
+
+import pytest
+
+import isaaclab.envs.mdp as mdp
+from isaaclab.managers import CurriculumTermCfg as CurrTerm
+
+pytestmark = pytest.mark.kitless
+
+
+def test_modify_env_param_resolves_indexed_addresses():
+    """Indexed addresses resolve through dictionaries and may end at a list or tuple element."""
+    env = SimpleNamespace(
+        params={"ranges": [SimpleNamespace(high=1.0), SimpleNamespace(high=2.0)]},
+        ranges=SimpleNamespace(lin_vel_x=(-1.0, 1.0)),
+        weights=[1.0, 2.0],
+    )
+    steps = {"params.ranges[1].high": 1.0, "ranges.lin_vel_x[0]": -1.0, "ranges.lin_vel_x[-1]": 1.0, "weights[1]": 1.0}
+    terms = {
+        address: mdp.modify_env_param(CurrTerm(func=mdp.modify_env_param, params={"address": address}), env)
+        for address in steps
+    }
+
+    # two terms widen the bounds of the same tuple in turn, so each must see the other's writes
+    for _ in range(2):
+        for address, step in steps.items():
+            terms[address](env, None, address, modify_fn=lambda env, env_ids, value, step=step: value + step)
+
+    assert env.params["ranges"][1].high == 4.0
+    assert env.ranges.lin_vel_x == (-3.0, 3.0)
+    assert env.weights == [1.0, 4.0]

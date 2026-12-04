@@ -11,7 +11,6 @@ the curriculum introduced by the function.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -140,8 +139,6 @@ class modify_env_param(ManagerTermBase):
         # clear the getter and setter functions
         self._get_fn = None
         self._set_fn = None
-        self._container = None
-        self._last_path = None
 
     """
     Operations.
@@ -195,74 +192,22 @@ class modify_env_param(ManagerTermBase):
             the getter retrieves the current value of the attribute, and
             the setter writes a new value back to the attribute.
         """
-        # Turn "a.b[2].c" into ["a", ("b", 2), "c"] and store in parts
-        path_parts: list[str | tuple[str, int]] = []
+        # turn "a.b[2].c" into ["a", "b", 2, "c"]
+        keys: list[str | int] = []
         for part in path.split("."):
-            m = re.compile(r"^(\w+)\[(\d+)\]$").match(part)
-            if m:
-                path_parts.append((m.group(1), int(m.group(2))))
-            else:
-                path_parts.append(part)
+            name, *indices = part.replace("]", "").split("[")
+            keys.append(name)
+            keys.extend(int(index) for index in indices)
 
-        # Traverse the parts to find the container
-        container = root
-        for container_path in path_parts[:-1]:
-            if isinstance(container_path, tuple):
-                # we are accessing a list element
-                name, idx = container_path
-                # find underlying attribute
-                if isinstance(container, dict):
-                    seq = container[name]  # type: ignore[assignment]
-                else:
-                    seq = getattr(container, name)
-                # save the container for the next iteration
-                container = seq[idx]
-            else:
-                # we are accessing a dictionary key or an attribute
-                if isinstance(container, dict):
-                    container = container[container_path]
-                else:
-                    container = getattr(container, container_path)
+        # resolve the path on every access, so values replaced by other writers stay visible
+        def get_value():
+            value = root
+            for key in keys:
+                value = _get_key(value, key)
+            return value
 
-        self._container = container
-        self._last_path = path_parts[-1]
-
-        if isinstance(self._last_path, tuple):
-            # the address ends at a sequence element: read the sequence from its owner on every access so that
-            # other writers stay visible, and replace a tuple on its owner because it cannot change in place
-            name, idx = self._last_path
-            if isinstance(self._container, dict):
-                get_sequence = lambda: self._container[name]  # noqa: E731
-            else:
-                get_sequence = lambda: getattr(self._container, name)  # noqa: E731
-            get_value = lambda: get_sequence()[idx]  # noqa: E731
-
-            def set_value(val):
-                sequence = get_sequence()
-                if not isinstance(sequence, tuple):
-                    sequence[idx] = val
-                    return
-                items = list(sequence)
-                items[idx] = val
-                if isinstance(self._container, dict):
-                    self._container[name] = tuple(items)
-                else:
-                    setattr(self._container, name, tuple(items))
-
-        elif isinstance(self._container, (list, dict)):
-            get_value = lambda: self._container[self._last_path]  # noqa: E731
-
-            def set_value(val):
-                self._container[self._last_path] = val
-
-        elif isinstance(self._container, object):
-            get_value = lambda: getattr(self._container, self._last_path)  # noqa: E731
-            set_value = lambda val: setattr(self._container, self._last_path, val)  # noqa: E731
-        else:
-            raise TypeError(
-                f"Unable to build accessors for address '{path}'. Unknown type found for access variable:"
-                f" '{type(self._container)}'. Expected a list, dict, or object with attributes."
-            )
+        def set_value(value):
+            _set_path(root, keys, value)
 
         return get_value, set_value
 
@@ -417,3 +362,25 @@ def _interpolate_nested(initial: Any, final: Any, data: Any, frac: float) -> Any
         return type(data)(_interpolate_nested(i, f, d, frac) for i, f, d in zip(initial, final, data))
     value = frac * (final - initial) + initial
     return int(value) if isinstance(data, int) else value
+
+
+def _get_key(obj: Any, key: str | int) -> Any:
+    """Read an index, a dictionary key or an attribute."""
+    return obj[key] if isinstance(key, int) or isinstance(obj, dict) else getattr(obj, key)
+
+
+def _set_path(obj: Any, keys: list[str | int], value: Any) -> Any:
+    """Set ``value`` at ``keys`` below ``obj`` and return ``obj``, rebuilt if it is a tuple."""
+    key = keys[0]
+    if len(keys) > 1:
+        child = _get_key(obj, key)
+        value = _set_path(child, keys[1:], value)
+        if value is child:
+            return obj
+    if isinstance(obj, tuple):
+        return (*obj[:key], value, *obj[key:][1:])
+    if isinstance(key, int) or isinstance(obj, dict):
+        obj[key] = value
+    else:
+        setattr(obj, key, value)
+    return obj

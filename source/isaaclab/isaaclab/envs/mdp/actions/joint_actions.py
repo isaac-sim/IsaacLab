@@ -178,6 +178,14 @@ class JointAction(ActionTerm):
 
     def reset(self, env_ids: Sequence[int] | None = None) -> None:
         index_fill_(self._raw_actions, env_ids, 0.0)
+        env_ids = slice(None) if env_ids is None else env_ids
+        offset = self._default_offset(env_ids)
+        if offset is not None:
+            self._offset[env_ids] = offset
+
+    def _default_offset(self, env_ids: Sequence[int] | slice) -> torch.Tensor | None:
+        """Offset rows to restore on reset, since events may change asset defaults; None keeps the offset."""
+        return None
 
 
 class JointPositionAction(JointAction):
@@ -195,12 +203,10 @@ class JointPositionAction(JointAction):
         if cfg.use_default_offset:
             self._offset = self._asset.data.default_joint_pos.torch[:, self._joint_ids].clone()
 
-    def reset(self, env_ids: Sequence[int] | None = None) -> None:
-        super().reset(env_ids)
-        if self.cfg.use_default_offset:
-            if env_ids is None:
-                env_ids = slice(None)
-            self._offset[env_ids] = self._asset.data.default_joint_pos.torch[env_ids][:, self._joint_ids]
+    def _default_offset(self, env_ids: Sequence[int] | slice) -> torch.Tensor | None:
+        if not self.cfg.use_default_offset:
+            return None
+        return self._asset.data.default_joint_pos.torch[env_ids][:, self._joint_ids]
 
     def apply_actions(self):
         # set position targets
@@ -255,12 +261,10 @@ class JointVelocityAction(JointAction):
         if cfg.use_default_offset:
             self._offset = self._asset.data.default_joint_vel.torch[:, self._joint_ids].clone()
 
-    def reset(self, env_ids: Sequence[int] | None = None) -> None:
-        super().reset(env_ids)
-        if self.cfg.use_default_offset:
-            if env_ids is None:
-                env_ids = slice(None)
-            self._offset[env_ids] = self._asset.data.default_joint_vel.torch[env_ids][:, self._joint_ids]
+    def _default_offset(self, env_ids: Sequence[int] | slice) -> torch.Tensor | None:
+        if not self.cfg.use_default_offset:
+            return None
+        return self._asset.data.default_joint_vel.torch[env_ids][:, self._joint_ids]
 
     def apply_actions(self):
         # set joint velocity targets

@@ -632,6 +632,8 @@ class randomize_physics_scene_gravity(ManagerTermBase):
 
     The distribution parameters are tuples of two lists with three floats each,
     representing the lower and upper bounds for the x, y, and z gravity components [m/s^2].
+    ``"add"`` and ``"scale"`` apply to the configured gravity, ``env.sim.cfg.gravity``, so repeated
+    calls do not accumulate.
 
     Args:
         cfg: The configuration of the event term.
@@ -1998,7 +2000,7 @@ def _get_backend_events(env: ManagerBasedEnv) -> ModuleType:
 
 
 class _GravityRandomization(ManagerTermBase):
-    """Cache distribution bounds and sample gravity values."""
+    """Cache distribution bounds and sample gravity from the configured gravity."""
 
     def __init__(self, cfg: EventTermCfg, env: ManagerBasedEnv, device: str) -> None:
         super().__init__(cfg, env)
@@ -2009,23 +2011,22 @@ class _GravityRandomization(ManagerTermBase):
         if cfg.params["operation"] not in ("add", "scale", "abs"):
             raise NotImplementedError(f"Unknown gravity operation: {cfg.params['operation']!r}.")
         self._last_gravity_params = None
+        self._configured_gravity = torch.tensor(env.sim.cfg.gravity, device=device, dtype=torch.float32)
 
     def _sample_gravity(
         self,
         gravity: torch.Tensor,
+        rows: torch.Tensor | slice,
         params: tuple[list[float], list[float]],
         operation: Literal["add", "scale", "abs"],
-    ) -> torch.Tensor:
+    ) -> None:
+        """Write configured gravity randomized by ``operation`` into ``gravity[rows]``, so calls never accumulate."""
         # Curricula can change bounds without rebuilding the term.
         key = (tuple(params[0]), tuple(params[1]))
         if key != self._last_gravity_params:
             self._last_gravity_params = key
             self._bounds = torch.tensor(params, device=self._sampling_device, dtype=torch.float32)
-        return _randomize_prop_by_op(
-            gravity.clone(),
-            (self._bounds[0], self._bounds[1]),
-            None,
-            slice(None),
-            operation=operation,
-            distribution=self._distribution,
+        gravity[rows] = self._configured_gravity
+        _randomize_prop_by_op(
+            gravity, (self._bounds[0], self._bounds[1]), rows, slice(None), operation, self._distribution
         )
