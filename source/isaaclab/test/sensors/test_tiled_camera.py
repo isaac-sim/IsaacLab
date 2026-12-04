@@ -27,13 +27,15 @@ import isaaclab.sim as sim_utils
 from isaaclab.assets import RigidObjectCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors.camera import Camera, CameraCfg, TiledCamera, TiledCameraCfg
-from isaaclab.test.utils import DeviceScope, test_devices
+from isaaclab.test.utils import DeviceScope, launch_test_simulation, test_devices
 from isaaclab.utils import configclass
 
 pytest.importorskip("ovphysx")
 pytest.importorskip("ovrtx")
 from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
 from isaaclab_ov.renderers import OVRTXRendererCfg  # noqa: E402
+
+launch_test_simulation(cfg={"physics": OvPhysxCfg(), "renderer": OVRTXRendererCfg()})
 
 pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.ov]
 

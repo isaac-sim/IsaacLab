@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from isaaclab.programs import DEMOS, EXAMPLES
+from isaaclab.utils.version import standalone_importers_available
 
 ROOT = Path(__file__).resolve().parents[4]
 EXAMPLE_ROOT = ROOT / "examples"
@@ -193,6 +194,8 @@ class SmokeResult:
 
 # newton ships the same NVIDIA Ant model the Kit importer bundles, as in test_mjcf_converter.py.
 _NEWTON_MJCF = str(Path(importlib.util.find_spec("newton").origin).parent / "examples" / "assets" / "nv_ant.xml")
+# The converters fall back to Isaac Sim PhysX (Kit) when the standalone importers are unreachable.
+_CONVERTER_SKIP_REASON = None if standalone_importers_available() else "requires the standalone URDF/MJCF importers"
 
 OVERRIDES = {
     "scripts/tutorials/05_controllers/run_osc.py": ScriptOverride(
@@ -354,10 +357,14 @@ OVERRIDES = {
             "--merge_joints",
         ),
         readiness_pattern=r"Generated USD file:",
+        skip_reason=_CONVERTER_SKIP_REASON,
+        fixed_physics_backend="newton_mjwarp",
     ),
     "scripts/tools/convert_mjcf.py": ScriptOverride(
         args=(_NEWTON_MJCF, str(Path(tempfile.gettempdir()) / "isaaclab_converter_smoke" / "mjcf")),
         readiness_pattern=r"Generated USD file:",
+        skip_reason=_CONVERTER_SKIP_REASON,
+        fixed_physics_backend="newton_mjwarp",
     ),
     "scripts/tutorials/00_sim/create_empty.py": ScriptOverride(
         fixed_physics_backend="ovphysx", visualizers=(None, "newton")

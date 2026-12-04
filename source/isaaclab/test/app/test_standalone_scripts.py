@@ -487,15 +487,24 @@ def test_nist_reset_samples_separated_loose_parts_in_square(nist_demo):
 # Launch matrix selection.
 
 
-def test_build_cases_excludes_kit_backends_and_visualizers():
-    """The standalone launch matrix must contain no Kit physics, renderer, or visualizer cases."""
-    cases = build_cases(SPECS)
-    assert cases
+def test_build_cases_excludes_kit_and_keeps_standalone_converters():
+    """The launch matrix must contain no Kit cases yet keep a headless Newton launch of each asset converter.
+
+    The converters declare no ``--physics`` choices, so without a standalone backend they would be labeled
+    Kit PhysX and drop out. The ``all`` scope keeps this independent of the environment-selected slice.
+    """
+    cases = build_cases(select_script_scope(SPECS, "all"))
     assert not [
         case.id
         for case in cases
         if case.physics_backend == "isaacsim_physx" or case.renderer_backend == "isaac_rtx" or case.visualizer == "kit"
     ]
+    headless_converters = {
+        case.spec.path: case.physics_backend
+        for case in cases
+        if case.spec.path in script_cases.EXTRA_SCRIPTS and case.visualizer is None
+    }
+    assert headless_converters == dict.fromkeys(script_cases.EXTRA_SCRIPTS, "newton_mjwarp")
 
 
 def test_script_scope_selects_matching_scripts_and_rejects_empty_selection():

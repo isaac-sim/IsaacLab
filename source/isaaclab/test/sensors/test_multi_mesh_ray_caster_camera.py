@@ -24,6 +24,7 @@ from isaaclab.sensors.ray_caster import MultiMeshRayCasterCamera, MultiMeshRayCa
 from isaaclab.sim import PinholeCameraCfg, SpawnerCfg
 from isaaclab.terrains.trimesh.utils import make_plane
 from isaaclab.terrains.utils import create_prim_from_mesh
+from isaaclab.test.utils import launch_test_simulation
 
 from isaaclab_assets.robots.anymal import ANYMAL_C_CFG
 from isaaclab_assets.robots.spot import SPOT_CFG
@@ -32,6 +33,8 @@ pytest.importorskip("ovphysx")
 pytest.importorskip("ovrtx")
 from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
 from isaaclab_ov.renderers import OVRTXRendererCfg  # noqa: E402
+
+launch_test_simulation(cfg={"physics": OvPhysxCfg(), "renderer": OVRTXRendererCfg()})
 
 CameraCfg = functools.partial(_CameraCfg, renderer_cfg=OVRTXRendererCfg())
 CameraCfg.OffsetCfg = _CameraCfg.OffsetCfg
