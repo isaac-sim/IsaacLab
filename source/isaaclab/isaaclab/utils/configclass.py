@@ -204,7 +204,9 @@ def _field_module_dir(obj: Any, key: str | None = None) -> str | None:
     return module_name.rsplit(".", 1)[0] if "." in module_name else (module_name or None)
 
 
-def _wrap_resolvable_strings(value: Any, module_dir: str | None = None, _memo: dict[int, Any] | None = None) -> Any:
+def _wrap_resolvable_strings(
+    value: Any, module_dir: str | None = None, _memo: dict[tuple[int, str | None], Any] | None = None
+) -> Any:
     """Recursively wrap callable-like strings with :class:`ResolvableString`."""
     if isinstance(value, str) and _CALLABLE_STR_RE.match(value):
         if "{DIR}" in value:
@@ -217,10 +219,10 @@ def _wrap_resolvable_strings(value: Any, module_dir: str | None = None, _memo: d
         return value
     if _memo is None:
         _memo = {}
-    value_id = id(value)
-    if value_id in _memo:
-        return _memo[value_id]
-    _memo[value_id] = value
+    memo_key = (id(value), module_dir)
+    if memo_key in _memo:
+        return _memo[memo_key]
+    _memo[memo_key] = value
     result = value
     # containers are rebuilt only when one of their items was wrapped, so untouched values keep their identity
     if isinstance(value, (list, tuple)):
@@ -243,7 +245,7 @@ def _wrap_resolvable_strings(value: Any, module_dir: str | None = None, _memo: d
         else:
             for key, wrapped in changes.items():
                 setattr(value, key, wrapped)
-    _memo[value_id] = result
+    _memo[memo_key] = result
     return result
 
 
