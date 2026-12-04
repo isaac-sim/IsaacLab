@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import math
+import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -22,6 +23,7 @@ from ..stage import OvstageBackend, OvstageBackendCfg
 if TYPE_CHECKING:
     from isaaclab.renderers import CameraRenderSpec
     from isaaclab.sensors.camera.camera_data import CameraData
+    from isaaclab.sim import SimulationContext
 
     from .ovstage_image_renderer_cfg import OvstageImageRendererCfg
 
@@ -54,13 +56,17 @@ class OvstageImageRenderer(BaseRenderer):
 
     cfg: OvstageImageRendererCfg
 
+    def __init__(self, cfg: OvstageImageRendererCfg, *, sim: SimulationContext):
+        super().__init__(cfg, sim=sim)
+        self._camera_render_data: dict[str, _RenderData] = {}
+
     def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
         return self.cfg.supported_output_types()
 
     def prepare_stage(self, stage: Any, num_envs: int) -> None:
         pass
 
-    def create_render_data(self, spec: CameraRenderSpec) -> _RenderData:
+    def create_render_data(self, spec: CameraRenderSpec) -> str:
         """Bind the camera's prims, one per view, to their image attribute in the simulation stage.
 
         Raises:
@@ -101,16 +107,19 @@ class OvstageImageRenderer(BaseRenderer):
         )
         # The stage releases its borrowers before itself; cleanup may come later and finds nothing left to release.
         scene.resources.callback(resources.close)
-        return render_data
+        path = f"/Render/rp_{uuid.uuid4().hex}"
+        self._camera_render_data[path] = render_data
+        return path
 
-    def set_outputs(self, render_data: _RenderData, output_data: dict[str, Any]) -> None:
+    def set_outputs(self, render_data: str, output_data: dict[str, Any]) -> None:
         """Keep the camera's RGB output and make its alpha opaque."""
+        data = self._camera_render_data[render_data]
         # RGB is a view of the RGBA buffer and only RGB is written, so alpha is set once.
         if "rgba" in output_data:
             output_data["rgba"].torch[..., 3] = 255
         attributes = self.cfg.attributes or {"rgb": self.cfg.attribute}
-        render_data.outputs = {name: output_data[name].torch for name in attributes if name in output_data}
-        if not render_data.outputs:
+        data.outputs = {name: output_data[name].torch for name in attributes if name in output_data}
+        if not data.outputs:
             raise ValueError("The camera requested none of the bound stage outputs.")
 
     def update_transforms(self) -> None:
@@ -119,31 +128,32 @@ class OvstageImageRenderer(BaseRenderer):
     def update_geometries(self) -> None:
         pass
 
-    def update_camera(self, render_data: _RenderData, positions: Any, orientations: Any, intrinsics: Any) -> None:
+    def update_camera(self, render_data: str, positions: Any, orientations: Any, intrinsics: Any) -> None:
         pass
 
-    def render(self, render_data: _RenderData) -> None:
+    def render(self, render_data: str) -> None:
         pass
 
-    def read_output(self, render_data: _RenderData, camera_data: CameraData) -> None:
+    def read_output(self, render_data: str, camera_data: CameraData) -> None:
         """Copy the latest sealed image of each environment that has one into the camera's RGB output.
 
         Raises:
             ValueError: If an image is not ``uint8`` or does not have the camera's size; the camera then keeps its
                 previous images.
         """
-        stage = render_data.scene.stage
+        data = self._camera_render_data[render_data]
+        stage = data.scene.stage
         attributes = self.cfg.attributes or {"rgb": self.cfg.attribute}
-        attributes = {name: attribute for name, attribute in attributes.items() if name in render_data.outputs}
+        attributes = {name: attribute for name, attribute in attributes.items() if name in data.outputs}
         groups, reads = [], []
-        device = next(iter(render_data.outputs.values())).device
+        device = next(iter(data.outputs.values())).device
 
         def read_attribute(attribute: str, shape: tuple[int, ...], dtype: torch.dtype) -> dict:
             read = stage.read_attributes(
-                render_data.query,
-                [render_data.scene.paths.intern_token(attribute)],
-                ovstage.OrdinalRange.latest(render_data.scene.ordinal - 1),
-                placement=render_data.placement,
+                data.query,
+                [data.scene.paths.intern_token(attribute)],
+                ovstage.OrdinalRange.latest(data.scene.ordinal - 1),
+                placement=data.placement,
             )
             reads.append(read)
             values = {}
@@ -162,7 +172,7 @@ class OvstageImageRenderer(BaseRenderer):
         try:
             pending = []
             for name, attribute in attributes.items():
-                output = render_data.outputs[name]
+                output = data.outputs[name]
                 shape = (self.cfg.chunk_length, *output.shape[1:])
                 images = read_attribute(attribute, shape, output.dtype)
                 metadata = None
@@ -192,18 +202,18 @@ class OvstageImageRenderer(BaseRenderer):
                         aligned &= (times[env] == first_times[env]).all()
                     coherent[env] = aligned
             for name, images, metadata in pending:
-                output = render_data.outputs[name]
+                output = data.outputs[name]
                 if metadata is None:
                     for env, chunk in images.items():
                         output[env].copy_(chunk[-1])
                     continue
                 episodes, times, valid = metadata
-                if name not in render_data.seen:
-                    render_data.seen[name] = (
+                if name not in data.seen:
+                    data.seen[name] = (
                         torch.full((len(output),), -1, dtype=torch.int64, device=device),
                         torch.full((len(output),), -1, dtype=torch.int64, device=device),
                     )
-                seen_episode, seen_time = render_data.seen[name]
+                seen_episode, seen_time = data.seen[name]
                 if camera_data.info.get(name) is None:
                     camera_data.info[name] = {
                         "episode": torch.zeros(len(output), dtype=torch.int64, device=device),
@@ -228,7 +238,7 @@ class OvstageImageRenderer(BaseRenderer):
                     info["time_ns"][env].copy_(time)
                     info["valid"][env] = usable
         finally:
-            if groups and render_data.placement is not None:
+            if groups and data.placement is not None:
                 # Keep group-owned placement buffers alive until all queued consumers finish, including failures.
                 torch.cuda.current_stream(device).synchronize()
             for group in groups:
@@ -236,6 +246,7 @@ class OvstageImageRenderer(BaseRenderer):
             for read in reads:
                 read.release().wait()
 
-    def cleanup(self, render_data: _RenderData | None) -> None:
-        if render_data is not None:
-            render_data.resources.close()
+    def cleanup(self, render_data: str) -> None:
+        data = self._camera_render_data.pop(render_data, None)
+        if data is not None:
+            data.resources.close()
