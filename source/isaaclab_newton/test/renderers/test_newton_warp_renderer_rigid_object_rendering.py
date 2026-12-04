@@ -57,15 +57,16 @@ def test_intrinsic_updates_preserve_shared_ray_storage(device):
         camera_rays=wp.empty((8, 16, 1, 2), dtype=wp.vec3f, device=device),
     )
     renderer = NewtonWarpRenderer.__new__(NewtonWarpRenderer)
+    renderer._camera_render_data = {"/Render/Camera": data}
     matrix = np.array([[20.0, 0, 8], [0, 20.0, 4], [0, 0, 1]], dtype=np.float32)
     matrices = wp.array([matrix, matrix], dtype=wp.mat33f, device=device)
     parameters = wp.empty((5, 2), dtype=wp.float32, device=device)
     pointer = data.camera_rays.ptr
-    renderer.update_camera_intrinsics(data, matrices, parameters)
+    renderer.update_camera_intrinsics("/Render/Camera", matrices, parameters)
     before = data.camera_rays.numpy().copy()
     matrix[0, 0] *= 0.5
     matrices.assign(np.stack([matrix, matrix]))
-    renderer.update_camera_intrinsics(data, matrices, parameters)
+    renderer.update_camera_intrinsics("/Render/Camera", matrices, parameters)
     after = data.camera_rays.numpy().copy()
     assert data.camera_rays.ptr == pointer
     assert not np.array_equal(before, after)
@@ -73,5 +74,5 @@ def test_intrinsic_updates_preserve_shared_ray_storage(device):
     different[1, 0, 0] *= 0.5
     matrices.assign(different)
     with pytest.raises(ValueError, match="identical camera intrinsics"):
-        renderer.update_camera_intrinsics(data, matrices, parameters)
+        renderer.update_camera_intrinsics("/Render/Camera", matrices, parameters)
     np.testing.assert_array_equal(data.camera_rays.numpy(), after)
