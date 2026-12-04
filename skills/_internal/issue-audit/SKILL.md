@@ -1,6 +1,7 @@
 ---
 name: isaaclab-auditing-an-issue
 description: Audits one open GitHub issue against current code to decide close or keep-open, and drafts the closing comment. Use when deciding whether a specific issue is still valid, whether a reported bug was fixed, or what to reply before closing.
+license: Apache-2.0
 audience: developer
 status: experimental
 owners:

@@ -294,6 +294,8 @@ class Skill:
             if reference.name == "SKILL.md":
                 continue
             text = reference.read_text(encoding="utf-8")
+            if text.startswith("<!--") and "-->" in text:  # the license header comes first and is not content
+                text = text.split("-->", 1)[1].lstrip("\n")
             lines = text.splitlines()
             if len(lines) > 100 and not any(line.strip() in {"# Contents", "## Contents"} for line in lines[:20]):
                 errors.append(f"{_display_path(reference)}: reference files over 100 lines need a Contents section")
@@ -490,6 +492,54 @@ def validate_catalog(skills: list[Skill], root: Path) -> list[str]:
     return errors
 
 
+THIRD_PARTY_SKILL_DIRS = ("_internal/test-audit",)
+"""Directories adapted from third-party material; they keep their own license and are listed in ``skills/NOTICE``."""
+
+APACHE_NOTICE = "SPDX-License-Identifier: Apache-2.0"
+
+
+def validate_licenses(root: Path) -> list[str]:
+    """Check the skills' Apache-2.0 license file, notice, and per-file license notices.
+
+    SKILL.md files name their license in the frontmatter, which the skill validation checks. Other Markdown and YAML
+    files carry an SPDX header; JSON files are covered by the license file alone. Third-party directories are skipped.
+    """
+    errors: list[str] = []
+    license_file = root / "LICENSE"
+    if not license_file.is_file() or "Apache License" not in license_file.read_text(encoding="utf-8"):
+        errors.append(f"{_display_path(license_file)}: the skills' Apache-2.0 license file is missing")
+    notice = root / "NOTICE"
+    if not notice.is_file():
+        errors.append(f"{_display_path(notice)}: the skills' notice file is missing")
+    else:
+        text = notice.read_text(encoding="utf-8")
+        errors.extend(
+            f"{_display_path(notice)}: third-party directory {directory!r} is not listed"
+            for directory in THIRD_PARTY_SKILL_DIRS
+            if directory not in text
+        )
+    for path in sorted(root.glob("*/*/SKILL.md")):
+        relative = path.relative_to(root).as_posix()
+        expected = (
+            "MIT" if any(relative.startswith(f"{directory}/") for directory in THIRD_PARTY_SKILL_DIRS) else "Apache-2.0"
+        )
+        declared = _parse_frontmatter(path.read_text(encoding="utf-8"))[0].get("license")
+        if declared != expected:
+            errors.append(f"{_display_path(path)}: frontmatter license must be {expected!r}, found {declared!r}")
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root).as_posix()
+        if (
+            not path.is_file()
+            or path.suffix not in {".md", ".yaml", ".yml"}
+            or path.name == "SKILL.md"
+            or any(relative.startswith(f"{directory}/") for directory in THIRD_PARTY_SKILL_DIRS)
+        ):
+            continue
+        if relative != "NOTICE" and APACHE_NOTICE not in "\n".join(path.read_text(encoding="utf-8").splitlines()[:12]):
+            errors.append(f"{_display_path(path)}: missing the '{APACHE_NOTICE}' header")
+    return errors
+
+
 def validate_all(root: Path = SKILLS_ROOT) -> list[str]:
     errors: list[str] = []
     skills = iter_skills(root)
@@ -522,6 +572,7 @@ def validate_all(root: Path = SKILLS_ROOT) -> list[str]:
     if root.resolve() == SKILLS_ROOT.resolve():
         errors.extend(validate_catalog(skills, root))
         errors.extend(validate_native_discovery(skills))
+        errors.extend(validate_licenses(root))
     return errors
 
 

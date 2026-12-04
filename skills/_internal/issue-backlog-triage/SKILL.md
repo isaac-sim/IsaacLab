@@ -1,6 +1,7 @@
 ---
 name: isaaclab-triaging-issue-backlog
 description: Triages many open GitHub issues at once into close/keep-open with drafted closing comments. Use when auditing the whole issue backlog, running a bulk close pass, or reporting how many issues can be retired.
+license: Apache-2.0
 audience: developer
 status: experimental
 owners:

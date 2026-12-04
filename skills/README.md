@@ -1,3 +1,10 @@
+<!--
+Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+All rights reserved.
+
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Isaac Lab Agent Skills
 
 Isaac Lab skills are repo-owned instructions that help agents follow project workflows and user-facing Isaac Lab patterns. They are guidance assets, not runtime Python packages.
@@ -117,3 +124,11 @@ Run the validator before submitting skill changes:
 ```bash
 uv run --no-project python tools/skills/cli.py check
 ```
+
+## License
+
+The NVIDIA-owned content under `skills/` is licensed under [Apache-2.0](LICENSE). The rest of the repository keeps
+its own licenses (see the root `LICENSE` and `LICENSE-mimic`). [`NOTICE`](NOTICE) lists the third-party material in
+this directory that is not relicensed, which today is `_internal/test-audit/` (MIT, adapted from OpenClaw).
+Each `SKILL.md` names its license in the `license` frontmatter field, and other Markdown and YAML files carry an SPDX
+header.

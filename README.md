@@ -139,8 +139,10 @@ community and beyond!
 ## License
 
 The Isaac Lab framework is released under [BSD-3 License](LICENSE). The `isaaclab_mimic` extension and its
-corresponding standalone scripts are released under [Apache 2.0](LICENSE-mimic). The license files of its
-dependencies and assets are present in the [`docs/licenses`](docs/licenses) directory.
+corresponding standalone scripts are released under [Apache 2.0](LICENSE-mimic). The agent skills in
+[`skills/`](skills) are released under [Apache 2.0](skills/LICENSE), apart from the third-party material listed in
+[`skills/NOTICE`](skills/NOTICE). The license files of its dependencies and assets are present in the
+[`docs/licenses`](docs/licenses) directory.
 
 Note that for some workflows that require [Isaac Sim](https://docs.isaacsim.omniverse.nvidia.com/latest/index.html), it includes
 components under proprietary licensing terms. Kit-less Newton workflows do not require Isaac Sim.

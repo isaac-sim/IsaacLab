@@ -1,6 +1,7 @@
 ---
 name: isaaclab-auditing-tests
 description: Gates new or changed Isaac Lab tests at write time and audits existing tests for low-value, implementation-coupled, or duplicated coverage, including parametrize matrices and scene builds that repeat one code path. Use when writing, changing, reviewing, consolidating, or pruning tests, or when a test job is slow because of redundant coverage.
+license: MIT
 audience: developer
 status: experimental
 owners:

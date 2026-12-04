@@ -1,3 +1,10 @@
+<!--
+Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+All rights reserved.
+
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Environment Creation Examples
 
 For a new package, first follow the [template scaffolding workflow](SKILL.md#scaffold-a-new-task). The maintained tasks below are implementation references to adapt inside the generated layout. For an existing package, preserve its layout.

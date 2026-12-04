@@ -436,3 +436,30 @@ def test_validate_rejects_non_object_eval_entries_and_excludes_them_from_minimum
     errors = cli.Skill(skill).validate()
     assert any("must be an object" in error for error in errors)
     assert any("at least two eval entries" in error for error in errors)
+
+
+def _license_tree(root: Path) -> Path:
+    (root / "LICENSE").write_text("Apache License\nVersion 2.0, January 2004\n", encoding="utf-8")
+    (root / "NOTICE").write_text("Third-party: _internal/test-audit\n", encoding="utf-8")
+    skill = root / "user" / "isaaclab-testing-skill"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: x\nlicense: Apache-2.0\n---\n", encoding="utf-8")
+    (skill / "examples.md").write_text("<!--\nSPDX-License-Identifier: Apache-2.0\n-->\n", encoding="utf-8")
+    third_party = root / "_internal" / "test-audit"
+    third_party.mkdir(parents=True)
+    (third_party / "SKILL.md").write_text("---\nname: y\nlicense: MIT\n---\n", encoding="utf-8")
+    (third_party / "campaign.md").write_text("MIT-licensed text without an Apache header\n", encoding="utf-8")
+    return root
+
+
+def test_license_check_accepts_apache_files_and_the_third_party_carve_out(tmp_path):
+    assert cli.validate_licenses(_license_tree(tmp_path)) == []
+
+
+def test_license_check_flags_a_missing_header_and_a_wrong_frontmatter_license(tmp_path):
+    root = _license_tree(tmp_path)
+    (root / "user" / "isaaclab-testing-skill" / "examples.md").write_text("no header\n", encoding="utf-8")
+    (root / "_internal" / "test-audit" / "SKILL.md").write_text("---\nname: y\nlicense: Apache-2.0\n---\n", "utf-8")
+    errors = cli.validate_licenses(root)
+    assert any("examples.md" in error and "missing" in error for error in errors)
+    assert any("test-audit/SKILL.md" in error and "'MIT'" in error for error in errors)
