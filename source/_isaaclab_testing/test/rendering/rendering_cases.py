@@ -73,9 +73,6 @@ class RenderCase:
         return f"{prefix}{self.physics}-{self.renderer}-{suffix}.png"
 
 
-
-
-
 _KITLESS_CASES = [
     RenderCase("ovphysx", "ovrtx", OVRTX_AOVS),
     RenderCase("newton", "ovrtx", OVRTX_AOVS),
@@ -106,11 +103,17 @@ class SceneCoverage:
 
 
 SPECIALIZED_SCENE_COVERAGE = {
-    "cartpole": SceneCoverage((RenderBufferKind.RGB, RenderBufferKind.ALBEDO, RenderBufferKind.DEPTH, RenderBufferKind.SEMANTIC_SEGMENTATION), ('ovphysx', 'newton')),
-    "shadow_hand": SceneCoverage((RenderBufferKind.RGB, RenderBufferKind.SEMANTIC_SEGMENTATION, RenderBufferKind.INSTANCE_SEGMENTATION), ('ovphysx', 'newton')),
-    "kuka_heterogeneous": SceneCoverage((RenderBufferKind.RGB, RenderBufferKind.INSTANCE_SEGMENTATION), ('newton',)),
-    "franka_cloth": SceneCoverage((RenderBufferKind.RGB, RenderBufferKind.MOTION_VECTORS), ('newton',)),
-    "franka_soft": SceneCoverage((RenderBufferKind.RGB, RenderBufferKind.MOTION_VECTORS), ('newton',)),
+    "cartpole": SceneCoverage(
+        (RenderBufferKind.RGB, RenderBufferKind.ALBEDO, RenderBufferKind.DEPTH, RenderBufferKind.SEMANTIC_SEGMENTATION),
+        ("ovphysx", "newton"),
+    ),
+    "shadow_hand": SceneCoverage(
+        (RenderBufferKind.RGB, RenderBufferKind.SEMANTIC_SEGMENTATION, RenderBufferKind.INSTANCE_SEGMENTATION),
+        ("ovphysx", "newton"),
+    ),
+    "kuka_heterogeneous": SceneCoverage((RenderBufferKind.RGB, RenderBufferKind.INSTANCE_SEGMENTATION), ("newton",)),
+    "franka_cloth": SceneCoverage((RenderBufferKind.RGB, RenderBufferKind.MOTION_VECTORS), ("newton",)),
+    "franka_soft": SceneCoverage((RenderBufferKind.RGB, RenderBufferKind.MOTION_VECTORS), ("newton",)),
 }
 
 SPECIALIZED_KITLESS_CASES = tuple(
@@ -169,10 +172,33 @@ KITLESS_RENDERING_CASES = (
     + SPECIALIZED_KITLESS_CASES
     + GAUSSIAN_KITLESS_CASES
     + (
-        ("legacy", RenderCase("newton", "newton_warp", (RenderBufferKind.SEMANTIC_SEGMENTATION,), scene='shadow_hand')),
-        ("legacy", RenderCase("newton", "newton_warp", (RenderBufferKind.RGB, RenderBufferKind.RGB_HDR, RenderBufferKind.DISTANCE_TO_IMAGE_PLANE,), scene='gaussian_splats_valiant_1env')),
-        ("legacy", RenderCase("newton", "newton_warp", (RenderBufferKind.RGB, RenderBufferKind.RGB_HDR, RenderBufferKind.DISTANCE_TO_IMAGE_PLANE,), scene='gaussian_splats_endeavor_4envs')),
-
+        ("legacy", RenderCase("newton", "newton_warp", (RenderBufferKind.SEMANTIC_SEGMENTATION,), scene="shadow_hand")),
+        (
+            "legacy",
+            RenderCase(
+                "newton",
+                "newton_warp",
+                (
+                    RenderBufferKind.RGB,
+                    RenderBufferKind.RGB_HDR,
+                    RenderBufferKind.DISTANCE_TO_IMAGE_PLANE,
+                ),
+                scene="gaussian_splats_valiant_1env",
+            ),
+        ),
+        (
+            "legacy",
+            RenderCase(
+                "newton",
+                "newton_warp",
+                (
+                    RenderBufferKind.RGB,
+                    RenderBufferKind.RGB_HDR,
+                    RenderBufferKind.DISTANCE_TO_IMAGE_PLANE,
+                ),
+                scene="gaussian_splats_endeavor_4envs",
+            ),
+        ),
         *((stage, RenderCase("newton", "ovrtx", _CABLE_AOVS, scene="franka_cable")) for stage in ("legacy", "ovstage")),
         ("legacy", RenderCase("newton", "newton_warp", (RenderBufferKind.RGB,), scene="kuka_materials")),
         (

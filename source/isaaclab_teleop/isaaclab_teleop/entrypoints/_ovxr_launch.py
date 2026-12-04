@@ -54,8 +54,6 @@ def prepare_ovxr_launch(env_cfg: Any, task: str, num_envs: int, *, keep: tuple[s
     return remove_camera_configs(env_cfg, keep=keep)
 
 
-
-
 def add_ovxr_presentation_args(parser: argparse.ArgumentParser) -> None:
     """Add the OVXR camera-panel and desktop-mirror options shared by live teleoperation, recording and replay."""
     parser.add_argument(

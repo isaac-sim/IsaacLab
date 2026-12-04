@@ -11,8 +11,6 @@ import os
 import sys
 
 
-
-
 def _expose_mujoco_usd_schemas():
     """Put the MuJoCo USD schemas on OpenUSD's plugin search path.
 

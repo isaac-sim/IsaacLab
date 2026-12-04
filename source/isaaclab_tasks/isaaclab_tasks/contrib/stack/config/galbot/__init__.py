@@ -24,8 +24,6 @@ gym.register(
 )
 
 
-
-
 ##
 # Visuomotor Task for Galbot Left ArmCube Stack Task
 ##

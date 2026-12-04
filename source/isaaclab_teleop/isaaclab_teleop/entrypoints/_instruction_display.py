@@ -13,7 +13,6 @@
 import logging
 from typing import Any
 
-
 from isaaclab.envs.mimic_env_cfg import MimicEnvCfg
 
 logger = logging.getLogger(__name__)

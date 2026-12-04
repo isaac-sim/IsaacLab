@@ -29,8 +29,6 @@ waits for it before it exits.
 """
 
 
-
-
 def pace_ovxr_control_loop(
     using_ovxr: bool,
     action_applied: bool,
