@@ -76,12 +76,12 @@ from PIL import Image
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
 
 from isaaclab.markers.visualization_markers_cfg import VisualizationMarkersCfg
-from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
+from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec, Update
 from isaaclab.renderers._rtx_renderer_cfg import _SIMPLE_SHADING_MODES
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sensors.camera.camera_data import CameraData
 from isaaclab.sim import PreviewSurfaceCfg, SimulationContext, use_stage
-from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
+from isaaclab.utils.renderers import camera_update_columns, find_camera_capture_path, get_camera_capture_data
 from isaaclab.utils.warp import ProxyArray
 
 from isaaclab_ov.cloner import ovrtx_replicate
@@ -1874,15 +1874,12 @@ class OVRTXRenderer(BaseRenderer):
             binding.write(points, data_access=DataAccess.ASYNC, cuda_stream=stream.cuda_stream or 1)
         self._geometry_timestamp = timestamp
 
-    def update_camera(
-        self,
-        render_data: str,
-        positions: ProxyArray,
-        orientations: ProxyArray,
-        intrinsics: ProxyArray,
-    ) -> None:
-        """Update camera poses using the camera's reusable conversion buffers."""
-        data = get_camera_capture_data(self._camera_render_data, render_data)
+    def write(self, write: Sequence[Update], *, simulation_time_ns: int | None = None) -> None:
+        """Write camera poses to the selected render product's existing transform binding."""
+        (update,) = write
+        (path,) = update.keys
+        data = get_camera_capture_data(self._camera_render_data, path)
+        positions, orientations, _ = camera_update_columns(update, data.spec.view_count, data.spec.device)
         binding = data.camera_xform_binding
         if binding is None:
             return

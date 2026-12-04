@@ -5,10 +5,18 @@
 
 """Renderer-related utility helpers."""
 
+from __future__ import annotations
+
 import os
 import warnings
 from collections.abc import Mapping
-from typing import TypeVar
+from typing import TYPE_CHECKING, TypeVar
+
+if TYPE_CHECKING:
+    import warp as wp
+
+    from isaaclab.renderers import Update
+    from isaaclab.utils.warp import ProxyArray
 
 ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING = "/rtx/scenePartitioning/showAllPartitionsByDefault"
 """RTX setting that exposes partitioned content to cameras without a partition token."""
@@ -65,3 +73,32 @@ def get_camera_capture_data(captures: Mapping[str, _CaptureData], handle: object
     if path is None:
         raise KeyError(handle)
     return captures[path]
+
+
+def camera_update_columns(
+    update: Update, view_count: int, device: str | wp.Device
+) -> tuple[ProxyArray, ProxyArray, ProxyArray | None]:
+    """Unpack a render product's pose and optional initial calibration in sensor row order."""
+    import warp as wp
+
+    from isaaclab.renderers import WriteMode
+    from isaaclab.utils.warp import ProxyArray
+
+    if update.write_mode is not WriteMode.UPSERT:
+        raise NotImplementedError("Camera writes only update existing render products.")
+    dtypes = {"camera:position": wp.vec3f, "camera:orientation": wp.quatf, "camera:intrinsics": wp.mat33f}
+    columns: dict[str, ProxyArray] = {}
+    for name, value in zip(update.attributes, update.columns, strict=True):
+        if name not in dtypes or name in columns:
+            raise ValueError(f"Unexpected or repeated camera attribute {name!r}.")
+        if (
+            not isinstance(value, (ProxyArray, wp.array))
+            or value.dtype != dtypes[name]
+            or value.shape != (view_count,)
+            or value.device != device
+        ):
+            raise ValueError(f"{name} requires {view_count} {dtypes[name].__name__} values on {device}.")
+        columns[name] = value if isinstance(value, ProxyArray) else ProxyArray(value)
+    if "camera:position" not in columns or "camera:orientation" not in columns:
+        raise ValueError("Expected camera:position and camera:orientation, with optional camera:intrinsics.")
+    return columns["camera:position"], columns["camera:orientation"], columns.get("camera:intrinsics")

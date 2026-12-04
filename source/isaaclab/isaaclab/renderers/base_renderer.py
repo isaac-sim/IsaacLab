@@ -8,14 +8,16 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from enum import StrEnum
+from typing import TYPE_CHECKING, Any, TypeAlias, Union
 
 from .camera_render_spec import CameraRenderSpec
 from .output_contract import RenderBufferKind, RenderBufferSpec
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable
 
     import torch
     import warp as wp
@@ -24,6 +26,32 @@ if TYPE_CHECKING:
     from ..sim import SimulationContext
     from ..utils.warp import ProxyArray
     from .renderer_cfg import RendererCfg
+
+
+class WriteMode(StrEnum):
+    """OV Simulation Data API modes for an Update operation."""
+
+    UPSERT = "UPSERT"
+    INSERT = "INSERT"
+
+
+ValueColumn: TypeAlias = Union[Sequence[str], "wp.array", "ProxyArray"]
+"""A string key column or a typed array of renderer input values."""
+
+
+@dataclass(frozen=True)
+class Update:
+    """Update named inputs of one registered render product.
+
+    Put the path returned by ``create_render_data()`` in ``keys=(path,)``. Each column is
+    one array-valued product attribute with one element per view in sensor order.
+    """
+
+    keys: ValueColumn
+    attributes: Sequence[str]
+    columns: Sequence[ValueColumn]
+    simulation_time_ns: int | None = None
+    write_mode: WriteMode = WriteMode.UPSERT
 
 
 @dataclass(frozen=True)
@@ -145,7 +173,16 @@ class BaseRenderer(ABC):
         """
         pass
 
-    @abstractmethod
+    def write(self, write: Sequence[Update], *, simulation_time_ns: int | None = None) -> None:
+        """Write one complete camera sample to an existing render product.
+
+        Args:
+            write: A single Update keyed by the path from :meth:`create_render_data`.
+                Supply position and orientation for every view, with optional initial intrinsics.
+            simulation_time_ns: Optional timestamp metadata. Camera samples are applied in call order.
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not support renderer writes.")
+
     def update_camera(
         self,
         render_data: str,
@@ -167,7 +204,13 @@ class BaseRenderer(ABC):
             intrinsics: Camera intrinsic matrices. Shape ``(N,)``, dtype ``wp.mat33f``.
                 Use ``.torch`` for a ``(N, 3, 3)`` tensor view.
         """
-        pass
+        attributes = ("camera:position", "camera:orientation")
+        columns = (positions, orientations)
+        if intrinsics is not None:
+            attributes += ("camera:intrinsics",)
+            columns += (intrinsics,)
+        update = Update(keys=(render_data,), attributes=attributes, columns=columns)
+        self.write((update,))
 
     def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array) -> None:
         """Apply a proposed runtime calibration without accessing the authored USD stage.

@@ -11,6 +11,7 @@ import dataclasses
 import logging
 import uuid
 import warnings
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -18,11 +19,11 @@ from typing import TYPE_CHECKING, Any
 import newton
 import warp as wp
 
-from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
+from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec, Update
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.scene_data import REQUIRES_STAGE_AND_MODEL, SceneDataFormat
 from isaaclab.sim import SimulationContext
-from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
+from isaaclab.utils.renderers import camera_update_columns, find_camera_capture_path, get_camera_capture_data
 from isaaclab.utils.version import has_kit
 from isaaclab.utils.warp.warp_math import replace_background_depth_wp
 
@@ -217,7 +218,9 @@ class RenderData:
         """Per-output ``idToLabels`` / ``idToSemantics`` info for the requested segmentation outputs."""
         return {name: seg_mapping.info for name, (_dest, seg_mapping) in self._seg_dests.items()}
 
-    def update(self, positions: ProxyArray, orientations: ProxyArray, intrinsics: ProxyArray):
+    def update(self, positions: ProxyArray, orientations: ProxyArray, intrinsics: ProxyArray | None):
+        if self.camera_rays is None and self._distortion is None and intrinsics is None:
+            raise ValueError("Initial camera intrinsics are required to build the Newton ray field.")
         # Allocated once, since captured renders read these buffers.
         if self.camera_transforms is None:
             self.camera_transforms = wp.empty(self.view_count, dtype=wp.transformf, device=self.device)
@@ -400,16 +403,12 @@ class NewtonWarpRenderer(BaseRenderer):
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.update_geometries`."""
         pass
 
-    def update_camera(
-        self,
-        render_data: str,
-        positions: ProxyArray,
-        orientations: ProxyArray,
-        intrinsics: ProxyArray,
-    ):
-        """Update camera poses and initialize the ray field on first use.
-        See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.update_camera`."""
-        get_camera_capture_data(self._camera_render_data, render_data).update(positions, orientations, intrinsics)
+    def write(self, write: Sequence[Update], *, simulation_time_ns: int | None = None) -> None:
+        """Update the selected render product's transforms and initialize its ray field."""
+        (update,) = write
+        (path,) = update.keys
+        data = get_camera_capture_data(self._camera_render_data, path)
+        data.update(*camera_update_columns(update, data.view_count, data.device))
 
     def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array):
         """Regenerate the shared native ray field in place, preserving captured render pointers."""

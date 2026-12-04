@@ -2743,7 +2743,13 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     rotations = np.array([[1, 2, 3, 4], [0, 0, 0, 1]], dtype=np.float32)
     rotations /= np.linalg.norm(rotations, axis=1, keepdims=True)
     second_path = tuple(renderer._camera_render_data)[1]
-    renderer.update_camera(second_path, positions, wp.array(rotations, dtype=wp.quatf, device="cpu"), None)
+    orientations = wp.array(rotations, dtype=wp.quatf, device="cpu")
+    if use_ovstage:
+        from isaaclab.renderers import Update
+
+        renderer.write((Update((second_path,), ("camera:orientation", "camera:position"), (orientations, positions)),))
+    else:
+        renderer.update_camera(second_path, positions, orientations, None)
     matrices = (
         renderer.scene.stage.write_attribute.call_args.kwargs["tensors"]
         if use_ovstage
