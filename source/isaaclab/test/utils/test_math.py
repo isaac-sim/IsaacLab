@@ -925,6 +925,117 @@ def test_quat_slerp(device):
 
 
 @pytest.mark.parametrize("device", test_devices())
+def test_quat_slerp_batched_and_broadcasting(device) -> None:
+    """Verify batched SLERP and tensor tau broadcasting against SciPy without mutating inputs."""
+    rng = np.random.default_rng(42)
+    num_pairs = 32
+    q1_np = scipy_tf.Rotation.random(num_pairs, random_state=rng).as_quat()
+    q2_np = scipy_tf.Rotation.random(num_pairs, random_state=rng).as_quat()
+    # Force roughly half the pairs into opposite hemispheres to exercise shortest-arc negation.
+    q2_np[::2] = -q2_np[::2]
+    taus_np = rng.uniform(0.0, 1.0, size=num_pairs)
+
+    expected = np.stack(
+        [
+            scipy_tf.Slerp([0.0, 1.0], scipy_tf.Rotation.from_quat(np.stack([a, b])))(t).as_quat()
+            for a, b, t in zip(q1_np, q2_np, taus_np)
+        ]
+    )
+
+    q1 = torch.tensor(q1_np, device=device, dtype=torch.float64)
+    q2 = torch.tensor(q2_np, device=device, dtype=torch.float64)
+    q2_orig = q2.clone()
+    taus_1d = torch.tensor(taus_np, device=device, dtype=torch.float64)
+
+    out_1d = math_utils.quat_slerp(q1, q2, taus_1d)
+    out_2d = math_utils.quat_slerp(q1, q2, taus_1d.unsqueeze(-1))
+    assert out_1d.shape == (num_pairs, 4)
+    torch.testing.assert_close(out_1d, out_2d)
+    np.testing.assert_array_almost_equal(out_1d.cpu().numpy(), expected, decimal=DECIMAL_PRECISION)
+    torch.testing.assert_close(q2, q2_orig)
+
+    # Single quaternion pair broadcast across a 1D tensor of interpolation times.
+    t_grid = torch.linspace(0.0, 1.0, 5, device=device, dtype=torch.float64)
+    out_grid = math_utils.quat_slerp(q1[0], q2[0], t_grid)
+    expected_grid = scipy_tf.Slerp([0.0, 1.0], scipy_tf.Rotation.from_quat(np.stack([q1_np[0], q2_np[0]])))(
+        t_grid.cpu().numpy()
+    ).as_quat()
+    assert out_grid.shape == (5, 4)
+    np.testing.assert_array_almost_equal(out_grid.cpu().numpy(), expected_grid, decimal=DECIMAL_PRECISION)
+
+    # Multi-dimensional batch broadcasting: (2, 1, 4) with (1, 3, 4) and tau (3,).
+    out_nd = math_utils.quat_slerp(q1[:2].unsqueeze(1), q2[:3].unsqueeze(0), taus_1d[:3])
+    assert out_nd.shape == (2, 3, 4)
+    torch.testing.assert_close(
+        torch.linalg.norm(out_nd, dim=-1), torch.ones((2, 3), device=device, dtype=torch.float64)
+    )
+
+
+def test_quat_slerp_non_unit_edge_orientations_and_validation() -> None:
+    """Normalize non-unit inputs, handle colinear/antipodal pairs, and reject invalid shapes."""
+    q1_unit = torch.tensor([0.0, 0.0, 0.0, 1.0], dtype=torch.float32)
+    q2_unit = torch.tensor([0.0, 0.0, math.sin(math.pi / 4.0), math.cos(math.pi / 4.0)], dtype=torch.float32)
+    expected_mid = torch.tensor([0.0, 0.0, math.sin(math.pi / 8.0), math.cos(math.pi / 8.0)], dtype=torch.float32)
+
+    # Asymmetric non-unit scales must produce the same unit midpoint as normalized inputs.
+    out_scaled = math_utils.quat_slerp(q1_unit * 3.0, q2_unit * 0.5, 0.5)
+    torch.testing.assert_close(out_scaled, expected_mid, atol=1e-6, rtol=1e-6)
+
+    # Identical, antipodal, and very small-angle pairs remain unit length along the shortest arc.
+    tiny = 1.0e-5
+    q_tiny = torch.tensor([0.0, 0.0, math.sin(tiny / 2.0), math.cos(tiny / 2.0)], dtype=torch.float32)
+    batch_q1 = torch.stack([q1_unit, q1_unit, q1_unit])
+    batch_q2 = torch.stack([q1_unit, -q1_unit, q_tiny])
+    out_edge = math_utils.quat_slerp(batch_q1, batch_q2, 0.5)
+    expected_tiny_mid = torch.tensor([0.0, 0.0, math.sin(tiny / 4.0), math.cos(tiny / 4.0)], dtype=torch.float32)
+    torch.testing.assert_close(out_edge[0], q1_unit, atol=1e-6, rtol=1e-6)
+    torch.testing.assert_close(out_edge[1], q1_unit, atol=1e-6, rtol=1e-6)
+    torch.testing.assert_close(out_edge[2], expected_tiny_mid, atol=1e-6, rtol=1e-6)
+
+    with pytest.raises(ValueError, match="shape"):
+        math_utils.quat_slerp(torch.zeros(3), q2_unit, 0.5)
+    with pytest.raises(ValueError, match="shape"):
+        math_utils.quat_slerp(q1_unit, torch.zeros(2, 3), 0.5)
+
+
+def test_quat_slerp_gradients_finite_and_accurate() -> None:
+    """Keep autograd finite at identity/antipodal pairs and match finite differences via gradcheck."""
+    q1 = torch.tensor(
+        [
+            [0.0, 0.0, 0.0, 1.0],
+            [0.0, 0.0, 0.0, 1.0],
+            [0.1, 0.2, 0.3, 0.9],
+            [0.1, -0.2, 0.3, 0.9],
+        ],
+        dtype=torch.float64,
+        requires_grad=True,
+    )
+    q2 = torch.tensor(
+        [
+            [0.0, 0.0, 0.0, 1.0],  # identical
+            [0.0, 0.0, 0.0, -1.0],  # antipodal
+            [-0.2, 0.4, -0.1, 0.88],  # general
+            [0.2, -0.4, 0.1, -0.88],  # opposite hemisphere
+        ],
+        dtype=torch.float64,
+        requires_grad=True,
+    )
+    tau = torch.tensor([0.35, 0.35, 0.65, 0.65], dtype=torch.float64, requires_grad=True)
+
+    out = math_utils.quat_slerp(q1, q2, tau)
+    out.sum().backward()
+    assert q1.grad is not None and torch.isfinite(q1.grad).all()
+    assert q2.grad is not None and torch.isfinite(q2.grad).all()
+    assert tau.grad is not None and torch.isfinite(tau.grad).all()
+
+    # Analytical gradients match numerical finite differences for identical and general pairs.
+    q1_chk = q1.detach()[[0, 2]].clone().requires_grad_(True)
+    q2_chk = q2.detach()[[0, 2]].clone().requires_grad_(True)
+    tau_chk = tau.detach()[[0, 2]].clone().requires_grad_(True)
+    assert torch.autograd.gradcheck(math_utils.quat_slerp, (q1_chk, q2_chk, tau_chk), eps=1e-6, atol=1e-4)
+
+
+@pytest.mark.parametrize("device", test_devices())
 def test_matrix_from_quat(device):
     """test matrix_from_quat against scipy."""
     # prepare random quaternions and vectors
@@ -1057,9 +1168,9 @@ def test_interpolate_rotations():
         expected = slerp(interp_times).as_matrix()
 
         # Test 1:
-        # Interpolate_rotations using interpolate_rotations and quat_slerp
+        # Interpolate_rotations using quat_slerp
         # interpolate_rotations returns one extra rotation matrix hence num_steps-1
-        result_quat = math_utils.interpolate_rotations(rmat1, rmat2, num_steps - 1)
+        result_quat = math_utils.interpolate_rotations(rmat1, rmat2, num_steps - 1, axis_angle=False)
 
         # Assert that the result is almost equal to the expected quaternion
         np.testing.assert_array_almost_equal(result_quat.cpu(), expected, decimal=DECIMAL_PRECISION)
@@ -1071,6 +1182,37 @@ def test_interpolate_rotations():
 
         # Assert that the result is almost equal to the expected quaternion
         np.testing.assert_array_almost_equal(result_axis_angle.cpu(), expected, decimal=DECIMAL_PRECISION)
+
+
+@pytest.mark.parametrize("axis_angle", [True, False])
+def test_interpolate_rotations_small_angle_and_identity(axis_angle: bool) -> None:
+    """Interpolate small rotations smoothly from R1 to R2 and preserve identity endpoints."""
+    r1 = torch.eye(3, dtype=torch.float32)
+    angle = 0.04  # previously hit the < 0.05 shortcut and dropped R1
+    axis = torch.tensor([[0.0, 0.0, 1.0]], dtype=torch.float32)
+    r2 = math_utils.matrix_from_quat(math_utils.quat_from_angle_axis(torch.tensor([angle]), axis))[0]
+
+    steps = math_utils.interpolate_rotations(r1, r2, num_steps=4, axis_angle=axis_angle)
+    assert steps.shape == (5, 3, 3)
+    torch.testing.assert_close(steps[0], r1, atol=1e-6, rtol=1e-6)
+    torch.testing.assert_close(steps[-1], r2, atol=1e-6, rtol=1e-6)
+
+    # Every step is a valid SO(3) matrix and advances uniformly by angle / 4.
+    eye = torch.eye(3, dtype=torch.float32).expand_as(steps)
+    torch.testing.assert_close(steps @ steps.transpose(-1, -2), eye, atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(torch.linalg.det(steps), torch.ones(5), atol=1e-5, rtol=1e-5)
+    step_angles = torch.linalg.norm(
+        math_utils.axis_angle_from_quat(math_utils.quat_from_matrix(steps[1:] @ steps[:-1].transpose(-1, -2))),
+        dim=-1,
+    )
+    torch.testing.assert_close(step_angles, torch.full((4,), angle / 4.0), atol=1e-5, rtol=1e-5)
+
+    # Identical orientations stay constant without dividing by zero.
+    same = math_utils.interpolate_rotations(r2, r2, num_steps=3, axis_angle=axis_angle)
+    torch.testing.assert_close(same, r2.unsqueeze(0).expand(4, 3, 3), atol=1e-6, rtol=1e-6)
+
+    with pytest.raises(ValueError, match="num_steps"):
+        math_utils.interpolate_rotations(r1, r2, num_steps=0, axis_angle=axis_angle)
 
 
 def test_euler_xyz_from_quat():
