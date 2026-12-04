@@ -12,8 +12,6 @@ from typing import TYPE_CHECKING
 import torch
 import warp as wp
 
-from ..string import string_to_callable
-
 if TYPE_CHECKING:
     from . import noise_cfg
 
@@ -159,9 +157,9 @@ class NoiseModelWithAdditiveBias(NoiseModel):
     def reset(self, env_ids: Sequence[int] | None = None, env_mask: wp.array | None = None) -> None:
         """Reset the noise model.
 
-        This method resets the bias term for the specified environments. Component-valued
-        parameters of the built-in samplers defer sampling until the first observation establishes
-        the component count. Scalar samplers keep their normal reset behavior.
+        This method resets the bias term for the specified environments. With
+        :attr:`~isaaclab.utils.noise.NoiseModelWithAdditiveBiasCfg.sample_bias_per_component`, resets before the
+        first observation are skipped, since that observation sets the component count and samples every bias.
 
         Args:
             env_ids: The environment ids to reset the noise model for. Defaults to None,
@@ -170,20 +168,7 @@ class NoiseModelWithAdditiveBias(NoiseModel):
                 ``env_ids``. Defaults to None.
         """
         if self._sample_bias_per_component and self._num_components is None:
-            # Only built-in samplers with a non-singleton component axis need the final shape.
-            # Preserve scalar sampling and custom callback timing before the first observation.
-            cfg = self._bias_noise_cfg
-            func = string_to_callable(cfg.func) if isinstance(cfg.func, str) else cfg.func
-            if func is constant_noise:
-                params = (cfg.bias,)
-            elif func is uniform_noise:
-                params = (cfg.n_min, cfg.n_max)
-            elif func is gaussian_noise:
-                params = (cfg.mean, cfg.std)
-            else:
-                params = ()
-            if any(isinstance(param, torch.Tensor) and param.ndim > 0 and param.shape[-1] != 1 for param in params):
-                return
+            return
         if env_mask is not None:
             # sample every bias and keep the selected ones, so the mask is never compacted on the host
             bias = self._bias_noise_cfg.func(self._zero_bias, self._bias_noise_cfg)

@@ -11,7 +11,7 @@ import warp as wp
 from isaaclab.utils.array import convert_to_torch, index_fill_
 from isaaclab.utils.dict import convert_dict_to_backend
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.kitless]
 
 
 def test_convert_numpy_array_to_warp_backend():
@@ -58,50 +58,18 @@ def test_index_fill(device, dim, dtype, value, indices):
     torch.testing.assert_close(data.cpu(), expected)
 
 
-@pytest.mark.kitless
-def test_index_fill_rejects_invalid_boolean_mask() -> None:
-    """Reject wrong-rank and wrong-length masks without modifying the input."""
-    data = torch.arange(6, dtype=torch.float32).reshape(2, 3)
-    expected = data.clone()
-    for mask in (torch.tensor([True]), torch.tensor([[True, False, True]])):
-        with pytest.raises(ValueError, match="Boolean mask"):
-            index_fill_(data, mask, -1.0, dim=-1)
-        torch.testing.assert_close(data, expected)
+@pytest.mark.parametrize(("indices", "error"), [([True], ValueError), ([1.9], TypeError)])
+def test_index_fill_rejects_invalid_indices(indices, error):
+    """A short mask would broadcast and float indices would truncate."""
+    data = torch.zeros(3, 2)
+    with pytest.raises(error):
+        index_fill_(data, indices, 1.0)
+    assert not data.any()
 
 
-@pytest.mark.parametrize(
-    "indices",
-    [[1.9], torch.tensor(2.0), torch.tensor([1.9]), torch.tensor([1 + 2j])],
-)
-def test_index_fill_rejects_noninteger_indices(indices):
-    """Invalid index dtypes must not truncate indices or modify the destination."""
-    data = torch.arange(8).reshape(4, 2)
-    original = data.clone()
-    with pytest.raises(TypeError, match="Expected integer indices"):
-        index_fill_(data, indices, 99)
-    torch.testing.assert_close(data, original)
-
-
-@pytest.mark.parametrize("values", [[16777217, -16777217], (16777217, -16777217)])
-def test_convert_to_torch_sequence_preserves_explicit_integer_dtype(values: list[int] | tuple[int, ...]) -> None:
-    result = convert_to_torch(values, dtype=torch.int64)
-    torch.testing.assert_close(result, torch.tensor(values, dtype=torch.int64))
-
-
-def test_convert_to_torch_sequence_preserves_explicit_double_precision() -> None:
-    values = [1.0 + 2**-40, -1.0 - 2**-40]
-    result = convert_to_torch(values, dtype=torch.float64)
-    torch.testing.assert_close(result, torch.tensor(values, dtype=torch.float64), atol=0, rtol=0)
-
-
-def test_convert_to_torch_sequence_keeps_default_dtype() -> None:
-    values = [1, 2, 3]
-    result = convert_to_torch(values)
-    assert result.dtype == torch.get_default_dtype()
-    assert result.tolist() == [1.0, 2.0, 3.0]
-
-
-def test_convert_to_torch_sequence_preserves_narrowing_cast() -> None:
-    result = convert_to_torch([128, -129], dtype=torch.int8)
-    assert result.dtype == torch.int8
-    assert result.tolist() == [-128, 127]
+def test_convert_to_torch_sequence_dtype():
+    """Sequences convert without a float32 round trip and keep the narrowing cast."""
+    assert convert_to_torch([1, 2]).dtype == torch.get_default_dtype()
+    assert convert_to_torch([16777217], dtype=torch.long).tolist() == [16777217]
+    assert convert_to_torch([1.0 + 2**-40], dtype=torch.float64).tolist() == [1.0 + 2**-40]
+    assert convert_to_torch([128], dtype=torch.int8).tolist() == [-128]

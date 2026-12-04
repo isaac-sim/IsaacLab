@@ -19,7 +19,6 @@ Shared camera-image operations:
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Callable, Sequence
 from math import isfinite
 from typing import Any
@@ -175,26 +174,13 @@ def normalize_depth(
         A new float image; metric [m] unless a rescaling is selected.
 
     Raises:
-        ValueError: If both rescalings are set, or the selected scale is zero or nonfinite.
-
-    Note:
-        Negative finite scales retain their previous behavior during deprecation.
-        Use a positive scale; negative scales will raise ValueError in a future release.
+        ValueError: If both rescalings are set, or the selected scale is not positive and finite.
     """
     if max_depth is not None and tanh_scale is not None:
         raise ValueError("Set at most one of max_depth and tanh_scale.")
     for name, scale in (("max_depth", max_depth), ("tanh_scale", tanh_scale)):
-        if scale is None:
-            continue
-        if not isfinite(scale) or scale == 0.0:
-            raise ValueError(f"{name} must be finite and nonzero.")
-        if scale < 0.0:
-            warnings.warn(
-                f"Negative {name} is deprecated and will raise ValueError in a future release. "
-                "Use a positive scale and apply any intended output inversion explicitly.",
-                FutureWarning,
-                stacklevel=2,
-            )
+        if scale is not None and not (scale > 0.0 and isfinite(scale)):
+            raise ValueError(f"{name} must be positive and finite, received {scale}.")
     images = torch.nan_to_num(images, nan=invalid_value, posinf=invalid_value, neginf=invalid_value)
     if max_depth is not None:
         images.clamp_(max=max_depth).div_(max_depth)

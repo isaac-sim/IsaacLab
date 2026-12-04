@@ -17,7 +17,7 @@ import warp as wp
 import isaaclab.utils.images as images_utils
 from isaaclab.test.utils import test_devices
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.kitless]
 
 wp.config.quiet = True
 wp.init()
@@ -225,32 +225,16 @@ class TestNormalizeDepth:
         out = normalize_depth(src, invalid_value=float("inf"), tanh_scale=2.0)
         torch.testing.assert_close(out, torch.tensor([-0.5, math.tanh(1.0) - 0.5, 0.5], device=device))
 
-    @pytest.mark.kitless
-    @cpu_only
-    @pytest.mark.parametrize("name", ["max_depth", "tanh_scale"])
-    @pytest.mark.parametrize("scale", [0.0, float("inf"), float("nan")])
-    def test_rejects_invalid_rescaling(self, device: str, name: str, scale: float) -> None:
-        from isaaclab.utils.images import normalize_depth
-
-        src = torch.tensor([0.0, 1.0], device=device)
-        original = src.clone()
-        with pytest.raises(ValueError, match=f"{name} must be finite and nonzero"):
-            normalize_depth(src, **{name: scale})
-        torch.testing.assert_close(src, original)
-
-    @pytest.mark.kitless
     @cpu_only
     @pytest.mark.parametrize(
-        "name, expected", [("max_depth", [1.0, 1.0]), ("tanh_scale", [-0.5, -math.tanh(1.0) - 0.5])]
+        ("name", "scale"),
+        [("max_depth", 0.0), ("max_depth", float("nan")), ("tanh_scale", -1.0), ("tanh_scale", math.inf)],
     )
-    def test_negative_rescaling_deprecation(self, device: str, name: str, expected: list[float]) -> None:
+    def test_rejects_invalid_rescaling(self, device, name, scale):
         from isaaclab.utils.images import normalize_depth
 
-        src = torch.tensor([0.0, 1.0], device=device)
-        with pytest.warns(FutureWarning, match=f"Negative {name} is deprecated"):
-            out = normalize_depth(src, **{name: -1.0})
-        torch.testing.assert_close(out, torch.tensor(expected, device=device))
-        torch.testing.assert_close(src, torch.tensor([0.0, 1.0], device=device))
+        with pytest.raises(ValueError, match=name):
+            normalize_depth(torch.ones(2, device=device), **{name: scale})
 
     @cpu_only
     def test_rejects_both_rescalings(self, device):

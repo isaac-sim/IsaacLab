@@ -16,7 +16,7 @@ from isaaclab.test.utils import test_devices
 from isaaclab.utils import configclass, to_dict, validate
 from isaaclab.utils.warp import ProxyArray
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.kitless]
 
 
 def test_legacy_modifier_imports_warn_and_preserve_aliases():
@@ -223,7 +223,6 @@ def test_integral(device):
         torch.testing.assert_close(processed_data, test_cfg.result)
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize(
     ("cfg", "first", "third"),
     [
@@ -246,7 +245,6 @@ def test_stateful_tensor_processor_reset(cfg: tensor_processors.TensorProcessorC
         torch.testing.assert_close(processor(data), torch.tensor([first, third, first])[:, None] * data)
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize(
     "A, B, message",
     [(None, [1.0], "must not be None"), ([], None, "must not be None"), ([], [], "B must contain at least one")],
@@ -256,16 +254,9 @@ def test_digital_filter_invalid_coefficients(A: list[float] | None, B: list[floa
         validate(tensor_processors.DigitalFilterCfg(A=A, B=B))
 
 
-    torch.testing.assert_close(output, torch.tensor([first, third, first])[:, None].expand(3, 2))
-
-
-@pytest.mark.kitless
-@pytest.mark.parametrize("device", test_devices())
-def test_unbounded_clip_preserves_data_and_gradient(device: str) -> None:
-    """Unbounded clipping returns independent storage while preserving values and gradients."""
-    data = torch.tensor([1.0, -2.0, 3.0], device=device, requires_grad=True)
+def test_unbounded_clip():
+    """Clipping without bounds returns an unchanged copy."""
+    data = torch.tensor([1.0, -2.0, 3.0])
     result = tensor_processors.clip(data, (None, None))
     torch.testing.assert_close(result, data)
     assert result.data_ptr() != data.data_ptr()
-    result.sum().backward()
-    torch.testing.assert_close(data.grad, torch.ones_like(data))

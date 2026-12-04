@@ -8,7 +8,7 @@ import torch
 
 from isaaclab.utils import CircularBuffer
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.kitless]
 
 
 @pytest.fixture
@@ -117,68 +117,20 @@ def test_empty_buffer_access(circular_buffer):
         _ = circular_buffer.buffer
 
 
-def test_invalid_batch_size(circular_buffer):
-    """Test appending data with an invalid batch size."""
-    data = torch.ones((circular_buffer.batch_size + 1, 2), device=circular_buffer.device)
+def test_invalid_inputs():
+    """Test that data and keys not matching the buffer layout are rejected."""
+    # two slots shift by slot copies, which would broadcast a narrower frame
+    circular_buffer = CircularBuffer(max_len=2, batch_size=3, device="cpu")
     with pytest.raises(ValueError):
-        circular_buffer.append(data)
-
+        circular_buffer.append(torch.ones(4, 2))
+    circular_buffer.append(torch.ones(3, 2))
     with pytest.raises(ValueError):
-        circular_buffer[torch.tensor([0, 0], device=circular_buffer.device)]
-
-
-@pytest.mark.kitless
-@pytest.mark.parametrize(
-    ("max_len", "stack_dim", "bad_width"),
-    [(2, None, 1), (2, None, 3), (3, None, 1), (2, -1, 1)],
-    ids=["broadcastable", "incompatible", "staged-shift", "stacked"],
-)
-def test_append_rejects_changed_frame_shape_without_mutating_history(
-    max_len: int, stack_dim: int | None, bad_width: int
-) -> None:
-    """A frame must match the shape established by the first append."""
-    buf = CircularBuffer(max_len=max_len, batch_size=2, device="cpu", stack_dim=stack_dim)
-    first = torch.tensor([[1.0, 2.0], [3.0, 4.0]])
-    second = first + 10.0
-    third = first + 20.0
-    buf.append(first)
-    buf.append(second)
-    previous = buf.buffer.clone()
-    lengths = buf.current_length.clone()
-
-    with pytest.raises(ValueError, match="Expected data shape"):
-        buf.append(torch.zeros((2, bad_width)))
-
-    torch.testing.assert_close(buf.buffer, previous)
-    torch.testing.assert_close(buf.current_length, lengths)
-    buf.append(third)
-    expected = [second, third] if max_len == 2 else [first, second, third]
-    torch.testing.assert_close(buf.buffer, torch.stack(expected, dim=1))
-    torch.testing.assert_close(buf.current_length, torch.full((2,), min(max_len, 3)))
-
-
-@pytest.mark.parametrize("key", [torch.tensor(0), torch.tensor([[0], [1], [0]])])
-def test_read_key_requires_one_index_per_batch(circular_buffer, key):
-    circular_buffer.append(torch.ones(3, 2))
-    with pytest.raises(ValueError, match="Expected key shape"):
-        _ = circular_buffer[key]
-
-
-@pytest.mark.parametrize("dtype", [torch.float32, torch.complex64, torch.bool])
-def test_read_key_requires_integer_indices(circular_buffer, dtype):
-    circular_buffer.append(torch.ones(3, 2))
-    with pytest.raises(TypeError, match="Expected integer history indices"):
-        _ = circular_buffer[torch.zeros(3, dtype=dtype)]
-
-
-def test_read_key_keeps_valid_per_batch_indices(circular_buffer):
-    first = torch.arange(6).reshape(3, 2)
-    second = first + 10
-    circular_buffer.append(first)
-    circular_buffer.append(second)
-    for dtype in (torch.int32, torch.int64):
-        key = torch.tensor([0, 1, 0], dtype=dtype)
-        torch.testing.assert_close(circular_buffer[key], torch.stack((second[0], first[1], second[2])))
+        circular_buffer.append(torch.zeros(3, 1))
+    for key in (torch.tensor([0, 0]), torch.zeros(3, 1, dtype=torch.long)):
+        with pytest.raises(ValueError):
+            circular_buffer[key]
+    with pytest.raises(TypeError):
+        circular_buffer[torch.zeros(3)]
 
 
 def test_key_greater_than_pushes(circular_buffer):

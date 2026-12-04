@@ -181,6 +181,7 @@ class CircularBuffer:
 
         if self._buffer is None:
             self._allocate_buffer(data)
+            self._frame_shape = data.shape
         elif data.shape != self._frame_shape:
             raise ValueError(f"Expected data shape {self._frame_shape}, received {data.shape}.")
 
@@ -214,7 +215,6 @@ class CircularBuffer:
         """Allocate the internal buffer and finalize the storage layout on first append."""
         if self._stack_dim_arg is None:
             self._buffer = torch.empty((self._max_len_int, *data.shape), dtype=data.dtype, device=self._device)
-            self._frame_shape = data.shape
             return
 
         ndim = data.ndim
@@ -232,7 +232,6 @@ class CircularBuffer:
             dtype=data.dtype,
             device=self._device,
         )
-        self._frame_shape = data.shape
 
     def __getitem__(self, key: torch.Tensor) -> torch.Tensor:
         """Retrieve the data from the circular buffer in last-in-first-out (LIFO) fashion.
@@ -258,8 +257,7 @@ class CircularBuffer:
             raise NotImplementedError(
                 "Indexing via __getitem__ is not supported in stacked-output mode. Use .stacked or .buffer instead."
             )
-        # Each environment must select exactly one history slot. A column
-        # vector would broadcast against _num_pushes and select a matrix.
+        # a column key would broadcast against _num_pushes and select a matrix
         if key.shape != (self.batch_size,):
             raise ValueError(f"Expected key shape ({self.batch_size},), received {key.shape}.")
         if key.dtype.is_floating_point or key.dtype.is_complex or key.dtype == torch.bool:
