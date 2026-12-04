@@ -160,7 +160,7 @@ def main():
 
             process_video_and_demo(f_in, f_out, video_path, orig_demo_id, next_demo_id)
             next_demo_id += 1
-        f_out["data"].attrs["total"] = sum(int(episode.attrs["num_samples"]) for episode in f_out["data"].values())
+        f_out["data"].attrs["total"] = sum(len(episode.get("actions", ())) for episode in f_out["data"].values())
 
     print(f"Augmented data saved to {args.output_file}")
 
