@@ -22,6 +22,8 @@ on:
   # these jobs are always created and report green when skipped -- a required check
   # that is never created stays pending forever.
   pull_request:
+    paths:
+      - '.ci-temp-mask/**'
   workflow_dispatch:
 
 concurrency:

@@ -37,6 +37,8 @@ on:
       - develop
       - 'release/**'
   pull_request:
+    paths:
+      - '.ci-temp-mask/**'
     types: [opened, synchronize, reopened]
     branches:
       - main

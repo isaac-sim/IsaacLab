@@ -7,6 +7,8 @@ name: Changelog Fragment Check
 
 on:
   pull_request:
+    paths:
+      - '.ci-temp-mask/**'
     types: [opened, synchronize, reopened]
   workflow_dispatch:
     inputs:

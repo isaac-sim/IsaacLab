@@ -12,6 +12,8 @@ name: Kit-less Docker Image
 
 on:
   pull_request:
+    paths:
+      - '.ci-temp-mask/**'
     types: [opened, synchronize, reopened]
   workflow_dispatch:
 

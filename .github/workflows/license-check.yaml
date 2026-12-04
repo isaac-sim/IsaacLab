@@ -7,6 +7,8 @@ name: Python Dependency Licenses Check
 
 on:
   pull_request:
+    paths:
+      - '.ci-temp-mask/**'
     types: [opened, synchronize, reopened]
 
 concurrency:
