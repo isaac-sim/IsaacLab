@@ -9,3 +9,5 @@
 * Fixed startup activity labels staying active when a :class:`~isaaclab.utils.timer.Timer` fails to start or stop.
 * Fixed :func:`~isaaclab.utils.logger.configure_logging` truncating the log file when reconfigured within the
   same second.
+* Unified legacy and backend articulation-root relocation so local and referenced properties moved completely
+  without leaving values, connections or relationship targets on the former root.

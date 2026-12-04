@@ -4,9 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import statistics
-import sys
 import time
-from types import ModuleType
 
 import pytest
 import warp as wp
@@ -244,18 +242,9 @@ def test_reset_specific_timer():
 @pytest.mark.kitless
 @pytest.mark.parametrize("failure", ["start", "stop"])
 def test_timer_activity_restored_when_synchronization_fails(monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
-    """A failed timer must pop its own activity without losing the enclosing one."""
-    activities = ["outer"]
-    loading_screen = ModuleType("isaaclab.app.loading_screen")
-
-    def report_activity(activity):
-        if activity is None:
-            activities.pop()
-        else:
-            activities.append(activity)
-
-    loading_screen.report_activity = report_activity
-    monkeypatch.setitem(sys.modules, loading_screen.__name__, loading_screen)
+    """A failed timer must pair its activity report with a completion report."""
+    activities = []
+    monkeypatch.setattr("isaaclab.app.loading_screen.report_activity", activities.append)
     timer = Timer(activity="inner", synchronize="both")
 
     def fail():
@@ -265,7 +254,7 @@ def test_timer_activity_restored_when_synchronization_fails(monkeypatch: pytest.
 
     with pytest.raises(RuntimeError, match="synchronization failed"):
         with timer:
-            assert activities == ["outer", "inner"]
+            assert activities == ["inner"]
             if failure == "stop":
                 monkeypatch.setattr(wp, "synchronize", fail)
-    assert activities == ["outer"]
+    assert activities == ["inner", None]

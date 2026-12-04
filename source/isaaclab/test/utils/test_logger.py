@@ -231,8 +231,11 @@ def test_configure_logging_basic():
     assert rate_filter.interval == 5
 
 
-def test_configure_logging_with_file():
+@pytest.mark.kitless
+def test_configure_logging_with_file(monkeypatch):
     """Test configure_logging with file logging in a custom (nested) directory and that reconfiguring releases it."""
+    fixed_time = datetime(2026, 1, 1, 12, 0, 0)
+    monkeypatch.setattr(logger_module, "datetime", SimpleNamespace(now=lambda: fixed_time))
     with tempfile.TemporaryDirectory() as temp_dir:
         custom_log_dir = os.path.join(temp_dir, "custom_logs")
         logger = configure_logging(logging_level="DEBUG", save_logs_to_file=True, log_dir=custom_log_dir)
@@ -271,31 +274,20 @@ def test_configure_logging_with_file():
             # Check filename format: isaaclab_YYYY-MM-DD_HH-MM-SS.log
             pattern = r"isaaclab_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.log"
             assert re.match(pattern, log_files[0]), f"Log filename {log_files[0]} doesn't match expected pattern"
+            logger.info("before reconfigure")
+            logger = configure_logging(logging_level="DEBUG", log_dir=custom_log_dir)
+            assert file_handler.stream is None
+            file_handler = logger.handlers[1]
+            logger.debug("after reconfigure")
+            with open(file_handler.baseFilename, encoding="utf-8") as log_file:
+                log = log_file.read()
+            assert "before reconfigure" in log and "after reconfigure" in log
         finally:
             # Reconfiguring closes the replaced file handler, so the temporary directory can be removed
             # (an open file cannot be deleted on Windows). Running it in `finally` keeps a failed assertion
             # above from leaving the file open and masking the real failure with a PermissionError.
             configure_logging(logging_level="DEBUG", save_logs_to_file=False)
         assert file_handler.stream is None
-
-
-@pytest.mark.kitless
-def test_configure_logging_preserves_existing_file(monkeypatch, tmp_path):
-    """Reconfiguring with the same timestamp must not discard previously logged records."""
-    fixed_time = datetime(2026, 1, 1, 12, 0, 0)
-    monkeypatch.setattr(logger_module, "datetime", SimpleNamespace(now=lambda: fixed_time))
-
-    try:
-        logger = configure_logging(logging_level="INFO", log_dir=str(tmp_path))
-        logger.info("before reconfigure")
-        logger = configure_logging(logging_level="DEBUG", log_dir=str(tmp_path))
-        logger.debug("after reconfigure")
-    finally:
-        configure_logging(save_logs_to_file=False)
-
-    log = (tmp_path / "isaaclab_2026-01-01_12-00-00.log").read_text(encoding="utf-8")
-    assert "before reconfigure" in log
-    assert "after reconfigure" in log
 
 
 def test_configure_logging_levels():

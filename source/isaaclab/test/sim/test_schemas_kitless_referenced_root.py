@@ -16,17 +16,17 @@ from pxr import Plug, Sdf, Usd, UsdGeom, UsdPhysics
 # pxr is imported before isaaclab exposes the schemas, so register them before the registry is built
 Plug.Registry().RegisterPlugins(str(pathlib.Path(newton_usd_schemas.__file__).parent))
 
+from isaaclab.physics import PhysicsManager  # noqa: E402
 from isaaclab.sim.schemas import schemas, schemas_cfg  # noqa: E402
+from isaaclab.sim.schemas.backend_hooks import register_articulation_root_companion  # noqa: E402
 
 pytestmark = pytest.mark.kitless
 
 
-def test_fix_root_link_relocates_referenced_newton_root(tmp_path):
-    """Relocating a root whose Newton properties live in a referenced layer must not raise.
-
-    Converted assets carry the articulation root in the referenced layer, which the edit target
-    cannot remove opinions from; the former root must still end up without a Newton value.
-    """
+@pytest.mark.parametrize("legacy_writer", [True, False])
+@pytest.mark.parametrize("referenced", [True, False])
+def test_articulation_root_relocation_preserves_properties(tmp_path, legacy_writer, referenced):
+    """Both writers move complete property specs and clear the former root, including referenced opinions."""
     asset_path = str(tmp_path / "robot.usda")
     asset = Usd.Stage.CreateNew(asset_path)
     asset.SetDefaultPrim(UsdGeom.Xform.Define(asset, "/Robot").GetPrim())
@@ -35,18 +35,44 @@ def test_fix_root_link_relocates_referenced_newton_root(tmp_path):
     UsdPhysics.ArticulationRootAPI.Apply(base)
     base.AddAppliedSchema("NewtonArticulationRootAPI")
     base.CreateAttribute("newton:selfCollisionEnabled", Sdf.ValueTypeNames.Bool).Set(False)
+    register_articulation_root_companion("NewtonArticulationRootAPI", "newton")
+    base.AddAppliedSchema("NewtonCollisionAPI")
+    base.CreateAttribute("newton:contactMargin", Sdf.ValueTypeNames.Float).Set(0.03)
+    base.AddAppliedSchema("PhysxArticulationAPI")
+    threshold = base.CreateAttribute("physxArticulation:sleepThreshold", Sdf.ValueTypeNames.Float)
+    threshold.Set(0.1, Usd.TimeCode(1))
+    threshold.Set(0.2, Usd.TimeCode(2))
+    threshold.SetMetadata("documentation", "sampled threshold")
+    threshold.AddConnection("/Robot/driver.output")
+    base.CreateRelationship("physxArticulation:link").SetTargets(["/Robot/driver"])
     asset.Save()
-    stage = Usd.Stage.CreateInMemory()
-    stage.DefinePrim("/World/Robot").GetReferences().AddReference(asset_path)
+    stage = Usd.Stage.CreateInMemory() if referenced else asset
+    if referenced:
+        stage.DefinePrim("/Robot").GetReferences().AddReference(asset_path)
+    root = stage.GetPrimAtPath("/Robot/base")
 
-    with pytest.warns(DeprecationWarning):
-        schemas.modify_articulation_root_properties(
-            "/World/Robot/base", schemas_cfg.ArticulationRootBaseCfg(fix_root_link=True), stage=stage
-        )
+    if legacy_writer:
+        with pytest.warns(DeprecationWarning):
+            schemas.modify_articulation_root_properties(
+                "/Robot/base", schemas_cfg.ArticulationRootBaseCfg(fix_root_link=True), stage=stage
+            )
+    else:
+        PhysicsManager.relocate_articulation_root(root, "PhysxArticulationAPI", "physxArticulation")
 
-    root = stage.GetPrimAtPath("/World/Robot/base")
-    parent = stage.GetPrimAtPath("/World/Robot")
+    parent = stage.GetPrimAtPath("/Robot")
     assert parent.GetAttribute("newton:selfCollisionEnabled").Get() is False
     assert "NewtonArticulationRootAPI" in parent.GetAppliedSchemas()
     assert root.GetAttribute("newton:selfCollisionEnabled").Get() is None
     assert "NewtonArticulationRootAPI" not in root.GetAppliedSchemas()
+    moved = parent.GetAttribute(threshold.GetName())
+    assert moved.GetTimeSamples() == [1, 2]
+    assert [moved.Get(t) for t in (1, 2)] == pytest.approx([0.1, 0.2])
+    assert moved.GetMetadata("documentation") == "sampled threshold"
+    assert moved.GetConnections() == [Sdf.Path("/Robot/driver.output")]
+    assert parent.GetRelationship("physxArticulation:link").GetTargets() == [Sdf.Path("/Robot/driver")]
+    assert not root.GetRelationship("physxArticulation:link").GetTargets()
+    old = root.GetAttribute(threshold.GetName())
+    assert old.Get(1) is None and not old.GetConnections()
+    assert root.HasAPI(UsdPhysics.RigidBodyAPI) and not parent.HasAPI(UsdPhysics.RigidBodyAPI)
+    assert root.GetAttribute("newton:contactMargin").Get() == pytest.approx(0.03)
+    assert not parent.GetAttribute("newton:contactMargin").HasAuthoredValue()
