@@ -3,6 +3,51 @@ Changelog
 
 .. towncrier release notes start
 
+20.0.0 (2026-12-04)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab_newton.physics.MPMSolver` to keep convex-hull shapes as convex hulls instead of
+  retyping every convex hull of the scene as a triangle mesh. The retyping also moved those shapes, such as robot
+  links, to the much slower mesh path of Newton's rigid collision detection. Newton's implicit MPM solver accepts
+  convex hulls as colliders directly.
+* **Breaking:** Updated Newton for MuJoCo and MuJoCo Warp 4.1.0, with Warp 1.20
+  and Newton USD schemas 0.8. Removed ``NewtonManager.request_extended_contact_attribute``; use solver
+  observables or contact sensors for contact forces. Removed ``NewtonManager.request_extended_state_attribute``;
+  request ``body_qdd`` or ``body_parent_f`` through ``NewtonManager.request_solver_observables`` instead.
+  IMU, PVA, and joint-wrench readings now use those solver outputs, including with MuJoCo sensors disabled. Renamed ``NewtonCollisionPipelineCfg.soft_contact_margin``
+  to ``soft_contact_gap`` to match Newton's detection-only gap setting.
+* **Breaking:** Removed ``MJWarpSolverCfg.update_data_interval`` and the ignored ``ls_parallel`` option.
+  Newton synchronizes state on every solver step and infers world separation from the model. Remove
+  those options from task configurations; use ``ls_iterations`` to tune iterative line search.
+  MuJoCo CPU simulation now requires a single-world model instead of simulating only template world 0.
+* **Breaking:** Removed ``MujocoCollisionCfg.solmix`` because MuJoCo 4.1 removed per-collider mixing weights.
+  Equal-priority colliders use equal weights; use ``priority`` to prefer one collider's contact parameters.
+* **Breaking:** Removed ``KaminoPADMMCfg.compl_tolerance``. Newton's P-ADMM solver now converges
+  using only primal and dual residuals; remove the obsolete setting from task configurations.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``get_world_poses()`` and ``count`` from the Newton ray casters, which now track their
+  mount through a frame view. Read sensor poses from ``sensor.data.pos_w`` and ``sensor.data.quat_w``, and the
+  number of mounts from ``sensor.num_instances``.
+* **Breaking:** Removed per-world site registration: the ``per_world`` argument of
+  :meth:`~isaaclab_newton.physics.NewtonManager.register_site`, the third (world-root sites) result of
+  :meth:`~isaaclab_newton.physics.NewtonManager.inject_sites` and the ``env_root_sites`` argument of
+  ``replicate_builder_mapping``. Track environment-root frames with :class:`~isaaclab.sim.views.FrameView`
+  on the environment-root expression, such as ``"/World/envs/env_.*"``.
+
+Fixed
+^^^^^
+
+* Fixed ray-caster mounts to use frame views and explicit existing-frame configuration. Removed mount-name
+  inference, sensor-specific pose kernels, and unused per-world site injection. Environment-root frame views
+  now resolve clone-plan placements.
+
+
 19.0.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~~
 
