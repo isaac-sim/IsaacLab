@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import math
@@ -76,6 +77,11 @@ _CAMERA_INTRINSIC_ATTRIBUTES = (
     "verticalApertureOffset",
 )
 
+# Recycle a tag only after it is absent from every camera prim. Fresh names on each
+# rebuild grow Fabric's bucket registry even when the old attributes are removed.
+_intrinsic_row_uids = itertools.count()
+_free_intrinsic_row_attributes: list[str] = []
+
 
 @wp.kernel(enable_backward=False)
 def _write_camera_intrinsics(
@@ -131,7 +137,11 @@ class IsaacRtxRenderData:
         spec = self.spec
         stage = get_current_stage()
         fabric = get_current_stage(fabric=True)
-        row_attribute = f"isaaclab:cameraIntrinsicRow:{uuid.uuid4().hex}"
+        row_attribute = (
+            _free_intrinsic_row_attributes.pop()
+            if _free_intrinsic_row_attributes
+            else f"isaaclab:cameraIntrinsicRow:{next(_intrinsic_row_uids)}"
+        )
         for row, path in enumerate(spec.camera_prim_paths):
             prim = fabric.GetPrimAtPath(path)
             prim.CreateAttribute(row_attribute, usdrt.Sdf.ValueTypeNames.Int, True).Set(row)
@@ -628,10 +638,14 @@ class IsaacRtxRenderer(BaseRenderer):
 
         data.intrinsic_selection = None
         if data.intrinsic_stage is not None and data.spec is not None:
+            removed_everywhere = True
             for camera_path in data.spec.camera_prim_paths:
                 prim = data.intrinsic_stage.GetPrimAtPath(camera_path)
                 if prim.IsValid():
                     prim.RemoveProperty(data.intrinsic_row_attribute)
+                    removed_everywhere &= not prim.HasAttribute(data.intrinsic_row_attribute)
+            if removed_everywhere and data.intrinsic_row_attribute:
+                _free_intrinsic_row_attributes.append(data.intrinsic_row_attribute)
         data.intrinsic_stage = None
 
         data.output_data = None

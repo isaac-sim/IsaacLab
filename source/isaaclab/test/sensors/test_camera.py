@@ -332,6 +332,8 @@ def test_intrinsic_matrix(setup_sim_camera):
     sim.stop()
     assert not fabric.GetPrimAtPath(camera_cfg.prim_path).GetAttribute(row_attribute).IsValid()
     sim.reset()
+    # Reinitialization must not grow Fabric's attribute-name/bucket registry (#9066).
+    assert camera._renderer._camera_render_data[camera._render_data].intrinsic_row_attribute == row_attribute
     torch.testing.assert_close(camera.data.intrinsic_matrices.torch, original)
     torch.testing.assert_close(width(), before)
 
@@ -744,6 +746,7 @@ def test_camera_captures_with_legacy_renderer_handle(setup_sim_camera):
 
     sim, cfg, dt = setup_sim_camera
     cfg.renderer_cfg.class_type = LegacyRenderer
+    cfg.offset = CameraCfg.OffsetCfg(pos=POSITION, rot=QUAT_ROS)
     camera = Camera(cfg)
     with pytest.warns(FutureWarning) as warnings:
         sim.reset()

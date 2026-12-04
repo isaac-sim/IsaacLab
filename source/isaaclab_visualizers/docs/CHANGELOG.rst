@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+4.2.1 (2026-12-04)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Resolved RTX viewer controls through the camera capture path after the first frame.
+
+
 4.2.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~
 
