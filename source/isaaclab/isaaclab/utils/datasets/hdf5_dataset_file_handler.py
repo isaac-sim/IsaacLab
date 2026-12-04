@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Iterable
+from contextlib import closing
 
 import numpy as np
 import torch
@@ -49,7 +50,11 @@ def _open_non_inheritable(file_path: str, mode: str):
     import h5py
 
     file = h5py.File(file_path, mode)
-    os.set_inheritable(file.id.get_vfd_handle(), False)
+    try:
+        os.set_inheritable(file.id.get_vfd_handle(), False)
+    except BaseException:
+        file.close()
+        raise
     return file
 
 
@@ -61,15 +66,23 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
         self._hdf5_file_stream = None
         self._hdf5_data_group = None
         self._demo_count = 0
-        self._env_args = {}
+        self._next_demo_id = 0
 
     def open(self, file_path: str, mode: str = "r"):
         """Open an existing dataset file."""
         if self._hdf5_file_stream is not None:
             raise RuntimeError("HDF5 dataset file stream is already in use")
-        self._hdf5_file_stream = _open_non_inheritable(file_path, mode)
-        self._hdf5_data_group = self._hdf5_file_stream["data"]
-        self._demo_count = len(self._hdf5_data_group)
+        file_stream = _open_non_inheritable(file_path, mode)
+        try:
+            data_group = file_stream["data"]
+            next_demo_id = len(data_group)
+        except BaseException:
+            file_stream.close()
+            raise
+        self._hdf5_file_stream = file_stream
+        self._hdf5_data_group = data_group
+        self._demo_count = next_demo_id
+        self._next_demo_id = next_demo_id
 
     def create(self, file_path: str, env_name: str | None = None):
         """Create a new dataset file."""
@@ -80,20 +93,21 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
         dir_path = os.path.dirname(file_path)
         if dir_path:
             os.makedirs(dir_path, exist_ok=True)
-        self._hdf5_file_stream = _open_non_inheritable(file_path, "w")
-
-        # Set the dataset format version
-        self._hdf5_file_stream.attrs["format_version"] = DATASET_FORMAT_VERSION
-
-        # set up a data group in the file
-        self._hdf5_data_group = self._hdf5_file_stream.create_group("data")
-        self._hdf5_data_group.attrs["total"] = 0
+        # The environment type is compatible with robomimic.
+        env_args = json.dumps({"env_name": env_name or "", "type": 2})
+        file_stream = _open_non_inheritable(file_path, "w")
+        try:
+            file_stream.attrs["format_version"] = DATASET_FORMAT_VERSION
+            data_group = file_stream.create_group("data")
+            data_group.attrs["total"] = 0
+            data_group.attrs["env_args"] = env_args
+        except BaseException:
+            file_stream.close()
+            raise
+        self._hdf5_file_stream = file_stream
+        self._hdf5_data_group = data_group
         self._demo_count = 0
-
-        # set environment arguments
-        # the environment type (we use gym environment type) is set to be compatible with robomimic
-        # Ref: https://github.com/ARISE-Initiative/robomimic/blob/master/robomimic/envs/env_base.py#L15
-        self.add_env_args({"env_name": env_name or "", "type": 2})
+        self._next_demo_id = 0
 
     def __del__(self):
         """Destructor for the file handler."""
@@ -107,9 +121,9 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
         """Add environment arguments to the dataset."""
         self._raise_if_not_initialized()
         stored_env_args = self._hdf5_data_group.attrs.get("env_args")
-        self._env_args = json.loads(stored_env_args) if stored_env_args is not None else {}
-        self._env_args.update(env_args)
-        self._hdf5_data_group.attrs["env_args"] = json.dumps(self._env_args)
+        merged_env_args = json.loads(stored_env_args) if stored_env_args is not None else {}
+        merged_env_args.update(env_args)
+        self._hdf5_data_group.attrs["env_args"] = json.dumps(merged_env_args)
 
     def set_env_name(self, env_name: str):
         """Set the environment name."""
@@ -221,7 +235,7 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
 
         Args:
             episode: The episode data to add.
-            demo_id: Custom index for the episode. If None, uses default index.
+            demo_id: Custom index for the episode. If None, uses the next unoccupied automatic index.
             dataset_compression: Whether to gzip-compress the stored datasets at compression level 2.
                 Defaults to True. If False, datasets are written without compression.
         """
@@ -229,37 +243,48 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
         if episode.is_empty():
             return
 
-        episode_group_name = f"demo_{self._demo_count if demo_id is None else demo_id}"
-        if episode_group_name in self._hdf5_data_group:
-            raise ValueError(f"Episode group '{episode_group_name}' already exists in the dataset")
-        h5_episode_group = self._hdf5_data_group.create_group(episode_group_name)
-
-        h5_episode_group.attrs["num_samples"] = len(episode.data.get("actions", ()))
-
-        if episode.seed is not None:
-            h5_episode_group.attrs["seed"] = episode.seed
-
-        if episode.success is not None:
-            h5_episode_group.attrs["success"] = episode.success
-
-        def create_dataset_helper(group, key, value):
-            """Helper method to create dataset that contains recursive dict objects."""
-            if isinstance(value, dict):
-                key_group = group.create_group(key)
-                for sub_key, sub_value in value.items():
-                    create_dataset_helper(key_group, sub_key, sub_value)
-            elif dataset_compression:
-                group.create_dataset(key, data=value.cpu().numpy(), compression="gzip", compression_opts=2)
-            else:
-                group.create_dataset(key, data=value.cpu().numpy())
-
-        for key, value in episode.data.items():
-            create_dataset_helper(h5_episode_group, key, value)
-
-        self._hdf5_data_group.attrs["total"] += h5_episode_group.attrs["num_samples"]
-        # custom demo ids do not advance the default naming sequence
+        episode_id = self._next_demo_id if demo_id is None else demo_id
         if demo_id is None:
+            while f"demo_{episode_id}" in self._hdf5_data_group:
+                episode_id += 1
+        elif f"demo_{episode_id}" in self._hdf5_data_group:
+            raise ValueError(f"Episode group 'demo_{episode_id}' already exists in the dataset")
+        episode_group_name = f"demo_{episode_id}"
+        # An anonymous group is invisible to readers until every dataset has been written.
+        h5_episode_group = self._hdf5_data_group.create_group(None)
+        with closing(h5_episode_group.id):
+            h5_episode_group.attrs["num_samples"] = len(episode.data.get("actions", ()))
+
+            if episode.seed is not None:
+                h5_episode_group.attrs["seed"] = episode.seed
+
+            if episode.success is not None:
+                h5_episode_group.attrs["success"] = episode.success
+
+            def create_dataset_helper(group, key, value):
+                """Helper method to create dataset that contains recursive dict objects."""
+                if isinstance(value, dict):
+                    key_group = group.create_group(key)
+                    for sub_key, sub_value in value.items():
+                        create_dataset_helper(key_group, sub_key, sub_value)
+                elif dataset_compression:
+                    group.create_dataset(key, data=value.cpu().numpy(), compression="gzip", compression_opts=2)
+                else:
+                    group.create_dataset(key, data=value.cpu().numpy())
+
+            for key, value in episode.data.items():
+                create_dataset_helper(h5_episode_group, key, value)
+
+            total = self._hdf5_data_group.attrs["total"] + h5_episode_group.attrs["num_samples"]
+            self._hdf5_data_group[episode_group_name] = h5_episode_group
+            try:
+                self._hdf5_data_group.attrs.modify("total", total)
+            except BaseException:
+                del self._hdf5_data_group[episode_group_name]
+                raise
             self._demo_count += 1
+            if demo_id is None:
+                self._next_demo_id = episode_id + 1
 
     def flush(self):
         """Flush the episode data to disk."""
@@ -272,6 +297,7 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
         if self._hdf5_file_stream is not None:
             self._hdf5_file_stream.close()
             self._hdf5_file_stream = None
+            self._hdf5_data_group = None
 
     def _raise_if_not_initialized(self):
         """Raise an error if the dataset file handler is not initialized."""

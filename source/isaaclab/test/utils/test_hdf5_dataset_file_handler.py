@@ -13,7 +13,7 @@ import torch
 from isaaclab.test.utils import test_devices
 from isaaclab.utils.datasets import EpisodeData, HDF5DatasetFileHandler
 
-pytestmark = [pytest.mark.unit, pytest.mark.windows_ci]
+pytestmark = [pytest.mark.unit, pytest.mark.windows_ci, pytest.mark.kitless]
 
 
 def test_create_dataset_file(tmp_path, monkeypatch):
@@ -33,7 +33,14 @@ def test_env_args_follow_active_file(tmp_path):
     dataset_file_handler.create(dataset_file_path, "test_env_name")
     dataset_file_handler.close()
 
-    dataset_file_handler = HDF5DatasetFileHandler()
+    invalid_path = str(tmp_path / "invalid.hdf5")
+    with h5py.File(invalid_path, "w"):
+        pass
+    with pytest.raises(KeyError):
+        dataset_file_handler.open(invalid_path)
+    # Failed acquisition releases the file and leaves the handler reusable.
+    with h5py.File(invalid_path, "w"):
+        pass
     dataset_file_handler.open(dataset_file_path, mode="r+")
     dataset_file_handler.add_env_args({"custom_arg": "custom_value"})
     dataset_file_handler.close()
@@ -120,29 +127,37 @@ def test_write_and_load_episode(tmp_path, device):
     # Reading an absent action must not advance the cursor before data becomes available.
     assert torch.equal(test_episode.get_next_action(), test_episode.data["actions"][0])
 
-    # write the episode to the dataset
-    dataset_file_handler.write_episode(test_episode)
-    dataset_file_handler.flush()
+    original_observations = test_episode.data["obs"]["policy"]["term1"]
+    for expected_count, demo_id in enumerate((2, None), start=1):
+        # A nested conversion fails after actions have already been written.
+        test_episode.data["obs"]["policy"]["term1"] = original_observations.to(torch.bfloat16)
+        names_before = set(dataset_file_handler.get_episode_names())
+        with pytest.raises(TypeError, match="BFloat16"):
+            dataset_file_handler.write_episode(test_episode, demo_id=demo_id)
+        assert set(dataset_file_handler.get_episode_names()) == names_before
+        assert dataset_file_handler.get_num_episodes() == expected_count - 1
+        with h5py.File(dataset_file_path, "r") as dataset:
+            assert dataset["data"].attrs["total"] == (expected_count - 1) * 3
 
-    assert dataset_file_handler.get_num_episodes() == 1
+        test_episode.data["obs"]["policy"]["term1"] = original_observations
+        dataset_file_handler.write_episode(test_episode, demo_id=demo_id)
+        assert dataset_file_handler.get_num_episodes() == expected_count
+        assert dataset_file_handler.demo_count == expected_count
 
-    # write the episode again to test writing 2nd episode
-    dataset_file_handler.write_episode(test_episode)
-    dataset_file_handler.flush()
-
-    assert dataset_file_handler.get_num_episodes() == 2
-
-    # close the dataset file to prepare for testing the load function
     dataset_file_handler.close()
-
-    # load the episode from the dataset
-    dataset_file_handler = HDF5DatasetFileHandler()
-    dataset_file_handler.open(dataset_file_path)
-
+    dataset_file_handler.open(dataset_file_path, mode="r+")
+    assert dataset_file_handler.get_num_episodes() == 2
+    # The count is two, but demo_2 is occupied by the explicit write.
+    dataset_file_handler.write_episode(test_episode)
+    with pytest.raises(ValueError, match="demo_2.*already exists"):
+        dataset_file_handler.write_episode(test_episode, demo_id=2)
+    dataset_file_handler.flush()
+    assert dataset_file_handler.get_num_episodes() == 3
     assert dataset_file_handler.get_env_name() == "test_env_name"
-
-    loaded_episode_names = dataset_file_handler.get_episode_names()
-    assert len(list(loaded_episode_names)) == 2
+    loaded_episode_names = set(dataset_file_handler.get_episode_names())
+    assert loaded_episode_names == {"demo_0", "demo_2", "demo_3"}
+    with h5py.File(dataset_file_path, "r") as dataset:
+        assert dataset["data"].attrs["total"] == 9
 
     for episode_name in loaded_episode_names:
         loaded_episode = dataset_file_handler.load_episode(episode_name, device=device)
@@ -159,3 +174,4 @@ def test_write_and_load_episode(tmp_path, device):
         assert loaded_episode.get_next_action() is None
 
     dataset_file_handler.close()
+    assert dataset_file_handler.get_num_episodes() == 3
