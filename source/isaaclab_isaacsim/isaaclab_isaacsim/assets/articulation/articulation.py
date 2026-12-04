@@ -2540,7 +2540,6 @@ class Articulation(BaseArticulation):
         # PhysX recomputes the principal-axis rotation when setting inertia, so the cached COM pose is stale.
         reset_timestamps([self.data._body_com_pose_b, self.data._body_com_pose_b_backend])
         self.data._reset_body_com_pose_b_dependents()
-        self.data._reset_dynamics(mass_matrix=True)
 
     def set_inertias_mask(
         self,
