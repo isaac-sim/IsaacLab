@@ -570,8 +570,20 @@ def test_camera_multi_regex_init(setup_camera_device, device, monkeypatch):
     # Distinct selected rows must reach the matching camera rows, regardless of bucket order.
     matrices = camera.data.intrinsic_matrices.torch[[8, 0, 4]].clone()
     matrices[:, 0, 0] = matrices[:, 1, 1] = torch.tensor([100.0, 200.0, 300.0], device=device)
+    handed = {}
+    update = camera._renderer.update_camera_intrinsics
+
+    def record(render_data, intrinsics, parameters):
+        # The camera reuses this storage on the next call, so keep a host copy.
+        handed["parameters"] = parameters.numpy().copy()
+        update(render_data, intrinsics, parameters)
+
+    monkeypatch.setattr(camera._renderer, "update_camera_intrinsics", record)
     camera.set_intrinsic_matrices(matrices, env_ids=[8, 0, 4])
     torch.testing.assert_close(camera.data.intrinsic_matrices.torch[[8, 0, 4]], matrices)
+    # The renderer must receive the projection that reproduces each selected row.
+    focal, horizontal_aperture = handed["parameters"][:2, [8, 0, 4]]
+    assert (camera_cfg.width * focal / horizontal_aperture).tolist() == pytest.approx(matrices[:, 0, 0].tolist())
     del camera
 
 

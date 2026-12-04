@@ -404,7 +404,7 @@ class Camera(SensorBase):
         """Set runtime camera calibration without authoring USD.
 
         Camera buffers own the active calibration. The renderer receives device arrays directly:
-        Kit writes Fabric, OVRTX writes its scene, and Newton updates its persistent ray field.
+        OVRTX writes its scene, and Newton updates its persistent ray field.
         USD is read at initialization; saving USD does not save these runtime overrides. To persist
         calibration, configure :meth:`PinholeCameraCfg.from_intrinsic_matrix` when spawning cameras.
 
@@ -412,13 +412,13 @@ class Camera(SensorBase):
         averaged and ``cx/cy`` become half the image dimensions. OpenCV distortion cameras retain
         their spawn-time calibration and are skipped with a warning.
 
-        All three backends support uniform runtime updates to ordinary pinhole cameras: all
+        OVRTX and Newton Warp support uniform runtime updates to ordinary pinhole cameras: all
         environments in a camera batch use the same new calibration.
 
         .. warning::
             Different intrinsics per environment are unsupported in the tested tiled configurations:
 
-            * Kit/OVRTX update per-view attributes and reported intrinsic matrices, but rendered
+            * OVRTX updates per-view attributes and reported intrinsic matrices, but rendered
               views still use the first camera's projection. This also occurs with direct USD writes.
             * Newton Warp shares one ray field across environments. It raises :class:`ValueError`
               if the resulting calibration differs between environments, leaving active calibration
