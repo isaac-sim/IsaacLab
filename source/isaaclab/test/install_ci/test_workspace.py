@@ -32,6 +32,11 @@ def test_workspace_install(
 
 
 @pytest.mark.gpu
+@pytest.mark.parametrize(
+    "workspace",
+    ["base", pytest.param("isaacsim", marks=pytest.mark.skip(reason="Kit-based tests are disabled"))],
+    indirect=True,
+)
 def test_workspace_trains(workspace: tuple[str, Path, dict[str, str]], checkout: Path, run: Callable[..., str]) -> None:
     runtime, directory, env = workspace
     if runtime == "isaacsim":

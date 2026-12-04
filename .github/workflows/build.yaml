@@ -493,9 +493,7 @@ jobs:
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
     needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
+    if: ${{ false }}  # Requires Kit.
     steps:
     - uses: actions/checkout@v6
       with:
@@ -889,14 +887,8 @@ jobs:
         filter-pattern: "isaaclab"
         extra-uv-packages: "pytetwild[all]>=0.3.0,<0.4"
         include-files: >-
-          test_rendering_kit.py,
           test_rendering_architecture.py,
           test_golden_image.py
-        test-node-ids-file: ${{ github.event_name == 'push' && '.github/test-subsets/postmerge-rendering.toml' || '' }}
-        test-node-ids-key: ${{ github.event_name == 'push' && 'rendering-correctness' || '' }}
-        ovrtx-shader-cache: restore
-        ovrtx-shader-cache-trees: kit
-        warp-cache: restore
         container-name: isaac-lab-rendering-correctness-test
         omni-github-test-type: rendering-correctness
 
@@ -1522,22 +1514,14 @@ jobs:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        # Warm both Kit and standalone RTX paths using the rendering subset below.
         filter-pattern: "isaaclab"
         extra-pip-packages: "${{ steps.ov_pins.outputs.ovrtx }} ${{ steps.ov_pins.outputs.ovphysx }}"
         extra-uv-packages: "pytetwild[all]>=0.3.0,<0.4"
         include-files: >-
-          test_rendering_kit.py,
           test_rendering_kitless_newton_ovrtx.py,
           test_rendering_kitless_ovphysx_ovrtx.py,
           test_contrib_environments_kitless.py
-        # Only the two RTX paths compile PSO blobs: isaacsim_rtx fills kit/ and
-        # ovrtx fills kitless/. newton_warp would exercise the Warp rasterizer,
-        # which populates neither tree. The nodes are pinned by exact ID rather
-        # than a -k expression, so a parametrize-ID rename fails collection here
-        # instead of quietly leaving the warmer with nothing to run. Include
-        # task-specific shader variants from the contributed camera scenes
-        # migrated to standalone OVRTX.
+        ovrtx-shader-cache-trees: kitless
         test-node-ids-file: .github/test-subsets/postmerge-rendering.toml
         test-node-ids-key: ovrtx-cache-warm
         ovrtx-shader-cache: ${{ env.PUBLISHES_OVRTX_CACHE == 'true' && 'save' || 'restore' }}

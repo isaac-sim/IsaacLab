@@ -36,6 +36,7 @@ concurrency:
 jobs:
   test-fabric-multi-gpu:
     name: FabricFrameView multi-GPU unit tests
+    if: ${{ false }}  # Requires Kit.
     runs-on: [self-hosted, linux, x64, gpu, multi-gpu]
     timeout-minutes: 30
     steps:

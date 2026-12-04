@@ -167,6 +167,7 @@ def _assert_started_cleanly(output: str, markers: list[str], script: str) -> Non
     )
 
 
+@pytest.mark.skip(reason="Kit-based tests are disabled")
 def test_teleop_se3_agent_starts(tmp_path):
     """teleop_se3_agent.py builds the Isaac Capture device (past the #6656 RTX/camera regression).
 
@@ -185,6 +186,7 @@ def test_teleop_se3_agent_starts(tmp_path):
     _assert_started_cleanly(output, [_ISAAC_TELEOP_MARKER], "teleop_se3_agent.py")
 
 
+@pytest.mark.skip(reason="Kit-based tests are disabled")
 def test_record_demos_starts(tmp_path):
     """record_demos.py builds the Isaac Capture device without AttributeError-ing on enable_cameras.
 
@@ -204,6 +206,7 @@ def test_record_demos_starts(tmp_path):
     _assert_started_cleanly(output, [_ISAAC_TELEOP_MARKER], "record_demos.py")
 
 
+@pytest.mark.skip(reason="Kit-based tests are disabled")
 def test_record_demos_starts_when_reward_references_success(tmp_path):
     """record_demos.py preserves success-term references while disabling automatic resets."""
     argv = [
@@ -239,6 +242,7 @@ def test_xr_experience_declares_only_shipped_extensions():
     )
 
 
+@pytest.mark.skip(reason="Kit-based tests are disabled")
 def test_record_demos_starts_headless_xr(tmp_path):
     """record_demos.py starts under ``--xr`` with no ``--viz kit`` (the QA-reported failure).
 
@@ -269,6 +273,7 @@ def test_record_demos_starts_headless_xr(tmp_path):
     _assert_started_cleanly(output, markers, "record_demos.py --xr")
 
 
+@pytest.mark.skip(reason="Kit-based tests are disabled")
 def test_teleop_replay_agent_applies_rtx_without_replicator_crash(tmp_path):
     """teleop_replay_agent.py clears the RTX-apply site (create env) without the replicator crash.
 
