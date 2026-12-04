@@ -29,6 +29,69 @@ jobs:
   check-links:
     name: Check for Broken Links
     runs-on: ubuntu-latest
+    env:
+      # Check all markdown files and documentation
+      # Excluded are known crawl blockers
+      # 502/503/504 are often transient (GitHub throttles runners) and lychee does not retry them.
+      # PR and push runs accept them like 429; the weekly and manual runs stay strict so a persistent
+      # gateway failure still fails. They are kept out of the shared cache so later runs re-check.
+      # Remove the SO-101 exclusion once NVIDIA/so101-typing-task is public.
+      # The SuperMimic asset base URL is an S3 prefix, not a browsable directory.
+      LYCHEE_ARGS: >-
+        --verbose
+        --no-progress
+        --cache
+        --max-cache-age 1d
+        --cache-exclude-status 429,502,503,504
+        --exclude-path './docs/_build'
+        --exclude-path './apps/warp-*'
+        --exclude-path './logs'
+        --exclude-path './outputs'
+        --exclude-loopback
+        --exclude '^file://'
+        --exclude '^mailto:'
+        --exclude '^https://omniverse-content-production\.s3-us-west-2\.amazonaws\.com/Assets/Isaac/6\.2/Isaac/IsaacLab$'
+        --exclude '^https://github\.com/NVIDIA/so101-typing-task(?:\.git)?(?:[/?#]|$)'
+        --exclude 'localhost'
+        --exclude 'www\.tensorflow\.org/tensorboard'
+        --exclude '127\.0\.0\.1'
+        --exclude 'example\.com'
+        --exclude 'your-organization'
+        --exclude 'YOUR_'
+        --exclude 'yourdomain'
+        --exclude 'user@'
+        --exclude 'helm\.ngc\.nvidia\.com'
+        --exclude 'slurm\.schedmd\.com'
+        --exclude 'graphics\.pixar\.com'
+        --exclude 'openpbs\.org'
+        --exclude 'docutils\.sourceforge\.io'
+        --exclude '^https://opensource\.org/'
+        --exclude 'huggingface\.co/datasets/nvidia/PhysicalAI-Robotics-NuRec'
+        --exclude 'huggingface\.co/nvidia/COMPASS'
+        --exclude 'huggingface\.co/nvidia/X-Mobility'
+        --exclude 'openusd\.org'
+        --exclude 'ubuntu\.com/server/docs'
+        --exclude 'docs\.ray\.io'
+        --exclude 'stackoverflow\.com'
+        --exclude 'docs\.isaacsim\.omniverse\.nvidia\.com'
+        --exclude 'download\.isaacsim\.omniverse\.nvidia\.com/isaaclab/images'
+        --exclude 'dx\.doi\.org/10\.1109/JRA\.1987\.1087068'
+        --exclude 'andrew\.cmu\.edu/course/10-703/textbook/BartoSutton\.pdf'
+        --exclude 'ethz\.ch/content/dam/ethz/.*/RD_HS2017script\.pdf'
+        --exclude 'www\.nvidia\.com/en-us/security'
+        --exclude 'bostondynamics\.com/reinforcement-learning-researcher-kit'
+        --exclude 'opensource\.org'
+        --max-retries 5
+        --retry-wait-time 10
+        --timeout 20
+        --user-agent 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+        --accept 200,201,202,203,204,206,301,302,303,307,308,429${{ (github.event_name == 'pull_request' || github.event_name == 'push') && ',502,503,504' || '' }}
+        --scheme https
+        --scheme http
+        '*.md'
+        '**/*.md'
+        'docs/**/*.rst'
+        'docs/**/*.html'
 
     steps:
     - name: Checkout code
@@ -67,76 +130,34 @@ jobs:
         restore-keys: cache-lychee-
 
     - name: Run Link Checker
+      id: lychee
       if: steps.check_docs.outputs.run_job == 'true' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
       uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8  # v2.9.0
       with:
-        # Check all markdown files and documentation
-        # Excluded are known crawl blockers
-        # 502/503/504 are often transient (GitHub throttles runners) and lychee does not retry them.
-        # PR and push runs accept them like 429; the weekly and manual runs stay strict so a persistent
-        # gateway failure still fails. They are kept out of the shared cache so later runs re-check.
-        # Remove the SO-101 exclusion once NVIDIA/so101-typing-task is public.
-        # The SuperMimic asset base URL is an S3 prefix, not a browsable directory.
-        args: >-
-          --verbose
-          --no-progress
-          --cache
-          --max-cache-age 1d
-          --cache-exclude-status 429,502,503,504
-          --exclude-path './docs/_build'
-          --exclude-path './apps/warp-*'
-          --exclude-path './logs'
-          --exclude-path './outputs'
-          --exclude-loopback
-          --exclude '^file://'
-          --exclude '^mailto:'
-          --exclude '^https://omniverse-content-production\.s3-us-west-2\.amazonaws\.com/Assets/Isaac/6\.2/Isaac/IsaacLab$'
-          --exclude '^https://github\.com/NVIDIA/so101-typing-task(?:\.git)?(?:[/?#]|$)'
-          --exclude 'localhost'
-          --exclude 'www\.tensorflow\.org/tensorboard'
-          --exclude '127\.0\.0\.1'
-          --exclude 'example\.com'
-          --exclude 'your-organization'
-          --exclude 'YOUR_'
-          --exclude 'yourdomain'
-          --exclude 'user@'
-          --exclude 'helm\.ngc\.nvidia\.com'
-          --exclude 'slurm\.schedmd\.com'
-          --exclude 'graphics\.pixar\.com'
-          --exclude 'openpbs\.org'
-          --exclude 'docutils\.sourceforge\.io'
-          --exclude '^https://opensource\.org/'
-          --exclude 'huggingface\.co/datasets/nvidia/PhysicalAI-Robotics-NuRec'
-          --exclude 'huggingface\.co/nvidia/COMPASS'
-          --exclude 'huggingface\.co/nvidia/X-Mobility'
-          --exclude 'openusd\.org'
-          --exclude 'ubuntu\.com/server/docs'
-          --exclude 'docs\.ray\.io'
-          --exclude 'stackoverflow\.com'
-          --exclude 'docs\.isaacsim\.omniverse\.nvidia\.com'
-          --exclude 'download\.isaacsim\.omniverse\.nvidia\.com/isaaclab/images'
-          --exclude 'dx\.doi\.org/10\.1109/JRA\.1987\.1087068'
-          --exclude 'andrew\.cmu\.edu/course/10-703/textbook/BartoSutton\.pdf'
-          --exclude 'ethz\.ch/content/dam/ethz/.*/RD_HS2017script\.pdf'
-          --exclude 'www\.nvidia\.com/en-us/security'
-          --exclude 'bostondynamics\.com/reinforcement-learning-researcher-kit'
-          --exclude 'opensource\.org'
-          --max-retries 5
-          --retry-wait-time 10
-          --timeout 20
-          --user-agent 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-          --accept 200,201,202,203,204,206,301,302,303,307,308,429${{ (github.event_name == 'pull_request' || github.event_name == 'push') && ',502,503,504' || '' }}
-          --scheme https
-          --scheme http
-          '*.md'
-          '**/*.md'
-          'docs/**/*.rst'
-          'docs/**/*.html'
+        args: ${{ env.LYCHEE_ARGS }}
         # Output results to a file
+        output: ./lychee-output.md
+        # A failure is decided by the re-check below
+        fail: false
+        # Optional: Use GitHub token for authenticated requests (higher rate limit)
+        token: ${{ secrets.GITHUB_TOKEN }}
+
+    # Some hosts (docs.omniverse.nvidia.com) answer one runner with 403 for a while, and lychee does not
+    # retry 403. Check once more after a pause: the cache holds only the links that passed, so only the
+    # failed ones are fetched again.
+    - name: Pause before re-checking
+      if: steps.lychee.outputs.exit_code != '' && steps.lychee.outputs.exit_code != '0'
+      run: sleep 60
+
+    - name: Re-check failed links
+      id: lychee_retry
+      if: steps.lychee.outputs.exit_code != '' && steps.lychee.outputs.exit_code != '0'
+      uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8  # v2.9.0
+      with:
+        args: ${{ env.LYCHEE_ARGS }}
         output: ./lychee-output.md
         # Fail action on broken links
         fail: true
-        # Optional: Use GitHub token for authenticated requests (higher rate limit)
         token: ${{ secrets.GITHUB_TOKEN }}
 
     - name: Print results to logs
