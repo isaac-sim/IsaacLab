@@ -9,7 +9,14 @@ import numpy as np
 import pytest
 import torch
 
-from isaaclab_mimic.locomanipulation_sdg.occupancy_map_utils import OccupancyMap, OccupancyMapDataValue, Point2d
+from isaaclab_mimic.locomanipulation_sdg.occupancy_map_utils import (
+    OccupancyMap,
+    OccupancyMapDataValue,
+    Point2d,
+    make_rotate_transform,
+    make_translate_transform,
+    merge_occupancy_maps,
+)
 from isaaclab_mimic.locomanipulation_sdg.path_utils import ParameterizedPath
 
 pytestmark = pytest.mark.kitless
@@ -53,3 +60,22 @@ def test_path_distance_matches_point(length, query, expected_point, expected_dis
     assert float(distance) == pytest.approx(expected_distance, abs=1e-12)
     torch.testing.assert_close(path.get_point_by_distance(distance), point, atol=1e-12, rtol=1e-6)
     assert float(path.get_path_length()) == pytest.approx(2 * length, abs=1e-12)
+
+
+@pytest.mark.parametrize("quarter_turns", [0, 1, 2, 3])
+def test_occupancy_map_transform_keeps_cells(quarter_turns):
+    occupied = np.random.default_rng(0).random((6, 9)) < 0.4
+    omap = OccupancyMap.from_masks(~occupied, occupied, 0.05, (0.2, -0.1, 0.0))
+    transform = make_translate_transform(0.35, -1.2) @ make_rotate_transform(quarter_turns * np.pi / 2)
+    np.testing.assert_array_equal(omap.transformed(transform).occupied_mask(), np.rot90(occupied, quarter_turns))
+
+
+def test_occupancy_map_merge_keeps_cells():
+    occupied = np.random.default_rng(0).random((6, 9)) < 0.4
+    first = OccupancyMap.from_masks(~occupied, occupied, 0.05, (0.2, -0.1, 0.0))
+    # shifted three cells right and two cells down
+    second = OccupancyMap.from_masks(~occupied, occupied, 0.05, (0.35, -0.2, 0.0))
+    expected = np.zeros((8, 12), dtype=bool)
+    expected[:6, :9] |= occupied
+    expected[2:, 3:] |= occupied
+    np.testing.assert_array_equal(merge_occupancy_maps([first, second]).occupied_mask(), expected)

@@ -534,6 +534,11 @@ def _omap_world_to_px(
     return np.stack([x_px, y_px], axis=-1)
 
 
+def _num_cells(extent_meters: np.ndarray, resolution: float) -> np.ndarray:
+    """Return the whole-cell counts covering the given extents; the tolerance absorbs floating-point round-off."""
+    return np.ceil(np.asarray(extent_meters) / resolution - 1e-6).astype(int)
+
+
 def merge_occupancy_maps(
     src_omaps: list[OccupancyMap], method: OccupancyMapMergeMethod = OccupancyMapMergeMethod.UNION
 ) -> OccupancyMap:
@@ -547,10 +552,9 @@ def merge_occupancy_maps(
 
     dst_origin = (min_x, min_y, 0.0)
 
-    dst_width_meters = max_x - min_x
-    dst_height_meters = max_y - min_y
-    dst_width_pixels = math.ceil(dst_width_meters / dst_resolution)
-    dst_height_pixels = math.ceil(dst_height_meters / dst_resolution)
+    dst_width_pixels, dst_height_pixels = _num_cells([max_x - min_x, max_y - min_y], dst_resolution)
+    dst_width_meters = dst_width_pixels * dst_resolution
+    dst_height_meters = dst_height_pixels * dst_resolution
 
     dst_occupied_mask: np.ndarray
     if method == OccupancyMapMergeMethod.UNION:
@@ -574,6 +578,7 @@ def merge_occupancy_maps(
                 dst_width_pixels,
                 dst_height_pixels,
             )
+            .round()
             .astype(np.int64)
             .flatten()
         )
@@ -647,18 +652,18 @@ def transform_occupancy_map(omap: OccupancyMap, transform: np.ndarray) -> Occupa
     dst_max_xy = np.max(dst_box_world_coords, axis=0)
 
     dst_origin = (float(dst_min_xy[0]), float(dst_min_xy[1]), 0)
-    dst_width_meters = dst_max_xy[0] - dst_min_xy[0]
-    dst_height_meters = dst_max_xy[1] - dst_min_xy[1]
     dst_resolution = omap.resolution
-    dst_width_pixels = int(dst_width_meters / dst_resolution)
-    dst_height_pixels = int(dst_height_meters / dst_resolution)
+    dst_width_pixels, dst_height_pixels = _num_cells(dst_max_xy - dst_min_xy, dst_resolution)
+    dst_width_meters = dst_width_pixels * dst_resolution
+    dst_height_meters = dst_height_pixels * dst_resolution
 
     dst_box_pixel_coords = _omap_world_to_px(
         dst_box_world_coords, dst_origin, dst_width_meters, dst_height_meters, dst_width_pixels, dst_height_pixels
     )
 
+    # Map coordinates put cell edges at integers, while OpenCV samples cell centers at integers.
     persp_transform = cv2.getPerspectiveTransform(
-        src_box_pixel_coords.astype(np.float32), dst_box_pixel_coords.astype(np.float32)
+        (src_box_pixel_coords - 0.5).astype(np.float32), (dst_box_pixel_coords - 0.5).astype(np.float32)
     )
 
     src_occupied_mask = omap.occupied_mask().astype(np.uint8) * 255
