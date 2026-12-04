@@ -23,13 +23,15 @@ import warp as wp
 
 from pxr import Gf, Sdf, Usd, UsdGeom, Vt
 
-from isaaclab.sensors import LidarData, SensorBase
+from isaaclab.sensors import Camera, LidarData, SensorBase
 from isaaclab.sim.utils.prims import clone, get_current_stage
 from isaaclab.sim.views import FrameView
 from isaaclab.utils import math as math_utils
 from isaaclab.utils.warp import ProxyArray
 
 if TYPE_CHECKING:
+    from isaaclab.renderers import BaseRenderer
+
     from .ovrtx_lidar_cfg import OVRTXLidarCfg
 
 
@@ -200,6 +202,11 @@ class OVRTXLidar(SensorBase):
             renderer.cleanup_lidar(getattr(self, "_render_data", None))
 
     @property
+    def supports_batch_update(self) -> bool:
+        """An eager scene update captures the lidar with its renderer's cameras, so one engine step serves them all."""
+        return True
+
+    @property
     def data(self) -> LidarData:
         """Latest lidar returns. Reading this captures the sensor when its buffers are due."""
         self._update_outdated_buffers()
@@ -292,20 +299,27 @@ class OVRTXLidar(SensorBase):
             self._parent_view.close()
             self._parent_view = None
 
-    def _update_buffers_impl(self, env_mask: wp.array):
-        """Capture every tile when any environment is due. A tiled product cannot render one tile.
+    def _prepare_capture(self) -> tuple[BaseRenderer, str, LidarData] | None:
+        """Return the capture request of every tile when any environment is due. A tiled product cannot render one tile.
 
         A forced capture still publishes when the sampling period has not expired. ``update`` marks
         the buffers dirty without filling ``_is_outdated``, so the empty mask is not a reason to
-        keep the previous scan.
+        keep the previous scan. The engine writes the lidar's pose before each timed step.
         """
-        if self.cfg.update_period > 0.0 and not self._force_capture and not bool(env_mask.numpy().any()):
-            return
+        if self.cfg.update_period > 0.0 and not self._force_capture and not bool(self._is_outdated.numpy().any()):
+            return None
+        return self._renderer, self._render_data.render_product_path, self._data
 
-        self._sim.render_context.update_scene_state(self._sim.get_physics_step_count())
-        self._renderer.render_lidar(
-            self._render_data, self._data, dt=self._sim.render_context.get_render_dt(self._renderer)
-        )
+    def _finish_capture(self) -> None:
+        """The capture published the scan; a lidar has nothing to process after it."""
+
+    def _update_buffers_impl(self, env_mask: wp.array):
+        """Capture this lidar alone through the render context, which steps the engine if simulated time advanced."""
+        request = self._prepare_capture()
+        if request is not None:
+            self._sim.render_context.render_into_cameras([request], self._sim.get_physics_step_count())
+
+    _update_buffers_batch_impl = staticmethod(Camera._update_buffers_batch_impl)
 
     def _create_pose_writer(self) -> Callable[[], None]:
         """Capture pose inputs without keeping the sensor alive through the shared engine."""

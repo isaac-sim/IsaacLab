@@ -567,6 +567,38 @@ def test_eager_scene_batches_multiple_sensor_families(camera_batch_context):
         assert len(sensor.captures) == 1
 
 
+def test_eager_scene_captures_another_rendered_sensor_with_the_cameras(camera_batch_context):
+    """A rendered sensor of another type shares the cameras' step, after every camera wrote its pose."""
+    _, renderer, batches = camera_batch_context
+
+    class ScanSensor(_BatchSensor):
+        _update_buffers_batch_impl = staticmethod(Camera._update_buffers_batch_impl)
+
+        def _prepare_capture(self):
+            return renderer, self._render_data, self._data
+
+        def _finish_capture(self):
+            pass
+
+    scan = ScanSensor("scan")
+    scan._sim = renderer._sim
+    scan._render_data = SimpleNamespace(name="scan", pose=None)
+    scan._data = SimpleNamespace(info={})
+    cameras = [_CpuCamera(renderer, "wide"), _CpuCamera(renderer, "tele")]
+    cameras[0].pose, cameras[1].pose = 1.0, 2.0
+    scene = _camera_scene(cameras)
+    # The other sensor updates first; a step of its own would render the cameras at their previous poses.
+    scene._sensors = {"scan": scan, **scene._sensors}
+
+    InteractiveScene.update(scene, 0.01)
+
+    assert batches == [[("scan", None), ("wide", 1.0), ("tele", 2.0)]]
+    assert scan._data.info == {"pose": None}
+    np.testing.assert_allclose(scan._timestamp_last_update.numpy(), [0.01, 0.01])
+    for camera in cameras:
+        assert camera.data.info["pose"] == camera.pose
+
+
 def test_sensor_batch_advances_time_once_and_preserves_update_hooks():
     """Batch updates advance sensors in order and preserve visualization refreshes."""
     updates = []

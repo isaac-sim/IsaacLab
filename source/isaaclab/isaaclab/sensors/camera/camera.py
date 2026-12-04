@@ -9,7 +9,7 @@ import logging
 import sys
 import warnings
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 import torch
@@ -789,26 +789,33 @@ class Camera(SensorBase):
         )
         self._apply_tensor_processors(env_mask)
 
+    def _prepare_capture(self) -> tuple[BaseRenderer, str, CameraData] | None:
+        """Write the pose of the due environments and return the capture request, or None when none is due."""
+        if not self._env_mask_has_any(self._is_outdated):
+            return None
+        self._prepare_camera(self._is_outdated)
+        return self._renderer, self._render_data, self._data
+
+    def _finish_capture(self) -> None:
+        """Process the images that the capture published."""
+        self._apply_tensor_processors(self._is_outdated)
+
     @staticmethod
     def _update_buffers_batch_impl(sensors: Sequence[SensorBase]) -> None:
-        """Prepare due cameras and render them together through their shared context."""
-        cameras = cast(Sequence[Camera], sensors)
-        ready = []
-        for camera in cameras:
-            if not camera._env_mask_has_any(camera._is_outdated):
-                continue
-            camera._prepare_camera(camera._is_outdated)
-            ready.append(camera)
+        """Prepare the due sensors and capture them together through their shared context.
+
+        Every sensor writes its pose before the context steps a renderer, so one step serves that renderer's sensors.
+        A rendered sensor of another type joins the cameras when it uses this method and provides
+        ``_prepare_capture`` and ``_finish_capture``.
+        """
+        ready = [(sensor, request) for sensor in sensors if (request := sensor._prepare_capture()) is not None]
         if not ready:
             return
 
-        sim = ready[0]._sim
-        sim.render_context.render_into_cameras(
-            [(camera._renderer, camera._render_data, camera._data) for camera in ready],
-            sim.get_physics_step_count(),
-        )
-        for camera in ready:
-            camera._apply_tensor_processors(camera._is_outdated)
+        sim = ready[0][0]._sim
+        sim.render_context.render_into_cameras([request for _, request in ready], sim.get_physics_step_count())
+        for sensor, _ in ready:
+            sensor._finish_capture()
 
     def _close_tensor_processors(self) -> None:
         """Close every processor, then raise their failures, so one failure does not leave the others open."""
