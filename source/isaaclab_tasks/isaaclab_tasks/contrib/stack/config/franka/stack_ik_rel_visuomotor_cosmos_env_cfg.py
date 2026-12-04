@@ -148,10 +148,7 @@ class FrankaCubeStackVisuomotorCosmosEnvCfg(stack_ik_rel_visuomotor_env_cfg.Fran
             ),
         )
 
-        # Set settings for camera rendering
         self.num_rerenders_on_reset = 1
-        for camera_cfg in (self.scene.table_cam, self.scene.wrist_cam):
-            pass
 
         # List of image observations in policy observations
         self.image_obs_list = ["table_cam", "wrist_cam"]

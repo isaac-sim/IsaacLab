@@ -260,7 +260,7 @@ is derived automatically from the robot name in the URDF):
 
 The examples pass ``--viz newton`` to open the converted asset in the standalone Newton
 visualizer. Use ``--viz viser`` for a browser-based preview, or omit ``--viz`` to exit as soon
-as conversion completes. The deprecated ``--viz newton_rtx`` preview requires the full Isaac Sim runtime.
+as conversion completes.
 
 Inspect the converted geometry and articulation in the viewer, then validate dynamics in the
 intended simulation backend. Check self-collisions, masses, inertias, and actuator gains if

@@ -14,7 +14,7 @@ retargeting, and the CloudXR stream. Use it for live teleoperation, demonstratio
 MCAP replay with OvPhysX or Newton physics.
 
 OVXR is the default XR workflow. It supports Linux x86-64 and ``--num_envs 1`` only. The Kit XR workflow
-(``--xr``) is deprecated; see :ref:`ovxr-teleoperation-migrate-from-kit`.
+(``--xr``) was removed; see :ref:`ovxr-teleoperation-migrate-from-kit`.
 
 .. tip::
 
@@ -324,16 +324,16 @@ GPUs, see the `OVXR adapter notes <https://github.com/isaac-sim/IsaacLab/blob/ma
 Migrate from Kit XR
 -------------------
 
-Kit XR (``--xr`` with Isaac Sim) is deprecated. Most of the teleoperation and
-imitation-learning workflow has an OVXR equivalent. Install the ``ovxr`` extra instead of
-``isaacsim`` (add ``mimic`` for the imitation-learning scripts), then:
+Kit XR (``--xr`` with Isaac Sim) was removed. Most of the teleoperation and
+imitation-learning workflow has an OVXR equivalent. Install the ``ovxr`` extra (add ``mimic``
+for the imitation-learning scripts), then:
 
 .. list-table::
    :header-rows: 1
    :widths: 28 34 38
 
    * - Step
-     - Kit XR (deprecated)
+     - Kit XR (removed)
      - OVXR
    * - Teleoperate
      - ``isaaclab teleop run --xr``
@@ -354,19 +354,16 @@ imitation-learning workflow has an OVXR equivalent. Install the ``ovxr`` extra i
      - ``train.py``, ``play.py``
      - Same commands; ``play.py`` takes ``physics=...``.
 
-``--ovxr`` and ``--xr`` select separate XR runtimes and are mutually exclusive. Isaac Sim PhysX
-(``physics=ovphysx``) requires Kit and therefore ``--xr``.
-
-These tasks do not support OVXR yet and still need Kit XR: ``IsaacContrib-Stack-Cube-Franka-IK-Abs``,
+These tasks do not support OVXR yet, so they have no headset workflow: ``IsaacContrib-Stack-Cube-Franka-IK-Abs``,
 ``IsaacContrib-NutPour-GR1T2-Pink-IK-Abs``, ``IsaacContrib-ExhaustPipe-GR1T2-Pink-IK-Abs``,
-``IsaacContrib-PickPlace-G1-InspireFTP-Abs``, ``IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0`` with a
-headset, and the G1 locomanipulation SDG task.
+``IsaacContrib-PickPlace-G1-InspireFTP-Abs``, and ``IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0`` with a
+headset.
 
 Differences to plan for:
 
-* OVXR removes camera observations, so recorded demonstrations are state-only. Task cameras that
-  render through Isaac Sim RTX need ``renderer=ovrtx`` when a script keeps them.
-* OVXR camera panels are head-locked and unlabelled; Kit Scene UI panel options, such as DLSS
-  settings and scene partitioning, do not apply.
+* OVXR removes camera observations, so recorded demonstrations are state-only. Task cameras
+  need ``renderer=ovrtx`` when a script keeps them.
+* OVXR camera panels are head-locked and unlabelled; the Kit Scene UI panel options, such as DLSS
+  settings and scene partitioning, have no OVXR equivalent.
 * There is no local window by default; add ``--ovxr_desktop_mirror`` for one.
 * To restart an OVXR session, start the command again.

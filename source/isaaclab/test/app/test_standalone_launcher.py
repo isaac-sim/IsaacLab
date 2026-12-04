@@ -31,13 +31,14 @@ def test_visualizer_alias_parsing(monkeypatch):
 @pytest.mark.parametrize(
     "deprecated_arg", ["--headless", "--enable_cameras", "--cpu", "--xr", "--livestream", "--kit_args", "--experience"]
 )
-def test_deprecated_render_flags_are_rejected(deprecated_arg: str):
-    """Test that removed render flags are rejected by the parser."""
+def test_deprecated_render_flags_are_rejected(deprecated_arg: str, capsys: pytest.CaptureFixture):
+    """Test that removed render flags are not registered with the parser."""
     parser = argparse.ArgumentParser()
     add_launcher_args(parser)
 
     with pytest.raises(SystemExit):
         parser.parse_args([deprecated_arg])
+    assert f"unrecognized arguments: {deprecated_arg}" in capsys.readouterr().err
 
 
 def test_help_on_parser_with_required_positionals(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture):
