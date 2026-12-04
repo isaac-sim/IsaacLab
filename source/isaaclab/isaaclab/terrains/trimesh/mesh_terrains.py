@@ -684,9 +684,7 @@ def star_terrain(
     yaw = 0.0
     for _ in range(cfg.num_bars):
         # compute the length of the bar based on the yaw
-        # the bar runs through the center and ends one half bar width before the rectangular border, on
-        # whichever pair of sides (x or y) its direction reaches first; on a non-square terrain the rotated
-        # bar is additionally shortened so that its corners do not cross the sub-terrain edge
+        # the rotated bar is capped so that its corners do not cross the sub-terrain edge
         cos_yaw, sin_yaw = abs(math.cos(yaw)), abs(math.sin(yaw))
         half_x = 0.5 * cfg.size[0] / cos_yaw if cos_yaw > 1e-9 else math.inf
         half_y = 0.5 * cfg.size[1] / sin_yaw if sin_yaw > 1e-9 else math.inf

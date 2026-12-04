@@ -84,6 +84,7 @@ def test_generation_star_terrain():
     assert terrain_generator.terrain_origins.shape == (cfg.num_rows, cfg.num_cols, 3)
 
 
+@pytest.mark.kitless
 @pytest.mark.parametrize("size", [(8.0, 8.0), (8.0, 4.0), (4.0, 8.0)])
 @pytest.mark.parametrize("num_bars", [4, 5])
 def test_star_terrain_bars_end_on_border(size, num_bars):
@@ -98,7 +99,6 @@ def test_star_terrain_bars_end_on_border(size, num_bars):
     bars = meshes[1 : 1 + num_bars]
     for bar in bars:
         (x_min, y_min, _), (x_max, y_max, _) = bar.bounds
-        # no bar sticks out into the neighboring sub-terrains
         assert x_min >= -1e-6 and y_min >= -1e-6
         assert x_max <= size[0] + 1e-6 and y_max <= size[1] + 1e-6
         # both ends of the bar meet the border, which is one bar width wide
