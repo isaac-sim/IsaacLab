@@ -137,7 +137,7 @@ class OperationalSpaceController:
         self._motion_p_gains_diag = torch.diagonal(self._motion_p_gains_task, dim1=-2, dim2=-1)
         self._motion_d_gains_diag = torch.diagonal(self._motion_d_gains_task, dim1=-2, dim2=-1)
         # -- -- axes that are not motion controlled get zero stiffness, as they would otherwise act through coupling
-        self._motion_axes_task = torch.tensor(self.cfg.motion_control_axes_task, dtype=torch.float, device=self._device)
+        self._motion_axes_task = torch.diagonal(self._selection_matrix_motion_task, dim1=-2, dim2=-1)
         # -- -- configured velocity gain per unit of sqrt(stiffness), reused by the variable_kp mode
         self._motion_damping_scale = 2.0 * torch.tensor(
             self.cfg.motion_damping_ratio_task, dtype=torch.float, device=self._device
@@ -263,17 +263,20 @@ class OperationalSpaceController:
             )
 
         # Resolve the impedance parameters
-        task_space_command, impedance = torch.split(command, [self.target_dim, self.action_dim - self.target_dim], -1)
-        self._task_space_target_task[:] = task_space_command
-        if self.cfg.impedance_mode == "variable_kp":
-            self._set_motion_stiffness(impedance)
+        if self.cfg.impedance_mode == "fixed":
+            self._task_space_target_task[:] = command
+        elif self.cfg.impedance_mode == "variable_kp":
+            task_space_command, stiffness = torch.split(command, [self.target_dim, 6], dim=-1)
+            self._task_space_target_task[:] = task_space_command
+            self._set_motion_stiffness(stiffness)
             self._motion_d_gains_diag.copy_(self._motion_p_gains_diag).sqrt_().mul_(self._motion_damping_scale)
         elif self.cfg.impedance_mode == "variable":
-            stiffness, damping_ratio = torch.tensor_split(impedance, 2, dim=-1)
+            task_space_command, stiffness, damping_ratio = torch.split(command, [self.target_dim, 6, 6], dim=-1)
+            self._task_space_target_task[:] = task_space_command
             self._set_motion_stiffness(stiffness)
             self._motion_d_gains_diag.copy_(damping_ratio).clamp_(*self.cfg.motion_damping_ratio_limits_task)
             self._motion_d_gains_diag.mul_(self._motion_p_gains_diag.sqrt()).mul_(2.0)
-        elif self.cfg.impedance_mode != "fixed":
+        else:
             raise ValueError(f"Invalid impedance mode: {self.cfg.impedance_mode}.")
 
         if current_task_frame_pose_b is None:

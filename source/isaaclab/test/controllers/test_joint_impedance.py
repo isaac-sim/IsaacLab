@@ -91,8 +91,10 @@ def test_compute_matches_impedance_law(
     if gravity:
         expected = expected + gravity_vec
 
+    # a command that requires grad rejects in-place and out= writes, so it guards the copy-before-clamp
+    command = command.to(dtype=dtype).requires_grad_()
     controller = JointImpedanceController(cfg, _NUM_ROBOTS, limits, device)
-    command_before = command.clone()
+    command_before = command.detach().clone()
     controller.set_command(command)
     assert torch.equal(command, command_before)
     torques = controller.compute(dof_pos, dof_vel, mass_matrix if inertial else None, gravity_vec if gravity else None)

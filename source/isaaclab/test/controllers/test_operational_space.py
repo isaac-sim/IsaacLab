@@ -1087,11 +1087,11 @@ def test_compute_matches_operational_space_law(scenario_name: str) -> None:
         command.append(torch.rand(_NUM_ENVS, 6, generator=generator) * 1200.0 - 100.0)
     if cfg.impedance_mode == "variable":
         command.append(torch.rand(_NUM_ENVS, 6, generator=generator) * 2.0 - 0.5)
-    command = torch.cat(command, dim=-1)
-    command_before = command.clone()
+    # a command that requires grad rejects in-place and out= writes, so it guards the copy-before-clamp
+    command = torch.cat(command, dim=-1).requires_grad_()
+    command_before = command.detach().clone()
 
     controller.set_command(command, current_ee_pose_b=ee_pose_b, current_task_frame_pose_b=task_frame_pose_b)
-    # the command is only read
     assert torch.equal(command, command_before)
     actual = controller.compute(
         jacobian_b=jacobian_b,
