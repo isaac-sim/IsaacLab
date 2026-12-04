@@ -14,10 +14,14 @@ from typing import TYPE_CHECKING
 
 from pxr import Sdf, Usd
 
+from isaaclab.renderers._rtx_renderer_cfg import _RTX_MINIMAL_MODE_ATTR, _RTX_RENDER_MODE_ATTR, _resolve_rtx_render_mode
+
+from .ovrtx_renderer_cfg import RtxRenderMode
+
 if TYPE_CHECKING:
     from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 
-    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXCameraRenderData
+    from .ovrtx_renderer import OVRTXCameraRenderData, OVRTXRenderProduct
 
 logger = logging.getLogger(__name__)
 
@@ -46,15 +50,6 @@ _RENDER_VAR_BY_DATA_TYPE: dict[str, tuple[str, str]] = {
     ),
 }
 
-# Maps simple shading data types to the render product's ``omni:rtx:minimal:mode``.
-_RTX_MINIMAL_MODES = {
-    "simple_shading_constant_diffuse": 1,
-    "simple_shading_diffuse_mdl": 2,
-    "simple_shading_full_mdl": 3,
-}
-
-_COLOR_DATA_TYPES = frozenset({"rgb", "rgba"})
-
 # Segmentation ID-map vars are authored alongside the pixel AOVs, not as camera data types.
 _SEGMENTATION_MAP_RENDER_VARS: tuple[tuple[str, str], ...] = (
     ("StableIdSemanticIdMap", "StableIdSemanticIdMap"),
@@ -80,28 +75,13 @@ def get_render_var_configs(data_types: list[str], render_scope_name: str) -> lis
         Render-var configs as (absolute prim path, prim name, source name) tuples.
 
     Raises:
-        ValueError: If no outputs are requested, an output is unsupported, or outputs are incompatible.
+        ValueError: If no outputs are requested or an output is unsupported.
     """
     if not data_types:
         raise ValueError("OVRTX render products require at least one output.")
     unsupported = set(data_types) - _RENDER_VAR_BY_DATA_TYPE.keys()
     if unsupported:
         raise ValueError(f"Unsupported OVRTX output types: {sorted(unsupported)}.")
-    simple_shading = list(dict.fromkeys(data_type for data_type in data_types if data_type in _RTX_MINIMAL_MODES))
-    color = list(dict.fromkeys(data_type for data_type in data_types if data_type in _COLOR_DATA_TYPES))
-
-    if simple_shading and color:
-        raise ValueError(
-            f"OVRTX cannot render simple shading {simple_shading} together with {color} on one render product:"
-            " both read the 'LdrColor' render var, and simple shading additionally requires RTX Minimal mode."
-            " Request them from separate cameras."
-        )
-    if len(simple_shading) > 1:
-        raise ValueError(
-            f"OVRTX supports at most one simple shading data type per render product, got {simple_shading}."
-            " RTX Minimal mode is a per-render-product setting. Request them from separate cameras."
-        )
-
     render_vars = list(dict.fromkeys(_RENDER_VAR_BY_DATA_TYPE[data_type] for data_type in data_types))
 
     # Author the ID-to-label map render vars needed to decode the segmentation info dicts.
@@ -149,31 +129,24 @@ def build_render_product_as_string(
 ) -> str:
     """Build a complete render product USD layer as a string.
 
-    The layer sets the camera scope as its default prim for referencing into OVRTX.
-    The initial camera relationship targets only environment zero, whose camera is guaranteed to
-    exist in the trimmed stage. Multi-environment rendering rewrites the relationship with every
-    resolved camera path after runtime cloning.
+    The layer sets the camera scope as its default prim for referencing into OVRTX. It has one ``RenderProduct``
+    prim for each render product of ``render_data``. The initial camera relationship targets only environment zero,
+    whose camera is guaranteed to exist in the trimmed stage. Multi-environment rendering rewrites the relationships
+    with the resolved camera paths after runtime cloning.
 
     Args:
-        spec: Camera configuration, environment count, and camera paths. ISP configurations
-            automatically request the HDR render variable in addition to the configured outputs.
-        render_data: Camera's render scope and product identity.
+        spec: Camera configuration, environment count, and camera paths.
+        render_data: Camera's render scope and render products.
         device_id: CUDA device index the render product is pinned to, so its render var buffers are
             allocated on the same device as the Warp kernels that read them.
-        enable_shadows: Whether lights cast shadows. Defaults to False. Only honored for the
-            ``simple_shading_*`` data types, which are the ones that select RTX Minimal mode.
+        enable_shadows: Whether lights cast shadows in Minimal mode. Defaults to False.
 
     Returns:
         Render product USD layer, including the USDA header and default prim metadata.
     """
     data_types = list(spec.cfg.data_types)
-    if spec.cfg.isp_cfg is not None and "rgb_hdr" not in data_types:
-        data_types.append("rgb_hdr")
-    tiled_width, tiled_height = render_data.num_cols * render_data.width, render_data.num_rows * render_data.height
     render_var_configs = get_render_var_configs(data_types, render_data.render_scope_name)
-    minimal_mode = next(
-        (_RTX_MINIMAL_MODES[data_type] for data_type in data_types if data_type in _RTX_MINIMAL_MODES), None
-    )
+    render_mode, minimal_mode = _resolve_rtx_render_mode(spec.cfg.render_settings, data_types)
 
     background_color = spec.cfg.background_color
     if background_color is None:
@@ -188,18 +161,20 @@ def build_render_product_as_string(
     # Minimal is the only OVRTX render mode with a shadow switch, so ``enable_shadows`` is authored
     # only there. The path-traced modes always trace shadows: ``omni:rtx:shadows:enabled`` exists as
     # a setting name and authors without error, but no path-tracing backend reads it.
-    if minimal_mode is None:
+    if render_mode == RtxRenderMode.REAL_TIME_PATH_TRACING:
         render_mode_lines = ['token omni:rtx:rendermode = "RealTimePathTracing"']
-    else:
+    elif render_mode == RtxRenderMode.MINIMAL:
         render_mode_lines = [
             'token omni:rtx:rendermode = "MinimalRendering"',
             f"int omni:rtx:minimal:mode = {minimal_mode}",
             f"bool omni:rtx:minimal:castShadows = {'true' if enable_shadows else 'false'}",
         ]
+    else:
+        raise ValueError(f"Unsupported OVRTX render mode {render_mode!r}.")
 
-    # An ISP needs Gaussian splats tonemapped with the rest of the frame.
-    # OMPE-117939 tracks deprecation of the Gaussian skip-tonemapping setting.
-    if spec.cfg.isp_cfg is not None:
+    # A tensor processor that reads HDR color, such as PPISP, needs Gaussian splats tonemapped with the rest of the
+    # frame. OMPE-117939 tracks deprecation of the Gaussian skip-tonemapping setting.
+    if any("rgb_hdr" in cfg.inputs for cfg in spec.cfg.tensor_processors):
         render_mode_lines.append("bool omni:rtx:gaussian:skipTonemapping:enabled = false")
 
     render_mode_block = "\n        ".join(render_mode_lines)
@@ -212,22 +187,29 @@ def build_render_product_as_string(
         for _, name, source in render_var_configs
     )
 
-    layer = f'''#usda 1.0
-(defaultPrim = "{render_data.render_scope_name}")
-
-def Scope "{render_data.render_scope_name}"
-{{
-    def RenderProduct "RenderProduct" (
+    def product_block(product: OVRTXRenderProduct) -> str:
+        tiled_width = product.num_cols * render_data.width
+        tiled_height = product.num_rows * render_data.height
+        return f'''def RenderProduct "{Sdf.Path(product.path).name}" (
         prepend apiSchemas = ["OmniRtxSettingsCommonAdvancedAPI_1"]
     ) {{
-        rel camera = [<{render_data.camera_paths[0]}>]
+        rel camera = [<{render_data.products[0].camera_paths[0]}>]
         uint[] deviceIds = [{device_id}]
         {bg_type_line}
         {render_mode_block}
         token[] omni:rtx:waitForEvents = ["AllLoadingFinished", "OnlyOnFirstRequest"]
         rel orderedVars = [{ordered_vars}]
         uniform int2 resolution = ({tiled_width}, {tiled_height})
-    }}
+    }}'''
+
+    product_blocks = "\n\n    ".join(product_block(product) for product in render_data.products)
+
+    layer = f'''#usda 1.0
+(defaultPrim = "{render_data.render_scope_name}")
+
+def Scope "{render_data.render_scope_name}"
+{{
+    {product_blocks}
 
     def "Vars"
     {{
@@ -239,7 +221,55 @@ def Scope "{render_data.render_scope_name}"
         return layer
     stage = Usd.Stage.CreateInMemory()
     stage.GetRootLayer().ImportFromString(layer)
-    product = stage.GetPrimAtPath(render_data.render_product_path)
-    for name, (type_name, value) in spec.cfg.render_settings.items():
-        product.CreateAttribute(name, getattr(Sdf.ValueTypeNames, type_name)).Set(value)
+    for product in render_data.products:
+        prim = stage.GetPrimAtPath(product.path)
+        for name, (type_name, value) in spec.cfg.render_settings.items():
+            if name in (_RTX_RENDER_MODE_ATTR, _RTX_MINIMAL_MODE_ATTR):
+                continue
+            prim.CreateAttribute(name, getattr(Sdf.ValueTypeNames, type_name)).Set(value)
     return stage.GetRootLayer().ExportToString()
+
+
+def build_lidar_render_product_as_string(
+    *,
+    render_scope_name: str,
+    lidar_path: str,
+    device_id: int,
+) -> str:
+    """Build a lidar render-product layer that targets one sensor.
+
+    The product has no resolution and no camera render mode. Multi-environment rendering rewrites
+    the camera relationship to every lidar path, in environment order, after the layer is loaded.
+    The initial relationship names the source lidar, which exists in the trimmed stage.
+
+    Args:
+        render_scope_name: Root scope containing the render product and its point-cloud variable.
+        lidar_path: Absolute path of the source lidar prim.
+        device_id: CUDA device index the product is pinned to.
+
+    Returns:
+        USDA text for the lidar render product.
+    """
+    point_cloud = f"/{render_scope_name}/Vars/PointCloud"
+    return f'''#usda 1.0
+(defaultPrim = "{render_scope_name}")
+
+def Scope "{render_scope_name}"
+{{
+    def RenderProduct "RenderProduct"
+    {{
+        rel camera = [<{lidar_path}>]
+        uint[] deviceIds = [{device_id}]
+        rel orderedVars = [<{point_cloud}>]
+    }}
+
+    def "Vars"
+    {{
+        def RenderVar "PointCloud"
+        {{
+            uniform string sourceName = "PointCloud"
+            token[] channels = ["Coordinates", "Intensity", "Flags"]
+        }}
+    }}
+}}
+'''

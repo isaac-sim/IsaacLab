@@ -25,6 +25,7 @@ dependencies = [
     "isaaclab-assets",
     "isaaclab-contrib",
     "isaaclab-experimental",
+    "isaaclab-neural",
     "isaaclab-newton",
     "isaaclab-ov",
     "isaaclab-isaacsim",
@@ -46,7 +47,8 @@ dependencies = [
     "pyglet>=2.1.6,<3",
     "transformers==5.10.4",
     "einops",
-    "warp-lang==1.17.0",
+    "warp-lang==1.20.0",
+    "warp-nn>=0.5.0",
     "matplotlib>=3.10.3",
     # pillow: floor, not exact — an exact pin below Isaac Sim's prebundled version forces a
     # downgrade that deletes the prebundled copy other extensions symlink into (nvbugs 6410989).
@@ -72,6 +74,7 @@ dependencies = [
     "hf-xet>=1.4.1,<2.0.0 ; platform_machine == 'x86_64' or platform_machine == 'AMD64' or platform_machine == 'aarch64'",
     # ----- tasks -----
     "tensorboard",
+    "tensordict>=0.10.0",
     "numba>=0.63.1",
     # ----- rl utilities -----
     # rc2 is the tested floor for ConfigStore replace=True; switch to stable 1.4 when released.
@@ -81,11 +84,10 @@ dependencies = [
     "rich",
     "tqdm>=4.67.1",
     # Replace this validated source pin with a published release containing SAC before merging.
-    "rsl-rl-lib @ git+https://github.com/leggedrobotics/rsl_rl.git@ea39cc2ae4a615c3d70d4ed9055d8b6e3b4c8acd",
+    "rsl-rl-lib-extras==6.0.0.2",
     "gitpython>=3.1.60",  # used by RL training and experiment logging
     # ----- newton (default physics engine) -----
-    # Pin the current Newton development revision until it is included in a release.
-    "newton[sim] @ git+https://github.com/newton-physics/newton.git@d31603ff5e8389d1d6b2a5daef6ea2cb074c26ff",
+    "newton[sim] @ git+https://github.com/newton-physics/newton.git@838ddf544927333559af894dfba0edb1a9efba04",
     # Import and mesh-processing packages used by Newton, including the ones that honoring
     # USD-authored ``physics:approximation`` requires. Keep these explicit instead of selecting
     # newton[importers], whose standalone USD dependency would overlap with usd-exchange.
@@ -99,9 +101,7 @@ dependencies = [
     "pycollada>=0.9",
     "resolve-robotics-uri-py>=0.4.0",
     "open3d>=0.19.0 ; python_version < '3.13' and (sys_platform != 'linux' or platform_machine != 'aarch64')",
-    # Authored MPM particle import requires the 0.5 schema revision. The managed
-    # Isaac Sim workflow overrides its older exact transitive pin below.
-    "newton-usd-schemas>=0.5.0",
+    "newton-usd-schemas>=0.8.0",
     "PyOpenGL-accelerate>=3.1.0",
     # ----- newton interactive viewer GUI (in base, no extra required) -----
     "imgui-bundle>=1.92.5",
@@ -115,6 +115,11 @@ tetrahedralization = ["pytetwild[all]>=0.3.0,<0.4"]
 video = ["moviepy>=1.0.3,<2.0.0.dev0"]
 
 optix = ["newton[optix]"]
+
+# Learned robot dynamics models and solvers backing the ``newton_nerd`` and ``newton_mjwarp_nerd`` physics presets.
+newton-neural = [
+    "newton-neural @ git+https://github.com/newton-physics/newton-neural.git@06da4d2a604f3dbb48127a9010c41511cdd37a32",
+]
 
 importers = [
     "isaacsim-asset-isolated==6.2.0.1",
@@ -158,14 +163,14 @@ skrl-jax = ["jax[cuda13] ; sys_platform == 'linux'", "skrl[jax]>=2.1.1"]
 
 rl-games = [
     "aiohttp>=3.14.3",  # security floor; allow Isaac Sim kernels to select their exact version
-    "rl-games @ git+https://github.com/isaac-sim/rl_games.git@5cf4f9ff07e9a01bbefd167cf19b6804b294b51c",
+    "rl-games @ git+https://github.com/isaac-sim/rl_games.git@optional-ray",
     "gym",
     "standard-distutils",
 ]
 
 wandb = ["wandb>=0.13.11"]
 
-rsl-rl = ["rsl-rl-lib @ git+https://github.com/leggedrobotics/rsl_rl.git@ea39cc2ae4a615c3d70d4ed9055d8b6e3b4c8acd"]
+rsl-rl = ["rsl-rl-lib-extras==6.0.0.2"]
 
 torchrl = ["torchrl>=0.13"]
 
@@ -182,12 +187,12 @@ isaacsim = [
 ]
 
 ov = [
-    "ovphysx==0.8.0.43443703471",
+    "ovphysx==0.8.1.45833638316",
     "ovrtx==0.7.0.1794596436",
     "ovstage==0.4.0.1794520352",
     "physx-usd-schemas==25.11.2.72696984",
 ]
-ovphysx = ["ovphysx==0.8.0.43443703471", "ovstage==0.4.0.1794520352", "physx-usd-schemas==25.11.2.72696984"]
+ovphysx = ["ovphysx==0.8.1.45833638316", "ovstage==0.4.0.1794520352", "physx-usd-schemas==25.11.2.72696984"]
 ovrtx = ["ovrtx==0.7.0.1794596436", "ovstage==0.4.0.1794520352"]
 
 mimic = [
@@ -197,14 +202,19 @@ mimic = [
     "robomimic @ git+https://github.com/ARISE-Initiative/robomimic.git@v0.4.0 ; sys_platform == 'linux'",
 ]
 
-# XR teleop needs the Kit XR runtime, but Isaac Sim is a separate extra so environments that
-# already provide Kit (the containers) can take this stack without a second copy of it.
-# Users who need the wheel install ``--extra teleop,isaacsim``.
+# Capture teleop is shared by Kit and standalone OVXR. Isaac Sim remains a separate extra
+# so environments that already provide Kit can use it without a second copy.
+# Kit users who need the wheel install ``--extra teleop --extra isaacsim``.
 teleop = [
     "isaaclab-teleop",
     "isaaclab-mimic",
-    "isaaccapture[retargeters,ui,cloudxr]==1.7.68a1 ; platform_system == 'Linux'",
+    "isaaccapture[retargeters,ui,cloudxr]==1.7.118rc1 ; platform_system == 'Linux'",
     "dex-retargeting==0.5.0 ; platform_system == 'Linux' and platform_machine == 'x86_64'",
+]
+# Standalone OVXR uses Capture's borrowed-renderer owner instead of the Kit runtime.
+ovxr = [
+    "isaaclab-dev[ov,teleop] ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "isaaccapture[ovxr,desktop-mirror] ; sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
 rlinf = [
     "ray[default]>=2.47.0",
@@ -220,7 +230,12 @@ rlinf = [
     "pandas",
 ]
 leapp = [
-    "leapp==0.7.2",
+    "leapp @ git+https://github.com/nvidia-isaac/leapp.git@e43b3645edf66f34217ecafd26a11e56f7ac7870",
+]
+# Foveated camera sensors.
+fovi = [
+    "isaaclab-fovi",
+    "fovi>=2.7",
 ]
 all = [
     "isaaclab-dev[sb3,skrl,rl-games,rsl-rl,viser,rerun,ov]",
@@ -235,11 +250,11 @@ isaacsim = "6.2.0.0"
 usd_exchange = "3.0.1"
 torch = "2.11.0"
 torchvision = "0.26.0"
-ovphysx = "0.8.0.43443703471"
+ovphysx = "0.8.1.45833638316"
 ovrtx = "0.7.0.1794596436"
 ovstage = "0.4.0.1794520352"
 newton = "1.9.0.dev0"
-warp = "1.17.0"
+warp = "1.20.0"
 
 [tool.ruff]
 line-length = 120
@@ -418,13 +433,16 @@ environments = [
 # ``importers`` extras pin older versions of these packages, so the overrides prevent downgrades.
 # Direct torch-stack pins also apply to published wheels; overrides reconcile Isaac Sim's older pins.
 override-dependencies = [
+    # Capture CloudXR requires >=17.3; override Isaac Sim 6.2's <15 and Viser 1.0's <17 caps.
+    "websockets>=17.3",
     "numpy>=2",
-    "mujoco~=3.17.0",
-    "mujoco-warp~=3.17.0",
-    "newton[sim] @ git+https://github.com/newton-physics/newton.git@d31603ff5e8389d1d6b2a5daef6ea2cb074c26ff ; extra != 'optix'",
-    "newton[sim,optix] @ git+https://github.com/newton-physics/newton.git@d31603ff5e8389d1d6b2a5daef6ea2cb074c26ff ; extra == 'optix'",
+    # Isaac Sim 6.2 pins MuJoCo and MuJoCo Warp 3.12; align them with Newton 4.1.
+    "mujoco~=4.1.0",
+    "mujoco-warp~=4.1.0",
+    "newton[sim] @ git+https://github.com/newton-physics/newton.git@838ddf544927333559af894dfba0edb1a9efba04 ; extra != 'optix'",
+    "newton[sim,optix] @ git+https://github.com/newton-physics/newton.git@838ddf544927333559af894dfba0edb1a9efba04 ; extra == 'optix'",
     # Force the Newton-matched schemas over isaacsim's ==0.2.0 pin.
-    "newton-usd-schemas>=0.5.0",
+    "newton-usd-schemas>=0.8.0",
     # isaacsim-asset-isolated and isaacsim-robot-schema 6.2 pin usd-exchange ==2.3.0.
     "usd-exchange==3.0.1",
     # usd-optimize must share usd-exchange's OpenUSD build (26.08); bump the two together.
@@ -460,7 +478,9 @@ isaaclab = { path = "source/isaaclab", editable = true }
 "isaaclab-assets" = { path = "source/isaaclab_assets", editable = true }
 "isaaclab-contrib" = { path = "source/isaaclab_contrib", editable = true }
 "isaaclab-experimental" = { path = "source/isaaclab_experimental", editable = true }
+"isaaclab-fovi" = { path = "source/isaaclab_fovi", editable = true }
 "isaaclab-mimic" = { path = "source/isaaclab_mimic", editable = true }
+"isaaclab-neural" = { path = "source/isaaclab_neural", editable = true }
 "isaaclab-newton" = { path = "source/isaaclab_newton", editable = true }
 "isaaclab-ov" = { path = "source/isaaclab_ov", editable = true }
 "isaaclab-isaacsim" = { path = "source/isaaclab_isaacsim", editable = true }

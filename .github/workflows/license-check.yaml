@@ -53,7 +53,10 @@ jobs:
       uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
       with:
         python-version: '3.12'
-        enable-cache: true
+        # This workflow runs only on pull requests, so a saved uv cache (~2 GB) is scoped to one pull request
+        # and no other pull request can restore it. Each copy evicts the shared Warp and OVRTX caches from
+        # the repository's 10 GB cache budget, and a restored copy does not shorten the install.
+        enable-cache: false
 
     - name: Install dependencies with uv
       env:
@@ -62,7 +65,7 @@ jobs:
         ISAACSIM_ACCEPT_EULA: YES
       run: |
         bash "$GITHUB_WORKSPACE/.github/actions/_lib/with-python-package-retries.sh" \
-          uv sync --extra all --extra isaacsim --extra dev --extra rlinf --extra mimic
+          uv sync --extra all --extra isaacsim --extra dev --extra rlinf --extra mimic --extra newton-neural
         # ``[tool.uv.pip] prerelease = "allow"`` lets unpinned tools float onto
         # prereleases. pip-licenses 6.0.0a1 reports an empty License where 5.x reports
         # ``UNKNOWN``, which license-exceptions.json keys on, and joins multi-license

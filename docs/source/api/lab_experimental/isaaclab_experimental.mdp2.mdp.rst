@@ -9,6 +9,12 @@ Observations
 .. automodule:: isaaclab_experimental.mdp2.mdp.observations
     :members:
 
+Actions
+-------
+
+.. automodule:: isaaclab_experimental.mdp2.mdp.actions
+    :members:
+
 Commands
 --------
 
@@ -19,6 +25,12 @@ Events
 ------
 
 .. automodule:: isaaclab_experimental.mdp2.mdp.events
+    :members:
+
+Reset states
+------------
+
+.. automodule:: isaaclab_experimental.mdp2.mdp.reset_states
     :members:
 
 Rewards
@@ -37,4 +49,10 @@ Curriculums
 -----------
 
 .. automodule:: isaaclab_experimental.mdp2.mdp.curriculums
+    :members:
+
+Variations
+----------
+
+.. automodule:: isaaclab_experimental.mdp2.mdp.variations
     :members:

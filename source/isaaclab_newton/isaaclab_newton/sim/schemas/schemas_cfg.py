@@ -296,14 +296,6 @@ class MujocoCollisionCfg(CollisionFragment):
     ``(0.9, 0.95, 0.001, 0.5, 2.0)`` when the attribute is not authored.
     """
 
-    solmix: float | None = None
-    """Contact-parameter mixing weight [dimensionless].
-
-    Written to ``mjc:solmix``. MuJoCo uses this weight to combine compatible contact parameters
-    when the colliders have equal :attr:`priority`. Values must be non-negative. Defaults to
-    ``1.0`` in Newton when the attribute is not authored.
-    """
-
     solref: tuple[float, float] | None = None
     """Contact reference parameters.
 

@@ -64,6 +64,11 @@ Select ``newton_steel`` under ``physics=`` for tasks that offer the Steel solver
        <p class="environment-backend-warning" data-backend-warning role="status" hidden>
          This combination of physics, renderer, and preset can't launch. Choose a different option.
        </p>
+       <p class="environment-non-rl-note" data-training-checkpoint-note role="status" hidden>
+         Distillation requires a trained teacher checkpoint. Replace
+         <code>/path/to/teacher/model.pt</code> in the command with your teacher checkpoint path before running.
+         See the <a href="../concepts/reinforcement_learning.html#rsl-rl-distillation">distillation workflow</a>.
+       </p>
        <div class="environment-command-output">
          <code data-command-output></code>
          <div class="environment-command-actions">
@@ -114,21 +119,6 @@ uses a scripted controller. Each scene also offers Manual end-effector control.
 .. isaaclab-demos:: ur10_reach, franka_lift, franka_stack
    :title: Explore manipulation
    :physics: rigid
-
-Unitree H2 velocity tracking
-----------------------------
-
-The H2 flat and rough tasks train all 31 joints with RSL-RL PPO using the published H2 asset's
-``Colliders=minimal`` variant. The rough task includes terrain height observations and a terrain
-curriculum; the flat task uses a ground plane and proprioceptive observations.
-
-.. code-block:: bash
-
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Velocity-Flat-H2 --num_envs 4096 physics=newton_mjwarp
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Velocity-Rough-H2 --num_envs 4096 physics=newton_mjwarp
-
-Torque and velocity limits come from the asset. PD gains and armature are simulation training
-settings and have not been validated on hardware.
 
 Benchmarks
 ----------

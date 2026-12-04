@@ -33,11 +33,8 @@ Prerequisites
 - **Isaac Lab** installed and configured
 - **Isaac-GR00T** repo (for VLA inference and data transforms)
 - A **pretrained VLA checkpoint** in HuggingFace format. A pretrained GR00T checkpoint for
-  ``assemble_trocar`` is available and can be downloaded via:
-
-  .. code-block:: bash
-
-     hf download --repo-type model nvidia/Assemble_Trocar --local-dir /path/to/local/models
+  ``assemble_trocar`` is available on Hugging Face; download it after installing the dependency
+  pins (see :ref:`rlinf-assemble-trocar-checkpoint`).
 - Multi-GPU setup recommended (FSDP requires at least 1 GPU)
 
 Installation
@@ -63,7 +60,7 @@ the alternative model dependencies below.
 
    # Step 2: Install packages with conflicting constraints (--no-deps to bypass resolver)
    uv pip install transformers==4.51.3 "tokenizers>=0.21,<0.22" \
-       "huggingface-hub>=0.30,<1.0" --no-deps
+       "huggingface-hub>=0.34,<1.0" --no-deps
    # Use the official PyTorch3D v0.7.9 tag instead of the older pipablepytorch3d package.
    # GR00T N1.5 only uses pytorch3d.transforms, so skip the compiled extension.
    PYTORCH3D_NO_EXTENSION=1 uv pip install --no-build-isolation \
@@ -87,6 +84,20 @@ The packages installed above intentionally differ from the versions in the
 Isaac Lab lockfile. Use ``uv run --no-sync`` for the commands below so that
 ``uv`` does not replace these GR00T-compatible versions before launching.
 
+.. _rlinf-assemble-trocar-checkpoint:
+
+Assemble Trocar checkpoint
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Download the pretrained GR00T N1.5 checkpoint for ``assemble_trocar`` after Step 2. With the
+``huggingface-hub`` 1.x and ``typer`` 0.27 releases of the Isaac Lab lockfile, the ``hf`` command downloads
+the files but then exits with a non-zero status and a ``click.exceptions.Exit`` traceback, so run it with the
+pinned ``huggingface-hub`` release:
+
+.. code-block:: bash
+
+   uv run --no-sync hf download --repo-type model nvidia/Assemble_Trocar --local-dir /path/to/local/models
+
 .. _rlinf-skipping-flash-attn:
 
 Skipping flash-attn for N1.5
@@ -100,7 +111,7 @@ If Step 4 fails, skip installation of flash-attn and apply this patch instead:
    git apply /path/to/IsaacLab/scripts/imitation_learning/locomanipulation_sdg/gr00t/no_flash_attn.patch
 
 The patch switches GR00T to PyTorch SDPA, so flash-attn is no longer required.
-The training and evaluation commands below work unchanged. This patch does not apply to N1.7.
+The training and evaluation commands below work unchanged. N1.7 does not need this patch (see below).
 
 GR00T N1.7
 ~~~~~~~~~~
@@ -110,10 +121,19 @@ package with incompatible APIs. After Step 1 above, replace Steps 2–4 with:
 
 .. code-block:: bash
 
-   uv pip install --no-deps \
+   # Install the GR00T CLI dependency and its transitive dependencies explicitly.
+   uv pip install "tyro==0.9.17"
+   GIT_LFS_SKIP_SMUDGE=1 uv pip install --no-deps --no-sources \
        "git+https://github.com/NVIDIA/Isaac-GR00T.git@1a1837f20538b7d7e21f977a11a5aee14f99803c" \
        "transformers==4.57.3" "tokenizers>=0.22,<0.23" "huggingface-hub>=0.34,<1.0"
+   # Optional: building flash-attn requires a CUDA 13 nvcc. Without it, N1.7 logs a warning
+   # and runs the backbone with PyTorch SDPA attention instead.
    uv pip install --no-deps --no-build-isolation "flash-attn==2.8.3"
+
+The Git install skips demo LFS assets and upstream uv source overrides. Runtime dependencies
+come from Step 1 and the explicit installation commands above. ``tyro`` is installed separately
+for GR00T N1.7 and is not part of Isaac Lab's ``rlinf`` extra. Existing installations missing
+``tyro`` should run the explicit ``tyro`` installation command above.
 
 Set ``actor.model.model_type: gr00t_n1d7`` in the task YAML. RLinf loads the model and
 processor from ``model_path``; ``data_config_class`` is only used for N1.5. The checkpoint
@@ -129,11 +149,41 @@ these entries belong under ``env.train.isaaclab``:
      language: annotation.human.task_description
      # Keep the checkpoint's video and state mappings here as well.
    action_mapping:
-     keys: [action.left_arm, action.right_arm, action.left_hand, action.right_hand]
+     keys: [left_arm, right_arm, left_hand, right_hand]
 
 Without these entries, the language key remains ``annotation.human.action.task_description``
 and actions retain the model's dictionary order. When set, ``keys`` must list every action part
 to emit, in environment order. Use ``uv run --no-sync`` to preserve the pins.
+
+H2 + Sharpa checkpoints and assets
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The H2 examples use N1.7. Download the checkpoint for either task and the shared Cosmos backbone:
+
+.. code-block:: bash
+
+   uv run --no-sync hf download nvidia/GR00T-N1.7-3B_Pick_Place_Apple \
+       --local-dir .pretrained_checkpoints/rlinf/GR00T-N1.7-3B_Pick_Place_Apple
+   uv run --no-sync hf download nvidia/GR00T-N1.7-3B_Pack_AGX \
+       --local-dir .pretrained_checkpoints/rlinf/GR00T-N1.7-3B_Pack_AGX
+   uv run --no-sync hf download nvidia/Cosmos-Reason2-2B --local-dir .pretrained_checkpoints/rlinf/Cosmos-Reason2-2B
+
+Authenticate with ``uv run --no-sync hf auth login`` if required, using an account with access to the
+selected checkpoint repositories.
+
+The H2 + Sharpa robot, NuRec capture, and scene objects are hosted on the official Isaac asset server
+under :attr:`~isaaclab.utils.assets.ISAACLAB_NUCLEUS_DIR`. To use a local mirror, configure the shared
+Isaac asset root before launching:
+
+.. code-block:: bash
+
+   export ISAACSIM_ASSET_ROOT=/path/to/mirror
+
+The mirror must retain the ``Isaac/IsaacLab`` subtree, including ``Robots/Unitree/H2``,
+``Environments/Grid`` (the default ground plane), ``Environments/NuRec``, and ``Objects``.
+For example, the robot USD must be located at
+``/path/to/mirror/Isaac/IsaacLab/Robots/Unitree/H2/H2_with_sharpa_flat.usd``.
+
 
 .. _rlinf-decord-aarch64:
 
@@ -151,6 +201,56 @@ library so it can be loaded into the Python process (see
 
 Do not set this aarch64 path on x86_64 Linux. If it was inherited from a
 previous setup, run ``unset LD_PRELOAD`` before launching Isaac Lab.
+
+
+External task recipes and policy inputs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The CLI's ``--task`` overrides the task IDs in the recipe for both training and
+validation workers. Without it, each split retains its own task ID. Simulator
+subprocesses discover installed tasks through the ``isaaclab.tasks`` entry-point
+group, so downstream tasks do not need to be copied into Isaac Lab.
+
+Configure policy input size with ``gpu_resize_height`` and ``gpu_resize_width``
+under each split's ``isaaclab`` section. Resizing stays on the image device and
+rounds uint8 pixels to nearest; augmentation belongs to task observation
+``tensor_processors``. GR00T N1.5 requires paired, matching train/eval dimensions,
+validated before workers start.
+
+For optional services around worker initialization and training, recipes may set:
+
+.. code-block:: yaml
+
+   runner:
+     isaaclab_context: my_demo.training:service_context
+
+The callable receives the runner and merged training environment overrides, and
+returns a context manager whose cleanup also runs on exceptions. Service behavior
+stays downstream; no context keywords are passed to Gym constructors.
+
+
+Episode success metrics
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Tasks with both success and failure terminations can configure a Boolean
+observation under each split's ``isaaclab`` section:
+
+.. code-block:: yaml
+
+   success_observation:
+     group: metrics
+     key: success
+
+The adapter enables ``compute_final_obs`` and reads success from pre-reset
+``info["final_obs"]``; policy observations still belong to the reset episode.
+Both success metrics preserve the first completed episode's result through the
+action chunk. Timeouts alone are not wins; missing terminal data raises an error.
+Capturing terminal observations adds one observation computation on reset steps;
+those observations are not retained in rollout infos. Without this setting,
+existing recipes continue to count terminations as success.
+
+Train/eval retain their own recipe ``init_params.env_overrides``. CLI overrides
+replace matching recipe keys, including ``physics`` and ``renderer`` selectors.
 
 
 Quick Start
@@ -208,6 +308,21 @@ RLinf requires Ray for worker scheduling in both training and evaluation, includ
 
    The ``--config_path`` flag is optional. When omitted, the scripts automatically
    search the ``isaaclab_tasks`` package for the matching YAML configuration file.
+
+Each H2 task registers its environment from ``<task>_env_cfg.py`` and keeps its RLinf recipe in ``agents/``.
+The recipe names include the task so that RLinf can find each one by name.
+Use ``rlinf_gr00t_pick_and_place_apple_ppo_cfg`` for Apple or ``rlinf_gr00t_pack_agx_ppo_cfg`` for AGX.
+Both recipes use the model download locations above.
+
+.. code-block:: bash
+
+   uv run --no-sync isaaclab train --rl_library rlinf --config_name rlinf_gr00t_pick_and_place_apple_ppo_cfg
+   uv run --no-sync isaaclab play --rl_library rlinf --config_name rlinf_gr00t_pick_and_place_apple_ppo_cfg --video
+
+Changing ``--num_envs`` alone can break RLinf's batch arithmetic:
+``total_num_envs * max_steps_per_rollout_epoch / num_action_chunks`` must remain a multiple of
+``actor.global_batch_size``. For a smaller smoke run, copy the YAML, reduce its batch sizes too,
+and select it with ``--config_path``.
 
 Physics Backend
 ~~~~~~~~~~~~~~~
@@ -336,4 +451,35 @@ Key Files
    └── extension.py       # Task registration, obs/action conversion
 
 For detailed configuration options, CLI arguments, and how to add new tasks,
-use the unified ``uv run isaaclab train --rl_library rlinf`` and ``uv run isaaclab play --rl_library rlinf`` commands.
+use the unified ``uv run --no-sync isaaclab train --rl_library rlinf`` and
+``uv run --no-sync isaaclab play --rl_library rlinf`` commands.
+
+Attribution and Citation
+------------------------
+
+SimReady Assets
+~~~~~~~~~~~~~~~
+
+The SimReady scene assets used by the post-training tasks are powered by
+`Lightwheel <https://lightwheel.ai/>`__.
+
+.. attention::
+
+   These assets are licensed under the `Creative Commons Attribution-NonCommercial 4.0 International
+   License <https://creativecommons.org/licenses/by-nc/4.0/>`__, whose terms are collected in
+   ``docs/licenses/assets/lightwheel-license.txt``. Commercial use is not granted.
+
+RL Training Framework
+~~~~~~~~~~~~~~~~~~~~~
+
+The RL training framework is powered by `RLinf <https://github.com/RLinf/RLinf>`__. If you find the
+RL capabilities helpful, please cite:
+
+.. code-block:: text
+
+   @article{yu2025rlinf,
+     title={RLinf: Flexible and Efficient Large-scale Reinforcement Learning via Macro-to-Micro Flexibility},
+     author={Yu, Chao and Wang, Yuanqing and Guo, Zhen and Lin, Hao and Xu, Si and Zang, Hongzhi},
+     journal={arXiv preprint arXiv:2509.15965},
+     year={2025}
+   }

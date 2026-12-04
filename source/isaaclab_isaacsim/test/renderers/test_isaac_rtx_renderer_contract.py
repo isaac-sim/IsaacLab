@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import sys
 import types
+from builtins import ExceptionGroup
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
@@ -16,7 +17,7 @@ from unittest.mock import MagicMock, call, patch
 import numpy as np
 import pytest
 import warp as wp
-from packaging import version
+from isaaclab_isaacsim.renderers import RtxMinimalShadingMode, RtxRenderMode
 
 from isaaclab.renderers import RenderBufferKind, RenderBufferSpec
 from isaaclab.scene_data import SceneDataFormat
@@ -48,30 +49,24 @@ def _install_omni_stubs(monkeypatch):
     return replicator_core_module, syntheticdata_module
 
 
-@pytest.mark.parametrize("isaac_sim_version", ["5.1", "6.0"])
-def test_isaac_rtx_supported_output_types_include_rgb_hdr(monkeypatch, isaac_sim_version):
-    """Isaac RTX advertises RGB_HDR as a 3-channel float output; ALBEDO and simple shading need Isaac Sim 6.0+."""
+def test_isaac_rtx_supported_output_types_include_rgb_hdr(monkeypatch):
+    """Isaac RTX advertises HDR, albedo, and simple-shading outputs."""
     _install_omni_stubs(monkeypatch)
     from isaaclab_isaacsim.renderers.isaac_rtx_renderer import IsaacRtxRenderer
     from isaaclab_isaacsim.renderers.isaac_rtx_renderer_cfg import IsaacRtxRendererCfg
 
     renderer = IsaacRtxRenderer.__new__(IsaacRtxRenderer)
     renderer.cfg = IsaacRtxRendererCfg()
-    with patch(
-        "isaaclab_isaacsim.renderers.isaac_rtx_renderer.get_isaac_sim_version",
-        return_value=version.parse(isaac_sim_version),
-    ):
-        specs = renderer.supported_output_types()
+    specs = renderer.supported_output_types()
 
     assert specs[RenderBufferKind.RGB_HDR] == RenderBufferSpec(3, wp.float32)
-    requires_6_0 = [
+    supported_outputs = [
         RenderBufferKind.ALBEDO,
         RenderBufferKind.SIMPLE_SHADING_CONSTANT_DIFFUSE,
         RenderBufferKind.SIMPLE_SHADING_DIFFUSE_MDL,
         RenderBufferKind.SIMPLE_SHADING_FULL_MDL,
     ]
-    is_supported = isaac_sim_version == "6.0"
-    assert all((kind in specs) is is_supported for kind in requires_6_0)
+    assert all(kind in specs for kind in supported_outputs)
 
 
 def test_native_fabric_geometry_needs_no_separate_publication(monkeypatch):
@@ -115,9 +110,7 @@ def test_create_render_data_uses_unique_sdf_safe_render_product_name(monkeypatch
 
     # Capture the ``name=`` kwarg passed to Replicator; the returned HydraTexture
     # and annotator registry only need to exist so create_render_data can finish.
-    rp = MagicMock()
-    rp.path = "/Render/rp_test"
-    create_tiled = MagicMock(return_value=rp)
+    create_tiled = MagicMock(side_effect=lambda *, name, **kwargs: SimpleNamespace(path=f"/Render/{name}"))
     annotator = MagicMock()
     registry = MagicMock()
     registry.get_annotator.return_value = annotator
@@ -133,30 +126,34 @@ def test_create_render_data_uses_unique_sdf_safe_render_product_name(monkeypatch
             width=64,
             height=64,
             isp_cfg=None,
+            render_settings={},
             colorize_semantic_segmentation=False,
             colorize_instance_segmentation=False,
             colorize_instance_id_segmentation=False,
         ),
     )
     renderer = rtx_renderer.IsaacRtxRenderer.__new__(rtx_renderer.IsaacRtxRenderer)
+    renderer._camera_render_data = {}
     renderer.cfg = IsaacRtxRendererCfg()
 
     # Create many products with the same spec: names must still all differ (the
     # sequential simple_shading_* / multi-camera collision case this fix targets).
     num_names = 256
-    names: list[str] = []
+    paths: list[str] = []
     with (
         patch.object(rtx_renderer, "get_settings_manager", return_value=settings),
-        patch.object(rtx_renderer, "get_isaac_sim_version", return_value=version.parse("6.0")),
         patch.object(stage_utils, "get_current_stage", return_value=stage),
+        patch.object(rtx_renderer.Usd, "EditContext", return_value=nullcontext()),
     ):
         for _ in range(num_names):
-            renderer.create_render_data(spec)
-            names.append(create_tiled.call_args.kwargs["name"])
+            paths.append(renderer.create_render_data(spec))
 
     # Every call must mint a distinct name — a reused default was the original bug.
-    assert len(set(names)) == num_names
-    for name in names:
+    assert len(set(paths)) == num_names
+    assert set(paths) == renderer._camera_render_data.keys()
+    for path, request in zip(paths, create_tiled.call_args_list, strict=True):
+        name = request.kwargs["name"]
+        assert path == f"/Render/{name}"
         # Contract: ``rp_`` + uuid4().hex so the token is a valid USD identifier
         # (no hyphens) and cannot collide with path-derived names.
         assert name.startswith("rp_")
@@ -169,33 +166,73 @@ def test_create_render_data_uses_unique_sdf_safe_render_product_name(monkeypatch
         assert Sdf.Path.IsValidPathString(f"/Render/{name}")
 
 
+def test_close_releases_other_products_and_retries_failed_cleanup(monkeypatch):
+    """A failed detach or destroy leaves only that capture registered for another close."""
+    _install_omni_stubs(monkeypatch)
+    from isaaclab_isaacsim.renderers.isaac_rtx_renderer import IsaacRtxRenderData, IsaacRtxRenderer
+
+    renderer = IsaacRtxRenderer.__new__(IsaacRtxRenderer)
+    renderer._camera_render_data = {}
+    products = [MagicMock(path=f"/Render/Camera_{i}") for i in range(3)]
+    annotators = [MagicMock() for _ in products]
+    for product, annotator in zip(products, annotators, strict=True):
+        renderer._camera_render_data[product.path] = IsaacRtxRenderData({"rgba": annotator}, product)
+    failures = [RuntimeError("detach failed"), RuntimeError("destroy failed")]
+    annotators[0].detach.side_effect = [failures[0], None]
+    products[1].destroy.side_effect = [failures[1], None]
+
+    with pytest.raises(ExceptionGroup) as raised:
+        renderer.close()
+    assert raised.value.exceptions == tuple(failures)
+    products[2].destroy.assert_called_once()
+
+    renderer.close()
+    renderer.close()
+    assert [p.destroy.call_count for p in products] == [1, 2, 1]
+    assert [a.detach.call_count for a in annotators] == [2, 1, 1]
+
+
 @pytest.mark.parametrize(
-    ("data_types", "expected_shading_mode", "expected_minimal_render_mode"),
+    ("data_types", "configured_mode", "shading_mode", "expected_mode", "expected_shading_mode"),
     [
-        pytest.param(["simple_shading_constant_diffuse"], 1, True, id="constant_diffuse"),
-        pytest.param(["simple_shading_diffuse_mdl"], 2, True, id="diffuse_mdl"),
-        pytest.param(["simple_shading_full_mdl"], 3, True, id="full_mdl"),
-        pytest.param(
-            ["simple_shading_constant_diffuse", "simple_shading_full_mdl"],
+        (
+            ["simple_shading_constant_diffuse"],
+            RtxRenderMode.REAL_TIME_PATH_TRACING,
+            RtxMinimalShadingMode.FULL_MDL,
+            "Minimal",
             1,
-            True,
-            id="multiple_modes_use_first",
         ),
-        pytest.param(["rgb", "simple_shading_full_mdl"], 3, False, id="rgb_keeps_path_tracing"),
-        pytest.param(["rgba", "simple_shading_full_mdl"], 3, False, id="rgba_keeps_path_tracing"),
-        pytest.param(["rgb_hdr", "simple_shading_full_mdl"], 3, False, id="rgb_hdr_keeps_path_tracing"),
+        (["simple_shading_diffuse_mdl"], RtxRenderMode.MINIMAL, RtxMinimalShadingMode.FULL_MDL, "Minimal", 2),
+        (
+            ["simple_shading_full_mdl"],
+            RtxRenderMode.REAL_TIME_PATH_TRACING,
+            RtxMinimalShadingMode.CONSTANT_DIFFUSE,
+            "Minimal",
+            3,
+        ),
+        (
+            ["rgb", "simple_shading_full_mdl"],
+            RtxRenderMode.REAL_TIME_PATH_TRACING,
+            RtxMinimalShadingMode.DIFFUSE_MDL,
+            "Minimal",
+            3,
+        ),
+        (
+            ["rgba", "simple_shading_constant_diffuse"],
+            RtxRenderMode.REAL_TIME_PATH_TRACING,
+            RtxMinimalShadingMode.FULL_MDL,
+            "Minimal",
+            1,
+        ),
+        (["rgb"], RtxRenderMode.MINIMAL, RtxMinimalShadingMode.CONSTANT_DIFFUSE, "Minimal", 1),
+        (["depth"], RtxRenderMode.MINIMAL, RtxMinimalShadingMode.DIFFUSE_MDL, "Minimal", 2),
+        (["rgb"], RtxRenderMode.REAL_TIME_PATH_TRACING, RtxMinimalShadingMode.FULL_MDL, "RealTimePathTracing", 3),
     ],
 )
 def test_simple_shading_configures_its_render_product(
-    monkeypatch, data_types, expected_shading_mode, expected_minimal_render_mode
+    monkeypatch, data_types, configured_mode, shading_mode, expected_mode, expected_shading_mode
 ):
-    """Simple shading must configure its product without altering requested color output.
-
-    Selecting a shading level alone leaves the product in ``RealTimePathTracing`` and keeps the
-    full path-tracing cost. Products without regular color output are switched to RTX Minimal;
-    mixed color products retain path tracing. The shading level is authored on the render product
-    rather than through process-wide carb settings.
-    """
+    """Simple-shading shortcuts override mode and shading after attachment without global changes."""
     replicator_core_module, syntheticdata_module = _install_omni_stubs(monkeypatch)
     monkeypatch.setattr(syntheticdata_module, "SyntheticData", MagicMock(), raising=False)
 
@@ -249,17 +286,21 @@ def test_simple_shading_configures_its_render_product(
             width=64,
             height=64,
             isp_cfg=None,
+            render_settings={},
             colorize_semantic_segmentation=False,
             colorize_instance_segmentation=False,
             colorize_instance_id_segmentation=False,
         ),
     )
     renderer = rtx_renderer.IsaacRtxRenderer.__new__(rtx_renderer.IsaacRtxRenderer)
+    renderer._camera_render_data = {}
     renderer.cfg = IsaacRtxRendererCfg()
+    spec.cfg.render_settings = {"omni:rtx:quality": ("Int", 0)}
+    IsaacRtxRendererCfg.apply_render_mode(spec.cfg, configured_mode)
+    IsaacRtxRendererCfg.apply_minimal_shading_mode(spec.cfg, shading_mode)
 
     with (
         patch.object(rtx_renderer, "get_settings_manager", return_value=settings),
-        patch.object(rtx_renderer, "get_isaac_sim_version", return_value=version.parse("6.0")),
         patch.object(stage_utils, "get_current_stage", return_value=stage),
         patch.object(rtx_renderer.Usd, "EditContext", return_value=nullcontext()),
     ):
@@ -269,11 +310,9 @@ def test_simple_shading_configures_its_render_product(
         index for index, operation in enumerate(operation_order) if operation == "attach"
     )
     stage.GetSessionLayer.assert_called_once()
-    if expected_minimal_render_mode:
-        assert authored_attributes["omni:rtx:rendermode"].Set.call_args == call("Minimal")
-        assert authored_attributes["omni:rtx:rendermode"].value_type == Sdf.ValueTypeNames.Token
-    else:
-        assert "omni:rtx:rendermode" not in authored_attributes
+    assert authored_attributes["omni:rtx:quality"].Set.call_args == call(0)
+    assert authored_attributes["omni:rtx:rendermode"].Set.call_args == call(expected_mode)
+    assert authored_attributes["omni:rtx:rendermode"].value_type == Sdf.ValueTypeNames.Token
     assert authored_attributes["omni:rtx:minimal:mode"].Set.call_args == call(expected_shading_mode)
     assert authored_attributes["omni:rtx:minimal:mode"].value_type == Sdf.ValueTypeNames.Int
 
@@ -283,7 +322,7 @@ def test_simple_shading_configures_its_render_product(
         gaussian_attribute = authored_attributes["omni:rtx:gaussian:skipTonemapping:enabled"]
         assert gaussian_attribute.value_type == Sdf.ValueTypeNames.Bool
         assert gaussian_attribute.Set.call_args == call(False)
-    elif data_types == ["simple_shading_constant_diffuse"]:
+    else:
         assert "omni:rtx:gaussian:skipTonemapping:enabled" not in authored_attributes
         assert call("/rtx/rtpt/gaussian/skipTonemapping/enabled", False) not in settings.set.call_args_list
 
@@ -329,14 +368,14 @@ def test_depth_only_camera_color_render_setting(monkeypatch, has_gui, expected_d
     stage.GetPrimAtPath.return_value.IsA.return_value = False
     spec = SimpleNamespace(
         camera_prim_paths=["/World/NotACamera"],
-        cfg=SimpleNamespace(data_types=["depth"]),
+        cfg=SimpleNamespace(data_types=["depth"], isp_cfg=None, render_settings={}),
     )
     renderer = rtx_renderer.IsaacRtxRenderer.__new__(rtx_renderer.IsaacRtxRenderer)
+    renderer._camera_render_data = {}
     renderer.cfg = IsaacRtxRendererCfg()
 
     with (
         patch.object(rtx_renderer, "get_settings_manager", return_value=settings),
-        patch.object(rtx_renderer, "get_isaac_sim_version", return_value=version.parse("6.0")),
         patch.object(stage_utils, "get_current_stage", return_value=stage),
         pytest.raises(RuntimeError, match="is not a Camera"),
     ):
@@ -476,8 +515,6 @@ def test_render_treats_empty_annotator_frame_as_not_ready(monkeypatch, data_type
             cfg=SimpleNamespace(width=64, height=64),
         ),
         renderer_info={},
-        ppisp_pipeline=None,
-        _hdr_scratch_wp=None,
     )
     renderer = rtx_renderer.IsaacRtxRenderer.__new__(rtx_renderer.IsaacRtxRenderer)
     renderer.cfg = IsaacRtxRendererCfg()
@@ -486,10 +523,11 @@ def test_render_treats_empty_annotator_frame_as_not_ready(monkeypatch, data_type
         patch.object(rtx_renderer, "ensure_isaac_rtx_render_update") as update,
         patch.object(rtx_renderer.wp, "launch") as launch,
     ):
+        renderer._camera_render_data = {"/Render/Camera": render_data}
         if batched:
-            renderer.render_batch([render_data])
+            renderer.render_batch(["/Render/Camera"])
         else:
-            renderer.render(render_data)
+            renderer.render("/Render/Camera")
 
     update.assert_called_once_with()
     output_buffer.zero_.assert_called_once_with()
@@ -517,14 +555,13 @@ def test_render_keeps_leading_channels_of_padded_annotator_tiles(monkeypatch, da
         output_data={data_type: SimpleNamespace(warp=output_buffer)},
         spec=SimpleNamespace(view_count=view_count, device="cpu", cfg=SimpleNamespace(width=width, height=height)),
         renderer_info={},
-        ppisp_pipeline=None,
-        _hdr_scratch_wp=None,
     )
     renderer = rtx_renderer.IsaacRtxRenderer.__new__(rtx_renderer.IsaacRtxRenderer)
     renderer.cfg = IsaacRtxRendererCfg()
 
     with patch.object(rtx_renderer, "ensure_isaac_rtx_render_update"):
-        renderer.render(render_data)
+        renderer._camera_render_data = {"/Render/Camera": render_data}
+        renderer.render("/Render/Camera")
 
     expected = np.stack(
         [
@@ -570,8 +607,6 @@ def test_render_batch_updates_once_before_extracting_ready_cameras(monkeypatch, 
                     else SimpleNamespace(view_count=1, device="cpu", cfg=SimpleNamespace(width=1, height=1))
                 ),
                 renderer_info={},
-                ppisp_pipeline=None,
-                _hdr_scratch_wp=None,
             )
         )
         if state == "ready":
@@ -579,7 +614,8 @@ def test_render_batch_updates_once_before_extracting_ready_cameras(monkeypatch, 
             expected_outputs.append((output_buffer, frame[np.newaxis]))
 
     with patch.object(rtx_renderer, "ensure_isaac_rtx_render_update", operations.update):
-        renderer.render_batch(render_data_list)
+        renderer._camera_render_data = {f"/Render/Camera_{i}": data for i, data in enumerate(render_data_list)}
+        renderer.render_batch(list(renderer._camera_render_data))
 
     assert operations.mock_calls == expected_calls
     for output_buffer, expected in expected_outputs:
@@ -602,12 +638,14 @@ def test_isaac_rtx_read_output_clears_stale_metadata_and_keeps_seeded_keys(monke
     # Frame 1: the segmentation annotator emits metadata, so its info lands in camera_data.info.
     id_to_labels = {"2": {"class": "cartpole"}}
     render_data = SimpleNamespace(renderer_info={"semantic_segmentation": {"idToLabels": id_to_labels}})
-    renderer.read_output(render_data, camera_data)
+    renderer._camera_render_data = {"/Render/Camera": render_data}
+    renderer.read_output("/Render/Camera", camera_data)
     assert camera_data.info["semantic_segmentation"] == {"idToLabels": id_to_labels}
 
     # Frame 2: the annotator emits no info (``renderer_info`` value is None or the key is gone).
     render_data = SimpleNamespace(renderer_info={"semantic_segmentation": None})
-    renderer.read_output(render_data, camera_data)
+    renderer._camera_render_data = {"/Render/Camera": render_data}
+    renderer.read_output("/Render/Camera", camera_data)
 
     # The stale idToLabels must be cleared, and the seeded keys (rgb, semantic_segmentation) must remain.
     assert camera_data.info == {"rgb": None, "semantic_segmentation": None}

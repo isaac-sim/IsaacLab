@@ -35,6 +35,7 @@ Guidelines for modifications:
 * Matthew Trepte
 * Maximilian Krause
 * Mayank Mittal
+* Mehdi Ataei
 * Mike Yan Michelis
 * Mikhail Yurasov
 * Mustafa Haiderbhai
@@ -89,6 +90,7 @@ Guidelines for modifications:
 * David Yang
 * Daniel Florea
 * Daniela Hasenbring
+* Danyi Chen
 * Dhananjay Shendre
 * Dhyan Thakkar
 * Diego Ferigo
@@ -100,6 +102,7 @@ Guidelines for modifications:
 * Emily Sturman
 * Emmanuel Ferdman
 * Fabian Jenelten
+* Fanxing Li
 * Fatima Anes
 * Felipe Mohr
 * Felix Yu
@@ -138,6 +141,7 @@ Guidelines for modifications:
 * Johnson Sun
 * Juana Du
 * Kai Pei
+* Kaimeng Jiang
 * Kaixi Bao
 * Kourosh Darvish
 * Kousheek Chakraborty
@@ -221,6 +225,7 @@ Guidelines for modifications:
 * Stefan Van de Mosselaer
 * Stephan Pleines
 * Sujal
+* Sylvester Kaczmarek
 * Tiffany Chen
 * Trushant Adeshara
 * Tsz Ki GAO

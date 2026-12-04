@@ -38,7 +38,9 @@ Choosing a renderer backend
       ``renderer=newton_warp``
 
       On RTX GPUs, ``renderer=newton_optix`` traces the same scenes in hardware with OptiX. Install it
-      with ``uv sync --inexact --extra optix``. It does not support particles or deformable surfaces.
+      with ``uv sync --inexact --extra optix``. It requires Python 3.12 on Linux x86-64 or Windows x64;
+      ARM64 systems, including NVIDIA DGX Spark, are not supported. It does not support particles or
+      deformable surfaces.
 
    .. grid-item-card:: OVRTX :bdg-success:`Recommended`
 
@@ -99,8 +101,13 @@ use case.
 .. dropdown:: Newton OptiX renderer
 
    - **Runtime and physics:** The Newton renderer ray traced in hardware with OptiX on RTX GPUs.
-     Install it with ``uv sync --inexact --extra optix`` (Linux x86-64 and Windows x64) and select it
-     with ``renderer=newton_optix``. Pairs with the same physics backends as Newton Warp.
+     Install it with ``uv sync --inexact --extra optix`` (Linux x86-64, Linux ARM64, and Windows x64)
+     and select it with ``renderer=newton_optix``. Both Isaac Lab container images include it on
+     x86-64 and ARM64. Pairs with the same physics backends as Newton Warp. OptiX 9.1 needs
+     an NVIDIA driver of the 590 series or newer: with an older driver, importing it fails with
+     ``ImportError: Unsupported ABI version``.
+   - **Platform limitations:** Requires Python 3.12 and a compatible NVIDIA driver, including on
+     NVIDIA DGX Spark. Use ``renderer=newton_warp`` on systems that cannot meet the driver requirement.
    - **Output coverage:** Same outputs and settings as Newton Warp. It does not render particles,
      deformable surfaces, or Gaussian splats, and it ignores ``use_cuda_graph``.
    - **Configuration:** :class:`~isaaclab_newton.renderers.NewtonOptixRendererCfg`
@@ -172,8 +179,28 @@ Minimal mode, which disables indirect lighting and offers three levels of materi
 - **Diffuse MDL** is Isaac Lab's stable name for textured diffuse shading.
 - **Full MDL** is Isaac Lab's stable name for diffuse, glossy, and emissive material evaluation.
 
-Requesting a ``simple_shading_*`` output switches that camera to RTX Minimal, so request regular color
-from a separate camera. RTX Minimal uses the first distant light in the scene and hard shadows. See
+Use the ``apply_render_mode`` and ``apply_minimal_shading_mode`` static methods on
+``OVRTXRendererCfg`` or ``IsaacRtxRendererCfg`` to set per-camera render-product attributes.
+Import the renderer config and enums from the corresponding backend's ``renderers`` package.
+Shading levels are ``CONSTANT_DIFFUSE``, ``DIFFUSE_MDL``, and
+``FULL_MDL`` (default). These helpers update ``camera_cfg.render_settings``; cameras can retain
+one shared renderer while using different execution and shading modes.
+Ordinary outputs respect these settings. In Minimal mode, ``rgb`` returns the image produced by
+the configured shading mode (``FULL_MDL`` by default).
+
+The ``simple_shading_*`` output names are shortcuts: they override the configured render mode
+with Minimal and select their matching shading mode, even when path tracing was configured.
+Different simple-shading modes cannot share one camera. OVRTX reads these outputs from Minimal's
+LdrColor buffer; Isaac RTX uses its separate SimpleShadingSD AOV. A camera requesting RGB alongside
+a simple-shading output uses Minimal for both. Other cameras and the Kit viewport retain their
+own settings. Without a shortcut, the default execution mode is real-time path tracing.
+
+OVRTX's ``enable_shadows`` controls Minimal hard shadows (default False); path tracing always
+casts shadows. Isaac RTX retains Kit's Minimal shadow settings. HDR outputs and ISP require path
+tracing and cannot be combined with a simple-shading shortcut. See
+:doc:`../how-to/configure_rendering` for configuration examples and shortcut precedence.
+
+RTX Minimal uses the first distant light in the scene. See
 the :ovrtx-docs:`OVRTX Minimal mode <sensors/cameras/render_modes/minimal.rst>` and
 `RTX Minimal renderer <https://docs.omniverse.nvidia.com/materials-and-rendering/latest/rtx-renderer_minimal.html>`_
 documentation for the renderer-level settings and limitations.
@@ -315,8 +342,8 @@ motion vectors, while Newton Warp does not. The :ref:`renderer visual comparison
 .. note::
 
    Visualization markers are debug overlays provided by visualizers, not camera outputs. Their
-   support is independent of the camera renderer: the Kit, Newton GL, Rerun, and Viser visualizers
-   support markers, while the experimental Newton RTX visualizer does not. See
+   support is independent of the camera renderer: the Kit, Newton, Rerun, and Viser visualizers
+   support markers, in both OpenGL and RTX rendering for Newton. See
    :doc:`/source/concepts/visualization` for the visualizer support matrix.
 
 .. note::
@@ -484,20 +511,19 @@ For RTX renderer settings, see
 Batching camera renders
 -----------------------
 
-:meth:`~isaaclab.renderers.BaseRenderer.render_batch` accepts a sequence of render-data objects
-owned by the same renderer. Prepare the camera poses, intrinsics, and shared scene state before
+:meth:`~isaaclab.renderers.BaseRenderer.render_batch` accepts a sequence of capture paths
+registered with the same renderer. Prepare the camera poses, intrinsics, and shared scene state before
 rendering, then read each camera's output. An empty sequence performs no rendering.
 
 .. code-block:: python
 
-   renderer.render_batch([first_render_data, second_render_data])
-   renderer.read_output(first_render_data, first_camera_data)
-   renderer.read_output(second_render_data, second_camera_data)
+   renderer.render_batch([first_path, second_path])
+   renderer.read_output(first_path, first_camera_data)
+   renderer.read_output(second_path, second_camera_data)
 
-:meth:`~isaaclab.renderers.BaseRenderer.render` continues to accept a single render-data object.
-The default ``render_batch()`` implementation calls ``render()`` for each entry, so existing
-custom renderers and single-camera callers need no changes. OVRTX steps all registered render
-products together but publishes only the requested cameras' observations.
+:meth:`~isaaclab.renderers.BaseRenderer.render` accepts a single capture path.
+The default ``render_batch()`` implementation calls ``render()`` for each entry. OVRTX steps all
+registered render products together and publishes the requested cameras' observations.
 
 With eager sensor updates (``scene.cfg.lazy_sensor_update=False``), ``scene.update()`` advances
 sensor clocks in scene order and collects batch-capable sensors. After the loop, the camera
@@ -532,9 +558,28 @@ Core concepts
      sim_ctx = sim_utils.SimulationContext.instance()
      renderer: BaseRenderer = sim_ctx.get_or_create_backend(OVRTXRendererCfg())
 
-- **Opaque render data**: The render data object returned by :meth:`~isaaclab.renderers.BaseRenderer.create_render_data` is passed to
-  subsequent renderer methods. It should be completely opaque to the caller: inspecting or modifying it
-  via get/set attributes is an anti-pattern and breaks the API contract.
+- :meth:`~isaaclab.renderers.BaseRenderer.create_render_data` returns an absolute data path for the
+  camera capture. Pass that path to subsequent calls on the same renderer, including cleanup.
+  The path stays valid when a backend changes its native tile layout.
+
+Migrating custom camera renderers
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Return a unique absolute data path string from ``create_render_data(spec)`` for each live
+registration, even when two captures share a camera. Accept that path for capture, readout,
+reset and cleanup. Each renderer decides how to resolve the path to its resources. The path
+stays valid until cleanup, including when the native tile layout changes.
+
+Callers that already pass the registration result back unchanged can continue doing so. During
+the transition, Camera forwards a custom renderer's legacy object unchanged and emits a
+``FutureWarning``. Built-in renderers also accept their registered legacy objects with a warning,
+including in ``OVRTXRenderer.drain_pending_renders``. Replace ``cleanup(None)`` with a guard
+that calls ``cleanup(path)`` only after successful registration. Migrate before support for
+legacy handles and ``cleanup(None)`` is removed in a subsequent major release.
+
+Newton, OVRTX and OVXR generate renderer-local capture identifiers. Isaac RTX uses the USD
+path of its Kit ``RenderProduct``. For an XR feed backed by Replicator, return that product path.
+The feed can still attach through a legacy handle's ``render_product.path`` during this transition.
 
 .. note::
 

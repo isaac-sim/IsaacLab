@@ -43,9 +43,6 @@ class KaminoPADMMCfg:
     dual_tolerance: float = 1e-4
     """Dual residual convergence tolerance."""
 
-    compl_tolerance: float = 1e-4
-    """Complementarity residual convergence tolerance."""
-
     restart_tolerance: float = 0.999
     """Combined primal-dual residual tolerance for acceleration restarts."""
 

@@ -92,13 +92,17 @@ rolling friction. Choose the smallest model that represents the contact physics 
 the importer and contact path preserve it.
 
 Tune material friction against measured tangential slip only after the contact model is valid.
-``MujocoCollisionCfg`` also exposes expert per-collider overrides such as ``priority``, ``solmix``,
+``MujocoCollisionCfg`` also exposes expert per-collider overrides such as ``priority``,
 ``solref``, and ``solimp``; use them only with a measured contact-model need. Use
 :attr:`~isaaclab_newton.sim.schemas.NewtonCollisionCfg.contact_margin`,
 :attr:`~isaaclab_newton.sim.schemas.NewtonCollisionCfg.contact_gap`, and
 :attr:`~isaaclab_newton.sim.schemas.NewtonMeshCollisionCfg.max_hull_vertices` instead of raw
 importer attributes. Follow :ref:`mjwarp-solver-tuning` for the current global solver and contact
 tuning sequence.
+
+MuJoCo 4.1 removed per-collider ``solmix``, so ``MujocoCollisionCfg`` no longer exposes it.
+Equal-priority colliders use equal weights; use ``priority`` when one collider's contact
+parameters should take precedence.
 
 .. _newton-velocity-limits:
 

@@ -14,9 +14,10 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import warp as wp
-from newton import Axis, ModelBuilder, ModelFlags, State
+from newton import Axis, Contacts, ModelBuilder, ModelFlags, State
 from newton.selection import ArticulationView
 from newton.sensors import SensorContact, SensorIMU
+from newton.solvers import SolverBase
 
 from pxr import UsdGeom
 
@@ -171,7 +172,7 @@ class NewtonManager(PhysicsManager):
 
     def video_capture_backend(self) -> str:
         """Newton GL headless perspective video capture."""
-        return "newton_gl"
+        return "newton"
 
     def _mark_transforms_changed(self) -> None:
         """Publish authored rigid-body changes and invalidate cable geometry."""
@@ -189,15 +190,30 @@ class NewtonManager(PhysicsManager):
         if self.backend.device.is_capturing:
             self.backend.transforms_may_change_on_graph_replay = True
 
+    def supports_step_capture(self) -> bool:
+        """Whether the step can be captured: :attr:`~isaaclab_newton.physics.NewtonCfg.use_cuda_graph` is on and
+        the solver supports capture."""
+        return self.backend is not None and self.backend.capture is not None
+
+    def capture(self, fn: Callable[[], None]) -> Any:
+        """Record ``fn`` as the physics step is captured: relaxed, on a stream of its own, while Kit renders."""
+        if not self.supports_step_capture():
+            return super().capture(fn)
+        return self.backend.capture(fn)
+
     def step(self) -> None:
         """Advance physics by one environment step, or one physics step when the environment runs decimation."""
         sim = self._sim
         if sim is None or not sim.is_playing():
             return
+        self.backend.step()
+        self.after_replay(1)
+
+    def after_replay(self, num_steps: int) -> None:
+        """Advance the simulation time by the steps, and publish that the bodies moved."""
         backend = self.backend
         physics_steps = backend.decimation if backend.handles_decimation() else 1
-        backend.step()
-        self._sim_time += backend.dt * physics_steps
+        self._sim_time += backend.dt * physics_steps * num_steps
         self._mark_transforms_changed()
 
     def close(self) -> None:
@@ -233,18 +249,19 @@ class NewtonManager(PhysicsManager):
         """Clear all Newton-specific state (callbacks cleared by super().close())."""
         self._close_backend(dispatch_stop=False)
         self._decimation = 1
+        self._requested_solver_observables: dict[object, set[str]] = {}
         self._handled_actions: tuple[ActionManager, InteractiveScene] | None = None
         # Site requests and replication outputs survive hard resets.
-        # (body_pattern, per_world, xform floats) -> (label, transform)
-        self._site_requests: dict[tuple[str | None, bool, tuple[float, ...]], tuple[str, wp.transform]] = {}
+        # (body_pattern, xform floats) -> (label, transform)
+        self._site_requests: dict[tuple[str | None, tuple[float, ...]], tuple[str, wp.transform]] = {}
         self._site_index_map: dict[str, SiteEntry] = {}
         self._clone: NewtonCloneRecord | None = None
         self.views.clear()
 
-    def register_site(self, body_pattern: str | None, xform: wp.transform, *, per_world: bool = False) -> str:
+    def register_site(self, body_pattern: str | None, xform: wp.transform) -> str:
         """Request a site for injection into prototypes before replication.
 
-        Sensors call this during ``__init__``. Identical ``(body_pattern, per_world, transform)`` requests share a site,
+        Sensors call this during ``__init__``. Identical ``(body_pattern, transform)`` requests share a site,
         and requests persist until :meth:`close`, so sites survive hard resets without being requested again.
         The pattern matches prototype-local body labels (e.g. ``"Robot/finger.*"``) during replication, and wildcard
         patterns create one site per matched body.
@@ -252,22 +269,19 @@ class NewtonManager(PhysicsManager):
         Args:
             body_pattern: Regex matched against body labels, or ``None`` for a global site.
             xform: Site transform relative to the body.
-            per_world: Create one bodyless site in each cloned world's frame. Requires ``body_pattern=None``.
 
         Returns:
             The assigned site label.
         """
-        if per_world and body_pattern is not None:
-            raise ValueError("per_world site registration requires body_pattern=None.")
         requests = self._site_requests
-        key = (body_pattern, per_world, tuple(xform))
+        key = (body_pattern, tuple(xform))
         if key not in requests:
             requests[key] = (f"ft_{len(requests)}", xform)
         return requests[key][0]
 
     def inject_sites(
         self, main_builder: ModelBuilder, source_builders: dict[str, ModelBuilder]
-    ) -> tuple[dict[str, int], dict[int, dict[str, list[int]]], dict[str, wp.transform]]:
+    ) -> tuple[dict[str, int], dict[int, dict[str, list[int]]]]:
         """Add unresolved sites to source builders, or to the main builder for global and shared-asset sites.
 
         Args:
@@ -275,17 +289,13 @@ class NewtonManager(PhysicsManager):
             source_builders: Source builders by source path.
 
         Returns:
-            ``(global_site_indices, source_site_indices, env_root_sites)``: global site shape indices by label,
-            builder-local site indices by ``id(builder)`` and label, and world-root site transforms by label.
+            ``(global_site_indices, source_site_indices)``: global site shape indices by label and
+            builder-local site indices by ``id(builder)`` and label.
         """
         global_sites: dict[str, int] = {}
         source_sites: dict[int, dict[str, list[int]]] = {}
-        root_sites: dict[str, wp.transform] = {}
-        for (body_pattern, per_world, _), (label, xform) in self._site_requests.items():
+        for (body_pattern, _), (label, xform) in self._site_requests.items():
             if label in self._site_index_map:
-                continue
-            if per_world:
-                root_sites[label] = xform
                 continue
             if body_pattern is None:
                 global_sites[label] = main_builder.add_site(body=-1, xform=xform, label=label)
@@ -305,7 +315,7 @@ class NewtonManager(PhysicsManager):
                 source_sites.setdefault(id(builder), {})[label] = sites
             if not matched_any:
                 raise ValueError(f"Site '{label}' with body_pattern '{body_pattern}' matched no builder bodies.")
-        return global_sites, source_sites, root_sites
+        return global_sites, source_sites
 
     def record_clone(self, record: NewtonCloneRecord, site_index_map: dict[str, SiteEntry]) -> None:
         """Record native replication outputs for model finalization and consumers.
@@ -331,21 +341,9 @@ class NewtonManager(PhysicsManager):
         clone = self._clone
         return {} if clone is None else clone.source_builders
 
-    def request_extended_state_attribute(self, attr: str) -> None:
-        """Request an extended state attribute (e.g. ``"body_qdd"``) from the builder before finalization.
-
-        Args:
-            attr: State attribute name (must be in ``State.EXTENDED_ATTRIBUTES``).
-        """
-        self.builder.request_state_attributes(attr)
-
-    def request_extended_contact_attribute(self, attr: str) -> None:
-        """Request an extended contact attribute (e.g. ``"force"``) from the builder before finalization.
-
-        Args:
-            attr: Contact attribute name.
-        """
-        self.builder.request_contact_attributes(attr)
+    def get_non_finite_worlds(self) -> wp.array:
+        """Return faulted worlds; see :meth:`NewtonBackend.get_non_finite_worlds`."""
+        return self.backend.get_non_finite_worlds()
 
     def add_model_change(self, change: ModelFlags) -> None:
         """Register a model change to notify the solver at the next step.
@@ -455,12 +453,10 @@ class NewtonManager(PhysicsManager):
         self.dispatch_event(PhysicsEvent.MODEL_INIT)
 
         # The builder survives hard resets, so sites already added to it are skipped.
-        global_sites, body_sites, root_sites = self.inject_sites(builder, {})
+        global_sites, body_sites = self.inject_sites(builder, {})
         site_map = self._site_index_map
         site_map.update((label, (index, None)) for label, index in global_sites.items())
         site_map.update((label, (None, [indices])) for label, indices in body_sites.get(id(builder), {}).items())
-        for label, xform in root_sites.items():
-            site_map[label] = (None, [[builder.add_site(body=-1, xform=xform, label=label)]])
 
         device = self._device
         logger.info(f"Finalizing model on device: {device}")
@@ -514,6 +510,7 @@ class NewtonManager(PhysicsManager):
             backend.init_solver(
                 None if plan is None else plan.env_template,
                 relaxed_capture=self._relaxed_capture,
+                observable_kinds=set().union(*self._requested_solver_observables.values()),
                 initial_body_variants=() if self._clone is None else self._clone.initial_body_variants,
             )
         if self._handled_actions is not None:
@@ -549,6 +546,39 @@ class NewtonManager(PhysicsManager):
             view = ArticulationView(model, prim_paths, verbose=False)
         return VisualShapeColorWriter(model, view, body_names)
 
+    def request_solver_observables(self, *kinds: str, owner: object) -> None:
+        """Request an owner's solver outputs before initialization; requests survive hard resets.
+
+        Release the request with :meth:`release_solver_observables` when its consumer closes.
+        """
+        if self.backend is not None and self.backend.solver is not None:
+            raise RuntimeError("Request solver observables before the first simulation reset.")
+        self._requested_solver_observables[owner] = set(kinds)
+
+    def release_solver_observables(self, owner: object) -> None:
+        """Remove an owner's requests and invalidate the step graph if the active outputs change.
+
+        Retained outputs keep their allocated arrays.
+        """
+        if self._requested_solver_observables.pop(owner, None) is None:
+            return
+        backend = self.backend
+        if backend is None or backend.solver_observables is None:
+            return
+        kinds = set().union(*self._requested_solver_observables.values())
+        if kinds == backend.solver_observables.kinds:
+            return
+        backend.solver_observables = backend.solver_observables.select(kinds) if kinds else None
+        if backend.contact_observables is not None:
+            backend.contact_observables = backend.contact_observables.select(
+                kinds | SensorContact.solver_observable_kinds
+            )
+        backend.invalidate_graph()
+
+    def get_solver_observables(self) -> SolverBase.Observables | None:
+        """Return the outputs populated by each solver substep, or ``None`` when unrequested."""
+        return self.backend.solver_observables if self.backend is not None else None
+
     def get_scene_data_provider(self) -> SceneDataProvider:
         """Return the active scene data provider."""
         return SimulationContext.instance().get_scene_data_provider()
@@ -560,6 +590,11 @@ class NewtonManager(PhysicsManager):
     def register_solver_init_callback(self, callback: Callable[[], None]) -> None:
         """Append a one-shot hook invoked once the solver exists, before the initial FK and any graph capture."""
         self.backend.solver_init_callbacks.append(callback)
+
+    def unregister_solver_init_callback(self, callback: Callable[[], None]) -> None:
+        """Remove a pending one-shot solver initialization hook, if still registered."""
+        if self.backend is not None and callback in self.backend.solver_init_callbacks:
+            self.backend.solver_init_callbacks.remove(callback)
 
     def register_pre_actuator_callback(self, callback: Callable[[], None]) -> None:
         """Append a hook invoked before the Newton actuators of every physics step.
@@ -594,6 +629,36 @@ class NewtonManager(PhysicsManager):
         if callback not in self.backend.state_force_callbacks:
             self.backend.state_force_callbacks.append(callback)
             self.backend.invalidate_graph()
+
+    def unregister_state_force_callback(self, callback: Callable[[State], None]) -> None:
+        """Remove a force callback and invalidate Newton's cached step graphs."""
+        backend = self.backend
+        if backend is not None and callback in backend.state_force_callbacks:
+            backend.state_force_callbacks.remove(callback)
+            backend.invalidate_graph()
+
+    def register_post_solver_substep_callback(
+        self, callback: Callable[[Contacts | None, SolverBase.Observables | None, State, float], None]
+    ) -> None:
+        """Register a graph-safe hook after each solve, before state swapping and force clearing.
+
+        Hard resets discard these hooks; register them again when the new model is ready.
+
+        Args:
+            callback: Function receiving contacts, observables, output state and substep duration [s].
+        """
+        if callback not in self.backend.post_solver_substep_callbacks:
+            self.backend.post_solver_substep_callbacks.append(callback)
+            self.backend.invalidate_graph()
+
+    def unregister_post_solver_substep_callback(
+        self, callback: Callable[[Contacts | None, SolverBase.Observables | None, State, float], None]
+    ) -> None:
+        """Remove a post-solve callback and invalidate Newton's cached step graphs."""
+        backend = self.backend
+        if backend is not None and callback in backend.post_solver_substep_callbacks:
+            backend.post_solver_substep_callbacks.remove(callback)
+            backend.invalidate_graph()
 
     def register_post_step_callback(self, callback: Callable[[], None]) -> None:
         """Append a hook invoked once per :meth:`step`, after the last solver substep and before sensors update.

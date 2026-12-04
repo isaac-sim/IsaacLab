@@ -195,6 +195,16 @@ class NewtonCollisionPipelineCfg:
     Defaults to ``True`` (same as Newton's default).
     """
 
+    include_static_kinematic_pairs: bool = True
+    """Whether to generate contacts for static-kinematic and kinematic-kinematic shape pairs.
+
+    Set to ``False`` to skip collision detection between immovable (static and kinematic) bodies,
+    which avoids generating contacts that dynamic solvers discard. Static-static pairs are always
+    filtered by Newton.
+
+    Defaults to ``True`` (same as Newton's default).
+    """
+
     rigid_contact_max: int | None = None
     """Maximum number of rigid contacts to allocate.
 
@@ -223,13 +233,13 @@ class NewtonCollisionPipelineCfg:
     soft_contact_max: int | None = None
     """Maximum number of soft contacts to allocate.
 
-    If None, computed as ``shape_count * particle_count``.
+    If None, estimated from eligible particle-shape pairs and full-surface contact buffers.
 
     Defaults to ``None`` (auto-compute, same as Newton's default).
     """
 
-    soft_contact_margin: float = 0.01
-    """Margin [m] for soft contact generation.
+    soft_contact_gap: float = 0.01
+    """Detection-only distance [m] added to the particle radius for particle-shape contact queries.
 
     Defaults to ``0.01`` (same as Newton's default).
     """
@@ -239,8 +249,8 @@ class NewtonCollisionPipelineCfg:
 
     When ``True``, Newton adds edge and triangle-interior soft contacts (in addition to the
     per-vertex particle contacts) so rigid features that pass between soft vertices are caught.
-    Analytic shapes (boxes, capsules, spheres) are full-surface-capable without an SDF; any
-    participating mesh/convex collider must carry a volume SDF.
+    Analytic shapes (boxes, capsules, spheres) and mesh/convex colliders support these contacts
+    without a volume SDF. Mesh colliders must have particle collisions enabled.
 
     Defaults to ``False`` (same as Newton's default).
     """
