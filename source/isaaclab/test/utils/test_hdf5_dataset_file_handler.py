@@ -3,6 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -70,8 +71,14 @@ def test_child_process_does_not_keep_closed_file_locked(tmp_path):
     try:
         for open_file in (dataset_file_handler.create, lambda path: dataset_file_handler.open(path, mode="r+")):
             open_file(dataset_file_path)
+            read_end, write_end = os.pipe()
             # close_fds=False passes on every inheritable descriptor, as native process launchers do
             children.append(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], close_fds=False))
+            # Popen returns before the child's exec has closed its close-on-exec descriptors, which can briefly hold
+            # the lock; that same step closes the child's copy of the pipe's write end, so end of file marks it done
+            os.close(write_end)
+            os.read(read_end, 1)
+            os.close(read_end)
             dataset_file_handler.close()
             # reopening for writing needs the exclusive lock the child would still hold
             with h5py.File(dataset_file_path, "r+"):

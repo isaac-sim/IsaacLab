@@ -264,9 +264,7 @@ class CircularBuffer:
         if self._buffer is None:
             raise RuntimeError("The buffer is empty. Please append data before retrieving.")
 
-        # Clamp to [0, ..] so batches with _num_pushes == 0 return the zeroed slot.
-        valid_keys = torch.clamp(torch.minimum(key, self._num_pushes - 1), min=0, max=self._max_len_int - 1)
-        # The buffer is stored oldest->newest along dimension 0, so the most
-        # recent item lives at the last index.
-        index_in_buffer = (self._max_len_int - 1 - valid_keys).to(dtype=torch.long)
+        # The buffer is stored oldest->newest along dimension 0. The first append after a reset fills every slot,
+        # so keys past a batch's history already land on its oldest frame (or on zeros before that append).
+        index_in_buffer = (self._max_len_int - 1) - key.long().clamp(0, self._max_len_int - 1)
         return self._buffer[index_in_buffer, self._ALL_INDICES]
