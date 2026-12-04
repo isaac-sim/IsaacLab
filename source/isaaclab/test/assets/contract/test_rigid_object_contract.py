@@ -25,6 +25,7 @@ import warp as wp
 from isaaclab.assets import BaseRigidObjectCollectionData, BaseRigidObjectData
 from isaaclab.utils.warp import ProxyArray
 
+from .backends import backends
 from .rigid_object_factory import get_rigid_object, get_rigid_object_collection
 
 # The ovphysx cases carry pytest.mark.ov from backends(); CI selects test files by that text.
@@ -234,6 +235,7 @@ def test_writes_invalidate_dependent_caches(monkeypatch, backend, asset, trigger
         assert buffer.timestamp < data._sim_timestamp, name
 
 
+@pytest.mark.parametrize("backend", backends("physx"))
 @pytest.mark.parametrize("asset", _ASSETS)
 def test_prim_deletion_clears_callbacks_only_for_owned_prims(monkeypatch, backend, asset):
     obj, _, _, _ = _create(asset, backend, monkeypatch)
