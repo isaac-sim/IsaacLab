@@ -351,9 +351,9 @@ class RenderContext:
         if render_time is None:
             return 0.0
         dt = self.time - render_time
-        # Adding the previous interval can land one float either side of the target time.
-        # Do not submit that rounding residual as another timed step.
-        return 0.0 if abs(dt) <= math.ulp(self.time) else dt
+        # Adding the previous interval can land one float either side of the target time, and a direct capture
+        # can advance the engine past it. Submit neither the rounding residual nor a negative interval.
+        return 0.0 if dt <= math.ulp(self.time) else dt
 
     def render_into_camera(
         self,

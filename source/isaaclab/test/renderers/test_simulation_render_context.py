@@ -243,6 +243,13 @@ def test_render_context_passes_elapsed_time_per_shared_engine(physics_dt, steps,
     assert independent.intervals == pytest.approx(intervals, rel=1e-12, abs=1e-20)
 
 
+def test_render_context_passes_zero_while_the_engine_is_ahead():
+    """A direct capture can advance an engine past the published time; the next capture must not step backwards."""
+    context = RenderContext([], lambda: 0.025)
+    context.update_scene_state(2)
+    assert context.get_render_dt(SimpleNamespace(render_time=0.075)) == 0.0
+
+
 @pytest.mark.parametrize("profile", [False, True])
 def test_render_into_camera_call_order_and_profile_output(sim, capsys, profile):
     """Profiling preserves call order and collects timings without printing."""

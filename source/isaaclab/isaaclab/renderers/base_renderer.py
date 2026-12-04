@@ -63,6 +63,16 @@ class BaseRenderer(ABC):
         """
         return None
 
+    @property
+    def render_time(self) -> float | None:
+        """Simulated time [s] reached by accepted submissions, or ``None`` for a renderer without a clock.
+
+        Temporal renderers expose the same value for every renderer sharing an engine. Advance it by
+        the supplied ``dt`` only after submission is accepted, before waiting for or reading results.
+        Initialize it to the render context's time when the engine is created.
+        """
+        return None
+
     @abstractmethod
     def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
         """Per-output layout (channels + dtype) this renderer can produce.
@@ -144,16 +154,6 @@ class BaseRenderer(ABC):
         per-frame geometry buffers into the renderer's scene representation.
         """
         pass
-
-    @property
-    def render_time(self) -> float | None:
-        """Simulated time [s] reached by accepted submissions, or ``None`` for a renderer without a clock.
-
-        Temporal renderers expose the same value for every renderer sharing an engine. Advance it by
-        the supplied ``dt`` only after submission is accepted, before waiting for or reading results.
-        Initialize it to the render context's time when the engine is created.
-        """
-        return None
 
     @abstractmethod
     def update_camera(
