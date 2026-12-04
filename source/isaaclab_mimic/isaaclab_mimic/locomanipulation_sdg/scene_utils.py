@@ -66,7 +66,6 @@ class HasPose(HasPose2d):
     def get_pose_2d(self):
         """Get the 2D pose of the entity."""
         pose = self.get_pose()
-        # Use the euler yaw, not the z component of the rotation vector, which is wrong when roll or pitch is nonzero.
         yaw = yaw_from_quat(pose[..., 3:]).unsqueeze(-1)
         xy = pose[..., :2]
 
