@@ -13,3 +13,5 @@
   and accepting trailing text.
 * Fixed :func:`~isaaclab.utils.string.find_root_prim_path_from_regex` missing regex metacharacters such as
   ``.``, ``+`` and ``\d``.
+* Fixed config construction failing on frozen dataclass members that hold callable strings. They are now rebuilt
+  with the wrapped value instead of assigned in place.
