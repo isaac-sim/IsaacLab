@@ -415,6 +415,27 @@
             : new URL(`../../_static/${imagePath}`, window.location.href).href;
     };
 
+    // Task dropdown entries, grouped like the category filter. The searchable picker shows the RL libraries and
+    // physics backends as a second line and the preview image, if the task has one, as a thumbnail.
+    const taskOptions = (scopedTasks) => [...taskCategory.options]
+        .filter((categoryOption) => categoryOption.value !== "all")
+        .map((categoryOption) => {
+            const group = document.createElement("optgroup");
+            group.label = categoryOption.text;
+            group.append(...scopedTasks
+                .filter((task) => categoryFor(task.task) === categoryOption.value)
+                .map((task) => {
+                    const option = new Option(task.task, task.task);
+                    option.dataset.description = [task.rl.join(", ") || "No RL", task.physics.join(", ")]
+                        .filter(Boolean)
+                        .join(" · ");
+                    option.dataset.image = previewImageUrl(task) || "";
+                    return option;
+                }));
+            return group;
+        })
+        .filter((group) => group.children.length > 0);
+
     // Preview clips live next to the remote task images, one folder per category, and share the image's file name.
     // Tasks without an uploaded clip fall back to the image.
     const previewClipNames = {
@@ -775,7 +796,7 @@
     };
 
     const initializeTasks = () => {
-        fields.task.replaceChildren(...tasksForScope().map((task) => new Option(task.task, task.task)));
+        fields.task.replaceChildren(...taskOptions(tasksForScope()));
         fields.task.value = state.task;
         renderTasks();
         updateSelection();
@@ -1107,7 +1128,7 @@
             if (!scopedTasks.some((task) => task.task === state.task)) {
                 state.task = scopedTasks[0].task;
             }
-            fields.task.replaceChildren(...scopedTasks.map((task) => new Option(task.task, task.task)));
+            fields.task.replaceChildren(...taskOptions(scopedTasks));
             updateModeControls();
             renderTasks();
             updateSelection();
