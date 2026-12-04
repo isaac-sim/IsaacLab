@@ -60,6 +60,12 @@ class TeleopInput(ActionInput):
             raise RuntimeError("Cannot activate a closed teleop input.")
         if self._source is not None:
             raise RuntimeError("The teleop input already has an active source.")
+        for consumer in (self, *followers):
+            if consumer.cfg.action_adapter is None and source.action_dim not in (None, consumer.action_dim):
+                raise ValueError(
+                    f"The source produces {source.action_dim} actions but an action term without an"
+                    f" action_adapter accepts {consumer.action_dim}."
+                )
         self._source = source
         self._sample = None
         self._followers = tuple(followers)

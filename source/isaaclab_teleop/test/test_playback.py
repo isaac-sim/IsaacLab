@@ -19,12 +19,13 @@ from isaaclab_teleop.ovxr_cfg import OvLibrariesXrCameraFeedCfg, OvLibrariesXrCf
 from isaaclab_teleop.ovxr_renderer import OvxrRendererCfg
 from isaaclab_teleop.play_source_cfg import CaptureTeleopSourceCfg
 from isaaclab_teleop.playback import (
-    activate_capture,
+    activate_inputs,
     configured_teleop_inputs,
     prepare_playback_config,
     validate_playback,
 )
 from isaaclab_teleop.source import TeleopSample, TeleopSource
+from isaaclab_teleop.source_cfg import TeleopSourceCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 from isaaclab.envs import ManagerBasedRLEnvCfg
@@ -41,6 +42,7 @@ from isaaclab.renderers import RendererCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationContext
+from isaaclab.utils import configclass
 from isaaclab.visualizers import ImageViewCfg, SceneCameraCfg, VisualizerCfg
 
 pytestmark = [pytest.mark.unit, pytest.mark.kitless, pytest.mark.ov]
@@ -97,6 +99,35 @@ class _Source(TeleopSource):
             raise RuntimeError("input still in flight")
         self.closed = True
         self.env.events.append("source_close")
+
+
+class _Agent(TeleopSource):
+    """A source other than Capture, which playback constructs without presentation arguments."""
+
+    def __init__(self, cfg, env, *, env_ids):
+        self.env = env
+
+    def start(self):
+        self.env.events.append("agent_start")
+
+    def advance(self):
+        self.env.events.append("agent_input")
+        return TeleopSample(torch.full((1, self.action_dim or 1), 0.25))
+
+    def reset(self, env_ids=None):
+        pass
+
+    def close(self):
+        self.env.events.append("agent_close")
+
+
+class _WideAgent(_Agent):
+    action_dim = 3
+
+
+@configclass
+class _AgentCfg(TeleopSourceCfg):
+    class_type: type = _Agent
 
 
 class _Env(gym.Env):
@@ -180,20 +211,70 @@ def xr_runtime(monkeypatch):
     ("violation", "message"),
     [
         ("different_row", "same environment row"),
-        ("second_source", "exactly one.*owning input"),
+        ("second_capture_source", "exactly one.*owning input"),
+        ("ambiguous_source", "must set source_term"),
+        ("unknown_source_term", "declares no source"),
     ],
 )
-def test_shared_input_rejects_multiple_sources_or_rows_before_resource_start(violation, message, monkeypatch):
-    """A Capture session must have one source and one environment row across its controllers."""
+def test_shared_input_rejects_ambiguous_sources_or_rows_before_resource_start(violation, message, monkeypatch):
+    """Each input resolves to one source on its own row, and a process hosts one Capture session."""
     cfg = _config(num_envs=2)
     cfg.actions.gripper = ActionTermCfg(class_type=_Controller, asset_name="robot", input=TeleopInputCfg())
     if violation == "different_row":
         cfg.actions.gripper.input.env_ids = [1]
-    else:
+    elif violation == "second_capture_source":
         cfg.actions.gripper.input.source = cfg.actions.robot.input.source.copy()
+    elif violation == "ambiguous_source":
+        cfg.actions.other = ActionTermCfg(
+            class_type=_Controller, asset_name="other_robot", input=TeleopInputCfg(source=_AgentCfg())
+        )
+    else:
+        cfg.actions.gripper.input.source_term = "gripper"
     monkeypatch.setattr(_Source, "start", lambda *args: pytest.fail("invalid configuration started Capture"))
     with pytest.raises(ValueError, match=message):
         validate_playback(cfg)
+
+
+def test_two_sources_drive_their_own_action_terms_in_one_environment():
+    """An operator and an agent control different robots; each term follows only its own source."""
+    cfg, events = _config(num_envs=2), []
+    cfg.actions.gripper = ActionTermCfg(
+        class_type=_Controller, asset_name="robot", input=TeleopInputCfg(source_term="robot")
+    )
+    cfg.actions.other = ActionTermCfg(
+        class_type=_Controller, asset_name="other_robot", input=TeleopInputCfg(source=_AgentCfg())
+    )
+    validate_playback(cfg)
+    with activate_inputs(cfg) as activate:
+        env = _Env(cfg, events)
+        activate(env)
+        policy = torch.ones(2, 3)
+        env.action_manager.process_action(policy)
+        assert events.count("input") == events.count("agent_input") == 1
+        torch.testing.assert_close(env.action_manager.action, torch.tensor([[0.5, 0.5, 0.25], [1.0, 1.0, 1.0]]))
+        # The operator disengages; the agent keeps its robot.
+        env.source.sample = TeleopSample(active=False)
+        env.action_manager.process_action(policy)
+        torch.testing.assert_close(env.action_manager.action, torch.tensor([[1.0, 1.0, 0.25], [1.0, 1.0, 1.0]]))
+    assert events[-3:] == ["source_close", "agent_close", "env_close"]
+
+
+def test_source_wider_than_its_controller_needs_an_adapter_before_any_input_starts():
+    """A width mismatch is a configuration error at activation, not a failed step during playback."""
+    cfg, events = _config(), []
+    cfg.actions.robot.input.source = _AgentCfg(class_type=_WideAgent)
+    with activate_inputs(cfg) as activate:
+        env = _Env(cfg, events)
+        with pytest.raises(ValueError, match="produces 3 actions"):
+            activate(env)
+    assert "agent_start" not in events and events[-2:] == ["agent_close", "env_close"]
+
+    cfg.actions.robot.input.action_adapter = lambda actions, env, env_ids: actions[..., :1]
+    with activate_inputs(cfg) as activate:
+        env = _Env(cfg, events)
+        activate(env)
+        env.action_manager.process_action(torch.ones(1, 1))
+        torch.testing.assert_close(env.action_manager.action, torch.tensor([[0.25]]))
 
 
 def test_activation_shares_one_sample_without_replacing_controllers_or_environment():
@@ -206,7 +287,7 @@ def test_activation_shares_one_sample_without_replacing_controllers_or_environme
     )
     assert list(configured_teleop_inputs(cfg)) == ["follower", "robot"]
     validate_playback(cfg)
-    with activate_capture(cfg) as activate:
+    with activate_inputs(cfg) as activate:
         env = _Env(cfg, events)
         original_controllers = [env.action_manager.get_term(name) for name in ("follower", "robot")]
         assert activate(env) is None
@@ -231,7 +312,7 @@ def test_xr_preparation_is_transferred_to_source_before_environment_teardown(xr_
     events, sessions = xr_runtime
     cfg = _config(xr=True)
     cfg.observations.operator.startup_timeout_s = 123.0
-    with activate_capture(cfg) as activate:
+    with activate_inputs(cfg) as activate:
         assert events == ["xr_prepare"]
         env = _Env(cfg, events)
         activate(env)
@@ -244,7 +325,7 @@ def test_xr_preparation_is_transferred_to_source_before_environment_teardown(xr_
 def test_failed_input_drain_retains_environment_for_retry():
     """Action input cleanup fails before controllers or the owning environment retire."""
     cfg, events = _config(), []
-    with activate_capture(cfg) as activate:
+    with activate_inputs(cfg) as activate:
         env = _Env(cfg, events)
         activate(env)
         env.source.fail_close = True
@@ -259,7 +340,7 @@ def test_failed_controller_close_can_retry_after_other_action_terms_close(monkey
     """Partially retired action terms must not block a later environment cleanup attempt."""
     cfg, events = _config(), []
     cfg.actions.gripper = ActionTermCfg(class_type=_Controller, asset_name="robot", input=TeleopInputCfg())
-    with activate_capture(cfg) as activate:
+    with activate_inputs(cfg) as activate:
         env = _Env(cfg, events)
         activate(env)
         controller = env.action_manager.get_term("robot")
@@ -283,7 +364,7 @@ def test_failed_controller_close_can_retry_after_other_action_terms_close(monkey
 def test_prepared_xr_context_is_released_when_environment_construction_fails(xr_runtime):
     events, _ = xr_runtime
     with pytest.raises(RuntimeError, match="construction failed"):
-        with activate_capture(_config(xr=True)):
+        with activate_inputs(_config(xr=True)):
             raise RuntimeError("environment construction failed")
     assert events == ["xr_prepare", "xr_close", "context_close"]
 
@@ -294,10 +375,10 @@ def test_desktop_failed_construction_closes_only_a_new_context(monkeypatch):
     existing = SimpleNamespace(clear_instance=lambda: closed.append("existing"))
     current = existing
     monkeypatch.setattr(SimulationContext, "instance", lambda: current)
-    with activate_capture(_config()):
+    with activate_inputs(_config()):
         pass
     assert not closed
-    with activate_capture(_config()):
+    with activate_inputs(_config()):
         current = SimpleNamespace(clear_instance=lambda: closed.append("new"))
     assert closed == ["new"]
 
@@ -313,7 +394,7 @@ def test_failed_input_start_preserves_error_and_live_dependencies(xr_runtime, mo
 
     monkeypatch.setattr(_Source, "start", fail_start)
     with pytest.raises(RuntimeError, match="input startup failed") as caught:
-        with activate_capture(cfg) as activate:
+        with activate_inputs(cfg) as activate:
             env = _Env(cfg, events)
             activate(env)
     assert any("Failed to close 1 action input" in note for note in caught.value.__notes__)

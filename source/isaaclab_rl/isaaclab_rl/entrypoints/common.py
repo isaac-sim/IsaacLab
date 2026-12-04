@@ -593,9 +593,9 @@ def launch_playback(
         if args_cli.frontend != "torch":
             raise ValueError("Active TeleopInputCfg requires --frontend torch; use --no-teleop for Warp playback.")
         from isaaclab_teleop.playback import (
-            activate_capture,
-            capture_input_config,
+            activate_inputs,
             prepare_playback_config,
+            source_inputs,
             validate_playback,
         )
         from isaaclab_teleop.source import PlaybackStopped
@@ -604,7 +604,6 @@ def launch_playback(
         if dataset_file is not None:
             from isaaclab_teleop.recording import DemoRecordingCfg, prepare_demo_recording
 
-            _, input_cfg = capture_input_config(env_cfg)
             prepare_demo_recording(
                 env_cfg,
                 DemoRecordingCfg(
@@ -613,7 +612,7 @@ def launch_playback(
                     export_mode=getattr(args_cli, "demo_export_mode", "succeeded"),
                 ),
                 args_cli.task,
-                input_cfg.env_ids,
+                sorted({row for cfg in source_inputs(env_cfg).values() for row in cfg.env_ids}),
             )
         from isaaclab.app.sim_launcher import validate_launch
 
@@ -629,7 +628,7 @@ def launch_playback(
         if use_capture:
             # Suppress only operator exit; the outer scope's drain failures
             # must propagate before any dependent environment resources close.
-            with activate_capture(env_cfg) as configure_inputs, contextlib.suppress(PlaybackStopped):
+            with activate_inputs(env_cfg) as configure_inputs, contextlib.suppress(PlaybackStopped):
                 yield configure_inputs
         else:
             yield None

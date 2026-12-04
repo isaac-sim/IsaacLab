@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Configure and activate task-owned Capture resources for shared playback."""
+"""Configure and activate task-owned input sources for shared playback."""
 
 from __future__ import annotations
 
@@ -153,12 +153,45 @@ def _validate_presentation_cameras(env_cfg: Any, view: TeleopObservationCfg) -> 
     _validate_presentation_viewers(env_cfg, view, cameras)
 
 
-def capture_input_config(env_cfg: ManagerBasedRLEnvCfg) -> tuple[str, TeleopInputCfg]:
-    """Find the single Capture source shared by the task's participating inputs."""
-    sources = {name: cfg for name, cfg in configured_teleop_inputs(env_cfg).items() if cfg.source is not None}
-    if len(sources) != 1:
-        raise ValueError("Capture playback currently requires exactly one TeleopInputCfg owning input.")
-    return next(iter(sources.items()))
+def source_inputs(env_cfg: Any) -> dict[str, TeleopInputCfg]:
+    """Return the inputs that declare a source, keyed by their action term."""
+    return {name: cfg for name, cfg in configured_teleop_inputs(env_cfg).items() if cfg.source is not None}
+
+
+def input_owners(env_cfg: Any) -> dict[str, str]:
+    """Map each teleop input's action term to the term whose input declares its source."""
+    inputs = configured_teleop_inputs(env_cfg)
+    sources = source_inputs(env_cfg)
+    if not sources:
+        raise ValueError("Task teleoperation requires a TeleopInputCfg that declares a source.")
+    owners = {}
+    for name, cfg in inputs.items():
+        if cfg.source is not None:
+            owners[name] = name
+        elif cfg.source_term is not None:
+            if cfg.source_term not in sources:
+                raise ValueError(f"Teleop input {name!r} shares {cfg.source_term!r}, which declares no source.")
+            owners[name] = cfg.source_term
+        elif len(sources) == 1:
+            owners[name] = next(iter(sources))
+        else:
+            raise ValueError(
+                f"Teleop input {name!r} must set source_term; the task declares sources on {sorted(sources)}."
+            )
+    return owners
+
+
+def capture_input_config(env_cfg: Any) -> tuple[str, TeleopInputCfg] | None:
+    """Find the task's Capture source, if it declares one.
+
+    A process hosts one Capture session, with one optional operator presentation.
+    """
+    sources = {
+        name: cfg for name, cfg in source_inputs(env_cfg).items() if isinstance(cfg.source, CaptureTeleopSourceCfg)
+    }
+    if len(sources) > 1:
+        raise ValueError("Capture playback supports exactly one Capture source-owning input.")
+    return next(iter(sources.items()), None)
 
 
 def presentation_config(env_cfg: ManagerBasedRLEnvCfg) -> TeleopObservationCfg | None:
@@ -171,10 +204,10 @@ def presentation_config(env_cfg: ManagerBasedRLEnvCfg) -> TeleopObservationCfg |
 
 def prepare_playback_config(env_cfg: ManagerBasedRLEnvCfg) -> Any:
     """Apply the task's device preparation hook and expose the active XR renderer to launch."""
-    _, input_cfg = capture_input_config(env_cfg)
-    source_cfg = input_cfg.source
-    if isinstance(source_cfg, CaptureTeleopSourceCfg) and source_cfg.device.prepare_environment is not None:
-        source_cfg.device.prepare_environment(env_cfg)
+    input_owners(env_cfg)
+    capture = capture_input_config(env_cfg)
+    if capture is not None and capture[1].source.device.prepare_environment is not None:
+        capture[1].source.device.prepare_environment(env_cfg)
     view = presentation_config(env_cfg)
     if view is None:
         return env_cfg
@@ -190,19 +223,23 @@ def prepare_playback_config(env_cfg: ManagerBasedRLEnvCfg) -> Any:
 def validate_playback(env_cfg: ManagerBasedRLEnvCfg) -> None:
     """Reject unsupported input and rendering combinations after launch resolution."""
     if not isinstance(env_cfg, ManagerBasedRLEnvCfg):
-        raise ValueError("Task-owned Capture playback requires a ManagerBasedRLEnvCfg.")
-    owner_name, input_cfg = capture_input_config(env_cfg)
-    for name, cfg in configured_teleop_inputs(env_cfg).items():
-        validate(cfg)
-        if cfg.env_ids != input_cfg.env_ids:
+        raise ValueError("Task-owned teleoperation requires a ManagerBasedRLEnvCfg.")
+    inputs = configured_teleop_inputs(env_cfg)
+    for name, owner_name in input_owners(env_cfg).items():
+        validate(inputs[name])
+        if inputs[name].env_ids != inputs[owner_name].env_ids:
             raise ValueError(f"Teleop input {name!r} must control the same environment row as {owner_name!r}.")
-    if not isinstance(input_cfg.source, CaptureTeleopSourceCfg):
-        raise TypeError("Capture playback requires a CaptureTeleopSourceCfg input source.")
+        if max(inputs[name].env_ids) >= env_cfg.scene.num_envs:
+            raise ValueError(f"Teleop input {name!r} selects an environment beyond scene.num_envs.")
+    capture = capture_input_config(env_cfg)
+    view = presentation_config(env_cfg)
+    if capture is None:
+        if view is not None:
+            raise ValueError("An operator presentation requires a Capture source.")
+        return
+    input_cfg = capture[1]
     if len(input_cfg.env_ids) != 1:
         raise ValueError("Capture playback controls exactly one environment row.")
-    if input_cfg.env_ids[0] >= env_cfg.scene.num_envs:
-        raise ValueError("Capture playback environment selection exceeds scene.num_envs.")
-    view = presentation_config(env_cfg)
     if view is None:
         return
     validate(view)
@@ -214,51 +251,49 @@ def validate_playback(env_cfg: ManagerBasedRLEnvCfg) -> None:
 
 
 @contextmanager
-def activate_capture(env_cfg: ManagerBasedRLEnvCfg) -> Iterator[Callable[[gym.Env], None]]:
+def activate_inputs(env_cfg: ManagerBasedRLEnvCfg) -> Iterator[Callable[[gym.Env], None]]:
     """Prepare optional XR, then activate inputs on a constructed environment.
 
     The yielded function installs resources, without wrapping the environment.
-    ActionManager subsequently owns input polling and teardown; the source owns
-    its optional presentation. This construction scope covers failures before
-    that ownership transfer, including a partially constructed environment.
+    ActionManager subsequently owns input polling and teardown; each source's
+    input owns it, and the Capture source owns the optional presentation. This
+    construction scope covers failures before that ownership transfer,
+    including a partially constructed environment.
     """
     from isaaclab.sim import SimulationContext
 
-    owner_name, input_cfg = capture_input_config(env_cfg)
+    owners = input_owners(env_cfg)
+    sources = source_inputs(env_cfg)
+    capture = capture_input_config(env_cfg)
     view = presentation_config(env_cfg)
     previous_context = SimulationContext.instance()
     presentation = None
     env = None
-    source = None
-    source_owned = False
+    unowned = None
 
     def activate(created_env: gym.Env) -> None:
-        nonlocal env, source, source_owned
-        owner = None
+        nonlocal env, unowned
         if env is not None:
-            raise RuntimeError("Capture inputs can be activated on only one environment per launch.")
+            raise RuntimeError("Teleop inputs can be activated on only one environment per launch.")
         env = created_env
         manager = env.unwrapped.action_manager
-        followers = []
-        for name in configured_teleop_inputs(env_cfg):
-            action_input = manager.activate_input(name)
-            if not isinstance(action_input, TeleopInput):
+        active = {}
+        for name in owners:
+            active[name] = manager.activate_input(name)
+            if not isinstance(active[name], TeleopInput):
                 raise TypeError(f"TeleopInputCfg for {name!r} must construct a TeleopInput.")
-            if name == owner_name:
-                owner = action_input
-            else:
-                followers.append(action_input)
-        source = instantiate(
-            input_cfg.source,
-            env.unwrapped,
-            env_ids=list(input_cfg.env_ids),
-            presentation=presentation,
-            startup_timeout_s=view.startup_timeout_s if view is not None else 30.0,
-        )
-        assert owner is not None
-        owner.activate(source, followers=followers)
-        source_owned = True
-        source.start()
+        for owner_name, input_cfg in sources.items():
+            options = {}
+            if isinstance(input_cfg.source, CaptureTeleopSourceCfg):
+                options = {
+                    "presentation": presentation,
+                    "startup_timeout_s": view.startup_timeout_s if view is not None else 30.0,
+                }
+            unowned = instantiate(input_cfg.source, env.unwrapped, env_ids=list(input_cfg.env_ids), **options)
+            followers = [active[name] for name, owner in owners.items() if owner == owner_name != name]
+            active[owner_name].activate(unowned, followers=followers)
+            source, unowned = unowned, None
+            source.start()
 
     def close() -> None:
         # Close inputs before controllers/managers; on failure retain every
@@ -267,8 +302,8 @@ def activate_capture(env_cfg: ManagerBasedRLEnvCfg) -> Iterator[Callable[[gym.En
             manager = getattr(env.unwrapped, "action_manager", None)
             if manager is not None:
                 manager.close_inputs()
-        if source is not None and not source_owned:
-            source.close()
+        if unowned is not None:
+            unowned.close()
         if presentation is not None:
             presentation.close()
         if env is not None:
@@ -283,9 +318,11 @@ def activate_capture(env_cfg: ManagerBasedRLEnvCfg) -> Iterator[Callable[[gym.En
             from .ov_libraries_xr import OvLibrariesXrSession
             from .ovxr_presentation import OvxrPresentation
 
+            if capture is None:
+                raise ValueError("An operator presentation requires a Capture source.")
             session = OvLibrariesXrSession.prepare(env_cfg.sim, view.presentation, renderer_cfg=view.renderer)
             presentation = OvxrPresentation(
-                session, excluded_visual_meshes=input_cfg.source.device.xr_cfg.excluded_visual_meshes
+                session, excluded_visual_meshes=capture[1].source.device.xr_cfg.excluded_visual_meshes
             )
         yield activate
     except BaseException as error:

@@ -36,24 +36,31 @@ class DemoRecordingCfg:
 
 @configclass
 class _TeleopActiveRecorderCfg(RecorderTermCfg):
-    """Identify the action term that owns the shared Capture input sample."""
+    """Identify the action terms that own the task's input samples."""
 
     class_type: type[RecorderTerm] | str = "{DIR}.recording:_TeleopActiveRecorder"
-    action_term_name: str = ""
+    action_term_names: list[str] = []
 
 
 class _TeleopActiveRecorder(RecorderTerm):
-    """Label physical transitions selected from Capture, including policy fallback."""
+    """Label physical transitions selected from a source, including policy fallback."""
 
     cfg: _TeleopActiveRecorderCfg
 
-    def record_pre_step(self) -> tuple[str, torch.Tensor]:
-        action_input = self._env.action_manager.get_input(self.cfg.action_term_name)
-        if action_input is None:
-            raise RuntimeError("Capture provenance requires an activated task action input.")
-        sample = action_input.sample
-        active = sample is not None and sample.active and not sample.reset and sample.actions is not None
-        return "metadata/teleop_active", torch.full((self.num_envs, 1), active, dtype=torch.bool, device=self.device)
+    def record_pre_step(self) -> tuple[str, dict[str, torch.Tensor]]:
+        active = {}
+        for name in self.cfg.action_term_names:
+            action_input = self._env.action_manager.get_input(name)
+            if action_input is None:
+                raise RuntimeError("Input provenance requires an activated task action input.")
+            sample = action_input.sample
+            engaged = sample is not None and sample.active and not sample.reset and sample.actions is not None
+            active[name] = torch.full((self.num_envs, 1), engaged, dtype=torch.bool, device=self.device)
+        labels = {"teleop_active": torch.stack(tuple(active.values())).any(dim=0)}
+        if len(active) > 1:
+            # One source keeps the single label; several also record which one acted.
+            labels["source_active"] = active
+        return "metadata", labels
 
 
 class _DemoPolicyObservationsRecorder(RecorderTerm):
@@ -77,7 +84,7 @@ def prepare_demo_recording(
     the absolute output path. Existing files are rejected before any launch work.
     """
     if env_cfg.scene.num_envs != 1 or list(env_ids) != [0]:
-        raise ValueError("Demonstration recording requires --num_envs 1 and Capture controlling row 0.")
+        raise ValueError("Demonstration recording requires --num_envs 1 and input sources controlling row 0.")
     if cfg.num_demos < 0:
         raise ValueError("num_demos must be non-negative; zero records without a count limit.")
     if cfg.export_mode not in ("succeeded", "all"):
@@ -106,8 +113,8 @@ def prepare_demo_recording(
         for name, term in actions.items()
         if isinstance(term, ActionTermCfg) and isinstance(term.input, TeleopInputCfg) and term.input.source is not None
     ]
-    if len(owners) != 1:
-        raise ValueError("Demonstration recording requires exactly one Capture source-owning action input.")
+    if not owners:
+        raise ValueError("Demonstration recording requires an action input that declares a source.")
 
     recorder_cfg = env_cfg.recorders
     recorder_terms = recorder_cfg if isinstance(recorder_cfg, dict) else vars(recorder_cfg) if recorder_cfg else {}
@@ -126,8 +133,8 @@ def prepare_demo_recording(
     if not any(isinstance(term, RecorderTermCfg) for term in vars(recorder_cfg).values()):
         raise ValueError("The task's demonstration recorder has no active recorder terms.")
     if getattr(recorder_cfg, "record_teleop_active", None) is not None:
-        raise ValueError("The recorder term name 'record_teleop_active' is reserved for Capture provenance.")
-    recorder_cfg.record_teleop_active = _TeleopActiveRecorderCfg(action_term_name=owners[0])
+        raise ValueError("The recorder term name 'record_teleop_active' is reserved for input provenance.")
+    recorder_cfg.record_teleop_active = _TeleopActiveRecorderCfg(action_term_names=owners)
     recorder_cfg.dataset_export_dir_path = str(output.parent)
     recorder_cfg.dataset_filename = output.name
     recorder_cfg.dataset_export_mode = (

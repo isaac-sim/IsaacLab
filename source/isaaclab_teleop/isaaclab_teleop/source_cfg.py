@@ -25,5 +25,5 @@ class TeleopSourceCfg:
 
     Use a lazy ``"package.module:Class"`` reference to keep device dependencies
     out of task configuration and training imports. Capture sources additionally
-    accept the playback owner's optional ``xr_session``.
+    accept the playback owner's optional ``presentation`` and ``startup_timeout_s``.
     """

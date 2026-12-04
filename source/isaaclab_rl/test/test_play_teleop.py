@@ -430,7 +430,7 @@ def test_operator_shutdown_does_not_hide_failed_input_drain(playback_task, drain
 def test_activation_failure_retires_prepared_xr_before_environment(playback_task, monkeypatch):
     """A source constructor failure leaves the factory scope responsible for the borrowed XR lease."""
     from isaaclab_teleop import TeleopObservationCfg
-    from isaaclab_teleop.playback import activate_capture
+    from isaaclab_teleop.playback import activate_inputs
 
     task, created = playback_task
     events = []
@@ -467,7 +467,7 @@ def test_activation_failure_retires_prepared_xr_before_environment(playback_task
     args = argparse.Namespace(frontend="torch")
 
     with pytest.raises(RuntimeError, match="source construction failed"):
-        with activate_capture(cfg) as configure_inputs:
+        with activate_inputs(cfg) as configure_inputs:
             create_isaaclab_env(task, cfg, args, convert_marl_to_single_agent=False, configure_inputs=configure_inputs)
 
     assert events == ["prepare_xr", "construct_source", "close_xr", "close_env"]

@@ -119,6 +119,43 @@ def test_invalid_recording_fails_before_creating_dataset(tmp_path, task_registra
         assert not path.exists()
 
 
+def test_several_sources_record_which_one_selected_each_step(tmp_path, task_registration):
+    """A demonstration shared by an operator and an agent keeps each source's engagement."""
+    env_cfg = _env_cfg()
+    env_cfg.actions["other"] = ActionTermCfg(
+        asset_name="other", input=TeleopInputCfg(source=TeleopSourceCfg(class_type=object))
+    )
+    cfg = prepare_demo_recording(
+        env_cfg, DemoRecordingCfg(str(tmp_path / "demos.hdf5"), export_mode="all"), task_registration, [0]
+    )
+    inputs = {name: SimpleNamespace(sample=None) for name in ("robot", "other")}
+    env = SimpleNamespace(
+        cfg=env_cfg,
+        num_envs=1,
+        device="cpu",
+        sim=SimpleNamespace(is_playing=lambda: True),
+        termination_manager=SimpleNamespace(active_terms=["success"], get_term=lambda name: torch.tensor([False])),
+        action_manager=SimpleNamespace(get_input=inputs.get),
+        action=torch.tensor([[0.0]]),
+    )
+    env.recorder_manager = RecorderManager(env_cfg.recorders, env)
+    try:
+        for robot, other in [(True, False), (False, True), (False, False)]:
+            inputs["robot"].sample = TeleopSample(active=robot, actions=torch.tensor([1.0]))
+            inputs["other"].sample = TeleopSample(active=other, actions=torch.tensor([1.0]))
+            env.recorder_manager.record_pre_step()
+            env.recorder_manager.record_post_step()
+        env.recorder_manager.record_pre_reset(None)
+    finally:
+        env.recorder_manager.close()
+
+    with h5py.File(cfg.dataset_file) as dataset:
+        (episode,) = dataset["data"].values()
+        assert episode["metadata/teleop_active"][:, 0].tolist() == [True, True, False]
+        assert episode["metadata/source_active/robot"][:, 0].tolist() == [True, False, False]
+        assert episode["metadata/source_active/other"][:, 0].tolist() == [False, True, False]
+
+
 @pytest.mark.parametrize("mode", ["succeeded", "all"])
 def test_reset_boundaries_export_only_physical_episodes_and_drop_partial_close(tmp_path, task_registration, mode):
     env_cfg = _env_cfg()

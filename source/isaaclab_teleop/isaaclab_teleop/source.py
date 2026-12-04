@@ -20,7 +20,7 @@ class PlaybackStopped(Exception):
 
 @dataclass
 class TeleopSample:
-    """One non-blocking source poll in the task action term's conventions.
+    """One source poll in the task action term's conventions.
 
     ``active=False`` or ``actions=None`` yields control to the policy.
     ``reset=True`` queues an episode reset through the environment;
@@ -40,7 +40,18 @@ class TeleopSource(ABC):
     those resources on :meth:`close`, including after partially failed startup.
     Polling must not step, render, or reset the environment. An XR source may
     publish completed scene state to its independent presentation worker.
+    A task may declare several sources; each is polled once per control step,
+    so a source that blocks in :meth:`advance` pauses the others with it.
     """
+
+    action_dim: int | None = None
+    """Width of the source's action vector when its configuration fixes one."""
+
+    def start(self) -> None:
+        """Start external resources after an action input has taken ownership.
+
+        The owner calls :meth:`close` even if startup raises.
+        """
 
     @abstractmethod
     def advance(self) -> TeleopSample:

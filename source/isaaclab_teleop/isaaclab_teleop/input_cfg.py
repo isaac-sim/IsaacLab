@@ -33,13 +33,21 @@ class TeleopInputCfg(ActionInputCfg):
     class_type: type[TeleopInput] | str = "{DIR}.input:TeleopInput"
 
     source: TeleopSourceCfg | None = None
-    """Input resource declared by exactly one of the task's teleop inputs.
+    """Input resource declared by the input that owns it.
 
     Playback constructs this source once after the environment is ready. Other
     ``TeleopInputCfg`` declarations for the same environment row leave this unset
     and consume the same input sample. Each controller selects its own asset.
     The declaring input need not belong to the first action term or control a
-    particular asset.
+    particular asset. A task may declare several sources, for example an agent
+    on one robot and an operator on another; at most one may be a Capture source.
+    """
+
+    source_term: str | None = None
+    """Action term whose input declares the source this input shares.
+
+    Only inputs without their own :attr:`source` set this, and only a task with
+    several sources requires it; with one source every other input shares it.
     """
 
     env_ids: list[int] = [0]
@@ -62,3 +70,5 @@ class TeleopInputCfg(ActionInputCfg):
             raise ValueError("TeleopInputCfg.env_ids must contain non-negative integer environment indices.")
         if len(set(self.env_ids)) != len(self.env_ids):
             raise ValueError("TeleopInputCfg.env_ids must not contain duplicates.")
+        if self.source is not None and self.source_term is not None:
+            raise ValueError("TeleopInputCfg.source_term applies only to an input without its own source.")
