@@ -191,6 +191,8 @@ def test_gravity_selectors_preserve_global_world(event_env: ManagerBasedEnv):
         (slice(1, None, 2), [1, 3]),
         (slice(-2, None), [2, 3]),
         (torch.tensor([1, 3], dtype=torch.int32, device=env.device), [1, 3]),
+        (torch.tensor([True, False, True, False], device=env.device), [0, 2]),
+        ([True, False, True, False], [0, 2]),
         (slice(0, 0), []),
     ):
         gravity.copy_(original)

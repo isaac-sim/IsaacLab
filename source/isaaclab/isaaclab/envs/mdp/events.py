@@ -2021,6 +2021,10 @@ class _GravityRandomization(ManagerTermBase):
         operation: Literal["add", "scale", "abs"],
     ) -> None:
         """Write configured gravity randomized by ``operation`` into ``gravity[rows]``, so calls never accumulate."""
+        if not isinstance(rows, slice):
+            rows = torch.as_tensor(rows, device=gravity.device)
+            if rows.dtype == torch.bool:
+                rows = torch.arange(gravity.shape[0], device=gravity.device)[rows]
         # Curricula can change bounds without rebuilding the term.
         key = (tuple(params[0]), tuple(params[1]))
         if key != self._last_gravity_params:
