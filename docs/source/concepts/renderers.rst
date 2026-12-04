@@ -517,6 +517,7 @@ rendering, then read each camera's output. An empty sequence performs no renderi
 
 .. code-block:: python
 
+   sim_ctx.render_context.update_scene_state(sim_ctx.get_physics_step_count())
    dt = sim_ctx.render_context.get_render_dt(renderer)
    renderer.render_batch([first_path, second_path], dt)
    renderer.read_output(first_path, first_camera_data)
@@ -524,9 +525,10 @@ rendering, then read each camera's output. An empty sequence performs no renderi
 
 ``dt`` is the simulated time [s] that the renderer's engine has not rendered yet. It advances the
 engine once for the batch, not once per camera.
-:meth:`~isaaclab.renderers.RenderContext.get_render_dt` returns it, and returns zero when another
-capture already advanced the same engine at this simulated time. A call without ``dt`` captures at
-the current engine time.
+:meth:`~isaaclab.renderers.RenderContext.update_scene_state` publishes the current physics step to
+the render context. :meth:`~isaaclab.renderers.RenderContext.get_render_dt` then returns ``dt``, and
+returns zero when another capture already advanced the same engine at this simulated time. A call
+without ``dt`` captures at the current engine time.
 
 :meth:`~isaaclab.renderers.BaseRenderer.render` accepts a single capture path and the same ``dt``.
 The default ``render_batch()`` implementation calls ``render()`` for each entry. OVRTX steps all
