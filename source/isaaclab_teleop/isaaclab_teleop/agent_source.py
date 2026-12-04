@@ -286,6 +286,8 @@ class AgentSource(TeleopSource):
         self._connection = None
         self._buffer.clear()
         self._command = None
+        if self.cfg.stop_on_disconnect and not self._stopping:
+            raise PlaybackStopped(f"The agent connection closed: {reason}.")
 
     """
     Requests.

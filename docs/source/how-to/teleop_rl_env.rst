@@ -383,7 +383,9 @@ Wait for the agent, or run in real time
 
 Waiting pauses every environment row and every other input source, including an operator's.
 ``wait_timeout_s`` bounds the wait; when it expires playback fails instead of stepping
-without the agent.
+without the agent. After an agent disconnects, the source listens for the next one. Set
+``stop_on_disconnect`` when the agent's process starts the simulator, so that playback ends
+with its agent, even one that crashed.
 
 What an agent can request
 ^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -63,6 +63,13 @@ class AgentSourceCfg(TeleopSourceCfg):
     ``None`` waits until interrupted. Only used with :attr:`wait_for_agent`.
     """
 
+    stop_on_disconnect: bool = False
+    """Whether playback ends when the connected agent disconnects.
+
+    Set it when the agent's process starts the simulator, so that the simulator
+    never outlives it. Otherwise the source keeps listening for the next agent.
+    """
+
     observation_groups: list[str] | None = None
     """Observation groups the agent may read; ``None`` exposes every group of the task."""
 

@@ -209,6 +209,19 @@ def test_playback_ending_mid_command_answers_the_waiting_agent():
     assert (finished["stopped"], finished["applied_steps"], finished["reset"]) == (True, 2, True)
 
 
+def test_simulator_started_by_its_agent_ends_playback_when_the_agent_disconnects():
+    """A launcher that dies without stopping playback must not leave a simulator waiting forever."""
+    env, source = _source(wait_for_agent=True, wait_timeout_s=5.0, stop_on_disconnect=True)
+
+    def script(address):
+        with AgentClient(port=address[1], timeout_s=10.0) as agent:
+            return agent.act([1.0, 2.0], steps=2)
+
+    samples, acted = _run(env, source, script, connect=False)
+
+    assert len(samples) == 2 and acted["applied_steps"] == 2
+
+
 def test_rejected_requests_never_reach_the_controller():
     """A bad request gets an error and leaves the connection, and the next valid command, intact."""
     env, source = _source(wait_for_agent=True)
