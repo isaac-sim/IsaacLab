@@ -35,12 +35,6 @@ COUPLING_ERROR = (
 )
 """Error suffix returned by ``coupling_error()`` for neural solvers."""
 
-_UNWRITTEN_STATE = {
-    "body_qdd": "IMU and PVA sensors",
-    "body_parent_f": "joint wrench sensors and robots with enable_joint_wrench",
-}
-"""Newton state attributes not computed by ``SolverNeRD`` and the Isaac Lab features that read them."""
-
 
 class NeRDSolver(NewtonSolver):
     """Isaac Lab ``NewtonSolver`` wrapper for ``newton-neural``'s standalone ``SolverNeRD``.
@@ -78,14 +72,6 @@ class NeRDSolver(NewtonSolver):
         device = wp.device_to_torch(model.device)
         nerd = load_nerd(cfg.checkpoint, device)
         require_articulation(nerd)
-        requested = model.get_requested_state_attributes()
-        unwritten = [f"{name} ({readers})" for name, readers in _UNWRITTEN_STATE.items() if name in requested]
-        if unwritten:
-            raise ValueError(
-                f"the task reads {' and '.join(unwritten)} from the Newton state. A model that predicts the "
-                "next state computes no accelerations and no joint reaction forces, so these would stay zero. "
-                "Remove what reads them from the scene configuration"
-            )
         solver = SolverNeRD(
             model,
             nerd,

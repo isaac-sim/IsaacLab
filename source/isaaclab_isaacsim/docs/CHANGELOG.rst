@@ -3,6 +3,52 @@ Changelog
 
 .. towncrier release notes start
 
+14.0.0 (2026-12-03)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added explicit per-camera RTX render modes and Minimal shading levels, with validated output compatibility.
+  Simple-shading output shortcuts overrode the configured render mode and shading level.
+* Exposed ``RtxRenderMode`` and ``RtxMinimalShadingMode`` aliases through the renderer configuration module
+  and package, keeping their shared definitions private.
+* Added ``apply_render_mode`` and ``apply_minimal_shading_mode`` methods on ``IsaacRtxRendererCfg`` for per-camera render-product
+  attributes, allowing different modes to share one renderer without RTX fields on its configuration.
+* Applied camera ``render_settings`` attributes to Isaac RTX render products.
+
+Changed
+^^^^^^^
+
+* Removed PPISP from the Isaac RTX renderer; cameras apply it through ``CameraCfg.tensor_processors``.
+* Changed Kit RTX rendering of particle clouds and cables, such as Newton MPM particles and cable objects,
+  in a GPU simulation. Kit RTX now reads their positions directly from GPU Fabric. Before, Isaac Lab copied
+  the positions to the CPU at each update, and the CPU waited for the GPU each time.
+* Updated the Kit launcher's ``--visualizer`` help to list ``newton`` (``newton_gl`` is an alias) and to drop
+  ``newton_rtx``.
+* Renamed the ``isaaclab_physx`` package to ``isaaclab_isaacsim``, since it holds the Isaac Sim integration (PhysX
+  physics, Isaac RTX rendering and app launch) rather than only PhysX. The ``isaacsim_physx`` and ``isaacsim_rtx``
+  selectors keep their names. The package directory moved to ``source/isaaclab_isaacsim``.
+* Preserved existing surface-gripper imports and implemented the common Isaac Lab command,
+  selector, and teardown interfaces. Selected resets open only the selected grippers and
+  preserve pending commands in other environments. Rejected unsupported nondefault Newton
+  tool settings instead of silently ignoring them.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated the ``isaaclab_physx`` package name. Import from :mod:`isaaclab_isaacsim` instead. The old name still
+  imports, emits a :class:`DeprecationWarning`, and is removed in 3.2.
+* Deprecated the whole package, which is the Isaac Sim (Kit) path, in 3.1 for removal in 3.2 together with the Kit
+  visualizer and the ``isaacsim_physx`` and ``isaacsim_rtx`` selectors. Use :mod:`isaaclab_newton` or
+  :mod:`isaaclab_ov` for Kit-free runs.
+
+Fixed
+^^^^^
+
+* Preserved resolved contact body names in sensor data for LEAPP pose input labels.
+
+
 13.2.0 (2026-11-19)
 ~~~~~~~~~~~~~~~~~~~
 

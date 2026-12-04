@@ -3,6 +3,24 @@ Changelog
 
 .. towncrier release notes start
 
+7.1.0 (2026-12-03)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added split-aware RLinf policy image resizing with matching GR00T metadata and driver-side validation.
+* Added configurable terminal-success metrics that preserve completed-episode results across action chunks.
+
+Fixed
+^^^^^
+
+* Fixed RLinf environment workers to register the selected Isaac Lab task and discover installed
+  external tasks in the simulator subprocess.
+* Fixed a device mismatch when RLinf sends CPU action chunks to a GPU Isaac Lab environment
+  with hold-on-reset enabled.
+
+
 7.0.3 (2026-11-17)
 ~~~~~~~~~~~~~~~~~~
 

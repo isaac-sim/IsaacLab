@@ -721,7 +721,6 @@ class NewtonBackend:
                 counterpart_shapes=_compile_label_pattern(contact_partners_shape_expr),
                 measure_total=True,
                 verbose=verbose,
-                request_contact_attributes=False,
             )
         self.contact_sensors[key] = sensor
         if self.solver is not None:
@@ -746,7 +745,7 @@ class NewtonBackend:
         return sensor
 
     def add_imu_sensor(self, sites: list[int]) -> SensorIMU:
-        """Add an IMU sensor at sites; the ``body_qdd`` state attribute must be requested before finalization.
+        """Add an IMU sensor at sites; the ``body_qdd`` solver observable must be requested before initialization.
 
         Args:
             sites: Site index of each environment.
@@ -754,7 +753,7 @@ class NewtonBackend:
         Returns:
             The Newton sensor, updated at the end of every step.
         """
-        sensor = SensorIMU(self.model, sites=sites, request_state_attributes=False)
+        sensor = SensorIMU(self.model, sites=sites)
         self.imu_sensors.append(sensor)
         return sensor
 
@@ -889,7 +888,6 @@ class NewtonBackend:
                     rigid_contact_max=model.rigid_contact_max or 0,
                     soft_contact_max=0,
                     device=self.device,
-                    requested_attributes=model.get_requested_contact_attributes(),
                 )
         else:
             args = collision_cfg.to_pipeline_args() if collision_cfg is not None else {"broad_phase": "explicit"}
@@ -900,7 +898,7 @@ class NewtonBackend:
             self.contacts = self.collision_pipeline.contacts()
             # MuJoCo Warp can require more contacts than the pipeline estimates; rebuild the
             # pipeline so Contacts retains per-contact hydroelastic properties, matching, and
-            # custom contact attributes alongside any implicit deterministic sort buffers.
+            # any implicit deterministic sort buffers.
             if required > self.contacts.rigid_contact_max:
                 args["rigid_contact_max"] = required
                 self.collision_pipeline = ops.create_collision_pipeline(**args)
@@ -1009,7 +1007,7 @@ class NewtonBackend:
     def _update_sensors(self) -> None:
         """Push the current state to IMU and contact sensors."""
         for sensor in self.imu_sensors:
-            sensor.update(self.state_0)
+            sensor.update(self.state_0, observables=self.solver_observables)
         if self.contact_sensors:
             for sensor in self.contact_sensors.values():
                 sensor.update(self.state_0, self.contacts, observables=self.contact_observables)

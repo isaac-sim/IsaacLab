@@ -66,7 +66,6 @@ class HumanoidPhysicsCfg(PresetCfg):
             njmax=80,
             nconmax=25,
             cone="pyramidal",
-            update_data_interval=2,
             integrator="implicitfast",
             impratio=1,
         ),

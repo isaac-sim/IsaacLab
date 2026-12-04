@@ -225,7 +225,6 @@ class PhysicsCfg(PresetCfg):
             nconmax=70,
             impratio=10.0,
             cone="elliptic",
-            update_data_interval=2,
         ),
         num_substeps=2,
     )
