@@ -1910,34 +1910,6 @@ class OVRTXRenderer(BaseRenderer):
             if not self.cfg.async_rendering:
                 operation.wait()
 
-    def _write_camera_intrinsics(self, path: str, data: OVRTXCameraRenderData, parameters: wp.array) -> None:
-        """Publish calibration columns from GPU memory into the renderer-owned scene."""
-        # A runtime calibration change is a scene write for this camera's bindings, so its
-        # in-flight renders must finish first. Other cameras keep their pipelines.
-        errors = self.drain_pending_renders((path,))
-        if errors:
-            raise ExceptionGroup("OVRTX renders failed before calibration update", errors)
-        stream = wp.get_stream(parameters.device).cuda_stream or 1
-        if self._use_ovstage:
-            self.scene.stage.write_attributes(
-                data.camera_xform_binding,
-                [
-                    ovstage.WriteDesc(attribute=name, tensors=parameters[row], is_array=False, cuda_stream=stream)
-                    for row, name in enumerate(_CAMERA_INTRINSIC_ATTRIBUTES)
-                ],
-                ordinal=self.scene.ordinal,
-            ).wait()
-        else:
-            operations = []
-            try:
-                for row, binding in enumerate(data.intrinsic_bindings):
-                    operations.append(
-                        binding.write_async(parameters[row], data_access=DataAccess.ASYNC, cuda_stream=stream)
-                    )
-            finally:
-                for operation in operations:
-                    operation.wait()
-
     def render(self, render_data: str) -> None:
         """Submit one camera capture; :meth:`read_output` publishes the available image."""
         self.render_batch((render_data,))
@@ -2266,6 +2238,34 @@ class OVRTXRenderer(BaseRenderer):
             self.meshes.clear()
             self.markers.clear()
             self.geometry_callbacks.clear()
+
+    def _write_camera_intrinsics(self, path: str, data: OVRTXCameraRenderData, parameters: wp.array) -> None:
+        """Publish calibration columns from GPU memory into the renderer-owned scene."""
+        # A runtime calibration change is a scene write for this camera's bindings, so its
+        # in-flight renders must finish first. Other cameras keep their pipelines.
+        errors = self.drain_pending_renders((path,))
+        if errors:
+            raise ExceptionGroup("OVRTX renders failed before calibration update", errors)
+        stream = wp.get_stream(parameters.device).cuda_stream or 1
+        if self._use_ovstage:
+            self.scene.stage.write_attributes(
+                data.camera_xform_binding,
+                [
+                    ovstage.WriteDesc(attribute=name, tensors=parameters[row], is_array=False, cuda_stream=stream)
+                    for row, name in enumerate(_CAMERA_INTRINSIC_ATTRIBUTES)
+                ],
+                ordinal=self.scene.ordinal,
+            ).wait()
+        else:
+            operations = []
+            try:
+                for row, binding in enumerate(data.intrinsic_bindings):
+                    operations.append(
+                        binding.write_async(parameters[row], data_access=DataAccess.ASYNC, cuda_stream=stream)
+                    )
+            finally:
+                for operation in operations:
+                    operation.wait()
 
 
 class OVRTXMesh:

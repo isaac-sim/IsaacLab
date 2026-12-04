@@ -187,7 +187,7 @@ class BaseRenderer(ABC):
         render_data: str,
         positions: ProxyArray,
         orientations: ProxyArray,
-        intrinsics: ProxyArray,
+        intrinsics: ProxyArray | None,
     ) -> None:
         """Update camera poses and supply initial calibration for the next render.
 
@@ -200,7 +200,8 @@ class BaseRenderer(ABC):
                 Use ``.torch`` for a ``(N, 3)`` tensor view.
             orientations: Camera orientations as quaternions ``(x, y, z, w)``. Shape ``(N,)``,
                 dtype ``wp.quatf``. Use ``.torch`` for a ``(N, 4)`` tensor view.
-            intrinsics: Camera intrinsic matrices. Shape ``(N,)``, dtype ``wp.mat33f``.
+            intrinsics: Initial camera intrinsic matrices, or ``None`` for a pose-only update.
+                Shape ``(N,)``, dtype ``wp.mat33f``.
                 Use ``.torch`` for a ``(N, 3, 3)`` tensor view.
         """
         attributes = ("camera:position", "camera:orientation")

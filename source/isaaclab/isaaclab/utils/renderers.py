@@ -15,8 +15,8 @@ from typing import TYPE_CHECKING, TypeVar
 if TYPE_CHECKING:
     import warp as wp
 
-    from isaaclab.renderers import Update
-    from isaaclab.utils.warp import ProxyArray
+    from ..renderers import Update
+    from .warp import ProxyArray
 
 ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING = "/rtx/scenePartitioning/showAllPartitionsByDefault"
 """RTX setting that exposes partitioned content to cameras without a partition token."""
@@ -79,8 +79,8 @@ def camera_update_columns(update: Update, view_count: int, device: str | wp.Devi
     """Unpack one pose sample or runtime calibration in sensor view order."""
     import warp as wp
 
-    from isaaclab.renderers import WriteMode
-    from isaaclab.utils.warp import ProxyArray
+    from ..renderers import WriteMode
+    from .warp import ProxyArray
 
     if update.write_mode is not WriteMode.UPSERT:
         raise NotImplementedError("Camera writes only update existing render products.")

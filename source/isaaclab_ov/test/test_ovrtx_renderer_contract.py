@@ -23,6 +23,7 @@ import torch
 import warp as wp
 
 from isaaclab.assets import AssetBaseCfg
+from isaaclab.renderers import Update
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.sensors.camera import CameraCfg
 from isaaclab.sensors.camera.camera_data import CameraData, RenderBufferKind, RenderBufferSpec
@@ -2745,8 +2746,6 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     second_path = tuple(renderer._camera_render_data)[1]
     orientations = wp.array(rotations, dtype=wp.quatf, device="cpu")
     if use_ovstage:
-        from isaaclab.renderers import Update
-
         renderer.write((Update((second_path,), ("camera:orientation", "camera:position"), (orientations, positions)),))
     else:
         renderer.update_camera(second_path, positions, orientations, None)

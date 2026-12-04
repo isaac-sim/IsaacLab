@@ -218,7 +218,7 @@ class RenderData:
         """Per-output ``idToLabels`` / ``idToSemantics`` info for the requested segmentation outputs."""
         return {name: seg_mapping.info for name, (_dest, seg_mapping) in self._seg_dests.items()}
 
-    def update(self, positions: ProxyArray, orientations: ProxyArray, intrinsics: ProxyArray | None):
+    def update(self, positions: ProxyArray, orientations: ProxyArray, intrinsics: ProxyArray | None) -> None:
         if self.camera_rays is None and self._distortion is None and intrinsics is None:
             raise ValueError("Initial camera intrinsics are required to build the Newton ray field.")
         # Allocated once, since captured renders read these buffers.
