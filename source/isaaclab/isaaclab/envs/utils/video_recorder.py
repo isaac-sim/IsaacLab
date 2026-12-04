@@ -12,6 +12,7 @@ to mp4 files via moviepy.
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import os
 import re
@@ -23,11 +24,49 @@ from ...visualizers.visualizer_cfg import ImageViewCfg
 from .video_recorder_cfg import (
     CAPTURE_VISUALIZER_TYPES,
     VideoRecorderCfg,
-    import_image_sequence_clip,
     parse_video_source,
 )
 
 logger = logging.getLogger(__name__)
+
+VIDEO_EXTRA_MESSAGE = (
+    "Video recording needs the optional 'moviepy' package, which ships in the 'video' extra. "
+    "Install it with `uv run --extra video isaaclab ...`, `pip install 'isaaclab[video]'` or `pip install moviepy`, "
+    "or drop --video."
+)
+"""Error raised when a video is requested but ``moviepy`` is not installed."""
+
+
+def check_video_extra_installed() -> None:
+    """Raise if ``moviepy`` is missing, without importing it.
+
+    Importing ``moviepy`` pulls in SciPy, which must stay out until after the simulation launches (it crashes
+    Isaac Sim in OpenBLAS otherwise), so this only looks the package up.
+
+    Raises:
+        ModuleNotFoundError: If ``moviepy`` is not installed. The message names the ``video`` extra.
+    """
+    if importlib.util.find_spec("moviepy") is None:
+        raise ModuleNotFoundError(VIDEO_EXTRA_MESSAGE, name="moviepy")
+
+
+def import_image_sequence_clip() -> type:
+    """Import the ``moviepy`` clip class the recorder writes with.
+
+    Returns:
+        The ``ImageSequenceClip`` class.
+
+    Raises:
+        ModuleNotFoundError: If ``moviepy`` is not installed. The message names the ``video`` extra. A missing
+            dependency of ``moviepy`` propagates unchanged.
+    """
+    try:
+        from moviepy.video.io.ImageSequenceClip import ImageSequenceClip
+    except ModuleNotFoundError as exc:
+        if (exc.name or "").split(".")[0] != "moviepy":
+            raise
+        raise ModuleNotFoundError(VIDEO_EXTRA_MESSAGE, name="moviepy") from exc
+    return ImageSequenceClip
 
 
 class VideoRecorder:

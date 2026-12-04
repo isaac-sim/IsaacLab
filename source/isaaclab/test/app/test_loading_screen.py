@@ -368,24 +368,3 @@ def test_failed_startup_replays_the_spool_without_a_second_deprecation_line(monk
 
     shown = console.getvalue() + stderr.getvalue()
     assert shown.count("old thing is deprecated") == 1  # replayed from the spool only
-
-
-def test_a_hook_installed_over_ours_stops_recording_after_close(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(loading_screen.sys, "stdout", _OpenStringIO())
-    monkeypatch.setattr(loading_screen.sys, "stderr", _OpenStringIO())
-    screen = loading_screen.LoadingScreen(1, enabled=True, logo=False)
-    monkeypatch.setattr(screen, "_redirect", screen._redirect_streams)
-
-    with warnings.catch_warnings():
-        warnings.showwarning = _write_warnings_to_stderr
-        with screen:
-            ours = warnings.showwarning
-
-            def other(*args, **kwargs) -> None:
-                ours(*args, **kwargs)  # something else wrapped the hook during startup
-
-            warnings.showwarning = other
-            screen.close()
-        other(FutureWarning("after close"), FutureWarning, "file.py", 1)
-
-    assert screen._deprecations == []

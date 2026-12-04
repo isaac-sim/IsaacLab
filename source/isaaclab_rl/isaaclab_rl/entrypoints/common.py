@@ -30,7 +30,8 @@ from PIL import Image
 
 from isaaclab.app import LoadingScreen
 from isaaclab.envs import DirectMARLEnvCfg, DirectRLEnvCfg, ManagerBasedRLEnvCfg
-from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg, check_video_extra_installed, parse_video_source
+from isaaclab.envs.utils.video_recorder import check_video_extra_installed
+from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg, parse_video_source
 from isaaclab.renderers.renderer_cfg import RendererCfg
 from isaaclab.utils.assets import retrieve_file_path
 from isaaclab.utils.dict import print_dict
