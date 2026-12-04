@@ -207,6 +207,8 @@ def _simulation_registry(monkeypatch):
         plan=None,
     )
     sim.render_context = sim._render_context
+    sim.get_physics_step_count = lambda: 0
+    sim.get_physics_dt = lambda: _PHYSICS_DT
     sim.get_clone_plan = lambda: sim.plan
     sim.get_scene_data_provider = lambda: types.SimpleNamespace(
         backend=types.SimpleNamespace(transform_paths=[]), get_geometry_points=lambda: {}
@@ -313,8 +315,12 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     sim.render_context.ensure_initialize()
     # Adding a consumer must retain the route selected before native construction.
     monkeypatch.setenv("ISAAC_LAB_SHARE_OVSTAGE", str(int(not shared_physics)))
+    sim.get_physics_step_count = lambda: 3
     other = sim.get_or_create_backend(replace(cfg, enable_shadows=True))
     assert other.backend is not None
+    # An engine created after physics stepped starts at the current simulated time; a shared one keeps its clock.
+    assert renderer.render_time == 0.0
+    assert other.render_time == (0.0 if shared_physics else 3 * _PHYSICS_DT)
     assert (other.backend is renderer.backend) is shared_physics
     assert (other.scene is renderer.scene) is shared_physics
     assert loaded == [str(dependency)] * (1 if shared_physics else 2)

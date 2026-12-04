@@ -332,8 +332,8 @@ class OVRTXBackend:
         self.cfg = cfg
         self.attached = False
         self.render_products: set[str] = set()
-        # Accepted submission time [s] is shared by every renderer on this engine. It starts at the render
-        # context's time at creation, so a newly created engine does not simulate time from before its creation.
+        # Accepted submission time [s] is shared by every renderer on this engine. It starts at the simulated
+        # time at creation, so a newly created engine does not simulate time from before its creation.
         self.step_time = step_time
         # Lidars of every renderer on this engine, and their renderers. Every timed step scans all of them.
         self.lidars: dict[OVRTXLidarRenderData, OVRTXRenderer] = {}
