@@ -33,14 +33,10 @@ class JointZeroOffsetPositionAction(JointPositionAction):
 
     def __init__(self, cfg: JointZeroOffsetPositionActionCfg, env: ManagerBasedEnv):
         super().__init__(cfg, env)
-        self._zero_offset = torch.empty_like(self._raw_actions).uniform_(*cfg.zero_offset_range)
+        zero_offset = torch.empty_like(self._raw_actions).uniform_(*cfg.zero_offset_range)
         self._joint_zero_offset = torch.zeros(self.num_envs, self._asset.num_joints, device=self.device)
-        self._joint_zero_offset[:, self._joint_ids] = self._zero_offset
-        self._offset = self._offset + self._zero_offset
-
-    def _default_offset(self, env_ids: Sequence[int] | slice) -> torch.Tensor | None:
-        offset = super()._default_offset(env_ids)
-        return None if offset is None else offset + self._zero_offset[env_ids]
+        self._joint_zero_offset[:, self._joint_ids] = zero_offset
+        self._offset = self._offset + zero_offset
 
     @property
     def joint_zero_offset(self) -> torch.Tensor:
@@ -49,3 +45,7 @@ class JointZeroOffsetPositionAction(JointPositionAction):
         Shape is (num_envs, num_joints).
         """
         return self._joint_zero_offset
+
+    def _default_offset(self, env_ids: Sequence[int] | slice) -> torch.Tensor | None:
+        offset = super()._default_offset(env_ids)
+        return None if offset is None else offset + self._joint_zero_offset[env_ids][:, self._joint_ids]

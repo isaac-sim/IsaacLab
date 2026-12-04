@@ -203,14 +203,14 @@ class JointPositionAction(JointAction):
         if cfg.use_default_offset:
             self._offset = self._asset.data.default_joint_pos.torch[:, self._joint_ids].clone()
 
+    def apply_actions(self):
+        # set position targets
+        self._asset.set_joint_position_target_index(target=self.processed_actions, joint_ids=self._joint_ids)
+
     def _default_offset(self, env_ids: Sequence[int] | slice) -> torch.Tensor | None:
         if not self.cfg.use_default_offset:
             return None
         return self._asset.data.default_joint_pos.torch[env_ids][:, self._joint_ids]
-
-    def apply_actions(self):
-        # set position targets
-        self._asset.set_joint_position_target_index(target=self.processed_actions, joint_ids=self._joint_ids)
 
 
 class RelativeJointPositionAction(JointAction):
@@ -261,14 +261,14 @@ class JointVelocityAction(JointAction):
         if cfg.use_default_offset:
             self._offset = self._asset.data.default_joint_vel.torch[:, self._joint_ids].clone()
 
+    def apply_actions(self):
+        # set joint velocity targets
+        self._asset.set_joint_velocity_target_index(target=self.processed_actions, joint_ids=self._joint_ids)
+
     def _default_offset(self, env_ids: Sequence[int] | slice) -> torch.Tensor | None:
         if not self.cfg.use_default_offset:
             return None
         return self._asset.data.default_joint_vel.torch[env_ids][:, self._joint_ids]
-
-    def apply_actions(self):
-        # set joint velocity targets
-        self._asset.set_joint_velocity_target_index(target=self.processed_actions, joint_ids=self._joint_ids)
 
 
 class JointEffortAction(JointAction):

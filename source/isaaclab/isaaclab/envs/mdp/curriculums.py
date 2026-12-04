@@ -192,7 +192,6 @@ class modify_env_param(ManagerTermBase):
             the getter retrieves the current value of the attribute, and
             the setter writes a new value back to the attribute.
         """
-        # turn "a.b[2].c" into ["a", "b", 2, "c"]
         keys: list[str | int] = []
         for part in path.split("."):
             name, *indices = part.replace("]", "").split("[")
@@ -200,13 +199,13 @@ class modify_env_param(ManagerTermBase):
             keys.extend(int(index) for index in indices)
 
         # resolve the path on every access, so values replaced by other writers stay visible
-        def get_value():
+        def get_value() -> Any:
             value = root
             for key in keys:
                 value = _get_key(value, key)
             return value
 
-        def set_value(value):
+        def set_value(value: Any) -> None:
             _set_path(root, keys, value)
 
         return get_value, set_value
@@ -365,7 +364,6 @@ def _interpolate_nested(initial: Any, final: Any, data: Any, frac: float) -> Any
 
 
 def _get_key(obj: Any, key: str | int) -> Any:
-    """Read an index, a dictionary key or an attribute."""
     return obj[key] if isinstance(key, int) or isinstance(obj, dict) else getattr(obj, key)
 
 
