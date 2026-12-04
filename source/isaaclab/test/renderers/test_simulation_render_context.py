@@ -557,7 +557,7 @@ def test_eager_scene_captures_another_rendered_sensor_with_the_cameras(camera_ba
     _, renderer, batches = camera_batch_context
 
     class ScanSensor(_BatchSensor):
-        _update_buffers_batch_impl = staticmethod(Camera._update_buffers_batch_impl)
+        _update_buffers_batch_impl = staticmethod(RenderContext.capture_sensors)
 
         def _prepare_capture(self):
             return renderer, self._render_data, self._data

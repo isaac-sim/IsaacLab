@@ -20,7 +20,7 @@ from pxr import Usd, UsdGeom, UsdPhysics
 
 from ... import sim as sim_utils
 from ...app.logging_utils import force_log_level
-from ...renderers import BaseRenderer, CameraRenderSpec
+from ...renderers import BaseRenderer, CameraRenderSpec, RenderContext
 from ...sim.views import FrameView
 from ...utils import replace
 from ...utils.math import (
@@ -796,22 +796,8 @@ class Camera(SensorBase):
         """Process the images that the capture published."""
         self._apply_tensor_processors(self._is_outdated)
 
-    @staticmethod
-    def _update_buffers_batch_impl(sensors: Sequence[SensorBase]) -> None:
-        """Prepare the due sensors and capture them together through their shared context.
-
-        Every sensor writes its pose before the context steps a renderer, so one step serves that renderer's sensors.
-        A rendered sensor of another type joins the cameras when it uses this method and provides
-        ``_prepare_capture`` and ``_finish_capture``.
-        """
-        ready = [(sensor, request) for sensor in sensors if (request := sensor._prepare_capture()) is not None]
-        if not ready:
-            return
-
-        sim = ready[0][0]._sim
-        sim.render_context.render_into_cameras([request for _, request in ready], sim.get_physics_step_count())
-        for sensor, _ in ready:
-            sensor._finish_capture()
+    # Rendered sensors of any type share this batch update, so one step of a renderer serves all of them.
+    _update_buffers_batch_impl = staticmethod(RenderContext.capture_sensors)
 
     def _close_tensor_processors(self) -> None:
         """Close every processor, then raise their failures, so one failure does not leave the others open."""
