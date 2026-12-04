@@ -448,11 +448,10 @@ class IsaacRtxRenderer(BaseRenderer):
         (update,) = write
         (path,) = update.keys
         data = get_camera_capture_data(self._camera_render_data, path)
-        camera_update_columns(update, data.spec.view_count, data.spec.device)
-
-    def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array):
-        """Write camera projection columns directly into Fabric from device buffers."""
-        data = get_camera_capture_data(self._camera_render_data, render_data)
+        columns = camera_update_columns(update, data.spec.view_count, data.spec.device)
+        if "camera:projectionParameters" not in columns:
+            return
+        parameters = columns["camera:projectionParameters"].warp
         selection = data.intrinsic_selection
         selection.PrepareForReuse()
         wp.launch(

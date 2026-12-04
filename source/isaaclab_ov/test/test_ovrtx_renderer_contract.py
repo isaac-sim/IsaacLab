@@ -2765,8 +2765,11 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     expected[:, 3, :3] = positions.numpy()
     np.testing.assert_allclose(matrices.numpy(), expected, atol=1e-6, rtol=0)
     parameters = wp.zeros((5, 2), dtype=wp.float32, device="cpu")
-    renderer.update_camera_intrinsics(second_path, wp.zeros(2, dtype=wp.mat33f, device="cpu"), parameters)
+    intrinsics = wp.zeros(2, dtype=wp.mat33f, device="cpu")
     if use_ovstage:
+        renderer.write(
+            (Update((second_path,), ("camera:projectionParameters", "camera:intrinsics"), (parameters, intrinsics)),)
+        )
         assert renderer.scene.stage.write_attributes.call_args.args[0] is cameras[1].camera_xform_binding
         bound_paths = [call.args[0] for call in renderer.scene.paths.create_path_list_from_strings.call_args_list]
         assert bound_paths == [
@@ -2775,6 +2778,7 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
             for entry in ([_single_render_product(camera).path], targets)
         ]
     else:
+        renderer.update_camera_intrinsics(second_path, intrinsics, parameters)
         bound_paths = [call.kwargs["prim_paths"] for call in renderer.backend.renderer.bind_attribute.call_args_list]
         binding_count = 1 + len(ovrtx_renderer_module._CAMERA_INTRINSIC_ATTRIBUTES)
         assert bound_paths == [targets for targets in paths for _ in range(binding_count)]

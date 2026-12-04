@@ -1875,11 +1875,18 @@ class OVRTXRenderer(BaseRenderer):
         self._geometry_timestamp = timestamp
 
     def write(self, write: Sequence[Update], *, simulation_time_ns: int | None = None) -> None:
-        """Write camera poses to the selected render product's existing transform binding."""
+        """Write camera poses or projection parameters to the selected render product's bindings."""
         (update,) = write
-        (path,) = update.keys
-        data = get_camera_capture_data(self._camera_render_data, path)
-        positions, orientations, _ = camera_update_columns(update, data.spec.view_count, data.spec.device)
+        (key,) = update.keys
+        path = find_camera_capture_path(self._camera_render_data, key)
+        if path is None:
+            raise KeyError(key)
+        data = self._camera_render_data[path]
+        columns = camera_update_columns(update, data.spec.view_count, data.spec.device)
+        if "camera:projectionParameters" in columns:
+            self._write_camera_intrinsics(path, data, columns["camera:projectionParameters"].warp)
+            return
+        positions, orientations = columns["camera:position"], columns["camera:orientation"]
         binding = data.camera_xform_binding
         if binding is None:
             return
@@ -1903,12 +1910,8 @@ class OVRTXRenderer(BaseRenderer):
             if not self.cfg.async_rendering:
                 operation.wait()
 
-    def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array):
+    def _write_camera_intrinsics(self, path: str, data: OVRTXCameraRenderData, parameters: wp.array) -> None:
         """Publish calibration columns from GPU memory into the renderer-owned scene."""
-        path = find_camera_capture_path(self._camera_render_data, render_data)
-        if path is None:
-            raise KeyError(render_data)
-        data = self._camera_render_data[path]
         # A runtime calibration change is a scene write for this camera's bindings, so its
         # in-flight renders must finish first. Other cameras keep their pipelines.
         errors = self.drain_pending_renders((path,))

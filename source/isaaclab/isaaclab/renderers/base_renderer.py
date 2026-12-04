@@ -44,7 +44,7 @@ class Update:
     """Update named inputs of one registered render product.
 
     Put the path returned by ``create_render_data()`` in ``keys=(path,)``. Each column is
-    one array-valued product attribute with one element per view in sensor order.
+    one array-valued product attribute covering all views in sensor order.
     """
 
     keys: ValueColumn
@@ -174,12 +174,11 @@ class BaseRenderer(ABC):
         pass
 
     def write(self, write: Sequence[Update], *, simulation_time_ns: int | None = None) -> None:
-        """Write one complete camera sample to an existing render product.
+        """Write data to the renderer.
 
         Args:
-            write: A single Update keyed by the path from :meth:`create_render_data`.
-                Supply position and orientation for every view, with optional initial intrinsics.
-            simulation_time_ns: Optional timestamp metadata. Camera samples are applied in call order.
+            write: Updates to apply.
+            simulation_time_ns: Optional simulation timestamp in nanoseconds.
         """
         raise NotImplementedError(f"{type(self).__name__} does not support renderer writes.")
 
@@ -227,7 +226,12 @@ class BaseRenderer(ABC):
                 Rows are focal length, horizontal/vertical aperture, and horizontal/vertical aperture
                 offsets, in the scene's camera length units. Unselected cameras retain their values.
         """
-        raise NotImplementedError(f"{type(self).__name__} does not support runtime camera calibration.")
+        update = Update(
+            keys=(render_data,),
+            attributes=("camera:intrinsics", "camera:projectionParameters"),
+            columns=(intrinsics, parameters),
+        )
+        self.write((update,))
 
     @abstractmethod
     def render(self, render_data: str) -> None:

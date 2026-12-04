@@ -17,8 +17,10 @@ import numpy as np
 import pytest
 import warp as wp
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
-from isaaclab_newton.renderers.newton_warp_renderer import NewtonWarpRenderer
+from isaaclab_newton.renderers.newton_warp_renderer import NewtonWarpRenderer, RenderData
 
+from isaaclab.renderers import CameraRenderSpec
+from isaaclab.sensors.camera import CameraCfg
 from isaaclab.sim import build_simulation_context
 from isaaclab.test.utils import DeviceScope, test_devices
 
@@ -49,20 +51,21 @@ def test_kinematic_rigid_object_scale_and_pose_are_rendered() -> None:
 @pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
 def test_intrinsic_updates_preserve_shared_ray_storage(device):
     """Uniform updates reuse the ray field; nonuniform calibration fails without changing rays."""
-    data = SimpleNamespace(
-        _distortion=None,
-        width=16,
-        height=8,
-        _intrinsic_status=wp.zeros(1, dtype=wp.int32, device=device),
-        camera_rays=wp.empty((8, 16, 1, 2), dtype=wp.vec3f, device=device),
+    spec = CameraRenderSpec(
+        cfg=CameraCfg(prim_path="/World/env_.*/Camera", width=16, height=8, spawn=None),
+        device=device,
+        num_instances=2,
+        view_count=2,
+        camera_prim_paths=("/World/env_0/Camera", "/World/env_1/Camera"),
     )
+    data = RenderData(SimpleNamespace(world_count=2, device=device), spec)
     renderer = NewtonWarpRenderer.__new__(NewtonWarpRenderer)
     renderer._camera_render_data = {"/Render/Camera": data}
     matrix = np.array([[20.0, 0, 8], [0, 20.0, 4], [0, 0, 1]], dtype=np.float32)
     matrices = wp.array([matrix, matrix], dtype=wp.mat33f, device=device)
     parameters = wp.empty((5, 2), dtype=wp.float32, device=device)
-    pointer = data.camera_rays.ptr
     renderer.update_camera_intrinsics("/Render/Camera", matrices, parameters)
+    pointer = data.camera_rays.ptr
     before = data.camera_rays.numpy().copy()
     matrix[0, 0] *= 0.5
     matrices.assign(np.stack([matrix, matrix]))

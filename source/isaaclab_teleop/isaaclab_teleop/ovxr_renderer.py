@@ -1191,16 +1191,18 @@ class OvxrRenderer(BaseRenderer):
     def write(self, write: Sequence[Update], *, simulation_time_ns: int | None = None) -> None:
         """Queue the selected render product's camera pose for the next panel publication."""
         (update,) = write
+        if "camera:projectionParameters" in update.attributes:
+            raise RuntimeError("OvxrRenderer produces no camera images; the OVXR session renders its Stage")
         (key,) = update.keys
         path = find_camera_capture_path(self._camera_render_data, key)
         if path is None:
             raise RuntimeError("OvxrRenderer has no such camera panel to update")
         data = self._camera_render_data[path]
-        if not self._panels.queue_update(data, *camera_update_columns(update, len(data.camera_paths), self._device)):
+        columns = camera_update_columns(update, len(data.camera_paths), self._device)
+        if not self._panels.queue_update(
+            data, columns["camera:position"], columns["camera:orientation"], columns.get("camera:intrinsics")
+        ):
             raise RuntimeError("OvxrRenderer has no such camera panel to update")
-
-    def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array) -> None:
-        raise RuntimeError("OvxrRenderer produces no camera images; the OVXR session renders its Stage")
 
     def render(self, render_data: str) -> None:
         raise RuntimeError("OvxrRenderer produces no camera images; the OVXR session renders its Stage")

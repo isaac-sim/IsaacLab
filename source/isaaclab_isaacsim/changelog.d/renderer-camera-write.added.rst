@@ -1,1 +1,1 @@
-* Added render-product camera write support to Isaac RTX, which reads camera poses from Fabric.
+* Added render-product camera writes to Isaac RTX. Runtime calibration writes update Fabric projection attributes.

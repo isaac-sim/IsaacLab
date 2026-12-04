@@ -232,13 +232,13 @@ class RenderData:
             if self._distortion is not None:
                 self.camera_rays = self._build_distortion_rays()
             else:
-                self.camera_rays = wp.empty((self.height, self.width, 1, 2), dtype=wp.vec3f, device=self.device)
-                wp.launch(
-                    _update_camera_rays,
-                    (self.height, self.width),
-                    [intrinsics.warp, self.camera_rays],
-                    device=self.device,
-                )
+                self.update_pinhole_rays(intrinsics.warp)
+
+    def update_pinhole_rays(self, intrinsics: wp.array) -> None:
+        """Build the shared ray field in place so captured renders keep its address."""
+        if self.camera_rays is None:
+            self.camera_rays = wp.empty((self.height, self.width, 1, 2), dtype=wp.vec3f, device=self.device)
+        wp.launch(_update_camera_rays, (self.height, self.width), [intrinsics, self.camera_rays], device=self.device)
 
     def _build_distortion_rays(self) -> wp.array(dtype=wp.vec3f, ndim=4):
         """Return the ``(H, W, 1, 2)`` rays of an OpenCV camera; coefficients are zero without lens distortion."""
@@ -408,13 +408,13 @@ class NewtonWarpRenderer(BaseRenderer):
         (update,) = write
         (path,) = update.keys
         data = get_camera_capture_data(self._camera_render_data, path)
-        data.update(*camera_update_columns(update, data.view_count, data.device))
-
-    def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array):
-        """Regenerate the shared native ray field in place, preserving captured render pointers."""
-        data = get_camera_capture_data(self._camera_render_data, render_data)
+        columns = camera_update_columns(update, data.view_count, data.device)
+        if "camera:position" in columns:
+            data.update(columns["camera:position"], columns["camera:orientation"], columns.get("camera:intrinsics"))
+            return
         if data._distortion is not None:
             return  # The camera retains its fixed OpenCV calibration.
+        intrinsics = columns["camera:intrinsics"].warp
         if intrinsics.shape[0] > 1:
             data._intrinsic_status.zero_()
             wp.launch(
@@ -428,12 +428,7 @@ class NewtonWarpRenderer(BaseRenderer):
                     "Newton Warp requires identical camera intrinsics across environments: its native ray field "
                     "is shared across worlds. Use a uniform calibration batch or a renderer with per-view intrinsics."
                 )
-        wp.launch(
-            _update_camera_rays,
-            (data.height, data.width),
-            [intrinsics, data.camera_rays],
-            device=intrinsics.device,
-        )
+        data.update_pinhole_rays(intrinsics)
 
     def render(self, render_data: str):
         """Render and write to output buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.render`."""

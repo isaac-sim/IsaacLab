@@ -75,10 +75,8 @@ def get_camera_capture_data(captures: Mapping[str, _CaptureData], handle: object
     return captures[path]
 
 
-def camera_update_columns(
-    update: Update, view_count: int, device: str | wp.Device
-) -> tuple[ProxyArray, ProxyArray, ProxyArray | None]:
-    """Unpack a render product's pose and optional initial calibration in sensor row order."""
+def camera_update_columns(update: Update, view_count: int, device: str | wp.Device) -> dict[str, ProxyArray]:
+    """Unpack one pose sample or runtime calibration in sensor view order."""
     import warp as wp
 
     from isaaclab.renderers import WriteMode
@@ -86,19 +84,28 @@ def camera_update_columns(
 
     if update.write_mode is not WriteMode.UPSERT:
         raise NotImplementedError("Camera writes only update existing render products.")
-    dtypes = {"camera:position": wp.vec3f, "camera:orientation": wp.quatf, "camera:intrinsics": wp.mat33f}
+    dtypes = {
+        "camera:position": wp.vec3f,
+        "camera:orientation": wp.quatf,
+        "camera:intrinsics": wp.mat33f,
+        "camera:projectionParameters": wp.float32,
+    }
     columns: dict[str, ProxyArray] = {}
     for name, value in zip(update.attributes, update.columns, strict=True):
         if name not in dtypes or name in columns:
             raise ValueError(f"Unexpected or repeated camera attribute {name!r}.")
+        shape = (5, view_count) if name == "camera:projectionParameters" else (view_count,)
         if (
             not isinstance(value, (ProxyArray, wp.array))
             or value.dtype != dtypes[name]
-            or value.shape != (view_count,)
+            or value.shape != shape
             or value.device != device
         ):
-            raise ValueError(f"{name} requires {view_count} {dtypes[name].__name__} values on {device}.")
+            raise ValueError(f"{name} requires shape {shape} and dtype {dtypes[name].__name__} on {device}.")
         columns[name] = value if isinstance(value, ProxyArray) else ProxyArray(value)
-    if "camera:position" not in columns or "camera:orientation" not in columns:
+    if "camera:projectionParameters" in columns:
+        if columns.keys() != {"camera:intrinsics", "camera:projectionParameters"}:
+            raise ValueError("Runtime calibration requires camera:intrinsics and camera:projectionParameters together.")
+    elif "camera:position" not in columns or "camera:orientation" not in columns:
         raise ValueError("Expected camera:position and camera:orientation, with optional camera:intrinsics.")
-    return columns["camera:position"], columns["camera:orientation"], columns.get("camera:intrinsics")
+    return columns
