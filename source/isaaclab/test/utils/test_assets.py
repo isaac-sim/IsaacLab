@@ -11,6 +11,8 @@ import importlib
 import json
 import logging
 import os
+import subprocess
+import sys
 import threading
 import time
 import types
@@ -211,7 +213,10 @@ def asset_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(assets_utils, "_ANNOUNCED_MIRROR_DIRS", set())
     monkeypatch.setattr(assets_utils, "_ANNOUNCED_MIRRORS", set())
     monkeypatch.setattr(assets_utils, "_ASSET_SOURCES", {})
-    return tmp_path
+    try:
+        yield tmp_path
+    finally:
+        assets_utils._asset_cache._remove_own_copy_roots()
 
 
 def _serve(monkeypatch, entries: dict[str, dict | None], payloads: dict[str, bytes] | None = None) -> None:
@@ -418,6 +423,108 @@ def test_http_assets_are_retrieved(asset_cache, http_assets):
     assert assets_utils.check_file_path(f"{root}/missing.usda") == 0
     with pytest.raises(FileNotFoundError):
         assets_utils.retrieve_file_path(f"{root}/missing.usda")
+
+
+_LIFECYCLE_HELPER = """
+import os, sys
+from pathlib import Path
+import isaaclab.utils.assets as assets_utils
+
+mode, source, target_dir = sys.argv[1], sys.argv[2], sys.argv[3] or None
+first = assets_utils.retrieve_file_path(source, target_dir)
+print(first, flush=True)
+if mode == "hard":
+    os._exit(0)
+if mode == "hold":
+    sys.stdin.readline()
+if mode == "explicit":
+    sub_url = sys.argv[5]
+    Path(sys.argv[4]).write_text(
+        f'#usda 1.0\\n(subLayers = [@{sub_url}@])\\ndef Shader "Robot" {{\\n asset m = @./missing.mdl@\\n}}\\n'
+    )
+    refreshed = assets_utils.retrieve_file_path(first, force_download=True)
+    reused = assets_utils.retrieve_file_path(refreshed)
+    print(refreshed, flush=True)
+    print(reused, flush=True)
+"""
+
+
+def test_rewritten_layers_follow_process_or_explicit_directory_lifetime(tmp_path, http_assets):
+    """Default rewritten USD roots clean up on normal or hard exit; explicit download directories persist."""
+    from pxr import Usd
+
+    served, root = http_assets
+    (served / "base.usda").write_text('#usda 1.0\ndef Xform "Base" {}\n')
+    local_robot = tmp_path / "local_robot.usda"
+    local_robot.write_text(f'#usda 1.0\n(subLayers = [@{root}/base.usda@])\ndef Xform "Robot" {{}}\n')
+    default_tmp = tmp_path / "default_tmp"
+    default_tmp.mkdir()
+    env = {**os.environ, "TMPDIR": str(default_tmp), "TEMP": str(default_tmp), "TMP": str(default_tmp)}
+
+    # Hard exit leaves a stale root; a sibling live process stays protected while a normal run sweeps the stale root.
+    hard = subprocess.run(
+        [sys.executable, "-c", _LIFECYCLE_HELPER, "hard", str(local_robot), ""],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    stale_layer = Path(hard.stdout.strip())
+    assert stale_layer != local_robot and stale_layer.is_file()
+
+    holder = subprocess.Popen(
+        [sys.executable, "-c", _LIFECYCLE_HELPER, "hold", str(local_robot), ""],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    try:
+        assert holder.stdout is not None and holder.stdin is not None
+        held_layer = Path(holder.stdout.readline().strip())
+        assert held_layer.is_file() and not stale_layer.exists()
+
+        subprocess.run(
+            [sys.executable, "-c", _LIFECYCLE_HELPER, "normal", str(local_robot), ""],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        assert held_layer.is_file()
+    finally:
+        if holder.stdin is not None:
+            holder.stdin.close()
+        holder.wait(timeout=15)
+    assert not held_layer.exists()
+    assert not [p for p in default_tmp.glob("isaaclab_usd_*") if "cleanup_" not in p.name]
+
+    # Explicit download_dir stays caller-owned across raw->rewritten refresh, path reuse, and producer exit.
+    (served / "raw_then_rewritten.usda").write_text('#usda 1.0\ndef Shader "Robot" {}\n')
+    explicit_dir = tmp_path / "explicit_dir"
+    explicit = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _LIFECYCLE_HELPER,
+            "explicit",
+            f"{root}/raw_then_rewritten.usda",
+            str(explicit_dir),
+            str(served / "raw_then_rewritten.usda"),
+            f"{root}/base.usda",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    raw_path, refreshed_path, reused_path = explicit.stdout.strip().splitlines()
+    assert "isaaclab_usd_" not in raw_path
+    assert "isaaclab_usd_" in refreshed_path and "isaaclab_usd_" in reused_path
+    for path in (refreshed_path, reused_path):
+        stage = Usd.Stage.Open(path)
+        assert stage.GetPrimAtPath("/Robot").IsValid() and stage.GetPrimAtPath("/Base").IsValid()
+    assert not list(explicit_dir.glob("*.lock"))
 
 
 def test_region_profile_reads_through_its_cdn(asset_cache, http_assets, monkeypatch):

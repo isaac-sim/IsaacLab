@@ -38,6 +38,7 @@ from ovstorage.plugin import PluginBackend
 from ovstorage.redirect_follower import RedirectFollower
 
 from ..paths import ISAACLAB_ROOT
+from . import _asset_cache
 
 logger = logging.getLogger(__name__)
 
@@ -292,8 +293,8 @@ _ANNOUNCED_MIRROR_DIRS: set[str] = set()
 _ANNOUNCED_MIRRORS: set[str] = set()
 """URLs already announced, so an asset consulted repeatedly is logged once."""
 
-_ASSET_SOURCES: dict[str, tuple[str, str]] = {}
-"""Original source and download directory of each managed copy."""
+_ASSET_SOURCES: dict[str, tuple[str, str, bool]] = {}
+"""Original source, download directory, and explicit ownership of each managed copy."""
 
 
 def _mirror_path(url: str, download_dir: str) -> str:
@@ -311,7 +312,9 @@ def _mirror_path(url: str, download_dir: str) -> str:
     # a host is what distinguishes a remote URL from a Windows drive letter, which ``urlparse``
     # also reports as a scheme
     if parsed.netloc:
-        _ASSET_SOURCES[os.path.abspath(mirrored)] = (url, download_dir)
+        mirrored_path = os.path.abspath(mirrored)
+        persistent = _ASSET_SOURCES.get(mirrored_path, ("", "", False))[2]
+        _ASSET_SOURCES[mirrored_path] = (url, download_dir, persistent)
     return mirrored
 
 
@@ -332,7 +335,7 @@ def unmirror_file_path(path: str) -> str:
     Returns:
         The URL the copy was cached from, or ``""`` when this process did not cache it.
     """
-    source, _ = _ASSET_SOURCES.get(os.path.abspath(path), ("", ""))
+    source, _, _ = _ASSET_SOURCES.get(os.path.abspath(path), ("", "", False))
     return source if _is_remote_path(source) else ""
 
 
@@ -478,6 +481,7 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
 
     USD layers are localized in the bound resolver context without modifying authored files or
     raw downloads. Each retrieval resolves dependencies afresh while reusing downloaded files.
+    Rewritten layers use process-owned storage unless an explicit download directory owns them.
     Unresolved references retain their anchors; USD decides which the selected composition requires.
     MDL modules, UDIM textures, and USDZ contents keep their native loader's dependency handling.
     Localization does not validate composition or rendering readiness.
@@ -496,7 +500,8 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
         FileNotFoundError: When the requested file cannot be resolved or found.
         RuntimeError: When a download fails or a resolved USD copy cannot be saved.
     """
-    root, cached_dir = _ASSET_SOURCES.get(os.path.abspath(path), (path, ""))
+    root, cached_dir, persistent = _ASSET_SOURCES.get(os.path.abspath(path), (path, "", False))
+    persistent = persistent or download_dir is not None
     download_dir = os.path.abspath(download_dir or cached_dir or tempfile.gettempdir())
     if os.path.splitext(root)[1].lower() in _USD_EXTENSIONS:
         from pxr import Ar, Sdf, UsdShade, UsdUtils  # noqa: PLC0415
@@ -511,7 +516,12 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
     if force_download:
         _REMOTE_FINGERPRINTS.pop(root, None)
     localized = {}
-    copy_dir = os.path.join(download_dir, f"isaaclab_usd_{uuid.uuid4().hex}")
+    retrieval = uuid.uuid4().hex
+    copy_dir = (
+        os.path.join(download_dir, f"isaaclab_usd_{retrieval}")
+        if persistent
+        else os.path.join(_asset_cache.copy_root(download_dir), retrieval)
+    )
 
     def localize(source: str) -> str:
         if source in localized:
@@ -519,6 +529,8 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
         remote = _is_remote_path(source)
         # Read detached contents while the download lock protects the raw mirror.
         with _download_file(source, download_dir, force_download) as local_path:
+            if remote and persistent:
+                _ASSET_SOURCES[os.path.abspath(local_path)] = (source, download_dir, True)
             suffix = os.path.splitext(local_path)[1].lower()
             if suffix in _USD_EXTENSIONS:
                 layer = Sdf.Layer.OpenAsAnonymous(local_path)
@@ -562,10 +574,12 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
 
         UsdUtils.ModifyAssetPaths(layer, rewrite)
         if changed:
+            if not persistent:
+                _asset_cache.copy_root(download_dir, create=True)
             os.makedirs(os.path.dirname(output))
             if not layer.Export(output):
                 raise RuntimeError(f"Unable to save resolved USD layer: {output}")
-            _ASSET_SOURCES[output] = (source, download_dir)
+            _ASSET_SOURCES[output] = (source, download_dir, persistent)
         else:
             localized[source] = local_path
         return localized[source]

@@ -22,6 +22,7 @@ import numpy as np
 from pxr import Gf, Plug, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade, UsdUtils
 
 from ... import cloner
+from ...utils import _asset_cache
 from ...utils.assets import check_file_path, retrieve_file_path, unmirror_file_path
 
 if TYPE_CHECKING:
@@ -500,6 +501,11 @@ class BaseUsdExporter(ABC):
         """
         temporary = os.path.realpath(tempfile.gettempdir())
         source = os.path.realpath(asset) if os.path.isabs(asset) else None
+        if source is not None and _asset_cache.owns(source):
+            raise ValueError(
+                f"USD layer '{source}' belongs to this process and will be removed at exit; retrieve it with an"
+                " explicit 'download_dir' before exporting."
+            )
         if source is None or not os.path.isfile(source) or os.path.commonpath([source, temporary]) != temporary:
             return asset
         if Sdf.FileFormat.FindByExtension(source):
