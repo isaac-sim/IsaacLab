@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
 from types import SimpleNamespace
 
@@ -133,6 +134,26 @@ def test_lidar_world_pose_composes_a_rotated_parent():
     torch.testing.assert_close(lidar._quat_w.torch, parent_quat)
 
 
+@contextlib.contextmanager
+def _mock_ovrtx_version(monkeypatch, raw_version: str):
+    """Override the reported ``ovrtx`` package version and reset the compat cache."""
+    from isaaclab_ov.renderers import ovrtx_compat
+
+    real_version = ovrtx_compat.importlib.metadata.version
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            ovrtx_compat.importlib.metadata,
+            "version",
+            lambda name: raw_version if name == "ovrtx" else real_version(name),
+        )
+        ovrtx_compat.detect_ovrtx_version.cache_clear()
+        try:
+            yield
+        finally:
+            ovrtx_compat.detect_ovrtx_version.cache_clear()
+
+
+@pytest.mark.kitless
 @pytest.mark.parametrize(
     ("raw_version", "harmonized"),
     [
@@ -143,18 +164,13 @@ def test_lidar_world_pose_composes_a_rotated_parent():
 def test_spawn_lidar_authors_runtime_schema(monkeypatch, raw_version, harmonized):
     """Pre-release 0.8 builds select the harmonized OmniSensorLidar schema; 0.7 keeps OmniLidar."""
     from isaaclab_ov.renderers import ovrtx_lidar_sensor
-    from isaaclab_ov.renderers.ovrtx_compat import uses_harmonized_sensor_schema
-    from packaging.version import Version
 
     from pxr import Usd
 
     import isaaclab.sim as sim_utils
 
-    assert uses_harmonized_sensor_schema(Version(raw_version)) is harmonized
-    monkeypatch.setattr(ovrtx_lidar_sensor, "OVRTX_USES_HARMONIZED_SENSOR_SCHEMA", harmonized)
-
     stage = Usd.Stage.CreateInMemory()
-    with sim_utils.use_stage(stage):
+    with _mock_ovrtx_version(monkeypatch, raw_version), sim_utils.use_stage(stage):
         prim = ovrtx_lidar_sensor.spawn_lidar(
             "/World/Lidar",
             _lidar_cfg(
@@ -182,34 +198,43 @@ def test_spawn_lidar_authors_runtime_schema(monkeypatch, raw_version, harmonized
         assert tuple(prim.GetAttribute("omni:sensor:frameRate").Get()) == (10.0, 1.0)
         assert prim.GetAttribute("omni:sensor:LidarWpm:elementsCoordsType").Get() == "SPHERICAL"
         assert prim.GetAttribute("omni:sensor:LidarWpm:outputFrameOfReference").Get() == "WORLD"
-        assert prim.GetAttribute("omni:sensor:LidarWpm:tiledSubSampling").Get() == 1
+        assert prim.GetAttribute("omni:sensor:LidarWpm:tiledSubSampling").Get() == 0
 
 
-@pytest.mark.parametrize("planar_tiles", [False, True])
-def test_cpu_mapped_spherical_cloud_preserves_returns(planar_tiles):
-    """Decode interleaved 0.7 and planar 0.8 CPU maps, including three-slot tiles."""
+@pytest.mark.kitless
+@pytest.mark.parametrize(
+    ("raw_version", "layout"),
+    [
+        ("0.7.0.1794596436", "interleaved_2d"),
+        ("0.7.0.1794596436", "interleaved_3d"),
+        ("0.8.0.dev1796300399+main.a8c1467e", "planar_3d"),
+    ],
+)
+def test_cpu_mapped_spherical_cloud_preserves_returns(monkeypatch, raw_version, layout):
+    """Disambiguate three-ray interleaved 0.7 clouds from three-ray planar 0.8 clouds."""
     from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud
 
     from isaaclab.sensors import LidarData
 
     class MappedCloud(dict):
         params = {"coordsType": np.array([1]), "tileStridePoints": np.array([3])}
-        if planar_tiles:
+        if layout != "interleaved_2d":
             params["tileCount"] = np.array([1])
 
-    coordinates = (
-        np.array([[[90.0, 10.0, 0.0], [-30.0, 20.0, 0.0], [2.0, 3.0, 4.0]]], dtype=np.float32)
-        if planar_tiles
-        else np.array([[90.0, -30.0, 2.0], [10.0, 20.0, 3.0], [0.0, 0.0, 4.0]], dtype=np.float32)
-    )
-    flags = np.array(
-        [[0x40, 0, 0x40]] if planar_tiles else [0x40, 0, 0x40], dtype=np.uint8 if planar_tiles else np.int32
-    )
-    intensity = np.array([[0.75, 1.0, 0.5]] if planar_tiles else [0.75, 1.0, 0.5], dtype=np.float32)
+    interleaved = np.array([[90.0, -30.0, 2.0], [10.0, 20.0, 3.0], [0.0, 0.0, 4.0]], dtype=np.float32)
+    if layout == "planar_3d":
+        coordinates = np.array([[[90.0, 10.0, 0.0], [-30.0, 20.0, 0.0], [2.0, 3.0, 4.0]]], dtype=np.float32)
+        flags = np.array([[0x40, 0, 0x40]], dtype=np.uint8)
+        intensity = np.array([[0.75, 1.0, 0.5]], dtype=np.float32)
+    else:
+        coordinates = interleaved[None, :, :] if layout == "interleaved_3d" else interleaved
+        flags = np.array([0x40, 0, 0x40], dtype=np.int32)
+        intensity = np.array([0.75, 1.0, 0.5], dtype=np.float32)
     cloud = MappedCloud(Coordinates=coordinates, Flags=flags, Intensity=intensity)
 
     data = LidarData(1, 3, "cpu")
-    copy_tiled_point_cloud(cloud, data.points.torch, data.intensity.torch, data.valid.torch)
+    with _mock_ovrtx_version(monkeypatch, raw_version):
+        copy_tiled_point_cloud(cloud, data.points.torch, data.intensity.torch, data.valid.torch)
     torch.testing.assert_close(data.points.torch[0, 0], torch.tensor([0.0, math.sqrt(3.0), -1.0]))
     assert torch.isinf(data.points.torch[0, 1]).all()
     torch.testing.assert_close(data.points.torch[0, 2], torch.tensor([4.0, 0.0, 0.0]))

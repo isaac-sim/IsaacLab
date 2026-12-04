@@ -13,6 +13,7 @@ import numpy as np
 import torch
 import warp as wp
 
+from isaaclab_ov.renderers.ovrtx_compat import uses_ovrtx_08
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import copy_dense_lidar_points_kernel
 
 # Bit 6 of the PointCloud Flags channel. See omni::sensors::ElementFlags::VALID.
@@ -114,7 +115,7 @@ def copy_tiled_point_cloud(mapped, points: torch.Tensor, intensity: torch.Tensor
     # wait for every read of the mapped views.
     stream_ctx = _consuming_torch_stream(str(points.device)) if on_device else contextlib.nullcontext()
     with stream_ctx:
-        if coordinates.ndim == 3 and coordinates.shape[:2] == (tile_count, 3):
+        if uses_ovrtx_08() and coordinates.ndim == 3 and coordinates.shape[:2] == (tile_count, 3):
             # OVRTX 0.8 publishes per-tile [tile, xyz, point] component planes.
             coordinates = coordinates.movedim(1, -1).contiguous()
         elif coordinates.shape[-1] != 3:
