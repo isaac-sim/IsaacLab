@@ -10,7 +10,7 @@ import logging
 import re
 import traceback
 import warnings
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -504,9 +504,15 @@ class SimulationContext:
                 return float(viz_dt)
         return self._viz_dt
 
-    def set_camera_view(self, eye: tuple, target: tuple) -> None:
-        """Set camera view on all visualizers that support it."""
-        self._pending_camera_view = (tuple(eye), tuple(target))
+    def set_camera_view(self, eye: Sequence[float], target: Sequence[float]) -> None:
+        """Set camera view on all visualizers that support it.
+
+        Args:
+            eye: Camera eye position in the world frame [m], as a three-element sequence.
+            target: Camera target position in the world frame [m], as a three-element sequence.
+        """
+        eye, target = tuple(eye), tuple(target)
+        self._pending_camera_view = (eye, target)
         for viz in self._visualizers:
             viz.set_camera_view(eye, target)
 
