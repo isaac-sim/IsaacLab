@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -38,6 +39,9 @@ def _write_skill(root: Path, audience: str = "user", name: str = "isaaclab-testi
         f"name: {name}\n"
         "description: Tests Isaac Lab skill validation behavior. "
         "Use when validating skill fixtures or testing skill rules.\n"
+        "license: BSD-3-Clause\n"
+        "metadata:\n"
+        "  author: Isaac Lab Team <Isaac-Lab@exchange.nvidia.com>\n"
         f"audience: {audience}\n"
         "status: stable\n"
         "owners:\n"
@@ -306,3 +310,156 @@ def test_validate_rejects_windows_paths(tmp_path):
     skill.write_text(text, encoding="utf-8")
     errors = cli.Skill(skill).validate()
     assert any("forward-slash paths" in error for error in errors)
+
+
+def test_validate_rejects_top_level_author_not_nested_under_metadata(tmp_path):
+    skill = _write_skill(tmp_path)
+    text = skill.read_text(encoding="utf-8").replace(
+        "metadata:\n  author: Isaac Lab Team <Isaac-Lab@exchange.nvidia.com>\n",
+        "author: Isaac Lab Team <Isaac-Lab@exchange.nvidia.com>\n",
+    )
+    skill.write_text(text, encoding="utf-8")
+    errors = cli.Skill(skill).validate()
+    assert any("must be nested under 'metadata:'" in error for error in errors)
+
+
+def test_validate_internal_skill_skips_audience_and_author(tmp_path):
+    # Internal skills (_internal/) bypass audience, status, owners, license, and metadata.author
+    # checks. Only user-facing skills require license and metadata.author for public catalog sharing.
+    skill_dir = tmp_path / "_internal" / "example"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "reference.md").write_text("# Reference\n\n## Contents\n\n- Workflow\n", encoding="utf-8")
+    (skill_dir / "SKILL.md").write_text(
+        "---\n"
+        "name: isaaclab-internal-testing-skill\n"
+        "description: Tests Isaac Lab internal skill validation. Use when validating internal skill fixtures.\n"
+        "---\n\n"
+        "# Internal Example Skill\n\n"
+        "## When To Use\n\nUse for tests.\n\n"
+        "## Workflow\n\n1. Follow the test workflow.\n\n"
+        "## Validation\n\nRun the validator.\n\n"
+        "## Maintenance\n\nKeep this synchronized with test fixtures.\n\n"
+        "## References\n\n- [Reference](reference.md)\n",
+        encoding="utf-8",
+    )
+    errors = cli.Skill(skill_dir / "SKILL.md").validate()
+    assert not any("metadata.author" in error for error in errors)
+    assert not any("audience must be one of" in error for error in errors)
+
+
+def test_validate_developer_skill_does_not_require_license_or_author(tmp_path):
+    # Developer-audience skills are internal developer utilities; they don't go into the public
+    # Isaac Skills catalog, so license and metadata.author are not required.
+    skill = _write_skill(tmp_path, audience="developer", name="isaaclab-developer-skill")
+    text = skill.read_text(encoding="utf-8").replace(
+        "license: BSD-3-Clause\nmetadata:\n  author: Isaac Lab Team <Isaac-Lab@exchange.nvidia.com>\n",
+        "",
+    )
+    skill.write_text(text, encoding="utf-8")
+    errors = cli.Skill(skill).validate()
+    assert not any("license" in error for error in errors)
+    assert not any("metadata.author" in error for error in errors)
+
+
+def test_validate_rejects_evals_json_missing_expected_skill_key(tmp_path):
+    skill = _write_skill(tmp_path)
+    evals_dir = skill.parent / "evals"
+    evals_dir.mkdir()
+    (evals_dir / "evals.json").write_text(
+        json.dumps(
+            {
+                "evals": [
+                    {"id": "t1", "prompt": "p1", "expected_skill": "isaaclab-testing-skill", "assertions": ["a"]},
+                    {"id": "t2", "prompt": "p2", "assertions": ["a"]},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    errors = cli.Skill(skill).validate()
+    assert any("expected_skill" in error for error in errors)
+
+
+def test_validate_accepts_evals_json_null_expected_skill_for_negative_case(tmp_path):
+    skill = _write_skill(tmp_path)
+    evals_dir = skill.parent / "evals"
+    evals_dir.mkdir()
+    (evals_dir / "evals.json").write_text(
+        json.dumps(
+            {
+                "evals": [
+                    {"id": "t1", "prompt": "p1", "expected_skill": "isaaclab-testing-skill", "assertions": ["a"]},
+                    {"id": "t2-neg", "prompt": "p2", "expected_skill": None, "assertions": ["a"]},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    errors = cli.Skill(skill).validate()
+    assert not any("expected_skill" in error for error in errors)
+
+
+def test_validate_rejects_evals_json_null_evals_array(tmp_path):
+    skill = _write_skill(tmp_path)
+    evals_dir = skill.parent / "evals"
+    evals_dir.mkdir()
+    (evals_dir / "evals.json").write_text(json.dumps({"evals": None}), encoding="utf-8")
+    errors = cli.Skill(skill).validate()
+    assert any("must be a JSON array" in error for error in errors)
+
+
+def test_validate_rejects_malformed_evals_json_for_non_user_skill(tmp_path):
+    # Skills that are not user-facing need no evals, but an evals file that exists must be well formed.
+    skill = _write_skill(tmp_path, audience="developer", name="isaaclab-developer-skill")
+    evals_dir = skill.parent / "evals"
+    evals_dir.mkdir()
+    (evals_dir / "evals.json").write_text(json.dumps({"evals": None}), encoding="utf-8")
+    errors = cli.Skill(skill).validate()
+    assert any("must be a JSON array" in error for error in errors)
+
+
+def test_validate_rejects_non_object_eval_entries_and_excludes_them_from_minimum(tmp_path):
+    skill = _write_skill(tmp_path)
+    evals_dir = skill.parent / "evals"
+    evals_dir.mkdir()
+    (evals_dir / "evals.json").write_text(
+        json.dumps(
+            {
+                "evals": [
+                    {"id": "t1", "prompt": "p1", "expected_skill": "isaaclab-testing-skill", "assertions": ["a"]},
+                    "not-an-object",
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    errors = cli.Skill(skill).validate()
+    assert any("must be an object" in error for error in errors)
+    assert any("at least two eval entries" in error for error in errors)
+
+
+def _license_tree(root: Path) -> Path:
+    (root / "LICENSE").write_text("Apache License\nVersion 2.0, January 2004\n", encoding="utf-8")
+    (root / "NOTICE").write_text("Third-party: _internal/test-audit\n", encoding="utf-8")
+    skill = root / "user" / "isaaclab-testing-skill"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: x\nlicense: Apache-2.0\n---\n", encoding="utf-8")
+    (skill / "examples.md").write_text("<!--\nSPDX-License-Identifier: Apache-2.0\n-->\n", encoding="utf-8")
+    third_party = root / "_internal" / "test-audit"
+    third_party.mkdir(parents=True)
+    (third_party / "SKILL.md").write_text("---\nname: y\nlicense: MIT\n---\n", encoding="utf-8")
+    (third_party / "campaign.md").write_text("MIT-licensed text without an Apache header\n", encoding="utf-8")
+    return root
+
+
+def test_license_check_accepts_apache_files_and_the_third_party_carve_out(tmp_path):
+    assert cli.validate_licenses(_license_tree(tmp_path)) == []
+
+
+def test_license_check_flags_a_missing_header_and_a_wrong_frontmatter_license(tmp_path):
+    root = _license_tree(tmp_path)
+    (root / "user" / "isaaclab-testing-skill" / "examples.md").write_text("no header\n", encoding="utf-8")
+    (root / "_internal" / "test-audit" / "SKILL.md").write_text("---\nname: y\nlicense: Apache-2.0\n---\n", "utf-8")
+    errors = cli.validate_licenses(root)
+    assert any("examples.md" in error and "missing" in error for error in errors)
+    assert any("test-audit/SKILL.md" in error and "'MIT'" in error for error in errors)

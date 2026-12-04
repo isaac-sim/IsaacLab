@@ -13,6 +13,7 @@ portable, and reviewable.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from dataclasses import dataclass
@@ -25,6 +26,7 @@ AGENT_SKILLS_ROOT = REPO_ROOT / ".agents" / "skills"
 CLAUDE_SKILLS_ROOT = REPO_ROOT / ".claude" / "skills"
 NATIVE_SKILLS_ROOTS = (AGENT_SKILLS_ROOT, CLAUDE_SKILLS_ROOT)
 
+INTERNAL_DIR = "_internal"
 AUDIENCES = {"developer", "user"}
 STATUSES = {"experimental", "stable", "deprecated"}
 REQUIRED_SECTIONS = {"When To Use", "Workflow", "Validation", "Maintenance", "References"}
@@ -88,6 +90,7 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, str | list[str]], str, str 
 
     data: dict[str, str | list[str]] = {}
     current_list_key: str | None = None
+    current_map_key: str | None = None
     for line in lines[1:end]:
         if not line.strip():
             continue
@@ -99,8 +102,19 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, str | list[str]], str, str 
             if not isinstance(current, list):
                 return data, "\n".join(lines[end + 1 :]), f"mixed scalar/list value for {current_list_key!r}"
             current.append(value)
+            current_map_key = None  # list items do not open a map context
+            continue
+        if line.startswith("  ") and current_map_key is not None and ":" in line:
+            # Nested `parent:\n  key: value` map entry. Flattened as `parent.key` so callers can
+            # distinguish it from a mistaken top-level `key: value`.
+            nested_key, nested_value = line.strip().split(":", 1)
+            nested_key = nested_key.strip()
+            if not nested_key:
+                return data, "\n".join(lines[end + 1 :]), f"empty nested key under {current_map_key!r}: {line!r}"
+            data[f"{current_map_key}.{nested_key}"] = nested_value.strip().strip("\"'")
             continue
         current_list_key = None
+        current_map_key = None
         if ":" not in line:
             return data, "\n".join(lines[end + 1 :]), f"invalid frontmatter line: {line!r}"
         key, value = line.split(":", 1)
@@ -113,8 +127,10 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, str | list[str]], str, str 
         if value:
             data[key] = value.strip("\"'")
         else:
-            data[key] = []
+            # Key with no inline value: next indented lines are list items or map entries.
+            # Do not pre-write data[key] — the list branch creates the list on first item.
             current_list_key = key
+            current_map_key = key
 
     return data, "\n".join(lines[end + 1 :]), None
 
@@ -136,6 +152,10 @@ class Skill:
         except ValueError:
             return self.path.parent.parent.name
 
+    @property
+    def is_internal(self) -> bool:
+        return self.audience_dir == INTERNAL_DIR
+
     def validate(self) -> list[str]:
         errors: list[str] = []
         if self.path.name != "SKILL.md":
@@ -156,6 +176,10 @@ class Skill:
         errors.extend(self._validate_reference_files())
         if metadata.get("audience") == "user":
             errors.extend(self._validate_user_evaluations(body))
+        elif (self.root / "evals" / "evals.json").exists():
+            # Other skills, such as the internal ones, are not required to ship evals, but a file that
+            # exists must still be well formed.
+            errors.extend(self._validate_evals_json(self.root / "evals" / "evals.json"))
         errors.extend(self._validate_scripts(body))
         return errors
 
@@ -163,9 +187,11 @@ class Skill:
         errors: list[str] = []
         name = metadata.get("name")
         description = metadata.get("description")
-        audience = metadata.get("audience")
-        status = metadata.get("status")
-        owners = metadata.get("owners")
+        license_ = metadata.get("license")
+        # The parser flattens `metadata:\n  author:` into a dotted `metadata.author` key so a
+        # mistaken top-level `author:` (not nested under `metadata:`) can be told apart from it.
+        author = metadata.get("metadata.author")
+        stray_top_level_author = metadata.get("author")
 
         if not isinstance(name, str) or not name:
             errors.append(f"{_display_path(self.path)}: missing required frontmatter field 'name'")
@@ -193,6 +219,14 @@ class Skill:
             if lowered.startswith(("i ", "i can", "you ", "you can")):
                 errors.append(f"{_display_path(self.path)}: description must be written in third person")
 
+        if self.is_internal:
+            return errors
+
+        # Fields required only for published (non-internal) skills.
+        audience = metadata.get("audience")
+        status = metadata.get("status")
+        owners = metadata.get("owners")
+
         if audience not in AUDIENCES:
             errors.append(f"{_display_path(self.path)}: audience must be one of {sorted(AUDIENCES)}")
         elif audience != self.audience_dir:
@@ -205,6 +239,19 @@ class Skill:
 
         if not isinstance(owners, list) or not owners or any(not owner for owner in owners):
             errors.append(f"{_display_path(self.path)}: owners must list at least one owner")
+
+        # license and metadata.author are only required for user-facing skills shared publicly.
+        if audience == "user":
+            if not isinstance(license_, str) or not license_:
+                errors.append(f"{_display_path(self.path)}: missing required frontmatter field 'license'")
+
+            if not isinstance(author, str) or not author:
+                if isinstance(stray_top_level_author, str) and stray_top_level_author:
+                    errors.append(
+                        f"{_display_path(self.path)}: 'author' must be nested under 'metadata:', not top-level"
+                    )
+                else:
+                    errors.append(f"{_display_path(self.path)}: missing required frontmatter field 'metadata.author'")
 
         return errors
 
@@ -247,6 +294,8 @@ class Skill:
             if reference.name == "SKILL.md":
                 continue
             text = reference.read_text(encoding="utf-8")
+            if text.startswith("<!--") and "-->" in text:  # the license header comes first and is not content
+                text = text.split("-->", 1)[1].lstrip("\n")
             lines = text.splitlines()
             if len(lines) > 100 and not any(line.strip() in {"# Contents", "## Contents"} for line in lines[:20]):
                 errors.append(f"{_display_path(reference)}: reference files over 100 lines need a Contents section")
@@ -270,36 +319,89 @@ class Skill:
     def _validate_user_evaluations(self, body: str) -> list[str]:
         errors: list[str] = []
         evaluations = self.root / "evaluations.md"
-        if not evaluations.exists():
-            errors.append(f"{_display_path(self.path)}: user-facing skills must include evaluations.md")
+        evals_json = self.root / "evals" / "evals.json"
+
+        if not evaluations.exists() and not evals_json.exists():
+            errors.append(
+                f"{_display_path(self.path)}: user-facing skills must include evaluations.md or evals/evals.json"
+            )
             return errors
-        has_evaluations_link = any(
-            unquote(match.group("target").strip().split("#", 1)[0]).removeprefix("./") == "evaluations.md"
-            for match in LINK_RE.finditer(body)
-        )
-        if not has_evaluations_link:
-            errors.append(f"{_display_path(self.path)}: user-facing skills must link to evaluations.md from SKILL.md")
-        text = evaluations.read_text(encoding="utf-8")
-        scenario_matches = list(SCENARIO_RE.finditer(text))
-        if len(scenario_matches) < 3:
-            errors.append(f"{_display_path(evaluations)}: user-facing skills need at least three evaluation scenarios")
-        for index, match in enumerate(scenario_matches, start=1):
-            next_match = scenario_matches[index] if index < len(scenario_matches) else None
-            scenario_text = text[match.start() : next_match.start() if next_match else len(text)]
-            scenario_name = match.group("title").strip()
-            if "Query:" not in scenario_text:
-                errors.append(f"{_display_path(evaluations)}: {scenario_name} must include a sample query")
-            if "Expected behavior:" not in scenario_text:
-                errors.append(f"{_display_path(evaluations)}: {scenario_name} must include expected behavior")
-            if (
-                "Known failure modes:" not in scenario_text
-                and "Pass/fail" not in scenario_text
-                and "pass/fail" not in scenario_text
-            ):
+
+        # Validate evaluations.md when present.
+        if evaluations.exists():
+            has_evaluations_link = any(
+                unquote(match.group("target").strip().split("#", 1)[0]).removeprefix("./") == "evaluations.md"
+                for match in LINK_RE.finditer(body)
+            )
+            if not has_evaluations_link:
                 errors.append(
-                    f"{_display_path(evaluations)}: {scenario_name} must include known failure modes "
-                    "or pass/fail criteria"
+                    f"{_display_path(self.path)}: user-facing skills must link to evaluations.md from SKILL.md"
                 )
+            text = evaluations.read_text(encoding="utf-8")
+            scenario_matches = list(SCENARIO_RE.finditer(text))
+            if len(scenario_matches) < 3:
+                errors.append(
+                    f"{_display_path(evaluations)}: user-facing skills need at least three evaluation scenarios"
+                )
+            for index, match in enumerate(scenario_matches, start=1):
+                next_match = scenario_matches[index] if index < len(scenario_matches) else None
+                scenario_text = text[match.start() : next_match.start() if next_match else len(text)]
+                scenario_name = match.group("title").strip()
+                if "Query:" not in scenario_text:
+                    errors.append(f"{_display_path(evaluations)}: {scenario_name} must include a sample query")
+                if "Expected behavior:" not in scenario_text:
+                    errors.append(f"{_display_path(evaluations)}: {scenario_name} must include expected behavior")
+                if (
+                    "Known failure modes:" not in scenario_text
+                    and "Pass/fail" not in scenario_text
+                    and "pass/fail" not in scenario_text
+                ):
+                    errors.append(
+                        f"{_display_path(evaluations)}: {scenario_name} must include known failure modes "
+                        "or pass/fail criteria"
+                    )
+
+        # Validate evals/evals.json when present.
+        if evals_json.exists():
+            errors.extend(self._validate_evals_json(evals_json))
+
+        return errors
+
+    def _validate_evals_json(self, evals_json: Path) -> list[str]:
+        errors: list[str] = []
+        try:
+            data = json.loads(evals_json.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            errors.append(f"{_display_path(evals_json)}: invalid JSON: {exc}")
+            return errors
+        evals_raw = data.get("evals") if isinstance(data, dict) else None
+        if not isinstance(evals_raw, list):
+            errors.append(f"{_display_path(evals_json)}: 'evals' must be a JSON array")
+            return errors
+        evals = evals_raw
+        valid_entries = [entry for entry in evals if isinstance(entry, dict)]
+        if len(valid_entries) < 2:
+            errors.append(f"{_display_path(evals_json)}: must contain at least two eval entries")
+        for entry in evals:
+            if not isinstance(entry, dict):
+                errors.append(f"{_display_path(evals_json)}: eval entry must be an object, got {entry!r}")
+                continue
+            for field in ("id", "prompt"):
+                value = entry.get(field)
+                if value is None or value == "":
+                    errors.append(f"{_display_path(evals_json)}: entry missing required field '{field}'")
+            # `expected_skill: null` is intentional for negative eval cases (no skill should
+            # trigger); only its key membership is required, not a truthy value.
+            if "expected_skill" not in entry:
+                errors.append(f"{_display_path(evals_json)}: entry missing required field 'expected_skill'")
+            elif entry["expected_skill"] == "":
+                errors.append(
+                    f"{_display_path(evals_json)}: 'expected_skill' must not be an empty string"
+                    " (use null for negative cases)"
+                )
+            if "assertions" not in entry or not isinstance(entry["assertions"], list):
+                errors.append(f"{_display_path(evals_json)}: entry {entry.get('id', '?')!r} missing 'assertions' list")
+
         return errors
 
     def _validate_scripts(self, body: str) -> list[str]:
@@ -381,12 +483,60 @@ def validate_catalog(skills: list[Skill], root: Path) -> list[str]:
     catalog = root / "README.md"
     if not catalog.is_file():
         return [f"{_display_path(catalog)}: skill catalog does not exist"]
-    listed = set(re.findall(r"^- `((?:developer|user)/[^`]+?)/`:", catalog.read_text(encoding="utf-8"), re.MULTILINE))
+    listed = set(re.findall(r"^- `((?:_internal|user)/[^`]+?)/`:", catalog.read_text(encoding="utf-8"), re.MULTILINE))
     discovered = {skill.root.relative_to(root).as_posix() for skill in skills}
     errors = [f"{_display_path(catalog)}: missing skill catalog entry {path!r}" for path in sorted(discovered - listed)]
     errors.extend(
         f"{_display_path(catalog)}: stale skill catalog entry {path!r}" for path in sorted(listed - discovered)
     )
+    return errors
+
+
+THIRD_PARTY_SKILL_DIRS = ("_internal/test-audit",)
+"""Directories adapted from third-party material; they keep their own license and are listed in ``skills/NOTICE``."""
+
+APACHE_NOTICE = "SPDX-License-Identifier: Apache-2.0"
+
+
+def validate_licenses(root: Path) -> list[str]:
+    """Check the skills' Apache-2.0 license file, notice, and per-file license notices.
+
+    SKILL.md files name their license in the frontmatter, which the skill validation checks. Other Markdown and YAML
+    files carry an SPDX header; JSON files are covered by the license file alone. Third-party directories are skipped.
+    """
+    errors: list[str] = []
+    license_file = root / "LICENSE"
+    if not license_file.is_file() or "Apache License" not in license_file.read_text(encoding="utf-8"):
+        errors.append(f"{_display_path(license_file)}: the skills' Apache-2.0 license file is missing")
+    notice = root / "NOTICE"
+    if not notice.is_file():
+        errors.append(f"{_display_path(notice)}: the skills' notice file is missing")
+    else:
+        text = notice.read_text(encoding="utf-8")
+        errors.extend(
+            f"{_display_path(notice)}: third-party directory {directory!r} is not listed"
+            for directory in THIRD_PARTY_SKILL_DIRS
+            if directory not in text
+        )
+    for path in sorted(root.glob("*/*/SKILL.md")):
+        relative = path.relative_to(root).as_posix()
+        expected = (
+            "MIT" if any(relative.startswith(f"{directory}/") for directory in THIRD_PARTY_SKILL_DIRS) else "Apache-2.0"
+        )
+        declared = _parse_frontmatter(path.read_text(encoding="utf-8"))[0].get("license")
+        if declared != expected:
+            errors.append(f"{_display_path(path)}: frontmatter license must be {expected!r}, found {declared!r}")
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root).as_posix()
+        if (
+            not path.is_file()
+            or path.suffix not in {".md", ".yaml", ".yml"}
+            or path.name == "SKILL.md"
+            or any(relative.startswith(f"{directory}/") for directory in THIRD_PARTY_SKILL_DIRS)
+        ):
+            continue
+        if relative != "NOTICE" and APACHE_NOTICE not in "\n".join(path.read_text(encoding="utf-8").splitlines()[:12]):
+            errors.append(f"{_display_path(path)}: missing the '{APACHE_NOTICE}' header")
     return errors
 
 
@@ -422,6 +572,7 @@ def validate_all(root: Path = SKILLS_ROOT) -> list[str]:
     if root.resolve() == SKILLS_ROOT.resolve():
         errors.extend(validate_catalog(skills, root))
         errors.extend(validate_native_discovery(skills))
+        errors.extend(validate_licenses(root))
     return errors
 
 

@@ -1,0 +1,19 @@
+Isaac Lab Agent Skills
+Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+
+The NVIDIA-owned content in this directory (the skill instructions, reference files, evaluations and configuration)
+is licensed under the Apache License, Version 2.0; see LICENSE in this directory. This applies to every file under
+skills/ except the third-party material listed below.
+
+The rest of the Isaac Lab repository, including its source code and runtime packages, is not covered by this license.
+It remains under the licenses stated in the repository root (BSD-3-Clause, and Apache-2.0 for isaaclab_mimic; see
+LICENSE and LICENSE-mimic).
+
+Third-party material
+--------------------
+
+_internal/test-audit/ is adapted from the OpenClaw test-audit skill (upstream commit
+80930af448ebabc84174146b56bc106d37fab3b4, https://github.com/openclaw/openclaw), which is licensed under the MIT
+License, Copyright (c) 2026 OpenClaw Foundation. That directory, including NVIDIA's changes to it, stays under the
+MIT License and is not relicensed. Its license text is in _internal/test-audit/LICENSE-openclaw.txt and must be
+kept with it.

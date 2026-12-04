@@ -57,7 +57,7 @@ repos:
           - --license-filepath
           - .github/LICENSE_HEADER.txt
           - --use-current-year
-        exclude: 'source/isaaclab_mimic/|scripts/imitation_learning/isaaclab_mimic/|source/isaaclab_teleop/isaaclab_teleop/entrypoints/_instruction_display.py|source/isaaclab_tasks/isaaclab_tasks/core/motion_tracking/mdp/model_based/(representations|rewards)\.py'
+        exclude: '^skills/|source/isaaclab_mimic/|scripts/imitation_learning/isaaclab_mimic/|source/isaaclab_teleop/isaaclab_teleop/entrypoints/_instruction_display.py|source/isaaclab_tasks/isaaclab_tasks/core/motion_tracking/mdp/model_based/(representations|rewards)\.py'
   # Apache 2.0 license for mimic files, and the instruction display moved from isaaclab_mimic with its notices
   - repo: https://github.com/Lucas-C/pre-commit-hooks
     rev: v1.5.5
@@ -68,6 +68,16 @@ repos:
           # - --remove-header    # Remove existing license headers. Useful when updating license.
           - --license-filepath
           - .github/LICENSE_HEADER_MIMIC.txt
+          - --use-current-year
+  # Apache 2.0 license for the NVIDIA-owned skills; skills/NOTICE lists the third-party material that is excluded
+  - repo: https://github.com/Lucas-C/pre-commit-hooks
+    rev: v1.5.5
+    hooks:
+      - id: insert-license
+        files: '^skills/.*\.ya?ml$'
+        args:
+          - --license-filepath
+          - .github/LICENSE_HEADER_SKILLS.txt
           - --use-current-year
   - repo: https://github.com/pre-commit/pygrep-hooks
     rev: v1.10.0
