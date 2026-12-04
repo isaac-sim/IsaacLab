@@ -11,6 +11,8 @@ name: Windows CI
 
 on:
   pull_request:
+    paths:
+      - '.ci-temp-mask/**'
     types: [opened, synchronize, reopened]
     branches:
       - main
