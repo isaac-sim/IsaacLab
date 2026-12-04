@@ -136,7 +136,6 @@ def test_calibration_tags_reuse_only_after_complete_cleanup(monkeypatch, retain_
     renderer = rtx_renderer.IsaacRtxRenderer.__new__(rtx_renderer.IsaacRtxRenderer)
     first = rtx_renderer.IsaacRtxRenderData({}, MagicMock(), spec=spec)
     live = rtx_renderer.IsaacRtxRenderData({}, MagicMock(), spec=spec)
-    renderer._camera_render_data = {"/Render/First": first, "/Render/Live": live}
     first_tag = first.intrinsic_row_attribute
     live_tag = live.intrinsic_row_attribute
     assert first_tag != live_tag
@@ -146,13 +145,12 @@ def test_calibration_tags_reuse_only_after_complete_cleanup(monkeypatch, retain_
         # Cleanup must check every prim rather than only the last removal result.
         prims[paths[0]].RemoveProperty.side_effect = None
         prims[paths[0]].RemoveProperty.return_value = False
-    renderer.cleanup("/Render/First")
+    renderer.cleanup(first)
     assert prims[paths[0]].HasAttribute(first_tag) == retain_tag
     assert not prims[paths[1]].HasAttribute(first_tag)
     assert all(prims[path].HasAttribute(live_tag) for path in paths)
 
     replacement = rtx_renderer.IsaacRtxRenderData({}, MagicMock(), spec=spec)
-    renderer._camera_render_data["/Render/Replacement"] = replacement
     replacement_tag = replacement.intrinsic_row_attribute
     assert replacement_tag != live_tag
     assert (replacement_tag == first_tag) == (not retain_tag)
@@ -162,8 +160,8 @@ def test_calibration_tags_reuse_only_after_complete_cleanup(monkeypatch, retain_
     prims[paths[0]].RemoveProperty.side_effect = lambda name: stage.GetPrimAtPath(paths[0]).RemoveProperty(
         name.replace(":", "_")
     )
-    renderer.cleanup("/Render/Replacement")
-    renderer.cleanup("/Render/Live")
+    renderer.cleanup(replacement)
+    renderer.cleanup(live)
 
 
 def test_create_render_data_uses_unique_sdf_safe_render_product_name(monkeypatch):

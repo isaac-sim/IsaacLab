@@ -332,7 +332,7 @@ def test_intrinsic_matrix(setup_sim_camera):
     assert not fabric.GetPrimAtPath(camera_cfg.prim_path).GetAttribute(row_attribute).IsValid()
     sim.reset()
     # Reinitialization must not grow Fabric's attribute-name/bucket registry (#9066).
-    assert camera._renderer._camera_render_data[camera._render_data].intrinsic_row_attribute == row_attribute
+    assert camera._render_data.intrinsic_row_attribute == row_attribute
     torch.testing.assert_close(camera.data.intrinsic_matrices.torch, original)
     torch.testing.assert_close(width(), before)
 
