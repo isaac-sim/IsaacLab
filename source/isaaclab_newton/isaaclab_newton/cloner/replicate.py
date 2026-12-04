@@ -312,6 +312,7 @@ def _replicate_newton(  # noqa: C901 -- Resolve source ownership and native geom
         for imported in source_builders.values():
             imported.shape_collision_filter_pairs = []
             imported.shape_collision_group[:] = [0] * imported.shape_count
+            imported.joint_collision_filter_parent[:] = [False] * imported.joint_count
         global_sites, source_sites = {}, {}
 
     particle_ranges, visual_ranges, cable_bindings = {}, {}, {}
