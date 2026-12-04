@@ -76,29 +76,36 @@ def test_reset(delay_buffer, feature_shape):
 
 @pytest.mark.parametrize("hold_prob", [0.0, 0.5, 1.0])
 def test_random_time_lags(delay_buffer, hold_prob, monkeypatch):
-    """Each batch retains its lag or resamples; reset always starts a new episode."""
+    """Each batch retains its target lag or resamples it; the applied lag rises by at most one per sample,
+    so reads stay in order. Reset always starts a new episode."""
     delay_buffer = DelayBuffer(4, delay_buffer.batch_size, delay_buffer.device, min_lag=1, hold_prob=hold_prob)
     time_lags = torch.randint(1, 5, (delay_buffer.batch_size,), device=delay_buffer.device)
     # Indexed assignment must accept int64 lags as well as the buffer's int32 dtype.
     delay_buffer.set_time_lag(time_lags, list(range(delay_buffer.batch_size)))
-    expected_lags = time_lags.int()
+    target_lags = time_lags.int()
+    expected_lags = target_lags.clone()
     first_step = torch.zeros_like(expected_lags)
+    previous = torch.zeros_like(expected_lags).unsqueeze(-1)
     draws = torch.tensor([0.25, 0.75] * (delay_buffer.batch_size // 2), device=delay_buffer.device)
     monkeypatch.setattr(torch, "rand", lambda *args, **kwargs: draws)
     monkeypatch.setattr(torch, "randint", lambda low, high, size, **kwargs: torch.full(size, sampled_lag, **kwargs))
 
     for step, data in enumerate(_generate_data(delay_buffer.batch_size, 12, delay_buffer.device)):
-        sampled_lag = 1 + step % 4
+        # a jump from lag 1 to 4 would read three samples back; the applied lag climbs 2, 3, 4 instead
+        sampled_lag = (1, 4, 4, 4)[step % 4]
         if step == 7:
             delay_buffer.reset([0])
-            expected_lags[0] = sampled_lag
+            target_lags[0] = expected_lags[0] = sampled_lag
             first_step[0] = step
-        expected_lags[draws >= hold_prob] = sampled_lag
+        target_lags[draws >= hold_prob] = sampled_lag
+        expected_lags = torch.minimum(target_lags, expected_lags + 1)
         result = delay_buffer.compute(data)
         torch.testing.assert_close(delay_buffer.time_lags, expected_lags)
         expected = torch.maximum(step - expected_lags, first_step).unsqueeze(-1)
         torch.testing.assert_close(result, expected)
         torch.testing.assert_close(delay_buffer.compute(data + 100, update_history=False), expected)
+        assert torch.all(result >= previous), "A read must never be older than the previous one."
+        previous = result
 
 
 @pytest.mark.parametrize(
