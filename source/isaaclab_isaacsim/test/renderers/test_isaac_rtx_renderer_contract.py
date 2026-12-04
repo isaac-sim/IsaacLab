@@ -86,6 +86,86 @@ def test_native_fabric_geometry_needs_no_separate_publication(monkeypatch):
     provider.get_geometry_points.assert_not_called()
 
 
+@pytest.mark.kitless
+def test_render_data_preserves_positional_intrinsic_stage(monkeypatch):
+    """The eighth positional argument remains the stage used for calibration cleanup."""
+    _install_omni_stubs(monkeypatch)
+    from isaaclab_isaacsim.renderers.isaac_rtx_renderer import IsaacRtxRenderData
+
+    stage = object()
+    render_data = IsaacRtxRenderData({}, None, None, None, {}, None, "row", stage)
+    assert render_data.intrinsic_stage is stage
+
+
+@pytest.mark.kitless
+@pytest.mark.parametrize("retain_tag", [False, True], ids=["removed", "removal-failed"])
+def test_calibration_tags_reuse_only_after_complete_cleanup(monkeypatch, retain_tag):
+    """Live owners stay isolated; any surviving tag prevents reuse of its name."""
+    _install_omni_stubs(monkeypatch)
+    import isaaclab_isaacsim.renderers.isaac_rtx_renderer as rtx_renderer
+
+    from pxr import Sdf, Usd, UsdGeom
+
+    import isaaclab.sim.utils.stage as stage_utils
+
+    # Use real USD prims for attribute lifetime. Only Fabric selection and the
+    # injected RemoveProperty failure need stand-ins; no GPU or Kit is involved.
+    stage = Usd.Stage.CreateInMemory()
+    paths = ["/CameraA", "/CameraB"]
+    for path in paths:
+        UsdGeom.Camera.Define(stage, path)
+
+    # Fabric accepts tokens with numeric namespace components; USD does not.
+    # Translate those tokens for the USD-backed attribute store.
+    prims = {}
+    for path in paths:
+        prim = stage.GetPrimAtPath(path)
+        proxy = MagicMock(wraps=prim)
+        for method in ("CreateAttribute", "GetAttribute", "HasAttribute", "RemoveProperty"):
+            getattr(proxy, method).side_effect = lambda name, *args, operation=getattr(prim, method): operation(
+                name.replace(":", "_"), *args
+            )
+        prims[path] = proxy
+    fabric_stage = SimpleNamespace(
+        GetPrimAtPath=prims.__getitem__,
+        SelectPrims=MagicMock(return_value=SimpleNamespace(GetCount=lambda: len(paths))),
+    )
+    monkeypatch.setattr(sys.modules["usdrt"], "Sdf", Sdf)
+    monkeypatch.setattr(stage_utils, "get_current_stage", lambda fabric=False: fabric_stage if fabric else stage)
+    spec = SimpleNamespace(camera_prim_paths=paths, device="cpu")
+    renderer = rtx_renderer.IsaacRtxRenderer.__new__(rtx_renderer.IsaacRtxRenderer)
+    first = rtx_renderer.IsaacRtxRenderData({}, MagicMock(), spec=spec)
+    live = rtx_renderer.IsaacRtxRenderData({}, MagicMock(), spec=spec)
+    renderer._camera_render_data = {"/Render/First": first, "/Render/Live": live}
+    first_tag = first.intrinsic_row_attribute
+    live_tag = live.intrinsic_row_attribute
+    assert first_tag != live_tag
+
+    if retain_tag:
+        # Leave a tag on the first prim, while removal on the last prim succeeds.
+        # Cleanup must check every prim rather than only the last removal result.
+        prims[paths[0]].RemoveProperty.side_effect = None
+        prims[paths[0]].RemoveProperty.return_value = False
+    renderer.cleanup("/Render/First")
+    assert prims[paths[0]].HasAttribute(first_tag) == retain_tag
+    assert not prims[paths[1]].HasAttribute(first_tag)
+    assert all(prims[path].HasAttribute(live_tag) for path in paths)
+
+    replacement = rtx_renderer.IsaacRtxRenderData({}, MagicMock(), spec=spec)
+    renderer._camera_render_data["/Render/Replacement"] = replacement
+    replacement_tag = replacement.intrinsic_row_attribute
+    assert replacement_tag != live_tag
+    assert (replacement_tag == first_tag) == (not retain_tag)
+    assert all(prims[path].GetAttribute(live_tag).Get() == row for row, path in enumerate(paths))
+    assert all(prims[path].GetAttribute(replacement_tag).Get() == row for row, path in enumerate(paths))
+
+    prims[paths[0]].RemoveProperty.side_effect = lambda name: stage.GetPrimAtPath(paths[0]).RemoveProperty(
+        name.replace(":", "_")
+    )
+    renderer.cleanup("/Render/Replacement")
+    renderer.cleanup("/Render/Live")
+
+
 def test_create_render_data_uses_unique_sdf_safe_render_product_name(monkeypatch):
     """Each tiled render product gets a fresh ``rp_<uuid4.hex>`` name.
 
