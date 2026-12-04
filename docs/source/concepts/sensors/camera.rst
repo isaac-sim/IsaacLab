@@ -43,8 +43,7 @@ visualizer, must use :class:`~isaaclab_newton.renderers.NewtonWarpRendererCfg`.
 For an environment that exposes renderer presets, select the renderer at launch instead of editing
 the scene configuration. Pass ``physics=`` and ``renderer=`` together, since the renderer must match
 your setup path. The command below is for the kit-less Newton path; for OVRTX, use
-``physics=newton_mjwarp renderer=ovrtx`` with ``--extra ovrtx``, and for Isaac Sim PhysX, use
-``physics=isaacsim_physx renderer=newton_warp`` with ``--extra isaacsim``. See
+``physics=ovphysx renderer=ovrtx`` with ``--extra ov``. See
 :doc:`/source/how-to/configure_rendering` for each pairing:
 
 .. tab-set::

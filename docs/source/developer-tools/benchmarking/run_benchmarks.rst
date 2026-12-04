@@ -431,7 +431,7 @@ and sensor preset explicitly:
        --enable_cameras \
        --benchmark_formatter schema,summary \
        --output_path ./benchmark_results/rendered \
-       physics=newton_mjwarp renderer=ovrtx presets=rgb
+       physics=ovphysx renderer=ovrtx presets=rgb
 
 Selecting ``summary`` enables the available Kit physics, rendering,
 application, and GPU frame-time recorders. Some recorders may be unavailable in

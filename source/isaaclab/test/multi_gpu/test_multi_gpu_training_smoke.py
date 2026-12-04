@@ -72,7 +72,7 @@ _CAMERA_TASK = "Isaac-Cartpole-Camera-Direct"
 _MIN_RANKS = 2
 
 # The backend grid is 3 physics x 2 renderers; one of the six cells cannot run at all, rejected
-# before launch by ``sim_launcher._validate_runtime`` because OVRTX is kitless and cannot share a
+# before launch by ``sim_launcher.validate_launch`` because OVRTX is kitless and cannot share a
 # process with Kit: ``isaacsim_physx,ovrtx``. The Newton renderer pairs with every physics
 # backend -- ``NewtonManager.get_model`` builds a shadow model when the active backend is not
 # Newton -- so it appears three times here. The ``kitless`` marker routes each stack to the CI

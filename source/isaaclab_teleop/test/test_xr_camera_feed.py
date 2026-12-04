@@ -12,7 +12,7 @@ from unittest.mock import Mock, call
 import isaaclab_teleop.camera_feed as camera_feed
 import pytest
 import torch
-from isaaclab_newton.renderers import NewtonWarpRendererCfg
+from isaaclab_ov.renderers import OVRTXRendererCfg
 from isaaclab_teleop import IsaacTeleopCfg, XrCameraFeedCfg, XrCameraFeedLayoutCfg, XrCameraFeedSession
 
 from isaaclab.sensors import CameraCfg
@@ -206,7 +206,7 @@ class _FakePresenter:
 
 
 def _camera_cfg(renderer_cfg=None):
-    renderer_cfg = renderer_cfg or NewtonWarpRendererCfg()
+    renderer_cfg = renderer_cfg or OVRTXRendererCfg()
     return CameraCfg(
         prim_path="{ENV_REGEX_NS}/Camera",
         height=8,

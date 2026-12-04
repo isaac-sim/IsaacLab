@@ -46,10 +46,10 @@ def warn_kit_selector(name: str, stacklevel: int = 2) -> None:
 
 
 def get_default_physics_cfg() -> PhysicsCfg:
-    """Return the default physics configuration: Newton with its default solver."""
-    from isaaclab_newton.physics import NewtonCfg
+    """Return the default physics configuration: OvPhysX."""
+    from isaaclab_ov.physics import OvPhysxCfg
 
-    return NewtonCfg()
+    return OvPhysxCfg()
 
 
 def get_default_renderer_cfg() -> RendererCfg:

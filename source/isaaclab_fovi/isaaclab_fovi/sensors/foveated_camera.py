@@ -81,7 +81,7 @@ def _fixed_count_style(style: str) -> bool:
 def _runtime_cmf_a_limitation(camera: FoveatedCamera) -> str:
     """Why ``camera`` cannot change its CMF constant at runtime, for messages and the viewer panel."""
     if not camera._renders_switchable_rays:
-        return "OVRTX and Isaac RTX read the retina's lens textures once, when the renderer loads the stage"
+        return "OVRTX reads the retina's lens textures once, when the renderer loads the stage"
     if not _fixed_count_style(camera.cfg.foveated_style):
         return f"a {camera.cfg.foveated_style!r} retina's sample count depends on cmf_a"
     return "the retina can change its cmf_a at runtime"
@@ -102,8 +102,7 @@ class FoveatedCamera(Camera):
     other's runtime.
 
     The gaze turns the retina relative to the optical axis of the physical camera it looks through. Newton and OVRTX
-    turn the rendered camera pose by the gaze in each pose update; Isaac RTX writes the turned pose into the camera
-    prims, which Replicator reads.
+    turn the rendered camera pose by the gaze in each pose update.
     """
 
     cfg: FoveatedCameraCfg

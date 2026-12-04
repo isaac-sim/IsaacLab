@@ -1660,15 +1660,15 @@ def _unset_task_physics(monkeypatch, module):
 
 @pytest.mark.parametrize("ovxr", [False, True])
 def test_live_unset_task_physics_prepares_the_simulation_default(monkeypatch, ovxr):
-    """``physics=None`` prepares the Newton default that SimulationContext would select."""
-    from isaaclab_newton.physics import NewtonCfg
+    """``physics=None`` prepares the OvPhysX default that SimulationContext would select."""
+    from isaaclab_ov.physics import OvPhysxCfg
 
     runtime_args = ("--ovxr",) if ovxr else ("--disable_external_cameras",)
     agent = _load_teleop_agent(monkeypatch, "--task", _UNSET_PHYSICS_TASK, *runtime_args)
     _unset_task_physics(monkeypatch, agent)
     env_cfg = agent._resolve_env_cfg()[0]
-    assert isinstance(env_cfg.sim.physics, NewtonCfg)
-    assert env_cfg._prepared_physics_backend == "newton_mjwarp"
+    assert isinstance(env_cfg.sim.physics, OvPhysxCfg)
+    assert env_cfg._prepared_physics_backend == "ovphysx"
 
 
 def test_ovxr_omitted_launch_options_match_documented_defaults(monkeypatch):
@@ -1696,7 +1696,7 @@ def test_ovxr_omitted_launch_options_match_documented_defaults(monkeypatch):
 
 @pytest.mark.parametrize("ovxr", [False, True])
 def test_replay_unset_task_physics_prepares_the_simulation_default(monkeypatch, ovxr):
-    from isaaclab_newton.physics import NewtonCfg
+    from isaaclab_ov.physics import OvPhysxCfg
     from isaaclab_teleop.entrypoints import teleop_replay_agent as replay
 
     from isaaclab_tasks.utils import parse_cfg
@@ -1712,7 +1712,7 @@ def test_replay_unset_task_physics_prepares_the_simulation_default(monkeypatch, 
     env_cfg, _success, _cameras = replay._prepare_env_cfg(
         _UNSET_PHYSICS_TASK, 1, None, overrides=replay.hydra_overrides
     )
-    assert isinstance(env_cfg.sim.physics, NewtonCfg)
+    assert isinstance(env_cfg.sim.physics, OvPhysxCfg)
     assert not getattr(replay.args_cli, "require_kit", False)
 
 

@@ -20,7 +20,7 @@ from __future__ import annotations
 import argparse
 import os
 import warnings
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
@@ -71,8 +71,8 @@ parser.add_argument(
 parser.add_argument(
     "--warmup_steps",
     type=int,
-    default=None,
-    help="Simulation/render steps to run before saving images. Defaults to 0.",
+    default=0,
+    help="Simulation/render steps to run before saving images.",
 )
 parser.add_argument("--max_steps", type=int, default=120, help="Maximum simulation steps before exiting.")
 parser.add_argument("--save_interval", type=int, default=20, help="Interval, in steps, for saving comparison images.")
@@ -108,8 +108,6 @@ if args_cli.image_width < 1:
     parser.error("--image_width must be at least 1.")
 if args_cli.image_height is not None and args_cli.image_height < 1:
     parser.error("--image_height must be at least 1.")
-if args_cli.warmup_steps is None:
-    args_cli.warmup_steps = 0
 if args_cli.warmup_steps < 0:
     parser.error("--warmup_steps must be non-negative.")
 if args_cli.max_steps < 1:
@@ -120,6 +118,7 @@ if args_cli.save_interval < 1:
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
+from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_ppisp.cfg import PpispCfg, PpispProcessorCfg, ppisp_cfg_from_usd_camera
 
 import isaaclab.sim as sim_utils
@@ -159,13 +158,6 @@ class PpispCameraSceneCfg(InteractiveSceneCfg):
         ),
         init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, -100.0)),
     )
-
-
-def make_renderer_cfg() -> Any:
-    """Create the Newton Warp camera renderer cfg."""
-    from isaaclab_newton.renderers import NewtonWarpRendererCfg
-
-    return NewtonWarpRendererCfg()
 
 
 def make_sim_cfg() -> sim_utils.SimulationCfg:
@@ -369,7 +361,7 @@ def make_camera(camera_prim_path: str, *, ppisp_cfg: PpispCfg | None, width: int
         # PPISP applies its own exposure to the scene-linear HDR output. Both sensors share the camera prim, so
         # the PPISP sensor's neutral exposure also applies to the baseline's rendered image.
         exposure=ExposureCfg(mode="neutral" if ppisp_cfg is not None else "default"),
-        renderer_cfg=make_renderer_cfg(),
+        renderer_cfg=NewtonWarpRendererCfg(),
     )
     return instantiate(camera_cfg)
 

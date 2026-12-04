@@ -15,8 +15,7 @@ OVRTX supplies semantic and instance segmentation.
     uv run --extra ov python scripts/tutorials/04_sensors/run_usd_camera.py --viz newton_rtx
 
     # Usage with the Newton OpenGL visualizer, saving the outputs
-    uv run --extra ovphysx python scripts/tutorials/04_sensors/run_usd_camera.py \
-        --physics ovphysx --viz newton_gl --save
+    uv run --extra ov python scripts/tutorials/04_sensors/run_usd_camera.py --viz newton_gl --save
 
     # Usage with no visualizer
     uv run --extra ov python scripts/tutorials/04_sensors/run_usd_camera.py
@@ -58,7 +57,6 @@ parser.add_argument(
     ),
 )
 # append simulation launcher cli args
-parser.add_argument("--physics", default="ovphysx", choices=["ovphysx"], help="Physics backend.")
 add_launcher_args(parser)
 parser.set_defaults(visualizer=["newton_rtx"])
 # parse the arguments
@@ -95,7 +93,6 @@ def define_sensor() -> "Camera":
     # This means the camera sensor will be attached to these prims.
     sim_utils.create_prim("/World/Origin_00", "Xform")
     sim_utils.create_prim("/World/Origin_01", "Xform")
-    renderer_type = OVRTXRendererCfg
     camera_cfg = CameraCfg(
         prim_path="/World/Origin_[^/]+/CameraSensor",
         update_period=0,
@@ -108,7 +105,7 @@ def define_sensor() -> "Camera":
             "semantic_segmentation",
             "instance_segmentation",
         ],
-        renderer_cfg=renderer_type(
+        renderer_cfg=OVRTXRendererCfg(
             colorize_semantic_segmentation=True,
             colorize_instance_segmentation=True,
         ),

@@ -157,6 +157,7 @@ _RENDERER_PRESETS = [
     # preset_name, expected_class
     ("default", NewtonWarpRendererCfg),
     ("ovrtx", OVRTXRendererCfg),
+    ("rtx", OVRTXRendererCfg),
     ("newton_warp", NewtonWarpRendererCfg),
 ]
 
@@ -172,10 +173,6 @@ def test_renderer_presets_resolve_to_expected_configs(shadow_hand_camera_presets
     )
     if preset_name == "newton_warp":
         assert resolved.renderer_type == "newton_warp"
-
-    rtx_cfg = renderer_presets["rtx"]
-    assert isinstance(rtx_cfg, RendererCfg)
-    assert rtx_cfg.renderer_type == "ovrtx"
 
 
 # ---------------------------------------------------------------------------

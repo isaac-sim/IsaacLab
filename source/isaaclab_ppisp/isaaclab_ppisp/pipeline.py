@@ -111,7 +111,7 @@ class PpispProcessor(TensorProcessor):
         """Resolve the camera's PPISP coefficients and check that the camera's exposure is neutral.
 
         PPISP applies its own exposure to scene-linear HDR. OVRTX applies the camera prim's exposure
-        to their HDR output, so on them the camera needs ``CameraCfg.exposure = ExposureCfg(mode="neutral")``.
+        to its HDR output, so with OVRTX the camera needs ``CameraCfg.exposure = ExposureCfg(mode="neutral")``.
 
         Args:
             cfg: Processor configuration whose ``isp_cfg`` holds coefficients or a discovery mode.

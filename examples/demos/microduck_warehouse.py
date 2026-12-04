@@ -9,9 +9,7 @@
 
     uv run isaaclab demo microduck-warehouse
     uv run isaaclab demo microduck-warehouse \\
-        renderer=ovrtx presets=minimal
-    uv run isaaclab demo microduck-warehouse \\
-        renderer=ovrtx presets=path_traced
+        physics=ovphysx renderer=ovrtx presets=minimal
     uv run isaaclab demo microduck-warehouse \\
         renderer=newton_warp presets=depth
 
@@ -42,6 +40,7 @@ if args_cli.max_steps == 0 or args_cli.max_steps < -1:
 
 from isaaclab_newton.physics import NewtonCfg, XPBDSolverCfg
 from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg
+from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
 
 import isaaclab.sim as sim_utils
@@ -100,7 +99,10 @@ class WarehouseDemoCfg(ManagerBasedEnvCfg):
     ui_window_class_type = None
     scene: WarehouseSceneCfg = WarehouseSceneCfg(num_envs=1, env_spacing=0.0)
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
-        physics=preset(default=NewtonCfg(solver_cfg=XPBDSolverCfg(), use_cuda_graph=False, load_visual_shapes=True)),
+        physics=preset(
+            default=NewtonCfg(solver_cfg=XPBDSolverCfg(), use_cuda_graph=False, load_visual_shapes=True),
+            ovphysx=OvPhysxCfg(),
+        ),
         visualizer_cfgs=VisualizerCfg(cameras=[SceneCameraCfg(prim_path="{ENV_REGEX_NS}/Camera")]),
     )
     camera_exposure_iso = preset(default=3200.0, newton_warp=None, newton_optix=None)

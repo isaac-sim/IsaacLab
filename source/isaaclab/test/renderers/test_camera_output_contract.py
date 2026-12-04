@@ -283,6 +283,22 @@ def test_camera_cfg_forwards_deprecated_fields_to_renderer_cfg(field_name, depre
     assert getattr(cfg.renderer_cfg, field_name) == deprecated_value
 
 
+@pytest.mark.parametrize(
+    "field_name,deprecated_value", [("semantic_filter", ["class"]), ("depth_clipping_behavior", "max")]
+)
+def test_camera_cfg_rejects_deprecated_fields_the_renderer_lacks(field_name, deprecated_value):
+    """A deprecated field that the default OVRTX renderer does not define is rejected instead of dropped."""
+    with pytest.raises(ValueError, match=f"CameraCfg.{field_name} is not supported by OVRTXRendererCfg"):
+        CameraCfg(
+            height=64,
+            width=64,
+            prim_path="/World/Camera",
+            spawn=_SPAWN,
+            data_types=["rgb"],
+            **{field_name: deprecated_value},
+        )
+
+
 def test_camera_cfg_default_does_not_warn_or_forward():
     """Default-valued deprecated fields stay silent."""
     with warnings.catch_warnings(record=True) as caught:
