@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import http.server
 import importlib
@@ -426,62 +427,144 @@ def test_http_assets_are_retrieved(asset_cache, http_assets):
 
 
 _LIFECYCLE_HELPER = """
-import os, sys
+import os
+import sys
+import threading
+import time
 from pathlib import Path
+
+from isaaclab.utils import _asset_cache
 import isaaclab.utils.assets as assets_utils
 
 mode, source, target_dir = sys.argv[1], sys.argv[2], sys.argv[3] or None
-first = assets_utils.retrieve_file_path(source, target_dir)
-print(first, flush=True)
+if mode != "explicit":
+    first = assets_utils.retrieve_file_path(source, target_dir)
 if mode == "hard":
+    planted = assets_utils.retrieve_file_path(source, sys.argv[4])
+    print(f"{first}\\n{planted}", flush=True)
     os._exit(0)
+if mode == "normal":
+    print(first, flush=True)
 if mode == "hold":
+    ready_file = Path(sys.argv[4])
+    temp_ready = ready_file.with_suffix(".tmp")
+    temp_ready.write_text(first, encoding="utf-8")
+    temp_ready.replace(ready_file)
     sys.stdin.readline()
 if mode == "explicit":
-    sub_url = sys.argv[5]
-    Path(sys.argv[4]).write_text(
-        f'#usda 1.0\\n(subLayers = [@{sub_url}@])\\ndef Shader "Robot" {{\\n asset m = @./missing.mdl@\\n}}\\n'
+    raw_url, raw_file, sub_url, scene_path = sys.argv[4], Path(sys.argv[5]), sys.argv[6], Path(sys.argv[7])
+    temp_child = assets_utils.retrieve_file_path(source)
+    scene_path.write_text(f"#usda 1.0\\n(subLayers = [@{temp_child}@])\\n", encoding="utf-8")
+    relocalized = assets_utils.retrieve_file_path(str(scene_path), target_dir)
+    raw_first = assets_utils.retrieve_file_path(raw_url, target_dir)
+    raw_file.write_text(
+        f'#usda 1.0\\n(subLayers = [@{sub_url}@])\\ndef Shader "Robot" {{\\n asset m = @./missing.mdl@\\n}}\\n',
+        encoding="utf-8",
     )
-    refreshed = assets_utils.retrieve_file_path(first, force_download=True)
+    refreshed = assets_utils.retrieve_file_path(raw_first, force_download=True)
     reused = assets_utils.retrieve_file_path(refreshed)
-    print(refreshed, flush=True)
-    print(reused, flush=True)
+    for item in (temp_child, relocalized, raw_first, refreshed, reused):
+        print(item, flush=True)
+if mode == "fork":
+    ready_file, release_file, done_file, alt_tmp = (Path(arg) for arg in sys.argv[4:8])
+    locked = threading.Event()
+
+    def hold_guard() -> None:
+        with _asset_cache._COPY_ROOTS_GUARD:
+            locked.set()
+            time.sleep(0.05)
+
+    holder_thread = threading.Thread(target=hold_guard)
+    holder_thread.start()
+    assert locked.wait(timeout=5.0)
+    pid = os.fork()
+    if pid == 0:
+        import tempfile
+
+        from isaaclab.sim.usd_export.base_usd_exporter import BaseUsdExporter
+
+        assert _asset_cache.owns(first)
+        tempfile.tempdir = str(alt_tmp)
+        try:
+            BaseUsdExporter._copy_temporary_file(first, str(alt_tmp / "out.usda"))
+        except ValueError as exc:
+            assert "belongs to this process" in str(exc)
+        else:
+            raise AssertionError("Expected inherited temporary layer export to be refused")
+        _asset_cache._remove_own_copy_roots()
+        assert Path(first).is_file()
+        devnull = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(devnull, fd)
+        os.close(devnull)
+        temp_ready = ready_file.with_suffix(".tmp")
+        temp_ready.write_text(f"{os.getpid()}\\n{first}", encoding="utf-8")
+        temp_ready.replace(ready_file)
+        deadline = time.monotonic() + 30.0
+        while not release_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        done_file.write_text("done", encoding="utf-8")
+        os._exit(0)
+    holder_thread.join(timeout=5.0)
+    deadline = time.monotonic() + 30.0
+    while not ready_file.exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert ready_file.exists()
+    os._exit(0)
 """
 
 
+def _wait_for_file(path: Path, deadline: float, process: subprocess.Popen[str] | None = None) -> str:
+    """Wait until ``path`` appears before ``deadline``, failing early if ``process`` exits."""
+    while time.monotonic() < deadline:
+        if path.is_file():
+            return path.read_text(encoding="utf-8")
+        if process is not None and process.poll() is not None:
+            _, stderr = process.communicate(timeout=5)
+            raise AssertionError(f"Helper exited prematurely ({process.returncode}): {stderr}")
+        time.sleep(0.02)
+    raise TimeoutError(f"Timed out waiting for helper output: {path}")
+
+
+@pytest.mark.kitless
 def test_rewritten_layers_follow_process_or_explicit_directory_lifetime(tmp_path, http_assets):
-    """Default rewritten USD roots clean up on normal or hard exit; explicit download directories persist."""
+    """Default rewritten roots clean up on exit, later runs sweep hard-exit roots, and explicit directories persist."""
     from pxr import Usd
 
     served, root = http_assets
-    (served / "base.usda").write_text('#usda 1.0\ndef Xform "Base" {}\n')
+    (served / "base.usda").write_text('#usda 1.0\ndef Xform "Base" {}\n', encoding="utf-8")
     local_robot = tmp_path / "local_robot.usda"
-    local_robot.write_text(f'#usda 1.0\n(subLayers = [@{root}/base.usda@])\ndef Xform "Robot" {{}}\n')
+    local_robot.write_text(f'#usda 1.0\n(subLayers = [@{root}/base.usda@])\ndef Xform "Robot" {{}}\n', encoding="utf-8")
     default_tmp = tmp_path / "default_tmp"
     default_tmp.mkdir()
     env = {**os.environ, "TMPDIR": str(default_tmp), "TEMP": str(default_tmp), "TMP": str(default_tmp)}
 
-    # Hard exit leaves a stale root; a sibling live process stays protected while a normal run sweeps the stale root.
+    # Hard exit leaves a stale root; planted .lock markers beside caller-owned TMPDIR output must not trigger deletion.
     hard = subprocess.run(
-        [sys.executable, "-c", _LIFECYCLE_HELPER, "hard", str(local_robot), ""],
+        [sys.executable, "-c", _LIFECYCLE_HELPER, "hard", str(local_robot), "", str(default_tmp)],
         check=True,
         capture_output=True,
         text=True,
+        timeout=30,
         env=env,
     )
-    stale_layer = Path(hard.stdout.strip())
+    stale_str, planted_str = hard.stdout.strip().splitlines()
+    stale_layer, planted_layer = Path(stale_str), Path(planted_str)
     assert stale_layer != local_robot and stale_layer.is_file()
+    planted_top = default_tmp / planted_layer.relative_to(default_tmp).parts[0]
+    Path(f"{planted_top}.lock").write_bytes(b"")
 
+    hold_ready = tmp_path / "hold_ready.txt"
     holder = subprocess.Popen(
-        [sys.executable, "-c", _LIFECYCLE_HELPER, "hold", str(local_robot), ""],
+        [sys.executable, "-c", _LIFECYCLE_HELPER, "hold", str(local_robot), "", str(hold_ready)],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         env=env,
     )
     try:
-        assert holder.stdout is not None and holder.stdin is not None
-        held_layer = Path(holder.stdout.readline().strip())
+        held_layer = Path(_wait_for_file(hold_ready, time.monotonic() + 30.0, holder).strip())
         assert held_layer.is_file() and not stale_layer.exists()
 
         subprocess.run(
@@ -489,42 +572,114 @@ def test_rewritten_layers_follow_process_or_explicit_directory_lifetime(tmp_path
             check=True,
             capture_output=True,
             text=True,
+            timeout=30,
             env=env,
         )
         assert held_layer.is_file()
-    finally:
         if holder.stdin is not None:
             holder.stdin.close()
-        holder.wait(timeout=15)
+        try:
+            holder.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            holder.kill()
+            holder.wait(timeout=5)
+            raise
+    finally:
+        if holder.poll() is None:
+            holder.kill()
+            holder.wait(timeout=5)
+        for stream in (holder.stdin, holder.stdout, holder.stderr):
+            if stream is not None:
+                stream.close()
     assert not held_layer.exists()
-    assert not [p for p in default_tmp.glob("isaaclab_usd_*") if "cleanup_" not in p.name]
+    planted_stage = Usd.Stage.Open(str(planted_layer))
+    assert planted_stage.GetPrimAtPath("/Robot").IsValid() and planted_stage.GetPrimAtPath("/Base").IsValid()
+    assert not planted_stage.GetCompositionErrors()
 
-    # Explicit download_dir stays caller-owned across raw->rewritten refresh, path reuse, and producer exit.
-    (served / "raw_then_rewritten.usda").write_text('#usda 1.0\ndef Shader "Robot" {}\n')
+    # Explicit download_dir stays caller-owned across managed-dependency relocalization, refresh, reuse, and exit.
+    raw_file = served / "raw_then_rewritten.usda"
+    raw_file.write_text('#usda 1.0\ndef Shader "Robot" {}\n', encoding="utf-8")
     explicit_dir = tmp_path / "explicit_dir"
+    scene_path = tmp_path / "scene_with_temp_child.usda"
     explicit = subprocess.run(
         [
             sys.executable,
             "-c",
             _LIFECYCLE_HELPER,
             "explicit",
-            f"{root}/raw_then_rewritten.usda",
+            str(local_robot),
             str(explicit_dir),
-            str(served / "raw_then_rewritten.usda"),
+            f"{root}/raw_then_rewritten.usda",
+            str(raw_file),
             f"{root}/base.usda",
+            str(scene_path),
         ],
         check=True,
         capture_output=True,
         text=True,
+        timeout=30,
         env=env,
     )
-    raw_path, refreshed_path, reused_path = explicit.stdout.strip().splitlines()
-    assert "isaaclab_usd_" not in raw_path
-    assert "isaaclab_usd_" in refreshed_path and "isaaclab_usd_" in reused_path
-    for path in (refreshed_path, reused_path):
+    temp_child, relocalized, raw_path, refreshed_path, reused_path = explicit.stdout.strip().splitlines()
+    assert not Path(temp_child).exists()
+    resolved_explicit = explicit_dir.resolve()
+    for path in (relocalized, raw_path, refreshed_path, reused_path):
+        assert Path(path).resolve().is_relative_to(resolved_explicit)
+    for path in (relocalized, refreshed_path, reused_path):
         stage = Usd.Stage.Open(path)
         assert stage.GetPrimAtPath("/Robot").IsValid() and stage.GetPrimAtPath("/Base").IsValid()
-    assert not list(explicit_dir.glob("*.lock"))
+        assert not stage.GetCompositionErrors()
+
+    if hasattr(os, "fork"):
+        import signal
+
+        fork_ready = tmp_path / "fork_ready.txt"
+        fork_release = tmp_path / "fork_release.txt"
+        fork_done = tmp_path / "fork_done.txt"
+        alt_tmp = tmp_path / "alt_tmp"
+        alt_tmp.mkdir()
+        child_pid = 0
+        try:
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    _LIFECYCLE_HELPER,
+                    "fork",
+                    str(local_robot),
+                    "",
+                    str(fork_ready),
+                    str(fork_release),
+                    str(fork_done),
+                    str(alt_tmp),
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env=env,
+            )
+            pid_line, fork_layer_str = _wait_for_file(fork_ready, time.monotonic() + 5.0).splitlines()
+            child_pid = int(pid_line)
+            fork_layer = Path(fork_layer_str)
+            assert fork_layer.is_file()
+            subprocess.run(
+                [sys.executable, "-c", _LIFECYCLE_HELPER, "normal", str(local_robot), ""],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env=env,
+            )
+            assert not fork_layer.exists()
+        finally:
+            fork_release.write_text("release", encoding="utf-8")
+            try:
+                _wait_for_file(fork_done, time.monotonic() + 5.0)
+            except TimeoutError:
+                if child_pid:
+                    with contextlib.suppress(OSError):
+                        os.kill(child_pid, signal.SIGKILL)
 
 
 def test_region_profile_reads_through_its_cdn(asset_cache, http_assets, monkeypatch):

@@ -481,15 +481,17 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
 
     USD layers are localized in the bound resolver context without modifying authored files or
     raw downloads. Each retrieval resolves dependencies afresh while reusing downloaded files.
-    Rewritten layers use process-owned storage unless an explicit download directory owns them.
-    Unresolved references retain their anchors; USD decides which the selected composition requires.
-    MDL modules, UDIM textures, and USDZ contents keep their native loader's dependency handling.
-    Localization does not validate composition or rendering readiness.
+    Rewritten layers are removed when the owning process exits unless ``download_dir`` is specified
+    to keep them persistent. Unresolved references retain their anchors; USD decides which the
+    selected composition requires. MDL modules, UDIM textures, and USDZ contents keep their native
+    loader's dependency handling. Localization does not validate composition or rendering readiness.
 
     Args:
         path: The path to the file.
-        download_dir: Download directory. Defaults to the system's temporary directory, or the original
-            cache directory when reusing a managed copy.
+        download_dir: Download directory. When ``None``, uses the system's temporary directory (or
+            the original cache directory when reusing a managed copy) and removes any rewritten USD
+            layers when the process exits. Pass an explicit directory to retain rewritten USD layers
+            across process exit.
         force_download: Whether to force download the file from the Nucleus Server. This will overwrite
             the local file if it exists. Defaults to False.
 
@@ -556,9 +558,13 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
                 resolved = dependency
                 if not _is_remote_path(dependency):
                     resolved = UsdShade.UdimUtils.ResolveUdimPath(ref, Sdf.Layer.FindOrOpen(local_path)) or dependency
+                target = _resolve_reference_url(local_path, ref) if remote else dependency
             else:
                 if not _is_remote_path(dependency):
                     dependency = str(resolver.Resolve(identifier)) or identifier
+                target = _resolve_reference_url(local_path, ref) if remote else dependency
+                if os.path.isabs(dependency):
+                    dependency = _ASSET_SOURCES.get(os.path.abspath(dependency), (dependency, "", False))[0]
                 if force_download and dependency not in localized:
                     _REMOTE_FINGERPRINTS.pop(dependency, None)
                 exists = check_file_path(dependency)
@@ -569,7 +575,7 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
                     resolved = localize(dependency)
                 else:
                     resolved = dependency
-            changed |= resolved != (_resolve_reference_url(local_path, ref) if remote else dependency)
+            changed |= resolved != target
             return resolved
 
         UsdUtils.ModifyAssetPaths(layer, rewrite)
@@ -579,7 +585,7 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
             os.makedirs(os.path.dirname(output))
             if not layer.Export(output):
                 raise RuntimeError(f"Unable to save resolved USD layer: {output}")
-            _ASSET_SOURCES[output] = (source, download_dir, persistent)
+            _ASSET_SOURCES[os.path.abspath(output)] = (source, download_dir, persistent)
         else:
             localized[source] = local_path
         return localized[source]
