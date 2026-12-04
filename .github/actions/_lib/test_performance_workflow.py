@@ -48,7 +48,7 @@ def test_ci_activation_and_runner_selection() -> None:
         "cases": cases,
         "runner": jobs["build"]["runs-on"].removeprefix("${{").removesuffix("}}"),
         "perf_route": jobs["performance-regression-route"]["if"],
-        "curobo": str(jobs["build-curobo"]["if"]).lower(),
+        "curobo": jobs["build-curobo"]["if"],
         "ovstage": jobs["test-rendering-correctness-kitless-ovstage"]["if"],
         "stop": next(step for step in jobs["build"]["steps"] if step.get("name") == "Explain missing PR activation"),
         "cancel": workflow["concurrency"]["cancel-in-progress"].removeprefix("${{").removesuffix("}}"),
@@ -90,7 +90,7 @@ const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
         evaluate(input.ovstage),
       ],
       [activated ? ['self-hosted', 'gpu'] : ['ubuntu-latest'],
-       eventName === 'pull_request' && activated, false, !activated, expectedCancel, expectedOvstage],
+       eventName === 'pull_request' && activated, activated, !activated, expectedCancel, expectedOvstage],
       name);
   }
 })();

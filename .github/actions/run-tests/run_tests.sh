@@ -34,11 +34,10 @@ run_tests() {
   local ci_marker="${21}"
   local standalone_script_scope="${22}"
   local standalone_script_visualizer="${23}"
-  local standalone_script_runtime_group="${24}"
-  local warp_cache_host_dir="${25}"
-  local extra_uv_packages="${26}"
-  local ovrtx_shader_cache_host_dir="${27}"
-  local test_jobs="${28}"
+  local warp_cache_host_dir="${24}"
+  local extra_uv_packages="${25}"
+  local ovrtx_shader_cache_host_dir="${26}"
+  local test_jobs="${27}"
   local logs_pid=""
   local wait_pid=""
   local docker_wait_file="/tmp/.docker_exit_${container_name}"
@@ -122,7 +121,6 @@ run_tests() {
     -e "PYTHONIOENCODING=utf-8"
     -e "GITHUB_ACTIONS=${GITHUB_ACTIONS:-}"
     -e "TEST_RESULT_FILE=$result_file"
-    -e "TEST_SKIP_KIT=${TEST_SKIP_KIT:-true}"
   )
 
   if [ "$curobo_only" = "true" ]; then
@@ -220,10 +218,6 @@ run_tests() {
       -e "ISAACLAB_STANDALONE_VISUALIZER=$standalone_script_visualizer"
     )
     echo "Running standalone scripts in scope '$standalone_script_scope' with visualizer '$standalone_script_visualizer'"
-    if [ -n "$standalone_script_runtime_group" ]; then
-      docker_env_args+=(-e "ISAACLAB_STANDALONE_SCRIPT_RUNTIME_GROUP=$standalone_script_runtime_group")
-      echo "Standalone backend-runtime group: $standalone_script_runtime_group"
-    fi
   fi
 
   # Volume mount for deps-cache-hit mode: bind-mount the checked-out
@@ -294,27 +288,9 @@ run_tests() {
   fi
 
   if [ -n "$ovrtx_shader_cache_host_dir" ]; then
-    # Canonical OVRTX shader cache mount layout; other boundaries refer here.
-    #   host kit/     -> /isaac-sim/kit/cache/nv_shadercache  (Kit rendering)
-    #   host kitless/ -> OVRTX_SHADER_CACHE_PATH              (standalone OVRTXRenderer)
-    #
-    # kit/ is a nested bind mount overlaying the nv_shadercache directory that the
-    # enclosing kit/cache tmpdir mount would otherwise present as empty; Docker
-    # sorts mounts by destination depth, so the deeper path wins regardless of
-    # declaration order. kitless/ goes through an env var instead because
-    # OVRTXRenderer applies it as a carb setting. Both paths are exported so
-    # verify_ovrtx_shader_cache.py can confirm each mount landed.
-    kit_cache_dir="${ovrtx_shader_cache_host_dir}/kit"
-    kitless_cache_dir="${ovrtx_shader_cache_host_dir}/kitless"
-    mkdir -p "$kit_cache_dir" "$kitless_cache_dir"
-    docker_volume_args+=(
-      -v "${kit_cache_dir}:/isaac-sim/kit/cache/nv_shadercache:rw"
-      -v "${kitless_cache_dir}:/tmp/isaaclab-ovrtx-kitless-cache:rw"
-    )
-    docker_env_args+=(
-      -e "OVRTX_SHADER_CACHE_PATH=/tmp/isaaclab-ovrtx-kitless-cache"
-      -e "OVRTX_KIT_SHADER_CACHE_PATH=/isaac-sim/kit/cache/nv_shadercache"
-    )
+    mkdir -p "$ovrtx_shader_cache_host_dir"
+    docker_volume_args+=(-v "${ovrtx_shader_cache_host_dir}:/tmp/isaaclab-ovrtx-shader-cache:rw")
+    docker_env_args+=(-e "OVRTX_SHADER_CACHE_PATH=/tmp/isaaclab-ovrtx-shader-cache")
   fi
 
   if [ -n "$wheelhouse_host_dir" ]; then
@@ -397,7 +373,7 @@ run_tests() {
       if [ -n \"\${WARP_CACHE_PATH:-}\" ]; then
         uv run --no-sync isaaclab -p tools/verify_warp_cache.py
       fi
-      if [ -n \"\${OVRTX_SHADER_CACHE_PATH:-}\" ] || [ -n \"\${OVRTX_KIT_SHADER_CACHE_PATH:-}\" ]; then
+      if [ -n \"\${OVRTX_SHADER_CACHE_PATH:-}\" ]; then
         uv run --no-sync isaaclab -p tools/verify_ovrtx_shader_cache.py
       fi
       if [ -n \"\${TEST_WHEELHOUSE_PACKAGES:-}\" ]; then

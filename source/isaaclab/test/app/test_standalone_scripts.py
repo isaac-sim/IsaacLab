@@ -13,8 +13,6 @@ GUI cases additionally require ``DISPLAY`` or ``WAYLAND_DISPLAY``.
 may be used to tune the default five-second soak and five-minute time limit.
 Set ``ISAACLAB_STANDALONE_VISUALIZER`` to run one visualizer slice of the matrix, or ``default`` for the
 launches without ``--viz``.
-Set ``ISAACLAB_STANDALONE_SCRIPT_RUNTIME_GROUP`` to ``kit`` or ``non-kit`` to
-run the corresponding backend-runtime group.
 ``ISAACLAB_STANDALONE_SCREENSHOT_DIR`` captures a screenshot of soaked visual
 launches; ``ISAACLAB_STANDALONE_SCREENSHOT_DELAY`` controls when.
 """
@@ -41,7 +39,6 @@ from standalone_script_cases import (
     discover_specs,
     gui_is_available,
     run_until_ready,
-    select_runtime_group,
     select_script_scope,
     visualizer_is_available,
 )
@@ -53,12 +50,9 @@ CASES = build_cases(SELECTED_SPECS)
 VISUALIZER = os.environ.get("ISAACLAB_STANDALONE_VISUALIZER")
 if VISUALIZER:
     selected_visualizer = None if VISUALIZER == "default" else VISUALIZER
-    if selected_visualizer not in script_cases.VISUALIZERS:
+    if selected_visualizer not in script_cases.VISUALIZERS or selected_visualizer == "kit":
         raise ValueError(f"unsupported ISAACLAB_STANDALONE_VISUALIZER: {VISUALIZER!r}")
     CASES = [case for case in CASES if case.visualizer == selected_visualizer]
-RUNTIME_GROUP = os.environ.get("ISAACLAB_STANDALONE_SCRIPT_RUNTIME_GROUP")
-if RUNTIME_GROUP:
-    CASES = select_runtime_group(CASES, RUNTIME_GROUP)
 MULTI_MESH_RAYCASTER_CASES = [
     case
     for case in CASES
@@ -493,15 +487,15 @@ def test_nist_reset_samples_separated_loose_parts_in_square(nist_demo):
 # Launch matrix selection.
 
 
-def test_runtime_groups_partition_matrix_without_overlap():
-    """Kit and non-Kit groups must cover every launch case exactly once."""
+def test_build_cases_excludes_kit_backends_and_visualizers():
+    """The standalone launch matrix must contain no Kit physics, renderer, or visualizer cases."""
     cases = build_cases(SPECS)
-    grouped_ids = [
-        case.id for runtime_group in ("kit", "non-kit") for case in select_runtime_group(cases, runtime_group)
+    assert cases
+    assert not [
+        case.id
+        for case in cases
+        if case.physics_backend == "isaacsim_physx" or case.renderer_backend == "isaac_rtx" or case.visualizer == "kit"
     ]
-    assert sorted(grouped_ids) == sorted(case.id for case in cases)
-    with pytest.raises(ValueError, match="runtime group"):
-        select_runtime_group(cases, "invalid")
 
 
 def test_script_scope_selects_matching_scripts_and_rejects_empty_selection():
@@ -644,7 +638,7 @@ def _skip_unsupported(case) -> None:
     missing_modules = [module for module in case.spec.required_modules if not script_cases.module_is_available(module)]
     if missing_modules:
         pytest.skip(f"required runtime module(s) not installed: {', '.join(missing_modules)}")
-    if case.visualizer in {"kit", "newton"} and not gui_is_available():
+    if case.visualizer == "newton" and not gui_is_available():
         pytest.skip("GUI smoke test requires DISPLAY or WAYLAND_DISPLAY")
     if not backend_is_available(case.physics_backend):
         pytest.skip(f"physics backend package for {case.physics_backend!r} is not installed")

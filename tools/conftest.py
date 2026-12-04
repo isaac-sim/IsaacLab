@@ -1573,7 +1573,6 @@ def _collect_test_files(
     include_files,
     quarantined_only,
     curobo_only,
-    skip_kit: bool = False,
 ):
     """Collect test files from source directories, applying all active filters."""
     include_patterns = [pattern.strip() for pattern in filter_pattern.split(",") if pattern.strip()]
@@ -1619,9 +1618,6 @@ def _collect_test_files(
                     continue
                 if include_files and file not in include_files:
                     logger.debug(f"Skipping {full_path} (not in include files list)")
-                    continue
-                if skip_kit and test_settings.requires_kit_runtime(full_path):
-                    logger.debug(f"Skipping {full_path} (requires Kit runtime)")
                     continue
 
                 test_files.append(full_path)
@@ -1752,7 +1748,6 @@ def pytest_sessionstart(session):
     include_files_str = os.environ.get("TEST_INCLUDE_FILES", "")
     quarantined_only = os.environ.get("TEST_QUARANTINED_ONLY", "false") == "true"
     curobo_only = os.environ.get("TEST_CUROBO_ONLY", "false") == "true"
-    skip_kit = os.environ.get("TEST_SKIP_KIT", "false").lower() in ("1", "true", "yes")
 
     isaacsim_ci = os.environ.get("ISAACSIM_CI_SHORT", "false") == "true"
 
@@ -1796,7 +1791,6 @@ def pytest_sessionstart(session):
     logger.debug(f"TEST_NODE_IDS_KEY env var: '{os.environ.get('TEST_NODE_IDS_KEY', 'NOT_SET')}'")
     logger.debug(f"TEST_QUARANTINED_ONLY env var: '{os.environ.get('TEST_QUARANTINED_ONLY', 'NOT_SET')}'")
     logger.debug(f"TEST_CUROBO_ONLY env var: '{os.environ.get('TEST_CUROBO_ONLY', 'NOT_SET')}'")
-    logger.debug(f"TEST_SKIP_KIT env var: '{os.environ.get('TEST_SKIP_KIT', 'NOT_SET')}'")
     logger.debug("=" * 50)
 
     # Get all test files in the source directories
@@ -1807,7 +1801,6 @@ def pytest_sessionstart(session):
         include_files,
         quarantined_only,
         curobo_only,
-        skip_kit=skip_kit,
     )
 
     if isaacsim_ci:

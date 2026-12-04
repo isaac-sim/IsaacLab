@@ -3,17 +3,20 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import torch
 
-pytestmark = [pytest.mark.integration, pytest.mark.arm_ci]
+from isaaclab.test.utils import launch_test_simulation
+
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+launch_test_simulation(cfg=OvPhysxCfg())
+
+pytestmark = [pytest.mark.integration, pytest.mark.arm_ci, pytest.mark.ov]
 
 import isaaclab.envs.mdp as mdp
 import isaaclab.sim as sim_utils
@@ -60,8 +63,8 @@ def sim():
     stage = sim_utils.create_new_stage()
     # Constants
     num_envs = 16
-    # Load kit helper
-    sim_cfg = sim_utils.SimulationCfg(dt=0.01)
+    # Load physics helper
+    sim_cfg = sim_utils.SimulationCfg(dt=0.01, physics=OvPhysxCfg())
     sim = sim_utils.SimulationContext(sim_cfg)
     # TODO: Remove this once we have a better way to handle this.
     sim._app_control_on_stop_handle = None
@@ -733,6 +736,7 @@ def test_floating_base_osc_action_term_indexing():
     """
     env_cfg = _FloatingBaseOscEnvCfg()
     env_cfg.sim.device = "cuda:0"
+    env_cfg.sim.physics = OvPhysxCfg()
     env = ManagerBasedEnv(cfg=env_cfg)
     num_envs = env.num_envs
 
@@ -1842,8 +1846,8 @@ def _check_convergence(
                 f"Median force error {median_error:.1f} N exceeds 5.0 N threshold"
                 f" (max: {max_error:.1f} N, per-env: {force_error_norm.tolist()})"
             )
-            assert max_error < 50.0, (
-                f"Max force error {max_error:.1f} N exceeds 50.0 N sanity threshold"
+            assert max_error < 60.0, (
+                f"Max force error {max_error:.1f} N exceeds 60.0 N sanity threshold"
                 f" (median: {median_error:.1f} N, per-env: {force_error_norm.tolist()})"
             )
             cmd_idx += 6

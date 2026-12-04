@@ -118,7 +118,6 @@ docker run --rm --gpus all --network=host \
   -e ISAACLAB_TEST_QUEUE=/mgpu \
   -e TEST_INCLUDE_FILES="$INCLUDE_FILES" \
   -e TEST_JOBS="${TEST_JOBS:-}" \
-  -e TEST_SKIP_KIT=true \
   -e ISAACLAB_FABRIC_USE_GPU_INTEROP=0 \
   -e HOME=/tmp/mgpu-base-home \
   -e PYTHONUSERBASE=/tmp/mgpu-pyuserbase \

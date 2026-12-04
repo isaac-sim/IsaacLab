@@ -4,13 +4,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 # Stable rendering correctness tests used by post-merge CI.
-rendering-correctness = [
-  "source/_isaaclab_testing/test/rendering/test_rendering_kit.py::test_rendering[rendering_scene-newton-isaac_rtx]",
-  "source/_isaaclab_testing/test/rendering/test_rendering_kit.py::test_rendering[rendering_scene-physx-isaac_rtx]",
-  "source/_isaaclab_testing/test/rendering/test_rendering_kit.py::test_rendering[rendering_scene-physx-newton_warp]",
-  "source/_isaaclab_testing/test/rendering/test_rendering_kit.py::test_rendering[cartpole-physx-isaac_rtx]",
-]
-
 rendering-correctness-kitless-legacy = [
   "source/_isaaclab_testing/test/rendering/test_rendering_kitless_newton_newton_warp.py::test_rendering[legacy-cartpole-newton-newton_warp]",
   "source/_isaaclab_testing/test/rendering/test_rendering_kitless_newton_newton_warp.py::test_rendering_optix[legacy-rendering_scene-newton-newton_warp]",

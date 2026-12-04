@@ -3,25 +3,13 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 import pytest
 
 from pxr import UsdGeom, UsdPhysics
 
 import isaaclab.sim as sim_utils
-from isaaclab.sim import SimulationCfg, SimulationContext
 
 pytestmark = pytest.mark.integration
-
-
-@pytest.fixture(autouse=True)
-def cleanup_simulation_context():
-    """Release the simulation context after each test."""
-    yield
-    SimulationContext.clear_instance()
 
 
 def _make_xform(stage, path="/World/Body"):
@@ -38,7 +26,6 @@ def test_apply_namespaced_writes_only_set_fields():
     from isaaclab.sim.schemas import UsdPhysicsRigidBodyCfg, apply_namespaced
 
     sim_utils.create_new_stage()
-    SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     prim = _make_xform(stage)
     UsdPhysics.RigidBodyAPI.Apply(prim)
@@ -61,7 +48,6 @@ def test_apply_rigid_body_properties_composes_namespaces():
     from isaaclab.sim.schemas import UsdPhysicsRigidBodyCfg, apply_rigid_body_properties
 
     sim_utils.create_new_stage()
-    SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/B4")
     apply_rigid_body_properties(
@@ -91,7 +77,6 @@ def test_apply_namespaced_raises_on_invalid_prim():
     from isaaclab.sim.schemas import UsdPhysicsRigidBodyCfg, apply_namespaced
 
     sim_utils.create_new_stage()
-    SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     # no prim authored at this path -> GetPrimAtPath returns an invalid prim
     with pytest.raises(ValueError):
@@ -108,7 +93,6 @@ def test_apply_family_properties_aggregates_fragment_results(family):
     }[family]
 
     sim_utils.create_new_stage()
-    SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/Agg")
 
@@ -136,7 +120,6 @@ def test_apply_namespaced_raises_without_namespace():
         rigid_body_enabled: bool | None = None
 
     sim_utils.create_new_stage()
-    SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     prim = _make_xform(stage, "/World/NoNs")
     UsdPhysics.RigidBodyAPI.Apply(prim)
@@ -172,7 +155,6 @@ def test_shape_spawner_accepts_bare_fragment_for_props():
     from isaaclab.sim.schemas import MassCfg, UsdPhysicsRigidBodyCfg
 
     sim_utils.create_new_stage()
-    SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     cfg = sim_utils.CuboidCfg(
         size=(0.1, 0.1, 0.1),

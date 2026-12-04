@@ -29,17 +29,18 @@ env:
 
 jobs:
   resolve-branches:
-    name: Resolve publish branches
+    name: Resolve publish targets
     runs-on: ubuntu-latest
     timeout-minutes: 1
     outputs:
-      branches: ${{ steps.b.outputs.branches }}
+      targets: ${{ steps.b.outputs.targets }}
     steps:
     - id: b
       env:
         # Schedule → the CRON_BRANCHES list. Manual → the single branch the
         # maintainer entered (required input). Same pattern as nightly-changelog.yml.
         BRANCHES: ${{ github.event_name == 'schedule' && env.CRON_BRANCHES || inputs.branch }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       run: |
         # CSV → newline, trimming surrounding whitespace per entry, then to a
         # compact JSON array. Manual produces a 1-element array; cron N elements.
@@ -48,36 +49,46 @@ jobs:
           echo "::error::No branches resolved for publishing"
           exit 1
         fi
-        echo "branches=$arr" >> "$GITHUB_OUTPUT"
-        echo "Resolved branches: $arr"
+        # Expand permitted (branch, image) combinations before matrix creation:
+        # Kit is retired on the default branch, so only release/non-default branches
+        # publish the Isaac Sim base image alongside kitless.
+        targets=$(jq -c -n \
+          --argjson branches "$arr" \
+          --arg default_branch "$DEFAULT_BRANCH" '
+          def base_image: {
+            key: "base",
+            tag_suffix: "",
+            dockerfile: "docker/Dockerfile.base",
+            isaacsim_base: "true",
+            platforms: "",
+            build_args: "--build-arg DOCKER_USER_HOME_ARG=/root"
+          };
+          def kitless_image: {
+            key: "kitless",
+            tag_suffix: "-kitless",
+            dockerfile: "docker/Dockerfile.kitless",
+            isaacsim_base: "false",
+            platforms: "linux/amd64,linux/arm64",
+            build_args: "--build-arg DOCKER_USER_HOME_ARG=/home/isaaclab"
+          };
+          [
+            $branches[] as $branch
+            | (if $branch == $default_branch then [kitless_image] else [base_image, kitless_image] end)[]
+            | { branch: $branch, image: . }
+          ]
+        ')
+        echo "targets=$targets" >> "$GITHUB_OUTPUT"
+        echo "Resolved targets: $targets"
 
   build-and-push-images:
     name: Build and Push (${{ matrix.branch }} / ${{ matrix.image.key }})
     needs: resolve-branches
-    if: matrix.branch != github.event.repository.default_branch || matrix.image.key != 'base'
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        branch: ${{ fromJson(needs.resolve-branches.outputs.branches) }}
-        image:
-        - key: base
-          tag_suffix: ""
-          dockerfile: docker/Dockerfile.base
-          isaacsim_base: "true"
-          # Empty: follow whatever the Isaac Sim base image supports.
-          platforms: ""
-          build_args: --build-arg DOCKER_USER_HOME_ARG=/root
-        - key: kitless
-          # Same repository as the base image, distinguished by a tag suffix.
-          tag_suffix: "-kitless"
-          dockerfile: docker/Dockerfile.kitless
-          # Builds on ubuntu, so it takes none of the Isaac Sim build arguments.
-          isaacsim_base: "false"
-          # Ubuntu and the pinned build/runtime artifacts support both architectures.
-          platforms: linux/amd64,linux/arm64
-          build_args: --build-arg DOCKER_USER_HOME_ARG=/home/isaaclab
+        include: ${{ fromJson(needs.resolve-branches.outputs.targets) }}
     concurrency:
       group: publish-images-${{ matrix.branch }}-${{ matrix.image.key }}
       cancel-in-progress: true

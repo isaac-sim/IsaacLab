@@ -176,8 +176,6 @@ class LaunchCase:
             command.extend((self.renderer_option, self.renderer_backend))
         if self.visualizer is not None:
             command.extend((self.spec.visualizer_option, self.visualizer))
-        if self.physics_backend == "isaacsim_physx" or self.renderer_backend == "isaac_rtx" or self.visualizer == "kit":
-            command.insert(5, str(Path(__file__).with_name("_standalone_kit.py")))
         return command
 
 
@@ -448,7 +446,7 @@ def discover_specs() -> list[ScriptSpec]:
 
 
 def build_cases(specs: list[ScriptSpec]) -> list[LaunchCase]:
-    """Expand specs across declared physics, renderer, and visualizer choices."""
+    """Expand specs across declared standalone physics, renderer, and visualizer choices."""
     return [
         LaunchCase(
             spec=spec,
@@ -460,8 +458,11 @@ def build_cases(specs: list[ScriptSpec]) -> list[LaunchCase]:
         )
         for spec in specs
         for physics_option, physics_backend in spec.physics_backends
+        if physics_backend != "isaacsim_physx"
         for renderer_option, renderer_backend in spec.rendering_backends
+        if renderer_backend != "isaac_rtx"
         for visualizer in spec.visualizers
+        if visualizer != "kit"
     ]
 
 
@@ -496,33 +497,14 @@ def select_script_scope(specs: list[ScriptSpec], scope: str) -> list[ScriptSpec]
     return selected_specs
 
 
-def select_runtime_group(cases: list[LaunchCase], runtime_group: str) -> list[LaunchCase]:
-    """Select launch cases by whether they require the Isaac Sim Kit runtime."""
-    if runtime_group not in {"kit", "non-kit"}:
-        raise ValueError(f"unsupported runtime group: {runtime_group!r}")
-    return [
-        case
-        for case in cases
-        if (
-            case.physics_backend == "isaacsim_physx" or case.renderer_backend == "isaac_rtx" or case.visualizer == "kit"
-        )
-        == (runtime_group == "kit")
-    ]
-
-
 def backend_is_available(backend: str) -> bool:
     """Return whether the package implementing a selected backend is importable."""
     if backend == "default":
         return True
-    if backend == "isaac_rtx":
-        return importlib.util.find_spec("isaacsim") is not None or (ROOT / "_isaac_sim").exists()
-    if backend in {"physx", "isaacsim_physx"}:
-        package = "isaaclab_isaacsim"
-    elif backend == "ovphysx":
+    if backend == "ovphysx":
         # The Isaac Lab wrapper is installed without its OVPhysX runtime unless the ov extra is requested.
         return importlib.util.find_spec("isaaclab_ov") is not None and importlib.util.find_spec("ovphysx") is not None
-    else:
-        package = "isaaclab_newton" if backend.startswith("newton") else f"isaaclab_{backend}"
+    package = "isaaclab_newton" if backend.startswith("newton") else f"isaaclab_{backend}"
     return importlib.util.find_spec(package) is not None
 
 
@@ -535,8 +517,6 @@ def visualizer_is_available(visualizer: str | None) -> bool:
     """Return whether the package implementing a visualizer is importable."""
     if visualizer is None:
         return True
-    if visualizer == "kit":
-        return importlib.util.find_spec("isaacsim") is not None or (ROOT / "_isaac_sim").exists()
     if importlib.util.find_spec("isaaclab_visualizers") is None:
         return False
     if visualizer == "newton":

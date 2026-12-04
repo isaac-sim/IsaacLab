@@ -59,7 +59,7 @@ jobs:
             ^source/isaaclab/isaaclab/test/utils/ :: Device-scope test helpers
             ^source/isaaclab/isaaclab/app/sim_launcher\.py$ :: Device selection at launch
             ^source/.+/test/.+/test_.*\.py$ :: Device-parametrized test files
-            ^tools/(conftest|test_settings)\.py$ :: Test collection and Kit runtime filter
+            ^tools/(conftest|test_settings)\.py$ :: Test collection and settings
             ^\.github/workflows/test-multi-gpu-pytest\.yaml$ :: This workflow
             ^\.github/actions/(run-tests|run-package-tests|ecr-build-push-pull|multi-gpu|detect-changes)/ :: Shared actions
 
@@ -151,7 +151,7 @@ jobs:
   build-kitless:
     name: Build / cache kit-less image
     needs: [config, changes]
-    # Only the training smoke uses this image; the sharded unit tests are Kit-only.
+    # Only the training smoke and split-GPU tests use this image.
     if: needs.changes.outputs.smoke == 'true' || needs.changes.outputs.split_gpu == 'true'
     # Same pool as the test job for the same reason as ``build`` above -- the ECR cache repo is
     # per pool, so building elsewhere would force a rebuild on the scarce multi-GPU runner.
@@ -213,12 +213,9 @@ jobs:
           # below for visibility. No workflow edit needed to add/remove a file.
           device_scope_pattern='test_devices\(\)|test_devices\([^)]*DeviceScope\.(ALL|CUDA|NON_DEFAULT_CUDA)|test_devices\("[^"]*X"\)'
           mapfile -t candidates < <(grep -rlE "$device_scope_pattern" source/ --include='test_*.py' | sort -u)
-          mapfile -t nonkit_candidates < <(
-            PYTHONPATH=tools python3 -c "import sys, test_settings; [print(p) for p in sys.argv[1:] if not test_settings.requires_kit_runtime(p)]" "${candidates[@]}"
-          )
           discovered=()
           skipped=()
-          for f in "${nonkit_candidates[@]}"; do
+          for f in "${candidates[@]}"; do
             if grep -q '^MULTI_GPU_SKIP_REASON' "$f"; then
               skipped+=("$f")
             else
@@ -289,60 +286,13 @@ jobs:
           RUNTIME_DIR: ${{ env.MGPU_RUNTIME_DIR }}
         run: python3 .github/actions/multi-gpu/aggregate_test_summary.py
 
-  # Disabled with Kit-based CI; kept so the required status check resolves as skipped.
+  # Temporary skipped stub until removed from repository ruleset 16056339.
   test-multi-gpu-smoke-kit:
     name: Multi-GPU training smoke (Kit)
-    needs: [config, build, changes]
+    runs-on: ubuntu-latest
     if: false
-    runs-on: [self-hosted, linux, x64, multi-gpu]
-    timeout-minutes: 60
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6
-        with:
-          fetch-depth: 1
-          lfs: true
-
-      - name: Pull image from ECR
-        # The per-commit image the build job pushed; see the unit-test job.
-        uses: ./.github/actions/ecr-build-push-pull
-        env:
-          NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
-        with:
-          image-tag: ${{ env.CI_IMAGE_TAG }}
-          isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-          isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-          dockerfile-path: docker/Dockerfile.base
-          cache-tag: cache-base
-
-      - name: Multi-GPU training smoke (Kit renderer)
-        # Real multi-rank training runs, outside the sharded device-parametrized
-        # path: a multi-GPU job owns several GPUs at once, so a per-device shard
-        # cannot express it. Unsharded, all GPUs exposed; the tests choose their
-        # own device order. ``-n 4`` runs four cases at once; each is small enough
-        # to share the GPUs, and Kit boot dominates a case.
-        #
-        # Uses the shared run-tests action rather than a bespoke ``docker run``:
-        # passing a file path (not ``tools``) skips the conftest sharding
-        # orchestrator, so this is a plain pytest run, while still inheriting the
-        # standard container contract -- writable HOME, the Isaac Sim cache mounts,
-        # and junit results collected into ``reports/``.
-        uses: ./.github/actions/run-tests
-        env:
-          # Fail rather than skip when the runner has fewer than two GPUs; the job is not a
-          # required check, so this turns lost coverage red without blocking a merge.
-          ISAACLAB_TEST_REQUIRE_MULTI_GPU: "1"
-        with:
-          test-path: source/isaaclab/test/multi_gpu/test_multi_gpu_training_smoke.py
-          result-file: multi-gpu-smoke-report.xml
-          container-name: isaac-lab-mgpu-smoke-${{ github.run_id }}-${{ github.run_attempt }}
-          image-tag: ${{ env.CI_IMAGE_TAG }}
-          pytest-options: -m "not kitless" -n 4
-          # Run the checkout, not the image's baked-in copy. ecr-build-push-pull serves a
-          # commit-tagged or deps-cache image, so on a cache hit the container carries source
-          # from whenever that image was built -- CI then reports a pass or fail for code this
-          # commit never contained. The shard launcher bind-mounts for the same reason.
-          volume-mount-source: ${{ github.workspace }}
+      - run: "true"
 
   test-multi-gpu-smoke-kitless:
     name: Multi-GPU training smoke (kit-less)

@@ -145,7 +145,6 @@ jobs:
       - name: Run windows_ci marker tests
         env:
           CI_MARKER: windows_ci
-          TEST_SKIP_KIT: "true"
           TEST_RESULT_FILE: windows-ci-report.xml
         run: uv run --frozen --no-sync python -m pytest tools
 
