@@ -563,7 +563,11 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
                 if not _is_remote_path(dependency):
                     dependency = str(resolver.Resolve(identifier)) or identifier
                 target = _resolve_reference_url(local_path, ref) if remote else dependency
-                if os.path.isabs(dependency):
+                if (
+                    (persistent or force_download or not os.path.isfile(dependency))
+                    and os.path.isabs(dependency)
+                    and _asset_cache.owns(dependency)
+                ):
                     dependency = _ASSET_SOURCES.get(os.path.abspath(dependency), (dependency, "", False))[0]
                 if force_download and dependency not in localized:
                     _REMOTE_FINGERPRINTS.pop(dependency, None)

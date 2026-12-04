@@ -693,6 +693,31 @@ def test_unreachable_server_falls_back_to_the_local_copy(asset_cache, monkeypatc
     assert "may be out of date" in caplog.text
 
 
+@pytest.mark.kitless
+def test_offline_scene_retains_explicit_cached_dependency(asset_cache, monkeypatch):
+    """Test localizing a scene offline keeps an explicitly cached dependency instead of its unreachable URL."""
+    from pxr import Usd
+
+    texture_url = "https://example.com/Assets/Isaac/Materials/albedo.png"
+    revision = {"hash": "abc123", "version": "", "size": 4, "modified_time": "2026-07-01 10:00:00"}
+    explicit_cache = asset_cache / "explicit_cache"
+    _cache_asset(explicit_cache, texture_url, b"rgba", revision)
+    _serve(monkeypatch, {texture_url: None})
+
+    cached_texture = assets_utils.retrieve_file_path(texture_url, str(explicit_cache))
+    scene = asset_cache / "scene.usda"
+    scene.write_text(
+        f'#usda 1.0\ndef Shader "Mat" {{\n asset inputs:file = @{cached_texture}@\n}}\n',
+        encoding="utf-8",
+    )
+
+    for target_dir in (None, str(asset_cache / "saved_scene")):
+        localized_scene = assets_utils.retrieve_file_path(str(scene), target_dir)
+        stage = Usd.Stage.Open(localized_scene)
+        resolved_texture = stage.GetPrimAtPath("/Mat").GetAttribute("inputs:file").Get().resolvedPath
+        assert resolved_texture and Path(resolved_texture).resolve() == Path(cached_texture).resolve()
+
+
 def test_server_without_revision_metadata_is_announced(asset_cache, monkeypatch, caplog):
     """Test a provider reporting nothing to compare cannot silently serve a stale copy."""
     _cache_asset(asset_cache, _REMOTE_URL, b"cached bytes", {"hash": "", "version": "", "size": 0, "modified_time": ""})
