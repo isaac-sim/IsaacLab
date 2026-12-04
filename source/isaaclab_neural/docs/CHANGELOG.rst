@@ -3,6 +3,18 @@ Changelog
 
 .. towncrier release notes start
 
+0.1.1 (2026-12-04)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Validate unsupported acceleration and joint-wrench readings through Newton solver observables when
+  using learned physics.
+* Use Newton's automatic world separation and state synchronization for the MuJoCo Warp neural solver,
+  removing deprecated solver-option handling.
+
+
 0.1.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~
 

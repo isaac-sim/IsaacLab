@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+14.0.1 (2026-12-04)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed Newton-native actuators on PhysX using stale joint positions when joint ordering was identity
+  and callers did not read the joint state between physics steps.
+
+
 14.0.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~~
 

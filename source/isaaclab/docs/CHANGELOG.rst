@@ -3,6 +3,99 @@ Changelog
 
 .. towncrier release notes start
 
+49.0.0 (2026-12-04)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :meth:`~isaaclab.sim.views.BaseFrameView.get_world_transforms`, which returns the world poses of a view
+  as one view-owned ``wp.transformf`` array, refreshed in place without allocating.
+* Added :meth:`~isaaclab.cloner.path.get_root_worlds` to resolve the environments an environment-root
+  expression names, with one error for an expression that names none of the cloned environments.
+* Added :func:`~isaaclab.utils.warp.kernels.initialize_rng_state`, which seeds one Warp random number generator
+  state per environment for kernels that draw per-environment random numbers.
+* Added :func:`~isaaclab.utils.io.load_onnx_model`, which retrieves an ONNX model file to a local path, and
+  :func:`~isaaclab.utils.io.export_torchscript_to_onnx`, which exports a TorchScript module to an ONNX model in memory.
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab.actuators.ActuatorNetLSTM` and :class:`~isaaclab.actuators.ActuatorNetMLP` to reset by a
+  Warp kernel when given an environment mask, so a CUDA graph can record the reset.
+* Changed :class:`~isaaclab.actuators.ActuatorNetLSTM` and :class:`~isaaclab.actuators.ActuatorNetMLP` to run their
+  networks with Warp-NN, a new dependency. The network file may be an ONNX model whose inputs and outputs carry the
+  names the actuator looks up (the LSTM's ``input``, ``h0`` and ``c0``, and ``torque``, ``h1`` and ``c1``; the MLP's
+  single input and output under any names), or a TorchScript module, which is exported to ONNX when the actuator
+  loads. Warp kernels write the network input (for the MLP, after updating the joint history) and scale the torque
+  and clip it to the DC motor limits; the LSTM's hidden and cell states carry over in Warp buffers, whose Torch views
+  keep the ``sea_*`` attributes. A Warp graph alone can therefore record the whole torque computation, and both
+  actuators are now :attr:`~isaaclab.actuators.ActuatorBase.capturable`.
+* **Breaking:** Changed ``network`` of :class:`~isaaclab.actuators.ActuatorNetLSTM` and
+  :class:`~isaaclab.actuators.ActuatorNetMLP` to the Warp-NN runtime instead of the TorchScript module, unless Torch
+  runs the network (below). To call the TorchScript module directly, load the network file with :func:`torch.jit.load`.
+* Changed the network actuators to run a TorchScript network that uses an operator Warp-NN does not support with
+  Torch, as before, with a warning that names the network file and the operator; such an actuator is not
+  :attr:`~isaaclab.actuators.ActuatorBase.capturable`. An ONNX network file with such an operator fails to load with
+  that error. A common case is an LSTM head that takes its time step by indexing, ``out[:, -1]``, which exports to
+  ``Gather``: take the step with ``out.squeeze(1)`` and save the network again.
+* Changed :class:`~isaaclab.actuators.DCMotor` to clip its effort in the Warp kernel that the network actuators use;
+  its ``applied_effort`` is now a view of a preallocated buffer that every step writes in place.
+* Changed the ray-caster drift resampling on reset to draw from per-environment Warp random states, so a reset
+  recorded in a CUDA graph resamples the drift of the selected environments on every replay. The states are seeded
+  once, when the sensor initializes, from the environment seed and the sensor's prim path and offset: ray casters on
+  one prim at different offsets draw different drift, and a sensor draws the same drift in every process with the
+  same seed. A later ``env.reset(seed=...)`` does not restart the drift sequence. Drift no longer draws from Torch's
+  generator. The drift ranges are unchanged; the drawn values differ.
+* Updated ``mujoco-usd-converter`` to 0.11.0 for native MuJoCo 4.1 support and removed the
+  temporary ``solmix`` compatibility patch from MJCF conversion.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated running :class:`~isaaclab.actuators.ActuatorNetLSTM` and :class:`~isaaclab.actuators.ActuatorNetMLP`
+  networks with Torch, which the actuators fall back to when Warp-NN does not support an operator of a TorchScript
+  network. Rewrite the operation and export the network again so Warp-NN runs it.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the deprecated ``"controller"`` actuator component alias. Use ``"drive"``
+  with ``read_group_parameter`` and ``write_group_parameter`` instead.
+* Removed the unreleased internal binding-event plumbing from asset and sensor initialization.
+  Public ``PhysicsEvent.PHYSICS_READY`` subscriptions and callback priorities remained unchanged.
+
+Fixed
+^^^^^
+
+* Fixed :func:`~isaaclab.utils.configclass` on Python 3.14, where lazily evaluated annotations (PEP 649) are not
+  stored in the class ``__dict__`` and config classes with fields failed with an annotation count mismatch.
+* Fixed :func:`~isaaclab.utils.configclass` failing to construct a subclass whose base class defines a read-only
+  property. Properties are no longer evaluated or assigned while copying members at construction.
+* Fixed static type inference for :func:`~isaaclab.utils.configclass` by declaring it with
+  :func:`typing.dataclass_transform`.
+* Fixed digital filter dtype mismatches when coefficients are specified using integer literals.
+* Fixed image-plane depth for missed rays to remain infinite before applying the configured clipping policy.
+* Fixed OVPhysX and Newton ray-caster mount tracking to use frame views with borrowed Warp transforms.
+* Fixed camera pose reads to preserve frame-view strides, keeping cloned cameras aligned with their mounts.
+* Fixed uniform, triangular and log-uniform sampling for scalar tensor shapes.
+* **Breaking:** Fixed YAML loading to detect UTF-8 and BOM-marked UTF-16 streams and saving to use UTF-8,
+  independently of the system encoding. Convert legacy locale-encoded YAML files to UTF-8 before loading.
+* Updated native actuator delays to Newton command interfaces and specialized reset-state copying by array
+  rank for Warp's compile-time checks, preserving masked writes and strided output views.
+* Kept MJCF-to-USD conversion working with MuJoCo 4.1 by supplying the released converter's legacy
+  equal mixing weight only during conversion, then restoring MuJoCo's interface.
+* Fixed :func:`~isaaclab.utils.math.quat_box_plus` enlarging rotations smaller than ``eps``,
+  :func:`~isaaclab.utils.math.apply_delta_pose` dropping rotations at or below ``eps``, and
+  :func:`~isaaclab.utils.math.quat_mul` losing small components to cancellation near the identity.
+* Fixed non-finite gradients of :func:`~isaaclab.utils.math.axis_angle_from_quat` at the identity rotation and of
+  :class:`~isaaclab.utils.interpolation.LinearInterpolation` for queries outside the sampled range.
+* Fixed :class:`~isaaclab.utils.interpolation.LinearInterpolation` rejecting non-contiguous sample tensors.
+* Fixed :func:`~isaaclab.utils.math.sample_gaussian` rejecting integer mean or standard deviation.
+* Fixed :func:`~isaaclab.utils.math.create_rotation_matrix_from_view` raising a dtype mismatch for ``float64`` inputs.
+* Fixed :func:`~isaaclab.utils.math.interpolate_poses` never perturbing the last intermediate position.
+
+
 48.0.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~~
 

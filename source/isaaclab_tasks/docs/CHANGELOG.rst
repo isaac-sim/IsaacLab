@@ -3,6 +3,29 @@ Changelog
 
 .. towncrier release notes start
 
+32.0.1 (2026-12-04)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the Kuka-Allegro Lift and Reorient ray-caster depth observations to clip missed rays at the
+  2.5 m maximum depth instead of reporting non-finite values, matching the rendered cameras. Policies trained
+  on the previous observations see different inputs for missed rays.
+* Updated Newton tasks to synchronize state every solver step and removed obsolete parallel line-search settings.
+* Removed the obsolete Kamino complementarity tolerance from the DR Legs solver preset.
+* Changed the default reference for ``Isaac-Motion-Tracking-G1`` to ``jump_and_turn`` to match the pretrained
+  example. Set ``env.commands.motion.motion_file`` to ``g1_spinkick.npz`` under the motion asset
+  directory to continue training or playing spin-kick policies.
+* Updated the default motion filename to ``g1_jump_and_turn.npz``.
+
+Fixed
+^^^^^
+
+* Fixed Kuka-Allegro Lift and Reorient ray-caster camera presets to mount on existing environment
+  and palm frames and clip missed rays at the configured maximum depth.
+
+
 32.0.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~~
 

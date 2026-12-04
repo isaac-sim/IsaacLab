@@ -3,6 +3,35 @@ Changelog
 
 .. towncrier release notes start
 
+11.0.0 (2026-12-04)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Replaced the unreleased internal binding event with direct physics-consumer preparation on
+  borrowed stages, preserving initialization before render copies and public readiness callbacks.
+  Owned-stage callback ordering remained unchanged.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``get_world_poses()`` and ``count`` from the OVPhysX ray casters, which now track their
+  mount through a frame view. Read sensor poses from ``sensor.data.pos_w`` and ``sensor.data.quat_w``, and the
+  number of mounts from ``sensor.num_instances``.
+
+Fixed
+^^^^^
+
+* Reduced shared-OVStage joint-wrench initialization work by resolving native articulation
+  selections from clone-plan paths.
+* Fixed cloned deformable state and material bindings to follow clone-plan environment order,
+  preventing reads, indexed writes, and resets from targeting another environment once indices
+  reach two digits. Removed redundant path remapping from deformable geometry publication.
+* Fixed environment-root frames to use clone-plan placements and ray-caster mounts to use frame views.
+  Frame views read shared scene-data poses instead of creating separate native pose bindings.
+
+
 10.0.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~~
 

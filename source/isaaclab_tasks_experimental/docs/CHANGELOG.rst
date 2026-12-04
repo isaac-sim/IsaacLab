@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+1.1.1 (2026-12-04)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Updated the experimental Kuka Allegro task to use Newton's synchronization on every solver step.
+
+
 1.1.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~
 
