@@ -204,7 +204,7 @@ def _field_module_dir(obj: Any, key: str | None = None) -> str | None:
     return module_name.rsplit(".", 1)[0] if "." in module_name else (module_name or None)
 
 
-def _wrap_resolvable_strings(value: Any, module_dir: str | None = None, _seen: set[int] | None = None) -> Any:
+def _wrap_resolvable_strings(value: Any, module_dir: str | None = None, _memo: dict[int, Any] | None = None) -> Any:
     """Recursively wrap callable-like strings with :class:`ResolvableString`."""
     if isinstance(value, str) and _CALLABLE_STR_RE.match(value):
         if "{DIR}" in value:
@@ -213,39 +213,38 @@ def _wrap_resolvable_strings(value: Any, module_dir: str | None = None, _seen: s
             value = value.replace("{DIR}", module_dir)
         return ResolvableString(value)
     is_dataclass_instance = hasattr(value, "__dataclass_fields__") and hasattr(value, "__dict__")
-    is_container = isinstance(value, (list, tuple, dict))
-    if is_dataclass_instance or is_container:
-        if _seen is None:
-            _seen = set()
-        value_id = id(value)
-        if value_id in _seen:
-            return value
-        _seen.add(value_id)
+    if not is_dataclass_instance and not isinstance(value, (list, tuple, dict)):
+        return value
+    if _memo is None:
+        _memo = {}
+    value_id = id(value)
+    if value_id in _memo:
+        return _memo[value_id]
+    _memo[value_id] = value
+    result = value
     # containers are rebuilt only when one of their items was wrapped, so untouched values keep their identity
     if isinstance(value, (list, tuple)):
-        wrapped = [_wrap_resolvable_strings(item, module_dir=module_dir, _seen=_seen) for item in value]
-        if all(new_item is old_item for new_item, old_item in zip(wrapped, value)):
-            return value
-        return wrapped if isinstance(value, list) else tuple(wrapped)
-    if isinstance(value, dict):
-        wrapped = {
-            key: _wrap_resolvable_strings(item, module_dir=module_dir, _seen=_seen) for key, item in value.items()
-        }
-        if all(wrapped[key] is value[key] for key in value):
-            return value
-        return wrapped
-    if is_dataclass_instance:
+        wrapped = [_wrap_resolvable_strings(item, module_dir, _memo) for item in value]
+        if any(new_item is not old_item for new_item, old_item in zip(wrapped, value)):
+            result = wrapped if isinstance(value, list) else tuple(wrapped)
+    elif isinstance(value, dict):
+        wrapped = {key: _wrap_resolvable_strings(item, module_dir, _memo) for key, item in value.items()}
+        if any(wrapped[key] is not value[key] for key in value):
+            result = wrapped
+    else:
         changes = {}
         for key, item in value.__dict__.items():
-            wrapped = _wrap_resolvable_strings(item, module_dir=_field_module_dir(value, key), _seen=_seen)
+            wrapped = _wrap_resolvable_strings(item, _field_module_dir(value, key), _memo)
             if wrapped is not item:
                 changes[key] = wrapped
         # frozen dataclasses are rebuilt and returned, so the caller keeps the replacement
         if changes and value.__dataclass_params__.frozen:
-            return dataclasses.replace(value, **changes)
-        for key, wrapped in changes.items():
-            setattr(value, key, wrapped)
-    return value
+            result = dataclasses.replace(value, **changes)
+        else:
+            for key, wrapped in changes.items():
+                setattr(value, key, wrapped)
+    _memo[value_id] = result
+    return result
 
 
 """

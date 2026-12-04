@@ -697,7 +697,7 @@ def test_frozen_dataclass_fields_are_accepted():
 
     options = FrozenOptions()
     cfg = HoldsDataclassesCfg(
-        value=Point(1.0), values=[Point(2.0), options], named={"a": Point(3.0), "b": Target(), "c": options}
+        value=Point(1.0), values=[Point(2.0), options, options], named={"a": Point(3.0), "b": Target(), "c": options}
     )
 
     assert cfg.value == Point(1.0)
@@ -705,6 +705,8 @@ def test_frozen_dataclass_fields_are_accepted():
     assert cfg.named["a"] == Point(3.0)
     assert isinstance(cfg.named["b"].func, ResolvableString)
     assert isinstance(cfg.values[1].callback, ResolvableString)
+    assert isinstance(cfg.values[2].callback, ResolvableString)
+    assert cfg.values[1] is cfg.values[2]
     assert isinstance(cfg.named["c"].callback, ResolvableString)
     assert type(options.callback) is str
 
