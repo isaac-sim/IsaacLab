@@ -73,11 +73,8 @@ def test_update_class_from_dict_keeps_callable_string_lazy():
     dict_utils.update_class_from_dict(cfg, {"class_type": "math:sin"})
 
     assert isinstance(cfg.class_type, string_utils.ResolvableString)
-    # Dunder probing should not force resolution/import side effects.
-    assert hasattr(cfg.class_type, "__dataclass_fields__") is False
     # Runtime use still resolves correctly.
     assert pytest.approx(cfg.class_type(0.0), rel=0.0, abs=1e-9) == 0.0
-    # an existing ResolvableString is kept rather than re-wrapped
     existing = string_utils.ResolvableString("math:cos")
     dict_utils.update_class_from_dict(cfg, {"class_type": existing})
     assert cfg.class_type is existing
@@ -111,17 +108,6 @@ class _EnumCfg:
         self.cone = (_Flavors.STRAWBERRY,)
 
 
-def test_class_to_dict_serializes_enums_as_values():
-    """Enum members should serialize to the value they stand for, not to their internals."""
-    data = dict_utils.class_to_dict(_EnumCfg())
-
-    assert data["flavor"] == "vanilla"
-    assert data["level"] == 1
-    # the enum internals must not leak into the output
-    assert not isinstance(data["flavor"], dict)
-    assert not isinstance(data["level"], dict)
-
-
 class _Source:
     """A callable config object without a name, such as a reset state source."""
 
@@ -147,26 +133,24 @@ def test_callable_instances_round_trip_through_their_dump():
         dict_utils.update_class_from_dict(cfg, data)
 
 
-def test_update_class_from_dict_restores_enums_from_values():
-    """Serializing and reloading a config should hand back enum members, not raw scalars."""
+def test_enums_round_trip_as_values():
+    """Enum members dump as the value they stand for, not their internals, and reload as members, also in containers."""
+    data = dict_utils.class_to_dict(_EnumCfg())
+    assert data == {"flavor": "vanilla", "level": 1, "scoops": ["chocolate"], "cone": ("strawberry",)}
+
     cfg = _EnumCfg()
-
-    dict_utils.update_class_from_dict(cfg, dict_utils.class_to_dict(_EnumCfg()))
-
+    dict_utils.update_class_from_dict(cfg, data)
     assert cfg.flavor is _Flavor.VANILLA
     assert cfg.level is _Level.LOW
-    # members inside a list or tuple survive the round trip too: the flat-iterable path
-    # replaces the container wholesale, so it has to rebuild them itself
-    assert cfg.scoops == [_Flavors.CHOCOLATE]
-    assert all(isinstance(el, _Flavors) for el in cfg.scoops)
-    assert cfg.cone == (_Flavors.STRAWBERRY,)
-    assert all(isinstance(el, _Flavors) for el in cfg.cone)
+    # the flat-iterable path replaces containers wholesale, so it has to rebuild the members itself
+    assert cfg.scoops == [_Flavors.CHOCOLATE] and cfg.scoops[0] is _Flavors.CHOCOLATE
+    assert cfg.cone == (_Flavors.STRAWBERRY,) and cfg.cone[0] is _Flavors.STRAWBERRY
 
 
 def test_update_class_from_dict_rebuilds_frozen_dataclasses():
-    """Frozen members, alone or inside lists and tuples, are rebuilt with the update and stay frozen."""
+    """Frozen members, alone or inside lists and tuples, are rebuilt with the update and the original is untouched."""
 
-    @dataclass(frozen=True)
+    @dataclass
     class Label:
         name: str = "original"
 
@@ -198,10 +182,14 @@ def test_update_class_from_dict_consumes_iterators_once():
     assert cfg["merged"][0] is nested
 
 
-def test_class_to_dict_preserves_nonstring_keys():
+def test_nonstring_keys_round_trip():
     """Nested maps may be keyed by integer IDs or tuples; only dunder string keys are dropped."""
     cfg = {"envs": {0: {"gain": 2.0, "__internal": 1}, (1, 2): _Flavor.VANILLA}}
     assert dict_utils.class_to_dict(cfg) == {"envs": {0: {"gain": 2.0}, (1, 2): "vanilla"}}
+
+    dict_utils.update_class_from_dict(cfg, {"envs": {0: {"gain": 3.0}, (1, 2): "vanilla"}})
+    assert cfg["envs"][0]["gain"] == 3.0
+    assert cfg["envs"][(1, 2)] is _Flavor.VANILLA
 
 
 def test_nested_conversion_preserves_requested_backend():

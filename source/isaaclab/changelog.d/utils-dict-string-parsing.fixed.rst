@@ -1,6 +1,7 @@
 * Fixed :func:`~isaaclab.utils.dict.update_class_from_dict` failing on frozen dataclass members, which are now
   rebuilt, and dropping values given as one-shot iterators.
-* Fixed :func:`~isaaclab.utils.dict.class_to_dict` failing on non-string dictionary keys.
+* Fixed :func:`~isaaclab.utils.dict.class_to_dict` and :func:`~isaaclab.utils.dict.update_class_from_dict` failing on
+  non-string dictionary keys.
 * Fixed :func:`~isaaclab.utils.dict.convert_dict_to_backend` ignoring an iterator ``array_types`` in nested dictionaries.
 * Fixed :func:`~isaaclab.utils.dict.update_dict` failing when a nested mapping replaces a non-mapping or read-only value.
 * Fixed :func:`~isaaclab.utils.string.callable_to_string` truncating lambdas at the first comma or line end, and

@@ -127,7 +127,7 @@ def callable_to_string(value: Callable, separator: str = ":") -> str:
         separator: The separator between the module path and the function name. Defaults to ":".
 
     Raises:
-        ValueError: When the input argument is not a callable object.
+        ValueError: When the input argument is not a callable object, or a lambda's source cannot be located.
 
     Returns:
         A string representation of the callable object.
@@ -135,9 +135,9 @@ def callable_to_string(value: Callable, separator: str = ":") -> str:
     # check if callable
     if not callable(value):
         raise ValueError(f"The input argument is not callable: {value}.")
-    # a lazy reference already is its string form; resolving it here would import its module
+    # read a lazy reference's metadata, since resolving it would import its module
     if isinstance(value, ResolvableString):
-        return str(value)
+        return str(value) if is_lambda_expression(value) else f"{value.__module__}{separator}{value.__qualname__}"
     if value.__name__ == "<lambda>":
         return _lambda_source(value)
     module_name, name = value.__module__, value.__name__
@@ -146,38 +146,14 @@ def callable_to_string(value: Callable, separator: str = ":") -> str:
     if isinstance(owner, type):
         # name a classmethod through the class it is bound to, which may be a subclass
         module_name, qualname = owner.__module__, f"{owner.__qualname__}.{name}"
-    # use the dotted path only if it leads back to the callable (not for local or instance-bound ones)
-    target = sys.modules.get(module_name)
-    for attr in qualname.split("."):
-        target = getattr(target, attr, None)
-    if target == value:
-        name = qualname
+    if qualname != name:
+        # use the dotted path only if it leads back to the callable (not for local or instance-bound ones)
+        target = sys.modules.get(module_name)
+        for attr in qualname.split("."):
+            target = getattr(target, attr, None)
+        if target == value:
+            name = qualname
     return f"{module_name}{separator}{name}"
-
-
-@functools.lru_cache(maxsize=16)
-def _lambdas_by_line(source: str) -> dict[int, list[ast.Lambda]]:
-    """Index the lambdas of a source file by line, parsing the file once."""
-    index = {}
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Lambda):
-            index.setdefault(node.lineno, []).append(node)
-    return index
-
-
-def _lambda_source(value: Callable) -> str:
-    """Extract a lambda expression from the source file that defines it."""
-    code = value.__code__
-    lines, _ = inspect.findsource(value)
-    nodes = _lambdas_by_line("".join(lines))[code.co_firstlineno]
-    # several lambdas may share a line: pick the one whose body the code object starts at
-    starts = {(line, col) for line, _, col, _ in code.co_positions()}
-    node = next((n for n in nodes if (n.body.lineno, n.body.col_offset) in starts), nodes[0])
-    if node.lineno == node.end_lineno:
-        # AST columns are UTF-8 byte offsets
-        return lines[node.lineno - 1].encode()[node.col_offset : node.end_col_offset].decode()
-    # a lambda spanning lines may rely on its enclosing brackets, so join it into one expression
-    return ast.unparse(node)
 
 
 def string_to_callable(name: str, separator: str = ":") -> Callable:
@@ -519,3 +495,36 @@ def list_intersection(list1: list[Any], list2: list[Any] | None) -> list[Any]:
         return list1
     set2 = set(list2)
     return [x for x in list1 if x in set2]
+
+
+@functools.lru_cache(maxsize=16)
+def _lambdas_by_line(source: str) -> dict[int, list[ast.Lambda]]:
+    """Index the lambdas of a source file by line, parsing the file once."""
+    index = {}
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Lambda):
+            index.setdefault(node.lineno, []).append(node)
+    return index
+
+
+def _lambda_source(value: Callable) -> str:
+    """Extract a lambda expression from the source file that defines it."""
+    code = value.__code__
+    lines, _ = inspect.findsource(value)
+    positions = {(line, col, end_line, end_col) for line, end_line, col, end_col in code.co_positions() if end_col}
+
+    def contains_code(node: ast.Lambda) -> bool:
+        span = (node.lineno, node.col_offset, node.end_lineno, node.end_col_offset)
+        # an enclosing lambda's code creates this one with exactly its span; its own code lies strictly inside
+        return span not in positions and all(span[:2] <= pos[:2] and pos[2:] <= span[2:] for pos in positions)
+
+    # several lambdas may share a line: the innermost one containing the code's positions is the source
+    nodes = [node for node in _lambdas_by_line("".join(lines))[code.co_firstlineno] if contains_code(node)]
+    if not nodes:
+        raise ValueError(f"Could not locate the source of lambda: {value}.")
+    node = nodes[-1]
+    if node.lineno == node.end_lineno:
+        # AST columns are UTF-8 byte offsets
+        return lines[node.lineno - 1].encode()[node.col_offset : node.end_col_offset].decode()
+    # a lambda spanning lines may rely on its enclosing brackets, so join it into one expression
+    return ast.unparse(node)

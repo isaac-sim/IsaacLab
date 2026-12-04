@@ -6,6 +6,7 @@
 """Sub-module for utilities for working with dictionaries."""
 
 import collections.abc
+import copy
 import dataclasses
 import hashlib
 import json
@@ -58,7 +59,7 @@ def class_to_dict(obj: object) -> dict[Any, Any]:
     # convert to dictionary
     data = {}
     for key, value in obj_dict.items():
-        # disregard dunder-prefixed string keys
+        # disregard builtin attributes
         if isinstance(key, str) and key.startswith("__"):
             continue
         # Keep lazy callable references as strings; don't force callable introspection.
@@ -79,24 +80,6 @@ def class_to_dict(obj: object) -> dict[Any, Any]:
         else:
             data[key] = value
     return data
-
-
-def _update_mapping_member(obj, data: Mapping[str, Any], _ns: str):
-    """Update a member from a mapping and return it; frozen dataclasses are rebuilt instead of mutated."""
-    # class_to_dict tags a callable instance with its type, which must still be the instance's.
-    if "_type" in data and callable(obj) and not hasattr(obj, "__name__"):
-        if data["_type"] != callable_to_string(type(obj)):
-            raise ValueError(
-                f"[Config]: Incorrect _type under namespace: {_ns}. Expected:"
-                f" {callable_to_string(type(obj))}, Received: {data['_type']}."
-            )
-        data = {name: item for name, item in data.items() if name != "_type"}
-    if dataclasses.is_dataclass(obj) and not isinstance(obj, type) and obj.__dataclass_params__.frozen:
-        members = {field.name: getattr(obj, field.name) for field in dataclasses.fields(obj) if field.init}
-        update_class_from_dict(members, data, _ns=_ns)
-        return dataclasses.replace(obj, **members)
-    update_class_from_dict(obj, data, _ns=_ns)
-    return obj
 
 
 def update_class_from_dict(obj, data: dict[str, Any], _ns: str = "") -> None:
@@ -125,10 +108,11 @@ def update_class_from_dict(obj, data: dict[str, Any], _ns: str = "") -> None:
     """
     for key, value in data.items():
         # key_ns is the full namespace of the key
-        key_ns = _ns + "/" + key
+        key_ns = f"{_ns}/{key}"
 
         # -- A) if key is present in the object ------------------------------------
-        if hasattr(obj, key) or (isinstance(obj, dict) and key in obj):
+        present = key in obj if isinstance(obj, dict) else isinstance(key, str) and hasattr(obj, key)
+        if present:
             obj_mem = obj[key] if isinstance(obj, dict) else getattr(obj, key)
 
             # -- 1) nested mapping → recurse ---------------------------
@@ -325,7 +309,6 @@ def update_dict(orig_dict: dict, new_dict: collections.abc.Mapping) -> dict:
         if isinstance(value, collections.abc.Mapping):
             current = orig_dict.get(keyname)
             if not isinstance(current, collections.abc.MutableMapping):
-                # a mapping replaces a non-mapping value and copies a read-only one
                 current = dict(current) if isinstance(current, collections.abc.Mapping) else {}
             orig_dict[keyname] = update_dict(current, value)
         else:
@@ -391,3 +374,23 @@ def print_dict(val, nesting: int = -4, start: bool = True):
             print(callable_to_string(val))
         else:
             print(val)
+
+
+def _update_mapping_member(obj: Any, data: Mapping[str, Any], _ns: str) -> Any:
+    """Update a member from a mapping and return it; frozen dataclasses are rebuilt instead of mutated."""
+    # class_to_dict tags a callable instance with its type, which must still be the instance's.
+    if "_type" in data and callable(obj) and not hasattr(obj, "__name__"):
+        if data["_type"] != callable_to_string(type(obj)):
+            raise ValueError(
+                f"[Config]: Incorrect _type under namespace: {_ns}. Expected:"
+                f" {callable_to_string(type(obj))}, Received: {data['_type']}."
+            )
+        data = {name: item for name, item in data.items() if name != "_type"}
+    if dataclasses.is_dataclass(obj) and not isinstance(obj, type) and obj.__dataclass_params__.frozen:
+        members = {field.name: getattr(obj, field.name) for field in dataclasses.fields(obj) if field.init}
+        # the original may be shared, so update copies of the members being changed
+        members |= copy.deepcopy({name: member for name, member in members.items() if name in data})
+        update_class_from_dict(members, data, _ns=_ns)
+        return dataclasses.replace(obj, **members)
+    update_class_from_dict(obj, data, _ns=_ns)
+    return obj
