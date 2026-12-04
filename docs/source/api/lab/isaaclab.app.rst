@@ -7,7 +7,6 @@
 
    .. autosummary::
 
-      AppLauncher
       LoadingScreen
       SimulationLauncher
 
@@ -33,8 +32,6 @@ Simulation Launcher
 .. autoclass:: SimulationLauncher
    :members:
 
-.. autoclass:: AppLauncher
-   :members:
 
 
 Seasonal loading greetings

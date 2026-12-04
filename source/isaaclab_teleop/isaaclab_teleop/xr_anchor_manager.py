@@ -125,7 +125,7 @@ class ExternalXrAnchor:
         """Build the combined 4x4 transform from OpenXR local space to Isaac Lab world.
 
         Returns:
-            A (4, 4) float32 numpy array; see :meth:`XrAnchorManager.get_world_matrix`.
+            A (4, 4) float32 numpy array; see :meth:`ExternalXrAnchor.get_world_matrix`.
 
         Raises:
             RuntimeError: A dynamic anchor has no committed pose for the current reset epoch,

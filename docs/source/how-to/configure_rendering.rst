@@ -36,6 +36,7 @@ is task-specific.
      - Uses more VRAM than Newton Warp. Choose RTX Minimal outputs when throughput matters more
        than photo-real appearance.
      - ``physics=newton_mjwarp renderer=ovrtx presets=rgb``
+
 For example, start a camera task with the low-VRAM Newton renderer:
 
 .. code-block:: bash

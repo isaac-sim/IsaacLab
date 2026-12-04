@@ -7,16 +7,11 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from isaaclab_newton.physics import NewtonCfg
 
 from isaaclab.envs import ManagerBasedRLEnv
 
 from .terrain_env_cfg import G1PlatformsEnvCfg
-
-if TYPE_CHECKING:
-    pass
 
 
 class G1TerrainEnv(ManagerBasedRLEnv):

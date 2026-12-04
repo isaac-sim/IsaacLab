@@ -284,47 +284,6 @@ def test_empty_scene_leaves_clone_lifecycle_to_caller():
             )
 
 
-@pytest.mark.parametrize("device", ["cuda:0"])
-def test_scene_registers_physx_replicator(device, setup_scene, monkeypatch):
-    """Scenes always register the PhysX replicator, and all environments simulate correctly."""
-    physx_replicate_module = pytest.importorskip("isaaclab_isaacsim.cloner.replicate")
-
-    register_calls: list = []
-    real_get_iface = physx_replicate_module.get_physx_replicator_interface
-
-    class SpyInterface:
-        def __init__(self, real):
-            self._real = real
-
-        def register_replicator(self, *args, **kwargs):
-            register_calls.append(args)
-            return self._real.register_replicator(*args, **kwargs)
-
-        def __getattr__(self, name):
-            return getattr(self._real, name)
-
-    monkeypatch.setattr(
-        physx_replicate_module, "get_physx_replicator_interface", lambda: SpyInterface(real_get_iface())
-    )
-
-    make_scene, sim = setup_scene
-    scene_cfg = make_scene(num_envs=3)
-    scene = InteractiveScene(scene_cfg)
-    if not scene.physics_backend.startswith("physx"):
-        pytest.skip("PhysX replicator registration is only meaningful on a PhysX backend.")
-    sim.reset()
-
-    assert len(register_calls) > 0
-    # all environments exist and simulate
-    assert scene["rigid_obj"].data.root_pos_w.torch.shape[0] == 3
-    assert scene["robot"].data.joint_pos.torch.shape[0] == 3
-    for _ in range(2):
-        sim.step()
-        scene.update(sim.get_physics_dt())
-    assert torch.isfinite(scene["rigid_obj"].data.root_pos_w.torch).all()
-    assert torch.isfinite(scene["robot"].data.joint_pos.torch).all()
-
-
 def test_collect_asset_cfgs_preserves_declarations_and_resolves_namespaces():
     """Collections, shared assets, and non-spawning sensors feed one plan without parallel manifests."""
     scene = object.__new__(InteractiveScene)

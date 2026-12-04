@@ -64,7 +64,7 @@ def create_test_env(env_name, num_envs):
 
     try:
         env_cfg = remove_camera_configs(
-            parse_env_cfg(env_name, device=device, num_envs=num_envs, overrides=["physics=isaacsim_physx"])
+            parse_env_cfg(env_name, device=device, num_envs=num_envs, overrides=["physics=ovphysx"])
         )
         # Deterministic seed so IK convergence residual is reproducible across runs / machines.
         env_cfg.seed = 42

@@ -59,7 +59,7 @@ def test_apply_drive_returns_false_on_non_joint():
 
 
 # -------------------------------------------------------------------------------------
-# PhysxJointCfg (isaaclab_isaacsim) -- physxJoint namespace via apply_namespaced
+# PhysxJointCfg (isaaclab_ov) -- physxJoint namespace via apply_namespaced
 # -------------------------------------------------------------------------------------
 
 

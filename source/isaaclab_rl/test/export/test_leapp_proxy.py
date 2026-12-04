@@ -4,7 +4,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import math
-from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -203,11 +202,9 @@ def test_ray_caster_coordinates_use_component_axes(monkeypatch: pytest.MonkeyPat
 @pytest.mark.parametrize(
     ("layout", "named"),
     [
-        ("physx-aggregate", True),
-        ("physx-filtered", True),
         ("ovphysx", True),
         ("newton", True),
-        ("physx-aggregate", False),
+        ("ovphysx", False),
     ],
 )
 def test_contact_axes_follow_backend_tensor_layout(monkeypatch: pytest.MonkeyPatch, layout, named):
@@ -228,17 +225,11 @@ def test_contact_axes_follow_backend_tensor_layout(monkeypatch: pytest.MonkeyPat
         data.create_buffers(**common, num_filter_objects=1, generate_force_matrix=True)
         friction_shape = (2, 2)
     else:
-        backend = "isaaclab_ov" if layout == "ovphysx" else "isaaclab_isaacsim"
-        contact_data = pytest.importorskip(f"{backend}.sensors.contact_sensor.contact_sensor_data")
+        contact_data = pytest.importorskip("isaaclab_ov.sensors.contact_sensor.contact_sensor_data")
         data = contact_data.ContactSensorData()
-        if layout == "ovphysx":
-            data.create_buffers(**common, num_filter_shapes=1)
-        else:
-            data.create_buffers(
-                **common, num_filter_shapes=1, supports_total_contact_forces=layout == "physx-aggregate"
-            )
+        data.create_buffers(**common, num_filter_shapes=1)
         pose_shape = (2, 2)
-        friction_shape = (2, 2, 1) if layout == "physx-filtered" else (2, 2)
+        friction_shape = (2, 2)
 
     data._body_names = ["right_foot", "left_foot"] if named else None
     system = leapp.Axis(leapp.AxisKind.SYSTEM)
@@ -250,11 +241,6 @@ def test_contact_axes_follow_backend_tensor_layout(monkeypatch: pytest.MonkeyPat
     matrix_history_axes = [system, None, body, None, xyz]
     annotated_inputs = _capture_leapp_inputs(monkeypatch)
     proxy = _DataProxy(data, "contact", "contact-task", {}, {}, lambda name: f"contact_{name}")
-    warning = (
-        pytest.warns(UserWarning, match="only provides filtered friction")
-        if layout == "physx-filtered"
-        else nullcontext()
-    )
     if layout == "newton":
         for property_name in ("pos_w", "quat_w", "pose_w"):
             with pytest.raises(NotImplementedError, match=f"{property_name} is not supported"):
@@ -262,13 +248,12 @@ def test_contact_axes_follow_backend_tensor_layout(monkeypatch: pytest.MonkeyPat
         data.create_buffers(**(common | {"track_pose": False}), num_filter_objects=1, generate_force_matrix=True)
         assert proxy.pos_w is None
         assert proxy.quat_w is None
-    with warning:
-        if layout != "newton":
-            assert proxy.pos_w.torch.shape == (*pose_shape, 3)
-            assert proxy.quat_w.torch.shape == (*pose_shape, 4)
-        assert proxy.friction_forces_w.torch.shape == (*friction_shape, 3)
+    if layout != "newton":
+        assert proxy.pos_w.torch.shape == (*pose_shape, 3)
+        assert proxy.quat_w.torch.shape == (*pose_shape, 4)
+    assert proxy.friction_forces_w.torch.shape == (*friction_shape, 3)
     friction = annotated_inputs[-1][1]
-    assert friction.axes == (matrix_axes if layout == "physx-filtered" else vector_axes)
+    assert friction.axes == vector_axes
     force_layouts = {
         "net_normal_forces_w": vector_axes,
         "net_normal_forces_w_history": history_axes,
@@ -282,17 +267,9 @@ def test_contact_axes_follow_backend_tensor_layout(monkeypatch: pytest.MonkeyPat
         "force_matrix_w_history": matrix_history_axes,
         "contact_pos_w": matrix_axes,
     }
-    if layout != "physx-filtered":
-        force_layouts.update(net_friction_forces_w=vector_axes, net_friction_forces_w_history=history_axes)
+    force_layouts.update(net_friction_forces_w=vector_axes, net_friction_forces_w_history=history_axes)
     for property_name, axes in force_layouts.items():
-        legacy_warning = layout == "physx-filtered" and property_name in {
-            "net_forces_w",
-            "net_forces_w_history",
-            "force_matrix_w",
-            "force_matrix_w_history",
-        }
-        with pytest.warns(UserWarning) if legacy_warning else nullcontext():
-            value = getattr(proxy, property_name).torch
+        value = getattr(proxy, property_name).torch
         semantics = annotated_inputs[-1][1]
         assert semantics.axes == axes
         assert len(axes) == value.ndim
@@ -777,6 +754,7 @@ def test_named_last_action_observations_use_independent_feedback_states(monkeypa
 def test_deformable_nodal_positions_use_inherited_semantics(monkeypatch: pytest.MonkeyPatch):
     """Test PhysX nodal positions are registered with inherited input semantics."""
     from isaaclab_ov.assets.deformable_object.deformable_object_data import DeformableObjectData
+    from isaaclab_ov.tensor_types import TensorType
 
     annotated_inputs = _capture_leapp_inputs(monkeypatch)
     nodal_pos_w = torch.arange(24, dtype=torch.float32).reshape(2, 4, 3)
@@ -786,11 +764,17 @@ def test_deformable_nodal_positions_use_inherited_semantics(monkeypatch: pytest.
         max_simulation_elements_per_body = 1
         max_collision_elements_per_body = 1
 
-        def get_simulation_nodal_positions(self):
-            return wp.from_torch(nodal_pos_w)
+        def read_into(self, tensor_type, destination):
+            assert tensor_type == TensorType.DEFORMABLE_SIM_NODAL_POSITION
+            wp.copy(destination, wp.from_torch(nodal_pos_w))
 
     root_view = DeformableView()
-    data = DeformableObjectData(root_view, "cpu")
+    data = DeformableObjectData(
+        root_view,
+        "cpu",
+        position_tensor_type=TensorType.DEFORMABLE_SIM_NODAL_POSITION,
+        velocity_tensor_type=TensorType.DEFORMABLE_SIM_NODAL_VELOCITY,
+    )
     proxy = _DataProxy(
         data,
         entity_name="deformable",

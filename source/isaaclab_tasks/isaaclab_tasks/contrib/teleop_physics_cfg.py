@@ -25,10 +25,10 @@ def prepare_humanoid_teleop_environment(cfg: ManagerBasedRLEnvCfg) -> None:
 
     Dispatches to the preparation function that the configuration's ``backend_preparation``
     mapping names for the selected standalone backend (``"ovphysx"`` or ``"newton_mjwarp"``).
-    Kit PhysX needs no preparation. Repeated calls on a prepared configuration are no-ops. A
+    Repeated calls on a prepared configuration are no-ops. A
     configuration constructed directly, without task resolution, uses the default of every
     remaining preset. The ``physx`` preset is resolved here as the simulation would resolve it:
-    to Kit PhysX when Kit is available, otherwise to OvPhysX.
+    to standalone OvPhysX.
 
     Args:
         cfg: Resolved humanoid teleoperation task configuration.
@@ -68,7 +68,7 @@ def check_backend_preparation(env_cfg: ManagerBasedRLEnvCfg, backend: str | None
 
     Args:
         env_cfg: Task configuration that declares ``_prepared_physics_backend``.
-        backend: Selected backend name (``"ovphysx"``, ``"newton_mjwarp"``) or ``None`` for Kit PhysX.
+        backend: Selected backend name (``"ovphysx"``, ``"newton_mjwarp"``) or ``None`` before preparation.
 
     Returns:
         Whether ``env_cfg`` is already prepared for ``backend``.

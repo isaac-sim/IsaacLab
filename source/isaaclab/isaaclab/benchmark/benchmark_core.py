@@ -227,7 +227,6 @@ class BaseIsaacLabBenchmark:
         use_recorders: bool = True,
         output_prefix: str | None = None,
         workflow_metadata: dict | None = None,
-        frametime_recorders: bool = False,
         backend_type: str | list[str] | None = None,
     ):
         """Initialize common benchmark state and recorders.
@@ -241,7 +240,6 @@ class BaseIsaacLabBenchmark:
             use_recorders: Whether to use recorders to collect metrics. Defaults to True.
             output_prefix: Prefix used to generate the output filename. Defaults to ``None``.
             workflow_metadata: Metadata describing benchmark, defaults to None.
-            frametime_recorders: Whether to use frametime recorders to collect metrics. Defaults to ``False``.
             backend_type: Alias for :paramref:`formatter_type`.
         """
         if formatter_type is None:
@@ -287,13 +285,9 @@ class BaseIsaacLabBenchmark:
                 )
 
         self._use_recorders = use_recorders
-        self._use_frametime_recorders = frametime_recorders
-
-        # Initialize frametime recorders dict (always, even when not using recorders)
-        self._frametime_recorders: dict[str, MeasurementDataRecorder] = {}
 
         if self._use_recorders:
-            # Recorders that need to be updated manually since they don't depend on the kit timeline.
+            # Update standalone hardware and version recorders explicitly.
             self._manual_recorders: dict[str, MeasurementDataRecorder] = {
                 "CPUInfo": CPUInfoRecorder(),
                 "GPUInfo": GPUInfoRecorder(),
@@ -407,9 +401,6 @@ class BaseIsaacLabBenchmark:
         if self._bundle is None and any(key == "schema" for key, _ in self._metrics):
             raise RuntimeError("The schema formatter requires an attached benchmark bundle.")
 
-        for recorder in self._frametime_recorders.values():
-            recorder.stop_collecting()
-
         if self._use_recorders:
             for recorder_name, measurement_data in self._manual_recorders.items():
                 data = measurement_data.get_data()
@@ -422,11 +413,6 @@ class BaseIsaacLabBenchmark:
                         self.add_measurement("version_info", metadata=data.metadata)
                     else:
                         self.add_measurement("hardware_info", metadata=data.metadata)
-            for recorder_name, measurement_data in self._frametime_recorders.items():
-                data = measurement_data.get_data()
-                # Add measurements to runtime phase if present
-                if data.measurements:
-                    self.add_measurement("frametime", measurement=data.measurements)
 
         if not self._phases:
             logger.warning("No phases collected.No metrics will be written.")
@@ -449,5 +435,4 @@ class BaseIsaacLabBenchmark:
             else:
                 output_paths.append(Path(self.output_path) / f"{filename}.json")
         self._manual_recorders = None
-        self._frametime_recorders = None
         return tuple(output_paths)

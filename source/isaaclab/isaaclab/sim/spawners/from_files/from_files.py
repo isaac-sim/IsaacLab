@@ -185,12 +185,10 @@ def spawn_from_mesh(
     orientation: tuple[float, float, float, float] | None = None,
     **kwargs,
 ) -> Usd.Prim:
-    """Spawn a mesh from a mesh file or from in-memory triangle data.
+    """Spawn a mesh from in-memory triangle data.
 
-    A mesh file path is converted to USD with :class:`~isaaclab.sim.converters.MeshConverter`, which
-    also applies the collision, mass, and rigid body properties, and the result is referenced at
-    ``prim_path``. In-memory meshes are authored as an Xform at ``prim_path`` with a USD mesh prim at
-    ``{prim_path}/mesh``.
+    Meshes are authored as an Xform at ``prim_path`` with a USD mesh prim at ``{prim_path}/mesh``.
+    Convert mesh files to USD separately and load them with :class:`~isaaclab.sim.UsdFileCfg`.
 
     .. note::
         This function is decorated with :func:`clone` that resolves prim path into list of paths
@@ -210,6 +208,7 @@ def spawn_from_mesh(
         The prim of the spawned mesh root.
 
     Raises:
+        TypeError: If a mesh file path is supplied instead of in-memory data.
         ValueError: If the in-memory mesh data does not have the expected shapes.
     """
 

@@ -1061,10 +1061,10 @@ def test_ovxr_rejects_task_conflicts_before_generic_launch_validation(monkeypatc
 def test_teleop_launcher_prepares_humanoid_backends(monkeypatch, task_name, physics):
     """The entrypoint runs the task's preparation hook for the selected standalone backend."""
     # Standalone backends run under --ovxr, which removes the task cameras before launch validation.
-    runtime_args = ("--renderer", "isaacsim_rtx") if physics == "isaacsim_physx" else ("--ovxr",)
+    runtime_args = ("--ovxr",)
     agent = _load_teleop_agent(monkeypatch, "--task", task_name, "--physics", physics, *runtime_args)
     env_cfg, _teleop_cfg, _use_isaac_teleop, _selected_cameras = agent._resolve_env_cfg()
-    assert env_cfg._prepared_physics_backend == (None if physics == "isaacsim_physx" else physics)
+    assert env_cfg._prepared_physics_backend == physics
 
 
 def test_task_action_hook_validates_before_and_after_conditioning(monkeypatch):
@@ -1344,7 +1344,7 @@ def test_ovxr_mirror_cli_reaches_session_construction(monkeypatch, entrypoint, f
 
 
 @pytest.mark.parametrize(
-    "entrypoint, flags", [("live", ["--xr", "--ovxr_desktop_mirror"]), ("replay", ["--ovxr_desktop_mirror"])]
+    "entrypoint, flags", [("live", ["--ovxr_desktop_mirror"]), ("replay", ["--ovxr_desktop_mirror"])]
 )
 def test_desktop_mirror_requires_ovxr(monkeypatch, capsys, entrypoint, flags):
     """The mirror switch selects an OVXR feature, independently of ordinary visualizers."""
@@ -1614,7 +1614,6 @@ def test_task_preparation_precedes_ovxr_simulation_context(monkeypatch, entrypoi
 
 
 _UNSET_PHYSICS_TASK = "IsaacContrib-PickPlace-GR1T2-Abs"
-_UNSET_PHYSICS_OVXR_ERROR = rf"task '{_UNSET_PHYSICS_TASK}' leaves sim.physics unset.*Run this task with --xr"
 
 
 def _unset_task_physics(monkeypatch, module):
@@ -1622,7 +1621,6 @@ def _unset_task_physics(monkeypatch, module):
     real_resolve = module.resolve_task_config
 
     def resolve(*args, **kwargs):
-        kwargs["overrides"] = [*(kwargs.get("overrides") or ()), "renderer=isaacsim_rtx"]
         env_cfg, agent_cfg = real_resolve(*args, **kwargs)
         env_cfg.sim.physics = None
         return env_cfg, agent_cfg

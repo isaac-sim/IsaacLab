@@ -1282,7 +1282,7 @@ class Articulation(BaseArticulation):
             mask method must be used.
 
         Args:
-            stiffness: Joint stiffness [N/m or N·m/rad, depending on joint type].
+            stiffness: Joint stiffness [N/m or NÂ·m/rad, depending on joint type].
                 May be a scalar :class:`float` (broadcast), or shape
                 (len(env_ids), len(joint_ids)) with dtype wp.float32.
             joint_ids: Joint indices. Defaults to None (all joints).
@@ -1330,7 +1330,7 @@ class Articulation(BaseArticulation):
             mask method must be used.
 
         Args:
-            stiffness: Joint stiffness [N/m or N·m/rad, depending on joint type].
+            stiffness: Joint stiffness [N/m or NÂ·m/rad, depending on joint type].
                 May be a scalar :class:`float` (broadcast), or shape
                 (num_instances, num_joints) with dtype wp.float32.
             joint_mask: Joint mask. If None, all joints are updated. Shape is (num_joints,).
@@ -1379,7 +1379,7 @@ class Articulation(BaseArticulation):
             mask method must be used.
 
         Args:
-            damping: Joint damping [N·s/m or N·m·s/rad, depending on joint type].
+            damping: Joint damping [NÂ·s/m or NÂ·mÂ·s/rad, depending on joint type].
                 May be a scalar :class:`float` (broadcast), or shape
                 (len(env_ids), len(joint_ids)) with dtype wp.float32.
             joint_ids: Joint indices. Defaults to None (all joints).
@@ -1427,7 +1427,7 @@ class Articulation(BaseArticulation):
             mask method must be used.
 
         Args:
-            damping: Joint damping [N·s/m or N·m·s/rad, depending on joint type].
+            damping: Joint damping [NÂ·s/m or NÂ·mÂ·s/rad, depending on joint type].
                 May be a scalar :class:`float` (broadcast), or shape
                 (num_instances, num_joints) with dtype wp.float32.
             joint_mask: Joint mask. If None, all joints are updated. Shape is (num_joints,).
@@ -1766,7 +1766,7 @@ class Articulation(BaseArticulation):
             mask method must be used.
 
         Args:
-            limits: Joint effort limits [N or N·m, depending on joint type].
+            limits: Joint effort limits [N or NÂ·m, depending on joint type].
                 May be a scalar :class:`float` (broadcast), or shape
                 (len(env_ids), len(joint_ids)) with dtype wp.float32.
             joint_ids: Joint indices. Defaults to None (all joints).
@@ -1814,7 +1814,7 @@ class Articulation(BaseArticulation):
             mask method must be used.
 
         Args:
-            limits: Joint effort limits [N or N·m, depending on joint type].
+            limits: Joint effort limits [N or NÂ·m, depending on joint type].
                 May be a scalar :class:`float` (broadcast), or shape
                 (num_instances, num_joints) with dtype wp.float32.
             joint_mask: Joint mask. If None, all joints are updated. Shape is (num_joints,).
@@ -1863,7 +1863,7 @@ class Articulation(BaseArticulation):
             mask method must be used.
 
         Args:
-            armature: Joint armature [kg·m²]. May be a scalar :class:`float`
+            armature: Joint armature [kgÂ·mÂ²]. May be a scalar :class:`float`
                 (broadcast), or shape (len(env_ids), len(joint_ids)) with
                 dtype wp.float32.
             joint_ids: Joint indices. Defaults to None (all joints).
@@ -1912,7 +1912,7 @@ class Articulation(BaseArticulation):
             mask method must be used.
 
         Args:
-            armature: Joint armature [kg·m²]. May be a scalar :class:`float`
+            armature: Joint armature [kgÂ·mÂ²]. May be a scalar :class:`float`
                 (broadcast), or shape (num_instances, num_joints) with dtype
                 wp.float32.
             joint_mask: Joint mask. If None, all joints are updated. Shape is (num_joints,).
@@ -1952,7 +1952,7 @@ class Articulation(BaseArticulation):
     ) -> None:
         r"""Write joint friction coefficients over selected env / joint indices into the simulation.
 
-        Mirrors :meth:`isaaclab_isaacsim.assets.Articulation.write_joint_friction_coefficient_to_sim_index`:
+        Mirrors the original PhysX implementation:
         Coulomb (static & dynamic) friction with an optional viscous term.  Any of the three
         components can be left unset by passing ``None``; the corresponding slot in the
         combined ``DOF_FRICTION_PROPERTIES`` ``(N, J, 3)`` binding is preserved.
@@ -2029,7 +2029,7 @@ class Articulation(BaseArticulation):
         r"""Mask variant of :meth:`write_joint_friction_coefficient_to_sim_index`.
 
         Args:
-            joint_friction_coeff: Static friction effort [N or N·m, depending on joint type]. Full data,
+            joint_friction_coeff: Static friction effort [N or NÂ·m, depending on joint type]. Full data,
                 shape ``(num_instances, num_joints)``.  May be a scalar :class:`float`.
             joint_dynamic_friction_coeff: Dynamic friction.  ``None`` to preserve.
             joint_viscous_friction_coeff: Viscous friction.  ``None`` to preserve.
@@ -2078,7 +2078,7 @@ class Articulation(BaseArticulation):
     ) -> None:
         r"""Write joint dynamic friction coefficients over selected env / joint indices into the simulation.
 
-        Mirrors :meth:`isaaclab_isaacsim.assets.Articulation.write_joint_dynamic_friction_coefficient_to_sim_index`:
+        Mirrors the original PhysX implementation:
         updates only the dynamic (Coulomb) slot of the combined ``DOF_FRICTION_PROPERTIES`` ``(N, J, 3)``
         binding; the static and viscous components are preserved.
 
@@ -2118,9 +2118,9 @@ class Articulation(BaseArticulation):
             ),
             dim=shape,
             inputs=[
-                None,  # in_static — preserved
+                None,  # in_static â€” preserved
                 joint_dynamic_friction_coeff,
-                None,  # in_viscous — preserved
+                None,  # in_viscous â€” preserved
                 env_ids,
                 joint_ids,
             ],
@@ -2163,9 +2163,9 @@ class Articulation(BaseArticulation):
             write_joint_friction_data_to_buffer_mask_kernel(None, joint_dynamic_friction_coeff, None),
             dim=shape,
             inputs=[
-                None,  # in_static — preserved
+                None,  # in_static â€” preserved
                 joint_dynamic_friction_coeff,
-                None,  # in_viscous — preserved
+                None,  # in_viscous â€” preserved
                 env_mask_wp,
                 joint_mask_wp,
             ],
@@ -2189,7 +2189,7 @@ class Articulation(BaseArticulation):
     ) -> None:
         r"""Write joint viscous friction coefficients over selected env / joint indices into the simulation.
 
-        Mirrors :meth:`isaaclab_isaacsim.assets.Articulation.write_joint_viscous_friction_coefficient_to_sim_index`:
+        Mirrors the original PhysX implementation:
         updates only the viscous slot of the combined ``DOF_FRICTION_PROPERTIES`` ``(N, J, 3)``
         binding; the static and dynamic components are preserved.
 
@@ -2208,7 +2208,7 @@ class Articulation(BaseArticulation):
 
         Args:
             joint_viscous_friction_coeff: Viscous friction coefficient
-                :math:`c_v` [N·m·s/rad or N·s/m, depending on joint type].
+                :math:`c_v` [NÂ·mÂ·s/rad or NÂ·s/m, depending on joint type].
                 Shape is ``(len(env_ids), len(joint_ids))`` with dtype wp.float32, or
                 a scalar that is broadcast.
             joint_ids: Joint indices. Defaults to None (all joints).
@@ -2230,8 +2230,8 @@ class Articulation(BaseArticulation):
             ),
             dim=shape,
             inputs=[
-                None,  # in_static — preserved
-                None,  # in_dynamic — preserved
+                None,  # in_static â€” preserved
+                None,  # in_dynamic â€” preserved
                 joint_viscous_friction_coeff,
                 env_ids,
                 joint_ids,
@@ -2261,7 +2261,7 @@ class Articulation(BaseArticulation):
 
         Args:
             joint_viscous_friction_coeff: Viscous friction coefficient
-                :math:`c_v` [N·m·s/rad or N·s/m, depending on joint type].
+                :math:`c_v` [NÂ·mÂ·s/rad or NÂ·s/m, depending on joint type].
                 Full data, shape ``(num_instances, num_joints)``.  May be a
                 scalar :class:`float`.
             joint_mask: Joint mask. If None, all joints are updated.
@@ -2277,8 +2277,8 @@ class Articulation(BaseArticulation):
             write_joint_friction_data_to_buffer_mask_kernel(None, None, joint_viscous_friction_coeff),
             dim=shape,
             inputs=[
-                None,  # in_static — preserved
-                None,  # in_dynamic — preserved
+                None,  # in_static â€” preserved
+                None,  # in_dynamic â€” preserved
                 joint_viscous_friction_coeff,
                 env_mask_wp,
                 joint_mask_wp,
@@ -2603,7 +2603,7 @@ class Articulation(BaseArticulation):
             allow graphed pipelines, the mask method must be used.
 
         Args:
-            inertias: Body inertia tensors [kg·m²].  Shape is
+            inertias: Body inertia tensors [kgÂ·mÂ²].  Shape is
                 (len(env_ids), len(body_ids), 9) with dtype wp.float32.
             body_ids: Body indices.  Defaults to None (all bodies).
             env_ids: Environment indices.  Defaults to None (all environments).
@@ -2660,7 +2660,7 @@ class Articulation(BaseArticulation):
             allow graphed pipelines, the mask method must be used.
 
         Args:
-            inertias: Body inertia tensors [kg·m²].  Shape is
+            inertias: Body inertia tensors [kgÂ·mÂ²].  Shape is
                 (num_instances, num_bodies, 9) with dtype wp.float32.
             body_mask: Body mask.  If None, all bodies are updated.
                 Shape is (num_bodies,).
@@ -2811,7 +2811,7 @@ class Articulation(BaseArticulation):
             mask method must be used.
 
         Args:
-            damping: Fixed-tendon damping [N·s/m]. May be a scalar :class:`float`
+            damping: Fixed-tendon damping [NÂ·s/m]. May be a scalar :class:`float`
                 (broadcast), or shape (len(env_ids), len(fixed_tendon_ids)) with
                 dtype wp.float32.
             fixed_tendon_ids: Fixed-tendon indices. Defaults to None (all fixed tendons).
@@ -2857,7 +2857,7 @@ class Articulation(BaseArticulation):
             mask method must be used.
 
         Args:
-            damping: Fixed-tendon damping [N·s/m]. May be a scalar :class:`float`
+            damping: Fixed-tendon damping [NÂ·s/m]. May be a scalar :class:`float`
                 (broadcast), or shape (num_instances, num_fixed_tendons) with
                 dtype wp.float32.
             fixed_tendon_mask: Fixed-tendon mask. If None, all fixed tendons are updated.
@@ -3569,7 +3569,7 @@ class Articulation(BaseArticulation):
             mask method must be used.
 
         Args:
-            damping: Spatial-tendon damping [N·s/m]. Shape is
+            damping: Spatial-tendon damping [NÂ·s/m]. Shape is
                 (len(env_ids), len(spatial_tendon_ids)) with dtype wp.float32.
             spatial_tendon_ids: Spatial-tendon indices. Defaults to None (all spatial tendons).
             env_ids: Environment indices. Defaults to None (all environments).
@@ -3613,7 +3613,7 @@ class Articulation(BaseArticulation):
             mask method must be used.
 
         Args:
-            damping: Spatial-tendon damping [N·s/m]. May be a scalar
+            damping: Spatial-tendon damping [NÂ·s/m]. May be a scalar
                 :class:`float` (broadcast), or shape
                 (num_instances, num_spatial_tendons) with dtype wp.float32.
             spatial_tendon_mask: Spatial-tendon mask. If None, all spatial tendons are updated.
@@ -4277,7 +4277,7 @@ class Articulation(BaseArticulation):
     def _validate_cfg(self) -> None:
         """Validate the configuration after processing.
 
-        Mirrors :meth:`isaaclab_isaacsim.assets.Articulation._validate_cfg` (raises
+        Mirrors the original PhysX implementation (raises
         ``ValueError`` with a per-joint message when any default joint position
         is outside ``[lower, upper]`` or any default joint velocity exceeds the
         per-joint max velocity).  Reads come from :attr:`ArticulationData`

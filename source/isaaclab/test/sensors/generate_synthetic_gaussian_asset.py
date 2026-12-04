@@ -703,7 +703,7 @@ def render_synthetic_gaussian_scene(
     Args:
         usd_path: Path to the synthesised gaussian USD asset.
         sim_cfg: Caller-provided simulation cfg (carries the physics backend).
-        renderer_cfg: Renderer cfg (typically ``IsaacRtxRendererCfg``,
+        renderer_cfg: Renderer cfg (typically ``OVRTXRendererCfg``,
             ``NewtonWarpRendererCfg``, or ``OVRTXRendererCfg``).
         data_types: List passed through to :attr:`~isaaclab.sensors.camera.CameraCfg.data_types`.
             Include ``"rgb_hdr"`` here when callers need access to the renderer's HDR AOV

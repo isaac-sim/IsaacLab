@@ -67,7 +67,6 @@ from .isaac_teleop_cfg import (
 )
 from .isaac_teleop_device import IsaacTeleopDevice, create_isaac_teleop_device
 
-# Kit installs lack the OVXR runtime and OV renderers, so __init__.py leaves these out of __all__.
 from .ov_libraries_xr import OvLibrariesXrSession  # noqa: F401
 from .ovxr_cfg import OvLibrariesXrCameraFeedCfg, OvLibrariesXrCfg, OvLibrariesXrDesktopMirrorCfg
 from .ovxr_renderer import OvxrRendererCfg  # noqa: F401

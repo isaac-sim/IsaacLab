@@ -341,6 +341,7 @@ VS Code uses Pylance. Cursor users should install basedpyright instead. See
 Next steps
 ----------
 
+- Explore Isaac Lab and train a policy in Jupyter notebooks: `notebooks/ <https://github.com/isaac-sim/IsaacLab/tree/main/notebooks>`__
 - Browse registered environments and build a command: :doc:`/source/isaaclab/environments`
 - Learn how backends and presets fit together: :doc:`/source/concepts/backends_and_presets`
 - Learn how to override task configuration: :doc:`/source/features/hydra`

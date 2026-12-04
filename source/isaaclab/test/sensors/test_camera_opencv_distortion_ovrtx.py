@@ -12,10 +12,7 @@ straight. The two renders must therefore differ meaningfully. The reconstructed 
 are also checked end-to-end against the authored, non-square, off-center calibration.
 
 Notes:
-  * Runs **kit-less**: this test does not call :class:`~isaaclab_isaacsim.app.KitLauncher`. ``ovrtx`` and Isaac
-    Sim Kit ship conflicting RTX hydra libraries that cannot co-load; see
-    :func:`isaaclab.app.sim_launcher.launch_simulation`.
-  * Uses Newton physics because ``ovrtx`` is incompatible with Kit/Isaac Sim.
+  * Runs standalone OVRTX with Newton physics.
   * The distorted and reference passes each build their own :class:`SimulationContext`; a single
     OVRTX render context applies one lens model, so the two passes must not share a process context.
 """

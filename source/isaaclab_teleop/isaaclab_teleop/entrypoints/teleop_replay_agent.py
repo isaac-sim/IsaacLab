@@ -211,74 +211,15 @@ Exit codes:
     * ``2`` -- one or more runs hit ``--max_replay_duration_s``.
 
 Warmup:
-    Before stepping the env, the agent waits deterministically for the
-    simulator to finish loading the USD stage by polling
-    ``omni.usd.UsdContext.get_stage_loading_status()`` until no assets
-    are pending (bounded by ``--max_stage_load_wait_s`` as a safety net).
-    It then pumps a fixed number of additional renderer-settle frames so
-    shaders / articulation views finish warming up before any action
-    lands. ``--replay_start_delay_s`` is available as an optional
-    wall-clock buffer on top of the deterministic wait for hardware
-    that needs more grace. During warmup the agent does not call
-    :meth:`IsaacTeleopDevice.advance`, so ``ReplaySession.update()``
-    does not advance through the MCAP.
+    Standalone scene construction is synchronous. The agent pumps renderer-settle
+    frames before advancing recorded actions. ``--replay_start_delay_s`` adds an
+    optional wall-clock delay without advancing the MCAP stream.
 
-XR-active replay:
-    Pass ``--cloudxr_env <shorthand-or-path>`` (and optionally
-    ``--no-auto_launch_cloudxr``) to auto-spawn the CloudXR runtime and
-    engage the simulator's XR pipeline during replay. ``--cloudxr_env`` mirrors
-    the flag on ``record_demos.py`` and accepts the same ``cloudxrjs``
-    / ``avp`` shorthands. This is required (not optional) for two
-    distinct reasons:
+XR replay:
+    Use ``--ovxr`` to view replay through the standalone OVXR session. Configure
+    CloudXR with ``--cloudxr_env`` and ``--auto_launch_cloudxr`` when needed. The
+    recorded MCAP remains the action source; spectator input does not replace it.
 
-    A. **Performance parity with live teleop.** A pure-replay run (no
-       XR, no CloudXR) skips the entire simulator XR rendering pipeline,
-       so frame timings, render load, GPU/CPU contention, and any
-       XR-side bottlenecks do not appear -- a captured trajectory
-       that replayed at 90Hz under those conditions could easily run
-       at 30Hz once XR is actually active. For perf regression or
-       benchmarking the replay loop must reproduce the same simulator
-       configuration the original recording ran under.
-
-    B. **Correct ``world_T_anchor`` for playback.** The recorded
-       tracker stream (head / hands / controllers) lives in
-       OpenXR-local space; the world-frame poses the env consumes
-       come from ``world_T_anchor @ oxr_pose``. With XR active,
-       :class:`~isaaclab_teleop.xr_anchor_manager.XrAnchorManager` resolves
-       ``world_T_anchor`` through ``XrAnchorSynchronizer`` (the same
-       path used at record time), so the live anchor semantics --
-       including any dynamic-anchor following of a prim and runtime
-       recentering -- are reproduced. Without XR active, the manager
-       falls back to the static :class:`~isaaclab_teleop.XrCfg`
-       values, which only happen to match record-time semantics when
-       the anchor never moved.
-
-    The full incantation also needs the launcher's ``--xr`` flag
-    plus a few simulator-side carb settings to flip the AR profile and
-    load the teleop XR bridge (the replay path skips both for the
-    headless-CI default; we have not yet promoted them to a single
-    ``--xr_active`` knob)::
-
-        uv run python teleop_replay_agent.py \\
-            --task <task> --replay_file <X.mcap> \\
-            --xr --device cuda:0 \\
-            --cloudxr_env cloudxrjs \\
-            --kit_args="--/xr/profile/ar/enabled=true \\
-                        --enable isaacsim.kit.xr.teleop.bridge \\
-                        --/persistent/xr/openxr/disableInputBindings=true"
-
-    The headset is purely a viewer / anchor source -- the recorded MCAP
-    remains the sole source of action; live controller input from the
-    spectator's headset does not displace the replayed trajectory.
-
-    Multi-run note: ``--num_replays > 1`` IS supported in XR-active
-    mode. The CloudXR runtime is launched once at the agent (batch)
-    scope and shared across runs (``_maybe_launch_cloudxr``); each
-    per-run :class:`~isaaclab_teleop.IsaacTeleopDevice` is constructed
-    with ``auto_launch_cloudxr=False`` so the per-run lifecycle does
-    not stop the runtime on teardown. Only the per-run
-    ``TeleopSession`` is torn down between replays; the OpenXR
-    instance/session stay alive.
 """
 
 import argparse
@@ -471,7 +412,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help=(
             "Path to a CloudXR ``.env`` file, or a shorthand: 'cloudxrjs' (Quest/Pico) or 'avp'"
             " (Apple Vision Pro). Default is None -- CloudXR is not launched. Pair with"
-            " the launcher's ``--xr`` and simulator-side AR-profile settings for spectate-on-headset"
+            " ``--ovxr`` for standalone headset viewing"
             " replay; see the script docstring for the full command."
         ),
     )
@@ -1735,7 +1676,6 @@ def _run_single_replay(  # noqa: C901
 
     # Fail loud before returning so the next replay never starts and
     # the batch produces no partial report. See _assert_run_measured.
-    # Only Kit runs an application render loop to time.
     return stats
 
 
@@ -1749,15 +1689,8 @@ def main() -> int:
     multi-run batches start essentially instantly.
 
     Per-replay control flow (see :func:`_run_single_replay` for details):
-        * Pre-loop warmup: ``wait_for_stage_load`` polls
-          ``omni.usd.UsdContext.get_stage_loading_status`` until the
-          simulator reports zero pending assets, then renders a fixed number of
-          settle frames (only on ``run_index == 0`` and only when Kit is
-          active; kitless runs do not import Kit's asset loader). An optional
-          ``--replay_start_delay_s`` buffer can be appended for hardware
-          that needs more grace. ``advance()`` is not called during
-          warmup so ``ReplaySession.update`` does not consume MCAP
-          frames yet.
+        * Pre-loop warmup renders settle frames and applies the optional
+          ``--replay_start_delay_s`` delay without consuming recorded actions.
         * Main loop: :meth:`IsaacTeleopDevice.advance` returns an action
           tensor derived from the MCAP-replayed tracker stream and
           :func:`poll_control_events` returns the START / STOP / RESET

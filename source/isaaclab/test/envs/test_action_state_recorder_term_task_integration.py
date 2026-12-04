@@ -98,7 +98,7 @@ def test_action_state_recorder_terms(task_name, device, temp_dir):
     dummy_dataset_filename = f"{uuid.uuid4()}.hdf5"
 
     # parse configuration
-    env_cfg = parse_env_cfg(task_name, device=device, num_envs=num_envs, overrides=["physics=isaacsim_physx"])
+    env_cfg = parse_env_cfg(task_name, device=device, num_envs=num_envs, overrides=["physics=ovphysx"])
     # set recorder configurations for this test
     env_cfg.recorders = ActionStateRecorderManagerCfg()
     env_cfg.recorders.dataset_export_dir_path = temp_dir

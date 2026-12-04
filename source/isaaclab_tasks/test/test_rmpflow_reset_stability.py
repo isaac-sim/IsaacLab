@@ -38,32 +38,27 @@ _SETTLE_TOL = 0.3
 # Values sit comfortably above the corrected behavior yet far below the multi-radian divergence
 # the orientation-convention bug produced (~12 rad on the Agibot right arm). The wide separation
 # between corrected drift and the bug's divergence leaves room to tighten these once the corrected
-# per-task drift is characterized more precisely. The suction task carries a larger null-space
-# residual, hence its higher budget.
+# per-task drift is characterized more precisely.
 _RMPFLOW_TASKS = [
     ("IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-RmpFlow", 1.5),
     ("IsaacContrib-Place-Mug-Agibot-Left-Arm-RmpFlow", 1.5),
     ("IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow", 1.5),
-    ("IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow", 2.5),
 ]
 
 
 @pytest.mark.parametrize("task_name, drift_tol", _RMPFLOW_TASKS)
 def test_rmpflow_reset_pose_is_stable(task_name: str, drift_tol: float):
     """The RMPFlow arm settles and holds its reset pose under a zero relative command."""
-    # RMPFlow tasks (incl. the suction gripper) run on CPU physics.
+    # These RMPFlow tasks use standalone OVPhysX.
     device = "cpu"
     sim_utils.create_new_stage()
     try:
-        env_cfg = parse_env_cfg(task_name, device=device, num_envs=1, overrides=["physics=isaacsim_physx"])
+        env_cfg = parse_env_cfg(task_name, device=device, num_envs=1, overrides=["physics=ovphysx"])
         env = gym.make(task_name, cfg=env_cfg)
     except Exception as e:  # noqa: BLE001
         if "env" in locals() and hasattr(env, "_is_closed"):
             env.close()
         pytest.fail(f"Failed to set up the environment for task {task_name}. Error: {e}")
-
-    # disable control on stop
-    env.unwrapped.sim._app_control_on_stop_handle = None  # type: ignore
 
     try:
         robot = env.unwrapped.scene["robot"]

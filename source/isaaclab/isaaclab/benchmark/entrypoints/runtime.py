@@ -9,7 +9,7 @@ Standalone script that steps an Isaac Lab environment with random actions. The
 schema formatter emits a :class:`~isaaclab.benchmark.RuntimeBundle`;
 other selected formatters receive equivalent measurement phases.
 Supports all physics backends (PhysX, Newton/MJWarp, Newton/Kamino, OVPhysX)
-via Hydra preset tokens — no ``--rl_library`` dispatch needed.
+via Hydra preset tokens â€” no ``--rl_library`` dispatch needed.
 
 Usage example::
 
@@ -160,7 +160,6 @@ def run(argv: list[str]) -> BenchmarkResult | None:
             formatter_type=args.benchmark_formatter,
             output_path=args.output_path,
             use_recorders=True,
-            frametime_recorders=any(t in ("summary", "omniperf") for t in formatter_types),
             output_prefix=f"benchmark_runtime{'_multigpu' if distributed.enabled else ''}_{args.task}",
             workflow_metadata={
                 "metadata": [

@@ -1035,17 +1035,18 @@ class NewtonVisualizerBase(BaseVisualizer):
             try:
                 camera = view.camera
                 renderer = self._sim.get_or_create_backend(camera.cfg.renderer_cfg)
-                if camera._render_data in renderer.backend.unrendered:
+                paths = renderer.ready_render_product_paths(camera._render_data)
+                if not paths:
                     # The viewer camera shares the OVRTX engine. Until a frame renders, a failed frame can move it to a
                     # new render product, and the controller would keep writing to the old one without an error.
                     return None
                 # The viewer camera has one view, so it has one render product. The unpacking fails if it has more,
                 # because the controls would change only the first one.
-                (product,) = camera._render_data.products
+                (product_path,) = paths
                 self._rtx_appearance = RtxAppearance(
                     self._sim.stage,
                     renderer,
-                    product.path,
+                    product_path,
                     camera.cfg.background_color,
                 )
             except Exception:

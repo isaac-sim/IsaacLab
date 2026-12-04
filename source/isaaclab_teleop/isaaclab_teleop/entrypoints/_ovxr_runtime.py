@@ -154,13 +154,6 @@ def close_teleop_resources(
             report_cleanup_error(
                 RuntimeError("Isaac Capture cleanup failed; borrowed XR/environment drain is unproved")
             )
-        if not input_drain_failed:
-            # A successfully bound feed exits before Capture. This is also the
-            # cleanup path for preparation that never reached bind().
-            try:
-                pass
-            except Exception as error:
-                report_cleanup_error(error)
         if env is not None:
             try:
                 env.close()

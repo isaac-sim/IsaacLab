@@ -822,16 +822,6 @@ def test_dispatch_finds_the_default_backend_of_experimental_tasks() -> None:
     assert result.stdout.strip().splitlines()[-1] == "rsl_rl"
 
 
-def test_dispatch_fuses_option_like_kit_args(monkeypatch) -> None:
-    """Space-separated option-like Kit arguments are fused before backend parsing."""
-    received: dict[str, object] = {}
-    monkeypatch.setattr(dispatch, "_run_backend", lambda module_name, argv: received.update(argv=argv))
-
-    dispatch.run_train_cli(["--rl_library", "rsl_rl", "--kit_args", "--foo=/bar"])
-
-    assert received["argv"] == ["--kit_args=--foo=/bar"]
-
-
 def test_dispatch_requires_a_backend() -> None:
     """Missing backend selection returns the conventional CLI error status."""
     assert dispatch.run_train_cli([]) == 2

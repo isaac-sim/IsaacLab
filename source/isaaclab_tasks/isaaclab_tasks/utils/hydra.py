@@ -784,7 +784,7 @@ def setup_preset_cli(
     ``parse_known_args``'s remainder.
 
     The remainder contains canonical preset selectors, Hydra path overrides,
-    and unknown flags. Launcher arguments, including ``--kit_args``, are parsed
+    and unknown flags. Launcher arguments, including ``--device``, are parsed
     first so their values are never interpreted as task selectors.
 
     Does not mutate ``sys.argv``; the caller assigns

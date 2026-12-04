@@ -145,7 +145,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help=(
             "Path to a CloudXR .env file, or a shorthand: 'cloudxrjs' (Quest/Pico), 'avp' (Apple Vision Pro),"
             " or 'standalone' (headless, no XR client). Set to 'none' to disable CloudXR auto-launch entirely."
-            " When unset, defaults to 'cloudxrjs' with --xr or --ovxr and 'standalone' otherwise."
+            " When unset, defaults to 'cloudxrjs' with --ovxr and 'standalone' otherwise."
         ),
     )
     parser.add_argument(
@@ -191,7 +191,7 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="using_ovxr",
         action="store_true",
         default=False,
-        help="Use the OVXR OVRTX/OVStage/OVXR path instead of Kit XR.",
+        help="Use standalone OVRTX/OVStage/OVXR presentation.",
     )
     parser.add_argument(
         "--ovxr_session_mode",
@@ -581,7 +581,7 @@ def run_simulation_loop(  # noqa: C901
     success_step_count = 0
     should_reset_recording_instance = False
     # For Isaac Capture or XR, default to inactive until START is triggered. Without
-    # --xr or --ovxr, recording is started locally (see ``request_start`` below) instead
+    # --ovxr, recording is started locally (see ``request_start`` below) instead
     # of by a headset; it flows through the same state machine so keyboard/host
     # pause/resume keeps working.
     running_recording_instance = not (args_cli.using_ovxr or use_isaac_teleop)
@@ -695,7 +695,7 @@ def run_simulation_loop(  # noqa: C901
         if presentation is not None:
             presentation.mark_changed(env, reset=True)
 
-        # Without --xr or --ovxr there is no headset to send START, so drive the Isaac Capture
+        # Without --ovxr there is no headset to send START, so drive the Isaac Capture
         # state machine to RUNNING locally ([B]/[P] can still pause/resume). The reset()
         # above is a host reset (a pure pulse), so it does not cancel this start.
         if use_isaac_teleop and not (args_cli.using_ovxr):
@@ -766,8 +766,6 @@ def run_simulation_loop(  # noqa: C901
                     # Expand to batch dimension and compute actions based on environment
                     obv = env.step(action.repeat(env.num_envs, 1))
                     auto_reset = notify_teleop_of_auto_reset(obv, teleop_interface)
-                    if auto_reset:
-                        pass
                     # render controller haptics from post-step contact forces
                     if haptic_driver is not None:
                         haptic_driver.update()
@@ -901,8 +899,8 @@ def record_demos(
         print(f"Demonstrations saved to: {args_cli.dataset_file}")
         return
 
-    # With --xr, rate limiting is achieved via OpenXR and the XR visualization
-    # manager is installed. Without --xr (including standalone Isaac Capture I/O),
+    # With --ovxr, rate limiting is achieved via OpenXR and the XR visualization
+    # manager is installed. Without --ovxr (including standalone Isaac Capture I/O),
     # fall back to the software rate limiter and skip the XR viz stack.
     rate_limiter = RateLimiter(args_cli.step_hz)
 
@@ -930,7 +928,7 @@ def _record_ovxr_demos(
 ) -> int:
     """Record through an OVXR session prepared before the environment and drained before its release.
 
-    OVXR paces host control instead of :class:`RateLimiter`, and the Kit XR visualization manager is not used.
+    OVXR paces host control independently of the presentation frame clock.
 
     Returns:
         The number of successful demonstrations recorded.

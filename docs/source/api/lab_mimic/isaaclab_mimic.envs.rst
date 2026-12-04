@@ -15,10 +15,8 @@
     franka_stack_ik_abs_mimic_env_cfg.FrankaCubeStackIKAbsMimicEnvCfg
     galbot_stack_rmp_rel_mimic_env.RmpFlowGalbotCubeStackRelMimicEnv
     galbot_stack_rmp_rel_mimic_env_cfg.RmpFlowGalbotLeftArmGripperCubeStackRelMimicEnvCfg
-    galbot_stack_rmp_rel_mimic_env_cfg.RmpFlowGalbotRightArmSuctionCubeStackRelMimicEnvCfg
     galbot_stack_rmp_abs_mimic_env.RmpFlowGalbotCubeStackAbsMimicEnv
     galbot_stack_rmp_abs_mimic_env_cfg.RmpFlowGalbotLeftArmGripperCubeStackAbsMimicEnvCfg
-    galbot_stack_rmp_abs_mimic_env_cfg.RmpFlowGalbotRightArmSuctionCubeStackAbsMimicEnvCfg
     pick_place_mimic_env.PickPlaceRelMimicEnv
     pick_place_mimic_env.PickPlaceAbsMimicEnv
     agibot_place_upright_mug_mimic_env_cfg.RmpFlowAgibotPlaceUprightMugMimicEnvCfg
@@ -78,13 +76,6 @@ Galbot Left Arm Gripper Cube Stack Rel Mimic Env Cfg
   :inherited-members:
   :show-inheritance:
 
-Galbot Right Arm Suction Cube Stack Rel Mimic Env Cfg
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. autoclass:: isaaclab_mimic.envs.galbot_stack_rmp_rel_mimic_env_cfg.RmpFlowGalbotRightArmSuctionCubeStackRelMimicEnvCfg
-  :members:
-  :inherited-members:
-  :show-inheritance:
 
 Galbot Cube Stack Abs Mimic Env (RmpFlow)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -102,13 +93,6 @@ Galbot Left Arm Gripper Cube Stack Abs Mimic Env Cfg
   :inherited-members:
   :show-inheritance:
 
-Galbot Right Arm Suction Cube Stack Abs Mimic Env Cfg
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. autoclass:: isaaclab_mimic.envs.galbot_stack_rmp_abs_mimic_env_cfg.RmpFlowGalbotRightArmSuctionCubeStackAbsMimicEnvCfg
-  :members:
-  :inherited-members:
-  :show-inheritance:
 
 Agibot Environments
 -------------------

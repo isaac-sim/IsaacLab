@@ -106,7 +106,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help=(
             "Path to a CloudXR .env file, or a shorthand: 'cloudxrjs' (Quest/Pico), 'avp' (Apple Vision Pro),"
             " or 'standalone' (headless, no XR client). Set to 'none' to disable CloudXR auto-launch entirely."
-            " When unset, defaults to 'cloudxrjs' with --xr or --ovxr and 'standalone' otherwise."
+            " When unset, defaults to 'cloudxrjs' with --ovxr and 'standalone' otherwise."
         ),
     )
     parser.add_argument(
@@ -141,7 +141,7 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="using_ovxr",
         action="store_true",
         default=False,
-        help="Use the OVXR OVRTX/OVStage/OVXR path instead of Kit XR.",
+        help="Use standalone OVRTX/OVStage/OVXR presentation.",
     )
     parser.add_argument(
         "--ovxr_session_mode",
@@ -269,9 +269,6 @@ def _resolve_env_cfg() -> tuple[
     use_isaac_teleop = isinstance(teleop_cfg, IsaacTeleopCfg)
     if args_cli.using_ovxr and not use_isaac_teleop:
         raise ValueError("--ovxr requires a task configured with env_cfg.isaac_teleop")
-    # XR-rendering setup (camera removal + DLSS) is only needed for the Kit XR
-    # path. Without --xr, Isaac Capture runs standalone (I/O only) and renders
-    # normally, so gate on --xr alone.
     selected_cameras = ()
     if args_cli.using_ovxr:
         if args_cli.ovxr_camera_feed is not None:
@@ -334,9 +331,6 @@ def run_teleoperation(  # noqa: C901
     presentation = None
     shutdown_signals = OvxrShutdownSignals()
     try:
-        # Apply the RTX/DLSS global settings when Kit runs an RTX render pipeline (Kit visualizer,
-        # external cameras, or XR).
-
         if args_cli.using_ovxr:
             presentation = OvxrPresentation.prepare(
                 env_cfg,
@@ -414,7 +408,7 @@ def run_teleoperation(  # noqa: C901
         }
 
         # For XR devices (hand tracking or Isaac Capture), default to inactive. Without
-        # --xr, teleop is started locally (see ``request_start`` below) rather than by
+        # --ovxr, teleop is started locally (see ``request_start`` below) rather than by
         # a headset, so it still begins running -- but it flows through the same state
         # machine, so keyboard/host pause/resume keeps working.
         if use_isaac_teleop:
@@ -477,7 +471,7 @@ def run_teleoperation(  # noqa: C901
             if presentation is not None:
                 presentation.mark_changed(env, reset=True)
 
-            # Without --xr there is no headset to send START, so start locally ([B]/[P] can
+            # Without --ovxr there is no headset to send START, so start locally ([B]/[P] can
             # still pause/resume). The reset() above is a host reset (a pure pulse), so it does
             # not cancel this start.
             if use_isaac_teleop and not (args_cli.using_ovxr):

@@ -143,7 +143,6 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         registered with the simulation context.  In addition to manager terms, registers
         ``episode/mean_reward`` and ``episode/episode_length`` as direct scalar sources so
         that top-level training metrics are always visible alongside per-term breakdowns.
-        :class:`~isaaclab.envs.ui.BaseEnvWindow` can build the omni.ui panels.
         """
         managers = {
             "action_manager": self.action_manager,

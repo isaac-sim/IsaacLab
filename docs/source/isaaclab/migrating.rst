@@ -5165,7 +5165,7 @@ For runnable volume, surface, and USD-asset examples, see the
 .. _kit-removal-migration:
 
 Migrating from Kit runtimes
---------------------------
+-----------------------------
 
 Main now runs standalone backends. The ``isaaclab_isaacsim`` package, Kit
 experiences, Kit visualizer, legacy XR bridge, and full ``isaacsim`` dependency

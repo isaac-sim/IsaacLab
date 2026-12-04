@@ -838,6 +838,7 @@ Performance
        environments (see :ref:`visualization-partial-visualization`).
    * - Rerun
      - Web viewer may slow down with many environments; use ``--num_envs`` to reduce load.
+
 Limitations
 -----------
 

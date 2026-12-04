@@ -212,15 +212,11 @@ def _output_argv(output: Any) -> list[str]:
 def _launcher_argv(launcher: BenchmarkLauncherConfig) -> list[str]:
     argv: list[str] = []
     _append_value(argv, "--device", launcher.device)
-    if launcher.enable_cameras:
-        argv.append("--enable_cameras")
     if launcher.visualizers:
         argv.extend(("--visualizer", ",".join(launcher.visualizers)))
     _append_value(argv, "--max_visible_envs", launcher.max_visible_envs)
     if launcher.deterministic:
         argv.append("--deterministic")
-    if launcher.xr:
-        argv.append("--xr")
     if launcher.verbose:
         argv.append("--verbose")
     if launcher.info:

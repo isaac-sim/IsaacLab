@@ -38,7 +38,6 @@ The following modules are available in the ``isaaclab`` extension:
 
    lab/isaaclab.envs.mdp
    lab/isaaclab.envs.reset
-   lab/isaaclab.envs.ui
    lab/isaaclab.sensors.patterns
    lab/isaaclab.sim.converters
    lab/isaaclab.sim.schemas
@@ -87,9 +86,7 @@ The following modules are available in the ``isaaclab_contrib`` extension:
    :toctree: lab_contrib
 
    actuators
-   assets
    controllers
-   mdp
    rl
    sensors
 
@@ -212,7 +209,6 @@ The following modules are available in the ``isaaclab_visualizers`` extension:
 .. autosummary::
    :toctree: lab_visualizers
 
-   kit
    newton
    rerun
    viser

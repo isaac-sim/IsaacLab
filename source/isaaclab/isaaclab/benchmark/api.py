@@ -44,21 +44,17 @@ class BenchmarkLauncherConfig:
 
     Args:
         device: Simulation device identifier, such as ``"cpu"`` or ``"cuda:0"``.
-        enable_cameras: Whether to enable camera rendering.
         visualizers: Visualizers to run, passed as ``--visualizer``. ``None`` or an empty tuple runs none.
         max_visible_envs: Maximum number of environments shown by visualizers.
         deterministic: Whether to request deterministic rendering and backend behavior.
-        xr: Whether to enable XR mode.
         verbose: Whether to enable verbose simulator logging.
         info: Whether to enable informational simulator logging.
     """
 
     device: str | None = None
-    enable_cameras: bool = False
     visualizers: tuple[BenchmarkVisualizer, ...] | None = None
     max_visible_envs: int | None = None
     deterministic: bool = False
-    xr: bool = False
     verbose: bool = False
     info: bool = False
 

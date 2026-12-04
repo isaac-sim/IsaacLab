@@ -626,7 +626,6 @@ def test_prepare_native_actuators_leaves_implicit_only_articulation_on_standard_
 @pytest.mark.parametrize(
     "module_name",
     [
-        "isaaclab_isaacsim.assets.articulation.actuator_control",
         "isaaclab_ov.assets.articulation.actuator_control",
     ],
 )

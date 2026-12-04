@@ -7,7 +7,7 @@
 
 Newton's ray tracer emits a single per-pixel *shape index* (``shape_index_image``), i.e. the global
 index of the model shape hit by each ray. Isaac Lab's camera contract instead exposes two
-segmentation outputs — ``semantic_segmentation`` and ``instance_segmentation`` — each with its own
+segmentation outputs â€” ``semantic_segmentation`` and ``instance_segmentation`` â€” each with its own
 id space and an accompanying ``idToLabels`` / ``idToSemantics`` mapping
 (see :class:`~isaaclab.sensors.camera.CameraData`).
 
@@ -73,16 +73,10 @@ SemanticPrimPath: TypeAlias = str
 
 
 # ------------------------------------------------------------------------------------------------
-# Semantic-filter predicate — RTX parity.
+# Semantic-filter predicate â€” RTX parity.
 #
-# The Isaac RTX renderer evaluates :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.semantic_filter`
-# inside Replicator's C++ ``SyntheticData`` instance-mapping filter (see
-# :func:`isaaclab_isaacsim.renderers.isaac_rtx_renderer._camera_semantic_filter_predicate`). The kit-less
-# Newton path has no Replicator, so the three functions below re-implement the *same* predicate grammar
-# on the host so :attr:`~isaaclab_newton.renderers.NewtonWarpRendererCfg.semantic_filter` selects
-# exactly the labels the RTX renderer would. The grammar is documented on
-# :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.semantic_filter`.
-# ------------------------------------------------------------------------------------------------
+# Evaluate the RTX-compatible predicate grammar on the host so Newton camera filters
+# select the same semantic labels as standalone OVRTX.
 
 
 def _eval_label_expr(expr: str, labels: set[str]) -> bool:
@@ -116,8 +110,7 @@ def _eval_label_factor(factor: str, labels: set[str]) -> bool:
 def _parse_semantic_filter(semantic_filter: str | list[str]) -> list[tuple[str, str]]:
     """Normalize a semantic filter into a list of ``(type, label_expr)`` clauses (RTX parity).
 
-    Reproduces the normalization in
-    :func:`isaaclab_isaacsim.renderers.isaac_rtx_renderer._camera_semantic_filter_predicate` so the same
+    Uses RTX-compatible normalization so the same
     :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.semantic_filter` value behaves identically on
     the Newton Warp backend: a list is treated as bare semantic types (``["class"] -> "class:*"``); a
     string is a ``;``-separated disjunction of ``type:label_expr`` clauses (e.g.
@@ -223,7 +216,7 @@ class NewtonSegmentationMapper:
     def __init__(self, model: newton.Model, stage: Usd.Stage | None, cfg, plan: ClonePlan | None) -> None:
         """Initialize the mapper from the Newton model, USD stage, renderer config, and native instance paths.
 
-        Construction is cheap — it only captures references and snapshots ``model.shape_label``.
+        Construction is cheap â€” it only captures references and snapshots ``model.shape_label``.
         Call :meth:`build_mapping` to do the actual per-shape USD resolution and id assignment.
 
         Args:
@@ -273,7 +266,7 @@ class NewtonSegmentationMapper:
 
         Walks from the prim up to the stage root, returning the labels of the *nearest* prim that
         carries a :class:`UsdSemantics.LabelsAPI` label satisfying :attr:`semantic_filter`, together
-        with its USD path. The path is used by ``instance_segmentation`` as the grouping key —
+        with its USD path. The path is used by ``instance_segmentation`` as the grouping key â€”
         shapes under the same returned path share one instance id. Returns ``None`` when no ancestor
         matches (i.e. the prim is unlabelled for this filter).
 
@@ -302,7 +295,7 @@ class NewtonSegmentationMapper:
 
         The stage-only half of :meth:`_resolve_semantic_match`: it performs the traversal and the
         cache back-fill described there, and returns ``None`` when no ancestor carries a matching
-        label — including when ``prim_path`` names no prim at all.
+        label â€” including when ``prim_path`` names no prim at all.
         """
         result: tuple[dict[SemanticType, SemanticLabels], SemanticPrimPath] | None = None
         # Paths visited this traversal that were not already in the cache; back-filled at the end.
@@ -314,7 +307,7 @@ class NewtonSegmentationMapper:
             while prim is not None and prim.IsValid() and prim.GetPath().pathString != "/":
                 ancestor_path = prim.GetPath().pathString
                 if ancestor_path in self._matched_cache:
-                    # Already resolved by a prior traversal — skip the USD query and walk no further.
+                    # Already resolved by a prior traversal â€” skip the USD query and walk no further.
                     result = self._matched_cache[ancestor_path]
                     break
                 traversed.append(ancestor_path)
@@ -375,7 +368,7 @@ class NewtonSegmentationMapper:
         an empty dict when the prim matches no clause (i.e. it is UNLABELLED for this filter).
         """
         if not self._filter_clauses:
-            # Empty filter means no filtering — all labels pass through, matching RTX behavior.
+            # Empty filter means no filtering â€” all labels pass through, matching RTX behavior.
             return dict(labels)
         kept: dict[SemanticType, SemanticLabels] = {}
         for sem_type, sem_labels in labels.items():
@@ -392,7 +385,7 @@ class NewtonSegmentationMapper:
     def _semantics_payload(labels: dict[SemanticType, SemanticLabels]) -> dict[SemanticType, SemanticLabelString]:
         """Collapse raw USD labels into the comma-joined payload form used in ``idToLabels`` / ``idToSemantics``.
 
-        Converts ``{"class": ["cartpole"]}`` → ``{"class": "cartpole"}``.
+        Converts ``{"class": ["cartpole"]}`` â†’ ``{"class": "cartpole"}``.
         """
         return {sem_type: ",".join(sem_labels) for sem_type, sem_labels in labels.items()}
 

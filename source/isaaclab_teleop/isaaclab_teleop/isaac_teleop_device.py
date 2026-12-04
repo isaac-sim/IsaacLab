@@ -40,7 +40,7 @@ class IsaacTeleopDevice:
     This device provides an interface between Isaac Capture's retargeting pipeline
     and Isaac Lab environments.  It composes three focused collaborators:
 
-    * :class:`XrAnchorManager` -- XR anchor prim setup, synchronization,
+    * :class:`~isaaclab_teleop.xr_anchor_manager.ExternalXrAnchor` -- XR anchor prim setup, synchronization,
       and coordinate-frame transform computation.
     * :class:`TeleopSessionLifecycle` -- pipeline building, OpenXR handle
       acquisition, session creation/destruction, and action-tensor extraction.
