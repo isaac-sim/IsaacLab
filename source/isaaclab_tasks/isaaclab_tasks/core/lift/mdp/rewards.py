@@ -15,7 +15,13 @@ import torch
 
 from isaaclab.managers import ManagerTermBase, RewardTermCfg, SceneEntityCfg
 from isaaclab.utils import index_fill_
-from isaaclab.utils.math import combine_frame_transforms, compute_pose_error, quat_error_magnitude, quat_mul
+from isaaclab.utils.math import (
+    combine_frame_transforms,
+    compute_pose_error,
+    quat_apply,
+    quat_error_magnitude,
+    quat_mul,
+)
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation, CableObject, DeformableObject, RigidObject
@@ -31,11 +37,13 @@ def object_ee_distance(
     contact_threshold: float = 1.0,
     object_cfg: SceneEntityCfg = SceneEntityCfg("object"),
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+    body_offsets: Sequence[tuple[float, float, float]] | None = None,
+    no_contact_scale: float = 0.1,
 ) -> torch.Tensor:
     """Reward reaching the object using a tanh kernel on the end-effector distance, scaled by contact.
 
     The reward is close to 1 when the distance is small. It is paid in full while the thumb and at
-    least one finger touch the object, and scaled down to 0.1 otherwise.
+    least one finger touch the object, and scaled by ``no_contact_scale`` otherwise.
 
     Args:
         env: The environment instance.
@@ -45,13 +53,21 @@ def object_ee_distance(
         contact_threshold: Contact force magnitude threshold.
         object_cfg: Configuration for the object.
         asset_cfg: Configuration for the robot asset.
+        body_offsets: Points to measure from, one per body in ``asset_cfg``, in that body's frame [m].
+            Use them when a body origin is far from the surface that grasps. Defaults to the body origins.
+        no_contact_scale: Fraction of the reward paid without a thumb-and-finger contact. Set it to 1.0
+            for a dense reach signal when random exploration rarely touches the object.
     """
     asset: RigidObject = env.scene[asset_cfg.name]
     obj: RigidObject = env.scene[object_cfg.name]
     asset_pos = asset.data.body_pos_w.torch[:, asset_cfg.body_ids]
+    if body_offsets is not None:
+        offsets = torch.tensor(body_offsets, dtype=asset_pos.dtype, device=asset_pos.device).expand_as(asset_pos)
+        asset_quat = asset.data.body_quat_w.torch[:, asset_cfg.body_ids]
+        asset_pos = asset_pos + quat_apply(asset_quat, offsets)
     object_pos = obj.data.root_pos_w.torch
     distance = torch.linalg.norm(asset_pos - object_pos[:, None, :], dim=-1).max(dim=-1).values
-    contact_bonus = contacts(env, contact_threshold, thumb_name, finger_names).float().clamp(0.1, 1.0)
+    contact_bonus = contacts(env, contact_threshold, thumb_name, finger_names).float().clamp(no_contact_scale, 1.0)
     return (1 - torch.tanh(distance / std)) * contact_bonus
 
 

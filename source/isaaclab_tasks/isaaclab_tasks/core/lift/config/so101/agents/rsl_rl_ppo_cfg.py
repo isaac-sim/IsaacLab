@@ -13,7 +13,7 @@ class SO101PPORunnerCfg(RslRlOnPolicyRunnerCfg):
     """PPO configuration for the SO-101 lift task's shared state observations."""
 
     num_steps_per_env = 32
-    max_iterations = 15000
+    max_iterations = 2000
     save_interval = 250
     experiment_name = "lift_so101"
     obs_groups = {"actor": ["policy", "proprio", "perception"], "critic": ["policy", "proprio", "perception"]}
