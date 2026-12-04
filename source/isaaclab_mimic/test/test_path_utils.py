@@ -3,33 +3,46 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the locomanipulation SDG path helpers."""
+"""Nearest-point consistency and rejection of invalid navigation endpoints."""
 
+from types import SimpleNamespace
+
+import numpy as np
 import pytest
 import torch
 
-from isaaclab_mimic.locomanipulation_sdg.path_utils import ParameterizedPath
+from isaaclab_mimic.locomanipulation_sdg import path_utils
+from isaaclab_mimic.locomanipulation_sdg.occupancy_map_utils import OccupancyMap
 
 pytestmark = pytest.mark.kitless
 
 
 @pytest.mark.parametrize(
-    ("query", "expected_point", "expected_distance"),
+    ("length", "query", "expected_point", "expected_distance"),
     [
-        # past the end of the first segment, next to the corner
-        ([1.5, -0.1], [1.0, 0.0], 1.0),
-        # behind the start of the path
-        ([-0.5, 0.0], [0.0, 0.0], 0.0),
-        # beside the interior of the first segment
-        ([0.5, 0.2], [0.5, 0.0], 0.5),
+        (1.0, [1.5, -0.1], [1.0, 0.0], 1.0),
+        (1.0, [-0.5, 0.0], [0.0, 0.0], 0.0),
+        (1.0, [0.5, 0.2], [0.5, 0.0], 0.5),
+        (1e-8, [2e-8, -1e-8], [1e-8, 0.0], 1e-8),
+        (0.0, [1.0, 1.0], [0.0, 0.0], 0.0),
     ],
 )
-def test_find_nearest_distance_matches_nearest_point(
-    query: list[float], expected_point: list[float], expected_distance: float
-) -> None:
-    path = ParameterizedPath(torch.tensor([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]))
-
+def test_find_nearest_distance_matches_nearest_point(length, query, expected_point, expected_distance):
+    path = path_utils.ParameterizedPath(torch.tensor([[0.0, 0.0], [length, 0.0], [length, length]]))
     point, distance, _, _ = path.find_nearest(torch.tensor(query))
 
-    torch.testing.assert_close(point, torch.tensor(expected_point), atol=1e-5, rtol=0.0)
-    assert float(distance) == pytest.approx(expected_distance, abs=1e-5)
+    torch.testing.assert_close(point, torch.tensor(expected_point), atol=1e-12, rtol=1e-6)
+    assert float(distance) == pytest.approx(expected_distance, abs=1e-12)
+
+
+@pytest.mark.parametrize(("start_xy", "end_xy"), [((-0.05, 0.5), (0.5, 0.5)), ((0.5, 0.5), (0.5, 1.05))])
+def test_plan_path_rejects_endpoint_outside_map(start_xy, end_xy, monkeypatch):
+    monkeypatch.setattr(
+        path_utils, "_get_mobility_path_planner", lambda: pytest.fail("An out-of-bounds endpoint reached the planner")
+    )
+    occupied = np.zeros((10, 10), dtype=bool)
+    omap = OccupancyMap.from_masks(~occupied, occupied, 0.1, (0.0, 0.0, 0.0))
+    start = SimpleNamespace(get_pose_2d=lambda: torch.tensor([[*start_xy, 0.0]]))
+    end = SimpleNamespace(get_pose_2d=lambda: torch.tensor([[*end_xy, 0.0]]))
+
+    assert path_utils.plan_path(start, end, omap) is None

@@ -1,4 +1,3 @@
-* Fixed :meth:`~isaaclab_mimic.locomanipulation_sdg.occupancy_map_utils.OccupancyMap.check_world_point_in_bounds`,
-  :meth:`~isaaclab_mimic.locomanipulation_sdg.occupancy_map_utils.OccupancyMap.check_world_point_in_freespace` and
-  :func:`~isaaclab_mimic.locomanipulation_sdg.path_utils.plan_path` treating world points up to one pixel past the
-  left or top edge of the map as inside it, because the pixel coordinate was truncated toward zero instead of floored.
+* Fixed occupancy-map bounds checks and path planning accepting points just outside the left or top edge.
+  World-to-cell conversion now floors once in ``OccupancyMap.world_to_pixel_indices``; fractional pixel
+  coordinates remain available for map transforms.

@@ -5,7 +5,6 @@
 
 
 import logging
-import math
 
 import torch
 
@@ -43,18 +42,10 @@ def nearest_point_on_segment(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor) 
             - The distance along the segment from A to the nearest point
     """
     a2b = b - a
-    a2c = c - a
-    a2b_mag = torch.sqrt(torch.sum(a2b**2))
-    a2b_norm = a2b / (a2b_mag + 1e-6)
-    dist = torch.dot(a2c, a2b_norm)
-    # When the projection falls outside the segment, the nearest point is an endpoint,
-    # so the distance along the segment is clamped to that endpoint as well.
-    if dist < 0:
-        return a, torch.zeros_like(dist)
-    elif dist > a2b_mag:
-        return b, a2b_mag
-    else:
-        return a + a2b_norm * dist, dist
+    length_squared = torch.dot(a2b, a2b)
+    # A zero-length segment has fraction zero and returns its only point.
+    fraction = (torch.dot(c - a, a2b) / torch.where(length_squared > 0, length_squared, 1)).clamp(0, 1)
+    return a + fraction * a2b, fraction * torch.sqrt(length_squared)
 
 
 class ParameterizedPath:
@@ -200,22 +191,14 @@ def plan_path(start: HasPose2d, end: HasPose2d, occupancy_map: OccupancyMap) -> 
                      sequence of 2D waypoints from start to end.
     """
 
-    # Extract 2D positions from poses
-    start_world_pos = start.get_pose_2d()[:, :2].numpy()
-    end_world_pos = end.get_pose_2d()[:, :2].numpy()
-
-    # Convert world coordinates to pixel coordinates
-    start_xy_pixels = occupancy_map.world_to_pixel_numpy(start_world_pos)
-    end_xy_pixels = occupancy_map.world_to_pixel_numpy(end_world_pos)
-
-    # Convert from (x, y) to (y, x) format required by path planner
-    start_yx_pixels = start_xy_pixels[..., 0, ::-1]
-    end_yx_pixels = end_xy_pixels[..., 0, ::-1]
+    # The planner consumes integer cells in (y, x) order.
+    start_yx_pixels = occupancy_map.world_to_pixel_indices(start.get_pose_2d()[:, :2].numpy())[0, ::-1]
+    end_yx_pixels = occupancy_map.world_to_pixel_indices(end.get_pose_2d()[:, :2].numpy())[0, ::-1]
 
     # Check if end_yx_pixels are inside the occupancy map bounds
     map_height, map_width = occupancy_map.freespace_mask().shape
-    start_y, start_x = math.floor(start_yx_pixels[0]), math.floor(start_yx_pixels[1])
-    end_y, end_x = math.floor(end_yx_pixels[0]), math.floor(end_yx_pixels[1])
+    start_y, start_x = start_yx_pixels
+    end_y, end_x = end_yx_pixels
 
     if not occupancy_map.check_pixel_in_bounds(start_x, start_y):
         logger.warning(

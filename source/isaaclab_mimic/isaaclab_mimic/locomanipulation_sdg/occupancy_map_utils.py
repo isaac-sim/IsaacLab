@@ -465,6 +465,13 @@ free_thresh: {free_thresh}
         y_px = v * self.height_pixels()
         return np.concatenate([x_px[:, None], y_px[:, None]], axis=-1)
 
+    def world_to_pixel_indices(self, points: np.ndarray) -> np.ndarray:
+        """Return integer (x, y) cells for Nx2 world points, flooring toward the containing cell.
+
+        Indices are not clipped: points outside the map remain outside its bounds.
+        """
+        return np.floor(self.world_to_pixel_numpy(points)).astype(np.intp)
+
     def check_world_point_in_bounds(self, point: Point2d) -> bool:
         """Check if a world coordinate is inside the bounds of the occupancy map.
 
@@ -476,11 +483,7 @@ free_thresh: {free_thresh}
                 the occupancy map.  False otherwise.
         """
 
-        pixel = self.world_to_pixel_numpy(np.array([[point.x, point.y]]))
-        x_px = math.floor(pixel[0, 0])
-        y_px = math.floor(pixel[0, 1])
-
-        return self.check_pixel_in_bounds(x_px, y_px)
+        return self.check_pixel_in_bounds(*self.world_to_pixel_indices(np.array([[point.x, point.y]]))[0])
 
     def check_world_point_in_freespace(self, point: Point2d) -> bool:
         """Check if a world coordinate is inside the freespace region of the occupancy map
@@ -492,13 +495,10 @@ free_thresh: {free_thresh}
             bool: True if the world coordinate is inside the freespace region of the occupancy map.
                 False otherwise.
         """
-        if not self.check_world_point_in_bounds(point):
+        x_px, y_px = self.world_to_pixel_indices(np.array([[point.x, point.y]]))[0]
+        if not self.check_pixel_in_bounds(x_px, y_px):
             return False
-        pixel = self.world_to_pixel_numpy(np.array([[point.x, point.y]]))
-        x_px = math.floor(pixel[0, 0])
-        y_px = math.floor(pixel[0, 1])
-        freespace = self.freespace_mask()
-        return bool(freespace[y_px, x_px])
+        return bool(self.data[y_px, x_px] == OccupancyMapDataValue.FREESPACE)
 
     def check_pixel_in_bounds(self, x_px: int, y_px: int) -> bool:
         """Check if a pixel coordinate is inside the bounds of the occupancy map.
