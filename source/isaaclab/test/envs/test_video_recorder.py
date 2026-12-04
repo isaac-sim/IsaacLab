@@ -5,7 +5,7 @@
 
 """Unit tests for VideoRecorder and VideoRecorderCfg.
 
-All tests are pure-Python mocks — no simulation context or Kit app required.
+All tests are pure-Python mocks — no simulation context required.
 """
 
 from __future__ import annotations
@@ -91,7 +91,7 @@ def _make_env(visualizers=(), sensors: dict | None = None):
     "source,expected",
     [
         ("viz", ("viz", "", "")),
-        ("kit", ("viz", "kit", "")),
+        ("kit", "Invalid video source"),
         ("newton", ("viz", "newton", "")),
         ("newton_gl", ("viz", "newton", "")),
         ("viser", ("viz", "viser", "")),
@@ -100,11 +100,12 @@ def _make_env(visualizers=(), sensors: dict | None = None):
         ("sensor:tiled_camera", ("sensor", "tiled_camera", "")),
         ("sensor:tiled_camera:depth", ("sensor", "tiled_camera", "depth")),
         # ``visualizer`` is the long form of ``viz``
-        ("visualizer:kit", ("viz", "kit", "")),
+        ("visualizer:newton", ("viz", "newton", "")),
         # ``newton_gl`` is a silent alias of ``newton``
         ("visualizer:newton_gl:streaming_view", ("viz", "newton", "streaming_view")),
         ("a=b", "Invalid video source"),
         ("viz:foo", "Invalid video source"),
+        ("visualizer:kit", "Invalid video source"),
         ("viz:kit:bar", "Invalid video source"),
         ("sensor", "Invalid video source"),
         ("sensor:", "Invalid video source"),
@@ -191,7 +192,7 @@ def test_cfg_validate_clip_schedule(overrides, error):
 )
 def test_step_schedule_writes_expected_clips(tmp_path, schedule, num_steps, expected_clips):
     """Each written clip holds the frames of exactly the env steps its schedule captures, then close() flushes."""
-    viz = _FakeViz("kit")
+    viz = _FakeViz("newton")
     step = 0
     viz.render_rgb_array = lambda: np.full_like(_FRAME, step)
     written = []
@@ -200,7 +201,9 @@ def test_step_schedule_writes_expected_clips(tmp_path, schedule, num_steps, expe
         written.append(([int(frame[0, 0, 0]) for frame in frames], fps))
         return MagicMock()
 
-    recorder = VideoRecorder(_cfg(source="viz:kit", output_dir=str(tmp_path), **schedule), _make_env(visualizers=[viz]))
+    recorder = VideoRecorder(
+        _cfg(source="viz:newton", output_dir=str(tmp_path), **schedule), _make_env(visualizers=[viz])
+    )
     with patch.object(recorder, "_clip_class", side_effect=write_clip):
         for step in range(1, num_steps + 1):
             recorder.step()
@@ -240,7 +243,7 @@ def _rgb_sensor():
 @pytest.mark.parametrize(
     "source,make_env",
     [
-        ("viz", lambda: _make_env(visualizers=[_FakeViz("kit")])),
+        ("viz", lambda: _make_env(visualizers=[_FakeViz("newton")])),
         ("viz:newton", lambda: _make_env(visualizers=[_FakeViz("newton")])),
         ("sensor:tiled_camera", lambda: _make_env(sensors={"tiled_camera": _rgb_sensor()})),
     ],

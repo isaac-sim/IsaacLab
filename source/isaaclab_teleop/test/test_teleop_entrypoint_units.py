@@ -19,6 +19,52 @@ import torch
 ROOT = Path(__file__).resolve().parents[3]
 
 
+@pytest.mark.parametrize("entrypoint", ["record_demos", "teleop_se3_agent"])
+def test_target_frame_requires_ovxr_before_live_or_recording_launch(monkeypatch, tmp_path, entrypoint):
+    """Never accept target-relative input when no owner can supply the target transform."""
+    import importlib
+
+    from isaaclab_teleop import IsaacTeleopCfg
+
+    from isaaclab.sim import SimulationCfg
+
+    agent = importlib.import_module(f"isaaclab_teleop.entrypoints.{entrypoint}")
+    teleop_cfg = IsaacTeleopCfg(target_frame_prim_path="{ENV_REGEX_NS}/Robot/base")
+    cfg = SimpleNamespace(
+        sim=SimulationCfg(device="cpu"),
+        scene=SimpleNamespace(num_envs=1),
+        isaac_teleop=teleop_cfg,
+        terminations=SimpleNamespace(time_out=None),
+        observations=SimpleNamespace(policy=SimpleNamespace(concatenate_terms=True)),
+        commands=None,
+    )
+    monkeypatch.setattr(agent, "ManagerBasedRLEnvCfg", SimpleNamespace)
+    monkeypatch.setattr(agent, "resolve_task_config", lambda *_args, **_kwargs: (cfg, None))
+    monkeypatch.setattr(agent, "select_teleop_cfg", lambda *_args: teleop_cfg)
+    for name in ("keyboard", "spacemouse", "gamepad"):
+        if hasattr(agent, f"se3_{name}_teleop_cfg"):
+            monkeypatch.setattr(agent, f"se3_{name}_teleop_cfg", lambda **_kwargs: None)
+    monkeypatch.setattr(agent.gym, "spec", lambda _task: SimpleNamespace(kwargs={}))
+    monkeypatch.setattr(
+        agent,
+        "args_cli",
+        SimpleNamespace(
+            task="TargetFrameTask",
+            device="cpu",
+            num_envs=1,
+            teleop_device=None,
+            sensitivity=1.0,
+            using_ovxr=False,
+        ),
+        raising=False,
+    )
+    with pytest.raises(ValueError, match=r"target_frame_prim_path.*--ovxr"):
+        if entrypoint == "record_demos":
+            agent.create_environment_config(str(tmp_path), "demo")
+        else:
+            agent._resolve_env_cfg()
+
+
 @pytest.mark.parametrize(("kitless", "with_preparation"), [(True, False), (True, True), (False, True)])
 def test_teleop_resolver_validates_the_launch_and_runs_the_task_preparation(monkeypatch, kitless, with_preparation):
     """The task resolver validates the launch once and runs the task's preparation hook when it has one."""

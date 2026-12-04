@@ -257,6 +257,7 @@ from .. import (
     OvLibrariesXrCameraFeedCfg,
 )
 from ..action_policy import initial_hand_tracking_issue, prepare_teleop_action
+from ..device_selection import validate_target_frame
 from ._ovxr_launch import (
     add_ovxr_presentation_args,
     prepare_ovxr_launch,
@@ -1108,11 +1109,11 @@ def _prepare_env_cfg(
     :attr:`~isaaclab_teleop.IsaacTeleopCfg.prepare_environment` hook, which may
     modify the returned configuration. With ``--ovxr`` it also removes camera
     sensors other than the selected PiP cameras and rejects a launch that needs
-    more than one environment, a stage path other than OVStage, Kit or a local
+    more than one environment, a stage path other than OVStage, or a local
     visualizer.
-    Without ``--ovxr`` it rejects a launch without Kit for a task that sets
+    Without ``--ovxr`` it rejects a task that sets
     :attr:`~isaaclab_teleop.IsaacTeleopCfg.target_frame_prim_path`, because only
-    Kit or the OVXR session reads that frame.
+    the OVXR session reads that frame.
 
     Args:
         task: Registered task name to load the env config for.
@@ -1157,12 +1158,7 @@ def _prepare_env_cfg(
     configs = validate_launch(env_cfg, vars(args_cli).copy())
     if args_cli.ovxr:
         reject_ovxr_runtime_conflicts(configs)
-    elif env_cfg.isaac_teleop is not None and env_cfg.isaac_teleop.target_frame_prim_path:
-        raise ValueError(
-            f"Task '{task}' sets isaac_teleop.target_frame_prim_path"
-            f" ({env_cfg.isaac_teleop.target_frame_prim_path!r}). Add --ovxr so the standalone XR session"
-            " can read the target frame, or remove the target-frame setting to replay in world coordinates."
-        )
+    validate_target_frame(env_cfg.isaac_teleop, using_ovxr=args_cli.ovxr, task=task)
     if env_cfg.isaac_teleop is not None and env_cfg.isaac_teleop.prepare_environment is not None:
         env_cfg.isaac_teleop.prepare_environment(env_cfg)
     return env_cfg, success_term, selected_cameras

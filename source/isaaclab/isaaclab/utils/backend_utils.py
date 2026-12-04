@@ -10,6 +10,7 @@ import logging
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from ..physics import PhysicsCfg
     from ..renderers.renderer_cfg import RendererCfg
     from ..sim import SimulationContext
 
@@ -28,6 +29,13 @@ def reject_removed_backend(name: str) -> None:
     }
     if name in replacements:
         raise ValueError(f"Backend '{name}' was removed with Kit support. Use {replacements[name]}.")
+
+
+def get_default_physics_cfg() -> PhysicsCfg:
+    """Return the shared default standalone physics configuration."""
+    from isaaclab_newton.physics import NewtonCfg
+
+    return NewtonCfg()
 
 
 def get_default_renderer_cfg() -> RendererCfg:

@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import torch
 import warp as wp
-from isaaclab_newton.physics import NewtonCfg
 
 from .. import cloner
 from .. import sim as sim_utils
@@ -28,6 +27,7 @@ from ..renderers.render_context import RenderContext
 from ..renderers.renderer_cfg import RendererCfg
 from ..scene_data import REQUIRES_STAGE_AND_MODEL, SceneDataProvider
 from ..utils import instantiate
+from ..utils.backend_utils import get_default_physics_cfg
 from ..utils.device import reserve_cuda_graph_memory
 from ..utils.images import resolve_display_channels, sensor_key_for_gt_type
 from ..utils.string import clear_resolve_matching_names_cache, string_to_callable
@@ -117,7 +117,7 @@ class SimulationContext:
         """Clone-context instances registered by type before plan dispatch; not native resource owners."""
 
         if self.cfg.physics is None:
-            self.cfg.physics = NewtonCfg()
+            self.cfg.physics = get_default_physics_cfg()
         elif not isinstance(self.cfg.physics, PhysicsCfg):
             raise TypeError(
                 f"SimulationCfg.physics must be a concrete PhysicsCfg, got {type(self.cfg.physics).__name__}."
@@ -200,7 +200,7 @@ class SimulationContext:
         self._viz_dt = self.cfg.dt * self.cfg.render_interval
 
         # Cache commonly-used settings (these don't change during runtime)
-        self._has_gui = bool(self.get_setting("/isaaclab/has_gui"))
+        self._has_gui = any(cfg.backend and not cfg.headless for cfg in self.cfg.visualizer_cfgs)
         self._has_offscreen_render = bool(self.get_setting("/isaaclab/render/offscreen"))
         # Note: has_rtx_sensors is NOT cached because it changes when Camera sensors are created.
         # It is a global setting flipped to True by RTX Camera creation (see Camera._initialize_impl)
@@ -309,7 +309,7 @@ class SimulationContext:
 
     @property
     def has_gui(self) -> bool:
-        """Returns whether GUI is enabled (cached at init)."""
+        """Return whether a non-headless standalone visualizer is configured (cached at init)."""
         return self._has_gui
 
     @property

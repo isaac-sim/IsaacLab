@@ -68,7 +68,7 @@ from .. import (
     se3_spacemouse_teleop_cfg,
 )
 from ..action_policy import initial_hand_tracking_issue, prepare_teleop_action
-from ..device_selection import create_teleop_device, select_teleop_cfg
+from ..device_selection import create_teleop_device, select_teleop_cfg, validate_target_frame
 from ._ovxr_launch import (
     add_ovxr_presentation_args,
     cuda_index_list,
@@ -379,6 +379,8 @@ def create_environment_config(
         env_cfg.isaac_teleop = teleop_cfg
     elif args_cli.using_ovxr:
         raise ValueError("--ovxr requires a task configured with env_cfg.isaac_teleop")
+
+    validate_target_frame(teleop_cfg, using_ovxr=args_cli.using_ovxr, task=args_cli.task)
 
     from isaaclab.app import validate_launch
 

@@ -21,7 +21,6 @@ from typing import Any
 import torch
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_ov.renderers import OVRTXRendererCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 from isaaclab_visualizers.rerun import RerunBackendCfg
 from isaaclab_visualizers.viser import ViserBackendCfg
@@ -33,7 +32,7 @@ from ..scene.interactive_scene_cfg import InteractiveSceneCfg
 from ..sensors.camera.camera_cfg import CameraCfg
 from ..sim.simulation_cfg import SimulationCfg
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
-from ..utils.backend_utils import reject_removed_backend
+from ..utils.backend_utils import get_default_physics_cfg, get_default_renderer_cfg, reject_removed_backend
 from ..utils.device import set_cuda_device
 from ..utils.math import create_rotation_matrix_from_view, quat_from_matrix
 from ..utils.string import string_to_callable
@@ -224,7 +223,7 @@ def validate_launch(  # noqa: C901
     simulations = [node for node in configs if isinstance(node, SimulationCfg)]
     for node in simulations:
         if node.physics is None:
-            node.physics = physics if physics is not None else NewtonCfg()
+            node.physics = physics if physics is not None else get_default_physics_cfg()
         if launcher_args.get("device"):
             node.device = launcher_args["device"]
         node.visualizer_cfgs = migrate_visualizer_cfgs(node.visualizer_cfgs, node.default_visualizer_cfg)
@@ -312,7 +311,7 @@ def validate_launch(  # noqa: C901
     replacements = {id(node): physics for node in configs if isinstance(node, PhysicsCfg) and physics is not None}
     for node in configs:
         if isinstance(node, CameraCfg) and node.renderer_cfg is None:
-            node.renderer_cfg = OVRTXRendererCfg()
+            node.renderer_cfg = get_default_renderer_cfg()
         elif isinstance(node, VisualizerCfg) and max_visible is not None:
             node.max_visible_envs = max_visible
     return _walk_runtime_configs(cfg, replacements)

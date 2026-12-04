@@ -45,6 +45,25 @@ def test_web_visualizer_cfgs_do_not_open_browser_by_default():
     assert ViserBackendCfg().open_browser is False
 
 
+@pytest.mark.parametrize("headless", [False, True])
+def test_automatic_lighting_follows_standalone_presentation(headless):
+    """A visible standalone viewer gets a dome light; headless capture does not."""
+    from isaaclab.sim.simulation_context import build_simulation_context
+
+    cfg = SimulationCfg(
+        device="cpu",
+        visualizer_cfgs=[
+            VisualizerCfg(
+                backend=VisualizerBackendCfg(class_type=_FakeVisualizer, visualizer_type="newton"),
+                headless=headless,
+            )
+        ],
+    )
+    with build_simulation_context(sim_cfg=cfg, auto_add_lighting=True) as sim:
+        assert sim.has_gui is not headless
+        assert sim.stage.GetPrimAtPath("/World/defaultDomeLight").IsValid() is not headless
+
+
 class _FakePhysicsManager:
     def __init__(self):
         self.forward_calls = 0

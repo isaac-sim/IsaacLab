@@ -97,6 +97,16 @@ def select_teleop_cfg(
     return cfg
 
 
+def validate_target_frame(cfg: IsaacTeleopCfg | DeviceCfg | None, *, using_ovxr: bool, task: str) -> None:
+    """Reject a target-relative input pipeline unless OVXR owns its scene transform."""
+    if isinstance(cfg, IsaacTeleopCfg) and cfg.target_frame_prim_path and not using_ovxr:
+        raise ValueError(
+            f"Task '{task}' sets isaac_teleop.target_frame_prim_path ({cfg.target_frame_prim_path!r})."
+            " Add --ovxr so the standalone XR session can read the target frame, or remove the"
+            " target-frame setting to use world coordinates."
+        )
+
+
 def create_teleop_device(
     cfg: IsaacTeleopCfg | DeviceCfg, callbacks: Mapping[str, Callable] | None = None, **capture_options
 ):
