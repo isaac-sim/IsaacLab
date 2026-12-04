@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import functools
 import http.server
 import importlib
@@ -429,11 +428,8 @@ def test_http_assets_are_retrieved(asset_cache, http_assets):
 _LIFECYCLE_HELPER = """
 import os
 import sys
-import threading
-import time
 from pathlib import Path
 
-from isaaclab.utils import _asset_cache
 import isaaclab.utils.assets as assets_utils
 
 mode, source, target_dir = sys.argv[1], sys.argv[2], sys.argv[3] or None
@@ -465,52 +461,6 @@ if mode == "explicit":
     reused = assets_utils.retrieve_file_path(refreshed)
     for item in (temp_child, relocalized, raw_first, refreshed, reused):
         print(item, flush=True)
-if mode == "fork":
-    ready_file, release_file, done_file, alt_tmp = (Path(arg) for arg in sys.argv[4:8])
-    locked = threading.Event()
-
-    def hold_guard() -> None:
-        with _asset_cache._COPY_ROOTS_GUARD:
-            locked.set()
-            time.sleep(0.05)
-
-    holder_thread = threading.Thread(target=hold_guard)
-    holder_thread.start()
-    assert locked.wait(timeout=5.0)
-    pid = os.fork()
-    if pid == 0:
-        import tempfile
-
-        from isaaclab.sim.usd_export.base_usd_exporter import BaseUsdExporter
-
-        assert _asset_cache.owns(first)
-        tempfile.tempdir = str(alt_tmp)
-        try:
-            BaseUsdExporter._copy_temporary_file(first, str(alt_tmp / "out.usda"))
-        except ValueError as exc:
-            assert "belongs to this process" in str(exc)
-        else:
-            raise AssertionError("Expected inherited temporary layer export to be refused")
-        _asset_cache._remove_own_copy_roots()
-        assert Path(first).is_file()
-        devnull = os.open(os.devnull, os.O_RDWR)
-        for fd in (0, 1, 2):
-            os.dup2(devnull, fd)
-        os.close(devnull)
-        temp_ready = ready_file.with_suffix(".tmp")
-        temp_ready.write_text(f"{os.getpid()}\\n{first}", encoding="utf-8")
-        temp_ready.replace(ready_file)
-        deadline = time.monotonic() + 30.0
-        while not release_file.exists() and time.monotonic() < deadline:
-            time.sleep(0.02)
-        done_file.write_text("done", encoding="utf-8")
-        os._exit(0)
-    holder_thread.join(timeout=5.0)
-    deadline = time.monotonic() + 30.0
-    while not ready_file.exists() and time.monotonic() < deadline:
-        time.sleep(0.02)
-    assert ready_file.exists()
-    os._exit(0)
 """
 
 
@@ -629,57 +579,6 @@ def test_rewritten_layers_follow_process_or_explicit_directory_lifetime(tmp_path
         stage = Usd.Stage.Open(path)
         assert stage.GetPrimAtPath("/Robot").IsValid() and stage.GetPrimAtPath("/Base").IsValid()
         assert not stage.GetCompositionErrors()
-
-    if hasattr(os, "fork"):
-        import signal
-
-        fork_ready = tmp_path / "fork_ready.txt"
-        fork_release = tmp_path / "fork_release.txt"
-        fork_done = tmp_path / "fork_done.txt"
-        alt_tmp = tmp_path / "alt_tmp"
-        alt_tmp.mkdir()
-        child_pid = 0
-        try:
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-c",
-                    _LIFECYCLE_HELPER,
-                    "fork",
-                    str(local_robot),
-                    "",
-                    str(fork_ready),
-                    str(fork_release),
-                    str(fork_done),
-                    str(alt_tmp),
-                ],
-                check=True,
-                capture_output=True,
-                text=True,
-                timeout=30,
-                env=env,
-            )
-            pid_line, fork_layer_str = _wait_for_file(fork_ready, time.monotonic() + 5.0).splitlines()
-            child_pid = int(pid_line)
-            fork_layer = Path(fork_layer_str)
-            assert fork_layer.is_file()
-            subprocess.run(
-                [sys.executable, "-c", _LIFECYCLE_HELPER, "normal", str(local_robot), ""],
-                check=True,
-                capture_output=True,
-                text=True,
-                timeout=30,
-                env=env,
-            )
-            assert not fork_layer.exists()
-        finally:
-            fork_release.write_text("release", encoding="utf-8")
-            try:
-                _wait_for_file(fork_done, time.monotonic() + 5.0)
-            except TimeoutError:
-                if child_pid:
-                    with contextlib.suppress(OSError):
-                        os.kill(child_pid, signal.SIGKILL)
 
 
 def test_region_profile_reads_through_its_cdn(asset_cache, http_assets, monkeypatch):

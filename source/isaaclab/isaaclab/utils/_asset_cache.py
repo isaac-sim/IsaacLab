@@ -17,11 +17,8 @@ import uuid
 
 from filelock import FileLock
 
-_COPY_ROOTS: dict[str, tuple[str, int | None]] = {}
-"""Download directory to this process's reserved root and held lifetime descriptor."""
-
-_INHERITED_ROOTS: set[str] = set()
-"""Materialized roots inherited across ``os.fork()``; classified as temporary but owned by an ancestor."""
+_COPY_ROOTS: dict[str, tuple[int, str, int | None]] = {}
+"""Download directory to owning PID, reserved root, and held lifetime descriptor."""
 
 _COPY_ROOTS_GUARD = threading.Lock()
 _COPY_ROOT_LOCK = re.compile(r"[0-9a-f]{32}\.lock")
@@ -66,9 +63,10 @@ def copy_root(download_dir: str, *, create: bool = False) -> str:
     """
     download_dir = os.path.abspath(download_dir)
     with _COPY_ROOTS_GUARD:
-        root, descriptor = _COPY_ROOTS.get(download_dir, ("", None))
-        if not root:
+        owner, root, descriptor = _COPY_ROOTS.get(download_dir, (0, "", None))
+        if owner != os.getpid():
             root = os.path.join(download_dir, _STAGING_DIR, uuid.uuid4().hex)
+            descriptor = None
         if create and descriptor is None:
             staging = _staging_dir(download_dir)
             # Creation and recovery share this lock: an unlocked new marker cannot be swept.
@@ -86,28 +84,25 @@ def copy_root(download_dir: str, *, create: bool = False) -> str:
                     with contextlib.suppress(OSError):
                         os.remove(root + ".lock")
                     raise
-        _COPY_ROOTS[download_dir] = (root, descriptor)
+        _COPY_ROOTS[download_dir] = (os.getpid(), root, descriptor)
         return root
 
 
 def owns(path: str) -> bool:
-    """Check whether ``path`` lies inside a process-owned or inherited temporary copy root.
+    """Check whether ``path`` lies inside one of this process's temporary copy roots.
 
     Args:
         path: Local filesystem path to classify.
 
     Returns:
-        ``True`` if ``path`` belongs to a temporary rewritten-USD directory created by this process
-        or inherited across ``os.fork()``, otherwise ``False``.
+        ``True`` if ``path`` belongs to a temporary rewritten-USD directory created by this process,
+        otherwise ``False``.
     """
     resolved = _normalize(path)
+    pid = os.getpid()
     with _COPY_ROOTS_GUARD:
-        roots = [root for root, descriptor in _COPY_ROOTS.values() if descriptor is not None]
-        roots.extend(_INHERITED_ROOTS)
-    return any(
-        resolved == (norm := _normalize(root)) or resolved.startswith(norm + os.sep)
-        for root in roots
-    )
+        roots = [root for owner, root, descriptor in _COPY_ROOTS.values() if owner == pid and descriptor is not None]
+    return any(resolved == (norm := _normalize(root)) or resolved.startswith(norm + os.sep) for root in roots)
 
 
 def _lock(path: str) -> int | None:
@@ -171,44 +166,15 @@ def _remove_copy_root(root: str, descriptor: int | None = None) -> None:
             os.remove(root + ".lock")
 
 
-def _before_fork() -> None:
-    """Serialize ``os.fork()`` with ``_COPY_ROOTS`` updates so child state is consistent."""
-    _COPY_ROOTS_GUARD.acquire()
-
-
-def _after_fork_in_parent() -> None:
-    """Release the guard acquired prior to ``os.fork()``."""
-    _COPY_ROOTS_GUARD.release()
-
-
-def _after_fork_in_child() -> None:
-    """Reset the child mutex, close inherited descriptors without unlocking, and retain classification."""
-    global _COPY_ROOTS_GUARD
-    for root, descriptor in _COPY_ROOTS.values():
-        if descriptor is not None:
-            _INHERITED_ROOTS.add(root)
-            with contextlib.suppress(OSError):
-                os.close(descriptor)
-    _COPY_ROOTS.clear()
-    _COPY_ROOTS_GUARD = threading.Lock()
-
-
-if hasattr(os, "register_at_fork"):
-    os.register_at_fork(
-        before=_before_fork,
-        after_in_parent=_after_fork_in_parent,
-        after_in_child=_after_fork_in_child,
-    )
-
-
 @atexit.register
 def _remove_own_copy_roots() -> None:
-    """Remove this process's materialized roots; forked children leave ancestor roots alone."""
+    """Remove this process's materialized roots."""
+    pid = os.getpid()
     with _COPY_ROOTS_GUARD:
         owned = [
             (download_dir, root, descriptor)
-            for download_dir, (root, descriptor) in list(_COPY_ROOTS.items())
-            if descriptor is not None
+            for download_dir, (owner, root, descriptor) in list(_COPY_ROOTS.items())
+            if owner == pid and descriptor is not None
         ]
         for download_dir, _, _ in owned:
             del _COPY_ROOTS[download_dir]
