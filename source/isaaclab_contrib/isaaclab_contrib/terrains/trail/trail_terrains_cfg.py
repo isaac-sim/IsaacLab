@@ -192,7 +192,7 @@ class TrailNoiseDeformationCfg:
 class TrailDecorationsCfg:
     """Trees, roots, and rocks placed beside the trail."""
 
-    asset_dir: str = f"{ISAACLAB_NUCLEUS_DIR}/Terrains/Trail"
+    asset_dir: str = f"{ISAACLAB_NUCLEUS_DIR}/contrib/trails"
     """Directory holding ``decorations.glb`` and ``decorations_detailed.glb``.
 
     Each file holds one mesh per decoration, named ``<category>/<name>``.
