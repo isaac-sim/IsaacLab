@@ -1204,10 +1204,10 @@ class OvxrRenderer(BaseRenderer):
     def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array) -> None:
         raise RuntimeError("OvxrRenderer produces no camera images; the OVXR session renders its Stage")
 
-    def render(self, render_data: str) -> None:
+    def render(self, render_data: str, dt: float = 0.0) -> None:
         raise RuntimeError("OvxrRenderer produces no camera images; the OVXR session renders its Stage")
 
-    def render_batch(self, render_data: Sequence[str]) -> None:
+    def render_batch(self, render_data: Sequence[str], dt: float = 0.0) -> None:
         """Reject a camera batch; an empty batch performs no work."""
         if render_data:
             raise RuntimeError("OvxrRenderer produces no camera images; the OVXR session renders its Stage")

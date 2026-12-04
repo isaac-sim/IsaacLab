@@ -435,7 +435,7 @@ class NewtonWarpRenderer(BaseRenderer):
             device=intrinsics.device,
         )
 
-    def render(self, render_data: str):
+    def render(self, render_data: str, dt: float = 0.0):
         """Render and write to output buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.render`."""
         data = get_camera_capture_data(self._camera_render_data, render_data)
         backend, provider = self.backend, self._scene_data_provider
