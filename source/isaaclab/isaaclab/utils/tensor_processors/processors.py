@@ -12,6 +12,7 @@ import torch
 import warp as wp
 
 from ..array import index_fill_
+from ..configclass import validate
 from .tensor_processor import TensorProcessor
 
 if TYPE_CHECKING:
@@ -41,11 +42,14 @@ def clip(data: torch.Tensor, bounds: tuple[float | None, float | None]) -> torch
     Args:
         data: The data to apply the clip to.
         bounds: A tuple containing the minimum and maximum values to clip data to.
-            If the value is None, that bound is not applied.
+            If the value is None, that bound is not applied. If both bounds are None,
+            return an unchanged copy of the data.
 
     Returns:
         Clipped data. Shape is the same as data.
     """
+    if bounds[0] is None and bounds[1] is None:
+        return data.clone()
     return data.clip(min=bounds[0], max=bounds[1])
 
 
@@ -140,11 +144,9 @@ class DigitalFilter(TensorProcessor):
             device: The device to run the processor on.
 
         Raises:
-            ValueError: If filter coefficients are None.
+            ValueError: If filter coefficients are None or B is empty.
         """
-        # check that filter coefficients are not None
-        if cfg.A is None or cfg.B is None:
-            raise ValueError("Digital filter coefficients A and B must not be None. Please provide valid coefficients.")
+        validate(cfg)
 
         # initialize parent class
         super().__init__(cfg, data_dim, device)
@@ -185,9 +187,11 @@ class DigitalFilter(TensorProcessor):
         self.x_n = torch.roll(self.x_n, shifts=1, dims=-1)
         self.x_n[..., 0] = data
 
-        # calculate current filter value: y[i] = Y*A - X*B
-        y_i = torch.matmul(self.x_n, self.B) - torch.matmul(self.y_n, self.A)
-        y_i.squeeze_(-1)
+        y_i = torch.matmul(self.x_n, self.B).squeeze_(-1)
+        # FIR filters (empty A) have no feedback or output history
+        if self.A.shape[0] == 0:
+            return y_i
+        y_i -= torch.matmul(self.y_n, self.A).squeeze_(-1)
 
         # move history window for output and add current filter value to history
         self.y_n = torch.roll(self.y_n, shifts=1, dims=-1)
