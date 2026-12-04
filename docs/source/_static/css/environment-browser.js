@@ -70,7 +70,7 @@
             ["Isaac-Velocity-Rough-Cassie", "rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/cassie_rough.jpg", false, {}, {}, "", null, ["||", "newton_kamino||", "newton_mjwarp||", "newton_steel||", "ovphysx||"]],
             ["Isaac-Velocity-Rough-G1", "rsl_rl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/g1_rough.jpg", false, {}, {}, "", null, ["||", "newton_kamino||", "newton_mjwarp||", "newton_steel||", "ovphysx||"]],
             ["Isaac-Velocity-Rough-G1-29DoF", "rsl_rl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/g1_rough.jpg", false, {}, {}, "", null, ["||", "newton_kamino||", "newton_mjwarp||", "newton_steel||", "ovphysx||"]],
-            ["Isaac-Velocity-Rough-G1-Depth-Student", "rsl_rl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "newton_optix,newton_warp,ovrtx", "", "environments/previews/locomotion/g1_rough.jpg", false, {}, {}, "", null, ["||", "|newton_optix|", "|newton_warp|", "|ovrtx|", "newton_kamino||", "newton_kamino|newton_optix|", "newton_kamino|newton_warp|", "newton_kamino|ovrtx|", "newton_mjwarp||", "newton_mjwarp|newton_optix|", "newton_mjwarp|newton_warp|", "newton_mjwarp|ovrtx|", "newton_steel||", "newton_steel|newton_optix|", "newton_steel|newton_warp|", "newton_steel|ovrtx|", "ovphysx||", "ovphysx|newton_optix|", "ovphysx|newton_warp|", "ovphysx|ovrtx|"]],
+            ["Isaac-Velocity-Rough-G1-Depth-Student", "rsl_rl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "newton_optix,newton_warp,ovrtx", "", "environments/previews/locomotion/g1_rough.jpg", false, {}, {}, "", null, ["||", "|newton_optix|", "|newton_warp|", "|ovrtx|", "newton_kamino||", "newton_kamino|newton_optix|", "newton_kamino|newton_warp|", "newton_kamino|ovrtx|", "newton_mjwarp||", "newton_mjwarp|newton_optix|", "newton_mjwarp|newton_warp|", "newton_mjwarp|ovrtx|", "newton_steel||", "newton_steel|newton_optix|", "newton_steel|newton_warp|", "newton_steel|ovrtx|", "ovphysx||", "ovphysx|newton_optix|", "ovphysx|newton_warp|", "ovphysx|ovrtx|"], ["rsl_rl"]],
             ["Isaac-Velocity-Rough-H1", "rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/h1_rough.jpg", false, {}, {}, "", null, ["||", "newton_kamino||", "newton_mjwarp||", "newton_steel||", "ovphysx||"]],
             ["Isaac-Velocity-Rough-H2", "rsl_rl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "", false, {}, {}, "", null, ["||", "newton_kamino||", "newton_mjwarp||", "newton_steel||", "ovphysx||"]],
             ["Isaac-Velocity-Rough-UnitreeGo2", "rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/go2_rough.jpg", false, {}, {}, "", null, ["||", "newton_kamino||", "newton_mjwarp||", "newton_steel||", "ovphysx||"]],
@@ -188,6 +188,7 @@
         requiredExtras = "",
         warpPresets = null,
         launchableRuns = null,
+        trainingCheckpointLibraries = [],
     ]) => ({
         task,
         scope: task.startsWith("IsaacContrib-") ? "contrib" : "core",
@@ -202,6 +203,7 @@
         requiredExtras: splitValues(requiredExtras),
         warpPresets,
         launchableRuns: launchableRuns && new Set(launchableRuns),
+        trainingCheckpointLibraries,
     }));
 
     const builder = document.querySelector("[data-environment-browser]");
@@ -296,7 +298,6 @@
     // accessible labels.
     const capabilitySymbolSets = [
         ["physics", [
-            ["isaacsim_physx", "physx", "Isaac Sim PhysX"],
             ["newton_kamino", "kamino", "Newton Kamino"],
             ["newton_mjwarp", "mjwarp", "Newton MJWarp"],
             ["newton_mjwarp_vbd_proxy", "mjwarp vbd", "Newton MJWarp VBD proxy"],
@@ -304,7 +305,6 @@
             ["ovphysx", "ovphysx", "OV PhysX"],
         ]],
         ["renderer", [
-            ["isaacsim_rtx", "rtx", "Isaac Sim RTX"],
             ["newton_optix", "optix", "Newton OptiX"],
             ["newton_warp", "warp", "Newton Warp"],
             ["ovrtx", "ovrtx", "OV RTX"],
@@ -440,8 +440,8 @@
         // "" leaves the selector to the task's config; it is listed last so named options are preferred.
         const withDefault = (values) => (values.length ? [...values, ""] : []);
         const physics = state.scope === "warp" ? ["newton_mjwarp"] : withDefault(task.physics);
-        populateSelect(fields.physics, physics, [fields.physics.value, "newton_mjwarp", "isaacsim_physx", "ovphysx", "newton_kamino"]);
-        const preferredRenderer = fields.physics.value.startsWith("newton") ? "newton_warp" : "isaacsim_rtx";
+        populateSelect(fields.physics, physics, [fields.physics.value, "newton_mjwarp", "ovphysx", "newton_kamino"]);
+        const preferredRenderer = fields.physics.value.startsWith("newton") ? "newton_warp" : "ovrtx";
         populateSelect(fields.renderer, withDefault(task.renderer), [fields.renderer.value, preferredRenderer, "ovrtx"]);
         const presets = state.scope === "warp" ? (task.warpPresets ?? task.presets) : task.presets;
         populateSelect(fields.presets, withDefault(presets), [fields.presets.value, "joint", "ik", "rgb", "cube", "single_camera"]);
@@ -518,6 +518,8 @@
         commandOutput.closest(".environment-command-output").classList.toggle("is-disabled", incompatible);
         builder.querySelector("[data-backend-warning]").hidden = !incompatible;
         optixNote.hidden = fields.renderer.value !== "newton_optix";
+        builder.querySelector("[data-training-checkpoint-note]").hidden = state.mode !== "train"
+            || !selectedTask().trainingCheckpointLibraries.includes(fields.rl.value);
         copyButton.disabled = incompatible;
         copyStatus.textContent = "";
     };
@@ -537,9 +539,6 @@
         }
         if (fields.renderer.value === "newton_optix") {
             extras.push("optix");
-        }
-        if (fields.physics.value === "isaacsim_physx" || fields.renderer.value === "isaacsim_rtx") {
-            extras.push("isaacsim");
         }
         if (rlLibraryExtras[fields.rl.value]) {
             extras.push(rlLibraryExtras[fields.rl.value]);
@@ -567,7 +566,9 @@
                 parts.push(`${selector}=${fields[selector].value}`);
             }
         }
-        if (supportsRl && fields.checkpoint.checked) {
+        if (state.mode === "train" && task.trainingCheckpointLibraries.includes(fields.rl.value)) {
+            parts.push("--checkpoint", "/path/to/teacher/model.pt");
+        } else if (supportsRl && fields.checkpoint.checked) {
             parts.push("--checkpoint", "pretrained");
         }
         return parts.join(" ");

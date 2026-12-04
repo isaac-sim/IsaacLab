@@ -6,13 +6,9 @@
 from __future__ import annotations
 
 import os
-from threading import Lock
-from unittest.mock import patch
 
 from .asset_converter_base import AssetConverterBase
 from .mjcf_converter_cfg import MjcfConverterCfg
-
-_IMPORT_LOCK = Lock()
 
 
 class MjcfConverter(AssetConverterBase):
@@ -65,10 +61,7 @@ class MjcfConverter(AssetConverterBase):
         Args:
             cfg: The configuration instance for MJCF to USD conversion.
         """
-        # Inside Kit the importer ships as an extension and must be enabled before it can be
-        # imported; kitlessly the same module resolves from the standalone importer wheel.
-        import mujoco  # noqa: PLC0415
-
+        # Load the isolated importer wheel without starting a Kit application.
         from isaacsim.asset.importer.mjcf import MJCFImporter, MJCFImporterConfig  # noqa: PLC0415
 
         import_config = MJCFImporterConfig(
@@ -91,10 +84,7 @@ class MjcfConverter(AssetConverterBase):
             debug_mode=cfg.debug_mode,
         )
 
-        # The released converter still reads the per-geom weight removed in MuJoCo 4.1.
-        # Equal weights match 4.1 mixing; remove this patch once converter #161 is released.
-        with _IMPORT_LOCK, patch.object(mujoco.MjsGeom, "solmix", getattr(mujoco.MjsGeom, "solmix", 1.0), create=True):
-            generated_usd_path = MJCFImporter(import_config).import_mjcf()
+        generated_usd_path = MJCFImporter(import_config).import_mjcf()
         if generated_usd_path:
             generated_usd_path = os.path.normpath(generated_usd_path)
             self._usd_file_name = os.path.relpath(generated_usd_path, self.usd_dir)
