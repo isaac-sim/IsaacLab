@@ -326,11 +326,14 @@ def test_intrinsic_matrix(setup_sim_camera):
     torch.testing.assert_close(camera.data.intrinsic_matrices.torch, wider)
     assert [attr.Get() for attr in camera._sensor_prims[0].GetPrim().GetAttributes()] == authored
 
-    fabric = camera._render_data.intrinsic_stage
-    row_attribute = camera._render_data.intrinsic_row_attribute
+    render_data = camera._renderer._camera_render_data[camera._render_data]
+    fabric = render_data.intrinsic_stage
+    row_attribute = render_data.intrinsic_row_attribute
     sim.stop()
     assert not fabric.GetPrimAtPath(camera_cfg.prim_path).GetAttribute(row_attribute).IsValid()
     sim.reset()
+    # Reinitialization must not grow Fabric's attribute-name/bucket registry (#9066).
+    assert camera._renderer._camera_render_data[camera._render_data].intrinsic_row_attribute == row_attribute
     torch.testing.assert_close(camera.data.intrinsic_matrices.torch, original)
     torch.testing.assert_close(width(), before)
 
@@ -732,6 +735,29 @@ def test_camera_data_types_ordering(setup_camera_device, device):
     del camera_both
 
 
+def test_camera_captures_with_legacy_renderer_handle(setup_sim_camera):
+    """An object-returning custom renderer can still publish a frame and release the capture."""
+    from isaaclab_isaacsim.renderers.isaac_rtx_renderer import IsaacRtxRenderer
+
+    class LegacyRenderer(IsaacRtxRenderer):
+        def create_render_data(self, spec):
+            path = super().create_render_data(spec)
+            return self._camera_render_data[path]
+
+    sim, cfg, dt = setup_sim_camera
+    cfg.renderer_cfg.class_type = LegacyRenderer
+    camera = Camera(cfg)
+    with pytest.warns(FutureWarning) as warnings:
+        sim.reset()
+        sim.step()
+        camera.update(dt)
+        depth = camera.data.output["distance_to_image_plane"].torch
+        assert torch.isfinite(depth).any()
+        camera._invalidate_initialize_callback(None)
+    assert any("LegacyRenderer.create_render_data() returned a legacy handle" in str(w.message) for w in warnings)
+    assert not camera._renderer._camera_render_data
+
+
 def test_camera_raises_on_unsupported_data_types(setup_sim_camera):
     """Test Camera rejects data types its runtime renderer cannot produce."""
     from isaaclab.renderers.base_renderer import BaseRenderer
@@ -751,8 +777,8 @@ def test_camera_raises_on_unsupported_data_types(setup_sim_camera):
         def prepare_stage(self, stage, num_envs):
             pass
 
-        def create_render_data(self, sensor):
-            return object()
+        def create_render_data(self, spec):
+            return "/Render/Camera"
 
         def set_outputs(self, render_data, output_data):
             pass

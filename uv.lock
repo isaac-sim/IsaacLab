@@ -19,7 +19,7 @@ prerelease-mode = "allow"
 overrides = [
     { name = "fsspec", specifier = ">=2026.6.0" },
     { name = "mujoco", specifier = "~=4.1.0" },
-    { name = "mujoco-usd-converter", specifier = "==0.7.0" },
+    { name = "mujoco-usd-converter", specifier = "==0.11.0" },
     { name = "mujoco-warp", specifier = "~=4.1.0" },
     { name = "newton", extras = ["sim"], marker = "extra != 'optix'", git = "https://github.com/newton-physics/newton.git?rev=838ddf544927333559af894dfba0edb1a9efba04" },
     { name = "newton", extras = ["sim", "optix"], marker = "extra == 'optix'", git = "https://github.com/newton-physics/newton.git?rev=838ddf544927333559af894dfba0edb1a9efba04" },
@@ -1910,6 +1910,7 @@ dependencies = [
     { name = "urllib3" },
     { name = "usd-exchange" },
     { name = "warp-lang" },
+    { name = "warp-nn" },
 ]
 
 [package.optional-dependencies]
@@ -2214,6 +2215,7 @@ requires-dist = [
     { name = "viser", marker = "extra == 'viser'", specifier = ">=1.0.16" },
     { name = "wandb", marker = "extra == 'wandb'", specifier = ">=0.13.11" },
     { name = "warp-lang", specifier = "==1.20.0" },
+    { name = "warp-nn", specifier = ">=0.5.0" },
 ]
 provides-extras = ["tetrahedralization", "video", "optix", "newton-neural", "importers", "test", "dev", "sb3", "skrl", "skrl-jax", "rl-games", "wandb", "rsl-rl", "torchrl", "viser", "rerun", "isaacsim", "ov", "ovphysx", "ovrtx", "mimic", "teleop", "ovxr", "rlinf", "leapp", "fovi", "all"]
 
@@ -3491,18 +3493,18 @@ wheels = [
 
 [[package]]
 name = "mujoco-usd-converter"
-version = "0.7.0"
+version = "0.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "mujoco" },
+    { name = "mujoco-core" },
     { name = "newton-usd-schemas" },
     { name = "numpy-stl" },
     { name = "tinyobjloader" },
     { name = "usd-exchange" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e5/3a/5b2faec6e08c25d0d3192cd70dfc6f85fb58abde227517306af6c95d3d72/mujoco_usd_converter-0.7.0.tar.gz", hash = "sha256:35ee56e4c1c3e780060e4d2fa989817196c1d5e119ae432f364bcb7be20c73e9", size = 322882, upload-time = "2026-10-15T00:02:20.18Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5a/b0/ed81a6c61f369be920b839daf198e3fa9ab51078ffb885627ec453452b13/mujoco_usd_converter-0.11.0.tar.gz", hash = "sha256:7af2b05c46cb90582320fd7ea873078e91909ba7b133f8e9b4754231ac12ae1f", size = 326995, upload-time = "2026-12-03T22:28:44.554Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/63/06/ffcf02f454d0cb9cfda8963570840763b9172884e32dd55c39e77bb74c4d/mujoco_usd_converter-0.7.0-py3-none-any.whl", hash = "sha256:dc03bc77a59f79884499a970bf1d4d3c27108484a21e010e4b033cdf4bb56b2f", size = 55858, upload-time = "2026-10-15T00:02:18.783Z" },
+    { url = "https://files.pythonhosted.org/packages/d5/9d/faf5ee1dca4b4a6a39a1dccd97760a0a00e8de1388d7d53166463217c6f3/mujoco_usd_converter-0.11.0-py3-none-any.whl", hash = "sha256:1f5424f4a4257736c9f6d7ccbb35c186152087750b0173cbdabad481f0569323", size = 60025, upload-time = "2026-12-03T22:28:43.473Z" },
 ]
 
 [[package]]
@@ -6333,13 +6335,13 @@ wheels = [
 
 [[package]]
 name = "warp-nn"
-version = "0.4.1"
+version = "0.5.0"
 source = { registry = "https://pypi.nvidia.com/" }
 dependencies = [
     { name = "warp-lang" },
 ]
 wheels = [
-    { url = "https://pypi.nvidia.com/warp-nn/warp_nn-0.4.1-py3-none-any.whl", hash = "sha256:5a598043603f9a7c30ee5f02d832ac3c2065b9621d5c57f3a2dd8b64bb3be387" },
+    { url = "https://pypi.nvidia.com/warp-nn/warp_nn-0.5.0-py3-none-any.whl", hash = "sha256:d1910309d238f5ff6e9656c5b914355310c5ceb6f5a1431d3c2f2befad83f83b" },
 ]
 
 [[package]]
