@@ -1,0 +1,129 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+import numpy as np
+import pytest
+import trimesh
+
+from isaaclab.terrains import TerrainGenerator
+from isaaclab.utils import replace
+
+from isaaclab_contrib.terrains import (
+    Curriculum,
+    Sampler,
+    TrailDecorationsCfg,
+    TrailLoopsCfg,
+    TrailStairsCfg,
+    TrailTerrainCfg,
+    sweep,
+)
+from isaaclab_contrib.terrains.config import TRAIL_TERRAINS_CFG
+
+pytestmark = [pytest.mark.unit, pytest.mark.kitless]
+
+SIZE = (50.0, 40.0)
+GOAL = (255, 0, 255)
+
+
+@pytest.fixture
+def decorations(tmp_path) -> TrailDecorationsCfg:
+    """Decorations from a small library with one mesh per category."""
+    scene = trimesh.Scene()
+    for category in ("evergreen", "summer", "winter", "roots", "rocks"):
+        mesh = trimesh.creation.cone(radius=0.5, height=3.0)
+        mesh.visual.vertex_colors = (40, 120, 40, 255)
+        scene.add_geometry(mesh, geom_name=f"{category}/mesh")
+    scene.export(tmp_path / "decorations.glb")
+    return TrailDecorationsCfg(asset_dir=str(tmp_path))
+
+
+def _terrains(decorations: TrailDecorationsCfg) -> dict[str, TrailTerrainCfg]:
+    """The trail presets, plus the features they do not use."""
+    terrains = {
+        name: replace(cfg, decorations=replace(cfg.decorations, asset_dir=decorations.asset_dir))
+        for name, cfg in TRAIL_TERRAINS_CFG.sub_terrains.items()
+    }
+    terrains["loops"] = TrailTerrainCfg(
+        feature=TrailLoopsCfg(length=(4.0, 5.0), spacing=(2.0, 3.0), loop_width=Curriculum(1.0, 1.5)),
+        decorations=decorations,
+    )
+    terrains["stairs"] = TrailTerrainCfg(
+        feature=TrailStairsCfg(length=(2.0, 3.0), height=Curriculum(0.0, 0.5), step_width=0.3), decorations=decorations
+    )
+    return terrains
+
+
+def test_generation_is_reproducible_through_the_cache(decorations, tmp_path):
+    """A seeded generator rebuilds, or loads from its cache, the same terrains and semantic colors."""
+    cfg = replace(
+        TRAIL_TERRAINS_CFG,
+        sub_terrains=_terrains(decorations),
+        seed=3,
+        num_rows=2,
+        num_cols=len(_terrains(decorations)),
+        curriculum=True,
+        use_cache=True,
+        cache_dir=str(tmp_path / "cache"),
+    )
+    generated = TerrainGenerator(cfg)
+    for other in (TerrainGenerator(cfg), TerrainGenerator(replace(cfg, use_cache=False))):
+        np.testing.assert_allclose(other.terrain_mesh.vertices, generated.terrain_mesh.vertices, atol=1e-5)
+        np.testing.assert_array_equal(
+            other.terrain_mesh.visual.vertex_colors, generated.terrain_mesh.visual.vertex_colors
+        )
+        np.testing.assert_allclose(other.terrain_origins, generated.terrain_origins, atol=1e-5)
+    reseeded = TerrainGenerator(replace(cfg, seed=4, use_cache=False))
+    assert not np.allclose(reseeded.terrain_origins, generated.terrain_origins)
+
+
+@pytest.mark.parametrize("downhill", [True, False])
+@pytest.mark.parametrize("difficulty", [0.0, 1.0])
+def test_trail_leads_from_spawn_to_goal(decorations, difficulty, downhill):
+    """Each terrain spawns on the ground of the start platform and leads along +x to the goal platform."""
+    for name, cfg in _terrains(decorations).items():
+        cfg = replace(cfg, size=SIZE, seed=0, downhill=downhill)
+        (mesh,), origin = cfg.function(difficulty, cfg)
+
+        assert np.all(mesh.bounds[0, :2] >= -1e-6) and np.all(mesh.bounds[1, :2] <= np.array(SIZE) + 1e-6), name
+        ground = mesh.ray.intersects_location([origin + [0.0, 0.0, 50.0]], [[0.0, 0.0, -1.0]])[0][:, 2]
+        assert np.min(np.abs(ground - origin[2])) < 0.1, name
+        goal = mesh.vertices[np.all(mesh.visual.vertex_colors[:, :3] == GOAL, axis=1)]
+        trail_length = SIZE[0] - 2.0 * (cfg.platform_length + cfg.border_width)
+        assert len(goal) > 0 and np.all(goal[:, 0] > origin[0] + trail_length), name
+
+
+def test_decorations_keep_clear_of_the_trail(decorations):
+    """Decorations rest beside the trail, outside its walls, without overhanging it near the ground."""
+    cfg = TrailTerrainCfg(size=SIZE, seed=0, width=1.0, downhill=False, roll={}, deformations={})
+    (bare,), _ = cfg.function(0.5, replace(cfg, decorations=None))
+    (decorated,), _ = cfg.function(0.5, replace(cfg, decorations=decorations))
+
+    np.testing.assert_allclose(decorated.vertices[: len(bare.vertices)], bare.vertices)
+    added = decorated.vertices[len(bare.vertices) :]
+    assert len(added) > 0
+    near_ground = added[added[:, 2] < decorations.overhang_clearance - 0.5]
+    lateral = np.abs(near_ground[:, 1] - 0.5 * SIZE[1])
+    min_clearance = 0.5 * cfg.width + max(cfg.walls.width) + decorations.clearance[0]
+    assert np.all(lateral > min_clearance - 1e-3)
+
+
+@pytest.mark.parametrize("winding", [1, -1])
+def test_sweep_closes_the_profile(winding):
+    """Sweeping a polygon of either winding along a straight path yields an outward-facing closed prism."""
+    profile = np.array([[0.0, 0.0], [0.0, -0.1], [0.3, -0.1], [0.3, -0.2], [0.6, -0.2], [0.6, 0.0]])[::winding]
+    path = np.stack([np.linspace(0.0, 2.0, 5), np.zeros(5), np.zeros(5)], axis=1)
+    mesh = sweep(profile, path)
+    assert mesh.is_watertight and mesh.is_winding_consistent
+    assert mesh.volume == pytest.approx(0.09 * 2.0)
+
+
+def test_sampler_draws_values_at_the_difficulty():
+    """Constants pass through, ranges are sampled within their bounds, and curricula interpolate with difficulty."""
+    sample = Sampler(np.random.default_rng(0), difficulty=0.25)
+    assert sample(0.3) == 0.3
+    assert sample(Curriculum(1.0, 3.0)) == pytest.approx(1.5)
+    assert 1.5 <= sample(Curriculum((1.0, 2.0), (3.0, 4.0))) <= 2.5
+    assert np.all(((values := sample((-0.5, -1.0), 100)) >= -1.0) & (values <= -0.5))
+    assert set(sample((2, 3), 100)) == {2, 3}

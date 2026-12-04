@@ -92,6 +92,7 @@ The following modules are available in the ``isaaclab_contrib`` extension:
    mdp
    rl
    sensors
+   terrains
 
 isaaclab_fovi extension
 -----------------------
