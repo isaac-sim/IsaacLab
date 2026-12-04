@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import MISSING, asdict, field
 from functools import wraps
@@ -637,6 +638,21 @@ def test_config_update_nested_dict():
     assert isinstance(cfg.list_1[1].viewer, ViewerCfg)
 
 
+def test_configclass_wraps_dotted_callable_reference():
+    """Dotted callable references should be wrapped lazily and remain callable."""
+
+    @configclass
+    class NestedCallableCfg:
+        updater: str = "collections:Counter.update"
+
+    cfg = NestedCallableCfg()
+    assert isinstance(cfg.updater, ResolvableString)
+
+    counter = Counter()
+    cfg.updater(counter, {"value": 2})
+    assert counter["value"] == 2
+
+
 def test_wrap_resolvable_strings_handles_cyclic_containers():
     """Cyclic container graphs in config values should not recurse forever."""
 
@@ -658,7 +674,7 @@ def test_wrap_resolvable_strings_handles_cyclic_containers():
 
 
 def test_frozen_dataclass_fields_are_accepted():
-    """Frozen dataclasses with nothing to wrap are accepted, and plain ones still get callable strings wrapped."""
+    """Frozen dataclasses are accepted and rebuilt when a callable string is wrapped; plain ones are updated."""
     from dataclasses import dataclass as plain_dataclass
 
     @plain_dataclass(frozen=True)
@@ -669,18 +685,28 @@ def test_frozen_dataclass_fields_are_accepted():
     class Target:
         func: str = "math:sqrt"
 
+    @plain_dataclass(frozen=True)
+    class FrozenOptions:
+        callback: str = "collections:Counter.update"
+
     @configclass
     class HoldsDataclassesCfg:
         value: Any = None
         values: list[Any] = field(default_factory=list)
         named: dict[str, Any] = field(default_factory=dict)
 
-    cfg = HoldsDataclassesCfg(value=Point(1.0), values=[Point(2.0)], named={"a": Point(3.0), "b": Target()})
+    options = FrozenOptions()
+    cfg = HoldsDataclassesCfg(
+        value=Point(1.0), values=[Point(2.0), options], named={"a": Point(3.0), "b": Target(), "c": options}
+    )
 
     assert cfg.value == Point(1.0)
-    assert cfg.values == [Point(2.0)]
+    assert cfg.values[0] == Point(2.0)
     assert cfg.named["a"] == Point(3.0)
     assert isinstance(cfg.named["b"].func, ResolvableString)
+    assert isinstance(cfg.values[1].callback, ResolvableString)
+    assert isinstance(cfg.named["c"].callback, ResolvableString)
+    assert type(options.callback) is str
 
 
 def test_dir_resolution_uses_declaring_class_for_inherited_field():

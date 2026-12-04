@@ -20,8 +20,9 @@ from .string import ResolvableString
 
 _ConfigT = TypeVar("_ConfigT")
 
-_CALLABLE_STR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_\\.]*:[A-Za-z_][A-Za-z0-9_]*$")
-_CALLABLE_STR_WITH_DIR_RE = re.compile(r"^\{DIR\}(?:\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*$")
+_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+_CALLABLE_STR_RE = re.compile(rf"^(?:\{{DIR\}}|{_NAME})(?:\.{_NAME})*:{_NAME}(?:\.{_NAME})*$")
+"""Matches ``module.path:Callable`` or ``{DIR}.module:Callable``; the callable part may be dotted."""
 
 _CONFIGCLASS_METHODS = ["to_dict", "from_dict", "replace", "copy", "validate"]
 """List of class methods added at runtime to dataclass."""
@@ -205,7 +206,7 @@ def _field_module_dir(obj: Any, key: str | None = None) -> str | None:
 
 def _wrap_resolvable_strings(value: Any, module_dir: str | None = None, _seen: set[int] | None = None) -> Any:
     """Recursively wrap callable-like strings with :class:`ResolvableString`."""
-    if isinstance(value, str) and (_CALLABLE_STR_RE.match(value) or _CALLABLE_STR_WITH_DIR_RE.match(value)):
+    if isinstance(value, str) and _CALLABLE_STR_RE.match(value):
         if "{DIR}" in value:
             if module_dir is None:
                 raise ValueError(f"Cannot resolve '{{DIR}}' in '{value}' because no module context is available.")
@@ -234,12 +235,16 @@ def _wrap_resolvable_strings(value: Any, module_dir: str | None = None, _seen: s
             return value
         return wrapped
     if is_dataclass_instance:
+        changes = {}
         for key, item in value.__dict__.items():
-            nested_module_dir = _field_module_dir(value, key)
-            wrapped = _wrap_resolvable_strings(item, module_dir=nested_module_dir, _seen=_seen)
-            # assign only what changed, so frozen dataclasses with nothing to wrap are accepted
+            wrapped = _wrap_resolvable_strings(item, module_dir=_field_module_dir(value, key), _seen=_seen)
             if wrapped is not item:
-                setattr(value, key, wrapped)
+                changes[key] = wrapped
+        # frozen dataclasses are rebuilt and returned, so the caller keeps the replacement
+        if changes and value.__dataclass_params__.frozen:
+            return dataclasses.replace(value, **changes)
+        for key, wrapped in changes.items():
+            setattr(value, key, wrapped)
     return value
 
 
