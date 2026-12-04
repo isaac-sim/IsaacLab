@@ -1684,6 +1684,8 @@ def test_native_actuator_submits_real_effort(scene: _ArticulationScene) -> None:
 def test_native_actuator_reset_and_gain_event_are_environment_selective(scene: _ArticulationScene) -> None:
     """Reset and randomize only the selected OVPhysX native-controller environment."""
     # Newton is only needed by the native actuator path.
+    from newton.actuators import CommandInterfaceDelay  # noqa: PLC0415
+
     from isaaclab.actuators.newton import read_group_parameter  # noqa: PLC0415
 
     class Env:
@@ -1703,15 +1705,15 @@ def test_native_actuator_reset_and_gain_event_are_environment_selective(scene: _
     scene.step(articulation, count=3)
 
     adapter = articulation.newton_actuator_adapter
-    stateful_pairs = [
-        state
-        for actuator, state in zip(adapter.actuators, adapter._states_a)
-        if state is not None and getattr(state, "delay_state", None) is not None
+    delay_states = [
+        state.command_interface_state
+        for state in adapter._states_a
+        if state is not None and isinstance(state.command_interface_state, CommandInterfaceDelay.State)
     ]
-    assert len(stateful_pairs) == 1
+    assert len(delay_states) == 1
     articulation.reset(env_ids=torch.tensor([0], device=device, dtype=torch.long))
     # The delay state is flattened environment-major over the group's joints.
-    assert stateful_pairs[0].delay_state.num_pushes.numpy().tolist() == [0] * num_joints + [1] * num_joints
+    assert delay_states[0].num_pushes.numpy().tolist() == [0] * num_joints + [1] * num_joints
 
     env = Env(articulation)
     asset_cfg = SceneEntityCfg("robot")

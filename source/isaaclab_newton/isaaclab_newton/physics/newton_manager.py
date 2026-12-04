@@ -345,22 +345,6 @@ class NewtonManager(PhysicsManager):
         """Return faulted worlds; see :meth:`NewtonBackend.get_non_finite_worlds`."""
         return self.backend.get_non_finite_worlds()
 
-    def request_extended_state_attribute(self, attr: str) -> None:
-        """Request an extended state attribute (e.g. ``"body_qdd"``) from the builder before finalization.
-
-        Args:
-            attr: State attribute name (must be in ``State.EXTENDED_ATTRIBUTES``).
-        """
-        self.builder.request_state_attributes(attr)
-
-    def request_extended_contact_attribute(self, attr: str) -> None:
-        """Request an extended contact attribute (e.g. ``"force"``) from the builder before finalization.
-
-        Args:
-            attr: Contact attribute name.
-        """
-        self.builder.request_contact_attributes(attr)
-
     def add_model_change(self, change: ModelFlags) -> None:
         """Register a model change to notify the solver at the next step.
 
