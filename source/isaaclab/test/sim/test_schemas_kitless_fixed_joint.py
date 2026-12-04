@@ -7,7 +7,7 @@
 
 These tests run on an in-memory USD stage and intentionally do NOT launch Isaac Sim /
 Kit. :func:`create_world_fixed_joint` is the single fixed-root-link authoring path for
-every backend, so passing here also covers standalone backends (e.g. Newton) where
+every backend, so passing here also covers kitless backends (e.g. Newton) where
 ``omni.physx`` is unavailable.
 """
 
@@ -20,7 +20,7 @@ from pxr import Gf, Usd, UsdGeom, UsdPhysics
 from isaaclab.sim.schemas.schemas import create_world_fixed_joint
 from isaaclab.sim.utils.queries import find_global_fixed_joint_prim
 
-pytestmark = pytest.mark.unit
+pytestmark = pytest.mark.kitless
 
 
 def _make_root_prim(stage: Usd.Stage, path: str, translation: tuple[float, float, float]) -> Usd.Prim:

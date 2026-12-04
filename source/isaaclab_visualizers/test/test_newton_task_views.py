@@ -18,6 +18,8 @@ from pyglet.math import Vec3
 
 from isaaclab.visualizers import PerspectiveCameraCfg
 
+pytestmark = pytest.mark.kitless
+
 
 class _Camera:
     """The viewer camera: a position, a look-at target, angles, and a field of view."""

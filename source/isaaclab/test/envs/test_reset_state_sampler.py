@@ -20,7 +20,7 @@ from isaaclab.envs.reset import (
 )
 from isaaclab.test.utils import DeviceScope, test_devices
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.kitless]
 
 
 class _PriorityScore:

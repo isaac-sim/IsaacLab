@@ -10,7 +10,7 @@ import tomllib
 from pathlib import Path
 
 from packaging.requirements import Requirement
-from rendering_cases import ALL_RENDERING_CASES
+from rendering_cases import KITLESS_RENDERING_CASES
 
 _SUITE = Path(__file__).parent
 _SOURCE = _SUITE.parents[2]
@@ -42,22 +42,22 @@ def test_rendering_is_downstream_and_task_independent() -> None:
 
 def test_case_and_golden_inventory() -> None:
     """Each case is unique; both OVRTX readers share one complete reference inventory."""
-    case_ids = [f"{stage}-{case.id}" for stage, case in ALL_RENDERING_CASES]
-    assert len(case_ids) == len(set(case_ids))
+    kitless_ids = [f"{stage}-{case.id}" for stage, case in KITLESS_RENDERING_CASES]
+    assert len(kitless_ids) == len(set(kitless_ids))
     expected = {
-        Path(case.scene) / case.golden_filename(aov) for _, case in ALL_RENDERING_CASES for aov in case.golden_aovs
+        Path(case.scene) / case.golden_filename(aov) for _, case in KITLESS_RENDERING_CASES for aov in case.golden_aovs
     }
     root = _SUITE / "golden_images/renderers"
     assert {path.relative_to(root) for path in root.rglob("*.png")} == expected
     subsets = tomllib.loads((_SOURCE.parent / ".github/test-subsets/postmerge-rendering.toml").read_text())
     suite = _SUITE.relative_to(_SOURCE.parent)
     nodes = {
-        f"{suite}/test_rendering_{case.physics}_{case.renderer}.py::test_rendering[{stage}-{case.id}]"
-        for stage, case in ALL_RENDERING_CASES
+        f"{suite}/test_rendering_kitless_{case.physics}_{case.renderer}.py::test_rendering[{stage}-{case.id}]"
+        for stage, case in KITLESS_RENDERING_CASES
     }
     nodes |= {
-        f"{suite}/test_rendering_newton_newton_warp.py::test_rendering_optix[{stage}-{case.id}]"
-        for stage, case in ALL_RENDERING_CASES
+        f"{suite}/test_rendering_kitless_newton_newton_warp.py::test_rendering_optix[{stage}-{case.id}]"
+        for stage, case in KITLESS_RENDERING_CASES
         if (case.physics, case.renderer, case.scene) == ("newton", "newton_warp", "rendering_scene")
     }
     for subset in subsets.values():

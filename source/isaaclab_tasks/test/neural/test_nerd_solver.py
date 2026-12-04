@@ -48,7 +48,7 @@ from nerd_test_utils import (  # isort: skip
     unseen_changes,
 )
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.kitless]
 
 TASK = ANYMAL_C_FLAT
 

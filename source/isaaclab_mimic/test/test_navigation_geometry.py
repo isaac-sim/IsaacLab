@@ -12,7 +12,7 @@ import torch
 from isaaclab_mimic.locomanipulation_sdg.occupancy_map_utils import OccupancyMap, OccupancyMapDataValue, Point2d
 from isaaclab_mimic.locomanipulation_sdg.path_utils import ParameterizedPath
 
-pytestmark = pytest.mark.unit
+pytestmark = pytest.mark.kitless
 
 
 def test_navigation_map_geometry():

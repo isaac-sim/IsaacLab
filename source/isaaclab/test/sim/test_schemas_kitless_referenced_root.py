@@ -20,7 +20,7 @@ from isaaclab.physics import PhysicsManager  # noqa: E402
 from isaaclab.sim.schemas import schemas, schemas_cfg  # noqa: E402
 from isaaclab.sim.schemas.backend_hooks import register_articulation_root_companion  # noqa: E402
 
-pytestmark = pytest.mark.unit
+pytestmark = pytest.mark.kitless
 
 
 @pytest.mark.parametrize("legacy_writer", [True, False])

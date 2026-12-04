@@ -21,6 +21,7 @@ DEVICE = "cuda:0" if torch.cuda.is_available() else "cpu"
 # Captured runs replay CUDA graphs; on the CPU, CapturedMDP runs eagerly, which the eager rows already cover.
 CAPTURES = (False, True) if torch.cuda.is_available() else (False,)
 
+pytestmark = pytest.mark.kitless
 
 robot = mdp2.Entity("robot")
 

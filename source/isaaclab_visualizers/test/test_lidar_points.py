@@ -25,7 +25,7 @@ from isaaclab_visualizers.lidar_points import (
 
 from isaaclab.test.utils import DeviceScope, test_devices
 
-pytestmark = pytest.mark.ov
+pytestmark = [pytest.mark.kitless, pytest.mark.ov]
 
 
 def _sensor(points: torch.Tensor, valid: torch.Tensor, frame: str, position=None, rotation=None, *, is_global=False):

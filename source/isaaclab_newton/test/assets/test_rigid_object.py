@@ -59,7 +59,7 @@ from isaaclab.utils.math import (
     subtract_frame_transforms,
 )
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.kitless]
 
 _GRAVITY = (0.0, 0.0, -9.81)
 

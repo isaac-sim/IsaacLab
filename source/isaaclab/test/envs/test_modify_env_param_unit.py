@@ -10,7 +10,7 @@ import pytest
 import isaaclab.envs.mdp as mdp
 from isaaclab.managers import CurriculumTermCfg as CurrTerm
 
-pytestmark = pytest.mark.unit
+pytestmark = pytest.mark.kitless
 
 
 def test_modify_env_param_resolves_indexed_addresses() -> None:

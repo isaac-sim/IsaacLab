@@ -15,7 +15,7 @@ import torch
 from isaaclab.test.utils import test_devices
 from isaaclab.utils.datasets import EpisodeData, HDF5DatasetFileHandler
 
-pytestmark = [pytest.mark.unit, pytest.mark.windows_ci]
+pytestmark = [pytest.mark.unit, pytest.mark.windows_ci, pytest.mark.kitless]
 
 
 def test_create_dataset_file(tmp_path, monkeypatch):

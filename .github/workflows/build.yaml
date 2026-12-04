@@ -94,7 +94,7 @@ jobs:
     - id: detect
       uses: ./.github/actions/detect-changes
       with:
-        triggered-jobs-push: "Docker base build job + rendering-correctness + warp-cache-warm + ovrtx-cache-warm"
+        triggered-jobs-push: "Docker base + cuRobo build jobs + rendering-correctness-kitless + warp-cache-warm + ovrtx-cache-warm"
         triggered-jobs-pr: "Docker build jobs + all test-* matrix jobs"
         # config.yaml changes can change the Docker base image.
         patterns: |
@@ -495,8 +495,7 @@ jobs:
     steps:
     - run: "true"
 
-  test-standalone-demos:
-    # Display name kept until repository ruleset 16056339 is updated.
+  test-standalone-demos-non-kit:
     name: standalone demos (headless, non-Kit)
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -525,8 +524,8 @@ jobs:
         warp-cache: restore
         ovrtx-shader-cache: restore
         test-jobs: "4"
-        result-file: "test-standalone-demos-report.xml"
-        container-name: isaac-lab-standalone-demos-test
+        result-file: "test-standalone-demos-non-kit-report.xml"
+        container-name: isaac-lab-standalone-demos-non-kit-test
         omni-github-test-type: standalone-demo
 
   # Share runner/image startup across the short package suites. Keep per-file
@@ -789,7 +788,7 @@ jobs:
         isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         include-files: >-
-          test_contrib_environments.py,
+          test_contrib_environments_kitless.py,
           test_video_recording.py
         extra-uv-packages: "moviepy>=1.0.3,<2.0.0.dev0 decorator<5"
         warp-cache: restore
@@ -807,8 +806,7 @@ jobs:
     - run: "true"
 
   # Separate jobs preserve the required legacy check name when skipped and let ovstage use its own trigger.
-  test-rendering-correctness-legacy:
-    # Display name kept until repository ruleset 16056339 is updated.
+  test-rendering-correctness-kitless-legacy:
     name: "rendering-correctness-kitless (legacy)"
     runs-on: [self-hosted, gpu]
     timeout-minutes: 120
@@ -840,21 +838,21 @@ jobs:
         wheelhouse-image: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && needs.config.outputs.ovphysx_wheelhouse_image || '' }}
         wheelhouse-packages: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && 'ovphysx' || '' }}
         include-files: >-
-          test_rendering_newton_newton_warp.py,
-          test_rendering_newton_ovrtx.py,
-          test_rendering_ovphysx_newton_warp.py,
-          test_rendering_ovphysx_ovrtx.py
+          test_rendering_kitless_newton_newton_warp.py,
+          test_rendering_kitless_newton_ovrtx.py,
+          test_rendering_kitless_ovphysx_newton_warp.py,
+          test_rendering_kitless_ovphysx_ovrtx.py
         test-k-expr: legacy
         test-node-ids-file: ${{ github.event_name == 'push' && '.github/test-subsets/postmerge-rendering.toml' || '' }}
-        test-node-ids-key: ${{ github.event_name == 'push' && 'rendering-correctness-legacy' || '' }}
+        test-node-ids-key: ${{ github.event_name == 'push' && 'rendering-correctness-kitless-legacy' || '' }}
         ovrtx-shader-cache: restore
         warp-cache: restore
-        container-name: "isaac-lab-rendering-correctness-legacy-test"
-        omni-github-test-type: "rendering-correctness-legacy"
+        container-name: "isaac-lab-rendering-correctness-kitless-legacy-test"
+        omni-github-test-type: "rendering-correctness-kitless-legacy"
 
   # Post-merge by default; pull requests opt in per run with ``run-ci ovstage``.
-  test-rendering-correctness-ovstage:
-    name: "rendering-correctness (ovstage)"
+  test-rendering-correctness-kitless-ovstage:
+    name: "rendering-correctness-kitless (ovstage)"
     runs-on: [self-hosted, gpu]
     timeout-minutes: 120
     continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
@@ -884,15 +882,15 @@ jobs:
         wheelhouse-image: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && needs.config.outputs.ovphysx_wheelhouse_image || '' }}
         wheelhouse-packages: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && 'ovphysx' || '' }}
         include-files: >-
-          test_rendering_newton_ovrtx.py,
-          test_rendering_ovphysx_ovrtx.py
+          test_rendering_kitless_newton_ovrtx.py,
+          test_rendering_kitless_ovphysx_ovrtx.py
         test-k-expr: ovstage
         test-node-ids-file: ${{ github.event_name == 'push' && '.github/test-subsets/postmerge-rendering.toml' || '' }}
-        test-node-ids-key: ${{ github.event_name == 'push' && 'rendering-correctness-ovstage' || '' }}
+        test-node-ids-key: ${{ github.event_name == 'push' && 'rendering-correctness-kitless-ovstage' || '' }}
         ovrtx-shader-cache: restore
         warp-cache: restore
-        container-name: "isaac-lab-rendering-correctness-ovstage-test"
-        omni-github-test-type: "rendering-correctness-ovstage"
+        container-name: "isaac-lab-rendering-correctness-kitless-ovstage-test"
+        omni-github-test-type: "rendering-correctness-kitless-ovstage"
 
   performance-regression:
     name: ${{ matrix.role == 'baseline' && 'performance-regression-baseline' || 'performance-regression-benchmarks' }}
@@ -1390,7 +1388,7 @@ jobs:
           test_environments_newton.py,
           test_environment_determinism.py,
           test_handover_env.py,
-          test_contrib_environments.py,
+          test_contrib_environments_kitless.py,
           test_newton_manager.py
         # Keep this warmer focused on rigid environments.
         test-k-expr: "not (Soft or Cloth or Cable)"
@@ -1431,9 +1429,9 @@ jobs:
         extra-pip-packages: "${{ steps.ov_pins.outputs.ovrtx }} ${{ steps.ov_pins.outputs.ovphysx }}"
         extra-uv-packages: "pytetwild[all]>=0.3.0,<0.4"
         include-files: >-
-          test_rendering_newton_ovrtx.py,
-          test_rendering_ovphysx_ovrtx.py,
-          test_contrib_environments.py
+          test_rendering_kitless_newton_ovrtx.py,
+          test_rendering_kitless_ovphysx_ovrtx.py,
+          test_contrib_environments_kitless.py
         # Only the standalone OVRTX path compiles PSO blobs into the shader
         # cache directory. newton_warp exercises the Warp rasterizer, which
         # populates no shader cache tree. The nodes are pinned by exact ID

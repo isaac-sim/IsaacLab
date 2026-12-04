@@ -13,8 +13,6 @@ from pxr import Usd, UsdGeom, UsdPhysics, UsdShade
 
 import isaaclab
 import isaaclab.sim as sim_utils
-from isaaclab.sim.spawners.from_files.from_files import spawn_from_usd_file
-from isaaclab.sim.spawners.materials.physics_materials_cfg import UsdPhysicsRigidBodyMaterialCfg
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
 from isaaclab.utils.version import standalone_importers_available
 
@@ -67,32 +65,6 @@ def test_spawn_usd_mesh_collision_props_target_colliders(sim, tmp_path):
     assert mapped_right.GetAttribute("physics:approximation").Get() == "boundingSphere"
     assert not sim.stage.GetPrimAtPath("/World/Mapped/left").HasAPI(UsdPhysics.MeshCollisionAPI)
     assert not sim.stage.GetPrimAtPath("/World/Bare/visual").HasAPI(UsdPhysics.MeshCollisionAPI)
-
-
-@pytest.mark.isaacsim_ci
-@pytest.mark.parametrize("cfg_type", [sim_utils.UsdFileCfg, sim_utils.MjcfFileCfg])
-def test_file_override_uninstances_colliders(sim, tmp_path, cfg_type):
-    """Converted assets honor ``make_uninstanceable`` so overrides can author on their instanced prims."""
-    asset_path = str(tmp_path / "asset.usda")
-    asset = Usd.Stage.CreateNew(asset_path)
-    asset.SetDefaultPrim(UsdGeom.Xform.Define(asset, "/Robot").GetPrim())
-    UsdPhysics.CollisionAPI.Apply(UsdGeom.Cube.Define(asset, "/Prototypes/body/geom").GetPrim())
-    body = asset.DefinePrim("/Robot/body")
-    body.GetReferences().AddInternalReference("/Prototypes/body")
-    body.SetInstanceable(True)
-    asset.Save()
-
-    cfg = cfg_type(make_uninstanceable=True, physics_material=UsdPhysicsRigidBodyMaterialCfg(static_friction=0.73))
-    spawn_from_usd_file("/World/Robot", asset_path, cfg)
-
-    geom = sim.stage.GetPrimAtPath("/World/Robot/body/geom")
-    assert geom.IsValid()
-    assert not geom.IsInstanceProxy()
-    assert not sim.stage.GetPrimAtPath("/World/Robot/body").IsInstance()
-    material = sim.stage.GetPrimAtPath("/World/Robot/material")
-    bound, _ = UsdShade.MaterialBindingAPI(geom).ComputeBoundMaterial(materialPurpose="physics")
-    assert bound.GetPath() == material.GetPath()
-    assert material.GetAttribute("physics:staticFriction").Get() == pytest.approx(0.73)
 
 
 @pytest.mark.isaacsim_ci

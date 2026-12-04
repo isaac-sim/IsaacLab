@@ -76,7 +76,7 @@ from isaaclab.utils import replace
 
 from isaaclab_assets.robots.spot import joint_parameter_lookup as SPOT_KNEE_LOOKUP
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.kitless]
 
 # ---------------------------------------------------------------------------
 # Constants

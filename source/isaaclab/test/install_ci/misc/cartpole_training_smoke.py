@@ -7,8 +7,8 @@
 
 The caller owns environment preparation. Architecture CI executes all probes
 inside its prepared image, while kit-less image validation runs the state-training probe.
-With ``--run-gpu``, camera training also runs on every other standalone physics and renderer
-pairing, which needs the ``ov`` extra.
+With ``--run-gpu``, camera training also runs on the other Kit-less physics and renderer pairings,
+which need the ``ov`` extra.
 """
 
 from __future__ import annotations

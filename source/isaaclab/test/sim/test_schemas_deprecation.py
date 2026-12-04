@@ -28,7 +28,7 @@ from isaaclab.sim.schemas import schemas, schemas_cfg
 from isaaclab.sim.utils.stage import use_stage
 from isaaclab.utils import clone, replace, to_dict
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.kitless]
 
 
 # Legacy cfg class -> every fragment its warning must name, plus any legacy field that has no

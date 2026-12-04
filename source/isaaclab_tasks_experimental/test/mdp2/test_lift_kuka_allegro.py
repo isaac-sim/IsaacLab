@@ -27,7 +27,7 @@ from isaaclab.utils.warp import ProxyArray
 
 from isaaclab_tasks.core.lift import mdp as lift_mdp1
 
-pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton needs a GPU")
+pytestmark = [pytest.mark.kitless, pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton needs a GPU")]
 
 NUM_ENVS = 16
 FINGERTIPS = ("index_link_3", "middle_link_3", "ring_link_3", "thumb_link_3")

@@ -49,7 +49,7 @@ def test_ci_activation_and_runner_selection() -> None:
         "runner": jobs["build"]["runs-on"].removeprefix("${{").removesuffix("}}"),
         "perf_route": jobs["performance-regression-route"]["if"],
         "curobo": jobs["build-curobo"]["if"],
-        "ovstage": jobs["test-rendering-correctness-ovstage"]["if"],
+        "ovstage": jobs["test-rendering-correctness-kitless-ovstage"]["if"],
         "stop": next(step for step in jobs["build"]["steps"] if step.get("name") == "Explain missing PR activation"),
         "cancel": workflow["concurrency"]["cancel-in-progress"].removeprefix("${{").removesuffix("}}"),
     }

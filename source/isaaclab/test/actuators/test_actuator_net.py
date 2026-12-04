@@ -16,6 +16,8 @@ from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import instantiate
 from isaaclab.utils.types import ArticulationActions
 
+pytestmark = pytest.mark.kitless
+
 
 class _TorqueLSTM(torch.nn.Module):
     """LSTM network shaped like the ANYdrive checkpoints: two LSTM layers and a linear torque head."""

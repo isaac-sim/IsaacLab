@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Golden scenes rendered by Newton Warp while Newton advances physics."""
+"""Golden scenes rendered by Newton Warp without Kit while Newton advances physics."""
 
 import os
 import platform
@@ -11,14 +11,14 @@ import platform
 import pytest
 import rendering_runner
 from isaaclab_newton.renderers import NewtonOptixRendererCfg
-from rendering_cases import RenderCase, select_rendering_cases
-from rendering_runner import run_stage_rendering_case
+from rendering_cases import RenderCase, kitless_rendering_cases
+from rendering_runner import run_kitless_rendering_case
 
 pytestmark = [pytest.mark.isaacsim_ci, pytest.mark.arm_ci]
 
 _CASES = [
     pytest.param(stage, case, id=f"{stage}-{case.id}", marks=case.marks)
-    for stage, case in select_rendering_cases("newton", "newton_warp")
+    for stage, case in kitless_rendering_cases("newton", "newton_warp")
 ]
 
 
@@ -27,7 +27,7 @@ def test_rendering(
     stage_variant: str, case: RenderCase, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Compare every compatible camera output from one scene construction."""
-    run_stage_rendering_case(stage_variant, case, request, monkeypatch)
+    run_kitless_rendering_case(stage_variant, case, request, monkeypatch)
 
 
 @pytest.mark.parametrize("stage_variant,case", [case for case in _CASES if case.values[1].scene == "rendering_scene"])
@@ -41,7 +41,7 @@ def test_rendering_optix(
 ) -> None:
     """Newton OptiX renders the Newton Warp golden images.
 
-    Skips without the ``optix`` extra, unless ``ISAACLAB_TEST_REQUIRE_OPTIX`` is set: the legacy
+    Skips without the ``optix`` extra, unless ``ISAACLAB_TEST_REQUIRE_OPTIX`` is set: the kitless legacy
     rendering CI job sets it so a broken OptiX install fails instead of passing with nothing run.
     """
     if os.environ.get("ISAACLAB_TEST_REQUIRE_OPTIX"):
@@ -49,4 +49,4 @@ def test_rendering_optix(
     else:
         pytest.importorskip("warp_optix")
     monkeypatch.setattr(rendering_runner, "NewtonWarpRendererCfg", NewtonOptixRendererCfg)
-    run_stage_rendering_case(stage_variant, case, request, monkeypatch)
+    run_kitless_rendering_case(stage_variant, case, request, monkeypatch)

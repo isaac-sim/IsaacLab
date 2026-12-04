@@ -10,7 +10,7 @@ import torch
 
 from isaaclab_tasks.contrib.velocity.config.asimov_1.mdp.actions import JointZeroOffsetPositionAction
 
-pytestmark = pytest.mark.unit
+pytestmark = pytest.mark.kitless
 
 
 def test_reset_keeps_zero_offset() -> None:

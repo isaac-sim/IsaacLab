@@ -294,8 +294,7 @@ jobs:
     steps:
       - run: "true"
 
-  test-multi-gpu-smoke:
-    # Display name kept until repository ruleset 16056339 is updated.
+  test-multi-gpu-smoke-kitless:
     name: Multi-GPU training smoke (kit-less)
     needs: [config, build-kitless, changes]
     if: >-
@@ -312,7 +311,7 @@ jobs:
 
       - name: Pull kit-less image from ECR
         # ``build-kitless`` pushes to ECR from whichever multi-GPU runner it landed on, so the
-        # image is not necessarily present locally here. Without this the step's
+        # image is not necessarily present locally here. Without this the kitless step's
         # ``docker run`` fails with ``pull access denied`` whenever the two jobs are scheduled
         # on different runners.
         uses: ./.github/actions/ecr-build-push-pull
@@ -326,20 +325,20 @@ jobs:
           cache-tag: cache-kitless
           pull-on-deps-hit: 'true'
 
-      - name: Multi-GPU training smoke
+      - name: Multi-GPU training smoke (kitless renderer)
         if: needs.changes.outputs.smoke == 'true'
         uses: ./.github/actions/run-tests
         env:
           ISAACLAB_TEST_REQUIRE_MULTI_GPU: "1"
         with:
           test-path: source/isaaclab/test/multi_gpu/test_multi_gpu_training_smoke.py
-          result-file: multi-gpu-smoke-report.xml
-          container-name: isaac-lab-mgpu-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          result-file: multi-gpu-smoke-kitless-report.xml
+          container-name: isaac-lab-mgpu-smoke-kitless-${{ github.run_id }}-${{ github.run_attempt }}
           image-tag: ${{ env.CI_KITLESS_IMAGE_TAG }}
-          pytest-options: -n 4
+          pytest-options: -m kitless -n 4
           volume-mount-source: ${{ github.workspace }}
 
-      - name: Split physics and rendering GPUs
+      - name: Split physics and rendering GPUs (kitless renderer)
         # These cases need two GPUs at once, which the one-device shards never expose, so they
         # skip everywhere else. This step selects cuda:0 and cuda:1; the next step fails on skips.
         if: ${{ !cancelled() }}
