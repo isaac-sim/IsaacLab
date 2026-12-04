@@ -1423,28 +1423,6 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         # set all existing views to None to invalidate them
         self._root_view = None
 
-    def _on_prim_deletion(self, event) -> None:
-        """Invalidates and deletes the callbacks when the prim is deleted.
-
-        Args:
-            event: The prim deletion event containing the prim path in its payload.
-
-        .. note::
-            This function is called when the prim is deleted.
-        """
-        payload = getattr(event, "payload", event) if not isinstance(event, dict) else event
-        prim_path = payload.get("prim_path", "") if isinstance(payload, dict) else ""
-        if not prim_path:
-            return
-        matches_collection = prim_path == "/" or any(
-            sim_utils.matches_path_expr_prefix(obj.prim_path, prim_path) for obj in self.cfg.rigid_objects.values()
-        )
-        if matches_collection:
-            try:
-                self._invalidate_initialize_callback(event)
-            finally:
-                self._clear_callbacks()
-
     """
     Deprecated properties and methods.
     """

@@ -14,6 +14,7 @@ quantities of shape ``(N, B)``. Bookkeeping runs on CPU; getters and writers run
 stages writes through pinned CPU buffers on CUDA.
 """
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -231,6 +232,16 @@ def test_writes_invalidate_dependent_caches(monkeypatch, backend, asset, trigger
 
     for name, buffer in buffers.items():
         assert buffer.timestamp < data._sim_timestamp, name
+
+
+@pytest.mark.parametrize("asset", _ASSETS)
+def test_prim_deletion_clears_callbacks_only_for_owned_prims(monkeypatch, backend, asset):
+    obj, _, _, _ = _create(asset, backend, monkeypatch)
+    owned = "/World/Object" if asset == "object" else "/World/object_2"
+    for prim_path, cleared in (("/World/Other", False), (owned, True)):
+        handle = obj._initialize_handle = MagicMock()
+        obj._on_prim_deletion(SimpleNamespace(payload={"prim_path": prim_path}))
+        assert handle.deregister.called == cleared
 
 
 # ---------------------------------------------------------------------------
