@@ -487,7 +487,7 @@ class OVRTXCameraRenderData:
         self.pending: tuple[Operation[PendingFetch[RenderProductSetOutputs]], dict | None] | None = None
         self.ready: tuple[Operation[PendingFetch[RenderProductSetOutputs]], dict | None] | None = None
         self.capture: dict[str, ProxyArray] = {}
-        # Per-output metadata collected during render() and copied into CameraData.info by read_output().
+        # Per-output metadata collected by read_output() and copied into CameraData.info when requested.
         # Populated for "semantic_segmentation" (with an "idToLabels" mapping) and
         # "instance_segmentation" (with "idToLabels" and "idToSemantics" mappings).
         self.renderer_info: dict[str, Any] = {}
@@ -1672,14 +1672,19 @@ class OVRTXRenderer(BaseRenderer):
         if errors:
             raise ExceptionGroup("OVRTX renders failed during camera reset", errors)
 
-    def _process_render_products(
-        self, render_data: Sequence[OVRTXCameraRenderData], products: RenderProductSetOutputs
-    ) -> None:
-        """Populate camera outputs only after every requested product returned a frame."""
+    @staticmethod
+    def _require_frames(render_data: Sequence[OVRTXCameraRenderData], products: RenderProductSetOutputs) -> None:
+        """Raise if a requested render product returned no frame."""
         for data in render_data:
             for path in data.render_product_paths:
                 if path not in products or not products[path].frames:
                     raise RuntimeError(f"OVRTX returned no frame for render product {path!r}.")
+
+    def _process_render_products(
+        self, render_data: Sequence[OVRTXCameraRenderData], products: RenderProductSetOutputs
+    ) -> None:
+        """Populate camera outputs only after every requested product returned a frame."""
+        self._require_frames(render_data, products)
         for data in render_data:
             frames = []
             for path in data.render_product_paths:
@@ -1926,8 +1931,8 @@ class OVRTXRenderer(BaseRenderer):
 
         Every registered render product is submitted, not just the requested ones: OVRTX
         batches products within a step, and naming only a subset makes each product that
-        re-enters the set on a later step far more expensive. Only ``render_data`` is read
-        back, so products left out of the request keep their previous outputs.
+        re-enters the set on a later step far more expensive. Only the frames of ``render_data``
+        are kept for :meth:`read_output`, so products left out of the request keep their previous outputs.
 
         The engine has one clock, so a step that advances it scans every lidar and keeps each scan until
         :meth:`read_output` publishes it. A request with only lidars at the current engine time does not step.
@@ -1967,9 +1972,9 @@ class OVRTXRenderer(BaseRenderer):
             self._render_with_retry(cameras, dt)
 
     def _render_with_retry(self, render_data: Sequence[OVRTXCameraRenderData], dt: float) -> None:
-        """Step the engine and read back ``render_data``, moving cameras whose first frame fails to smaller layouts.
+        """Step the engine for ``render_data``, moving cameras whose first frame fails to smaller layouts.
 
-        A request with only lidars reads back no camera, but the step still renders every camera product on the engine.
+        A request with only lidars keeps no camera frame, but the step still renders every camera product on the engine.
         """
         # TODO: Remove the split search once OVRTX renders a tiled image of any size.
         # After _MAX_SMALLER_LAYOUTS smaller layouts, the plan halves no sensor, so the loop ends.
@@ -2106,7 +2111,9 @@ class OVRTXRenderer(BaseRenderer):
                     )
 
     def _render_batch_once(self, render_data: Sequence[OVRTXCameraRenderData], dt: float) -> None:
-        """Render one step with every registered render product, and read back the images of ``render_data``.
+        """Render one step with every registered render product, and keep the frames of ``render_data``.
+
+        The step copies no image: :meth:`read_output` copies the kept frame of a camera into its output buffers.
 
         A step after simulated time advanced is timed: it scans every lidar on the engine and keeps each scan for it.
         Every lidar product is submitted on every step, because a product left out of a timed step loses that time.
@@ -2149,9 +2156,7 @@ class OVRTXRenderer(BaseRenderer):
                 for previous in unread:
                     previous.wait().fetch()
             else:
-                result = self._submit_step(products, dt).wait().fetch()
-                self._keep_lidar_scans(result, lidars)
-                self._process_render_products(render_data, result)
+                self._keep_step(self._submit_step(products, dt), render_data, lidars)
         finally:
             if material_writer is not None:
                 # When another exception is already propagating, log the drain failure instead of
@@ -2167,9 +2172,21 @@ class OVRTXRenderer(BaseRenderer):
         if self._use_ovstage:
             # Stage writes and material reads finish before rendering. Consume only after advancing
             # the ordinal so a failed readback cannot leave later writes at the sealed floor.
-            result = self._submit_step(products, dt, ordinal=ordinal).wait().fetch()
-            self._keep_lidar_scans(result, lidars)
-            self._process_render_products(render_data, result)
+            self._keep_step(self._submit_step(products, dt, ordinal=ordinal), render_data, lidars)
+
+    def _keep_step(
+        self,
+        operation: Operation[PendingFetch[RenderProductSetOutputs]],
+        render_data: Sequence[OVRTXCameraRenderData],
+        lidars: Sequence[tuple[OVRTXLidarRenderData, OVRTXRenderer]],
+    ) -> None:
+        """Wait for a step, keep its lidar scans, and keep its camera frames for :meth:`read_output`."""
+        result = operation.wait().fetch()
+        self._keep_lidar_scans(result, lidars)
+        # A missing frame raises here, before any read publishes an image of this step.
+        self._require_frames(render_data, result)
+        for data in render_data:
+            data.ready = (operation, data.capture)
 
     def _submit_step(self, products: set[str], dt: float, *, ordinal: int | None = None) -> Operation:
         """Submit the interval supplied by the render context and record it once accepted.
