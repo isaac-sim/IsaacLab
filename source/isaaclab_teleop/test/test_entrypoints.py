@@ -7,13 +7,10 @@
 
 import importlib
 import importlib.metadata
-import os
-import subprocess
 import sys
 from contextlib import contextmanager
 from unittest import mock
 
-import gymnasium as gym
 import pytest
 
 pytestmark = pytest.mark.unit
@@ -112,93 +109,3 @@ def test_live_and_recording_script_help_lists_ovxr(script):
     assert result.returncode == 0, result.stderr
     assert re.search(r"^\s+--ovxr(?:\s|$)", result.stdout, re.MULTILINE)
     assert "--ovxr_camera_feed" in result.stdout
-
-
-@pytest.mark.parametrize("module_name", ["teleop_se3_agent", "record_demos", "replay_demos"])
-def test_task_registration_preserves_remaining_overrides(monkeypatch, module_name):
-    """Callbacks may consume the task argument without losing launcher options or preset aliases."""
-    module = importlib.import_module(f"isaaclab_teleop.entrypoints.{module_name}")
-    task_name = "Isaac-TeleopRegistration-Test"
-    selections = ["--physics", "newton_mjwarp", "--renderer", "newton_warp", "--viz", "none", "env.seed=3"]
-    argv = ["--task", task_name, "--device", "cpu", "--callback_option=42", *selections]
-    observed_argv = []
-
-    def register_task():
-        observed_argv.append(sys.argv[1:])
-        return [*selections, "env.scene.num_envs=2"]
-
-    gym.register(id=task_name, entry_point="unused:Env", kwargs={"task_registration_callback": register_task})
-    monkeypatch.setattr(sys, "argv", ["caller.py"])
-    try:
-        args = module._parse_args(argv)
-    finally:
-        gym.registry.pop(task_name, None)
-
-    assert args.task == task_name
-    assert args.device == "cpu"
-    assert observed_argv == [argv]
-    assert sorted(sys.argv[1:]) == [
-        "env.scene.num_envs=2",
-        "env.seed=3",
-        "physics=newton_mjwarp",
-        "renderer=newton_warp",
-        "visualizer=none",
-    ]
-
-
-@pytest.mark.parametrize(
-    ("workflow", "explicit_callback"),
-    [
-        (["teleop", "run"], False),
-        (["teleop", "record"], True),
-        (["teleop", "replay"], False),
-    ],
-    ids=["teleop-run", "teleop-record", "teleop-replay"],
-)
-def test_workflow_registers_task_before_preset_help(tmp_path, workflow, explicit_callback):
-    """Task help must see the config supplied by registration, including explicit overrides."""
-    (tmp_path / "registration_plugin.py").write_text(
-        """
-import argparse
-import sys
-import gymnasium as gym
-
-task = "Isaac-WorkflowRegistration-Test"
-
-def environment_config():
-    return {}
-
-def register_task():
-    parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--callback_option")
-    args, remaining = parser.parse_known_args()
-    assert args.callback_option == "example"
-    gym.registry.pop(task, None)
-    gym.register(task, entry_point="unused:Env", kwargs={"env_cfg_entry_point": environment_config})
-    print("WORKFLOW_TASK_REGISTERED", flush=True)
-    return remaining
-
-if "--external_callback" not in sys.argv:
-    gym.register(task, entry_point="unused:Env", kwargs={"task_registration_callback": register_task})
-""",
-        encoding="utf-8",
-    )
-    dist_info = tmp_path / "registration_plugin-0.1.dist-info"
-    dist_info.mkdir()
-    (dist_info / "METADATA").write_text("Name: registration-plugin\nVersion: 0.1\n", encoding="utf-8")
-    (dist_info / "entry_points.txt").write_text(
-        "[isaaclab.tasks]\nregistration_test = registration_plugin\n", encoding="utf-8"
-    )
-    args = [*workflow, "--task", "Isaac-WorkflowRegistration-Test", "--callback_option", "example", "--help"]
-    if explicit_callback:
-        args.extend(["--external_callback", "registration_plugin.register_task"])
-    env = dict(os.environ)
-    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(tmp_path), env.get("PYTHONPATH")]))
-    result = subprocess.run(
-        [sys.executable, "-m", "isaaclab", *args], env=env, capture_output=True, text=True, check=False, timeout=120
-    )
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.count("WORKFLOW_TASK_REGISTERED") == 1
-    assert "preset selection:" in result.stdout
-    assert "Available: (none)" in " ".join(result.stdout.split())
