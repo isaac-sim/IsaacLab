@@ -14,13 +14,45 @@ The following configurations are available:
 Reference: https://www.flexiv.com/product/rizon
 """
 
+from typing import TYPE_CHECKING
+
 from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 from isaaclab_newton.sim.schemas import NewtonArticulationCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
+from isaaclab.sim.spawners.from_files.from_files import spawn_from_usd_file
+from isaaclab.sim.utils import clone
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
+
+if TYPE_CHECKING:
+    from pxr import Usd
+
+
+@clone
+def _spawn_rizon4s_with_grav(
+    prim_path: str,
+    cfg: sim_utils.UsdFileCfg,
+    translation: tuple[float, float, float] | None = None,
+    orientation: tuple[float, float, float, float] | None = None,
+    **kwargs,
+) -> "Usd.Prim":
+    """Spawn the Grav gripper with equivalent mimic constraints referencing its independent driver."""
+    prim = spawn_from_usd_file(prim_path, cfg.usd_path, cfg, translation, orientation, **kwargs)
+    gripper_path = prim.GetPath().AppendPath("Grav_gripper")
+    driver_path = gripper_path.AppendChild("finger_joint")
+    # Newton does not support mimic chains. The right outer knuckle follows finger_joint with
+    # unit multiplier and zero offset, so redirecting its followers to the driver preserves
+    # their authored gearing and offsets.
+    for joint_path in (
+        "right_outer_knuckle/right_outer_finger_joint",
+        "gripper_base/right_inner_knuckle_joint",
+    ):
+        joint = prim.GetStage().GetPrimAtPath(gripper_path.AppendPath(joint_path))
+        joint.GetRelationship("physxMimicJoint:rotX:referenceJoint").SetTargets([driver_path])
+    return prim
+
 
 ##
 # Configuration
@@ -86,6 +118,7 @@ FLEXIV_RIZON4S_CFG = ArticulationCfg(
 
 FLEXIV_RIZON4S_GRAV_GRIPPER_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
+        func=_spawn_rizon4s_with_grav,
         usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/Flexiv/Rizon4s/rizon4s_with_grav.usd",
         rigid_props=PhysxRigidBodyCfg(disable_gravity=False, max_depenetration_velocity=5.0),
         articulation_props=[
