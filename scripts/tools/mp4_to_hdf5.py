@@ -160,9 +160,7 @@ def main():
     os.makedirs(os.path.dirname(args.output_file), exist_ok=True)
 
     with h5py.File(args.input_file, "r") as f_in, h5py.File(args.output_file, "w") as f_out:
-        # The root format_version marks the quaternion layout of every episode.
-        if "format_version" in f_in.attrs:
-            f_out.attrs["format_version"] = f_in.attrs["format_version"]
+        f_out.attrs.update(f_in.attrs)
 
         # Copy all data from input to output
         f_in.copy("data", f_out)
@@ -180,6 +178,7 @@ def main():
 
             process_video_and_demo(f_in, f_out, video_path, orig_demo_id, next_demo_id)
             next_demo_id += 1
+        f_out["data"].attrs["total"] = sum(episode.attrs["num_samples"] for episode in f_out["data"].values())
 
     print(f"Augmented data saved to {args.output_file}")
 

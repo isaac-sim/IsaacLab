@@ -39,17 +39,17 @@ def merge_datasets():
     with h5py.File(args_cli.output_file, "w") as output:
         output.attrs["format_version"] = format_version
         episode_idx = 0
-        copy_attributes = True
+        data_group = output.create_group("data")
 
-        for filepath in args_cli.input_files:
+        for input_index, filepath in enumerate(args_cli.input_files):
             with h5py.File(filepath, "r") as input:
-                for episode, data in input["data"].items():
+                for episode in input["data"]:
                     input.copy(f"data/{episode}", output, f"data/demo_{episode_idx}")
                     episode_idx += 1
 
-                if copy_attributes:
-                    output["data"].attrs["env_args"] = input["data"].attrs["env_args"]
-                    copy_attributes = False
+                if input_index == 0:
+                    data_group.attrs["env_args"] = input["data"].attrs["env_args"]
+        data_group.attrs["total"] = sum(episode.attrs["num_samples"] for episode in data_group.values())
 
     print(f"Merged dataset saved to {args_cli.output_file}")
 
