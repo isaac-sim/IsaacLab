@@ -24,6 +24,7 @@ pytestmark = pytest.mark.kitless
         (1.0, [-0.5, 0.0], [0.0, 0.0], 0.0),
         (1.0, [0.5, 0.2], [0.5, 0.0], 0.5),
         (1e-8, [2e-8, -1e-8], [1e-8, 0.0], 1e-8),
+        (1e-8, [5e-9, -1e-9], [5e-9, 0.0], 5e-9),
         (0.0, [1.0, 1.0], [0.0, 0.0], 0.0),
     ],
 )
@@ -33,6 +34,7 @@ def test_find_nearest_distance_matches_nearest_point(length, query, expected_poi
 
     torch.testing.assert_close(point, torch.tensor(expected_point), atol=1e-12, rtol=1e-6)
     assert float(distance) == pytest.approx(expected_distance, abs=1e-12)
+    torch.testing.assert_close(path.get_point_by_distance(distance), point, atol=1e-12, rtol=1e-6)
 
 
 @pytest.mark.parametrize(("start_xy", "end_xy"), [((-0.05, 0.5), (0.5, 0.5)), ((0.5, 0.5), (0.5, 1.05))])

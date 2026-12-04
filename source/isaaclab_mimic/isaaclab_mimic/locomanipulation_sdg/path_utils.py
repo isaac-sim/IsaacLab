@@ -140,7 +140,8 @@ class ParameterizedPath:
         a_idx, b_idx = self.get_segment_by_distance(distance)
         a, b = self.points[a_idx], self.points[b_idx]
         a_dist, b_dist = self._point_distances[a_idx], self._point_distances[b_idx]
-        u = (distance - a_dist) / ((b_dist - a_dist) + 1e-6)
+        segment_length = b_dist - a_dist
+        u = (distance - a_dist) / torch.where(segment_length > 0, segment_length, 1)
         u = torch.clip(u, 0.0, 1.0)
         return a + u * (b - a)
 
@@ -195,8 +196,8 @@ def plan_path(start: HasPose2d, end: HasPose2d, occupancy_map: OccupancyMap) -> 
     start_yx_pixels = occupancy_map.world_to_pixel_indices(start.get_pose_2d()[:, :2].numpy())[0, ::-1]
     end_yx_pixels = occupancy_map.world_to_pixel_indices(end.get_pose_2d()[:, :2].numpy())[0, ::-1]
 
-    # Check if end_yx_pixels are inside the occupancy map bounds
-    map_height, map_width = occupancy_map.freespace_mask().shape
+    # Reject invalid endpoints before initializing the planner.
+    map_height, map_width = occupancy_map.height_pixels(), occupancy_map.width_pixels()
     start_y, start_x = start_yx_pixels
     end_y, end_x = end_yx_pixels
 

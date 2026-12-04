@@ -394,8 +394,7 @@ free_thresh: {free_thresh}
         occupied = self.occupied_mask().astype(np.uint8) * 255
         occupied_dilated = cv2.dilate(occupied, kernel, iterations=1)
         occupied_mask = occupied_dilated == 255
-        free_mask = self.freespace_mask()
-        free_mask[occupied_mask] = False
+        free_mask = self.freespace_mask() & ~occupied_mask
 
         return OccupancyMap.from_masks(
             freespace_mask=free_mask, occupied_mask=occupied_mask, resolution=self.resolution, origin=self.origin
@@ -458,12 +457,9 @@ free_thresh: {free_thresh}
         Returns:
             np.ndarray: The Nx2 numpy array of pixel coordinates.
         """
-        bot_left_world = self.bottom_left_pixel_world_coords()
-        u = (points[:, 0] - bot_left_world[0]) / self.width_meters()
-        v = 1.0 - (points[:, 1] - bot_left_world[1]) / self.height_meters()
-        x_px = u * self.width_pixels()
-        y_px = v * self.height_pixels()
-        return np.concatenate([x_px[:, None], y_px[:, None]], axis=-1)
+        return _omap_world_to_px(
+            points, self.origin, self.width_meters(), self.height_meters(), self.width_pixels(), self.height_pixels()
+        )
 
     def world_to_pixel_indices(self, points: np.ndarray) -> np.ndarray:
         """Return integer (x, y) cells for Nx2 world points, flooring toward the containing cell.
