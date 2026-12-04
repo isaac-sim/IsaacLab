@@ -8,7 +8,6 @@ import subprocess
 import sys
 
 import h5py
-import psutil
 import pytest
 import torch
 
@@ -58,37 +57,24 @@ def test_env_args_follow_active_file(tmp_path):
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file locks are inherited by child processes")
 def test_child_process_does_not_keep_closed_file_locked(tmp_path):
     """A child process started while a file is open must not keep its lock once the file is closed."""
-    dataset_file_path = str(tmp_path.resolve() / "dataset.hdf5")
+    dataset_file_path = str(tmp_path / "dataset.hdf5")
     dataset_file_handler = HDF5DatasetFileHandler()
     children = []
     try:
-        steps = (("create", dataset_file_handler.create), ("open", lambda p: dataset_file_handler.open(p, mode="r+")))
-        for step, open_file in steps:
+        for open_file in (dataset_file_handler.create, lambda path: dataset_file_handler.open(path, mode="r+")):
             open_file(dataset_file_path)
+            read_end, write_end = os.pipe()
             # close_fds=False passes on every inheritable descriptor, as native process launchers do
             children.append(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], close_fds=False))
+            # Popen returns before the child's exec has closed its close-on-exec descriptors, which can briefly hold
+            # the lock; that same step closes the child's copy of the pipe's write end, so end of file marks it done
+            os.close(write_end)
+            os.read(read_end, 1)
+            os.close(read_end)
             dataset_file_handler.close()
             # reopening for writing needs the exclusive lock the child would still hold
-            try:
-                with h5py.File(dataset_file_path, "r+"):
-                    pass
-            except BlockingIOError as error:
-                error.add_note(f"Reopening after {step}; test children: {[child.pid for child in children]}")
-                try:
-                    stat = os.stat(dataset_file_path)
-                    inode = f"{os.major(stat.st_dev):02x}:{os.minor(stat.st_dev):02x}:{stat.st_ino}"
-                    with open("/proc/locks", encoding="utf-8") as locks:
-                        error.add_note(f"Locks: {[line.strip() for line in locks if inode in line.split()]}")
-                except OSError as diagnostic_error:
-                    error.add_note(f"Lock inspection unavailable: {diagnostic_error}")
-                holders = [
-                    (process.pid, process.info["cmdline"])
-                    for process in psutil.process_iter(["cmdline", "open_files"])
-                    if process.info["open_files"] is not None
-                    and any(file.path == dataset_file_path for file in process.info["open_files"])
-                ]
-                error.add_note(f"Visible processes with file open (pid, command): {holders}")
-                raise
+            with h5py.File(dataset_file_path, "r+"):
+                pass
     finally:
         for child in children:
             child.kill()
