@@ -548,7 +548,7 @@ PhysX backend:
 
    uv run --extra teleop,isaacsim isaaclab teleop run \
        --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
-       --visualizer kit --xr physics=isaacsim_physx
+       --visualizer newton_rtx --xr physics=ovphysx
 
 On the first launch, Isaac Sim asks you to accept the NVIDIA Omniverse License Agreement in the
 terminal; type ``Yes`` and press **Enter**. If the script seems to hang, check the terminal for this
@@ -604,10 +604,10 @@ Then run the teleop script in the container, for example to record demonstration
    uv run --extra teleop,isaacsim isaaclab teleop record \
        --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
        --num_demos 5 --dataset_file ./datasets/dataset.hdf5 \
-       --xr --visualizer kit physics=isaacsim_physx
+       --xr --visualizer newton_rtx physics=ovphysx
 
 In the Isaac Sim UI, set the XR panel to **System OpenXR Runtime** and click **Start XR**, or omit
-``--visualizer kit`` to start the session automatically.
+``--visualizer newton_rtx`` to start the session automatically.
 
 .. admonition:: Next Steps
 

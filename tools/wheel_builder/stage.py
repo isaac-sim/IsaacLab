@@ -22,7 +22,7 @@ def stage_package(repo_root: Path, stage_dir: Path, version: str) -> None:
     shutil.rmtree(stage_dir, ignore_errors=True)
     package_dir.mkdir(parents=True)
 
-    shutil.copytree(repo_root / "apps", package_dir / "apps")
+    shutil.copy2(repo_root / "VERSION", package_dir / "VERSION")
     shutil.copytree(repo_root / "examples", package_dir / "examples")
     shutil.copytree(repo_root / "source", package_dir / "source")
     shutil.copytree(repo_root / "tools" / "template", package_dir / "tools" / "template")
@@ -37,10 +37,6 @@ def stage_package(repo_root: Path, stage_dir: Path, version: str) -> None:
         destination = package_dir / script
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(repo_root / script, destination)
-
-    for directory in (package_dir / "apps").rglob("*"):
-        if directory.is_dir():
-            (directory / "__init__.py").touch()
 
     core_package = package_dir / "source" / "isaaclab" / "isaaclab"
     shutil.copytree(core_package, package_dir, dirs_exist_ok=True)

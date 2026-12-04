@@ -32,7 +32,6 @@ from isaaclab.physics import PhysicsEvent
 from isaaclab.sim import SimulationContext
 from isaaclab.sim.utils.queries import resolve_matching_prims_from_source
 from isaaclab.utils.string import resolve_matching_names, resolve_matching_names_values
-from isaaclab.utils.version import get_isaac_sim_version, has_kit
 from isaaclab.utils.warp import ProxyArray, memory
 from isaaclab.utils.warp import math as warp_math
 from isaaclab.utils.warp.memory import resolve_1d_mask, resolve_ids, write_2d_with_mask
@@ -3560,10 +3559,7 @@ class Articulation(BaseArticulation):
         for index, name in enumerate(self.joint_names):
             # build row data based on Isaac Sim version
             row_data = [index, name, stiffnesses[index], dampings[index], armatures[index]]
-            if has_kit() and get_isaac_sim_version().major < 5:
-                row_data.append(static_frictions[index])
-            else:
-                row_data.extend([static_frictions[index]])
+            row_data.extend([static_frictions[index]])
             row_data.extend([position_limits[index], velocity_limits[index], effort_limits[index]])
             # add row to table
             joint_table.add_row(row_data)

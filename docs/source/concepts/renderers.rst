@@ -13,10 +13,9 @@ with OptiX (``renderer=newton_optix``). See :ref:`renderer-details` for their ex
 output coverage, and limitations, and :ref:`camera-supported-annotators` for the output-by-backend
 support matrix.
 
-.. important::
+.. note::
 
-   OVRTX is the recommended RTX renderer. Isaac RTX is the legacy RTX renderer: it remains available
-   for workflows that must run inside Isaac Sim, but new RTX camera work should use OVRTX.
+   Main supports standalone rendering. Use OVRTX for RTX cameras; see :ref:`kit-removal-migration`.
 
 .. _renderer-selection:
 
@@ -53,17 +52,6 @@ Choosing a renderer backend
 
       ``renderer=ovrtx``
 
-   .. grid-item-card:: Isaac RTX :bdg-warning:`Legacy`
-
-      .. image:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/renderers/camera_renderer_isaac_rtx.webp
-         :alt: Six material spheres falling onto a table in Isaac RTX RGB output.
-         :width: 100%
-
-      RTX rendering inside Isaac Sim. Use it only when the workflow must run in an Isaac Sim
-      process.
-
-      ``renderer=isaacsim_rtx``
-
 .. _renderer-visual-comparison:
 
 Renderer outputs at a glance
@@ -71,8 +59,7 @@ Renderer outputs at a glance
 
 Each renderer draws the same scene, camera, lights, and materials: six spheres with mirror-like,
 transparent, semi-transparent, matte, glossy, and emissive materials. RGB is animated; the other
-outputs are stills from the same run. Newton Warp and OVRTX use Newton physics while Isaac RTX uses
-PhysX, so sphere poses can differ.
+outputs are stills from the same run. Newton Warp and OVRTX use the same standalone physics scene.
 
 Minimal rows are the ``simple_shading_*`` outputs. Scalar, vector, and label outputs are color-mapped
 for display: depth runs from near (purple) to far (red), normals map X, Y, and Z to red, green, and
@@ -92,7 +79,7 @@ use case.
 .. dropdown:: Newton Warp renderer
 
    - **Runtime and physics:** A lightweight, kit-less Warp ray tracer included in the base install.
-     Pairs with Newton, OvPhysX, or Isaac Sim PhysX.
+     Pairs with Newton or OvPhysX.
    - **Output coverage:** Produces RGB, albedo, depth, normals, semantic segmentation, and instance
      segmentation with direct lighting. It does not produce motion vectors or RTX material transport.
    - **Configuration:** :class:`~isaaclab_newton.renderers.NewtonWarpRendererCfg`
@@ -123,15 +110,6 @@ use case.
      label outputs, plus :ref:`asynchronous rendering <renderers-async-data-flow>`.
    - **Configuration:** :class:`~isaaclab_ov.renderers.OVRTXRendererCfg`
    - **Best for:** RTX image quality without running Isaac Sim.
-
-.. dropdown:: Isaac RTX renderer (legacy)
-
-   - **Runtime and physics:** Runs NVIDIA's Omniverse RTX rendering pipeline inside Isaac Sim and
-     pairs with Isaac Sim PhysX or Newton.
-   - **Output coverage:** Provides RTX Minimal (Isaac Sim 6.0 or later) and photo-real rendering, plus
-     the broadest camera-output coverage.
-   - **Configuration:** :class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg`
-   - **Best for:** Workflows that must run inside Isaac Sim or Kit.
 
 Installing the OVRTX renderer
 ------------------------------
@@ -172,7 +150,7 @@ Simplified rendering
 ~~~~~~~~~~~~~~~~~~~~
 
 Simplified rendering prioritizes throughput and predictable image formation over full light
-transport. Newton Warp provides a lightweight ray-traced RGB path. OVRTX and Isaac RTX provide RTX
+transport. Newton Warp provides a lightweight ray-traced RGB path. OVRTX provide RTX
 Minimal mode, which disables indirect lighting and offers three levels of material evaluation:
 
 - **Constant diffuse** uses one constant surface color.
@@ -180,7 +158,7 @@ Minimal mode, which disables indirect lighting and offers three levels of materi
 - **Full MDL** is Isaac Lab's stable name for diffuse, glossy, and emissive material evaluation.
 
 Use the ``apply_render_mode`` and ``apply_minimal_shading_mode`` static methods on
-``OVRTXRendererCfg`` or ``IsaacRtxRendererCfg`` to set per-camera render-product attributes.
+``OVRTXRendererCfg`` to set per-camera render-product attributes.
 Import the renderer config and enums from the corresponding backend's ``renderers`` package.
 Shading levels are ``CONSTANT_DIFFUSE``, ``DIFFUSE_MDL``, and
 ``FULL_MDL`` (default). These helpers update ``camera_cfg.render_settings``; cameras can retain
@@ -191,12 +169,12 @@ the configured shading mode (``FULL_MDL`` by default).
 The ``simple_shading_*`` output names are shortcuts: they override the configured render mode
 with Minimal and select their matching shading mode, even when path tracing was configured.
 Different simple-shading modes cannot share one camera. OVRTX reads these outputs from Minimal's
-LdrColor buffer; Isaac RTX uses its separate SimpleShadingSD AOV. A camera requesting RGB alongside
-a simple-shading output uses Minimal for both. Other cameras and the Kit viewport retain their
+LdrColor buffer. A camera requesting RGB alongside
+a simple-shading output uses Minimal for both. Other cameras retain their
 own settings. Without a shortcut, the default execution mode is real-time path tracing.
 
 OVRTX's ``enable_shadows`` controls Minimal hard shadows (default False); path tracing always
-casts shadows. Isaac RTX retains Kit's Minimal shadow settings. HDR outputs and ISP require path
+casts shadows. HDR outputs and ISP require path
 tracing and cannot be combined with a simple-shading shortcut. See
 :doc:`../how-to/configure_rendering` for configuration examples and shortcut precedence.
 
@@ -268,29 +246,6 @@ documentation for the renderer-level settings and limitations.
          uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Camera \
             physics=newton_mjwarp renderer=ovrtx presets=simple_shading_full_mdl
 
-   .. tab-item:: Isaac RTX Minimal
-
-      **Constant diffuse**
-
-      .. code-block:: bash
-
-         uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Camera \
-            physics=isaacsim_physx renderer=isaacsim_rtx presets=simple_shading_constant_diffuse
-
-      **Textured diffuse**
-
-      .. code-block:: bash
-
-         uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Camera \
-            physics=isaacsim_physx renderer=isaacsim_rtx presets=simple_shading_diffuse_mdl
-
-      **Diffuse, glossy, and emissive material evaluation**
-
-      .. code-block:: bash
-
-         uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Camera \
-            physics=isaacsim_physx renderer=isaacsim_rtx presets=simple_shading_full_mdl
-
 Photo-real rendering
 ~~~~~~~~~~~~~~~~~~~~
 
@@ -310,13 +265,6 @@ and `Isaac Sim rendering modes
          uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Camera \
             physics=newton_mjwarp renderer=ovrtx presets=rgb
 
-   .. tab-item:: Isaac RTX
-
-      .. code-block:: bash
-
-         uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Camera \
-            physics=isaacsim_physx renderer=isaacsim_rtx presets=rgb
-
 Advanced rendering outputs
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -335,14 +283,14 @@ available names, tensor shapes, data types, and meanings. Environment-level ``pr
 selectors are task-defined convenience shortcuts, not an exhaustive list of camera outputs.
 
 Output availability differs by backend. Check the :ref:`camera renderer support matrix
-<camera-supported-annotators>` before choosing a renderer; for example, OVRTX and Isaac RTX produce
+<camera-supported-annotators>` before choosing a renderer; for example, OVRTX produce
 motion vectors, while Newton Warp does not. The :ref:`renderer visual comparison
 <renderer-visual-comparison>` above shows these outputs on the same scene.
 
 .. note::
 
    Visualization markers are debug overlays provided by visualizers, not camera outputs. Their
-   support is independent of the camera renderer: the Kit, Newton, Rerun, and Viser visualizers
+   support is independent of the camera renderer: the Newton, Rerun, and Viser visualizers
    support markers, in both OpenGL and RTX rendering for Newton. See
    :doc:`/source/concepts/visualization` for the visualizer support matrix.
 
@@ -360,60 +308,16 @@ Performance
 
 The :ref:`environment benchmarks <environment-browser>` report throughput for each physics and
 renderer pair. Select a camera task, such as ``Isaac-Cartpole-Camera``, then open the **Release** tab
-under **Benchmarks**. These camera benchmarks compare Newton Warp ``rgb`` with OVRTX and Isaac RTX in
+under **Benchmarks**. These camera benchmarks compare Newton Warp ``rgb`` with OVRTX in
 :ref:`RTX Minimal <renderer-simplified-rendering>` mode (``simple_shading_full_mdl``), the RTX mode
 closest to Newton Warp's direct-lighting RGB. In the release benchmarks, Newton Warp has the highest
 throughput, and OVRTX outperforms Isaac RTX.
 
-Per-environment Isaac RTX scene partitioning
----------------------------------------------
+OVRTX scene partitioning
+------------------------
 
-The Isaac RTX renderer enables per-environment scene partitioning by default. It assigns
-matching scene-partition tokens to each ``/World/envs/env_<index>`` hierarchy and its
-camera so tiled views render only that environment's geometry.
-
-Configure the behavior through :class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg`:
-
-.. code-block:: python
-
-   from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
-
-   renderer_cfg = IsaacRtxRendererCfg(enable_scene_partitioning=False)
-
-Scene partitioning and the all-environment spectator view are separate controls.
-:class:`~isaaclab_isaacsim.app.KitLauncher` enables spectator support before RTX startup only
-when the Kit viewport is enabled or Kit visualization, recording, livestreaming, or XR
-is requested. Regular headless training and camera-sensor runs keep it disabled so
-tiled cameras are not exposed to the spectator mode's world-space layout constraints.
-
-``global_settings.show_all_partitions_by_default`` maps to that same process-global RTX
-setting; it is not a separate feature. Its default value of ``None`` preserves the
-launch-time choice made by :class:`~isaaclab_isaacsim.app.KitLauncher`. An explicit value overrides
-that setting when the Isaac RTX renderer is constructed. When enabled, environments must
-remain spatially separated because overlapping partition bounds can make content leak into
-another environment or disappear. When disabled, the Kit viewport displays only the
-selected environment.
-
-This setting does not affect OVRTX, which always partitions multi-environment scenes.
-
-Prims outside the environment hierarchies remain in the shared background partition.
-Non-instanced lights inside an environment hierarchy receive its matching scene-partition selector.
-Lights inside USD instances do not receive a selector; make their light-containing ancestors
-non-instanceable to partition them. Isaac RTX dome backgrounds may remain shared across tiled
-views even when selectors match, so use analytic lights for independent per-environment illumination.
-Keep a light outside the environment hierarchies to illuminate shared or viewport cameras.
-Environment-owned ``PointInstancer`` markers can carry one matching scene-partition
-token per instance; markers without that ownership information remain shared.
-
-.. warning::
-
-   The Isaac RTX and OVRTX renderers cap the number of scene partitions at 15625.
-   Requesting more than 15625 environments with scene partitioning enabled discards
-   the additional partitions, and ``rtx.scenedb.plugin`` logs ``SceneDbContext : Maximum
-   number of scene partitions (15625) reached. Additional scene partitions will be
-   discarded.`` Environments beyond that count then share a partition with another
-   environment, so their tiled camera views can show another environment's geometry.
-   See :ref:`known-issues-scene-partition-count-cap` for details.
+OVRTX partitions multi-environment scenes. Keep environment geometry within its owning
+environment and place shared lights outside the environment hierarchies.
 
 .. _renderers-async-data-flow:
 
@@ -496,12 +400,12 @@ For the RTX renderer (requires Isaac Sim):
 
    import isaaclab.sim as sim_utils
    from isaaclab.renderers import BaseRenderer
-   from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
+   from isaaclab_ov.renderers import OVRTXRendererCfg
 
    # Create an RTX renderer
    sim_ctx = sim_utils.SimulationContext.instance()
    # Reuse a matching renderer or construct one through instantiate(cfg).
-   renderer: BaseRenderer = sim_ctx.get_or_create_backend(IsaacRtxRendererCfg())
+   renderer: BaseRenderer = sim_ctx.get_or_create_backend(OVRTXRendererCfg())
 
 For RTX renderer settings, see
 :doc:`/source/how-to/configure_rendering`.
@@ -540,7 +444,7 @@ Core concepts
 -------------
 
 - **Use the simulation registry**: Always acquire renderers with a renderer-specific config class through
-  ``sim_ctx.get_or_create_backend(IsaacRtxRendererCfg())``. Do not import or instantiate concrete backend classes
+  ``sim_ctx.get_or_create_backend(OVRTXRendererCfg())``. Do not import or instantiate concrete backend classes
   (e.g. ``IsaacRtxRenderer``, ``OVRTXRenderer``) directly—their names and package locations are
   implementation details and may change without notice.
 

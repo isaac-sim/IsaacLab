@@ -72,7 +72,6 @@ class BaseRenderer(ABC):
         Returns:
             Mapping from supported :class:`RenderBufferKind` to its :class:`RenderBufferSpec`.
         """
-        pass
 
     @abstractmethod
     def prepare_stage(self, stage: Any, num_envs: int) -> None:
@@ -86,7 +85,6 @@ class BaseRenderer(ABC):
             stage: USD stage to prepare, or None if not applicable.
             num_envs: Number of environments.
         """
-        pass
 
     @abstractmethod
     def create_render_data(self, spec: CameraRenderSpec) -> Any:
@@ -98,7 +96,6 @@ class BaseRenderer(ABC):
         Returns:
             Renderer-specific data for subsequent :meth:`render` / :meth:`read_output` calls.
         """
-        pass
 
     @abstractmethod
     def set_outputs(self, render_data: Any, output_data: dict[str, ProxyArray]) -> None:
@@ -111,7 +108,6 @@ class BaseRenderer(ABC):
                 rendered data will be written. Use ``.warp`` for the underlying warp array
                 or ``.torch`` for a zero-copy tensor view.
         """
-        pass
 
     def prepare_capture(self, render_data: Any, camera_data: CameraData, frame: ProxyArray) -> None:
         """Snapshot metadata for the next capture when its image will be delivered asynchronously.
@@ -132,7 +128,6 @@ class BaseRenderer(ABC):
 
         Called to sync physics/asset pose state into the renderer's scene representation.
         """
-        pass
 
     @abstractmethod
     def update_geometries(self) -> None:
@@ -141,7 +136,6 @@ class BaseRenderer(ABC):
         Called to sync physics-driven geometry such as mesh points, extents, or other
         per-frame geometry buffers into the renderer's scene representation.
         """
-        pass
 
     @abstractmethod
     def update_camera(
@@ -165,7 +159,6 @@ class BaseRenderer(ABC):
             intrinsics: Camera intrinsic matrices. Shape ``(N,)``, dtype ``wp.mat33f``.
                 Use ``.torch`` for a ``(N, 3, 3)`` tensor view.
         """
-        pass
 
     def update_camera_intrinsics(self, render_data: Any, intrinsics: wp.array, parameters: wp.array) -> None:
         """Apply a proposed runtime calibration without accessing the authored USD stage.
@@ -191,7 +184,6 @@ class BaseRenderer(ABC):
         Args:
             render_data: The render data object from :meth:`create_render_data`.
         """
-        pass
 
     def render_batch(self, render_data: Sequence[Any]) -> None:
         """Submit captures for a collection of cameras.
@@ -219,7 +211,6 @@ class BaseRenderer(ABC):
             camera_data: The :class:`~isaaclab.sensors.camera.camera_data.CameraData`
                 instance to populate.
         """
-        pass
 
     @abstractmethod
     def cleanup(self, render_data: Any) -> None:
@@ -228,7 +219,6 @@ class BaseRenderer(ABC):
         Args:
             render_data: The render data object to clean up, or ``None``.
         """
-        pass
 
     def reset(self, render_data: Any, env_ids: Sequence[int] | None = None) -> None:
         """Reset the renderer-owned state of a camera when its environments reset.

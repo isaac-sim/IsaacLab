@@ -36,7 +36,7 @@ Isaac Sim PhysX implementation and a standalone (Kit-less) OvPhysX implementatio
      - Kit-less PhysX workflows
      - PhysX SDK available through a standalone runtime and can pair with kit-less OVRTX rendering
      - Cannot be mixed together with Isaac Sim workflows
-   * - **Isaac Sim PhysX**
+   * - **OVPhysX**
      - Isaac Sim workflows that require full Kit integration
      - PhysX SDK through Isaac Sim and Kit
      - Requires the larger Isaac Sim and Kit runtime
@@ -68,11 +68,6 @@ RTX, available as a standalone library OvRTX, as well as Isaac Sim Kit-based Isa
      - Provides higher throughput minimal mode; supports photo-real rendering and can be combined
        with Newton or OvPhysX without requiring Isaac Sim
      - Requires the optional ``ovrtx`` runtime; may require higher VRAM for high fidelity rendering
-   * - **Isaac RTX**
-     - Isaac Sim-based workflows that require full RTX fidelity and the broadest sensor-output coverage
-     - Provides higher throughput minimal mode and photo-real rendering integrated with PhysX, Kit, and the Isaac Sim toolchain
-     - Requires the larger Isaac Sim and Kit runtime
-
 .. grid:: 1 1 3 3
    :gutter: 2
 
@@ -91,14 +86,6 @@ RTX, available as a standalone library OvRTX, as well as Isaac Sim Kit-based Isa
          :width: 100%
 
       Kit-less RTX materials, lighting, and camera outputs.
-
-   .. grid-item-card:: Isaac RTX
-
-      .. image:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/renderers/camera_renderer_isaac_rtx.webp
-         :alt: Material spheres rendered with Isaac RTX in Isaac Sim
-         :width: 100%
-
-      Full RTX fidelity and camera-output coverage in Isaac Sim.
 
 See :ref:`renderer-visual-comparison` for the complete output gallery.
 

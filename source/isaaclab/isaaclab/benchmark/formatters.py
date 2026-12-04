@@ -45,7 +45,6 @@ class MetricsFormatterInterface(ABC):
         Args:
             test_phase: Test phase containing metrics to add.
         """
-        pass
 
     @abstractmethod
     def finalize(self, output_path: str, **kwargs) -> None:
@@ -55,7 +54,6 @@ class MetricsFormatterInterface(ABC):
             output_path: Path to write output file(s).
             **kwargs: Additional formatter-specific options.
         """
-        pass
 
 
 class MetricsFormatter:
@@ -655,7 +653,6 @@ class SchemaBundleFile(MetricsFormatterInterface):
         Args:
             test_phase: Test phase to ignore.
         """
-        pass
 
     def finalize(
         self,

@@ -23,7 +23,7 @@ parser = argparse.ArgumentParser(
 parser.add_argument(
     "--physics",
     default="newton_vbd",
-    choices=["isaacsim_physx", "newton_vbd", "ovphysx"],
+    choices=["ovphysx", "newton_vbd", "ovphysx"],
     help="Physics backend.",
 )
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")

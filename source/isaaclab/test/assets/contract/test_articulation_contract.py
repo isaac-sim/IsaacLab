@@ -152,7 +152,7 @@ def test_resolvers_select_from_their_own_cached_indices(monkeypatch, backend):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("backend", backends("physx", "ovphysx"))
+@pytest.mark.parametrize("backend", backends("ovphysx"))
 def test_commanding_a_tendon_target_schedules_the_write(monkeypatch, backend):
     """Index and masked length targets schedule the tendon write that ``write_data_to_sim`` performs.
 
@@ -282,10 +282,6 @@ def test_data_properties(monkeypatch, backend, device):
         else:
             value = getattr(art.data, name)
         shape = (N, *suffix)
-        if backend == "physx" and name == "fixed_tendon_pos_limits":
-            # Known inconsistency: PhysX exposes (N, T, 2) float32 although its docstring and OVPhysX
-            # advertise (N, T) vec2f. Pin the current layout so a change on either side is noticed.
-            shape, dtype = (*shape, 2), wp.float32
         assert isinstance(value, ProxyArray), name
         assert (value.shape, value.dtype) == (shape, dtype), name
 
@@ -331,7 +327,7 @@ def test_actuator_backed_data_properties(monkeypatch, backend):
             assert getattr(art.data, name) is collection_buffer, name
 
 
-@pytest.mark.parametrize("backend", backends("physx", "ovphysx"))
+@pytest.mark.parametrize("backend", backends("ovphysx"))
 def test_dynamics_buffers_allocate_on_read_and_reuse_across_refreshes(monkeypatch, backend, device):
     """Optional dynamics allocate independently on demand and retain stable public views."""
     art, _ = _articulation(backend, device, monkeypatch, num_joints=3, num_bodies=4)
@@ -390,9 +386,6 @@ def test_set_coms_invalidates_same_timestamp_dependents(monkeypatch, backend, bo
         names.append("_body_com_pose_b")
     else:
         names += ["_root_com_vel_w", "_body_com_vel_w"]
-    if backend == "physx":
-        # COM changes also move the COM Jacobian and the generalized dynamics.
-        names += ["_body_com_jacobian_w", "_mass_matrix", "_gravity_compensation_forces"]
     for frame in ("", "_link", "_com"):
         for owner in ("root", "body"):
             names.append(f"_{owner}{frame}_state_w{'_buf' if backend == 'ovphysx' else ''}")
@@ -408,20 +401,6 @@ def test_set_coms_invalidates_same_timestamp_dependents(monkeypatch, backend, bo
             buffers.append(("_body_com_vel_w_backend", art.data._body_com_vel_w_backend))
         set_coms(coms=coms)
         _assert_buffers_stale(art.data, buffers)
-
-
-@requires("physx")
-def test_physx_com_cache_survives_com_and_joint_writes(monkeypatch):
-    """A COM write refreshes the PhysX COM cache directly, and a joint write leaves it valid."""
-    art, view = _articulation("physx", "cpu", monkeypatch, num_joints=3, num_bodies=4)
-    view.get_coms = MagicMock(wraps=view.get_coms)
-
-    art.set_coms_index(coms=wp.zeros((N, 4), dtype=wp.transformf, device="cpu"), full_data=True)
-    art.data.body_com_pose_b
-    art.write_joint_position_to_sim_index(position=torch.zeros((N, 3)), full_data=True)
-    art.data.body_com_pose_b
-
-    assert view.get_coms.call_count == 0
 
 
 # ---------------------------------------------------------------------------
@@ -562,52 +541,7 @@ _TENDON_MASK_SETTERS = [
 ]
 
 
-@pytest.mark.parametrize("backend", backends("physx"))
-@pytest.mark.parametrize(
-    "writer, kwarg, axis, trailing, dtype, getter", _TENDON_MASK_SETTERS, ids=[w[0] for w in _TENDON_MASK_SETTERS]
-)
-def test_tendon_mask_setters_write_only_what_short_masks_cover(
-    monkeypatch, backend, writer, kwarg, axis, trailing, dtype, getter
-):
-    """Masks shorter than their axes write only the entries they cover, like the Newton kernel writers.
-
-    Masks and data are views into full-size arrays, so a launch past the mask lengths would write defined values.
-    """
-    art, _ = _articulation(backend, "cpu", monkeypatch)
-    count = _AXIS_COUNTS[axis]
-    push = getattr(art, f"write_{axis}_properties_to_sim_index")
-    push()
-    expected = attrgetter(getter)(art).torch.clone()
-    values = _payload((N, count), trailing, dtype, "cpu", offset=100.0)
-    data = wp.from_torch(values.contiguous(), dtype=dtype)
-    covered = (slice(N - 1), slice(count - 1))
-    if writer == "set_fixed_tendon_position_target":
-        expected[covered] = art.data.fixed_tendon_rest_length.torch[covered] - values[covered]
-    else:
-        data = data[covered]
-        expected[covered] = values[covered]
-    setter = getattr(art, f"{writer}_mask")
-    env_mask = _mask(N, range(N), "cpu")[: N - 1]
-    tendon_mask = _mask(count, range(count), "cpu")[: count - 1]
-    if axis == "fixed_tendon":
-        setter(**{kwarg: data}, env_mask=env_mask, fixed_tendon_mask=tendon_mask)
-    else:
-        setter(**{kwarg: data}, env_mask=env_mask, spatial_tendon_mask=tendon_mask)
-    push()
-    _assert_reads_back(attrgetter(getter)(art), expected, writer)
-
-
-@pytest.mark.parametrize("backend", backends("physx"))
-def test_tendon_position_limit_mask_accepts_strided_torch_limits(monkeypatch, backend):
-    """A torch view whose limit pairs are not adjacent in memory writes like contiguous data, as the index setter."""
-    art, _ = _articulation(backend, "cpu", monkeypatch)
-    limit = _payload((N, FT), 2, wp.vec2f, "cpu")
-    art.set_fixed_tendon_position_limit_mask(limit=torch.stack((limit, limit), dim=-1)[..., 0])
-    art.write_fixed_tendon_properties_to_sim_index()
-    _assert_reads_back(art.data.fixed_tendon_pos_limits, limit, "strided limit")
-
-
-@pytest.mark.parametrize("backend", backends("physx", "ovphysx"))
+@pytest.mark.parametrize("backend", backends("ovphysx"))
 @pytest.mark.parametrize("selection", ["index", "mask"])
 def test_friction_mixed_inputs_preserve_other_cells_and_components(monkeypatch, backend, selection):
     """Mixed writes broadcast zero and preserve nonzero coefficients omitted with None."""
@@ -655,10 +589,10 @@ def _read_backend_rows(backend: str, art, raw_backend, quantity: str) -> torch.T
         binding = {"root_pose": TT.ROOT_POSE, "root_velocity": TT.ROOT_VELOCITY, "mass": TT.BODY_MASS}[quantity]
         values = torch.as_tensor(raw_backend.bindings[binding]._data)
     elif quantity == "mass":
-        values = wp.to_torch(raw_backend.get_masses() if backend == "physx" else art.data._sim_bind_body_mass)
+        values = wp.to_torch(art.data._sim_bind_body_mass)
     else:
         getter = raw_backend.get_root_transforms if quantity == "root_pose" else raw_backend.get_root_velocities
-        values = wp.to_torch(getter() if backend == "physx" else getter(None))
+        values = wp.to_torch(getter(None))
     return values.reshape(art.num_instances, -1).cpu().clone()
 
 
@@ -793,13 +727,7 @@ def test_write_tendon_properties_to_sim_selects_envs(monkeypatch, backend, devic
     art, raw_backend = _articulation(backend, device, monkeypatch, num_instances=num_instances, num_joints=2)
     art.data.update(dt=0.01)
     env_writes = []
-    if backend == "physx":
-
-        def capture(*args, indices=None, **kwargs):
-            env_writes.append(indices.numpy().tolist())
-
-        setattr(raw_backend, f"set_{kind}_tendon_properties", MagicMock(side_effect=capture))
-    elif backend == "ovphysx":
+    if backend == "ovphysx":
         from isaaclab_ov import tensor_types as TT
 
         prefix = "FIXED_TENDON" if kind == "fixed" else "SPATIAL_TENDON"
@@ -919,14 +847,7 @@ def _set_body_state(backend: str, art, raw_backend, state: tuple[np.ndarray, ...
     """Write backend-order body state from :func:`_make_body_state` into the backend mock."""
     root_pose, root_vel, link_pose, com_pose_b, body_com_vel, body_acc = state
     device = art.device
-    if backend == "physx":
-        raw_backend._root_transforms = wp.array(root_pose, dtype=wp.float32, device=device)
-        raw_backend._root_velocities = wp.array(root_vel, dtype=wp.float32, device=device)
-        raw_backend._link_transforms = wp.array(link_pose, dtype=wp.float32, device=device)
-        raw_backend._link_velocities = wp.array(body_com_vel, dtype=wp.float32, device=device)
-        raw_backend._link_accelerations = wp.array(body_acc, dtype=wp.float32, device=device)
-        raw_backend._coms = wp.array(com_pose_b, dtype=wp.float32, device="cpu")
-    elif backend == "ovphysx":
+    if backend == "ovphysx":
         from isaaclab_ov import tensor_types as TT
 
         for binding, value in (
@@ -970,23 +891,17 @@ def _seed_backend_coms(backend: str, art, raw_backend) -> np.ndarray:
     coms = np.zeros((art.num_instances, art.num_bodies, 7), dtype=np.float32)
     coms[..., :3] = value[..., None] + np.arange(1.0, 4.0)
     coms[..., 6] = 1.0
-    if backend == "physx":
-        raw_backend._coms = wp.array(coms, dtype=wp.float32, device="cpu")
-    else:
-        from isaaclab_ov import tensor_types as TT
+    from isaaclab_ov import tensor_types as TT
 
-        raw_backend.bindings[TT.BODY_COM_POSE]._data = coms.copy()
+    raw_backend.bindings[TT.BODY_COM_POSE]._data = coms.copy()
     _invalidate_com_caches(art)
     return coms
 
 
 def _read_backend_coms(backend: str, art, raw_backend) -> np.ndarray:
-    if backend == "physx":
-        coms = raw_backend.get_coms()
-    else:
-        from isaaclab_ov import tensor_types as TT
+    from isaaclab_ov import tensor_types as TT
 
-        coms = art.root_view.get_attribute(TT.BODY_COM_POSE)
+    coms = art.root_view.get_attribute(TT.BODY_COM_POSE)
     return coms.numpy().reshape(art.num_instances, art.num_bodies, 7).copy()
 
 
@@ -1001,20 +916,7 @@ def _com_payload(env_ids: list[int], body_ids: list[int], base: float) -> np.nda
 
 def _backend_properties(backend: str, art, raw_backend) -> dict[str, torch.Tensor]:
     """Return backend-order joint and body properties."""
-    if backend == "physx":
-        friction = _to_torch(raw_backend.get_dof_friction_properties())
-        properties = {
-            "stiffness": raw_backend.get_dof_stiffnesses(),
-            "damping": raw_backend.get_dof_dampings(),
-            "armature": raw_backend.get_dof_armatures(),
-            "position_limits": raw_backend.get_dof_limits(),
-            "velocity_limits": raw_backend.get_dof_max_velocities(),
-            "effort_limits": raw_backend.get_dof_max_forces(),
-            "mass": raw_backend.get_masses(),
-            "inertia": raw_backend.get_inertias(),
-            "com": raw_backend.get_coms(),
-        }
-    elif backend == "ovphysx":
+    if backend == "ovphysx":
         from isaaclab_ov import tensor_types as TT
 
         friction = _to_torch(raw_backend.bindings[TT.DOF_FRICTION_PROPERTIES]._data)
@@ -1075,12 +977,7 @@ def _write_joint_state(art, selection: str, operation: str, env_ids, joint_ids, 
 
 def _seed_joint_state(backend: str, art, raw_backend, position: np.ndarray, velocity: np.ndarray) -> None:
     """Seed backend-order joint state and invalidate the public caches."""
-    if backend == "physx":
-        raw_backend._dof_positions = wp.array(position, dtype=wp.float32, device=art.device)
-        raw_backend._dof_velocities = wp.array(velocity, dtype=wp.float32, device=art.device)
-        art.data._joint_pos.timestamp = -1.0
-        art.data._joint_vel.timestamp = -1.0
-    elif backend == "ovphysx":
+    if backend == "ovphysx":
         _set_ovphysx_joint_state(raw_backend, position, velocity)
         for name in ("_joint_pos_buf", "_joint_vel_buf", "_joint_pos_backend", "_joint_vel_backend"):
             if getattr(art.data, name, None) is not None:
@@ -1168,7 +1065,7 @@ def test_body_ordering_reorders_public_body_state(monkeypatch, backend):
         _assert_proxy_close(getattr(ordered_art.data, name), _to_torch(getattr(identity_art.data, name)))
 
 
-@pytest.mark.parametrize("backend", backends("physx", "newton"))
+@pytest.mark.parametrize("backend", backends("newton"))
 @pytest.mark.parametrize("is_fixed_base", [False, True], ids=["floating", "fixed"])
 def test_ordering_reorders_public_dynamics_quantities(monkeypatch, backend, is_fixed_base):
     num_instances, num_joints, num_bodies = 2, 3, 4
@@ -1197,25 +1094,16 @@ def test_ordering_reorders_public_dynamics_quantities(monkeypatch, backend, is_f
     jacobian = np.arange(num_instances * num_jacobi_bodies * 6 * num_dofs, dtype=np.float32)
     jacobian = jacobian.reshape(num_instances, num_jacobi_bodies, 6, num_dofs)
     mass_matrix = np.arange(num_instances * num_dofs**2, dtype=np.float32).reshape(num_instances, num_dofs, num_dofs)
-    gravity = np.arange(num_instances * num_dofs, dtype=np.float32).reshape(num_instances, num_dofs)
+    np.arange(num_instances * num_dofs, dtype=np.float32).reshape(num_instances, num_dofs)
     # The PhysX backend adds joint armature to the mass-matrix diagonal; the mocks draw it at random, so share one.
     armature = torch.arange(1, num_instances * num_joints + 1, dtype=torch.float32).reshape(num_instances, num_joints)
     for art, raw_backend in ((identity_art, identity_raw), (ordered_art, ordered_raw)):
         _set_body_state(backend, art, raw_backend, _make_body_state(num_instances, num_bodies))
         art.write_joint_armature_to_sim_index(armature=armature)
-        if backend == "physx":
-            raw_backend.set_mock_jacobians(wp.array(jacobian, dtype=wp.float32, device="cpu"))
-            raw_backend.set_mock_generalized_mass_matrices(wp.array(mass_matrix, dtype=wp.float32, device="cpu"))
-            raw_backend.set_mock_gravity_compensation_forces(wp.array(gravity, dtype=wp.float32, device="cpu"))
-        else:
-            model_jacobian = np.zeros((num_instances, num_bodies, 6, num_dofs), dtype=np.float32)
-            model_jacobian[:, num_bodies - num_jacobi_bodies :] = jacobian
-            raw_backend.set_mock_jacobians(wp.array(model_jacobian, dtype=wp.float32, device="cpu"))
-            raw_backend.set_mock_mass_matrices(wp.array(mass_matrix, dtype=wp.float32, device="cpu"))
-    if backend == "physx":
-        # Buffers allocated before the ordering is installed must follow it too.
-        for name in ("body_com_jacobian_w", "mass_matrix", "gravity_compensation_forces"):
-            getattr(ordered_art.data, name)
+        model_jacobian = np.zeros((num_instances, num_bodies, 6, num_dofs), dtype=np.float32)
+        model_jacobian[:, num_bodies - num_jacobi_bodies :] = jacobian
+        raw_backend.set_mock_jacobians(wp.array(model_jacobian, dtype=wp.float32, device="cpu"))
+        raw_backend.set_mock_mass_matrices(wp.array(mass_matrix, dtype=wp.float32, device="cpu"))
     joint_user_to_backend, body_user_to_backend = _install_cyclic_ordering(ordered_art)
     identity_art.data.update(dt=0.01)
     ordered_art.data.update(dt=0.01)
@@ -1225,9 +1113,6 @@ def test_ordering_reorders_public_dynamics_quantities(monkeypatch, backend, is_f
         expected = _to_torch(getattr(identity_art.data, name))[:, bodies][:, :, :, dofs]
         _assert_proxy_close(getattr(ordered_art.data, name), expected)
     _assert_proxy_close(ordered_art.data.mass_matrix, _to_torch(identity_art.data.mass_matrix)[:, dofs][:, :, dofs])
-    if backend == "physx":
-        expected = _to_torch(identity_art.data.gravity_compensation_forces)[:, dofs]
-        _assert_proxy_close(ordered_art.data.gravity_compensation_forces, expected)
 
 
 @requires("ovphysx")
@@ -1422,7 +1307,7 @@ def test_property_writes_route_to_backend_and_preserve_other_rows(monkeypatch, b
                 torch.testing.assert_close(soft_limits[:, untouched], soft_limits_before[:, untouched])
 
 
-@pytest.mark.parametrize("backend", backends("physx", "ovphysx"))
+@pytest.mark.parametrize("backend", backends("ovphysx"))
 @pytest.mark.parametrize("mode", ["none", "cyclic"])
 def test_duplicate_com_selectors_preserve_omitted_rows(monkeypatch, backend, mode):
     """Duplicate body or environment selectors write their last value and keep every omitted backend row."""
@@ -1431,17 +1316,12 @@ def test_duplicate_com_selectors_preserve_omitted_rows(monkeypatch, backend, mod
     )
     expected = _seed_backend_coms(backend, art, raw_backend)
     user_to_backend = _user_to_backend(art.body_ordering, 4)
-    if backend == "physx":
-        raw_backend.get_coms = MagicMock(wraps=raw_backend.get_coms)
 
     # Duplicate body IDs omit body 3.
     body_ids = [0, 1, 1, 2]
     payload = _com_payload([0, 1], body_ids, 3000.0)
     art.set_coms_index(coms=wp.array(payload, dtype=wp.transformf), body_ids=wp.array(body_ids, dtype=wp.int32))
     public = art.data.body_com_pose_b.torch.numpy().copy()
-    if backend == "physx":
-        # The cold partial write seeds untouched bodies with one backend read; the public read reuses it.
-        assert raw_backend.get_coms.call_count == 1
     for offset, body in enumerate(body_ids):
         expected[:, user_to_backend[body]] = payload[:, offset]
     np.testing.assert_array_equal(_read_backend_coms(backend, art, raw_backend), expected)
@@ -1460,7 +1340,7 @@ def test_duplicate_com_selectors_preserve_omitted_rows(monkeypatch, backend, mod
     np.testing.assert_array_equal(art.data.body_com_pose_b.torch.numpy(), expected[:, user_to_backend])
 
 
-@pytest.mark.parametrize("backend", backends("physx", "ovphysx"))
+@pytest.mark.parametrize("backend", backends("ovphysx"))
 @pytest.mark.parametrize("mode", ["none", "cyclic"])
 def test_static_com_cache_does_not_follow_sim_timestamp(monkeypatch, backend, mode):
     """The COM is read from the backend once; later steps keep serving the cached public and root COM poses."""
@@ -1470,15 +1350,11 @@ def test_static_com_cache_does_not_follow_sim_timestamp(monkeypatch, backend, mo
     root_pose = np.zeros((2, 7), dtype=np.float32)
     root_pose[:, :3] = [[10.0, 20.0, 30.0], [40.0, 50.0, 60.0]]
     root_pose[:, 6] = 1.0
-    if backend == "physx":
-        raw_backend._root_transforms = wp.array(root_pose, dtype=wp.float32)
-        raw_backend.get_coms = read_spy = MagicMock(wraps=raw_backend.get_coms)
-    else:
-        from isaaclab_ov import tensor_types as TT
+    from isaaclab_ov import tensor_types as TT
 
-        raw_backend.bindings[TT.ROOT_POSE]._data = root_pose.copy()
-        com_binding = raw_backend.bindings[TT.BODY_COM_POSE]
-        com_binding.read = read_spy = MagicMock(wraps=com_binding.read)
+    raw_backend.bindings[TT.ROOT_POSE]._data = root_pose.copy()
+    com_binding = raw_backend.bindings[TT.BODY_COM_POSE]
+    com_binding.read = read_spy = MagicMock(wraps=com_binding.read)
     coms = _seed_backend_coms(backend, art, raw_backend)
     expected_root = root_pose.copy()
     expected_root[:, :3] += coms[:, 0, :3]
@@ -1499,8 +1375,6 @@ def test_static_com_cache_does_not_follow_sim_timestamp(monkeypatch, backend, mo
 
 def _read_backend_root_state(backend: str, art, raw_backend) -> tuple[np.ndarray, np.ndarray]:
     """Read the backend root link pose and COM velocity."""
-    if backend == "physx":
-        return raw_backend._root_transforms.numpy(), art.data.root_com_vel_w.warp.numpy()
     if backend == "ovphysx":
         from isaaclab_ov import tensor_types as TT
 
@@ -1584,7 +1458,7 @@ def test_partial_joint_write_preserves_backend_rows(
     np.testing.assert_array_equal(art.data.joint_vel.torch.numpy(), expected["velocity"][:, user_to_backend])
 
 
-@pytest.mark.parametrize("backend", backends("physx", "ovphysx"))
+@pytest.mark.parametrize("backend", backends("ovphysx"))
 @pytest.mark.parametrize("operation", ["position", "velocity", "state"])
 def test_partial_joint_write_after_a_step_preserves_newer_backend_rows(monkeypatch, backend, operation):
     """Partial writes restage the backend rows once the simulation advances, also for duplicate full-length selectors.
@@ -1599,11 +1473,7 @@ def test_partial_joint_write_after_a_step_preserves_newer_backend_rows(monkeypat
     # The simulation advances and changes every backend row.
     art.data._sim_timestamp += 0.01
     newer = {"position": _INITIAL_POSITION + 1000.0, "velocity": _INITIAL_VELOCITY + 1000.0}
-    if backend == "physx":
-        raw_backend._dof_positions.assign(wp.array(newer["position"], dtype=wp.float32))
-        raw_backend._dof_velocities.assign(wp.array(newer["velocity"], dtype=wp.float32))
-    else:
-        _set_ovphysx_joint_state(raw_backend, newer["position"], newer["velocity"])
+    _set_ovphysx_joint_state(raw_backend, newer["position"], newer["velocity"])
 
     # A duplicate full-length selector omits joint 2, whose newer backend value must survive.
     joint_ids = [0, 1, 1]
@@ -1616,31 +1486,6 @@ def test_partial_joint_write_after_a_step_preserves_newer_backend_rows(monkeypat
     position, velocity = read_backend_joint_state(backend, art, raw_backend)
     np.testing.assert_array_equal(position, newer["position"])
     np.testing.assert_array_equal(velocity, newer["velocity"])
-
-
-@requires("physx")
-@pytest.mark.parametrize("operation", ["position", "velocity", "state"])
-@pytest.mark.parametrize("selector", ["partial_mask", "default_mask", "explicit_full_index"])
-def test_physx_joint_writes_read_the_backend_only_for_partial_selectors(monkeypatch, operation, selector):
-    """A provably complete write skips the staging read; partial and opaque selectors read each axis once."""
-    art, raw_backend = _ordered_joint_articulation("physx", monkeypatch)
-    raw_backend.get_dof_positions = MagicMock(wraps=raw_backend.get_dof_positions)
-    raw_backend.get_dof_velocities = MagicMock(wraps=raw_backend.get_dof_velocities)
-
-    if selector == "partial_mask":
-        _write_joint_state(art, "mask", operation, [1], [0], np.full((1, 1), 901.0), np.full((1, 1), 902.0))
-    else:
-        values = {"position": torch.tensor(_INITIAL_POSITION), "velocity": torch.tensor(_INITIAL_VELOCITY)}
-        values = {name: value for name, value in values.items() if operation in (name, "state")}
-        if selector == "default_mask":
-            getattr(art, f"write_joint_{operation}_to_sim_mask")(**values)
-        else:
-            joint_ids = wp.array([0, 1, 2], dtype=wp.int32)
-            getattr(art, f"write_joint_{operation}_to_sim_index")(**values, joint_ids=joint_ids)
-
-    reads = int(selector != "default_mask")
-    assert raw_backend.get_dof_positions.call_count == (reads if operation in ("position", "state") else 0)
-    assert raw_backend.get_dof_velocities.call_count == (reads if operation in ("velocity", "state") else 0)
 
 
 # ---------------------------------------------------------------------------
@@ -1670,15 +1515,7 @@ def test_external_wrenches_are_written_in_backend_body_order(monkeypatch, backen
     poses[..., 0] = np.arange(num_bodies) + 10.0
     poses[..., 5] = np.sin(np.arange(num_bodies) * np.pi / 4)
     poses[..., 6] = np.cos(np.arange(num_bodies) * np.pi / 4)
-    captured = {}
-    if backend == "physx":
-
-        def capture_wrench(*, force_data, torque_data, position_data, indices, is_global):
-            assert position_data is None
-            captured.update(is_global=is_global, force=force_data.numpy().copy(), torque=torque_data.numpy().copy())
-
-        raw_backend.apply_forces_and_torques_at_position = capture_wrench
-    elif backend == "newton":
+    if backend == "newton":
         poses_wp = wp.array(poses[:, None], dtype=wp.transformf)
         raw_backend.set_mock_link_transforms(poses_wp)
         art.data._sim_bind_body_link_pose_w.assign(poses_wp[:, 0])
@@ -1702,32 +1539,27 @@ def test_external_wrenches_are_written_in_backend_body_order(monkeypatch, backen
         assert compose.call_count == int(is_global and backend == "newton")
 
         expected_force, expected_torque = forces[:, backend_to_user], torques[:, backend_to_user]
-        if backend == "physx":
-            # PhysX receives the frame flag and rotates the wrench itself.
-            assert captured["is_global"] is is_global
-            force, torque = captured["force"], captured["torque"]
+        if not is_global:
+            # The 0/90/180/270-degree body rotations, independent of the backend quaternion transform.
+            rotations = np.asarray(
+                [
+                    [[1, 0, 0], [0, 1, 0]],
+                    [[0, -1, 0], [1, 0, 0]],
+                    [[-1, 0, 0], [0, -1, 0]],
+                    [[0, 1, 0], [-1, 0, 0]],
+                ],
+                dtype=np.float32,
+            )
+            rotations = np.concatenate((rotations, np.tile([[[0, 0, 1]]], (4, 1, 1))), axis=1)
+            expected_force = np.einsum("bij,nbj->nbi", rotations, expected_force)
+            expected_torque = np.einsum("bij,nbj->nbi", rotations, expected_torque)
+        if backend == "newton":
+            wrench = art.data._sim_bind_body_external_wrench.numpy()
         else:
-            if not is_global:
-                # The 0/90/180/270-degree body rotations, independent of the backend quaternion transform.
-                rotations = np.asarray(
-                    [
-                        [[1, 0, 0], [0, 1, 0]],
-                        [[0, -1, 0], [1, 0, 0]],
-                        [[-1, 0, 0], [0, -1, 0]],
-                        [[0, 1, 0], [-1, 0, 0]],
-                    ],
-                    dtype=np.float32,
-                )
-                rotations = np.concatenate((rotations, np.tile([[[0, 0, 1]]], (4, 1, 1))), axis=1)
-                expected_force = np.einsum("bij,nbj->nbi", rotations, expected_force)
-                expected_torque = np.einsum("bij,nbj->nbi", rotations, expected_torque)
-            if backend == "newton":
-                wrench = art.data._sim_bind_body_external_wrench.numpy()
-            else:
-                wrench = raw_backend.bindings[TT.LINK_WRENCH]._data
-                # OVPhysX packs the link positions after the wrench.
-                np.testing.assert_array_equal(wrench[..., 6:9], poses[..., :3])
-            force, torque = wrench[..., :3], wrench[..., 3:6]
+            wrench = raw_backend.bindings[TT.LINK_WRENCH]._data
+            # OVPhysX packs the link positions after the wrench.
+            np.testing.assert_array_equal(wrench[..., 6:9], poses[..., :3])
+        force, torque = wrench[..., :3], wrench[..., 3:6]
         np.testing.assert_allclose(force.reshape(expected_force.shape), expected_force, atol=1e-4)
         np.testing.assert_allclose(torque.reshape(expected_torque.shape), expected_torque, atol=1e-4)
 
@@ -1829,44 +1661,3 @@ def test_ovphysx_configured_defaults_use_public_joint_names(monkeypatch):
 
     expected = [[patterns[name] for name in art.joint_names]]
     np.testing.assert_array_equal(art.data.default_joint_pos.warp.numpy(), expected)
-
-
-@requires("physx")
-def test_physx_newton_actuator_forces_are_written_in_backend_order(monkeypatch):
-    art, raw_backend = get_articulation(
-        "physx",
-        2,
-        4,
-        2,
-        device="cpu",
-        joint_ordering=_ordering("cyclic", _names("joint", 4)),
-        monkeypatch=monkeypatch,
-    )
-    forces = np.arange(8, dtype=np.float32).reshape(2, 4)
-    object.__setattr__(art, "_joint_effort_target_backend", wp.zeros_like(art.data.joint_effort_target.warp))
-    object.__setattr__(art, "_physx_actuator_wrapper", MagicMock(joint_f_2d=wp.array(forces, dtype=wp.float32)))
-    object.__setattr__(art, "_has_newton_actuators", True)
-    object.__setattr__(art, "_has_implicit_actuators", False)
-    written = []
-    raw_backend.set_dof_actuation_forces = lambda values, indices: written.append(values.numpy().copy())
-
-    art.write_data_to_sim()
-
-    np.testing.assert_allclose(written[-1], forces[:, _backend_to_user(tuple(art.joint_names), _names("joint", 4))])
-
-
-@requires("physx")
-def test_physx_validate_cfg_reports_velocity_limits_in_public_joint_order(monkeypatch):
-    """Pair public default velocities with limits for the same named joint."""
-    art, raw_backend = get_articulation(
-        "physx", 1, 3, 2, device="cpu", joint_ordering=("joint_2", "joint_1", "joint_0"), monkeypatch=monkeypatch
-    )
-    backend_velocity_limits = np.asarray([[1.0, 100.0, 100.0]], dtype=np.float32)
-    raw_backend.set_mock_dof_max_velocities(wp.array(backend_velocity_limits, dtype=wp.float32))
-    art.data._joint_vel_limits.assign(wp.array(backend_velocity_limits[:, ::-1].copy(), dtype=wp.float32))
-    art.data._joint_pos_limits.assign(wp.array(np.tile((-100.0, 100.0), (1, 3, 1)), dtype=wp.vec2f))
-    art.data._default_joint_pos.zero_()
-    art.data._default_joint_vel.assign(wp.array([[50.0, 50.0, 2.0]], dtype=wp.float32))
-
-    with pytest.raises(ValueError, match=r"'joint_0': 2\.000 not in \[-1\.000, 1\.000\]"):
-        art._validate_cfg()

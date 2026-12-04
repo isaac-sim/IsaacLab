@@ -10,9 +10,7 @@ launch_test_simulation()
 import gymnasium as gym
 import pytest
 import torch
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
-from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
 
@@ -20,28 +18,7 @@ import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils.hydra import resolve_presets
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry, parse_env_cfg
 
-
-@pytest.fixture(scope="module", autouse=True)
-def setup_environment():
-    # this flag is necessary to prevent a bug where the simulation gets stuck randomly when running the
-    # test on many environments.
-    from isaaclab.app.settings_manager import get_settings_manager
-
-    get_settings_manager().set("/physics/cooking/ujitsoCollisionCooking", False)
-
-
-@pytest.mark.parametrize("device", ["cuda", "cpu"])
-def test_manipulation_env_determinism(device):
-    """Check deterministic Isaac Sim PhysX environment creation for manipulation."""
-    _test_environment_determinism("IsaacContrib-Lift-Cube-Franka", device, physics_preset_name="isaacsim_physx")
-
-
 # Rough terrain is a superset of the flat plane (same robot and MDP plus terrain generator and height scanner).
-@pytest.mark.parametrize("task_name", ["Isaac-Velocity-Rough-AnymalD"])
-@pytest.mark.parametrize("device", ["cuda", "cpu"])
-def test_locomotion_env_determinism(task_name, device):
-    """Check deterministic Isaac Sim PhysX environment creation for locomotion."""
-    _test_environment_determinism(task_name, device, physics_preset_name="isaacsim_physx")
 
 
 def test_newton_cartpole_env_determinism():
@@ -131,15 +108,6 @@ def _obtain_transition_tuples(
             env_cfg = parse_env_cfg(task_name, device=device, num_envs=num_envs)
         else:
             env_cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
-            # Contrib lift has a direct OvPhysX config; retain its tuning in this Kit determinism fixture.
-            if physics_preset_name == "isaacsim_physx" and isinstance(env_cfg.sim.physics, OvPhysxCfg):
-                env_cfg.sim.physics = PhysxCfg(
-                    **{
-                        name: value
-                        for name, value in vars(env_cfg.sim.physics).items()
-                        if name != "class_type" and name in PhysxCfg.__dataclass_fields__ and value is not None
-                    }
-                )
             env_cfg = resolve_presets(env_cfg, selected=(physics_preset_name,))
             env_cfg.sim.device = device
             env_cfg.scene.num_envs = num_envs

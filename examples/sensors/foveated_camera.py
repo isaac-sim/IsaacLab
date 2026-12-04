@@ -53,8 +53,6 @@ from fovi.sensing.projection import gaze_rotation
 from isaaclab_fovi.sensors import FoveatedCameraCfg
 from isaaclab_fovi.sensors.gaze_controls import eyeball_checkbox
 from isaaclab_fovi.sensors.native_grid import GRID_STYLE, native_grid_exit_uv
-from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, XPBDSolverCfg
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
@@ -285,7 +283,6 @@ class FoveatedSceneCfg(InteractiveSceneCfg):
             default=sim_utils.DomeLightCfg(intensity=1.0),
             newton_warp=sim_utils.DomeLightCfg(intensity=1.0),
             ovrtx=sim_utils.DomeLightCfg(intensity=900.0),
-            isaacsim_rtx=sim_utils.DomeLightCfg(intensity=900.0),
         ),
     )
     # Keep one body below the ground for Newton's model.
@@ -306,7 +303,6 @@ class FoveatedSceneCfg(InteractiveSceneCfg):
             default=NewtonWarpRendererCfg(render_order="pixel_priority"),
             newton_warp=NewtonWarpRendererCfg(render_order="pixel_priority"),
             ovrtx=OVRTXRendererCfg(),
-            isaacsim_rtx=IsaacRtxRendererCfg(),
         ),
         spawn=FISHEYE,
         foveated_res=128,
@@ -326,10 +322,7 @@ class FoveatedExampleCfg(ManagerBasedEnvCfg):
     ui_window_class_type = None
     scene: FoveatedSceneCfg = FoveatedSceneCfg(num_envs=1, env_spacing=0.0)
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
-        physics=preset(
-            default=NewtonCfg(solver_cfg=XPBDSolverCfg(), use_cuda_graph=False, load_visual_shapes=True),
-            isaacsim_rtx=PhysxCfg(),
-        ),
+        physics=preset(default=NewtonCfg(solver_cfg=XPBDSolverCfg(), use_cuda_graph=False, load_visual_shapes=True)),
         visualizer_cfgs=VisualizerCfg(cameras=[SceneCameraCfg(prim_path="{ENV_REGEX_NS}/Eye")]),
     )
 

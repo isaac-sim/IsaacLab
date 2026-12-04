@@ -187,25 +187,12 @@ class DirectMARLEnv(gym.Env):
         self.has_debug_vis_implementation = "NotImplementedError" not in source_code
         self._debug_vis_handle = None
 
-        # extend UI elements
-        # we need to do this here after all the managers are initialized
-        # this is because they dictate the sensors and commands right now
-        if self.sim.has_gui and self.cfg.ui_window_class_type is not None:
-            self._window = self.cfg.ui_window_class_type(self, window_name="IsaacLab")
-        else:
-            self._window = None
-
         # allocate dictionary to store metrics
         self.extras = {agent: {} for agent in self.cfg.possible_agents}
 
         # initialize data and constants
         self._sim_step_counter = 0
-        # -- controls camera/Kit rendering in step().
-        # When False, the Kit app loop (app.update()) and camera/RTX sensor updates are
-        # skipped, but standalone visualizers (Newton, Rerun, Viser) continue to update.
-        # This is because Kit bundles camera rendering with its app loop and the two
-        # cannot be separated.  Non-Kit visualizers have independent step() methods
-        # that do not trigger camera or GUI updates, so they remain active.
+        # Control automatic camera and visualizer updates during environment steps.
         self.render_enabled: bool = True
         # -- counter for curriculum
         self.common_step_counter = 0
@@ -386,14 +373,8 @@ class DirectMARLEnv(gym.Env):
 
         Rendering can be controlled per-step via :attr:`render_enabled`.
 
-        When ``render_enabled`` is False:
-
-        - The Kit app loop (``app.update()``) is **skipped**, which also disables
-          camera/RTX sensor rendering and GUI viewport updates.  Kit bundles these
-          operations together, so they cannot be separated.
-        - Standalone visualizers (Newton, Rerun, Viser) **continue to update**
-          normally because their ``step()`` methods are independent of the Kit
-          app loop.
+        When ``render_enabled`` is False, automatic renderer and visualizer updates
+        are skipped while physics continues. Explicit rendering remains available.
 
         Args:
             actions: The actions to apply on the environment (keyed by the agent ID).
@@ -427,9 +408,8 @@ class DirectMARLEnv(gym.Env):
             self._apply_action()
             self.scene.write_data_to_sim()
             self.sim.step(render=False)
-            # render_enabled=False skips Kit (camera/GUI); standalone visualizers still update
-            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                self.sim.render(skip_app_pumping=not self.render_enabled)
+            if self.render_enabled and self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
+                self.sim.render()
             self.scene.update(dt=self.physics_dt * steps_per_call)
 
         # post-step:
@@ -593,9 +573,6 @@ class DirectMARLEnv(gym.Env):
             self.action_spaces = None
             self.state_space = None
 
-            # destroy the window
-            if self._window is not None:
-                self._window = None
             # update closing status
             self._is_closed = True
 
@@ -711,7 +688,6 @@ class DirectMARLEnv(gym.Env):
         Normal workflows declare assets and sensors on :attr:`DirectMARLEnvCfg.scene`. Override this
         hook only for setup that cannot be represented by the scene configuration.
         """
-        pass
 
     @abstractmethod
     def _pre_physics_step(self, actions: dict[AgentID, ActionType]):

@@ -168,7 +168,6 @@ class _TorchSharedEncoderModel(nn.Module):
     @torch.jit.export
     def reset(self) -> None:
         """Reset recurrent export state."""
-        pass
 
 
 class _OnnxSharedEncoderModel(_TorchSharedEncoderModel):

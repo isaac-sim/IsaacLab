@@ -89,7 +89,7 @@ sources and clip options.
 
     import gymnasium as gym
 
-    from isaaclab_visualizers.kit import KitBackendCfg
+    from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
     from isaaclab.app import launch_simulation
     from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
@@ -97,12 +97,12 @@ sources and clip options.
 
     # record from a Kit visualizer with this camera pose
     env_cfg.sim.visualizer_cfgs = VisualizerCfg(
-        eye=(1.0, 1.0, 1.0), lookat=(0.0, 0.0, 0.0), backend=KitBackendCfg()
+        eye=(1.0, 1.0, 1.0), lookat=(0.0, 0.0, 0.0), backend=NewtonGLBackendCfg()
     )
     env_cfg.video_recorders = [
         VideoRecorderCfg(source="viz:kit", output_dir="videos/train", video_length=200, video_interval=1500)
     ]
-    # select the Kit visualizer, as ``--viz kit`` does; the config above only sets its camera pose
+    # select the Newton visualizer, as ``--viz newton_rtx`` does; the config above only sets its camera pose
     with launch_simulation(env_cfg, {"visualizer": "kit"}):
         env = gym.make(task_name, cfg=env_cfg)
 

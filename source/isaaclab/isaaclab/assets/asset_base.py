@@ -387,17 +387,7 @@ class AssetBase(Asset, ABC):
             PhysicsEvent.STOP,
             order=10,
         )
-        # Optional: prim deletion (only supported by Kit PhysX backend, not ovphysx)
         self._prim_deletion_handle = None
-        if physics_mgr.backend_name == "physx":
-            from isaaclab_isaacsim.physics import IsaacEvents
-
-            self._prim_deletion_handle = physics_mgr.register_callback(
-                lambda event: PhysicsManager.safe_callback_invoke(
-                    _invoke, "_on_prim_deletion", event, backend_manager=physics_mgr
-                ),
-                IsaacEvents.PRIM_DELETION,
-            )
 
     def _initialize_callback(self, event):
         """Initializes the scene elements.

@@ -570,15 +570,11 @@ def test_camera_multi_regex_init(setup_camera_device, device, monkeypatch):
                     assert im_data[i].mean() > 0.0
     # an rgb request without rgba is still served (through the rgba buffer)
     assert camera.data.output["rgb"].dtype == wp.uint8
-    # Distinct selected rows must reach the matching Fabric prims, regardless of bucket order.
+    # Distinct selected rows must reach the matching camera rows, regardless of bucket order.
     matrices = camera.data.intrinsic_matrices.torch[[8, 0, 4]].clone()
     matrices[:, 0, 0] = matrices[:, 1, 1] = torch.tensor([100.0, 200.0, 300.0], device=device)
     camera.set_intrinsic_matrices(matrices, env_ids=[8, 0, 4])
-    fabric = sim_utils.get_current_stage(fabric=True)
-    for row, index in enumerate((8, 0, 4)):
-        prim = fabric.GetPrimAtPath(camera._sensor_prims[index].GetPath().pathString)
-        fx = camera_cfg.width * prim.GetAttribute("focalLength").Get() / prim.GetAttribute("horizontalAperture").Get()
-        assert fx == pytest.approx(matrices[row, 0, 0].item())
+    torch.testing.assert_close(camera.data.intrinsic_matrices.torch[[8, 0, 4]], matrices)
     del camera
 
 

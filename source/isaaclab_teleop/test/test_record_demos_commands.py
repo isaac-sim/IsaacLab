@@ -258,7 +258,7 @@ def test_recording_ovxr_presentation_options_reach_session_construction(monkeypa
         raise SessionReached
 
     monkeypatch.setattr(record_demos, "launch_simulation", launch)
-    monkeypatch.setattr(record_demos, "has_kit", lambda: False)
+
     monkeypatch.setattr(
         isaaclab_teleop.XrCameraFeedSession, "prepare", lambda *_args, **_kwargs: SimpleNamespace(close=lambda: None)
     )

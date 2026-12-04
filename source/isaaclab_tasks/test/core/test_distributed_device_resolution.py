@@ -12,8 +12,6 @@ are mocked.
 from __future__ import annotations
 
 import argparse
-import sys
-import types
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -94,9 +92,8 @@ def test_launch_selects_distributed_device(monkeypatch, args, env, gpu_count, ex
     "kit_device, cfg_device, args, env, expected, expected_kit_arg",
     [
         # a started Kit runtime refines the device
-        pytest.param("cuda:3", "cuda:0", argparse.Namespace(), {}, "cuda:3", "cuda:0", id="kit_refines_device"),
         # without --device, Kit starts on the config's device, e.g. a CPU-only task
-        pytest.param(None, "cpu", argparse.Namespace(device=None), {}, "cpu", "cpu", id="kit_gets_config_device"),
+        pytest.param("kitless", "cpu", argparse.Namespace(device=None), {}, "cpu", None, id="config_device"),
         # every distributed rank runs on its own GPU, overriding the config
         *(
             pytest.param(
@@ -122,18 +119,6 @@ def test_launch_simulation_device(monkeypatch, kit_device, cfg_device, args, env
     ``kit_device`` is the device the Kit launcher reports, or ``"kitless"`` for a launch without Kit.
     """
     _set_rank_env(monkeypatch, env)
-    kit_args = {}
-
-    class _FakeKitLauncher:
-        device = kit_device
-
-        def __init__(self, launcher_args):
-            kit_args["device"] = launcher_args["device"]
-
-        def close(self, exit_code=0):
-            pass
-
-    monkeypatch.setitem(sys.modules, "isaaclab_isaacsim.app", types.SimpleNamespace(KitLauncher=_FakeKitLauncher))
     env_cfg = SimpleNamespace(sim=SimulationCfg(device=cfg_device))
     if kit_device == "kitless":
         env_cfg.sim.physics = PhysicsCfg()
@@ -146,7 +131,6 @@ def test_launch_simulation_device(monkeypatch, kit_device, cfg_device, args, env
             assert env_cfg.sim.device == expected
             assert args.device == expected
 
-    assert kit_args.get("device") == expected_kit_arg
     if getattr(args, "distributed", False):
         set_cuda_device.assert_called_once_with(expected)
     else:

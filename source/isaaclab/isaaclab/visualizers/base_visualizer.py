@@ -141,7 +141,7 @@ class BaseVisualizer(ABC):
                     depth_range=(self.cfg.streaming_depth_min, self.cfg.streaming_depth_max),
                 )  # fmt: skip
                 view = sim.get_or_create_backend(view_cfg, camera=camera)
-            if self.cfg.backend.visualizer_type in ("newton", "kit"):
+            if self.cfg.backend.visualizer_type == "newton":
                 view.aspect = self.cfg.window.size[0] / self.cfg.window.size[1]
             self._image_views.append(view)
         self.current_image_view = next((view for view in self._image_views if view.camera is not None), None)
@@ -329,22 +329,12 @@ class BaseVisualizer(ABC):
         method to forward collected term values to their native plotting API (e.g.
         ``viewer.log_scalar``).
         """
-        pass
 
     def requires_forward_before_step(self) -> bool:
         """Whether simulation should run forward() before step().
 
         Returns:
             ``True`` when forward kinematics should run before stepping.
-        """
-        return False
-
-    def pumps_app_update(self) -> bool:
-        """Whether this visualizer calls omni.kit.app.get_app().update() in step().
-
-        Returns True for visualizers (e.g. KitVisualizer) that already pump the Kit
-        app loop, so SimulationContext.render() can skip its own app.update() call
-        and avoid double-rendering.
         """
         return False
 
@@ -371,7 +361,6 @@ class BaseVisualizer(ABC):
             eye: Camera eye position.
             target: Camera target position.
         """
-        pass
 
     def _focal_length_to_vertical_fov_degrees(self, focal_length: float | None = None) -> float:
         """Convert a focal length, by default the config's, to vertical FOV using USD's default aperture."""
@@ -386,7 +375,6 @@ class BaseVisualizer(ABC):
         Args:
             soft: Whether to perform a soft reset.
         """
-        pass
 
     def _log_initialization_table(self, logger: logging.Logger, title: str, rows: list[tuple[str, Any]]) -> None:
         """Log a compact initialization table for a visualizer.
@@ -445,15 +433,12 @@ class BaseVisualizer(ABC):
 
     def play(self) -> None:
         """Handle simulation play/start. No-op by default."""
-        pass
 
     def pause(self) -> None:
         """Handle simulation pause. No-op by default."""
-        pass
 
     def stop(self) -> None:
         """Handle simulation stop. No-op by default."""
-        pass
 
     def _close_key_event_source(self) -> None:
         """Close window input before native teardown; cleanup failures must not retain the window."""

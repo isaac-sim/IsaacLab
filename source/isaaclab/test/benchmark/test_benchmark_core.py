@@ -220,7 +220,6 @@ def test_benchmark_skips_frametime_recorders_without_kit(monkeypatch, tmp_path, 
     def fail_if_called(_extension_name: str) -> None:
         raise AssertionError("enable_extension should not be called without Kit")
 
-    monkeypatch.setattr(benchmark_core_module, "has_kit", lambda: False)
     monkeypatch.setattr(sim_utils, "enable_extension", fail_if_called)
 
     with caplog.at_level("WARNING"):

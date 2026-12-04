@@ -115,4 +115,3 @@ class AssetBaseCfg:
         Args:
             stage: The USD stage on which the asset was spawned.
         """
-        pass

@@ -11,7 +11,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..utils import has_kit
 from . import formatters
 from .formatters import get_default_output_filename
 from .interfaces import MeasurementDataRecorder
@@ -301,82 +300,6 @@ class BaseIsaacLabBenchmark:
                 "MemoryInfo": MemoryInfoRecorder(),
                 "VersionInfo": VersionInfoRecorder(),
             }
-
-            # "Kit-full" means Isaac Sim (Kit) runtime is available, so benchmark services can
-            # provide frametime recorders. "Kit-less" means those services are absent; we should
-            # gracefully skip or fall back while still allowing mixed modes (e.g., kit-full physics
-            # with kit-less rendering).
-            # If we're using Kit, then we can use IsaacSim's benchmark services to peek into the frametimes.
-            if self._use_frametime_recorders and not has_kit():
-                logger.warning("Kit is not running. Kit related measurements will not be available.")
-            elif self._use_frametime_recorders:
-                try:
-                    # Enable the benchmark services extension first
-                    from ..sim.utils import enable_extension
-
-                    enable_extension("isaacsim.benchmark.services")
-
-                    added_any = False
-
-                    # Try individual recorders first so we can collect partial metrics when only some are available.
-                    try:
-                        from isaacsim.benchmark.services.datarecorders.physics_frametime import PhysicsFrametimeRecorder
-
-                        self._frametime_recorders["PhysicsFrametime"] = PhysicsFrametimeRecorder()
-                        added_any = True
-                    except (ImportError, Exception) as e:
-                        logger.debug(f"Physics frametime recorder unavailable: {e}")
-
-                    try:
-                        from isaacsim.benchmark.services.datarecorders.render_frametime import RenderFrametimeRecorder
-
-                        self._frametime_recorders["RenderFrametime"] = RenderFrametimeRecorder()
-                        added_any = True
-                    except (ImportError, Exception) as e:
-                        logger.debug(f"Render frametime recorder unavailable: {e}")
-
-                    try:
-                        from isaacsim.benchmark.services.datarecorders.app_frametime import AppFrametimeRecorder
-
-                        self._frametime_recorders["AppFrametime"] = AppFrametimeRecorder()
-                        added_any = True
-                    except (ImportError, Exception) as e:
-                        logger.debug(f"App frametime recorder unavailable: {e}")
-
-                    try:
-                        from isaacsim.benchmark.services.datarecorders.gpu_frametime import GPUFrametimeRecorder
-
-                        self._frametime_recorders["GPUFrametime"] = GPUFrametimeRecorder()
-                        added_any = True
-                    except (ImportError, Exception) as e:
-                        logger.debug(f"GPU frametime recorder unavailable: {e}")
-
-                    if not added_any:
-                        # Fallback for Isaac Sim packaging that bundles frametime recorders in a single module.
-                        try:
-                            from isaacsim.benchmark.services.datarecorders.interface import InputContext
-                            from isaacsim.benchmark.services.recorders import IsaacFrameTimeRecorder
-
-                            context = InputContext(phase="frametime")
-                            self._frametime_recorders["IsaacFrameTime"] = IsaacFrameTimeRecorder(
-                                context=context, gpu_frametime=False
-                            )
-                        except ImportError as e:
-                            logger.warning(
-                                "Could not import bundled frametime recorder: "
-                                f"{e}. Frametime measurements will not be available."
-                            )
-                # Kit may stop after the availability check above. Frametime recorders are
-                # optional, so retain the non-Kit recorders if the IApp interface disappears.
-                except (ImportError, RuntimeError) as e:
-                    logger.warning(
-                        f"Could not initialize Kit frametime recorders: {e}. "
-                        "Kit related measurements will not be available."
-                    )
-
-                # Start collecting frametime recorders.
-                for recorder in self._frametime_recorders.values():
-                    recorder.start_collecting()
 
         # Set the start time of the benchmark.
         logger.info("Starting")

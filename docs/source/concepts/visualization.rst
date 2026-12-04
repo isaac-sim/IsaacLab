@@ -4,7 +4,7 @@ Visualization
 .. currentmodule:: isaaclab
 
 Visualizers let you inspect, debug, and record a running simulation. Isaac Lab
-offers five options, from lightweight viewers to the Isaac Sim viewport. You can
+offers Newton OpenGL and RTX views plus Rerun and Viser streaming viewers. You can
 also view camera-sensor output in the streaming camera panel.
 
 Try :ref:`Franka cube stacking <interactive-demo-franka-stack>` for a compact simulation
@@ -51,7 +51,7 @@ the end effector in Manual mode.
                 line-height:1.2; white-space:nowrap; }
    </style>
 
-   <p class="viz-cap">5 visualizers running Isaac-Velocity-Flat-AnymalD with a circular velocity command<br>
+   <p class="viz-cap">Standalone visualizers running Isaac-Velocity-Flat-AnymalD with a circular velocity command<br>
    Green arrow: commanded velocity. Blue arrow: current velocity.</p>
 
    <div class="viz-hero-stack">
@@ -76,12 +76,6 @@ the end effector in Manual mode.
        </video>
        <div class="viz-label">Newton (RTX)</div>
      </div>
-     <div class="viz-hero-wrap viz-crop-kit">
-       <video autoplay loop muted playsinline preload="auto" class="viz-crop-x8 viz-hero-speedup">
-         <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/hero_kit.mp4" type="video/mp4">
-       </video>
-       <div class="viz-label">Kit</div>
-     </div>
      <div class="viz-hero-wrap viz-crop-rerun">
        <video autoplay loop muted playsinline preload="auto" class="viz-hero-start-1s">
          <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/hero_rerun.mp4" type="video/mp4">
@@ -92,7 +86,7 @@ the end effector in Manual mode.
    </div>
 
    <script>
-   // Kit/Newton RTX are encoded 10% slower than the other 3 (output_speed_factor in
+   // Newton RTX is encoded 10% slower than the other 3 (output_speed_factor in
    // capture_visualizer.py); undo that so all 5 independently-looping clips stay in phase.
    document.querySelectorAll(".viz-hero-speedup").forEach(function (v) {
      v.playbackRate = 1 / 0.9;
@@ -126,8 +120,8 @@ alias.
           # Viser: browser-based viewer
           uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --viz viser
 
-          # Kit viewport
-          uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --viz kit
+          # Viser view
+          uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --viz newton_rtx
 
           # Multiple visualizers simultaneously (comma-separated, no spaces)
           uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --viz viser,newton
@@ -135,7 +129,7 @@ alias.
 .. note::
 
    Most tasks default to a PhysX backend, which requires Isaac Sim. If it isn't installed yet,
-   add ``--extra isaacsim`` to the ``uv run`` commands above; see
+   add ``--extra ovphysx --extra ovrtx`` to the ``uv run`` commands above; see
    :ref:`installation-optional-extras` for details.
 
 .. note::
@@ -244,8 +238,6 @@ Visualizer Overview
      - Web-based, supports recording and replay; Recommended
    * - **Rerun**
      - Deprecated in Isaac Lab 3.2 and removed in 3.3; use Viser instead
-   * - **Kit** (deprecated)
-     - High-quality RTX rendering, rich Isaac Sim tooling; longer start-up time
 
 .. tab-set::
 
@@ -296,7 +288,7 @@ Visualizer Overview
       The **Renderer** selector in the Rendering Options section switches the main view to the OVRTX path tracer for
       photorealistic rendering without a Kit process. It is available when the scene has the OVRTX viewer camera, which
       is off by default because it adds startup time and some frame time. Launch with ``--viz newton_rtx`` (or set
-      ``NewtonGLBackendCfg(rtx_camera=True)``) to add it (``ovrtx`` installed, physics not Kit-based PhysX); without it
+      ``NewtonGLBackendCfg(rtx_camera=True)``) to add it (``ovrtx`` installed); without it
       the selector is greyed out and says how to enable it. Set
       ``NewtonGLBackendCfg(initial_renderer="rtx")`` to start in RTX. RTX rendering is slightly slower than OpenGL.
 
@@ -312,14 +304,6 @@ Visualizer Overview
       the RTX view of a windowed Newton visualizer, and picking draws the drag arrow there. Joint, contact, spring,
       center-of-mass, and inertia overlays are drawn in the RTX view too; the collision, visual, edge, and wireframe
       overlays apply to the OpenGL view only.
-
-      .. warning::
-
-         OVRTX is a kitless renderer and cannot be used in the same process as Kit
-         (``presets=isaacsim_physx``). ``presets=ovphysx`` is itself kitless and works fine with
-         RTX rendering. Use ``presets=newton_mjwarp`` or ``presets=ovphysx`` with
-         ``--viz newton``, or switch to ``--viz viser``, ``--viz rerun``,
-         or ``--viz kit`` with a Kit-compatible physics backend.
 
       .. dropdown:: NewtonGLBackendCfg source
          :icon: code
@@ -472,52 +456,6 @@ Visualizer Overview
             :language: python
             :pyobject: VisualizerCfg
 
-   .. tab-item:: Kit
-
-      .. deprecated:: 3.1
-         The Kit visualizer is deprecated and will be removed in 3.2. Use Newton GL (``--viz newton_gl``)
-         for the interactive window, tracking cameras and RTX rendering, and the OVRTX renderer for
-         Kit-free RTX rendering of sensor cameras. Livestreaming and XR still start Kit and do not warn.
-
-      The Kit visualizer embeds Isaac Lab inside a Kit process, providing access to the
-      full Isaac Sim USD stage, RTX renderer, and GUI tooling. It has the highest startup and
-      runtime overhead of the five visualizers.
-
-      .. raw:: html
-
-         <video autoplay loop muted playsinline controls preload="auto" style="width:100%;">
-           <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/showcase_kit_franka_reach.mp4" type="video/mp4">
-         </video>
-         <p class="viz-cap">Isaac-Reach-Franka in Kit Visualizer<br>Each Franka arm reaches its end-effector
-         toward a randomized target pose</p>
-
-      **Visualizer-specific features:**
-
-      - Direct access to the Isaac Sim USD stage for inspecting and editing prims at runtime
-      - Full Isaac Sim GUI tooling (Property, Layers, and Stage panels)
-
-      .. note::
-
-         Kit's ImGui-based UI writes an ``imgui.ini`` file, recording window layout (panel
-         positions, docking, collapsed state), to the process working directory. If that is the
-         repository root, it shows up as an untracked file. ``imgui.ini`` is already listed in
-         ``.gitignore``; delete it or launch from outside the repository if you would rather it
-         not appear at all.
-
-      .. dropdown:: KitBackendCfg source
-         :icon: code
-
-         .. literalinclude:: ../../../source/isaaclab_visualizers/isaaclab_visualizers/kit/kit_visualizer_cfg.py
-            :language: python
-            :pyobject: KitBackendCfg
-
-      .. dropdown:: VisualizerCfg source (shared settings)
-         :icon: code
-
-         .. literalinclude:: ../../../source/isaaclab/isaaclab/visualizers/visualizer_cfg.py
-            :language: python
-            :pyobject: VisualizerCfg
-
 Shared Features
 ---------------
 
@@ -549,9 +487,8 @@ Multiple visualizers can display the same sensor with different tile selections.
    </div>
 
 Attach a camera to a robot body to follow its motion, or select an existing view such as the Galbot
-task's wrist-mounted and ego cameras. The view is supported in the Kit, Newton,
-Rerun, and Viser visualizers. **Kit** opens it as a separate **Streaming View** viewport, which can
-sit side by side with the default viewport for dual monitoring. **Newton**
+task's wrist-mounted and ego cameras. The view is supported in the Newton,
+Rerun, and Viser visualizers. **Newton**
 provides a **Camera Source** selector in the sidebar for switching between perspective and scene-camera
 views.
 Selecting a scene sensor in **Camera Source** shows its channel: the **Channel** selector lists the
@@ -608,7 +545,7 @@ shown greyed out.
 
 .. note::
 
-   Visualization markers are supported on Kit, Newton (OpenGL and RTX), Rerun, and Viser.
+   Visualization markers are supported on Newton (OpenGL and RTX), Rerun, and Viser.
 
 
 Live Plots
@@ -634,7 +571,7 @@ Live plots stream per-step scalar data into the visualizer.
    </div>
 
 Live Plot windows start hidden or collapsed, except for Rerun, where the Live Plots can be
-collapsed by selecting the "eye" icon. Supported on Kit, Newton, Rerun, and Viser.
+collapsed by selecting the "eye" icon. Supported on Newton, Rerun, and Viser.
 
 **What's plotted:** per-episode total reward and episode length, plus any active manager
 term for manager-based environments (e.g. ``joint_pos``).
@@ -648,12 +585,6 @@ streaming views, and renderer-based sensor data capture.
 .. raw:: html
 
    <div class="viz-grid viz-grid-record">
-     <div>
-       <video autoplay loop muted playsinline controls preload="auto">
-         <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/how_to/record_video_tiled_kit_viewport.mp4" type="video/mp4">
-       </video>
-       <p class="viz-cap">Kit visualizer tiled streaming</p>
-     </div>
      <div>
        <video autoplay loop muted playsinline controls preload="auto">
          <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/how_to/record_video_shadow_hand_tiled_gt.mp4" type="video/mp4">
@@ -685,7 +616,7 @@ visualizers open a window; a visualizer that only records runs headless:
 A Hydra override after ``--video`` is never taken as its source: ``--video presets=newton_mjwarp``
 records from ``viz`` and applies the preset.
 
-The Kit and Newton visualizers can be recorded from; the web-based visualizers Viser and
+The Newton visualizers can be recorded from; the web-based visualizers Viser and
 Rerun cannot.
 
 See :doc:`/source/how-to/record_video` for the full guide and tutorial.
@@ -698,8 +629,6 @@ A visualizer with a local window reports the keys typed into it through
 the keyboard. Each key press and release arrives as a W3C ``KeyboardEvent.code`` string such as
 ``"KeyW"``:
 
-- :class:`~isaaclab_visualizers.kit.KitVisualizer` reports physical key positions, independent of
-  the keyboard layout. Keys typed into Kit's own UI, such as a text field, are reported too.
 - :class:`~isaaclab_visualizers.newton.NewtonGLVisualizer` reports layout-mapped keys: a code names
   the key that types the same character on a US layout. Presses typed into the window's UI are
   withheld. Presses and releases pair up reliably on a US layout; on other layouts, changing Shift
@@ -709,9 +638,7 @@ The Viser and Rerun visualizers, and any visualizer running headless, have no ke
 return ``None``. A headless Viser server still takes input from connected browsers, but not through
 ``key_event_source``.
 
-Each Newton window has its own source. Kit visualizers share the Kit application window, so each of
-them reports the same keys; a consumer that listens to every visualizer must accept a key from more
-than one source.
+Each Newton window has its own keyboard source.
 
 The visualizer connects native keyboard and focus events when its window initializes and
 disconnects them before the window closes. A subscription only adds or removes a listener;
@@ -720,8 +647,7 @@ it does not initialize window resources. The source owns no held-key state or ca
 Close the subscription when you are done with it. A consumer that uses the camera's motion keys
 also turns off keyboard camera movement with
 :meth:`~isaaclab.visualizers.BaseVisualizer.set_camera_keys_enabled`; a Newton window then stops
-moving its camera with WASD/QE and the arrow keys, and Kit's viewport, whose camera keys only act
-while the right mouse button is held, is unaffected:
+moving its camera with WASD/QE and the arrow keys:
 
 .. code-block:: python
 
@@ -758,7 +684,7 @@ Common Recipes
 **Headless training with video recording**
 
 Run without a window and record clips from a headless Newton visualizer, or name another
-capture source, e.g. ``--video viz:kit``:
+capture source, e.g. ``--video viz:newton``:
 
 .. tab-set::
 
@@ -774,27 +700,9 @@ See :doc:`/source/how-to/record_video` for clip length, interval, and multi-sour
 
 **Combining an interactive view with a headless recording source**
 
-Watch training live in Kit while recording from a separate headless Newton angle by running with
-``--viz kit --video viz:newton`` and giving each visualizer its own camera. See
+Watch training live in Viser while recording from a separate headless Newton angle by running with
+``--viz viser --video viz:newton`` and giving each visualizer its own camera. See
 :ref:`Recording from an independent camera angle <how_to_record_video_angle>` for the configuration.
-
-**Following a moving robot (Kit)**
-
-Lock the Kit camera to a moving asset instead of updating ``eye``/``lookat`` yourself every
-step, running with ``--viz kit``:
-
-.. code-block:: python
-
-    from isaaclab_visualizers.kit import KitBackendCfg
-
-    from isaaclab.visualizers import VisualizerCfg
-
-    from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
-
-    sim_cfg.visualizer_cfgs = VisualizerCfg(
-        eye=(4.0, 4.0, 2.0),
-        backend=MultiBackendVisualizerCfg(kit=KitBackendCfg(origin_type="asset", origin_track_path="robot")),
-    )
 
 **Sharing a live view with a remote teammate**
 
@@ -826,7 +734,7 @@ the HUD notes this next to the slider.
 Resolution Rules
 ~~~~~~~~~~~~~~~~
 
-``--viz`` (comma-separated, e.g. ``--viz kit,newton``) selects which visualizers run, and
+``--viz`` (comma-separated, e.g. ``--viz newton,viser``) selects which visualizers run, and
 ``SimulationCfg.visualizer_cfgs`` configures them. Each selected type uses its configured settings,
 or else that type's default config. Concrete visualizer configs run as given when no CLI selection
 is supplied. ``SimulationCfg.visualizer_cfgs`` defaults to ``VisualizerCfg(backend=[])``;
@@ -852,9 +760,6 @@ only needed for independently configured views, such as a different camera angle
    * - no ``--viz``
      - ``VisualizerCfg()`` (the default)
      - No visualizer launches; no window, no capture source.
-   * - ``--viz kit,newton``
-     - ``VisualizerCfg(max_visible_envs=16)``
-     - Launch Kit and Newton, both showing at most 16 environments.
    * - ``--video`` without ``--viz``
      - ``VisualizerCfg()``
      - Launch Newton without a window, only as the ``--video`` recording source.
@@ -894,7 +799,7 @@ Also, there is a CLI arg ``--max_visible_envs`` that overrides ``VisualizerCfg.m
 Scene Background
 ~~~~~~~~~~~~~~~~
 
-Kit and the Newton visualizer in RTX mode use the scene's authored lights and HDR background by default. Configure the
+The Newton visualizer in RTX mode use the scene's authored lights and HDR background by default. Configure the
 environment once on the scene, without repeating its HDR path or intensity in the visualizer:
 
 .. code-block:: python
@@ -933,27 +838,20 @@ Performance
        environments (see :ref:`visualization-partial-visualization`).
    * - Rerun
      - Web viewer may slow down with many environments; use ``--num_envs`` to reduce load.
-   * - Kit
-     - Highest overhead of the five visualizers; reduce ``window.size``
-       or use ``--max_visible_envs`` (see :ref:`visualization-partial-visualization`).
-
-
 Limitations
 -----------
 
 **Backend feature support:**
 
 .. list-table::
-   :widths: 40 15 15 15 15
+   :widths: 40 20 20 20
    :header-rows: 1
 
    * - Feature
      - Newton
      - Viser
      - Rerun
-     - Kit
    * - Visualization markers
-     - ✓
      - ✓
      - ✓
      - ✓
@@ -961,9 +859,7 @@ Limitations
      - ✓
      - ✓
      - ✓
-     - ✓
    * - Streaming camera panel
-     - ✓
      - ✓
      - ✓
      - ✓
@@ -971,9 +867,7 @@ Limitations
      - ✓
      - ✗
      - ✗
-     - ✓
    * - Pause rendering
-     - ✓
      - ✓
      - ✓
      - ✓
@@ -981,12 +875,10 @@ Limitations
      - ✓
      - ✓
      - ✓
-     - ✓
    * - Keyboard input, ``key_event_source``
      - ✓
      - ✓
      - ✗
-     - ✓
 
 In Newton's RTX view, the collision, visual, edge, and wireframe overlays are not available; joint, contact, spring,
 center-of-mass, and inertia overlays are.
@@ -994,7 +886,7 @@ center-of-mass, and inertia overlays are.
 **Lighting differences across visualizers**
 
 Each backend lights the scene differently, so the same environment can look noticeably
-different across visualizers. Kit renders the scene's actual authored USD lights. The Newton OpenGL view
+different across visualizers. The Newton OpenGL view
 uses a fixed sky-gradient and single directional light color
 (:attr:`~isaaclab_visualizers.newton.NewtonGLBackendCfg.sky_upper_color`,
 ``sky_lower_color``, ``light_color``), independent of scene USD lights. The Newton RTX view renders the
@@ -1009,21 +901,6 @@ scene lights for an unlit scene, and set ``InteractiveSceneCfg.env_spacing`` for
 Particle color overrides and rigid-body picking remain GL-only. Viser uses a single ambient light
 with no directional key light, so scenes tend to look darker and flatter than the other backends.
 Rerun uses fixed built-in viewer shading with no scene-driven lighting.
-
-**Kit: incompatible with ovphysx / ovrtx presets**
-
-``--viz kit`` cannot be used with ``presets=ovphysx`` or ``presets=ovrtx`` in the same process.
-Use ``--viz newton`` or ``--viz viser`` with those presets, or omit
-``--viz`` for headless execution.
-
-**Newton RTX rendering: incompatible with Kit**
-
-Starting Newton in RTX (``initial_renderer="rtx"``) raises a ``RuntimeError`` at startup if the active physics backend is
-``isaacsim_physx`` (i.e. ``presets=isaacsim_physx``), since OVRTX is a kitless renderer and cannot share
-a process with Kit. ``presets=ovphysx`` is itself kitless and remains supported. Use
-``presets=newton_mjwarp,ovrtx`` or ``presets=ovphysx,ovrtx`` with ``--viz newton``, or switch
-to ``--viz viser`` or ``--viz kit`` with a Kit-compatible
-physics backend.
 
 **Rerun: large environment performance**
 

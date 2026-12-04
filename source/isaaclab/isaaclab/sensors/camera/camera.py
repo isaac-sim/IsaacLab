@@ -281,7 +281,7 @@ class Camera(SensorBase):
             isp_cfg = resolve_and_normalize(self.cfg.isp_cfg, self.stage, first_path)
             if isp_cfg is not None:
                 self.cfg.tensor_processors = [PpispProcessorCfg(isp_cfg=isp_cfg), *self.cfg.tensor_processors]
-                if self.cfg.renderer_cfg.renderer_type in ("isaac_rtx", "ovrtx"):
+                if self.cfg.renderer_cfg.renderer_type == "ovrtx":
                     self.cfg.exposure = ExposureCfg(mode="neutral")
             # The processor now owns the value, so a camera built from this cfg does not forward it again.
             self.cfg.isp_cfg = None

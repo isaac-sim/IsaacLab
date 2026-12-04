@@ -3,7 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import (
     MJWarpSolverCfg,
     NewtonCfg,
@@ -22,7 +21,6 @@ from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg
 from isaaclab.sim import MultiAssetSpawnerCfg, SimulationCfg
@@ -74,7 +72,6 @@ class KeyboardAssetCfg(PresetCfg):
         spawn=MultiAssetSpawnerCfg(assets_cfg=list(TYPING_KEYBOARD_POOL.spawners_single), random_choice=False),
     )
     newton_steel = newton_mjwarp  # Both solvers consume the Newton-compatible keyboard assets.
-    isaacsim_physx = default
     physx = default
     default = newton_mjwarp
 
@@ -104,7 +101,7 @@ class SO101SceneCfg(InteractiveSceneCfg):
             variants={
                 "Robot": "robot",
                 "Sensor": "sensors",
-                "Physics": preset(default="physics", isaacsim_physx="physx", physx="physx", newton_mjwarp="physics"),
+                "Physics": preset(default="physics", physx="physx", newton_mjwarp="physics"),
             },
         ),
     )
@@ -290,12 +287,6 @@ class PhysicsCfg(PresetCfg):
     # Octi: note
     # physx is usable but extremely slow for this task and is only for evaluation purposes
     # for training please only use newton_mjwarp.
-    isaacsim_physx = PhysxCfg(
-        bounce_threshold_velocity=0.01,
-        gpu_max_rigid_patch_count=16 * 5 * 2**15,
-        gpu_found_lost_pairs_capacity=2**27,
-        gpu_total_aggregate_pairs_capacity=2**27,
-    )
     newton_mjwarp = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             solver="newton",
@@ -328,7 +319,6 @@ class PhysicsCfg(PresetCfg):
         default_shape_cfg=NewtonShapeCfg(gap=0.002),
         num_substeps=2,
     )
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx)
     default = newton_mjwarp
 
 

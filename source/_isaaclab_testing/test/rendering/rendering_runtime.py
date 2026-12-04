@@ -17,7 +17,6 @@ from typing import Any
 import torch
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_isaacsim.physics import PhysxCfg
 
 from isaaclab.app import launch_simulation
 from isaaclab.physics import PhysicsCfg
@@ -58,10 +57,6 @@ class RenderingScene:
 
     def stabilize_camera(self, render_updates: int = 5) -> None:
         """Prime renderer history without advancing physics."""
-        if self.camera.cfg.renderer_cfg.renderer_type == "isaac_rtx":
-            import omni.usd
-
-            omni.usd.get_context().reset_renderer_accumulation()
         for _ in range(render_updates):
             self.render_camera()
 

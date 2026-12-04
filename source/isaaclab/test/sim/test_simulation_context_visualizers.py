@@ -9,16 +9,13 @@ from __future__ import annotations
 
 import sys
 from types import SimpleNamespace
-from typing import Any
 from unittest.mock import MagicMock, Mock, call
 
-import isaaclab_visualizers.kit.kit_visualizer as kit_visualizer
 import isaaclab_visualizers.rerun.rerun_visualizer as rerun_visualizer
 import isaaclab_visualizers.viser.viser_visualizer as viser_visualizer
 import pytest
 import warp as wp
 from isaaclab_newton.physics import NewtonBackendCfg
-from isaaclab_visualizers.kit.kit_visualizer_cfg import KitBackendCfg
 from isaaclab_visualizers.newton.newton_visualizer_cfg import (
     NewtonGLBackendCfg,
 )
@@ -89,7 +86,6 @@ class _FakeVisualizer(BaseVisualizer):
         training_paused_steps=0,
         raises_on_step=False,
         requires_forward=False,
-        pumps_app_update=False,
     ):
         super().__init__(cfg or VisualizerCfg())
         self._env_ids = env_ids
@@ -99,7 +95,6 @@ class _FakeVisualizer(BaseVisualizer):
         self._training_paused_steps = training_paused_steps
         self._raises_on_step = raises_on_step
         self._requires_forward = requires_forward
-        self._pumps_app_update = pumps_app_update
         self.step_calls = []
         self.close_calls = 0
 
@@ -137,9 +132,6 @@ class _FakeVisualizer(BaseVisualizer):
 
     def requires_forward_before_step(self):
         return self._requires_forward
-
-    def pumps_app_update(self):
-        return self._pumps_app_update
 
     def supports_markers(self):
         return False
@@ -218,16 +210,6 @@ def test_is_running_until_the_last_visualizer_closes():
 
     assert ctx._visualizers == []
     assert not ctx.is_running()
-
-
-def test_update_visualizers_skips_zero_dt_for_paused_app_pumping_visualizer():
-    provider = _FakeProvider()
-    paused_app_pumping_viz = _FakeVisualizer(rendering_paused=True, pumps_app_update=True)
-    ctx = _make_context([paused_app_pumping_viz], provider=provider)
-
-    ctx.update_visualizers(0.3)
-
-    assert paused_app_pumping_viz.step_calls == []
 
 
 def test_step_waits_for_visualizer_training_pause_before_physics():
@@ -539,138 +521,6 @@ def test_rerun_visualizer_initialize_applies_visible_worlds_and_world_offsets(
     viewer.set_visible_worlds.assert_called_with(expected_visible)
 
 
-@pytest.mark.parametrize("viewport", ["active", "unnamed", "missing", "headless"])
-def test_kit_visualizer_default_camera_source_does_not_require_camera_prim(monkeypatch, viewport):
-    """Use the active camera or Kit's default without requiring an authored scene camera."""
-
-    class _FakeViewportApi:
-        def __init__(self):
-            self.set_active_camera_calls = []
-
-        def get_active_camera(self):
-            return "/CustomPerspective" if viewport == "active" else ""
-
-        def set_active_camera(self, camera_path):
-            self.set_active_camera_calls.append(camera_path)
-
-    class _FakeViewportWindow:
-        def __init__(self):
-            self.viewport_api = _FakeViewportApi()
-
-    class _FakeStage:
-        def GetPrimAtPath(self, path):
-            raise AssertionError(f"default Kit visualizer should not look up camera prims: {path}")
-
-    viewport_window = _FakeViewportWindow()
-    viewport_utility = type(
-        "ViewportUtility",
-        (),
-        {
-            "create_viewport_window": staticmethod(lambda **kwargs: viewport_window),
-            "get_active_viewport_window": staticmethod(lambda: None if viewport == "missing" else viewport_window),
-        },
-    )
-    monkeypatch.setitem(sys.modules, "omni", type(sys)("omni"))
-    monkeypatch.setitem(sys.modules, "omni.kit", type(sys)("omni.kit"))
-    monkeypatch.setitem(sys.modules, "omni.kit.viewport", type(sys)("omni.kit.viewport"))
-    monkeypatch.setitem(sys.modules, "omni.kit.viewport.utility", viewport_utility)
-    monkeypatch.setitem(sys.modules, "omni.ui", type("OmniUi", (), {"DockPosition": object})())
-
-    applied_camera_poses = []
-    monkeypatch.setattr(kit_visualizer.KitVisualizer, "_write_desktop_entry", lambda self: None)
-    monkeypatch.setattr(
-        kit_visualizer.KitVisualizer,
-        "_set_viewport_camera",
-        lambda self, eye, target: applied_camera_poses.append((tuple(eye), tuple(target))),
-    )
-
-    cfg = VisualizerCfg(backend=KitBackendCfg())
-    visualizer = kit_visualizer.KitVisualizer(cfg)
-    monkeypatch.setattr(SimulationContext, "_instance", SimpleNamespace(stage=_FakeStage()))
-    visualizer._runtime_headless = viewport == "headless"
-
-    visualizer._setup_viewport()
-
-    assert not cfg.streaming_view
-    assert applied_camera_poses == [(cfg.eye, cfg.lookat)]
-    assert viewport_window.viewport_api.set_active_camera_calls == []
-    assert visualizer._controlled_camera_path == (
-        "/CustomPerspective" if viewport == "active" else "/OmniverseKit_Persp"
-    )
-
-    applied_camera_poses.clear()
-    visualizer._is_initialized = True
-    visualizer.set_camera_view((1.0, 2.0, 3.0), (0.0, 0.0, 1.0))
-    assert applied_camera_poses == [((1.0, 2.0, 3.0), (0.0, 0.0, 1.0))]
-
-
-def test_kit_visualizer_set_viewport_camera_does_not_require_authored_coi(monkeypatch: pytest.MonkeyPatch):
-    """Regression: ``_set_viewport_camera`` must not feed an unauthored ``omni:kit:centerOfInterest`` into
-    ``ViewportCameraState.set_position_world``.
-
-    A freshly-opened stage's default ``/OmniverseKit_Persp`` camera has no ``omni:kit:centerOfInterest`` attribute
-    authored. ``ViewportCameraState.set_position_world(..., rotate=True)`` reads that attribute as ``None`` and
-    crashes inside ``Matrix4d.Transform`` (the boost binding rejects ``NoneType``). ``_set_viewport_camera`` must
-    therefore use ``rotate=False`` for the eye set; the follow-up ``set_target_world(..., rotate=True)`` performs
-    the look-at rotation and authors the COI as a side effect.
-
-    The fake ``ViewportCameraState`` here mirrors that boost-binding behavior: ``set_position_world(..., rotate=True)``
-    raises ``TypeError``, so the old call path would surface inside ``_set_viewport_camera`` exactly as it did in
-    production.
-    """
-
-    class _FakeViewportApi:
-        def get_active_camera(self):
-            return "/OmniverseKit_Persp"
-
-    state_holder: dict[str, Any] = {}
-
-    class _FakeCameraState:
-        def __init__(self, camera_path: str, viewport_api):
-            self.position_calls: list[tuple[Any, bool]] = []
-            self.target_calls: list[tuple[Any, bool]] = []
-            state_holder["state"] = self
-
-        def set_position_world(self, world_position, rotate):
-            if rotate:
-                raise TypeError(
-                    "Python argument types in Matrix4d.Transform(Matrix4d, NoneType) did not match C++ signature"
-                )
-            self.position_calls.append((world_position, rotate))
-
-        def set_target_world(self, world_target, rotate):
-            self.target_calls.append((world_target, rotate))
-
-    camera_state_module = type(sys)("omni.kit.viewport.utility.camera_state")
-    camera_state_module.ViewportCameraState = _FakeCameraState
-
-    monkeypatch.setitem(sys.modules, "omni", type(sys)("omni"))
-    monkeypatch.setitem(sys.modules, "omni.kit", type(sys)("omni.kit"))
-    monkeypatch.setitem(sys.modules, "omni.kit.viewport", type(sys)("omni.kit.viewport"))
-    monkeypatch.setitem(sys.modules, "omni.kit.viewport.utility", type(sys)("omni.kit.viewport.utility"))
-    monkeypatch.setitem(sys.modules, "omni.kit.viewport.utility.camera_state", camera_state_module)
-
-    cfg = VisualizerCfg(backend=KitBackendCfg())
-    visualizer = kit_visualizer.KitVisualizer(cfg)
-    visualizer._viewport_api = _FakeViewportApi()
-
-    eye = (1.0, 2.0, 3.0)
-    target = (4.0, 5.0, 6.0)
-
-    visualizer._set_viewport_camera(eye, target)
-
-    state = state_holder["state"]
-    assert len(state.position_calls) == 1
-    pos_arg, pos_rotate = state.position_calls[0]
-    assert pos_rotate is False
-    assert (float(pos_arg[0]), float(pos_arg[1]), float(pos_arg[2])) == eye
-
-    assert len(state.target_calls) == 1
-    tgt_arg, tgt_rotate = state.target_calls[0]
-    assert tgt_rotate is True
-    assert (float(tgt_arg[0]), float(tgt_arg[1]), float(tgt_arg[2])) == target
-
-
 # ---------------------------------------------------------------------------
 # Shared helpers for config-resolution and initialize_visualizers tests
 # ---------------------------------------------------------------------------
@@ -692,11 +542,11 @@ def test_visualizer_construction_precedes_initialization_and_happens_once(monkey
 
     seen = []
     monkeypatch.setattr(VisualizerBackendCfg, "cloning_contexts", (object,))
-    cfg = VisualizerCfg(backend=VisualizerBackendCfg(visualizer_type="kit", class_type=_FakeVisualizer))
+    cfg = VisualizerCfg(backend=VisualizerBackendCfg(visualizer_type="rerun", class_type=_FakeVisualizer))
     cfg.backend.class_type = lambda actual: seen.append(actual) or _FakeVisualizer(actual)
     settings = {}
     physics_cfg = context_module.PhysicsCfg(class_type=Mock())
-    monkeypatch.setattr(context_module, "has_kit", lambda: False)
+
     monkeypatch.setattr(context_module, "SceneDataProvider", lambda backend: _FakeProvider())
     monkeypatch.setattr(
         context_module, "get_settings_manager", lambda: SimpleNamespace(get=settings.get, set=settings.__setitem__)
@@ -707,7 +557,7 @@ def test_visualizer_construction_precedes_initialization_and_happens_once(monkey
     if fail_construct:
         cfgs.append(
             VisualizerCfg(
-                backend=VisualizerBackendCfg(visualizer_type="kit", class_type=_FailingConstructionVisualizer)
+                backend=VisualizerBackendCfg(visualizer_type="rerun", class_type=_FailingConstructionVisualizer)
             )
         )
     cfg.backend = [cfg.backend]
@@ -725,7 +575,7 @@ def test_visualizer_construction_precedes_initialization_and_happens_once(monkey
     assert ctx._render_context.clone_contexts == {object}
     assert ctx.get_clone_plan() is None
     assert not ctx._visualizers
-    assert ctx.requires_usd_stage
+    assert not ctx.requires_usd_stage
 
     visualizer = ctx._pending_visualizers[0]
     if not fail_construct:
@@ -864,7 +714,7 @@ def test_visualizer_init_keeps_requirements_published_before_reset():
     """Scene and renderer requirements survive visualizer initialization.
 
     The scene and the renderers publish their requirements while the scene is built, which happens
-    before the first reset initializes visualizers, so a stage-only visualizer must not clear the
+    before the first reset initializes visualizers, so a standalone visualizer must not clear the
     Newton model requirement someone else already asked for.
     """
 
@@ -872,7 +722,7 @@ def test_visualizer_init_keeps_requirements_published_before_reset():
     ctx = _make_context_with_settings(
         settings,
         visualizer_cfgs=[
-            VisualizerCfg(backend=VisualizerBackendCfg(visualizer_type="kit", class_type=_FakeVisualizer))
+            VisualizerCfg(backend=VisualizerBackendCfg(visualizer_type="rerun", class_type=_FakeVisualizer))
         ],
     )
     ctx.requires_newton_model = True
@@ -881,13 +731,13 @@ def test_visualizer_init_keeps_requirements_published_before_reset():
     ctx.initialize_visualizers()
 
     assert ctx.requires_newton_model
-    assert ctx.requires_usd_stage
+    assert not ctx.requires_usd_stage
 
 
 @pytest.mark.parametrize("fail_construct", [False, True])
 def test_visualizer_failures_propagate_and_retain_constructed_instances(fail_construct):
     """Cfg-requested failures propagate naturally; completed instances stay owned until explicit teardown."""
-    good_cfg = VisualizerCfg(backend=VisualizerBackendCfg(visualizer_type="kit", class_type=_FakeVisualizer))
+    good_cfg = VisualizerCfg(backend=VisualizerBackendCfg(visualizer_type="rerun", class_type=_FakeVisualizer))
     failing_cfg = VisualizerCfg(
         backend=VisualizerBackendCfg(
             visualizer_type="newton",
@@ -914,7 +764,7 @@ def test_explicit_type_matches_existing_cfg():
         device="cpu",
         visualizer_cfgs=[
             VisualizerCfg(background_color=(0.4, 0.5, 0.6), backend=NewtonGLBackendCfg()),
-            VisualizerCfg(backend=KitBackendCfg()),
+            VisualizerCfg(backend=RerunBackendCfg()),
         ],
     )
     existing_cfg = sim_cfg.visualizer_cfgs[0]

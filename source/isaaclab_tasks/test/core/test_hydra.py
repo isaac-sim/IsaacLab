@@ -376,7 +376,6 @@ def test_legacy_kamino_attribute_alias_warns():
     "legacy_name,canonical_name",
     [
         ("ovrtx_renderer", "ovrtx"),
-        ("isaacsim_rtx_renderer", "isaacsim_rtx"),
     ],
 )
 def test_legacy_renderer_suffix_attribute_alias_warns(legacy_name, canonical_name):
@@ -470,17 +469,6 @@ def test_register_task_mixed_overrides():
     assert env_cfg.range == (0.1, 0.9)
     assert agent_cfg.learning_rate == 1e-5
     assert hydra_args == ["--flag"]
-
-
-def test_selecting_a_preset_that_picks_the_kit_backend_warns_and_still_resolves():
-    """A deprecated Isaac Sim (Kit) preset keeps working and warns that it runs on Kit."""
-    from isaaclab_isaacsim.physics import PhysxCfg as KitPhysxCfg
-
-    env = PresetCfgEnvCfg()
-    env.backend = preset(default=NewtonCfg(), isaacsim_physx=KitPhysxCfg())
-    with pytest.warns(FutureWarning, match=r"'isaacsim_physx' runs on Isaac Sim"):
-        env_cfg, _, _ = _register(env, overrides=["presets=isaacsim_physx"])
-    assert isinstance(env_cfg.backend, KitPhysxCfg)
 
 
 @pytest.mark.parametrize("name", ["isaacsim_physx", "isaacsim_rtx"])
@@ -1432,9 +1420,9 @@ def test_register_task_explains_unavailable_typed_selectors(monkeypatch):
 
     monkeypatch.setattr("isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry", lambda *_: Cfg())
     with pytest.raises(ValueError, match="registered default configuration") as error:
-        hydra_mod.register_task("test", "", overrides=["physics=isaacsim_physx", "renderer=isaacsim_rtx"])
-    assert "physics=isaacsim_physx" in str(error.value)
-    assert "renderer=isaacsim_rtx" in str(error.value)
+        hydra_mod.register_task("test", "", overrides=["physics=ovphysx", "renderer=ovrtx"])
+    assert "physics=ovphysx" in str(error.value)
+    assert "renderer=ovrtx" in str(error.value)
 
 
 # =============================================================================

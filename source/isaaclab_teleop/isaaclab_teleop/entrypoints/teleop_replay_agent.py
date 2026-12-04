@@ -155,7 +155,6 @@ Stats output:
               "dt": 0.016666...,
               "render_interval": 2,
               "device": "cuda:0",
-              "use_fabric": true,
               "antialiasing_mode": "DLSS"
             },
             "derived": {
@@ -298,18 +297,17 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 import gymnasium as gym
 import torch
-from isaaclab_isaacsim.renderers import IsaacRtxRendererGlobalSettingsCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation, validate_launch
 from isaaclab.cli import load_external_tasks
-from isaaclab.devices.openxr import remove_camera_configs
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.envs.utils._manual_success import _prepare_success_term
 from isaaclab.utils import replace
-from isaaclab.utils.version import has_kit
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import parse_env_cfg, setup_preset_cli
+
+from isaaclab_teleop.xr_cfg import remove_camera_configs
 
 from .. import (
     CLOUDXR_AVP_ENV,
@@ -326,7 +324,7 @@ from ._ovxr_launch import (
     validate_ovxr_presentation_args,
 )
 from ._ovxr_presentation import OvxrPresentation, admit_reset_publication, update_idle_presentation
-from ._ovxr_runtime import RENDERER_ATTACH_TIMEOUT_S, requires_hard_sim_reset
+from ._ovxr_runtime import RENDERER_ATTACH_TIMEOUT_S
 
 logger = logging.getLogger(__name__)
 
@@ -871,7 +869,6 @@ def _extract_env_perf_cfg(env_cfg) -> dict:
             "dt": sim_dt,
             "render_interval": render_interval,
             "device": _safe(sim, "device", str),
-            "use_fabric": _safe(sim, "use_fabric", bool),
             "antialiasing_mode": _safe(render, "antialiasing_mode"),
         },
         "derived": {
@@ -1208,8 +1205,6 @@ def _prepare_env_cfg(
         env_cfg = remove_camera_configs(env_cfg)
     selected_cameras = ()
     if args_cli.ovxr:
-        if args_cli.xr:
-            raise ValueError("--xr and --ovxr are mutually exclusive OpenXR frame-loop owners")
         if args_cli.ovxr_camera_feed is not None:
             from ..ovxr_renderer import OvxrRendererCfg
 
@@ -1217,16 +1212,15 @@ def _prepare_env_cfg(
             # invalid selection or task layout fails before launch.
             selected_cameras = resolve_ovxr_camera_feeds(env_cfg, args_cli, OvxrRendererCfg())
         env_cfg = prepare_ovxr_launch(env_cfg, task, num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
-    # A task without a physics selection keeps None: SimulationContext defaults it to PhysxCfg.
-    configs, kit_sources = validate_launch(env_cfg, vars(args_cli).copy())
+    # A task without a physics selection keeps None: SimulationContext defaults it to NewtonCfg.
+    configs = validate_launch(env_cfg, vars(args_cli).copy())
     if args_cli.ovxr:
-        reject_ovxr_runtime_conflicts(configs, kit_sources)
-    elif not kit_sources and env_cfg.isaac_teleop is not None and env_cfg.isaac_teleop.target_frame_prim_path:
+        reject_ovxr_runtime_conflicts(configs)
+    elif env_cfg.isaac_teleop is not None and env_cfg.isaac_teleop.target_frame_prim_path:
         raise ValueError(
             f"Task '{task}' sets isaac_teleop.target_frame_prim_path"
-            f" ({env_cfg.isaac_teleop.target_frame_prim_path!r}), which a replay without Kit can read only"
-            " through the OVXR session. Add --ovxr, or replay this task with Kit (for example with Isaac Sim"
-            " PhysX)."
+            f" ({env_cfg.isaac_teleop.target_frame_prim_path!r}). Add --ovxr so the standalone XR session"
+            " can read the target frame, or remove the target-frame setting to replay in world coordinates."
         )
     if env_cfg.isaac_teleop is not None and env_cfg.isaac_teleop.prepare_environment is not None:
         env_cfg.isaac_teleop.prepare_environment(env_cfg)
@@ -1372,22 +1366,8 @@ Used only when Kit is active.
 
 
 def _warmup_replay(env: gym.Env, run_index: int, presentation: OvxrPresentation | None) -> None:
-    """Wait for Kit assets or pump the independently owned viewer before input."""
-    # Deterministic warmup is only required on the first run -- once the
-    # stage has been streamed in and the renderer settled, subsequent
-    # runs share the same stage and only need the per-run reset in
-    # ``_run_single_replay``. Skipping it on later runs saves the
-    # renderer-settle frames at the cost of doing nothing measurable (the
-    # wait returns immediately on a fully-loaded stage anyway).
+    """Apply the requested first-run presentation delay before consuming recorded input."""
     if run_index == 0:
-        # Only an active Kit application owns the asynchronous USD loader.
-        # Kitless environments finish their stage construction before this call.
-        if has_kit():
-            from isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils import wait_for_stage_load
-
-            print("Waiting for USD stage to finish loading...")
-            wait_for_stage_load(args_cli.max_stage_load_wait_s, settle_frames=_RENDERER_SETTLE_FRAMES)
-
         # Optional extra wall-clock buffer on top of the deterministic
         # wait. Useful as an escape hatch when the deterministic check
         # is not enough (e.g. very slow shader compilation paths).
@@ -1524,7 +1504,7 @@ def _run_single_replay(  # noqa: C901
         # Kitless backends retain the constructed solver and leased stage.
         _reset_replay_environment(
             env,
-            hard_sim_reset=requires_hard_sim_reset(env.scene.physics_backend),
+            hard_sim_reset=False,
             reset_recorder=False,
         )
         teleop_interface.reset()
@@ -1626,7 +1606,7 @@ def _run_single_replay(  # noqa: C901
                         _handle_reset(
                             env,
                             teleop_interface,
-                            hard_sim_reset=requires_hard_sim_reset(env.scene.physics_backend),
+                            hard_sim_reset=False,
                         )
                         if args_cli.start_on_replay:
                             teleop_interface.request_start()
@@ -1756,8 +1736,6 @@ def _run_single_replay(  # noqa: C901
     # Fail loud before returning so the next replay never starts and
     # the batch produces no partial report. See _assert_run_measured.
     # Only Kit runs an application render loop to time.
-    if presentation is None and has_kit():
-        _assert_run_measured(stats, run_index)
     return stats
 
 
@@ -1926,11 +1904,6 @@ def _run_replay_batch(
             install_shutdown_handlers()
         else:
             cloudxr_launcher = _maybe_launch_cloudxr(args_cli.cloudxr_env, args_cli.auto_launch_cloudxr)
-
-        if has_kit() and (not args_cli.disable_external_cameras or args_cli.kit_visualizer or args_cli.xr):
-            from isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils import apply_isaac_rtx_global_settings
-
-            apply_isaac_rtx_global_settings(IsaacRtxRendererGlobalSettingsCfg(antialiasing_mode="DLSS"))
 
         env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
 

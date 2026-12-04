@@ -84,7 +84,7 @@ def test_build_core_jobs_skips_unsupported_preset_without_normalizing_default(
         "scripts.tools.train_and_publish_checkpoints.get_pretrained_checkpoint_backend_names",
         lambda _: pytest.fail("preset-only tasks must not normalize their unsupported default backend"),
     )
-    args = Namespace(physics_backends="physx,newtonmjwarp", render_backends="rtx,newton")
+    args = Namespace(physics_backends="ovphysx,newtonmjwarp", render_backends="rtx,newton")
 
     assert _build_core_jobs(args) == []
 
@@ -94,10 +94,10 @@ def test_job_commands_use_uv_run_isaaclab() -> None:
     job = CheckpointJob(
         workflow="rsl_rl",
         task_name="Isaac-Test",
-        physics_backend="physx",
+        physics_backend="ovphysx",
         render_backend="none",
         preset_names=("depth",),
-        physics_selector="isaacsim_physx",
+        physics_selector="ovphysx",
     )
     args = Namespace(max_iterations=None, num_envs=None)
 
@@ -106,8 +106,8 @@ def test_job_commands_use_uv_run_isaaclab() -> None:
 
     assert train_command[:4] == ["uv", "run", "isaaclab", "train"]
     assert play_command[:4] == ["uv", "run", "isaaclab", "play"]
-    assert train_command[-2:] == ["physics=isaacsim_physx", "presets=depth"]
-    assert play_command[-2:] == ["physics=isaacsim_physx", "presets=depth"]
+    assert train_command[-2:] == ["physics=ovphysx", "presets=depth"]
+    assert play_command[-2:] == ["physics=ovphysx", "presets=depth"]
 
 
 def test_build_core_jobs_includes_declared_checkpoint_presets(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -133,9 +133,9 @@ def test_build_core_jobs_includes_declared_checkpoint_presets(monkeypatch: pytes
     monkeypatch.setattr("scripts.tools.train_and_publish_checkpoints.enumerate_task_presets", lambda _: {})
     monkeypatch.setattr(
         "scripts.tools.train_and_publish_checkpoints.get_pretrained_checkpoint_backend_names",
-        lambda _: ("physx", "rtx"),
+        lambda _: ("ovphysx", "rtx"),
     )
-    args = Namespace(physics_backends="physx", render_backends="rtx")
+    args = Namespace(physics_backends="ovphysx", render_backends="rtx")
 
     jobs = _build_core_jobs(args)
 
@@ -164,19 +164,19 @@ def test_build_core_jobs_includes_franka_holding_training_jobs(monkeypatch: pyte
     assert _training_command(holding_job, args, smoke=False)[-2:] == ["physics=newton_mjwarp", "presets=hold"]
 
 
-def test_select_physics_variants_uses_concrete_isaac_sim_physx() -> None:
+def test_select_physics_variants_uses_concrete_ovphysx() -> None:
     """The normalized PhysX job must not resolve through the automatic selector."""
-    variants = ["physx", "isaacsim_physx", "ovphysx", "newton_mjwarp"]
+    variants = ["ovphysx", "newton_mjwarp"]
 
-    selections = _select_physics_variants("Isaac-Test", variants, "physx", ["physx", "newtonmjwarp"])
+    selections = _select_physics_variants("Isaac-Test", variants, "ovphysx", ["ovphysx", "newtonmjwarp"])
 
-    assert selections == [("physx", "isaacsim_physx"), ("newtonmjwarp", "newton_mjwarp")]
+    assert selections == [("ovphysx", "ovphysx"), ("newtonmjwarp", "newton_mjwarp")]
 
 
 def test_select_physics_variants_includes_franka_osc_newton_mjwarp() -> None:
     """The effort-limited OSC task is supported by Newton MJWarp."""
     selections = _select_physics_variants(
-        "Isaac-Reach-Franka-OSC", ["isaacsim_physx", "newton_mjwarp"], "physx", ["newtonmjwarp"]
+        "Isaac-Reach-Franka-OSC", ["ovphysx", "newton_mjwarp"], "ovphysx", ["newtonmjwarp"]
     )
 
     assert selections == [("newtonmjwarp", "newton_mjwarp")]
@@ -184,16 +184,16 @@ def test_select_physics_variants_includes_franka_osc_newton_mjwarp() -> None:
 
 def test_select_physics_variants_selects_coupled_newton_preset() -> None:
     """Coupled tasks must publish under the MJWarp backend using their proxy preset."""
-    variants = ["physx", "isaacsim_physx", "ovphysx", "newton_mjwarp_vbd_proxy"]
+    variants = ["ovphysx", "newton_mjwarp_vbd_proxy"]
 
     selections = _select_physics_variants("Isaac-Test", variants, "newtonmjwarp", ["newtonmjwarp"])
 
     assert selections == [("newtonmjwarp", "newton_mjwarp_vbd_proxy")]
 
 
-def test_select_physics_variants_does_not_fall_back_to_automatic_physx() -> None:
-    """A task without a concrete Isaac Sim selector must not run as OvPhysX."""
-    selections = _select_physics_variants("Isaac-Test", ["physx", "ovphysx"], "physx", ["physx"])
+def test_select_physics_variants_does_not_select_missing_physics_preset() -> None:
+    """A task without an OVPhysX preset must not be published under that backend."""
+    selections = _select_physics_variants("Isaac-Test", ["newton_mjwarp"], "newtonmjwarp", ["ovphysx"])
 
     assert selections == []
 

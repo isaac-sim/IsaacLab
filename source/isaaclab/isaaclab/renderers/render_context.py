@@ -106,20 +106,9 @@ class RenderContext:
         return tuple(cfg.renderer_type for cfg, _renderer in self._renderer_entries)
 
     def validate_renderer_cfg(self, cfg: RendererCfg) -> None:
-        """Reject late registration and conflicting global settings before renderer construction."""
+        """Reject late registration before renderer construction."""
         if self._consumers_finalized and self._visual_material_batches:
             raise RuntimeError("Renderers must be registered before rendering consumers are finalized.")
-        if cfg.renderer_type != "isaac_rtx":
-            return
-        for stored_cfg, _renderer in self._renderer_entries:
-            if stored_cfg.renderer_type != "isaac_rtx":
-                continue
-            if stored_cfg.global_settings != cfg.global_settings:
-                raise ValueError(
-                    "Isaac RTX global settings differ across camera renderer configs. "
-                    "These settings are process-global; configure the same "
-                    "IsaacRtxRendererCfg.global_settings for every Isaac RTX camera."
-                )
 
     def register_renderer(self, cfg: RendererCfg, renderer: BaseRenderer) -> None:
         """Include a newly registry-owned renderer in cloning and post-physics initialization."""

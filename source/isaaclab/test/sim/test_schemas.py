@@ -1061,11 +1061,11 @@ def _validate_joint_drive_properties_on_prim(prim_path: str, joint_cfg, verbose:
                 print(f"Skipping prim {joint_prim.GetPrimPath()} as it is not a joint drive api.")
 
 
-@pytest.mark.isaacsim_ci
+@pytest.mark.ov
 @pytest.mark.parametrize("kind", ["volume", "surface"])
 def test_physx_deformable_fragments(setup_simulation, kind):
     """Create OmniPhysics rest/bind poses and compose PhysX body and material fragments."""
-    from isaaclab_isaacsim.physics import PhysxManager
+    from isaaclab_ov.physics import OvPhysxManager
     from isaaclab_ov.sim.schemas import PhysxDeformableBodyCfg, PhysxSurfaceDeformableBodyCfg
     from isaaclab_ov.sim.spawners.materials import PhysxDeformableMaterialCfg, PhysxSurfaceDeformableMaterialCfg
 
@@ -1084,7 +1084,7 @@ def test_physx_deformable_fragments(setup_simulation, kind):
     else:
         mesh.CreateFaceVertexIndicesAttr([0, 1, 2])
         mesh.CreateFaceVertexCountsAttr([3])
-    PhysxManager.setup_deformable_body(body, kind, mesh.GetPrim(), visual.GetPrim())
+    OvPhysxManager.setup_deformable_body(body, kind, mesh.GetPrim(), visual.GetPrim())
     assert body.HasAPI("OmniPhysicsDeformableBodyAPI")
     assert mesh.GetPrim().HasAPI(f"OmniPhysics{kind.title()}DeformableSimAPI")
     assert mesh.GetPrim().GetAttribute("omniphysics:restShapePoints").Get() == mesh.GetPointsAttr().Get()

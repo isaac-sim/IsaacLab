@@ -2157,10 +2157,6 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
 
                 if data.pos_w is not None:
                     positions = data.pos_w.torch
-                elif self.physics_backend in ("physx", "isaacsim_physx"):
-                    # PhysX exposes body-major poses even when pose tracking is disabled.
-                    poses = wp.to_torch(sensor.body_physx_view.get_transforms())
-                    positions = poses.view(forces.shape[1], forces.shape[0], 7).transpose(0, 1)[..., :3]
                 else:
                     continue
                 forces, positions = forces[env_ids], positions[env_ids]

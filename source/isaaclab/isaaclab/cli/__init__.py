@@ -12,22 +12,8 @@ from pathlib import Path
 
 from .commands.format import command_format
 from .commands.list_envs import command_list_envs
-from .commands.misc import (
-    command_build_docs,
-    command_build_isaacsim,
-    command_editor,
-    command_new,
-    command_run_docker,
-    command_run_isaacsim,
-    command_test,
-)
-from .utils import (
-    DEFAULT_ISAAC_SIM_PATH,
-    ISAACLAB_ROOT,
-    is_isaac_sim_source_build,
-    runs_isaac_sim_python,
-    run_python_command,
-)
+from .commands.misc import command_build_docs, command_editor, command_new, command_run_docker, command_test
+from .utils import ISAACLAB_ROOT, run_python_command
 
 logger = logging.getLogger(__name__)
 
@@ -184,22 +170,6 @@ def cli() -> None:
         "zero_agent": zero_agent,
         "random_agent": random_agent,
     }
-    # uv selects the environment; local Kit builds still need their native runtime paths.
-    # Delegate before importing tasks or simulator libraries, and avoid wrapping the child twice.
-    runtime_commands = {*subcommands, "list_envs", "demo", "example", "teleop"}
-    configured_path = os.environ.get("ISAAC_PATH")
-    if (
-        len(sys.argv) > 1
-        and sys.argv[1] in runtime_commands
-        and (DEFAULT_ISAAC_SIM_PATH / ("python.bat" if os.name == "nt" else "python.sh")).is_file()
-        and (
-            is_isaac_sim_source_build(DEFAULT_ISAAC_SIM_PATH)
-            or runs_isaac_sim_python(DEFAULT_ISAAC_SIM_PATH, sys.executable, os.environ.get("VIRTUAL_ENV"))
-        )
-        and (configured_path is None or Path(configured_path).resolve() != DEFAULT_ISAAC_SIM_PATH.resolve())
-    ):
-        run_python_command("-m", ["isaaclab", *sys.argv[1:]], check=True)
-        return
     if len(sys.argv) > 1 and sys.argv[1] == "list_envs":
         list_envs(sys.argv[2:])
         return
@@ -252,13 +222,7 @@ def cli() -> None:
         "-p",
         "--python",
         nargs=argparse.REMAINDER,
-        help="Run Python in the active environment, initializing the linked Isaac Sim runtime when needed.",
-    )
-    parser.add_argument(
-        "-s",
-        "--sim",
-        nargs=argparse.REMAINDER,
-        help="Run the simulator executable (isaac-sim.sh) provided by Isaac Sim.",
+        help="Run Python in the active environment.",
     )
     parser.add_argument(
         "-t",
@@ -294,14 +258,6 @@ def cli() -> None:
         nargs=argparse.REMAINDER,
         help="Create a new external project or internal task from template.",
     )
-    parser.add_argument(
-        "--isaacsim_source",
-        metavar="PATH",
-        help=(
-            "Incrementally build the Isaac Sim source checkout at PATH and link its live release\n"
-            "tree as '_isaac_sim'. Python commands keep using the active uv environment."
-        ),
-    )
 
     args = parser.parse_args()
 
@@ -311,15 +267,11 @@ def cli() -> None:
         or args.docs_multi
         or args.docker is not None
         or args.test is not None
-        or args.isaacsim_source is not None
     ) and not (ISAACLAB_ROOT / "pyproject.toml").is_file():
         parser.error("This command requires an Isaac Lab source checkout. Run it with uv run isaaclab from that checkout.")
 
     if args.format is not None:
         command_format(args.format)
-
-    elif args.isaacsim_source:
-        command_build_isaacsim(args.isaacsim_source)
 
     elif args.editor is not None:
         command_editor(args.editor)
@@ -338,9 +290,6 @@ def cli() -> None:
             run_python_command(args.python[0], args.python[1:], check=True)
         else:
             run_python_command("-i", [], check=True)
-
-    elif args.sim is not None:
-        command_run_isaacsim(args.sim)
 
     elif args.new is not None:
         command_new(args.new)

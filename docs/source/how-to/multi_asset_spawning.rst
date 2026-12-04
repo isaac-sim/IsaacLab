@@ -23,7 +23,7 @@ The packaged ``multi-asset`` example provides the reference script, ``multi_asse
       :language: python
       :linenos:
 
-With the PhysX configuration (``--physics isaacsim_physx``), this script creates multiple environments containing:
+With the PhysX configuration (``--physics ovphysx``), this script creates multiple environments containing:
 
 * a rigid object collection containing a sphere, a cube, and a cylinder
 * a rigid object selected from nine geometry and material variants by the clone plan
@@ -191,15 +191,15 @@ The physics backend and visualizer are selected independently. Run one of these 
 
       .. code-block:: bash
 
-         uv run --extra isaacsim isaaclab example multi-asset \
-             --physics isaacsim_physx --visualizer kit --num_envs 2048
+         uv run --extra ovphysx --extra ovrtx isaaclab example multi-asset \
+             --physics ovphysx --visualizer newton_rtx --num_envs 2048
 
    .. tab-item:: Newton MJWarp with Kit
 
       .. code-block:: bash
 
-         uv run --extra isaacsim isaaclab example multi-asset \
-             --physics newton_mjwarp --visualizer kit --num_envs 2048
+         uv run --extra ovphysx --extra ovrtx isaaclab example multi-asset \
+             --physics newton_mjwarp --visualizer newton_rtx --num_envs 2048
 
    .. tab-item:: Newton MJWarp with Newton
 

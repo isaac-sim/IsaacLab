@@ -20,9 +20,9 @@ launch_test_simulation(enable_cameras=True)
 import numpy as np
 import pytest
 import torch
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import RigidObjectCfg
@@ -34,8 +34,8 @@ from isaaclab.utils.configclass import configclass
 
 pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.isaacsim_ci]
 
-BACKEND_CFGS = [PhysxCfg(), NewtonCfg(solver_cfg=MJWarpSolverCfg())]
-BACKEND_IDS = ["physx", "newton"]
+BACKEND_CFGS = [NewtonCfg(solver_cfg=MJWarpSolverCfg())]
+BACKEND_IDS = ["newton"]
 
 # Camera heights [m] above the ground plane. Far/close is a 4x depth change, far past any framing noise.
 CLOSE_M, FAR_M = 2.0, 8.0
@@ -82,7 +82,6 @@ def _capture_at_heights(physics_cfg, heights_m: tuple[float, ...]) -> list[tuple
     sim_cfg = SimulationCfg(physics=physics_cfg, device=device)
     captures = []
     with build_simulation_context(device=device, sim_cfg=sim_cfg, add_ground_plane=True, add_lighting=True) as sim:
-        sim._app_control_on_stop_handle = None
         InteractiveScene(_SceneCfg(num_envs=1, env_spacing=2.0))
         camera = Camera(camera_cfg)
         sim.reset()
@@ -129,11 +128,10 @@ def test_camera_pose_write_moves_pose_and_render(physics_cfg):
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CPU_AND_DEFAULT_CUDA))
-def test_physx_mounted_warp_camera_tracks_motion_and_state_writes(device):
+def test_ovphysx_mounted_warp_camera_tracks_motion_and_state_writes(device):
     """A Warp-rendered camera follows native PhysX transforms without requiring RTX rendering."""
-    sim_cfg = SimulationCfg(physics=PhysxCfg(), device=device, gravity=(0.0, 0.0, 0.0))
+    sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device=device, gravity=(0.0, 0.0, 0.0))
     with build_simulation_context(device=device, sim_cfg=sim_cfg) as sim:
-        sim._app_control_on_stop_handle = None
         scene_cfg = _SceneCfg(num_envs=1, env_spacing=2.0)
         scene_cfg.terrain = TerrainImporterCfg(prim_path="/World/ground", terrain_type="plane")
         scene_cfg.cube.init_state.pos = (0.0, 0.0, CLOSE_M)

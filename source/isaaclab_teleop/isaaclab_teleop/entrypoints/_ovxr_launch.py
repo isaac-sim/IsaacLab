@@ -32,8 +32,8 @@ def prepare_ovxr_launch(env_cfg: Any, task: str, num_envs: int, *, keep: tuple[s
         The configuration without camera sensors other than ``keep``.
 
     Raises:
-        ValueError: If ``num_envs`` is not 1, or the task needs Kit physics
-            (see :func:`require_kitless_physics`).
+        ValueError: If ``num_envs`` is not 1, a local visualizer is configured,
+            or the task requests an unsupported anchor policy.
     """
     if num_envs != 1:
         raise ValueError("--ovxr currently requires --num_envs 1")
@@ -46,8 +46,7 @@ def prepare_ovxr_launch(env_cfg: Any, task: str, num_envs: int, *, keep: tuple[s
         if viewer is not None
         for backend in (viewer.backend if isinstance(viewer.backend, list) else [viewer.backend])
     ]
-    reject_ovxr_runtime_conflicts(backends, ())
-    require_kitless_physics(env_cfg, task)
+    reject_ovxr_runtime_conflicts(backends)
     if env_cfg.isaac_teleop is not None:
         xr_cfg = env_cfg.isaac_teleop.xr_cfg
         if xr_cfg.anchor_prim_path is not None and xr_cfg.anchor_rotation_mode == XrAnchorRotationMode.CUSTOM:
@@ -55,27 +54,6 @@ def prepare_ovxr_launch(env_cfg: Any, task: str, num_envs: int, *, keep: tuple[s
     return remove_camera_configs(env_cfg, keep=keep)
 
 
-def require_kitless_physics(env_cfg: Any, task: str) -> None:
-    """Reject a task whose physics selection needs the Kit runtime before an OVXR launch.
-
-    A task that leaves ``sim.physics`` unset selects Isaac Sim PhysX, which needs Kit.
-    The kitless OVXR session cannot run it, so fail before launch. Such a task normally
-    declares no physics preset, so the error points at ``--xr`` or the task configuration
-    rather than at a ``physics=`` selector.
-
-    Args:
-        env_cfg: Resolved environment configuration.
-        task: Task name, for the error message.
-
-    Raises:
-        ValueError: If ``env_cfg.sim.physics`` is ``None``.
-    """
-    if env_cfg.sim.physics is None:
-        raise ValueError(
-            f"--ovxr needs a task that selects kitless physics (OvPhysxCfg or NewtonCfg), but task '{task}' leaves"
-            " sim.physics unset, which runs Isaac Sim PhysX through Kit. Run this task with --xr instead, or give"
-            " its configuration a kitless physics preset."
-        )
 
 
 def add_ovxr_presentation_args(parser: argparse.ArgumentParser) -> None:
@@ -204,22 +182,19 @@ def resolve_ovxr_camera_feeds(
         ) from exc
 
 
-def reject_ovxr_runtime_conflicts(configs: Sequence[Any], kit_sources: Sequence[str]) -> None:
+def reject_ovxr_runtime_conflicts(configs: Sequence[Any]) -> None:
     """Reject validated launch components that conflict with an OVXR-owned frame loop.
 
     Args:
         configs: Runtime configurations returned by :func:`~isaaclab.app.validate_launch`.
-        kit_sources: Components that :func:`~isaaclab.app.validate_launch` found to require Kit.
 
     Raises:
-        ValueError: If a component requires Kit or a local visualizer is configured.
+        ValueError: If a local visualizer is configured.
     """
     from isaaclab.visualizers import VisualizerBackendCfg
 
     visualizers = [cfg for cfg in configs if isinstance(cfg, VisualizerBackendCfg)]
     if any(cfg.visualizer_type == "kit" for cfg in visualizers):
-        raise ValueError("--ovxr does not support the deprecated Kit visualizer; remove the Kit --viz selection")
-    if kit_sources:
-        raise ValueError(f"--ovxr requires kitless runtime components; Kit is required by: {', '.join(kit_sources)}")
+        raise ValueError("The Kit visualizer was removed with Kit support; select a standalone visualizer")
     if visualizers:
         raise ValueError("Local visualizers are not currently supported with --ovxr; remove the --viz selection")

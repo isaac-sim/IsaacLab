@@ -212,27 +212,9 @@ def spawn_from_mesh(
     Raises:
         ValueError: If the in-memory mesh data does not have the expected shapes.
     """
-    from . import from_files_cfg  # noqa: PLC0415
 
     if isinstance(cfg.mesh, str):
-        mesh_converter = converters.MeshConverter(
-            converters.MeshConverterCfg(
-                asset_path=cfg.mesh,
-                mass_props=cfg.mass_props,
-                rigid_props=cfg.rigid_props,
-                collision_props=cfg.collision_props,
-                mesh_collision_props=cfg.mesh_collision_props if cfg.collision_props is not None else None,
-            )
-        )
-        usd_cfg = from_files_cfg.UsdFileCfg(
-            usd_path=mesh_converter.usd_path,
-            scale=cfg.scale,
-            visual_material_path=cfg.visual_material_path,
-            visual_material=cfg.visual_material,
-            physics_material_path=cfg.physics_material_path,
-            physics_material=cfg.physics_material,
-        )
-        return spawn_from_usd_file(prim_path, mesh_converter.usd_path, usd_cfg, translation, orientation)
+        raise TypeError("MeshFileCfg accepts in-memory mesh data. Convert files to USD and use UsdFileCfg.")
 
     return _spawn_mesh_data(prim_path, cfg, translation, orientation)
 

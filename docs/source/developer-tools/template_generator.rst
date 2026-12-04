@@ -271,10 +271,10 @@ Pass each extra required by a command. For example:
 
 .. code-block:: bash
 
-   uv run --extra isaacsim isaaclab random_agent \
-      --task <TASK_NAME> physics=isaacsim_physx
+   uv run --extra ovphysx --extra ovrtx isaaclab random_agent \
+      --task <TASK_NAME> physics=ovphysx
 
-   uv run --extra isaacsim --extra viser isaaclab play \
+   uv run --extra ovphysx --extra ovrtx --extra viser isaaclab play \
       --rl_library skrl --task <TASK_NAME> --viz viser
 
 Place ``--extra`` before ``isaaclab`` and repeat it when a command needs several
@@ -417,7 +417,7 @@ the configuration:
 
 .. code-block:: bash
 
-   uv run --extra isaacsim isaaclab --editor
+   uv run --extra ovphysx --extra ovrtx isaaclab --editor
 
 In VS Code, use Pylance and select the interpreter that ran the setup command.
 In Cursor, install the ``detachhead.basedpyright`` extension instead of Pylance,
@@ -476,7 +476,7 @@ Troubleshooting
 
 **An optional backend module is missing**
    Add its extra before the command, such as ``uv run --extra ovphysx
-   isaaclab ...`` or ``uv run --extra isaacsim --extra rerun isaaclab ...``.
+   isaaclab ...`` or ``uv run --extra ovphysx --extra ovrtx --extra rerun isaaclab ...``.
    Every extra offered by the active Isaac Lab package is copied into the
    generated project's optional dependencies.
 

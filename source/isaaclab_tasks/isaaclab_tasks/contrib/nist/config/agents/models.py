@@ -336,7 +336,6 @@ class _TorchSimBaModel(nn.Module):
     @torch.jit.export
     def reset(self) -> None:
         """Reset recurrent state (no-op for this feed-forward model)."""
-        pass
 
 
 class _OnnxSimBaModel(_TorchSimBaModel):

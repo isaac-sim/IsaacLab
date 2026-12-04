@@ -65,10 +65,8 @@ __all__ = [
     "randomize_rigid_body_mass",
     "randomize_rigid_body_material",
     "randomize_rigid_body_scale",
-    "randomize_visual_color",
     "randomize_visual_material",
     "randomize_visual_shape",
-    "randomize_visual_texture_material",
     "reset_joints_by_offset",
     "reset_joints_by_scale",
     "reset_joints_within_limits_range",
@@ -224,30 +222,7 @@ from .curriculums import (
     set_value_after_steps,
     set_value_linearly,
 )
-from .events import (
-    apply_external_force_torque,
-    push_by_setting_velocity,
-    randomize_actuator_gains,
-    randomize_fixed_tendon_parameters,
-    randomize_joint_parameters,
-    randomize_physics_scene_gravity,
-    randomize_rigid_body_collider_offsets,
-    randomize_rigid_body_com,
-    randomize_rigid_body_inertia,
-    randomize_rigid_body_mass,
-    randomize_rigid_body_material,
-    randomize_rigid_body_scale,
-    randomize_visual_color,
-    randomize_visual_texture_material,
-    reset_joints_by_offset,
-    reset_joints_by_scale,
-    reset_joints_within_limits_range,
-    reset_nodal_state_uniform,
-    reset_root_state_from_terrain,
-    reset_root_state_uniform,
-    reset_root_state_with_random_orientation,
-    reset_scene_to_default,
-)
+from .events import apply_external_force_torque, push_by_setting_velocity, randomize_actuator_gains, randomize_fixed_tendon_parameters, randomize_joint_parameters, randomize_physics_scene_gravity, randomize_rigid_body_collider_offsets, randomize_rigid_body_com, randomize_rigid_body_inertia, randomize_rigid_body_mass, randomize_rigid_body_material, randomize_rigid_body_scale, reset_joints_by_offset, reset_joints_by_scale, reset_joints_within_limits_range, reset_nodal_state_uniform, reset_root_state_from_terrain, reset_root_state_uniform, reset_root_state_with_random_orientation, reset_scene_to_default
 from .visual_events import randomize_visual_material, randomize_visual_shape
 from .observations import (
     base_ang_vel,

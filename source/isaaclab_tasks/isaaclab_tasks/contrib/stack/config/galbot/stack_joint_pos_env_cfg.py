@@ -4,16 +4,13 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 
-from isaaclab_isaacsim.assets import SurfaceGripperCfg
 from isaaclab_ov.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
 
 from isaaclab.assets import RigidObjectCfg
-from isaaclab.envs.mdp.actions.actions_cfg import SurfaceGripperBinaryActionCfg
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import SceneEntityCfg
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.sensors import FrameTransformerCfg
 from isaaclab.sensors.frame_transformer.frame_transformer_cfg import OffsetCfg
 from isaaclab.sim.spawners.from_files.from_files_cfg import UsdFileCfg
@@ -27,8 +24,6 @@ from isaaclab_tasks.contrib.stack.mdp import franka_stack_events
 from isaaclab_tasks.contrib.stack.stack_env_cfg import (
     ObservationsCfg,
     StackEnvCfg,
-    raise_if_surface_gripper_on_gpu,
-    raise_if_surface_gripper_on_newton,
 )
 from isaaclab_tasks.utils import preset
 
@@ -406,64 +401,6 @@ class GalbotLeftArmCubeStackEnvCfg(StackEnvCfg):
 
             self.isaac_teleop = IsaacTeleopCfg(
                 pipeline_builder=lambda: _build_se3_abs_gripper_pipeline(hand_side="left"),
-                sim_device=self.sim.device,
-                **({"xr_cfg": self.xr} if self.xr is not None else {}),
-            )
-
-
-@configclass
-class GalbotRightArmCubeStackEnvCfg(GalbotLeftArmCubeStackEnvCfg):
-    def validate_config(self):
-        # The right-arm suction cup uses a PhysX-only surface gripper.
-        raise_if_surface_gripper_on_newton(self)
-        raise_if_surface_gripper_on_gpu(self)
-
-    def __post_init__(self):
-        # post init of parent
-        super().__post_init__()
-        # SurfaceGripper still uses Isaac Sim's GripperView.
-        self.sim.physics = preset(
-            default=self.sim.physics.isaacsim_physx,
-            isaacsim_physx=self.sim.physics.isaacsim_physx,
-            physx=PhysxAutoCfg(isaacsim_physx=self.sim.physics.isaacsim_physx),
-        )
-
-        # Surface grippers currently require CPU simulation.
-        self.sim.device = "cpu"
-
-        # Move to area below right hand (invert y-axis)
-        left, right = self.events.randomize_cube_positions.params["pose_range"]["y"]
-        self.events.randomize_cube_positions.params["pose_range"]["y"] = (-right, -left)
-
-        # Set actions for the specific robot type (galbot)
-        self.actions.arm_action = mdp.JointPositionActionCfg(
-            asset_name="robot", joint_names=["right_arm_joint.*"], scale=0.5, use_default_offset=True
-        )
-
-        # Set surface gripper: Ensure the SurfaceGripper prim has the required attributes
-        self.scene.surface_gripper = SurfaceGripperCfg(
-            prim_path="{ENV_REGEX_NS}/Robot/right_suction_cup_tcp_link/SurfaceGripper",
-            max_grip_distance=0.0075,
-            shear_force_limit=5000.0,
-            coaxial_force_limit=5000.0,
-            retry_interval=0.05,
-        )
-
-        # Set surface gripper action
-        self.actions.gripper_action = SurfaceGripperBinaryActionCfg(
-            asset_name="surface_gripper",
-            open_command=-1.0,
-            close_command=1.0,
-        )
-
-        self.scene.ee_frame.target_frames[0].prim_path = "{ENV_REGEX_NS}/Robot/right_suction_cup_tcp_link"
-
-        # Isaac Capture-based teleoperation pipeline (right hand)
-        if ISAACLAB_TELEOP_AVAILABLE:
-            from isaaclab_teleop import IsaacTeleopCfg
-
-            self.isaac_teleop = IsaacTeleopCfg(
-                pipeline_builder=lambda: _build_se3_abs_gripper_pipeline(hand_side="right"),
                 sim_device=self.sim.device,
                 **({"xr_cfg": self.xr} if self.xr is not None else {}),
             )

@@ -41,7 +41,7 @@ that matches your installation from a terminal in that directory.
 
       .. code-block:: bash
 
-         uv run --extra isaacsim isaaclab --editor
+         uv run --extra ovphysx --extra ovrtx isaaclab --editor
 
    .. tab-item:: Activated Python environment
 
@@ -164,7 +164,7 @@ Troubleshoot editor imports
 If an import is still unresolved:
 
 1. Confirm the selected editor interpreter matches ``python`` in the setup command.
-2. Rerun setup with ``uv run --extra isaacsim isaaclab --editor`` if the missing import is from
+2. Rerun setup with ``uv run --extra ovphysx --extra ovrtx isaaclab --editor`` if the missing import is from
    ``omni``, ``pxr``, or ``isaacsim``.
 3. Reload the editor window.
 4. Inspect the generated ``extraPaths`` in the root ``pyrightconfig.json``.

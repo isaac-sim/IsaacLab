@@ -26,7 +26,7 @@ class PinkIKControllerCfg:
 
     usd_path: str | None = None
     """Path to the robot's USD file. When set and ``urdf_path`` is None, the controller will automatically
-    convert the USD to URDF at runtime using ``convert_usd_to_urdf``. Requires Isaac Sim at runtime.
+    convert the USD to URDF at runtime using ``convert_usd_to_urdf``. Requires the standalone importers extra.
     """
 
     urdf_output_dir: str | None = None
@@ -99,6 +99,3 @@ class PinkIKControllerCfg:
 
     If False, the solver will ignore joint limit violations and return the closest solution found.
     """
-
-    xr_enabled: bool = False
-    """If True, the Pink IK controller will send information to the XRVisualization."""

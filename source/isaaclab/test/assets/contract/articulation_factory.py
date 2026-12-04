@@ -21,19 +21,7 @@ import warp as wp
 
 from isaaclab.assets.articulation.articulation_cfg import ArticulationCfg
 
-from .backends import (
-    AVAILABLE,
-    finish_shell,
-    indices,
-    install_physx_recording_setters,
-    newton_manager,
-    ovphysx_manager,
-    physx_manager,
-)
-
-if "physx" in AVAILABLE:
-    import isaaclab_isaacsim.assets as physx_assets
-    from isaaclab_isaacsim.test.fixtures.views import MockArticulationViewWarp
+from .backends import AVAILABLE, finish_shell, indices, newton_manager, ovphysx_manager
 
 if "newton" in AVAILABLE:
     import isaaclab_newton.assets as newton_assets
@@ -43,27 +31,6 @@ if "ovphysx" in AVAILABLE:
     import isaaclab_ov.assets as ovphysx_assets
     from isaaclab_ov import tensor_types as TT
     from isaaclab_ov.test.fixtures.views import MockOvPhysxBindingSet
-
-_PHYSX_STORAGE = {
-    "set_root_transforms": "_root_transforms",
-    "set_root_velocities": "_root_velocities",
-    "set_dof_positions": "_dof_positions",
-    "set_dof_velocities": "_dof_velocities",
-    "set_dof_position_targets": "_dof_position_targets",
-    "set_dof_velocity_targets": "_dof_velocity_targets",
-    "set_dof_actuation_forces": "_dof_actuation_forces",
-    "set_dof_limits": "_dof_limits",
-    "set_dof_stiffnesses": "_dof_stiffnesses",
-    "set_dof_dampings": "_dof_dampings",
-    "set_dof_max_forces": "_dof_max_forces",
-    "set_dof_max_velocities": "_dof_max_velocities",
-    "set_dof_armatures": "_dof_armatures",
-    "set_dof_friction_coefficients": "_dof_friction_coefficients",
-    "set_dof_friction_properties": "_dof_friction_properties",
-    "set_masses": "_masses",
-    "set_coms": "_coms",
-    "set_inertias": "_inertias",
-}
 
 
 def _names(prefix: str, count: int) -> list[str]:
@@ -88,65 +55,6 @@ def _shell(cls, joint_ordering, body_ordering):
 def _set_tendon_names(articulation, fixed: list[str], spatial: list[str]) -> None:
     articulation._fixed_tendon_names = articulation.data.fixed_tendon_names = fixed
     articulation._spatial_tendon_names = articulation.data.spatial_tendon_names = spatial
-
-
-def _physx_articulation(N, J, B, FT, ST, device, is_fixed_base, joint_ordering, body_ordering, monkeypatch):
-    manager = physx_manager()
-    view = MockArticulationViewWarp(
-        count=N, num_links=B, num_dofs=J, device=device, max_fixed_tendons=FT, max_spatial_tendons=ST
-    )
-    view.set_random_mock_data()
-    install_physx_recording_setters(view, _PHYSX_STORAGE)
-    view._shared_metatype = MagicMock(
-        fixed_base=is_fixed_base, dof_count=J, link_count=B, dof_names=_names("joint", J), link_names=_names("body", B)
-    )
-
-    articulation = _shell(physx_assets.Articulation, joint_ordering, body_ordering)
-    articulation._root_view = view
-    articulation._device = device
-    articulation._clamped_default_count = wp.zeros(1, dtype=wp.int32, device=device)
-    articulation._backend_manager = manager
-    articulation._data = physx_assets.ArticulationData(view, device, backend_manager=manager)
-    _set_tendon_names(articulation, _names("fixed_tendon", FT), _names("spatial_tendon", ST))
-    finish_shell(articulation)
-    articulation._ALL_INDICES = articulation._ALL_INDICES_WP = indices(N, device)
-    articulation._ALL_BODY_INDICES = articulation._ALL_BODY_INDICES_WP = indices(B, device)
-    articulation._ALL_JOINT_INDICES = indices(J, device)
-    articulation._ALL_FIXED_TENDON_INDICES = indices(FT, device)
-    articulation._ALL_SPATIAL_TENDON_INDICES = indices(ST, device)
-    articulation._ALL_ENV_MASK = wp.ones(N, dtype=wp.bool, device=device)
-    articulation._ALL_FIXED_TENDON_MASK = wp.ones(FT, dtype=wp.bool, device=device)
-    articulation._ALL_SPATIAL_TENDON_MASK = wp.ones(ST, dtype=wp.bool, device=device)
-    for name in ("joint_pos_target", "joint_vel_target", "joint_effort_target", "body_wrench_force"):
-        setattr(articulation, f"_{name}_backend", None)
-    articulation._body_wrench_torque_backend = None
-    articulation._resolve_and_install_ordering_maps()
-    articulation._ordering_configure_backend_staging()
-    # Cached ``.view(wp.float32)`` wrappers.
-    for name in ("root_link_pose_w", "root_com_vel_w", "root_link_vel_w", "inst_wrench_force", "inst_wrench_torque"):
-        setattr(articulation, f"_{name}_f32", None)
-    articulation._perm_wrench_force_f32 = articulation._perm_wrench_torque_f32 = None
-    # Pinned CPU staging buffers for PhysX TensorAPI writes.
-    articulation._sim_env_ids = wp.empty(N, dtype=wp.int32, device=device)
-    articulation._sim_env_ids_views = {}
-    articulation._cpu_env_ids_all = indices(N, "cpu")
-    articulation._cpu_env_ids = wp.empty(N, dtype=wp.int32, device="cpu", pinned=wp.is_cuda_available())
-    articulation._cpu_env_ids_views = {}
-    for name, shape in {
-        "joint_stiffness": (N, J),
-        "joint_damping": (N, J),
-        "joint_pos_limits": (N, J, 2),
-        "joint_vel_limits": (N, J),
-        "joint_effort_limits": (N, J),
-        "joint_armature": (N, J),
-        "joint_friction_props": (N, J, 3),
-        "body_mass": (N, B),
-        "body_coms": (N, B, 7),
-        "body_inertia": (N, B, 9),
-    }.items():
-        setattr(articulation, f"_cpu_{name}", wp.zeros(shape, dtype=wp.float32, device="cpu"))
-    articulation._process_actuators_cfg()
-    return articulation, view
 
 
 def _ovphysx_articulation(N, J, B, FT, ST, device, is_fixed_base, joint_ordering, body_ordering, monkeypatch):
@@ -270,6 +178,6 @@ def get_articulation(
     monkeypatch: pytest.MonkeyPatch,
 ):
     """Create a mocked articulation of one backend and return it with its backend view or bindings."""
-    factory = {"physx": _physx_articulation, "ovphysx": _ovphysx_articulation, "newton": _newton_articulation}[backend]
+    factory = {"ovphysx": _ovphysx_articulation, "newton": _newton_articulation}[backend]
     counts = (num_instances, num_joints, num_bodies, num_fixed_tendons, num_spatial_tendons)
     return factory(*counts, device, is_fixed_base, joint_ordering, body_ordering, monkeypatch)

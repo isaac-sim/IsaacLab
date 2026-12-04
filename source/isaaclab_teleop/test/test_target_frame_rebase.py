@@ -147,24 +147,18 @@ class TestBuildExternalInputsRebase:
 # ---------------------------------------------------------------------------
 
 _EXPLICIT = np.diag([2.0, 2.0, 2.0, 1.0]).astype(np.float32)
-_AUTO = np.array([[0, 1, 0, -2], [-1, 0, 0, 1], [0, 0, 1, -3], [0, 0, 0, 1]], dtype=np.float32)
 
 
 @pytest.mark.parametrize(
-    ("configured", "explicit", "expected"),
+    ("explicit", "expected"),
     [
-        pytest.param(False, None, None, id="no-config-no-explicit"),
-        pytest.param(False, _EXPLICIT, _EXPLICIT, id="explicit-only"),
-        pytest.param(True, None, _AUTO, id="config-auto-read"),
-        pytest.param(True, _EXPLICIT, _EXPLICIT, id="explicit-overrides-config"),
+        pytest.param(None, None, id="no-config-no-explicit"),
+        pytest.param(_EXPLICIT, _EXPLICIT, id="explicit-only"),
     ],
 )
-def test_advance_selects_target_frame(configured, explicit, expected):
-    """An explicit transform wins; otherwise invert the bound frame's current pose."""
+def test_advance_selects_target_frame(explicit, expected):
+    """Forward the explicit target transform, including None."""
     device = object.__new__(IsaacTeleopDevice)
-    reference = MagicMock()
-    reference.Get.return_value = Gf.Matrix4d(0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1)
-    device._target_world_matrix = reference if configured else None
     device._session_lifecycle = MagicMock()
     device._session_lifecycle.step.return_value = None
     device._anchor_manager = MagicMock()
@@ -197,9 +191,7 @@ def test_external_replay_reads_resolved_target_frame(monkeypatch):
     lifecycle = MagicMock()
     monkeypatch.setattr("isaaclab_teleop.isaac_teleop_device.TeleopSessionLifecycle", lambda *a, **k: lifecycle)
     monkeypatch.setattr("isaaclab_teleop.isaac_teleop_device.ExternalXrAnchor", lambda *a, **k: MagicMock())
-    device = create_isaac_teleop_device(
-        cfg, env_prim_path="/Lab/Cells/Cell0", use_kit_xr_bridge=False, ovxr_session=True
-    )
+    device = create_isaac_teleop_device(cfg, env_prim_path="/Lab/Cells/Cell0", ovxr_session=True)
     device._dispatch_control_callbacks = lambda: None
 
     def read_target(path):

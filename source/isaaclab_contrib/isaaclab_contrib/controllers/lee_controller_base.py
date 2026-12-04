@@ -114,7 +114,6 @@ class LeeControllerBase:
 
         Override in subclass to implement parameter randomization.
         """
-        pass
 
     def compute(self, command: torch.Tensor) -> torch.Tensor:
         """Compute wrench command from input command.

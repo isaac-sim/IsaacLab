@@ -58,7 +58,7 @@ class _FakeScene(dict):
     [
         (FrankaSoftEnvCfg, (), "mujoco"),
         (FrankaSoftEnvCfg, ("newton_mjwarp_vbd_proxy",), "mujoco"),
-        (FrankaSoftEnvCfg, ("isaacsim_physx",), "physx"),
+        (FrankaSoftEnvCfg, ("ovphysx",), "physx"),
         (FrankaSoftEnvCfg, ("physx",), "physx"),
         (FrankaSoftCameraEnvCfg, (), "mujoco"),
     ],
@@ -143,17 +143,17 @@ def test_lift_bounds_terminate_nonfinite_object_states() -> None:
     ]
 
 
-def test_franka_lift_physx_runtimes_share_the_same_mdp() -> None:
-    """Isaac Sim PhysX and OvPhysX should differ only in runtime configuration."""
-    isaacsim_cfg = resolve_presets(FrankaLiftEnvCfg(), selected=("isaacsim_physx",))
+def test_franka_lift_physx_alias_preserves_the_ovphysx_mdp() -> None:
+    """The physx alias retains the OVPhysX tuning and task behavior."""
+    alias_cfg = resolve_presets(FrankaLiftEnvCfg(), selected=("physx",))
     ovphysx_cfg = resolve_presets(FrankaLiftEnvCfg(), selected=("ovphysx",))
-    assert isaacsim_cfg.sim.physics.enable_external_forces_every_iteration
+    assert alias_cfg.sim.physics.enable_external_forces_every_iteration
     assert ovphysx_cfg.sim.physics.enable_external_forces_every_iteration
-    isaacsim = isaacsim_cfg.to_dict()
+    alias = alias_cfg.to_dict()
     ovphysx = ovphysx_cfg.to_dict()
 
     for section in ("scene", "observations", "actions", "commands", "rewards", "terminations", "events", "curriculum"):
-        assert ovphysx[section] == isaacsim[section], section
+        assert ovphysx[section] == alias[section], section
 
 
 def test_franka_lift_retains_aligned_pregrasp_resets() -> None:

@@ -5,10 +5,8 @@
 
 """Backend-agnostic application of the Python logging level.
 
-The logging intent expressed by the ``--verbose`` / ``--info`` CLI arguments must be
-honored by every simulation backend, not just the Kit-based one. Keeping the application
-here (rather than inside :class:`~isaaclab_isaacsim.app.KitLauncher`) lets the kitless launch path
-apply the same level without constructing Kit.
+The logging intent expressed by ``--verbose`` and ``--info`` is applied consistently
+across simulation backends.
 """
 
 from __future__ import annotations

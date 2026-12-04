@@ -67,11 +67,9 @@ class TensorProcessor(ABC):
             env_mask: Boolean mask of the environments to reset. Shape is (num_envs,). Takes precedence over
                 ``env_ids`` and does not synchronize the device. Defaults to None.
         """
-        pass
 
     def close(self) -> None:
         """Release owned resources; repeated calls must have no effect."""
-        pass
 
     @abstractmethod
     def __call__(self, data: TensorProcessorData, env_mask: wp.array | None = None) -> TensorProcessorData:

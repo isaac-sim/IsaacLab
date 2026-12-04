@@ -68,7 +68,7 @@ def test_registered_construction_prepares_only_standalone_backends(monkeypatch, 
 def test_humanoid_preparation_preserves_caller_changes_and_rejects_backend_switch(monkeypatch, task_name, physics):
     """Teleop preparation, copies and registered construction share one completed preparation."""
     import gymnasium as gym
-    from isaaclab_isaacsim.physics import PhysxCfg
+    from isaaclab_ov.physics import OvPhysxCfg
 
     from isaaclab.envs import ManagerBasedRLEnv
     from isaaclab.utils.string import string_to_callable
@@ -125,7 +125,7 @@ def test_humanoid_preparation_preserves_caller_changes_and_rejects_backend_switc
             assert serialized["scene"]["robot"]["spawn"]["func"].endswith(":_spawn_and_condition")
         with pytest.raises(ConstructionReached):
             gym.make(task_name, cfg=prepared)
-        prepared.sim.physics = PhysxCfg()
+        prepared.sim.physics = OvPhysxCfg()
         with pytest.raises(ValueError, match="resolve a fresh task configuration"):
             gym.make(task_name, cfg=prepared)
 
@@ -152,7 +152,6 @@ def test_humanoid_preparation_resolves_directly_built_configs():
 @pytest.mark.parametrize("kit", [False, True])
 def test_humanoid_preparation_resolves_the_physx_preset_like_the_simulation(monkeypatch, kit):
     """``physics=physx`` prepares OvPhysX without Kit, as SimulationContext would later resolve it."""
-    from isaaclab_isaacsim.physics import PhysxCfg
     from isaaclab_ov.physics import OvPhysxCfg
 
     import isaaclab_tasks  # noqa: F401
@@ -164,7 +163,7 @@ def test_humanoid_preparation_resolves_the_physx_preset_like_the_simulation(monk
     )
     monkeypatch.setattr(teleop_physics_cfg, "has_kit", lambda: kit)
     teleop_physics_cfg.prepare_humanoid_teleop_environment(cfg)
-    assert type(cfg.sim.physics) is (PhysxCfg if kit else OvPhysxCfg)
+    assert type(cfg.sim.physics) is (OvPhysxCfg if kit else OvPhysxCfg)
     assert cfg._prepared_physics_backend == (None if kit else "ovphysx")
 
 

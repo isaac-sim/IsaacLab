@@ -222,8 +222,8 @@ Run the two-way comparison from a source checkout:
 
 .. code-block:: bash
 
-   uv run --extra isaacsim --extra rsl-rl isaaclab example mpm-g1-coupling \
-     --coupling two_way --viz kit
+   uv run --extra ovphysx --extra ovrtx --extra rsl-rl isaaclab example mpm-g1-coupling \
+     --coupling two_way --viz newton_rtx
 
 Then repeat it with ``--coupling one_way``. Both modes let the robot displace
 particles. Two-way coupling returns particle reaction forces to the robot;
@@ -245,4 +245,4 @@ available in the installed package:
 .. code-block:: bash
 
    uvx --torch-backend cu130 --from 'isaaclab[isaacsim,rsl-rl]' isaaclab example mpm-g1-coupling \
-     --coupling two_way --viz kit
+     --coupling two_way --viz newton_rtx

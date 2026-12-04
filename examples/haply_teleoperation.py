@@ -44,9 +44,7 @@ parser = argparse.ArgumentParser(
     description="Example of Haply device teleoperation with Isaac Lab.",
     conflict_handler="resolve",
 )
-parser.add_argument(
-    "--physics", default="newton_mjwarp", choices=["isaacsim_physx", "newton_mjwarp"], help="Physics backend."
-)
+parser.add_argument("--physics", default="newton_mjwarp", choices=["ovphysx", "newton_mjwarp"], help="Physics backend.")
 parser.add_argument(
     "--websocket_uri",
     type=str,

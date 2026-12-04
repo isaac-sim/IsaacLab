@@ -89,8 +89,8 @@ The deprecated Kit mode retains the original four streams and filenames, includi
 
 .. code-block:: bash
 
-   uv run --extra isaacsim --extra video python scripts/tutorials/07_visualizers/run_video_recording.py \
-      --example 3 --num_envs 4 --viz kit,newton_gl
+   uv run --extra ovphysx --extra ovrtx --extra video python scripts/tutorials/07_visualizers/run_video_recording.py \
+      --example 3 --num_envs 4 --viz newton_rtx,newton_gl
 
 Pass ``--viz newton_gl`` to record an OpenGL viewport instead of the default Newton RTX viewport.
 The scene camera uses OVRTX by default. Install the ``ovrtx`` extra, or ``ov`` for both OvPhysX

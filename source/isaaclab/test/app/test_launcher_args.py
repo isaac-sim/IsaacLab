@@ -15,7 +15,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.kitless]
 
 
 def test_launcher_arguments_without_runtime_packages():
-    """Parse standalone and legacy options when importing a runtime would fail."""
+    """Parse standalone options when importing a runtime would fail."""
     result = subprocess.run(
         [
             sys.executable,
@@ -38,7 +38,7 @@ def test_launcher_arguments_without_runtime_packages():
 
             parser = argparse.ArgumentParser()
             parser.add_argument('input')
-            sys.argv = ['convert.py', 'robot.urdf', '--kit_args', '--/log/level=error']
+            sys.argv = ['convert.py', 'robot.urdf']
             add_launcher_args(parser)
             defaults = parser.parse_args(['robot.urdf'])
             assert defaults.device == ('cpu' if sys.platform == 'darwin' else 'cuda:0')
@@ -47,7 +47,6 @@ def test_launcher_arguments_without_runtime_packages():
             assert not hasattr(defaults, 'max_visible_envs')
             assert defaults.visualizer is None
             assert not defaults.deterministic
-            assert parser.parse_args().kit_args == '--/log/level=error'
 
             args = parser.parse_args([
                 'robot.urdf', '--device', 'cuda:1', '--viz', 'newton,viser',

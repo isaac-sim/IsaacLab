@@ -1,0 +1,1 @@
+* **Breaking:** Removed Kit physics, renderer, and visualizer presets and Kit-only multirotor/suction tasks. Mapped ``physx`` to OVPhysX and ``rtx`` to OVRTX; retained Newton/OV tasks and moved hand-retargeting data into the task package.

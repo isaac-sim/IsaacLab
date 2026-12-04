@@ -58,7 +58,6 @@ class BaseRigidObjectCollection(AssetBase):
         Args:
             cfg: A configuration instance.
         """
-        pass
 
     """
     Properties

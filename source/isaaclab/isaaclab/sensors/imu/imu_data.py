@@ -13,13 +13,12 @@ from ...utils.backend_utils import FactoryBase
 from .base_imu_data import BaseImuData
 
 if TYPE_CHECKING:
-    from isaaclab_isaacsim.sensors.imu import ImuData as PhysXImuData
     from isaaclab_newton.sensors.imu import ImuData as NewtonImuData
 
 
 class ImuData(FactoryBase, BaseImuData):
     """Factory for creating IMU data instances."""
 
-    def __new__(cls, *args, **kwargs) -> BaseImuData | PhysXImuData | NewtonImuData:
+    def __new__(cls, *args, **kwargs) -> BaseImuData | NewtonImuData:
         """Create a new instance of IMU data based on the backend."""
         return super().__new__(cls, *args, **kwargs)

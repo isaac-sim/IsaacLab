@@ -63,4 +63,4 @@ A complete runnable example is available as ``imu``:
 
 .. code-block:: bash
 
-   uv run --extra isaacsim isaaclab example imu
+   uv run --extra ovphysx --extra ovrtx isaaclab example imu

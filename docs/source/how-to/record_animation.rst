@@ -80,12 +80,12 @@ Example Usage
 ^^^^^^^^^^^^^
 
 Select a Kit-compatible environment and disable Fabric. This Cartpole example uses
-``physics=isaacsim_physx`` and the ``env.sim.use_fabric=False`` configuration override:
+``physics=ovphysx`` and the ``env.sim.use_fabric=False`` configuration override:
 
 .. code-block:: bash
 
-   uv run --extra isaacsim python scripts/tutorials/03_envs/run_cartpole_rl_env.py \
-      --num_envs 8 --device cpu --viz kit physics=isaacsim_physx env.sim.use_fabric=False
+   uv run --extra ovphysx --extra ovrtx python scripts/tutorials/03_envs/run_cartpole_rl_env.py \
+      --num_envs 8 --device cpu --viz newton_rtx physics=ovphysx env.sim.use_fabric=False
 
 After launching, the Isaac Lab UI window will display a "Record Animation" button.
 Click to begin recording. Click again to stop.
@@ -132,10 +132,10 @@ It’s not UI-controlled—the whole process is enabled through CLI flags and ru
 
    The OVD Recorder uses OmniPVD, which only records **PhysX** simulations. If the active physics backend is not
    PhysX (for example, Newton, which is the default for many tasks), Isaac Lab raises an error at startup naming
-   the active backend instead of recording. Select the PhysX backend by adding ``physics=isaacsim_physx`` to the
+   the active backend instead of recording. Select the PhysX backend by adding ``physics=ovphysx`` to the
    command line, as shown below.
 
-   The PhysX backend requires Isaac Sim. If it isn't installed yet, add ``--extra isaacsim`` to the ``uv run``
+   The PhysX backend requires Isaac Sim. If it isn't installed yet, add ``--extra ovphysx --extra ovrtx`` to the ``uv run``
    command; see :ref:`installation-optional-extras` for details.
 
 
@@ -161,18 +161,18 @@ To record an animation:
 
       .. code-block:: bash
 
-         uv run --extra isaacsim python scripts/tutorials/03_envs/run_cartpole_rl_env.py \
-            --viz kit --anim_recording_enabled --anim_recording_start_time 1 \
-            --anim_recording_stop_time 3 physics=isaacsim_physx
+         uv run --extra ovphysx --extra ovrtx python scripts/tutorials/03_envs/run_cartpole_rl_env.py \
+            --viz newton_rtx --anim_recording_enabled --anim_recording_start_time 1 \
+            --anim_recording_stop_time 3 physics=ovphysx
 
    .. tab-item:: :icon:`fa-brands fa-windows` Windows
       :sync: windows
 
       .. code-block:: batch
 
-         uv run --extra isaacsim python scripts\tutorials\03_envs\run_cartpole_rl_env.py ^
-            --viz kit --anim_recording_enabled --anim_recording_start_time 1 ^
-            --anim_recording_stop_time 3 physics=isaacsim_physx
+         uv run --extra ovphysx --extra ovrtx python scripts\tutorials\03_envs\run_cartpole_rl_env.py ^
+            --viz newton_rtx --anim_recording_enabled --anim_recording_start_time 1 ^
+            --anim_recording_stop_time 3 physics=ovphysx
 
 .. note::
 

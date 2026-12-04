@@ -464,7 +464,6 @@ class DirectRLEnvWarp(DirectRLEnv):
         elements (e.g., those requiring wp.to_torch + .cpu().numpy()).
         This runs every step, outside any CUDA graph capture.
         """
-        pass
 
     def step_warp_action(self) -> None:
         self._apply_action()

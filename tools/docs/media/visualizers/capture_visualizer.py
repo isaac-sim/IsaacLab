@@ -52,8 +52,6 @@ from pathlib import Path
 
 import gymnasium as gym
 import torch
-from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
-from isaaclab_visualizers.kit import KitBackendCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 from isaaclab_visualizers.rerun import RerunBackendCfg
 from isaaclab_visualizers.viser import ViserBackendCfg
@@ -65,9 +63,7 @@ from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.envs import VideoRecorderCfg
 from isaaclab.envs.utils.video_recorder_cfg import CAPTURE_VISUALIZER_TYPES
-from isaaclab.managers import EventTermCfg, SceneEntityCfg
-from isaaclab.sensors import CameraCfg
-from isaaclab.sim import PinholeCameraCfg
+from isaaclab.managers import EventTermCfg
 from isaaclab.sim.spawners.meshes import MeshCuboidCfg
 from isaaclab.sim.spawners.meshes.meshes import spawn_mesh_cuboid
 from isaaclab.utils import configclass
@@ -75,11 +71,9 @@ from isaaclab.visualizers import SceneCameraCfg, VisualizerCfg, WindowCfg
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.core.lift.config.kuka_allegro.kuka_allegro_env_cfg import KukaAllegroLiftEnvCfg
-from isaaclab_tasks.core.reach.config.franka.franka_reach_env_cfg import FrankaReachEnvCfg
 from isaaclab_tasks.core.reorient.config.allegro_hand.allegro_hand_manager_env_cfg import AllegroHandManagerEnvCfg
 from isaaclab_tasks.core.reorient.config.shadow_hand.shadow_hand_direct_env_cfg import ShadowHandEnvCfg
 from isaaclab_tasks.core.velocity.config.anymal_d.flat_env_cfg import AnymalDFlatEnvCfg
-from isaaclab_tasks.core.velocity.config.anymal_d.rough_env_cfg import AnymalDRoughEnvCfg
 from isaaclab_tasks.utils import resolve_task_config
 
 # ===========================================================================
@@ -280,7 +274,7 @@ def record_windowed(
     crf: int = 18,
     no_auto_crop: bool = False,
     find_timeout_s: float = 60.0,
-    uv_extras: str = "isaacsim,rerun,viser,rsl-rl,ov,video",
+    uv_extras: str = "rerun,viser,rsl-rl,ov,video",
     hydra_overrides: list[str] | None = None,
 ) -> None:
     """Launch ``play.py`` in a real window and record it with the on-screen HUD.
@@ -453,12 +447,7 @@ def record_windowed(
 _HERO_TASK = "Isaac-Velocity-Flat-AnymalD"
 
 # Match the apparent robot size across each backend's viewport framing.
-_HERO_EYE_OFFSETS = {
-    "kit": (2.48, 2.48, 2.25),
-    "newton": (1.98, 1.98, 1.8),
-    "rerun": (1.25, 1.25, 1.14),
-    "viser": (0.8, 0.8, 0.73),
-}
+_HERO_EYE_OFFSETS = {"newton": (1.98, 1.98, 1.8), "rerun": (1.25, 1.25, 1.14), "viser": (0.8, 0.8, 0.73)}
 # Narrows Newton GL's FOV to match Kit's framing at this eye distance;
 # no effect on Rerun (no FOV field) or Viser (already matches at the default 12mm).
 _HERO_NARROW_FOCAL_LENGTH = 20.0
@@ -577,7 +566,6 @@ class AnymalDTileCaptureCfg(AnymalDFlatEnvCfg):
         # __post_init__ runs, rsl_rl has already rewritten sys.argv and the launcher's parser has
         # consumed --viz.
         backends = {
-            "kit": KitBackendCfg(),
             "newton": NewtonGLBackendCfg(sky_upper_color=_HERO_SKY_UPPER_COLOR, sky_lower_color=_HERO_SKY_LOWER_COLOR),
             "rerun": RerunBackendCfg(),
             "viser": ViserBackendCfg(),
@@ -911,7 +899,7 @@ def _combined_capture_argparser() -> argparse.ArgumentParser:
     parser.add_argument("--record-s", type=float, default=10.0, help="Recorded (real wall-clock) length.")
     parser.add_argument("--speed-factor", type=float, default=1.0, help="Speed up both clips by this factor.")
     parser.add_argument("--find-timeout-s", type=float, default=180.0)
-    parser.add_argument("--uv-extras", default="isaacsim,rerun,viser,rsl-rl,ov,video")
+    parser.add_argument("--uv-extras", default="rerun,viser,rsl-rl,ov,video")
     parser.add_argument("--force-headless", action="store_true")
     parser.add_argument("--seed", type=int, default=None, help="Environment seed forwarded to play.py.")
     parser.add_argument(
@@ -949,7 +937,7 @@ _HERO_MAX_RECORD_S = 90
 # Fixed real-time wait before Rerun/Viser start recording, converted to an equivalent Newton
 # GL step_offset below.
 _HERO_COMBINED_SETTLE_S = 15
-_HERO_UV_EXTRAS = "isaacsim,rerun,viser,rsl-rl,ov,video"
+_HERO_UV_EXTRAS = "rerun,viser,rsl-rl,ov,video"
 
 
 def _hero_record_visualizer(
@@ -1119,18 +1107,6 @@ def _main_hero(seed: int = 42) -> None:
 
         # Same step_offset as the combined group so all 4 clips start at the same point.
         # Played back 10% slower than the other 3 -- see _hero_record_visualizer's docstring.
-        _hero_record_visualizer(
-            script_dir,
-            repo_root,
-            output_dir,
-            work_dir,
-            seed,
-            "kit",
-            _HERO_CAPTURE_STEPS,
-            step_offset,
-            output_dir / "hero_kit.mp4",
-            output_speed_factor=0.9,
-        )
 
         # Newton GL, Rerun, and Viser are captured together from one shared physics process.
         combined_cli_args = [
@@ -1354,25 +1330,6 @@ class AllegroReorientShowcaseCfg(AllegroHandManagerEnvCfg):
 
 
 @configclass
-class FrankaReachShowcaseCfg(FrankaReachEnvCfg):
-    """Franka reach configuration with the Kit showcase visualizer."""
-
-    def __post_init__(self):
-        super().__post_init__()
-        self.sim.visualizer_cfgs = VisualizerCfg(
-            headless=headless("SHOWCASE_WINDOWED"),
-            window=WindowCfg(size=(_SHOWCASE_WINDOW_WIDTH, _SHOWCASE_WINDOW_HEIGHT)),
-            eye=_SHOWCASE_REACH_EYE,
-            lookat=_SHOWCASE_REACH_LOOKAT,
-            backend=KitBackendCfg(),
-        )
-        _showcase_configure_capture(self)
-        # No _add_floor_overlay: Kit isn't affected by the floor bug, and the task's mounting
-        # table sits at z=0, so an overlay here would hide it (confirmed by testing).
-        self.scene.env_spacing = 2.0
-
-
-@configclass
 class ShadowHandReorientShowcaseCfg(ShadowHandEnvCfg):
     """Shadow Hand cube reorientation configuration with the Rerun showcase visualizer."""
 
@@ -1407,7 +1364,6 @@ class KukaAllegroLiftShowcaseCfg(KukaAllegroLiftEnvCfg):
 
 _SHOWCASE_TASK_CONFIGS = {
     "Isaac-Reorient-Cube-Allegro": "capture_visualizer:AllegroReorientShowcaseCfg",
-    "Isaac-Reach-Franka": "capture_visualizer:FrankaReachShowcaseCfg",
     "Isaac-Reorient-Cube-Shadow-Direct": "capture_visualizer:ShadowHandReorientShowcaseCfg",
     "Isaac-Lift-KukaAllegro": "capture_visualizer:KukaAllegroLiftShowcaseCfg",
 }
@@ -1473,10 +1429,7 @@ def _showcase_dismiss_webgl_banner(page) -> None:
 
 
 # Window titles for record_windowed's X11 WM_NAME match.
-_SHOWCASE_WINDOW_TITLES = {
-    "kit": "Isaac Lab",
-    "newton": "Newton Visualizer",
-}
+_SHOWCASE_WINDOW_TITLES = {"newton": "Newton Visualizer"}
 
 # TODO: Kit's windowed capture (--viz kit) segfaults consistently ~5s into startup on
 # Isaac-Reach-Franka in this environment (native crash in Kit's extension-loading code).
@@ -1691,7 +1644,7 @@ def _main_showcase(num_envs: int = 512, skip: list[str] | None = None) -> None:
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    uv_extras = "isaacsim,rerun,viser,rsl-rl,ov,video"
+    uv_extras = "rerun,viser,rsl-rl,ov,video"
     # Both windowed rows share control rate decimation=4, sim.dt=1/120s -> 0.0333s/step.
     # pace_speed_factor slows simulation down (more render headroom, less GPU-contention
     # stutter) and speeds the recorded clip back up by the same factor in post (see
@@ -1703,12 +1656,11 @@ def _main_showcase(num_envs: int = 512, skip: list[str] | None = None) -> None:
     window_record_s = round(10 * pace_speed_factor, 1)
     # Franka's clip played back faster than real motion at the shared compensation factor;
     # this output-only speed-up (applied only in the final re-encode) plays it back 20% slower.
-    franka_output_speed_factor = round(pace_speed_factor * 0.8, 2)
+    round(pace_speed_factor * 0.8, 2)
 
     # Windowed clips (Rerun/Viser have no render_rgb_array() -- see browser rows below).
     # Target clip length: 10s at each task's fixed control rate (decimation * sim.dt).
     window_showcase_rows = [
-        # (visualizer, task, num_envs, filename, settle_s, output_speed_factor, crf)
         (
             "newton",
             "Isaac-Reorient-Cube-Allegro",
@@ -1717,16 +1669,7 @@ def _main_showcase(num_envs: int = 512, skip: list[str] | None = None) -> None:
             None,
             pace_speed_factor,
             30,
-        ),
-        (
-            "kit",
-            "Isaac-Reach-Franka",
-            num_envs,
-            "showcase_kit_franka_reach.mp4",
-            45.0,
-            franka_output_speed_factor,
-            26,
-        ),
+        )
     ]
 
     # Captured via record_showcase_browser (row: visualizer, task, num_envs, checkpoint,
@@ -1808,98 +1751,6 @@ def _main_showcase(num_envs: int = 512, skip: list[str] | None = None) -> None:
 # Streaming: Kit + AnymalD (config-time code, imported via play.py's --external_callback)
 # ---------------------------------------------------------------------------
 
-_STREAMING_KIT_TASK = "Isaac-Velocity-Rough-AnymalD"
-
-# A scene camera follows each AnymalD base; the Kit panel only displays its output.
-_STREAMING_ENVS = 36
-_STREAMING_CAM_EYE = (3.0, 3.0, 3.0)
-_STREAMING_CAM_PRIM_PATH = "{ENV_REGEX_NS}/StreamingCamera"
-
-# Pulled back to fit the 128-env clone grid (~28x25m at 2.5m env_spacing) in frame.
-_STREAMING_INTERACTIVE_EYE = (18.0, -18.0, 14.0)
-_STREAMING_INTERACTIVE_LOOKAT = (0.0, 0.0, 0.0)
-
-# Streaming panel size (see KitVisualizer.initialize).
-_STREAMING_WINDOW_WIDTH = 960
-_STREAMING_WINDOW_HEIGHT = 600
-
-# Orchestration constants shared by both Kit calls in _main_streaming().
-_STREAMING_KIT_NUM_ENVS = 128
-_STREAMING_KIT_WINDOW_TITLE = "Isaac Lab"
-
-
-_streaming_step_pacer = make_step_pacer("STREAMING_TARGET_STEP_TIME")
-
-
-def _focus_streaming_tab(env, env_ids) -> None:
-    """Select the "Streaming View" tab instead of leaving "Viewport" active.
-
-    Docking a second tab does not make it active, and the dock itself happens asynchronously
-    over several app updates (confirmed by testing), so this runs every step until it wins.
-    """
-    del env_ids
-    for visualizer in env.sim.visualizers:
-        window = getattr(visualizer, "_camera_image_window", None)
-        if window is not None:
-            window.focus()
-
-
-def _track_streaming_cameras(env, env_ids, asset_cfg: SceneEntityCfg) -> None:
-    """Keep the tiled cameras at a fixed world-space offset from each robot base."""
-    targets = env.scene[asset_cfg.name].data.body_pos_w[:, asset_cfg.body_ids[0]]
-    eyes = targets + targets.new_tensor(_STREAMING_CAM_EYE)
-    env.scene["streaming_camera"].set_world_poses_from_view(eyes, targets)
-
-
-@configclass
-class AnymalDStreamingShowcaseCfg(AnymalDRoughEnvCfg):
-    """AnymalD rough-terrain locomotion configuration with the Kit streaming-view demo visualizer."""
-
-    def __post_init__(self):
-        super().__post_init__()
-        self.sim.visualizer_cfgs = [VisualizerCfg(
-            headless=headless("STREAMING_WINDOWED"),
-            window=WindowCfg(size=(_STREAMING_WINDOW_WIDTH, _STREAMING_WINDOW_HEIGHT)),
-            eye=_STREAMING_INTERACTIVE_EYE, lookat=_STREAMING_INTERACTIVE_LOOKAT,
-            streaming_view=os.environ.get("STREAMING_KIT_SHOW_PANEL") == "1",
-            streaming_envs=_STREAMING_ENVS, enable_markers=False,
-            streaming_sensor_prim_path=_STREAMING_CAM_PRIM_PATH, backend=KitBackendCfg(),
-        )]  # fmt: skip
-        self.scene.streaming_camera = CameraCfg(
-            prim_path=_STREAMING_CAM_PRIM_PATH, width=320, height=240, data_types=["rgb"],
-            spawn=PinholeCameraCfg(focal_length=24.0, clipping_range=(0.1, 1.0e5)),
-            renderer_cfg=IsaacRtxRendererCfg(),
-        )  # fmt: skip
-        self.events.track_streaming_cameras = EventTermCfg(
-            func=_track_streaming_cameras, mode="interval", interval_range_s=(0.0, 0.0), is_global_time=True,
-            params={"asset_cfg": SceneEntityCfg("robot", body_names=["base"])},
-        )  # fmt: skip
-        if os.environ.get("STREAMING_WINDOWED") == "1":
-            self.events.step_pacer = EventTermCfg(
-                func=_streaming_step_pacer, mode="interval", interval_range_s=(0.0, 0.0), is_global_time=True
-            )
-        if os.environ.get("STREAMING_KIT_SHOW_PANEL") == "1":
-            self.events.focus_streaming_tab = EventTermCfg(
-                func=_focus_streaming_tab, mode="interval", interval_range_s=(0.0, 0.0), is_global_time=True
-            )
-
-
-_STREAMING_TASK_CONFIGS = {_STREAMING_KIT_TASK: "capture_visualizer:AnymalDStreamingShowcaseCfg"}
-
-
-def configure_playback_streaming() -> list[str]:
-    """Register the streaming-view capture config and preserve Hydra arguments."""
-    task = argument_value("--task")
-    if task not in _STREAMING_TASK_CONFIGS:
-        raise ValueError(f"No streaming-view capture configuration is registered for task {task!r}.")
-    gym.spec(task).kwargs["env_cfg_entry_point"] = _STREAMING_TASK_CONFIGS[task]
-    return sys.argv[1:]
-
-
-# ---------------------------------------------------------------------------
-# Streaming: Newton GL + Galbot (standalone worker -- never goes through play.py)
-# ---------------------------------------------------------------------------
-
 _STREAMING_NEWTON_GL_TASK = "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor"
 _STREAMING_NEWTON_GL_NUM_ENVS = 25
 _STREAMING_NEWTON_GL_STREAMING_ENVS = 12
@@ -1907,7 +1758,7 @@ _STREAMING_NEWTON_GL_PANEL_KEY = "Streaming View"
 _STREAMING_NEWTON_GL_WINDOW_TITLE = "Newton Visualizer"
 # The Galbot task's config module imports isaaclab_teleop (stack_joint_pos_env_cfg.py); "mimic"
 # is the lightest extra providing it without the heavier full "teleop" extra's deps.
-_STREAMING_NEWTON_GL_UV_EXTRAS = "isaacsim,rerun,viser,rsl-rl,ov,video,mimic"
+_STREAMING_NEWTON_GL_UV_EXTRAS = "rerun,viser,rsl-rl,ov,video,mimic"
 
 
 def _streaming_step_for(env, seconds: float) -> None:
@@ -2121,47 +1972,6 @@ def _main_streaming(skip: list[str] | None = None) -> None:
     # Baked into the output clips, so a 10s capture plays back as a 5s clip.
     speed_factor = 2.0
 
-    if "kit" not in skip:
-        print("--- kit + Isaac-Velocity-Rough-AnymalD (streaming view) ---")
-
-        # Two separate captures since the streaming panel docks as a second tab in the same
-        # group as the viewport (see AnymalDStreamingShowcaseCfg), not side by side.
-        os.environ["STREAMING_KIT_SHOW_PANEL"] = "0"
-        record_windowed(
-            repo_root=str(repo_root),
-            viz="kit",
-            task=_STREAMING_KIT_TASK,
-            num_envs=_STREAMING_KIT_NUM_ENVS,
-            external_callback="capture_visualizer.configure_playback_streaming",
-            out_mp4=str(output_dir / "streaming_kit_anymal_interactive.mp4"),
-            window_title=_STREAMING_KIT_WINDOW_TITLE,
-            windowed_env_var="STREAMING_WINDOWED",
-            record_s=record_s,
-            settle_s=90.0,
-            speed_factor=speed_factor,
-            crf=24,
-            hydra_overrides=["physics=newton_mjwarp"],
-        )
-
-        os.environ["STREAMING_KIT_SHOW_PANEL"] = "1"
-        record_windowed(
-            repo_root=str(repo_root),
-            viz="kit",
-            task=_STREAMING_KIT_TASK,
-            num_envs=_STREAMING_KIT_NUM_ENVS,
-            external_callback="capture_visualizer.configure_playback_streaming",
-            out_mp4=str(output_dir / "streaming_kit_anymal_tiled.mp4"),
-            window_title=_STREAMING_KIT_WINDOW_TITLE,
-            windowed_env_var="STREAMING_WINDOWED",
-            record_s=record_s,
-            settle_s=90.0,
-            speed_factor=speed_factor,
-            crf=24,
-            hydra_overrides=["physics=newton_mjwarp"],
-        )
-    else:
-        print("--- skipping kit (--skip) ---")
-
     if "newton" not in skip:
         print("--- newton_gl + Galbot cube stacking (streaming view) ---")
         interactive_mp4 = output_dir / "streaming_newton_galbot_interactive.mp4"
@@ -2225,7 +2035,7 @@ def main() -> None:
     )
 
     streaming_parser = subparsers.add_parser("streaming", help="Regenerate the streaming-view clips.")
-    streaming_parser.add_argument("--skip", action="append", default=[], choices=["kit", "newton"])
+    streaming_parser.add_argument("--skip", action="append", default=[], choices=["newton"])
 
     subparsers.add_parser("all", help="Regenerate every clip (default).")
 

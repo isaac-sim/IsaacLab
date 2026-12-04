@@ -44,18 +44,15 @@ from typing import TYPE_CHECKING
 
 import gymnasium as gym
 import torch
-from isaaclab_isaacsim.renderers import IsaacRtxRendererGlobalSettingsCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.cli import load_external_tasks
 from isaaclab.devices import DeviceCfg
-from isaaclab.devices.openxr import remove_camera_configs
 from isaaclab.envs import DirectRLEnvCfg, ManagerBasedRLEnvCfg
 from isaaclab.envs.mdp.recorders.recorders_cfg import ActionStateRecorderManagerCfg
 from isaaclab.envs.utils._manual_success import _prepare_success_term
 from isaaclab.managers import CommandTermCfg, DatasetExportMode
 from isaaclab.utils.string import string_to_callable
-from isaaclab.utils.version import has_kit
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
@@ -88,12 +85,10 @@ from ._ovxr_runtime import (
     close_teleop_resources,
     hold_teleop_frame,
     pace_ovxr_control_loop,
-    requires_hard_sim_reset,
     warn_rejected_teleop_frame,
 )
 
 if TYPE_CHECKING:
-    from .. import XrCameraFeedSession
     from ._instruction_display import InstructionDisplay
 
 # Mimic task variants (``*-Mimic-v0``) are registered when isaaclab_mimic is installed.
@@ -241,8 +236,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     # the launcher; this selects a camera-rendering experience that provides RTX/DLSS support.
     # Everywhere else we read ``args_cli.disable_external_cameras`` directly.
     args_cli.enable_cameras = not args_cli.disable_external_cameras
-    if args_cli.xr and args_cli.using_ovxr:
-        parser.error("--xr and --ovxr are mutually exclusive OpenXR frame-loop owners")
     if args_cli.ovxr_step_hz is not None:
         if not math.isfinite(args_cli.ovxr_step_hz) or args_cli.ovxr_step_hz < 0.0:
             parser.error("--ovxr_step_hz must be finite and non-negative; 0 disables active-control pacing")
@@ -261,7 +254,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     # Resolve CLI profile names once; runtime construction receives a path or None.
     if args_cli.cloudxr_env is None:
-        args_cli.cloudxr_env = "cloudxrjs" if args_cli.xr or args_cli.using_ovxr else "standalone"
+        args_cli.cloudxr_env = "cloudxrjs" if args_cli.using_ovxr else "standalone"
     if not args_cli.cloudxr_env.strip() or args_cli.cloudxr_env.lower() == "none":
         args_cli.cloudxr_env = None
     else:
@@ -389,8 +382,6 @@ def create_environment_config(
 
     from isaaclab.app import validate_launch
 
-    if args_cli.xr and args_cli.disable_external_cameras:
-        env_cfg = remove_camera_configs(env_cfg)
     selected_cameras = ()
     if args_cli.using_ovxr:
         if args_cli.ovxr_camera_feed is not None:
@@ -406,9 +397,9 @@ def create_environment_config(
     if isinstance(teleop_cfg, IsaacTeleopCfg):
         if args_cli.using_ovxr or teleop_cfg.prepare_environment is not None:
             # Resolve automatic backend choices that the preparation hook depends on.
-            configs, kit_sources = validate_launch(env_cfg, vars(args_cli).copy())
+            configs = validate_launch(env_cfg, vars(args_cli).copy())
             if args_cli.using_ovxr:
-                reject_ovxr_runtime_conflicts(configs, kit_sources)
+                reject_ovxr_runtime_conflicts(configs)
         # Preparation may select the task's action policy, which the recording loop applies.
         if teleop_cfg.prepare_environment is not None:
             teleop_cfg.prepare_environment(env_cfg)
@@ -468,17 +459,7 @@ def setup_ui(label_text: str, env: gym.Env) -> "InstructionDisplay":
     """
     from ._instruction_display import InstructionDisplay
 
-    instruction_display = InstructionDisplay(args_cli.xr)
-    if not args_cli.xr and has_kit():
-        import omni.ui as ui
-
-        from isaaclab.envs.ui import EmptyWindow
-
-        window = EmptyWindow(env, "Instruction")
-        with window.ui_window_elements["main_vstack"]:
-            demo_label = ui.Label(label_text)
-            subtask_label = ui.Label("")
-            instruction_display.set_labels(subtask_label, demo_label)
+    instruction_display = InstructionDisplay()
 
     return instruction_display
 
@@ -524,9 +505,7 @@ def _reset_sim_buffer(env: gym.Env) -> bool:
     With ``--ovxr`` this follows the replay agent: kitless physics keeps its solver and the stage
     leased to the XR render worker.
     """
-    return args_cli.reset_sim_buffer_each_episode and (
-        not args_cli.using_ovxr or requires_hard_sim_reset(env.scene.physics_backend)
-    )
+    return args_cli.reset_sim_buffer_each_episode and (not args_cli.using_ovxr)
 
 
 def handle_reset(
@@ -592,30 +571,11 @@ def run_simulation_loop(  # noqa: C901
     env: gym.Env,
     success_term: object | None,
     rate_limiter: RateLimiter | None,
-    camera_feed_session: "XrCameraFeedSession",
     teleop_cfg: IsaacTeleopCfg | DeviceCfg,
     *,
     presentation: OvxrPresentation | None = None,
     shutdown_signals: OvxrShutdownSignals | None = None,
 ) -> int:
-    """Run the main simulation loop for collecting demonstrations.
-
-    Sets up callback functions for teleop device, initializes the UI,
-    and runs the main loop that processes user inputs and environment steps.
-    Records demonstrations when success conditions are met.
-
-    Args:
-        env: The environment instance
-        success_term: The success termination object or None if not available
-        rate_limiter: Optional rate limiter to control simulation speed
-        camera_feed_session: Shared XR camera-feed lifecycle
-        teleop_cfg: The resolved Capture or native device configuration.
-        presentation: The OVXR presentation with ``--ovxr``. The caller closes it.
-        shutdown_signals: Signal owner installed for ``presentation``. The caller restores it.
-
-    Returns:
-        int: Number of successful demonstrations recorded
-    """
     use_isaac_teleop = isinstance(teleop_cfg, IsaacTeleopCfg)
     current_recorded_demo_count = 0
     success_step_count = 0
@@ -624,7 +584,7 @@ def run_simulation_loop(  # noqa: C901
     # --xr or --ovxr, recording is started locally (see ``request_start`` below) instead
     # of by a headset; it flows through the same state machine so keyboard/host
     # pause/resume keeps working.
-    running_recording_instance = not (args_cli.xr or args_cli.using_ovxr or use_isaac_teleop)
+    running_recording_instance = not (args_cli.using_ovxr or use_isaac_teleop)
 
     # Callback closures for the teleop device
     def reset_recording_instance():
@@ -668,7 +628,6 @@ def run_simulation_loop(  # noqa: C901
             # The OVXR session owns CloudXR and lends its OpenXR handles to the input device.
             cloudxr_env_file=(None if args_cli.using_ovxr else args_cli.cloudxr_env),
             auto_launch_cloudxr=args_cli.auto_launch_cloudxr and not args_cli.using_ovxr,
-            use_kit_xr_bridge=args_cli.xr,
             external_oxr_handles_provider=(
                 presentation.session.external_oxr_handles if presentation is not None else None
             ),
@@ -739,7 +698,7 @@ def run_simulation_loop(  # noqa: C901
         # Without --xr or --ovxr there is no headset to send START, so drive the Isaac Capture
         # state machine to RUNNING locally ([B]/[P] can still pause/resume). The reset()
         # above is a host reset (a pure pulse), so it does not cancel this start.
-        if use_isaac_teleop and not (args_cli.xr or args_cli.using_ovxr):
+        if use_isaac_teleop and not (args_cli.using_ovxr):
             teleop_interface.request_start()
 
         subtasks = {}
@@ -751,7 +710,7 @@ def run_simulation_loop(  # noqa: C901
 
         from ._instruction_display import show_subtask_instructions
 
-        with contextlib.suppress(KeyboardInterrupt), torch.inference_mode(), camera_feed_session.bind(env):
+        with contextlib.suppress(KeyboardInterrupt), torch.inference_mode():
             while env.sim.is_running() and not ovxr_shutdown_requested():
                 iteration_started_s = time.perf_counter() if presentation is not None else 0.0
                 # Reset invalidates the tracking anchor. Publish the new epoch
@@ -808,7 +767,7 @@ def run_simulation_loop(  # noqa: C901
                     obv = env.step(action.repeat(env.num_envs, 1))
                     auto_reset = notify_teleop_of_auto_reset(obv, teleop_interface)
                     if auto_reset:
-                        camera_feed_session.refresh()
+                        pass
                     # render controller haptics from post-step contact forces
                     if haptic_driver is not None:
                         haptic_driver.update()
@@ -866,7 +825,6 @@ def run_simulation_loop(  # noqa: C901
                     success_step_count = handle_reset(
                         env, success_step_count, instruction_display, label_text, teleop_interface
                     )
-                    camera_feed_session.refresh()
                     should_reset_recording_instance = False
                 if reset_applied:
                     initialized_hand_tracking.clear()
@@ -936,56 +894,17 @@ def record_demos(
     selected_cameras: tuple[OvLibrariesXrCameraFeedCfg, ...] = (),
 ) -> None:
     """Create the environment and record demonstrations until the session ends."""
-    from .. import XrCameraFeedSession
 
-    use_isaac_teleop = isinstance(teleop_cfg, IsaacTeleopCfg)
-
-    # Apply the RTX/DLSS global settings when Kit runs an RTX render pipeline (Kit visualizer,
-    # external cameras, or XR). OVXR renders without Kit.
-    if (
-        not args_cli.using_ovxr
-        and has_kit()
-        and (not args_cli.disable_external_cameras or args_cli.kit_visualizer or args_cli.xr)
-    ):
-        from isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils import apply_isaac_rtx_global_settings
-
-        apply_isaac_rtx_global_settings(
-            IsaacRtxRendererGlobalSettingsCfg(antialiasing_mode="DLSS"),
-        )
-
-    camera_feed_session = XrCameraFeedSession.prepare(
-        env_cfg,
-        enabled=args_cli.xr and use_isaac_teleop,
-        camera_rendering_enabled=not args_cli.disable_external_cameras and not args_cli.using_ovxr,
-    )
     if args_cli.using_ovxr:
-        current_recorded_demo_count = _record_ovxr_demos(
-            env_cfg, success_term, teleop_cfg, camera_feed_session, selected_cameras
-        )
+        current_recorded_demo_count = _record_ovxr_demos(env_cfg, success_term, teleop_cfg, selected_cameras)
         print(f"Recording session completed with {current_recorded_demo_count} successful demonstrations")
         print(f"Demonstrations saved to: {args_cli.dataset_file}")
         return
-    cleanup.callback(camera_feed_session.close)
-    if camera_feed_session.requires_responsive_denoising:
-        from isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils import apply_isaac_rtx_global_settings
-
-        apply_isaac_rtx_global_settings(
-            IsaacRtxRendererGlobalSettingsCfg(
-                carb_settings={"/rtx/dldenoiser/responsiveDenoising": True},
-            )
-        )
 
     # With --xr, rate limiting is achieved via OpenXR and the XR visualization
     # manager is installed. Without --xr (including standalone Isaac Capture I/O),
     # fall back to the software rate limiter and skip the XR viz stack.
-    if args_cli.xr:
-        rate_limiter = None
-        from isaaclab.ui.xr_widgets import TeleopVisualizationManager, XRVisualization
-
-        # Assign the teleop visualization manager to the visualization system
-        XRVisualization.assign_manager(TeleopVisualizationManager)
-    else:
-        rate_limiter = RateLimiter(args_cli.step_hz)
+    rate_limiter = RateLimiter(args_cli.step_hz)
 
     # Create environment
     try:
@@ -995,7 +914,7 @@ def record_demos(
         exit(1)
 
     # Run simulation loop
-    current_recorded_demo_count = run_simulation_loop(env, success_term, rate_limiter, camera_feed_session, teleop_cfg)
+    current_recorded_demo_count = run_simulation_loop(env, success_term, rate_limiter, teleop_cfg)
 
     # Clean up
     env.close()
@@ -1007,7 +926,6 @@ def _record_ovxr_demos(
     env_cfg: ManagerBasedRLEnvCfg,
     success_term: object | None,
     teleop_cfg: IsaacTeleopCfg,
-    camera_feed_session: "XrCameraFeedSession",
     selected_cameras: tuple[OvLibrariesXrCameraFeedCfg, ...],
 ) -> int:
     """Record through an OVXR session prepared before the environment and drained before its release.
@@ -1042,7 +960,6 @@ def _record_ovxr_demos(
             env,
             success_term,
             None,
-            camera_feed_session,
             teleop_cfg,
             presentation=presentation,
             shutdown_signals=shutdown_signals,
@@ -1051,7 +968,6 @@ def _record_ovxr_demos(
         shutdown_signals.shutting_down = True
         close_teleop_resources(
             env,
-            camera_feed_session,
             presentation,
             shutdown_signals.previous_handlers,
             presentation.input_device if presentation is not None else None,

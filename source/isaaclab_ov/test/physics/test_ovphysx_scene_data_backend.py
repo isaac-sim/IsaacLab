@@ -528,11 +528,9 @@ def test_ovphysx_cfg_does_not_register_unselected_backend_schemas(monkeypatch):
 
 def test_automatic_physx_selection_prepares_ovphysx_before_stage_creation(monkeypatch):
     """Automatic kitless PhysX selection prepares OvPhysX before creating the USD stage."""
-    from isaaclab_isaacsim.physics import PhysxCfg
     from isaaclab_ov.physics import OvPhysxCfg, OvPhysxManager
 
     import isaaclab.sim.simulation_context as simulation_context_module
-    from isaaclab.physics import PhysxAutoCfg
     from isaaclab.sim import SimulationCfg, SimulationContext
 
     class StageCreationReached(Exception):
@@ -546,7 +544,7 @@ def test_automatic_physx_selection_prepares_ovphysx_before_stage_creation(monkey
             events.append("physx")
 
     events = []
-    monkeypatch.setattr(simulation_context_module, "has_kit", lambda: False)
+
     # Record schema registration so the real pre-stage hook must reach it.
     monkeypatch.setattr(
         OvPhysxManager,
@@ -560,8 +558,7 @@ def test_automatic_physx_selection_prepares_ovphysx_before_stage_creation(monkey
 
     monkeypatch.setattr(simulation_context_module, "create_new_stage", _stop_at_stage_creation)
     cfg = SimulationCfg(create_stage_in_memory=True)
-    physics_cfg = PhysxAutoCfg(isaacsim_physx=PhysxCfg(), ovphysx=OvPhysxCfg())
-    physics_cfg.class_type = StubPhysxManager
+    physics_cfg = OvPhysxCfg()
     cfg.physics = physics_cfg
 
     with pytest.raises(StageCreationReached):

@@ -15,7 +15,7 @@ from .. import sim as sim_utils
 from ..utils.assets import retrieve_file_path
 from ..utils.math import matrix_from_quat
 from .rmp_flow_cfg import RmpFlowControllerCfg  # noqa: F401
-from .utils import import_lula, resolve_rmpflow_path
+from .utils import import_lula
 
 logger = logging.getLogger(__name__)
 
@@ -307,11 +307,9 @@ class RmpFlowController:
         self._watched_indices: list[np.ndarray] = []
 
         for _ in range(num_robots):
-            local_urdf_file = retrieve_file_path(resolve_rmpflow_path(self.cfg.urdf_file), force_download=True)
-            local_collision_file = retrieve_file_path(
-                resolve_rmpflow_path(self.cfg.collision_file), force_download=True
-            )
-            local_config_file = retrieve_file_path(resolve_rmpflow_path(self.cfg.config_file), force_download=True)
+            local_urdf_file = retrieve_file_path(self.cfg.urdf_file, force_download=True)
+            local_collision_file = retrieve_file_path(self.cfg.collision_file, force_download=True)
+            local_config_file = retrieve_file_path(self.cfg.config_file, force_download=True)
 
             rmpflow = controller_cls(
                 robot_description_path=local_collision_file,

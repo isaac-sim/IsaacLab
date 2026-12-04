@@ -5,7 +5,7 @@
 
 """Tests for the Shadow Hand handover physics presets."""
 
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 from isaaclab_tasks.core.handover.handover_env_cfg import BALL_CFG, HandoverEnvCfg
 from isaaclab_tasks.utils.hydra import resolve_presets
@@ -13,11 +13,11 @@ from isaaclab_tasks.utils.hydra import resolve_presets
 from isaaclab_assets.robots.shadow_hand import SHADOW_HAND_PHYSX_CFG
 
 
-def test_handover_isaacsim_physx_resolves_physx_assets() -> None:
+def test_handover_ovphysx_resolves_physx_assets() -> None:
     """The concrete PhysX selector must resolve the scene, hands, and object together."""
-    env_cfg = resolve_presets(HandoverEnvCfg(), selected=("isaacsim_physx",))
+    env_cfg = resolve_presets(HandoverEnvCfg(), selected=("ovphysx",))
 
-    assert isinstance(env_cfg.sim.physics, PhysxCfg)
+    assert isinstance(env_cfg.sim.physics, OvPhysxCfg)
     assert env_cfg.scene.right_robot.spawn.usd_path == SHADOW_HAND_PHYSX_CFG.spawn.usd_path
     assert env_cfg.scene.left_robot.spawn.usd_path == SHADOW_HAND_PHYSX_CFG.spawn.usd_path
     assert env_cfg.scene.object == BALL_CFG

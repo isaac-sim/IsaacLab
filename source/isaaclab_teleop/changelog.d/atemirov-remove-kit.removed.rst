@@ -1,0 +1,1 @@
+* **Breaking:** Removed the Kit OpenXR bridge, legacy XR devices, and Kit camera-feed presentation. Used Isaac Capture with owned CloudXR input or borrowed standalone OVXR handles; callers supplied explicit target-frame transforms.

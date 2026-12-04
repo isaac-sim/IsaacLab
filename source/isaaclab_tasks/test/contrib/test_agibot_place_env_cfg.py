@@ -6,7 +6,6 @@
 """Tests for Agibot place environment backend compatibility."""
 
 import pytest
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
@@ -38,7 +37,7 @@ def test_agibot_place_scene_contains_only_task_objects(env_cfg_cls, expected_obj
 
 @pytest.mark.parametrize(
     "physics_cfg",
-    (PhysxCfg(), OvPhysxCfg()),
+    (OvPhysxCfg(), OvPhysxCfg()),
     ids=("isaacsim_physx", "ovphysx"),
 )
 def test_agibot_accepts_newton_visualizer_with_physx_backends(physics_cfg) -> None:

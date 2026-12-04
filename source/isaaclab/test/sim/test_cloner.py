@@ -14,7 +14,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from pxr import Sdf, Usd, UsdGeom
+from pxr import Sdf, UsdGeom
 
 import isaaclab.sim as sim_utils
 from isaaclab import cloner
@@ -122,31 +122,6 @@ def test_usd_replicate_nested_asset_preserves_local_offset_with_positions(sim):
         camera_translate = camera_prim.GetAttribute("xformOp:translate").Get()
         assert camera_translate is not None
         assert (camera_translate[0], camera_translate[1], camera_translate[2]) == pytest.approx(camera_offset)
-
-
-def test_disabled_fabric_change_notifies_noops_when_usdrt_unavailable(monkeypatch):
-    """Fabric notice suspension no-ops when Carbonite bindings exist but ``usdrt`` does not."""
-    import builtins
-
-    from isaaclab.cloner import fabric_notices
-
-    class _FakeBindings:
-        def validate_with(self, fabric_id: int) -> bool:
-            raise AssertionError("missing usdrt should prevent fabric-id lookup")
-
-    monkeypatch.setattr(fabric_notices, "get_bindings", lambda: _FakeBindings())
-
-    real_import = builtins.__import__
-
-    def _import_without_usdrt(name, *args, **kwargs):
-        if name == "usdrt":
-            raise ModuleNotFoundError("No module named 'usdrt'", name="usdrt")
-        return real_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", _import_without_usdrt)
-
-    with fabric_notices.disabled_fabric_change_notifies(Usd.Stage.CreateInMemory()):
-        pass
 
 
 def test_usd_replicate_depth_order_parent_child(sim):

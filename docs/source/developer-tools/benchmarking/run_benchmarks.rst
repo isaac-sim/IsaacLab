@@ -61,7 +61,7 @@ From a source installation, run:
        --seed 42 \
        --benchmark_formatter schema,summary \
        --output_path ./benchmark_results \
-       physics=isaacsim_physx
+       physics=ovphysx
 
 OVRTX camera tasks can compare synchronous against asynchronous (pipelined) rendering through a
 Hydra override on the camera's renderer configuration:
@@ -185,8 +185,8 @@ these runs for diagnosis rather than throughput comparisons.
         "schema_version": "1.5",
         "run": {
           "config": {
-            "physics_backend": "physx", "rendering_backend": "isaacsim_rtx",
-            "presets": ["physx", "isaacsim_rtx", "rgb"],
+            "physics_backend": "physx", "rendering_backend": "ovrtx",
+            "presets": ["physx", "ovrtx", "rgb"],
             "physics_solvers": ["physx"], "physics_coupling": null
           },
           "task": "Isaac-Cartpole-Camera-Direct", "seed": 42,
@@ -251,7 +251,7 @@ Run it
        --seed 42 \
        --benchmark_formatter schema,summary \
        --output_path ./benchmark_results/play \
-       physics=isaacsim_physx
+       physics=ovphysx
 
 Read the result
 ~~~~~~~~~~~~~~~
@@ -309,7 +309,7 @@ Run it
        --seed 42 \
        --benchmark_formatter schema,summary \
        --output_path ./benchmark_results/training \
-       physics=isaacsim_physx
+       physics=ovphysx
 
 Read the result
 ~~~~~~~~~~~~~~~
@@ -385,7 +385,7 @@ Run it
        --seed 42 \
        --benchmark_formatter schema,summary \
        --output_path ./benchmark_results/startup \
-       physics=isaacsim_physx
+       physics=ovphysx
 
 Read the result
 ~~~~~~~~~~~~~~~
@@ -474,7 +474,7 @@ and sensor preset explicitly:
        --enable_cameras \
        --benchmark_formatter schema,summary \
        --output_path ./benchmark_results/rendered \
-       physics=isaacsim_physx renderer=isaacsim_rtx presets=rgb
+       physics=ovphysx renderer=ovrtx presets=rgb
 
 Selecting ``summary`` enables the available Kit physics, rendering,
 application, and GPU frame-time recorders. Some recorders may be unavailable in
@@ -490,7 +490,7 @@ Keep the command fixed and substitute one physics selector:
 
 .. code-block:: text
 
-   physics=isaacsim_physx
+   physics=ovphysx
    physics=newton_mjwarp
    physics=ovphysx
 

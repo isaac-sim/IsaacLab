@@ -10,7 +10,6 @@ material cfgs (in :mod:`isaaclab.sim.spawners.materials`).
 These tests do not require Isaac Sim — only Python import semantics.
 """
 
-import importlib
 import warnings
 
 import pytest
@@ -94,8 +93,6 @@ def test_schemas_shim_resolves_to_physx_class(name):
     """``isaaclab.sim.schemas.<name>`` resolves to the same class object as the one in
     ``isaaclab_ov.sim.schemas.schemas_cfg``."""
     assert getattr(schemas, name) is getattr(physx_cfg, name)
-    legacy_cfg = importlib.import_module("isaaclab_isaacsim.sim.schemas.schemas_cfg")
-    assert getattr(legacy_cfg, name) is getattr(physx_cfg, name)
 
 
 @pytest.mark.parametrize("name", FORWARDED_NAMES)
@@ -116,8 +113,6 @@ def test_materials_shim_resolves_to_physx_class(name):
     """``isaaclab.sim.spawners.materials.<name>`` resolves to the same class object as the
     one in ``isaaclab_ov.sim.spawners.materials.physics_materials_cfg``."""
     assert getattr(materials, name) is getattr(physx_mat_cfg, name)
-    legacy_cfg = importlib.import_module("isaaclab_isaacsim.sim.spawners.materials.physics_materials_cfg")
-    assert getattr(legacy_cfg, name) is getattr(physx_mat_cfg, name)
 
 
 @pytest.mark.parametrize("name", FORWARDED_MATERIAL_NAMES)

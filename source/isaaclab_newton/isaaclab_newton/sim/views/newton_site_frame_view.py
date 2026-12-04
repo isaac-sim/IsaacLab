@@ -22,11 +22,9 @@ from isaaclab import cloner
 from isaaclab.physics import PhysicsEvent
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sim.views.base_frame_view import BaseFrameView
-from isaaclab.sim.views.fabric_xform_selection import FabricXformSelection
 from isaaclab.sim.views.xform_space_writer import FrameViewLocalSpaceWriter, FrameViewWorldSpaceWriter
 from isaaclab.utils.string import resolve_matching_names
 from isaaclab.utils.warp import ProxyArray
-from isaaclab.utils.warp import fabric as fabric_utils
 
 logger = logging.getLogger(__name__)
 
@@ -126,25 +124,6 @@ def _write_site_local_from_local_poses(
     l_pos = local_pos[i]
     l_q = local_quat[i]
     site_local[si] = wp.transform(l_pos, wp.quatf(l_q[0], l_q[1], l_q[2], l_q[3]))
-
-
-@wp.kernel(enable_backward=False)
-def _gather_mirrored_site_poses(
-    site_positions: wp.array(dtype=wp.vec3f),
-    site_orientations: wp.array(dtype=wp.vec4f),
-    site_indices: wp.array(dtype=wp.int32),
-    out_positions: wp.array(dtype=wp.float32, ndim=2),
-    out_orientations: wp.array(dtype=wp.float32, ndim=2),
-):
-    """Gather the mirrored sites' world poses into the flat layout the Fabric kernels expect."""
-    i = wp.tid()
-    site = site_indices[i]
-    position = site_positions[site]
-    orientation = site_orientations[site]
-    for axis in range(3):
-        out_positions[i, axis] = position[axis]
-    for component in range(4):
-        out_orientations[i, component] = orientation[component]
 
 
 @wp.kernel
@@ -249,9 +228,6 @@ class NewtonSiteFrameView(BaseFrameView):
         stage = sim_utils.get_current_stage() if stage is None else stage
         self._site_specs = self._resolve_site_specs(stage, validate_xform_ops)
         self._site_prim_paths: list[str] | None = None
-        # Fabric mirror state, built on the first write (see :meth:`_mirror_to_fabric`).
-        self._fabric_sel: FabricXformSelection | None = None
-        self._mirror_disabled = False
         # Set only on the pre-model path below; released again by :meth:`close`.
         self._physics_ready_handle = None
         self._site_body: wp.array | None = None
@@ -506,92 +482,12 @@ class NewtonSiteFrameView(BaseFrameView):
         self._local_quat_ta = ProxyArray(self._local_quat_buf)
         self._scale_ta = ProxyArray(self._site_xform_scale)
 
-    def _mirror_to_fabric(self) -> None:
-        """Stamp the current site world poses onto the Fabric transforms the renderer reads.
-
-        The local matrix is written too, else Newton's body sync forward-propagates ``parent * local``
-        over the world matrix for frames under a body.
-        """
-        if self._fabric_sel is None and not self._initialize_fabric_mirror():
-            return
-
-        # Bodies sync at render cadence, so after a ``render=False`` step the local derivation below
-        # would read a stale parent. No-op when clean.
-        sim = sim_utils.SimulationContext.instance()
-        from isaaclab_isaacsim.renderers.fabric import FabricBackendCfg  # noqa: PLC0415 - requires Kit
-
-        fabric = sim.get_or_create_backend(FabricBackendCfg(stage=sim.stage, device=sim.device))
-        fabric.update_transforms(sim.get_scene_data_provider())
-
-        count = self._fabric_sel.count
-        pos_ta, quat_ta = self._get_world_poses_impl(None)
-
-        def launch(kernel, inputs, outputs=()):
-            wp.launch(kernel, dim=count, inputs=inputs, outputs=outputs, device=self._device)
-
-        world_ifa, local_ifa = self._fabric_sel.child_ifas()
-        parent_ifa = self._fabric_sel.parent_world_ifa()
-        view_indices = self._fabric_sel.view_indices
-        mirrored = [self._mirror_positions, self._mirror_orientations]
-        launch(_gather_mirrored_site_poses, [pos_ta.warp, quat_ta.warp, self._mirror_site_indices], mirrored)
-        # ``False`` x3: no broadcasting, every site has its own pose. The empty scale array keeps each
-        # matrix's accumulated-parent scale, as the body sync does for USD scale.
-        compose = [world_ifa, *mirrored, self._mirror_empty_scales, False, False, False, view_indices]
-        launch(fabric_utils.compose_indexed_fabric_transforms, compose)
-        launch(fabric_utils.update_indexed_local_matrix_from_world, [world_ifa, parent_ifa, local_ifa, view_indices])
-
-    def _initialize_fabric_mirror(self) -> bool:
-        """Build the Fabric selection backing :meth:`_mirror_to_fabric` (a ``False`` result is sticky).
-
-        Seeding from USD is off: Newton never writes poses back, so it would reset the prim to its spawn
-        pose. Coverage can be partial -- Newton clones physics without USD, so a site can outlive its prim.
-        """
-        if self._mirror_disabled or self._site_prim_paths is None or self._count == 0:
-            self._mirror_disabled = True
-            return False
-        try:
-            selection = FabricXformSelection(
-                self._site_prim_paths,
-                self._device,
-                owner=type(self).__name__,
-                skip_missing_prims=True,
-            )
-        except ImportError:
-            # No Fabric runtime (kitless run): the site state is still correct, nothing consumes it.
-            self._mirror_disabled = True
-            logger.info("Fabric runtime unavailable; Newton site poses will not be mirrored to prims.")
-            return False
-
-        count = selection.count
-        if count == 0:
-            self._mirror_disabled = True
-            return False
-        if count != len(self._site_prim_paths):
-            logger.info(
-                f"FrameView '{self._prim_path}' mirrors {count} of {len(self._site_prim_paths)} sites to Fabric;"
-                " the rest have no prim on the stage (physics-only clones) and nothing to render."
-            )
-
-        # Refreshing the read-write selection is what notifies the renderer; the read-only one would
-        # land in Fabric but keep showing the old pose.
-        selection.read_write = True
-        self._fabric_sel = selection
-        self._mirror_site_indices = wp.array(selection.kept_indices, dtype=wp.int32, device=self._device)
-        self._mirror_positions = wp.empty((count, 3), dtype=wp.float32, device=self._device)
-        self._mirror_orientations = wp.empty((count, 4), dtype=wp.float32, device=self._device)
-        self._mirror_empty_scales = wp.zeros((0, 0), dtype=wp.float32, device=self._device)
-        return True
-
     def close(self) -> None:
         """Release the Fabric attributes and the model-ready callback authored by this view."""
         handle = self._physics_ready_handle
         self._physics_ready_handle = None  # cleared first so a repeat close() cannot deregister twice
         if handle is not None:
             handle.deregister()
-        if self._fabric_sel is not None:
-            self._fabric_sel.close()
-            self._fabric_sel = None
-        self._mirror_disabled = True
 
     def __del__(self, _sys=sys):
         """Best-effort cleanup when the view is collected without :meth:`close`.
@@ -842,34 +738,12 @@ class NewtonSiteFrameView(BaseFrameView):
 # ----------------------------------------------------------------------
 
 
-class _NewtonWriterMixin:
-    """Mirrors the scope's pose writes onto Fabric on exit.
-
-    A full-view sync, so it runs only when a pose changed -- and on the exception path too, since the
-    Newton write is already committed. A mirror failing mid-unwind is logged, never masking the original.
-    """
-
-    def _enter_impl(self) -> None:
-        self._wrote_poses = False
-
-    def _exit_impl(self, exc_type, exc_val, exc_tb) -> None:
-        if not self._wrote_poses:
-            return
-        try:
-            self._view._mirror_to_fabric()  # type: ignore[attr-defined]
-        except Exception as mirror_exc:  # noqa: BLE001 -- see the docstring
-            if exc_type is None:
-                raise
-            logger.error("Fabric mirror failed while a writer scope unwound: %s", mirror_exc)
-
-
-class _NewtonWorldSpaceWriter(_NewtonWriterMixin, FrameViewWorldSpaceWriter):
+class _NewtonWorldSpaceWriter(FrameViewWorldSpaceWriter):
     """Newton world-space writer: pass-through to backend ``_apply_*`` hooks."""
 
     def set_poses(self, positions=None, orientations=None, indices=None) -> None:
         if positions is None and orientations is None:
             return
-        self._wrote_poses = True
         self._view._apply_world_pose_write(positions, orientations, indices)  # type: ignore[attr-defined]
 
     def set_scales(self, scales, indices=None) -> None:
@@ -882,13 +756,12 @@ class _NewtonWorldSpaceWriter(_NewtonWriterMixin, FrameViewWorldSpaceWriter):
         return self._view._get_world_scales_impl(indices)  # type: ignore[attr-defined]
 
 
-class _NewtonLocalSpaceWriter(_NewtonWriterMixin, FrameViewLocalSpaceWriter):
+class _NewtonLocalSpaceWriter(FrameViewLocalSpaceWriter):
     """Newton local-space writer: pass-through to backend ``_apply_*`` hooks."""
 
     def set_poses(self, positions=None, orientations=None, indices=None) -> None:
         if positions is None and orientations is None:
             return
-        self._wrote_poses = True
         self._view._apply_local_pose_write(positions, orientations, indices)  # type: ignore[attr-defined]
 
     def set_scales(self, scales, indices=None) -> None:

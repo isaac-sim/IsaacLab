@@ -9,14 +9,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
-from isaaclab.physics import PhysxAutoCfg
-from isaaclab.physics.physics_manager_cfg import _resolve_physx_auto_cfg
 from isaaclab.utils import configclass, string_to_callable
-from isaaclab.utils.version import has_kit
 
 from isaaclab_tasks.utils import PresetCfg, resolve_presets
 
@@ -42,21 +38,14 @@ def prepare_humanoid_teleop_environment(cfg: ManagerBasedRLEnvCfg) -> None:
             was already prepared for a different physics backend.
     """
     resolve_presets(cfg)
-    if isinstance(cfg.sim.physics, PhysxAutoCfg):
-        # A direct construction resolves this only inside SimulationContext, after preparation.
-        cfg.sim.physics = _resolve_physx_auto_cfg(cfg.sim.physics, use_isaac_sim=has_kit())
     physics = cfg.sim.physics
     if isinstance(physics, OvPhysxCfg):
         backend = "ovphysx"
     elif isinstance(physics, NewtonCfg) and isinstance(physics.solver_cfg, MJWarpSolverCfg):
         backend = "newton_mjwarp"
-    elif physics is None or isinstance(physics, PhysxCfg):
-        # SimulationContext defaults a missing selection to Kit PhysX.
-        check_backend_preparation(cfg, None)
-        return
     else:
         raise ValueError(
-            f"Humanoid teleoperation supports Kit PhysX, OvPhysX and Newton with MJWarp; got {type(physics).__name__}."
+            f"Humanoid teleoperation supports OvPhysX and Newton with MJWarp; got {type(physics).__name__}."
         )
     string_to_callable(cfg.backend_preparation[backend])(cfg)
 
@@ -65,10 +54,9 @@ def prepare_humanoid_teleop_environment(cfg: ManagerBasedRLEnvCfg) -> None:
 class TeleopPhysicsCfg(PresetCfg):
     """Default to OvPhysX and expose the other supported backends."""
 
-    isaacsim_physx = PhysxCfg()
     ovphysx = OvPhysxCfg()
     newton_mjwarp = NewtonCfg(solver_cfg=MJWarpSolverCfg())
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+    physx = ovphysx
     default = ovphysx
 
 

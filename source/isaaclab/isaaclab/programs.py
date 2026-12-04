@@ -76,7 +76,6 @@ def _run_script(path: Path) -> None:
 _RESET_CALLBACK_NAME = "isaaclab.programs"
 """Name of the simulation reset callback installed while a program runs."""
 
-_ISAACSIM = {"extras": ("isaacsim",), "required_modules": ("isaacsim",)}
 _OV = {"extras": ("ov",)}
 _TETRAHEDRALIZATION = {"extras": ("tetrahedralization",), "required_modules": ("pytetwild",)}
 _TELEOP = {"extras": ("teleop",), "required_modules": ("isaaclab_teleop", "websockets")}
@@ -96,7 +95,6 @@ DEMOS = (
         "sonic",
         "examples/demos/sonic.py",
         "Run SONIC walking over gravel and sand with Newton MPM or PhysX PBD.",
-        extras=("isaacsim",),
         required_modules=("huggingface_hub", "onnxruntime"),
         newton_gl_args=None,
     ),
@@ -105,13 +103,6 @@ DEMOS = (
         "examples/demos/nist.py",
         "Assemble ten randomized NIST parts with a pretrained policy.",
         extras=("ovrtx",),
-    ),
-    ProgramSpec(
-        "pick-and-place",
-        "examples/demos/pick_and_place.py",
-        "Interactively pick and place a cube.",
-        **_ISAACSIM,
-        newton_gl_args=None,
     ),
     ProgramSpec(
         "newton-block-and-tackle",
@@ -203,7 +194,7 @@ EXAMPLES = (
         "mpm-g1-coupling",
         "examples/mpm/g1_coupling.py",
         "Compare one-way and two-way G1 coupling across particle materials.",
-        extras=("isaacsim", "rsl-rl"),
+        extras=("rsl-rl",),
         required_modules=("rsl_rl",),
     ),
     ProgramSpec(
@@ -238,7 +229,6 @@ EXAMPLES = (
         "multi-mesh-ray-caster-camera",
         "examples/sensors/multi_mesh_raycaster_camera.py",
         "Render depth and normals with a multi-mesh ray caster.",
-        **_ISAACSIM,
     ),
     ProgramSpec(
         "newton-raycast",
@@ -261,7 +251,6 @@ EXAMPLES = (
         "arl-robot-1",
         "examples/arl_robot_1.py",
         "Fly ARL Robot 1 with its position controller.",
-        **_ISAACSIM,
     ),
     ProgramSpec(
         "haply-teleoperation",
@@ -274,14 +263,7 @@ EXAMPLES = (
         "ppisp-camera",
         "examples/sensors/ppisp_camera.py",
         "Compare PPISP camera renderers.",
-        **_ISAACSIM,
         newton_gl_args=None,
-    ),
-    ProgramSpec(
-        "tactile-sensor",
-        "examples/sensors/tacsl_sensor.py",
-        "Inspect camera and force-field tactile data.",
-        **_ISAACSIM,
     ),
     ProgramSpec(
         "foveated-camera",

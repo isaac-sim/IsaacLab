@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import (
     MJWarpSolverCfg,
     NewtonCfg,
@@ -34,7 +33,6 @@ from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg, FrameTransformerCfg
 from isaaclab.sensors.frame_transformer.frame_transformer_cfg import OffsetCfg
@@ -121,7 +119,6 @@ class DeformableCfg(PresetCfg):
             ),
         ),
     )
-    isaacsim_physx = physx
     ovphysx: DeformableObjectCfg = replace(physx, cloning_contexts=None)
 
     default = newton_mjwarp_vbd_proxy
@@ -174,10 +171,9 @@ class PhysicsCfg(PresetCfg):
         num_substeps=2,
     )
 
-    isaacsim_physx: PhysxCfg = PhysxCfg()
     ovphysx: OvPhysxCfg = OvPhysxCfg(disable_compiled_stage_cache=True)
 
-    physx: PhysxAutoCfg = PhysxAutoCfg(isaacsim_physx=isaacsim_physx)
+    physx: OvPhysxCfg = ovphysx
 
     default = newton_mjwarp_vbd_proxy
 
@@ -192,7 +188,7 @@ class FrankaSoftBaseSceneCfg(InteractiveSceneCfg):
     """Scene for the Franka deformable environment, also the base of the cloth and cable scenes."""
 
     robot: ArticulationCfg = replace(FRANKA_PANDA_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-    robot.spawn.variants["Physics"] = preset(default="mujoco", isaacsim_physx="physx", physx="physx", ovphysx="physx")
+    robot.spawn.variants["Physics"] = preset(default="mujoco", physx="physx", ovphysx="physx")
 
     # end-effector frame for reward shaping
     ee_frame: FrameTransformerCfg = FrameTransformerCfg(
@@ -594,7 +590,6 @@ class FrankaSoftSceneCfg(PresetCfg):
 
     # The PhysX deformable asset uses USD replication; other scene assets keep their backend route.
     physx: FrankaSoftBaseSceneCfg = FrankaSoftBaseSceneCfg(num_envs=2048, env_spacing=2.0)
-    isaacsim_physx = physx
     ovphysx = physx
 
     default = newton_mjwarp_vbd_proxy
@@ -606,7 +601,6 @@ class FrankaSoftCameraSceneCfg(PresetCfg):
 
     newton_mjwarp_vbd_proxy: FrankaSoftBaseCameraSceneCfg = FrankaSoftBaseCameraSceneCfg(num_envs=128, env_spacing=2.0)
     physx: FrankaSoftBaseCameraSceneCfg = FrankaSoftBaseCameraSceneCfg(num_envs=128, env_spacing=2.0)
-    isaacsim_physx = physx
     ovphysx = physx
     default = newton_mjwarp_vbd_proxy
 

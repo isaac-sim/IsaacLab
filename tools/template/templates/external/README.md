@@ -45,7 +45,7 @@ pass each required extra to `uv run`:
 uv run --extra ovphysx isaaclab random_agent --task <TASK_NAME> physics=ovphysx
 
 # Isaac Sim with PhysX and RTX rendering
-uv run --extra isaacsim isaaclab random_agent --task <TASK_NAME> physics=isaacsim_physx
+uv run --extra ovphysx isaaclab random_agent --task <TASK_NAME> physics=ovphysx
 
 # Isaac Sim with the Rerun visualizer
 uv run --extra isaacsim --extra rerun isaaclab random_agent --task <TASK_NAME> --viz rerun
@@ -154,10 +154,10 @@ For an Isaac Sim binaries installation that is not available in the project envi
 
 ```bash
 # Linux
-uv run isaaclab --editor --isaac_path <isaac-sim-path>
+uv run isaaclab --editor
 
 # Windows
-uv run isaaclab --editor --isaac_path <isaac-sim-path>
+uv run isaaclab --editor
 ```
 
 {% if include_ui_extension %}

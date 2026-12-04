@@ -462,7 +462,7 @@ class MeshFileCfg(RigidObjectSpawnerCfg):
 
     func: Callable | str = "{DIR}.from_files:spawn_from_mesh"
 
-    mesh: str | TriangleMeshCfg | TrimeshObjectCfg = MISSING
+    mesh: TriangleMeshCfg | TrimeshObjectCfg = MISSING
     """Mesh source to spawn: a mesh file path, :class:`TriangleMeshCfg`, or :class:`TrimeshObjectCfg`."""
 
     scale: tuple[float, float, float] | None = None

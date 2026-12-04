@@ -260,7 +260,7 @@ is derived automatically from the robot name in the URDF):
 
 The examples pass ``--viz newton`` to open the converted asset in the standalone Newton
 visualizer. Use ``--viz viser`` for a browser-based preview, or omit ``--viz`` to exit as soon
-as conversion completes. The deprecated ``--viz kit`` preview requires the full Isaac Sim runtime.
+as conversion completes. The deprecated ``--viz newton_rtx`` preview requires the full Isaac Sim runtime.
 
 Inspect the converted geometry and articulation in the viewer, then validate dynamics in the
 intended simulation backend. Check self-collisions, masses, inertias, and actuator gains if
@@ -501,13 +501,13 @@ the steps to clone the repository and run the converter:
          # go to top of the Isaac Lab repository
          cd IsaacLab
          # run the converter
-         uv run --extra isaacsim isaaclab -p scripts/tools/convert_mesh.py \
+         uv run --extra ovphysx --extra ovrtx isaaclab -p scripts/tools/convert_mesh.py \
            ../IsaacGymEnvs/assets/trifinger/objects/meshes/cube_multicolor.obj \
            source/isaaclab_assets/data/Props/CubeMultiColor/cube_multicolor.usd \
            --make-instanceable \
            --collision-approximation convexDecomposition \
            --mass 1.0 \
-           --viz kit
+           --viz newton_rtx
 
    .. tab-item:: :icon:`fa-brands fa-windows` Windows
       :sync: windows
@@ -520,18 +520,18 @@ the steps to clone the repository and run the converter:
          :: go to top of the Isaac Lab repository
          cd IsaacLab
          :: run the converter
-         uv run --extra isaacsim isaaclab -p scripts\tools\convert_mesh.py ^
+         uv run --extra ovphysx --extra ovrtx isaaclab -p scripts\tools\convert_mesh.py ^
            ..\IsaacGymEnvs\assets\trifinger\objects\meshes\cube_multicolor.obj ^
            source\isaaclab_assets\data\Props\CubeMultiColor\cube_multicolor.usd ^
            --make-instanceable ^
            --collision-approximation convexDecomposition ^
            --mass 1.0 ^
-           --viz kit
+           --viz newton_rtx
 
 The mesh converter requires Isaac Sim. The command writes the converted USD and its
 instanceable mesh payload under ``source/isaaclab_assets/data/Props/CubeMultiColor/`` and opens
 the Isaac Sim viewport. Select the asset and press ``F`` to frame it in the viewport.
-Omit ``--viz kit`` to convert without opening a preview.
+Omit ``--viz newton_rtx`` to convert without opening a preview.
 
 * If you do not set the ``--mass`` flag, then no rigid body properties will be added to the asset.
   It will be imported as a static asset.

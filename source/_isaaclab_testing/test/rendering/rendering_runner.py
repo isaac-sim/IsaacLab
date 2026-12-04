@@ -22,7 +22,6 @@ from isaaclab_ov.renderers import (
     RtxMinimalShadingMode,
     RtxRenderMode,
 )
-from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
 from newton import StateFlags
 from rendering_cases import RenderCase
 from rendering_runtime import build_rendering_scene
@@ -58,14 +57,13 @@ def run_rendering_case(
     case: RenderCase,
     request: Any,
     *,
-    golden_namespace: str | None = "kit",
+    golden_namespace: str | None = None,
     artifact_namespace: str | None = None,
 ) -> None:
     """Capture the declared scene state and all compatible camera outputs."""
     configure_seed(42, torch_deterministic=True)
     scene = make_rendering_scene_spec(case.scene, case.physics)
     scene.cfg.camera.renderer_cfg = {
-        "isaac_rtx": IsaacRtxRendererCfg(),
         "newton_warp": NewtonWarpRendererCfg(),
         "ovrtx": OVRTXRendererCfg(async_rendering=case.variant == "async"),
     }[case.renderer]
@@ -171,13 +169,6 @@ def run_rendering_case(
         if case.scene == "kuka_materials":
             before = runtime.camera.data.output["rgb"].torch.clone()
             materials = tuple(runtime.scene.visual_materials.values())
-            if case.renderer == "isaac_rtx":
-                usd_inputs = tuple(
-                    runtime.sim.stage.GetAttributeAtPath(f"{path}.inputs:{material._input_names['color']}")
-                    for material in materials
-                    for path in material._shader_paths
-                )
-                authored_colors = tuple(attribute.Get() for attribute in usd_inputs)
             generator = torch.Generator(device="cpu").manual_seed(42)
             colors = (torch.rand((len(materials), runtime.scene.num_envs, 3), generator=generator) * 0.9 + 0.05).to(
                 runtime.sim.device
@@ -185,8 +176,6 @@ def run_rendering_case(
             VisualMaterial.write_channels(materials, {"color": colors})
             runtime.stabilize_camera()
             assert (before != runtime.camera.data.output["rgb"].torch).any(), "Material writes did not reach pixels"
-            if case.renderer == "isaac_rtx":
-                assert tuple(attribute.Get() for attribute in usd_inputs) == authored_colors
         outputs, info = runtime.camera_outputs()
         # Preserve first-frame references; only wait when an RTX output has not been populated yet.
         for _ in range(10):

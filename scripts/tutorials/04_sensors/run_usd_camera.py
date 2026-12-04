@@ -16,8 +16,8 @@ OVRTX supplies semantic and instance segmentation; it does not expose Isaac Sim'
     uv run --extra ov python scripts/tutorials/04_sensors/run_usd_camera.py --viz newton_rtx
 
     # Deprecated Isaac Sim path, including instance_id_segmentation_fast outputs
-    uv run --extra isaacsim python scripts/tutorials/04_sensors/run_usd_camera.py \
-        --physics isaacsim_physx --viz newton_gl --save
+    uv run --extra ovphysx python scripts/tutorials/04_sensors/run_usd_camera.py \
+        --physics ovphysx --viz newton_gl --save
 
     # Usage with no visualizer
     uv run --extra ov python scripts/tutorials/04_sensors/run_usd_camera.py
@@ -59,7 +59,7 @@ parser.add_argument(
     ),
 )
 # append simulation launcher cli args
-parser.add_argument("--physics", default="ovphysx", choices=["ovphysx", "isaacsim_physx"], help="Physics backend.")
+parser.add_argument("--physics", default="ovphysx", choices=["ovphysx"], help="Physics backend.")
 add_launcher_args(parser)
 parser.set_defaults(visualizer=["newton_rtx"])
 # parse the arguments
@@ -74,7 +74,6 @@ import random
 
 import numpy as np
 import torch
-from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
 
 import isaaclab.sim as sim_utils
@@ -97,7 +96,7 @@ def define_sensor() -> "Camera":
     # This means the camera sensor will be attached to these prims.
     sim_utils.create_prim("/World/Origin_00", "Xform")
     sim_utils.create_prim("/World/Origin_01", "Xform")
-    renderer_type = IsaacRtxRendererCfg if args_cli.physics == "isaacsim_physx" else OVRTXRendererCfg
+    renderer_type = OVRTXRendererCfg
     camera_cfg = CameraCfg(
         prim_path="/World/Origin_[^/]+/CameraSensor",
         update_period=0,
@@ -109,7 +108,6 @@ def define_sensor() -> "Camera":
             "normals",
             "semantic_segmentation",
             "instance_segmentation",
-            *(["instance_id_segmentation_fast"] if args_cli.physics == "isaacsim_physx" else []),
         ],
         renderer_cfg=renderer_type(
             colorize_semantic_segmentation=True,

@@ -44,8 +44,8 @@ RUN_MANIFEST_VERSION = 1
 CHECKPOINT_SELECTORS = frozenset({"latest", "best"})
 
 _MISSING = object()
-_PHYSICS_BACKEND_NAMES = {"PhysxCfg": "isaacsim_physx", "OvPhysxCfg": "ovphysx"}
-_RENDERER_BACKEND_NAMES = {"isaac_rtx": "isaacsim_rtx", "newton_warp": "newton_renderer"}
+_PHYSICS_BACKEND_NAMES = {"OvPhysxCfg": "ovphysx"}
+_RENDERER_BACKEND_NAMES = {"newton_warp": "newton_renderer"}
 
 
 """
@@ -281,9 +281,6 @@ def add_common_play_args(parser: argparse.ArgumentParser, *, agent_default: str 
         agent_help: Help text for the ``--agent`` argument.
     """
     add_video_args(parser, action="play")
-    parser.add_argument(
-        "--disable_fabric", action="store_true", default=False, help="Disable fabric and use USD I/O operations."
-    )
     parser.add_argument("--num_envs", type=int, default=None, help="Number of environments to simulate.")
     parser.add_argument("--task", type=str, default=None, help="Name of the task.")
     add_frontend_args(parser)
@@ -355,8 +352,6 @@ def apply_env_overrides(args_cli: argparse.Namespace, env_cfg: Any) -> None:
     """
     if args_cli.num_envs is not None:
         env_cfg.scene.num_envs = args_cli.num_envs
-    if getattr(args_cli, "disable_fabric", False):
-        env_cfg.sim.use_fabric = False
     if getattr(args_cli, "export_io_descriptors", False):
         if isinstance(env_cfg, ManagerBasedRLEnvCfg):
             env_cfg.export_io_descriptors = True
@@ -496,8 +491,7 @@ def _renderer_name(env_cfg: Any) -> str | None:
 
     Only configs whose class declares ``renderer_cfg`` are read. Probing every attribute with
     :func:`getattr` instead would resolve lazily evaluated config values, notably the
-    ``ResolvableString`` class handles, which imports Kit modules before
-    :class:`~isaaclab_isaacsim.app.KitLauncher` starts and breaks the Isaac Sim runtime.
+    ``ResolvableString`` class handles, which would unnecessarily import backend modules.
     """
     for container in (env_cfg, getattr(env_cfg, "scene", None)):
         for value in vars(container).values() if container is not None else ():

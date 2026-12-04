@@ -15,8 +15,6 @@ import pytest
 import torch
 import warp as wp
 
-pytest.importorskip("isaaclab_isaacsim")
-
 import isaaclab.sim as sim_utils
 from isaaclab.assets import RigidObjectCfg
 from isaaclab.renderers import BaseRenderer

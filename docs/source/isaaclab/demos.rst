@@ -45,7 +45,7 @@ No source checkout is required.
      <div class="demo-card-grid" data-demo-list>
        <button type="button" class="demo-card is-selected" aria-pressed="true"
                data-demo-name="Zoo" data-demo-id="zoo"
-               data-demo-physics="isaacsim_physx,newton_mjwarp"
+               data-demo-physics="ovphysx,newton_mjwarp"
                data-demo-visualizers="kit,newton,rerun,viser"
                data-demo-visualizers-isaacsim-physx="kit,newton,rerun,viser"
                data-demo-visualizers-newton-mjwarp="kit,newton,rerun,viser"
@@ -64,7 +64,7 @@ No source checkout is required.
        </button>
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="H1 Locomotion" data-demo-id="h1-locomotion"
-               data-demo-physics="newton_mjwarp,isaacsim_physx"
+               data-demo-physics="newton_mjwarp,ovphysx"
                data-demo-visualizers="kit,newton,rerun,viser"
                data-demo-visualizers-isaacsim-physx="newton,kit,rerun,viser"
                data-demo-visualizers-newton-mjwarp="newton_rtx,newton,kit,rerun,viser"
@@ -75,7 +75,7 @@ No source checkout is required.
        </button>
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="SONIC" data-demo-id="sonic"
-               data-demo-physics="newton_mjwarp,isaacsim_physx"
+               data-demo-physics="newton_mjwarp,ovphysx"
                data-demo-visualizers="newton,kit,rerun,viser"
                data-demo-visualizers-isaacsim-physx="newton,kit,rerun,viser"
                data-demo-visualizers-newton-mjwarp="newton_rtx,newton,kit,rerun,viser"
@@ -95,7 +95,7 @@ No source checkout is required.
        </button>
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="Pick and Place" data-demo-id="pick-and-place"
-               data-demo-physics="isaacsim_physx" data-demo-visualizers="newton"
+               data-demo-physics="ovphysx" data-demo-visualizers="newton"
                data-demo-description="Interactively pick up a cube with a parallel robot and place it on a target.">
          <img src="../../_static/demos/pick_and_place.jpg" alt="Interactive pick and place demo" loading="lazy">
          <span>Pick and Place</span>
@@ -191,11 +191,11 @@ View the static MicroDuck Warehouse through selectable renderers and saved camer
 .. code-block:: bash
 
    uv run --extra ovrtx isaaclab demo microduck-warehouse
-   uv run --extra isaacsim isaaclab demo microduck-warehouse renderer=isaacsim_rtx presets=path_traced
+   uv run --extra ovphysx --extra ovrtx isaaclab demo microduck-warehouse renderer=ovrtx presets=path_traced
    uv run isaaclab demo microduck-warehouse renderer=newton_warp presets=aisle,depth
 
 Use ``presets=aisle`` for the alternate camera and output presets such as ``depth`` or ``normals``.
-For full MDL minimal shading, select ``renderer=isaacsim_rtx presets=minimal``.
+For full MDL minimal shading, select ``renderer=ovrtx presets=minimal``.
 
 
 .. _demo-sonic:
@@ -227,8 +227,8 @@ Run either backend:
    uv run --extra ov --extra video isaaclab demo sonic \
      --physics newton_mjwarp --output logs/sonic_newton
 
-   uv run --extra isaacsim --extra video isaaclab demo sonic \
-     --physics isaacsim_physx --video --output logs/sonic_physx
+   uv run --extra ovphysx --extra ovrtx --extra video isaaclab demo sonic \
+     --physics ovphysx --video --output logs/sonic_physx
 
 Without ``--viz``, Newton records its viewport offscreen and opens no simulation window;
 PhysX opens the Newton visualizer and records only with ``--video``. Both commands above save
@@ -273,11 +273,11 @@ Focused examples
          uvx --torch-backend cu130 isaaclab example tablecloth --device cuda:0
 
       Newton is the default visualizer. For the Isaac Sim RTX viewport,
-      install the ``isaacsim`` extra and select ``--visualizer kit``.
+      install the ``isaacsim`` extra and select ``--visualizer newton_rtx``.
 
       .. code-block:: bash
 
-         uvx --torch-backend cu130 --from 'isaaclab[isaacsim]' isaaclab example tablecloth --device cuda:0 --visualizer kit
+         uvx --torch-backend cu130 --from 'isaaclab[ovphysx,ovrtx]' isaaclab example tablecloth --device cuda:0 --visualizer newton_rtx
 
       Kit videos: `five-speed overview
       <https://github.com/user-attachments/assets/6a22e791-ed3c-4488-9853-6e8afdbcbcc2>`__
@@ -303,7 +303,7 @@ Focused examples
          uvx isaaclab example sharpa-rj45
 
       From a checkout, use ``uv run isaaclab example sharpa-rj45``.
-      The Newton visualizer displays one GB300 rack; ``--viz kit`` and a Newton window that starts in RTX
+      The Newton visualizer displays one GB300 rack; ``--viz newton_rtx`` and a Newton window that starts in RTX
       (``initial_renderer="rtx"``) load the full render-only data center without adding physics geometry.
       Requires the external Rizon/SHARPA robot asset bundle; see the
       :download:`asset and recording setup <../../../source/isaaclab_tasks/isaaclab_tasks/contrib/gb300_sharpa_insertion/README.md>`.

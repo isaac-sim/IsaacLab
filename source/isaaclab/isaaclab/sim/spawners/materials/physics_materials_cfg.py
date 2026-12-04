@@ -162,8 +162,6 @@ class RigidBodyMaterialFragment(SchemaFragment):
     (:func:`~isaaclab.sim.spawners.materials.spawn_physics_material_from_fragments`).
     """
 
-    pass
-
 
 @configclass
 class UsdPhysicsRigidBodyMaterialCfg(RigidBodyMaterialFragment):
@@ -203,8 +201,6 @@ class DeformableMaterialFragment(SchemaFragment):
     Deformable material fragments never imply the ``UsdPhysics.MaterialAPI`` anchor; each
     fragment applies its own schema when it owns one.
     """
-
-    pass
 
 
 @configclass

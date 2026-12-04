@@ -32,7 +32,6 @@ from isaaclab_newton.sim.spawners.materials import (
 )
 from isaaclab_newton.sim.spawners.mpm import MPMGridCfg, MPMParticleMaterialCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_ov.sim.schemas import PhysxCollisionCfg, PhysxDeformableBodyPropertiesCfg
 from isaaclab_ov.sim.spawners.materials import PhysxSurfaceDeformableBodyMaterialCfg
 from rendering_runtime import RenderingScene
@@ -1194,7 +1193,7 @@ def make_rendering_scene_spec(scene: str, physics: str) -> RenderingSceneSpec:
                 static_friction=10.0,
                 dynamic_friction=10.0,
             )
-            physics_cfg = PhysxCfg(gpu_found_lost_pairs_capacity=2**22)
+            physics_cfg = OvPhysxCfg(gpu_found_lost_pairs_capacity=2**22)
         cfg.fill_light.spawn.texture_file = retrieve_file_path(cfg.fill_light.spawn.texture_file)
         return RenderingSceneSpec(
             cfg=cfg,

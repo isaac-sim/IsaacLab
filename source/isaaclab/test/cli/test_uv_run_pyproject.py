@@ -115,7 +115,6 @@ def test_all_extra_aggregates_curated_ov_rl_and_visualizer_extras(source_checkou
         "rlinf",
         "torchrl",
         "skrl-jax",
-        "isaacsim",
         "importers",
         "mimic",
         "teleop",
@@ -160,7 +159,6 @@ def test_version_single_source_matches_literal_pins(source_checkout_root: Path):
     overrides = pyproject["tool"]["uv"]["override-dependencies"]
 
     # Isaac Sim requirement mirrors the table; the extra is the only place the wheel is pinned.
-    assert f"isaacsim[all,extscache]=={versions['isaacsim']}" in optional["isaacsim"]
 
     # OV extras mirror the table. Table values may be an exact version ("1.2.3",
     # mirrored as ``pkg==1.2.3``) or a range spec (">=1.2.3", mirrored as ``pkg>=1.2.3``).
@@ -256,26 +254,6 @@ def test_rl_games_aiohttp_requirement_uses_security_floor(source_checkout_root: 
     assert Version("3.14.3") in aiohttp.specifier
 
 
-def test_uv_run_isaacsim_is_an_opt_in_extra(source_checkout_root: Path):
-    """Isaac Sim is never a base dependency, but it is a real workspace extra.
-
-    PhysX/Isaac Sim must stay out of ``[project.dependencies]`` so the bare ``uv run``
-    keeps working without Kit, while still being an ``optional-dependencies`` entry so
-    ``uv run --extra isaacsim`` resolves.
-    """
-    pyproject = _root_pyproject(source_checkout_root)
-    project = pyproject["project"]
-    base_dependency_names = {re.split(r"[\s<>=!~\[;]", dep, maxsplit=1)[0] for dep in project["dependencies"]}
-
-    # PhysX/Isaac Sim is opt-in, never installed by the bare ``uv run``.
-    assert "isaacsim" not in base_dependency_names
-    # ...but it is a workspace extra so ``uv run --extra isaacsim`` works.
-    assert "isaacsim" in project["optional-dependencies"]
-    assert any(dep.startswith("isaacsim[") for dep in project["optional-dependencies"]["isaacsim"])
-    # The legacy wheel-only table is gone (isaacsim now lives in the extras).
-    assert "wheel-extras" not in pyproject.get("tool", {}).get("isaaclab", {})
-
-
 def test_uv_run_teleop_extra_excludes_isaacsim(source_checkout_root: Path):
     """``teleop`` carries the teleop stack only; Isaac Sim stays its own extra.
 
@@ -287,7 +265,6 @@ def test_uv_run_teleop_extra_excludes_isaacsim(source_checkout_root: Path):
     teleop = optional_dependencies["teleop"]
 
     assert not any(dep.startswith("isaacsim") for dep in teleop)
-    assert any(dep.startswith("isaacsim[all,extscache]==") for dep in optional_dependencies["isaacsim"])
     # record_demos.py imports isaaclab_mimic at module level; robomimic stays in ``mimic``.
     assert "isaaclab-mimic" in teleop
     assert not any(dep.startswith("robomimic") for dep in teleop)
