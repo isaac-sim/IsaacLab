@@ -39,9 +39,8 @@ _TALL_CLEARANCE = TrailDecorationsCfg(overhang_clearance=10.0)
 TRAIL_TERRAINS_CFG = TerrainGeneratorCfg(
     size=(50.0, 40.0),
     border_height=0.0,
-    num_rows=2,
-    num_cols=4,
-    difficulty_range=(0.8, 1.0),
+    num_rows=5,
+    num_cols=12,
     sub_terrains={
         # roots and rocks
         "stones": TrailTerrainCfg(

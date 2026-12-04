@@ -109,6 +109,13 @@ def test_decorations_keep_clear_of_the_trail(decorations):
     assert np.all(lateral > min_clearance - 1e-3)
 
 
+def test_terrain_too_short_for_a_trail_is_rejected():
+    """A terrain no longer than its platforms and borders raises instead of building a trail without features."""
+    cfg = TrailTerrainCfg(size=(24.0, 40.0))
+    with pytest.raises(ValueError, match="platform_length"):
+        cfg.function(0.5, cfg)
+
+
 @pytest.mark.parametrize("winding", [1, -1])
 def test_sweep_closes_the_profile(winding):
     """Sweeping a polygon of either winding along a straight path yields an outward-facing closed prism."""

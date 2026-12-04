@@ -114,10 +114,10 @@ categories ``evergreen``, ``summer``, ``winter``, ``roots``, and ``rocks``.
 Example Task
 ------------
 
-``IsaacContrib-Velocity-Trail-AnymalC`` tracks velocity commands with ANYmal-C on
-``isaaclab_contrib.terrains.config.TRAIL_TERRAINS_CFG``. It demonstrates the terrain integration rather than a
-trail-riding task:
+``IsaacContrib-Velocity-Trail-AnymalD-MDP2`` is an :ref:`MDP2 <mdp2>` task in which ANYmal D
+tracks velocity commands along ``isaaclab_contrib.terrains.config.TRAIL_TERRAINS_CFG``, from the start towards the goal
+platform. The policy is blind, and the terrain has no level curriculum. Like all MDP2 tasks, it runs on Newton:
 
 .. code-block:: bash
 
-   uv run python scripts/environments/zero_agent.py --task IsaacContrib-Velocity-Trail-AnymalC --num_envs 4
+   uv run isaaclab train --rl_library rsl_rl --task IsaacContrib-Velocity-Trail-AnymalD-MDP2 physics=newton_mjwarp
