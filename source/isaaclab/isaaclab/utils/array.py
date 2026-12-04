@@ -62,6 +62,7 @@ def index_fill_(
 
     Raises:
         ValueError: If a Boolean mask is not one-dimensional or does not match the selected dimension.
+        TypeError: If nonempty indices have a floating-point or complex dtype.
     """
     if indices is None:
         data.fill_(value)
@@ -78,6 +79,9 @@ def index_fill_(
             shape[dim] = -1
             data.masked_fill_(indices.reshape(shape), value)
         else:
+            # An empty Python sequence is inferred as floating point by PyTorch.
+            if indices.numel() and (indices.dtype.is_floating_point or indices.dtype.is_complex):
+                raise TypeError(f"Expected integer indices or a boolean mask, received {indices.dtype}.")
             data.index_fill_(dim, indices.to(dtype=torch.long), value)
 
 
