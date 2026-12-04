@@ -30,7 +30,6 @@ class RenderBenchmarkEnv(DirectRLEnv):
 
     ``"physics_render"`` mode tracks the sinusoid through actuator targets. ``"render"`` mode
     writes joint poses after physics and requires lazy sensor updates so rendering sees those poses.
-    Isaac RTX direct posing also requires visualizers that do not pump the Kit app loop.
     """
 
     cfg: RenderBenchmarkFrankaCabinetEnvCfg

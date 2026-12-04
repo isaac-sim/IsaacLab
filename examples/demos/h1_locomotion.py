@@ -91,7 +91,7 @@ class H1RoughDemo:
         checkpoint = get_published_pretrained_checkpoint(RL_LIBRARY, TASK, *backend_names)
         if checkpoint is None:
             raise FileNotFoundError("No published checkpoint is available for the H1 locomotion demo.")
-        # The environment class imports USD, which must load after launch_simulation starts Kit for PhysX runs.
+        # Import the environment after standalone launch configuration is resolved.
         from isaaclab.envs import ManagerBasedRLEnv
 
         self.env = RslRlVecEnvWrapper(ManagerBasedRLEnv(cfg=env_cfg))

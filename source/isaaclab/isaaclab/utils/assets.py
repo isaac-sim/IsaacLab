@@ -210,13 +210,11 @@ def _resolve_asset_root() -> str:
 
     The ``ISAACSIM_ASSET_ROOT`` environment variable follows the public Isaac Sim
     asset-root precedence. When it is unset, the asset root from the asset region profile
-    named by ``ISAACSIM_ASSET_REGION_PROFILE`` is used. The kit file remains the fallback
-    for kitless use.
+    named by ``ISAACSIM_ASSET_REGION_PROFILE`` is used, falling back to the default US root.
 
     Returns:
         Value of ``ISAACSIM_ASSET_ROOT`` without its trailing separator, or the value
-        selected by ``ISAACSIM_ASSET_REGION_PROFILE``, or the value configured in
-        ``isaaclab.python.kit``.
+        selected by ``ISAACSIM_ASSET_REGION_PROFILE``, or the default US asset root.
     """
     # the value is used exactly as ``isaacsim.storage.native`` uses it, so both sides resolve
     # the same root; only the trailing separator is dropped, for ``/`` and for the documented

@@ -38,7 +38,6 @@ User-stated preferences override the routing and map directly:
 
 | Stated preference | Docs section |
 | --- | --- |
-| Isaac Sim contributor building from source | `docs/source/isaaclab/installation.rst` (`installation-method-source`) |
 | External extension author, Isaac Lab wheel only | `docs/source/isaaclab/installation.rst` (`installation-method-wheel`) |
 | Newton-only workflow, no Isaac Sim | `docs/source/isaaclab/installation.rst` (`installation-method-uv`) |
 | Explicit uv environment | `docs/source/isaaclab/installation.rst` (`installation-method-python-env`) |
@@ -79,9 +78,8 @@ bucket names, or CDN URLs into the skill.
 Read `docs/source/isaaclab/installation.rst` "System requirements" from the checkout for current minimums rather than relying on cached values. Common gates:
 
 - NVIDIA driver minimum (varies by platform; documented in the "System requirements" section of `installation.rst`).
-- Python 3.12 for the current Isaac Sim series.
-- GLIBC minimum for pip-based Isaac Sim install on Linux.
-- Ubuntu 22.04 or newer for the Isaac Sim source build (Linux only).
+- Python version required by the current checkout and selected backend.
+- GLIBC minimum for the selected standalone backend on Linux.
 - Windows long-path support for any Windows install path.
 - Docker Engine, Docker Compose, and NVIDIA Container Toolkit for the Docker path.
 
@@ -90,7 +88,6 @@ Read `docs/source/isaaclab/installation.rst` "System requirements" from the chec
 Run the docs-defined minimal verification command after every install, before larger tests. The command varies by route:
 
 - Automatic uv (`installation-method-uv`) uses the smallest workflow command documented in that section.
-- Isaac Sim source builds (`installation-method-source`) use the command documented for the selected source-build connection method. The recommended ``uv`` method runs through the live ``_isaac_sim`` release tree created by ``--isaacsim_source``.
 - Docker (`installation-method-container`) runs the documented verification inside the container.
 
 Do not copy a verification command from another route; read it from the selected section in the current checkout.

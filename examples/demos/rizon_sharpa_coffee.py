@@ -31,15 +31,15 @@ def main() -> None:
     video_stride = args.control_hz // args.video_fps
     cfg = _make_env_cfg(args, video_stride)
     if args.headless:
-        # Kit's launcher resolves its app window from HEADLESS and the visualizer selection.
+        # Launch resolves the viewer window from headless settings and the visualizer selection.
         os.environ["HEADLESS"] = "1"
     with launch_simulation(cfg, args), ExitStack() as stack:
         from isaaclab_tasks.contrib.rizon_sharpa_coffee.demo_env import CoffeeDemoEnv
         from isaaclab_tasks.contrib.rizon_sharpa_coffee.rendering import CoffeeRendering
         from isaaclab_tasks.contrib.rizon_sharpa_coffee.scripted import CoffeeScoopDemo
 
-        # Launch owns the final display and recording producers, including Kit
-        # added for livestreaming. Resolve render allocation before scene construction.
+        # Launch owns the final display and recording producers, including standalone viewers.
+        # Resolve render allocation before scene construction.
         cfg.sim.physics.load_visual_shapes = bool(cfg.sim.visualizer_cfgs)
         cfg.grains_per_particle = args.grains_per_particle if cfg.sim.visualizer_cfgs else 0
         if args.keep_open and not any(not visualizer.headless for visualizer in cfg.sim.visualizer_cfgs):

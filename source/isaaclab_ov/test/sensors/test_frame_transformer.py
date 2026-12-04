@@ -7,12 +7,10 @@
 
 """Real-backend tests for the OVPhysX FrameTransformer.
 
-Mirrors :mod:`isaaclab_isaacsim.test.sensors.test_frame_transformer` 1-to-1 for the
-test cases that already exist in PhysX. One additional case exercises the
-OVPhysX-specific multi-binding gather path that combines an articulation link
+Includes coverage for the OVPhysX-specific multi-binding gather path that combines an articulation link
 target and a standalone RigidObject target.
 
-Run via ``uv run python -m pytest`` (the standard Kit Python entrypoint).
+Run via ``uv run python -m pytest``.
 """
 
 from __future__ import annotations

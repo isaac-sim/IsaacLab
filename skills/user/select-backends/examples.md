@@ -40,7 +40,7 @@ Repeat the same small smoke test on every backend before comparing training curv
 
 - Use PhysX first when preserving Isaac Gym behavior.
 - Use Newton when the task specifically targets kit-less or Warp-native workflows.
-- Use OvPhysX when evaluating the experimental kit-less PhysX path and the task
+- Use OvPhysX when evaluating the standalone PhysX path and the task
   explicitly exposes an OvPhysX preset.
 - Use backend presets for solver, contact, material, sensor, and renderer differences.
 - Do not copy PhysX parameters directly into Newton configs without checking schema docs.

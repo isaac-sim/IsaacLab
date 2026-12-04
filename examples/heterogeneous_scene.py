@@ -118,7 +118,7 @@ def _load_task_scenes() -> tuple[list[str], list[InteractiveSceneCfg]]:
 
 def main() -> None:
     """Resolve the selected task scenes, compose, add light and floor, simulate."""
-    # Resolve and compose every task scene before Kit launches: config resolution is
+    # Resolve and compose every task scene before simulation starts: config resolution is
     # simulator-free, and the launch swaps module state that must not interleave with it.
     task_ids, task_scene_cfgs = _load_task_scenes()
     print(f"\n[INFO] Composing task scenes: {task_ids}")

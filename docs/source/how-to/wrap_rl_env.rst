@@ -100,7 +100,7 @@ sources and clip options.
         eye=(1.0, 1.0, 1.0), lookat=(0.0, 0.0, 0.0), backend=NewtonGLBackendCfg()
     )
     env_cfg.video_recorders = [
-        VideoRecorderCfg(source="viz:kit", output_dir="videos/train", video_length=200, video_interval=1500)
+        VideoRecorderCfg(source="viz:newton", output_dir="videos/train", video_length=200, video_interval=1500)
     ]
     # select the Newton visualizer, as ``--viz newton_rtx`` does; the config above only sets its camera pose
     with launch_simulation(env_cfg, {"visualizer": "kit"}):

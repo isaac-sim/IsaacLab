@@ -10,8 +10,8 @@ uv run --extra ovrtx isaaclab demo rizon-sharpa-coffee
 The default is a dry Newton scene with a 4 mm grid and one visual grain
 per physical particle. Add `--water` for a filled cup, physical coffee-to-liquid
 conversion, conservative colour diffusion and stirring. The Newton visualizer starts in RTX
-by default (`--visualizer newton_rtx`). It and Kit load the same full kitchen presentation;
-use `--water --visualizer kit` for Kit. Both support `--backdrop studio` for the
+by default (`--visualizer newton_rtx`) with the full kitchen presentation.
+Use `--backdrop studio` for the
 plain studio. Use `--visualizer newton_gl` for the lightweight OpenGL tabletop scene. `--visualizer none --headless`
 runs physics without presentation.
 Use `--help` for voxel, solver-rate and rendering options. Material properties,
@@ -131,7 +131,6 @@ Install the recording and renderer extras for the selected viewer:
 ```bash
 uv run --extra ovrtx --extra video isaaclab demo rizon-sharpa-coffee --water --video
 uv run --extra ovrtx --extra video isaaclab demo rizon-sharpa-coffee --water --video --visualizer newton
-uv run --extra isaacsim --extra video isaaclab demo rizon-sharpa-coffee --water --video --visualizer kit
 ```
 
 The selected visualizer supplies the camera and resolution, including headless

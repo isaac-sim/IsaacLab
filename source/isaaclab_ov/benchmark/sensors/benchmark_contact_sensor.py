@@ -5,8 +5,7 @@
 
 """Benchmark the OVPhysX contact sensor update path.
 
-Mirrors ``isaaclab_isaacsim/benchmark/sensors/benchmark_contact_sensor.py`` but
-runs kitless against the OVPhysX backend. Also times the blocking native
+Runs against the standalone OVPhysX backend. Also times the blocking native
 normal and friction force reads in isolation.
 
 Usage:

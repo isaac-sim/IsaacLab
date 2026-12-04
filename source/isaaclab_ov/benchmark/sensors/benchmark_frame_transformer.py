@@ -5,8 +5,7 @@
 
 """Benchmark the OVPhysX FrameTransformer update path.
 
-Mirrors ``isaaclab_isaacsim/benchmark/sensors/benchmark_frame_transformer.py`` but
-runs kitless against the OVPhysX backend. Also times the per-body blocking
+Runs against the standalone OVPhysX backend. Also times the per-body blocking
 ``RIGID_BODY_POSE`` reads in isolation.
 
 Usage:

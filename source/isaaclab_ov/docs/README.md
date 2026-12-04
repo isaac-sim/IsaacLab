@@ -11,7 +11,6 @@ from isaaclab_ov.sim.schemas import PhysxJointCfg, PhysxRigidBodyCfg
 from isaaclab_ov.sim.spawners.materials import PhysxMaterialCfg
 ```
 
-The existing `isaaclab_isaacsim.sim.schemas` and
-`isaaclab_isaacsim.sim.spawners.materials` imports remain compatibility exports.
-New code should use the standalone paths. The configuration classes, schema
+The Kit integration package and its compatibility exports have been removed.
+Update imports to the standalone paths above. The configuration classes, schema
 attributes, and joint velocity unit conversions retain their existing behavior.

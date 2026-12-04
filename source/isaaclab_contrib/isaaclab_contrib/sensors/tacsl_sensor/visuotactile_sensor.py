@@ -126,7 +126,7 @@ class VisuoTactileSensor(SensorBase):
         super().__init__(cfg)
 
     def __del__(self):
-        """Unsubscribes from callbacks and detach from the replicator registry."""
+        """Unsubscribe from simulation callbacks."""
         if self._camera_sensor is not None:
             self._camera_sensor.__del__()
         # unsubscribe from callbacks

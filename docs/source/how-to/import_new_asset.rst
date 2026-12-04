@@ -457,94 +457,23 @@ When enabled, it assigns a minimal placeholder stiffness (``1e-3``) to zero-gain
 drives before simulation startup so that every drive exists in the imported
 model.
 
-Legacy Kit Mesh Importer (deprecated)
---------------------------------------
+Mesh assets
+-----------
 
-.. deprecated:: 3.1
+The Kit mesh converter has been removed. Convert OBJ, FBX, STL, or glTF assets to USD with
+an external authoring or conversion tool, then load the resulting asset with
+:class:`~sim.spawners.from_files.UsdFileCfg`.
 
-   This converter still requires the Kit asset-converter extension and will be removed with
-   Isaac Lab's Kit path in 3.2. It is retained for existing mesh-conversion workflows; it is
-   not part of the standalone URDF/MJCF path above.
+.. code-block:: python
 
-Omniverse Kit includes the mesh converter tool that uses the ASSIMP library to import assets
-from various mesh formats (e.g. OBJ, FBX, STL, glTF, etc.). The asset converter tool is available
-as an extension to Omniverse Kit. Please check the `asset converter`_ documentation for more details.
-However, unlike Isaac Sim's URDF and MJCF importers, the asset converter tool does not support
-creating instanceable assets. This means that the asset will be loaded into memory multiple times
-if it is used multiple times in a scene.
+   import isaaclab.sim as sim_utils
 
-Thus, we include a utility tool called ``convert_mesh.py`` that uses the asset converter tool to
-import the asset and then converts it into an instanceable asset. Internally, this script creates
-an instance of :class:`~sim.converters.MeshConverterCfg` which is then passed to the
-:class:`~sim.converters.MeshConverter` class. Since the mesh file does not contain any physics
-information, the configuration class accepts different physics properties (such as mass, collision
-shape, etc.) as input. Please check the documentation for :class:`~sim.converters.MeshConverterCfg`
-for more details.
+   mesh_cfg = sim_utils.UsdFileCfg(usd_path="/absolute/path/to/converted_asset.usd")
 
-Example Usage
-~~~~~~~~~~~~~
-
-We use an OBJ file of a cube to demonstrate the usage of the mesh converter. The following shows
-the steps to clone the repository and run the converter:
-
-.. tab-set::
-   :sync-group: os
-
-   .. tab-item:: :icon:`fa-brands fa-linux` Linux
-      :sync: linux
-
-      .. code-block:: bash
-
-         # clone a repository with mesh files
-         git clone git@github.com:NVIDIA-Omniverse/IsaacGymEnvs.git
-
-         # go to top of the Isaac Lab repository
-         cd IsaacLab
-         # run the converter
-         uv run --extra ovphysx --extra ovrtx isaaclab -p scripts/tools/convert_mesh.py \
-           ../IsaacGymEnvs/assets/trifinger/objects/meshes/cube_multicolor.obj \
-           source/isaaclab_assets/data/Props/CubeMultiColor/cube_multicolor.usd \
-           --make-instanceable \
-           --collision-approximation convexDecomposition \
-           --mass 1.0 \
-           --viz newton_rtx
-
-   .. tab-item:: :icon:`fa-brands fa-windows` Windows
-      :sync: windows
-
-      .. code-block:: batch
-
-         :: clone a repository with mesh files
-         git clone git@github.com:NVIDIA-Omniverse/IsaacGymEnvs.git
-
-         :: go to top of the Isaac Lab repository
-         cd IsaacLab
-         :: run the converter
-         uv run --extra ovphysx --extra ovrtx isaaclab -p scripts\tools\convert_mesh.py ^
-           ..\IsaacGymEnvs\assets\trifinger\objects\meshes\cube_multicolor.obj ^
-           source\isaaclab_assets\data\Props\CubeMultiColor\cube_multicolor.usd ^
-           --make-instanceable ^
-           --collision-approximation convexDecomposition ^
-           --mass 1.0 ^
-           --viz newton_rtx
-
-The mesh converter requires Isaac Sim. The command writes the converted USD and its
-instanceable mesh payload under ``source/isaaclab_assets/data/Props/CubeMultiColor/`` and opens
-the Isaac Sim viewport. Select the asset and press ``F`` to frame it in the viewport.
-Omit ``--viz newton_rtx`` to convert without opening a preview.
-
-* If you do not set the ``--mass`` flag, then no rigid body properties will be added to the asset.
-  It will be imported as a static asset.
-* Set ``--collision-approximation none`` to omit collider properties. The default is
-  ``convexDecomposition``, so omitting this flag still creates collision geometry.
-
-
-.. figure:: ../_static/tutorials/tutorial_convert_mesh.jpg
-    :align: center
-    :figwidth: 100%
-    :alt: result of convert_mesh.py
-
-    Legacy Kit mesh-converter preview (deprecated).
+Mesh formats do not generally carry the physics configuration needed for simulation. Author
+the required collision geometry, rigid-body properties, mass, and materials in the USD asset
+or configure them through the spawner. Check instancing and material references in the converted
+asset before using it across many environments.
 
 
 .. _instanceable: https://openusd.org/dev/api/_usd__page__scenegraph_instancing.html
