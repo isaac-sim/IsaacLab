@@ -544,12 +544,6 @@ def find_global_fixed_joint_prim(
     if not prim.IsValid():
         raise ValueError(f"Prim at path '{prim_path}' is not valid.")
 
-    # an articulation rooted at its fixed world joint: the prim itself is that joint
-    if _is_world_fixed_joint(prim):
-        joint_prim = UsdPhysics.Joint(prim)
-        if not check_enabled_only or joint_prim.GetJointEnabledAttr().Get():
-            return joint_prim
-
     # note: some assets author fixed joints with the generic "Joint" schema, so every joint is checked
     # and a joint missing one of its two body targets is taken to attach the asset to the world.
     for child_prim in Usd.PrimRange(prim):
@@ -558,9 +552,11 @@ def find_global_fixed_joint_prim(
             continue
         if check_enabled_only and not joint_prim.GetJointEnabledAttr().Get():
             continue
-        if _is_world_fixed_joint(child_prim):
-            return joint_prim
-        if not joint_prim.GetBody0Rel().GetTargets() or not joint_prim.GetBody1Rel().GetTargets():
+        if (
+            not joint_prim.GetBody0Rel().GetTargets()
+            or not joint_prim.GetBody1Rel().GetTargets()
+            or _is_world_fixed_joint(child_prim)
+        ):
             return joint_prim
     return None
 

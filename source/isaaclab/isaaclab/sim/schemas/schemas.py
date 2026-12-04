@@ -587,26 +587,14 @@ def modify_articulation_root_properties(
                 newton_properties = []
                 if schema_definition is not None:
                     for property_name in schema_definition.GetPropertyNames():
-                        prop = articulation_prim.GetProperty(property_name)
+                        prop = articulation_prim.GetAttribute(property_name)
                         if prop and prop.IsAuthored():
                             newton_properties.append(prop)
                 for prop in newton_properties:
                     if not prop.FlattenTo(parent_prim):
                         raise RuntimeError(f"Failed to move '{prop.GetPath()}' to '{parent_prim.GetPath()}'.")
-                for prop in newton_properties:
-                    if not articulation_prim.RemoveProperty(prop.GetName()):
-                        # The property may be authored outside the edit target (e.g. in a referenced
-                        # asset layer, as for Mjcf/Urdf converter output), in which case the stage
-                        # cannot remove it. The copy flattened onto the parent above takes precedence
-                        # and removing the schema below still strips the former root's composed
-                        # Newton root behavior, so keep going instead of raising.
-                        logger.warning(
-                            "Could not remove '%s' from the former articulation root because its opinions are"
-                            " authored in a non-editable layer (e.g. a reference). The property was relocated"
-                            " to '%s' and the schema is removed, so the composed stage is unaffected.",
-                            prop.GetPath(),
-                            parent_prim.GetPath(),
-                        )
+                    # a block also hides opinions from referenced layers, which the edit target cannot remove
+                    prop.Block()
                 if not articulation_prim.RemoveAppliedSchema(newton_root_schema):
                     raise RuntimeError(f"Failed to remove '{newton_root_schema}' from '{articulation_prim.GetPath()}'.")
 

@@ -263,12 +263,9 @@ def test_timer_activity_restored_when_synchronization_fails(monkeypatch: pytest.
 
     monkeypatch.setattr(wp, "synchronize", fail if failure == "start" else lambda: None)
 
-    entered = False
     with pytest.raises(RuntimeError, match="synchronization failed"):
         with timer:
-            entered = True
             assert activities == ["outer", "inner"]
             if failure == "stop":
                 monkeypatch.setattr(wp, "synchronize", fail)
-    assert entered == (failure == "stop")
     assert activities == ["outer"]

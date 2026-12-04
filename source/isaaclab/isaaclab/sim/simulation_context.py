@@ -511,11 +511,10 @@ class SimulationContext:
             eye: Camera eye position [m] as a three-element sequence.
             target: Camera target position [m] as a three-element sequence.
         """
-        eye_tuple = tuple(eye)
-        target_tuple = tuple(target)
-        self._pending_camera_view = (eye_tuple, target_tuple)
+        eye, target = tuple(eye), tuple(target)
+        self._pending_camera_view = (eye, target)
         for viz in self._visualizers:
-            viz.set_camera_view(eye_tuple, target_tuple)
+            viz.set_camera_view(eye, target)
 
     def add_render_callback(self, name: str, fn: Callable[[Any], None], order: int = 0) -> None:
         """Register a callback to fire after every render step.
