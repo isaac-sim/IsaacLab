@@ -306,11 +306,16 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
             base, ext = os.path.splitext(input_path)
             output_path = f"{base}_xyzw{ext}"
 
-        def convert_root_pose(name, _link):
-            if name.rsplit("/", 1)[-1] == "root_pose":
-                dataset = src_file[name]
-                if isinstance(dataset, h5py.Dataset) and dataset.shape[-1] == 7:
-                    dst_file[name][...] = convert_pose_quat_wxyz_to_xyzw(dataset[...])
+        def copy_group(src, dst):
+            dst.attrs.update(src.attrs)
+            for name, item in src.items():
+                if isinstance(item, h5py.Group):
+                    copy_group(item, dst.create_group(name))
+                elif name == "root_pose" and item.shape[-1] == 7:
+                    pose = dst.create_dataset_like(name, item, data=convert_pose_quat_wxyz_to_xyzw(item[...]))
+                    pose.attrs.update(item.attrs)
+                else:
+                    src.copy(name, dst, name=name, expand_soft=True, expand_external=True)
 
         with h5py.File(input_path, "r") as src_file:
             # Check if already converted
@@ -318,11 +323,7 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
                 raise ValueError(f"Dataset is already in XYZW format (version {src_file.attrs['format_version']})")
 
             with h5py.File(output_path, "w") as dst_file:
-                # Native copies preserve dataset attributes, filters and layout; only poses need rewriting.
-                dst_file.attrs.update(src_file.attrs)
-                for name in src_file:
-                    src_file.copy(name, dst_file, name=name, expand_soft=True, expand_external=True)
-                dst_file.visititems_links(convert_root_pose)
+                copy_group(src_file, dst_file)
                 dst_file.attrs["format_version"] = DATASET_FORMAT_VERSION
 
         return output_path

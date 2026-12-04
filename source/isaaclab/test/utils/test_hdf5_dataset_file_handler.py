@@ -82,7 +82,8 @@ def test_child_process_does_not_keep_closed_file_locked(tmp_path):
             child.wait()
 
 
-def test_convert_dataset_to_xyzw_updates_format_version(tmp_path):
+@pytest.mark.parametrize("external_storage", [False, True])
+def test_convert_dataset_to_xyzw_updates_format_version(tmp_path, external_storage):
     """Converted datasets should load their XYZW quaternions without converting them again."""
     input_path = str(tmp_path / "legacy.hdf5")
     output_path = str(tmp_path / "converted.hdf5")
@@ -91,16 +92,24 @@ def test_convert_dataset_to_xyzw_updates_format_version(tmp_path):
         data = dataset.create_group("data")
         data.attrs["env_args"] = json.dumps({"env_name": "test_env_name"})
         episode = data.create_group("demo_0")
-        pose = episode.create_dataset(
-            "root_pose", data=[[1, 2, 3, 1.0, 0, 0, 0]], compression="gzip", compression_opts=9, shuffle=True
+        storage = (
+            {"external": [(str(tmp_path / "poses.raw"), 0, h5py.h5f.UNLIMITED)]}
+            if external_storage
+            else {"compression": "gzip", "compression_opts": 9, "shuffle": True}
         )
+        pose = episode.create_dataset("root_pose", data=[[1, 2, 3, 1.0, 0, 0, 0]], **storage)
         pose.attrs["frame"] = "world"
         episode["a_pose_alias"] = pose
 
     HDF5DatasetFileHandler.convert_dataset_to_xyzw(input_path, output_path)
+    with h5py.File(input_path) as dataset:
+        assert dataset.attrs["format_version"] == 0
+        assert dataset["data/demo_0/root_pose"][...].tolist() == [[1, 2, 3, 1, 0, 0, 0]]
     with h5py.File(output_path) as dataset:
         pose = dataset["data/demo_0/root_pose"]
-        assert pose.compression_opts == 9 and pose.shuffle and pose.attrs["frame"] == "world"
+        assert pose.external is None and pose.attrs["frame"] == "world"
+        if not external_storage:
+            assert pose.compression_opts == 9 and pose.shuffle
 
     dataset_file_handler = HDF5DatasetFileHandler()
     dataset_file_handler.open(output_path)
