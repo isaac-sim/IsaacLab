@@ -344,7 +344,7 @@ def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monke
         assert [delta for delta, _ in timed] == pytest.approx(expected_intervals)
         assert sum(delta for delta, _ in steps) == pytest.approx(sum(advances) * dt)
         expected = {lidar._render_data.render_product_path for lidar in lidars}
-        expected.update(camera._render_data.render_product_paths)
+        expected.update(camera._renderer._camera_render_data[camera._render_data].render_product_paths)
         assert all(products == expected for _, products in steps)
 
 
