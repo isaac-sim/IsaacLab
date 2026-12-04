@@ -151,21 +151,23 @@ class DigitalFilter(TensorProcessor):
         # initialize parent class
         super().__init__(cfg, data_dim, device)
 
-        # Inputs and previous outputs live in ring buffers of length L that share a head. Each head position gets its
-        # coefficient column, so one matmul evaluates X B - Y A without shifting the history.
+        # Inputs and previous outputs share ring slots (L, 2) whose head moves backward, so the sample of lag j sits at
+        # slot (head + j) mod L. Doubling the lag-ordered coefficients turns every head's coefficients into one
+        # contiguous slice, so one matmul evaluates X B - Y A without shifting the history.
+        dtype = torch.get_default_dtype()
         num_outputs = len(self._cfg.A)
         self._history_len = max(len(self._cfg.B), num_outputs)
         self._has_feedback = num_outputs > 0
-        width = self._history_len * (2 if self._has_feedback else 1)
-        # Use the floating-point history dtype even for integer-valued coefficients.
-        coeffs = torch.zeros(self._history_len, width, 1, dtype=torch.get_default_dtype())
-        for head in range(self._history_len):
-            for lag, b in enumerate(self._cfg.B):
-                coeffs[head, (head - lag) % self._history_len, 0] = b
-            for lag, a in enumerate(self._cfg.A, start=1):
-                coeffs[head, self._history_len + (head - lag) % self._history_len, 0] = -a
-        self._coeffs = coeffs.to(self._device)
-        self._history = torch.zeros(self._data_dim + (width,), device=self._device)
+        b = torch.zeros(self._history_len, dtype=dtype)
+        b[: len(self._cfg.B)] = torch.tensor(self._cfg.B, dtype=dtype)
+        coeffs = [b]
+        if self._has_feedback:
+            # the output at the head slot is the one from L steps ago, read before it is overwritten
+            a = torch.zeros(self._history_len, dtype=dtype)
+            a[:num_outputs] = -torch.tensor(self._cfg.A, dtype=dtype)
+            coeffs.append(a.roll(1))
+        self._coeffs = torch.stack(coeffs, dim=-1).repeat(2, 1).to(self._device)
+        self._history = torch.zeros(self._data_dim + (self._history_len, len(coeffs)), device=self._device)
         self._head = 0
 
     def reset(self, env_ids: Sequence[int] | None = None, env_mask: wp.array | None = None) -> None:
@@ -191,13 +193,12 @@ class DigitalFilter(TensorProcessor):
             Filtered data. Shape is the same as data.
         """
         head = self._head
-        self._head = (head + 1) % self._history_len
-        # the head's input slot holds a lag no coefficient reads; its output slot is read before it is overwritten
-        self._history[..., head] = data
-        y_i = torch.matmul(self._history, self._coeffs[head]).squeeze_(-1)
-        # FIR filters (empty A) have no output history
+        self._head = (head - 1) % self._history_len
+        self._history[..., head, 0] = data
+        coeffs = self._coeffs[self._history_len - head : 2 * self._history_len - head]
+        y_i = torch.matmul(self._history.flatten(-2), coeffs.flatten())
         if self._has_feedback:
-            self._history[..., self._history_len + head] = y_i
+            self._history[..., head, 1] = y_i
         return y_i
 
 
