@@ -21,7 +21,6 @@ from isaaclab_newton.physics import (
 )
 from isaaclab_newton.physics.coupling import CouplerAdmmCfg, CouplerEntryCfg, CouplerProxyCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_physx.physics import PhysxCfg
 
 from isaaclab.benchmark.capture import (
     capture_hardware,
@@ -229,9 +228,8 @@ def test_synth_run_id():
 @pytest.mark.parametrize(
     "physics_cfg, expected_backend, expected_solvers, expected_coupling",
     [
-        (None, "physx", ["physx"], None),
+        (None, "newton_mjwarp", ["newton_mjwarp"], None),
         (NewtonCfg(), "newton_mjwarp", ["newton_mjwarp"], None),
-        (PhysxCfg(), "physx", ["physx"], None),
         (OvPhysxCfg(), "ovphysx", ["ovphysx"], None),
         (NewtonCfg(solver_cfg=FeatherstoneSolverCfg()), "newton_featherstone", ["newton_featherstone"], None),
         (NewtonCfg(solver_cfg=SteelSolverCfg()), "newton_steel", ["newton_steel"], None),
@@ -272,19 +270,19 @@ def test_run_config_uses_concrete_backend_configuration(
 ):
     env_cfg = SimpleNamespace(
         sim=SimpleNamespace(physics=physics_cfg),
-        camera=SimpleNamespace(renderer_cfg=SimpleNamespace(renderer_type="isaac_rtx")),
+        camera=SimpleNamespace(renderer_cfg=SimpleNamespace(renderer_type="ovrtx")),
     )
     cfg = run_config_from_env_cfg(env_cfg)
     assert cfg.physics_backend == expected_backend
     assert cfg.physics_solvers == expected_solvers
     assert cfg.physics_coupling == expected_coupling
-    assert cfg.rendering_backend == "isaacsim_rtx"
+    assert cfg.rendering_backend == "ovrtx"
     assert cfg.presets == []
 
     if physics_cfg is not None:
         # Runtime-class resolution and incidental configuration nodes do not define solver identity.
         physics_cfg.class_type = "unrelated.module:RenamedManager"
-        physics_cfg.inactive_alternative = PhysxCfg()
+        physics_cfg.inactive_alternative = OvPhysxCfg()
         assert run_config_from_env_cfg(env_cfg) == cfg
 
 

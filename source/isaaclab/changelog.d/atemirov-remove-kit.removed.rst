@@ -7,3 +7,6 @@
 * Removed the Kit-only ``BenchmarkLauncherConfig.enable_cameras`` and ``xr`` options and
   ``BaseIsaacLabBenchmark.frametime_recorders`` argument. Standalone cameras use task
   renderer configuration; benchmark timing continues through standalone measurement hooks.
+
+* Removed the Kit PhysX and Isaac RTX labels from benchmark run configurations. A configuration without
+  explicit physics now reports the default Newton MJWarp backend.
