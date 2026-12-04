@@ -1482,6 +1482,8 @@ jobs:
           test_newton_manager.py
         # Keep this warmer focused on rigid environments.
         test-k-expr: "not (Soft or Cloth or Cable)"
+        # Two slots, as in the PR jobs: the contributed-environment file's time limit assumes its two workers.
+        test-jobs: "2"
         warp-cache: ${{ env.PUBLISHES_WARP_CACHE == 'true' && 'save' || 'restore' }}
         container-name: isaac-lab-warp-cache-warm
         omni-github-test-type: warp-cache-warm
