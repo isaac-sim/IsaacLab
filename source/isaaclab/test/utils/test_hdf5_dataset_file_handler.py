@@ -3,6 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -70,8 +71,14 @@ def test_child_process_does_not_keep_closed_file_locked(tmp_path):
     try:
         for open_file in (dataset_file_handler.create, lambda path: dataset_file_handler.open(path, mode="r+")):
             open_file(dataset_file_path)
+            read_end, write_end = os.pipe()
             # close_fds=False passes on every inheritable descriptor, as native process launchers do
             children.append(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], close_fds=False))
+            # Popen returns before the child's exec has closed its close-on-exec descriptors, which can briefly hold
+            # the lock; that same step closes the child's copy of the pipe's write end, so end of file marks it done
+            os.close(write_end)
+            os.read(read_end, 1)
+            os.close(read_end)
             dataset_file_handler.close()
             # reopening for writing needs the exclusive lock the child would still hold
             with h5py.File(dataset_file_path, "r+"):
@@ -208,3 +215,48 @@ def test_write_and_load_episode(tmp_path, device):
     assert loaded_episode.get_next_action() is None
 
     dataset_file_handler.close()
+
+
+def _probe_without_pipe_wait(tmp_path):
+    """TEMP: the committed test without its pipe wait, as on main before the fix."""
+    dataset_file_path = str(tmp_path / "dataset.hdf5")
+    dataset_file_handler = HDF5DatasetFileHandler()
+    children = []
+    try:
+        for open_file in (dataset_file_handler.create, lambda path: dataset_file_handler.open(path, mode="r+")):
+            open_file(dataset_file_path)
+            children.append(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], close_fds=False))
+            dataset_file_handler.close()
+            with h5py.File(dataset_file_path, "r+"):
+                pass
+    finally:
+        for child in children:
+            child.kill()
+            child.wait()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file lock probe")
+def test_zz_fix_probe(tmp_path):
+    """TEMP (NVBug 7146725, do not merge): call the committed test and the same test without its pipe wait in
+    alternation for 60 s, and count calls whose reopen fails with BlockingIOError."""
+    import shutil
+    import time
+    import warnings
+
+    arms = {"committed-test": test_child_process_does_not_keep_closed_file_locked, "no-wait": _probe_without_pipe_wait}
+    names = list(arms)
+    stats = {name: {"calls": 0, "eagain": 0} for name in names}
+    deadline = time.monotonic() + float(os.environ.get("LOCK_PROBE_SECONDS", "60"))
+    i = 0
+    while time.monotonic() < deadline:
+        name = names[i % len(names)]
+        run_dir = tmp_path / str(i)
+        run_dir.mkdir()
+        i += 1
+        try:
+            arms[name](run_dir)
+        except BlockingIOError:
+            stats[name]["eagain"] += 1
+        stats[name]["calls"] += 1
+        shutil.rmtree(run_dir)
+    warnings.warn(f"FIXPROBE {json.dumps({'parent': os.getpid(), **stats})}")
