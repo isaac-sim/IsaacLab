@@ -632,8 +632,8 @@ class randomize_physics_scene_gravity(ManagerTermBase):
 
     The distribution parameters are tuples of two lists with three floats each,
     representing the lower and upper bounds for the x, y, and z gravity components [m/s^2].
-    ``"add"`` and ``"scale"`` apply to ``env.sim.cfg.gravity`` captured when the term is constructed,
-    so repeated calls do not accumulate. Curricula can change the distribution parameters at runtime.
+    ``"add"`` and ``"scale"`` apply to the current ``env.sim.cfg.gravity`` on every call, so repeated calls
+    do not accumulate. Curricula can change the distribution parameters at runtime.
 
     Args:
         cfg: The configuration of the event term.
@@ -2000,7 +2000,7 @@ def _get_backend_events(env: ManagerBasedEnv) -> ModuleType:
 
 
 class _GravityRandomization(ManagerTermBase):
-    """Cache distribution bounds and sample gravity from the configured gravity."""
+    """Cache distribution bounds and sample gravity from the simulation's configured gravity."""
 
     def __init__(self, cfg: EventTermCfg, env: ManagerBasedEnv, device: str) -> None:
         super().__init__(cfg, env)
@@ -2011,7 +2011,7 @@ class _GravityRandomization(ManagerTermBase):
         if cfg.params["operation"] not in ("add", "scale", "abs"):
             raise NotImplementedError(f"Unknown gravity operation: {cfg.params['operation']!r}.")
         self._last_gravity_params = None
-        self._configured_gravity = torch.tensor(env.sim.cfg.gravity, device=device, dtype=torch.float32)
+        self._last_configured_gravity = None
 
     def _sample_gravity(
         self,
@@ -2030,6 +2030,11 @@ class _GravityRandomization(ManagerTermBase):
         if key != self._last_gravity_params:
             self._last_gravity_params = key
             self._bounds = torch.tensor(params, device=self._sampling_device, dtype=torch.float32)
+        # Runtime edits to the simulation config move the baseline.
+        configured = tuple(self._env.sim.cfg.gravity)
+        if configured != self._last_configured_gravity:
+            self._last_configured_gravity = configured
+            self._configured_gravity = torch.tensor(configured, device=self._sampling_device, dtype=torch.float32)
         gravity[rows] = self._configured_gravity
         _randomize_prop_by_op(
             gravity, (self._bounds[0], self._bounds[1]), rows, slice(None), operation, self._distribution

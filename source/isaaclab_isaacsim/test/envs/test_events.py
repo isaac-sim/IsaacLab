@@ -193,6 +193,15 @@ def test_gravity_distribution(env: ManagerBasedEnv) -> None:
     expected[..., 2] = -3.0
     torch.testing.assert_close(cube.data.body_acc_w.torch, expected, atol=1e-4, rtol=0.0)
 
+    # Runtime edits to the configured gravity move the add/scale baseline.
+    configured = env.sim.cfg.gravity
+    env.sim.cfg.gravity = (0.0, 0.0, -5.0)
+    try:
+        gravity(env, None, ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)), operation="add")
+    finally:
+        env.sim.cfg.gravity = configured
+    assert list(env.sim.physics_sim_view.get_gravity()) == pytest.approx([0.0, 0.0, -5.0])
+
 
 def test_collider_offsets(env: ManagerBasedEnv) -> None:
     """Offset changes preserve other environments and unspecified properties."""
