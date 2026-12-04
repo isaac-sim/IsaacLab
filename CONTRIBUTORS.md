@@ -184,7 +184,6 @@ Guidelines for modifications:
 * Nuralem Abizov
 * Ori Gadot
 * Oyindamola Omotuyi
-* Zihan Xu
 * Özhan Özen
 * Patrick Yin
 * Patrick-SCH03
@@ -260,6 +259,7 @@ Guidelines for modifications:
 * YuTeh Shen
 * Zehao Wang
 * Zeng Qingcheng
+* Zihan Xu
 * Zijian Li
 * Ziqi Fan
 * Zoe McCarthy
