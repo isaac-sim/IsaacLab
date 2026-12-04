@@ -36,3 +36,30 @@ prepared environments, so keep the suite out of the general test orchestrator.
 When retiring the workflow, remove `Installation Tests (x86)`,
 `Installation Tests (ARM)`, and `Installation Tests (Windows)` from any required
 status-check rules that reference them.
+
+## Kit-less CI on `main`
+
+Kit-based tests and CI jobs are disabled on `main` so pull requests and
+post-merge pipelines run without Omniverse Kit startup overhead:
+
+- `tools/conftest.py` (with `TEST_SKIP_KIT=true` in CI) and multi-GPU shard
+  discovery skip test files identified by `tools/test_settings.py:requires_kit_runtime`
+  (`isaaclab_isaacsim`, `AppLauncher` / `SimulationApp` / `KitLauncher`,
+  default-runtime `launch_test_simulation()`, `omni` / `carb` imports, and
+  Kit subprocess smoke tests).
+- Dedicated Kit jobs (`Build cuRobo Docker Image`, `standalone demos (headless, Kit)`,
+  `isaaclab_physx`, `test-curobo`, `record-video`, and
+  `Multi-GPU training smoke (Kit)`) are gated off (`if: false`) so required
+  branch-protection status checks resolve as `skipped` without provisioning GPU
+  runners.
+- Windows CI syncs standalone `importers`, `ov`, and `newton-neural` without the
+  `isaacsim` extra and skips `isaacsim_*` Cartpole smoke pairings.
+- `Nightly Isaac Sim Image Update`, `Latest Released Isaac Sim Compatibility`,
+  and `Multi-GPU Training Tests` remain manual (`workflow_dispatch`) only, and
+  `Publish Docker Images` skips the Isaac Sim `base` image on the default branch.
+
+When deleting the disabled stub jobs from `.github/workflows/build.yaml` and
+`.github/workflows/test-multi-gpu-pytest.yaml`, first remove
+`Build cuRobo Docker Image`, `standalone demos (headless, Kit)`,
+`isaaclab_physx`, `test-curobo`, and `Multi-GPU training smoke (Kit)` from the
+`main/develop` required status-check ruleset.

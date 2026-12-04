@@ -133,7 +133,7 @@ inputs:
     description: >-
       Which OVRTX cache tree(s) this job needs: 'kit', 'kitless', or 'both'. A
       job that only exercises one render path should request just that tree.
-    default: 'both'
+    default: 'kitless'
     required: false
   standalone-script-scope:
     description: 'Enable standalone script smoke tests for this scripts/ subdirectory'

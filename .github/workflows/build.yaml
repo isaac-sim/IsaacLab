@@ -94,7 +94,7 @@ jobs:
     - id: detect
       uses: ./.github/actions/detect-changes
       with:
-        triggered-jobs-push: "Docker base + cuRobo build jobs + rendering-correctness + rendering-correctness-kitless + warp-cache-warm + ovrtx-cache-warm"
+        triggered-jobs-push: "Docker base build job + rendering-correctness + rendering-correctness-kitless + warp-cache-warm + ovrtx-cache-warm"
         triggered-jobs-pr: "Docker build jobs + all test-* matrix jobs"
         # config.yaml changes can change the Docker base image.
         patterns: |
@@ -298,14 +298,12 @@ jobs:
         cache-tag: cache-base
         verify-test-path: docker/test/test_image_invariants.py
 
+  # Disabled with Kit-based CI; kept so the required status check resolves as skipped.
   build-curobo:
     name: Build cuRobo Docker Image
     runs-on: [self-hosted, gpu]
     needs: [changes, config]
-    # Also runs on push so PRs find the cuRobo deps image already built.
-    if: >-
-      needs.changes.outputs.activated == 'true' &&
-      needs.changes.outputs.should_run == 'true'
+    if: false
     steps:
     - name: Checkout Code
       uses: actions/checkout@v6
@@ -488,14 +486,13 @@ jobs:
         container-name: isaac-lab-core-3-test
 
   # Separate jobs preserve required check names when skipped; a matrix leaves the names unexpanded.
+  # Disabled with Kit-based CI; kept so the required status check resolves as skipped.
   test-standalone-demos-kit:
     name: standalone demos (headless, Kit)
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
     needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
+    if: false
     steps:
     - uses: actions/checkout@v6
       with:
@@ -600,7 +597,7 @@ jobs:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        filter-pattern: "isaaclab_visualizers,test_visualizers_kit.py,test_visualizers_rtx.py"
+        filter-pattern: "isaaclab_visualizers,test_visualizers_rtx.py"
         warp-cache: restore
         ovrtx-shader-cache: restore
         test-jobs: "4"
@@ -702,13 +699,12 @@ jobs:
 
   test-isaaclab-isaacsim:
     # The main/develop ruleset requires this check name, so it keeps the old package name.
+    # Disabled with Kit-based CI; kept so the required status check resolves as skipped.
     name: isaaclab_physx
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
     needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
+    if: false
     steps:
     - uses: actions/checkout@v6
       with:
@@ -771,15 +767,14 @@ jobs:
           exit 1
         fi
 
+  # Disabled with Kit-based CI; kept so the required status check resolves as skipped.
   test-curobo:
     name: test-curobo
     runs-on: [self-hosted, gpu]
     timeout-minutes: 120
     continue-on-error: true
     needs: [build-curobo, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build-curobo.result == 'success'
+    if: false
     steps:
     - uses: actions/checkout@v6
       with:
@@ -832,27 +827,22 @@ jobs:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        include-files: >-
-          test_contrib_environments_kitless.py,
-          test_contrib_environments_kit.py,
-          test_contrib_environments_kit_cameras.py
+        include-files: test_contrib_environments_kitless.py
         warp-cache: restore
         ovrtx-shader-cache: restore
-        # Contributed camera tasks use both Kit RTX and standalone OVRTX.
-        ovrtx-shader-cache-trees: both
+        ovrtx-shader-cache-trees: kitless
         # Keep the shared GPU to one two-worker test file at a time.
         test-jobs: "2"
         container-name: isaac-lab-contrib-environments-test
 
+  # Disabled with Kit-based CI (`test_video_recording.py` exercises Kit capture).
   test-record-video:
     name: "record-video"
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
     continue-on-error: true
     needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
+    if: false
     steps:
     - uses: actions/checkout@v6
       with:
@@ -887,16 +877,9 @@ jobs:
         isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         filter-pattern: "isaaclab"
-        extra-uv-packages: "pytetwild[all]>=0.3.0,<0.4"
         include-files: >-
-          test_rendering_kit.py,
           test_rendering_architecture.py,
           test_golden_image.py
-        test-node-ids-file: ${{ github.event_name == 'push' && '.github/test-subsets/postmerge-rendering.toml' || '' }}
-        test-node-ids-key: ${{ github.event_name == 'push' && 'rendering-correctness' || '' }}
-        ovrtx-shader-cache: restore
-        ovrtx-shader-cache-trees: kit
-        warp-cache: restore
         container-name: isaac-lab-rendering-correctness-test
         omni-github-test-type: rendering-correctness
 
@@ -1477,15 +1460,12 @@ jobs:
         # Warm every supported rigid core environment on Newton. MJWarp
         # specializes kernels per model config, so a small representative task
         # set leaves most of the cache to be compiled again by each PR test
-        # shard. The multi-agent suite supplies Handover. Newton deterministic
-        # modes generate different kernels, which only the determinism suite
-        # compiles, and the contributed environments are not core tasks; uncached,
-        # both are the long poles of their PR jobs.
+        # shard. test_handover_env.py supplies Handover without launching Kit,
+        # and the contributed environments are not core tasks.
         # Only the Newton solver-matrix file compiles Kamino's collision detector (~140 s cold).
         include-files: >-
           test_environments_newton.py,
-          test_multi_agent_environments.py,
-          test_environment_determinism.py,
+          test_handover_env.py,
           test_contrib_environments_kitless.py,
           test_newton_manager.py
         # Keep this warmer focused on rigid environments.
@@ -1522,24 +1502,24 @@ jobs:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        # Warm both Kit and standalone RTX paths using the rendering subset below.
+        # Warm standalone OVRTX shader paths using the rendering subset below.
         filter-pattern: "isaaclab"
         extra-pip-packages: "${{ steps.ov_pins.outputs.ovrtx }} ${{ steps.ov_pins.outputs.ovphysx }}"
         extra-uv-packages: "pytetwild[all]>=0.3.0,<0.4"
         include-files: >-
-          test_rendering_kit.py,
           test_rendering_kitless_newton_ovrtx.py,
           test_rendering_kitless_ovphysx_ovrtx.py,
           test_contrib_environments_kitless.py
-        # Only the two RTX paths compile PSO blobs: isaacsim_rtx fills kit/ and
-        # ovrtx fills kitless/. newton_warp would exercise the Warp rasterizer,
-        # which populates neither tree. The nodes are pinned by exact ID rather
-        # than a -k expression, so a parametrize-ID rename fails collection here
-        # instead of quietly leaving the warmer with nothing to run. Include
+        # Only the standalone OVRTX path compiles PSO blobs into kitless/.
+        # newton_warp exercises the Warp rasterizer, which populates no shader
+        # cache tree. The nodes are pinned by exact ID rather than a -k
+        # expression, so a parametrize-ID rename fails collection here instead
+        # of quietly leaving the warmer with nothing to run. Include
         # task-specific shader variants from the contributed camera scenes
         # migrated to standalone OVRTX.
         test-node-ids-file: .github/test-subsets/postmerge-rendering.toml
         test-node-ids-key: ovrtx-cache-warm
         ovrtx-shader-cache: ${{ env.PUBLISHES_OVRTX_CACHE == 'true' && 'save' || 'restore' }}
+        ovrtx-shader-cache-trees: kitless
         container-name: isaac-lab-ovrtx-cache-warm
         omni-github-test-type: ovrtx-cache-warm

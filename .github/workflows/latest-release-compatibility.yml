@@ -9,10 +9,8 @@
 
 name: Latest Released Isaac Sim Compatibility
 
+# Automatic push trigger disabled with Kit-based CI on main; manual dispatch remains available.
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:

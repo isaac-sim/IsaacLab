@@ -44,7 +44,7 @@ inputs:
       Which cache tree(s) this job needs: 'kit', 'kitless', or 'both'. A job that
       only exercises one render path should request just that tree, so it does
       not pay the restore/save cost of the tree it never populates.
-    default: 'both'
+    default: 'kitless'
     required: false
 
 outputs:

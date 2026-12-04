@@ -75,7 +75,6 @@ jobs:
       run:
         shell: powershell
     env:
-      OMNI_KIT_ACCEPT_EULA: "yes"
       # Same policy as the Linux test jobs: pull requests only restore, so they never publish
       # anything built from unmerged code; pushes to protected branches also save.
       CACHE_MODE: ${{ github.event_name == 'push' && 'save' || 'restore' }}
@@ -105,11 +104,11 @@ jobs:
             $env:UV_CACHE_DIR = "$env:RUNNER_TEMP\uv-cache"
           }
           # The neural dynamics test needs the newton-neural extra and is skipped without it.
-          uv sync --frozen --extra test --extra isaacsim --extra ov --extra newton-neural
+          uv sync --frozen --extra test --extra importers --extra ov --extra newton-neural
           if ($LASTEXITCODE -ne 0) {
             # A job killed mid-sync can leave the kept environment broken, so rebuild it once.
             Remove-Item -Recurse -Force $env:UV_PROJECT_ENVIRONMENT -ErrorAction SilentlyContinue
-            uv sync --frozen --extra test --extra isaacsim --extra ov --extra newton-neural
+            uv sync --frozen --extra test --extra importers --extra ov --extra newton-neural
           }
 
       - name: Resolve cache keys
@@ -126,16 +125,6 @@ jobs:
           key: ${{ steps.cache-keys.outputs.warp-key }}
           restore-keys: ${{ steps.cache-keys.outputs.warp-restore-keys }}
 
-      - name: Restore Kit shader cache
-        id: restore-kit
-        uses: actions/cache/restore@v4
-        env:
-          PATH: ${{ steps.cache-keys.outputs.archive-path }}
-        with:
-          path: ${{ steps.cache-keys.outputs.kit-dir }}
-          key: ${{ steps.cache-keys.outputs.kit-key }}
-          restore-keys: ${{ steps.cache-keys.outputs.kit-restore-keys }}
-
       - name: Restore OVRTX shader cache
         id: restore-kitless
         uses: actions/cache/restore@v4
@@ -150,13 +139,13 @@ jobs:
         id: caches-restored
         env:
           WARP_HIT: ${{ steps.restore-warp.outputs.cache-matched-key }}
-          KIT_HIT: ${{ steps.restore-kit.outputs.cache-matched-key }}
           KITLESS_HIT: ${{ steps.restore-kitless.outputs.cache-matched-key }}
         run: uv run --frozen --no-sync python .github/scripts/windows_ci_caches.py restored
 
       - name: Run windows_ci marker tests
         env:
           CI_MARKER: windows_ci
+          TEST_SKIP_KIT: "true"
           TEST_RESULT_FILE: windows-ci-report.xml
         run: uv run --frozen --no-sync python -m pytest tools
 
@@ -166,10 +155,10 @@ jobs:
         run: uv run --frozen --no-sync python -m pytest -v source/isaaclab/test/cli/test_test_orchestrator_result_handling.py::test_windows_timeout_keeps_output_and_kills_the_process_tree --junitxml=tests/windows-ci-orchestrator-report.xml
 
       # The orchestrator skips install_ci/, so the Cartpole probes run here; --run-gpu adds camera
-      # training on every other physics and renderer pairing.
+      # training across the non-Kit physics and renderer pairings.
       - name: Run Cartpole smoke tests
         if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
-        run: uv run --frozen --no-sync python -m pytest -v source/isaaclab/test/install_ci/misc/cartpole_training_smoke.py --run-gpu --junitxml=tests/windows-ci-smoke-report.xml
+        run: uv run --frozen --no-sync python -m pytest -v source/isaaclab/test/install_ci/misc/cartpole_training_smoke.py --run-gpu -k "not isaacsim_" --junitxml=tests/windows-ci-smoke-report.xml
 
       # Not success(): compiled kernels and shaders stay valid when a test fails. Cancellation still
       # skips, so a cache the run was mid-write on is never published.
@@ -186,15 +175,6 @@ jobs:
         with:
           path: ${{ steps.cache-keys.outputs.warp-dir }}
           key: ${{ steps.cache-keys.outputs.warp-key }}
-
-      - name: Save Kit shader cache
-        if: ${{ !cancelled() && steps.caches-growth.outputs.kit-changed == 'true' }}
-        uses: actions/cache/save@v4
-        env:
-          PATH: ${{ steps.cache-keys.outputs.archive-path }}
-        with:
-          path: ${{ steps.cache-keys.outputs.kit-dir }}
-          key: ${{ steps.cache-keys.outputs.kit-key }}
 
       - name: Save OVRTX shader cache
         if: ${{ !cancelled() && steps.caches-growth.outputs.kitless-changed == 'true' }}

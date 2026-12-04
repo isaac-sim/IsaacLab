@@ -7,6 +7,7 @@
 This file contains the settings for the tests.
 """
 
+import ast
 import os
 
 ISAACLAB_PATH = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -178,3 +179,59 @@ TEST_RL_ENVS = [
     "Isaac-Velocity-Rough-G1",
 ]
 """A list of RL environments to test training on by run_train_envs.py"""
+
+_KIT_LAUNCHER_CALLS = frozenset(("AppLauncher", "SimulationApp", "KitLauncher"))
+"""Constructor calls that directly start an Isaac Sim / Omniverse Kit runtime."""
+
+_KIT_MODULES = ("omni", "carb")
+"""Top-level Omniverse Kit module roots that require an Isaac Sim installation."""
+
+_KIT_SUBPROCESS_TESTS = frozenset(("test_teleop_scripts_smoke.py",))
+"""Test files that spawn Kit-based entry-point scripts as subprocesses."""
+
+
+def _is_kit_module(module_name: str) -> bool:
+    """Return whether ``module_name`` belongs to an Omniverse Kit runtime namespace."""
+    return any(module_name == root or module_name.startswith(f"{root}.") for root in _KIT_MODULES)
+
+
+def requires_kit_runtime(path: str) -> bool:
+    """Return whether ``path`` requires an Isaac Sim / Omniverse Kit runtime to execute.
+
+    Used by CI test collection and multi-GPU shard discovery so Kit-based tests are skipped
+    without paying Kit startup time. A file with a syntax error returns ``False`` so it still
+    runs and fails on its own instead of being silently dropped during collection.
+    """
+    normalized = path.replace("\\", "/")
+    if "/isaaclab_isaacsim/" in f"/{normalized}":
+        return True
+    if os.path.basename(normalized) in _KIT_SUBPROCESS_TESTS:
+        return True
+
+    try:
+        with open(path, encoding="utf-8") as handle:
+            tree = ast.parse(handle.read(), filename=path)
+    except (OSError, SyntaxError):
+        return False
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            if any(_is_kit_module(alias.name) for alias in node.names):
+                return True
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if _is_kit_module(node.module):
+                return True
+        elif isinstance(node, ast.Call):
+            func = node.func
+            func_name = (
+                func.id if isinstance(func, ast.Name) else (func.attr if isinstance(func, ast.Attribute) else None)
+            )
+            if func_name in _KIT_LAUNCHER_CALLS:
+                return True
+            if func_name == "launch_test_simulation":
+                # Calling launch_test_simulation without an explicit cfg launches the default Kit runtime.
+                has_cfg = bool(node.args) or any(keyword.arg == "cfg" for keyword in node.keywords)
+                if not has_cfg:
+                    return True
+
+    return False

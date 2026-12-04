@@ -47,7 +47,8 @@ def test_ci_activation_and_runner_selection() -> None:
         "continue_on_error": activation.get("continue-on-error", False),
         "cases": cases,
         "runner": jobs["build"]["runs-on"].removeprefix("${{").removesuffix("}}"),
-        "curobo": jobs["build-curobo"]["if"],
+        "perf_route": jobs["performance-regression-route"]["if"],
+        "curobo": str(jobs["build-curobo"]["if"]).lower(),
         "ovstage": jobs["test-rendering-correctness-kitless-ovstage"]["if"],
         "stop": next(step for step in jobs["build"]["steps"] if step.get("name") == "Explain missing PR activation"),
         "cancel": workflow["concurrency"]["cancel-in-progress"].removeprefix("${{").removesuffix("}}"),
@@ -72,19 +73,24 @@ const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
     } catch (error) {
       if (!input.continue_on_error) throw new Error(name + ': ' + error.message);
     }
-    const needs = {build: {result: 'success'}, changes: {outputs: {activated: outputs.activated, should_run: 'true'}}};
-    const event = {event_name: eventName, event: context.payload};
+    const needs = {
+      build: {result: 'success'},
+      changes: {outputs: {activated: outputs.activated, should_run: 'true'}},
+      config: {outputs: {paired_base_commit: 'base', base_image_config_outcome: 'success'}},
+    };
+    const event = {event_name: eventName, run_attempt: '1', event: context.payload};
     const evaluate = code => new Function('needs', 'github', 'fromJSON', `return (${code})`)(needs, event, JSON.parse);
     assert.deepEqual(
       [
         evaluate(input.runner),
+        evaluate(input.perf_route),
         evaluate(input.curobo),
         evaluate(input.stop.if),
         evaluate(input.cancel),
         evaluate(input.ovstage),
       ],
       [activated ? ['self-hosted', 'gpu'] : ['ubuntu-latest'],
-       activated, !activated, expectedCancel, expectedOvstage],
+       eventName === 'pull_request' && activated, false, !activated, expectedCancel, expectedOvstage],
       name);
   }
 })();

@@ -54,6 +54,7 @@ jobs:
   build-and-push-images:
     name: Build and Push (${{ matrix.branch }} / ${{ matrix.image.key }})
     needs: resolve-branches
+    if: matrix.branch != github.event.repository.default_branch || matrix.image.key != 'base'
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
     strategy:

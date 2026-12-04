@@ -122,6 +122,7 @@ run_tests() {
     -e "PYTHONIOENCODING=utf-8"
     -e "GITHUB_ACTIONS=${GITHUB_ACTIONS:-}"
     -e "TEST_RESULT_FILE=$result_file"
+    -e "TEST_SKIP_KIT=${TEST_SKIP_KIT:-true}"
   )
 
   if [ "$curobo_only" = "true" ]; then

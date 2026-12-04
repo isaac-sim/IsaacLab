@@ -57,9 +57,9 @@ jobs:
           triggered-jobs-pr: multi-GPU sharded unit tests
           patterns: |
             ^source/isaaclab/isaaclab/test/utils/ :: Device-scope test helpers
-            ^source/isaaclab_isaacsim/isaaclab_isaacsim/app/kit_launcher\.py$ :: Device selection at launch
             ^source/isaaclab/isaaclab/app/sim_launcher\.py$ :: Device selection at launch
             ^source/.+/test/.+/test_.*\.py$ :: Device-parametrized test files
+            ^tools/(conftest|test_settings)\.py$ :: Test collection and Kit runtime filter
             ^\.github/workflows/test-multi-gpu-pytest\.yaml$ :: This workflow
             ^\.github/actions/(run-tests|run-package-tests|ecr-build-push-pull|multi-gpu|detect-changes)/ :: Shared actions
 
@@ -75,14 +75,14 @@ jobs:
           triggered-jobs-pr: multi-GPU training smoke
           patterns: |
             ^source/isaaclab/ :: Core library (app, sim, scene, renderers, sensors)
-            ^source/isaaclab_(newton|physx|ov)/ :: Physics and renderer backends
+            ^source/isaaclab_(newton|ov)/ :: Physics and renderer backends
             ^source/isaaclab_ppisp/ :: Render pipeline the Newton renderer imports
             ^source/isaaclab_rl/ :: RL library integration (rsl_rl entry point)
             ^source/isaaclab_visualizers/ :: Visualizer and renderer coupling
             ^source/isaaclab_tasks/isaaclab_tasks/(__init__\.py$|utils/|core/cartpole/(agents/|__init__\.py$|cartpole_direct_)) :: Direct Cartpole envs, their registration and agent configs, plus the preset resolution the presets= selector goes through
             ^source/isaaclab_assets/isaaclab_assets/robots/cartpole\.py$ :: CARTPOLE_CFG, the only asset these envs load
             ^scripts/reinforcement_learning/ :: Multi-GPU training entry point
-            ^docker/Dockerfile\.(base|kitless)$ :: CI image definitions
+            ^docker/Dockerfile\.kitless$ :: CI image definition
             ^(pyproject\.toml|uv\.lock)$ :: Dependency graph (image identity)
             ^\.github/workflows/test-multi-gpu-pytest\.yaml$ :: This workflow
             ^\.github/actions/(run-tests|run-package-tests|ecr-build-push-pull|multi-gpu|detect-changes)/ :: Shared actions
@@ -125,9 +125,7 @@ jobs:
   build:
     name: Build / cache image
     needs: [config, changes]
-    # One builder for the image both the unit shards and the Kit smoke run, so a dependency
-    # change builds it once instead of in both jobs racing to push the same tag.
-    if: needs.changes.outputs.unit == 'true' || needs.changes.outputs.smoke == 'true'
+    if: needs.changes.outputs.unit == 'true'
     # Must run on the SAME pool as the test jobs. The ECR cache repo is resolved
     # per runner pool (single-GPU `gpu` runners -> gitci-docker-cache; multi-GPU
     # runners -> multigpu-docker-cache), so an image built on `[self-hosted, gpu]`
@@ -215,9 +213,12 @@ jobs:
           # below for visibility. No workflow edit needed to add/remove a file.
           device_scope_pattern='test_devices\(\)|test_devices\([^)]*DeviceScope\.(ALL|CUDA|NON_DEFAULT_CUDA)|test_devices\("[^"]*X"\)'
           mapfile -t candidates < <(grep -rlE "$device_scope_pattern" source/ --include='test_*.py' | sort -u)
+          mapfile -t nonkit_candidates < <(
+            PYTHONPATH=tools python3 -c "import sys, test_settings; [print(p) for p in sys.argv[1:] if not test_settings.requires_kit_runtime(p)]" "${candidates[@]}"
+          )
           discovered=()
           skipped=()
-          for f in "${candidates[@]}"; do
+          for f in "${nonkit_candidates[@]}"; do
             if grep -q '^MULTI_GPU_SKIP_REASON' "$f"; then
               skipped+=("$f")
             else
@@ -288,11 +289,11 @@ jobs:
           RUNTIME_DIR: ${{ env.MGPU_RUNTIME_DIR }}
         run: python3 .github/actions/multi-gpu/aggregate_test_summary.py
 
+  # Disabled with Kit-based CI; kept so the required status check resolves as skipped.
   test-multi-gpu-smoke-kit:
     name: Multi-GPU training smoke (Kit)
     needs: [config, build, changes]
-    # Its own job so it runs beside the shards instead of after them.
-    if: needs.changes.outputs.smoke == 'true'
+    if: false
     runs-on: [self-hosted, linux, x64, multi-gpu]
     timeout-minutes: 60
     steps:

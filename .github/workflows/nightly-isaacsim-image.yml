@@ -16,10 +16,8 @@
 
 name: Nightly Isaac Sim Image Update
 
+# Automatic schedule disabled with Kit-based CI on main; manual dispatch remains available.
 on:
-  schedule:
-    # Run daily at 8 AM UTC, after the existing 4 AM and 5 AM workflows.
-    - cron: '0 8 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
