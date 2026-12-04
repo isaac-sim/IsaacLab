@@ -68,6 +68,7 @@ the alternative model dependencies below.
        "git+https://github.com/facebookresearch/pytorch3d.git@v0.7.9" --no-deps
 
    # Step 3: Install Isaac-GR00T (pinned version)
+   # First installation only: skip git clone if reusing an existing Isaac-GR00T checkout.
    git clone https://github.com/NVIDIA/Isaac-GR00T.git
    cd Isaac-GR00T
    git checkout 4af2b622892f7dcb5aae5a3fb70bcb02dc217b96
@@ -88,9 +89,11 @@ PhysX USD schemas. Installing Isaac Sim alone does not provide these standalone
 backends. Installing only the ``ovrtx`` extra leaves ``ovphysx`` missing.
 
 If you already completed installation without this extra, rerun the updated Step 1,
-then reapply Steps 2–4 for N1.5 (or the N1.7 alternative below). ``--inexact`` preserves
-packages outside the resolved dependency set, but synchronization can still replace
-the manually installed GR00T-compatible versions of shared dependencies.
+then reapply Steps 2–4 for N1.5 (or the N1.7 alternative below). In N1.5 Step 3,
+skip ``git clone`` if the ``Isaac-GR00T`` checkout already exists; enter that checkout
+and rerun the remaining commands. ``--inexact`` preserves packages outside the resolved
+dependency set, but synchronization can still replace the manually installed
+GR00T-compatible versions of shared dependencies.
 
 The packages installed above intentionally differ from the versions in the
 Isaac Lab lockfile. Use ``uv run --no-sync`` for the commands below so that
