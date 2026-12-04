@@ -931,8 +931,10 @@ def test_quat_slerp_batched_and_broadcasting(device) -> None:
     num_pairs = 32
     q1_np = scipy_tf.Rotation.random(num_pairs, random_state=rng).as_quat()
     q2_np = scipy_tf.Rotation.random(num_pairs, random_state=rng).as_quat()
-    # Force roughly half the pairs into opposite hemispheres to exercise shortest-arc negation.
-    q2_np[::2] = -q2_np[::2]
+    # Explicitly orient even pairs into the opposite hemisphere and odd pairs into the same hemisphere.
+    dots = (q1_np * q2_np).sum(axis=-1)
+    flip = (np.arange(num_pairs) % 2 == 0) == (dots > 0.0)
+    q2_np[flip] = -q2_np[flip]
     taus_np = rng.uniform(0.0, 1.0, size=num_pairs)
 
     expected = np.stack(
@@ -963,22 +965,57 @@ def test_quat_slerp_batched_and_broadcasting(device) -> None:
     assert out_grid.shape == (5, 4)
     np.testing.assert_array_almost_equal(out_grid.cpu().numpy(), expected_grid, decimal=DECIMAL_PRECISION)
 
-    # Multi-dimensional batch broadcasting: (2, 1, 4) with (1, 3, 4) and tau (3,).
+    # Multi-dimensional batch broadcasting: (2, 1, 4) with (1, 3, 4) and column weights (3,) or (3, 1).
     out_nd = math_utils.quat_slerp(q1[:2].unsqueeze(1), q2[:3].unsqueeze(0), taus_1d[:3])
-    assert out_nd.shape == (2, 3, 4)
-    torch.testing.assert_close(
-        torch.linalg.norm(out_nd, dim=-1), torch.ones((2, 3), device=device, dtype=torch.float64)
+    out_nd_singleton = math_utils.quat_slerp(q1[:2].unsqueeze(1), q2[:3].unsqueeze(0), taus_1d[:3].unsqueeze(-1))
+    expected_nd = np.stack(
+        [
+            [
+                scipy_tf.Slerp([0.0, 1.0], scipy_tf.Rotation.from_quat(np.stack([q1_np[i], q2_np[j]])))(
+                    taus_np[j]
+                ).as_quat()
+                for j in range(3)
+            ]
+            for i in range(2)
+        ]
     )
+    assert out_nd.shape == (2, 3, 4)
+    torch.testing.assert_close(out_nd, out_nd_singleton)
+    np.testing.assert_array_almost_equal(out_nd.cpu().numpy(), expected_nd, decimal=DECIMAL_PRECISION)
+
+    # Row-broadcast weights (2, 1) with quaternion batches (2, 3, 4).
+    q1_2x3 = q1[:6].reshape(2, 3, 4)
+    q2_2x3 = q2[:6].reshape(2, 3, 4)
+    out_row = math_utils.quat_slerp(q1_2x3, q2_2x3, taus_1d[:2].unsqueeze(-1))
+    expected_row = np.stack(
+        [
+            [
+                scipy_tf.Slerp([0.0, 1.0], scipy_tf.Rotation.from_quat(np.stack([q1_np[3 * i + j], q2_np[3 * i + j]])))(
+                    taus_np[i]
+                ).as_quat()
+                for j in range(3)
+            ]
+            for i in range(2)
+        ]
+    )
+    assert out_row.shape == (2, 3, 4)
+    np.testing.assert_array_almost_equal(out_row.cpu().numpy(), expected_row, decimal=DECIMAL_PRECISION)
 
 
 def test_quat_slerp_non_unit_edge_orientations_and_validation() -> None:
-    """Normalize non-unit inputs, handle colinear/antipodal pairs, and reject invalid shapes."""
+    """Normalize non-unit inputs, preserve scalar 1D endpoints, handle colinear pairs, and validate shapes."""
     q1_unit = torch.tensor([0.0, 0.0, 0.0, 1.0], dtype=torch.float32)
     q2_unit = torch.tensor([0.0, 0.0, math.sin(math.pi / 4.0), math.cos(math.pi / 4.0)], dtype=torch.float32)
     expected_mid = torch.tensor([0.0, 0.0, math.sin(math.pi / 8.0), math.cos(math.pi / 8.0)], dtype=torch.float32)
 
+    # Legacy scalar 1D endpoints return the original input tensors unchanged.
+    q1_scaled = q1_unit * 3.0
+    q2_scaled = q2_unit * 0.5
+    assert math_utils.quat_slerp(q1_scaled, q2_scaled, 0.0) is q1_scaled
+    assert math_utils.quat_slerp(q1_scaled, q2_scaled, 1.0) is q2_scaled
+
     # Asymmetric non-unit scales must produce the same unit midpoint as normalized inputs.
-    out_scaled = math_utils.quat_slerp(q1_unit * 3.0, q2_unit * 0.5, 0.5)
+    out_scaled = math_utils.quat_slerp(q1_scaled, q2_scaled, 0.5)
     torch.testing.assert_close(out_scaled, expected_mid, atol=1e-6, rtol=1e-6)
 
     # Identical, antipodal, and very small-angle pairs remain unit length along the shortest arc.
@@ -1168,7 +1205,6 @@ def test_interpolate_rotations():
         expected = slerp(interp_times).as_matrix()
 
         # Test 1:
-        # Interpolate_rotations using quat_slerp
         # interpolate_rotations returns one extra rotation matrix hence num_steps-1
         result_quat = math_utils.interpolate_rotations(rmat1, rmat2, num_steps - 1, axis_angle=False)
 

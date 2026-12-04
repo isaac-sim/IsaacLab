@@ -122,7 +122,6 @@ def load_csv_motion(path: str | Path, joint_names: Sequence[str], cfg: CsvMotion
         rotation = rotation[:, [1, 2, 3, 0]]
     if (rotation.norm(dim=-1) < 1e-6).any():
         raise ValueError(f"Invalid root quaternion in {path}.")
-    rotation = F.normalize(rotation, dim=-1)
     motion = {
         "root_pos_w": select(cfg.root_position, 3) * cfg.position_scale,
         "root_quat_w": rotation,
@@ -148,8 +147,8 @@ def load_csv_motion(path: str | Path, joint_names: Sequence[str], cfg: CsvMotion
     ):
         raise ValueError("CSV world_rotation must be a unit XYZW quaternion.")
     if tuple(cfg.world_rotation) != (0.0, 0.0, 0.0, 1.0):
-        world = F.normalize(world, dim=-1).expand(len(raw), -1)
-        motion["root_quat_w"] = F.normalize(quat_mul(world, motion["root_quat_w"]), dim=-1)
+        world = world.expand(len(raw), -1)
+        motion["root_quat_w"] = quat_mul(world, motion["root_quat_w"])
         for field in ("root_pos_w", "root_lin_vel_w", "root_ang_vel_w"):
             if field in motion:
                 motion[field] = quat_apply(world, motion[field])
@@ -167,11 +166,8 @@ def resample_motion(motion: dict[str, torch.Tensor], source_fps: float, target_f
     quat = motion["root_quat_w"]
     if len(quat) < 2 or any(len(value) != len(quat) for value in motion.values()):
         raise ValueError("Motion arrays must share at least two frames.")
-    if not torch.isfinite(quat).all() or (quat.norm(dim=-1) < 1e-6).any():
-        raise ValueError("Motion contains nonfinite or invalid root quaternions.")
-    quat = F.normalize(quat, dim=-1)
-    if math.isclose(source_fps, target_fps, rel_tol=1e-9):
-        return {**motion, "root_quat_w": quat}
+    if source_fps == target_fps:
+        return {**motion, "root_quat_w": F.normalize(quat, dim=-1)}
     dt = 1.0 / target_fps
     n = int(np.floor(((len(quat) - 1) / source_fps) / dt)) + 1
     if n < 2:

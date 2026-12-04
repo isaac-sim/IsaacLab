@@ -1778,21 +1778,23 @@ def quat_slerp(q1: torch.Tensor, q2: torch.Tensor, tau: float | torch.Tensor) ->
 
     Inputs are normalized internally and interpolated along the shortest arc without mutating caller tensors.
     Nearly colinear pairs smoothly fall back to normalized linear interpolation so both forward values and
-    autograd gradients remain finite at identity and antipodal orientations.
+    autograd gradients remain finite at identity and antipodal orientations. For legacy 1D quaternion pairs
+    with scalar ``tau == 0.0`` or ``tau == 1.0``, the corresponding input tensor is returned unchanged.
 
     Args:
         q1: First quaternion in (x, y, z, w) format. Shape is ``(..., 4)``.
         q2: Second quaternion in (x, y, z, w) format. Shape is ``(..., 4)`` and must be broadcastable
-            with :paramref:`q1`.
+            with :paramref:`q1` on the same device.
         tau: Interpolation coefficient between 0 (``q1``) and 1 (``q2``). Can be a Python float, a scalar
             tensor, or a tensor broadcastable with the quaternion batch dimensions (either ``(...)`` or
             ``(..., 1)`` when inputs are batched).
 
     Returns:
-        Unit interpolated quaternion in (x, y, z, w) format with broadcasted shape ``(..., 4)``.
+        Interpolated quaternion in (x, y, z, w) format with broadcasted shape ``(..., 4)``.
 
     Raises:
         ValueError: If ``q1`` or ``q2`` does not have a trailing dimension of size 4.
+        RuntimeError: If tensor inputs do not reside on the same device.
     """
     assert isinstance(q1, torch.Tensor), "Input must be a torch tensor"
     assert isinstance(q2, torch.Tensor), "Input must be a torch tensor"
@@ -1800,27 +1802,51 @@ def quat_slerp(q1: torch.Tensor, q2: torch.Tensor, tau: float | torch.Tensor) ->
         raise ValueError(f"Expected q1 to have shape (..., 4), got {tuple(q1.shape)}.")
     if q2.ndim < 1 or q2.shape[-1] != 4:
         raise ValueError(f"Expected q2 to have shape (..., 4), got {tuple(q2.shape)}.")
+    if q1.device != q2.device:
+        raise RuntimeError(f"Expected q1 and q2 to be on the same device, got {q1.device} and {q2.device}.")
+
+    if not isinstance(tau, torch.Tensor) and q1.ndim == 1 and q2.ndim == 1:
+        if tau == 0.0:
+            return q1
+        if tau == 1.0:
+            return q2
 
     dtype = torch.promote_types(q1.dtype, q2.dtype)
     if not dtype.is_floating_point:
         dtype = torch.get_default_dtype()
     q1 = q1.to(dtype=dtype)
-    q2 = q2.to(device=q1.device, dtype=dtype)
+    q2 = q2.to(dtype=dtype)
 
     norm_eps = max(1.0e-12, float(torch.finfo(dtype).tiny))
     q1_unit = q1 / torch.linalg.norm(q1, dim=-1, keepdim=True).clamp(min=norm_eps)
     q2_unit = q2 / torch.linalg.norm(q2, dim=-1, keepdim=True).clamp(min=norm_eps)
 
     if isinstance(tau, torch.Tensor):
-        tau_t = tau.to(device=q1.device, dtype=dtype)
-        max_q_ndim = max(q1.ndim, q2.ndim)
-        if tau_t.ndim > 0 and not (max_q_ndim >= 2 and tau_t.ndim == max_q_ndim and tau_t.shape[-1] == 1):
-            tau_t = tau_t.unsqueeze(-1)
+        if tau.device != q1.device:
+            raise RuntimeError(f"Expected tau to be on the same device as q1 ({q1.device}), got {tau.device}.")
+        tau_t: float | torch.Tensor = tau.to(dtype=dtype)
+        if tau_t.ndim > 0:
+            batch_shape = tuple(torch.broadcast_shapes(q1.shape[:-1], q2.shape[:-1]))
+            has_trailing_singleton = len(batch_shape) > 0 and tau_t.shape[-1] == 1
+            if has_trailing_singleton:
+                try:
+                    torch.broadcast_shapes(tuple(tau_t.shape[:-1]), batch_shape)
+                except RuntimeError:
+                    has_trailing_singleton = False
+                else:
+                    if tau_t.ndim <= len(batch_shape):
+                        try:
+                            torch.broadcast_shapes(tuple(tau_t.shape), batch_shape)
+                        except RuntimeError:
+                            pass
+                        else:
+                            has_trailing_singleton = False
+            if not has_trailing_singleton:
+                tau_t = tau_t.unsqueeze(-1)
     else:
-        tau_t = torch.as_tensor(tau, device=q1.device, dtype=dtype)
+        tau_t = float(tau)
 
     dot = (q1_unit * q2_unit).sum(dim=-1, keepdim=True)
-    # Take the shorter arc without mutating the caller's quaternion.
     q2_aligned = torch.where(dot < 0.0, -q2_unit, q2_unit)
     abs_dot = dot.abs().clamp(max=1.0)
 
@@ -1829,14 +1855,14 @@ def quat_slerp(q1: torch.Tensor, q2: torch.Tensor, tau: float | torch.Tensor) ->
     close_eps = 8.0 * torch.finfo(dtype).eps
     close = abs_dot > (1.0 - close_eps)
 
-    # Mask the acos input away from 1.0 on the unused branch so autograd never produces inf * 0 = NaN.
-    safe_dot = torch.where(close, torch.zeros_like(abs_dot), abs_dot)
+    # Mask the acos input to 0 on the unused branch so autograd never produces inf * 0 = NaN
+    # and sin(theta) evaluates to 1 there without a separate mask.
+    safe_dot = torch.where(close, 0.0, abs_dot)
     theta = torch.acos(safe_dot)
     sin_theta = torch.sin(theta)
-    safe_sin = torch.where(close, torch.ones_like(sin_theta), sin_theta)
 
-    w1 = torch.where(close, 1.0 - tau_t, torch.sin((1.0 - tau_t) * theta) / safe_sin)
-    w2 = torch.where(close, tau_t, torch.sin(tau_t * theta) / safe_sin)
+    w1 = torch.where(close, 1.0 - tau_t, torch.sin((1.0 - tau_t) * theta) / sin_theta)
+    w2 = torch.where(close, tau_t, torch.sin(tau_t * theta) / sin_theta)
     result = w1 * q1_unit + w2 * q2_aligned
     return result / torch.linalg.norm(result, dim=-1, keepdim=True).clamp(min=norm_eps)
 
@@ -1874,9 +1900,8 @@ def interpolate_rotations(R1: torch.Tensor, R2: torch.Tensor, num_steps: int, ax
         # Convert into delta rotation matrices, and then convert to absolute rotations
         if delta_angle <= torch.finfo(R1.dtype).eps * 4.0:
             # Identical (or numerically indistinguishable) orientations
-            rot_steps = R1.unsqueeze(0).expand(num_steps, 3, 3).clone()
+            rot_steps = R1.unsqueeze(0).expand(num_steps, 3, 3)
         else:
-            # Make sure that axis is a unit vector and step uniformly from R1 to R2
             delta_axis = delta_axis_angle / delta_angle
             angles = torch.arange(num_steps, dtype=R1.dtype, device=R1.device) * (delta_angle / num_steps)
             delta_rot_steps = matrix_from_quat(quat_from_angle_axis(angles, delta_axis.expand(num_steps, 3)))
