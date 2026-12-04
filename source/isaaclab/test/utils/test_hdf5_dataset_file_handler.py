@@ -114,11 +114,14 @@ def test_write_and_load_episode(tmp_path, device):
     test_episode.data = {
         "initial_state": torch.tensor([[1, 2, 3]], device=device),
         "actions": torch.tensor([[1, 2, 3], [4, 5, 6], [7, 8, 9]], device=device),
+        "states": {"robot": torch.tensor([[1, 2, 3], [4, 5, 6], [7, 8, 9]], device=device)},
         "obs": {"policy": {"term1": torch.arange(1, 16, device=device).reshape(3, 5)}},
     }
     assert not test_episode.is_empty()
     # Reading an absent action must not advance the cursor before data becomes available.
     assert torch.equal(test_episode.get_next_action(), test_episode.data["actions"][0])
+    assert test_episode.get_action(-4) is None
+    assert test_episode.get_state(-4) is None
 
     # write the episode to the dataset
     dataset_file_handler.write_episode(test_episode)
