@@ -119,12 +119,16 @@ class UsdReplicateContext(ReplicateContext):
                         continue
                 copies.setdefault((source, template), []).append(targets)
         env_ids = range(len(plan.topology.world_prototype_layout))
+        layer = self._sim.stage.GetRootLayer()
         with disabled_fabric_change_notifies(self._sim.stage), Sdf.ChangeBlock():
             for source, template in sorted(copies, key=lambda copy: copy[1].count("/")):
                 usd_replicate(self._sim.stage, (source,), (template,), np.concatenate(copies[source, template]))
+            # Simulation views list environments in stage order, which follows authoring order, not index.
+            parent = Sdf.Path(plan.env_template.format(0)).GetParentPath()
+            names = [Sdf.Path(plan.env_template.format(env_id)).name for env_id in env_ids]
+            Sdf.CreatePrimInLayer(layer, parent).nameChildrenOrder = names
             if plan.positions is not None:
                 # Environment frames come from the plan, not copies of an undeclared USD subtree.
-                layer = self._sim.stage.GetRootLayer()
                 for env_id, position in zip(env_ids, plan.positions, strict=True):
                     path = plan.env_template.format(env_id)
                     spec = Sdf.CreatePrimInLayer(layer, path)

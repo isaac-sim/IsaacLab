@@ -285,6 +285,21 @@ def test_multi_spawner_creates_concrete_asset_prototypes(simulation, unused_vari
         assert all(1 not in ids for _, _, ids in simulation.calls)
 
 
+def test_usd_replicate_orders_environments_by_index(simulation, monkeypatch):
+    """Simulation views follow stage child order, which must match environment indices."""
+    monkeypatch.setattr(replicate_session, "has_kit", lambda: True)
+    object_cfg = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Object",
+        spawn=MultiAssetSpawnerCfg(assets_cfg=[CuboidCfg(size=(1, 1, 1)), SphereCfg(radius=1)]),
+    )
+    with ReplicateSession((object_cfg,), 6, 2.0, clone_strategy=lambda weights, n: np.array([0, 0, 0, 1, 1, 1])):
+        with use_stage(simulation.stage):
+            object_cfg.spawn.func(object_cfg.prim_path, object_cfg.spawn)
+    children = simulation.stage.GetPrimAtPath("/World/envs").GetChildren()
+    assert [child.GetName() for child in children] == [f"env_{i}" for i in range(6)]
+    assert all(simulation.stage.GetPrimAtPath(f"/World/envs/env_{i}/Object") for i in range(6))
+
+
 def test_replicate_session_clears_plan_when_asset_init_fails(simulation):
     """Failed construction releases the plan without dispatching any clone backend."""
     with pytest.raises(RuntimeError, match="asset boom"):
