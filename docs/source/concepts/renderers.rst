@@ -532,7 +532,8 @@ without ``dt`` captures at the current engine time.
 
 :meth:`~isaaclab.renderers.BaseRenderer.render` accepts a single capture path and the same ``dt``.
 The default ``render_batch()`` implementation calls ``render()`` for each entry. OVRTX steps all
-registered render products together and publishes the requested cameras' observations.
+registered render products together and keeps the frames of the requested cameras. ``read_output()``
+then copies the frame of a camera into its output buffers.
 
 With eager sensor updates (``scene.cfg.lazy_sensor_update=False``), ``scene.update()`` advances
 sensor clocks in scene order and collects batch-capable sensors. After the loop, the camera

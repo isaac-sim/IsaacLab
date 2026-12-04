@@ -136,6 +136,7 @@ def _renderer(*, use_ovstage: bool = False):
     renderer.cfg = OVRTXRendererCfg()
     renderer._sim = SimpleNamespace()
     renderer._camera_render_data = {}
+    renderer._lidars = []
     if use_ovstage:
         from isaaclab_ov.stage import OvstageBackend
 
@@ -228,10 +229,9 @@ def test_render_publishes_and_drains_material_writes_at_backend_boundary(use_ovs
     renderer, events = _renderer(use_ovstage=use_ovstage)
     paths = ("/Render/Product0", "/Render/Product1")
     renderer._camera_render_data = {
-        path: SimpleNamespace(render_product_paths=(path,), warp_buffers={}, first_frame_error=None) for path in paths
+        path: SimpleNamespace(render_product_paths=(path,), capture={}, first_frame_error=None) for path in paths
     }
     renderer.backend.render_products = set(paths)
-    renderer._process_render_frames = lambda *args: None
 
     class Writer:
         def publish(self):

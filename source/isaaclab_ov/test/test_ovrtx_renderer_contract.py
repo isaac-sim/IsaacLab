@@ -404,7 +404,7 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
 def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
     monkeypatch, use_ovstage, missing_output, batch
 ):
-    """A submission covers every registered product, fills each requested camera, and rejects gaps."""
+    """A submission covers every registered product and rejects gaps; the read fills each requested camera."""
     renderer = _make_ovrtx_renderer_without_backend()
     renderer._use_ovstage = use_ovstage
     renderer._initialized_scene = True
@@ -449,14 +449,18 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
     request = paths if batch else paths[0]
     if missing_output is None:
         render(request, dt=_PHYSICS_DT)
-        assert processed == [
-            (camera, [products[_single_render_product(camera).path].frames[0]], camera.warp_buffers)
-            for camera in cameras
-        ]
     else:
         with pytest.raises(RuntimeError, match=_single_render_product(cameras[-1]).path):
             render(request, dt=_PHYSICS_DT)
-        assert not processed
+    # The step copies no image. Each read copies the frame of its camera once, and a rejected step leaves none.
+    assert not processed
+    for path in (*paths, *paths):
+        renderer.read_output(path)
+    assert processed == [
+        (camera, [products[_single_render_product(camera).path].frames[0]], camera.warp_buffers)
+        for camera in cameras
+        if missing_output is None
+    ]
 
     assert len(submissions) == 1
     # Temporal effects advance by the simulated time since the engine's previous step.
@@ -506,7 +510,6 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     native.step_async.return_value = _finished(
         {_single_render_product(camera).path: types.SimpleNamespace(frames=[object()])}
     )
-    monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
 
     # Each kept scan records the physics step that produced it.
     def keep(data, products, scan):
@@ -565,7 +568,6 @@ def test_step_claims_elapsed_time_once_submitted(monkeypatch):
     path = "/Render/Camera"
     renderer._camera_render_data[path] = camera
     renderer.backend.render_products.update(camera.render_product_paths)
-    monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
     rendered = _finished({_single_render_product(camera).path: types.SimpleNamespace(frames=[object()])})
     failed = MagicMock()
     failed.wait.side_effect = RuntimeError("failed while rendering")
