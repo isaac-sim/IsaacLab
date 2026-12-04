@@ -13,7 +13,7 @@ parser.add_argument(
     "--input_files",
     type=str,
     nargs="+",
-    default=[],
+    required=True,
     help="A list of paths to HDF5 files to merge.",
 )
 parser.add_argument("--output_file", type=str, default="merged_dataset.hdf5", help="File path to merged output.")
@@ -22,20 +22,22 @@ args_cli = parser.parse_args()
 
 
 def merge_datasets():
-    # one root format_version labels every merged episode, so check them all before writing (missing means 0)
-    format_versions = {}
+    # One root format_version labels every merged episode, so all inputs must share it (missing means 0).
+    format_version = None
     for filepath in args_cli.input_files:
         if not os.path.exists(filepath):
             raise FileNotFoundError(f"The dataset file {filepath} does not exist.")
         with h5py.File(filepath, "r") as input:
-            format_versions[filepath] = int(input.attrs.get("format_version", 0))
-    if len(set(format_versions.values())) > 1:
-        raise ValueError(
-            f"Cannot merge datasets with different format_version values: {format_versions}. Convert legacy"
-            " datasets with HDF5DatasetFileHandler.convert_dataset_to_xyzw before merging."
-        )
+            version = int(input.attrs.get("format_version", 0))
+        if format_version not in (None, version):
+            raise ValueError(
+                f"'{filepath}' has format_version {version}, but earlier inputs have {format_version}. Convert"
+                " legacy datasets with HDF5DatasetFileHandler.convert_dataset_to_xyzw before merging."
+            )
+        format_version = version
 
     with h5py.File(args_cli.output_file, "w") as output:
+        output.attrs["format_version"] = format_version
         episode_idx = 0
         copy_attributes = True
 
@@ -46,7 +48,6 @@ def merge_datasets():
                     episode_idx += 1
 
                 if copy_attributes:
-                    output.attrs["format_version"] = format_versions[filepath]
                     output["data"].attrs["env_args"] = input["data"].attrs["env_args"]
                     copy_attributes = False
 

@@ -12,7 +12,6 @@ pytestmark = [pytest.mark.unit, pytest.mark.kitless]
 
 
 def test_negative_index_past_start_returns_none() -> None:
-    """Indices before the first sample are out of range, like those after the last."""
     episode = EpisodeData()
     episode.data = {"actions": torch.zeros(2, 1), "states": {"robot": torch.zeros(2, 1)}}
     assert episode.get_action(-3) is None
