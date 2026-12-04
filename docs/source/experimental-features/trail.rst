@@ -9,7 +9,7 @@ Trail terrains are procedurally generated mountain-bike trails for the :class:`~
 Each terrain leads from a start platform to a goal platform along a trail holding repeated features, such as
 roots, jumps, skinnies, or curves. The terrain is one mesh whose vertex colors label its semantic regions.
 
-.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/experimental-features/trail/concept.jpeg
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/contrib/trails/concept.jpeg
    :align: center
    :figwidth: 95%
    :alt: Stages of trail terrain generation
@@ -70,7 +70,7 @@ be a range.
 
 ``isaaclab_contrib.terrains.config.TRAIL_TERRAINS_CFG`` holds a mix of all features.
 
-.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/experimental-features/trail/presets.jpeg
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/contrib/trails/presets.jpeg
    :align: center
    :figwidth: 95%
    :alt: Trail features
@@ -83,7 +83,7 @@ The features are :class:`TrailWavesCfg`, :class:`TrailJumpsCfg`, :class:`TrailSt
 :class:`TrailSlalomCfg`. To add a feature, subclass :class:`TrailFeatureCfg` with a function that returns a
 :class:`TrailSegment`: a ground path, a mesh placed on the trail, or heights added to the trail surface.
 
-.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/experimental-features/trail/curriculum.jpeg
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/contrib/trails/curriculum.jpeg
    :align: center
    :figwidth: 95%
    :alt: Trail terrain curriculum
