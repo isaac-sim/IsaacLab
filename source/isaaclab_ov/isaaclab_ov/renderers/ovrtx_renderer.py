@@ -327,7 +327,7 @@ def _resolve_env_light_partitions(
 class OVRTXBackend:
     """Own one native renderer, independently of its camera products and optional OVStage."""
 
-    def __init__(self, cfg: OVRTXBackendCfg, *, step_time: float):
+    def __init__(self, cfg: OVRTXBackendCfg, *, step_time: float = 0.0):
         self.cfg = cfg
         self.attached = False
         self.render_products: set[str] = set()
