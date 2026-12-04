@@ -49,7 +49,7 @@ def merge_datasets():
 
                 if input_index == 0:
                     data_group.attrs["env_args"] = input["data"].attrs["env_args"]
-        data_group.attrs["total"] = sum(episode.attrs["num_samples"] for episode in data_group.values())
+        data_group.attrs["total"] = sum(int(episode.attrs["num_samples"]) for episode in data_group.values())
 
     print(f"Merged dataset saved to {args_cli.output_file}")
 
