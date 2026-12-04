@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import MISSING, asdict, field
 from functools import wraps
@@ -328,13 +329,6 @@ class ClassFunctionImplementedDemoCfg:
 
     a: int = 5
 
-    def instance_method(self):
-        print("Value of a: ", self.a)
-
-    @classmethod
-    def class_method(cls, value: int) -> ClassFunctionImplementedDemoCfg:
-        return cls(a=value)
-
     @property
     def a_proxy(self) -> int:
         return self.a
@@ -342,6 +336,22 @@ class ClassFunctionImplementedDemoCfg:
     @a_proxy.setter
     def a_proxy(self, value: int):
         self.a = value
+
+    @property
+    def unread_at_construction(self) -> int:
+        raise AssertionError("construction must not read properties")
+
+    def instance_method(self):
+        print("Value of a: ", self.a)
+
+    @classmethod
+    def class_method(cls, value: int) -> ClassFunctionImplementedDemoCfg:
+        return cls(a=value)
+
+
+@configclass
+class ClassFunctionImplementedChildDemoCfg(ClassFunctionImplementedDemoCfg):
+    """Dummy configuration class inheriting the read-only property of its parent."""
 
 
 """
@@ -628,6 +638,21 @@ def test_config_update_nested_dict():
     assert isinstance(cfg.list_1[1].viewer, ViewerCfg)
 
 
+def test_configclass_wraps_dotted_callable_reference():
+    """Dotted callable references should be wrapped lazily and remain callable."""
+
+    @configclass
+    class NestedCallableCfg:
+        updater: str = "collections:Counter.update"
+
+    cfg = NestedCallableCfg()
+    assert isinstance(cfg.updater, ResolvableString)
+
+    counter = Counter()
+    cfg.updater(counter, {"value": 2})
+    assert counter["value"] == 2
+
+
 def test_wrap_resolvable_strings_handles_cyclic_containers():
     """Cyclic container graphs in config values should not recurse forever."""
 
@@ -649,7 +674,7 @@ def test_wrap_resolvable_strings_handles_cyclic_containers():
 
 
 def test_frozen_dataclass_fields_are_accepted():
-    """Frozen dataclasses with nothing to wrap are accepted, and plain ones still get callable strings wrapped."""
+    """Frozen dataclasses are accepted and rebuilt when a callable string is wrapped; plain ones are updated."""
     from dataclasses import dataclass as plain_dataclass
 
     @plain_dataclass(frozen=True)
@@ -660,18 +685,28 @@ def test_frozen_dataclass_fields_are_accepted():
     class Target:
         func: str = "math:sqrt"
 
+    @plain_dataclass(frozen=True)
+    class FrozenOptions:
+        callback: str = "collections:Counter.update"
+
     @configclass
     class HoldsDataclassesCfg:
         value: Any = None
         values: list[Any] = field(default_factory=list)
         named: dict[str, Any] = field(default_factory=dict)
 
-    cfg = HoldsDataclassesCfg(value=Point(1.0), values=[Point(2.0)], named={"a": Point(3.0), "b": Target()})
+    options = FrozenOptions()
+    cfg = HoldsDataclassesCfg(
+        value=Point(1.0), values=[Point(2.0), options], named={"a": Point(3.0), "b": Target(), "c": options}
+    )
 
     assert cfg.value == Point(1.0)
-    assert cfg.values == [Point(2.0)]
+    assert cfg.values[0] == Point(2.0)
     assert cfg.named["a"] == Point(3.0)
     assert isinstance(cfg.named["b"].func, ResolvableString)
+    assert isinstance(cfg.values[1].callback, ResolvableString)
+    assert isinstance(cfg.named["c"].callback, ResolvableString)
+    assert type(options.callback) is str
 
 
 def test_dir_resolution_uses_declaring_class_for_inherited_field():
@@ -844,9 +879,9 @@ def test_functions_config():
     """Tests having functions as values in the configuration instance."""
     cfg = FunctionsDemoCfg()
     # check types
-    assert cfg.__annotations__["func"] is type(dummy_function1)
-    assert cfg.__annotations__["wrapped_func"] is type(wrapped_dummy_function3)
-    assert cfg.__annotations__["func_in_dict"] is dict
+    assert type(cfg).__annotations__["func"] is type(dummy_function1)
+    assert type(cfg).__annotations__["wrapped_func"] is type(wrapped_dummy_function3)
+    assert type(cfg).__annotations__["func_in_dict"] is dict
     # check calling
     assert cfg.func() == 1
     assert cfg.wrapped_func() == 4
@@ -858,7 +893,7 @@ def test_class_function_impl_config():
     cfg = ClassFunctionImplementedDemoCfg()
 
     # check that the annotations are correct
-    assert cfg.__annotations__ == {"a": "int"}
+    assert type(cfg).__annotations__ == {"a": "int"}
 
     # check value is correct and settable through the property
     assert cfg.a == 5
@@ -866,21 +901,15 @@ def test_class_function_impl_config():
     cfg.a_proxy = 10
     assert cfg.a == 10
     assert cfg.a_proxy == 10
+    assert ClassFunctionImplementedChildDemoCfg(a=4).a == 4
 
-    # an instance method can mutate a field
     function_cfg = FunctionImplementedDemoCfg()
     assert function_cfg.a == 5
     function_cfg.set_a(10)
     assert function_cfg.a == 10
 
-    new_cfg1 = cfg.class_method(20)
-    # check value is correct
-    assert new_cfg1.a == 20
-
-    # create the same config instance using class method
-    new_cfg2 = ClassFunctionImplementedDemoCfg.class_method(20)
-    # check value is correct
-    assert new_cfg2.a == 20
+    # class methods survive the post-init copy
+    assert cfg.class_method(20).a == 20
 
 
 def test_dict_conversion_functions_config():
@@ -990,7 +1019,7 @@ def test_config_with_class_type():
     cfg = DummyClassCfg()
 
     # since python 3.10, annotations are stored as strings
-    annotations = {k: eval(v) if isinstance(v, str) else v for k, v in cfg.__annotations__.items()}
+    annotations = {k: eval(v) if isinstance(v, str) else v for k, v in type(cfg).__annotations__.items()}
     # check types
     assert annotations["class_name_1"] is type
     assert annotations["class_name_2"] == type[DummyClass]
@@ -1033,10 +1062,8 @@ def test_nested_config_class_declarations():
     cfg = OutsideClassCfg()
 
     # check types
-    assert "InsideClassCfg" not in cfg.__annotations__
     assert "InsideClassCfg" not in OutsideClassCfg.__annotations__
     assert "InsideInsideClassCfg" not in OutsideClassCfg.InsideClassCfg.__annotations__
-    assert "InsideInsideClassCfg" not in cfg.inside.__annotations__
     # check values
     assert cfg.inside.class_type == DummyClass
     assert cfg.inside.b == "dummy_changed"

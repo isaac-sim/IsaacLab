@@ -70,7 +70,7 @@
             ["Isaac-Velocity-Rough-Cassie", "rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/cassie_rough.jpg", false, {}, {}, "", null, ["||", "isaacsim_physx||", "newton_kamino||", "newton_mjwarp||", "newton_steel||", "ovphysx||"]],
             ["Isaac-Velocity-Rough-G1", "rsl_rl", "isaacsim_physx,newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/g1_rough.jpg", false, {}, {}, "", null, ["||", "isaacsim_physx||", "newton_kamino||", "newton_mjwarp||", "newton_steel||", "ovphysx||"]],
             ["Isaac-Velocity-Rough-G1-29DoF", "rsl_rl", "isaacsim_physx,newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/g1_rough.jpg", false, {}, {}, "", null, ["||", "isaacsim_physx||", "newton_kamino||", "newton_mjwarp||", "newton_steel||", "ovphysx||"]],
-            ["Isaac-Velocity-Rough-G1-Depth-Student", "rsl_rl", "isaacsim_physx,newton_kamino,newton_mjwarp,newton_steel,ovphysx", "isaacsim_rtx,newton_optix,newton_warp,ovrtx", "", "environments/previews/locomotion/g1_rough.jpg", false, {}, {}, "", null, ["||", "|isaacsim_rtx|", "|newton_optix|", "|newton_warp|", "|ovrtx|", "isaacsim_physx||", "isaacsim_physx|isaacsim_rtx|", "isaacsim_physx|newton_optix|", "isaacsim_physx|newton_warp|", "newton_kamino||", "newton_kamino|isaacsim_rtx|", "newton_kamino|newton_optix|", "newton_kamino|newton_warp|", "newton_kamino|ovrtx|", "newton_mjwarp||", "newton_mjwarp|isaacsim_rtx|", "newton_mjwarp|newton_optix|", "newton_mjwarp|newton_warp|", "newton_mjwarp|ovrtx|", "newton_steel||", "newton_steel|isaacsim_rtx|", "newton_steel|newton_optix|", "newton_steel|newton_warp|", "newton_steel|ovrtx|", "ovphysx||", "ovphysx|newton_optix|", "ovphysx|newton_warp|", "ovphysx|ovrtx|"]],
+            ["Isaac-Velocity-Rough-G1-Depth-Student", "rsl_rl", "isaacsim_physx,newton_kamino,newton_mjwarp,newton_steel,ovphysx", "isaacsim_rtx,newton_optix,newton_warp,ovrtx", "", "environments/previews/locomotion/g1_rough.jpg", false, {}, {}, "", null, ["||", "|isaacsim_rtx|", "|newton_optix|", "|newton_warp|", "|ovrtx|", "isaacsim_physx||", "isaacsim_physx|isaacsim_rtx|", "isaacsim_physx|newton_optix|", "isaacsim_physx|newton_warp|", "newton_kamino||", "newton_kamino|isaacsim_rtx|", "newton_kamino|newton_optix|", "newton_kamino|newton_warp|", "newton_kamino|ovrtx|", "newton_mjwarp||", "newton_mjwarp|isaacsim_rtx|", "newton_mjwarp|newton_optix|", "newton_mjwarp|newton_warp|", "newton_mjwarp|ovrtx|", "newton_steel||", "newton_steel|isaacsim_rtx|", "newton_steel|newton_optix|", "newton_steel|newton_warp|", "newton_steel|ovrtx|", "ovphysx||", "ovphysx|newton_optix|", "ovphysx|newton_warp|", "ovphysx|ovrtx|"], ["rsl_rl"]],
             ["Isaac-Velocity-Rough-H1", "rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/h1_rough.jpg", false, {}, {}, "", null, ["||", "isaacsim_physx||", "newton_kamino||", "newton_mjwarp||", "newton_steel||", "ovphysx||"]],
             ["Isaac-Velocity-Rough-H2", "rsl_rl", "isaacsim_physx,newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "", false, {}, {}, "", null, ["||", "isaacsim_physx||", "newton_kamino||", "newton_mjwarp||", "newton_steel||", "ovphysx||"]],
             ["Isaac-Velocity-Rough-UnitreeGo2", "rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/go2_rough.jpg", false, {}, {}, "", null, ["||", "isaacsim_physx||", "newton_kamino||", "newton_mjwarp||", "newton_steel||", "ovphysx||"]],
@@ -194,6 +194,7 @@
         requiredExtras = "",
         warpPresets = null,
         launchableRuns = null,
+        trainingCheckpointLibraries = [],
     ]) => ({
         task,
         scope: task.startsWith("IsaacContrib-") ? "contrib" : "core",
@@ -208,6 +209,7 @@
         requiredExtras: splitValues(requiredExtras),
         warpPresets,
         launchableRuns: launchableRuns && new Set(launchableRuns),
+        trainingCheckpointLibraries,
     }));
 
     const builder = document.querySelector("[data-environment-browser]");
@@ -524,6 +526,8 @@
         commandOutput.closest(".environment-command-output").classList.toggle("is-disabled", incompatible);
         builder.querySelector("[data-backend-warning]").hidden = !incompatible;
         optixNote.hidden = fields.renderer.value !== "newton_optix";
+        builder.querySelector("[data-training-checkpoint-note]").hidden = state.mode !== "train"
+            || !selectedTask().trainingCheckpointLibraries.includes(fields.rl.value);
         copyButton.disabled = incompatible;
         copyStatus.textContent = "";
     };
@@ -573,7 +577,9 @@
                 parts.push(`${selector}=${fields[selector].value}`);
             }
         }
-        if (supportsRl && fields.checkpoint.checked) {
+        if (state.mode === "train" && task.trainingCheckpointLibraries.includes(fields.rl.value)) {
+            parts.push("--checkpoint", "/path/to/teacher/model.pt");
+        } else if (supportsRl && fields.checkpoint.checked) {
             parts.push("--checkpoint", "pretrained");
         }
         return parts.join(" ");

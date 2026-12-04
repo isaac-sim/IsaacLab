@@ -425,6 +425,11 @@ The task and distillation configuration determine which observations are
 available to the teacher and student. Make sure the checkpoint was produced by
 a compatible teacher configuration.
 
+Tasks whose default agent is already a distillation runner, such as
+``Isaac-Velocity-Rough-G1-Depth-Student``, need only ``--checkpoint``; the
+:doc:`G1 visual locomotion guide </source/policy_deployment/07_g1_sim2real/training_and_deploying_a_g1_visual_locomotion_policy>`
+names its teacher task.
+
 skrl multi-agent training
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
