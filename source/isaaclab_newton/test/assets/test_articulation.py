@@ -1892,6 +1892,7 @@ def test_hand_with_tendons_targets_only_given_envs_and_properties_reach_solver(s
     articulation.write_fixed_tendon_properties_to_sim_index()
 
 
+@pytest.mark.isaacsim_ci
 @pytest.mark.parametrize("island", ["fixed", "floating", "ordered"], ids=["fixed", "floating", "floating_reordered"])
 def test_get_gravity_compensation_forces_matches_jacobian_gravity(scene: _Scene, island: str) -> None:
     """``g(q)`` must equal ``-sum_b J_com_b^T (m_b * g_w)`` at the current configuration.
@@ -2154,6 +2155,7 @@ def test_body_root_state(scene: _Scene) -> None:
     scene.rest(articulation)
 
 
+@pytest.mark.isaacsim_ci
 def test_gravity_vec_w_tracks_model_gravity(scene: _Scene) -> None:
     """Per-env mutations to Newton's ``model.gravity`` reach ``GRAVITY_VEC_W`` and ``projected_gravity_b``.
 
@@ -2376,6 +2378,7 @@ def _run_osc(
     return pos_history, rot_history
 
 
+@pytest.mark.isaacsim_ci
 def test_osc_tracking_accuracy(scene: _Scene) -> None:
     """OSC pose tracking sentinel for the Jacobian and mass-matrix bridge.
 
@@ -2399,6 +2402,7 @@ def test_osc_tracking_accuracy(scene: _Scene) -> None:
     assert rot_mean < 5e-2, f"OSC rot_mean {rot_mean:.5f} > 0.05 rad — bridge regression?"
 
 
+@pytest.mark.isaacsim_ci
 def test_osc_gravity_compensation_precision(scene: _Scene) -> None:
     """Two-phase EE hold: gravity sag without compensation, tight hold with it.
 

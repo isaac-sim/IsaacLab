@@ -100,6 +100,7 @@ def setup_simulation():
     sim.clear_instance()
 
 
+@pytest.mark.isaacsim_ci
 def test_camera_init(setup_simulation):
     """Test camera initialization and that image mesh ids identify the hit mesh."""
     sim, dt, camera_cfg = setup_simulation
@@ -152,6 +153,7 @@ def test_camera_init(setup_simulation):
     del camera
 
 
+@pytest.mark.isaacsim_ci
 def test_camera_set_world_poses(setup_simulation):
     """Test camera functions to set specific world poses directly and from view."""
     sim, dt, camera_cfg = setup_simulation
@@ -250,6 +252,7 @@ def _create_heterogeneous_clone_scene(sim: sim_utils.SimulationContext, num_envs
     return torch.as_tensor(env_origins, device=sim.device)
 
 
+@pytest.mark.isaacsim_ci
 def test_depth_output_equal_to_usd_camera_heterogeneous_scene(setup_simulation):
     """Compare ray-caster and USD depth cameras in a heterogeneous cloned scene.
 

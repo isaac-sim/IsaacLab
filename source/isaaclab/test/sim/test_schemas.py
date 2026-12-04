@@ -89,6 +89,7 @@ def setup_simulation():
     sim.clear_instance()
 
 
+@pytest.mark.isaacsim_ci
 def test_max_joint_velocity_on_base_cfg(setup_simulation):
     """Setting ``max_joint_velocity`` on the base ``JointDriveBaseCfg`` must author
     ``physxJoint:maxJointVelocity`` on the prim, identical to setting it on
@@ -125,6 +126,7 @@ def test_max_joint_velocity_on_base_cfg(setup_simulation):
     assert attr.Get() == pytest.approx(expected_deg_per_sec, rel=1e-6)
 
 
+@pytest.mark.isaacsim_ci
 def test_joint_drive_base_no_physx_schema_when_max_joint_velocity_unset(setup_simulation):
     """Regression: setting only UsdPhysics drive fields on JointDriveBaseCfg
     must NOT cause PhysxJointAPI to be applied to the prim. Without this,
@@ -153,6 +155,7 @@ def test_joint_drive_base_no_physx_schema_when_max_joint_velocity_unset(setup_si
     )
 
 
+@pytest.mark.isaacsim_ci
 def test_disable_gravity_on_base_cfg(setup_simulation):
     """Setting disable_gravity on the base RigidBodyBaseCfg must author
     physxRigidBody:disableGravity on the prim. PhysX honors per-body;
@@ -179,6 +182,7 @@ def test_disable_gravity_on_base_cfg(setup_simulation):
     )
 
 
+@pytest.mark.isaacsim_ci
 def test_physx_rigid_body_no_physx_schema_when_all_physx_fields_none(setup_simulation):
     """Regression: PhysxRigidBodyPropertiesCfg with all PhysX-specific fields
     left as None must NOT cause PhysxRigidBodyAPI to be applied to the prim.
@@ -202,6 +206,7 @@ def test_physx_rigid_body_no_physx_schema_when_all_physx_fields_none(setup_simul
     )
 
 
+@pytest.mark.isaacsim_ci
 def test_rigid_body_material_base_cfg(setup_simulation):
     """Setting only UsdPhysics fields on RigidBodyMaterialBaseCfg must author the
     three friction/restitution attrs and must NOT apply PhysxMaterialAPI."""
@@ -222,6 +227,7 @@ def test_rigid_body_material_base_cfg(setup_simulation):
     )
 
 
+@pytest.mark.isaacsim_ci
 def test_physx_rigid_body_material_cfg(setup_simulation):
     """Setting a PhysX-namespaced field on PhysxRigidBodyMaterialCfg must author the
     namespaced attribute AND apply PhysxMaterialAPI."""
@@ -241,6 +247,7 @@ def test_physx_rigid_body_material_cfg(setup_simulation):
     )
 
 
+@pytest.mark.isaacsim_ci
 def test_collision_base_cfg_writes_physx_namespaced_attrs(setup_simulation):
     """Setting ``contact_offset`` / ``rest_offset`` on the base ``CollisionBaseCfg`` must
     author the ``physxCollision:*`` attributes AND apply ``PhysxCollisionAPI``. Newton's
@@ -261,6 +268,7 @@ def test_collision_base_cfg_writes_physx_namespaced_attrs(setup_simulation):
     )
 
 
+@pytest.mark.isaacsim_ci
 def test_collision_base_cfg_no_physx_schema_when_only_usd_field_set(setup_simulation):
     """Regression: setting only ``collision_enabled`` on ``CollisionBaseCfg`` must NOT
     cause ``PhysxCollisionAPI`` to be applied. The user only authored a UsdPhysics-standard
@@ -280,6 +288,7 @@ def test_collision_base_cfg_no_physx_schema_when_only_usd_field_set(setup_simula
     )
 
 
+@pytest.mark.isaacsim_ci
 @pytest.mark.filterwarnings(
     "ignore:(PhysxDeformableBodyPropertiesCfg|define_deformable_body_properties) is deprecated:DeprecationWarning"
 )
@@ -306,6 +315,7 @@ def test_deformable_collision_props_land_on_simulation_mesh(setup_simulation):
     assert not body_prim.GetAttribute("physxCollision:restOffset").HasAuthoredValue()
 
 
+@pytest.mark.isaacsim_ci
 @pytest.mark.filterwarnings(
     "ignore:(PhysxDeformableBodyPropertiesCfg|define_deformable_body_properties) is deprecated:DeprecationWarning"
 )
@@ -320,6 +330,7 @@ def test_deformable_collision_props_reject_legacy_cfg(setup_simulation):
         cfg.func("/World/beam_legacy", cfg)
 
 
+@pytest.mark.isaacsim_ci
 def test_physx_collision_cfg_writes_torsional_patch(setup_simulation):
     """Setting ``torsional_patch_radius`` on ``PhysxCollisionPropertiesCfg`` must author
     the ``physxCollision:torsionalPatchRadius`` attribute AND apply ``PhysxCollisionAPI``."""
@@ -336,6 +347,7 @@ def test_physx_collision_cfg_writes_torsional_patch(setup_simulation):
     assert "PhysxCollisionAPI" in applied
 
 
+@pytest.mark.isaacsim_ci
 def test_articulation_root_base_cfg_writes_articulation_enabled(setup_simulation):
     """Setting ``articulation_enabled`` on the base ``ArticulationRootBaseCfg`` must author
     ``physxArticulation:articulationEnabled`` AND apply ``PhysxArticulationAPI``. The
@@ -356,6 +368,7 @@ def test_articulation_root_base_cfg_writes_articulation_enabled(setup_simulation
     )
 
 
+@pytest.mark.isaacsim_ci
 def test_articulation_root_base_no_physx_schema_when_only_fix_root_link_set(setup_simulation):
     """Regression: setting only ``fix_root_link`` on ``ArticulationRootBaseCfg`` must NOT
     cause ``PhysxArticulationAPI`` to be applied. ``fix_root_link`` is a writer-side flag
@@ -376,6 +389,7 @@ def test_articulation_root_base_no_physx_schema_when_only_fix_root_link_set(setu
     )
 
 
+@pytest.mark.isaacsim_ci
 def test_modify_articulation_root_fix_root_link_uses_given_stage(setup_simulation):
     """``fix_root_link`` looks up the existing fixed joint on the stage that is passed in, not the current stage."""
     stage = Usd.Stage.CreateInMemory()
@@ -461,6 +475,7 @@ def test_fix_root_link_rejects_non_world_fixed_joint_root(setup_simulation, body
             )
 
 
+@pytest.mark.isaacsim_ci
 def test_physx_articulation_root_writes_self_collisions(setup_simulation):
     """Setting ``enabled_self_collisions`` on ``PhysxArticulationRootPropertiesCfg`` must author
     ``physxArticulation:enabledSelfCollisions`` and mirror onto ``newton:selfCollisionEnabled``."""
@@ -479,6 +494,7 @@ def test_physx_articulation_root_writes_self_collisions(setup_simulation):
     assert "NewtonArticulationRootAPI" in applied
 
 
+@pytest.mark.isaacsim_ci
 def test_physx_articulation_root_self_collisions_follow_fixed_root(setup_simulation):
     """Mirrored Newton self-collision properties must follow a relocated articulation root."""
     sim, _, _, _, _, _ = setup_simulation
@@ -503,6 +519,7 @@ def test_physx_articulation_root_self_collisions_follow_fixed_root(setup_simulat
     assert not child.GetAttribute("newton:selfCollisionEnabled").HasAuthoredValue()
 
 
+@pytest.mark.isaacsim_ci
 def test_mesh_collision_base_cfg_writes_approximation_token(setup_simulation):
     """``MeshCollisionBaseCfg(mesh_approximation_name="boundingCube")`` authors
     ``physics:approximation`` via ``UsdPhysics.MeshCollisionAPI``. No PhysX cooking schema is
@@ -530,6 +547,7 @@ def test_mesh_collision_base_cfg_writes_approximation_token(setup_simulation):
     )
 
 
+@pytest.mark.isaacsim_ci
 def test_physx_convex_hull_writes_tuning_attrs(setup_simulation):
     """Setting tuning fields on ``PhysxConvexHullPropertiesCfg`` authors the
     ``physxConvexHullCollision:*`` namespaced attributes AND applies
@@ -553,6 +571,7 @@ def test_physx_convex_hull_writes_tuning_attrs(setup_simulation):
     assert "PhysxConvexHullCollisionAPI" in applied
 
 
+@pytest.mark.isaacsim_ci
 def test_physx_convex_hull_no_physx_schema_when_no_tuning_fields_set(setup_simulation):
     """Regression: ``PhysxConvexHullPropertiesCfg()`` with all tuning fields None must NOT
     apply ``PhysxConvexHullCollisionAPI``. The approximation token is still authored on the
@@ -576,12 +595,14 @@ def test_physx_convex_hull_no_physx_schema_when_no_tuning_fields_set(setup_simul
     )
 
 
+@pytest.mark.isaacsim_ci
 def test_bounding_cube_default_token(setup_simulation):
     """``BoundingCubePropertiesCfg()`` defaults to the ``boundingCube`` token."""
     cfg = schemas.BoundingCubePropertiesCfg()
     assert cfg.mesh_approximation_name == "boundingCube"
 
 
+@pytest.mark.isaacsim_ci
 def test_usd_api_physx_api_attrs_deprecated(setup_simulation):
     """Reading ``cfg.usd_api`` and ``cfg.physx_api`` on the new mesh cfgs emits a
     DeprecationWarning and returns the legacy-mapped string value."""
@@ -602,6 +623,7 @@ def test_usd_api_physx_api_attrs_deprecated(setup_simulation):
     assert physx_api_value == "PhysxConvexHullCollisionAPI"
 
 
+@pytest.mark.isaacsim_ci
 def test_modify_properties_on_invalid_prim(setup_simulation):
     """Test modifying properties on a prim that does not exist."""
     sim, _, rigid_cfg, _, _, _ = setup_simulation
@@ -610,6 +632,7 @@ def test_modify_properties_on_invalid_prim(setup_simulation):
         schemas.modify_rigid_body_properties("/World/asset_xyz", rigid_cfg)
 
 
+@pytest.mark.isaacsim_ci
 def test_modify_properties_on_articulation_instanced_usd(setup_simulation):
     """Test modifying properties on articulation instanced usd.
 
@@ -640,6 +663,7 @@ def test_modify_properties_on_articulation_instanced_usd(setup_simulation):
     assert sim_utils.find_global_fixed_joint_prim("/World/asset_instanced", check_enabled_only=True) is not None
 
 
+@pytest.mark.isaacsim_ci
 def test_modify_properties_on_articulation_usd(setup_simulation):
     """Test setting properties on articulation usd."""
     sim, arti_cfg, rigid_cfg, collision_cfg, mass_cfg, joint_cfg = setup_simulation
@@ -669,6 +693,7 @@ def test_modify_properties_on_articulation_usd(setup_simulation):
     _validate_articulation_properties_on_prim("/World/asset", arti_cfg, True)
 
 
+@pytest.mark.isaacsim_ci
 def test_activate_contact_sensors_nested_rigid_bodies(setup_simulation):
     """Test contact-report schemas are applied to nested rigid-body trees."""
     stage = sim_utils.get_current_stage()
@@ -695,6 +720,7 @@ def test_activate_contact_sensors_nested_rigid_bodies(setup_simulation):
         assert prim.GetAttribute("physxContactReport:threshold").Get() == pytest.approx(2.5)
 
 
+@pytest.mark.isaacsim_ci
 def test_modify_rigid_body_and_mass_properties_nested_rigid_bodies(setup_simulation):
     """Test rigid-body and mass properties are applied to nested rigid-body trees."""
     stage = sim_utils.get_current_stage()
@@ -720,6 +746,7 @@ def test_modify_rigid_body_and_mass_properties_nested_rigid_bodies(setup_simulat
         assert prim.GetAttribute("physics:mass").Get() == pytest.approx(2.5), f"Failed for {prim_path}"
 
 
+@pytest.mark.isaacsim_ci
 def test_defining_rigid_body_properties_on_prim(setup_simulation):
     """Test defining rigid body properties on a prim."""
     sim, _, rigid_cfg, collision_cfg, mass_cfg, _ = setup_simulation
@@ -752,6 +779,7 @@ def test_defining_rigid_body_properties_on_prim(setup_simulation):
     _validate_mass_properties_on_prim("/World", mass_cfg)
 
 
+@pytest.mark.isaacsim_ci
 def test_defining_articulation_properties_on_prim(setup_simulation):
     """Test defining articulation properties on a prim."""
     sim, arti_cfg, rigid_cfg, collision_cfg, mass_cfg, _ = setup_simulation
@@ -773,6 +801,7 @@ def test_defining_articulation_properties_on_prim(setup_simulation):
     _validate_mass_properties_on_prim("/World/parent", mass_cfg)
 
 
+@pytest.mark.isaacsim_ci
 def test_multi_instance_schema_detection_on_tendon_joints(setup_simulation):
     """Test that multi-instance PhysX tendon schema tokens are recognized with their instance suffixes.
 

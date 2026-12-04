@@ -50,6 +50,7 @@ def _has_authored_api_schema(prim, schema_name: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.isaacsim_ci
 def test_mujoco_gravcomp_authored_only_when_set(setup_sim):
     """gravcomp=0.5 writes mjc:gravcomp=0.5; gravcomp=None leaves the attribute unauthored."""
     stage = sim_utils.get_current_stage()
@@ -75,6 +76,7 @@ def test_mujoco_gravcomp_authored_only_when_set(setup_sim):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.isaacsim_ci
 def test_mujoco_actuatorgravcomp_authored_only_when_set(setup_sim):
     """actuatorgravcomp=True writes mjc:actuatorgravcomp on the joint prim; None leaves it unauthored."""
     stage = sim_utils.get_current_stage()
@@ -94,6 +96,7 @@ def test_mujoco_actuatorgravcomp_authored_only_when_set(setup_sim):
     assert not attr.IsValid(), "mjc:actuatorgravcomp should not be authored when None"
 
 
+@pytest.mark.isaacsim_ci
 @pytest.mark.parametrize("cfg_type", [NewtonJointDrivePropertiesCfg, MujocoJointDrivePropertiesCfg])
 def test_joint_drive_max_velocity_routes_to_physx_namespace(setup_sim, cfg_type):
     """Inherited angular velocity limits must use the PhysX namespace and degrees/s."""
@@ -107,6 +110,7 @@ def test_joint_drive_max_velocity_routes_to_physx_namespace(setup_sim, cfg_type)
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.isaacsim_ci
 def test_newton_material_schema_applied_only_when_set(setup_sim):
     """Newton material fields write newton:* attributes and apply NewtonMaterialAPI; all-None applies nothing."""
     mat_cfg = NewtonMaterialPropertiesCfg(
@@ -130,6 +134,7 @@ def test_newton_material_schema_applied_only_when_set(setup_sim):
     assert "NewtonMaterialAPI" not in prim.GetAppliedSchemas()
 
 
+@pytest.mark.isaacsim_ci
 def test_newton_material_fragment_authors_all_six_newton_attrs(setup_sim):
     """Regression test: Newton's USD material schema resolver (``SchemaResolverNewton``) reads six
     ``newton:*`` material attributes -- the two friction knobs plus four contact-model attributes
@@ -184,6 +189,7 @@ def test_newton_material_fragment_authors_all_six_newton_attrs(setup_sim):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.isaacsim_ci
 def test_newton_articulation_root_schema_applied_only_when_set(setup_sim):
     """self_collision_enabled=True writes newton:selfCollisionEnabled and applies the API; None applies nothing."""
     stage = sim_utils.get_current_stage()
@@ -209,6 +215,7 @@ def test_newton_articulation_root_schema_applied_only_when_set(setup_sim):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.isaacsim_ci
 def test_newton_sdf_collision_properties_written(setup_sim):
     """SDF fields must write newton:* attributes and apply NewtonSDFCollisionAPI."""
     stage = sim_utils.get_current_stage()
@@ -243,6 +250,7 @@ def test_newton_sdf_collision_properties_written(setup_sim):
     assert "NewtonMeshCollisionAPI" not in applied
 
 
+@pytest.mark.isaacsim_ci
 def test_newton_sdf_collision_schema_not_applied_without_sdf_fields(setup_sim):
     """Base Newton collision fields or an all-None cfg must not apply NewtonSDFCollisionAPI."""
     stage = sim_utils.get_current_stage()
@@ -269,6 +277,7 @@ def test_newton_sdf_collision_schema_not_applied_without_sdf_fields(setup_sim):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.isaacsim_ci
 def test_newton_mesh_collision_mixed_namespace_write(setup_sim):
     """Mesh cfgs route inherited PhysX fields alongside both Newton collision schemas."""
     stage = sim_utils.get_current_stage()

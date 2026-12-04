@@ -49,6 +49,7 @@ def test_fixed_base_g1_ovphysx_conditions_assets_without_mutating_default_config
     assert not isinstance(default_cfg.scene.packing_table.spawn, PackingTableUsdFileCfg)
 
 
+@pytest.mark.isaacsim_ci
 @pytest.mark.parametrize(
     ("cfg_type", "task", "prepare"),
     [

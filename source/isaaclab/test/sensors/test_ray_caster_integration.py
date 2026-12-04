@@ -107,6 +107,7 @@ def sim_ground():
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.isaacsim_ci
 def test_rigid_body_view_path(sim_ground):
     """Mount a ray caster on a prim with RigidBodyAPI (no ArticulationRootAPI).
 
@@ -144,6 +145,7 @@ def test_rigid_body_view_path(sim_ground):
     assert abs(hits[2]) < 0.5, f"RigidBodyView: downward ray should hit near z=0, got z={hits[2]}"
 
 
+@pytest.mark.isaacsim_ci
 def test_polygon_mesh_hits_outer_surface(sim_ground):
     """A six-quad box reports outer surfaces rather than artificial faces across the box interior."""
     stage = sim_utils.get_current_stage()
@@ -223,6 +225,7 @@ def sim_ground_camera():
     sim.clear_instance()
 
 
+@pytest.mark.isaacsim_ci
 def test_multi_mesh_camera_set_intrinsic_matrices(sim_ground_camera):
     """Depth output must change when intrinsics are updated on MultiMeshRayCasterCamera.
 
@@ -267,6 +270,7 @@ def test_multi_mesh_camera_set_intrinsic_matrices(sim_ground_camera):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.isaacsim_ci
 def test_multi_mesh_camera_d2ip_and_d2c_independent(sim_ground_camera):
     """Requesting both d2ip and d2c simultaneously must produce correct independent results.
 
@@ -323,6 +327,7 @@ def test_multi_mesh_camera_d2ip_and_d2c_independent(sim_ground_camera):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.isaacsim_ci
 def test_multi_mesh_tracks_heterogeneous_links_from_clone_sources(sim_ground):
     """Exact body bindings preserve reordered links, missing target slots and static ground geometry."""
     sim = sim_ground
@@ -393,6 +398,7 @@ def test_multi_mesh_tracks_heterogeneous_links_from_clone_sources(sim_ground):
     torch.testing.assert_close(sensor.data.ray_hits_w.torch.cpu(), expected, atol=1e-3, rtol=0.0)
 
 
+@pytest.mark.isaacsim_ci
 @pytest.mark.parametrize("rigid_mount", [False, True], ids=["static_frames", "rigid_bodies"])
 def test_ray_caster_rejects_mounts_missing_from_environments(sim_ground, rigid_mount):
     """Mounts from a subset of worlds cannot fill the sensor rows used by environment resets."""
@@ -418,6 +424,7 @@ def test_ray_caster_rejects_mounts_missing_from_environments(sim_ground, rigid_m
     assert not scene["scanner"].is_initialized
 
 
+@pytest.mark.isaacsim_ci
 def test_multi_mesh_env_mask_preserves_masked_buffers(sim_ground):
     """Masked environments must retain their pre-update buffer values.
 
@@ -465,6 +472,7 @@ def test_multi_mesh_env_mask_preserves_masked_buffers(sim_ground):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.isaacsim_ci
 def test_update_mesh_transforms_non_identity_offset(sim_ground):
     """Tracked mesh geometry must account for body orientation when applying offset.
 
@@ -554,6 +562,7 @@ def test_update_mesh_transforms_non_identity_offset(sim_ground):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.isaacsim_ci
 def test_ray_casters_read_link_pose_after_joint_write(sim_ground):
     """Ray casters report an articulation child link at its written pose before the next step.
 

@@ -68,6 +68,7 @@ def sim_ground():
 # -------------------------------------------------------------------
 
 
+@pytest.mark.isaacsim_ci
 def test_ray_alignment_modes(sim_ground):
     """Each alignment mode rotates ray starts and directions by its share of the sensor orientation.
 
@@ -172,6 +173,7 @@ def test_ray_alignment_modes(sim_ground):
 # -------------------------------------------------------------------
 
 
+@pytest.mark.isaacsim_ci
 def test_ray_caster_reset_resamples_drift(sim_ground):
     """reset() resamples drift values within the configured drift_range."""
     sim = sim_ground
@@ -232,6 +234,7 @@ def test_ray_caster_reset_resamples_drift(sim_ground):
     assert (sensor.ray_cast_drift.torch == 0.0).all()
 
 
+@pytest.mark.isaacsim_ci
 def test_offset_does_not_affect_pos_w(sim_ground):
     """Verify that cfg.offset.pos shifts ray starts but NOT data.pos_w.
 
@@ -289,6 +292,7 @@ def test_offset_does_not_affect_pos_w(sim_ground):
     )
 
 
+@pytest.mark.isaacsim_ci
 def test_ray_caster_tracks_physics_body_parent_motion(sim_ground):
     """RayCaster pose must follow its physics-body parent after simulation steps."""
     from pxr import UsdGeom, UsdPhysics  # noqa: PLC0415

@@ -14,7 +14,7 @@ from isaaclab_newton.renderers import NewtonOptixRendererCfg
 from rendering_cases import RenderCase, select_rendering_cases
 from rendering_runner import run_stage_rendering_case
 
-pytestmark = pytest.mark.arm_ci
+pytestmark = [pytest.mark.isaacsim_ci, pytest.mark.arm_ci]
 
 _CASES = [
     pytest.param(stage, case, id=f"{stage}-{case.id}", marks=case.marks)

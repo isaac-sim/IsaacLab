@@ -27,6 +27,7 @@ def _default_ovphysx_cfg(monkeypatch):
 
 # each argument maps onto one cfg field, so every value is covered once with the others rotated
 @pytest.mark.parametrize(("gravity_enabled", "device", "dt"), [(True, "cpu", 0.01), (False, "cuda:0", 0.1)])
+@pytest.mark.isaacsim_ci
 def test_build_simulation_context_no_cfg(gravity_enabled, device, dt):
     """Test that the simulation context is built when no simulation cfg is passed in."""
     with build_simulation_context(gravity_enabled=gravity_enabled, device=device, dt=dt) as sim:
@@ -43,6 +44,7 @@ def test_build_simulation_context_no_cfg(gravity_enabled, device, dt):
 
 
 @pytest.mark.parametrize("add_ground_plane", [True, False])
+@pytest.mark.isaacsim_ci
 def test_build_simulation_context_ground_plane(add_ground_plane):
     """Test that the simulation context is built with the correct ground plane."""
     with build_simulation_context(add_ground_plane=add_ground_plane) as sim:
@@ -54,6 +56,7 @@ def test_build_simulation_context_ground_plane(add_ground_plane):
 
 
 @pytest.mark.parametrize("add_lighting", [True, False])
+@pytest.mark.isaacsim_ci
 def test_build_simulation_context_auto_add_lighting(add_lighting):
     """Test that the simulation context is built with the correct lighting.
 
@@ -68,6 +71,7 @@ def test_build_simulation_context_auto_add_lighting(add_lighting):
             assert not sim.stage.GetPrimAtPath("/World/defaultDomeLight").IsValid()
 
 
+@pytest.mark.isaacsim_ci
 def test_build_simulation_context_cfg():
     """Test that the simulation context honors sim_cfg's values, with an explicit
     device override winning when both ``sim_cfg`` and ``device`` are passed.

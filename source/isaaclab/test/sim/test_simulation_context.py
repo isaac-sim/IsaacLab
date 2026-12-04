@@ -45,6 +45,7 @@ Basic Configuration Tests
 """
 
 
+@pytest.mark.isaacsim_ci
 @pytest.mark.parametrize("device", test_devices())
 def test_init(device, monkeypatch):
     """Test the simulation context initialization."""
@@ -93,6 +94,7 @@ def test_init(device, monkeypatch):
     np.testing.assert_almost_equal(gravity, cfg.gravity)
 
 
+@pytest.mark.isaacsim_ci
 @pytest.mark.parametrize(
     "physics_cfg",
     [OvPhysxCfg(), NewtonCfg(solver_cfg=MJWarpSolverCfg())],
@@ -118,6 +120,7 @@ def test_stop_is_dispatched_for_lazy_class_type(physics_cfg):
     assert stopped, "PhysicsEvent.STOP was not dispatched at teardown"
 
 
+@pytest.mark.isaacsim_ci
 def test_singleton():
     """Construction creates a context; only instance() retrieves the live context."""
     sim = SimulationContext(SimulationCfg(dt=0.01))
@@ -150,6 +153,7 @@ Property Tests.
 """
 
 
+@pytest.mark.isaacsim_ci
 def test_carb_setting():
     """Test setting carb settings."""
     sim = SimulationContext()
@@ -161,6 +165,7 @@ def test_carb_setting():
     assert sim.get_setting("/myExt/test_value") == 42
 
 
+@pytest.mark.isaacsim_ci
 def test_headless_mode():
     """Test that render mode is headless since we are running in headless mode."""
     sim = SimulationContext()
@@ -173,6 +178,7 @@ Timeline Operations Tests.
 """
 
 
+@pytest.mark.isaacsim_ci
 def test_timeline_pause():
     """Test timeline pause operation."""
     sim = SimulationContext()
@@ -192,6 +198,7 @@ Reset and Step Tests
 """
 
 
+@pytest.mark.isaacsim_ci
 def test_reset(monkeypatch):
     """Test simulation reset, then soft reset, forward, step, and render on the reset simulation."""
     cfg = SimulationCfg(dt=0.01)
@@ -232,6 +239,7 @@ Stage Operations Tests
 """
 
 
+@pytest.mark.isaacsim_ci
 def test_clear_stage():
     """Test clearing the stage."""
     sim = SimulationContext()
@@ -261,6 +269,7 @@ Physics Configuration Tests
 """
 
 
+@pytest.mark.isaacsim_ci
 def test_zero_gravity():
     """Test that zero gravity (no direction or magnitude) can be set; ``test_init`` covers a non-zero vector."""
     from pxr import UsdPhysics
@@ -290,6 +299,7 @@ Physics Events Callback Tests.
 """
 
 
+@pytest.mark.isaacsim_ci
 @pytest.mark.parametrize(
     "event_type",
     [PhysicsEvent.MODEL_INIT, PhysicsEvent.PHYSICS_READY],
@@ -328,6 +338,7 @@ def test_physics_event_triggered_on_reset(event_type):
             sim.backend_manager.deregister_callback(callback_id)
 
 
+@pytest.mark.isaacsim_ci
 def test_multiple_physics_event_callbacks():
     """Test that multiple callbacks can be registered for the same physics event."""
     cfg = SimulationCfg(dt=0.01)
