@@ -145,6 +145,48 @@ alias.
 
 For combining visualizers, running headless, and other common use cases, see `Usage`_ below.
 
+.. _newton-viewer-workspace:
+
+Newton viewer workspace
+~~~~~~~~~~~~~~~~~~~~~~~
+
+The Newton visualizer opens a dockable viewport, Scene explorer, inspector, console, and
+display-history timeline. Open a packaged program with:
+
+.. code-block:: bash
+
+   uv run isaaclab demo newton-block-and-tackle --viz newton
+
+Start a packaged demo or example to browse compatible programs in the viewer's **Examples**
+tab, under **Isaac Lab / Demos** and **Isaac Lab / Examples**. Selecting a program replaces the
+simulation and retains the window, including its size, position, and dock layout.
+Programs that require Kit's viewport or a missing optional dependency are omitted.
+Python imports and compiled Warp kernels stay available across switches. A program's first
+launch can take longer while Newton initializes its solver and compiles new kernels; later
+launches still construct a fresh scene and solver.
+
+The workspace's Play/Pause controls stop simulation while keeping the UI responsive.
+Step advances one physics step, including when simulation is paused. Tasks with action
+decimation need multiple physics steps to complete one policy action. Restart resets
+RL episodes and reports episode boundaries to policies, including recurrent policies.
+Packaged programs restart in the same window after releasing their simulation resources,
+preserving their original command arguments.
+
+Training starts with history recording disabled to avoid copying simulation arrays from the GPU
+to the host on every displayed frame. Enable **Record history** in the timeline when needed,
+or set :attr:`~isaaclab_visualizers.newton.NewtonGLBackendCfg.record_history` explicitly in the
+visualizer configuration. Demos, examples, and playback record history by default. The recording
+choice is retained across camera changes and episode resets. Paused single-steps record the new
+physics state while UI-only redraws leave the history unchanged. All viewer windows remain
+responsive while simulation is paused.
+
+Scrubbing history changes the displayed geometry while retaining the live solver state.
+Resume from the live end of the timeline to continue simulation. History does not rewind
+policy memory, task managers, or camera images. The native state
+and control inspectors are read-only because direct Newton writes bypass Isaac Lab's
+asset caches and episode lifecycle. Use the OpenGL perspective view to scrub recorded
+geometry. RTX and scene camera views continue to show live camera images.
+
 Visualizer presets
 ~~~~~~~~~~~~~~~~~~
 

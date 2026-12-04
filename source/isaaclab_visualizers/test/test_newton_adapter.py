@@ -13,7 +13,7 @@ import sys
 import textwrap
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import Mock, call
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -360,7 +360,9 @@ def test_newton_viewer_camera_keys_ignore_mouse_capture(monkeypatch):
     viewer._camera_speed = 1.0
     viewer._paused = False
     viewer._rendering_paused = False
-    viewer.renderer = SimpleNamespace(is_key_down=lambda symbol: symbol == key.W)
+    viewer.renderer = SimpleNamespace(
+        window=SimpleNamespace(context=object()), is_key_down=lambda symbol: symbol == key.W, set_title=Mock()
+    )
 
     gui = ViewerGui.__new__(ViewerGui)
     gui.ui = SimpleNamespace(
@@ -580,6 +582,7 @@ class _Viewer:
         self.show_contacts = False
         self.show_lidar_hits = False
         self.paused = False
+        self._workspace_enabled = False
         self.logged_state = None
         self.logged_contacts = None
         self.logged_arrows = None
@@ -591,6 +594,9 @@ class _Viewer:
         self.renderer = SimpleNamespace(window=SimpleNamespace(get_framebuffer_size=lambda: (640, 480)))
 
     def is_paused(self):
+        return self.paused
+
+    def is_rendering_paused(self):
         return self.paused
 
     def is_running(self):
@@ -677,6 +683,7 @@ def _make_newton_visualizer(viewer, scene_data_provider=None, state=None, *, cfg
         state_0=state,
         geometry_offsets={},
         contacts=None,
+        solver=None,
         geometry_change_version=0,
     )
     visualizer._geometry_change_version = 0
@@ -687,6 +694,7 @@ def _make_newton_visualizer(viewer, scene_data_provider=None, state=None, *, cfg
     visualizer._sim = SimpleNamespace(
         get_scene_data_provider=lambda: provider,
         get_physics_step_count=lambda: visualizer._sim_time,
+        get_physics_dt=lambda: 1.0,
         is_rendering=True,
         backend_manager=NewtonManager(NewtonCfg()),
     )
@@ -766,9 +774,7 @@ def test_newton_visualizer_hard_reset_rebinds_viewer_model(monkeypatch, picking)
     viewer.set_model.assert_called_once_with(new_model)
     assert visualizer._geometry_change_version == 3
     assert viewer._view_controls == visualizer._draw_streaming_view_controls
-    assert viewer.register_ui_callback.call_args_list == [
-        call(viewer._render_training_controls, position="side"),
-    ]
+    viewer.register_ui_callback.assert_not_called()
     viewer.set_visible_worlds.assert_called_once_with([1, 3])
     viewer.set_world_offsets.assert_called_once_with((2.0, 0.0, 0.0))
     assert viewer.show_contacts is True
@@ -1157,6 +1163,7 @@ def test_headless_streaming_recording_advances_with_physics(monkeypatch, tmp_pat
     sim = object.__new__(SimulationContext)
     sim.cfg = SimpleNamespace(visualizer_cfgs=[cfg], dt=0.01)
     sim._has_gui = sim._xr_enabled = False
+    sim._is_stopped = sim._visualizers_started = sim._reset_requested = False
     sim.get_setting = lambda name: False
     sim._physics_step_count, sim._backend_registry = 0, []
     sim.backend_manager = Mock()
