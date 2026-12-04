@@ -23,7 +23,8 @@ import warp as wp
 
 from pxr import Gf, Sdf, Usd, UsdGeom, Vt
 
-from isaaclab.sensors import Camera, LidarData, SensorBase
+from isaaclab.renderers import RenderContext
+from isaaclab.sensors import LidarData, SensorBase
 from isaaclab.sim.utils.prims import clone, get_current_stage
 from isaaclab.sim.views import FrameView
 from isaaclab.utils import math as math_utils
@@ -319,7 +320,8 @@ class OVRTXLidar(SensorBase):
         if request is not None:
             self._sim.render_context.render_into_cameras([request], self._sim.get_physics_step_count())
 
-    _update_buffers_batch_impl = staticmethod(Camera._update_buffers_batch_impl)
+    # Rendered sensors of any type share this batch update, so one step of the engine serves all of them.
+    _update_buffers_batch_impl = staticmethod(RenderContext.capture_sensors)
 
     def _create_pose_writer(self) -> Callable[[], None]:
         """Capture pose inputs without keeping the sensor alive through the shared engine."""

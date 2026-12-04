@@ -397,6 +397,27 @@ class RenderContext:
             for render_data, camera_data in cameras:
                 renderer.read_output(render_data, camera_data)
 
+    @staticmethod
+    def capture_sensors(sensors: Sequence[Any]) -> None:
+        """Capture the due rendered sensors of any type together through their shared context.
+
+        Rendered sensors use this method as their batch update. A sensor's ``_prepare_capture`` writes its pose
+        and returns its request for :meth:`render_into_cameras`, or None when it is not due. Every pose is written
+        before the context steps a renderer, so one step serves that renderer's sensors. A sensor's
+        ``_finish_capture`` then processes what the capture published.
+
+        Args:
+            sensors: Initialized sensors of one simulation. An empty sequence performs no work.
+        """
+        ready = [(sensor, request) for sensor in sensors if (request := sensor._prepare_capture()) is not None]
+        if not ready:
+            return
+
+        sim = ready[0][0]._sim
+        sim.render_context.render_into_cameras([request for _, request in ready], sim.get_physics_step_count())
+        for sensor, _ in ready:
+            sensor._finish_capture()
+
     def reset_stage_prepare_flag(self) -> None:
         """Allow :meth:`ensure_prepare_stage` to run ``prepare_stage`` again (e.g. a new USD stage)."""
         self._prepared_renderer_ids.clear()
