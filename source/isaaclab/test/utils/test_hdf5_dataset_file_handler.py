@@ -100,11 +100,17 @@ def test_convert_dataset_to_xyzw_updates_format_version(tmp_path, external_stora
         pose = episode.create_dataset("root_pose", data=[[1, 2, 3, 1.0, 0, 0, 0]], **storage)
         pose.attrs["frame"] = "world"
         episode["a_pose_alias"] = pose
+        layout = h5py.VirtualLayout(shape=pose.shape, dtype=pose.dtype)
+        layout[:] = h5py.VirtualSource(input_path, pose.name, shape=pose.shape)
+        episode.create_virtual_dataset("virtual_pose_alias", layout)
 
     HDF5DatasetFileHandler.convert_dataset_to_xyzw(input_path, output_path)
     with h5py.File(input_path) as dataset:
         assert dataset.attrs["format_version"] == 0
         assert dataset["data/demo_0/root_pose"][...].tolist() == [[1, 2, 3, 1, 0, 0, 0]]
+    Path(input_path).unlink()
+    if external_storage:
+        (tmp_path / "poses.raw").unlink()
     with h5py.File(output_path) as dataset:
         pose = dataset["data/demo_0/root_pose"]
         assert pose.external is None and pose.attrs["frame"] == "world"
@@ -119,6 +125,10 @@ def test_convert_dataset_to_xyzw_updates_format_version(tmp_path, external_stora
         torch.testing.assert_close(
             loaded_episode.data["root_pose"], torch.tensor([[1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 1.0]], dtype=torch.float64)
         )
+        for alias in ("a_pose_alias", "virtual_pose_alias"):
+            torch.testing.assert_close(
+                loaded_episode.data[alias], torch.tensor([[1.0, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0]], dtype=torch.float64)
+            )
     finally:
         dataset_file_handler.close()
 

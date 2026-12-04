@@ -283,7 +283,8 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
         """Convert a legacy dataset from WXYZ to XYZW quaternion format.
 
         This method reads a dataset file, converts all quaternions from the legacy WXYZ format
-        to the current XYZW format, and writes the result to a new file.
+        to the current XYZW format, and writes the result to a self-contained file. External and virtual
+        datasets are materialized in the output, so it remains readable without the source files.
 
         Args:
             input_path: Path to the input dataset file (legacy WXYZ format).
@@ -311,11 +312,11 @@ class HDF5DatasetFileHandler(DatasetFileHandlerBase):
             for name, item in src.items():
                 if isinstance(item, h5py.Group):
                     copy_group(item, dst.create_group(name))
-                elif name == "root_pose" and item.shape[-1] == 7:
-                    pose = dst.create_dataset_like(name, item, data=convert_pose_quat_wxyz_to_xyzw(item[...]))
-                    pose.attrs.update(item.attrs)
                 else:
-                    src.copy(name, dst, name=name, expand_soft=True, expand_external=True)
+                    data = item[...]
+                    if name == "root_pose" and item.shape[-1] == 7:
+                        data = convert_pose_quat_wxyz_to_xyzw(data)
+                    dst.create_dataset_like(name, item, data=data).attrs.update(item.attrs)
 
         with h5py.File(input_path, "r") as src_file:
             # Check if already converted
