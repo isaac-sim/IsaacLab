@@ -187,14 +187,16 @@ class DigitalFilter(TensorProcessor):
         self.x_n = torch.roll(self.x_n, shifts=1, dims=-1)
         self.x_n[..., 0] = data
 
-        # calculate current filter value: y[i] = Y*A - X*B
-        y_i = torch.matmul(self.x_n, self.B) - torch.matmul(self.y_n, self.A)
-        y_i.squeeze_(-1)
+        # calculate current filter value: y[i] = X*B - Y*A
+        y_i = torch.matmul(self.x_n, self.B).squeeze_(-1)
+        # FIR filters (empty A) have no feedback or output history
+        if self.A.shape[0] == 0:
+            return y_i
+        y_i -= torch.matmul(self.y_n, self.A).squeeze_(-1)
 
-        # FIR filters have no output history when A is empty.
-        if self.A.shape[0] > 0:
-            self.y_n = torch.roll(self.y_n, shifts=1, dims=-1)
-            self.y_n[..., 0] = y_i
+        # move history window for output and add current filter value to history
+        self.y_n = torch.roll(self.y_n, shifts=1, dims=-1)
+        self.y_n[..., 0] = y_i
 
         return y_i
 

@@ -66,23 +66,24 @@ def index_fill_(
     """
     if indices is None:
         data.fill_(value)
-    elif isinstance(indices, slice):
+        return
+    if isinstance(indices, slice):
         selection = [slice(None)] * data.ndim
         selection[dim] = indices
         data[tuple(selection)].fill_(value)
-    else:
-        indices = torch.as_tensor(indices, device=data.device)
-        if indices.dtype == torch.bool:
-            if indices.ndim != 1 or indices.numel() != data.shape[dim]:
-                raise ValueError("Boolean mask must be one-dimensional and match the selected dimension.")
-            shape = [1] * data.ndim
-            shape[dim] = -1
-            data.masked_fill_(indices.reshape(shape), value)
-        else:
-            # An empty Python sequence is inferred as floating point by PyTorch.
-            if indices.numel() and (indices.dtype.is_floating_point or indices.dtype.is_complex):
-                raise TypeError(f"Expected integer indices or a boolean mask, received {indices.dtype}.")
-            data.index_fill_(dim, indices.to(dtype=torch.long), value)
+        return
+    indices = torch.as_tensor(indices, device=data.device)
+    if indices.dtype == torch.bool:
+        if indices.shape != (data.shape[dim],):
+            raise ValueError("Boolean mask must be one-dimensional and match the selected dimension.")
+        shape = [1] * data.ndim
+        shape[dim] = -1
+        data.masked_fill_(indices.reshape(shape), value)
+        return
+    # an empty Python sequence is inferred as floating point
+    if indices.numel() and (indices.dtype.is_floating_point or indices.dtype.is_complex):
+        raise TypeError(f"Expected integer indices or a boolean mask, received {indices.dtype}.")
+    data.index_fill_(dim, indices.to(dtype=torch.long), value)
 
 
 def convert_to_torch(
