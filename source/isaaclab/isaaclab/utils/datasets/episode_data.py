@@ -97,10 +97,7 @@ class EpisodeData:
         """Get the action at the specified index, or None if out of range."""
         if "actions" not in self._data:
             return None
-        actions = self._data["actions"]
-        if not -len(actions) <= action_index < len(actions):
-            return None
-        return actions[action_index]
+        return _index_nested(self._data["actions"], action_index, keep_dim=False)
 
     def get_next_action(self) -> torch.Tensor | None:
         """Get the next action from the dataset."""

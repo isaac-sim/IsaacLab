@@ -160,8 +160,7 @@ def main():
     os.makedirs(os.path.dirname(args.output_file), exist_ok=True)
 
     with h5py.File(args.input_file, "r") as f_in, h5py.File(args.output_file, "w") as f_out:
-        # Preserve the root dataset-format marker so augmented datasets retain the
-        # same quaternion interpretation as their source dataset.
+        # the root format_version marks the quaternion layout of every episode
         if "format_version" in f_in.attrs:
             f_out.attrs["format_version"] = f_in.attrs["format_version"]
 
