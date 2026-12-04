@@ -235,6 +235,25 @@ def test_writes_invalidate_dependent_caches(monkeypatch, backend, asset, trigger
         assert buffer.timestamp < data._sim_timestamp, name
 
 
+@pytest.mark.parametrize("backend", backends("physx", "ovphysx"))
+@pytest.mark.parametrize("selection", ["index", "mask"])
+@pytest.mark.parametrize("asset", _ASSETS)
+def test_inertia_writes_invalidate_com_caches(monkeypatch, backend, asset, selection):
+    obj, _, top, num_bodies = _create(asset, backend, monkeypatch)
+    data = obj.data
+    data.update(dt=0.01)
+    # PhysX re-derives the principal axes from the inertia, which rotates the body-frame center of mass.
+    buffers = {}
+    for name in ("body_com_pose_b", f"{top}_com_pose_w"):
+        getattr(data, name)
+        buffers[name] = getattr(data, "_" + name)
+        buffers[name].timestamp = data._sim_timestamp
+    method, kwarg = _writer(obj, asset, "inertias", selection)
+    method(**{kwarg: _payload((_NUM_INSTANCES, num_bodies), (9,))})
+    for name, buffer in buffers.items():
+        assert buffer.timestamp < data._sim_timestamp, name
+
+
 @pytest.mark.parametrize("backend", backends("physx"))
 @pytest.mark.parametrize("asset", _ASSETS)
 def test_prim_deletion_clears_callbacks_only_for_owned_prims(monkeypatch, backend, asset):
