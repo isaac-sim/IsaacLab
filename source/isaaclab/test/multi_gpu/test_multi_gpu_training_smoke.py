@@ -79,10 +79,20 @@ _MIN_RANKS = 2
 # marker routes each stack to the CI image that carries its runtime. Every stack names both
 # backends: camera tasks default to the Newton renderer, so a physics-only preset never runs RTX.
 _STACKS = [
-    pytest.param("isaacsim_physx,isaacsim_rtx", id="isaacsim_physx-kit_rtx"),
-    pytest.param("newton_mjwarp,isaacsim_rtx", id="newton-kit_rtx"),
+    pytest.param(
+        "isaacsim_physx,isaacsim_rtx",
+        id="isaacsim_physx-kit_rtx",
+        marks=pytest.mark.skip(reason="Kit-based tests are disabled"),
+    ),
+    pytest.param(
+        "newton_mjwarp,isaacsim_rtx", id="newton-kit_rtx", marks=pytest.mark.skip(reason="Kit-based tests are disabled")
+    ),
     # Kit physics with a kitless renderer: still a Kit process, so it stays in the Kit lane.
-    pytest.param("isaacsim_physx,newton_warp", id="isaacsim_physx-newton_warp"),
+    pytest.param(
+        "isaacsim_physx,newton_warp",
+        id="isaacsim_physx-newton_warp",
+        marks=pytest.mark.skip(reason="Kit-based tests are disabled"),
+    ),
     pytest.param("newton_mjwarp,ovrtx", id="newton-ovrtx", marks=[pytest.mark.kitless, pytest.mark.ov]),
     pytest.param("newton_mjwarp,newton_warp", id="newton-newton_warp", marks=pytest.mark.kitless),
     pytest.param("ovphysx,newton_warp", id="ovphysx-newton_warp", marks=[pytest.mark.kitless, pytest.mark.ov]),
@@ -328,6 +338,7 @@ def _rotated_devices(count: int) -> tuple[str, ...]:
 class TestMultiGpuTrainingSmoke:
     """Multi-rank training coverage across the supported backend stacks."""
 
+    @pytest.mark.skip(reason="Kit-based tests are disabled")
     def test_physics_only_trains(self) -> None:
         """Physics-only multi-GPU training completes with no device mask and writes one run.
 

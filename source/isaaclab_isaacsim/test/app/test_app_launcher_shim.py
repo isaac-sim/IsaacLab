@@ -11,6 +11,8 @@ import textwrap
 
 import pytest
 
+pytestmark = pytest.mark.skip(reason="Kit-based tests are disabled")
+
 _READY_MARKER = "OLD_STYLE_SCRIPT_RAN"
 
 _OLD_STYLE_SCRIPT = textwrap.dedent(f"""

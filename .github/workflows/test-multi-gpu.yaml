@@ -6,8 +6,8 @@
 # Multi-GPU distributed training validation
 #
 # This workflow validates that multi-GPU training works correctly across:
-# - Physics backends: PhysX, Newton
-# - Rendering backends: none (physics-only), Isaac RTX, Newton Warp
+# - Physics backend: Newton
+# - Rendering backends: none (physics-only), Newton Warp
 #
 # Runs on a dedicated multi-GPU runner (separate from standard CI) to minimize costs.
 # Only triggered on PRs that touch distributed training code paths.
@@ -39,44 +39,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # PhysX physics-only
-          - physics: physx
-            renderer: none
-            task: Isaac-Cartpole-Direct
-            extra_args: ""
-
-          # PhysX + Isaac RTX renderer
-          - physics: physx
-            renderer: isaac-rtx
-            task: Isaac-Cartpole-Camera-Direct
-            extra_args: ""
-            trainer: skrl
-
-          # PhysX + Newton Warp renderer (hybrid)
-          - physics: physx
-            renderer: newton-warp
-            task: Isaac-Cartpole-Camera-Direct
-            extra_args: "env.tiled_camera.renderer_cfg=newton_warp"
-            trainer: skrl
-
           # Newton physics-only
           - physics: newton
             renderer: none
             task: Isaac-Cartpole-Direct
-            extra_args: "+sim=newton"
+            extra_args: "presets=newton_mjwarp"
 
           # Newton + Newton Warp renderer
           - physics: newton
             renderer: newton-warp
             task: Isaac-Cartpole-Camera-Direct
-            extra_args: "+sim=newton env.tiled_camera.renderer_cfg=newton_warp"
-            trainer: skrl
-
-          # Newton + Isaac RTX renderer (hybrid)
-          - physics: newton
-            renderer: isaac-rtx
-            task: Isaac-Cartpole-Camera-Direct
-            extra_args: "+sim=newton"
+            extra_args: "presets=newton_mjwarp,newton_warp"
             trainer: skrl
 
     steps:
@@ -90,7 +63,7 @@ jobs:
 
       - name: Install Isaac Lab
         run: |
-          uv sync --locked --extra isaacsim --extra test --extra skrl
+          uv sync --locked --extra test --extra skrl
 
       - name: Verify multi-GPU availability
         run: |

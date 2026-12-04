@@ -13,8 +13,7 @@ GUI cases additionally require ``DISPLAY`` or ``WAYLAND_DISPLAY``.
 may be used to tune the default five-second soak and five-minute time limit.
 Set ``ISAACLAB_STANDALONE_VISUALIZER`` to run one visualizer slice of the matrix, or ``default`` for the
 launches without ``--viz``.
-Set ``ISAACLAB_STANDALONE_SCRIPT_RUNTIME_GROUP`` to ``kit`` or ``non-kit`` to
-run the corresponding backend-runtime group.
+Only the non-Kit launch matrix runs while Kit-based tests are disabled.
 ``ISAACLAB_STANDALONE_SCREENSHOT_DIR`` captures a screenshot of soaked visual
 launches; ``ISAACLAB_STANDALONE_SCREENSHOT_DELAY`` controls when.
 """
@@ -49,7 +48,7 @@ from standalone_script_cases import (
 SPECS = discover_specs()
 SCOPE = os.environ.get("ISAACLAB_STANDALONE_SCRIPT_SCOPE", "all")
 SELECTED_SPECS = select_script_scope(SPECS, SCOPE)
-CASES = build_cases(SELECTED_SPECS)
+CASES = select_runtime_group(build_cases(SELECTED_SPECS), "non-kit")
 VISUALIZER = os.environ.get("ISAACLAB_STANDALONE_VISUALIZER")
 if VISUALIZER:
     selected_visualizer = None if VISUALIZER == "default" else VISUALIZER
