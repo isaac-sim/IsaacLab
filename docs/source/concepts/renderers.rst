@@ -517,11 +517,20 @@ rendering, then read each camera's output. An empty sequence performs no renderi
 
 .. code-block:: python
 
-   renderer.render_batch([first_path, second_path])
+   sim_ctx.render_context.update_scene_state(sim_ctx.get_physics_step_count())
+   dt = sim_ctx.render_context.get_render_dt(renderer)
+   renderer.render_batch([first_path, second_path], dt)
    renderer.read_output(first_path, first_camera_data)
    renderer.read_output(second_path, second_camera_data)
 
-:meth:`~isaaclab.renderers.BaseRenderer.render` accepts a single capture path.
+``dt`` is the simulated time [s] that the renderer's engine has not rendered yet. It advances the
+engine once for the batch, not once per camera.
+:meth:`~isaaclab.renderers.RenderContext.update_scene_state` publishes the current physics step to
+the render context. :meth:`~isaaclab.renderers.RenderContext.get_render_dt` then returns ``dt``, and
+returns zero when another capture already advanced the same engine at this simulated time. A call
+without ``dt`` captures at the current engine time.
+
+:meth:`~isaaclab.renderers.BaseRenderer.render` accepts a single capture path and the same ``dt``.
 The default ``render_batch()`` implementation calls ``render()`` for each entry. OVRTX steps all
 registered render products together and publishes the requested cameras' observations.
 
@@ -576,6 +585,13 @@ the transition, Camera forwards a custom renderer's legacy object unchanged and 
 including in ``OVRTXRenderer.drain_pending_renders``. Replace ``cleanup(None)`` with a guard
 that calls ``cleanup(path)`` only after successful registration. Migrate before support for
 legacy handles and ``cleanup(None)`` is removed in a subsequent major release.
+
+Accept the ``dt`` argument in ``render(render_data, dt)`` and ``render_batch(render_data, dt)``.
+The render context always passes it, so this change has no transition period. ``dt`` is the
+simulated time [s] to advance before the capture. A renderer with a scene clock returns its last
+accepted submission time from :attr:`~isaaclab.renderers.BaseRenderer.render_time`, the same value
+for every renderer sharing an engine. A renderer without a clock keeps the default ``None`` and
+ignores ``dt``.
 
 Newton, OVRTX and OVXR generate renderer-local capture identifiers. Isaac RTX uses the USD
 path of its Kit ``RenderProduct``. For an XR feed backed by Replicator, return that product path.

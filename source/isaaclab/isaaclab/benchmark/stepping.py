@@ -70,9 +70,9 @@ def profile_renderers(
             original = vars(renderer).get("render_batch", missing)
 
             @wraps(render)
-            def timed_render(render_data: Any, _render=render) -> None:
+            def timed_render(render_data: Any, *args, _render=render, **kwargs) -> None:
                 with wp.ScopedTimer(RENDER_PROFILE_SCOPE, dict=scope_timings, print=False, synchronize=True):
-                    return _render(render_data)
+                    return _render(render_data, *args, **kwargs)
 
             renderer.render_batch = timed_render
             originals.append((renderer, original))

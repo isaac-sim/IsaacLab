@@ -89,6 +89,8 @@ def _simulation_registry(monkeypatch):
         plan=None,
     )
     sim.render_context = sim._render_context
+    sim.get_physics_step_count = lambda: 0
+    sim.get_physics_dt = lambda: 0.01
     sim.get_clone_plan = lambda: sim.plan
     sim.get_scene_data_provider = lambda: types.SimpleNamespace(
         backend=types.SimpleNamespace(transform_paths=[]), get_geometry_points=lambda: {}
@@ -204,8 +206,8 @@ def test_base_renderer_contract_under_the_session_lease(leased_renderer, monkeyp
     with pytest.raises(RuntimeError, match="no such camera panel"):
         renderer.update_camera(camera, None, None, None)
     for name, operation in {
-        "render": lambda: renderer.render(camera),
-        "render_batch": lambda: renderer.render_batch((camera,)),
+        "render": lambda: renderer.render(camera, dt=0.025),
+        "render_batch": lambda: renderer.render_batch((camera,), dt=0.025),
         "read_output": lambda: renderer.read_output(camera, None),
         "update_camera_intrinsics": lambda: renderer.update_camera_intrinsics(camera, None, None),
     }.items():

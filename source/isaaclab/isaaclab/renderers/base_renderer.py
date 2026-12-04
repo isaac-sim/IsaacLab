@@ -63,6 +63,16 @@ class BaseRenderer(ABC):
         """
         return None
 
+    @property
+    def render_time(self) -> float | None:
+        """Simulated time [s] reached by accepted submissions, or ``None`` for a renderer without a clock.
+
+        Temporal renderers expose the same value for every renderer sharing an engine. Advance it by
+        the supplied ``dt`` only after submission is accepted, before waiting for or reading results.
+        Initialize it to the simulated time when the engine is created.
+        """
+        return None
+
     @abstractmethod
     def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
         """Per-output layout (channels + dtype) this renderer can produce.
@@ -187,15 +197,20 @@ class BaseRenderer(ABC):
         raise NotImplementedError(f"{type(self).__name__} does not support runtime camera calibration.")
 
     @abstractmethod
-    def render(self, render_data: str) -> None:
+    def render(self, render_data: str, dt: float = 0.0) -> None:
         """Submit a capture; :meth:`read_output` publishes its camera's available observation.
+
+        ``dt`` advances the shared engine once, not each camera. The render context calculates it
+        from :attr:`render_time`. Direct callers must supply the elapsed interval themselves;
+        the default captures at the current engine time.
 
         Args:
             render_data: The capture data path from :meth:`create_render_data`.
+            dt: Simulated seconds to advance the engine. Renderers without a clock ignore this.
         """
         pass
 
-    def render_batch(self, render_data: Sequence[str]) -> None:
+    def render_batch(self, render_data: Sequence[str], dt: float = 0.0) -> None:
         """Submit captures for a collection of cameras.
 
         All camera poses and shared scene state must be prepared before calling this method.
@@ -205,9 +220,11 @@ class BaseRenderer(ABC):
 
         Args:
             render_data: Capture data paths from :meth:`create_render_data`.
+            dt: Simulated seconds to advance once for the batch, not once per camera.
         """
         for data in render_data:
-            self.render(data)
+            self.render(data, dt)
+            dt = 0.0
 
     @abstractmethod
     def read_output(self, render_data: str, camera_data: CameraData) -> None:
