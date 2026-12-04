@@ -93,6 +93,7 @@ class JointImpedanceController:
         """Reset the internals."""
         pass
 
+    @torch.no_grad()
     def set_command(self, command: torch.Tensor):
         """Set target end-effector pose command.
 

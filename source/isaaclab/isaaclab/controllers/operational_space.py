@@ -215,6 +215,7 @@ class OperationalSpaceController:
         self.desired_ee_wrench_b = None
         self.desired_ee_wrench_task = None
 
+    @torch.no_grad()
     def set_command(
         self,
         command: torch.Tensor,

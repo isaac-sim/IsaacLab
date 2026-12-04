@@ -2,7 +2,7 @@
   :class:`~isaaclab.controllers.joint_impedance.JointImpedanceController` and
   :class:`~isaaclab.controllers.operational_space.OperationalSpaceController` clamping the commanded impedance
   parameters in place. This wrote the clamped values back into the caller's command tensor, and
-  ``set_command`` raised for commands that are broadcast or carry a gradient. The command is now only read.
+  ``set_command`` raised for commands that are broadcast or carry a gradient. The command is now only read, without retaining its autograd graph in controller state.
 * Fixed the ``"variable_kp"`` impedance mode of
   :class:`~isaaclab.controllers.joint_impedance.JointImpedanceController` ignoring
   :attr:`~isaaclab.controllers.joint_impedance_cfg.JointImpedanceControllerCfg.damping_ratio` and always using

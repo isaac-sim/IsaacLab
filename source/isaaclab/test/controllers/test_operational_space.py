@@ -1087,12 +1087,13 @@ def test_compute_matches_operational_space_law(scenario_name: str) -> None:
         command.append(torch.rand(_NUM_ENVS, 6, generator=generator) * 1200.0 - 100.0)
     if cfg.impedance_mode == "variable":
         command.append(torch.rand(_NUM_ENVS, 6, generator=generator) * 2.0 - 0.5)
-    # a command that requires grad rejects in-place and out= writes, so it guards the copy-before-clamp
+    # A policy command must not be mutated or leave an autograd graph in persistent controller state.
     command = torch.cat(command, dim=-1).requires_grad_()
     command_before = command.detach().clone()
 
     controller.set_command(command, current_ee_pose_b=ee_pose_b, current_task_frame_pose_b=task_frame_pose_b)
     assert torch.equal(command, command_before)
+    controller.set_command(command_before, current_ee_pose_b=ee_pose_b, current_task_frame_pose_b=task_frame_pose_b)
     actual = controller.compute(
         jacobian_b=jacobian_b,
         current_ee_pose_b=ee_pose_b,
@@ -1118,6 +1119,7 @@ def test_compute_matches_operational_space_law(scenario_name: str) -> None:
         joint_vel,
         nullspace_target,
     )
+    assert not actual.requires_grad
     torch.testing.assert_close(actual, reference, atol=1e-3, rtol=1e-3)
 
 
