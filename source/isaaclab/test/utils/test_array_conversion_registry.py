@@ -8,7 +8,7 @@ import pytest
 import torch
 import warp as wp
 
-from isaaclab.utils.array import index_fill_
+from isaaclab.utils.array import convert_to_torch, index_fill_
 from isaaclab.utils.dict import convert_dict_to_backend
 
 pytestmark = pytest.mark.unit
@@ -80,3 +80,28 @@ def test_index_fill_rejects_noninteger_indices(indices):
     with pytest.raises(TypeError, match="Expected integer indices"):
         index_fill_(data, indices, 99)
     torch.testing.assert_close(data, original)
+
+
+@pytest.mark.parametrize("values", [[16777217, -16777217], (16777217, -16777217)])
+def test_convert_to_torch_sequence_preserves_explicit_integer_dtype(values: list[int] | tuple[int, ...]) -> None:
+    result = convert_to_torch(values, dtype=torch.int64)
+    torch.testing.assert_close(result, torch.tensor(values, dtype=torch.int64))
+
+
+def test_convert_to_torch_sequence_preserves_explicit_double_precision() -> None:
+    values = [1.0 + 2**-40, -1.0 - 2**-40]
+    result = convert_to_torch(values, dtype=torch.float64)
+    torch.testing.assert_close(result, torch.tensor(values, dtype=torch.float64), atol=0, rtol=0)
+
+
+def test_convert_to_torch_sequence_keeps_default_dtype() -> None:
+    values = [1, 2, 3]
+    result = convert_to_torch(values)
+    assert result.dtype == torch.get_default_dtype()
+    assert result.tolist() == [1.0, 2.0, 3.0]
+
+
+def test_convert_to_torch_sequence_preserves_narrowing_cast() -> None:
+    result = convert_to_torch([128, -129], dtype=torch.int8)
+    assert result.dtype == torch.int8
+    assert result.tolist() == [-128, 127]
