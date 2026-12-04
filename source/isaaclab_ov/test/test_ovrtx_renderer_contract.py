@@ -319,9 +319,18 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     sim.get_physics_step_count = lambda: 3
     other = sim.get_or_create_backend(replace(cfg, enable_shadows=True))
     assert other.backend is not None
-    # An engine created after physics stepped starts at the current simulated time; a shared one keeps its clock.
-    assert renderer.render_time == 0.0
-    assert other.render_time == (0.0 if shared_physics else 3 * _PHYSICS_DT)
+    # A renderer attaching to an engine without sensors starts its clock at the current simulated time,
+    # whether the engine is new or already existed.
+    assert other.render_time == 3 * _PHYSICS_DT
+    assert renderer.render_time == (3 * _PHYSICS_DT if shared_physics else 0.0)
+    # An engine with sensors keeps its clock when a renderer attaches.
+    attached, other.backend = other.backend, None
+    attached.render_products.add("/Render/Product")
+    sim.get_physics_step_count = lambda: 5
+    OvrtxReplicateContext.prepare(sim, {OvrtxReplicateContext: set()})
+    attached.render_products.discard("/Render/Product")
+    assert other.backend is attached
+    assert other.render_time == 3 * _PHYSICS_DT
     assert (other.backend is renderer.backend) is shared_physics
     assert (other.scene is renderer.scene) is shared_physics
     assert loaded == [str(dependency)] * (1 if shared_physics else 2)

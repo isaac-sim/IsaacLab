@@ -327,13 +327,13 @@ def _resolve_env_light_partitions(
 class OVRTXBackend:
     """Own one native renderer, independently of its camera products and optional OVStage."""
 
-    def __init__(self, cfg: OVRTXBackendCfg, *, step_time: float = 0.0):
+    def __init__(self, cfg: OVRTXBackendCfg):
         self.cfg = cfg
         self.attached = False
         self.render_products: set[str] = set()
-        # Accepted submission time [s] is shared by every renderer on this engine. It starts at the simulated
-        # time at creation, so a newly created engine does not simulate time from before its creation.
-        self.step_time = step_time
+        # Accepted submission time [s] is shared by every renderer on this engine. The replicate context moves it
+        # to the current simulated time while the engine has no sensors, so it does not simulate time before them.
+        self.step_time = 0.0
         # Lidars of every renderer on this engine, and their renderers. Every timed step scans all of them.
         self.lidars: dict[OVRTXLidarRenderData, OVRTXRenderer] = {}
         # Camera sensors of every renderer on this engine without a rendered frame, and their renderers.
