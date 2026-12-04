@@ -251,10 +251,8 @@ Photo-real rendering
 
 **Photo-real rendering** uses RTX Real-Time Path-Tracing (RTPT) for reflections,
 transparency, and lighting. It is a rendering mode, not a preset name. OVRTX runs
-it without Kit; Isaac RTX runs it inside Isaac Sim. See
-:ovrtx-docs:`OVRTX Real-Time Path-Tracing <sensors/cameras/render_modes/real_time_path_tracing.rst>`
-and `Isaac Sim rendering modes
-<https://docs.isaacsim.omniverse.nvidia.com/latest/reference_material/rendering_modes.html>`_.
+it. See
+:ovrtx-docs:`OVRTX Real-Time Path-Tracing <sensors/cameras/render_modes/real_time_path_tracing.rst>`.
 
 .. tab-set::
 

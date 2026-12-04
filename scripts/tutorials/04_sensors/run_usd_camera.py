@@ -7,15 +7,14 @@
 This script shows how to use the camera sensor from the Isaac Lab framework.
 
 Instead of using the simulator or OpenGL convention for the camera, we use the robotics or ROS convention.
-OVRTX supplies semantic and instance segmentation; it does not expose Isaac Sim's
-``instance_id_segmentation_fast`` output.
+OVRTX supplies semantic and instance segmentation.
 
 .. code-block:: bash
 
     # Usage with GUI
     uv run --extra ov python scripts/tutorials/04_sensors/run_usd_camera.py --viz newton_rtx
 
-    # Deprecated Isaac Sim path, including instance_id_segmentation_fast outputs
+    # Usage with the Newton OpenGL visualizer, saving the outputs
     uv run --extra ovphysx python scripts/tutorials/04_sensors/run_usd_camera.py \
         --physics ovphysx --viz newton_gl --save
 
@@ -227,8 +226,6 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
             print("Received shape of semantic segm.   : ", camera.data.output["semantic_segmentation"].shape)
         if "instance_segmentation" in camera.data.output.keys():
             print("Received shape of instance segm.   : ", camera.data.output["instance_segmentation"].shape)
-        if "instance_id_segmentation_fast" in camera.data.output.keys():
-            print("Received shape of instance id segm.: ", camera.data.output["instance_id_segmentation_fast"].shape)
         print("-------------------------------")
 
         # Extract camera data

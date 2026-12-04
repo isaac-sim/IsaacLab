@@ -21,7 +21,7 @@ This script demonstrates how to work with the deformable object and interact wit
 
 """
 
-"""Parse CLI first so we can decide whether to launch Isaac Sim Kit."""
+"""Parse CLI first so the selected backends are known before launch."""
 
 import argparse
 from types import SimpleNamespace

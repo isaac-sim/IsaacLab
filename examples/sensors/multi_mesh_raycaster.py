@@ -50,13 +50,10 @@ parser.add_argument(
 parser.add_argument("--physics", default="newton_mjwarp", choices=["ovphysx", "newton_mjwarp"], help="Physics backend.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
-physics_args, _ = parser.parse_known_args()
 parser.set_defaults(visualizer=["newton_rtx"])
 args_cli = parser.parse_args()
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
-if args_cli.physics == "newton_mjwarp" and "kit" in (args_cli.visualizer or []):
-    parser.error("the Kit visualizer is not supported with Newton physics; select newton_gl, rerun, or viser")
 
 import random
 
@@ -226,7 +223,7 @@ class RaycasterSensorSceneCfg(InteractiveSceneCfg):
 
 def randomize_shape_color(prim_path_expr: str):
     """Randomize the color of the geometry."""
-    # Import pxr only after launch_simulation has started Kit for PhysX runs.
+    # Import pxr only after launch_simulation has started the selected backends.
     from pxr import Gf, Sdf
 
     stage = sim_utils.get_current_stage()

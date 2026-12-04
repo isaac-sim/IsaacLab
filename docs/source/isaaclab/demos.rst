@@ -46,9 +46,7 @@ No source checkout is required.
        <button type="button" class="demo-card is-selected" aria-pressed="true"
                data-demo-name="Zoo" data-demo-id="zoo"
                data-demo-physics="ovphysx,newton_mjwarp"
-               data-demo-visualizers="kit,newton,rerun,viser"
-               data-demo-visualizers-isaacsim-physx="kit,newton,rerun,viser"
-               data-demo-visualizers-newton-mjwarp="kit,newton,rerun,viser"
+               data-demo-visualizers="newton,rerun,viser"
                data-demo-description="Animate an arm, biped, quadruped, dexterous hand, quadcopter, and rigid props in one deterministic scene.">
          <img src="../../_static/demos/zoo.jpg" alt="Robots in the Isaac Lab Zoo demo" loading="lazy">
          <span>Zoo</span>
@@ -56,7 +54,7 @@ No source checkout is required.
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="MicroDuck Warehouse" data-demo-id="microduck-warehouse"
                data-demo-physics="newton_xpbd" data-demo-fixed-physics="true"
-               data-demo-visualizers="kit,newton,rerun,viser"
+               data-demo-visualizers="newton,rerun,viser"
                data-demo-description="View the static MicroDuck Warehouse through selectable renderers and saved cameras.">
          <img src="../../_static/browser_demos/previews/microduck.jpg"
               alt="MicroDuck warehouse scene" loading="lazy">
@@ -65,9 +63,8 @@ No source checkout is required.
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="H1 Locomotion" data-demo-id="h1-locomotion"
                data-demo-physics="newton_mjwarp,ovphysx"
-               data-demo-visualizers="kit,newton,rerun,viser"
-               data-demo-visualizers-isaacsim-physx="newton,kit,rerun,viser"
-               data-demo-visualizers-newton-mjwarp="newton_rtx,newton,kit,rerun,viser"
+               data-demo-visualizers="newton,rerun,viser"
+               data-demo-visualizers-newton-mjwarp="newton_rtx,newton,rerun,viser"
                data-demo-extras="ovrtx"
                data-demo-description="Select H1 robots and control a trained rough-terrain policy with the keyboard and follow camera.">
          <img src="../../_static/demos/h1_locomotion.jpg" alt="H1 locomotion in Isaac Lab" loading="lazy">
@@ -76,9 +73,8 @@ No source checkout is required.
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="SONIC" data-demo-id="sonic"
                data-demo-physics="newton_mjwarp,ovphysx"
-               data-demo-visualizers="newton,kit,rerun,viser"
-               data-demo-visualizers-isaacsim-physx="newton,kit,rerun,viser"
-               data-demo-visualizers-newton-mjwarp="newton_rtx,newton,kit,rerun,viser"
+               data-demo-visualizers="newton,rerun,viser"
+               data-demo-visualizers-newton-mjwarp="newton_rtx,newton,rerun,viser"
                data-demo-extras="ovrtx"
                data-demo-description="Record G1 traversing deformable gravel and sand with released SONIC policies.">
          <img src="../../_static/browser_demos/previews/g1.jpg" alt="G1 humanoid robot in Isaac Lab" loading="lazy">
@@ -94,13 +90,6 @@ No source checkout is required.
          <span>NIST</span>
        </button>
        <button type="button" class="demo-card" aria-pressed="false"
-               data-demo-name="Pick and Place" data-demo-id="pick-and-place"
-               data-demo-physics="ovphysx" data-demo-visualizers="newton"
-               data-demo-description="Interactively pick up a cube with a parallel robot and place it on a target.">
-         <img src="../../_static/demos/pick_and_place.jpg" alt="Interactive pick and place demo" loading="lazy">
-         <span>Pick and Place</span>
-       </button>
-       <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="Newton Block and Tackle" data-demo-id="newton-block-and-tackle"
                data-demo-physics="newton_vbd" data-demo-fixed-physics="true"
                data-demo-visualizers="newton"
@@ -111,7 +100,7 @@ No source checkout is required.
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="Snowball Smash" data-demo-id="snowball-smash"
                data-demo-physics="newton_mpm" data-demo-fixed-physics="true"
-               data-demo-visualizers="kit,newton,rerun,viser"
+               data-demo-visualizers="newton,rerun,viser"
                data-demo-args="--device cuda:0"
                data-demo-description="Smash rigid crates with coupled MPM snowballs.">
          <img src="../../_static/demos/snowball_smash.jpg" alt="Snowballs striking a stack of colored crates" loading="lazy">
@@ -129,8 +118,8 @@ No source checkout is required.
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="Rizon–Sharpa Coffee" data-demo-id="rizon-sharpa-coffee"
                data-demo-physics="newton_coupler" data-demo-fixed-physics="true"
-               data-demo-visualizers="newton,kit"
-               data-demo-visualizers-newton-coupler="newton_rtx,newton,kit"
+               data-demo-visualizers="newton"
+               data-demo-visualizers-newton-coupler="newton_rtx,newton"
                data-demo-extras="ovrtx"
                data-demo-args="--device cuda:0 --water"
                data-demo-description="Scoop coffee with scripted IK, dissolve it into water and stir.">
@@ -144,10 +133,6 @@ No source checkout is required.
          <p>H1 locomotion uses a published policy. For autonomous H1 task playback, use <code>isaaclab play</code>.</p>
          <p data-demo-note-visualizers="newton" hidden>In the Newton viewer, press <kbd>N</kbd> to select a robot,
            <kbd>I</kbd>/<kbd>J</kbd>/<kbd>L</kbd> to walk forward or turn, <kbd>K</kbd> to stop, and <kbd>C</kbd> to toggle the follow camera.</p>
-       </aside>
-       <aside class="admonition hint demo-command-note" data-demo-note="pick-and-place" hidden>
-         <p class="admonition-title">Pick and place</p>
-         <p>Pick and place uses the Newton viewer for input. Its surface gripper still requires Isaac Sim physics.</p>
        </aside>
      <aside class="admonition hint demo-command-note" data-demo-note="rizon-sharpa-coffee" hidden>
        <p class="admonition-title">Coffee assets</p>
@@ -204,9 +189,8 @@ SONIC on gravel and sand
 ------------------------
 
 The SONIC demo runs a G1 robot over gravel and sand with Newton MJWarp and MPM,
-or Isaac Sim PhysX and PBD. It requires an NVIDIA GPU. The Newton physics path records
-with Newton RTX by default; the retained Isaac Sim physics path uses Kit physics
-and Newton OpenGL visualization.
+or OvPhysX and PBD. It requires an NVIDIA GPU. The Newton physics path records
+with Newton RTX by default; the OvPhysX path uses Newton OpenGL visualization.
 
 From the repository root, install the simulator, recording dependencies, and the
 additional packages used to download and run the released ONNX models:
@@ -261,7 +245,7 @@ Focused examples
          :width: 100%
          :alt: Three H2 Plus robots comparing cloth pulls in the Cloth Pull Challenge cantina.
 
-         Native Kit viewport with the three pull stations aligned and interior lighting enabled.
+         The three pull stations aligned, with interior lighting enabled.
 
       Three H2 Plus robots with SHARPA hands pull tablecloths at different speeds
       in the Cloth Pull Challenge cantina. Newton VBD simulates the cloth,
@@ -272,14 +256,14 @@ Focused examples
 
          uvx --torch-backend cu130 isaaclab example tablecloth --device cuda:0
 
-      Newton is the default visualizer. For the Isaac Sim RTX viewport,
-      install the ``isaacsim`` extra and select ``--visualizer newton_rtx``.
+      Newton is the default visualizer. For the RTX viewport,
+      install the ``ovrtx`` extra and select ``--visualizer newton_rtx``.
 
       .. code-block:: bash
 
          uvx --torch-backend cu130 --from 'isaaclab[ovphysx,ovrtx]' isaaclab example tablecloth --device cuda:0 --visualizer newton_rtx
 
-      Kit videos: `five-speed overview
+      Videos: `five-speed overview
       <https://github.com/user-attachments/assets/6a22e791-ed3c-4488-9853-6e8afdbcbcc2>`__
       and `wider-side grasp and pull
       <https://github.com/user-attachments/assets/27ac0365-e862-4d60-bd85-51f585a580d5>`__.
@@ -292,7 +276,7 @@ Focused examples
          :width: 100%
          :alt: A SHARPA hand holding a green RJ45 connector at a GB300 switch port.
 
-         Kit preview with optional GB300 rack visuals.
+         Preview with optional GB300 rack visuals.
 
       A scripted Rizon 4s and SHARPA hand insert, release, regrasp and extract an
       RJ45 connector in one continuous simulation. The non-RL manager-based

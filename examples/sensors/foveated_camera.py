@@ -80,7 +80,7 @@ from isaaclab_tasks.utils.hydra import resolve_task_config
 from isaaclab_tasks.utils.presets import MultiBackendRendererCfg
 
 if TYPE_CHECKING:
-    # Importing the runtime classes loads USD, which must come from Kit when the selected backends start it.
+    # Importing the runtime classes loads USD, which must wait until the selected backends start.
     from isaaclab_fovi.sensors import FoveatedCamera
 
     from isaaclab.visualizers import BaseVisualizer
@@ -245,7 +245,7 @@ def _eye_rotation() -> torch.Tensor:
 
 def _add_clutter(scene_cfg: InteractiveSceneCfg) -> dict[str, tuple[float, float, float]]:
     """Place the docs assets on the ground and return their centres in the scene frame."""
-    # USD comes from Kit when the selected backends start it, so it is imported once the simulation has launched.
+    # USD loads once the selected backends start, so it is imported after the simulation has launched.
     from pxr import Usd, UsdGeom
 
     centres = {}

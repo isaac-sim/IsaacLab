@@ -520,7 +520,7 @@ def main() -> None:
     """Main function."""
     sim_cfg = make_sim_cfg()
     with launch_simulation(sim_cfg, args_cli):
-        # USD must load after Kit starts
+        # USD must load after the selected backends start
         from isaaclab_ppisp._demo_utils import find_ppisp_camera_bindings
 
         from pxr import Usd

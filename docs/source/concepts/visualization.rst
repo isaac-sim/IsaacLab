@@ -128,7 +128,7 @@ alias.
 
 .. note::
 
-   Most tasks default to a PhysX backend, which requires Isaac Sim. If it isn't installed yet,
+   Tasks that default to PhysX run on OvPhysX. If the OvPhysX and OVRTX extras aren't installed yet,
    add ``--extra ovphysx --extra ovrtx`` to the ``uv run`` commands above; see
    :ref:`installation-optional-extras` for details.
 
@@ -142,7 +142,7 @@ For combining visualizers, running headless, and other common use cases, see `Us
 Visualizer presets
 ~~~~~~~~~~~~~~~~~~
 
-Task commands accept ``visualizer=newton``, ``visualizer=kit``, or
+Task commands accept ``visualizer=newton``, ``visualizer=rerun``, or
 ``visualizer=viser,newton``. ``--viz`` and ``--visualizer`` are aliases for the same
 selection. ``visualizer=none`` disables viewers. Selection happens during configuration
 composition, before choosing process runtimes or creating the scene.
@@ -740,8 +740,7 @@ or else that type's default config. Concrete visualizer configs run as given whe
 is supplied. ``SimulationCfg.visualizer_cfgs`` defaults to ``VisualizerCfg(backend=[])``;
 settings alone do not open a viewer.
 
-Isaac Sim opens a window when CLI or config selects ``kit``, and never with ``HEADLESS=1`` or
-livestreaming. A visualizer a ``--video`` source adds for recording always runs headless.
+A visualizer a ``--video`` source adds for recording always runs headless.
 
 Use one ``VisualizerCfg(backend=MultiBackendVisualizerCfg())`` for shared settings, selecting
 one or several backends through ``visualizer=...``. A list of ``VisualizerCfg`` declarations is
