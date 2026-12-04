@@ -72,6 +72,11 @@ def trail_terrain(difficulty: float, cfg: TrailTerrainCfg) -> tuple[list[trimesh
     width = sample(cfg.width)
     wall_width = _upper(cfg.walls.width)
     length = cfg.size[0] - 2.0 * (cfg.platform_length + cfg.border_width)
+    if length <= 0.0:
+        raise ValueError(
+            f"Trail terrain size {cfg.size[0]} m leaves no room for the trail: it must exceed twice the sum of"
+            f" platform_length ({cfg.platform_length} m) and border_width ({cfg.border_width} m)."
+        )
     half_width = 0.5 * cfg.size[1] - cfg.border_width
 
     path, features = _layout(cfg.feature, sample, length, width, wall_width)
