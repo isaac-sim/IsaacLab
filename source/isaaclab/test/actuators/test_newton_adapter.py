@@ -708,7 +708,7 @@ def test_custom_native_layout_preserves_stock_defaults_and_constructs_its_drive(
 
 
 @pytest.mark.kitless
-@pytest.mark.parametrize("component", ["processor", "motor", "custom_delay"])
+@pytest.mark.parametrize("component", ["processor", "motor", "custom_delay", "battery"])
 def test_from_usd_rejects_components_the_physx_adapter_cannot_execute(monkeypatch, component):
     """Reject unsupported components before the PhysX adapter can silently discard their behavior."""
     from newton._src.actuators import usd_parser
@@ -719,16 +719,21 @@ def test_from_usd_rejects_components_the_physx_adapter_cannot_execute(monkeypatc
     class CustomDelay(Delay):
         pass
 
-    component_class = {"processor": InputProcessorEncoder, "motor": MotorDC, "custom_delay": CustomDelay}[component]
-    kind = ComponentKind.MOTOR if component == "motor" else ComponentKind.INPUT_PROCESSOR
-    register_actuator_component("TestUnsupportedAdapterAPI", component_class, kind)
     stage = _make_actuator_stage()
     prim = stage.GetPrimAtPath("/World/Robot/pd_a_pd_a_actuator")
-    prim.AddAppliedSchema("TestUnsupportedAdapterAPI")
+    if component == "battery":
+        prim.CreateRelationship("newton:battery").SetTargets(["/World/Robot/battery"])
+        unsupported = "a battery supply"
+    else:
+        classes = {"processor": InputProcessorEncoder, "motor": MotorDC, "custom_delay": CustomDelay}
+        kind = ComponentKind.MOTOR if component == "motor" else ComponentKind.INPUT_PROCESSOR
+        register_actuator_component("TestUnsupportedAdapterAPI", classes[component], kind)
+        prim.AddAppliedSchema("TestUnsupportedAdapterAPI")
+        unsupported = classes[component].__name__
     prim.CreateRelationship("newton:outputJoint").SetTargets(["/World/Robot/pd_b"])
     for name, value in {"kt": 0.5, "resistance": 2.0, "vin": 12.0}.items():
         prim.CreateAttribute(f"newton:{name}", Sdf.ValueTypeNames.Float).Set(value)
-    with pytest.raises(NotImplementedError, match=component_class.__name__) as error:
+    with pytest.raises(NotImplementedError, match=unsupported) as error:
         NewtonActuatorAdapter.from_usd(stage, ["pd_a"], 1, 1, "cpu", "/World/Robot")
     assert "PhysX/OVPhysX" in str(error.value)
     assert str(prim.GetPath()) in str(error.value)

@@ -1268,7 +1268,11 @@ def test_custom_actuator_binds_before_state_allocation(activate_before_solver):
     """Native components can allocate solver-dependent state and keep normal reset semantics."""
 
     class BoundDrive(DrivePID):
+        fail = False
+
         def bind(self, *, model, solver, actuator):
+            if BoundDrive.fail:
+                raise RuntimeError("bind failed")
             assert solver.model is model
             self.bound_solver = solver
             self.kp.fill_(4.0 * len(actuator.indices))
@@ -1291,6 +1295,12 @@ def test_custom_actuator_binds_before_state_allocation(activate_before_solver):
         backend.activate_actuators()
         backend.activate_actuators()
     backend.init_solver()
+    if not activate_before_solver:
+        # A failed late bind must leave the backend able to activate again.
+        BoundDrive.fail = True
+        with pytest.raises(RuntimeError, match="bind failed"):
+            backend.activate_actuators()
+        BoundDrive.fail = False
     backend.activate_actuators()
     adapter = backend.actuators
     with wp.ScopedDevice(backend.device):

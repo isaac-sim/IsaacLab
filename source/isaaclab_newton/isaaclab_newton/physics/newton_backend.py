@@ -662,7 +662,7 @@ class NewtonBackend:
         from isaaclab.actuators.newton import NewtonActuatorAdapter  # noqa: PLC0415
 
         num_envs = model.world_count
-        self.actuators = NewtonActuatorAdapter(
+        adapter = NewtonActuatorAdapter(
             actuators=list(model.actuators),
             num_envs=num_envs,
             num_joints=model.joint_dof_count // num_envs,
@@ -672,14 +672,16 @@ class NewtonBackend:
         )
 
         def bind_actuators() -> None:
-            for actuator in self.actuators.actuators:
+            for actuator in adapter.actuators:
                 actuator.bind(model, self.solver)
-            self.actuators.finalize(self.control)
+            adapter.finalize(self.control)
 
         if self.solver is None:
             self.solver_init_callbacks.append(bind_actuators)
         else:
+            # A failed bind must not leave an adapter without state behind for the next activation.
             bind_actuators()
+        self.actuators = adapter
         self.invalidate_graph()
 
     def add_contact_sensor(

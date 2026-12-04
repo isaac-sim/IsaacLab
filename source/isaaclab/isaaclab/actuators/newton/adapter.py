@@ -683,10 +683,12 @@ def _create_actuators_from_usd(
             ]
             if sum(component_class is Delay for component_class, _ in parsed.component_specs) > 1:
                 unsupported.append("multiple Delay components")
+            if parsed.battery_path is not None:
+                unsupported.append("a battery supply")
             if unsupported:
                 raise NotImplementedError(
                     f"PhysX/OVPhysX cannot execute {', '.join(unsupported)} on actuator prim '{prim.GetPath()}'. "
-                    "The adapter supports drives, one stock Delay, and clamping components. "
+                    "The adapter supports drives, one stock Delay, and clamping components, without batteries. "
                     "Use the Newton backend for other component types."
                 )
             parsed_per_joint[joint_name_to_idx[target_name]] = parsed
