@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""ANYmal D riding mountain-bike trails from their start to their goal platform."""
+"""ANYmal D velocity tracking along mountain-bike trails."""
 
 from isaaclab_experimental import mdp2
 
@@ -47,17 +47,18 @@ TASK = replace(
             FLAT_TASK.events["reset_base"],
             params={
                 **FLAT_TASK.events["reset_base"].params,
-                "pose_range": ((-0.5, 0.5), (-0.5, 0.5), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (-0.5, 0.5)),
+                # Platforms are as narrow as the trail, so spawns stay on its center line.
+                "pose_range": ((-0.5, 0.5), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (-0.5, 0.5)),
             },
         ),
     },
 )
-"""The flat task with the rough-terrain reward weights, commanded along the trail towards the goal."""
+"""The flat task with the rough-terrain reward weights, commanded along +x, from the start platform towards the goal."""
 
 
 @configclass
 class AnymalDTrailMDP2EnvCfg(AnymalDFlatMDP2EnvCfg):
-    """Velocity tracking with ANYmal D along trails, rendered with their semantic vertex colors.
+    """Velocity tracking with ANYmal D along trails.
 
     The policy is blind and the terrain has no level curriculum: worlds spawn on the start platforms of trails of all
     difficulties and are commanded along +x, the direction of the goal.
@@ -73,7 +74,6 @@ class AnymalDTrailMDP2EnvCfg(AnymalDFlatMDP2EnvCfg):
             terrain_type="generator",
             terrain_generator=TRAIL_TERRAINS_CFG,
             max_init_terrain_level=None,
-            visual_material=None,
         ),
     )
     task: mdp2.TaskCfg = TASK
