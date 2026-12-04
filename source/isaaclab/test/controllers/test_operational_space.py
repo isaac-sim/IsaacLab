@@ -1023,8 +1023,6 @@ _SCENARIOS = {
         inertial_dynamics_decoupling=True,
         task_frame=True,
     ),
-    "variable_kp": dict(target_types=["pose_abs"], impedance_mode="variable_kp", task_frame=True),
-    "variable": dict(target_types=["pose_abs"], impedance_mode="variable", task_frame=True),
     "hybrid_variable_kp_decoupled": dict(
         target_types=["pose_abs", "wrench_abs"],
         impedance_mode="variable_kp",
@@ -1036,6 +1034,7 @@ _SCENARIOS = {
     "hybrid_variable_decoupled": dict(
         target_types=["pose_abs", "wrench_abs"],
         impedance_mode="variable",
+        motion_damping_ratio_limits_task=(0.2, 1.0),
         motion_control_axes_task=(0, 1, 1, 1, 1, 1),
         contact_wrench_control_axes_task=(1, 0, 0, 0, 0, 0),
         inertial_dynamics_decoupling=True,
@@ -1046,7 +1045,7 @@ _SCENARIOS = {
 
 @pytest.mark.parametrize("scenario_name", list(_SCENARIOS))
 def test_compute_matches_operational_space_law(scenario_name: str) -> None:
-    """The controller matches an independent operational-space reference."""
+    """The controller matches an independent operational-space reference and leaves the command unchanged."""
     generator = torch.Generator().manual_seed(0)
     scenario = dict(_SCENARIOS[scenario_name])
     task_frame = scenario.pop("task_frame", False)
@@ -1083,13 +1082,17 @@ def test_compute_matches_operational_space_law(scenario_name: str) -> None:
             command.append(0.1 * torch.randn(_NUM_ENVS, 6, generator=generator))
         else:
             command.append(5.0 * torch.randn(_NUM_ENVS, 6, generator=generator))
+    # impedance parameters past their limits, which the reference clamps independently
     if cfg.impedance_mode in ("variable_kp", "variable"):
-        command.append(torch.rand(_NUM_ENVS, 6, generator=generator) * 150.0 + 50.0)
+        command.append(torch.rand(_NUM_ENVS, 6, generator=generator) * 1200.0 - 100.0)
     if cfg.impedance_mode == "variable":
-        command.append(torch.rand(_NUM_ENVS, 6, generator=generator) * 2.0)
+        command.append(torch.rand(_NUM_ENVS, 6, generator=generator) * 2.0 - 0.5)
     command = torch.cat(command, dim=-1)
+    command_before = command.clone()
 
-    controller.set_command(command.clone(), current_ee_pose_b=ee_pose_b, current_task_frame_pose_b=task_frame_pose_b)
+    controller.set_command(command, current_ee_pose_b=ee_pose_b, current_task_frame_pose_b=task_frame_pose_b)
+    # the command is only read
+    assert torch.equal(command, command_before)
     actual = controller.compute(
         jacobian_b=jacobian_b,
         current_ee_pose_b=ee_pose_b,

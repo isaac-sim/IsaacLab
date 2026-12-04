@@ -13,7 +13,7 @@ import torch
 from isaaclab.controllers.joint_impedance import JointImpedanceController
 from isaaclab.controllers.joint_impedance_cfg import JointImpedanceControllerCfg
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.unit, pytest.mark.kitless]
 
 _NUM_ROBOTS = 4
 _NUM_DOF = 7
@@ -34,16 +34,17 @@ _NUM_DOF = 7
 def test_compute_matches_impedance_law(
     mode: str, command_type: str, inertial: bool, gravity: bool, dtype: torch.dtype
 ) -> None:
-    """The controller matches an independent impedance-law reference."""
+    """The controller matches an independent impedance-law reference and leaves the command unchanged."""
     device = "cpu"
     generator = torch.Generator(device=device).manual_seed(0)
-    stiffness, damping_ratio, offset = 50.0, 1.0, 0.1
+    stiffness, damping_ratio, offset = 50.0, 0.5, 0.1
     cfg = JointImpedanceControllerCfg(
         impedance_mode=mode,
         command_type=command_type,
         inertial_compensation=inertial,
         gravity_compensation=gravity,
         stiffness=stiffness,
+        damping_ratio=damping_ratio,
         dof_pos_offset=[offset] * _NUM_DOF,
     )
     # tight enough that some desired positions are clipped to the joint limits
@@ -66,15 +67,16 @@ def test_compute_matches_impedance_law(
     d_gains = torch.full_like(target_pos, 2.0 * math.sqrt(stiffness) * damping_ratio)
     if mode == "fixed":
         command = target_pos
-    elif mode == "variable_kp":
-        p_gains = torch.rand(_NUM_ROBOTS, _NUM_DOF, generator=generator, device=device) * 100 + 10
-        d_gains = 2.0 * p_gains.sqrt()
-        command = torch.cat([target_pos, p_gains], dim=-1)
-    else:  # variable
-        p_gains = torch.rand(_NUM_ROBOTS, _NUM_DOF, generator=generator, device=device) * 100 + 10
-        damping_cmd = torch.rand(_NUM_ROBOTS, _NUM_DOF, generator=generator, device=device) * 2
-        d_gains = 2.0 * p_gains.sqrt() * damping_cmd
-        command = torch.cat([target_pos, p_gains, damping_cmd], dim=-1)
+    else:
+        # past both stiffness limits (0, 300), so the clamp is exercised
+        stiffness_cmd = torch.rand(_NUM_ROBOTS, _NUM_DOF, generator=generator, device=device) * 400 - 50
+        p_gains = stiffness_cmd.clamp(*cfg.stiffness_limits)
+        d_gains = 2.0 * p_gains.sqrt() * damping_ratio
+        command = torch.cat([target_pos, stiffness_cmd], dim=-1)
+    if mode == "variable":
+        damping_cmd = torch.rand(_NUM_ROBOTS, _NUM_DOF, generator=generator, device=device) * 2 - 0.5
+        d_gains = 2.0 * p_gains.sqrt() * damping_cmd.clamp(*cfg.damping_ratio_limits)
+        command = torch.cat([command, damping_cmd], dim=-1)
 
     dof_pos, dof_vel, mass_matrix, gravity_vec = (
         value.to(dtype=dtype) for value in (dof_pos, dof_vel, mass_matrix, gravity_vec)
@@ -90,32 +92,9 @@ def test_compute_matches_impedance_law(
         expected = expected + gravity_vec
 
     controller = JointImpedanceController(cfg, _NUM_ROBOTS, limits, device)
+    command_before = command.clone()
     controller.set_command(command)
+    assert torch.equal(command, command_before)
     torques = controller.compute(dof_pos, dof_vel, mass_matrix if inertial else None, gravity_vec if gravity else None)
     assert torques.dtype == dtype
     torch.testing.assert_close(torques, expected, atol=1e-4, rtol=1e-4)
-
-
-@pytest.mark.parametrize(
-    "damping_ratio",
-    [0.5, [0.2 * (i + 1) for i in range(_NUM_DOF)]],
-    ids=["scalar", "per_joint"],
-)
-def test_variable_kp_uses_configured_damping_ratio(damping_ratio: float | list[float]) -> None:
-    """In ``variable_kp`` mode, the velocity gains follow the commanded stiffness and the configured damping ratio."""
-    device = "cpu"
-    cfg = JointImpedanceControllerCfg(impedance_mode="variable_kp", stiffness=50.0, damping_ratio=damping_ratio)
-    limits = torch.stack(
-        [-torch.ones(_NUM_ROBOTS, _NUM_DOF, device=device), torch.ones(_NUM_ROBOTS, _NUM_DOF, device=device)], dim=-1
-    )
-    controller = JointImpedanceController(cfg, _NUM_ROBOTS, limits, device)
-
-    # zero position error, so the torque is only the damping term
-    dof_pos = torch.zeros(_NUM_ROBOTS, _NUM_DOF, device=device)
-    dof_vel = torch.ones(_NUM_ROBOTS, _NUM_DOF, device=device)
-    p_gains = torch.linspace(10.0, 100.0, _NUM_DOF, device=device).expand(_NUM_ROBOTS, -1)
-    controller.set_command(torch.cat([dof_pos, p_gains], dim=-1))
-    torques = controller.compute(dof_pos, dof_vel)
-
-    expected_ratio = torch.tensor(damping_ratio, device=device)
-    torch.testing.assert_close(torques, -2.0 * p_gains.sqrt() * expected_ratio * dof_vel)
