@@ -1064,7 +1064,6 @@ def test_ovxr_rejects_task_conflicts_before_generic_launch_validation(monkeypatc
 @pytest.mark.parametrize(
     "task_name,physics",
     [
-        ("IsaacContrib-PickPlace-GR1T2-Abs", "isaacsim_physx"),
         ("IsaacContrib-PickPlace-GR1T2-Abs", "ovphysx"),
         ("IsaacContrib-PickPlace-GR1T2-Abs", "newton_mjwarp"),
         ("IsaacContrib-PickPlace-Locomanipulation-G1-Abs", "ovphysx"),
@@ -1076,10 +1075,9 @@ def test_ovxr_rejects_task_conflicts_before_generic_launch_validation(monkeypatc
 def test_teleop_launcher_prepares_humanoid_backends(monkeypatch, task_name, physics):
     """The entrypoint runs the task's preparation hook for the selected standalone backend."""
     # Standalone backends run under --ovxr, which removes the task cameras before launch validation.
-    runtime_args = ("--renderer", "newton_warp") if physics == "isaacsim_physx" else ("--ovxr",)
-    agent = _load_teleop_agent(monkeypatch, "--task", task_name, "--physics", physics, *runtime_args)
+    agent = _load_teleop_agent(monkeypatch, "--task", task_name, "--physics", physics, "--ovxr")
     env_cfg, _teleop_cfg, _use_isaac_teleop, _selected_cameras = agent._resolve_env_cfg()
-    assert env_cfg._prepared_physics_backend == (None if physics == "isaacsim_physx" else physics)
+    assert env_cfg._prepared_physics_backend == physics
 
 
 def test_task_action_hook_validates_before_and_after_conditioning(monkeypatch):

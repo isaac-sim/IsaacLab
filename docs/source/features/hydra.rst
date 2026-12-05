@@ -434,7 +434,7 @@ task-specific modes.
    * - Name
      - Renderer
    * - ``rtx``
-     - OVRTX renderer; runs that start Kit must use ``newton_warp`` instead
+     - OVRTX renderer
    * - ``newton_warp``
      - Newton Warp renderer
    * - ``newton_optix``
@@ -484,9 +484,8 @@ discovery.
 .. note::
 
     Legacy aliases ``newton`` → ``newton_mjwarp`` and ``kamino`` → ``newton_kamino``
-    are still accepted but emit a :class:`FutureWarning`. The renderer aliases
-    ``ovrtx_renderer`` → ``ovrtx`` and ``newton_renderer`` → ``newton_warp``
-    behave the same way. Prefer the canonical names.
+    are still accepted but emit a :class:`FutureWarning`. The renderer alias
+    ``ovrtx_renderer`` → ``ovrtx`` behaves the same way. Prefer the canonical names.
 
 
 Using Presets

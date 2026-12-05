@@ -37,9 +37,6 @@ is task-specific.
        than photo-real appearance.
      - ``physics=newton_mjwarp renderer=ovrtx presets=rgb``
 
-OVRTX cannot share a process with Kit. Runs that start Kit, such as ``physics=isaacsim_physx`` or
-``visualizer=kit``, must render cameras with ``renderer=newton_warp``.
-
 For example, start a camera task with the low-VRAM Newton renderer:
 
 .. code-block:: bash

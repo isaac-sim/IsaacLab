@@ -56,8 +56,7 @@ Use only presets listed by the task's ``--help``. Migrated examples that already
 accepted ``--physics isaacsim_physx`` retain that explicit option and choose Newton
 OpenGL for its default viewer. The launcher warns when an Isaac Sim backend is
 selected: the Kit path is deprecated in 3.1 and scheduled for removal in 3.2.
-OVRTX and Newton RTX cannot share a process with Kit, so runs that keep Isaac Sim
-PhysX must render cameras with ``renderer=newton_warp``.
+OVRTX and Newton RTX cannot share a process with Kit.
 
 The deprecated Franka absolute-IK alias follows the migrated OvPhysX default.
 Prefer its canonical command, ``--task Isaac-Reach-Franka physics=ovphysx presets=diffik_abs``;

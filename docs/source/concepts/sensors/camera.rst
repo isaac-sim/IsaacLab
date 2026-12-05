@@ -37,13 +37,9 @@ when the renderer must be fixed:
    * - :class:`~isaaclab_newton.renderers.NewtonWarpRendererCfg`
      - Kit-less Warp rasterization through Newton
 
-OVRTX cannot share a process with Kit. Runs that start Kit, such as Isaac Sim PhysX or the Kit
-visualizer, must use :class:`~isaaclab_newton.renderers.NewtonWarpRendererCfg`.
-
 For an environment that exposes renderer presets, select the renderer at launch instead of editing
 the scene configuration. Pass ``physics=`` and ``renderer=`` together, since the renderer must match
-your setup path. The command below is for the kit-less Newton path; for OVRTX, use
-``physics=ovphysx renderer=ovrtx`` with ``--extra ov``. See
+your setup path. The command below is for the kit-less Newton path. See
 :doc:`/source/how-to/configure_rendering` for each pairing:
 
 .. tab-set::

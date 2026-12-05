@@ -85,13 +85,13 @@ def test_setup_preset_cli_namespace_carries_no_preset_attributes(monkeypatch, sp
 
     parser = _make_parser()
     parser.add_argument("--kit_args")
-    parser.set_defaults(physics="isaacsim_physx", renderer="newton_warp", visualizer=["kit"])
+    parser.set_defaults(physics="isaacsim_physx", visualizer=["kit"])
     args, remaining = setup_preset_cli(parser)
     assert remaining == [*(f"{key}={value}" for key, value in selections.items()), "presets=albedo"]
     assert vars(args) == dict(task="Foo-v0", kit_args=kit_args)
     assert sys.argv == original
     _, defaults = setup_preset_cli(parser, [])
-    assert defaults == ["physics=isaacsim_physx", "renderer=newton_warp", "visualizer=kit"]
+    assert defaults == ["physics=isaacsim_physx", "visualizer=kit"]
     with pytest.raises(SystemExit):
         setup_preset_cli(parser, [*tokens, "renderer=ovrtx"])
     for key in selections:

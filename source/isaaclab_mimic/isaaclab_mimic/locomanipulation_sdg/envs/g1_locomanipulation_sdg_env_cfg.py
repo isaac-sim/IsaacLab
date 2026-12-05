@@ -4,7 +4,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_newton.renderers import NewtonWarpRendererCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg
@@ -43,7 +42,6 @@ class G1LocomanipulationSDGSceneCfg(LocomanipulationG1SceneCfg):
     )
 
     def add_robot_pov_cam(self, height, width):
-        # Kit PhysX shares its process with Kit, so the camera uses the Kit-compatible Newton Warp renderer.
         self.robot_pov_cam = CameraCfg(
             prim_path="{ENV_REGEX_NS}/Robot/torso_link/d435_link/camera",
             update_period=0.0,
@@ -52,7 +50,6 @@ class G1LocomanipulationSDGSceneCfg(LocomanipulationG1SceneCfg):
             data_types=["rgb"],
             spawn=sim_utils.PinholeCameraCfg(focal_length=8.0, clipping_range=(0.1, 20.0)),
             offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 0.0), rot=(0.0, -0.1736482, 0.0, 0.9848078), convention="world"),
-            renderer_cfg=NewtonWarpRendererCfg(),
         )
 
     def add_background_asset(self, background_usd_path: str):

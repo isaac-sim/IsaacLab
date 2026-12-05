@@ -164,7 +164,7 @@ conventions:
 .. deprecated:: 3.1
    The ``isaaclab_physx`` package was renamed to ``isaaclab_isaacsim``, because it holds the Isaac Sim integration
    (PhysX physics, RTX settings and app launch). Replace ``isaaclab_physx`` with ``isaaclab_isaacsim`` in
-   imports, for example ``from isaaclab_isaacsim.renderers import IsaacRtxRendererGlobalSettingsCfg``. The old name
+   imports, for example ``from isaaclab_isaacsim.physics import PhysxCfg``. The old name
    still imports and emits a ``DeprecationWarning``; it is removed in 3.2. The ``isaacsim_physx`` selector keeps its
    name.
 

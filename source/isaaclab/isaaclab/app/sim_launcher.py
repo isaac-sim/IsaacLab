@@ -415,8 +415,7 @@ def validate_launch(  # noqa: C901
                 continue
             raise ValueError(
                 f"Invalid backend combination: {conflict} cannot be used together with Isaac Sim / Kit "
-                f"({', '.join(kit_sources)}). Render cameras with the Newton Warp renderer, "
-                "or remove the Kit requirements and use a kitless renderer/visualizer."
+                f"({', '.join(kit_sources)}). Remove the Kit requirements and use a kitless renderer/visualizer."
             )
     launcher_args["livestream"] = livestream
 

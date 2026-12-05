@@ -274,8 +274,7 @@ PhysX-specific and shared components
      - A scene-data backend that reads poses from the tensor view or Fabric
 
 Renderer selection is configured separately from the physics backend, but the kit-less OVRTX
-renderer cannot share a process with Isaac Sim PhysX, so cameras must use the Newton Warp
-renderer (``renderer=newton_warp``). See :ref:`backend-architecture` for the
+renderer cannot share a process with Isaac Sim PhysX. See :ref:`backend-architecture` for the
 factory and registry design that all backends share.
 
 

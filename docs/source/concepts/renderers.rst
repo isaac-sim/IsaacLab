@@ -16,8 +16,6 @@ support matrix.
 .. important::
 
    OVRTX is the RTX camera renderer and the default when ``CameraCfg.renderer_cfg`` is not set.
-   OVRTX cannot share a process with Kit, so runs that start Kit (for example ``physics=isaacsim_physx``
-   or ``visualizer=kit``) must render cameras with ``renderer=newton_warp``.
 
 .. _renderer-selection:
 
