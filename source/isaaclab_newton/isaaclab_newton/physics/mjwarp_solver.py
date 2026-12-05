@@ -64,6 +64,8 @@ class MJWarpSolver(NewtonSolver):
 
     solver_class = SolverMuJoCo
     single_state = True
+    diagnostic_kinds = frozenset({SolverMuJoCo.ObservableKind.OVERFLOW})
+    _warned_overflow_bits = 0
     max_deterministic_mode = wp.DeterministicMode.RUN_TO_RUN
 
     @classmethod
@@ -150,9 +152,33 @@ class MJWarpSolver(NewtonSolver):
         self.native.reset(state, world_mask=world_mask, flags=0)
 
     def check_step(self, captured: bool, debug: bool) -> None:
-        """Log MuJoCo solver convergence statistics in debug mode."""
+        """Report newly exhausted buffers and MuJoCo convergence statistics in debug mode."""
         if not debug:
             return
+        if self.diagnostic_observables is not None:
+            _, mujoco_warp = SolverMuJoCo.import_mujoco()
+            masks = self.diagnostic_observables.overflow.numpy()
+            ignored = int(mujoco_warp.OverflowType.ITERATIONS | mujoco_warp.OverflowType.LS_ITERATIONS)
+            new_bits = int(np.bitwise_or.reduce(masks)) & ~ignored & ~self._warned_overflow_bits
+            if new_bits:
+                self._warned_overflow_bits |= new_bits
+                names = {
+                    "SOLVER_NCONMAX": "solver contact buffer (nconmax)",
+                    "CONTACT_PIPELINE": "collision pipeline contact buffer (rigid_contact_max)",
+                    "NEFC": "constraint rows (njmax)",
+                }
+                buffers = [
+                    names.get(flag.name, flag.name.lower())
+                    for flag in (*SolverMuJoCo.OverflowBits, *mujoco_warp.OverflowType)
+                    if int(flag) & new_bits
+                ]
+                logger.warning(
+                    "MJWarp capacity overflow: %s (%d local worlds; global world: %s). "
+                    "Increase the named capacity; dropped contacts or constraints invalidate the simulation.",
+                    ", ".join(buffers),
+                    np.count_nonzero(masks[:-1] & new_bits),
+                    bool(int(masks[-1]) & new_bits),
+                )
         solver = self.native
         niter = solver.mjw_data.solver_niter.numpy()
         data = {"max": np.max(niter), "mean": np.mean(niter), "min": np.min(niter), "std": np.std(niter)}

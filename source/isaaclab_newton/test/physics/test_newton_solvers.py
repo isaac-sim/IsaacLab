@@ -247,6 +247,41 @@ def test_mujoco_cpu_reports_an_explicit_mode_instead_of_applying_it(caplog):
     assert any("already reproducible" in record.getMessage() for record in caplog.records)
 
 
+def test_mjwarp_reports_only_new_capacity_overflows(caplog) -> None:
+    """Name exhausted buffers once, count only newly affected worlds, and exclude iteration limits."""
+    _, mujoco_warp = SolverMuJoCo.import_mujoco()
+    limits = int(mujoco_warp.OverflowType.ITERATIONS | mujoco_warp.OverflowType.LS_ITERATIONS)
+    nconmax = int(SolverMuJoCo.OverflowBits.SOLVER_NCONMAX)
+    pipeline = int(SolverMuJoCo.OverflowBits.CONTACT_PIPELINE)
+    constraints = int(mujoco_warp.OverflowType.NEFC | mujoco_warp.OverflowType.NJMAX_NNZ)
+    native = SimpleNamespace(
+        mjw_data=SimpleNamespace(solver_niter=wp.zeros(1, dtype=wp.int32, device="cpu")),
+        mjw_model=SimpleNamespace(opt=SimpleNamespace(iterations=100)),
+    )
+    driver = solver_driver(MJWarpSolver, MJWarpSolverCfg(), native)
+    driver.diagnostic_observables = SimpleNamespace(overflow=None)
+    driver.check_step(False, False)  # Must not read diagnostics outside debug mode.
+    masks = wp.array([limits, 0, 0], dtype=wp.int32, device="cpu")
+    driver.diagnostic_observables = SimpleNamespace(overflow=masks)
+    with caplog.at_level(logging.WARNING, logger=mjwarp_solver_module.__name__):
+        driver.check_step(False, True)
+        assert not caplog.records
+        masks.assign(np.array([nconmax | limits, constraints, 0], dtype=np.int32))
+        driver.check_step(False, True)
+        driver.check_step(True, True)
+        assert len(caplog.records) == 1
+        first = caplog.records[0].getMessage()
+        assert "nconmax" in first and "constraint rows (njmax)" in first and "njmax_nnz" in first
+        assert "2 local worlds; global world: False" in first
+        assert "iterations" not in first
+        masks.assign(np.array([nconmax, pipeline, pipeline], dtype=np.int32))
+        driver.check_step(True, True)
+    assert len(caplog.records) == 2
+    second = caplog.records[1].getMessage()
+    assert "rigid_contact_max" in second and "nconmax" not in second
+    assert "1 local worlds; global world: True" in second
+
+
 # ----- Kamino ------------------------------------------------------------------------------
 
 _KAMINO_PADMM_FIELD_VALUES = [

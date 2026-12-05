@@ -324,6 +324,7 @@ def test_reset_lets_consumers_bind_each_new_backend_before_the_solver_exists(mon
 @pytest.mark.parametrize(
     ("solver_cfg_factory", "solver_cls", "collision_pipeline"),
     [
+        pytest.param(P(MJWarpSolverCfg, use_mujoco_cpu=True), SolverMuJoCo, False, id="mujoco_cpu"),
         pytest.param(P(MJWarpSolverCfg, use_mujoco_contacts=True), SolverMuJoCo, False, id="mjwarp_internal"),
         pytest.param(P(MJWarpSolverCfg, use_mujoco_contacts=False), SolverMuJoCo, True, id="mjwarp_pipeline"),
         pytest.param(XPBDSolverCfg, newton.solvers.SolverXPBD, True, id="xpbd"),
@@ -339,7 +340,7 @@ def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver
     """Every solver configuration builds its Newton solver through the manager and advances a step."""
     solver_cfg = solver_cfg_factory()
     sim_cfg = SimulationCfg(
-        dt=1.0 / 120.0, device="cuda:0", physics=NewtonCfg(solver_cfg=solver_cfg, use_cuda_graph=False)
+        dt=1.0 / 120.0, device="cuda:0", physics=NewtonCfg(solver_cfg=solver_cfg, use_cuda_graph=False, debug_mode=True)
     )
 
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
@@ -636,6 +637,38 @@ def test_hydroelastic_contacts_keep_per_contact_stiffness_when_nconmax_grows(dev
     contact_count = int(backend.contacts.rigid_contact_count.numpy()[0])
     assert contact_count > 0
     assert np.any(backend.contacts.rigid_contact_stiffness.numpy()[:contact_count] > 0.0)
+
+
+@pytest.mark.kitless
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_mjwarp_reports_nconmax_overflow_in_debug(device: str, caplog) -> None:
+    """Debug mode allocates the overflow observable and reports a solver contact-buffer overflow."""
+    builder = newton.ModelBuilder()
+    builder.add_ground_plane()
+    for i in range(4):
+        body = builder.add_body(xform=wp.transform((i * 0.1, 0.3, 0.0), wp.quat_identity()), mass=0.1)
+        builder.add_shape_sphere(body, radius=0.05)
+
+    cfg = NewtonCfg(
+        solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False, nconmax=1, iterations=1, ls_iterations=1),
+        collision_cfg=NewtonCollisionPipelineCfg(rigid_contact_max=64),
+        num_substeps=1,
+        debug_mode=True,
+    )
+    cfg.solver_cfg.class_type.prepare_builder(cfg.solver_cfg, builder)
+    backend = NewtonBackend(NewtonBackendCfg(physics_cfg=cfg, device=device), builder, dt=1.0 / 60.0)
+    backend.init_solver()
+    backend.actuators_active = True
+
+    with caplog.at_level(logging.WARNING, logger="isaaclab_newton.physics.mjwarp_solver"):
+        backend.step()
+        backend.step()  # Replay the captured step; the diagnostic remains bound to the same outputs.
+
+    overflow = backend.solver_ops.diagnostic_observables.overflow
+    assert overflow is not None, "debug mode did not allocate the overflow observable"
+    assert int(overflow.numpy()[-1]) & int(SolverMuJoCo.OverflowBits.SOLVER_NCONMAX)
+    warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+    assert any("nconmax" in message for message in warnings)
 
 
 def test_collision_cfg_is_rejected_when_the_solver_does_not_use_the_collision_pipeline():

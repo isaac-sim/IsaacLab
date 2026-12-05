@@ -114,6 +114,12 @@ class NewtonSolver:
     ignored_model_changes: ClassVar[Mapping[ModelFlags, str]] = {}
     """Model changes the solver does not apply after construction, mapped to the warning logged once."""
 
+    diagnostic_kinds: ClassVar[frozenset[str]] = frozenset()
+    """Solver outputs needed by :meth:`check_step` in debug mode, filtered by native support."""
+
+    diagnostic_observables: SolverBase.Observables | None = None
+    """Borrowed diagnostic outputs allocated before stepping; ``None`` outside debug mode."""
+
     # ----- Before the model exists -----
 
     @classmethod
