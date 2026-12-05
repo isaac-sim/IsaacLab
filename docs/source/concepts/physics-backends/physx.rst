@@ -17,8 +17,7 @@ Selecting the backend
 ---------------------
 
 Configure the backend with :class:`~isaaclab_isaacsim.physics.PhysxCfg` on
-:attr:`isaaclab.sim.SimulationCfg.physics`, or select it from the command line
-with ``physics=isaacsim_physx`` when the task exposes that preset:
+:attr:`isaaclab.sim.SimulationCfg.physics`:
 
 .. code-block:: python
 
@@ -27,12 +26,7 @@ with ``physics=isaacsim_physx`` when the task exposes that preset:
 
    sim_cfg = SimulationCfg(physics=PhysxCfg())
 
-The ``physx`` selector is automatic. It selects a
-:class:`~isaaclab.physics.PhysxAutoCfg` that holds a ``PhysxCfg`` and, when
-the task supports it, an :class:`~isaaclab_ov.physics.OvPhysxCfg`. When the
-simulation is launched, the auto configuration resolves to Isaac Sim PhysX if
-the run needs Kit, and otherwise to OvPhysX when one is configured. Use
-``isaacsim_physx`` to require the Isaac Sim path.
+The ``physics=physx`` selector selects OvPhysX (:class:`~isaaclab_ov.physics.OvPhysxCfg`), not this backend.
 
 
 Scene configuration
@@ -250,8 +244,7 @@ PhysX-specific and shared components
      - Shared (``isaaclab``)
      - PhysX-specific (``isaaclab_isaacsim``)
    * - Configuration
-     - :class:`~isaaclab.sim.SimulationCfg`, ``PhysicsCfg``, and
-       :class:`~isaaclab.physics.PhysxAutoCfg`
+     - :class:`~isaaclab.sim.SimulationCfg` and ``PhysicsCfg``
      - ``PhysxCfg`` and ``PhysxBackendCfg``
    * - Runtime
      - :func:`~isaaclab.app.launch_simulation` and ``SimulationLauncher``
