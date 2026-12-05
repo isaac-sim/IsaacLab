@@ -23,9 +23,12 @@ class ActuatorNetLSTMCfg(DCMotorCfg):
     damping = None
 
     network_file: str | None = None
-    """Checkpoint path: a TorchScript module, exported to ONNX when the actuator loads, or, with
-    ``use_newton_actuators=False`` only, an ONNX model (``.onnx``). Required unless a USD actuator provides one
-    (``use_newton_actuators`` only)."""
+    """Checkpoint path: an ONNX model (``.onnx``) or a TorchScript module. ``use_newton_actuators`` chooses which
+    actuator runs it: Newton runs an ONNX model inside its CUDA graph and a TorchScript module outside it; Isaac Lab
+    exports a TorchScript module to ONNX when the actuator loads. Both run an ONNX model in Newton's neural-drive
+    layout with the graph names ``input``, ``h0``, ``c0`` and ``torque``, ``h1``, ``c1`` and its scales inside its
+    graph; its metadata names them by role and gives the state size, as Newton's LSTM drive requires. Required unless
+    a USD actuator provides one (``use_newton_actuators`` only)."""
 
 
 @configclass
@@ -39,8 +42,9 @@ class ActuatorNetMLPCfg(DCMotorCfg):
     damping = None
 
     network_file: str | None = None
-    """Checkpoint path: a TorchScript module, exported to ONNX when the actuator loads, or, with
-    ``use_newton_actuators=False`` only, an ONNX model (``.onnx``). Required unless a USD actuator provides one
+    """Checkpoint path: an ONNX model (``.onnx``) or a TorchScript module. ``use_newton_actuators`` chooses which
+    actuator runs it: Newton runs an ONNX model inside its CUDA graph and a TorchScript module outside it; Isaac Lab
+    exports a TorchScript module to ONNX when the actuator loads. Required unless a USD actuator provides one
     (``use_newton_actuators`` only)."""
 
     pos_scale: float | None = None
