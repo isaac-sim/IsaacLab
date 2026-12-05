@@ -11,6 +11,8 @@ isaaclab\_neural.physics
     MJWarpNeRDSolver
     NeRDSolverCfg
     MJWarpNeRDSolverCfg
+    NeuralManager
+    NeuralCfg
 
 .. currentmodule:: isaaclab_neural.physics
 
@@ -32,6 +34,17 @@ Solver Configuration
   :exclude-members: __init__
 
 .. autoclass:: MJWarpNeRDSolverCfg
+  :members:
+  :show-inheritance:
+  :exclude-members: __init__
+
+World-model backend
+-------------------
+
+.. autoclass:: NeuralManager
+  :show-inheritance:
+
+.. autoclass:: NeuralCfg
   :members:
   :show-inheritance:
   :exclude-members: __init__
