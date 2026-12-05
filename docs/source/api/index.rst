@@ -186,8 +186,8 @@ The following modules are available in the ``isaaclab_newton`` extension:
 isaaclab_neural extension
 -------------------------
 
-The ``isaaclab_neural`` extension runs tasks on learned neural robot dynamics models.
-See :ref:`newton-neural-robot-dynamics` for the full workflow.
+The ``isaaclab_neural`` extension runs tasks on learned neural robot dynamics models, and on world models that
+replace the physics backend. See :ref:`newton-neural-robot-dynamics` and :ref:`neural-backend` for the workflows.
 
 .. toctree::
    :maxdepth: 1
