@@ -34,7 +34,6 @@ from isaaclab_tasks.contrib.assemble_trocar.config.assemble_trocar_assets import
     spawn_usd_with_newton_compatible_colliders,
 )
 from isaaclab_tasks.utils import PresetCfg, preset
-from isaaclab_tasks.utils.presets import set_isaac_rtx_global_settings
 
 joint_names = [
     "left_hip_pitch_joint",
@@ -522,17 +521,6 @@ class G1AssembleTrocarEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.render_interval = self.decimation
         self.sim.physics = PhysicsCfg()
         self.sim.visualizer_cfgs = VisualizerCfg(eye=(-0.5, 2.4, 1.6), lookat=(-5.4, 0.2, -1.2))
-        for camera_cfg in (
-            self.scene.front_camera,
-            self.scene.left_wrist_camera,
-            self.scene.right_wrist_camera,
-        ):
-            set_isaac_rtx_global_settings(
-                camera_cfg.renderer_cfg,
-                enable_translucency=True,
-                carb_settings={"rtx.raytracing.fractionalCutoutOpacity": True},
-                antialiasing_mode="DLAA",
-            )
 
 
 @configclass

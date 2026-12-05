@@ -3,6 +3,18 @@ Changelog
 
 .. towncrier release notes start
 
+2.0.0 (2026-12-05)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Register OVXR camera panels with ``create_render_data(spec, data_path=path)``.
+  The caller supplies the absolute path, uses it for subsequent operations, and receives no return value.
+* Changed isolated XR camera picture-in-picture (``XrCameraFeedLayoutCfg(use_scene_partition=True)``) to be
+  unavailable, since it required the removed Isaac RTX camera renderer.
+
+
 1.0.0 (2026-12-04)
 ~~~~~~~~~~~~~~~~~~
 

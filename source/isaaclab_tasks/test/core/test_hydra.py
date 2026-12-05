@@ -376,7 +376,6 @@ def test_legacy_kamino_attribute_alias_warns():
     "legacy_name,canonical_name",
     [
         ("ovrtx_renderer", "ovrtx"),
-        ("isaacsim_rtx_renderer", "isaacsim_rtx"),
     ],
 )
 def test_legacy_renderer_suffix_attribute_alias_warns(legacy_name, canonical_name):
@@ -386,7 +385,6 @@ def test_legacy_renderer_suffix_attribute_alias_warns(legacy_name, canonical_nam
     class _RendererPresetsCfg(PresetCfg):
         default: PhysxCfg = PhysxCfg()
         ovrtx: PhysxCfg = PhysxCfg()
-        isaacsim_rtx: PhysxCfg = PhysxCfg()
 
     cfg = _RendererPresetsCfg()
     with pytest.warns(FutureWarning, match=f"Preset '{legacy_name}' is deprecated"):
@@ -483,7 +481,7 @@ def test_selecting_a_preset_that_picks_the_kit_backend_warns_and_still_resolves(
     assert isinstance(env_cfg.backend, KitPhysxCfg)
 
 
-@pytest.mark.parametrize("name", ["isaacsim_physx", "isaacsim_rtx"])
+@pytest.mark.parametrize("name", ["isaacsim_physx"])
 def test_a_preset_named_like_a_kit_selector_that_changes_another_field_does_not_warn(name):
     env = PresetCfgEnvCfg()
     env.decimation = preset(default=4, **{name: 8})
@@ -1432,9 +1430,9 @@ def test_register_task_explains_unavailable_typed_selectors(monkeypatch):
 
     monkeypatch.setattr("isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry", lambda *_: Cfg())
     with pytest.raises(ValueError, match="registered default configuration") as error:
-        hydra_mod.register_task("test", "", overrides=["physics=isaacsim_physx", "renderer=isaacsim_rtx"])
+        hydra_mod.register_task("test", "", overrides=["physics=isaacsim_physx", "renderer=ovrtx"])
     assert "physics=isaacsim_physx" in str(error.value)
-    assert "renderer=isaacsim_rtx" in str(error.value)
+    assert "renderer=ovrtx" in str(error.value)
 
 
 # =============================================================================

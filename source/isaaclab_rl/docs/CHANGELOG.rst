@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+5.5.1 (2026-12-05)
+~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* Removed the ``isaac_rtx`` and ``auto_rtx`` renderer types from pretrained checkpoint backend discovery.
+
+
 5.5.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~
 

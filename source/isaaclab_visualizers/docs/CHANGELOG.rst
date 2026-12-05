@@ -3,6 +3,29 @@ Changelog
 
 .. towncrier release notes start
 
+4.3.0 (2026-12-05)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added a "Show Only This Env" option to the Newton visualizer's Tracking Camera controls. It draws only the camera's
+  environment, follows it when the camera changes environment, and greys out the Scene > Visible Envs slider while on.
+* Added tracking camera support to the Newton GL visualizer. **Camera Source** lists it as "Tracking Camera" beside the
+  free "Perspective" view, and a Tracking Camera group edits its environment, asset, body, eye, look-at, focal length
+  and heading settings, with a reset to the task's declaration.
+  "Reset to Task Default" also works while RTX is selected, and the window remembers the free Perspective camera's pose
+  and focal length while another camera source is shown.
+  The Tracking Camera's environment is always drawn, taking the last place of the Visible Envs count when it would
+  otherwise be hidden, and "Show Only This Env" still draws only that environment.
+
+Fixed
+^^^^^
+
+* Fixed the paused RTX view of the Newton visualizer not re-rendering after a change that left its data marked clean,
+  and a Newton window with ``rtx_camera=False`` adopting the viewer camera of another window.
+
+
 4.2.1 (2026-12-04)
 ~~~~~~~~~~~~~~~~~~
 

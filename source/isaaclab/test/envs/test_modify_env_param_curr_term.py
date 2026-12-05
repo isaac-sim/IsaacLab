@@ -5,10 +5,6 @@
 
 """Test curriculum-based environment parameter modification."""
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 import pytest
 import torch
 
@@ -26,7 +22,10 @@ from isaaclab.test.integration_scene_cfgs import CartpoleTestSceneCfg
 from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import configclass
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 def replace_value(env, env_id, data, value, num_steps):
@@ -136,6 +135,7 @@ def test_curriculum_modify_env_param(device):
     # configure the cartpole env
     env_cfg = CurriculumTestEnvCfg()
     env_cfg.sim.device = device
+    env_cfg.sim.physics = OvPhysxCfg()
 
     env = ManagerBasedRLEnv(cfg=env_cfg)
     robot: Articulation = env.scene["robot"]

@@ -5,8 +5,8 @@
 
 """Backend bootstrap, availability, and manager doubles shared by the asset contract tests.
 
-Stub the Kit-only modules used by the PhysX and OVPhysX asset classes so the contracts can exercise
-the real asset and data classes against mocked views without starting Kit.
+Importing this module stubs the Kit-only modules that the PhysX and OVPhysX asset classes import,
+so the real asset and data classes run against mocked views without launching Kit.
 """
 
 import sys
@@ -19,11 +19,10 @@ import numpy as np
 import pytest
 import warp as wp
 
-import omni  # noqa: F401  # real namespace package; the stubs below become its attributes
-
 from isaaclab.utils.wrench_composer import WrenchComposer
 
 for _name, _is_package in (
+    ("omni", True),
     ("carb", False),
     ("usdrt", True),
     ("omni.kit", True),
