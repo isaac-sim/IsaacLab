@@ -189,6 +189,57 @@ After the stop time is reached, a file will be saved to:
   anim_recordings/<timestamp>/baked_animation_recording.usda
 
 
+Live OVD capture with kit-less OVPhysX
+--------------------------------------
+
+Use ``OvPhysxCfg(ovd_recording_capable=True)`` before the first native PhysX instance is created.
+By default, Isaac Lab inherits the SDK setting, which is off in a fresh process. After the scene's
+initial reset completes, get the native OVPhysX handle with
+``sim.backend_manager.get_physx_instance()``. Call ``start_recording()`` with an OVD destination and
+``stop_recording()`` on the stepping thread between completed steps.
+
+For multiple captures in a job, let the simulation code choose when to start and stop each capture.
+Only one capture per process can be active at a time. After stopping, the simulation can keep stepping
+and start another capture with a different destination. The live API writes OVD data, and the
+``--anim_recording_*`` flags are for the Isaac Sim USD-baking workflow above.
+
+See :ref:`ovphysx-live-ovd-recording` for a runnable headless example, destination options, and the
+recording lifetime.
+
+Inspect an OVPhysX capture
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A live capture is a physics recording for inspection. Use an external reader to examine the file.
+With the PhysX SDK's ``ovd-inspect`` tool installed, summarize the recording to find its scenes and
+completed frames.
+
+.. code-block:: bash
+
+   ovd-inspect summary captures/late.ovd
+
+The `SDK inspection guide <https://nvidia-omniverse.github.io/PhysX/ovphysx/0.8.0/tutorials/omnipvd_recording.html#headless-capture-and-investigation>`_
+shows how to inspect an object's recorded values.
+
+Play an OVPhysX capture without Kit
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Run the :ref:`headless recording example <ovphysx-live-ovd-recording>` to create
+``captures/late.ovd``. Download the Windows or Linux x86_64 archive from the
+`standalone OVD Viewer release <https://github.com/NVIDIA-Omniverse/omniverse-labs/releases/tag/ovdnext-v0.2.21>`_
+and extract it. Start ``OvdNext.cmd`` on Windows or ``./OvdNext.sh`` on Linux.
+
+1. Choose **Open capture** and select ``captures/late.ovd`` from the directory where you ran the example.
+   You can also pass the capture path as the launcher's first argument.
+2. Select **Post-sim** and press **Play** to watch the cube fall. Press the same button again to pause.
+3. While paused, drag the timeline marker forward or backward to inspect the cube at a different step.
+
+`Watch a Franka Panda reach in OVD Viewer (13-second video) <https://github.com/user-attachments/assets/c14f8ca7-3d9f-4ba1-b42a-a0059a0582df>`_.
+The same playback controls let you pause the arm mid-reach and scrub backward to inspect the gripper's pose.
+
+For visual playback in a compatible Kit application,
+enable the OmniPVD extension and follow its `OVD import instructions <https://docs.omniverse.nvidia.com/kit/docs/omni_physics/latest/extensions/ux/source/omni.physx.pvd/docs/dev_guide/physx_visual_debugger.html#loading-an-ovd-file-from-the-file-import-menu>`_.
+
+
 .. _Stage Recorder: https://docs.omniverse.nvidia.com/extensions/latest/ext_animation_stage-recorder.html
 .. _Fabric: https://docs.omniverse.nvidia.com/kit/docs/usdrt.scenegraph/latest/usd_fabric_usdrt.html
 .. _Omniverse Launcher: https://docs.omniverse.nvidia.com/launcher/latest/index.html
