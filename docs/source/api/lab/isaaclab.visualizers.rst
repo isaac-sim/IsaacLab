@@ -23,10 +23,11 @@ The following classes are part of the public :mod:`isaaclab.visualizers` API.
    BaseVisualizer
    KeyEventSource
    KeyboardSubscription
+   GhostController
+   GhostLayout
+   GhostSlot
    CheckpointGhostCheckpoint
    CheckpointGhostController
-   CheckpointGhostLayout
-   CheckpointGhostSlot
    VisualizerCfg
    VisualizerBackendCfg
    WindowCfg
@@ -46,6 +47,18 @@ The following classes are part of the public :mod:`isaaclab.visualizers` API.
 
 .. autofunction:: add_key_callbacks
 
+.. autoclass:: GhostController
+   :members:
+   :show-inheritance:
+
+.. autoclass:: GhostLayout
+   :members:
+   :show-inheritance:
+
+.. autoclass:: GhostSlot
+   :members:
+   :show-inheritance:
+
 .. autoclass:: CheckpointGhostCheckpoint
    :members:
    :show-inheritance:
@@ -54,15 +67,7 @@ The following classes are part of the public :mod:`isaaclab.visualizers` API.
    :members:
    :show-inheritance:
 
-.. autoclass:: CheckpointGhostLayout
-   :members:
-   :show-inheritance:
-
-.. autoclass:: CheckpointGhostSlot
-   :members:
-   :show-inheritance:
-
-.. autodata:: CHECKPOINT_GHOST_COLORS
+.. autodata:: GHOST_COLORS
    :no-value:
 
 .. autoclass:: VisualizerCfg

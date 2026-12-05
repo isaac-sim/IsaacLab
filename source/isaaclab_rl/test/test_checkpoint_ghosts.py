@@ -69,7 +69,7 @@ def test_the_flag_is_the_only_command_line_option():
 
 def test_a_task_whose_curriculum_selects_the_reset_state_is_rejected():
     class _ResetStateCurriculum:
-        supports_checkpoint_ghosts = False
+        supports_ghosts = False
 
     curriculum = SimpleNamespace(reset_dataset=SimpleNamespace(func=_ResetStateCurriculum))
 
@@ -84,7 +84,7 @@ def test_an_ordinary_curriculum_term_is_accepted():
 
 
 def _slots(monkeypatch, total: int, slots: int | None):
-    monkeypatch.setattr(play.CheckpointGhostSync, "configure_env_cfg", Mock())
+    monkeypatch.setattr(play.GhostSync, "configure_env_cfg", Mock())
     cfg = _env_cfg(_newton(checkpoint_ghost_slots=slots), scene=SimpleNamespace(num_envs=total))
     play.prepare(_args(), cfg)
     return play._slot_count(cfg, total)

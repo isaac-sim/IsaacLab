@@ -742,7 +742,7 @@ def test_newton_visualizer_hard_reset_rebinds_viewer_model(monkeypatch, picking)
     cfg = visualizer.newton_cfg = NewtonBackendCfg(physics_cfg=object(), device="cpu")
     visualizer._env_ids = visualizer._cfg_visible_env_ids = [1, 3]
     visualizer._visible_env_count = None
-    visualizer._checkpoint_ghost_panel = None
+    visualizer._ghost_panel = None
     visualizer._picking_enabled = picking
     visualizer.cfg.backend.world_spacing = (2.0, 0.0, 0.0)
     visualizer.cfg.backend.show_contacts = True
@@ -1462,7 +1462,7 @@ def test_ghost_offsets_overlay_each_ghost_by_its_environment_origin():
         env_origin_offsets=lambda: np.array([[0, 0, 0], [1, 0, 0], [1, 0, 0]], dtype=np.float32),
         reference_env_ids=lambda: np.array([0, 0, 0]),
     )
-    visualizer._checkpoint_ghost_panel = SimpleNamespace(controller=controller)
+    visualizer._ghost_panel = SimpleNamespace(controller=controller)
     visualizer._base_world_offsets = np.array([[0, 2, 0], [4, 2, 0], [8, 2, 0]], dtype=np.float32)  # world_spacing
 
     visualizer._apply_ghost_offsets()
@@ -1544,7 +1544,7 @@ def test_each_window_binds_the_viewer_camera_launch_declared_for_it():
 def test_a_deferred_visible_env_change_waits_for_the_next_frame_and_an_immediate_one_does_not():
     visualizer = _make_newton_visualizer(SimpleNamespace())
     visualizer._num_envs, visualizer._cfg_visible_env_ids, visualizer._visible_env_count = 8, None, None
-    visualizer._checkpoint_ghost_panel = None
+    visualizer._ghost_panel = None
     visualizer._apply_visible_worlds = Mock()
 
     visualizer.set_visible_env_count(3, defer=True)

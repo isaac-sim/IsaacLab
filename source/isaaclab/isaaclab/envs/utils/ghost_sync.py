@@ -25,7 +25,7 @@ _TERRAIN_FIELDS = ("terrain_levels", "terrain_types", "env_origins")
 """Terrain placement tensors of every environment that the ghosts copy from the reference."""
 
 
-class CheckpointGhostSync:
+class GhostSync:
     """Synchronizes the slices of a single environment so that several policies can be compared.
 
     The environment is simulated with ``num_slices * slice_size`` worlds. Slice 0 is the reference; environment
@@ -54,7 +54,7 @@ class CheckpointGhostSync:
             ValueError: If the environment has fewer worlds than the slices need.
         """
         if not hasattr(env, "scene"):
-            raise TypeError("Checkpoint Ghosts need an environment with a scene.")
+            raise TypeError("Ghosts need an environment with a scene.")
         if slice_size < 1 or num_slices < 2 or env.num_envs < slice_size * num_slices:
             raise ValueError(
                 f"Environment has {env.num_envs} envs, expected at least {num_slices} slices of {slice_size} envs."
@@ -87,7 +87,7 @@ class CheckpointGhostSync:
             if isinstance(spawn, (MultiAssetSpawnerCfg, MultiUsdFileCfg)):
                 raise ValueError(
                     f"Scene asset '{name}' spawns a different prototype per environment, so a ghost would not act on"
-                    " the same object as its reference. Checkpoint Ghosts do not support this task yet."
+                    " the same object as its reference. Ghosts do not support this task yet."
                 )
 
     @staticmethod
@@ -127,7 +127,7 @@ class CheckpointGhostSync:
                 group.enable_corruption = False
                 removed.append(f"observations.{group_name}.enable_corruption")
         if removed:
-            logger.warning("Checkpoint Ghosts disabled per-environment randomization: %s", ", ".join(removed))
+            logger.warning("Ghosts disabled per-environment randomization: %s", ", ".join(removed))
         return removed
 
     def env_origin_offsets(self) -> np.ndarray:

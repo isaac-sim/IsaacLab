@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Newton GL HUD section, checkpoint discovery window, and ghost tinting for Checkpoint Ghosts."""
+"""Newton GL HUD section and checkpoint discovery window for Checkpoint Ghosts."""
 
 from __future__ import annotations
 
@@ -11,10 +11,9 @@ import os
 import time
 from typing import Any
 
-import numpy as np
-import warp as wp
-
 from isaaclab.visualizers.checkpoint_ghost import CheckpointGhostCheckpoint, CheckpointGhostController
+
+from .newton_ghosts import NewtonGhostStyle
 
 SECTION_TOOLTIP = (
     "Checkpoint visualization: replays other checkpoints of this task from the same starts as translucent copies,"
@@ -22,35 +21,11 @@ SECTION_TOOLTIP = (
 )
 """Tooltip of the Checkpoint Ghosts section header, shown whether or not the feature is enabled."""
 
-MAX_GHOST_OPACITY = 1.0
-"""Highest value of the opacity slider."""
 
-OPAQUE_LIMIT = 0.998
-"""Highest opacity written to the model. Newton re-batches shapes at 0.999 and above, so the slider's top stops here."""
-
-
-def display_opacity(slider: float) -> float:
-    """Return the opacity Newton draws for a slider value.
-
-    The curve eases toward opaque, so the slider's upper half looks nearly solid instead of staying see-through, and
-    its top is just under the level where Newton switches a shape to its opaque path.
-    """
-    return min(1.0 - (1.0 - float(slider)) ** 2, OPAQUE_LIMIT)
-
-
-TEXTURE_ENABLE = 3
-"""Component of a Newton instance material, ``(roughness, metallic, checker, texture)``, that enables the texture."""
-
-METALLIC = 1
-"""Component of a Newton instance material that holds the metallic factor."""
-
-
-class NewtonCheckpointGhostPanel:
+class NewtonCheckpointGhostPanel(NewtonGhostStyle):
     """Draws the Checkpoint Ghosts HUD for a :class:`~isaaclab.visualizers.checkpoint_ghost.CheckpointGhostController`.
 
-    The panel owns the checkpoint discovery window and tints each ghost slot's shapes through the Newton model's
-    per-shape color and opacity arrays, which the viewer re-reads every frame. A ghost at full tint also drops its
-    mesh textures and metallic shading, so no native material color shows through.
+    The panel owns the checkpoint discovery window; the slots are tinted by :class:`NewtonGhostStyle`.
     """
 
     def __init__(self, controller: CheckpointGhostController):
@@ -59,7 +34,8 @@ class NewtonCheckpointGhostPanel:
         Args:
             controller: Playback-loop side of Checkpoint Ghosts.
         """
-        self.controller = controller
+        super().__init__(controller)
+        self.controller: CheckpointGhostController
         self._window_open = False
         self._replacing: int | None = None
         """Ghost slot the checkpoint window is choosing a replacement for, or None when it fills a free slot."""
@@ -73,17 +49,6 @@ class NewtonCheckpointGhostPanel:
         self._files: list[CheckpointGhostCheckpoint] = []
         self._browse_error = ""
         self._message = ""
-        self._base_colors: np.ndarray | None = None
-        self._base_opacity: np.ndarray | None = None
-        self._tint_signature: tuple | None = None
-        self._shown_signature: tuple | None = None
-        self._native_materials: dict[int, tuple[Any, np.ndarray]] = {}
-        self._material_signature: tuple | None = None
-
-    @property
-    def layout(self):
-        """Environment-to-slot layout of the controller."""
-        return self.controller.layout
 
     def draw(self, imgui: Any, rtx_view: bool = False, owner: Any = None) -> None:
         """Draw the Checkpoint Ghosts section and, when open, the checkpoint discovery window.
@@ -138,104 +103,9 @@ class NewtonCheckpointGhostPanel:
         if self._window_open and not rtx_view:
             self._draw_window(imgui)
 
-    def apply_tint(self, model: Any) -> None:
-        """Write each slot's tint color and opacity to the shapes of its worlds when anything changed."""
-        tint_signature = (
-            self._layout_signature(),
-            *((slot.shown, slot.opacity, slot.tint, slot.color) for slot in self.layout.slots),
-        )
-        if tint_signature == self._tint_signature or model.shape_color is None or model.shape_world is None:
-            return
-        self._tint_signature = tint_signature
-        if self._base_colors is None:
-            self._base_colors = model.shape_color.numpy().copy()
-            opacity = getattr(model, "shape_opacity", None)
-            self._base_opacity = None if opacity is None else opacity.numpy().copy()
-        worlds = model.shape_world.numpy()
-        slot_of_shape = self.layout.slot_of_env(worlds)
-        colors = self._base_colors.copy()
-        opacity = np.ones(len(worlds), dtype=np.float32) if self._base_opacity is None else self._base_opacity.copy()
-        for slot in self.layout.slots[1:]:
-            if slot.shown:
-                mask = slot_of_shape == slot.index
-                colors[mask] = self._base_colors[mask] * (1.0 - slot.tint) + np.asarray(slot.color) * slot.tint
-                opacity[mask] = display_opacity(slot.opacity)
-        model.shape_color = wp.array(colors, dtype=wp.vec3, device=model.shape_color.device)
-        model.shape_opacity = wp.array(opacity, dtype=wp.float32, device=model.shape_color.device)
-
-    def apply_materials(self, viewer: Any) -> None:
-        """Drop the native textures of tinted ghosts and fade their metallic shading out as the tint rises.
-
-        Textures multiply the shape color and switch on or off in Newton's shader, so keeping them for a nearly full
-        tint made the last step to 1.0 jump. Dropping them for any tint above 0 keeps the whole slider smooth.
-
-        Newton rebuilds its shape batches, and with them the native materials, whenever the visible worlds change, so
-        the native materials are re-read from every batch the panel has not seen yet.
-
-        Args:
-            viewer: Newton GL viewer whose shape batches are modified.
-        """
-        batches = getattr(viewer, "_shape_instances", None)
-        if not batches:
-            return
-        flat = tuple((slot.tint if slot.shown and slot.tint > 0.0 else 0.0) for slot in self.layout.slots)
-        signature = (flat, self._layout_signature(), tuple(id(batch) for batch in batches.values()))
-        if signature == self._material_signature:
-            return
-        self._material_signature = signature
-        known = {id(batch) for batch in batches.values()}
-        self._native_materials = {k: v for k, v in self._native_materials.items() if k in known}
-        for batch in batches.values():
-            if id(batch) not in self._native_materials:
-                self._native_materials[id(batch)] = (batch, batch.materials.numpy().copy())
-            native = self._native_materials[id(batch)][1]
-            worlds = batch.worlds.numpy()
-            slot_of_instance = self.layout.slot_of_env(worlds)
-            materials = native.copy()
-            for slot in self.layout.slots[1:]:
-                if flat[slot.index]:
-                    mask = slot_of_instance == slot.index
-                    materials[mask, TEXTURE_ENABLE] = 0.0
-                    materials[mask, METALLIC] = native[mask, METALLIC] * (1.0 - flat[slot.index])
-            batch.materials = wp.array(materials, dtype=wp.vec4, device=batch.materials.device)
-        # Newton uploads instance materials only while the model is flagged as changed
-        viewer.model_changed = True
-
-    def _layout_signature(self) -> tuple:
-        """Identify how environments map to slots, which changes whenever a checkpoint is loaded or unloaded."""
-        return (self.layout.slice_size, tuple(slot.index for slot in self.layout.active_slots))
-
-    def consume_slots_changed(self) -> bool:
-        """Return whether slots were filled, emptied, or shown/hidden since the last call."""
-        signature = (self._layout_signature(), tuple(slot.shown for slot in self.layout.slots))
-        changed = signature != self._shown_signature
-        self._shown_signature = signature
-        return changed
-
     def _draw_slot(self, imgui: Any, slot: Any) -> None:
         imgui.push_id(slot.index)
-        if slot.index == 0:
-            # The reference keeps its own colors and is always shown, so it gets an outline, not a swatch or checkbox.
-            corner = imgui.get_cursor_screen_pos()
-            imgui.dummy(imgui.ImVec2(14, 14))
-            imgui.get_window_draw_list().add_rect(
-                corner,
-                imgui.ImVec2(corner.x + 14, corner.y + 14),
-                imgui.get_color_u32(imgui.ImVec4(0.85, 0.85, 0.85, 1.0)),
-                0.0,
-                0,
-                1.5,
-            )
-            if imgui.is_item_hovered():
-                imgui.set_tooltip("The reference: drawn in its own colors, opaque, and always shown")
-        else:
-            color = slot.color if slot.color is not None else (0.8, 0.8, 0.8)
-            imgui.color_button(
-                "##swatch", imgui.ImVec4(*color, 1.0), imgui.ColorEditFlags_.no_tooltip, imgui.ImVec2(14, 14)
-            )
-        imgui.same_line()
-        role = "Reference" if slot.index == 0 else f"Ghost {slot.index}"
-        imgui.text(f"{role}: {slot.label}")
+        self.draw_slot_header(imgui, slot)
         if slot.index > 0:
             _, slot.visible = imgui.checkbox("##show", slot.visible)
             if imgui.is_item_hovered():
@@ -251,18 +121,7 @@ class NewtonCheckpointGhostPanel:
                 self._message = ""
             if imgui.is_item_hovered():
                 imgui.set_tooltip("Unload this checkpoint and free its slot")
-            imgui.set_next_item_open(False, imgui.Cond_.appearing)
-            if imgui.tree_node("Appearance"):
-                _, slot.opacity = imgui.slider_float("Opacity", slot.opacity, 0.1, MAX_GHOST_OPACITY)
-                if imgui.is_item_hovered():
-                    imgui.set_tooltip("How solid this ghost looks. 1.0 is nearly opaque")
-                _, slot.tint = imgui.slider_float("Tint", slot.tint, 0.0, 1.0)
-                if imgui.is_item_hovered():
-                    imgui.set_tooltip(
-                        "Blends toward the ghost color. Any tint above 0 drops native textures,"
-                        " and metal shading fades out"
-                    )
-                imgui.tree_pop()
+            self.draw_slot_appearance(imgui, slot)
         imgui.pop_id()
 
     def _open_window(self, replacing: int | None = None) -> None:
@@ -351,7 +210,7 @@ class NewtonCheckpointGhostPanel:
                 if clicked:
                     self._go(os.path.join(self._directory, folder))
                     break  # the listing just changed
-            loaded = {slot.checkpoint.path for slot in self.layout.slots if slot.active}
+            loaded = {slot.source.path for slot in self.layout.slots if slot.active}
             for checkpoint in self._files:
                 taken = checkpoint.path in loaded
                 stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(checkpoint.modified))

@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Checkpoint Ghosts keep every slice of one environment on the reference slice's spawn state and commands."""
+"""Ghost slices keep every slice of one environment on the reference slice's spawn state and commands."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from isaaclab.envs.utils.checkpoint_ghost_sync import CheckpointGhostSync
+from isaaclab.envs.utils.ghost_sync import GhostSync
 
 SLICE_SIZE = 3
 NUM_SLICES = 3
@@ -75,7 +75,7 @@ def _make_env(num_envs: int = NUM_ENVS) -> SimpleNamespace:
 
 def test_reference_reset_mirrors_spawn_state_to_ghost_counterparts() -> None:
     env = _make_env()
-    CheckpointGhostSync(env, SLICE_SIZE, NUM_SLICES)
+    GhostSync(env, SLICE_SIZE, NUM_SLICES)
 
     env._reset_idx(torch.tensor([1, 2]))
 
@@ -87,7 +87,7 @@ def test_reference_reset_mirrors_spawn_state_to_ghost_counterparts() -> None:
 
 def test_ghost_only_termination_waits_for_the_reference_reset() -> None:
     env = _make_env()
-    CheckpointGhostSync(env, SLICE_SIZE, NUM_SLICES)
+    GhostSync(env, SLICE_SIZE, NUM_SLICES)
 
     env._reset_idx(torch.tensor([4, 8]))
 
@@ -96,7 +96,7 @@ def test_ghost_only_termination_waits_for_the_reference_reset() -> None:
 
 def test_commands_are_copied_from_the_reference_after_every_update() -> None:
     env = _make_env()
-    CheckpointGhostSync(env, SLICE_SIZE, NUM_SLICES)
+    GhostSync(env, SLICE_SIZE, NUM_SLICES)
 
     env.command_manager.compute(0.02)
 
@@ -111,7 +111,7 @@ def test_world_frame_command_positions_are_moved_to_the_ghost_s_own_origin() -> 
     term = env.command_manager.term
     term.pos_command_w = torch.zeros(NUM_ENVS, 3)
     term.heading_command_w = torch.zeros(NUM_ENVS)
-    CheckpointGhostSync(env, SLICE_SIZE, NUM_SLICES)
+    GhostSync(env, SLICE_SIZE, NUM_SLICES)
 
     # Environment 0 is told to walk to a spot 2 m in front of its own origin.
     term.pos_command_w[0] = env.scene.env_origins[0] + torch.tensor([2.0, 0.0, 0.0])
@@ -133,7 +133,7 @@ def test_relative_targets_are_recomputed_from_each_ghost_s_own_state_not_copied(
         term.pos_command_b[:, 0] = 5.0 - own_offsets
 
     term._update_command = update_command
-    CheckpointGhostSync(env, SLICE_SIZE, NUM_SLICES)
+    GhostSync(env, SLICE_SIZE, NUM_SLICES)
 
     env.command_manager.compute(0.02)
 
@@ -153,7 +153,7 @@ def test_a_heading_derived_turn_command_is_recomputed_from_each_ghost_s_own_head
         term.vel_command_b[:, 2] = term.heading_target - own_heading
 
     term._update_command = update_command
-    CheckpointGhostSync(env, SLICE_SIZE, NUM_SLICES)
+    GhostSync(env, SLICE_SIZE, NUM_SLICES)
     term.vel_command_b[0, 0], term.heading_target[0] = 1.0, 2.0
 
     env.command_manager.compute(0.02)
@@ -181,7 +181,7 @@ def test_ghosts_hold_the_reference_s_joint_targets_after_a_reset() -> None:
 
     env._reset_idx = reset_with_targets
     env.scene.reset_to = reset_to
-    sync = CheckpointGhostSync(env, SLICE_SIZE, NUM_SLICES)
+    sync = GhostSync(env, SLICE_SIZE, NUM_SLICES)
 
     env._reset_idx(torch.arange(SLICE_SIZE))
 
@@ -192,7 +192,7 @@ def test_ghosts_hold_the_reference_s_joint_targets_after_a_reset() -> None:
 def test_close_restores_the_environment_hooks() -> None:
     env = _make_env()
     reset_idx, compute = env._reset_idx, env.command_manager.compute
-    sync = CheckpointGhostSync(env, SLICE_SIZE, NUM_SLICES)
+    sync = GhostSync(env, SLICE_SIZE, NUM_SLICES)
 
     sync.close()
 
@@ -202,7 +202,7 @@ def test_close_restores_the_environment_hooks() -> None:
 
 def test_environment_size_must_match_the_slices() -> None:
     with pytest.raises(ValueError, match="slices"):
-        CheckpointGhostSync(_make_env(), SLICE_SIZE, NUM_SLICES + 1)
+        GhostSync(_make_env(), SLICE_SIZE, NUM_SLICES + 1)
 
 
 def test_a_scene_with_a_different_prototype_per_environment_is_rejected() -> None:
@@ -211,7 +211,7 @@ def test_a_scene_with_a_different_prototype_per_environment_is_rejected() -> Non
     env = _make_env()
     env.scene.rigid_objects = {"object": SimpleNamespace(cfg=SimpleNamespace(spawn=MultiAssetSpawnerCfg()))}
     with pytest.raises(ValueError, match="different prototype"):
-        CheckpointGhostSync(env, SLICE_SIZE, NUM_SLICES)
+        GhostSync(env, SLICE_SIZE, NUM_SLICES)
 
 
 def test_configure_env_cfg_keeps_only_randomization_the_reset_can_mirror() -> None:
@@ -224,7 +224,7 @@ def test_configure_env_cfg_keeps_only_randomization_the_reset_can_mirror() -> No
         observations=SimpleNamespace(policy=SimpleNamespace(enable_corruption=True)),
     )
 
-    removed = CheckpointGhostSync.configure_env_cfg(cfg)
+    removed = GhostSync.configure_env_cfg(cfg)
 
     assert sorted(removed) == [
         "curriculum.terrain_levels",
@@ -245,14 +245,14 @@ def test_configure_env_cfg_accepts_a_task_without_a_curriculum() -> None:
         observations=SimpleNamespace(policy=SimpleNamespace(enable_corruption=False)),
     )
 
-    assert CheckpointGhostSync.configure_env_cfg(cfg) == ["events.push"]
+    assert GhostSync.configure_env_cfg(cfg) == ["events.push"]
     none = SimpleNamespace(events=None, curriculum=None, observations=None)
-    assert CheckpointGhostSync.configure_env_cfg(none) == []  # A task with no events, curriculum, or observations.
+    assert GhostSync.configure_env_cfg(none) == []  # A task with no events, curriculum, or observations.
 
 
 def test_a_larger_pool_resets_the_environments_beyond_the_slices_on_their_own() -> None:
     env = _make_env(NUM_ENVS + 4)
-    CheckpointGhostSync(env, SLICE_SIZE, NUM_SLICES)
+    GhostSync(env, SLICE_SIZE, NUM_SLICES)
 
     env._reset_idx(torch.tensor([NUM_ENVS + 1]))  # A parked environment resets on its own, without mirroring.
     assert env.reset_calls == [[NUM_ENVS + 1]]
@@ -273,7 +273,7 @@ def test_close_puts_the_ghost_environments_back_on_their_own_terrain() -> None:
         env_origins=torch.arange(NUM_ENVS * 3, dtype=torch.float32).reshape(NUM_ENVS, 3),
     )
     original = env.scene.terrain.env_origins.clone()
-    sync = CheckpointGhostSync(env, SLICE_SIZE, NUM_SLICES)
+    sync = GhostSync(env, SLICE_SIZE, NUM_SLICES)
 
     assert torch.equal(env.scene.terrain.env_origins[SLICE_SIZE : 2 * SLICE_SIZE], original[:SLICE_SIZE])
     sync.close()
@@ -293,7 +293,7 @@ def test_ghosts_draw_the_same_reset_randomization_as_their_reference() -> None:
 
     env._reset_idx = reset_with_randomization
     env.scene.reset_to = lambda state, env_ids, is_relative=False: None  # only the random draws are under test
-    sync = CheckpointGhostSync(env, SLICE_SIZE, NUM_SLICES)
+    sync = GhostSync(env, SLICE_SIZE, NUM_SLICES)
 
     env._reset_idx(torch.arange(SLICE_SIZE))
 
@@ -318,7 +318,7 @@ def test_the_reference_reset_keeps_its_own_log_after_the_ghost_resets() -> None:
         env.extras["log"] = {"Episode_Reward/return": float(len(calls))}  # each call overwrites the log
 
     env._reset_idx = reset_with_log
-    sync = CheckpointGhostSync(env, SLICE_SIZE, NUM_SLICES)
+    sync = GhostSync(env, SLICE_SIZE, NUM_SLICES)
 
     env._reset_idx(torch.arange(SLICE_SIZE))
 
@@ -333,13 +333,13 @@ def test_configure_env_cfg_skips_an_observation_group_that_is_none() -> None:
         observations=SimpleNamespace(unused=None, policy=SimpleNamespace(enable_corruption=True)),
     )
 
-    assert CheckpointGhostSync.configure_env_cfg(cfg) == ["observations.policy.enable_corruption"]
+    assert GhostSync.configure_env_cfg(cfg) == ["observations.policy.enable_corruption"]
 
 
 def test_a_direct_environment_without_commands_still_mirrors_the_spawn_state() -> None:
     env = _make_env()
     del env.command_manager, env.event_manager  # direct environments have neither manager
-    sync = CheckpointGhostSync(env, SLICE_SIZE, NUM_SLICES)
+    sync = GhostSync(env, SLICE_SIZE, NUM_SLICES)
 
     env._reset_idx(torch.tensor([0, 1]))
     sync.close()
@@ -351,7 +351,7 @@ def test_a_direct_environment_without_commands_still_mirrors_the_spawn_state() -
 def test_direct_noise_models_are_disabled_since_they_corrupt_each_environment_alone() -> None:
     cfg = SimpleNamespace(events=None, action_noise_model=object(), observation_noise_model=object())
 
-    removed = CheckpointGhostSync.configure_env_cfg(cfg)
+    removed = GhostSync.configure_env_cfg(cfg)
 
     assert removed == ["action_noise_model", "observation_noise_model"]
     assert cfg.action_noise_model is None and cfg.observation_noise_model is None

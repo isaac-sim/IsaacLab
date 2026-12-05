@@ -836,6 +836,10 @@ In the **Checkpoint Ghosts** section, **Add Checkpoint...** browses folders for 
 the experiment's log directory or ``checkpoint_ghost_root``. Each ghost can be shown, changed, or removed, and has
 opacity and tint under **Appearance**. The controls are disabled in the RTX view; switch the Renderer to OpenGL.
 
+The overlay and tint are not specific to checkpoints. A loop that drives other ghost sources, such as a reference
+motion, implements :class:`~isaaclab.visualizers.GhostController` and passes a
+:class:`~isaaclab_visualizers.newton.newton_ghosts.NewtonGhostStyle` to ``attach_ghosts``.
+
 Limitations:
 
 * Startup and interval events, curriculum terms, and action and observation noise are disabled, since they cannot be
@@ -844,7 +848,8 @@ Limitations:
 * Playback with RSL-RL, rl_games, skrl (``--ml_framework torch``), and Stable-Baselines3 is supported, for
   single-agent manager-based and direct environments. torchrl, rlinf, and multi-agent environments are not.
 * A direct environment mirrors its reset state, but not goals or commands it resamples during an episode.
-* Tasks whose curriculum selects the reset state (such as Franka Pour) are rejected at launch.
+* Tasks whose curriculum selects the reset state (such as Franka Pour) are rejected at launch. A curriculum term opts
+  out by setting ``supports_ghosts = False`` on its class.
 * It needs the Newton viewer, and tint and opacity need the OpenGL renderer.
 
 **Choosing how many environments are drawn**

@@ -5,27 +5,17 @@
 
 """Contract between a policy playback loop and a visualizer that shows Checkpoint Ghosts.
 
-Checkpoint Ghosts overlay several checkpoints of the same task in one viewer. The playback loop owns the
+Checkpoint Ghosts overlay several checkpoints of the same task in one viewer. They are
+:mod:`ghosts <isaaclab.visualizers.ghost>` whose slots are driven by policy checkpoints. The playback loop owns the
 simulation and the policies; a visualizer only reads the controller to draw its HUD and tint the ghosts.
 """
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from abc import abstractmethod
+from dataclasses import dataclass
 
-import numpy as np
-
-CHECKPOINT_GHOST_COLORS: tuple[tuple[float, float, float], ...] = (
-    (1.0, 0.1, 0.1),
-    (0.1, 1.0, 0.25),
-    (1.0, 0.85, 0.05),
-    (0.1, 0.9, 1.0),
-    (1.0, 0.2, 0.9),
-    (1.0, 0.5, 0.05),
-    (0.55, 0.3, 1.0),
-)
-"""Tint colors of the ghost slots in order; the reference slot keeps its native colors."""
+from .ghost import GhostController
 
 
 @dataclass(frozen=True)
@@ -45,110 +35,11 @@ class CheckpointGhostCheckpoint:
     """Modification time of the checkpoint file, as seconds since the epoch."""
 
 
-@dataclass
-class CheckpointGhostSlot:
-    """One simulated slice of environments driven by a single checkpoint."""
+class CheckpointGhostController(GhostController):
+    """Playback-loop side of Checkpoint Ghosts, read and driven by the visualizer HUD.
 
-    index: int
-    """Slot index. Slot 0 is the reference; the others are ghosts."""
-
-    checkpoint: CheckpointGhostCheckpoint | None = None
-    """Checkpoint driving this slot, or None when the slot is empty."""
-
-    opacity: float = 0.4
-    """Opacity of the slot's robots in ``[0, 1]``. Ignored for the reference slot."""
-
-    tint: float = 0.7
-    """How strongly :attr:`color` replaces the robots' native colors, in ``[0, 1]``.
-
-    At ``1.0`` the color replaces all native colors and textures. Ignored for the reference slot.
+    Each slot's :attr:`~isaaclab.visualizers.ghost.GhostSlot.source` is a :class:`CheckpointGhostCheckpoint`.
     """
-
-    visible: bool = True
-    """Whether the slot's robots are drawn. A hidden slot keeps its checkpoint and keeps running."""
-
-    color: tuple[float, float, float] | None = None
-    """Tint color of the slot's robots, or None to keep the native colors."""
-
-    label: str = ""
-    """Short label shown in the HUD: the checkpoint file name and its modification time."""
-
-    @property
-    def active(self) -> bool:
-        """Whether a checkpoint is loaded into the slot."""
-        return self.checkpoint is not None
-
-    @property
-    def shown(self) -> bool:
-        """Whether the slot has a checkpoint and is set to be drawn."""
-        return self.checkpoint is not None and self.visible
-
-
-@dataclass
-class CheckpointGhostLayout:
-    """How environments map to slots.
-
-    The simulated environments are split evenly among the slots that hold a checkpoint, in slot order: the first
-    loaded slot (the reference) owns the first ``slice_size`` environments, the next loaded slot the following
-    ``slice_size``, and so on. Loading or unloading a checkpoint therefore changes :attr:`slice_size`. Environments
-    beyond the last loaded slot's share, when the split leaves a remainder, belong to no slot.
-    """
-
-    num_envs: int
-    """Number of simulated environments."""
-
-    num_slots: int
-    """Largest number of slots, including the reference."""
-
-    slots: list[CheckpointGhostSlot] = field(default_factory=list)
-    """Slot state, indexed by slot."""
-
-    def __post_init__(self) -> None:
-        if self.num_envs < 1 or self.num_slots < 2:
-            raise ValueError("Checkpoint Ghosts need at least one environment and two slots.")
-        if not self.slots:
-            self.slots = [CheckpointGhostSlot(index=s) for s in range(self.num_slots)]
-            for slot in self.slots[1:]:
-                slot.color = CHECKPOINT_GHOST_COLORS[(slot.index - 1) % len(CHECKPOINT_GHOST_COLORS)]
-
-    @property
-    def active_slots(self) -> list[CheckpointGhostSlot]:
-        """Slots that hold a checkpoint, in slot order."""
-        return [slot for slot in self.slots if slot.active]
-
-    @property
-    def slice_size(self) -> int:
-        """Environments per loaded slot: the simulated environments split evenly among them."""
-        return max(1, self.num_envs // max(1, len(self.active_slots)))
-
-    def slot_start(self, slot_index: int) -> int:
-        """Return the first environment of a loaded slot."""
-        ranks = [slot.index for slot in self.active_slots]
-        return ranks.index(slot_index) * self.slice_size
-
-    def visible_env_ids(self, per_slot: int) -> list[int]:
-        """Return the environments to show when each shown slot shows its first ``per_slot`` environments."""
-        size = self.slice_size
-        per_slot = max(0, min(int(per_slot), size))
-        return [self.slot_start(slot.index) + i for slot in self.slots if slot.shown for i in range(per_slot)]
-
-    def slot_of_env(self, env_ids: np.ndarray) -> np.ndarray:
-        """Return the slot index of each environment id, or -1 for ids that belong to no loaded slot."""
-        env_ids = np.asarray(env_ids)
-        active = [slot.index for slot in self.active_slots]
-        result = np.full(env_ids.shape, -1, dtype=np.int64)
-        if active:
-            rank = env_ids // self.slice_size
-            valid = (env_ids >= 0) & (rank < len(active))
-            result[valid] = np.asarray(active)[rank[valid]]
-        return result
-
-
-class CheckpointGhostController(ABC):
-    """Playback-loop side of Checkpoint Ghosts, read and driven by the visualizer HUD."""
-
-    layout: CheckpointGhostLayout
-    """Environment-to-slot layout and slot state."""
 
     @property
     @abstractmethod
@@ -195,19 +86,3 @@ class CheckpointGhostController(ABC):
         Returns:
             None on success, otherwise a message explaining why the checkpoint could not be loaded.
         """
-
-    @abstractmethod
-    def apply_pending_restart(self) -> None:
-        """Reset the environments now when a new ghost asked for a restart that the next step would apply.
-
-        The viewer calls this while the simulation is paused, because no step runs then and a ghost that was just
-        added would otherwise stay in whatever pose its idle slot ended in.
-        """
-
-    @abstractmethod
-    def reference_env_ids(self) -> np.ndarray:
-        """Return the reference environment of each environment, shape ``[num_envs]``; references map to themselves."""
-
-    @abstractmethod
-    def env_origin_offsets(self) -> np.ndarray:
-        """Return per-environment offsets [m], shape ``[num_envs, 3]``, that move each ghost onto the reference."""

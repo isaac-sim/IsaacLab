@@ -13,9 +13,11 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 import warp as wp
-from isaaclab_visualizers.newton.newton_checkpoint_ghosts import NewtonCheckpointGhostPanel, display_opacity
+from isaaclab_visualizers.newton.newton_checkpoint_ghosts import NewtonCheckpointGhostPanel
+from isaaclab_visualizers.newton.newton_ghosts import NewtonGhostStyle, display_opacity
 
-from isaaclab.visualizers.checkpoint_ghost import CheckpointGhostCheckpoint, CheckpointGhostLayout
+from isaaclab.visualizers.checkpoint_ghost import CheckpointGhostCheckpoint
+from isaaclab.visualizers.ghost import GhostLayout
 
 pytestmark = [pytest.mark.unit]
 
@@ -24,7 +26,7 @@ POOL = 6
 CHECKPOINT = CheckpointGhostCheckpoint(path="/runs/a/model_1.pt", run="a", name="model_1.pt", modified=0.0)
 
 
-def _panel(layout: CheckpointGhostLayout) -> NewtonCheckpointGhostPanel:
+def _panel(layout: GhostLayout) -> NewtonCheckpointGhostPanel:
     return NewtonCheckpointGhostPanel(SimpleNamespace(layout=layout))
 
 
@@ -39,9 +41,9 @@ def _model() -> SimpleNamespace:
 
 
 def test_only_slots_with_a_checkpoint_are_visible_and_limited_per_slot() -> None:
-    layout = CheckpointGhostLayout(POOL, 3)
-    layout.slots[0].checkpoint = CHECKPOINT
-    layout.slots[2].checkpoint = CHECKPOINT
+    layout = GhostLayout(POOL, 3)
+    layout.slots[0].source = CHECKPOINT
+    layout.slots[2].source = CHECKPOINT
 
     # two loaded slots split the six envs into slices of three; the second loaded slot starts at env 3
     assert layout.visible_env_ids(1) == [0, 3]
@@ -53,26 +55,26 @@ def test_only_slots_with_a_checkpoint_are_visible_and_limited_per_slot() -> None
 
 
 def test_the_environments_are_split_evenly_among_the_loaded_slots() -> None:
-    layout = CheckpointGhostLayout(32, 8)
-    layout.slots[0].checkpoint = CHECKPOINT
+    layout = GhostLayout(32, 8)
+    layout.slots[0].source = CHECKPOINT
     assert layout.slice_size == 32
 
-    layout.slots[1].checkpoint = CHECKPOINT
+    layout.slots[1].source = CHECKPOINT
     assert layout.slice_size == 16
 
-    layout.slots[5].checkpoint = CHECKPOINT
+    layout.slots[5].source = CHECKPOINT
     assert layout.slice_size == 10  # 32 // 3; two envs belong to no slot
     assert layout.slot_of_env(np.array([-1, 0, 9, 10, 29, 30, 31])).tolist() == [-1, 0, 0, 1, 5, -1, -1]
 
-    layout.slots[1].checkpoint = None
+    layout.slots[1].source = None
     assert layout.slice_size == 16
     assert layout.slot_of_env(np.array([0, 15, 16, 31])).tolist() == [0, 0, 5, 5]
 
 
 def test_tint_applies_to_active_ghost_worlds_only_and_follows_slot_changes() -> None:
-    layout = CheckpointGhostLayout(POOL, 3)
-    layout.slots[0].checkpoint = CHECKPOINT
-    layout.slots[1].checkpoint = CHECKPOINT
+    layout = GhostLayout(POOL, 3)
+    layout.slots[0].source = CHECKPOINT
+    layout.slots[1].source = CHECKPOINT
     layout.slots[1].opacity = 0.4
     layout.slots[1].tint = 1.0
     panel, model = _panel(layout), _model()
@@ -87,27 +89,27 @@ def test_tint_applies_to_active_ghost_worlds_only_and_follows_slot_changes() -> 
     assert np.allclose(colors[untouched], 0.5)
     assert np.allclose(opacity[untouched], 1.0)
 
-    layout.slots[1].checkpoint = None
+    layout.slots[1].source = None
     panel.apply_tint(model)
     assert np.allclose(model.shape_color.numpy(), 0.5)
     assert np.allclose(model.shape_opacity.numpy(), 1.0)
 
 
 def test_slot_changes_are_reported_once() -> None:
-    layout = CheckpointGhostLayout(POOL, 3)
+    layout = GhostLayout(POOL, 3)
     panel = _panel(layout)
     assert panel.consume_slots_changed()
     assert not panel.consume_slots_changed()
 
-    layout.slots[1].checkpoint = CHECKPOINT
+    layout.slots[1].source = CHECKPOINT
 
     assert panel.consume_slots_changed()
 
 
 def test_tint_strength_blends_between_native_and_ghost_color() -> None:
-    layout = CheckpointGhostLayout(POOL, 3)
-    layout.slots[0].checkpoint = CHECKPOINT
-    layout.slots[1].checkpoint = CHECKPOINT
+    layout = GhostLayout(POOL, 3)
+    layout.slots[0].source = CHECKPOINT
+    layout.slots[1].source = CHECKPOINT
     layout.slots[1].tint = 0.5
     panel, model = _panel(layout), _model()
 
@@ -123,9 +125,9 @@ def test_tint_strength_blends_between_native_and_ghost_color() -> None:
 
 
 def test_a_changed_ghost_color_is_written_even_when_nothing_else_changed() -> None:
-    layout = CheckpointGhostLayout(POOL, 3)
-    layout.slots[0].checkpoint = CHECKPOINT
-    layout.slots[1].checkpoint = CHECKPOINT
+    layout = GhostLayout(POOL, 3)
+    layout.slots[0].source = CHECKPOINT
+    layout.slots[1].source = CHECKPOINT
     layout.slots[1].tint = 1.0
     panel, model = _panel(layout), _model()
     panel.apply_tint(model)
@@ -148,9 +150,9 @@ def _viewer_with_batch() -> SimpleNamespace:
 
 
 def test_a_tinted_ghost_loses_its_texture_and_fades_its_metallic_shading_with_the_tint() -> None:
-    layout = CheckpointGhostLayout(POOL, 3)
+    layout = GhostLayout(POOL, 3)
     for slot in layout.slots:
-        slot.checkpoint = CHECKPOINT
+        slot.source = CHECKPOINT
     layout.slots[1].tint = 1.0
     layout.slots[2].tint = 0.5
     panel, viewer = _panel(layout), _viewer_with_batch()
@@ -170,8 +172,8 @@ def test_a_tinted_ghost_loses_its_texture_and_fades_its_metallic_shading_with_th
 
 
 def test_tinting_keeps_the_opacity_the_model_already_has() -> None:
-    layout = CheckpointGhostLayout(POOL, 3)
-    layout.slots[0].checkpoint = layout.slots[1].checkpoint = CHECKPOINT
+    layout = GhostLayout(POOL, 3)
+    layout.slots[0].source = layout.slots[1].source = CHECKPOINT
     model = _model()
     base = np.full(len(model.shape_world.numpy()), 0.4, dtype=np.float32)
     model.shape_opacity = wp.array(base, dtype=wp.float32, device="cpu")
@@ -246,8 +248,8 @@ class _TextImgui:
 
 
 def test_the_section_reports_the_simulated_and_drawn_environments_and_follows_the_checkpoints() -> None:
-    layout = CheckpointGhostLayout(32, 8)
-    layout.slots[0].checkpoint = layout.slots[1].checkpoint = CHECKPOINT
+    layout = GhostLayout(32, 8)
+    layout.slots[0].source = layout.slots[1].source = CHECKPOINT
     panel = NewtonCheckpointGhostPanel(SimpleNamespace(layout=layout, slot_metrics=lambda index: None))
     owner = SimpleNamespace(visible_env_count=3)
     imgui = _TextImgui()
@@ -256,7 +258,7 @@ def test_the_section_reports_the_simulated_and_drawn_environments_and_follows_th
 
     assert "Showing 6/32 envs: 3 per slot x 2 ckpts" in imgui.texts
 
-    layout.slots[2].checkpoint = CHECKPOINT
+    layout.slots[2].source = CHECKPOINT
     imgui = _TextImgui()
     panel.draw(imgui, owner=owner)
 
@@ -334,7 +336,7 @@ class _Browser:
 
 def test_the_checkpoint_window_navigates_folders_and_remembers_where_it_was():
     tree = {"/runs/task": (["run_a"], []), "/runs/task/run_a": ([], ["model_1.pt"]), "/runs": (["task", "skrl"], [])}
-    controller = _Browser(CheckpointGhostLayout(POOL, 3), tree)
+    controller = _Browser(GhostLayout(POOL, 3), tree)
     panel = NewtonCheckpointGhostPanel(controller)
 
     panel._open_window()
@@ -354,7 +356,7 @@ def test_the_checkpoint_window_navigates_folders_and_remembers_where_it_was():
 
 def test_choosing_a_checkpoint_keeps_the_folder_and_an_unreadable_folder_is_reported():
     tree = {"/runs/task": ([], ["model_1.pt"])}
-    controller = _Browser(CheckpointGhostLayout(POOL, 3), tree)
+    controller = _Browser(GhostLayout(POOL, 3), tree)
     panel = NewtonCheckpointGhostPanel(controller)
     panel._open_window()
 
@@ -370,7 +372,7 @@ def test_choosing_a_checkpoint_keeps_the_folder_and_an_unreadable_folder_is_repo
 
 def test_runs_of_another_task_are_flagged_in_the_checkpoint_window():
     tree = {"/runs/task": (["osc", "same"], []), "/runs/task/osc": ([], ["model_1.pt"])}
-    controller = _Browser(CheckpointGhostLayout(POOL, 3), tree)
+    controller = _Browser(GhostLayout(POOL, 3), tree)
     controller.other_tasks = {"/runs/task/osc": "Isaac-Reach-Franka-OSC"}
     panel = NewtonCheckpointGhostPanel(controller)
     panel._open_window()
@@ -407,8 +409,8 @@ class _DisablingImgui(_TextImgui):
 
 
 def test_the_ghost_controls_are_disabled_in_the_rtx_view_with_a_note_to_switch_renderer() -> None:
-    layout = CheckpointGhostLayout(POOL, 3)
-    layout.slots[0].checkpoint = CHECKPOINT
+    layout = GhostLayout(POOL, 3)
+    layout.slots[0].source = CHECKPOINT
     panel = _panel(layout)
     panel._window_open = True
     panel._draw_window = Mock()
@@ -430,7 +432,7 @@ def test_the_ghost_controls_are_disabled_in_the_rtx_view_with_a_note_to_switch_r
 
 def test_run_manifests_are_read_once_per_folder_until_refresh_is_clicked():
     tree = {"/runs/task": (["a", "b"], []), "/runs/task/a": ([], []), "/runs/task/b": ([], [])}
-    controller = _Browser(CheckpointGhostLayout(POOL, 3), tree)
+    controller = _Browser(GhostLayout(POOL, 3), tree)
     reads = []
     controller.other_task = lambda directory: reads.append(directory)
     panel = NewtonCheckpointGhostPanel(controller)
@@ -443,3 +445,18 @@ def test_run_manifests_are_read_once_per_folder_until_refresh_is_clicked():
     panel._draw_window(_BrowserImgui(clicks=["Refresh"]))
 
     assert len(reads) == 6  # Refresh reads them again, since a run may have changed
+
+
+def test_ghosts_driven_by_something_other_than_a_checkpoint_are_tinted_the_same() -> None:
+    """The tint and slot bookkeeping belong to the ghosts, so a motion or goal-pose source can reuse them."""
+    layout = GhostLayout(POOL, 3)
+    layout.slots[0].source = "reference motion"
+    layout.slots[1].source = "retargeted motion"
+    layout.slots[1].tint = 0.5
+    style, model = NewtonGhostStyle(SimpleNamespace(layout=layout)), _model()
+
+    style.apply_tint(model)
+
+    expected = 0.5 * 0.5 + 0.5 * np.asarray(layout.slots[1].color)
+    assert np.allclose(model.shape_color.numpy()[4], expected)
+    assert style.consume_slots_changed()

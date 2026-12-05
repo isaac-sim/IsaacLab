@@ -60,6 +60,7 @@ from isaaclab_visualizers.newton.newton_overlay_meshes import OverlayMeshPublish
 from isaaclab_visualizers.newton.newton_visualization_markers import render_newton_visualization_markers
 
 from .newton_checkpoint_ghosts import NewtonCheckpointGhostPanel, draw_checkpoint_ghost_offer
+from .newton_ghosts import NewtonGhostStyle
 from .newton_key_event_source import NewtonKeyEventSource
 from .newton_rtx_appearance import SKY_TEXTURES, RtxAppearance
 
@@ -187,7 +188,7 @@ class NewtonViewerGL(ViewerGL):
     keyboard_frame_hook: Callable[[], object] | None = None
     """Called after every frame while a :class:`NewtonKeyEventSource` listens, to track ImGui keyboard ownership."""
     _owner = None
-    _checkpoint_ghost_panel = None
+    _ghost_panel = None
     _checkpoint_ghost_offered = False
     _show_stats = False
     """Whether the performance and model statistics overlay in the top-right corner is open."""
@@ -315,8 +316,8 @@ class NewtonViewerGL(ViewerGL):
         Section order:
 
         1. **Simulation** (open) — physics backend, model info, playback and environment controls.
-        2. **Checkpoint Ghosts** (closed) — added by :meth:`~NewtonGLVisualizer.attach_checkpoint_ghosts`; it decides
-           which environments the window shows.
+        2. **Checkpoint Ghosts** (closed) — added by :meth:`~NewtonGLVisualizer.attach_ghosts` (or
+           :meth:`~NewtonGLVisualizer.attach_checkpoint_ghosts`); it decides which environments the window shows.
         3. **Live Plots** (closed) — injected when :meth:`~NewtonGLVisualizer.add_live_plots`
            is called.
         4. **Model Overlays** and **Visualization Markers** (closed) — debug visibility controls.
@@ -378,9 +379,9 @@ class NewtonViewerGL(ViewerGL):
                 if viewer._has_environment_controls():
                     viewer._render_environment_controls(imgui)
 
-            # --- Checkpoint Ghosts ----------------------------------------------
-            if viewer._checkpoint_ghost_panel is not None:
-                viewer._checkpoint_ghost_panel.draw(
+            # --- Ghosts ---------------------------------------------------------
+            if viewer._ghost_panel is not None:
+                viewer._ghost_panel.draw(
                     imgui,
                     rtx_view=viewer._owner is not None and viewer._owner.rtx_rendering,
                     owner=viewer._owner,
@@ -487,7 +488,7 @@ class NewtonViewerGL(ViewerGL):
     def _render_environment_controls(self, imgui) -> None:
         """Render the visible-environment count slider."""
         owner = self._owner
-        imgui.text("Visible Envs (per slot)" if owner._checkpoint_ghost_panel is not None else "Visible Envs")
+        imgui.text("Visible Envs (per slot)" if owner._ghost_panel is not None else "Visible Envs")
         changed, new_count = imgui.slider_int("##VisibleEnvs", owner.visible_env_count, 1, owner.visible_env_limit)
         if changed:
             owner.set_visible_env_count(new_count, defer=True)
@@ -807,7 +808,7 @@ class NewtonVisualizerBase(BaseVisualizer):
     """``"requested"`` once the HUD asked for RTX and showed the wait message, ``"loading"`` until its first frame."""
     _borrowing_view = False
     """Whether an off-screen capture has swapped the displayed view, so the window controls must not act on it."""
-    _checkpoint_ghost_panel = None
+    _ghost_panel = None
     _rtx_appearance: RtxAppearance | None = None
 
     # The OpenGL window overrides these; the standalone RTX window has no OpenGL view to switch to.
@@ -1698,7 +1699,7 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         self._cfg_visible_env_ids: list[int] | None = None
         self._visible_env_count: int | None = None
         self._num_envs = 0
-        self._checkpoint_ghost_panel: NewtonCheckpointGhostPanel | None = None
+        self._ghost_panel: NewtonGhostStyle | None = None
         self._base_world_offsets: np.ndarray | None = None
         """World offsets without the Checkpoint Ghost overlay, which the overlay is added to every frame it changes."""
         self._logged_lidar_names: list[str] = []
@@ -1835,14 +1836,14 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
             if self._visible_worlds_pending:
                 self._visible_worlds_pending = False
                 self._apply_visible_worlds()
-            if self._checkpoint_ghost_panel is not None:
-                self._checkpoint_ghost_panel.apply_tint(self.backend.model)
-                if self._checkpoint_ghost_panel.consume_slots_changed():
+            if self._ghost_panel is not None:
+                self._ghost_panel.apply_tint(self.backend.model)
+                if self._ghost_panel.consume_slots_changed():
                     self._apply_visible_worlds()
                 if viewer.is_training_paused():
                     # No simulation step runs while paused, so a ghost added now is reset to its spawn pose here.
-                    self._checkpoint_ghost_panel.controller.apply_pending_restart()
-                self._checkpoint_ghost_panel.apply_materials(viewer)
+                    self._ghost_panel.controller.apply_pending_restart()
+                self._ghost_panel.apply_materials(viewer)
             viewer.begin_frame(self._sim_time)
         except BaseException:
             if self._rtx_switch == "loading":  # the switch failed before the first RTX frame
@@ -2034,40 +2035,45 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         if self._viewer is not None:
             self._viewer._checkpoint_ghost_offered = True
 
-    def attach_checkpoint_ghosts(
-        self,
-        controller: CheckpointGhostController,
-    ) -> None:
+    def attach_checkpoint_ghosts(self, controller: CheckpointGhostController) -> None:
         """Show the Checkpoint Ghosts HUD section for a playback loop that drives several checkpoints.
-
-        Only environments of slots with a checkpoint are visible, and each ghost slot is tinted and overlaid on
-        the reference slot. The visible-environment slider then counts environments per slot.
 
         Args:
             controller: Playback-loop side of Checkpoint Ghosts.
         """
-        self._checkpoint_ghost_panel = NewtonCheckpointGhostPanel(controller)
-        self._visible_env_count = None  # follow the per-slot limit, which changes with the loaded checkpoints
+        self.attach_ghosts(NewtonCheckpointGhostPanel(controller))
+
+    def attach_ghosts(self, ghosts: NewtonGhostStyle) -> None:
+        """Overlay and tint ghost slots, drawing the HUD section of ``ghosts``.
+
+        Only environments of active slots are visible, and each ghost slot is tinted and overlaid on the reference
+        slot. The visible-environment slider then counts environments per slot.
+
+        Args:
+            ghosts: Style that tints the slots of a ghost controller and draws their HUD section.
+        """
+        self._ghost_panel = ghosts
+        self._visible_env_count = None  # follow the per-slot limit, which changes with the active slots
         if self._viewer is not None:
-            self._viewer._checkpoint_ghost_panel = self._checkpoint_ghost_panel
+            self._viewer._ghost_panel = self._ghost_panel
             self._apply_visible_worlds()
 
     @property
     def visible_env_limit(self) -> int:
-        """Largest value of the visible-environment count: environments per slot with Checkpoint Ghosts, else all."""
-        if self._checkpoint_ghost_panel is not None:
-            return self._checkpoint_ghost_panel.layout.slice_size
+        """Largest value of the visible-environment count: environments per slot with ghosts, else all."""
+        if self._ghost_panel is not None:
+            return self._ghost_panel.layout.slice_size
         return len(self._cfg_visible_env_ids) if self._cfg_visible_env_ids is not None else self._num_envs
 
     @property
     def visible_env_count(self) -> int:
-        """Number of environments currently shown (per slot with Checkpoint Ghosts)."""
+        """Number of environments currently shown (per slot with ghosts)."""
         if self._visible_env_count is not None:
             return min(self._visible_env_count, self.visible_env_limit)
         return self.visible_env_limit
 
     def set_visible_env_count(self, count: int, *, defer: bool = False) -> None:
-        """Show only the first ``count`` environments (per slot with Checkpoint Ghosts).
+        """Show only the first ``count`` environments (per slot with ghosts).
 
         Args:
             count: Number of environments to show, clamped to ``[1, visible_env_limit]``.
@@ -2084,8 +2090,8 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
             self._apply_visible_worlds()
 
     def _select_visible_env_ids(self) -> list[int] | None:
-        """Resolve the environments to show from the cfg, the HUD count, and the Checkpoint Ghost slots."""
-        panel = self._checkpoint_ghost_panel
+        """Resolve the environments to show from the cfg, the HUD count, and the ghost slots."""
+        panel = self._ghost_panel
         if panel is not None:
             return panel.layout.visible_env_ids(self.visible_env_count)
         if self._visible_env_count is None:
@@ -2119,7 +2125,7 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         self._image_views.append(view)
 
     def _apply_visible_worlds(self) -> None:
-        """Apply the visible environments and, with Checkpoint Ghosts, overlay each ghost on the reference."""
+        """Apply the visible environments and, with ghosts, overlay each ghost on the reference."""
         if self._viewer is None:
             return
         self._env_ids = self._select_visible_env_ids()
@@ -2133,7 +2139,7 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
 
     def _apply_ghost_offsets(self) -> None:
         """Overlay each ghost on its reference: take the reference world's spacing offset, then shift by the origins."""
-        panel, viewer = self._checkpoint_ghost_panel, self._viewer
+        panel, viewer = self._ghost_panel, self._viewer
         if panel is None or self._base_world_offsets is None or getattr(viewer, "world_offsets", None) is None:
             return
         controller = panel.controller

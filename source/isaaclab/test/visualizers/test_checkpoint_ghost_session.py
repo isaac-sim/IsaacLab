@@ -14,8 +14,9 @@ import pytest
 import torch
 
 from isaaclab.visualizers import checkpoint_ghost_session as checkpoint_ghosts
-from isaaclab.visualizers.checkpoint_ghost import CheckpointGhostCheckpoint, CheckpointGhostLayout
+from isaaclab.visualizers.checkpoint_ghost import CheckpointGhostCheckpoint
 from isaaclab.visualizers.checkpoint_ghost_session import CheckpointGhostSession
+from isaaclab.visualizers.ghost import GhostLayout
 
 CHECKPOINT = CheckpointGhostCheckpoint("/runs/a/model_1.pt", "a", "model_1.pt", 0.0)
 
@@ -28,8 +29,8 @@ def _session(pending: bool) -> tuple[CheckpointGhostSession, Mock, Mock]:
     policy = Mock()
     session._env, session._sync = env, None
     session._policies = [policy, None, None]
-    session.layout = CheckpointGhostLayout(6, 3)
-    session.layout.slots[0].checkpoint = CHECKPOINT
+    session.layout = GhostLayout(6, 3)
+    session.layout.slots[0].source = CHECKPOINT
     session._restart_pending = pending
     return session, env, policy
 
@@ -74,7 +75,7 @@ def test_replacing_a_ghost_loads_the_checkpoint_into_that_slot_and_restarts_toge
 
     assert error is None
     assert session._policies[1] == "new policy"
-    assert session.layout.slots[1].checkpoint.name == "new.pt"
+    assert session.layout.slots[1].source.name == "new.pt"
     assert session._restart_pending is True
 
 
@@ -86,7 +87,7 @@ def test_a_checkpoint_that_fails_to_load_leaves_the_ghost_unchanged():
 
     assert "bad.pt" in error and "does not fit this task" in error
     assert session._policies[1] == "old policy"
-    assert session.layout.slots[1].checkpoint.name == "old.pt"
+    assert session.layout.slots[1].source.name == "old.pt"
     assert session._restart_pending is False
 
 
@@ -108,7 +109,7 @@ def test_a_ghost_policy_resets_with_its_reference(dones, expected):
     session, env, reference = _session(pending=False)
     ghost = Mock()
     session._policies = [reference, ghost, None]
-    session.layout.slots[1].checkpoint = CHECKPOINT  # two loaded slots split the six envs into slices of three
+    session.layout.slots[1].source = CHECKPOINT  # two loaded slots split the six envs into slices of three
     session._obs = {"policy": torch.zeros(6, 1)}
     env.num_envs, env.device, env.action_space = 6, "cpu", SimpleNamespace(shape=(6, 1))
     reference.return_value = torch.zeros(3, 1)
@@ -128,7 +129,7 @@ def test_a_ghost_policy_resets_with_its_reference(dones, expected):
 
 def _start(monkeypatch):
     sync = Mock()
-    monkeypatch.setattr(checkpoint_ghosts, "CheckpointGhostSync", sync)
+    monkeypatch.setattr(checkpoint_ghosts, "GhostSync", sync)
     env = Mock(unwrapped=SimpleNamespace(device="cpu", step_dt=0.02, num_envs=6))
     session = CheckpointGhostSession(
         env,

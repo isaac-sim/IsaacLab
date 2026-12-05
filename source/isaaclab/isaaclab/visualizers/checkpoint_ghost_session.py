@@ -23,9 +23,10 @@ from typing import Any, Protocol
 import numpy as np
 import torch
 
-from isaaclab.envs.utils.checkpoint_ghost_sync import CheckpointGhostSync
+from isaaclab.envs.utils.ghost_sync import GhostSync
 
-from .checkpoint_ghost import CheckpointGhostCheckpoint, CheckpointGhostController, CheckpointGhostLayout
+from .checkpoint_ghost import CheckpointGhostCheckpoint, CheckpointGhostController
+from .ghost import GhostLayout
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +103,7 @@ class CheckpointGhostSession(CheckpointGhostController):
         """
         if not 2 <= num_slots <= MAX_CHECKPOINT_GHOST_SLOTS:
             raise ValueError(f"Checkpoint Ghosts support 2 to {MAX_CHECKPOINT_GHOST_SLOTS} slots, got {num_slots}.")
-        self.layout = CheckpointGhostLayout(env.unwrapped.num_envs, num_slots)
+        self.layout = GhostLayout(env.unwrapped.num_envs, num_slots)
         self._env = env
         self._root = checkpoint_root
         self._task = _task_name(task)
@@ -111,7 +112,7 @@ class CheckpointGhostSession(CheckpointGhostController):
         self._policy_factory = policy_factory
         self._policies: list[CheckpointGhostPolicy | None] = [None] * num_slots
         self._restart_pending = False
-        self._sync: CheckpointGhostSync | None = None
+        self._sync: GhostSync | None = None
         self._load(0, reference)
         self._obs: dict[str, Any] = {}  # filled by the restart below, which resets the environment
         # start the reference and the empty slots together from the same spawn state
@@ -153,7 +154,7 @@ class CheckpointGhostSession(CheckpointGhostController):
             self._resplit()
         except Exception as error:  # the new split failed: go back to the previous one
             self._policies[empty.index] = None
-            empty.checkpoint = None
+            empty.source = None
             empty.label = ""
             try:
                 self._resplit()
@@ -168,11 +169,11 @@ class CheckpointGhostSession(CheckpointGhostController):
         slot = self.layout.slots[slot_index]
         if not slot.active:
             return "Only a loaded ghost can be changed; add a checkpoint to an empty slot instead."
-        previous = (self._policies[slot_index], slot.checkpoint, slot.label)
+        previous = (self._policies[slot_index], slot.source, slot.label)
         try:
             self._load(slot_index, checkpoint)
         except Exception as error:  # a corrupt or mismatched checkpoint must keep the ghost that was there
-            self._policies[slot_index], slot.checkpoint, slot.label = previous
+            self._policies[slot_index], slot.source, slot.label = previous
             return f"Could not load {checkpoint.name}: {_describe_load_error(error)}"
         # the changed ghost starts together with the reference from the same spawn state
         self._restart_pending = True
@@ -182,7 +183,7 @@ class CheckpointGhostSession(CheckpointGhostController):
         if not 1 <= slot_index < self.layout.num_slots or not self.layout.slots[slot_index].active:
             return  # the reference cannot be removed, and an empty slot has nothing to free
         self._policies[slot_index] = None
-        self.layout.slots[slot_index].checkpoint = None
+        self.layout.slots[slot_index].source = None
         self.layout.slots[slot_index].label = ""
         self._resplit()
 
@@ -237,12 +238,12 @@ class CheckpointGhostSession(CheckpointGhostController):
         self.close()  # restores the terrain the previous split overwrote
         loaded = len(self.layout.active_slots)
         if loaded >= 2:
-            self._sync = CheckpointGhostSync(self._env.unwrapped, self.layout.slice_size, loaded)
+            self._sync = GhostSync(self._env.unwrapped, self.layout.slice_size, loaded)
         self._restart_pending = True
 
     def _load(self, slot_index: int, checkpoint: CheckpointGhostCheckpoint) -> None:
         """Load a checkpoint's policy into a slot."""
         self._policies[slot_index] = self._policy_factory(checkpoint.path)
         slot = self.layout.slots[slot_index]
-        slot.checkpoint = checkpoint
+        slot.source = checkpoint
         slot.label = f"{checkpoint.name} / {time.strftime('%Y-%m-%d %H:%M', time.localtime(checkpoint.modified))}"

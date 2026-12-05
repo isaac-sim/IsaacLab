@@ -25,7 +25,7 @@ import gymnasium as gym
 import torch
 
 from isaaclab.envs import DirectRLEnvCfg, ManagerBasedRLEnvCfg
-from isaaclab.envs.utils.checkpoint_ghost_sync import CheckpointGhostSync
+from isaaclab.envs.utils.ghost_sync import GhostSync
 from isaaclab.envs.utils.spaces import spec_to_gym_space
 from isaaclab.utils.seed import configure_seed
 from isaaclab.visualizers.checkpoint_ghost import CheckpointGhostCheckpoint
@@ -105,7 +105,7 @@ def check(args_cli: argparse.Namespace, env_cfg: Any) -> None:
     curriculum = getattr(env_cfg, "curriculum", None)
     for name, term in vars(curriculum).items() if curriculum is not None else ():
         # Checkpoint Ghosts disable curriculum terms, so a task whose reset events read a term's state cannot run.
-        if getattr(getattr(term, "func", None), "supports_checkpoint_ghosts", True) is False:
+        if getattr(getattr(term, "func", None), "supports_ghosts", True) is False:
             raise SystemExit(
                 f"--checkpoint_ghosts does not support this task: its curriculum term '{name}' sets the reset state."
             )
@@ -122,7 +122,7 @@ def prepare(args_cli: argparse.Namespace, env_cfg: ManagerBasedRLEnvCfg | Direct
     total = env_cfg.scene.num_envs
     if total < 2:
         raise SystemExit("--checkpoint_ghosts needs --num_envs of at least 2: one environment per checkpoint.")
-    CheckpointGhostSync.configure_env_cfg(env_cfg)
+    GhostSync.configure_env_cfg(env_cfg)
     if isinstance(env_cfg, DirectRLEnvCfg):
         logger.warning(
             "Direct environment: reset randomization is mirrored, but goals or commands a task resamples during an"
