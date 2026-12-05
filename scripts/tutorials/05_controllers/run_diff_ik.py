@@ -43,8 +43,6 @@ args_cli = parser.parse_args()
 
 import torch
 
-from pxr import Usd, UsdGeom
-
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.controllers import DifferentialIKController, DifferentialIKControllerCfg
@@ -63,16 +61,6 @@ if TYPE_CHECKING:
 # Pre-defined configs
 ##
 from isaaclab_assets import FRANKA_PANDA_HIGH_PD_CFG, UR10_CFG  # isort:skip
-
-
-def spawn_table(prim_path, cfg, translation=None, orientation=None, **kwargs) -> Usd.Prim:
-    """Correct the stand asset's face-varying normals for the Newton viewer importer."""
-    prim = sim_utils.spawn_from_usd(prim_path, cfg, translation, orientation, **kwargs)
-    mesh = UsdGeom.Mesh(prim.GetStage().GetPrimAtPath(prim.GetPath().AppendPath("Visuals/Base")))
-    normals = mesh.GetNormalsAttr().Get()
-    if len(normals) == len(mesh.GetFaceVertexIndicesAttr().Get()) and len(normals) != len(mesh.GetPointsAttr().Get()):
-        mesh.SetNormalsInterpolation(UsdGeom.Tokens.faceVarying)
-    return prim
 
 
 @configclass
@@ -95,10 +83,8 @@ class TableTopSceneCfg(InteractiveSceneCfg):
     table = AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/Table",
         spawn=sim_utils.UsdFileCfg(
-            func=spawn_table,
             usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/Mounts/Stand/stand_instanceable.usd",
             scale=(2.0, 2.0, 2.0),
-            make_uninstanceable=True,
         ),
     )
 
