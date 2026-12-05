@@ -53,7 +53,7 @@ def jumps(cfg: features_cfg.TrailJumpsCfg, sample: Sampler, length: float, width
     if cfg.gap and plateau > 0.0:
         floor = sample((0.05, 0.2))
         s = (x - ramp) / plateau
-        dip = floor + (1.0 - floor) * (0.5 * (np.cos(2.0 * np.pi * s) + 1.0)) ** sample(cfg.sharpness)
+        dip = floor + (1.0 - floor) * (0.5 * (np.cos(2.0 * np.pi * s) + 1.0)) ** sample.integer(cfg.sharpness)
         bump = np.where((s > 0.0) & (s < 1.0), height * dip, bump)
     return TrailSegment(path=_along_x(x), bump=bump)
 
@@ -64,12 +64,11 @@ def stones(cfg: features_cfg.TrailStonesCfg, sample: Sampler, length: float, wid
     rows = [np.zeros((0, 3))]
     while rows[-1].size == 0 or rows[-1][-1, 1] < width - 0.5 * length:
         start = rows[-1][-1, 1] + sample(cfg.spacing) if rows[-1].size else 0.0
-        rows.append(
-            np.stack([0.0 * s, start + s * length, -height * (1.0 - np.sin(np.pi * s)) ** sample(cfg.sharpness)], 1)
-        )
+        depth = -height * (1.0 - np.sin(np.pi * s)) ** sample.integer(cfg.sharpness)
+        rows.append(np.stack([0.0 * s, start + s * length, depth], 1))
     path = np.vstack(rows)
     path[:, 1] -= 0.5 * path[-1, 1]
-    return TrailSegment(mesh=sweep(_bump_profile(length, height, s, sample(cfg.sharpness)), path))
+    return TrailSegment(mesh=sweep(_bump_profile(length, height, s, sample.integer(cfg.sharpness)), path))
 
 
 def roots(cfg: features_cfg.TrailRootsCfg, sample: Sampler, length: float, width: float, wall_width: float):
@@ -79,7 +78,9 @@ def roots(cfg: features_cfg.TrailRootsCfg, sample: Sampler, length: float, width
         return sample(amplitude) * np.sin(2.0 * np.pi * s / sample(cfg.period) + sample((0.0, np.pi)))
 
     path = np.stack([meander(cfg.amplitude_x), (s - 0.5) * (width + 2.0 * wall_width), meander(cfg.amplitude_z)], 1)
-    profile = _bump_profile(length, sample(cfg.height), np.linspace(0.0, 1.0, cfg.resolution), sample(cfg.sharpness))
+    profile = _bump_profile(
+        length, sample(cfg.height), np.linspace(0.0, 1.0, cfg.resolution), sample.integer(cfg.sharpness)
+    )
     return TrailSegment(mesh=sweep(profile, path))
 
 
@@ -91,7 +92,7 @@ def ramps(cfg: features_cfg.TrailRampsCfg, sample: Sampler, length: float, width
 def parallel_ramps(
     cfg: features_cfg.TrailParallelRampsCfg, sample: Sampler, length: float, width: float, wall_width: float
 ):
-    count = sample(cfg.count)
+    count = sample.integer(cfg.count)
     lane = width / count
     heights = np.array([sample(cfg.relative_height) for _ in range(count)])
     heights[np.argmax(heights)] = 1.0
@@ -105,14 +106,14 @@ def parallel_ramps(
 
 
 def sine_curves(cfg: features_cfg.TrailSineCurvesCfg, sample: Sampler, length: float, width: float, wall_width: float):
-    count = sample(cfg.count)
+    count = sample.integer(cfg.count)
     s = np.linspace(0.0, 1.0, 2 * cfg.resolution * count)
     y = 0.5 * (1.0 - np.cos(2.0 * count * np.pi * s)) * sample.sign() * sample(cfg.amplitude)
     return TrailSegment(path=np.stack([s * length, y, 0.0 * s], 1))
 
 
 def drops(cfg: features_cfg.TrailDropsCfg, sample: Sampler, length: float, width: float, wall_width: float):
-    return TrailSegment(path=_cosine_drop(length, sample(cfg.amplitude), sample(cfg.count), cfg.resolution))
+    return TrailSegment(path=_cosine_drop(length, sample(cfg.amplitude), sample.integer(cfg.count), cfg.resolution))
 
 
 def wings(cfg: features_cfg.TrailWingsCfg, sample: Sampler, length: float, width: float, wall_width: float):
@@ -192,7 +193,7 @@ def stairs(cfg: features_cfg.TrailStairsCfg, sample: Sampler, length: float, wid
 
 def slalom(cfg: features_cfg.TrailSlalomCfg, sample: Sampler, length: float, width: float, wall_width: float):
     height = sample(cfg.height)
-    pole = trimesh.creation.cylinder(radius=length, height=1.2 * height, sections=sample(cfg.edges))
+    pole = trimesh.creation.cylinder(radius=length, height=1.2 * height, sections=sample.integer(cfg.edges))
     bounds = cfg.noise * np.array([length, length, height])
     pole.vertices += sample.rng.uniform(-bounds, bounds, pole.vertices.shape)
     offset = 0.5 * (width + wall_width) * sample(cfg.offset) * sample.sign()

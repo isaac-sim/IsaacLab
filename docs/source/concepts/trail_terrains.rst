@@ -68,7 +68,8 @@ be a range.
        },
    )
 
-``isaaclab_contrib.terrains.config.TRAIL_TERRAINS_CFG`` holds a mix of all features.
+``isaaclab_contrib.terrains.config.TRAIL_TERRAINS_CFG`` lays out 17 presets of these features, one per column, with the
+difficulty increasing along the rows.
 
 .. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/contrib/trails/presets.jpeg
    :align: center

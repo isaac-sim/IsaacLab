@@ -68,10 +68,11 @@ def decorate(
                 center = 0.5 * (footprint.min(0) + footprint.max(0))
                 radius = np.linalg.norm(footprint - center, axis=1).max()
                 location = knot + side * lateral * (clearance + layer * spacing + radius)
-                location[:2] += center
+                location[:2] -= center
+                extent = vertices[:, :2] + location[:2]
                 if (
-                    np.any(location[:2] < bounds[0])
-                    or np.any(location[:2] > bounds[1])
+                    np.any(extent < bounds[0])
+                    or np.any(extent > bounds[1])
                     or np.any(np.linalg.norm(locations - location[:2], axis=1) < spacing)
                     or trail.query(location[:2])[0] < clearance - 1e-2
                     or trail.query(footprint + location[:2])[0].min() < clearance

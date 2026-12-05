@@ -39,12 +39,12 @@ _TALL_CLEARANCE = TrailDecorationsCfg(overhang_clearance=10.0)
 TRAIL_TERRAINS_CFG = TerrainGeneratorCfg(
     size=(50.0, 40.0),
     border_height=0.0,
+    curriculum=True,
     num_rows=5,
-    num_cols=12,
+    num_cols=17,
     sub_terrains={
         # roots and rocks
         "stones": TrailTerrainCfg(
-            proportion=2.4,
             width=Curriculum(2.0, (0.5, 1.5)),
             feature=TrailStonesCfg(
                 length=Curriculum((0.2, 0.4), (0.2, 0.8)),
@@ -57,7 +57,6 @@ TRAIL_TERRAINS_CFG = TerrainGeneratorCfg(
             deformations=_SMOOTH,
         ),
         "trunks": TrailTerrainCfg(
-            proportion=1.2,
             width=Curriculum(2.0, (0.5, 1.5)),
             feature=TrailRootsCfg(
                 length=(0.3, 0.5),
@@ -73,7 +72,6 @@ TRAIL_TERRAINS_CFG = TerrainGeneratorCfg(
             deformations=_SMOOTH,
         ),
         "roots": TrailTerrainCfg(
-            proportion=2.4,
             width=Curriculum(2.0, (0.5, 1.0)),
             feature=TrailRootsCfg(
                 length=(0.18, 0.25),
@@ -89,7 +87,6 @@ TRAIL_TERRAINS_CFG = TerrainGeneratorCfg(
         ),
         # drops
         "drops": TrailTerrainCfg(
-            proportion=0.25,
             width=Curriculum(2.0, (0.5, 1.5)),
             feature=TrailDropsCfg(
                 length=Curriculum((5.5, 6.0), (4.5, 5.0)),
@@ -100,7 +97,6 @@ TRAIL_TERRAINS_CFG = TerrainGeneratorCfg(
             decorations=_TALL_CLEARANCE,
         ),
         "parallel_ramps": TrailTerrainCfg(
-            proportion=1.875,
             width=Curriculum(2.0, (1.8, 2.5)),
             feature=TrailParallelRampsCfg(
                 length=Curriculum((1.0, 1.5), (2.0, 4.0)),
@@ -110,7 +106,6 @@ TRAIL_TERRAINS_CFG = TerrainGeneratorCfg(
             ),
         ),
         "ramps": TrailTerrainCfg(
-            proportion=0.375,
             width=Curriculum(2.0, (1.0, 2.0)),
             feature=TrailRampsCfg(
                 length=Curriculum((1.0, 1.5), (2.5, 3.0)),
@@ -121,7 +116,6 @@ TRAIL_TERRAINS_CFG = TerrainGeneratorCfg(
         ),
         # waves
         "pits": TrailTerrainCfg(
-            proportion=0.3,
             width=Curriculum(2.0, (0.5, 1.5)),
             feature=TrailDropsCfg(
                 length=(5.5, 6.0), spacing=(0.0, 4.0), amplitude=Curriculum(0.0, (-0.5, -1.0)), count=2
@@ -129,20 +123,17 @@ TRAIL_TERRAINS_CFG = TerrainGeneratorCfg(
             decorations=_TALL_CLEARANCE,
         ),
         "big_waves": TrailTerrainCfg(
-            proportion=1.5,
             width=Curriculum(2.0, (1.2, 2.0)),
             feature=TrailWavesCfg(length=(3.0, 3.5), spacing=(0.0, 0.4), height=Curriculum(0.0, (0.3, 0.6))),
             roll={"sine": TrailSineRollCfg(amplitude=Curriculum(0.0, (0.0, 0.1)), period=_SWAY["sine"].period)},
         ),
         "little_waves": TrailTerrainCfg(
-            proportion=0.6,
             width=Curriculum(2.0, (1.2, 2.0)),
             feature=TrailWavesCfg(length=(1.0, 1.5), spacing=(0.0, 0.2), height=Curriculum(0.0, (0.05, 0.2))),
             roll=_SWAY,
             deformations=_SMOOTH,
         ),
         "table_jumps": TrailTerrainCfg(
-            proportion=0.6,
             width=Curriculum(2.0, (1.5, 2.0)),
             feature=TrailJumpsCfg(
                 length=Curriculum((1.5, 2.0), (4.0, 5.0)),
@@ -156,7 +147,6 @@ TRAIL_TERRAINS_CFG = TerrainGeneratorCfg(
         ),
         # curves
         "sine_cliff": TrailTerrainCfg(
-            proportion=2.1,
             width=Curriculum(2.0, (0.5, 1.0)),
             feature=TrailSineCurvesCfg(
                 length=Curriculum(12.0, (9.0, 12.0)), spacing=(0.0, 1.0), amplitude=Curriculum(0.0, (4.0, 6.0))
@@ -170,14 +160,12 @@ TRAIL_TERRAINS_CFG = TerrainGeneratorCfg(
             ),
         ),
         "sine_slalom": TrailTerrainCfg(
-            proportion=1.4,
             width=Curriculum(2.0, (0.5, 0.7)),
             feature=TrailSineCurvesCfg(
                 length=Curriculum(15.0, (5.0, 7.0)), spacing=(0.0, 3.0), amplitude=Curriculum(1.5, (2.0, 2.5))
             ),
         ),
         "wings_double": TrailTerrainCfg(
-            proportion=1.05,
             width=Curriculum(2.0, (0.5, 1.5)),
             feature=TrailWingsCfg(
                 length=10.0,
@@ -191,7 +179,6 @@ TRAIL_TERRAINS_CFG = TerrainGeneratorCfg(
             deformations=_FLAT,
         ),
         "wings_single": TrailTerrainCfg(
-            proportion=0.7,
             width=Curriculum(2.0, (0.5, 2.0)),
             feature=TrailWingsCfg(
                 length=10.0,
@@ -204,7 +191,6 @@ TRAIL_TERRAINS_CFG = TerrainGeneratorCfg(
             ),
         ),
         "wings_slalom": TrailTerrainCfg(
-            proportion=1.75,
             width=Curriculum(2.0, (0.5, 0.7)),
             feature=TrailWingsCfg(
                 length=Curriculum(15.0, (5.0, 6.0)),
@@ -217,7 +203,6 @@ TRAIL_TERRAINS_CFG = TerrainGeneratorCfg(
         ),
         # skinnies and slalom
         "skinny": TrailTerrainCfg(
-            proportion=2.0,
             width=Curriculum(2.5, (1.5, 2.5)),
             feature=TrailSkinnyCfg(
                 length=Curriculum(2.0, (3.0, 7.0)),
@@ -231,7 +216,6 @@ TRAIL_TERRAINS_CFG = TerrainGeneratorCfg(
             ),
         ),
         "slalom": TrailTerrainCfg(
-            proportion=2.5,
             width=Curriculum(2.0, (1.1, 2.0)),
             feature=TrailSlalomCfg(
                 length=Curriculum(0.4, (0.25, 0.4)),
@@ -244,4 +228,4 @@ TRAIL_TERRAINS_CFG = TerrainGeneratorCfg(
         ),
     },
 )
-"""Mountain-bike trail terrains, weighted towards the features that are hardest to learn."""
+"""Mountain-bike trail terrains: one column per preset, with the difficulty increasing along the rows."""

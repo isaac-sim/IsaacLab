@@ -13,6 +13,7 @@ from isaaclab.utils import replace
 from isaaclab_contrib.terrains import (
     Curriculum,
     Sampler,
+    TrailConstantRollCfg,
     TrailDecorationsCfg,
     TrailLoopsCfg,
     TrailStairsCfg,
@@ -109,6 +110,41 @@ def test_decorations_keep_clear_of_the_trail(decorations):
     assert np.all(lateral > min_clearance - 1e-3)
 
 
+def test_platforms_are_level_on_a_rolled_trail():
+    """A rolled trail levels out over the first meter of each platform, so robots spawn on flat ground."""
+    roll = {"constant": TrailConstantRollCfg(angle=0.3)}
+    cfg = TrailTerrainCfg(size=SIZE, seed=0, width=1.0, downhill=False, roll=roll, deformations={}, decorations=None)
+    (mesh,), origin = cfg.function(0.5, cfg)
+    trail_end = SIZE[0] - cfg.platform_length - cfg.border_width
+    for x in (origin[0], trail_end + 1.5):
+        rays = [[x, origin[1] + y, 50.0] for y in (-0.4, 0.4)]
+        hits = mesh.ray.intersects_location(rays, [[0.0, 0.0, -1.0]] * 2, multiple_hits=False)[0]
+        assert len(hits) == 2 and hits[0, 2] == pytest.approx(hits[1, 2], abs=1e-3)
+
+
+def test_decorations_stay_within_the_terrain(decorations):
+    """Decorations fit inside the terrain rather than being flattened against its edges."""
+    decorations = replace(decorations, layers=30, spacing=1.0)
+    cfg = TrailTerrainCfg(size=SIZE, seed=0, downhill=False, decorations=decorations)
+    (bare,), _ = cfg.function(0.5, replace(cfg, decorations=None))
+    (decorated,), _ = cfg.function(0.5, cfg)
+    added = decorated.vertices[len(bare.vertices) :]
+    half_width = 0.5 * SIZE[1] - cfg.border_width
+    assert len(added) > 0 and np.all(np.abs(added[:, 1] - 0.5 * SIZE[1]) < half_width - 1e-3)
+
+
+def test_presets_all_appear_in_the_terrain_grid(monkeypatch):
+    """The preset layout gives every trail preset its own column."""
+    columns = {}
+    monkeypatch.setattr(TerrainGenerator, "_get_terrain_mesh", lambda self, difficulty, cfg: (None, np.zeros(3)))
+    monkeypatch.setattr(
+        TerrainGenerator, "_add_sub_terrain", lambda self, mesh, origin, row, col, cfg: columns.setdefault(id(cfg), col)
+    )
+    generator = TerrainGenerator(replace(TRAIL_TERRAINS_CFG, seed=0))
+    presets = {id(cfg) for cfg in generator.cfg.sub_terrains.values()}
+    assert set(columns) == presets and len(set(columns.values())) == len(presets)
+
+
 def test_terrain_too_short_for_a_trail_is_rejected():
     """A terrain no longer than its platforms and borders raises instead of building a trail without features."""
     cfg = TrailTerrainCfg(size=(24.0, 40.0))
@@ -133,4 +169,12 @@ def test_sampler_draws_values_at_the_difficulty():
     assert sample(Curriculum(1.0, 3.0)) == pytest.approx(1.5)
     assert 1.5 <= sample(Curriculum((1.0, 2.0), (3.0, 4.0))) <= 2.5
     assert np.all(((values := sample((-0.5, -1.0), 100)) >= -1.0) & (values <= -0.5))
-    assert set(sample((2, 3), 100)) == {2, 3}
+    assert not np.all((values := sample((0, 1), 100)) == np.round(values))
+
+
+def test_sampler_draws_whole_numbers_on_request():
+    """Counts are drawn from the integers of a range, and a curriculum on a count rounds to a whole number."""
+    sample = Sampler(np.random.default_rng(0), difficulty=0.3)
+    assert {sample.integer((2, 3)) for _ in range(100)} == {2, 3}
+    assert sample.integer(Curriculum(1, 5)) == 2
+    assert isinstance(sample.integer(4.0), int)

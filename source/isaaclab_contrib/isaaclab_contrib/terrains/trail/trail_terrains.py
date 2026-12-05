@@ -34,15 +34,22 @@ class Sampler:
         self.difficulty = difficulty
 
     def __call__(self, value: Value, size: int | None = None):
-        """Draw a value, or ``size`` values as an array."""
-        if isinstance(value, Curriculum):
-            value = _lerp(value.easy, value.hard, self.difficulty)
+        """Draw a real value, or ``size`` values as an array."""
+        value = self._at_difficulty(value)
         if not isinstance(value, (tuple, list)):
             return value if size is None else np.full(size, value, dtype=float)
         low, high = value
-        if isinstance(low, int) and isinstance(high, int):
-            return self.rng.integers(low, high, size, endpoint=True)
         return low + (high - low) * self.rng.random(size)
+
+    def integer(self, value: Value) -> int:
+        """Draw a whole number, such as a count, uniformly from the integers of a range."""
+        value = self._at_difficulty(value)
+        if not isinstance(value, (tuple, list)):
+            return round(value)
+        return int(self.rng.integers(round(value[0]), round(value[1]), endpoint=True))
+
+    def _at_difficulty(self, value: Value) -> float | tuple:
+        return _lerp(value.easy, value.hard, self.difficulty) if isinstance(value, Curriculum) else value
 
     def sign(self) -> float:
         return self.rng.choice((-1.0, 1.0))
@@ -89,6 +96,8 @@ def trail_terrain(difficulty: float, cfg: TrailTerrainCfg) -> tuple[list[trimesh
     roll = np.zeros(len(path))
     for term in filter(None, cfg.roll.values()):
         roll += term.function(term, on_trail, sample)
+    # Level the platforms, blending out the roll over their first meter.
+    roll *= np.clip(1.0 + np.minimum(x, length - x), 0.0, 1.0)
 
     profile, floor, borders, surface = _cross_section(width, cfg.thickness, cfg.walls, sample)
     profiles = np.repeat(profile[None], len(path), axis=0)
@@ -252,7 +261,7 @@ def _wall(walls: TrailWallsCfg, sample: Sampler) -> tuple[np.ndarray, np.ndarray
     """Draw a wall profile rising from the trail edge: lateral and vertical coordinates [m], and its smoothness."""
     shape = sample.choice(walls.shapes)
     wall_width, wall_height = sample(walls.width), sample(walls.height)
-    s = np.linspace(0.0, 1.0, sample(walls.resolution))
+    s = np.linspace(0.0, 1.0, sample.integer(walls.resolution))
     if shape == "none":
         return np.array([0.0, 0.1]), np.zeros(2), True
     if shape == "circular":
