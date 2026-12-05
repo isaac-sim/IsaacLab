@@ -29,6 +29,10 @@ class ForgeEnv(FactoryEnv):
         """Initialize additional randomization and logging tensors."""
         super().__init__(cfg, render_mode, **kwargs)
 
+        # Retain the last noisy observations for finite differencing.
+        self.noisy_fingertip_pos = self.prev_fingertip_pos.clone()
+        self.noisy_fingertip_quat = self.prev_fingertip_quat.clone()
+
         # Success prediction.
         self.success_pred_scale = 0.0
         self.first_pred_success_tx = {}
@@ -59,12 +63,6 @@ class ForgeEnv(FactoryEnv):
         self.pos_threshold = self.default_pos_threshold.clone()
         self.rot_threshold = self.default_rot_threshold.clone()
 
-    def _init_tensors(self):
-        """Initialize FORGE-owned history for noisy policy observations."""
-        super()._init_tensors()
-        self.prev_noisy_fingertip_pos = self.prev_fingertip_pos.clone()
-        self.prev_noisy_fingertip_quat = self.prev_fingertip_quat.clone()
-
     def _compute_intermediate_values(self, dt):
         """Add noise to observations for force sensing."""
         super()._compute_intermediate_values(dt)
@@ -72,34 +70,27 @@ class ForgeEnv(FactoryEnv):
         # Add noise to fingertip position.
         pos_noise_level, rot_noise_level_deg = self.cfg.obs_rand.fingertip_pos, self.cfg.obs_rand.fingertip_rot_deg
         fingertip_pos_noise = torch.randn((self.num_envs, 3), dtype=torch.float32, device=self.device)
-        fingertip_pos_noise = fingertip_pos_noise @ torch.diag(
-            torch.tensor([pos_noise_level, pos_noise_level, pos_noise_level], dtype=torch.float32, device=self.device)
-        )
-        self.noisy_fingertip_pos = self.fingertip_midpoint_pos + fingertip_pos_noise
+        noisy_fingertip_pos = self.fingertip_midpoint_pos + pos_noise_level * fingertip_pos_noise
 
         rot_noise_axis = torch.randn((self.num_envs, 3), dtype=torch.float32, device=self.device)
         rot_noise_axis /= torch.linalg.norm(rot_noise_axis, dim=1, keepdim=True)
         rot_noise_angle = torch.randn((self.num_envs,), dtype=torch.float32, device=self.device) * np.deg2rad(
             rot_noise_level_deg
         )
-        self.noisy_fingertip_quat = quat_mul(
+        noisy_fingertip_quat = quat_mul(
             self.fingertip_midpoint_quat, quat_from_angle_axis(rot_noise_angle, rot_noise_axis)
         )
         # With roll pi, upright-tool yaw is encoded in XYZW x/y; discard z/w tilt components.
-        self.noisy_fingertip_quat[:, 2:].zero_()
-        self.noisy_fingertip_quat = self.noisy_fingertip_quat * self.flip_quats.unsqueeze(-1)
+        noisy_fingertip_quat[:, 2:].zero_()
+        noisy_fingertip_quat *= self.flip_quats.unsqueeze(-1)
 
-        # Repeat finite differencing with noisy fingertip positions.
-        self.ee_linvel_fd = (self.noisy_fingertip_pos - self.prev_noisy_fingertip_pos) / dt
-        self.prev_noisy_fingertip_pos.copy_(self.noisy_fingertip_pos)
-
-        # Add state differences if velocity isn't being added.
-        rot_diff_quat = quat_mul(self.noisy_fingertip_quat, quat_conjugate(self.prev_noisy_fingertip_quat))
+        # Differentiate consecutive noisy poses before replacing the stored observations.
+        self.ee_linvel_fd = (noisy_fingertip_pos - self.noisy_fingertip_pos) / dt
+        rot_diff_quat = quat_mul(noisy_fingertip_quat, quat_conjugate(self.noisy_fingertip_quat))
         rot_diff_quat *= torch.sign(rot_diff_quat[:, 3]).unsqueeze(-1)  # W component is at index 3 in XYZW format
-        rot_diff_aa = axis_angle_from_quat(rot_diff_quat)
-        self.ee_angvel_fd = rot_diff_aa / dt
+        self.ee_angvel_fd = axis_angle_from_quat(rot_diff_quat) / dt
         self.ee_angvel_fd[:, 0:2] = 0.0
-        self.prev_noisy_fingertip_quat.copy_(self.noisy_fingertip_quat)
+        self.noisy_fingertip_pos, self.noisy_fingertip_quat = noisy_fingertip_pos, noisy_fingertip_quat
 
         # Update and smooth force values.
         self.force_sensor_world = self._robot.data.body_joint_wrench.torch[:, self.force_sensor_body_idx]
@@ -349,10 +340,6 @@ class ForgeEnv(FactoryEnv):
         self.flip_quats = torch.ones((self.num_envs,), dtype=torch.float32, device=self.device)
         rand_flips = torch.rand(self.num_envs) > 0.5
         self.flip_quats[rand_flips] = -1.0
-
-        # Start the episode from the final noisy pose observed during reset settling.
-        self.prev_noisy_fingertip_pos[env_ids] = self.noisy_fingertip_pos[env_ids]
-        self.prev_noisy_fingertip_quat[env_ids] = self.noisy_fingertip_quat[env_ids]
 
     def _reset_buffers(self, env_ids):
         """Reset additional logging metrics."""
