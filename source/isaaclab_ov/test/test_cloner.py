@@ -283,6 +283,8 @@ def test_clone_export_preserves_sources_and_independent_assets(full_stage, env_t
         root = env_template.format(env_id)
         prim = stage.DefinePrim(root + "/Object", "Xform")
         prim.CreateAttribute("test:variant", Sdf.ValueTypeNames.String).Set(variant)
+        # Native cloning skips render-only sources.
+        UsdPhysics.RigidBodyAPI.Apply(prim)
     stage.DefinePrim("/Shared/Ground", "Xform")
     independent_path = "/Support/Independent" if nested else "/Independent"
     for world in range(4) if nested else (1, 3):
@@ -425,11 +427,20 @@ def test_full_stage_export_preserves_nested_authored_opinions():
 
 def test_native_clone_export_rejects_source_overlap():
     stage = Usd.Stage.CreateInMemory()
-    stage.DefinePrim("/World/Source", "Xform")
+    UsdPhysics.RigidBodyAPI.Apply(stage.DefinePrim("/World/Source", "Xform"))
     before = stage.GetRootLayer().ExportToString()
     with pytest.raises(ValueError, match="overlaps a clone source"):
         _serialize_stage(stage, [("/World/Source", ["/World"], [], [0], 0)], full_stage=False)
     assert stage.GetRootLayer().ExportToString() == before
+
+
+def test_native_clone_export_skips_render_only_sources():
+    """Native cloning replicates physics only, so a render-only source such as a room is not cloned."""
+    stage = Usd.Stage.CreateInMemory()
+    stage.DefinePrim("/World/env_0/Room", "Xform")
+    recipes = [("/World/env_0/Room", ["/World/env_0/Room", "/World/env_1/Room"], [], [0, 1], 0)]
+    _, native = _serialize_stage(stage, recipes, full_stage=False)
+    assert not native
 
 
 def test_export_translates_legacy_joint_properties_without_editing_instances():
