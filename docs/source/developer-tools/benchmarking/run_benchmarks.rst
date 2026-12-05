@@ -60,8 +60,7 @@ From a source installation, run:
        --num_steps 1000 \
        --seed 42 \
        --benchmark_formatter schema,summary \
-       --output_path ./benchmark_results \
-       physics=isaacsim_physx
+       --output_path ./benchmark_results
 
 OVRTX camera tasks can compare synchronous against asynchronous (pipelined) rendering through a
 Hydra override on the camera's renderer configuration:
@@ -207,8 +206,7 @@ Run it
        --checkpoint /path/to/model.pt \
        --seed 42 \
        --benchmark_formatter schema,summary \
-       --output_path ./benchmark_results/play \
-       physics=isaacsim_physx
+       --output_path ./benchmark_results/play
 
 Read the result
 ~~~~~~~~~~~~~~~
@@ -265,8 +263,7 @@ Run it
        --warmup_steps 50 \
        --seed 42 \
        --benchmark_formatter schema,summary \
-       --output_path ./benchmark_results/training \
-       physics=isaacsim_physx
+       --output_path ./benchmark_results/training
 
 Read the result
 ~~~~~~~~~~~~~~~
@@ -341,8 +338,7 @@ Run it
        --top_n 30 \
        --seed 42 \
        --benchmark_formatter schema,summary \
-       --output_path ./benchmark_results/startup \
-       physics=isaacsim_physx
+       --output_path ./benchmark_results/startup
 
 Read the result
 ~~~~~~~~~~~~~~~
@@ -447,7 +443,6 @@ Keep the command fixed and substitute one physics selector:
 
 .. code-block:: text
 
-   physics=isaacsim_physx
    physics=newton_mjwarp
    physics=ovphysx
 
