@@ -30,6 +30,13 @@ It uses the Taxim model from [Si et al., 2022](https://arxiv.org/abs/2109.04027)
 
 See the [TacSL Tactile Sensor](#tacsl-tactile-sensor-detailed) section below for detailed documentation.
 
+### Trail Terrains
+
+Procedurally generated mountain-bike trails for the terrain generator, contributed by the Robotics and AI Institute.
+Each terrain leads from a start to a goal platform along a trail of repeated features, such as roots, jumps, or
+skinnies, with semantic vertex colors. See the
+[Trail Terrains guide](https://isaac-sim.github.io/IsaacLab/main/source/concepts/trail_terrains.html).
+
 ## Extension Structure
 
 The extension follows Isaac Lab's standard package structure:
@@ -45,6 +52,8 @@ isaaclab_contrib/
 │   └── actions/            # Action terms
 ├── sensors/                # Contributed sensor classes
 │   └── tacsl_sensor/       # TacSL tactile sensor implementation
+├── terrains/               # Contributed terrains
+│   └── trail/              # Mountain-bike trail terrains
 └── utils/                  # Utility functions and types
 ```
 
@@ -475,6 +484,8 @@ The extension includes comprehensive unit tests for all contributed components:
 python -m pytest source/isaaclab_contrib/test/assets/test_multirotor.py
 python -m pytest source/isaaclab_contrib/test/actuators/test_thruster.py
 python -m pytest source/isaaclab_contrib/test/assets/test_drone_geometric_controllers.py
+# Test trail terrains
+python -m pytest source/isaaclab_contrib/test/terrains/test_trail_terrains.py
 # Run all contrib tests
 python -m pytest source/isaaclab_contrib/test/
 ```
