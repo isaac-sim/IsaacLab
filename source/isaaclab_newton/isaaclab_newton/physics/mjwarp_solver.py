@@ -8,13 +8,12 @@
 from __future__ import annotations
 
 import logging
-from functools import cache
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import warp as wp
-from newton import CollisionPipeline, Contacts, Control, Model, State
-from newton.solvers import SolverBase, SolverMuJoCo
+from newton import CollisionPipeline, Contacts, Model, State
+from newton.solvers import SolverMuJoCo
 
 from .newton_solver import NewtonSolver, solver_kwargs
 
@@ -23,12 +22,6 @@ if TYPE_CHECKING:
     from .mjwarp_tendon_control import MjWarpTendonControl
 
 logger = logging.getLogger(__name__)
-
-_OVERFLOW_LABEL_OVERRIDES = {
-    "SOLVER_NCONMAX": "solver contact buffer (nconmax)",
-    "CONTACT_PIPELINE": "collision pipeline contact buffer (rigid_contact_max)",
-    "NEFC": "constraint rows (njmax)",
-}
 
 
 @wp.func
@@ -71,18 +64,9 @@ class MJWarpSolver(NewtonSolver):
 
     solver_class = SolverMuJoCo
     single_state = True
+    diagnostic_kinds = frozenset({SolverMuJoCo.ObservableKind.OVERFLOW})
+    _warned_overflow_bits = 0
     max_deterministic_mode = wp.DeterministicMode.RUN_TO_RUN
-
-    def __init__(
-        self,
-        cfg: MJWarpSolverCfg,
-        model: Model,
-        mode: wp.DeterministicMode,
-        env_template: str | None = None,
-    ) -> None:
-        super().__init__(cfg, model, mode, env_template)
-        self._step_observables: SolverBase.Observables | None = None
-        self._warned_overflow_bits: int = 0
 
     @classmethod
     def applied_deterministic_mode(cls, cfg: MJWarpSolverCfg, mode: wp.DeterministicMode) -> wp.DeterministicMode:
@@ -164,20 +148,6 @@ class MJWarpSolver(NewtonSolver):
                 device=faults.device,
             )
 
-    def step(
-        self,
-        state_in: State,
-        state_out: State,
-        control: Control,
-        contacts: Contacts | None,
-        dt: float,
-        *,
-        observables: SolverBase.Observables | None = None,
-    ) -> None:
-        """Advance one substep and retain the outputs inspected after the step."""
-        self._step_observables = observables
-        super().step(state_in, state_out, control, contacts, dt, observables=observables)
-
     def reset(self, state: State, world_mask: wp.array) -> None:
         """Clear solver history for masked worlds, preserving authored joint state.
 
@@ -188,10 +158,33 @@ class MJWarpSolver(NewtonSolver):
         self.native.reset(state, world_mask=world_mask, flags=0)
 
     def check_step(self, captured: bool, debug: bool) -> None:
-        """Log MuJoCo capacity-overflow and convergence diagnostics in debug mode."""
+        """Report newly exhausted buffers and MuJoCo convergence statistics in debug mode."""
         if not debug:
             return
-        self._warn_overflow()
+        if self.diagnostic_observables is not None:
+            _, mujoco_warp = SolverMuJoCo.import_mujoco()
+            masks = self.diagnostic_observables.overflow.numpy()
+            ignored = int(mujoco_warp.OverflowType.ITERATIONS | mujoco_warp.OverflowType.LS_ITERATIONS)
+            new_bits = int(np.bitwise_or.reduce(masks)) & ~ignored & ~self._warned_overflow_bits
+            if new_bits:
+                self._warned_overflow_bits |= new_bits
+                names = {
+                    "SOLVER_NCONMAX": "solver contact buffer (nconmax)",
+                    "CONTACT_PIPELINE": "collision pipeline contact buffer (rigid_contact_max)",
+                    "NEFC": "constraint rows (njmax)",
+                }
+                buffers = [
+                    names.get(flag.name, flag.name.lower())
+                    for flag in (*SolverMuJoCo.OverflowBits, *mujoco_warp.OverflowType)
+                    if int(flag) & new_bits
+                ]
+                logger.warning(
+                    "MJWarp capacity overflow: %s (%d local worlds; global world: %s). "
+                    "Increase the named capacity; dropped contacts or constraints invalidate the simulation.",
+                    ", ".join(buffers),
+                    np.count_nonzero(masks[:-1] & new_bits),
+                    bool(int(masks[-1]) & new_bits),
+                )
         solver = self.native
         niter = solver.mjw_data.solver_niter.numpy()
         data = {"max": np.max(niter), "mean": np.mean(niter), "min": np.min(niter), "std": np.std(niter)}
@@ -205,77 +198,3 @@ class MJWarpSolver(NewtonSolver):
         from .mjwarp_tendon_control import create_mjwarp_tendon_control
 
         return create_mjwarp_tendon_control(articulation, model)
-
-    def _diagnostic_observables(self) -> frozenset[str]:
-        """Return the overflow observable needed for debug diagnostics, when the backend supports it."""
-        if self.cfg.use_mujoco_cpu:
-            return frozenset()
-        return frozenset({SolverMuJoCo.ObservableKind.OVERFLOW})
-
-    def _warn_overflow(self) -> None:
-        """Warn once per newly observed capacity-overflow buffer."""
-        if self._step_observables is None or self._step_observables.overflow is None:
-            return
-        masks = self._step_observables.overflow.numpy()
-        if masks.size == 0:
-            return
-        all_bits = int(np.bitwise_or.reduce(masks))
-        if all_bits == 0:
-            return
-        capacity_bits = all_bits & ~_ignored_overflow_bits()
-        new_bits = capacity_bits & ~self._warned_overflow_bits
-        if new_bits == 0:
-            return
-        self._warned_overflow_bits |= new_bits
-
-        world_masks = masks[:-1]
-        global_mask = int(masks[-1])
-        affected_worlds = np.flatnonzero(world_masks & new_bits)
-        global_affected = bool(global_mask & new_bits)
-
-        labels = _overflow_labels()
-        names, known_bits = [], 0
-        for bit in sorted(labels):
-            if new_bits & bit:
-                names.append(labels[bit])
-                known_bits |= bit
-        unknown_bits = new_bits & ~known_bits
-        if unknown_bits:
-            names.append(f"unknown overflow bits 0x{unknown_bits:x}")
-
-        worlds = [str(int(index)) for index in affected_worlds[:8]]
-        if affected_worlds.size > len(worlds):
-            worlds.append(f"and {affected_worlds.size - len(worlds)} more")
-        scope = f"{affected_worlds.size} environment(s) ({', '.join(worlds)})" if affected_worlds.size else ""
-        if global_affected:
-            scope = f"{scope} and the global world" if scope else "the global world"
-        logger.warning(
-            "MJWarp capacity overflow in %s: %s. "
-            "Increase the named capacity; dropped contacts or constraints can invalidate the simulation.",
-            scope,
-            ", ".join(names),
-        )
-
-
-@cache
-def _overflow_labels() -> dict[int, str]:
-    """Return user-facing labels for Newton and MuJoCo Warp overflow bits."""
-    ignored_bits = _ignored_overflow_bits()
-    labels = {}
-    for flag in SolverMuJoCo.OverflowBits:
-        if int(flag) & ignored_bits:
-            continue
-        labels[int(flag)] = _OVERFLOW_LABEL_OVERRIDES.get(flag.name, flag.name.lower())
-    _, mujoco_warp = SolverMuJoCo.import_mujoco()
-    for flag in mujoco_warp.OverflowType:
-        if flag.name in {"NONE", "ALL"} or int(flag) & ignored_bits:
-            continue
-        labels[int(flag)] = _OVERFLOW_LABEL_OVERRIDES.get(flag.name, flag.name.lower())
-    return labels
-
-
-@cache
-def _ignored_overflow_bits() -> int:
-    """Return MuJoCo Warp bits that report non-convergence rather than capacity overflow."""
-    _, mujoco_warp = SolverMuJoCo.import_mujoco()
-    return int(mujoco_warp.OverflowType.ITERATIONS | mujoco_warp.OverflowType.LS_ITERATIONS)

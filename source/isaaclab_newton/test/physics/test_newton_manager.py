@@ -372,6 +372,7 @@ def test_reset_lets_consumers_bind_each_new_backend_before_the_solver_exists(mon
 @pytest.mark.parametrize(
     ("solver_cfg_factory", "solver_cls", "collision_pipeline"),
     [
+        pytest.param(P(MJWarpSolverCfg, use_mujoco_cpu=True), SolverMuJoCo, False, id="mujoco_cpu"),
         pytest.param(P(MJWarpSolverCfg, use_mujoco_contacts=True), SolverMuJoCo, False, id="mjwarp_internal"),
         pytest.param(P(MJWarpSolverCfg, use_mujoco_contacts=False), SolverMuJoCo, True, id="mjwarp_pipeline"),
         pytest.param(XPBDSolverCfg, newton.solvers.SolverXPBD, True, id="xpbd"),
@@ -387,7 +388,7 @@ def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver
     """Every solver configuration builds its Newton solver through the manager and advances a step."""
     solver_cfg = solver_cfg_factory()
     sim_cfg = SimulationCfg(
-        dt=1.0 / 120.0, device="cuda:0", physics=NewtonCfg(solver_cfg=solver_cfg, use_cuda_graph=False)
+        dt=1.0 / 120.0, device="cuda:0", physics=NewtonCfg(solver_cfg=solver_cfg, use_cuda_graph=False, debug_mode=True)
     )
 
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
@@ -679,10 +680,10 @@ def test_mjwarp_reports_nconmax_overflow_in_debug(device: str, caplog) -> None:
         builder.add_shape_sphere(body, radius=0.05)
 
     cfg = NewtonCfg(
-        solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False, nconmax=1),
+        solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False, nconmax=1, iterations=1, ls_iterations=1),
+        collision_cfg=NewtonCollisionPipelineCfg(rigid_contact_max=64),
         num_substeps=1,
         debug_mode=True,
-        use_cuda_graph=False,
     )
     cfg.solver_cfg.class_type.prepare_builder(cfg.solver_cfg, builder)
     backend = NewtonBackend(NewtonBackendCfg(physics_cfg=cfg, device=device), builder, dt=1.0 / 60.0)
@@ -691,9 +692,9 @@ def test_mjwarp_reports_nconmax_overflow_in_debug(device: str, caplog) -> None:
 
     with caplog.at_level(logging.WARNING, logger="isaaclab_newton.physics.mjwarp_solver"):
         backend.step()
+        backend.step()  # Replay the captured step; the diagnostic remains bound to the same outputs.
 
-    assert backend.solver_observables is None
-    overflow = backend._step_observables.overflow if backend._step_observables is not None else None
+    overflow = backend.solver_ops.diagnostic_observables.overflow
     assert overflow is not None, "debug mode did not allocate the overflow observable"
     assert int(overflow.numpy()[-1]) & int(SolverMuJoCo.OverflowBits.SOLVER_NCONMAX)
     warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
