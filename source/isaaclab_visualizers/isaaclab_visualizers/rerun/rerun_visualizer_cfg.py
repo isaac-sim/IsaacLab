@@ -20,8 +20,8 @@ if TYPE_CHECKING:
 class RerunBackendCfg(VisualizerBackendCfg):
     """Configuration for Rerun visualizer (web-based visualization).
 
-    .. deprecated:: 3.2.0
-        The Rerun visualizer will be removed in Isaac Lab 3.3. Use
+    .. deprecated:: 3.1.0
+        The Rerun visualizer will be removed in Isaac Lab 3.2. Use
         :class:`~isaaclab_visualizers.viser.ViserBackendCfg` instead.
     """
 
@@ -82,6 +82,8 @@ class RerunBackendCfg(VisualizerBackendCfg):
 @configclass
 class RerunVisualizerCfg(RerunBackendCfg, VisualizerCfg):
     """Deprecated combined configuration; use ``VisualizerCfg(backend=RerunBackendCfg())``.
+
+    Deprecated with the Rerun visualizer in 3.1 and removed with it in 3.2.
 
     Simulation launch translates this declaration before constructing visualizers.
     """
