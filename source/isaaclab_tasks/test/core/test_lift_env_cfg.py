@@ -18,7 +18,9 @@ from pxr import Usd, UsdGeom, UsdPhysics
 from isaaclab.assets import Asset
 from isaaclab.cloner import make_clone_plan
 from isaaclab.managers import CommandTerm, ObservationTermCfg, SceneEntityCfg
+from isaaclab.sensors import ContactSensorCfg
 from isaaclab.sim import MeshCapsuleCfg, MeshCuboidCfg, MultiAssetSpawnerCfg, use_stage
+from isaaclab.utils import validate
 from isaaclab.utils.warp import ProxyArray
 
 from isaaclab_tasks.core.lift import mdp
@@ -31,7 +33,7 @@ from isaaclab_tasks.core.lift.mdp.commands.pose_commands import (
     ObjectUniformPoseCommand,
 )
 from isaaclab_tasks.core.lift.mdp.utils import collect_collision_meshes
-from isaaclab_tasks.utils.hydra import resolve_presets
+from isaaclab_tasks.utils.hydra import resolve_presets, resolve_task_config
 
 
 class _MarkerSpy:
@@ -183,8 +185,13 @@ def test_franka_lift_retains_aligned_pregrasp_resets() -> None:
     ] == pytest.approx(0.75)
 
 
-def test_franka_lift_pregrasp_resolves_object_variants_from_clone_topology() -> None:
-    """The pre-grasp term must map heterogeneous object prototypes onto environment IDs."""
+@pytest.mark.parametrize("object_sensor", [False, True])
+def test_franka_lift_pregrasp_resolves_object_variants_from_clone_topology(object_sensor: bool) -> None:
+    """The pre-grasp term must map heterogeneous object prototypes onto environment IDs.
+
+    A contact sensor declared on the object prim shares its path but spawns no geometry, so it must not
+    be taken for an object variant.
+    """
     object_path = "/World/envs/env_.*/Object"
     cube = MeshCuboidCfg(size=(0.05, 0.05, 0.05))
     capsule = MeshCapsuleCfg(radius=0.01, height=0.2)
@@ -194,9 +201,11 @@ def test_franka_lift_pregrasp_resolves_object_variants_from_clone_topology() -> 
         for shape in (capsule, cube)
     ]
     robot_cfg = SimpleNamespace(prim_path="/World/envs/env_.*/Robot")
+    sensor_cfgs = (ContactSensorCfg(prim_path=object_path),) if object_sensor else ()
+    sensor_ids = (3,) if object_sensor else ()
     plan = make_clone_plan(
-        (*object_prototypes, robot_cfg),
-        ((0, 2), (1, 2)),
+        (*object_prototypes, robot_cfg, *sensor_cfgs),
+        ((0, 2, *sensor_ids), (1, 2, *sensor_ids)),
         4,
     )
     robot = SimpleNamespace(
@@ -451,6 +460,168 @@ def test_lift_contact_terms_match_per_sensor_reference() -> None:
     assert torch.equal(mdp.contacts(env, threshold, "thumb", names[1:]), torch.tensor([False, True, False]))
     torch.testing.assert_close(mdp.contact_count(env, threshold, names), torch.tensor([1 / 3, 2 / 3, 1 / 3]))
     assert not mdp.contacts(env, threshold, "thumb", []).any()
+
+
+@pytest.mark.kitless
+def test_so101_lift_play_configuration_requires_both_jaw_contacts() -> None:
+    """The registered play configuration must require contact on both sides of the grasp."""
+    cfg, agent = resolve_task_config(
+        "Isaac-Lift-SO101",
+        "rsl_rl_cfg_entry_point",
+        play_mode=True,
+        overrides=("physics=newton_mjwarp",),
+    )
+    validate(cfg)
+    validate(agent)
+    for groups in agent.obs_groups.values():
+        assert set(groups) <= vars(cfg.observations).keys()
+
+    # At the goal, static-jaw-only and moving-jaw-only contact must not earn success.
+    sensors = {}
+    for name, sensor in vars(cfg.scene).items():
+        if not isinstance(sensor, ContactSensorCfg):
+            continue
+        paths = [sensor.prim_path, *(sensor.filter_prim_paths_expr or [])]
+        if any(path.endswith("/Robot/gripper") for path in paths):
+            magnitudes = [2.0, 0.0, 2.0]
+        elif any(path.endswith("/Robot/moving_jaw_so101_v1") for path in paths):
+            magnitudes = [0.0, 2.0, 2.0]
+        else:
+            continue
+        forces = torch.tensor([[value, 0.0, 0.0] for value in magnitudes]).reshape(3, 1, 1, 3)
+        sensors[name] = SimpleNamespace(data=SimpleNamespace(normal_force_matrix_w=ProxyArray(wp.from_torch(forces))))
+
+    pose = SimpleNamespace(
+        root_pos_w=SimpleNamespace(torch=torch.zeros((3, 3))),
+        root_quat_w=SimpleNamespace(torch=torch.tensor([[0.0, 0.0, 0.0, 1.0]] * 3)),
+    )
+    scene = _FakeScene(torch.arange(3), robot=SimpleNamespace(data=pose), object=SimpleNamespace(data=pose))
+    scene.sensors = sensors
+    command = torch.tensor([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]] * 3)
+    env = SimpleNamespace(
+        scene=scene,
+        device="cpu",
+        num_envs=3,
+        command_manager=SimpleNamespace(get_command=lambda _: command),
+    )
+    success = cfg.rewards.success.func(cfg.rewards.success, env)
+
+    torch.testing.assert_close(success(env, **cfg.rewards.success.params), torch.tensor([0.0, 0.0, 1.0]))
+
+
+@pytest.mark.kitless
+@pytest.mark.parametrize(
+    ("backend", "physics_type", "robot_variant"),
+    [
+        ("newton_mjwarp", "NewtonCfg", "physics"),
+        ("newton_steel", "NewtonCfg", "physics"),
+        ("newton_kamino", "NewtonCfg", "physics"),
+        ("ovphysx", "OvPhysxCfg", "physx"),
+    ],
+)
+def test_so101_lift_exposes_core_physics_backends(backend: str, physics_type: str, robot_variant: str) -> None:
+    """Each supported backend selects its solver and the matching SO-101 physics variant."""
+    cfg, _ = resolve_task_config("Isaac-Lift-SO101", "rsl_rl_cfg_entry_point", overrides=(f"physics={backend}",))
+
+    assert type(cfg.sim.physics).__name__ == physics_type
+    assert cfg.scene.robot.spawn.variants["Physics"] == robot_variant
+    if backend.startswith("newton_"):
+        solver = {"newton_mjwarp": "MJWarp", "newton_steel": "Steel", "newton_kamino": "Kamino"}[backend]
+        assert type(cfg.sim.physics.solver_cfg).__name__.startswith(solver)
+
+
+@pytest.mark.kitless
+def test_so101_lift_starts_from_pregrasps_between_the_jaws() -> None:
+    """Most SO-101 object resets are aligned pre-grasps at the jaw grasp center, kept without diversity thinning."""
+    cfg, _ = resolve_task_config("Isaac-Lift-SO101", "rsl_rl_cfg_entry_point", overrides=())
+    reset = cfg.events.conditional_reset.params
+    pregrasp = reset["terms"]["reset_object_to_target"]
+
+    assert list(reset["terms"])[-1] == "reset_object_to_target"
+    assert pregrasp.func is mdp.reset_to_grasp
+    assert pregrasp.params["probability"] == pytest.approx(0.75)
+    assert pregrasp.params["target_cfg"].body_names == "gripper"
+    assert pregrasp.params["gripper_cfg"].joint_names == "gripper"
+    ((shape, opening, _),) = pregrasp.params["grasp_configs"]
+    assert shape == cfg.scene.object.spawn
+    assert 0.0 < opening < 0.5
+    assert reset["diversity_feature"] is None
+    for axis, (low, high) in pregrasp.params["pose_range"].items():
+        assert high - low < 0.01, axis
+
+
+@pytest.mark.kitless
+def test_so101_lift_contact_settings_hold_a_pinched_cube() -> None:
+    """Each Newton solver uses the contact formulation that holds a cube in the rotating jaw."""
+    mjwarp, _ = resolve_task_config("Isaac-Lift-SO101", "rsl_rl_cfg_entry_point", overrides=("physics=newton_mjwarp",))
+    steel, _ = resolve_task_config("Isaac-Lift-SO101", "rsl_rl_cfg_entry_point", overrides=("physics=newton_steel",))
+
+    assert mjwarp.sim.physics.solver_cfg.cone == "elliptic"
+    assert mjwarp.sim.physics.solver_cfg.impratio == pytest.approx(100.0)
+    assert steel.sim.physics.solver_cfg.friction_anchor_beta > 0.0
+    gripper = mjwarp.scene.robot.actuators["gripper"]
+    assert gripper.joint_names_expr == ["gripper"]
+    assert gripper.stiffness == pytest.approx(20.0)
+
+
+@pytest.mark.kitless
+def test_so101_lift_rejects_isaacsim_physx() -> None:
+    """Selecting Isaac Sim PhysX fails at configuration time instead of at contact sensor creation."""
+    with pytest.raises(ValueError, match="Unknown preset\\(s\\): isaacsim_physx"):
+        resolve_task_config("Isaac-Lift-SO101", "rsl_rl_cfg_entry_point", overrides=("physics=isaacsim_physx",))
+
+
+@pytest.mark.kitless
+def test_so101_lift_keeps_tabletop_resets_in_bounds() -> None:
+    """The out-of-bound floor stays below the tabletop at every difficulty, where SO-101 resets place the cube."""
+    cfg, _ = resolve_task_config("Isaac-Lift-SO101", "rsl_rl_cfg_entry_point", overrides=())
+    tabletop_height = 0.255
+
+    assert cfg.curriculum.oob_adr is None
+    assert cfg.terminations.object_out_of_bound.params["in_bound_range"]["z"][0] < tabletop_height
+
+
+@pytest.mark.parametrize("no_contact_scale", [0.1, 1.0])
+def test_object_ee_distance_measures_from_body_offsets(no_contact_scale: float) -> None:
+    """Body offsets are rotated into the world frame, and the reward is scaled when nothing touches."""
+    num_envs = 2
+    # The body sits at the origin, rotated 90 degrees about x, so a -z body offset points along +y.
+    half = 2.0**-0.5
+    robot = SimpleNamespace(
+        data=SimpleNamespace(
+            body_pos_w=SimpleNamespace(torch=torch.zeros((num_envs, 1, 3))),
+            body_quat_w=SimpleNamespace(torch=torch.tensor([[[half, 0.0, 0.0, half]]] * num_envs)),
+        )
+    )
+    # Environment 0 holds the object at the offset point; environment 1 at the unrotated offset.
+    obj = SimpleNamespace(
+        data=SimpleNamespace(root_pos_w=SimpleNamespace(torch=torch.tensor([[0.0, 0.1, 0.0], [0.0, 0.0, -0.1]])))
+    )
+    no_contact = SimpleNamespace(
+        data=SimpleNamespace(normal_force_matrix_w=ProxyArray(wp.from_torch(torch.zeros((num_envs, 1, 1, 3)))))
+    )
+    env = SimpleNamespace(
+        num_envs=num_envs,
+        device="cpu",
+        scene=_FakeScene(torch.arange(num_envs), robot=robot, object=obj),
+    )
+    env.scene.sensors = {"thumb": no_contact, "finger": no_contact}
+    asset_cfg = SceneEntityCfg("robot")
+    asset_cfg.body_ids = [0]
+
+    reward = mdp.object_ee_distance(
+        env,
+        std=0.1,
+        thumb_name="thumb",
+        finger_names=["finger"],
+        asset_cfg=asset_cfg,
+        body_offsets=[(0.0, 0.0, -0.1)],
+        no_contact_scale=no_contact_scale,
+    )
+
+    # Without contact the kernel is scaled by no_contact_scale; the offset point coincides with the object in env 0.
+    expected = no_contact_scale * (1.0 - torch.tanh(torch.tensor([0.0, 2.0**0.5])))
+    torch.testing.assert_close(reward, expected)
 
 
 def test_lift_point_cloud_markers_repeat_environment_ids_per_point() -> None:
