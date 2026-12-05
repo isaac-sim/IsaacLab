@@ -39,12 +39,9 @@ class DelayBuffer:
             device: The device used for processing.
             min_lag: Minimum lag to sample, with :attr:`history_length` as the inclusive maximum.
                 Defaults to zero. Used when ``hold_prob`` enables automatic sampling.
-            hold_prob: Probability of retaining the current target lag on each recorded sample. Defaults to None,
-                preserving lags selected externally through :meth:`set_time_lag`. Setting a probability enables
-                independent per-batch sampling at initialization and reset: 1.0 keeps that lag until reset,
-                and 0.0 resamples the target on every recorded sample. The applied lag follows the target but grows
-                by at most one per recorded sample, as on an in-order sensor stream: a read is never older than the
-                previous one, a rising lag repeats the previous sample, and a falling lag skips samples.
+            hold_prob: Probability of keeping the target lag on each recorded sample. Defaults to None, which keeps
+                lags set through :meth:`set_time_lag`. A probability draws lags per batch at initialization and reset;
+                the applied lag rises by at most one per sample toward the target, so no read is older than the last.
         """
         self._history_length = max(0, history_length)
         if type(min_lag) is not int or not 0 <= min_lag <= self._history_length:
@@ -60,7 +57,8 @@ class DelayBuffer:
         self._num_pushes = torch.zeros(batch_size, dtype=torch.long, device=device)
         self._ALL_INDICES = torch.arange(batch_size, device=device)
         self._time_lags = torch.zeros(batch_size, dtype=torch.int, device=device)
-        self._target_lags = torch.zeros_like(self._time_lags)  # held lags the applied lags follow; unread at hold 0
+        # hold_prob keeps the target, not the applied lag, which rises toward it by at most one per sample
+        self._target_lags = torch.zeros_like(self._time_lags)
         if hold_prob is not None:
             self.reset()
 
@@ -167,6 +165,7 @@ class DelayBuffer:
         if max_time_lag > self._history_length:
             raise ValueError(f"The maximum time lag cannot be larger than the history length. Received: {max_time_lag}")
 
+        # a set lag applies now and is also the target to hold, so both are written
         if isinstance(time_lag, torch.Tensor):
             time_lag = time_lag.to(device=self.device, dtype=self._time_lags.dtype)
             self._time_lags[batch_ids] = time_lag
