@@ -23,7 +23,7 @@ The packaged ``multi-asset`` example provides the reference script, ``multi_asse
       :language: python
       :linenos:
 
-With the PhysX configuration (``--physics isaacsim_physx``), this script creates multiple environments containing:
+This script creates multiple environments containing:
 
 * a rigid object collection containing a sphere, a cube, and a cylinder
 * a rigid object selected from nine geometry and material variants by the clone plan
@@ -187,13 +187,6 @@ The physics backend and visualizer are selected independently. Run one of these 
 
 .. tab-set::
 
-   .. tab-item:: PhysX with Kit
-
-      .. code-block:: bash
-
-         uv run --extra isaacsim isaaclab example multi-asset \
-             --physics isaacsim_physx --visualizer kit --num_envs 2048
-
    .. tab-item:: Newton MJWarp with Kit
 
       .. code-block:: bash
@@ -208,9 +201,9 @@ The physics backend and visualizer are selected independently. Run one of these 
          uv run isaaclab example multi-asset \
              --physics newton_mjwarp --visualizer newton_gl --num_envs 2048
 
-The Newton commands exercise the same :class:`~assets.RigidObjectCollectionCfg` and ``(env_ids, obj_ids)`` APIs as the
-PhysX command. They do not demonstrate per-environment object or articulation variants because of the uniform-layout
-restriction described above; use the PhysX command to inspect that part of the example. See the
+The Newton commands exercise the :class:`~assets.RigidObjectCollectionCfg` and ``(env_ids, obj_ids)`` APIs. They do not
+demonstrate per-environment object or articulation variants because of the uniform-layout restriction described above.
+See the
 :doc:`installation guide </source/isaaclab/installation>` before running
 the kitless command.
 

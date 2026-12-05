@@ -526,51 +526,6 @@ def test_ovphysx_cfg_does_not_register_unselected_backend_schemas(monkeypatch):
     assert calls == []
 
 
-def test_automatic_physx_selection_prepares_ovphysx_before_stage_creation(monkeypatch):
-    """Automatic kitless PhysX selection prepares OvPhysX before creating the USD stage."""
-    from isaaclab_isaacsim.physics import PhysxCfg
-    from isaaclab_ov.physics import OvPhysxCfg, OvPhysxManager
-
-    import isaaclab.sim.simulation_context as simulation_context_module
-    from isaaclab.physics import PhysxAutoCfg
-    from isaaclab.sim import SimulationCfg, SimulationContext
-
-    class StageCreationReached(Exception):
-        """Signal that initialization reached stage creation."""
-
-    class StubPhysxManager:
-        """Stand in for the Kit-only manager while recording its pre-stage hook."""
-
-        @classmethod
-        def _prepare_stage_creation(cls):
-            events.append("physx")
-
-    events = []
-    monkeypatch.setattr(simulation_context_module, "has_kit", lambda: False)
-    # Record schema registration so the real pre-stage hook must reach it.
-    monkeypatch.setattr(
-        OvPhysxManager,
-        "_ensure_physx_schemas_registered",
-        classmethod(lambda cls: events.append("ovphysx")),
-    )
-
-    def _stop_at_stage_creation():
-        events.append("stage")
-        raise StageCreationReached
-
-    monkeypatch.setattr(simulation_context_module, "create_new_stage", _stop_at_stage_creation)
-    cfg = SimulationCfg(create_stage_in_memory=True)
-    physics_cfg = PhysxAutoCfg(isaacsim_physx=PhysxCfg(), ovphysx=OvPhysxCfg())
-    physics_cfg.class_type = StubPhysxManager
-    cfg.physics = physics_cfg
-
-    with pytest.raises(StageCreationReached):
-        SimulationContext(cfg)
-
-    assert events == ["ovphysx", "stage"]
-    assert SimulationContext.instance() is None
-
-
 def test_scene_data_binding_is_deferred_until_requested(manager):
     """Resolve nonempty rigid/link sessions in native order, once, before their dictionaries expire."""
     from contextlib import contextmanager
