@@ -38,6 +38,7 @@ _SKIPPED_TASKS = {
     "IsaacContrib-Cartpole-Lidar-Direct": "Requires OVRTX tiled lidar and CUDA.",
 }
 _SKIPPED_TASK_SUBSTRINGS = {
+    "H2-Sharpa": "OvPhysX cannot yet clone the render-only NuRec background in each environment.",
     "RmpFlow": "Uses SingleArticulation, which requires an update.",
     "Skillgen": "Requires cuRobo-specific coverage.",
     "Suction": "Requires CPU simulation.",
