@@ -106,6 +106,7 @@ from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     normalize_mesh_normals,
     remap_semantic_colors_kernel,
 )
+from isaaclab_ov.renderers.ovrtx_native_log import prepare_native_log
 from isaaclab_ov.renderers.ovrtx_shader_cache import redirect_shader_cache
 from isaaclab_ov.renderers.ovrtx_usd import (
     build_lidar_render_product_as_string,
@@ -352,6 +353,7 @@ class OVRTXBackend:
         )
         # Redirection may initialize the native library and must use the same settings.
         redirect_shader_cache(native_cfg)
+        prepare_native_log(native_cfg, cfg.log_file_path, cfg.log_to_terminal)
         self.next_camera_id = 0
         if not cfg.use_ovstage:
             # Prepared by clone dispatch, consumed after camera overrides are authored.
@@ -1668,8 +1670,9 @@ class OVRTXRenderer(BaseRenderer):
             paragraphs.append(
                 "The automatic search (ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT=auto, the default)"
                 f" tried {num_smaller_layouts} smaller group size(s), and the first frame failed with each of them."
-                f" The OVRTX log file {self.cfg.log_file_path} can show the cause."
             )
+        if self.cfg.log_file_path:
+            paragraphs.append(f"The OVRTX log file {self.cfg.log_file_path} has the renderer messages about the failure.")
         if cameras:
             paragraphs.append(
                 f"Largest group of environments in one render product, per camera sensor: {', '.join(cameras)}."

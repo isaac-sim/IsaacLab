@@ -203,6 +203,25 @@ def _simulation_registry(monkeypatch):
     monkeypatch.setattr(SimulationContext, "_instance", sim)
 
 
+def test_ovrtx_backend_prepares_the_native_log_before_the_renderer_starts(monkeypatch):
+    """OVRTX reads its terminal level once, when its first renderer starts, so the backend sets it before the start."""
+    calls = []
+    monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", lambda config: calls.append("redirect"))
+    monkeypatch.setattr(
+        ovrtx_renderer_module,
+        "prepare_native_log",
+        lambda config, path, to_terminal: calls.append((path, to_terminal)),
+    )
+    monkeypatch.setattr(ovrtx_renderer_module, "Renderer", lambda config: calls.append("start"))
+    cfg = OVRTXBackendCfg(
+        log_file_path="ovrtx.log", log_to_terminal=True, use_ovstage=True, read_gpu_transforms=True, device="cpu"
+    )
+
+    OVRTXBackend(cfg)
+
+    assert calls == ["redirect", ("ovrtx.log", True), "start"]
+
+
 @pytest.mark.parametrize(
     "settings, with_physics, use_ovstage, shared_physics",
     [
@@ -237,6 +256,7 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     # Cache redirection can load the SDK too; isolate it with the other native entry points.
     monkeypatch.setenv("OVRTX_SHADER_CACHE_PATH", str(tmp_path / "shader-cache"))
     monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", redirected.append)
+    monkeypatch.setattr(ovrtx_renderer_module, "prepare_native_log", lambda config, path, to_terminal: None)
 
     class RecordingRendererConfig:
         def __init__(self, **kwargs):
@@ -888,6 +908,7 @@ def test_ovrtx_render_batch_does_not_search_without_auto(monkeypatch, caplog, ma
 
     assert submissions == [set(failed)]
     (text,) = error.value.__notes__
+    assert f"The OVRTX log file {renderer.cfg.log_file_path} has the renderer messages" in text
     assert f"{camera.spec.cfg.prim_path!r} ({layout[0]} environments of 64x64 pixels, 1 path-tracing sample" in text
     # The same layout moves to a new scope, so a later render batch does not step the failed products again.
     assert [product.num_envs for product in camera.products] == layout
