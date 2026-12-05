@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import torch
 import warp as wp
 from isaaclab_newton.physics import NewtonCfg
-from isaaclab_visualizers.kit import KitBackendCfg
 
 from .. import cloner
 from .. import sim as sim_utils
@@ -39,7 +38,6 @@ from ..visualizers.visualizer_cfg import (
     PerspectiveCameraCfg,
     SceneCameraCfg,
     TrackingCameraCfg,
-    VisualizerCfg,
     migrate_visualizer_cfgs,
 )
 from .utils import create_new_stage
@@ -237,7 +235,6 @@ class SimulationContext:
         # Cache commonly-used settings (these don't change during runtime)
         self._has_gui = bool(self.get_setting("/isaaclab/has_gui"))
         self._has_offscreen_render = bool(self.get_setting("/isaaclab/render/offscreen"))
-        self._xr_enabled = bool(self.get_setting("/isaaclab/xr/enabled"))
         # Note: has_rtx_sensors is NOT cached because it changes when Camera sensors are created.
         # It is a global setting flipped to True by RTX Camera creation (see Camera._initialize_impl)
         # and is never flipped back. Reset it here so a fresh SimulationContext reflects its own
@@ -381,7 +378,7 @@ class SimulationContext:
 
     @property
     def is_rendering(self) -> bool:
-        """Returns whether *continuous* rendering is active (GUI, RTX sensors, visualizers, or XR).
+        """Returns whether *continuous* rendering is active (GUI, RTX sensors, or visualizers).
 
         This drives the per-step render/Kit-pump loop, so it deliberately excludes headless
         offscreen rendering (``--video`` / ``rgb_array``). Offscreen frames are produced on
@@ -392,7 +389,6 @@ class SimulationContext:
             self._has_gui
             or self.get_setting("/isaaclab/render/rtx_sensors")
             or any(not cfg.headless for cfg in self.cfg.visualizer_cfgs)
-            or self._xr_enabled
         )
 
     def get_physics_dt(self) -> float:
@@ -416,15 +412,6 @@ class SimulationContext:
     def _create_visualizers(self) -> None:
         """Construct cfg-owned consumers and publish their requirements before scene cloning."""
         resolved = self.cfg.visualizer_cfgs.copy()
-
-        # XR auto-start needs a Kit visualizer to publish SDP transforms before pumping the app.
-        if (
-            self._xr_enabled
-            and self.get_setting("/isaaclab/xr/auto_start")
-            and not any(cfg.backend.visualizer_type == "kit" for cfg in resolved)
-        ):
-            resolved.append(VisualizerCfg(backend=KitBackendCfg()))
-            logger.info("[SimulationContext] Auto-injecting KitVisualizer for XR app-update pumping.")
 
         for cfg in resolved:
             if cfg.backend.visualizer_type is not None:

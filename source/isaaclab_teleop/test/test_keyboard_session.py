@@ -150,7 +150,7 @@ def _start(lifecycle):
 
 
 def _started_lifecycle(cfg, *visualizers, **kwargs):
-    lifecycle = TeleopSessionLifecycle(cfg, use_kit_xr_bridge=False, visualizers=list(visualizers), **kwargs)
+    lifecycle = TeleopSessionLifecycle(cfg, visualizers=list(visualizers), **kwargs)
     return lifecycle, _start(lifecycle)
 
 
@@ -176,7 +176,7 @@ def test_keyboard_session_takes_the_standard_path(visualizer):
 def test_visualizer_feeds_the_keyboard_and_the_control_keys(visualizer):
     """The pipeline's keyboard and the control keys read the window; its camera keys are off until stop."""
     windows = [visualizer]
-    lifecycle = TeleopSessionLifecycle(_keyboard_cfg(), use_kit_xr_bridge=False, visualizers=windows)
+    lifecycle = TeleopSessionLifecycle(_keyboard_cfg(), visualizers=windows)
     _start(lifecycle)
     assert visualizer.listener_count == 2
     assert visualizer.camera_keys == [False]

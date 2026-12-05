@@ -303,11 +303,9 @@ def validate_launch(  # noqa: C901
                     if isinstance(viewer.backend, NewtonGLBackendCfg):
                         for option, value in alias_options.items():
                             setattr(viewer.backend, option, value)
-        if livestream or launcher_args.get("xr", False):
+        if livestream:
             if not any(isinstance(viewer.backend, KitBackendCfg) for viewer in node.visualizer_cfgs):
-                node.visualizer_cfgs.append(
-                    template.replace(backend=KitBackendCfg(), headless=bool(launcher_args.get("xr", False)))
-                )
+                node.visualizer_cfgs.append(template.replace(backend=KitBackendCfg(), headless=False))
         node.visualizer_cfgs = [viewer for viewer in node.visualizer_cfgs if viewer.backend]
 
     viewers = [viewer for sim in simulations for viewer in sim.visualizer_cfgs]
@@ -474,11 +472,8 @@ def launch_simulation(
 
     livestream = launcher_args.get("livestream", -1)
     livestream = int(os.environ.get("LIVESTREAM", 0) if livestream is None or int(livestream) < 0 else livestream)
-    xr = (
-        launcher_args.get("xr", False) is True or os.environ.get("XR", "0") == "1"
-    )  # the XR flag or environment variable
-    if kit_sources and not livestream and not xr:
-        # Livestreaming and XR need Kit and have no replacement yet, so they do not warn.
+    if kit_sources and not livestream:
+        # Livestreaming needs Kit and has no replacement yet, so it does not warn.
         warnings.warn(
             f"Running on Isaac Sim (Kit) is deprecated in 3.1 and will be removed in 3.2 ({', '.join(kit_sources)}). "
             "Use Newton or OvPhysX physics, the OVRTX or Newton Warp renderer, and the Newton GL visualizer.",

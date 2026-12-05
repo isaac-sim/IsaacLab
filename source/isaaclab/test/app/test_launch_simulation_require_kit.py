@@ -259,23 +259,12 @@ def test_launching_kit_warns_with_the_reason_it_is_needed(kit_branch_taken):
     assert kit_branch_taken == [True]
 
 
-@pytest.mark.parametrize("launcher_args", [{"livestream": 1}, {"xr": True}], ids=["livestream", "xr"])
-def test_livestream_and_xr_launch_kit_without_the_deprecation_warning(kit_branch_taken, launcher_args):
+def test_livestream_launches_kit_without_the_deprecation_warning(kit_branch_taken):
     with warnings.catch_warnings():
         warnings.filterwarnings("error", message="Running on Isaac Sim")
         with launch_simulation(
-            SimulationCfg(physics=PhysicsCfg(), device="cpu"), {"require_kit": True, **launcher_args}
+            SimulationCfg(physics=PhysicsCfg(), device="cpu"), {"require_kit": True, "livestream": 1}
         ):
-            pass
-
-    assert kit_branch_taken == [True]
-
-
-def test_the_xr_environment_variable_launches_kit_without_the_deprecation_warning(kit_branch_taken, monkeypatch):
-    monkeypatch.setenv("XR", "1")
-    with warnings.catch_warnings():
-        warnings.filterwarnings("error", message="Running on Isaac Sim")
-        with launch_simulation(SimulationCfg(physics=PhysicsCfg(), device="cpu"), {"require_kit": True}):
             pass
 
     assert kit_branch_taken == [True]
