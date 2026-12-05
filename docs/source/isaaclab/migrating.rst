@@ -2611,7 +2611,7 @@ policy:
 
 .. code-block:: bash
 
-   uv run --extra rlinf isaaclab play --rl_library rlinf \
+   uv run --no-sync isaaclab play --rl_library rlinf \
       --config_name isaaclab_ppo_gr00t_assemble_trocar \
       --model_path /path/to/base_model \
       --checkpoint /path/to/rlinf_checkpoint
