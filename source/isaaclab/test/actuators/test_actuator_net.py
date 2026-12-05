@@ -35,6 +35,12 @@ class _TorqueLSTM(torch.nn.Module):
         return torch.squeeze(self.linear(y)), hc
 
 
+class _SqueezeHeadMLP(torch.nn.Module):
+    def forward(self, features: torch.Tensor) -> torch.Tensor:
+        # Use the newest position error, with a scalar result only for a single joint sample.
+        return features[:, :1].squeeze()
+
+
 class _CumsumHeadLinear(torch.nn.Linear):
     """The linear network with a head that sums its single output cumulatively, which exports to CumSum, an operator
     Warp-NN lacks."""
@@ -248,12 +254,82 @@ def test_lstm_state_carries_across_steps(tmp_path, device, network_format):
         torch.testing.assert_close(actuator.applied_effort, _dc_motor_clip(actuator, expected, velocity))
 
 
+def test_lstm_torchscript_falls_back_when_warmup_produces_scalar_torque(tmp_path):
+    """The one-joint actuator can compute torque even if Warp-NN cannot prepare its scalar output."""
+    network = _TorqueLSTM()
+    checkpoint = tmp_path / "scalar_torque.pt"
+    torch.jit.script(network).save(str(checkpoint))
+    cfg = ActuatorNetLSTMCfg(
+        joint_names_expr=["joint"],
+        network_file=str(checkpoint),
+        saturation_effort=120.0,
+        actuator_effort_limit=80.0,
+        actuator_velocity_limit=7.5,
+    )
+    with pytest.warns(FutureWarning, match=r"Squeeze: scalar"):
+        actuator = instantiate(cfg, joint_names=["joint"], joint_ids=[0], num_envs=1, device="cpu")
+    assert not actuator.capturable
+
+    zeros = torch.zeros(1, 1)
+    target = torch.full((1, 1), 0.1)
+    state = torch.zeros(network.lstm.num_layers, 1, network.lstm.hidden_size)
+    reference_state = (state, state)
+    for _ in range(3):
+        with torch.inference_mode():
+            expected, reference_state = network(torch.stack((target, zeros), dim=-1), reference_state)
+        control = ArticulationActions(joint_positions=target.clone())
+        result = actuator.compute(control, zeros, zeros)
+        torch.testing.assert_close(result.joint_efforts, expected.reshape(1, 1))
+
+
+def test_lstm_names_the_onnx_file_when_warmup_fails(tmp_path):
+    """An ONNX-only actuator reports the filename and scalar output failure during preparation."""
+    checkpoint = tmp_path / "scalar_torque.onnx"
+    _export_onnx(_TorqueLSTM(), checkpoint)
+    cfg = ActuatorNetLSTMCfg(
+        joint_names_expr=["joint"],
+        network_file=str(checkpoint),
+        saturation_effort=120.0,
+        actuator_effort_limit=80.0,
+        actuator_velocity_limit=7.5,
+    )
+    with pytest.raises(NotImplementedError, match=r"Squeeze: scalar") as error:
+        instantiate(cfg, joint_names=["joint"], joint_ids=[0], num_envs=1, device="cpu")
+    assert any(str(checkpoint) in note for note in error.value.__notes__)
+
+
 def test_lstm_names_the_onnx_file_warp_nn_cannot_run(tmp_path):
     """An ONNX network with an operator Warp-NN does not support, which no Torch module can run instead, fails to
     load with an error that names the network file and the operator."""
     with pytest.raises(ValueError, match="CumSum") as error:
         _actuator(ActuatorNetLSTMCfg, _CumsumHeadLSTM(), tmp_path, "cpu", "onnx")
     assert str(tmp_path) in str(error.value)
+
+
+@pytest.mark.parametrize("num_envs", [1, 2])
+def test_mlp_computes_torque_after_scalar_warmup_fallback(tmp_path, num_envs):
+    checkpoint = tmp_path / "squeezed_torque.pt"
+    torch.jit.script(_SqueezeHeadMLP()).save(str(checkpoint))
+    cfg = ActuatorNetMLPCfg(
+        joint_names_expr=["joint"],
+        network_file=str(checkpoint),
+        saturation_effort=120.0,
+        actuator_effort_limit=80.0,
+        actuator_velocity_limit=7.5,
+        input_idx=[0],
+        pos_scale=1.0,
+        vel_scale=1.0,
+        torque_scale=2.0,
+        input_order="pos_vel",
+    )
+    with pytest.warns(FutureWarning, match=r"Squeeze: scalar") if num_envs == 1 else contextlib.nullcontext():
+        actuator = instantiate(cfg, joint_names=["joint"], joint_ids=[0], num_envs=num_envs, device="cpu")
+    assert actuator.capturable == (num_envs > 1)
+
+    target = torch.arange(1, num_envs + 1, dtype=torch.float32).unsqueeze(1) * 0.25
+    zeros = torch.zeros_like(target)
+    result = actuator.compute(ArticulationActions(joint_positions=target), zeros, zeros)
+    torch.testing.assert_close(result.joint_efforts, target * 2.0)
 
 
 def test_mlp_rejects_invalid_history_before_loading_checkpoint(tmp_path):

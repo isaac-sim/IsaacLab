@@ -188,6 +188,7 @@ Guidelines for modifications:
 * Patrick Yin
 * Patrick-SCH03
 * Paul Reeves
+* Peter Chen J.
 * Peter Du
 * Peter Verswyvelen
 * Philipp Reist
