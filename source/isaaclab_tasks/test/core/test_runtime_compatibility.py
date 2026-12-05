@@ -90,6 +90,16 @@ def test_default_kit_runtime_plus_ovrtx_raises(monkeypatch: pytest.MonkeyPatch):
 # ---------------------------------------------------------------------------
 
 
+def test_ovphysx_plus_kit_visualizer_raises():
+    """OvPhysX cannot share a process with the Kit visualizer."""
+    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["physics=ovphysx", "visualizer=kit"])
+    with pytest.raises(ValueError) as excinfo:
+        validate_launch(env_cfg)
+    msg = str(excinfo.value)
+    assert "OvPhysX" in msg
+    assert "Kit visualizer" in msg
+
+
 def test_ovphysx_plus_kit_physics_raises():
     """Two physics configs cannot pull OvPhysX and Kit into the same process."""
     mixed_cfg = argparse.Namespace(
