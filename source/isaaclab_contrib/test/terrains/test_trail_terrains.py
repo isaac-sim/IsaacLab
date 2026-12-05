@@ -169,7 +169,8 @@ def test_sampler_draws_values_at_the_difficulty():
     assert sample(Curriculum(1.0, 3.0)) == pytest.approx(1.5)
     assert 1.5 <= sample(Curriculum((1.0, 2.0), (3.0, 4.0))) <= 2.5
     assert np.all(((values := sample((-0.5, -1.0), 100)) >= -1.0) & (values <= -0.5))
-    assert not np.all((values := sample((0, 1), 100)) == np.round(values))
+    unit = sample((0, 1), 100)
+    assert not np.all(unit == np.round(unit))
 
 
 def test_sampler_draws_whole_numbers_on_request():
