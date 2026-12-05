@@ -11,8 +11,11 @@ import argparse
 import contextlib
 import logging
 import os
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
+import torch
 from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import VecNormalize
 
@@ -24,6 +27,7 @@ import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import get_checkpoint_path, resolve_task_config, setup_preset_cli
 
 from ...sb3 import Sb3VecEnvWrapper, process_sb3_cfg
+from .. import checkpoint_ghosts
 from ..common import (
     CHECKPOINT_SELECTORS,
     add_common_play_args,
@@ -65,6 +69,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         default=False,
         help="Use a slower SB3 wrapper but keep all the extra training info.",
     )
+    checkpoint_ghosts.add_args(parser)
     add_launcher_args(parser)
     args_cli, hydra_args = setup_preset_cli(parser, argv)
     enable_cameras_for_video(args_cli)
@@ -95,12 +100,35 @@ def _resolve_checkpoint(args_cli: argparse.Namespace, env_cfg: object, log_root_
     return args_cli.checkpoint
 
 
+def _ghost_policy_factory(env: Any, agent_cfg: dict) -> Callable[[str], checkpoint_ghosts.PolicyAdapter]:
+    """Return a function that loads a checkpoint with the normalization statistics saved beside it."""
+
+    def policy_factory(path: str) -> checkpoint_ghosts.PolicyAdapter:
+        model = PPO.load(path, device=agent_cfg["device"])
+        name = Path(path).name.replace("model", "model_vecnormalize", 1).replace(".zip", ".pkl")
+        stats = Path(path).with_name(name)
+        norm = VecNormalize.load(stats, env) if stats.exists() else None
+        if norm is None and agent_cfg.get("normalize_input"):
+            # plain playback would normalize with live statistics instead, which no checkpoint was trained with
+            raise FileNotFoundError(f"{stats.name} is missing, and this task normalizes observations")
+
+        def act(obs):
+            obs = env._process_obs(obs)
+            actions, _ = model.predict(norm.normalize_obs(obs) if norm else obs, deterministic=True)
+            return torch.as_tensor(actions, device=env.unwrapped.device)
+
+        return checkpoint_ghosts.PolicyAdapter(act)
+
+    return policy_factory
+
+
 def run(argv: list[str]) -> None:
     """Play a checkpoint of a Stable-Baselines3 agent."""
     args_cli = _parse_args(argv)
     with startup_screen(args_cli, num_stages=3) as screen:
         env_cfg, agent_cfg = resolve_task_config(args_cli.task, args_cli.agent, play_mode=not args_cli.train_env_cfg)
         pre_launch_video_config(env_cfg, args_cli)
+        checkpoint_ghosts.check(args_cli, env_cfg)
         screen.stage("Launching simulation")
         with launch_simulation(env_cfg, args_cli), contextlib.ExitStack() as cleanup:
             show_run_summary(screen, args_cli, env_cfg, library="sb3", action="play")
@@ -115,6 +143,7 @@ def run(argv: list[str]) -> None:
                 return
             log_dir = os.path.dirname(checkpoint_path)
             env_cfg.log_dir = log_dir
+            checkpoint_ghosts.prepare(args_cli, env_cfg)
             apply_video_recording(env_cfg, log_dir, args_cli, subdir="play")
 
             screen.stage("Creating environment")
@@ -129,6 +158,18 @@ def run(argv: list[str]) -> None:
 
             screen.stage("Loading policy")
             env = Sb3VecEnvWrapper(env, fast_variant=not args_cli.keep_all_info)
+            if args_cli.checkpoint_ghosts:
+                screen.close()
+                checkpoint_ghosts.run(
+                    env,
+                    args_cli,
+                    policy_factory=_ghost_policy_factory(env, agent_cfg),
+                    checkpoint_pattern=r"model(?:_.*)?\.zip",
+                    reference_path=checkpoint_path,
+                    log_root_path=log_root_path,
+                    run_playback=run_playback,
+                )
+                return
             vec_norm_path = checkpoint_path.replace("/model", "/model_vecnormalize").replace(".zip", ".pkl")
             vec_norm_path = Path(vec_norm_path)
             if vec_norm_path.exists():
@@ -158,4 +199,5 @@ def run(argv: list[str]) -> None:
                 obs, _, _, _ = env.step(actions)
 
             screen.close()
+            checkpoint_ghosts.offer(env, env_cfg)
             run_playback(step, dt=env.unwrapped.step_dt, args_cli=args_cli, env_cfg=env_cfg)

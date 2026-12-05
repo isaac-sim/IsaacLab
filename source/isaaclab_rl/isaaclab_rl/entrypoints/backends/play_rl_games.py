@@ -12,6 +12,8 @@ import contextlib
 import logging
 import os
 import re
+from collections.abc import Callable
+from typing import Any
 
 from rl_games.common.player import BasePlayer
 from rl_games.torch_runner import Runner
@@ -26,6 +28,7 @@ import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import get_checkpoint_path, resolve_task_config, setup_preset_cli
 
 from ...rl_games import RlGamesVecEnvWrapper, register_rl_games_env
+from .. import checkpoint_ghosts
 from ..common import (
     CHECKPOINT_SELECTORS,
     add_common_play_args,
@@ -61,6 +64,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         agent_help="Name of the RL agent configuration entry point.",
     )
     parser.add_argument("--checkpoint", type=str, default=None, help="Checkpoint path, latest/best, or pretrained.")
+    checkpoint_ghosts.add_args(parser)
     add_launcher_args(parser)
     args_cli, hydra_args = setup_preset_cli(parser, argv)
     enable_cameras_for_video(args_cli)
@@ -97,6 +101,33 @@ def _resolve_checkpoint(
     return retrieve_file_path(args_cli.checkpoint)
 
 
+def _ghost_policy_factory(env: Any, runner: Any, params: dict) -> Callable[[str], checkpoint_ghosts.PolicyAdapter]:
+    """Return a function that loads a checkpoint into its own player, with its own recurrent state per slot."""
+
+    def policy_factory(path: str) -> checkpoint_ghosts.PolicyAdapter:
+        player = runner.create_player()
+        player.restore(path)
+        player.reset()
+
+        def act(obs):
+            obs = player.obs_to_torch(env._process_obs(obs)["obs"])
+            player.get_batch_size(obs, 1)
+            if player.is_rnn and player.states is None:
+                player.init_rnn()
+            return player.get_action(obs, is_deterministic=player.is_deterministic)
+
+        def reset(dones):
+            if dones is None:  # the slot was resized: its recurrent states are rebuilt on the next act
+                player.states = None
+            elif player.states is not None:
+                for state in player.states:
+                    index_fill_(state, dones, 0.0, dim=1)
+
+        return checkpoint_ghosts.PolicyAdapter(act, reset, params.get("env", {}).get("clip_actions"))
+
+    return policy_factory
+
+
 def run(argv: list[str]) -> None:
     """Play a checkpoint of an RL-Games agent."""
     args_cli = _parse_args(argv)
@@ -109,6 +140,7 @@ def run(argv: list[str]) -> None:
                 " --agent rl_games_cfg_entry_point, or use --rl_library rsl_rl for RSL-RL runner configurations."
             )
         pre_launch_video_config(env_cfg, args_cli)
+        checkpoint_ghosts.check(args_cli, env_cfg)
         screen.stage("Launching simulation")
         with launch_simulation(env_cfg, args_cli), contextlib.ExitStack() as cleanup:
             show_run_summary(screen, args_cli, env_cfg, library="rl_games", action="play")
@@ -124,6 +156,7 @@ def run(argv: list[str]) -> None:
                 return
             log_dir = os.path.dirname(os.path.dirname(resume_path))
             env_cfg.log_dir = log_dir
+            checkpoint_ghosts.prepare(args_cli, env_cfg)
             apply_video_recording(env_cfg, log_dir, args_cli, subdir="play")
 
             screen.stage("Creating environment")
@@ -147,6 +180,18 @@ def run(argv: list[str]) -> None:
             if args_cli.deterministic:
                 configure_seed(env_cfg.seed, torch_deterministic=True)
             runner.load(agent_cfg)
+            if args_cli.checkpoint_ghosts:
+                screen.close()
+                checkpoint_ghosts.run(
+                    env,
+                    args_cli,
+                    policy_factory=_ghost_policy_factory(env, runner, params),
+                    checkpoint_pattern=r".*\.pth",
+                    reference_path=resume_path,
+                    log_root_path=log_root_path,
+                    run_playback=run_playback,
+                )
+                return
             agent: BasePlayer = runner.create_player()
             agent.restore(resume_path)
             agent.reset()
@@ -169,4 +214,5 @@ def run(argv: list[str]) -> None:
                         index_fill_(state, dones, 0.0, dim=1)
 
             screen.close()
+            checkpoint_ghosts.offer(env, env_cfg)
             run_playback(step, dt=env.unwrapped.step_dt, args_cli=args_cli, env_cfg=env_cfg)
