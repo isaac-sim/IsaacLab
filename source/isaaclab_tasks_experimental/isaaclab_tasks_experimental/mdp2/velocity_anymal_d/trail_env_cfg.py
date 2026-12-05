@@ -7,7 +7,10 @@
 
 import warp as wp
 from isaaclab_experimental import mdp2
+from isaaclab_experimental.mdp2 import mdp
+from isaaclab_newton.sensors.ray_caster import NewtonRaycastSensorCfg
 
+from isaaclab.sensors import patterns
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
 
@@ -23,7 +26,7 @@ _FLAT_SCENE = AnymalDFlatMDP2EnvCfg().scene
 _ROUGH_MJWARP = RoughPhysicsCfg().newton_mjwarp
 _MJWARP = replace(_ROUGH_MJWARP, solver_cfg=replace(_ROUGH_MJWARP.solver_cfg, cone="elliptic", impratio=100.0))
 
-robot, scene = mdp2.Entity("robot"), mdp2.Entity("scene")
+robot, scene, height_scanner = mdp2.Entity("robot"), mdp2.Entity("scene"), mdp2.Entity("height_scanner")
 _TRAIL = next(iter(TRAIL_TERRAINS_CFG.sub_terrains.values()))
 _GOAL_DISTANCE = (
     TRAIL_TERRAINS_CFG.size[0] - 2.0 * _TRAIL.border_width - 1.5 * _TRAIL.platform_length - _TRAIL.spawn_offset + 1.0
@@ -57,6 +60,18 @@ TASK = replace(
             },
         ),
     },
+    observations={
+        "policy": {
+            **FLAT_TASK.observations["policy"],
+            "height_scan": mdp2.Observation(
+                mdp.height_scan,
+                inputs={"pos_w": height_scanner.pos_w, "ray_hits_w": height_scanner.ray_hits_w},
+                params={"offset": 0.5},
+                noise=mdp2.UniformNoise(-0.1, 0.1),
+                clip=(-1.0, 1.0),
+            ),
+        }
+    },
     rewards={
         **FLAT_TASK.rewards,
         "dof_torques_l2": replace(FLAT_TASK.rewards["dof_torques_l2"], weight=-1.0e-5),
@@ -80,7 +95,7 @@ TASK = replace(
             FLAT_TASK.events["reset_base"],
             params={
                 **FLAT_TASK.events["reset_base"].params,
-                # The blind policy cannot steer back onto a narrow trail, so spawns stay on its center line.
+                # Commanded straight along +x, robots spawn on the trail's center line.
                 "pose_range": ((-0.5, 0.5), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (-0.5, 0.5)),
             },
         ),
@@ -93,8 +108,8 @@ TASK = replace(
 class AnymalDTrailMDP2EnvCfg(AnymalDFlatMDP2EnvCfg):
     """Velocity tracking with ANYmal D along trails.
 
-    The policy is blind and the terrain has no level curriculum: worlds spawn on the start platforms of trails of all
-    difficulties and are commanded along +x, the direction of the goal.
+    The policy sees a height scan from a Newton ray caster. The terrain has no level curriculum: worlds spawn on the
+    start platforms of trails of all difficulties and are commanded along +x, the direction of the goal.
     """
 
     sim: SimulationCfg = replace(
@@ -102,6 +117,13 @@ class AnymalDTrailMDP2EnvCfg(AnymalDFlatMDP2EnvCfg):
     )
     scene: MySceneCfg = replace(
         _FLAT_SCENE,
+        height_scanner=NewtonRaycastSensorCfg(
+            prim_path="{ENV_REGEX_NS}/Robot/base",
+            offset=NewtonRaycastSensorCfg.OffsetCfg(pos=(0.0, 0.0, 20.0)),
+            ray_alignment="yaw",
+            pattern_cfg=patterns.GridPatternCfg(resolution=0.1, size=[1.6, 1.0]),
+            global_world_only=True,
+        ),
         terrain=replace(
             _FLAT_SCENE.terrain,
             terrain_type="generator",
