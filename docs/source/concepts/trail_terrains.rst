@@ -25,13 +25,16 @@ Configuration
 -------------
 
 :class:`TrailTerrainCfg` is a sub-terrain configuration, so trails mix freely with other sub-terrains of a
-:class:`~isaaclab.terrains.TerrainGeneratorCfg`. Its :attr:`~TrailTerrainCfg.feature` selects the feature repeated
-along the trail; the others shape the trail itself:
+:class:`~isaaclab.terrains.TerrainGeneratorCfg`. Its :attr:`~TrailTerrainCfg.features` are laid along the trail, each
+drawn by its :attr:`~TrailFeatureCfg.proportion`; the others shape the trail itself:
 
 - :attr:`~TrailTerrainCfg.walls` join the trail to the floor, with randomly drawn shapes and directions.
 - :attr:`~TrailTerrainCfg.roll` banks the trail about its heading.
 - :attr:`~TrailTerrainCfg.deformations` displace the whole terrain with sinusoids, ripples, a slope, and noise.
-- :attr:`~TrailTerrainCfg.decorations` place trees, roots, and rocks beside the trail.
+- :attr:`~TrailTerrainCfg.decorations` place trees, roots, and rocks beside the trail. They are off by default.
+
+The start and goal platforms are level and :attr:`~TrailTerrainCfg.platform_width` wide, and a floor below the whole
+terrain catches robots that leave it.
 
 Roll and deformation terms are named; set one to ``None`` to disable it.
 
@@ -42,7 +45,7 @@ be a range.
 .. code-block:: python
 
    from isaaclab.terrains import TerrainGeneratorCfg
-   from isaaclab_contrib.terrains import Curriculum, TrailRootsCfg, TrailTerrainCfg, TrailWavesCfg
+   from isaaclab_contrib.terrains import Curriculum, TrailRootsCfg, TrailSlalomCfg, TrailTerrainCfg, TrailWavesCfg
 
    TERRAINS_CFG = TerrainGeneratorCfg(
        size=(50.0, 40.0),
@@ -52,18 +55,21 @@ be a range.
        sub_terrains={
            "roots": TrailTerrainCfg(
                width=Curriculum(2.0, (0.5, 1.0)),
-               feature=TrailRootsCfg(
+               features={"roots": TrailRootsCfg(
                    length=(0.18, 0.25),
                    spacing=(0.4, 3.0),
                    height=Curriculum(0.01, (0.03, 0.1)),
                    amplitude_x=Curriculum(0.0, (0.0, 0.2)),
                    amplitude_z=Curriculum(0.0, (0.0, 0.03)),
                    period=(0.3, 1.5),
-               ),
+               )},
            ),
-           "waves": TrailTerrainCfg(
+           "mixed": TrailTerrainCfg(
                width=Curriculum(2.0, (1.2, 2.0)),
-               feature=TrailWavesCfg(length=(3.0, 3.5), height=Curriculum(0.0, (0.3, 0.6))),
+               features={
+                   "waves": TrailWavesCfg(length=(3.0, 3.5), height=Curriculum(0.0, (0.3, 0.6))),
+                   "slalom": TrailSlalomCfg(length=0.8, radius=0.3, height=1.0, offset=0.8, proportion=0.5),
+               },
            ),
        },
    )
@@ -95,14 +101,16 @@ The features are :class:`TrailWavesCfg`, :class:`TrailJumpsCfg`, :class:`TrailSt
 Semantics
 ---------
 
-:attr:`~TrailTerrainCfg.colors` colors the trail, the floor, and the start and goal platforms, and
-:attr:`TrailFeatureCfg.color` colors the features. Choose distinct colors to decode regions from the mesh, for
-example with a color-sensitive ray caster, to reward staying on the trail or to end episodes at the goal. With Kit
+:attr:`~TrailTerrainCfg.colors` colors the trail, the floor, and the start and goal platforms,
+:attr:`TrailFeatureCfg.color` the features, and :attr:`TrailDecorationsCfg.color` the decorations. The defaults are for
+display: the start shares the trail's brown, and decorations keep their asset colors. To decode regions from the mesh,
+for example with a color-sensitive ray caster, give each region a distinct uniform color. With Kit
 rendering, set ``visual_material=None`` in the :class:`~isaaclab.terrains.TerrainImporterCfg` to render the vertex
 colors; the Newton viewer draws each mesh in a single color.
 
 Robots spawn on the start platform, and the trail leads along +x to the goal platform. With
-:attr:`~TrailTerrainCfg.downhill`, the default, the terrain is turned so that its slope descends towards the goal.
+:attr:`~TrailTerrainCfg.downhill`, the default, the terrain is turned so that its slope descends towards the goal,
+and features built to climb, such as stairs and wings, descend.
 
 
 Decorations

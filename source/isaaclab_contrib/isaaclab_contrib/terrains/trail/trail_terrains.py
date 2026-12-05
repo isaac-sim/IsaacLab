@@ -20,7 +20,7 @@ from .decorations import decorate
 from .trail_terrains_cfg import Curriculum
 
 if TYPE_CHECKING:
-    from .trail_terrains_cfg import TrailColorCfg, TrailFeatureCfg, TrailTerrainCfg, TrailWallsCfg, Value
+    from .trail_terrains_cfg import TrailColorCfg, TrailTerrainCfg, TrailWallsCfg, Value
 
 _EPS = 0.01
 """Smallest resolved distance [m]."""
@@ -65,7 +65,7 @@ def trail_terrain(difficulty: float, cfg: TrailTerrainCfg) -> tuple[list[trimesh
 
     The trail is built along +x from x = 0 to its length, centered on y = 0: its cross-section is swept along a
     path through the features, between the start and goal platforms. The floor beside it is stretched to the
-    terrain border, then the roll and deformation terms and the decorations are applied.
+    terrain border, then the roll and deformation terms, a catch floor below, and the decorations are applied.
 
     Args:
         difficulty: Difficulty in [0, 1] at which :class:`Curriculum` parameters are drawn.
@@ -86,22 +86,26 @@ def trail_terrain(difficulty: float, cfg: TrailTerrainCfg) -> tuple[list[trimesh
         )
     half_width = 0.5 * cfg.size[1] - cfg.border_width
 
-    path, features = _layout(cfg.feature, sample, length, width, wall_width)
+    path, features = _layout(cfg, sample, length, width, wall_width)
     platform = [cfg.platform_length, 0.0, 0.0, 0.0]
     path = _resample(np.vstack([path[0] - platform, path, path[-1] + platform]), cfg.path_resolution)
     x, bump, path = path[:, 0], path[:, 3], path[:, :3]
 
     on_trail = path.copy()
     on_trail[:, 0] = np.clip(x, 0.0, length)
+    # Blend from the trail to level, wide platforms over their first meter.
+    on_platform = 1.0 - np.clip(1.0 + np.minimum(x, length - x), 0.0, 1.0)
     roll = np.zeros(len(path))
     for term in filter(None, cfg.roll.values()):
         roll += term.function(term, on_trail, sample)
-    # Level the platforms, blending out the roll over their first meter.
-    roll *= np.clip(1.0 + np.minimum(x, length - x), 0.0, 1.0)
+    roll *= 1.0 - on_platform
 
     profile, floor, borders, surface = _cross_section(width, cfg.thickness, cfg.walls, sample)
     profiles = np.repeat(profile[None], len(path), axis=0)
     profiles[:, :surface, 1] -= bump[:, None]
+    widening = 0.5 * max(cfg.platform_width - width, 0.0) * on_platform[:, None]
+    profiles[:, :surface, 0] *= 1.0 + 2.0 * widening / width
+    profiles[:, surface:, 0] += np.sign(profile[surface:, 0]) * widening
     trail = sweep(profiles, path, roll, cap=False)
     slices = np.arange(len(path))[:, None] * len(profile)
     trail.vertices[(slices + borders[:2]).ravel(), 1] -= cfg.size[1]
@@ -117,7 +121,6 @@ def trail_terrain(difficulty: float, cfg: TrailTerrainCfg) -> tuple[list[trimesh
     for mesh, anchor in features:
         pivot = [anchor, np.interp(anchor, x, path[:, 1]), np.interp(anchor, x, path[:, 2])]
         mesh.apply_transform(trimesh.transformations.rotation_matrix(-np.interp(anchor, x, roll), [1, 0, 0], pivot))
-        mesh.visual.vertex_colors = _paint(cfg.feature.color, len(mesh.vertices), sample)
 
     terrain = trimesh.util.concatenate([trail, *(mesh for mesh, _ in features)])
     spawns = [-0.5 * cfg.platform_length + cfg.spawn_offset, length + 0.5 * cfg.platform_length - cfg.spawn_offset]
@@ -127,11 +130,16 @@ def trail_terrain(difficulty: float, cfg: TrailTerrainCfg) -> tuple[list[trimesh
         points += term.function(term, points, sample)
     terrain.vertices = points[: len(terrain.vertices)]
     path, spawns = points[len(terrain.vertices) : -2], points[-2:]
+    terrain.vertices[:, 1] = np.clip(terrain.vertices[:, 1], -half_width, half_width)
+    terrain = trimesh.util.concatenate([terrain, _catch_floor(cfg, length, terrain.bounds[0, 2] - 0.5, sample)])
 
     if cfg.decorations is not None and sample.rng.random() < cfg.decorations.probability:
         trail_path = path[(x >= 0.0) & (x <= length)]
         bounds = np.array([[0.0, -half_width], [length, half_width]])
         decorations = decorate(cfg.decorations, sample, terrain, trail_path, wall_width + 0.5 * width, bounds)
+        if cfg.decorations.color is not None:
+            for decoration in decorations:
+                decoration.visual.vertex_colors = _paint(cfg.decorations.color, len(decoration.vertices), sample)
         terrain = trimesh.util.concatenate([terrain, *decorations])
 
     origin = spawns[0]
@@ -139,7 +147,6 @@ def trail_terrain(difficulty: float, cfg: TrailTerrainCfg) -> tuple[list[trimesh
         turn = trimesh.transformations.rotation_matrix(np.pi, [0, 0, 1], [0.5 * length, 0.0, 0.0])
         terrain.apply_transform(turn)
         origin = trimesh.transform_points(spawns[1:], turn)[0]
-    terrain.vertices[:, 1] = np.clip(terrain.vertices[:, 1], -half_width, half_width)
     offset = np.array([cfg.border_width + cfg.platform_length, 0.5 * cfg.size[1], 0.0])
     terrain.apply_translation(offset)
     return [terrain], origin + offset
@@ -181,37 +188,52 @@ def sweep(profile: np.ndarray, path: np.ndarray, angles: np.ndarray | None = Non
 
 
 def _layout(
-    feature: TrailFeatureCfg | None, sample: Sampler, length: float, width: float, wall_width: float
+    cfg: TrailTerrainCfg, sample: Sampler, length: float, width: float, wall_width: float
 ) -> tuple[np.ndarray, list[tuple[trimesh.Trimesh, float]]]:
-    """Lay features along the trail.
+    """Lay features along the trail, drawing each by its proportion.
 
     Returns:
         The trail path from x = 0 to ``length`` with the surface bump at each point [m], shape (N, 4), and each
         feature mesh with the x coordinate of its center [m].
     """
     knots, meshes = [np.zeros((1, 4))], []
+    features = {name: feature for name, feature in cfg.features.items() if feature is not None}
+    x = margin = sample(cfg.platform_spacing)
     y = z = 0.0
-    if feature is not None:
-        margin = sample(feature.platform_spacing)
-        x = margin
-        while x + (feature_length := sample(feature.length)) + margin <= length:
-            segment = feature.function(feature, sample, feature_length, width, wall_width)
-            offset = np.array([x, y, z])
-            if segment.path is not None:
-                local = segment.path
-            else:
-                extent = segment.mesh.bounds[:, 0] if segment.mesh is not None else [0.0, feature_length]
-                local = np.array([[extent[0], 0.0, 0.0], [extent[1], 0.0, 0.0]])
-            if segment.mesh is not None:
-                segment.mesh.apply_translation(offset)
-                meshes.append((segment.mesh, x + 0.5 * feature_length))
-            bump = segment.bump if segment.bump is not None else np.zeros(len(local))
-            points = np.column_stack([local + offset, bump])
-            previous = np.maximum.accumulate(np.concatenate([[knots[-1][-1, 0]], points[:-1, 0]]))
-            knots.append(points[(points[:, 0] - previous >= _EPS) & (points[:, 0] <= length - _EPS)])
-            x += feature_length + max(sample(feature.spacing), _EPS)
-            y, z = y + local[-1, 1], z + local[-1, 2] - local[0, 2]
+    while features:
+        feature = features[sample.choice({name: feature.proportion for name, feature in features.items()})]
+        feature_length = sample(feature.length)
+        if x + feature_length + margin > length:
+            break
+        segment = feature.function(feature, sample, feature_length, width, wall_width)
+        offset = np.array([x, y, z])
+        if segment.path is not None:
+            local = segment.path
+            if np.any(np.diff(local[:, 0]) < 0.0):
+                raise ValueError(f"{type(feature).__name__} drew a path that turns back along the trail.")
+        else:
+            extent = segment.mesh.bounds[:, 0] if segment.mesh is not None else [0.0, feature_length]
+            local = np.array([[extent[0], 0.0, 0.0], [extent[1], 0.0, 0.0]])
+        if segment.mesh is not None:
+            segment.mesh.apply_translation(offset)
+            segment.mesh.visual.vertex_colors = _paint(feature.color, len(segment.mesh.vertices), sample)
+            meshes.append((segment.mesh, x + 0.5 * feature_length))
+        bump = segment.bump if segment.bump is not None else np.zeros(len(local))
+        points = np.column_stack([local + offset, bump])
+        previous = np.concatenate([[knots[-1][-1, 0]], points[:-1, 0]])
+        knots.append(points[(points[:, 0] - previous >= _EPS) & (points[:, 0] <= length - _EPS)])
+        x += feature_length + max(sample(feature.spacing), _EPS)
+        y, z = y + local[-1, 1], z + local[-1, 2] - local[0, 2]
     return np.vstack([*knots, [length, y, z, 0.0]]), meshes
+
+
+def _catch_floor(cfg: TrailTerrainCfg, length: float, height: float, sample: Sampler) -> trimesh.Trimesh:
+    """A floor under the whole terrain, borders included, that catches robots leaving it."""
+    (x0, x1), y = np.array([-1.0, 1.0]) * (cfg.platform_length + cfg.border_width) + [0.0, length], 0.5 * cfg.size[1]
+    corners = [[x0, -y, height], [x1, -y, height], [x1, y, height], [x0, y, height]]
+    floor = trimesh.Trimesh(corners, [[0, 1, 2], [0, 2, 3]], process=False)
+    floor.visual.vertex_colors = _paint(cfg.colors.floor, 4, sample)
+    return floor
 
 
 def _resample(path: np.ndarray, resolution: float) -> np.ndarray:

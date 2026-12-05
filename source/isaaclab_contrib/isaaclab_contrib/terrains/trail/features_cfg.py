@@ -187,12 +187,11 @@ class TrailStairsCfg(TrailFeatureCfg):
 
 @configclass
 class TrailSlalomCfg(TrailFeatureCfg):
-    """Upright poles alternating around the trail center, labeled as floor.
-
-    :attr:`length` is the pole radius.
-    """
+    """Upright poles alternating around the trail center, labeled as floor."""
 
     function: str = "{DIR}.features:slalom"
+    radius: Value = MISSING
+    """Pole radius [m]."""
     height: Value = MISSING
     """Pole height [m]."""
     offset: Value = MISSING
