@@ -14,9 +14,11 @@ For more information, please check information on `Omniverse Nucleus`_.
 """
 
 import asyncio
+import atexit
 import contextlib
 import functools
 import io
+import itertools
 import json
 import logging
 import ntpath
@@ -295,6 +297,31 @@ _ANNOUNCED_MIRRORS: set[str] = set()
 _ASSET_SOURCES: dict[str, tuple[str, str]] = {}
 """Original source and download directory of each managed copy."""
 
+_PERSISTENT_OUTPUTS: set[str] = set()
+"""Localized paths returned when ``download_dir`` was explicitly specified."""
+
+_TEMP_ROOT: tuple[int, str] | None = None
+"""Creating PID and temporary directory holding this process's rewritten USD layers."""
+
+
+def _cleanup_temp_copy_root() -> None:
+    """Remove this process's temporary rewritten-USD directory, if it created one."""
+    global _TEMP_ROOT
+    if _TEMP_ROOT is not None and _TEMP_ROOT[0] == os.getpid():
+        _, root = _TEMP_ROOT
+        _TEMP_ROOT = None
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def _temp_copy_root() -> str:
+    """Return this process's temporary rewritten-USD directory, creating it on first use."""
+    global _TEMP_ROOT
+    pid = os.getpid()
+    if _TEMP_ROOT is None or _TEMP_ROOT[0] != pid:
+        _TEMP_ROOT = (pid, tempfile.mkdtemp(prefix="isaaclab_usd_"))
+        atexit.register(_cleanup_temp_copy_root)
+    return _TEMP_ROOT[1]
+
 
 def _mirror_path(url: str, download_dir: str) -> str:
     """Local path a remote ``url`` mirrors to under ``download_dir``, or ``""`` if not a URL.
@@ -478,14 +505,17 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
 
     USD layers are localized in the bound resolver context without modifying authored files or
     raw downloads. Each retrieval resolves dependencies afresh while reusing downloaded files.
-    Unresolved references retain their anchors; USD decides which the selected composition requires.
-    MDL modules, UDIM textures, and USDZ contents keep their native loader's dependency handling.
-    Localization does not validate composition or rendering readiness.
+    Rewritten layers are removed when the owning process or Kit simulation exits unless
+    ``download_dir`` is specified to keep them persistent. Unresolved references retain their
+    anchors; USD decides which the selected composition requires. MDL modules, UDIM textures,
+    and USDZ contents keep their native loader's dependency handling. Localization does not
+    validate composition or rendering readiness.
 
     Args:
         path: The path to the file.
-        download_dir: Download directory. Defaults to the system's temporary directory, or the original
-            cache directory when reusing a managed copy.
+        download_dir: Download directory. When ``None``, uses the system's temporary directory (or
+            the original cache directory when reusing a managed copy) and removes any rewritten USD
+            layers at exit. Pass an explicit directory to retain rewritten USD layers across exit.
         force_download: Whether to force download the file from the Nucleus Server. This will overwrite
             the local file if it exists. Defaults to False.
 
@@ -496,7 +526,9 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
         FileNotFoundError: When the requested file cannot be resolved or found.
         RuntimeError: When a download fails or a resolved USD copy cannot be saved.
     """
-    root, cached_dir = _ASSET_SOURCES.get(os.path.abspath(path), (path, ""))
+    abs_path = os.path.abspath(path)
+    root, cached_dir = _ASSET_SOURCES.get(abs_path, (path, ""))
+    persistent = download_dir is not None or abs_path in _PERSISTENT_OUTPUTS
     download_dir = os.path.abspath(download_dir or cached_dir or tempfile.gettempdir())
     if os.path.splitext(root)[1].lower() in _USD_EXTENSIONS:
         from pxr import Ar, Sdf, UsdShade, UsdUtils  # noqa: PLC0415
@@ -510,11 +542,24 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
     root = root.replace(os.sep, "/") if _is_remote_path(root) else os.path.abspath(root)
     if force_download:
         _REMOTE_FINGERPRINTS.pop(root, None)
-    localized = {}
-    copy_dir = os.path.join(download_dir, f"isaaclab_usd_{uuid.uuid4().hex}")
+    localized: dict[str, str] = {}
+    pending: dict[str, tuple[int, str]] = {}
+    next_index = itertools.count(1)
+    retrieval = uuid.uuid4().hex
+
+    def copy_dir() -> str:
+        return (
+            os.path.join(download_dir, f"isaaclab_usd_{retrieval}")
+            if persistent
+            else os.path.join(_temp_copy_root(), retrieval)
+        )
 
     def localize(source: str) -> str:
         if source in localized:
+            return localized[source]
+        if source in pending:
+            idx, basename = pending[source]
+            localized[source] = os.path.join(copy_dir(), str(idx), basename)
             return localized[source]
         remote = _is_remote_path(source)
         # Read detached contents while the download lock protects the raw mirror.
@@ -523,13 +568,14 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
             if suffix in _USD_EXTENSIONS:
                 layer = Sdf.Layer.OpenAsAnonymous(local_path)
 
-        localized[source] = local_path
         if suffix not in _USD_EXTENSIONS:
+            localized[source] = local_path
             return local_path
 
         # Reserve before descending so shared children and cycles have one destination.
-        output = os.path.join(copy_dir, str(len(localized)), os.path.basename(local_path))
-        localized[source] = output
+        idx = next(next_index)
+        basename = os.path.basename(local_path)
+        pending[source] = (idx, basename)
         anchor = Ar.ResolvedPath(local_path)
         changed = False
 
@@ -547,7 +593,7 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
             else:
                 if not _is_remote_path(dependency):
                     dependency = str(resolver.Resolve(identifier)) or identifier
-                if force_download and dependency not in localized:
+                if force_download and dependency not in localized and dependency not in pending:
                     _REMOTE_FINGERPRINTS.pop(dependency, None)
                 exists = check_file_path(dependency)
                 if ref.endswith(".mdl"):
@@ -561,11 +607,15 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
             return resolved
 
         UsdUtils.ModifyAssetPaths(layer, rewrite)
-        if changed:
+        pending.pop(source)
+        if changed or source in localized:
+            output = localized.setdefault(source, os.path.join(copy_dir(), str(idx), basename))
             os.makedirs(os.path.dirname(output))
             if not layer.Export(output):
                 raise RuntimeError(f"Unable to save resolved USD layer: {output}")
             _ASSET_SOURCES[output] = (source, download_dir)
+            if persistent:
+                _PERSISTENT_OUTPUTS.add(os.path.abspath(output))
         else:
             localized[source] = local_path
         return localized[source]
@@ -574,7 +624,10 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
 
     report_activity("Loading assets")
     try:
-        return localize(root)
+        resolved_root = localize(root)
+        if persistent:
+            _PERSISTENT_OUTPUTS.add(os.path.abspath(resolved_root))
+        return resolved_root
     finally:
         report_activity(None)
 
