@@ -80,18 +80,6 @@ def _sanitize_sys_argv_for_kit(argv: list[str]) -> list[str]:
     return [argument for index, argument in enumerate(argv) if index not in indexes_to_remove]
 
 
-class _StoreAndMarkExplicit(argparse.Action):
-    """Store the value and set ``<dest>_explicit``, for options whose default must stay a real value.
-
-    ``--device`` defaults to ``"cuda:0"`` (``"cpu"`` on macOS) because scripts read ``args_cli.device`` before
-    launch, yet the macOS CPU fallback in :func:`~isaaclab.app.launch_simulation` needs to know whether it was passed.
-    """
-
-    def __call__(self, parser, namespace, values, option_string=None):
-        setattr(namespace, self.dest, values)
-        setattr(namespace, f"{self.dest}_explicit", True)
-
-
 class KitLauncher(SimulationLauncher):
     """A utility class to launch Isaac Sim application based on command-line arguments and environment variables.
 
@@ -267,21 +255,11 @@ class KitLauncher(SimulationLauncher):
           - ``1``: `WebRTC`_ over public network
           - ``2``: `WebRTC`_ over local/private network
 
-        * ``device`` (str): The device to run the simulation on.
-          Valid options are:
-
-          - ``cpu``: Use CPU.
-          - ``cuda``: Use GPU with device ID ``0``.
-          - ``cuda:N``: Use GPU, where N is the device ID. For example, "cuda:0".
-
         * ``experience`` (str): The experience file to load when launching the SimulationApp. If a relative path
           is provided, it is resolved relative to the ``apps`` folder in Isaac Sim and Isaac Lab (in that order).
 
           If provided as an empty string, the experience file is selected from the resolved visualizer
           settings. Rendering support is available by default, including in headless execution.
-
-        * ``deterministic`` (bool): Publishes ``/isaaclab/render/deterministic`` for reproducible rendering.
-          Does not change how the default experience file is chosen.
 
         * ``kit_args`` (str): Optional command line arguments to be passed to Omniverse Kit directly.
           Arguments should be combined into a single string separated by space.
@@ -291,21 +269,7 @@ class KitLauncher(SimulationLauncher):
           Isaac Lab experiences use one renderer GPU by default. Applications that need single-process
           multi-GPU rendering can override the ``renderer.multiGpu`` settings through this argument.
 
-        * ``visualizer`` (str): Visualizer backends to run. Omit it to run none. A visualizer configured in
-          :attr:`~isaaclab.sim.SimulationCfg.visualizer_cfgs` supplies the settings of its type when selected.
-          Valid options are:
-
-          - ``rerun``: Use Rerun visualizer.
-          - ``newton``: Use Newton visualizer (``newton_gl`` is an alias). It renders with OpenGL or RTX.
-          - ``viser``: Use Viser visualizer.
-          - ``kit``: Use Omniverse Kit visualizer.
-          - Multiple visualizers can be specified as a comma-delimited list:
-            ``--viz rerun,newton,viser``.
-
-
-        * ``max_visible_envs`` (int | None): Optional global override for partial visualization by capping
-          how many environments are shown in the visualizers.
-          More partial visualization configuration fields are available in the ``VisualizerCfg`` class.
+        The device, logging and visualizer options are added by :func:`isaaclab.app.add_launcher_args`.
 
         .. _`WebRTC`: https://docs.isaacsim.omniverse.nvidia.com/latest/installation/manual_livestream_clients.html#isaac-sim-short-webrtc-streaming-client
 
@@ -318,7 +282,7 @@ class KitLauncher(SimulationLauncher):
 
         # Add custom arguments to the parser
         arg_group = parser.add_argument_group(
-            "launcher arguments",
+            "Kit launcher arguments",
             description="Arguments for the KitLauncher. For more details, please check the documentation.",
         )
         arg_group.add_argument(
@@ -327,35 +291,6 @@ class KitLauncher(SimulationLauncher):
             default=-1,
             choices={0, 1, 2},
             help="Force enable livestreaming. Mapping corresponds to that for the `LIVESTREAM` environment variable.",
-        )
-        arg_group.add_argument(
-            "--device",
-            type=str,
-            action=_StoreAndMarkExplicit,
-            # macOS has no CUDA; checked without importing torch, which must load after Kit
-            default="cpu" if sys.platform == "darwin" else "cuda:0",
-            help=(
-                'The device to run the simulation on. Can be "cpu", "cuda", "cuda:N", where N is the device ID.'
-                ' Defaults to "cuda:0", or "cpu" on macOS.'
-            ),
-        )
-        arg_group.add_argument(
-            "--visualizer",
-            "--viz",
-            type=lambda value: value.split(","),
-            action=_StoreAndMarkExplicit,
-            default=None,
-            help="Alias for visualizer=NAME (comma-separated names enable multiple viewers).",
-        )
-        arg_group.add_argument(
-            "--verbose",  # Note: This is read by SimulationApp through sys.argv
-            action="store_true",
-            help="Enable verbose-level log output from the SimulationApp.",
-        )
-        arg_group.add_argument(
-            "--info",  # Note: This is read by SimulationApp through sys.argv
-            action="store_true",
-            help="Enable info-level log output from the SimulationApp.",
         )
         arg_group.add_argument(
             "--experience",
@@ -367,12 +302,6 @@ class KitLauncher(SimulationLauncher):
                 " path is provided,"
                 " it is resolved relative to the `apps` folder in Isaac Sim and Isaac Lab (in that order)."
             ),
-        )
-        arg_group.add_argument(
-            "--deterministic",
-            action="store_true",
-            default=False,
-            help="Request reproducible rendering (see KitLauncher docs).",
         )
         arg_group.add_argument(
             "--kit_args",
@@ -407,12 +336,6 @@ class KitLauncher(SimulationLauncher):
                 "Set time that animation recording stops playing. If the process is shutdown before the stop time is"
                 " exceeded, then the animation is not recorded."
             ),
-        )
-        arg_group.add_argument(
-            "--max_visible_envs",
-            type=int,
-            default=argparse.SUPPRESS,
-            help=("When set, caps the nums of envs shown in the launched visualizers."),
         )
 
     """

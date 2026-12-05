@@ -44,6 +44,7 @@ from ..visualizers.visualizer_cfg import (
     VISUALIZER_ALIASES,
     migrate_visualizer_cfgs,
 )
+from .launcher_args import add_launcher_args as _add_launcher_args
 from .logging_utils import apply_python_logging_level, ensure_console_handlers, resolve_python_logging_level
 from .settings_manager import get_settings_manager
 
@@ -82,8 +83,9 @@ class SimulationLauncher:
 def add_launcher_args(parser: argparse.ArgumentParser) -> None:
     """Add simulation-launcher CLI arguments (``--device``, ``--viz``, etc.) to *parser*.
 
-    The arguments are defined by the Kit launcher, which consumes most of them.
+    The Kit launcher adds its own options, such as ``--livestream`` and ``--kit_args``.
     """
+    _add_launcher_args(parser)
     string_to_callable(_KIT_LAUNCHER).add_launcher_args(parser)
 
 
