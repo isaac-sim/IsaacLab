@@ -8,6 +8,7 @@ import enum
 import os
 import tempfile
 from dataclasses import dataclass
+from typing import Any
 
 import cv2
 import numpy as np
@@ -63,7 +64,7 @@ _GRID_ROUND_OFF = wp.constant(8 * float(np.finfo(float).eps))
 
 @wp.kernel
 def _occupancy_area_kernel(
-    prefix: wp.array2d(dtype=wp.int32), matrix: wp.mat33d, round_off: wp.vec2d, output: wp.array2d(dtype=wp.bool)
+    source: wp.array2d(dtype=Any), matrix: wp.mat33d, round_off: wp.vec2d, output: wp.array2d(dtype=wp.bool)
 ):
     row, col = wp.tid()
     x, y = wp.float64(col) + wp.float64(0.5), wp.float64(row) + wp.float64(0.5)
@@ -77,11 +78,16 @@ def _occupancy_area_kernel(
     error_y = round_off[1] + wp.float64(_GRID_ROUND_OFF) * (
         wp.abs(matrix[1, 0] * x) + wp.abs(matrix[1, 1] * y) + wp.abs(matrix[1, 2]) + half_y
     )
-    x0 = wp.clamp(int(wp.floor(center_x - half_x + error_x)), 0, prefix.shape[1] - 1)
-    x1 = wp.clamp(int(wp.ceil(center_x + half_x - error_x)), 0, prefix.shape[1] - 1)
-    y0 = wp.clamp(int(wp.floor(center_y - half_y + error_y)), 0, prefix.shape[0] - 1)
-    y1 = wp.clamp(int(wp.ceil(center_y + half_y - error_y)), 0, prefix.shape[0] - 1)
-    output[row, col] = prefix[y1, x1] - prefix[y0, x1] - prefix[y1, x0] + prefix[y0, x0] > 0
+    x0 = wp.clamp(int(wp.floor(center_x - half_x + error_x)), 0, source.shape[1])
+    x1 = wp.clamp(int(wp.ceil(center_x + half_x - error_x)), 0, source.shape[1])
+    y0 = wp.clamp(int(wp.floor(center_y - half_y + error_y)), 0, source.shape[0])
+    y1 = wp.clamp(int(wp.ceil(center_y + half_y - error_y)), 0, source.shape[0])
+    output[row, col] = False
+    for source_y in range(y0, y1):
+        for source_x in range(x0, x1):
+            if source[source_y, source_x] != wp.static(OccupancyMapDataValue.FREESPACE.value):
+                output[row, col] = True
+                return
 
 
 class OccupancyMap:
@@ -521,12 +527,11 @@ def _occupied_cell_areas(src: OccupancyMap, dst: OccupancyMap, transform: np.nda
     inverse[:2, 2] = src.world_to_pixel_numpy(source_origin)[0]
     world_scale = np.abs(src.top_left_pixel_world_coords()) + np.abs(source_origin[0])
     round_off = _GRID_ROUND_OFF * world_scale / src.resolution
-    prefix = cv2.integral((~src.freespace_mask()).astype(np.uint8))
     occupied = np.empty_like(dst.data, dtype=bool)
     wp.launch(
         _occupancy_area_kernel,
         dim=occupied.shape,
-        inputs=[wp.array(prefix, dtype=wp.int32, device="cpu", copy=False), wp.mat33d(inverse), wp.vec2d(round_off)],
+        inputs=[wp.array(src.data, device="cpu", copy=False), wp.mat33d(inverse), wp.vec2d(round_off)],
         outputs=[wp.array(occupied, dtype=wp.bool, device="cpu", copy=False)],
         device="cpu",
     )
@@ -539,25 +544,27 @@ def merge_occupancy_maps(
     """Combine blocked cell areas on a world-aligned grid at the finest input resolution.
 
     Every destination cell overlapping a non-free source cell is blocked. Intersection combines
-    these conservative masks; it can overestimate overlap within a cell. At a fixed resolution,
-    the world-aligned grid keeps repeated unions from moving or enlarging existing obstacles.
+    these conservative masks on their shared bounds (empty when disjoint); it can overestimate
+    overlap within a cell. At a fixed resolution, the world-aligned grid keeps repeated unions
+    from moving or enlarging existing obstacles.
     """
-    lower = np.min([o.bottom_left_pixel_world_coords() for o in src_omaps], axis=0)
-    upper = np.max([o.top_right_pixel_world_coords() for o in src_omaps], axis=0)
+    if method == OccupancyMapMergeMethod.UNION:
+        lower_bound, upper_bound, combine = np.min, np.max, np.logical_or
+    elif method == OccupancyMapMergeMethod.INTERSECTION:
+        lower_bound, upper_bound, combine = np.max, np.min, np.logical_and
+    else:
+        raise ValueError(f"Unsupported merge method: {method}")
+    lower = lower_bound([o.bottom_left_pixel_world_coords() for o in src_omaps], axis=0)
+    upper = upper_bound([o.top_right_pixel_world_coords() for o in src_omaps], axis=0)
     resolution = min(o.resolution for o in src_omaps)
+    if np.any(upper <= lower):
+        return OccupancyMap.make_empty(lower, lower, resolution)
     bounds = np.array([lower, upper]) / resolution
     round_off = _GRID_ROUND_OFF * np.maximum(1, np.abs(bounds).max(axis=0))
     lower = np.floor(bounds[0] + round_off) * resolution
     upper = np.ceil(bounds[1] - round_off) * resolution
     dst = OccupancyMap.make_empty(lower, upper, resolution)
-    if method == OccupancyMapMergeMethod.UNION:
-        occupied = np.zeros_like(dst.data, dtype=bool)
-        combine = np.logical_or
-    elif method == OccupancyMapMergeMethod.INTERSECTION:
-        occupied = np.ones_like(dst.data, dtype=bool)
-        combine = np.logical_and
-    else:
-        raise ValueError(f"Unsupported merge method: {method}")
+    occupied = np.full_like(dst.data, method == OccupancyMapMergeMethod.INTERSECTION, dtype=bool)
 
     for src in src_omaps:
         combine(occupied, _occupied_cell_areas(src, dst, np.eye(3)), out=occupied)

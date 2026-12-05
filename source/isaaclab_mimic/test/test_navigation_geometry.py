@@ -66,7 +66,7 @@ def test_occupancy_map_merge_keeps_cells() -> None:
     right[2:, 3:] = occupied
     for method, expected in (
         (OccupancyMapMergeMethod.UNION, left | right),
-        (OccupancyMapMergeMethod.INTERSECTION, left & right),
+        (OccupancyMapMergeMethod.INTERSECTION, (left & right)[2:6, 3:9]),
     ):
         np.testing.assert_array_equal(merge_occupancy_maps([first, second], method).occupied_mask(), expected)
     # A finer destination repeats coarse occupancy cells without interpolating extra obstacles.
@@ -97,7 +97,12 @@ def test_occupancy_map_merge_keeps_cells() -> None:
     for value in (OccupancyMapDataValue.OCCUPIED, OccupancyMapDataValue.UNKNOWN):
         first = OccupancyMap(np.full((1, 1), value), 1.0, (0.0, 0.0, 0.0))
         merged = merge_occupancy_maps([first, obstacle], OccupancyMapMergeMethod.INTERSECTION)
-        np.testing.assert_array_equal(merged.occupied_mask(), [[True, False]])
+        np.testing.assert_array_equal(merged.occupied_mask(), [[True]])
+    # Touching or disjoint map bounds have no shared area, even inside the same grid cell.
+    first.origin = (0.03, 0.0, 0.0)
+    for x in (1.03, 1.04):
+        obstacle = OccupancyMap(np.full((1, 1), OccupancyMapDataValue.OCCUPIED), 0.1, (x, 0.0, 0.0))
+        assert merge_occupancy_maps([first, obstacle], OccupancyMapMergeMethod.INTERSECTION).data.size == 0
 
 
 @pytest.mark.parametrize(
