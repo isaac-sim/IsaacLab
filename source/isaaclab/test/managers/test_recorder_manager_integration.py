@@ -7,10 +7,6 @@
 
 from __future__ import annotations
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 from pathlib import Path
 
 import h5py
@@ -24,7 +20,10 @@ from isaaclab.test.env_cfgs import make_empty_manager_based_env_cfg
 from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import configclass
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 class DummyStepRecorderTerm(RecorderTerm):
@@ -70,6 +69,7 @@ def test_manager_based_env_close_exports_buffered_recorder_data(device: str, tmp
     """Environment stepping and close should record and export buffered episodes."""
     sim_utils.create_new_stage()
     env_cfg = make_empty_manager_based_env_cfg(device=device, num_envs=2)
+    env_cfg.sim.physics = OvPhysxCfg()
     env_cfg.recorders = DummyRecorderManagerCfg(
         export_in_close=True,
         dataset_export_dir_path=str(tmp_path),

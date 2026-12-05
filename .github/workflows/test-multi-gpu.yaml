@@ -3,25 +3,12 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-# Multi-GPU distributed training validation
-#
-# This workflow validates that multi-GPU training works correctly across:
-# - Physics backend: Newton
-# - Rendering backends: none (physics-only), Newton Warp
-#
-# Runs on a dedicated multi-GPU runner (separate from standard CI) to minimize costs.
-# Only triggered on PRs that touch distributed training code paths.
+# Multi-GPU distributed training validation (manual workflow; PR coverage lives
+# in test-multi-gpu-pytest.yaml's kit-less multi-GPU training smoke job).
 
 name: Multi-GPU Training Tests
 
 on:
-  pull_request:
-    paths:
-      - "source/isaaclab_isaacsim/isaaclab_isaacsim/app/kit_launcher.py"
-      - "source/isaaclab/isaaclab/app/sim_launcher.py"
-      - "scripts/reinforcement_learning/train.py"
-      - "source/isaaclab_rl/isaaclab_rl/entrypoints/**"
-      - ".github/workflows/test-multi-gpu.yaml"
   workflow_dispatch:
 
 concurrency:
@@ -33,7 +20,7 @@ jobs:
     name: Multi-GPU (${{ matrix.physics }}, ${{ matrix.renderer }})
     # Use dedicated multi-GPU runner to avoid blocking standard CI resources
     # Configure this label on a runner with 2+ GPUs (e.g., g5.12xlarge with 4x A10G)
-    runs-on: [self-hosted, linux, x64, gpu, multi-gpu]
+    runs-on: [self-hosted, linux, x64, multi-gpu]
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -54,7 +41,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
@@ -63,7 +50,7 @@ jobs:
 
       - name: Install Isaac Lab
         run: |
-          uv sync --locked --extra test --extra skrl
+          uv sync --locked --extra importers --extra test --extra rsl-rl --extra skrl
 
       - name: Verify multi-GPU availability
         run: |
