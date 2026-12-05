@@ -3,6 +3,145 @@ Changelog
 
 .. towncrier release notes start
 
+50.0.0 (2026-12-05)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :attr:`~isaaclab.sim.spawners.from_files.from_files_cfg.FileCfg.make_uninstanceable` to
+  :class:`~isaaclab.sim.spawners.from_files.from_files_cfg.UrdfFileCfg` and
+  :class:`~isaaclab.sim.spawners.from_files.from_files_cfg.MjcfFileCfg` by moving it from
+  :class:`~isaaclab.sim.spawners.from_files.from_files_cfg.UsdFileCfg` to the shared base, so spawn-time overrides
+  such as ``collision_props`` reach the colliders the importers author inside USD instances.
+* Added :class:`~isaaclab.visualizers.TrackingCameraCfg`, a perspective camera that frames an environment or follows
+  an asset with optional smoothed heading. Added the ``viz:<type>:tracking`` video source, which records the first
+  tracking camera whichever view the window shows. A visualizer opts in by overriding
+  :attr:`~isaaclab.visualizers.BaseVisualizer.has_tracking_view` and
+  :meth:`~isaaclab.visualizers.BaseVisualizer.render_tracking_rgb_array`, which Newton GL does.
+
+Changed
+^^^^^^^
+
+* Changed :meth:`~isaaclab.utils.buffers.CircularBuffer.__getitem__` to index from the clamped key alone, since
+  the first append after a reset already fills every slot. Lookups run about a third faster on CUDA.
+* Changed :class:`~isaaclab.utils.tensor_processors.DigitalFilter` to keep its input and output history in ring
+  buffers evaluated by a single matmul, instead of rolling both histories every step. Recursive filters run about
+  1.8 times as fast on CUDA.
+* **Breaking:** Register camera captures with ``create_render_data(spec, data_path=path)``.
+  The caller supplies the absolute path, uses it for subsequent operations, and receives no return value.
+* Changed the default camera renderer to :class:`~isaaclab_newton.renderers.NewtonWarpRendererCfg`. A
+  :class:`~isaaclab.sensors.CameraCfg` without ``renderer_cfg`` used the Isaac RTX renderer.
+* Changed :func:`~isaaclab.app.launch_simulation` so cameras no longer start Kit.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the ``x_n``, ``y_n``, ``A`` and ``B`` attributes of
+  :class:`~isaaclab.utils.tensor_processors.DigitalFilter`. The history now lives in ring buffers whose layout
+  depends on the step count. Read the coefficients from :attr:`~isaaclab.utils.tensor_processors.DigitalFilterCfg.A`
+  and :attr:`~isaaclab.utils.tensor_processors.DigitalFilterCfg.B` instead.
+* Removed ``isaaclab.utils.renderers.isaac_rtx_per_env_scene_partition_enabled`` and the
+  ``ISAAC_LAB_ENABLE_ISAAC_RTX_PER_ENV_SCENE_PARTITION`` environment variable with the Isaac RTX camera renderer.
+* Removed the ``isaacsim_rtx`` rendering backend from the benchmark result schema.
+
+Fixed
+^^^^^
+
+* Fixed joint position and velocity actions keeping a stale default offset after reset events changed
+  the asset's default joint state. The offset of the reset environments now reloads on reset.
+* Fixed :class:`~isaaclab.envs.mdp.modify_env_param` and :class:`~isaaclab.envs.mdp.modify_term_cfg` raising an
+  error for an address that ends at an indexed element, such as ``"commands.base_velocity.ranges.lin_vel_x[1]"``.
+  Setting an element of a tuple now replaces the tuple on its owner.
+* Simplified curriculum address ownership: parse paths once and resolve current values directly, without
+  cached accessor closures or destructor cleanup. Manager shorthand is translated before initialization.
+* Fixed PhysX :class:`~isaaclab_isaacsim.assets.RigidObjectCollection` raising ``AttributeError`` on prim-deletion
+  events, including the stage-wide event sent when the simulation closes, so its callbacks were never cleared.
+  Collections now share :class:`~isaaclab.assets.AssetBase`'s deletion handling and match the deleted path against
+  every member object's prim path.
+* Fixed USD replication ordering for nested environment templates while preserving unrelated sibling order.
+* Fixed the ``"variable"`` and ``"variable_kp"`` impedance modes of
+  :class:`~isaaclab.controllers.joint_impedance.JointImpedanceController` and
+  :class:`~isaaclab.controllers.operational_space.OperationalSpaceController` clamping the commanded impedance
+  parameters in place. This wrote the clamped values back into the caller's command tensor, and
+  ``set_command`` raised for commands that are broadcast or carry a gradient. The command is now only read, without retaining its autograd graph in controller state.
+* Fixed the ``"variable_kp"`` impedance mode of
+  :class:`~isaaclab.controllers.joint_impedance.JointImpedanceController` ignoring
+  :attr:`~isaaclab.controllers.joint_impedance_cfg.JointImpedanceControllerCfg.damping_ratio` and always using
+  critical damping. A ``damping_ratio`` other than 1.0 now changes the velocity gains in this mode.
+* Fixed :class:`~isaaclab.controllers.operational_space.OperationalSpaceController` synchronizing with the GPU on
+  every :meth:`~isaaclab.controllers.operational_space.OperationalSpaceController.set_command` call in the
+  ``"variable_kp"`` impedance mode.
+* Fixed PhysX asset views mapping view index ``i`` to a different environment when a multi-asset spawner
+  placed prototypes outside ``env_0``. :class:`~isaaclab.cloner.UsdReplicateContext` now orders the
+  environment prims by index, so resets no longer move tables and objects of ``Isaac-Lift-Franka`` into
+  other environments.
+* Fixed precision loss when converting mixed Python sequences to an explicit integer dtype.
+  Sequence and scalar conversion now follows PyTorch construction rules directly, including
+  rejecting overflowing integers and unsupported scalar element types instead of converting through NumPy.
+* Fixed repeated references to a frozen dataclass or container retaining unwrapped callable strings
+  during configuration construction. References now reuse the transformed value within the same declaring module context.
+* Fixed :func:`~isaaclab.sim.utils.find_global_fixed_joint_prim` missing an MJCF fixed-base joint whose world
+  endpoint targets the asset's non-rigid Xform, so ``fix_root_link=True`` no longer adds a second world joint.
+* Fixed ``fix_root_link=True`` raising ``RuntimeError`` in :func:`~isaaclab.sim.schemas.modify_articulation_root_properties`
+  when the root link's ``NewtonArticulationRootAPI`` properties come from a referenced layer. The former root's
+  properties are removed, and blocked when a referenced layer still provides them.
+* Fixed :func:`~isaaclab.sim.utils.resolve_matching_prims_from_source` traversing the whole stage without a clone
+  plan. A concrete path is looked up directly, and an expression walks only its source instance.
+* Relaxed :meth:`~isaaclab.sim.SimulationContext.set_camera_view` type hints to accept any float sequence.
+* Fixed startup activity labels staying active when a :class:`~isaaclab.utils.timer.Timer` fails to start or stop.
+* Fixed :func:`~isaaclab.utils.logger.configure_logging` truncating the log file when reconfigured within the
+  same second.
+* Unified legacy and backend articulation-root relocation so local and referenced properties moved completely
+  without leaving values, connections or relationship targets on the former root.
+* Fixed :class:`~isaaclab.utils.buffers.CircularBuffer` silently broadcasting appended frames whose shape differs
+  from the first append, and reads with keys that are not one integer index per batch.
+* Fixed :meth:`~isaaclab.utils.buffers.DelayBuffer.set_time_lag` broadcasting a lag tensor that does not have one
+  entry per selected batch.
+* Fixed :func:`~isaaclab.utils.array.index_fill_` broadcasting Boolean masks that do not match the selected
+  dimension and truncating floating-point or complex indices.
+* Fixed :func:`~isaaclab.utils.array.convert_to_torch` losing precision when converting Python sequences to an
+  explicit integer or double-precision dtype.
+* Fixed :func:`~isaaclab.utils.images.normalize_depth` accepting ``max_depth`` or ``tanh_scale`` values that are
+  not positive and finite.
+* Fixed :class:`~isaaclab.utils.noise.NoiseModelWithAdditiveBias` failing on component-valued bias parameters when
+  reset before its first observation.
+* Fixed :class:`~isaaclab.utils.tensor_processors.DigitalFilter` with an empty feedback coefficient list ``A``
+  (FIR filters), and rejected an empty input coefficient list ``B``.
+* Fixed :func:`~isaaclab.utils.tensor_processors.clip` failing when both bounds are None.
+* Fixed :func:`~isaaclab.utils.dict.update_class_from_dict` failing on frozen dataclass members, which are now
+  rebuilt, and dropping values given as one-shot iterators.
+* Fixed :func:`~isaaclab.utils.dict.class_to_dict` and :func:`~isaaclab.utils.dict.update_class_from_dict` failing on
+  non-string dictionary keys.
+* Fixed :func:`~isaaclab.utils.dict.convert_dict_to_backend` ignoring an iterator ``array_types`` in nested dictionaries.
+* Fixed :func:`~isaaclab.utils.dict.update_dict` failing when a nested mapping replaces a non-mapping or read-only value.
+* Fixed :func:`~isaaclab.utils.string.callable_to_string` truncating lambdas at the first comma or line end, and
+  serializing callables nested under classes, such as ``collections:Counter.update`` or an inherited classmethod,
+  to a reference that does not resolve.
+* Fixed :func:`~isaaclab.utils.string.string_to_callable` and config strings not resolving dotted references
+  such as ``module:Outer.Inner``.
+* Fixed :func:`~isaaclab.utils.string.string_to_slice` rejecting ``repr`` output such as ``slice(None, -3, None)``
+  and accepting trailing text.
+* Fixed :func:`~isaaclab.utils.string.find_root_prim_path_from_regex` missing regex metacharacters such as
+  ``.``, ``+`` and ``\d``.
+* Fixed config construction failing on frozen dataclass members that hold callable strings. They are now rebuilt
+  with the wrapped value instead of assigned in place.
+* Fixed failed HDF5 opens retaining files and preventing handler reuse.
+* Fixed failed episode writes leaving partial data and blocking retries. Successful writes, including custom
+  IDs, advance the episode count; automatic IDs start there and skip occupied names consistently across reopen.
+* Quaternion conversion now preserves dataset attributes and compression settings while materializing all datasets
+  in the output, including external and virtual data. Source files remain unchanged and are not needed to read the output.
+  Scale-offset filtering and file-local dimension-scale links are omitted to avoid further value quantization and dangling
+  references; axis labels are retained.
+* Fixed :class:`~isaaclab.utils.datasets.EpisodeData` sample getters raising IndexError for negative indices
+  past the first sample instead of returning None.
+* Fixed ``scripts/tools/merge_hdf5_datasets.py`` and ``scripts/tools/mp4_to_hdf5.py`` dropping the dataset
+  ``format_version``, which made current XYZW datasets load as legacy ones. Merging datasets with different
+  versions now raises; inputs without version metadata require an explicit ordering declaration rather than
+  assuming they are legacy. Both tools recompute sample totals from stored actions, including episodes
+  without sample-count attributes. Merging empty inputs produces a valid dataset that can be appended to.
+
+
 49.0.0 (2026-12-04)
 ~~~~~~~~~~~~~~~~~~~
 
