@@ -10,21 +10,27 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "isaaclab_neural"
 version = "0.1.0"
-description = "Extension that runs IsaacLab tasks on neural robot dynamics models."
+description = "Extension that runs IsaacLab tasks on neural robot dynamics models and on learned world models."
 license = {text = "BSD-3-Clause"}
 authors = [{name = "Isaac Lab Project Developers"}]
 maintainers = [{name = "Isaac Lab Project Developers"}]
-keywords = ["robotics", "simulation", "newton", "neural robot dynamics"]
+keywords = ["robotics", "simulation", "newton", "neural robot dynamics", "world-model", "neural-simulator"]
 requires-python = ">=3.12"
 # Keep only workspace-internal dependencies here; newton-neural is an optional extra on the root project.
 dependencies = [
     "isaaclab",
     "isaaclab_newton",
+    "isaaclab_world_model",
 ]
+
+[project.optional-dependencies]
+remote = ["isaaclab_world_model_transport"]
 
 [tool.uv.sources]
 isaaclab = { path = "../isaaclab", editable = true }
 isaaclab_newton = { path = "../isaaclab_newton", editable = true }
+isaaclab_world_model = { path = "../isaaclab_world_model", editable = true }
+isaaclab_world_model_transport = { path = "../isaaclab_world_model_transport", editable = true }
 
 [project.urls]
 Homepage = "https://github.com/isaac-sim/IsaacLab"
