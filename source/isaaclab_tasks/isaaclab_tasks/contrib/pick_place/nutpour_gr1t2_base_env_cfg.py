@@ -7,7 +7,7 @@ import tempfile
 from dataclasses import MISSING
 
 from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_isaacsim.sim.schemas import PhysxCollisionCfg
+from isaaclab_ov.sim.schemas import PhysxCollisionCfg
 
 import isaaclab.envs.mdp as base_mdp
 import isaaclab.sim as sim_utils
