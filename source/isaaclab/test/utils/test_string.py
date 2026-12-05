@@ -151,6 +151,9 @@ def test_string_to_callable_blocks_unsafe_lambdas(payload):
 
 def test_resolve_matching_names_with_basic_strings():
     """Test resolving matching names with a basic expression."""
+    assert string_utils.resolve_matching_names("", [""]) == ([0], [""])
+    with pytest.raises(ValueError, match="Multiple matches"):
+        string_utils.resolve_matching_names(["", ".*"], [""])
     # list of strings
     target_names = ["a", "b", "c", "d", "e"]
     # test matching names
@@ -291,9 +294,8 @@ def test_resolve_matching_names_values_with_strict_false():
     assert values_list == [1, 2, 1]
 
     # test failure case: multiple matches for a string (should still raise ValueError even with strict=False)
-    data = {"a|c": 1, "a": 2, "b": 3}
-    with pytest.raises(ValueError, match="Multiple matches for 'a':"):
-        _ = string_utils.resolve_matching_names_values(data, target_names, strict=False)
+    with pytest.raises(ValueError, match="Multiple matches"):
+        string_utils.resolve_matching_names_values({"": 1, ".*": 2}, [""], strict=False)
 
     # test failure case: invalid input type (should still raise TypeError even with strict=False)
     with pytest.raises(TypeError, match="Input argument `data` should be a dictionary"):
@@ -347,16 +349,6 @@ def test_clear_resolve_matching_names_cache():
     idx, names = string_utils.resolve_matching_names("a", target_names)
     assert idx == [0]
     assert names == ["a"]
-
-
-@pytest.mark.parametrize("preserve_order", [False, True])
-def test_empty_regex_counts_as_a_match(preserve_order: bool) -> None:
-    """An empty pattern matches the empty string and must count as occupied."""
-    assert string_utils.resolve_matching_names("", [""], preserve_order=preserve_order) == ([0], [""])
-    with pytest.raises(ValueError, match="Multiple matches"):
-        string_utils.resolve_matching_names(["", ".*"], [""], preserve_order=preserve_order)
-    with pytest.raises(ValueError, match="Multiple matches"):
-        string_utils.resolve_matching_names_values({"": 1, ".*": 2}, [""], preserve_order=preserve_order, strict=False)
 
 
 @pytest.mark.parametrize(

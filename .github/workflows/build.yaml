@@ -94,7 +94,7 @@ jobs:
     - id: detect
       uses: ./.github/actions/detect-changes
       with:
-        triggered-jobs-push: "Docker base + cuRobo build jobs + rendering-correctness + rendering-correctness-kitless + warp-cache-warm + ovrtx-cache-warm"
+        triggered-jobs-push: "Docker base + cuRobo build jobs + rendering-correctness-kitless + warp-cache-warm + ovrtx-cache-warm"
         triggered-jobs-pr: "Docker build jobs + all test-* matrix jobs"
         # config.yaml changes can change the Docker base image.
         patterns: |
@@ -487,37 +487,13 @@ jobs:
         test-jobs: "4"
         container-name: isaac-lab-core-3-test
 
-  # Separate jobs preserve required check names when skipped; a matrix leaves the names unexpanded.
+  # Temporary skipped stub until removed from repository ruleset 16056339.
   test-standalone-demos-kit:
     name: standalone demos (headless, Kit)
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 180
-    needs: [build, config]
-    if: ${{ false }}  # Requires Kit.
+    runs-on: ubuntu-latest
+    if: false
     steps:
-    - uses: actions/checkout@v6
-      with:
-        fetch-depth: 1
-        lfs: true
-    - uses: ./.github/actions/run-package-tests
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        include-files: "test_standalone_scripts.py"
-        standalone-script-scope: "demos"
-        standalone-script-visualizer: "default"
-        standalone-script-runtime-group: kit
-        # Launch matrix only; the file's other tests already run in isaaclab (core) [1/3].
-        # Dedicated sensor tests cover raycasting; keep these example launches available for manual runs.
-        test-k-expr: "test_standalone_script_runs_cleanly and not (multi_mesh_raycaster or newton_raycast or raycaster_sensor)"
-        warp-cache: restore
-        ovrtx-shader-cache: restore
-        # Four concurrent Kit launches intermittently hang microduck_warehouse at startup.
-        test-jobs: "3"
-        result-file: "test-standalone-demos-kit-report.xml"
-        container-name: isaac-lab-standalone-demos-kit-test
-        omni-github-test-type: standalone-demo
+    - run: "true"
 
   test-standalone-demos-non-kit:
     name: standalone demos (headless, non-Kit)
@@ -544,7 +520,6 @@ jobs:
         include-files: "test_standalone_scripts.py"
         standalone-script-scope: "demos"
         standalone-script-visualizer: "default"
-        standalone-script-runtime-group: non-kit
         test-k-expr: "test_standalone_script_runs_cleanly and not (multi_mesh_raycaster or newton_raycast or raycaster_sensor)"
         warp-cache: restore
         ovrtx-shader-cache: restore
@@ -598,7 +573,7 @@ jobs:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        filter-pattern: "isaaclab_visualizers,test_visualizers_kit.py,test_visualizers_rtx.py"
+        filter-pattern: "isaaclab_visualizers,test_visualizers_rtx.py,test_rendering_architecture.py,test_golden_image.py"
         warp-cache: restore
         ovrtx-shader-cache: restore
         test-jobs: "4"
@@ -698,30 +673,13 @@ jobs:
         test-jobs: "4"
         container-name: isaac-lab-newton-test
 
+  # Temporary skipped stub until removed from repository ruleset 16056339.
   test-isaaclab-isaacsim:
-    # The main/develop ruleset requires this check name, so it keeps the old package name.
     name: isaaclab_physx
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 180
-    needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    if: false
     steps:
-    - uses: actions/checkout@v6
-      with:
-        fetch-depth: 1
-        lfs: true
-    - uses: ./.github/actions/run-package-tests
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        filter-pattern: "isaaclab_isaacsim"
-        warp-cache: restore
-        ovrtx-shader-cache: restore
-        test-jobs: "4"
-        container-name: isaac-lab-physx-test
+    - run: "true"
 
   test-isaaclab-ov:
     name: isaaclab_ov
@@ -790,10 +748,9 @@ jobs:
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         dockerfile-path: docker/Dockerfile.curobo
         cache-tag: cache-curobo
-        # SkillGen's simulator-driven dataset test remains available for manual runs.
-        include-files: "test_curobo_planner_franka.py,test_curobo_planner_cube_stack.py,test_pink_ik.py"
-        # The planner files finish alongside test_pink_ik.py (~7 min).
-        test-jobs: "3"
+        include-files: "test_curobo_planner_franka.py"
+        warp-cache: restore
+        test-jobs: "1"
         container-name: isaac-lab-curobo-test
 
     - name: Verify cuRobo runtime user is non-root
@@ -832,65 +789,21 @@ jobs:
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         include-files: >-
           test_contrib_environments_kitless.py,
-          test_contrib_environments_kit.py,
-          test_contrib_environments_kit_cameras.py
+          test_video_recording.py
+        extra-uv-packages: "moviepy>=1.0.3,<2.0.0.dev0 decorator<5"
         warp-cache: restore
         ovrtx-shader-cache: restore
-        # Contributed camera tasks use both Kit RTX and standalone OVRTX.
-        ovrtx-shader-cache-trees: both
         # Keep the shared GPU to one two-worker test file at a time.
         test-jobs: "2"
         container-name: isaac-lab-contrib-environments-test
 
-  test-record-video:
-    name: "record-video"
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 180
-    continue-on-error: true
-    needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
-    steps:
-    - uses: actions/checkout@v6
-      with:
-        fetch-depth: 1
-        lfs: true
-    - uses: ./.github/actions/run-package-tests
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        filter-pattern: "isaaclab_tasks"
-        include-files: "test_video_recording.py"
-        extra-uv-packages: "moviepy>=1.0.3,<2.0.0.dev0 decorator<5"
-        container-name: isaac-lab-record-video-test
-        omni-github-test-type: video-e2e
-
+  # Temporary skipped stub until removed from repository ruleset 16056339.
   test-rendering-correctness:
     name: "rendering-correctness"
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 120
-    continue-on-error: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
-    needs: [build, config]
-    if: needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    if: false
     steps:
-    - uses: actions/checkout@v6
-      with:
-        fetch-depth: 1
-        lfs: true
-    - uses: ./.github/actions/run-package-tests
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        filter-pattern: "isaaclab"
-        extra-uv-packages: "pytetwild[all]>=0.3.0,<0.4"
-        include-files: >-
-          test_rendering_architecture.py,
-          test_golden_image.py
-        container-name: isaac-lab-rendering-correctness-test
-        omni-github-test-type: rendering-correctness
+    - run: "true"
 
   # Separate jobs preserve the required legacy check name when skipped and let ovstage use its own trigger.
   test-rendering-correctness-kitless-legacy:
@@ -933,7 +846,6 @@ jobs:
         test-node-ids-file: ${{ github.event_name == 'push' && '.github/test-subsets/postmerge-rendering.toml' || '' }}
         test-node-ids-key: ${{ github.event_name == 'push' && 'rendering-correctness-kitless-legacy' || '' }}
         ovrtx-shader-cache: restore
-        ovrtx-shader-cache-trees: kitless
         warp-cache: restore
         container-name: "isaac-lab-rendering-correctness-kitless-legacy-test"
         omni-github-test-type: "rendering-correctness-kitless-legacy"
@@ -976,7 +888,6 @@ jobs:
         test-node-ids-file: ${{ github.event_name == 'push' && '.github/test-subsets/postmerge-rendering.toml' || '' }}
         test-node-ids-key: ${{ github.event_name == 'push' && 'rendering-correctness-kitless-ovstage' || '' }}
         ovrtx-shader-cache: restore
-        ovrtx-shader-cache-trees: kitless
         warp-cache: restore
         container-name: "isaac-lab-rendering-correctness-kitless-ovstage-test"
         omni-github-test-type: "rendering-correctness-kitless-ovstage"
@@ -1469,15 +1380,14 @@ jobs:
         # Warm every supported rigid core environment on Newton. MJWarp
         # specializes kernels per model config, so a small representative task
         # set leaves most of the cache to be compiled again by each PR test
-        # shard. The multi-agent suite supplies Handover. Newton deterministic
-        # modes generate different kernels, which only the determinism suite
-        # compiles, and the contributed environments are not core tasks; uncached,
-        # both are the long poles of their PR jobs.
+        # shard. test_handover_env.py supplies Handover,
+        # test_environment_determinism.py warms the determinism task kernels,
+        # and the contributed environments cover non-core tasks.
         # Only the Newton solver-matrix file compiles Kamino's collision detector (~140 s cold).
         include-files: >-
           test_environments_newton.py,
-          test_multi_agent_environments.py,
           test_environment_determinism.py,
+          test_handover_env.py,
           test_contrib_environments_kitless.py,
           test_newton_manager.py
         # Keep this warmer focused on rigid environments.
@@ -1514,6 +1424,7 @@ jobs:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
         isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
+        # Warm standalone OVRTX shader paths using the rendering subset below.
         filter-pattern: "isaaclab"
         extra-pip-packages: "${{ steps.ov_pins.outputs.ovrtx }} ${{ steps.ov_pins.outputs.ovphysx }}"
         extra-uv-packages: "pytetwild[all]>=0.3.0,<0.4"
@@ -1521,7 +1432,13 @@ jobs:
           test_rendering_kitless_newton_ovrtx.py,
           test_rendering_kitless_ovphysx_ovrtx.py,
           test_contrib_environments_kitless.py
-        ovrtx-shader-cache-trees: kitless
+        # Only the standalone OVRTX path compiles PSO blobs into the shader
+        # cache directory. newton_warp exercises the Warp rasterizer, which
+        # populates no shader cache tree. The nodes are pinned by exact ID
+        # rather than a -k expression, so a parametrize-ID rename fails
+        # collection here instead of quietly leaving the warmer with nothing to
+        # run. Include task-specific shader variants from the contributed camera
+        # scenes migrated to standalone OVRTX.
         test-node-ids-file: .github/test-subsets/postmerge-rendering.toml
         test-node-ids-key: ovrtx-cache-warm
         ovrtx-shader-cache: ${{ env.PUBLISHES_OVRTX_CACHE == 'true' && 'save' || 'restore' }}

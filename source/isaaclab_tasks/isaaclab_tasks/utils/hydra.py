@@ -64,7 +64,6 @@ _LEGACY_PRESET_ALIASES = {
     "newton": "newton_mjwarp",
     "kamino": "newton_kamino",
     "ovrtx_renderer": "ovrtx",
-    "isaacsim_rtx_renderer": "isaacsim_rtx",
     "newton_renderer": "newton_warp",
 }
 
@@ -159,7 +158,6 @@ def _kit_selectors_in_use(env_cfg) -> set[str]:
     A preset named like a Kit selector can change an unrelated field, so the warning follows the resolved backend.
     """
     from isaaclab_isaacsim.physics import PhysxCfg
-    from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
 
     from isaaclab.app.sim_launcher import _walk_runtime_configs
 
@@ -167,8 +165,6 @@ def _kit_selectors_in_use(env_cfg) -> set[str]:
     in_use = set()
     if any(isinstance(node, PhysxCfg) for node in nodes):
         in_use.add("isaacsim_physx")
-    if any(isinstance(node, IsaacRtxRendererCfg) for node in nodes):
-        in_use.add("isaacsim_rtx")
     return in_use
 
 

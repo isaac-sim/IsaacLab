@@ -107,7 +107,8 @@ def _make_ovrtx_camera_render_data(render_scope_name: str = "RenderCamera_0") ->
 
 
 def _register_camera(renderer: OVRTXRenderer, spec: CameraRenderSpec) -> OVRTXCameraRenderData:
-    path = renderer.create_render_data(spec)
+    path = f"/Render/Camera_{renderer.scene.next_camera_id}"
+    renderer.create_render_data(spec, data_path=path)
     return renderer._camera_render_data[path]
 
 
@@ -1543,7 +1544,8 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
                     env_template.format(i) + f"/cam{index}" for i in range(1 if use_ovstage else 2)
                 ),
             )
-            path = renderer.create_render_data(spec)
+            path = f"/Render/Camera_{index}"
+            renderer.create_render_data(spec, data_path=path)
             assert len(renderer._camera_render_data[path].products) == (2 if split else 1)
             data = CameraData.allocate(
                 data_types=cfg.data_types,
@@ -1750,7 +1752,8 @@ def _add_live_camera(
         view_count=num_envs,
         camera_prim_paths=camera_prim_paths,
     )
-    path = renderer.create_render_data(spec)
+    path = f"/Render/Camera_{renderer.scene.next_camera_id}"
+    renderer.create_render_data(spec, data_path=path)
     data = CameraData.allocate(
         data_types=camera_cfg.data_types,
         height=camera_cfg.height,
