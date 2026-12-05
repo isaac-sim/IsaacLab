@@ -86,13 +86,16 @@ def test_random_time_lags(delay_buffer, hold_prob, monkeypatch):
     expected_lags = target_lags.clone()
     first_step = torch.zeros_like(expected_lags)
     previous = torch.zeros_like(expected_lags).unsqueeze(-1)
-    draws = torch.tensor([0.25, 0.75] * (delay_buffer.batch_size // 2), device=delay_buffer.device)
+    resample_all = torch.full((delay_buffer.batch_size,), 0.75, device=delay_buffer.device)
+    hold_even = torch.tensor([0.25, 0.75] * (delay_buffer.batch_size // 2), device=delay_buffer.device)
     monkeypatch.setattr(torch, "rand", lambda *args, **kwargs: draws)
     monkeypatch.setattr(torch, "randint", lambda low, high, size, **kwargs: torch.full(size, sampled_lag, **kwargs))
 
     for step, data in enumerate(_generate_data(delay_buffer.batch_size, 12, delay_buffer.device)):
-        # a jump from lag 1 to 4 would read three samples back; the applied lag climbs 2, 3, 4 instead
-        sampled_lag = (1, 4, 4, 4)[step % 4]
+        # all batches resample 1, then target 4: a jump that would read three samples back climbs 2, 3, 4 instead;
+        # even batches then hold the target 4 against a sampled 2 and keep climbing toward it
+        sampled_lag = (1, 4, 2, 2)[step % 4]
+        draws = (resample_all, resample_all, hold_even, hold_even)[step % 4]
         if step == 7:
             delay_buffer.reset([0])
             target_lags[0] = expected_lags[0] = sampled_lag
