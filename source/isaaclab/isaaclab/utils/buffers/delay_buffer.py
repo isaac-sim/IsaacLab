@@ -200,15 +200,16 @@ class DelayBuffer:
             if self._target_lags is not None:
                 torch.where(indices, lags, self._target_lags, out=self._target_lags)
         else:
-            self._time_lags[indices] = torch.randint(
+            lags = torch.randint(
                 self._min_lag,
                 self.history_length + 1,
                 self._time_lags[indices].shape,
                 dtype=self._time_lags.dtype,
                 device=self.device,
             )
+            self._time_lags[indices] = lags
             if self._target_lags is not None:
-                self._target_lags[indices] = self._time_lags[indices]
+                self._target_lags[indices] = lags
 
     def compute(self, data: torch.Tensor, *, update_history: bool = True) -> torch.Tensor:
         """Return delayed data, optionally recording the input as a new sample.
@@ -252,7 +253,7 @@ class DelayBuffer:
             if self._target_lags is not None:
                 resample = torch.rand(self.batch_size, device=self.device) >= self._hold_prob
                 lags = torch.where(resample, lags, self._target_lags, out=self._target_lags)
-            # in-order delivery: one sample older than the last read is that same sample again, never an older one
+            # in-order delivery: raising the lag by one re-reads the previous frame, never an older one
             torch.minimum(lags, self._time_lags + 1, out=self._time_lags)
 
         self._buffer.index_copy_(0, self._write_index, data.unsqueeze(0))
