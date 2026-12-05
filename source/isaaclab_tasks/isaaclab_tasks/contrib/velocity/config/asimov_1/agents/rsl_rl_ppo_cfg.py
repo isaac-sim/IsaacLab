@@ -17,6 +17,12 @@ class Asimov1RoughPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     max_iterations = 10000
     save_interval = 500
     experiment_name = "asimov1_rough"
+    # The policy observes its own last action. Unbounded, a large enough action puts the actor in its
+    # linear range, where the fed-back action grows by about 7% per step; the quadratic action-rate
+    # penalty then explodes the returns and the value loss diverges to NaN. With the 0.25 action scale,
+    # 20 is a 5 rad joint target: beyond the joint offsets the policy reaches (about 3.1 rad) plus the
+    # largest torque-saturating error (effort limit / stiffness, about 0.6 rad).
+    clip_actions = 20.0
     obs_groups = {"actor": ["policy"], "critic": ["critic"]}
     actor = RslRlMLPModelCfg(
         hidden_dims=[512, 256, 128],
