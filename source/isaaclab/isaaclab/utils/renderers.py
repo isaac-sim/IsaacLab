@@ -25,7 +25,7 @@ def find_camera_capture_path(captures: Mapping[str, object], handle: object) -> 
         )
         return None
     warnings.warn(
-        "Passing a render-data object is deprecated. Pass the path returned by create_render_data().",
+        "Passing a render-data object is deprecated. Pass the path passed to create_render_data().",
         FutureWarning,
         stacklevel=3,
     )
