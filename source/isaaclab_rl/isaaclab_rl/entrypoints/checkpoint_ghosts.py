@@ -28,14 +28,12 @@ from isaaclab.envs import DirectRLEnvCfg, ManagerBasedRLEnvCfg
 from isaaclab.envs.utils.checkpoint_ghost_sync import CheckpointGhostSync
 from isaaclab.envs.utils.spaces import spec_to_gym_space
 from isaaclab.utils.seed import configure_seed
+from isaaclab.visualizers.checkpoint_ghost import CheckpointGhostCheckpoint
+from isaaclab.visualizers.checkpoint_ghost_session import MAX_CHECKPOINT_GHOST_SLOTS, CheckpointGhostSession
 
-from .checkpoint_ghost import CheckpointGhostCheckpoint
-from .checkpoint_ghost_session import MAX_CHECKPOINT_GHOST_SLOTS, CheckpointGhostSession
+from .common import RUN_MANIFEST_FILENAME
 
 logger = logging.getLogger(__name__)
-
-_RUN_MANIFEST_FILENAME = "run.json"
-"""Name of the manifest that training writes into a run directory (``isaaclab_rl.entrypoints.common``)."""
 
 
 def add_args(parser: argparse.ArgumentParser) -> None:
@@ -53,25 +51,26 @@ def add_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _newton_cfg(env_cfg: Any) -> Any | None:
-    """Return the Newton viewer's options from the environment config, or None when it is not selected."""
+def _ghost_options(env_cfg: Any) -> Any | None:
+    """Return the selected visualizer options that declare Checkpoint Ghosts support, or None when there are none.
+
+    A visualizer supports the feature by declaring ``checkpoint_ghost_slots`` (Newton GL does), whether on its backend
+    options or, for a deprecated combined configuration, on the configuration itself.
+    """
     visualizers = env_cfg.sim.visualizer_cfgs or []
     if not isinstance(visualizers, (list, tuple)):
         visualizers = [visualizers]
-    # A shared visualizer configuration names its type on its backend; a deprecated combined one names it directly.
     for cfg in visualizers:
-        if getattr(cfg, "visualizer_type", None) == "newton":
-            return cfg  # a deprecated combined configuration holds the backend options itself
-        backend = getattr(cfg, "backend", None)
-        for chosen in backend if isinstance(backend, (list, tuple)) else [backend]:  # --viz newton,viser selects both
-            if getattr(chosen, "visualizer_type", None) == "newton":
-                return chosen
+        backend = getattr(cfg, "backend", None)  # --viz newton,viser selects several backends
+        for options in (cfg, *(backend if isinstance(backend, (list, tuple)) else [backend])):
+            if hasattr(options, "checkpoint_ghost_slots"):
+                return options
     return None
 
 
 def _slot_count(env_cfg: Any, num_envs: int) -> int:
     """Return how many checkpoints can be shown at once: the configured count, capped at the environments."""
-    slots = getattr(_newton_cfg(env_cfg), "checkpoint_ghost_slots", None) or MAX_CHECKPOINT_GHOST_SLOTS
+    slots = getattr(_ghost_options(env_cfg), "checkpoint_ghost_slots", None) or MAX_CHECKPOINT_GHOST_SLOTS
     if slots > num_envs:
         logger.warning(f"checkpoint_ghost_slots {slots} exceeds --num_envs {num_envs}; using {num_envs} slots.")
     return min(slots, num_envs)
@@ -97,10 +96,10 @@ def check(args_cli: argparse.Namespace, env_cfg: Any) -> None:
             raise SystemExit(
                 "--checkpoint_ghosts only supports direct environments with a flat continuous action space."
             )
-    newton = _newton_cfg(env_cfg)
-    if newton is None:
+    options = _ghost_options(env_cfg)
+    if options is None:
         raise SystemExit("--checkpoint_ghosts requires the Newton GL visualizer; pass --visualizer newton.")
-    slots = getattr(newton, "checkpoint_ghost_slots", None)
+    slots = getattr(options, "checkpoint_ghost_slots", None)
     if slots is not None and not 2 <= slots <= MAX_CHECKPOINT_GHOST_SLOTS:
         raise SystemExit(f"checkpoint_ghost_slots must be between 2 and {MAX_CHECKPOINT_GHOST_SLOTS}.")
     curriculum = getattr(env_cfg, "curriculum", None)
@@ -165,7 +164,7 @@ def run(
     if args_cli.deterministic:
         configure_seed(env.unwrapped.cfg.seed, torch_deterministic=True)  # no runner is built here, so seed up front
     reference_file = Path(reference_path)
-    root = getattr(_newton_cfg(env.unwrapped.cfg), "checkpoint_ghost_root", None) or log_root_path
+    root = getattr(_ghost_options(env.unwrapped.cfg), "checkpoint_ghost_root", None) or log_root_path
     session = CheckpointGhostSession(
         env.unwrapped,  # the Isaac Lab environment: its observation groups and 5-tuple step, free of library wrappers
         num_slots=_slot_count(env.unwrapped.cfg, env.unwrapped.num_envs),
@@ -214,6 +213,6 @@ class PolicyAdapter:
 def _run_task(directory: str) -> str | None:
     """Return the task named by the run manifest in ``directory``, or None when it is not a training run."""
     try:
-        return json.loads((Path(directory) / _RUN_MANIFEST_FILENAME).read_text(encoding="utf-8"))["task"]
+        return json.loads((Path(directory) / RUN_MANIFEST_FILENAME).read_text(encoding="utf-8"))["task"]
     except (OSError, ValueError, KeyError, TypeError):
         return None

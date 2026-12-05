@@ -15,7 +15,8 @@ import pytest
 import torch
 
 from isaaclab.envs import ManagerBasedRLEnvCfg
-from isaaclab.visualizers import checkpoint_ghost_play as play
+
+from isaaclab_rl.entrypoints import checkpoint_ghosts as play
 
 
 def _env_cfg(backend, scene=None, curriculum=None):
@@ -31,7 +32,7 @@ def _args(**kwargs):
 
 
 def _newton(**options):
-    return SimpleNamespace(visualizer_type="newton", **options)
+    return SimpleNamespace(visualizer_type="newton", **{"checkpoint_ghost_slots": None, **options})
 
 
 def test_nothing_is_checked_or_changed_without_the_flag():

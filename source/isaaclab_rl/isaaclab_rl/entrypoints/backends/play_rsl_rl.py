@@ -12,6 +12,7 @@ import contextlib
 import logging
 import os
 from collections.abc import Callable
+from typing import Any
 
 import torch
 from torch import Tensor
@@ -21,13 +22,13 @@ from isaaclab.envs import DirectMARLEnvCfg, ManagerBasedRLEnvCfg
 from isaaclab.utils.assets import retrieve_file_path
 from isaaclab.utils.seed import configure_seed
 from isaaclab.utils.string import list_intersection
-from isaaclab.visualizers import checkpoint_ghost_play
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import get_checkpoint_path, resolve_task_config, setup_preset_cli
 
 from ...rsl_rl import RslRlBaseRunnerCfg, RslRlSacRunnerCfg, RslRlSuperMimicRunnerCfg, RslRlVecEnvWrapper
 from ...utils.wandb import is_wandb_checkpoint, resolve_wandb_checkpoint
+from .. import checkpoint_ghosts
 from ..common import (
     CHECKPOINT_SELECTORS,
     add_common_play_args,
@@ -45,7 +46,6 @@ from ..common import (
     show_run_summary,
     startup_screen,
 )
-from . import checkpoint_ghost_policies
 from . import cli_args_rsl_rl as cli_args
 from .runner_rsl_rl import configure_rsl_rl_env_cfg, create_rsl_rl_runner, wrap_rsl_rl_env
 
@@ -67,7 +67,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--external_callback", default=None, help="Fully qualified path to an externally defined callback."
     )
-    checkpoint_ghost_play.add_args(parser)
+    checkpoint_ghosts.add_args(parser)
     parser.add_argument(
         "--evaluate", action="store_true", help="Score the first episode of each manager-based environment and exit."
     )
@@ -148,6 +148,24 @@ def score_policy(env: RslRlVecEnvWrapper, policy: Callable[..., Tensor]) -> tupl
     )
 
 
+def _ghost_policy_factory(env: Any, agent_cfg: Any) -> Callable[[str], checkpoint_ghosts.PolicyAdapter]:
+    """Return a function that loads a checkpoint into its own runner, so each ghost slot keeps its own policy."""
+    from tensordict import TensorDict
+    from torch.utils._pytree import tree_leaves
+
+    def policy_factory(path: str) -> checkpoint_ghosts.PolicyAdapter:
+        runner = create_rsl_rl_runner(env, agent_cfg, inference=True)
+        runner.load(path, map_location=agent_cfg.device)
+        policy = runner.get_inference_policy(device=env.unwrapped.device)
+        return checkpoint_ghosts.PolicyAdapter(
+            lambda obs: policy(TensorDict(obs, batch_size=[tree_leaves(obs)[0].shape[0]])),
+            policy.reset,
+            agent_cfg.clip_actions,
+        )
+
+    return policy_factory
+
+
 def run(argv: list[str]) -> None:
     """Play a checkpoint of an RSL-RL agent."""
     args_cli = _parse_args(argv)
@@ -161,7 +179,7 @@ def run(argv: list[str]) -> None:
         if args_cli.evaluate and not isinstance(env_cfg, ManagerBasedRLEnvCfg):
             raise ValueError("--evaluate requires a manager-based RL environment for termination reporting")
         pre_launch_video_config(env_cfg, args_cli)
-        checkpoint_ghost_play.check(args_cli, env_cfg)
+        checkpoint_ghosts.check(args_cli, env_cfg)
         screen.stage("Launching simulation")
         with launch_simulation(env_cfg, args_cli), contextlib.ExitStack() as cleanup:
             show_run_summary(screen, args_cli, env_cfg, library="rsl_rl", action="play")
@@ -177,7 +195,7 @@ def run(argv: list[str]) -> None:
                 return
             log_dir = os.path.dirname(resume_path)
             env_cfg.log_dir = log_dir
-            checkpoint_ghost_play.prepare(args_cli, env_cfg)
+            checkpoint_ghosts.prepare(args_cli, env_cfg)
             apply_video_recording(env_cfg, log_dir, args_cli, subdir="play", checkpoint_path=resume_path)
 
             configure_rsl_rl_env_cfg(env_cfg, agent_cfg, inference=not args_cli.train_env_cfg)
@@ -195,7 +213,15 @@ def run(argv: list[str]) -> None:
             logger.info(f"Loading model checkpoint from: {resume_path}")
             if args_cli.checkpoint_ghosts:
                 screen.close()
-                checkpoint_ghost_policies.run_rsl_rl(env, args_cli, agent_cfg, resume_path, log_root_path, run_playback)
+                checkpoint_ghosts.run(
+                    env,
+                    args_cli,
+                    policy_factory=_ghost_policy_factory(env, agent_cfg),
+                    checkpoint_pattern=r"model_.*\.pt",
+                    reference_path=resume_path,
+                    log_root_path=log_root_path,
+                    run_playback=run_playback,
+                )
                 return
             runner = create_rsl_rl_runner(env, agent_cfg, inference=True)
             # configure_seed must run after runner construction so torch determinism does not disturb its initialization
@@ -217,7 +243,7 @@ def run(argv: list[str]) -> None:
             runner.export_policy_to_onnx(path=export_model_dir, filename="policy.onnx")
 
             screen.close()
-            checkpoint_ghost_play.offer(env, env_cfg)
+            checkpoint_ghosts.offer(env, env_cfg)
             play_policy(env, policy, args_cli, env_cfg)
 
 
