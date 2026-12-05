@@ -41,6 +41,8 @@ TASK = replace(
         "feet_air_time": replace(FLAT_TASK.rewards["feet_air_time"], weight=0.125),
         "flat_orientation_l2": None,
     },
+    # Long enough to reach the goal platform at 1 m/s, short enough not to walk off the end of the terrain.
+    terminations={**FLAT_TASK.terminations, "time_out": mdp2.TimeLimit(episode_length_s=35.0)},
     events={
         **FLAT_TASK.events,
         "reset_base": replace(
