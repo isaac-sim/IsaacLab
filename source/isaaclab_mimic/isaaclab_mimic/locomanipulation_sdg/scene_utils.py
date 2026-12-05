@@ -14,7 +14,7 @@ from isaaclab.assets import Asset, AssetBase
 from isaaclab.sim.views import UsdFrameView
 
 from .occupancy_map_utils import OccupancyMap, intersect_occupancy_maps
-from .transform_utils import transform_mul, yaw_from_quat
+from .transform_utils import transform_mul
 
 
 class HasOccupancyMap:
@@ -66,12 +66,8 @@ class HasPose(HasPose2d):
     def get_pose_2d(self):
         """Get the 2D pose of the entity."""
         pose = self.get_pose()
-        yaw = yaw_from_quat(pose[..., 3:]).unsqueeze(-1)
-        xy = pose[..., :2]
-
-        pose_2d = torch.cat([xy, yaw], dim=-1)
-
-        return pose_2d
+        yaw = math_utils.euler_xyz_from_quat(pose[..., 3:].reshape(-1, 4))[2]
+        return torch.cat([pose[..., :2], yaw.reshape(pose.shape[:-1] + (1,))], dim=-1)
 
 
 class SceneBody(HasPose):
