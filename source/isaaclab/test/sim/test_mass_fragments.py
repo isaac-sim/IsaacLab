@@ -3,25 +3,13 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 import pytest
 
 from pxr import UsdGeom, UsdPhysics
 
 import isaaclab.sim as sim_utils
-from isaaclab.sim import SimulationCfg, SimulationContext
 
 pytestmark = pytest.mark.integration
-
-
-@pytest.fixture(autouse=True)
-def cleanup_simulation_context():
-    """Release the simulation context after each test."""
-    yield
-    SimulationContext.clear_instance()
 
 
 # -------------------------------------------------------------------------------------
@@ -34,7 +22,6 @@ def test_apply_mass_properties_creates_on_every_matched_prim():
     from isaaclab.sim.schemas import MassCfg, apply_mass_properties
 
     sim_utils.create_new_stage()
-    SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     root = UsdGeom.Xform.Define(stage, "/World/Bot").GetPrim()
     body = UsdGeom.Xform.Define(stage, "/World/Bot/link").GetPrim()
@@ -56,7 +43,6 @@ def test_spawn_shape_with_empty_mass_list_is_noop():
     from isaaclab.sim.schemas import UsdPhysicsRigidBodyCfg
 
     sim_utils.create_new_stage()
-    SimulationContext(SimulationCfg(dt=0.01))
     cfg = sim_utils.CuboidCfg(
         size=(1, 1, 1),
         rigid_props={"": [UsdPhysicsRigidBodyCfg(rigid_body_enabled=True)]},
