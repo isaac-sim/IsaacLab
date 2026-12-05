@@ -254,7 +254,6 @@ def test_newton_hdr_background_preserves_unlit_geometry(background, device):
     [
         ("colorize_semantic_segmentation", False),
         ("colorize_instance_segmentation", False),
-        ("colorize_instance_id_segmentation", False),
         ("semantic_filter", ["class"]),
         ("semantic_segmentation_mapping", {"class:cube": (1, 2, 3, 4)}),
         ("depth_clipping_behavior", "max"),
@@ -262,8 +261,6 @@ def test_newton_hdr_background_preserves_unlit_geometry(background, device):
 )
 def test_camera_cfg_forwards_deprecated_fields_to_renderer_cfg(field_name, deprecated_value):
     """Deprecated CameraCfg field is forwarded to renderer_cfg with a warning."""
-    from isaaclab_newton.renderers import NewtonWarpRendererCfg
-
     kwargs = {
         "height": 64,
         "width": 64,
@@ -272,8 +269,6 @@ def test_camera_cfg_forwards_deprecated_fields_to_renderer_cfg(field_name, depre
         "data_types": ["rgb"],
         field_name: deprecated_value,
     }
-    if field_name in {"semantic_filter", "depth_clipping_behavior"}:
-        kwargs["renderer_cfg"] = NewtonWarpRendererCfg()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         cfg = CameraCfg(**kwargs)
@@ -281,22 +276,6 @@ def test_camera_cfg_forwards_deprecated_fields_to_renderer_cfg(field_name, depre
     deprecation_warnings = [w for w in caught if issubclass(w.category, DeprecationWarning)]
     assert any(f"CameraCfg.{field_name}" in str(w.message) for w in deprecation_warnings)
     assert getattr(cfg.renderer_cfg, field_name) == deprecated_value
-
-
-@pytest.mark.parametrize(
-    "field_name,deprecated_value", [("semantic_filter", ["class"]), ("depth_clipping_behavior", "max")]
-)
-def test_camera_cfg_rejects_deprecated_fields_the_renderer_lacks(field_name, deprecated_value):
-    """A deprecated field that the default OVRTX renderer does not define is rejected instead of dropped."""
-    with pytest.raises(ValueError, match=f"CameraCfg.{field_name} is not supported by OVRTXRendererCfg"):
-        CameraCfg(
-            height=64,
-            width=64,
-            prim_path="/World/Camera",
-            spawn=_SPAWN,
-            data_types=["rgb"],
-            **{field_name: deprecated_value},
-        )
 
 
 def test_camera_cfg_default_does_not_warn_or_forward():

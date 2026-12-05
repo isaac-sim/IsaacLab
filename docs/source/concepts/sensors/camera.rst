@@ -23,7 +23,7 @@ Rendering model
 ---------------
 
 :attr:`~sensors.CameraCfg.renderer_cfg` selects the renderer. A plain
-:class:`~isaaclab.renderers.RendererCfg` requests the runtime default, OVRTX. Use a concrete configuration
+:class:`~isaaclab.renderers.RendererCfg` requests the runtime default. Use a concrete configuration
 when the renderer must be fixed:
 
 .. list-table::

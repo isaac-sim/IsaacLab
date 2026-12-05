@@ -8,7 +8,7 @@
 import math
 import os
 
-from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_isaacsim.physics import PhysxCfg
 
 import isaaclab.envs.mdp as mdp
 import isaaclab.sim as sim_utils
@@ -256,7 +256,7 @@ class PickAndPlaceAppleEnvCfg(ManagerBasedRLEnvCfg):
     commands = None
     curriculum = None
 
-    sim = sim_utils.SimulationCfg(dt=1 / 120, render_interval=4, physics=OvPhysxCfg(gpu_max_num_partitions=32))
+    sim = sim_utils.SimulationCfg(dt=1 / 120, render_interval=4, physics=PhysxCfg(gpu_max_num_partitions=32))
     decimation = 4
     episode_length_s = 20.0
     # Return camera observations from the reset episode, not the previous one.

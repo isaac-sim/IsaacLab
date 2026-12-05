@@ -25,7 +25,6 @@ from pathlib import Path
 
 import pytest
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
-from isaaclab_ov.renderers import OVRTXRendererCfg
 
 from isaaclab.renderers import RendererCfg
 from isaaclab.sensors import CameraCfg
@@ -54,8 +53,6 @@ def _make_cfg(renderer_type: str | None, data_types: list[str], feature_extracto
     cfg = types.SimpleNamespace()
     if renderer_type == "newton_warp":
         renderer_cfg = NewtonWarpRendererCfg()
-    elif renderer_type == "ovrtx":
-        renderer_cfg = OVRTXRendererCfg()
     else:
         renderer_cfg = RendererCfg(renderer_type=renderer_type) if renderer_type is not None else None
     cfg.scene = types.SimpleNamespace(
@@ -83,7 +80,6 @@ def _validate_cfg(cfg) -> None:
 _VALID_COMBOS = [
     # renderer_type, data_types, feature_extractor_enabled
     (None, ["rgb", "depth", "semantic_segmentation"], True),  # no renderer contract to check
-    ("ovrtx", ["simple_shading_full_mdl"], True),  # RTX publishes simple-shading outputs
     ("newton_warp", ["rgb", "depth", "semantic_segmentation"], True),  # warp-published outputs
     ("newton_warp", ["depth"], False),  # depth-only OK when CNN disabled
 ]
@@ -156,8 +152,6 @@ def test_camera_presets_resolve_to_valid_configs(shadow_hand_camera_presets):
 _RENDERER_PRESETS = [
     # preset_name, expected_class
     ("default", NewtonWarpRendererCfg),
-    ("ovrtx", OVRTXRendererCfg),
-    ("rtx", OVRTXRendererCfg),
     ("newton_warp", NewtonWarpRendererCfg),
 ]
 

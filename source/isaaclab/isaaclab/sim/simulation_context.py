@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import torch
 import warp as wp
+from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_visualizers.kit import KitBackendCfg
 
 from .. import cloner
@@ -29,7 +30,6 @@ from ..renderers.render_context import RenderContext
 from ..renderers.renderer_cfg import RendererCfg
 from ..scene_data import REQUIRES_STAGE_AND_MODEL, SceneDataProvider
 from ..utils import instantiate
-from ..utils.backend_utils import get_default_physics_cfg
 from ..utils.device import reserve_cuda_graph_memory
 from ..utils.images import resolve_display_channels, sensor_key_for_gt_type
 from ..utils.string import clear_resolve_matching_names_cache, string_to_callable
@@ -148,7 +148,7 @@ class SimulationContext:
 
         use_isaac_sim = has_kit()
         if self.cfg.physics is None:
-            self.cfg.physics = get_default_physics_cfg()
+            self.cfg.physics = PhysxCfg()
         elif not isinstance(self.cfg.physics, PhysicsCfg):
             raise TypeError(
                 f"SimulationCfg.physics must be a concrete PhysicsCfg, got {type(self.cfg.physics).__name__}."

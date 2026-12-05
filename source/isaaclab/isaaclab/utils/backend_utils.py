@@ -11,7 +11,6 @@ import warnings
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from ..physics import PhysicsCfg
     from ..renderers.renderer_cfg import RendererCfg
     from ..sim import SimulationContext
 
@@ -45,18 +44,11 @@ def warn_kit_selector(name: str, stacklevel: int = 2) -> None:
         )
 
 
-def get_default_physics_cfg() -> PhysicsCfg:
-    """Return the default physics configuration: OvPhysX."""
-    from isaaclab_ov.physics import OvPhysxCfg
-
-    return OvPhysxCfg()
-
-
 def get_default_renderer_cfg() -> RendererCfg:
-    """Return the default camera renderer configuration: OVRTX."""
-    from isaaclab_ov.renderers import OVRTXRendererCfg
+    """Return the default camera renderer configuration: Newton Warp."""
+    from isaaclab_newton.renderers import NewtonWarpRendererCfg
 
-    return OVRTXRendererCfg()
+    return NewtonWarpRendererCfg()
 
 
 class FactoryBase:

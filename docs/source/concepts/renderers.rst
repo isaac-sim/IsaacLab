@@ -15,7 +15,7 @@ support matrix.
 
 .. important::
 
-   OVRTX is the RTX camera renderer and the default when ``CameraCfg.renderer_cfg`` is not set.
+   OVRTX is the RTX camera renderer.
 
 .. _renderer-selection:
 

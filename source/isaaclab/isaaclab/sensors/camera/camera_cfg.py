@@ -20,8 +20,7 @@ if TYPE_CHECKING:
     from .camera import Camera
 
 # Default values for the RTX-flavored fields kept on :class:`CameraCfg` for
-# backward compatibility. These mirror the defaults on
-# :class:`~isaaclab_ov.renderers.OVRTXRendererCfg`.
+# backward compatibility.
 _DEPRECATED_RENDERER_FIELD_DEFAULTS: dict = {
     "semantic_filter": "*:*",
     "colorize_semantic_segmentation": True,
@@ -36,7 +35,7 @@ _DEPRECATED_RENDERER_FIELD_DEFAULTS: dict = {
 class ExposureCfg:
     """Camera exposure.
 
-    Isaac RTX and OVRTX apply the exposure authored on the camera prim to every color output of the camera.
+    OVRTX applies the exposure authored on the camera prim to every color output of the camera.
     The Newton Warp renderer applies no exposure, so it ignores this setting.
     """
 
@@ -46,7 +45,7 @@ class ExposureCfg:
     - ``"default"``: keep the exposure authored on the camera prim, or the renderer's own default.
     - ``"neutral"``: disable automatic exposure and author unit exposure on the camera prims, so color outputs keep
       the scene's linear radiance. Image processors that apply their own exposure, such as PPISP, require it on
-      Isaac RTX and OVRTX.
+      OVRTX.
     """
 
 
@@ -99,8 +98,8 @@ class CameraCfg(SensorBaseCfg):
     - ``"none``: No clipping is applied. Values will be returned as ``inf``.
 
     .. deprecated:: 4.6.22
-        Set :attr:`~isaaclab_newton.renderers.NewtonWarpRendererCfg.depth_clipping_behavior`
-        on :attr:`renderer_cfg` for Newton. OVRTX does not expose this option.
+        This field is RTX-specific. Set it on
+        :attr:`renderer_cfg` instead.
     """
 
     render_on_demand: bool = False
@@ -158,8 +157,8 @@ class CameraCfg(SensorBaseCfg):
     .. _Replicator Semantics Schema Editor: https://docs.omniverse.nvidia.com/extensions/latest/ext_replicator/semantics_schema_editor.html#semantics-filtering
 
     .. deprecated:: 4.6.22
-        Set :attr:`~isaaclab_newton.renderers.NewtonWarpRendererCfg.semantic_filter` on
-        :attr:`renderer_cfg` for Newton. OVRTX does not expose this option.
+        This field is RTX-specific. Set it on
+        :attr:`renderer_cfg` instead.
     """
 
     colorize_semantic_segmentation: bool = True
@@ -169,9 +168,8 @@ class CameraCfg(SensorBaseCfg):
     and returned as a ``uint8`` 4-channel array. If False, the output is returned as a ``int32`` array.
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.colorize_semantic_segmentation`
-        on :attr:`renderer_cfg` instead.
+        This field is RTX-specific. Set it on
+        :attr:`renderer_cfg` instead.
     """
 
     colorize_instance_id_segmentation: bool = True
@@ -181,9 +179,8 @@ class CameraCfg(SensorBaseCfg):
     and returned as a ``uint8`` 4-channel array. If False, the output is returned as a ``int32`` array.
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.colorize_instance_id_segmentation`
-        on :attr:`renderer_cfg` instead.
+        This field is RTX-specific. Set it on
+        :attr:`renderer_cfg` instead.
     """
 
     colorize_instance_segmentation: bool = True
@@ -193,9 +190,8 @@ class CameraCfg(SensorBaseCfg):
     and returned as a ``uint8`` 4-channel array. If False, the output is returned as a ``int32`` array.
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.colorize_instance_segmentation`
-        on :attr:`renderer_cfg` instead.
+        This field is RTX-specific. Set it on
+        :attr:`renderer_cfg` instead.
     """
 
     semantic_segmentation_mapping: dict = {}
@@ -215,9 +211,8 @@ class CameraCfg(SensorBaseCfg):
         }
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.semantic_segmentation_mapping`
-        on :attr:`renderer_cfg` instead.
+        This field is RTX-specific. Set it on
+        :attr:`renderer_cfg` instead.
     """
 
     background_color: tuple[float, float, float] | None = None
@@ -257,10 +252,8 @@ class CameraCfg(SensorBaseCfg):
         """Forward deprecated RTX-flavored fields onto :attr:`renderer_cfg`.
 
         Each deprecated field set to a non-default value emits a
-        :class:`DeprecationWarning` and is copied onto ``self.renderer_cfg``.
-
-        Raises:
-            ValueError: If a deprecated field is set and ``self.renderer_cfg`` does not define it.
+        :class:`DeprecationWarning` and is copied onto ``self.renderer_cfg``
+        when that cfg defines the same-named field.
         """
         if getattr(self.renderer_cfg, "renderer_type", None) == "default":
             from ...utils.backend_utils import get_default_renderer_cfg
@@ -271,18 +264,14 @@ class CameraCfg(SensorBaseCfg):
             value = getattr(self, field_name)
             if value == default:
                 continue
-            if not hasattr(self.renderer_cfg, field_name):
-                raise ValueError(
-                    f"CameraCfg.{field_name} is not supported by {type(self.renderer_cfg).__name__}."
-                    " Leave it at its default or select a renderer that defines it."
-                )
             warnings.warn(
                 f"CameraCfg.{field_name} is deprecated and will be removed in a future release."
                 f" Set this field on CameraCfg.renderer_cfg instead.",
                 DeprecationWarning,
                 stacklevel=2,
             )
-            setattr(self.renderer_cfg, field_name, value)
+            if hasattr(self.renderer_cfg, field_name):
+                setattr(self.renderer_cfg, field_name, value)
             # Reset to default so re-runs of ``__post_init__`` (via ``SensorBase.__init__``'s
             # ``cfg.copy()``) don't re-forward and clobber a user-set ``renderer_cfg`` field.
             setattr(self, field_name, default)

@@ -373,6 +373,8 @@ def validate_launch(  # noqa: C901
     kit_sources = []
     launcher_args["kit_visualizer"] = False
     launcher_args.setdefault("enable_cameras", False)
+    if not any(isinstance(node, PhysicsCfg) for node in configs):
+        kit_sources.append("the default Isaac Sim / Kit runtime")
     for node in configs:
         if isinstance(node, PhysxAutoCfg) and node.ovphysx is None:
             kit_sources.append("Isaac Sim PhysX physics (PhysxCfg)")
