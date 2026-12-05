@@ -936,6 +936,67 @@ def _model_attribute(articulation: Articulation, name: str) -> torch.Tensor:
     return wp.to_torch(articulation.root_view.get_attribute(name, articulation._backend_manager.backend.model))[:, 0]
 
 
+@pytest.mark.parametrize("island", ["fixed", "ordered"], ids=["identity", "reordered"])
+@pytest.mark.parametrize("selector", ["index", "mask"])
+def test_effort_limit_updates_reach_solver_without_rebuilding_constants(
+    scene: _Scene, monkeypatch: pytest.MonkeyPatch, island: str, selector: str
+) -> None:
+    """Partial effort updates preserve other limits and refresh MuJoCo without rebuilding its constants."""
+    device = scene.device
+    articulation = scene.articulations[island]
+    solver = scene.sim.backend_manager.backend.solver
+    env_ids = torch.tensor([1], dtype=torch.int32, device=device)
+    joint_ids = torch.tensor([0, 2], dtype=torch.int32, device=device)
+    env_mask = wp.array([False, True], dtype=wp.bool, device=device)
+    joint_mask = wp.array([index in (0, 2) for index in range(articulation.num_joints)], dtype=wp.bool, device=device)
+    user_to_backend = (
+        list(articulation.joint_ordering.user_to_backend_indices)
+        if articulation.joint_ordering is not None
+        else list(range(articulation.num_joints))
+    )
+    assert (articulation.joint_ordering is not None) is (island == "ordered")
+    if island == "ordered":
+        assert [user_to_backend[index] for index in (0, 2)] != [0, 2]
+
+    # Flush property changes left by other shared-scene tests before guarding this update.
+    scene.sim.step(render=False)
+    original = articulation.data.joint_effort_limits.torch.clone()
+    expected = original.clone()
+    try:
+        with monkeypatch.context() as patch:
+
+            def reject_rebuild() -> None:
+                raise AssertionError("effort limits must not rebuild MuJoCo constants")
+
+            patch.setattr(solver, "_set_const_0", reject_rebuild)
+            for value in (4.0, 7.0):
+                before = solver.mjw_model.jnt_actfrcrange.numpy().copy()
+                expected[1, joint_ids.long()] = torch.tensor([value, 2.0 * value], device=device)
+                if selector == "index":
+                    articulation.write_joint_effort_limit_to_sim_index(
+                        limits=expected[1:2, joint_ids.long()], env_ids=env_ids, joint_ids=joint_ids
+                    )
+                else:
+                    articulation.write_joint_effort_limit_to_sim_mask(
+                        limits=expected, env_mask=env_mask, joint_mask=joint_mask
+                    )
+                scene.sim.step(render=False)
+                torch.testing.assert_close(articulation.data.joint_effort_limits.torch, expected)
+                expected_backend = torch.empty_like(expected)
+                expected_backend[:, user_to_backend] = expected
+                torch.testing.assert_close(_model_attribute(articulation, "joint_effort_limit"), expected_backend)
+                after = solver.mjw_model.jnt_actfrcrange.numpy()
+                np.testing.assert_array_equal(after[0], before[0])
+                changed = np.flatnonzero(np.any(after[1] != before[1], axis=1))
+                assert len(changed) == 2
+                np.testing.assert_allclose(np.sort(after[1, changed, 1]), [value, 2.0 * value])
+                np.testing.assert_allclose(after[1, changed, 0], -after[1, changed, 1])
+    finally:
+        # Remove the guard before restoring, including when a writer or assertion fails.
+        articulation.write_joint_effort_limit_to_sim_index(limits=original)
+        scene.sim.step(render=False)
+
+
 def test_articulation_initialization_and_partial_state(scene: _Scene) -> None:
     """Initialize every island and prove partial joint-state writes against live backend state.
 
