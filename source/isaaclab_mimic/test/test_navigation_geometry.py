@@ -9,7 +9,15 @@ import numpy as np
 import pytest
 import torch
 
-from isaaclab_mimic.locomanipulation_sdg.occupancy_map_utils import OccupancyMap, OccupancyMapDataValue, Point2d
+from isaaclab_mimic.locomanipulation_sdg.occupancy_map_utils import (
+    OccupancyMap,
+    OccupancyMapDataValue,
+    OccupancyMapMergeMethod,
+    Point2d,
+    make_rotate_transform,
+    make_translate_transform,
+    merge_occupancy_maps,
+)
 from isaaclab_mimic.locomanipulation_sdg.path_utils import ParameterizedPath
 
 pytestmark = pytest.mark.kitless
@@ -33,6 +41,50 @@ def test_navigation_map_geometry():
         np.testing.assert_array_equal(buffered, buffered[::-1, :])
         np.testing.assert_array_equal(buffered, buffered[:, ::-1])
     np.testing.assert_array_equal(omap.occupied_mask(), occupied)
+
+
+def test_occupancy_map_transform_keeps_cells() -> None:
+    occupied = np.array([[True, False, False], [False, True, True]])
+    omap = OccupancyMap.from_masks(~occupied, occupied, 0.05, (0.2, -0.1, 0.0))
+    for quarter_turns in range(4):
+        transform = make_translate_transform(0.35, -1.2) @ make_rotate_transform(quarter_turns * np.pi / 2)
+        np.testing.assert_array_equal(omap.transformed(transform).occupied_mask(), np.rot90(occupied, quarter_turns))
+    # Unknown cells remain blocked, including the thin sliver in the upper-right destination cell.
+    omap = OccupancyMap(np.full((1, 1), OccupancyMapDataValue.UNKNOWN), 1.0, (0.0, 0.0, 0.0))
+    np.testing.assert_array_equal(omap.transformed(make_rotate_transform(np.pi / 6)).occupied_mask(), np.ones((2, 2)))
+
+
+def test_occupancy_map_merge_keeps_cells() -> None:
+    occupied = np.array([[True, False, False], [False, True, False]])
+    first = OccupancyMap.from_masks(~occupied, occupied, 0.1, (-0.2, 0.0, 0.0))
+    # This coarser, offset cell covers the left four cells, including areas missed by center sampling.
+    second = OccupancyMap(np.full((1, 1), OccupancyMapDataValue.UNKNOWN), 0.12, (-0.14, 0.0, 0.0))
+    for method, expected in (
+        (OccupancyMapMergeMethod.UNION, [[True, True, False], [True, True, False]]),
+        (OccupancyMapMergeMethod.INTERSECTION, [[True, False], [False, True]]),
+    ):
+        merged = merge_occupancy_maps([first, second], method)
+        assert merged.origin == (-0.2, 0.0, 0.0)
+        np.testing.assert_array_equal(merged.occupied_mask(), expected)
+    # Extending the bounds must not shift existing obstacles when unions are grouped.
+    empty = OccupancyMap.make_empty((-0.23, 0.0), (-0.13, 0.1), 0.1)
+    for maps in ([first, second, empty], [merge_occupancy_maps([first, second]), empty]):
+        merged = merge_occupancy_maps(maps)
+        np.testing.assert_allclose(merged.origin, (-0.3, 0.0, 0.0))
+        np.testing.assert_array_equal(merged.occupied_mask(), [[False, True, True, False], [False, True, True, False]])
+    # Touching and disjoint bounds have no shared area, even within the same grid cell.
+    for x in (-0.13, -0.12):
+        second.origin = (x, 0.0, 0.0)
+        assert merge_occupancy_maps([empty, second], OccupancyMapMergeMethod.INTERSECTION).data.size == 0
+
+
+def test_map_bounds_cover_fractional_cells() -> None:
+    for extent, resolution, size in [(0.3 * 3, 0.1, 9), (2.0 + 1e-15, 1.0, 2), (2.0 + 1e-12, 1.0, 3)]:
+        boundary = np.array([[0.0, 0.0], [extent, 0.0], [extent, extent], [0.0, extent]])
+        assert OccupancyMap.from_occupancy_boundary(boundary, resolution).data.shape == (size, size)
+    # A distant grid edge must not introduce another column through round-off.
+    wide = OccupancyMap(np.ones((1, 41), dtype=np.uint8), 0.05, (-2.0, 0.0, 0.0))
+    np.testing.assert_array_equal(merge_occupancy_maps([wide]).data, wide.data)
 
 
 @pytest.mark.parametrize(
