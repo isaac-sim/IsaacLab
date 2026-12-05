@@ -190,7 +190,7 @@ def test_create_render_data_uses_unique_sdf_safe_render_product_name(monkeypatch
 
     # Capture the ``name=`` kwarg passed to Replicator; the returned HydraTexture
     # and annotator registry only need to exist so create_render_data can finish.
-    create_tiled = MagicMock(side_effect=lambda *, name, **kwargs: SimpleNamespace(path=f"/Render/{name}"))
+    create_tiled = MagicMock(side_effect=lambda *, name, **kwargs: MagicMock(path=f"/Render/{name}"))
     annotator = MagicMock()
     registry = MagicMock()
     registry.get_annotator.return_value = annotator
@@ -199,6 +199,7 @@ def test_create_render_data_uses_unique_sdf_safe_render_product_name(monkeypatch
 
     # Minimal CameraRenderSpec: one rgb tiled camera is enough to exercise naming.
     spec = SimpleNamespace(
+        view_count=1,
         camera_prim_paths=["/World/envs/env_0/Camera"],
         device="cpu",
         cfg=SimpleNamespace(
@@ -219,21 +220,37 @@ def test_create_render_data_uses_unique_sdf_safe_render_product_name(monkeypatch
     # Create many products with the same spec: names must still all differ (the
     # sequential simple_shading_* / multi-camera collision case this fix targets).
     num_names = 256
-    paths: list[str] = []
     with (
         patch.object(rtx_renderer, "get_settings_manager", return_value=settings),
         patch.object(stage_utils, "get_current_stage", return_value=stage),
         patch.object(rtx_renderer.Usd, "EditContext", return_value=nullcontext()),
     ):
-        for _ in range(num_names):
-            paths.append(renderer.create_render_data(spec))
+        wrist = "/Render/Wrist"
+        assert renderer.create_render_data(spec, data_path=wrist) is None
+        with pytest.raises(FileExistsError, match=wrist):
+            renderer.create_render_data(spec, data_path=wrist)
+        create_tiled.assert_called_once()
+        native_path = renderer.get_render_product_path(wrist)
+        annotator.attach.assert_called_once_with([native_path])
+        buffer = MagicMock()
+        annotator.get_data.return_value = np.empty(0)
+        renderer.set_outputs(wrist, {"rgba": buffer})
+        with patch.object(rtx_renderer, "ensure_isaac_rtx_render_update"):
+            renderer.render(wrist)
+        buffer.warp.zero_.assert_called_once_with()
+        renderer.cleanup(wrist)
+        annotator.detach.assert_called_once_with([native_path])
+        renderer.create_render_data(spec, data_path=wrist)
+        renderer.cleanup(wrist)
+        create_tiled.reset_mock()
+
+        for index in range(num_names):
+            renderer.create_render_data(spec, data_path=f"/Render/Camera_{index}")
 
     # Every call must mint a distinct name — a reused default was the original bug.
-    assert len(set(paths)) == num_names
-    assert set(paths) == renderer._camera_render_data.keys()
-    for path, request in zip(paths, create_tiled.call_args_list, strict=True):
-        name = request.kwargs["name"]
-        assert path == f"/Render/{name}"
+    names = [request.kwargs["name"] for request in create_tiled.call_args_list]
+    assert len(set(names)) == num_names
+    for name in names:
         # Contract: ``rp_`` + uuid4().hex so the token is a valid USD identifier
         # (no hyphens) and cannot collide with path-derived names.
         assert name.startswith("rp_")
@@ -384,7 +401,7 @@ def test_simple_shading_configures_its_render_product(
         patch.object(stage_utils, "get_current_stage", return_value=stage),
         patch.object(rtx_renderer.Usd, "EditContext", return_value=nullcontext()),
     ):
-        renderer.create_render_data(spec)
+        renderer.create_render_data(spec, data_path="/Render/Camera")
 
     assert operation_order.index("settings") > max(
         index for index, operation in enumerate(operation_order) if operation == "attach"
@@ -459,7 +476,7 @@ def test_depth_only_camera_color_render_setting(monkeypatch, has_gui, expected_d
         patch.object(stage_utils, "get_current_stage", return_value=stage),
         pytest.raises(RuntimeError, match="is not a Camera"),
     ):
-        renderer.create_render_data(spec)
+        renderer.create_render_data(spec, data_path="/Render/Camera")
 
     color_render_calls = [
         setting_call

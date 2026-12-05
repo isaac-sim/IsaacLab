@@ -145,7 +145,9 @@ def test_real_feed_source_applies_local_policy_and_reads_cuda_from_cpu_camera(us
         fallback = camera.data.output["rgba"].torch[0]
         assert fallback.device.type == "cpu"
         stage = sim_utils.get_current_stage()
-        bystander_render_product_path = bystander_camera._render_data
+        bystander_render_product_path = bystander_camera._renderer.get_render_product_path(
+            bystander_camera._render_data
+        )
         bystander_render_product = stage.GetPrimAtPath(bystander_render_product_path)
         bystander_before = (
             bystander_render_product.GetAttribute("omni:rtx:post:dlss:execMode").HasAuthoredValueOpinion(),
@@ -183,7 +185,7 @@ def test_real_feed_source_applies_local_policy_and_reads_cuda_from_cpu_camera(us
             simulation_app.update()
         image = source.get_image(tuple(fallback.shape))
 
-        camera_render_product_path = camera._render_data
+        camera_render_product_path = camera._renderer.get_render_product_path(camera._render_data)
         camera_usd_prim = stage.GetPrimAtPath(camera_render_product_path)
         assert camera_usd_prim.GetAttribute("omni:rtx:post:dlss:execMode").HasAuthoredValueOpinion()
         assert camera_usd_prim.GetAttribute("omni:rtx:newDenoiser:enabled").HasAuthoredValueOpinion()

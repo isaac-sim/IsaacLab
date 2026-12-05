@@ -255,7 +255,7 @@ class IsaacRtxRenderer(BaseRenderer):
                         attr_spec = root_layer.GetAttributeAtPath(attr_path)
                     attr_spec.default = token
 
-    def create_render_data(self, spec: CameraRenderSpec) -> str:
+    def create_render_data(self, spec: CameraRenderSpec, *, data_path: str) -> None:
         """Create render product and annotators for the tiled camera.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.create_render_data`."""
         import omni.replicator.core as rep
@@ -263,6 +263,9 @@ class IsaacRtxRenderer(BaseRenderer):
         from pxr import UsdGeom
 
         from isaaclab.sim.utils.stage import get_current_stage
+
+        if data_path in self._camera_render_data:
+            raise FileExistsError(f"Capture data path {data_path!r} already exists.")
 
         settings = get_settings_manager()
 
@@ -406,9 +409,11 @@ class IsaacRtxRenderer(BaseRenderer):
         # Annotator attachment may resynchronize global settings; author per-product overrides last.
         self._apply_render_mode_settings(stage, rp.path, render_mode, shading_mode, spec.cfg.render_settings)
 
-        path = str(rp.path)
-        self._camera_render_data[path] = IsaacRtxRenderData(annotators=annotators, render_product=rp, spec=spec)
-        return path
+        self._camera_render_data[data_path] = IsaacRtxRenderData(annotators=annotators, render_product=rp, spec=spec)
+
+    def get_render_product_path(self, data_path: str) -> str:
+        """Return the native Kit RenderProduct path for a registered capture."""
+        return str(self._camera_render_data[data_path].render_product.path)
 
     def _apply_render_mode_settings(
         self,

@@ -558,28 +558,26 @@ Core concepts
      sim_ctx = sim_utils.SimulationContext.instance()
      renderer: BaseRenderer = sim_ctx.get_or_create_backend(OVRTXRendererCfg())
 
-- :meth:`~isaaclab.renderers.BaseRenderer.create_render_data` returns an absolute data path for the
-  camera capture. Pass that path to subsequent calls on the same renderer, including cleanup.
-  The path stays valid when a backend changes its native tile layout.
+- :meth:`~isaaclab.renderers.BaseRenderer.create_render_data` registers a camera capture at a
+  caller-supplied absolute path. Use the same path for capture, readout, reset and cleanup.
+
+  .. code-block:: python
+
+     data_path = "/Render/Wrist"
+     renderer.create_render_data(spec, data_path=data_path)
+     renderer.render(data_path)
+     renderer.cleanup(data_path)
 
 Migrating custom camera renderers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Return a unique absolute data path string from ``create_render_data(spec)`` for each live
-registration, even when two captures share a camera. Accept that path for capture, readout,
-reset and cleanup. Each renderer decides how to resolve the path to its resources. The path
-stays valid until cleanup, including when the native tile layout changes.
+Implement ``create_render_data(self, spec, *, data_path: str) -> None``. Store the capture under
+the supplied path and reject an occupied path before allocating resources. The path stays valid
+until cleanup, including when the backend changes its native tile layout. Camera sensors supply
+a unique path for each registration, even when multiple sensors observe the same camera prim.
 
-Callers that already pass the registration result back unchanged can continue doing so. During
-the transition, Camera forwards a custom renderer's legacy object unchanged and emits a
-``FutureWarning``. Built-in renderers also accept their registered legacy objects with a warning,
-including in ``OVRTXRenderer.drain_pending_renders``. Replace ``cleanup(None)`` with a guard
-that calls ``cleanup(path)`` only after successful registration. Migrate before support for
-legacy handles and ``cleanup(None)`` is removed in a subsequent major release.
-
-Newton, OVRTX and OVXR generate renderer-local capture identifiers. Isaac RTX uses the USD
-path of its Kit ``RenderProduct``. For an XR feed backed by Replicator, return that product path.
-The feed can still attach through a legacy handle's ``render_product.path`` during this transition.
+Isaac RTX keeps the native Kit ``RenderProduct`` path separately. Call
+``renderer.get_render_product_path(data_path)`` when attaching a Replicator annotator.
 
 .. note::
 

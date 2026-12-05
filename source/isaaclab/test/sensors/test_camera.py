@@ -735,28 +735,19 @@ def test_camera_data_types_ordering(setup_camera_device, device):
     del camera_both
 
 
-def test_camera_captures_with_legacy_renderer_handle(setup_sim_camera):
-    """An object-returning custom renderer can still publish a frame and release the capture."""
-    from isaaclab_isaacsim.renderers.isaac_rtx_renderer import IsaacRtxRenderer
-
-    class LegacyRenderer(IsaacRtxRenderer):
-        def create_render_data(self, spec):
-            path = super().create_render_data(spec)
-            return self._camera_render_data[path]
-
+def test_camera_captures_and_releases_its_data_path(setup_sim_camera):
+    """The sensor uses the same caller-owned address for capture and cleanup."""
     sim, cfg, dt = setup_sim_camera
-    cfg.renderer_cfg.class_type = LegacyRenderer
     cfg.offset = CameraCfg.OffsetCfg(pos=POSITION, rot=QUAT_ROS)
     camera = Camera(cfg)
-    with pytest.warns(FutureWarning) as warnings:
-        sim.reset()
-        sim.step()
-        camera.update(dt)
-        depth = camera.data.output["distance_to_image_plane"].torch
-        assert torch.isfinite(depth).any()
-        camera._invalidate_initialize_callback(None)
-    assert any("LegacyRenderer.create_render_data() returned a legacy handle" in str(w.message) for w in warnings)
-    assert not camera._renderer._camera_render_data
+    sim.reset()
+    path = camera._render_data
+    assert path.startswith("/")
+    sim.step()
+    camera.update(dt)
+    assert torch.isfinite(camera.data.output["distance_to_image_plane"].torch).any()
+    camera._invalidate_initialize_callback(None)
+    assert path not in camera._renderer._camera_render_data
 
 
 def test_camera_raises_on_unsupported_data_types(setup_sim_camera):
@@ -778,8 +769,8 @@ def test_camera_raises_on_unsupported_data_types(setup_sim_camera):
         def prepare_stage(self, stage, num_envs):
             pass
 
-        def create_render_data(self, spec):
-            return "/Render/Camera"
+        def create_render_data(self, spec, *, data_path):
+            pass
 
         def set_outputs(self, render_data, output_data):
             pass
