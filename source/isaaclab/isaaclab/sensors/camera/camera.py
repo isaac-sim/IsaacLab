@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import uuid
 import warnings
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -758,14 +759,9 @@ class Camera(SensorBase):
             # Add to list
             self._sensor_prims.append(UsdGeom.Camera(cam_prim))
 
-        self._render_data = self._renderer.create_render_data(render_spec)
-        if not isinstance(self._render_data, str):
-            warnings.warn(
-                f"{type(self._renderer).__name__}.create_render_data() returned a legacy handle. "
-                "Return an absolute capture path and keep camera resources in the renderer.",
-                FutureWarning,
-                stacklevel=2,
-            )
+        data_path = f"/CameraSensor/rp_{uuid.uuid4().hex}"
+        self._renderer.create_render_data(render_spec, data_path=data_path)
+        self._render_data = data_path
 
         # Create internal buffers (includes intrinsic matrix and pose init)
         self._create_buffers()
