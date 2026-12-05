@@ -265,8 +265,13 @@ def test_local_usd_mirrors_remote_sublayer_without_editing_source(asset_cache, m
 
     layers = {
         "local.usda": '#usda 1.0\ndef Shader "local" {\n asset info:mdl:sourceAsset = @OmniPBR.mdl@\n}\n',
+        "extra.usda": f"#usda 1.0\n(subLayers = [@{_REMOTE_URL}@])\n",
+        "child.usda": (
+            f"#usda 1.0\n(subLayers = [@{_REMOTE_URL}@])\n"
+            'def Xform "c" {\n asset self_ref = @./child.usda@\n asset next_ref = @./extra.usda@\n}\n'
+        ),
         "robot.usda": f"#usda 1.0\n(subLayers = [@{_REMOTE_URL}@, @local.usda@])\n",
-        "scene.usda": "#usda 1.0\n(subLayers = [@robot.usda@])\n",
+        "scene.usda": "#usda 1.0\n(subLayers = [@child.usda@, @robot.usda@])\n",
     }
     for name, content in layers.items():
         (asset_cache / name).write_text(content, encoding="utf-8")

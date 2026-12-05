@@ -18,6 +18,7 @@ import atexit
 import contextlib
 import functools
 import io
+import itertools
 import json
 import logging
 import ntpath
@@ -543,6 +544,7 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
         _REMOTE_FINGERPRINTS.pop(root, None)
     localized: dict[str, str] = {}
     pending: dict[str, tuple[int, str]] = {}
+    next_index = itertools.count(1)
     retrieval = uuid.uuid4().hex
 
     def copy_dir() -> str:
@@ -571,7 +573,7 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
             return local_path
 
         # Reserve before descending so shared children and cycles have one destination.
-        idx = len(localized) + len(pending) + 1
+        idx = next(next_index)
         basename = os.path.basename(local_path)
         pending[source] = (idx, basename)
         anchor = Ar.ResolvedPath(local_path)
