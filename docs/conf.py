@@ -351,12 +351,14 @@ html_last_updated_fmt = ""  # to reveal the build date in the pages meta
 html_static_path = ["source/_static"]
 html_css_files = [
     "css/custom.css",
+    "css/select-picker.css",
     "css/environment-browser.css",
     "css/demo-browser.css",
     "css/guide-browser.css",
     "css/foveation-viewer.css",
 ]
 html_js_files = [
+    "css/select-picker.js",
     "css/environment-browser.js",
     "css/demo-browser.js",
     "css/guide-browser.js",
