@@ -14,6 +14,9 @@ Training a G1 Motion-Tracking Policy
 to follow a reference motion using RSL-RL PPO and Newton's MuJoCo Warp solver.
 Each run trains on one clip. The policy runs at 50 Hz, with physics and implicit PD at 200 Hz.
 
+For the MicroDuck task and its pretrained Shuffle policy, see
+:doc:`Training a MicroDuck Motion-Tracking Policy <train_microduck_motion_tracking>`.
+
 .. raw:: html
 
    <video autoplay loop muted playsinline controls preload="metadata" style="width:100%; display:block;">
