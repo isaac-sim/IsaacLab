@@ -271,8 +271,8 @@ Pass each extra required by a command. For example:
 
 .. code-block:: bash
 
-   uv run --extra isaacsim isaaclab random_agent \
-      --task <TASK_NAME> physics=isaacsim_physx
+   uv run --extra ovphysx isaaclab random_agent \
+      --task <TASK_NAME> physics=ovphysx
 
    uv run --extra isaacsim --extra viser isaaclab play \
       --rl_library skrl --task <TASK_NAME> --viz viser

@@ -9,7 +9,6 @@ import numpy as np
 from isaaclab_ov.physics import OvPhysxCfg
 
 from isaaclab.actuators import ImplicitActuatorCfg
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.utils import configclass, replace
 
 from isaaclab_tasks.contrib import ISAACLAB_TELEOP_AVAILABLE
@@ -190,18 +189,15 @@ class SO101CubeStackEnvCfg(stack_joint_pos_env_cfg.SO101CubeStackEnvCfg):
     def __post_init__(self):
         # post init of parent
         super().__post_init__()
-        isaacsim_physx = self.sim.physics.isaacsim_physx
-        # Match the stack family's Isaac Sim PhysX grasp tuning on the OvPhysX backend.
+        # Stack-family grasp tuning on the OvPhysX backend.
         ovphysx = OvPhysxCfg(
-            bounce_threshold_velocity=isaacsim_physx.bounce_threshold_velocity,
-            friction_correlation_distance=isaacsim_physx.friction_correlation_distance,
-            solve_articulation_contact_last=isaacsim_physx.solve_articulation_contact_last,
+            bounce_threshold_velocity=0.01,
+            friction_correlation_distance=0.00625,
+            solve_articulation_contact_last=True,
         )
         self.sim.physics = preset(
             default=self.sim.physics.default,
-            isaacsim_physx=isaacsim_physx,
-            # The automatic selector picks the same tuned OvPhysX config when Isaac Sim is absent.
-            physx=PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx),
+            physx=ovphysx,
             newton_mjwarp=self.sim.physics.newton_mjwarp,
             ovphysx=ovphysx,
         )
@@ -225,9 +221,7 @@ class SO101CubeStackEnvCfg(stack_joint_pos_env_cfg.SO101CubeStackEnvCfg):
                 variants={
                     "Robot": "robot",
                     "Sensor": "sensors",
-                    "Physics": preset(
-                        default="physx", isaacsim_physx="physx", physx="physx", ovphysx="physx", newton_mjwarp="physics"
-                    ),
+                    "Physics": preset(default="physx", physx="physx", ovphysx="physx", newton_mjwarp="physics"),
                 },
             ),
             actuators={

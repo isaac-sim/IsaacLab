@@ -37,7 +37,7 @@ Replace the generated Cartpole implementation with the migrated environment and 
 
 Run `uv sync` from the generated project root. Source-generated projects record editable paths to the originating Isaac Lab checkout in `[tool.uv.sources]`; verify these resolve to the intended checkout. Use `uv run python scripts/list_envs.py --show_presets` to check task discovery. Normal CLI use requires neither `PYTHONPATH` overrides nor external callbacks. A standalone Gym validation script must import `<project>.tasks` before Gym lookup; importing the passive top-level package alone does not register tasks.
 
-For PhysX parity, use `uv run --extra isaacsim isaaclab random_agent --task <TASK_NAME> physics=isaacsim_physx --num_envs 16`. Keep the extra and physics selection on subsequent simulation commands. The default generated environment uses Newton, so an unqualified smoke test does not establish PhysX parity.
+For PhysX parity, use `uv run --extra ovphysx isaaclab random_agent --task <TASK_NAME> physics=ovphysx --num_envs 16`. Keep the extra and physics selection on subsequent simulation commands. The default generated environment uses Newton, so an unqualified smoke test does not establish PhysX parity.
 
 Do not treat successful config loading as training success. Import/register, config resolution, static compilation, reset/step, random-agent, and short training are separate gates.
 
@@ -82,10 +82,10 @@ For an external template project, run from its root. Replace the task ID and log
 ```bash
 uv sync
 uv run pytest tests/test_registration.py
-uv run --extra isaacsim isaaclab random_agent \
-  --task <TASK_NAME> physics=isaacsim_physx --num_envs 16
-uv run --extra isaacsim isaaclab train --rl_library rsl_rl \
-  --task <TASK_NAME> physics=isaacsim_physx \
+uv run --extra ovphysx isaaclab random_agent \
+  --task <TASK_NAME> physics=ovphysx --num_envs 16
+uv run --extra ovphysx isaaclab train --rl_library rsl_rl \
+  --task <TASK_NAME> physics=ovphysx \
   --device cuda:0 --num_envs 4096 --max_iterations 500
 uv run python validation/parse_tensorboard.py logs/path/to/run --output validation/train_metrics.json
 uv run --extra isaacsim python validation/evaluate_checkpoint.py \

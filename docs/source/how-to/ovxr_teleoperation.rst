@@ -352,8 +352,7 @@ imitation-learning workflow has an OVXR equivalent. Install the ``ovxr`` extra i
      - ``train.py``, ``play.py``
      - Same commands; ``play.py`` takes ``physics=...``.
 
-``--ovxr`` and ``--xr`` select separate XR runtimes and are mutually exclusive. Isaac Sim PhysX
-(``physics=isaacsim_physx``) requires Kit and therefore ``--xr``.
+``--ovxr`` and ``--xr`` select separate XR runtimes and are mutually exclusive.
 
 These tasks do not support OVXR yet and still need Kit XR: ``IsaacContrib-Stack-Cube-Franka-IK-Abs``,
 ``IsaacContrib-NutPour-GR1T2-Pink-IK-Abs``, ``IsaacContrib-ExhaustPipe-GR1T2-Pink-IK-Abs``,

@@ -168,10 +168,6 @@ Install ``uv``, clone Isaac Lab, and start a workflow:
          uv run --extra ovphysx isaaclab train --rl_library rsl_rl \
             --task Isaac-Cartpole-Direct physics=ovphysx
 
-         # Full Isaac Sim support
-         uv run --extra isaacsim isaaclab train --rl_library rsl_rl \
-            --task Isaac-Cartpole-Direct physics=isaacsim_physx
-
          # Play a policy
          uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole-Direct --viz newton
 
@@ -193,10 +189,6 @@ Install ``uv``, clone Isaac Lab, and start a workflow:
          # OV PhysX backend
          uv run --extra ovphysx isaaclab train --rl_library rsl_rl \
             --task Isaac-Cartpole-Direct physics=ovphysx
-
-         # Full Isaac Sim support
-         uv run --extra isaacsim isaaclab train --rl_library rsl_rl \
-            --task Isaac-Cartpole-Direct physics=isaacsim_physx
 
          # Play a policy
          uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole-Direct --viz newton
@@ -232,10 +224,6 @@ Install ``uv``, clone Isaac Lab, and start a workflow:
          :: OV PhysX backend
          uv run --extra ovphysx isaaclab train --rl_library rsl_rl ^
             --task Isaac-Cartpole-Direct physics=ovphysx
-
-         :: Full Isaac Sim support
-         uv run --extra isaacsim isaaclab train --rl_library rsl_rl ^
-            --task Isaac-Cartpole-Direct physics=isaacsim_physx
 
          :: Play a policy
          uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole-Direct --viz newton

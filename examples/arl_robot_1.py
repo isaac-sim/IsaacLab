@@ -24,7 +24,6 @@ parser = argparse.ArgumentParser(
     description="View ARL Robot 1 with Lee Position Controller.",
     conflict_handler="resolve",
 )
-parser.add_argument("--physics", default="isaacsim_physx", choices=["isaacsim_physx"], help="Physics backend.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
 parser.set_defaults(visualizer=["newton"])

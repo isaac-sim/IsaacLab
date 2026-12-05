@@ -283,10 +283,9 @@ def test_every_packaged_script_is_registered_for_cli_launch():
     ("extra_args", "expected_visualizers", "expected_overrides"),
     [
         ((), ["newton"], ["presets=platforms"]),
-        (("physics=isaacsim_physx",), ["newton"], ["presets=platforms", "physics=isaacsim_physx"]),
         (("--viz", "none"), [], ["presets=platforms", "visualizer=none"]),
     ],
-    ids=("newton-default", "physx-default", "explicit-none"),
+    ids=("newton-default", "explicit-none"),
 )
 def test_g1_terrain_forwards_visualizer_selection(monkeypatch, extra_args, expected_visualizers, expected_overrides):
     """The G1 example must choose its backend default without overriding explicit visualizer intent."""
@@ -331,28 +330,18 @@ def test_g1_terrain_forwards_visualizer_selection(monkeypatch, extra_args, expec
         (("--viz", "newton"), ["newton"], ["presets=granular", "visualizer=newton"], None, ["opengl"]),
         (("--viz", "none"), [], ["presets=granular", "visualizer=none"], None, []),
         (("--viz", "rerun", "--video"), ["rerun"], ["presets=granular", "visualizer=rerun"], "viz", [None]),
-        (("physics=isaacsim_physx",), ["newton"], ["presets=granular", "physics=isaacsim_physx"], None, ["opengl"]),
-        (
-            ("--physics", "isaacsim_physx", "--video"),
-            ["newton"],
-            ["presets=granular", "physics=isaacsim_physx"],
-            "viz:newton",
-            ["opengl"],
-        ),
     ],
     ids=(
         "newton-default",
         "explicit-gl",
         "explicit-none",
         "streaming-viz-video",
-        "physx-default",
-        "physx-default-video",
     ),
 )
 def test_sonic_defaults_to_offscreen_recording_and_preserves_explicit_visualizers(
     monkeypatch, extra_args, expected_visualizers, expected_overrides, expected_video_source, expected_renderers
 ):
-    """Newton records RTX offscreen by default; explicit viewers and PhysX keep recording opt-in."""
+    """Newton records RTX offscreen by default; explicit viewers keep recording opt-in."""
     script = script_cases.ROOT / "examples" / "demos" / "sonic.py"
     namespace = runpy.run_path(str(script))
     main = namespace["main"]

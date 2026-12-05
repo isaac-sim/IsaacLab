@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_isaacsim.sim.schemas import PhysxCollisionCfg, PhysxDeformableBodyPropertiesCfg, PhysxRigidBodyCfg
 from isaaclab_isaacsim.sim.spawners.materials import PhysxSurfaceDeformableBodyMaterialCfg
 from isaaclab_newton.physics import (
@@ -28,9 +27,8 @@ from isaaclab.assets.deformable_object import DeformableObjectCfg
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.sensors import CameraCfg
-from isaaclab.utils import configclass, replace
+from isaaclab.utils import configclass
 
 from isaaclab_tasks.utils import PresetCfg
 
@@ -90,10 +88,7 @@ class PhysicsCfg(PresetCfg):
         num_substeps=2,
     )
 
-    isaacsim_physx: PhysxCfg = PhysxCfg(gpu_found_lost_pairs_capacity=2**22)
     ovphysx: OvPhysxCfg = OvPhysxCfg(disable_compiled_stage_cache=True, gpu_found_lost_pairs_capacity=2**22)
-
-    physx: PhysxAutoCfg = PhysxAutoCfg(isaacsim_physx=isaacsim_physx)
 
     default = newton_mjwarp_vbd_proxy
 
@@ -137,9 +132,8 @@ class DeformableCfg(PresetCfg):
         ),
     )
 
-    physx: DeformableObjectCfg = DeformableObjectCfg(
+    ovphysx: DeformableObjectCfg = DeformableObjectCfg(
         prim_path="{ENV_REGEX_NS}/Deformable",
-        cloning_contexts=("isaaclab.cloner:UsdReplicateContext",),
         init_state=DeformableObjectCfg.InitialStateCfg(pos=(0.4, 0.0, 0.102), rot=(0.70710678, 0.0, 0.0, 0.70710678)),
         spawn=sim_utils.MeshRectangleCfg(
             size=(0.2, 0.2),
@@ -160,8 +154,6 @@ class DeformableCfg(PresetCfg):
             ),
         ),
     )
-    isaacsim_physx = physx
-    ovphysx: DeformableObjectCfg = replace(physx, cloning_contexts=None)
 
     default = newton_mjwarp_vbd_proxy
 
@@ -198,10 +190,7 @@ class FrankaClothScenePresetCfg(PresetCfg):
 
     newton_mjwarp_vbd_proxy: FrankaClothSceneCfg = FrankaClothSceneCfg(num_envs=2048, env_spacing=2.0)
 
-    # The PhysX deformable asset uses USD replication; other scene assets keep their backend route.
-    physx: FrankaClothSceneCfg = FrankaClothSceneCfg(num_envs=2048, env_spacing=2.0)
-    isaacsim_physx = physx
-    ovphysx = physx
+    ovphysx: FrankaClothSceneCfg = FrankaClothSceneCfg(num_envs=2048, env_spacing=2.0)
 
     default = newton_mjwarp_vbd_proxy
 
@@ -218,9 +207,7 @@ class FrankaClothCameraScenePresetCfg(PresetCfg):
     """Scene presets for visual Franka cloth lifting."""
 
     newton_mjwarp_vbd_proxy: FrankaClothCameraSceneCfg = FrankaClothCameraSceneCfg(num_envs=128, env_spacing=2.5)
-    physx: FrankaClothCameraSceneCfg = FrankaClothCameraSceneCfg(num_envs=128, env_spacing=2.5)
-    isaacsim_physx = physx
-    ovphysx = physx
+    ovphysx: FrankaClothCameraSceneCfg = FrankaClothCameraSceneCfg(num_envs=128, env_spacing=2.5)
     default = newton_mjwarp_vbd_proxy
 
 
