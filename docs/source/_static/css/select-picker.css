@@ -46,7 +46,10 @@
     height: 1rem;
     background: var(--pst-color-text-muted);
     content: "";
-    mask: no-repeat center / contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --select-picker-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    /* Chrome before 120 and Safari before 15.4 know only the prefixed form; without it the box is filled. */
+    -webkit-mask: no-repeat center / contain var(--select-picker-icon);
+    mask: no-repeat center / contain var(--select-picker-icon);
     transition: transform 0.15s ease;
 }
 
@@ -241,7 +244,10 @@
 
 .select-picker-option.selected .select-picker-check {
     background: currentColor;
-    mask: no-repeat center / contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3.2 3L13 4.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --select-picker-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3.2 3L13 4.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    /* Chrome before 120 and Safari before 15.4 know only the prefixed form; without it the box is filled. */
+    -webkit-mask: no-repeat center / contain var(--select-picker-icon);
+    mask: no-repeat center / contain var(--select-picker-icon);
 }
 
 .select-picker-status {
