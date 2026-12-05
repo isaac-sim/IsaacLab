@@ -59,8 +59,8 @@ class OVRTXBackendCfg(BackendCfg):
     """Normalized simulation device: ``cpu`` or ``cuda:<index>``."""
     motion_bvh: Literal["disable", "enable", "auto"] | None = None
     """Motion BVH mode passed to the native engine."""
-    minimal_only: bool = False
-    """Whether native startup enables only RTX Minimal, leaving real-time path tracing and path tracing unavailable."""
+    _minimal_only: bool = False
+    """Whether native startup enables only RTX Minimal. Clone preparation derives it from the scene's cameras."""
 
 
 @configclass

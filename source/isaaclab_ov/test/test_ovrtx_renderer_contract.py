@@ -307,7 +307,7 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     monkeypatch.setenv("ISAAC_LAB_SHARE_OVSTAGE", str(int(not shared_physics)))
     other = sim.get_or_create_backend(replace(cfg, enable_shadows=True))
     assert other.backend is not None
-    assert other.backend.cfg.minimal_only is minimal_only
+    assert other.backend.cfg._minimal_only is minimal_only
     assert (other.backend is renderer.backend) is shared_physics
     assert (other.scene is renderer.scene) is shared_physics
     assert loaded == [str(dependency)] * (1 if shared_physics else 2)
@@ -489,7 +489,7 @@ def test_ovrtx_starts_minimal_only_when_every_consumer_is_a_minimal_scene_camera
 
     OvrtxReplicateContext.prepare(sim, {OvrtxReplicateContext: set()})
 
-    assert {renderer.backend.cfg.minimal_only for renderer in sim.get_backends(OVRTXRendererCfg)} == {minimal_only}
+    assert {renderer.backend.cfg._minimal_only for renderer in sim.get_backends(OVRTXRendererCfg)} == {minimal_only}
 
 
 def test_ovrtx_startup_mode_changes_release_the_retained_modes(monkeypatch):
@@ -505,7 +505,7 @@ def test_ovrtx_startup_mode_changes_release_the_retained_modes(monkeypatch):
     monkeypatch.setattr(ovrtx_renderer_module, "Renderer", create)
     monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", lambda cfg: events.append(("redirect", cfg)))
     all_modes = OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=True, device="cpu")
-    minimal = replace(all_modes, minimal_only=True)
+    minimal = replace(all_modes, _minimal_only=True)
 
     first = sim.get_or_create_backend(all_modes)
     # An engine with matching modes reuses the retained resources.
@@ -530,7 +530,7 @@ def test_ovrtx_startup_mode_changes_release_the_retained_modes(monkeypatch):
 def test_minimal_only_engine_renders_late_cameras_in_minimal(monkeypatch, caplog):
     """A late camera that requests a disabled mode is demoted to Minimal with a warning, without changing its config."""
     renderer, _ = _make_search_cameras(monkeypatch, use_ovstage=False, num_envs=1, cameras=[])
-    renderer.backend.cfg.minimal_only = True
+    renderer.backend.cfg._minimal_only = True
     build, layers = ovrtx_renderer_module.build_render_product_as_string, []
     monkeypatch.setattr(
         ovrtx_renderer_module,

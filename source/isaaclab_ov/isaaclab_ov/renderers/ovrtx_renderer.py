@@ -344,8 +344,8 @@ class OVRTXBackend:
             suppress_deprecation_warnings=True,
             texture_streaming_mode=TextureStreamingMode.SYNCHRONOUS,
             enable_minimal=True,
-            enable_realtimepathtracing=not cfg.minimal_only,
-            enable_pathtracing=not cfg.minimal_only,
+            enable_realtimepathtracing=not cfg._minimal_only,
+            enable_pathtracing=not cfg._minimal_only,
         )
         self.next_camera_id = 0
         if not cfg.use_ovstage:
@@ -1141,7 +1141,7 @@ class OVRTXRenderer(BaseRenderer):
         """Register the render products and bindings of a camera sensor in the prepared scene."""
         if str(wp.get_device(spec.device)) != self._device:
             raise ValueError("Cameras sharing an OVRTX renderer must use the simulation device.")
-        if self.backend.cfg.minimal_only and (
+        if self.backend.cfg._minimal_only and (
             _resolve_rtx_render_mode(spec.cfg.render_settings, spec.cfg.data_types)[0] != RtxRenderMode.MINIMAL
         ):
             logger.warning(
