@@ -9,8 +9,6 @@ import numpy as np
 import pytest
 import torch
 
-from isaaclab.utils.math import quat_from_euler_xyz
-
 from isaaclab_mimic.locomanipulation_sdg.occupancy_map_utils import OccupancyMap, OccupancyMapDataValue, Point2d
 from isaaclab_mimic.locomanipulation_sdg.path_utils import ParameterizedPath
 from isaaclab_mimic.locomanipulation_sdg.scene_utils import HasPose
@@ -60,12 +58,11 @@ def test_path_distance_matches_point(length, query, expected_point, expected_dis
 
 @pytest.mark.parametrize("shape", [(7,), (2, 7), (2, 1, 7)])
 def test_navigation_heading(shape: tuple[int, ...], monkeypatch: pytest.MonkeyPatch) -> None:
-    angles = torch.tensor([0.8, 0.6, -1.0])
-    quat = quat_from_euler_xyz(*angles.unbind())
-    pose = torch.cat([torch.tensor([0.7, -0.2, 0.9]), quat]).expand(shape)
+    # Exact quaternion for roll pi/2, pitch 0, yaw -pi/2 (XYZW).
+    pose = torch.tensor([0.7, -0.2, 0.9, 0.5, -0.5, -0.5, 0.5]).expand(shape)
     monkeypatch.setattr(HasPose, "get_pose", lambda self: pose)
     entity = HasPose()
-    expected = torch.tensor([0.7, -0.2, -1.0]).expand(shape[:-1] + (3,))
+    expected = torch.tensor([0.7, -0.2, -torch.pi / 2]).expand(shape[:-1] + (3,))
     torch.testing.assert_close(entity.get_pose_2d(), expected)
     heading = entity.get_transform_2d()[..., :2, 0]
-    torch.testing.assert_close(heading, torch.stack([angles[2].cos(), angles[2].sin()]).expand_as(heading))
+    torch.testing.assert_close(heading, torch.tensor([0.0, -1.0]).expand_as(heading))
