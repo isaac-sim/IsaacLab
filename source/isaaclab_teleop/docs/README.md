@@ -30,7 +30,7 @@ XR anchor synchronization, retargeting pipelines, and action-tensor generation.
 
 | Component | Responsibility |
 |---|---|
-| `XrAnchorManager` | XR anchor prim setup, dynamic/static synchronization, coordinate-frame transform computation |
+| `ExternalXrAnchor` | XR anchor prim setup, committed anchor publications, coordinate-frame transform computation |
 | `TeleopSessionLifecycle` | Pipeline building, OpenXR handle acquisition, session create/destroy, action-tensor extraction |
 | `CommandHandler` | Callback registration and XR message-bus command dispatch |
 
@@ -109,7 +109,7 @@ uv run --extra ovxr isaaclab teleop run \
     --task My-Isaac-Capture-Env-v0 --ovxr
 ```
 
-Kit XR (`--xr` with Isaac Sim) is deprecated.
+Kit XR (`--xr` with Isaac Sim) was removed.
 
 For OVXR teleoperation, installation, MCAP replay, camera panels and the
 optional desktop mirror, see the [OVXR teleoperation guide](../../../docs/source/how-to/ovxr_teleoperation.rst).
@@ -200,16 +200,10 @@ scenes; they are not lossless recorders or rolling-shutter playback.
   observation terms.
   Cameras named in `keep` stay in the scene, but their observation terms are still removed.
 
-## Run with Docker
-
-Docker instructions for the deprecated Kit XR workflow are in the
-[CloudXR and XR device setup guide](https://isaac-sim.github.io/IsaacLab/main/source/how-to/cloudxr_teleoperation.html).
-
 ## Dependencies
 
 - **`isaaclab`** -- core Isaac Lab framework
 - **`isaaclab_ov`** -- required by the optional OVXR session adapter; the standalone `isaaclab_teleop` package does not install this backend automatically
 - **`isaacteleop`** -- Isaac Capture retargeting engine, device I/O, and session management
-- **`isaacsim`** -- Isaac Sim runtime (provides the Kit XR bridge for OpenXR handle acquisition)
 - **OVXR / OVRTX / OVStage** -- matched native runtime and stock peers for OVXR
 - **OVUI** -- optional desktop-mirror extra; headset-only operation does not import it

@@ -10,7 +10,6 @@ The robot must keep its pelvis upright at a target height.
 
 import math
 
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import KaminoPADMMCfg, KaminoPADMMSolverCfg, NewtonCfg, NewtonShapeCfg
 
 import isaaclab.sim as sim_utils
@@ -22,7 +21,6 @@ from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
@@ -74,8 +72,6 @@ class DrLegsPhysicsCfg(PresetCfg):
 
     default: NewtonCfg = _kamino_newton_cfg()
     newton_kamino: NewtonCfg = _kamino_newton_cfg()
-    isaacsim_physx: PhysxCfg = PhysxCfg()
-    physx: PhysxAutoCfg = PhysxAutoCfg(isaacsim_physx=isaacsim_physx)
 
 
 def dr_legs_robot_cfg() -> ArticulationCfg:
@@ -85,8 +81,6 @@ def dr_legs_robot_cfg() -> ArticulationCfg:
     cfg.actuators["driven_joints"].joint_effort_limit = preset(
         default=math.inf,
         newton_kamino=math.inf,
-        isaacsim_physx=3.1,
-        physx=3.1,
     )
     return cfg
 
@@ -127,21 +121,12 @@ class ActionsCfg:
     )
 
 
-def _physx_actions_cfg() -> ActionsCfg:
-    """Return the PhysX joint-target action profile."""
-    cfg = ActionsCfg()
-    cfg.joint_pos.scale = 0.1
-    return cfg
-
-
 @configclass
 class DrLegsActionsCfg(PresetCfg):
     """Backend-specific DR Legs action presets."""
 
     default: ActionsCfg = ActionsCfg()
     newton_kamino: ActionsCfg = ActionsCfg()
-    physx: ActionsCfg = _physx_actions_cfg()
-    isaacsim_physx: ActionsCfg = physx
 
 
 @configclass
@@ -263,8 +248,6 @@ class DrLegsEventCfg(PresetCfg):
 
     default: EventCfg = _newton_event_cfg()
     newton_kamino: EventCfg = _newton_event_cfg()
-    physx: EventCfg = EventCfg()
-    isaacsim_physx: EventCfg = physx
 
 
 @configclass

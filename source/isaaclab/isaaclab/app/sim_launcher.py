@@ -20,7 +20,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import torch
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
@@ -30,13 +29,12 @@ from isaaclab_visualizers.rerun import RerunBackendCfg
 from isaaclab_visualizers.viser import ViserBackendCfg
 
 from ..envs.utils.video_recorder_cfg import CAPTURE_VISUALIZER_TYPES, VideoRecorderCfg, parse_video_source
-from ..physics.physics_manager_cfg import PhysicsCfg, PhysxAutoCfg, _resolve_physx_auto_cfg
+from ..physics.physics_manager_cfg import PhysicsCfg
 from ..renderers.renderer_cfg import RendererCfg
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
 from ..sensors.camera.camera_cfg import CameraCfg
 from ..sim.simulation_cfg import SimulationCfg
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
-from ..utils.backend_utils import warn_kit_selector
 from ..utils.device import set_cuda_device
 from ..utils.math import create_rotation_matrix_from_view, quat_from_matrix
 from ..utils.string import string_to_callable
@@ -239,13 +237,11 @@ def validate_launch(  # noqa: C901
     physics = None
     if launcher_args.get("physics"):
         physics_options = {
-            "physx": lambda: PhysxAutoCfg(isaacsim_physx=PhysxCfg(), ovphysx=OvPhysxCfg()),
-            "isaacsim_physx": PhysxCfg,
+            "physx": OvPhysxCfg,
             "ovphysx": OvPhysxCfg,
             "newton_mjwarp": NewtonCfg,
             "newton_vbd": lambda: NewtonCfg(solver_cfg=VBDSolverCfg()),
         }
-        warn_kit_selector(launcher_args["physics"], stacklevel=3)
         physics = physics_options[launcher_args["physics"]]()
     visualizer_types = {
         "kit": KitBackendCfg,
@@ -307,11 +303,9 @@ def validate_launch(  # noqa: C901
                     if isinstance(viewer.backend, NewtonGLBackendCfg):
                         for option, value in alias_options.items():
                             setattr(viewer.backend, option, value)
-        if livestream or launcher_args.get("xr", False):
+        if livestream:
             if not any(isinstance(viewer.backend, KitBackendCfg) for viewer in node.visualizer_cfgs):
-                node.visualizer_cfgs.append(
-                    template.replace(backend=KitBackendCfg(), headless=bool(launcher_args.get("xr", False)))
-                )
+                node.visualizer_cfgs.append(template.replace(backend=KitBackendCfg(), headless=False))
         node.visualizer_cfgs = [viewer for viewer in node.visualizer_cfgs if viewer.backend]
 
     viewers = [viewer for sim in simulations for viewer in sim.visualizer_cfgs]
@@ -373,12 +367,8 @@ def validate_launch(  # noqa: C901
     kit_sources = []
     launcher_args["kit_visualizer"] = False
     launcher_args.setdefault("enable_cameras", False)
-    if not any(isinstance(node, PhysicsCfg) for node in configs):
-        kit_sources.append("the default Isaac Sim / Kit runtime")
     for node in configs:
-        if isinstance(node, PhysxAutoCfg) and node.ovphysx is None:
-            kit_sources.append("Isaac Sim PhysX physics (PhysxCfg)")
-        elif isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)) and node.launcher_type == _KIT_LAUNCHER:
+        if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)) and node.launcher_type == _KIT_LAUNCHER:
             kit_sources.append("the Kit visualizer" if isinstance(node, VisualizerBackendCfg) else type(node).__name__)
         elif isinstance(node, VisualizerCfg) and isinstance(node.backend, KitBackendCfg):
             launcher_args["kit_visualizer"] |= not node.headless
@@ -392,9 +382,7 @@ def validate_launch(  # noqa: C901
             kit_sources.append(source)
     kit_sources = tuple(dict.fromkeys(kit_sources))
     for node in configs:
-        if isinstance(node, PhysxAutoCfg):
-            replacements[id(node)] = _resolve_physx_auto_cfg(node, bool(kit_sources))
-        elif isinstance(node, VisualizerCfg) and max_visible is not None:
+        if isinstance(node, VisualizerCfg) and max_visible is not None:
             node.max_visible_envs = max_visible
 
     configs = _walk_runtime_configs(cfg, replacements)
@@ -484,11 +472,8 @@ def launch_simulation(
 
     livestream = launcher_args.get("livestream", -1)
     livestream = int(os.environ.get("LIVESTREAM", 0) if livestream is None or int(livestream) < 0 else livestream)
-    xr = (
-        launcher_args.get("xr", False) is True or os.environ.get("XR", "0") == "1"
-    )  # the XR flag or environment variable
-    if kit_sources and not livestream and not xr:
-        # Livestreaming and XR need Kit and have no replacement yet, so they do not warn.
+    if kit_sources and not livestream:
+        # Livestreaming needs Kit and has no replacement yet, so it does not warn.
         warnings.warn(
             f"Running on Isaac Sim (Kit) is deprecated in 3.1 and will be removed in 3.2 ({', '.join(kit_sources)}). "
             "Use Newton or OvPhysX physics, the OVRTX or Newton Warp renderer, and the Newton GL visualizer.",

@@ -83,13 +83,13 @@ Collect five demonstrations by running the following command:
 
 .. code:: bash
 
-   uv run --extra teleop,isaacsim isaaclab teleop record \
+   uv run --extra ovxr isaaclab teleop record \
    --task IsaacContrib-PickPlace-GR1T2-Abs \
-   --visualizer kit \
-   --xr \
-   --device cpu \
+   --device cpu physics=ovphysx --ovxr \
    --num_demos 5 \
    --dataset_file ./datasets/dataset_gr1.hdf5
+
+Recording uses OVXR (see :ref:`ovxr-teleoperation`) because Kit XR (``--xr``) was removed.
 
 
 .. note::
@@ -272,17 +272,8 @@ generated using Isaac Lab Mimic for the ``Isaac-NutPour-GR1T2-Pink-IK-Abs-Mimic-
    .. attention::
       **The following commands are only for your reference and are not required for this demo.**
 
-   To collect demonstrations:
-
-   .. code:: bash
-
-      uv run --extra teleop,isaacsim isaaclab teleop record \
-      --task IsaacContrib-NutPour-GR1T2-Pink-IK-Abs \
-      --visualizer kit \
-      --device cpu \
-      --xr \
-      --num_demos 5 \
-      --dataset_file ./datasets/dataset_gr1_nut_pouring.hdf5
+   Collecting new demonstrations needs XR, which this task does not support yet (Kit XR was removed
+   and the task does not run on OVXR). Use the provided dataset.
 
    To annotate the demonstrations:
 
@@ -429,11 +420,9 @@ Follow the same data collection, annotation, and generation process as demonstra
 
    .. code:: bash
 
-      uv run --extra teleop,isaacsim isaaclab teleop record \
-      --device cpu \
-      --xr \
-      --visualizer kit \
+      uv run --extra ovxr isaaclab teleop record \
       --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
+      --device cpu physics=ovphysx --ovxr \
       --dataset_file ./datasets/dataset_g1_locomanip.hdf5 \
       --num_demos 5
 

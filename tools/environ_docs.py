@@ -46,7 +46,6 @@ if TYPE_CHECKING:
 # under their typed ``physics=`` or ``renderer=`` selectors, never ``presets=``.
 _BACKEND_MIRROR_NAMES = frozenset(
     {
-        "isaacsim_physx",
         "newton_kamino",
         "newton_mjwarp",
         "newton_mjwarp_nerd",

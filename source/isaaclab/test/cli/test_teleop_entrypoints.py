@@ -62,7 +62,7 @@ def test_teleop_workflow_help_exposes_task_preset_selectors(source_checkout_root
 @pytest.mark.parametrize(("command", "script_parts"), TELEOP_WORKFLOWS.items())
 def test_teleop_dispatches_to_its_workflow(source_checkout_root: Path, command, script_parts, monkeypatch):
     """``isaaclab teleop`` runs each workflow's entrypoint in process with the remaining arguments."""
-    args = [command, "--task", "IsaacContrib-PickPlace-Locomanipulation-G1-Abs", "--xr"]
+    args = [command, "--task", "IsaacContrib-PickPlace-Locomanipulation-G1-Abs", "--ovxr"]
     module_name, entrypoint = TELEOP_ENTRYPOINTS[command]
     workflow = mock.Mock(return_value=0)
     monkeypatch.setattr(importlib.import_module(module_name), entrypoint, workflow)

@@ -436,7 +436,6 @@ def run_consolidated_demo(env_cfg, success_term, teleop_cfg, cleanup):
             create_isaac_teleop_device(
                 teleop_cfg,
                 visualizers=env.unwrapped.sim.visualizers,
-                use_kit_xr_bridge=False,
                 cloudxr_env_file=CLOUDXR_STANDALONE_ENV,
             )
         )

@@ -7,24 +7,16 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import math
 from collections.abc import Callable
-from typing import Any
 
 import numpy as np
 
 logger = logging.getLogger(__name__)
 
-from isaaclab.sim import SimulationContext
-from isaaclab.sim.utils.stage import get_current_stage, get_current_stage_id
 
 from .xr_cfg import XrAnchorRotationMode
-
-with contextlib.suppress(ModuleNotFoundError):
-    import usdrt
-    from usdrt import Rt
 
 
 class _XrAnchorPosePolicy:
@@ -149,77 +141,3 @@ class _XrAnchorPosePolicy:
             [fq_img[0], fq_img[1], fq_img[2], pxr_final_quat.GetReal()], dtype=np.float64
         )
         return pxr_mat
-
-
-class XrAnchorSynchronizer:
-    """Adapt the shared anchor policy to Kit Fabric and XRCore pre-sync events."""
-
-    def __init__(self, xr_core: Any, xr_cfg: Any, xr_anchor_headset_path: str):
-        self._xr_core = xr_core
-        self._xr_cfg = xr_cfg
-        self._xr_anchor_headset_path = xr_anchor_headset_path
-        self._policy = _XrAnchorPosePolicy(xr_cfg)
-        stage = get_current_stage()
-        anchor = stage.GetPrimAtPath(xr_anchor_headset_path)
-        self.__anchor_headset_layer_identifier = anchor.GetPrimStack()[0].layer.identifier
-        self._reference_world_matrix = None
-        if xr_cfg.anchor_prim_path is not None:
-            rt_stage = usdrt.Usd.Stage.Attach(get_current_stage_id())
-            reference = rt_stage.GetPrimAtPath(xr_cfg.anchor_prim_path)
-            if not reference.IsValid():
-                raise ValueError(f"No XR reference frame at {xr_cfg.anchor_prim_path!r}.")
-            self._reference_world_matrix = Rt.Xformable(reference).GetFabricHierarchyWorldMatrixAttr()
-
-    def reset(self):
-        self._policy.reset()
-        self.sync_headset_to_anchor()
-
-    def toggle_anchor_rotation(self):
-        self._policy.toggle_anchor_rotation()
-
-    def get_world_transform(self) -> tuple[np.ndarray, np.ndarray] | None:
-        """Return the anchor world transform.
-
-        Returns the cached world transform that was computed by the most recent
-        call to :meth:`sync_headset_to_anchor`.  Using the cached value avoids
-        a Fabric/USD layer mismatch: when the XR anchor prim is a child of a
-        physics-driven prim (e.g. the robot pelvis), reading
-        ``GetFabricHierarchyWorldMatrixAttr`` would compose the Fabric-side
-        parent transform (updated by physics) with a local xform that was
-        decomposed against the USD-side parent (which can lag behind),
-        producing an incorrect world matrix that drifts as the robot moves.
-
-        Returns:
-            A ``(position, quat_xyzw)`` tuple of numpy float64 arrays,
-            or ``None`` if :meth:`sync_headset_to_anchor` has not run yet.
-        """
-        return self._policy.get_world_transform()
-
-    def sync_headset_to_anchor(self):
-        """Sync XR anchor pose in USD for both dynamic and static anchoring.
-
-        For **dynamic** anchoring (``anchor_prim_path`` is set), the reference
-        prim's world position is read from Fabric and ``anchor_pos`` is added
-        as an offset.  For **static** anchoring (no prim path), ``anchor_pos``
-        is used directly as the world position.
-
-        In both cases the function calls ``set_world_transform_matrix`` on the
-        XR core so that the rendering anchor and the pipeline's
-        ``world_T_anchor`` matrix are guaranteed to agree, and caches the
-        world transform for :meth:`get_world_transform`.
-        """
-        try:
-            reference = None
-            if self._reference_world_matrix is not None:
-                matrix = self._reference_world_matrix.Get()
-                reference = np.array([[matrix[i][j] for j in range(4)] for i in range(4)]).T
-            matrix = self._policy.update(
-                reference,
-                lambda: SimulationContext.instance().get_rendering_dt(),
-                getattr(self, "_previous_headpose", None),
-            )
-            self._xr_core.set_world_transform_matrix(
-                self._xr_anchor_headset_path, matrix, self.__anchor_headset_layer_identifier
-            )
-        except Exception as e:
-            logger.warning(f"XR: Anchor sync failed: {e}")
