@@ -160,6 +160,21 @@ root_pos_w = Term(
 
 
 @wp.func
+def _distance_from_origin(
+    world: int, root_link_pose_w: wp.array(dtype=wp.transformf), env_origins: wp.array(dtype=wp.vec3f)
+) -> float:
+    position, origin = wp.transform_get_translation(root_link_pose_w[world]), env_origins[world]
+    return wp.length(wp.vec2f(position[0] - origin[0], position[1] - origin[1]))
+
+
+distance_from_origin = Term(
+    torch=lambda root_link_pose_w, env_origins: (root_link_pose_w[:, :2] - env_origins[:, :2]).norm(dim=1),
+    warp=_distance_from_origin,
+)
+"""Horizontal distance [m] of the root from the world's environment origin, such as the distance a robot walked."""
+
+
+@wp.func
 def _root_quat_w(
     world: int, element: int, root_link_pose_w: wp.array(dtype=wp.transformf), make_quat_unique: bool
 ) -> float:
