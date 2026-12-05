@@ -188,11 +188,12 @@ def _rollout(sim: SimulationContext, cfgs: dict[str, ArticulationCfg]) -> tuple[
     for _ in range(NUM_STEPS):
         for name, articulation in articulations.items():
             trace = traces[name]
-            # Read the raw PhysX state first: it bypasses the data's joint-state shadow, so it cannot refresh a stale
-            # shadow before the actuators read it.
+            articulation.write_data_to_sim()
+            # Read the raw PhysX state only after the actuators ran: with identity ordering the PhysX getters write the
+            # buffers the actuators read, so reading first would refresh a stale actuator input. No physics step runs
+            # in between, so this is still the state the actuators acted on.
             for key, read in (("raw_joint_pos", "get_dof_positions"), ("raw_joint_vel", "get_dof_velocities")):
                 trace[key].append(wp.to_torch(getattr(articulation.root_view, read)())[:, trace["user_to_backend"]])
-            articulation.write_data_to_sim()
             # Record the state the actuators acted on and their outputs. Reading the public state only after the
             # actuators ran keeps a stale shadow observable on the next step.
             trace["joint_pos"].append(articulation.data.joint_pos.torch.clone())
