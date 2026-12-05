@@ -782,6 +782,66 @@ def test_hard_reset_recreates_ordered_state_and_actuators(device: str) -> None:
                 assert not torch.equal(articulation.data.joint_pos.torch, position)
 
 
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))
+def test_effort_limit_updates_reach_solver_without_rebuilding_constants(
+    device: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Partial effort updates preserve other limits and refresh MuJoCo without rebuilding its constants."""
+    cfgs = _island_cfgs()
+    with build_simulation_context(sim_cfg=newton_sim_cfg(device, use_newton_actuators=False)) as sim:
+        articulations = spawn_assets({name: cfgs[name] for name in ("fixed", "ordered")})
+        sim.reset()
+        sim.step(render=False)
+        solver = sim.backend_manager.backend.solver
+        env_ids = torch.tensor([1], dtype=torch.int32, device=device)
+        joint_ids = torch.tensor([0, 2], dtype=torch.int32, device=device)
+        env_mask = wp.array([False, True], dtype=wp.bool, device=device)
+        for articulation in articulations.values():
+            original = articulation.data.joint_effort_limits.torch.clone()
+            joint_mask = wp.array(
+                [index in (0, 2) for index in range(articulation.num_joints)], dtype=wp.bool, device=device
+            )
+            user_to_backend = (
+                list(articulation.joint_ordering.user_to_backend_indices)
+                if articulation.joint_ordering is not None
+                else list(range(articulation.num_joints))
+            )
+            for selector in ("index", "mask"):
+                expected = original.clone()
+                with monkeypatch.context() as patch:
+
+                    def reject_rebuild():
+                        raise AssertionError("effort limits must not rebuild MuJoCo constants")
+
+                    patch.setattr(solver, "_set_const_0", reject_rebuild)
+                    for value in (4.0, 7.0):
+                        before = solver.mjw_model.jnt_actfrcrange.numpy().copy()
+                        expected[1, joint_ids.long()] = torch.tensor([value, 2.0 * value], device=device)
+                        if selector == "index":
+                            articulation.write_joint_effort_limit_to_sim_index(
+                                limits=expected[1:2, joint_ids.long()], env_ids=env_ids, joint_ids=joint_ids
+                            )
+                        else:
+                            articulation.write_joint_effort_limit_to_sim_mask(
+                                limits=expected, env_mask=env_mask, joint_mask=joint_mask
+                            )
+                        sim.step(render=False)
+                        torch.testing.assert_close(articulation.data.joint_effort_limits.torch, expected)
+                        expected_backend = torch.empty_like(expected)
+                        expected_backend[:, user_to_backend] = expected
+                        torch.testing.assert_close(
+                            _model_attribute(articulation, "joint_effort_limit"), expected_backend
+                        )
+                        after = solver.mjw_model.jnt_actfrcrange.numpy()
+                        np.testing.assert_array_equal(after[0], before[0])
+                        changed = np.flatnonzero(np.any(after[1] != before[1], axis=1))
+                        assert len(changed) == 2
+                        np.testing.assert_allclose(np.sort(after[1, changed, 1]), [value, 2.0 * value])
+                        np.testing.assert_allclose(after[1, changed, 0], -after[1, changed, 1])
+                articulation.write_joint_effort_limit_to_sim_index(limits=original)
+                sim.step(render=False)
+
+
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_fixed_tendon_mask_writer_reaches_solver_on_every_replay(device: str) -> None:
     """Each replay of a captured fixed-tendon mask write updates the masked cells and the solver's copy of them.
