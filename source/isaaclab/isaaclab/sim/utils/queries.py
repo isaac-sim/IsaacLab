@@ -424,7 +424,7 @@ def resolve_matching_prims_from_source(
     if matches:
         index, matched = min(matches, key=lambda item: len(item[1].suffix))
         source_path, destination = sources[plan.topology.world_prototypes[index]], templates[index]
-        dest_expr = destination.format("[^/]+")
+        dest_expr = destination.format(matched.instance)
         source_prim = get_current_stage().GetPrimAtPath(source_path)
         prims = _iter_matching_prims_in_subtree(source_path + matched.suffix, source_prim)
         results = [(prim, dest_expr + prim.GetPath().pathString[len(source_path) :]) for prim in prims]
