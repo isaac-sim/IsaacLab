@@ -153,7 +153,9 @@ def save_pbt_checkpoint(workspace_dir, curr_policy_score, curr_iter, algo, param
 
         pbt_checkpoint = {
             "iteration": curr_iter,
-            "true_objective": curr_policy_score,
+            # environments log the objective as a tensor, which yaml.FullLoader cannot read back;
+            # .item() keeps int and float scores exactly as they were
+            "true_objective": curr_policy_score.item() if hasattr(curr_policy_score, "item") else curr_policy_score,
             "frame": algo.frame,
             "params": params,
             "checkpoint": os.path.abspath(checkpoint_file),
@@ -186,14 +188,14 @@ def load_pbt_ckpts(workspace_dir, cur_policy_id, num_policies, pbt_iteration) ->
             if iteration <= pbt_iteration:
                 ctime_ts = os.path.getctime(os.path.join(policy_dir, pbt_checkpoint_file))
                 created_str = datetime.datetime.fromtimestamp(ctime_ts).strftime("%Y-%m-%d %H:%M:%S")
-                with open(os.path.join(policy_dir, pbt_checkpoint_file)) as fobj:
-                    now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                    print(
-                        f"Policy {cur_policy_id} [{now_str}]: Loading"
-                        f" policy-{policy_idx} {pbt_checkpoint_file} (created at {created_str})"
-                    )
-                    checkpoints[policy_idx] = safe_filesystem_op(yaml.load, fobj, Loader=yaml.FullLoader)
-                    break
+                now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                print(
+                    f"Policy {cur_policy_id} [{now_str}]: Loading"
+                    f" policy-{policy_idx} {pbt_checkpoint_file} (created at {created_str})"
+                )
+                # reopen the file on every attempt; a retry on a consumed handle would read an empty document
+                checkpoints[policy_idx] = safe_filesystem_op(_load_yaml, os.path.join(policy_dir, pbt_checkpoint_file))
+                break
 
     return checkpoints
 
@@ -291,3 +293,8 @@ class PbtTablePrinter:
                 t.add_row([k, self.fmt(before[k]), self.fmt(after[k])])
         print(header + ":")
         print(t if t._rows else "(no changes)")
+
+
+def _load_yaml(path: str):
+    with open(path) as fobj:
+        return yaml.load(fobj, Loader=yaml.FullLoader)
