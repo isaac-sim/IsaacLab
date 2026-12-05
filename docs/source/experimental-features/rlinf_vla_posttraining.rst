@@ -363,6 +363,15 @@ The exact path is printed at startup as ``[INFO] Logging to: ...``. To resume tr
 ``global_step_<N>`` directory via ``--checkpoint``. For playback, ``--checkpoint`` also
 accepts ``latest`` and ``best``; both select the newest saved RLinf checkpoint.
 
+.. note::
+
+   For PPO recipes with a value head and ``actor.optim.critic_warmup_steps > 0``, resume from a
+   checkpoint saved after critic warmup has finished. Isaac Lab detects the saved actor and critic
+   optimizer groups and skips repeating warmup so that RLinf restores the full optimizer state.
+   The pinned RLinf version does not save warmup progress; checkpoints saved during warmup are
+   rejected rather than restarting the warmup phase. Warmup steps count optimizer updates, not
+   ``global_step_<N>`` epochs.
+
 .. tip::
 
    Training throughput scales with the number of parallel environments. If your
