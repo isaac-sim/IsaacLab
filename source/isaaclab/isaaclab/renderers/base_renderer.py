@@ -174,21 +174,7 @@ class BaseRenderer(ABC):
         pass
 
     def write(self, write: Sequence[Update], *, simulation_time_ns: int | None = None) -> None:
-        """Write data to the renderer.
-
-        For camera poses, target the render product path and supply world positions
-        (``camera:position``, ``wp.vec3f``) and world orientations (``camera:orientation``,
-        ``wp.quatf`` in xyzw order). Each column contains one value per view. Include
-        ``camera:intrinsics`` (``wp.mat33f``) when supplying initial calibration.
-
-        For runtime calibration, send ``camera:intrinsics`` and ``camera:projectionParameters``
-        together for all views, preserving unselected values. The latter is a ``(5, N)``
-        ``wp.float32`` array with rows for focal length, horizontal and vertical aperture, then
-        horizontal and vertical aperture offsets, all in the scene's camera length units.
-        Apply calibration to runtime state without editing the authored USD stage. Validate
-        before changing state, since the camera commits its buffers only after the write succeeds.
-        Consume the arrays before returning or order reads on the producing Warp stream so
-        the camera can reuse their storage.
+        """Apply updates to render products.
 
         Args:
             write: Updates to apply.

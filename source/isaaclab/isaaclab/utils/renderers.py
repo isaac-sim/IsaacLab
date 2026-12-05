@@ -76,7 +76,16 @@ def get_camera_capture_data(captures: Mapping[str, _CaptureData], handle: object
 
 
 def camera_update_columns(update: Update, view_count: int, device: str | wp.Device) -> dict[str, ProxyArray]:
-    """Unpack one pose sample or runtime calibration in sensor view order."""
+    """Unpack one pose sample or runtime calibration in sensor view order.
+
+    Pose columns contain world positions and xyzw world orientations, with optional intrinsic
+    matrices for initial calibration. Runtime calibration pairs intrinsic matrices with a
+    projection parameter array. Its five rows are focal length, horizontal and vertical aperture,
+    and horizontal and vertical aperture offsets, all in the scene's camera length units.
+
+    The sensor reuses the calibration buffers after the write. Backends must consume them before
+    returning or order their reads on the producing Warp stream.
+    """
     import warp as wp
 
     from ..renderers import WriteMode
