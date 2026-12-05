@@ -11,7 +11,7 @@ import torch
 
 from isaaclab.envs import DirectRLEnv
 from isaaclab.utils import index_fill_
-from isaaclab.utils.assets import retrieve_file_path
+from isaaclab.utils.assets import read_file
 from isaaclab.utils.math import (
     axis_angle_from_quat,
     combine_frame_transforms,
@@ -152,14 +152,10 @@ class DisassemblyEnv(DirectRLEnv):
     def _load_assembly_info(self):
         """Load grasp pose and disassembly distance for plugs in each environment."""
 
-        plug_grasp_path = retrieve_file_path(self.cfg_task.plug_grasp_json)
-        with open(plug_grasp_path) as f:
-            plug_grasp_dict = json.load(f)
+        plug_grasp_dict = json.load(read_file(self.cfg_task.plug_grasp_json))
         plug_grasps = [plug_grasp_dict[f"asset_{self.cfg_task.assembly_id}"] for i in range(self.num_envs)]
 
-        disassembly_dist_path = retrieve_file_path(self.cfg_task.disassembly_dist_json)
-        with open(disassembly_dist_path) as f:
-            disassembly_dist_dict = json.load(f)
+        disassembly_dist_dict = json.load(read_file(self.cfg_task.disassembly_dist_json))
         disassembly_dists = [disassembly_dist_dict[f"asset_{self.cfg_task.assembly_id}"] for i in range(self.num_envs)]
 
         return torch.as_tensor(plug_grasps).to(self.device), torch.as_tensor(disassembly_dists).to(self.device)

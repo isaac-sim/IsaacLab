@@ -185,26 +185,25 @@ def test_get_pretrained_checkpoint_publish_path_uses_flat_workflow_directory(mon
     assert path == "omniverse://IsaacLab/PretrainedCheckpoints/rsl_rl/Isaac-Cartpole_physx_none_rsl_rl.pt"
 
 
-def test_get_published_pretrained_checkpoint_downloads_to_flat_cache(
+def test_get_published_pretrained_checkpoint_uses_shared_asset_cache(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ):
-    """Test that backend-aware downloads use the workflow cache directory."""
+    """The published remote address identifies the backend and the returned asset path is usable."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(pretrained_checkpoint, "ISAACLAB_NUCLEUS_DIR", "omniverse://IsaacLab")
     monkeypatch.setattr("sys.argv", ["play.py", "presets=depth"])
-    retrieved = {}
+    from isaaclab.utils import assets
 
-    def _retrieve_file_path(remote_path: str, download_dir: str) -> str:
-        retrieved["remote_path"] = remote_path
-        retrieved["download_dir"] = download_dir
-        destination = Path(download_dir) / Path(remote_path).name
-        destination.parent.mkdir(parents=True)
-        destination.touch()
-        return str(destination)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    filename = "Isaac-Cartpole-Camera-Direct_depth_newtonmjwarp_newton_rl_games.pth"
+    url = f"omniverse://IsaacLab/PretrainedCheckpoints/rl_games/{filename}"
 
-    monkeypatch.setattr(pretrained_checkpoint, "retrieve_file_path", _retrieve_file_path)
+    def read(address, **kwargs):
+        assert address == url
+        return b"checkpoint"
 
+    monkeypatch.setattr(assets, "_remote_read", read)
     path = pretrained_checkpoint.get_published_pretrained_checkpoint(
         "rl_games",
         "Isaac-Cartpole-Camera-Direct",
@@ -212,13 +211,14 @@ def test_get_published_pretrained_checkpoint_downloads_to_flat_cache(
         "newton",
     )
 
-    expected_download_dir = str(Path(".pretrained_checkpoints") / "rl_games")
-    filename = "Isaac-Cartpole-Camera-Direct_depth_newtonmjwarp_newton_rl_games.pth"
-    assert path == str(Path(expected_download_dir) / filename)
-    assert retrieved == {
-        "remote_path": f"omniverse://IsaacLab/PretrainedCheckpoints/rl_games/{filename}",
-        "download_dir": expected_download_dir,
-    }
+    assert Path(path).read_bytes() == b"checkpoint"
+    assert not Path(".pretrained_checkpoints").exists()
+
+    from isaaclab_rl.entrypoints.common import checkpoint_log_dir
+
+    output_dir = str(tmp_path / "logs")
+    assert checkpoint_log_dir(path, output_dir) == output_dir
+    assert checkpoint_log_dir(path, output_dir, nested=True) == output_dir
 
 
 def test_get_published_pretrained_checkpoint_reports_unpublished_checkpoint(
@@ -230,7 +230,7 @@ def test_get_published_pretrained_checkpoint_reports_unpublished_checkpoint(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(pretrained_checkpoint, "ISAACLAB_NUCLEUS_DIR", "omniverse://IsaacLab")
 
-    def _retrieve_file_path(remote_path: str, download_dir: str) -> str:
+    def _retrieve_file_path(remote_path: str) -> str:
         raise FileNotFoundError(f"Unable to find the file: {remote_path}")
 
     monkeypatch.setattr(pretrained_checkpoint, "retrieve_file_path", _retrieve_file_path)
@@ -256,9 +256,9 @@ def test_get_published_pretrained_checkpoint_raises_on_unwritable_cache(
     """Test that a local download failure is reported instead of being reported as unavailable."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(pretrained_checkpoint, "ISAACLAB_NUCLEUS_DIR", "omniverse://IsaacLab")
-    cause = PermissionError(13, "Permission denied", str(tmp_path / ".pretrained_checkpoints"))
+    cause = PermissionError(13, "Permission denied", str(tmp_path / "cache"))
 
-    def _retrieve_file_path(remote_path: str, download_dir: str) -> str:
+    def _retrieve_file_path(remote_path: str) -> str:
         raise cause
 
     monkeypatch.setattr(pretrained_checkpoint, "retrieve_file_path", _retrieve_file_path)
@@ -268,6 +268,5 @@ def test_get_published_pretrained_checkpoint_raises_on_unwritable_cache(
 
     message = str(error.value)
     assert "Isaac-Cartpole_physx_none_rsl_rl.pt" in message
-    assert str(tmp_path / ".pretrained_checkpoints" / "rsl_rl") in message
     assert "Permission denied" in message
     assert error.value.__cause__ is cause

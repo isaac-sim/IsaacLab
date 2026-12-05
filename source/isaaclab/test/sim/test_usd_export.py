@@ -472,17 +472,16 @@ def test_relative_references_of_a_scene_opened_from_a_file_resolve_in_another_di
     assert exported.GetPrimAtPath("/World/Robot").GetTypeName() == "Xform"
 
 
-def test_a_cached_remote_asset_is_referenced_by_its_url_without_opening_it(tmp_path, capfd, caplog):
+def test_a_cached_remote_asset_is_referenced_by_its_url_without_opening_it(tmp_path, capfd, caplog, monkeypatch):
     """The export names a cached remote asset by its URL in a copy no stage composes, so nothing opens the URL.
 
     An import resolves the URL only with a resolver that fetches it, so the export warns about it.
     """
     url = "https://example.com/Robots/robot.usda"
-    cached = Path(assets_utils._mirror_path(url, str(tmp_path / "cache")))
-    cached.parent.mkdir(parents=True)
-    robot = Usd.Stage.CreateNew(str(cached))
-    robot.SetDefaultPrim(robot.DefinePrim("/Robot", "Xform"))
-    robot.Save()
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    data = b'#usda 1.0\n(defaultPrim = "Robot")\ndef Xform "Robot" {}\n'
+    monkeypatch.setattr(assets_utils, "_remote_read", lambda url, **kwargs: data)
+    cached = assets_utils.retrieve_file_path(url)
     stage = Usd.Stage.CreateInMemory()
     stage.DefinePrim("/World/Robot").GetReferences().AddReference(str(cached))
     exporter = _Exporter(_scene(stage=stage, cable_objects={}))

@@ -55,7 +55,7 @@ import trimesh
 import warp as wp
 from trimesh.exchange.load import load
 
-from isaaclab.utils.assets import retrieve_file_path
+from isaaclab.utils.assets import lease_file_path
 
 """
 Simulation-Aware Policy Update (SAPU)
@@ -64,10 +64,10 @@ Simulation-Aware Policy Update (SAPU)
 
 def load_asset_mesh_in_warp(held_asset_obj, fixed_asset_obj, num_samples, device):
     """Create mesh objects in Warp for all environments."""
-    held_asset_local = retrieve_file_path(held_asset_obj, download_dir="./")
-    plug_trimesh = load(held_asset_local)
-    fixed_asset_local = retrieve_file_path(fixed_asset_obj, download_dir="./")
-    socket_trimesh = load(fixed_asset_local)
+    with lease_file_path(held_asset_obj) as held_asset_local:
+        plug_trimesh = load(held_asset_local)
+    with lease_file_path(fixed_asset_obj) as fixed_asset_local:
+        socket_trimesh = load(fixed_asset_local)
 
     plug_wp_mesh = wp.Mesh(
         points=wp.array(plug_trimesh.vertices, dtype=wp.vec3, device=device),
