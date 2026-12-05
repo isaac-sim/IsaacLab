@@ -54,10 +54,17 @@ TASK = replace(
             FLAT_TASK.commands["base_velocity"],
             params={
                 **FLAT_TASK.commands["base_velocity"].params,
-                "lin_vel_x": (0.3, 1.0),
+                "lin_vel_x": (0.7, 1.0),
                 "lin_vel_y": (0.0, 0.0),
                 "heading": (0.0, 0.0),
             },
+        ),
+    },
+    quantities={
+        "distance": mdp2.Quantity(
+            mdp.distance_from_origin,
+            inputs={"root_link_pose_w": robot.root_link_pose_w, "env_origins": scene.env_origins},
+            record=True,
         ),
     },
     observations={
@@ -78,10 +85,10 @@ TASK = replace(
         "feet_air_time": replace(FLAT_TASK.rewards["feet_air_time"], weight=0.125),
         "flat_orientation_l2": None,
     },
-    # Long enough to reach the goal platform at 1 m/s; reaching it ends the episode as a success.
+    # Long enough to reach the goal platform at the slowest command; reaching it ends the episode as a success.
     terminations={
         **FLAT_TASK.terminations,
-        "time_out": mdp2.TimeLimit(episode_length_s=35.0),
+        "time_out": mdp2.TimeLimit(episode_length_s=45.0),
         "goal_reached": mdp2.Termination(
             passed,
             inputs={"root_link_pose_w": robot.root_link_pose_w, "env_origins": scene.env_origins},
@@ -90,6 +97,13 @@ TASK = replace(
         ),
     },
     events={
+        # Promote worlds whose robot reached the goal and demote those that did not get halfway, before the reset.
+        "terrain_levels": mdp2.Event(
+            mdp.terrain_levels,
+            inputs={"distance": mdp2.quantities.distance, "level_origins": scene.level_origins},
+            outputs={"env_origins": scene.env_origins},
+            params={"promote_distance": _GOAL_DISTANCE, "demote_distance": 0.5 * _GOAL_DISTANCE},
+        ),
         **FLAT_TASK.events,
         "reset_base": replace(
             FLAT_TASK.events["reset_base"],
@@ -101,15 +115,17 @@ TASK = replace(
         ),
     },
 )
-"""The flat task with the rough-terrain reward weights, commanded along +x, from the start platform towards the goal."""
+"""The flat task with the rough-terrain reward weights, commanded along +x, from the start platform towards the goal.
+
+The commands are fast enough to reach the goal within an episode, so that every episode can ride the whole trail."""
 
 
 @configclass
 class AnymalDTrailMDP2EnvCfg(AnymalDFlatMDP2EnvCfg):
     """Velocity tracking with ANYmal D along trails.
 
-    The policy sees a height scan from a Newton ray caster. The terrain has no level curriculum: worlds spawn on the
-    start platforms of trails of all difficulties and are commanded along +x, the direction of the goal.
+    The policy sees a height scan from a Newton ray caster. Worlds spawn on the start platforms of the easiest trails,
+    are commanded along +x, the direction of the goal, and move to harder trails as their robots reach the goal.
     """
 
     sim: SimulationCfg = replace(
@@ -128,7 +144,7 @@ class AnymalDTrailMDP2EnvCfg(AnymalDFlatMDP2EnvCfg):
             _FLAT_SCENE.terrain,
             terrain_type="generator",
             terrain_generator=TRAIL_TERRAINS_CFG,
-            max_init_terrain_level=None,
+            max_init_terrain_level=1,
         ),
     )
     task: mdp2.TaskCfg = TASK
