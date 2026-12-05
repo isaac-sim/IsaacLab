@@ -153,8 +153,9 @@ def save_pbt_checkpoint(workspace_dir, curr_policy_score, curr_iter, algo, param
 
         pbt_checkpoint = {
             "iteration": curr_iter,
-            # environments log the objective as a tensor, which yaml.FullLoader cannot read back
-            "true_objective": float(curr_policy_score),
+            # environments log the objective as a tensor, which yaml.FullLoader cannot read back;
+            # .item() keeps int and float scores exactly as they were
+            "true_objective": curr_policy_score.item() if hasattr(curr_policy_score, "item") else curr_policy_score,
             "frame": algo.frame,
             "params": params,
             "checkpoint": os.path.abspath(checkpoint_file),
@@ -164,11 +165,6 @@ def save_pbt_checkpoint(workspace_dir, curr_policy_score, curr_iter, algo, param
 
         with open(pbt_checkpoint_file, "w") as fobj:
             yaml.dump(pbt_checkpoint, fobj)
-
-
-def _load_yaml(path: str):
-    with open(path) as fobj:
-        return yaml.load(fobj, Loader=yaml.FullLoader)
 
 
 def load_pbt_ckpts(workspace_dir, cur_policy_id, num_policies, pbt_iteration) -> dict | None:
@@ -297,3 +293,8 @@ class PbtTablePrinter:
                 t.add_row([k, self.fmt(before[k]), self.fmt(after[k])])
         print(header + ":")
         print(t if t._rows else "(no changes)")
+
+
+def _load_yaml(path: str):
+    with open(path) as fobj:
+        return yaml.load(fobj, Loader=yaml.FullLoader)
