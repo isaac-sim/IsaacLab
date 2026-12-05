@@ -38,6 +38,9 @@ class OvPhysxBackendCfg(BackendCfg):
     cooked_collider_cache_dir: str | None = DEFAULT_COOKED_COLLIDER_CACHE_DIR
     """Cooked-collider cache location, fixed by the first runtime created in the process."""
 
+    ovd_recording_capable: bool | None = None
+    """Set process-wide OVD recording capability, or inherit the SDK setting with ``None``."""
+
 
 @configclass
 class OvPhysxCfg(PhysicsCfg):
@@ -80,6 +83,14 @@ class OvPhysxCfg(PhysicsCfg):
 
     Defaults to False, which inherits the runtime setting.
     This does not disable the cooked-collider cache.
+    """
+
+    ovd_recording_capable: bool | None = field(default=None, kw_only=True)
+    """Provision OVD recording capability at startup, without starting a capture.
+
+    The default (``None``) inherits the SDK setting, which is off in a fresh process.
+    The setting is shared by all native OVPhysX instances in a process. Changing it
+    requires full native runtime shutdown before creating the next instance.
     """
 
     enable_enhanced_determinism: bool = False
