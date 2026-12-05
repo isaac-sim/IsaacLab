@@ -5,6 +5,7 @@
 
 """ANYmal D velocity tracking along mountain-bike trails."""
 
+import warp as wp
 from isaaclab_experimental import mdp2
 
 from isaaclab.sim import SimulationCfg
@@ -21,6 +22,27 @@ from .flat_env_cfg import AnymalDFlatMDP2EnvCfg
 _FLAT_SCENE = AnymalDFlatMDP2EnvCfg().scene
 _ROUGH_MJWARP = RoughPhysicsCfg().newton_mjwarp
 _MJWARP = replace(_ROUGH_MJWARP, solver_cfg=replace(_ROUGH_MJWARP.solver_cfg, cone="elliptic", impratio=100.0))
+
+robot, scene = mdp2.Entity("robot"), mdp2.Entity("scene")
+_TRAIL = next(iter(TRAIL_TERRAINS_CFG.sub_terrains.values()))
+_GOAL_DISTANCE = (
+    TRAIL_TERRAINS_CFG.size[0] - 2.0 * _TRAIL.border_width - 1.5 * _TRAIL.platform_length - _TRAIL.spawn_offset + 1.0
+)
+"""Distance along +x from the spawn to a meter onto the goal platform [m]."""
+
+
+@wp.func
+def _passed(
+    world: int, root_link_pose_w: wp.array(dtype=wp.transformf), env_origins: wp.array(dtype=wp.vec3f), distance: float
+) -> bool:
+    return wp.transform_get_translation(root_link_pose_w[world])[0] - env_origins[world][0] > distance
+
+
+passed = mdp2.Term(
+    torch=lambda root_link_pose_w, env_origins, *, distance: root_link_pose_w[:, 0] - env_origins[:, 0] > distance,
+    warp=_passed,
+)
+"""Whether the root is more than ``distance`` along +x from its environment origin."""
 
 TASK = replace(
     FLAT_TASK,
@@ -41,15 +63,24 @@ TASK = replace(
         "feet_air_time": replace(FLAT_TASK.rewards["feet_air_time"], weight=0.125),
         "flat_orientation_l2": None,
     },
-    # Long enough to reach the goal platform at 1 m/s, short enough not to walk off the end of the terrain.
-    terminations={**FLAT_TASK.terminations, "time_out": mdp2.TimeLimit(episode_length_s=35.0)},
+    # Long enough to reach the goal platform at 1 m/s; reaching it ends the episode as a success.
+    terminations={
+        **FLAT_TASK.terminations,
+        "time_out": mdp2.TimeLimit(episode_length_s=35.0),
+        "goal_reached": mdp2.Termination(
+            passed,
+            inputs={"root_link_pose_w": robot.root_link_pose_w, "env_origins": scene.env_origins},
+            params={"distance": _GOAL_DISTANCE},
+            time_out=True,
+        ),
+    },
     events={
         **FLAT_TASK.events,
         "reset_base": replace(
             FLAT_TASK.events["reset_base"],
             params={
                 **FLAT_TASK.events["reset_base"].params,
-                # Platforms are as narrow as the trail, so spawns stay on its center line.
+                # The blind policy cannot steer back onto a narrow trail, so spawns stay on its center line.
                 "pose_range": ((-0.5, 0.5), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (-0.5, 0.5)),
             },
         ),
