@@ -75,9 +75,6 @@ class CheckpointGhostSession(CheckpointGhostController):
     uneven split are simulated with zero actions.
     """
 
-    _actions: torch.Tensor | None = None
-    """Actions of every environment, reused by every step."""
-
     def __init__(
         self,
         env: Any,
@@ -212,10 +209,8 @@ class CheckpointGhostSession(CheckpointGhostController):
         """Step the environment once, with each loaded slot acting on its own observations."""
         self.apply_pending_restart()
         size = self.layout.slice_size
-        if self._actions is None:
-            self._actions = torch.zeros(self._env.num_envs, self._env.action_space.shape[-1], device=self._env.device)
-        actions = self._actions
-        actions.zero_()  # environments of no loaded slot act with zeros
+        # A new tensor every step: a direct environment may keep the one it was given (``self.actions = actions``).
+        actions = torch.zeros(self._env.num_envs, self._env.action_space.shape[-1], device=self._env.device)
         for slot in self.layout.active_slots:
             start = self.layout.slot_start(slot.index)
             chunk = slice(start, start + size)

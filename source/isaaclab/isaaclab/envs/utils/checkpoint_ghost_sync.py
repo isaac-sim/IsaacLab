@@ -34,9 +34,10 @@ class CheckpointGhostSync:
     copied from the reference after every command update. Ghost environments that terminate on their own wait
     for the reference to reset.
 
-    Only :class:`~isaaclab.envs.ManagerBasedRLEnv` is supported. Call :meth:`configure_env_cfg` on the env config
-    before creating the environment, because per-environment randomization other than the reset events cannot
-    be mirrored.
+    Manager-based and direct environments are supported. A direct environment has no command manager, so a goal
+    that its task resamples during an episode is not mirrored and a ghost may chase a different target. Call
+    :meth:`configure_env_cfg` on the env config before creating the environment, because per-environment
+    randomization other than the reset events cannot be mirrored.
     """
 
     def __init__(self, env: ManagerBasedRLEnv | DirectRLEnv, slice_size: int, num_slices: int):

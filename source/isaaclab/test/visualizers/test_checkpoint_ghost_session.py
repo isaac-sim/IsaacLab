@@ -284,3 +284,25 @@ def test_a_failed_rollback_after_a_failed_resplit_still_returns_a_message(monkey
 
     assert "no room" in message  # reported to the viewer instead of raised
     assert not session.layout.slots[1].active and session._sync is None
+
+
+def test_each_step_hands_the_environment_its_own_action_tensor():
+    """A direct environment may keep the tensor it was given, so a later step must not write into it."""
+    session, env, policy = _session(pending=False)
+    session._obs = {"policy": torch.zeros(6, 1)}
+    env.num_envs, env.device, env.action_space = 6, "cpu", SimpleNamespace(shape=(6, 1))
+    policy.side_effect = [torch.ones(6, 1), torch.full((6, 1), 2.0)]
+    env.step.return_value = (
+        {"policy": torch.zeros(6, 1)},
+        torch.zeros(6),
+        torch.zeros(6, dtype=torch.bool),
+        torch.zeros(6, dtype=torch.bool),
+        {},
+    )
+
+    session.step()
+    kept = env.step.call_args.args[0]
+    session.step()
+
+    assert kept is not env.step.call_args.args[0]
+    assert kept.tolist() == [[1.0]] * 6
