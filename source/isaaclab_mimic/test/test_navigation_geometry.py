@@ -12,8 +12,8 @@ import torch
 from isaaclab_mimic.locomanipulation_sdg.occupancy_map_utils import (
     OccupancyMap,
     OccupancyMapDataValue,
+    OccupancyMapMergeMethod,
     Point2d,
-    _num_cells,
     make_rotate_transform,
     make_translate_transform,
     merge_occupancy_maps,
@@ -43,6 +43,65 @@ def test_navigation_map_geometry():
     np.testing.assert_array_equal(omap.occupied_mask(), occupied)
 
 
+@pytest.mark.parametrize("quarter_turns", [0, 1, 2, 3])
+def test_occupancy_map_transform_keeps_cells(quarter_turns: int) -> None:
+    occupied = np.random.default_rng(0).random((6, 9)) < 0.4
+    omap = OccupancyMap.from_masks(~occupied, occupied, 0.05, (0.2, -0.1, 0.0))
+    transform = make_translate_transform(0.35, -1.2) @ make_rotate_transform(quarter_turns * np.pi / 2)
+    np.testing.assert_array_equal(omap.transformed(transform).occupied_mask(), np.rot90(occupied, quarter_turns))
+
+
+def test_occupancy_map_merge_keeps_cells() -> None:
+    occupied = np.random.default_rng(0).random((6, 9)) < 0.4
+    first = OccupancyMap.from_masks(~occupied, occupied, 0.05, (0.2, -0.1, 0.0))
+    # shifted three cells right and two cells down
+    second = OccupancyMap.from_masks(~occupied, occupied, 0.05, (0.35, -0.2, 0.0))
+    left, right = np.zeros((2, 8, 12), dtype=bool)
+    left[:6, :9] = occupied
+    right[2:, 3:] = occupied
+    for method, expected in (
+        (OccupancyMapMergeMethod.UNION, left | right),
+        (OccupancyMapMergeMethod.INTERSECTION, left & right),
+    ):
+        np.testing.assert_array_equal(merge_occupancy_maps([first, second], method).occupied_mask(), expected)
+    # A finer destination repeats coarse occupancy cells without interpolating extra obstacles.
+    coarse = OccupancyMap.from_masks(~occupied, occupied, 0.1, first.origin)
+    empty = OccupancyMap.make_empty(first.origin[:2], first.top_right_pixel_world_coords(), 0.05)
+    expected = occupied.repeat(2, axis=0).repeat(2, axis=1)
+    np.testing.assert_array_equal(merge_occupancy_maps([coarse, empty]).occupied_mask(), expected)
+
+
+@pytest.mark.parametrize(
+    ("resolution", "origin", "expected"),
+    [(1.0, (1.5, 0.0, 0.0), [[False, True, False]]), (1.2, (0.0, 0.0, 0.0), [[False, False], [True, False]])],
+)
+def test_occupancy_map_merge_samples_source_extent(
+    resolution: float, origin: tuple[float, float, float], expected: list[list[bool]]
+) -> None:
+    occupied = np.ones((1, 1), dtype=bool)
+    first = OccupancyMap.from_masks(occupied, ~occupied, 1.0, (0.0, 0.0, 0.0))
+    second = OccupancyMap.from_masks(~occupied, occupied, resolution, origin)
+    np.testing.assert_array_equal(merge_occupancy_maps([first, second]).occupied_mask(), expected)
+
+
+@pytest.mark.parametrize(
+    ("extent", "resolution", "expected"),
+    [(0.3 * 3, 0.1, 9), (2.0 + 1e-15, 1.0, 2), (2.0 + 1e-12, 1.0, 3)],
+)
+def test_map_bounds_cover_fractional_cells(extent: float, resolution: float, expected: int) -> None:
+    start = np.array([-1.2, 3.5])
+    end = start + extent
+    omap = OccupancyMap.make_empty(start, end, resolution)
+    assert omap.data.shape == (expected, expected)
+    np.testing.assert_allclose(
+        omap.world_to_pixel_numpy(np.array([start, end])),
+        [[0.0, expected], [extent / resolution, expected - extent / resolution]],
+        atol=1e-14,
+    )
+    boundary = np.array([start, (end[0], start[1]), end, (start[0], end[1])])
+    assert OccupancyMap.from_occupancy_boundary(boundary, resolution).data.shape == omap.data.shape
+
+
 @pytest.mark.parametrize(
     ("length", "query", "expected_point", "expected_distance"),
     [
@@ -61,41 +120,3 @@ def test_path_distance_matches_point(length, query, expected_point, expected_dis
     assert float(distance) == pytest.approx(expected_distance, abs=1e-12)
     torch.testing.assert_close(path.get_point_by_distance(distance), point, atol=1e-12, rtol=1e-6)
     assert float(path.get_path_length()) == pytest.approx(2 * length, abs=1e-12)
-
-
-@pytest.mark.parametrize("quarter_turns", [0, 1, 2, 3])
-def test_occupancy_map_transform_keeps_cells(quarter_turns: int) -> None:
-    occupied = np.random.default_rng(0).random((6, 9)) < 0.4
-    omap = OccupancyMap.from_masks(~occupied, occupied, 0.05, (0.2, -0.1, 0.0))
-    transform = make_translate_transform(0.35, -1.2) @ make_rotate_transform(quarter_turns * np.pi / 2)
-    np.testing.assert_array_equal(omap.transformed(transform).occupied_mask(), np.rot90(occupied, quarter_turns))
-
-
-def test_occupancy_map_merge_keeps_cells() -> None:
-    occupied = np.random.default_rng(0).random((6, 9)) < 0.4
-    first = OccupancyMap.from_masks(~occupied, occupied, 0.05, (0.2, -0.1, 0.0))
-    # shifted three cells right and two cells down
-    second = OccupancyMap.from_masks(~occupied, occupied, 0.05, (0.35, -0.2, 0.0))
-    expected = np.zeros((8, 12), dtype=bool)
-    expected[:6, :9] |= occupied
-    expected[2:, 3:] |= occupied
-    np.testing.assert_array_equal(merge_occupancy_maps([first, second]).occupied_mask(), expected)
-
-
-def test_occupancy_map_merge_half_cell_offset() -> None:
-    occupied = np.ones((1, 1), dtype=bool)
-    first = OccupancyMap.from_masks(~occupied, occupied, 1.0, (0.0, 0.0, 0.0))
-    second = OccupancyMap.from_masks(~occupied, occupied, 1.0, (1.5, 0.0, 0.0))
-    merged = merge_occupancy_maps([first, second])
-    assert merged.width_pixels() == 3
-    # each source keeps its single cell; the half-cell offset snaps to the nearest cell
-    assert merged.occupied_mask().sum() == 2
-    assert merged.occupied_mask()[0, 0]
-
-
-@pytest.mark.parametrize(
-    ("extent", "resolution", "expected"),
-    [(0.15, 0.05, 3), (0.3 * 3, 0.1, 9), (2.0 + 1e-12, 1.0, 2), (2.0000005, 1.0, 3), (2.4, 1.0, 3)],
-)
-def test_num_cells_only_absorbs_round_off(extent: float, resolution: float, expected: int) -> None:
-    assert int(_num_cells([extent], resolution)[0]) == expected
