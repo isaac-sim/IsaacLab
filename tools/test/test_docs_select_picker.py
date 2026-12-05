@@ -20,6 +20,7 @@ from __future__ import annotations
 import functools
 import http.server
 import os
+import re
 import threading
 from pathlib import Path
 
@@ -210,6 +211,20 @@ def test_tab_leaves_the_open_list_for_the_next_control(page, key, lands_on):
     assert page.evaluate("() => document.activeElement.closest('label').querySelector('select').id") == lands_on
 
 
+def test_space_chooses_in_a_list_and_types_in_the_search_box(page):
+    # A short list has no search box, so the list has the keys, as in a native select.
+    page.focus(control("version"))
+    page.keyboard.press("Space")
+    page.wait_for_selector(PANEL)
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Space")
+    assert page.locator(PANEL).count() == 0
+    assert page.evaluate("() => version.value") == "develop"
+    open_list(page, "task")
+    page.keyboard.type("anymal rough")
+    assert listed(page) == ["Isaac-Velocity-Rough-AnymalD"]
+
+
 @pytest.mark.parametrize("key", ["Enter", "Escape"])
 def test_keys_during_an_input_method_composition_stay_with_the_input_method(page, key):
     # In the dialog like the theme's sidebar, which closes on an Escape that reaches it.
@@ -334,6 +349,13 @@ def test_list_in_a_modal_dialog_can_be_used_and_escape_closes_only_the_list(page
     page.keyboard.press("Escape")
     assert page.locator(PANEL).count() == 0
     assert page.evaluate("() => modal.open")
+    # So does a click on what is not an entry, such as "No matches": typing still reaches the search box.
+    open_list(page, "in-dialog")
+    page.keyboard.type("zz")
+    page.click(f"{PANEL} .select-picker-empty")
+    page.keyboard.type("z")
+    assert page.input_value(f"{PANEL} .select-picker-search") == "zzz"
+    page.keyboard.press("Escape")
     # The rest of the page is inert under a modal dialog, so the list must live inside it to take a click.
     open_list(page, "in-dialog")
     page.locator(f"{PANEL} .select-picker-option", has_text="Isaac-Humanoid").click()
@@ -473,8 +495,14 @@ def test_list_opened_from_a_keyboard_on_a_touch_screen_gets_the_search_box(brows
         page.context.close()
 
 
-def test_option_reached_with_the_arrow_keys_stands_out_in_forced_colors(page):
+def test_focus_and_the_option_reached_with_the_arrow_keys_stand_out_in_forced_colors(page):
     page.emulate_media(forced_colors="active")
+    # Forced colors drop the control's focus shadow, so the focused control is outlined.
+    outline = f"() => getComputedStyle(document.querySelector('{control('task')}')).outlineStyle"
+    assert page.evaluate(outline) == "none"
+    page.focus(control("version"))
+    page.keyboard.press("Tab")
+    assert page.evaluate(outline) == "solid"
     open_list(page, "task")
     page.keyboard.press("ArrowDown")
     looks = page.eval_on_selector_all(
@@ -581,5 +609,12 @@ def test_environment_browser_task_list_feeds_the_command(browser, docs_site):
         sync_api.expect(entry.locator(".select-picker-thumb")).to_have_count(1)
         page.keyboard.press("Enter")
         sync_api.expect(page.locator("[data-command-output]")).to_contain_text("--task Isaac-Velocity-Rough-AnymalD")
+        # A task name typed in full picks that task, not a longer one with the same words (Isaac-Lift-Cable-Franka).
+        page.click(".environment-task-field .select-picker-control")
+        page.fill(f"{PANEL} .select-picker-search", "Isaac-Lift-Franka")
+        page.keyboard.press("Enter")
+        sync_api.expect(page.locator("[data-command-output]")).to_contain_text(
+            re.compile(r"--task Isaac-Lift-Franka\b")
+        )
     finally:
         page.close()

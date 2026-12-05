@@ -112,10 +112,11 @@
             this.search.addEventListener("input", () => this.render(true));
             this.search.addEventListener("keydown", (event) => this.onListKey(event));
             this.list.addEventListener("keydown", (event) => this.onListKey(event));
-            // A click on the panel's own padding keeps the focus where it was, so Escape and the arrow keys still
-            // reach the list.
+            // A click on what is not an entry (the panel's padding, a group heading, "No matches") keeps the focus
+            // where it was, so typing, Escape and the arrow keys still reach the search box or the list.
             this.panel.addEventListener("mousedown", (event) => {
-                if (event.target === this.panel || event.target === this.searchRow) {
+                if ([this.panel, this.searchRow].includes(event.target)
+                    || event.target.closest(".select-picker-group-label, .select-picker-empty")) {
                     event.preventDefault();
                 }
             });
@@ -173,7 +174,8 @@
             } else if (event.key === "End" && event.target === this.list) {
                 event.preventDefault();
                 this.setActive(this.enabledIndex(this.entries.length - 1, -1), true);
-            } else if (event.key === "Enter") {
+            } else if (event.key === "Enter" || (event.key === " " && event.target === this.list)) {
+                // Space chooses as in a native select, but only in the list: in the search box it is typed.
                 event.preventDefault();
                 const entry = this.entries[this.activeIndex];
                 if (entry) {

@@ -106,9 +106,12 @@
     // better match) and the ``ranges`` of ``text`` and ``description`` to highlight. Every term must match; terms are
     // split at spaces, hyphens and underscores, so a task name typed in full is matched word by word. A term matches
     // as typed, best at the start of a word and in the text rather than the description or value; failing that, a
-    // term of four letters or more matches a word or the start of one that is one letter off.
+    // term of four letters or more matches a word or the start of one that is one letter off. An entry named exactly
+    // what was typed comes first.
+    const words = (text) => text.toLowerCase().split(/[\s_-]+/).filter(Boolean);
     const matcher = (query) => {
-        const terms = query.toLowerCase().split(/[\s_-]+/).filter(Boolean);
+        const terms = words(query);
+        const phrase = terms.join(" ");
         return ({text = "", value = "", description = ""}) => {
             const fields = [["text", text.toLowerCase(), 2], ["description", description.toLowerCase(), 1]];
             const ranges = {text: [], description: []};
@@ -138,6 +141,12 @@
                     return null;
                 }
                 score += best;
+            }
+            // A task name typed in full also matches, word by word, the longer names that share its words
+            // (``Isaac-Lift-Franka`` and ``Isaac-Lift-Cable-Franka``); the exact one gets more than the 6 a term
+            // scores at most.
+            if (terms.length && [text, value].some((name) => words(name).join(" ") === phrase)) {
+                score += 6 * terms.length;
             }
             return {score, ranges};
         };

@@ -299,8 +299,14 @@
     }
 }
 
-/* Forced colors replace backgrounds, so the option the arrow keys reached is outlined instead. */
+/* Forced colors replace backgrounds and drop shadows, so the focused control and the option the arrow keys reached
+   are outlined instead. */
 @media (forced-colors: active) {
+    .select-picker-control:is(:focus-visible, :has(:focus-visible), .is-open) {
+        outline: 2px solid Highlight;
+        outline-offset: 2px;
+    }
+
     .select-picker-option.active {
         outline: 2px solid Highlight;
         outline-offset: -2px;
