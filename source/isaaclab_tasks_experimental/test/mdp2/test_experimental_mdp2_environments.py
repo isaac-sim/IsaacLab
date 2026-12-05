@@ -26,11 +26,11 @@ MDP2_TASKS = sorted(
 
 NUM_GRAPHS = {
     "IsaacContrib-Velocity-Flat-UnitreeA1-MDP2": 1,
-    "Isaac-Velocity-Flat-AnymalD-MDP2": 2,
-    "IsaacContrib-Velocity-Flat-UnitreeGo1-MDP2": 2,
+    "Isaac-Velocity-Flat-AnymalD-MDP2": 1,
+    "IsaacContrib-Velocity-Flat-UnitreeGo1-MDP2": 1,
 }
-"""Graphs that a captured step replays: one for PD actuators, and two for actuator networks from Torch checkpoints,
-which Newton cannot capture, so the physics and the scene reset run between the graphs."""
+"""Graphs that a captured step replays: one, for PD actuators and for the ONNX actuator networks of AnymalD and Go1,
+which Newton runs inside the graph."""
 
 
 @pytest.mark.parametrize("task_name", MDP2_TASKS)
