@@ -224,12 +224,11 @@ class ObservationTermCfg(ManagerTermBaseCfg):
     """
 
     delay_hold_prob: float = 1.0
-    """Probability of retaining the current lag on each recorded observation sample.
+    """Per-environment probability of keeping the target lag on each recorded sample.
 
-    Defaults to 1.0, keeping the reset-sampled lag for the episode. Zero redraws the lag on every recorded
-    sample. Intermediate values retain the lag independently per environment with this probability,
-    otherwise sampling uniformly from the configured bounds. Holding the lag keeps the latency constant
-    while observation frames continue to advance. Extra reads do not resample the lag.
+    Defaults to 1.0, which keeps the lag drawn at reset for the episode. A target that is not kept is redrawn
+    uniformly within the bounds. The applied lag rises by at most one per sample toward the target, so an observation
+    is never older than the previous one, and low values lower the average lag. Extra reads do not resample.
     """
 
     history_length: int = 0
