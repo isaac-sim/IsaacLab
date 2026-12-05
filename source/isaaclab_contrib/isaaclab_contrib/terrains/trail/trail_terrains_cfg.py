@@ -52,8 +52,9 @@ MAGENTA = TrailColorCfg(hsv=(5.0 / 6.0, 1.0, 1.0))
 class TrailColorsCfg:
     """Vertex colors that label the semantic regions of a trail.
 
-    Keep the colors distinct to decode regions from the mesh, for example with a color-sensitive ray caster.
-    Features are colored by :attr:`TrailFeatureCfg.color`.
+    The defaults are for display: the start shares the trail's brown. To decode regions from the mesh, for example
+    with a color-sensitive ray caster, give each region a distinct uniform color, including
+    :attr:`TrailFeatureCfg.color` and :attr:`TrailDecorationsCfg.color`.
     """
 
     trail: TrailColorCfg = BROWN
@@ -77,10 +78,10 @@ class TrailFeatureCfg:
     """Length of each feature along the trail [m]."""
 
     spacing: Value = 0.0
-    """Gap between consecutive features [m]."""
+    """Gap after each feature [m]."""
 
-    platform_spacing: Value = 0.5
-    """Gap between the platforms and the nearest feature [m]."""
+    proportion: float = 1.0
+    """Weight of the feature when drawing each feature of a trail from several."""
 
     resolution: int = 8
     """Number of vertices along curved feature outlines."""
@@ -234,6 +235,9 @@ class TrailDecorationsCfg:
     convex: bool = False
     """Whether to replace each decoration by its convex hull."""
 
+    color: TrailColorCfg | None = None
+    """Color of the decorations, to label them as a region. None keeps their asset colors."""
+
 
 @configclass
 class TrailTerrainCfg(SubTerrainBaseCfg):
@@ -246,14 +250,20 @@ class TrailTerrainCfg(SubTerrainBaseCfg):
 
     function: Callable | str = "{DIR}.trail_terrains:trail_terrain"
 
-    feature: TrailFeatureCfg | None = None
-    """Features repeated along the trail, such as waves or roots. None leaves the trail clear."""
+    features: dict[str, TrailFeatureCfg | None] = {}
+    """Features along the trail, such as waves or roots, each drawn by its proportion. Empty leaves the trail clear."""
+
+    platform_spacing: Value = 0.5
+    """Gap between the platforms and the nearest feature [m]."""
 
     width: Value = 1.0
     """Width of the trail surface [m]."""
 
     platform_length: float = 10.0
     """Length of the start and goal platforms [m]."""
+
+    platform_width: float = 3.0
+    """Width of the platform surfaces, narrowing to the trail over their first meter [m]."""
 
     border_width: float = 2.0
     """Empty margin around the terrain [m]."""
@@ -268,14 +278,24 @@ class TrailTerrainCfg(SubTerrainBaseCfg):
     """Distance of the spawn point from the start platform center towards the trail [m]."""
 
     downhill: bool = True
-    """Whether the start is at the far end of the trail, so that slopes are ridden downhill."""
+    """Whether the start is at the far end of the trail, so that slopes are ridden downhill.
+
+    Features are built riding from the near end, so a downhill trail rides them in reverse: stairs and wings descend.
+    """
 
     walls: TrailWallsCfg = TrailWallsCfg()
 
     roll: dict[str, TrailConstantRollCfg | TrailSineRollCfg | None] = {"constant": TrailConstantRollCfg()}
     """Roll terms summed into the trail's roll about its heading. None disables a term."""
 
-    deformations: dict[str, object | None] = {
+    deformations: dict[
+        str,
+        TrailSineDeformationCfg
+        | TrailRippleDeformationCfg
+        | TrailSlopeDeformationCfg
+        | TrailNoiseDeformationCfg
+        | None,
+    ] = {
         "sway_x": TrailSineDeformationCfg(axis=0, amplitude=(0.0, 0.1), period=(6.0, 16.0), count=(1, 2)),
         "sway_y": TrailSineDeformationCfg(axis=1, amplitude=(0.1, 0.3), period=(8.0, 16.0), count=(1, 2)),
         "sway_z": TrailSineDeformationCfg(axis=2, amplitude=0.1, period=(6.0, 16.0), count=(1, 2)),
@@ -285,8 +305,8 @@ class TrailTerrainCfg(SubTerrainBaseCfg):
     }
     """Displacements applied in order to the whole terrain. None disables a term."""
 
-    decorations: TrailDecorationsCfg | None = TrailDecorationsCfg()
-    """Decorations beside the trail. None disables them."""
+    decorations: TrailDecorationsCfg | None = None
+    """Decorations beside the trail. None leaves the floor bare."""
 
     colors: TrailColorsCfg = TrailColorsCfg()
 

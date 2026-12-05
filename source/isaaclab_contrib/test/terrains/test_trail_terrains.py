@@ -13,11 +13,15 @@ from isaaclab.utils import replace
 from isaaclab_contrib.terrains import (
     Curriculum,
     Sampler,
+    TrailColorCfg,
     TrailConstantRollCfg,
     TrailDecorationsCfg,
     TrailLoopsCfg,
+    TrailRootsCfg,
+    TrailSlalomCfg,
     TrailStairsCfg,
     TrailTerrainCfg,
+    TrailWingsCfg,
     sweep,
 )
 from isaaclab_contrib.terrains.config import TRAIL_TERRAINS_CFG
@@ -41,17 +45,28 @@ def decorations(tmp_path) -> TrailDecorationsCfg:
 
 
 def _terrains(decorations: TrailDecorationsCfg) -> dict[str, TrailTerrainCfg]:
-    """The trail presets, plus the features they do not use."""
+    """The trail presets, plus the features they do not use and a trail mixing features."""
     terrains = {
         name: replace(cfg, decorations=replace(cfg.decorations, asset_dir=decorations.asset_dir))
         for name, cfg in TRAIL_TERRAINS_CFG.sub_terrains.items()
     }
     terrains["loops"] = TrailTerrainCfg(
-        feature=TrailLoopsCfg(length=(4.0, 5.0), spacing=(2.0, 3.0), loop_width=Curriculum(1.0, 1.5)),
+        features={"loops": TrailLoopsCfg(length=(4.0, 5.0), spacing=(2.0, 3.0), loop_width=Curriculum(1.0, 1.5))},
         decorations=decorations,
     )
     terrains["stairs"] = TrailTerrainCfg(
-        feature=TrailStairsCfg(length=(2.0, 3.0), height=Curriculum(0.0, 0.5), step_width=0.3), decorations=decorations
+        features={"stairs": TrailStairsCfg(length=(2.0, 3.0), height=Curriculum(0.0, 0.5), step_width=0.3)},
+        decorations=decorations,
+    )
+    terrains["mixed"] = TrailTerrainCfg(
+        features={
+            "wings": TrailWingsCfg(length=10.0, radius=0.5, angle=0.8, slope=0.2, max_wing_length=6.0),
+            "roots": TrailRootsCfg(
+                length=0.2, spacing=1.0, height=0.05, amplitude_x=0.1, amplitude_z=0.0, period=1.0, proportion=3.0
+            ),
+            "slalom": TrailSlalomCfg(length=0.8, radius=0.3, height=1.0, offset=0.8),
+        },
+        decorations=decorations,
     )
     return terrains
 
@@ -87,7 +102,7 @@ def test_trail_leads_from_spawn_to_goal(decorations, difficulty, downhill):
         cfg = replace(cfg, size=SIZE, seed=0, downhill=downhill)
         (mesh,), origin = cfg.function(difficulty, cfg)
 
-        assert np.all(mesh.bounds[0, :2] >= -1e-6) and np.all(mesh.bounds[1, :2] <= np.array(SIZE) + 1e-6), name
+        np.testing.assert_allclose(mesh.bounds[:, :2], [[0.0, 0.0], SIZE], atol=1e-6, err_msg=name)
         ground = mesh.ray.intersects_location([origin + [0.0, 0.0, 50.0]], [[0.0, 0.0, -1.0]])[0][:, 2]
         assert np.min(np.abs(ground - origin[2])) < 0.1, name
         goal = mesh.vertices[np.all(mesh.visual.vertex_colors[:, :3] == GOAL, axis=1)]
@@ -110,27 +125,29 @@ def test_decorations_keep_clear_of_the_trail(decorations):
     assert np.all(lateral > min_clearance - 1e-3)
 
 
-def test_platforms_are_level_on_a_rolled_trail():
-    """A rolled trail levels out over the first meter of each platform, so robots spawn on flat ground."""
+def test_platforms_are_level_and_wide_on_a_rolled_trail():
+    """A narrow, rolled trail widens to level platforms over their first meter, so robots spawn on flat ground."""
     roll = {"constant": TrailConstantRollCfg(angle=0.3)}
-    cfg = TrailTerrainCfg(size=SIZE, seed=0, width=1.0, downhill=False, roll=roll, deformations={}, decorations=None)
+    cfg = TrailTerrainCfg(size=SIZE, seed=0, width=0.5, downhill=False, roll=roll, deformations={})
     (mesh,), origin = cfg.function(0.5, cfg)
     trail_end = SIZE[0] - cfg.platform_length - cfg.border_width
+    lateral = (-1.4, 0.0, 1.4)
     for x in (origin[0], trail_end + 1.5):
-        rays = [[x, origin[1] + y, 50.0] for y in (-0.4, 0.4)]
-        hits = mesh.ray.intersects_location(rays, [[0.0, 0.0, -1.0]] * 2, multiple_hits=False)[0]
-        assert len(hits) == 2 and hits[0, 2] == pytest.approx(hits[1, 2], abs=1e-3)
+        rays = [[x, origin[1] + y, 50.0] for y in lateral]
+        hits = mesh.ray.intersects_location(rays, [[0.0, 0.0, -1.0]] * len(rays), multiple_hits=False)[0]
+        assert len(hits) == len(rays) and np.ptp(hits[:, 2]) < 1e-3
 
 
 def test_decorations_stay_within_the_terrain(decorations):
     """Decorations fit inside the terrain rather than being flattened against its edges."""
-    decorations = replace(decorations, layers=30, spacing=1.0)
+    decorations = replace(decorations, layers=30, spacing=1.0, color=TrailColorCfg(hsv=(0.6, 1.0, 1.0)))
     cfg = TrailTerrainCfg(size=SIZE, seed=0, downhill=False, decorations=decorations)
     (bare,), _ = cfg.function(0.5, replace(cfg, decorations=None))
     (decorated,), _ = cfg.function(0.5, cfg)
-    added = decorated.vertices[len(bare.vertices) :]
+    added = slice(len(bare.vertices), None)
     half_width = 0.5 * SIZE[1] - cfg.border_width
-    assert len(added) > 0 and np.all(np.abs(added[:, 1] - 0.5 * SIZE[1]) < half_width - 1e-3)
+    assert np.all(np.abs(decorated.vertices[added, 1] - 0.5 * SIZE[1]) < half_width - 1e-3)
+    np.testing.assert_array_equal(np.unique(decorated.visual.vertex_colors[added, :3], axis=0), [[0, 102, 255]])
 
 
 def test_presets_all_appear_in_the_terrain_grid(monkeypatch):

@@ -192,12 +192,12 @@ def stairs(cfg: features_cfg.TrailStairsCfg, sample: Sampler, length: float, wid
 
 
 def slalom(cfg: features_cfg.TrailSlalomCfg, sample: Sampler, length: float, width: float, wall_width: float):
-    height = sample(cfg.height)
-    pole = trimesh.creation.cylinder(radius=length, height=1.2 * height, sections=sample.integer(cfg.edges))
-    bounds = cfg.noise * np.array([length, length, height])
+    radius, height = sample(cfg.radius), sample(cfg.height)
+    pole = trimesh.creation.cylinder(radius=radius, height=1.2 * height, sections=sample.integer(cfg.edges))
+    bounds = cfg.noise * np.array([radius, radius, height])
     pole.vertices += sample.rng.uniform(-bounds, bounds, pole.vertices.shape)
     offset = 0.5 * (width + wall_width) * sample(cfg.offset) * sample.sign()
-    pole.apply_translation([0.0, offset, 0.4 * height])
+    pole.apply_translation([0.5 * length, offset, 0.4 * height])
     return TrailSegment(mesh=pole)
 
 
