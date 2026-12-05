@@ -213,7 +213,7 @@ def make_dummy_mlp_checkpoint(device: str = "cpu") -> str:
     return tmp_path
 
 
-class _DummyLSTM(torch.nn.Module):
+class DummyLSTM(torch.nn.Module):
     """Minimal LSTM network for actuator testing."""
 
     def __init__(self):
@@ -234,7 +234,7 @@ class _DummyLSTM(torch.nn.Module):
 def make_dummy_lstm_checkpoint(device: str = "cpu") -> str:
     """Create a minimal TorchScript LSTM checkpoint with metadata."""
     torch.manual_seed(42)
-    net = _DummyLSTM().to(device).eval()
+    net = DummyLSTM().to(device).eval()
     scripted = torch.jit.script(net)
 
     with tempfile.NamedTemporaryFile(suffix=".pt", delete=False) as tmp:
@@ -244,7 +244,7 @@ def make_dummy_lstm_checkpoint(device: str = "cpu") -> str:
     return tmp_path
 
 
-class _NewtonLayoutLSTM(torch.nn.Module):
+class NewtonLayoutLSTM(torch.nn.Module):
     """An LSTM shaped like the ANYdrive network, in the graph Newton's LSTM drive runs: time-major input
     ``(1, batch, 2)``, effort ``(batch, 1)``, and its input and output scales inside the graph."""
 
@@ -283,7 +283,7 @@ def make_newton_lstm_checkpoint(directory: str) -> str:
     names = {"input_name": "input", "hidden_in_name": "h0", "cell_in_name": "c0"}
     names |= {"output_name": "torque", "hidden_out_name": "h1", "cell_out_name": "c1"}
     torch.onnx.export(
-        _NewtonLayoutLSTM().eval(),
+        NewtonLayoutLSTM().eval(),
         (torch.zeros(1, 2, 2), state, state),
         onnx_path,
         input_names=["input", "h0", "c0"],
