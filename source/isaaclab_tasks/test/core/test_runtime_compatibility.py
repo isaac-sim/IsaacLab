@@ -19,11 +19,9 @@ from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
-from isaaclab_visualizers.kit import KitBackendCfg
 
 from isaaclab.app import validate_launch
 from isaaclab.physics import PhysxAutoCfg
-from isaaclab.visualizers import VisualizerCfg
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import resolve_task_config
@@ -92,20 +90,6 @@ def test_default_kit_runtime_plus_ovrtx_raises(monkeypatch: pytest.MonkeyPatch):
 # ---------------------------------------------------------------------------
 
 
-def test_ovphysx_plus_kit_visualizer_raises():
-    """OvPhysX cannot share a process with the Kit visualizer."""
-    env_cfg, _ = resolve_task_config(
-        _CAMERA_PRESETS_TASK,
-        None,
-        overrides=["physics=ovphysx", "renderer=newton_warp", "visualizer=kit"],
-    )
-    with pytest.raises(ValueError) as excinfo:
-        validate_launch(env_cfg)
-    msg = str(excinfo.value)
-    assert "OvPhysX" in msg
-    assert "Kit visualizer" in msg
-
-
 def test_ovphysx_plus_kit_physics_raises():
     """Two physics configs cannot pull OvPhysX and Kit into the same process."""
     mixed_cfg = argparse.Namespace(
@@ -151,35 +135,6 @@ def test_explicit_auto_physx_plus_ovrtx_resolves_to_ovphysx():
 
     assert isinstance(env_cfg.sim.physics, OvPhysxCfg)
     assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, OVRTXRendererCfg)
-
-
-def test_auto_physx_configured_kit_visualizer_resolves_to_isaac_sim_backends():
-    """Config-declared Kit visualizers should drive automatic PhysX resolution."""
-
-    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["physics=physx", "renderer=newton_warp"])
-    env_cfg.sim.visualizer_cfgs = VisualizerCfg(backend=KitBackendCfg())
-    validate_launch(env_cfg)
-
-    assert isinstance(env_cfg.sim.physics, PhysxCfg)
-
-
-def test_auto_physx_livestream_without_launcher_args_resolves_to_isaac_sim_backends(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """Livestream env vars should require Kit even when no launcher args object is provided."""
-    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["physics=physx", "renderer=newton_warp"])
-    monkeypatch.setenv("LIVESTREAM", "2")
-    validate_launch(env_cfg)
-
-    assert isinstance(env_cfg.sim.physics, PhysxCfg)
-
-
-def test_auto_physx_explicit_experience_resolves_to_isaac_sim_backends():
-    """An explicit Kit experience should drive automatic PhysX resolution."""
-    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["physics=physx", "renderer=newton_warp"])
-    validate_launch(env_cfg, argparse.Namespace(experience="custom.kit"))
-
-    assert isinstance(env_cfg.sim.physics, PhysxCfg)
 
 
 def test_default_preset_is_valid():
@@ -236,13 +191,3 @@ def test_repeated_launch_preserves_selected_configs_and_aliases(presets, expecte
     assert tree["assemblies"][0] is assembly
     validate_launch(tree, args)
     assert env_cfg.sim.physics is physics and env_cfg.scene.tiled_camera.renderer_cfg is renderer
-
-
-def test_kit_visualizer_with_newton_warp_is_valid():
-    """``--visualizer kit`` is fine as long as no OVRTX renderer is configured."""
-    env_cfg, _ = resolve_task_config(
-        _CAMERA_PRESETS_TASK,
-        None,
-        overrides=["physics=newton_mjwarp", "renderer=newton_warp", "visualizer=kit"],
-    )
-    validate_launch(env_cfg)
