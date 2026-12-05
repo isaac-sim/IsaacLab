@@ -9,7 +9,7 @@ import logging
 import sys
 import warnings
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 import torch
@@ -19,7 +19,7 @@ from pxr import Usd, UsdGeom, UsdPhysics
 
 from ... import sim as sim_utils
 from ...app.logging_utils import force_log_level
-from ...renderers import BaseRenderer, CameraRenderSpec
+from ...renderers import BaseRenderer, CameraRenderSpec, RenderContext
 from ...sim.views import FrameView
 from ...utils import replace
 from ...utils.math import (
@@ -784,31 +784,24 @@ class Camera(SensorBase):
             return
         self._prepare_camera(env_mask)
 
-        self._sim.render_context.render_into_camera(
-            self._renderer, self._render_data, self._data, self._sim.get_physics_step_count()
+        self._sim.render_context.capture(
+            [(self._renderer, self._render_data, self._data)], self._sim.get_physics_step_count()
         )
         self._apply_tensor_processors(env_mask)
 
-    @staticmethod
-    def _update_buffers_batch_impl(sensors: Sequence[SensorBase]) -> None:
-        """Prepare due cameras and render them together through their shared context."""
-        cameras = cast(Sequence[Camera], sensors)
-        ready = []
-        for camera in cameras:
-            if not camera._env_mask_has_any(camera._is_outdated):
-                continue
-            camera._prepare_camera(camera._is_outdated)
-            ready.append(camera)
-        if not ready:
-            return
+    def _prepare_capture(self) -> tuple[BaseRenderer, str, CameraData] | None:
+        """Write the pose of the due environments and return the capture request, or None when none is due."""
+        if not self._env_mask_has_any(self._is_outdated):
+            return None
+        self._prepare_camera(self._is_outdated)
+        return self._renderer, self._render_data, self._data
 
-        sim = ready[0]._sim
-        sim.render_context.render_into_cameras(
-            [(camera._renderer, camera._render_data, camera._data) for camera in ready],
-            sim.get_physics_step_count(),
-        )
-        for camera in ready:
-            camera._apply_tensor_processors(camera._is_outdated)
+    def _finish_capture(self) -> None:
+        """Process the images that the capture published."""
+        self._apply_tensor_processors(self._is_outdated)
+
+    # Rendered sensors of any type share this batch update, so one step of a renderer serves all of them.
+    _update_buffers_batch_impl = staticmethod(RenderContext.capture_sensors)
 
     def _close_tensor_processors(self) -> None:
         """Close every processor, then raise their failures, so one failure does not leave the others open."""

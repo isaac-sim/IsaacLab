@@ -15,6 +15,7 @@ A renderer that implements lidar capture reads those attributes.
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import torch
@@ -22,6 +23,7 @@ import warp as wp
 
 from pxr import Gf, Sdf, Usd, UsdGeom, Vt
 
+from isaaclab.renderers import RenderContext
 from isaaclab.sensors import LidarData, SensorBase
 from isaaclab.sim.utils.prims import clone, get_current_stage
 from isaaclab.sim.views import FrameView
@@ -29,6 +31,8 @@ from isaaclab.utils import math as math_utils
 from isaaclab.utils.warp import ProxyArray
 
 if TYPE_CHECKING:
+    from isaaclab.renderers import BaseRenderer
+
     from .ovrtx_lidar_cfg import OVRTXLidarCfg
 
 
@@ -199,6 +203,11 @@ class OVRTXLidar(SensorBase):
             renderer.cleanup_lidar(getattr(self, "_render_data", None))
 
     @property
+    def supports_batch_update(self) -> bool:
+        """An eager scene update captures the lidar with its renderer's cameras, so one engine step serves them all."""
+        return True
+
+    @property
     def data(self) -> LidarData:
         """Latest lidar returns. Reading this captures the sensor when its buffers are due."""
         self._update_outdated_buffers()
@@ -209,13 +218,13 @@ class OVRTXLidar(SensorBase):
 
         Args:
             dt: Time elapsed since the previous sensor update, in seconds.
-            force_recompute: When True, capture again even if the sampling period has not expired.
+            force_recompute: When True, publish the latest scan even if the sampling period has not expired.
         """
         self._force_capture = force_recompute
         try:
             if force_recompute and self._is_initialized:
-                # A repeated read in this physics step must render again. The base update only
-                # captures when the buffers are dirty.
+                # Another sensor may have stepped the engine and kept a newer scan. The base update only
+                # refreshes when the buffers are dirty.
                 self._data_dirty = True
             super().update(dt, force_recompute=force_recompute)
         finally:
@@ -237,12 +246,16 @@ class OVRTXLidar(SensorBase):
         if self._data is None:
             return
 
-        wp.launch(
-            _clear_lidar_returns_kernel,
-            dim=(self._num_envs, self._data.points.warp.shape[1]),
-            inputs=[reset_mask, self._data.points.warp, self._data.intensity.warp, self._data.valid.warp],
-            device=self._device,
-        )
+        # Clear the kept scan too, so a read before the next timed step cannot restore the old returns.
+        for data in (self._data, self._render_data.scan if self._render_data is not None else None):
+            if data is None:
+                continue
+            wp.launch(
+                _clear_lidar_returns_kernel,
+                dim=(self._num_envs, data.points.warp.shape[1]),
+                inputs=[reset_mask, data.points.warp, data.intensity.warp, data.valid.warp],
+                device=self._device,
+            )
 
     def _initialize_impl(self):
         """Allocate the return buffers and register the tiled lidar product."""
@@ -269,7 +282,9 @@ class OVRTXLidar(SensorBase):
             positions, rotations = self.cfg.offset.pos, self.cfg.offset.rot
         self._local_pos = torch.tensor(positions, dtype=torch.float32, device=self._device)
         self._local_quat = torch.tensor(rotations, dtype=torch.float32, device=self._device)
-        self._push_renderer_pose()
+        # Any sensor on the engine can step it, so the engine writes this pose before every timed step.
+        self._render_data.prepare = self._create_pose_writer()
+        self._render_data.prepare()
 
     def _invalidate_initialize_callback(self, event):
         """Release the lidar product so the next initialization does not leave the previous one.
@@ -285,27 +300,51 @@ class OVRTXLidar(SensorBase):
             self._parent_view.close()
             self._parent_view = None
 
-    def _update_buffers_impl(self, env_mask: wp.array):
-        """Capture every tile when any environment is due. A tiled product cannot render one tile.
+    def _prepare_capture(self) -> tuple[BaseRenderer, str, LidarData] | None:
+        """Return the capture request of every tile when any environment is due. A tiled product cannot render one tile.
 
-        A forced capture still renders when the sampling period has not expired. ``update`` marks
+        A forced capture still publishes when the sampling period has not expired. ``update`` marks
         the buffers dirty without filling ``_is_outdated``, so the empty mask is not a reason to
-        keep the previous scan.
+        keep the previous scan. The engine writes the lidar's pose before each timed step.
         """
-        if self.cfg.update_period > 0.0 and not self._force_capture and not bool(env_mask.numpy().any()):
-            return
+        if self.cfg.update_period > 0.0 and not self._force_capture and not bool(self._is_outdated.numpy().any()):
+            return None
+        return self._renderer, self._render_data.render_product_path, self._data
 
-        self._push_renderer_pose()
-        self._sim.render_context.update_scene_state(self._sim.get_physics_step_count())
-        self._renderer.render_lidar(self._render_data, self._data)
+    def _finish_capture(self) -> None:
+        """The capture published the scan; a lidar has nothing to process after it."""
 
-    def _push_renderer_pose(self) -> None:
-        """Write the current world pose of every tile. Safe to call more than once per step."""
-        if self._render_data is None or self._pos_w is None:
-            return
+    def _update_buffers_impl(self, env_mask: wp.array):
+        """Capture this lidar alone through the render context, which steps the engine if simulated time advanced."""
+        request = self._prepare_capture()
+        if request is not None:
+            self._sim.render_context.capture([request], self._sim.get_physics_step_count())
 
-        self._write_world_poses()
-        self._renderer.update_lidar(self._render_data, self._pos_w, self._quat_w)
+    # Rendered sensors of any type share this batch update, so one step of the engine serves all of them.
+    _update_buffers_batch_impl = staticmethod(RenderContext.capture_sensors)
+
+    def _create_pose_writer(self) -> Callable[[], None]:
+        """Capture pose inputs without keeping the sensor alive through the shared engine."""
+        renderer, render_data = self._renderer, self._render_data
+        parent_view = self._parent_view
+        fallback_pos, fallback_quat = self._fallback_origins, self._fallback_quat
+        local_pos = self._local_pos.expand(self._num_envs, -1)
+        local_quat = self._local_quat.expand(self._num_envs, -1)
+        positions, orientations = self._pos_w, self._quat_w
+
+        def prepare() -> None:
+            # The sensor owns the view's lifetime; cleanup drops this callback before reuse.
+            if parent_view is not None:
+                parent_pos, parent_quat = parent_view.get_world_poses()
+                parent_pos, parent_quat = parent_pos.torch, parent_quat.torch
+            else:
+                parent_pos, parent_quat = fallback_pos, fallback_quat
+            pos_w, quat_w = math_utils.combine_frame_transforms(parent_pos, parent_quat, local_pos, local_quat)
+            positions.torch.copy_(pos_w)
+            orientations.torch.copy_(quat_w)
+            renderer.update_lidar(render_data, positions, orientations)
+
+        return prepare
 
     def _read_authored_mounts(self, authored_paths: list[str]) -> tuple[list, list]:
         """Read local USD transforms once and order them like the tiled render product."""
@@ -340,30 +379,6 @@ class OVRTXLidar(SensorBase):
             positions.append(pos)
             rotations.append(rot)
         return positions, rotations
-
-    def _write_world_poses(self) -> None:
-        """Compose the local mount pose with each parent world pose.
-
-        The parent view follows a translated, rotated, or moving mount. A parent that is not an
-        xform uses the clone-plan origins cached at initialization and an identity rotation.
-        """
-        parent_pos, parent_quat = self._parent_poses()
-        pos_w, quat_w = math_utils.combine_frame_transforms(
-            parent_pos,
-            parent_quat,
-            self._local_pos.expand(self._num_envs, -1),
-            self._local_quat.expand(self._num_envs, -1),
-        )
-        self._pos_w.torch.copy_(pos_w)
-        self._quat_w.torch.copy_(quat_w)
-
-    def _parent_poses(self) -> tuple[torch.Tensor, torch.Tensor]:
-        """Return one world position and quaternion per environment for the lidar's parent."""
-        if self._parent_view is not None:
-            position, orientation = self._parent_view.get_world_poses()
-            return position.torch, orientation.torch
-
-        return self._fallback_origins, self._fallback_quat
 
     def _bind_parent_pose(self) -> None:
         """Track the parent prim, or cache fixed origins when that prim is not an xform."""

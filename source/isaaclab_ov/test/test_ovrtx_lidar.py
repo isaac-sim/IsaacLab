@@ -7,9 +7,11 @@
 
 from __future__ import annotations
 
+import gc
 import math
 from importlib.metadata import version as package_version
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -114,8 +116,8 @@ def _lidar_without_runtime(*, num_envs: int, is_global: bool = False) -> OVRTXLi
     return lidar
 
 
-def test_lidar_world_pose_composes_a_rotated_parent():
-    """A parent yaw moves the offset off the world X axis instead of adding it to the origin."""
+def test_lidar_pose_writer_tracks_parent_and_releases_deleted_sensor():
+    """The engine writes the mounted pose without retaining a deleted sensor or its product."""
     lidar = _lidar_without_runtime(num_envs=1)
     lidar._local_pos = torch.tensor([1.0, 0.0, 0.0])
     lidar._local_quat = torch.tensor([0.0, 0.0, 0.0, 1.0])
@@ -129,10 +131,37 @@ def test_lidar_world_pose_composes_a_rotated_parent():
         close=lambda: None,
     )
 
-    lidar._write_world_poses()
+    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXLidarRenderData, OVRTXRenderer
+
+    renderer = OVRTXRenderer.__new__(OVRTXRenderer)
+    renderer._lidars = []
+    renderer.backend = SimpleNamespace(lidars={})
+    renderer.update_lidar = MagicMock()
+    lidar._renderer = renderer
+    lidar._fallback_origins = lidar._fallback_quat = None
+    render_data = OVRTXLidarRenderData("LifetimeProbe", ["/Lidar"], None)
+    lidar._render_data = render_data
+    renderer._lidars.append(render_data)
+    renderer.backend.lidars[render_data] = renderer
+    render_data.resources.callback(renderer.backend.lidars.pop, render_data, None)
+    released = MagicMock()
+    render_data.resources.callback(released)
+    parent_closed = MagicMock()
+    lidar._parent_view.close = parent_closed
+    render_data.prepare = lidar._create_pose_writer()
+    render_data.prepare()
 
     torch.testing.assert_close(lidar._pos_w.torch, torch.tensor([[2.0, 4.0, 4.0]]))
     torch.testing.assert_close(lidar._quat_w.torch, parent_quat)
+    renderer.update_lidar.assert_called_once_with(render_data, lidar._pos_w, lidar._quat_w)
+    # Keep the engine alive while dropping its sensor. The retained pose writer must
+    # not prevent normal destruction from releasing the product and parent view.
+    del lidar
+    gc.collect()
+    released.assert_called_once_with()
+    parent_closed.assert_called_once_with()
+    assert not renderer.backend.lidars and not renderer._lidars
+    assert render_data.prepare is None
 
 
 def test_cpu_mapped_spherical_cloud_preserves_returns():
@@ -230,6 +259,93 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
         assert not torch.isfinite(lidar.data.points.torch[0]).any()
         assert lidar.data.valid.torch[1].all()
         torch.testing.assert_close(lidar.data.points.torch[1], kept)
+
+
+@pytest.mark.integration
+@pytest.mark.rendering
+@pytest.mark.ov
+@pytest.mark.skipif(not wp.is_cuda_available(), reason="Tiled lidar capture requires CUDA.")
+@pytest.mark.parametrize("lazy", [True, False], ids=["lazy", "eager"])
+def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monkeypatch, lazy):
+    """Reads of a camera and two lidars on one engine, in any order, step its clock once per physics step."""
+    import ovrtx
+    from isaaclab_ov.physics import OvPhysxCfg
+
+    import isaaclab.sim as sim_utils
+    from isaaclab.assets import RigidObjectCfg
+    from isaaclab.scene import InteractiveSceneCfg
+    from isaaclab.sensors import CameraCfg
+    from isaaclab.utils import configclass, instantiate, replace
+
+    steps = []
+    native_step_async = ovrtx.Renderer.step_async
+
+    # Every path submits through step_async; step submits through it too.
+    def record(self, render_products, delta_time, **kwargs):
+        steps.append((delta_time, frozenset(render_products)))
+        return native_step_async(self, render_products, delta_time, **kwargs)
+
+    monkeypatch.setattr(ovrtx.Renderer, "step_async", record)
+
+    @configclass
+    class SceneCfg(InteractiveSceneCfg):
+        target = RigidObjectCfg(
+            prim_path="{ENV_REGEX_NS}/Target",
+            spawn=sim_utils.CuboidCfg(
+                size=(4.0, 4.0, 1.0),
+                rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),
+                collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+                mass_props=sim_utils.MassCfg(mass=1.0),
+            ),
+        )
+        lidar = _lidar_cfg(
+            prim_path="{ENV_REGEX_NS}/Lidar",
+            scan_type="solidState",
+            azimuth_deg=[-8.0, 12.0],
+            elevation_deg=[-5.0, 10.0],
+            fire_time_ns=[0, 0],
+            channel_id=[0, 1],
+            # Each timed step returns a complete scan, so every physics step can check the returns.
+            instant_lidar=True,
+            offset=OVRTXLidarCfg.OffsetCfg(pos=(0.2, 0.1, 3.0), rot=(0.0, 0.0, 0.5, math.sqrt(0.75))),
+        )
+        other_lidar = replace(lidar, prim_path="{ENV_REGEX_NS}/OtherLidar")
+        # The lidars' renderer settings, so the camera renders on their engine.
+        camera = CameraCfg(
+            prim_path="{ENV_REGEX_NS}/Camera",
+            height=16,
+            width=16,
+            data_types=["rgb"],
+            spawn=sim_utils.PinholeCameraCfg(clipping_range=(0.1, 20.0)),
+            offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 6.0), rot=(0.0, 0.0, 0.0, 1.0), convention="opengl"),
+            renderer_cfg=lidar.renderer_cfg,
+        )
+
+    with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=OvPhysxCfg())) as sim:
+        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0, lazy_sensor_update=lazy))
+        sim.register_interactive_scene(scene)
+        sim.reset()
+        camera, lidars = scene["camera"], (scene["lidar"], scene["other_lidar"])
+        assert camera._renderer.backend is lidars[0]._renderer.backend is lidars[1]._renderer.backend
+        dt = sim.get_physics_dt()
+        orders = [(camera, *lidars), (lidars[1], camera, lidars[0]), (*lidars, camera)]
+        advances = (1, 3, 1)
+        for count, order in zip(advances, orders):
+            for _ in range(count):
+                sim.step()
+                scene.update(dt)
+            for sensor in order:
+                sensor.data
+            for lidar in lidars:
+                assert lidar.data.valid.torch.all()
+
+        timed = [(delta, products) for delta, products in steps if delta > 0.0]
+        expected_intervals = [count * dt for count in advances] if lazy else [dt] * sum(advances)
+        assert [delta for delta, _ in timed] == pytest.approx(expected_intervals)
+        assert sum(delta for delta, _ in steps) == pytest.approx(sum(advances) * dt)
+        expected = {lidar._render_data.render_product_path for lidar in lidars}
+        expected.update(camera._renderer._camera_render_data[camera._render_data].render_product_paths)
+        assert all(products == expected for _, products in steps)
 
 
 @pytest.mark.integration
@@ -361,7 +477,6 @@ def test_lidar_capture(update_period, instant_lidar, frame_rate):
         lidar = scene["lidar"]
         numerator, denominator = frame_rate
         scan_period = denominator / numerator
-        sample_dt = update_period if update_period > 0.0 else dt
         lidar_time = 0.0
         since_capture = 0.0
         closed_scan = False
@@ -375,7 +490,8 @@ def test_lidar_capture(update_period, instant_lidar, frame_rate):
             # Reset leaves the sensor unsampled, so the first positive step always captures.
             if lidar_time == 0.0 or since_capture >= update_period - 1e-6:
                 previous = lidar_time
-                lidar_time += sample_dt
+                # The engine clock follows physics, so a capture scans up to the current physics time.
+                lidar_time = (step + 1) * dt
                 since_capture = 0.0
                 closed_scan = instant_lidar or math.floor((lidar_time + 1e-9) / scan_period) > math.floor(
                     (previous + 1e-9) / scan_period

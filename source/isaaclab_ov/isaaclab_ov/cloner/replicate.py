@@ -232,6 +232,10 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
                     )
                 )
             renderer.backend = sim.get_or_create_backend(backend_cfg)
+            if not renderer.backend.render_products and not renderer.backend.lidars:
+                # An engine without sensors has nothing to step, so its clock starts at the current simulated time.
+                # The render context's time is only as new as the last capture, so read the time from physics.
+                renderer.backend.step_time = sim.get_physics_step_count() * sim.get_physics_dt()
             renderer.scene = scene if use_ovstage else renderer.backend
             renderer._use_ovstage = use_ovstage
             if renderer.cfg.async_rendering and use_ovstage:

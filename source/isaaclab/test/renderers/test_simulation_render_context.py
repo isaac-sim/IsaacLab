@@ -40,6 +40,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.rendering]
 def _renderer(cfg, *, sim):
     renderer = Mock(spec=BaseRenderer)
     renderer._sim = sim
+    renderer.render_time = None
     renderer.visual_material_writer = None
     return renderer
 
@@ -197,24 +198,74 @@ def test_scene_state_does_not_skip_writes_within_a_physics_step(sim):
     assert renderer.update_geometries.call_count == 4
 
 
+@pytest.mark.parametrize(
+    ("physics_dt", "steps", "intervals"),
+    [
+        pytest.param(0.025, (4, 4, 6), (0.1, 0.0, 0.05), id="regular"),
+        pytest.param(0.01, (3, 29, 29, 30), (0.03, 0.26, 0.0, 0.01), id="negative-roundoff"),
+        pytest.param(0.01, (5, 21, 21, 22), (0.05, 0.16, 0.0, 0.01), id="positive-roundoff"),
+        pytest.param(1e-10, (4, 4, 6), (4e-10, 0.0, 2e-10), id="sub-nanosecond-interval"),
+    ],
+)
+def test_render_context_passes_elapsed_time_per_shared_engine(physics_dt, steps, intervals):
+    """Skipped captures accumulate time; distinct renderer instances on one engine do not count it twice."""
+    registry = []
+    context = RenderContext(registry, lambda: physics_dt)
+
+    class Renderer:
+        def __init__(self, clock):
+            self.clock = clock
+            self.intervals = []
+            self.update_transforms = Mock()
+            self.update_geometries = Mock()
+            self.read_output = Mock()
+
+        @property
+        def render_time(self):
+            return self.clock.time
+
+        def render_batch(self, data, dt=0.0):
+            self.intervals.append(dt)
+            self.clock.time += dt
+
+    shared = SimpleNamespace(time=0.0)
+    first, second = Renderer(shared), Renderer(shared)
+    independent = Renderer(SimpleNamespace(time=0.0))
+    for renderer in (first, second, independent):
+        registry.append((RendererCfg(), renderer))
+    for step in steps:
+        context.capture([(renderer, object(), CameraData()) for renderer in (first, second, independent)], step)
+    assert first.intervals == pytest.approx(intervals, rel=1e-12, abs=1e-20)
+    # Residuals must be exactly zero: a nonzero interval would trigger another lidar scan.
+    assert second.intervals == [0.0] * len(steps)
+    assert independent.intervals == pytest.approx(intervals, rel=1e-12, abs=1e-20)
+
+
+def test_render_context_passes_zero_while_the_engine_is_ahead():
+    """A direct capture can advance an engine past the published time; the next capture must not step backwards."""
+    context = RenderContext([], lambda: 0.025)
+    context.update_scene_state(2)
+    assert context.get_render_dt(SimpleNamespace(render_time=0.075)) == 0.0
+
+
 @pytest.mark.parametrize("profile", [False, True])
-def test_render_into_camera_call_order_and_profile_output(sim, capsys, profile):
+def test_capture_call_order_and_profile_output(sim, capsys, profile):
     """Profiling preserves call order and collects timings without printing."""
     renderer = sim.get_or_create_backend(RendererCfg(class_type=_renderer))
     data, camera = object(), CameraData()
 
     with profile_renderers(sim.render_context, active=profile) as timings:
-        sim.render_context.render_into_camera(renderer, data, camera, physics_step_count=1)
-        sim.render_context.render_into_camera(renderer, data, camera, physics_step_count=1)
+        sim.render_context.capture([(renderer, data, camera)], physics_step_count=1)
+        sim.render_context.capture([(renderer, data, camera)], physics_step_count=1)
 
     assert renderer.mock_calls == [
         call.update_transforms(),
         call.update_geometries(),
-        call.render_batch([data]),
+        call.render_batch([data], dt=0.0),
         call.read_output(data, camera),
         call.update_transforms(),
         call.update_geometries(),
-        call.render_batch([data]),
+        call.render_batch([data], dt=0.0),
         call.read_output(data, camera),
     ]
     assert len(timings) == (2 if profile else 0)
@@ -229,32 +280,39 @@ def test_default_render_batch_preserves_single_camera_render_contract():
 
     BaseRenderer.render_batch(renderer, ())
     renderer.render.assert_not_called()
-    BaseRenderer.render_batch(renderer, render_data)
-    assert renderer.render.call_args_list == [call(data) for data in render_data]
+    BaseRenderer.render_batch(renderer, render_data, dt=0.1)
+    assert renderer.render.call_args_list == [call(render_data[0], 0.1), call(render_data[1], 0.0)]
 
 
-def test_render_into_cameras_groups_renderers_and_reads_each_output(sim):
+def test_capture_groups_renderers_and_reads_each_output(sim):
     first = sim.get_or_create_backend(RendererCfg(class_type=_renderer))
     second = sim.get_or_create_backend(RendererCfg(class_type=_renderer, renderer_type="second"))
     data = [object() for _ in range(3)]
     cameras = [CameraData() for _ in data]
 
-    sim.render_context.render_into_cameras([], physics_step_count=1)
+    sim.render_context.capture([], physics_step_count=1)
     first.render_batch.assert_not_called()
     second.render_batch.assert_not_called()
-    sim.render_context.render_into_cameras(
+    sim.render_context.capture(
         [(first, data[0], cameras[0]), (second, data[1], cameras[1]), (first, data[2], cameras[2])],
         physics_step_count=1,
     )
 
-    first.render_batch.assert_called_once_with([data[0], data[2]])
-    second.render_batch.assert_called_once_with([data[1]])
+    first.render_batch.assert_called_once_with([data[0], data[2]], dt=0.0)
+    second.render_batch.assert_called_once_with([data[1]], dt=0.0)
     assert first.read_output.call_args_list == [call(data[0], cameras[0]), call(data[2], cameras[2])]
     second.read_output.assert_called_once_with(data[1], cameras[1])
     for renderer in (first, second):
         renderer.render.assert_not_called()
         renderer.update_transforms.assert_called_once_with()
         renderer.update_geometries.assert_called_once_with()
+
+    # The camera-named methods still capture, and warn that they are deprecated.
+    with pytest.deprecated_call():
+        sim.render_context.render_into_cameras([(second, data[1], cameras[1])], physics_step_count=1)
+    with pytest.deprecated_call():
+        sim.render_context.render_into_camera(second, data[1], cameras[1], physics_step_count=1)
+    assert second.render_batch.call_args_list == [call([data[1]], dt=0.0)] * 3
 
 
 def test_legacy_render_profile_scope_warns_and_preserves_import():
@@ -400,8 +458,10 @@ def camera_batch_context(sim, monkeypatch):
     monkeypatch.setattr(SimulationContext, "_instance", sim)
     renderer = sim.get_or_create_backend(NewtonWarpRendererCfg(class_type=_renderer))
     batches = []
-    renderer.render.side_effect = lambda rd: batches.append([(rd.name, rd.pose)])
-    renderer.render_batch = Mock(side_effect=lambda requests: batches.append([(rd.name, rd.pose) for rd in requests]))
+    renderer.render.side_effect = lambda rd, dt=0.0: batches.append([(rd.name, rd.pose)])
+    renderer.render_batch = Mock(
+        side_effect=lambda requests, dt=0.0: batches.append([(rd.name, rd.pose) for rd in requests])
+    )
     renderer.read_output.side_effect = lambda rd, data: data.info.update(pose=rd.pose)
     return ctx, renderer, batches
 
@@ -512,6 +572,37 @@ def test_eager_scene_batches_multiple_sensor_families(camera_batch_context):
         assert len(sensor.captures) == 1
 
 
+def test_eager_scene_captures_another_rendered_sensor_with_the_cameras(camera_batch_context):
+    """A rendered sensor of another type shares the cameras' step, after every camera wrote its pose."""
+    _, renderer, batches = camera_batch_context
+
+    class ScanSensor(_BatchSensor):
+        _update_buffers_batch_impl = staticmethod(RenderContext.capture_sensors)
+
+        def _prepare_capture(self):
+            return renderer, self._render_data, self._data
+
+        def _finish_capture(self):
+            pass
+
+    scan = ScanSensor("scan")
+    scan._render_data = SimpleNamespace(name="scan", pose=None)
+    scan._data = SimpleNamespace(info={})
+    cameras = [_CpuCamera(renderer, "wide"), _CpuCamera(renderer, "tele")]
+    cameras[0].pose, cameras[1].pose = 1.0, 2.0
+    scene = _camera_scene(cameras)
+    # The other sensor updates first; a step of its own would render the cameras at their previous poses.
+    scene._sensors = {"scan": scan, **scene._sensors}
+
+    InteractiveScene.update(scene, 0.01)
+
+    assert batches == [[("scan", None), ("wide", 1.0), ("tele", 2.0)]]
+    assert scan._data.info == {"pose": None}
+    np.testing.assert_allclose(scan._timestamp_last_update.numpy(), [0.01, 0.01])
+    for camera in cameras:
+        assert camera.data.info["pose"] == camera.pose
+
+
 def test_sensor_batch_advances_time_once_and_preserves_update_hooks():
     """Batch updates advance sensors in order and preserve visualization refreshes."""
     updates = []
@@ -587,9 +678,12 @@ def test_camera_updates_preserve_custom_buffer_hooks(camera_batch_context, monke
     renderer.render.assert_not_called()
     if lazy:
         custom_updates.assert_called_once_with()
-        renderer.render_batch.assert_called_once_with([custom._render_data])
+        renderer.render_batch.assert_called_once_with([custom._render_data], dt=0.0)
     else:
-        assert renderer.render_batch.call_args_list == [call([custom._render_data]), call([peer._render_data])]
+        assert renderer.render_batch.call_args_list == [
+            call([custom._render_data], dt=0.0),
+            call([peer._render_data], dt=0.0),
+        ]
 
 
 def test_camera_batch_respects_period_partial_reset_and_updated_pose(camera_batch_context):

@@ -55,6 +55,10 @@ class _NativeRecorder:
         self.events.append("step")
         return {path: SimpleNamespace(frames=[object()]) for path in kwargs["render_products"]}
 
+    def step_async(self, **kwargs):
+        result = self.step(**kwargs)
+        return SimpleNamespace(wait=lambda: SimpleNamespace(fetch=lambda: result))
+
 
 class _NativeBinding:
     def __init__(self, recorder, prim_paths, attribute_name, kwargs):
@@ -122,7 +126,7 @@ class _PathRecorder:
 def _renderer(*, use_ovstage: bool = False):
     events: list[str] = []
     renderer = OVRTXRenderer.__new__(OVRTXRenderer)
-    renderer.backend = SimpleNamespace(render_products=set(), unrendered={})
+    renderer.backend = SimpleNamespace(render_products=set(), unrendered={}, step_time=0.0, lidars={})
     renderer.scene = renderer.backend
     renderer._initialized_scene = True
     renderer._needs_transform_initialization = False
@@ -130,8 +134,9 @@ def _renderer(*, use_ovstage: bool = False):
     renderer.backend.renderer = _NativeRecorder(events)
     renderer._visual_material_writer_ref = None
     renderer.cfg = OVRTXRendererCfg()
-    renderer._sim = SimpleNamespace(get_rendering_dt=lambda: 1.0 / 60.0)
+    renderer._sim = SimpleNamespace()
     renderer._camera_render_data = {}
+    renderer._lidars = []
     if use_ovstage:
         from isaaclab_ov.stage import OvstageBackend
 
@@ -224,10 +229,9 @@ def test_render_publishes_and_drains_material_writes_at_backend_boundary(use_ovs
     renderer, events = _renderer(use_ovstage=use_ovstage)
     paths = ("/Render/Product0", "/Render/Product1")
     renderer._camera_render_data = {
-        path: SimpleNamespace(render_product_paths=(path,), warp_buffers={}, first_frame_error=None) for path in paths
+        path: SimpleNamespace(render_product_paths=(path,), capture={}, first_frame_error=None) for path in paths
     }
     renderer.backend.render_products = set(paths)
-    renderer._process_render_frames = lambda *args: None
 
     class Writer:
         def publish(self):
