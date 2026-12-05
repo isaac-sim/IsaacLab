@@ -18,6 +18,8 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
+from pxr import Usd
+
 from isaaclab.test.utils import DeviceScope, test_devices
 
 pytestmark = pytest.mark.ov
@@ -252,7 +254,7 @@ def test_stage_reuse_drains_bindings_before_reset(monkeypatch, manager_module, m
         manager_module.OvPhysxView, "_close_all_for", lambda value: events.append(("close_views", value))
     )
     manager.backend.stage = object()
-    manager.backend.rigid_body_view = SimpleNamespace(destroy=lambda: events.append("destroy_view"))
+    manager.backend.rigid_body_view = SimpleNamespace(close=lambda: events.append("destroy_view"))
     scene = manager.backend.scene = SimpleNamespace(
         stage=object(),
         ordinal=2,
@@ -260,10 +262,12 @@ def test_stage_reuse_drains_bindings_before_reset(monkeypatch, manager_module, m
         populate=lambda usda: events.append(("populate", usda)),
     )
     stage = manager.backend.stage
+    usd_stage = Usd.Stage.CreateInMemory()
     with pytest.raises(RuntimeError, match="detach failed") if fails else nullcontext():
-        manager.backend.load("#usda 1.0")
+        manager.backend.load(usd_stage)
+    usda = usd_stage.GetRootLayer().ExportToString()
     assert events == ["destroy_view", ("close_views", physx), "reset", ("wait", receipt)] + (
-        [] if fails else ["destroy_stage", ("populate", "#usda 1.0"), ("attach", scene.stage, 1)]
+        [] if fails else ["destroy_stage", ("populate", usda), ("attach", scene.stage, 1)]
     ) + ([("wait", receipt)] if not fails else [])
     assert manager.backend.rigid_body_view is None
     assert manager.backend.stage is (stage if fails else scene.stage)
@@ -903,7 +907,9 @@ def test_warmup_collects_clone_receipt_before_model_init(
     else:
         physx = FakePhysX()
 
-    backend = SimpleNamespace(physx=physx, stage=None, owns_scene=True, load=lambda usda, **kwargs: None)
+    backend = SimpleNamespace(
+        physx=physx, stage=None, owns_scene=True, load=lambda usda, **kwargs: None, captured_sessions=None
+    )
     stage = Usd.Stage.CreateInMemory()
     UsdPhysics.Scene.Define(stage, "/World/PhysicsScene")
     sim = manager._sim
@@ -918,7 +924,7 @@ def test_warmup_collects_clone_receipt_before_model_init(
     sim.get_or_create_backend = lambda cfg, *, scene: backend
     monkeypatch.setattr(manager, "_device", "cuda:0")
     monkeypatch.setattr(manager, "_clone_recipes", clones)
-    monkeypatch.setattr(manager_module, "_serialize_stage", lambda *args, **kwargs: ("#usda 1.0", clones))
+    monkeypatch.setattr(manager_module, "_export_stage", lambda *args, **kwargs: (Usd.Stage.CreateInMemory(), clones))
     monkeypatch.setattr(
         manager, "_scene_data_backend", SimpleNamespace(_defer_setup=lambda *args: events.append("defer_bindings"))
     )
@@ -966,7 +972,7 @@ def test_load_scopes_compiled_stage_cache_opt_out(monkeypatch, manager_module, m
     backend.scene = SimpleNamespace(stage=object(), ordinal=2, populate=lambda usda: None)
     backend.physx = SimpleNamespace(attach_ovstage=attach, wait_task=wait)
     with pytest.raises(RuntimeError, match="attach failed") if fail else nullcontext():
-        backend.load("#usda 1.0", disable_compiled_stage_cache=True)
+        backend.load(Usd.Stage.CreateInMemory(), disable_compiled_stage_cache=True)
 
     assert mode == CompiledStageCacheMode.READ_ONLY
     assert backend.stage is backend.scene.stage

@@ -119,11 +119,13 @@ class OvPhysxActuatorControl(ArticulationActuatorControl):
         target_backend = articulation._get_backend_ordered_joint_buffer(user_buffer, backend_buffer)
         if env_mask is not None:
             articulation._root_view.set_attribute(tensor_type, target_backend, mask=env_mask)
-        elif env_ids is not None:
+        elif env_ids is not None and env_ids is not articulation._ALL_INDICES:
             articulation._root_view.set_attribute(
                 tensor_type, target_backend, indices=articulation._get_sim_env_ids(env_ids)
             )
         else:
+            # Every environment, as an action term's per-step target write without env_ids (they resolve to
+            # _ALL_INDICES): a whole write, which a CUDA simulation commits through its captured session write.
             articulation._root_view.set_attribute(tensor_type, target_backend)
 
     def submit_commands(self, collection: ActuatorCollection) -> None:
