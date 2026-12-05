@@ -414,7 +414,9 @@ def test_demo_browser_documents_options_for_each_demo():
     assert demo_specs.keys() == documented_entries.keys()
     for demo_name, spec in demo_specs.items():
         entry = documented_entries[demo_name]
-        assert set(entry["physics"].split(",")) == {backend for _, backend in spec.physics_backends}, (
+        # a demo without a physics option runs the Isaac Sim default, which the browser does not offer
+        documented_physics = set(filter(None, entry["physics"].split(",")))
+        assert documented_physics == {backend for _, backend in spec.physics_backends} - {"isaacsim_physx"}, (
             f"{demo_name} documents incorrect physics options"
         )
         # the demo browser offers the visualizer types; omitting --viz is not a menu entry
