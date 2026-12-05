@@ -19,11 +19,11 @@ from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 from isaaclab_tasks.contrib.stack import mdp
 from isaaclab_tasks.contrib.stack.mdp import franka_stack_events
 from isaaclab_tasks.contrib.stack.stack_env_cfg import (
-    SURFACE_GRIPPER_PHYSX_CFG,
     StackEnvCfg,
     raise_if_surface_gripper_on_gpu,
     raise_if_surface_gripper_on_newton,
 )
+from isaaclab_tasks.contrib.stack.surface_gripper_physics_cfg import SURFACE_GRIPPER_PHYSX_CFG
 
 from isaaclab_assets.robots.universal_robots import (  # isort: skip
     UR10_LONG_SUCTION_CFG,
