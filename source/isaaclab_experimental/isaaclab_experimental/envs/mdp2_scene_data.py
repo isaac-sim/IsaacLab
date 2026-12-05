@@ -16,6 +16,7 @@ import warp as wp
 from isaaclab.actuators import ActuatorBase
 from isaaclab.scene import InteractiveScene
 from isaaclab.sensors import BaseContactSensor, BaseJointWrenchSensor, Camera
+from isaaclab.sensors.ray_caster import BaseRayCaster, BaseRayCasterCamera
 from isaaclab.sim import SimulationContext
 from isaaclab.utils.warp import ProxyArray
 
@@ -49,6 +50,9 @@ class InteractiveSceneData:
     ``current_air_time``, ``last_air_time``, ``current_contact_time``, and ``last_contact_time``, per world and body.
     Sensors with filter objects also provide ``normal_force_matrix_w`` (``wp.vec3f``) [N] per world, body, and
     filter.
+
+    Ray casters provide their position ``pos_w`` [m] per world and their hit points ``ray_hits_w`` [m] (``wp.vec3f``,
+    infinite for misses) per world and ray, both in the world frame.
 
     Joint wrench sensors provide ``force`` [N] and ``torque`` [N·m] as ``wp.vec3f`` per world and body, in the
     incoming joint frame.
@@ -229,6 +233,16 @@ class InteractiveSceneData:
                 fields={field: fields[field] for field in views},
             )
             self._views[name] = views
+
+        # Ray casters.
+        for name, sensor in scene.sensors.items():
+            if not isinstance(sensor, BaseRayCaster) or isinstance(sensor, BaseRayCasterCamera):
+                continue
+            self._views[name] = {"pos_w": sensor.data.pos_w, "ray_hits_w": sensor.data.ray_hits_w}
+            entities[name] = EntitySchema(
+                names={"rays": tuple(map(str, range(sensor.num_rays)))},
+                fields={"pos_w": FieldSchema((), wp.vec3f), "ray_hits_w": FieldSchema(("rays",), wp.vec3f)},
+            )
 
         # Cameras.
         for name, sensor in scene.sensors.items():

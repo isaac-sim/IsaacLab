@@ -281,6 +281,22 @@ body_incoming_wrench = Term(
 ``(worlds, bodies, 6)``."""
 
 
+@wp.func
+def _height_scan(
+    world: int, ray: int, pos_w: wp.array(dtype=wp.vec3f), ray_hits_w: wp.array2d(dtype=wp.vec3f), offset: float
+) -> float:
+    return pos_w[world][2] - ray_hits_w[world, ray][2] - offset
+
+
+height_scan = Term(
+    torch=lambda pos_w, ray_hits_w, *, offset: pos_w[:, 2:3] - ray_hits_w[..., 2] - offset,
+    warp=_height_scan,
+    shape=("worlds", "rays"),
+)
+"""Height [m] of a ray caster above each of its hits, less ``offset`` [m], bound as
+``pos_w=scanner.pos_w, ray_hits_w=scanner.ray_hits_w``. Misses give minus infinity, so clip the observation."""
+
+
 # Actions.
 
 

@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Parity of the built-in MDP2 contact and terrain terms with MDP1, and capture with contact sensors."""
+"""Parity of the built-in MDP2 contact, terrain, and ray-caster terms with MDP1, and capture with contact sensors."""
 
 from pathlib import Path
 
@@ -14,6 +14,7 @@ from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2Env, MDP2EnvCfg
 from isaaclab_experimental.mdp2 import mdp
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+from isaaclab_newton.sensors.ray_caster import NewtonRaycastSensorCfg
 
 from pxr import Usd, UsdGeom, UsdPhysics
 
@@ -23,7 +24,7 @@ from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.sensors import ContactSensorCfg
+from isaaclab.sensors import ContactSensorCfg, patterns
 from isaaclab.sim import SimulationCfg
 from isaaclab.terrains import MeshPlaneTerrainCfg, TerrainGeneratorCfg, TerrainImporterCfg
 from isaaclab.utils import math as math_utils
@@ -386,3 +387,29 @@ def test_terrain_levels_move_worlds_between_levels(robot_with_feet: Path):
             env.close()
     torch.testing.assert_close(levels["torch"], levels["warp"])
     assert (levels["warp"][0] == 0).all() and (levels["warp"][1] == 1).all() and (levels["warp"][2] == 2).all()
+
+
+@pytest.mark.parametrize("backend", ["torch", "warp"])
+def test_height_scan_matches_mdp1(robot_with_feet: Path, backend: str):
+    """The height scan of a Newton ray caster on the falling robots matches MDP1's."""
+    cfg = contact_env_cfg(robot_with_feet, backend, capture=True)
+    cfg.scene.height_scanner = NewtonRaycastSensorCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/base",
+        offset=NewtonRaycastSensorCfg.OffsetCfg(pos=(0.0, 0.0, 20.0)),
+        ray_alignment="yaw",
+        pattern_cfg=patterns.GridPatternCfg(resolution=0.2, size=[0.6, 0.4]),
+        global_world_only=True,
+    )
+    scanner = mdp2.Entity("height_scanner")
+    scan = {"pos_w": scanner.pos_w, "ray_hits_w": scanner.ray_hits_w}
+    observations = {"scan": {"height_scan": mdp2.Observation(mdp.height_scan, inputs=scan, params={"offset": 0.5})}}
+    env = MDP2Env(replace(cfg, task=replace(cfg.task, observations=observations)))
+    try:
+        env.reset()
+        for _ in range(5):
+            env.step(torch.zeros(NUM_ENVS, env.mdp.action_dim, device=env.device))
+            expected = mdp1.height_scan(MDP1Env(env, None), SceneEntityCfg("height_scanner"))
+            torch.testing.assert_close(env.transition.observations["scan"].torch, expected)
+        assert expected.min() > 0.0  # The rays hit the ground, below the robots' bases.
+    finally:
+        env.close()
