@@ -464,7 +464,11 @@
             }
             style.left = `${visualViewport.offsetLeft}px`;
             style.width = `${visualViewport.width}px`;
-            style.bottom = `${document.documentElement.clientHeight - visualViewport.offsetTop - visualViewport.height}px`;
+            // The sheet is fixed, so ``bottom`` counts from the bottom of the box fixed boxes are placed in. A page
+            // wider than a phone's screen makes that box taller than the screen (and than the document's client
+            // box); the backdrop covers exactly that box.
+            const frame = this.backdrop.getBoundingClientRect();
+            style.bottom = `${frame.bottom - visualViewport.offsetTop - visualViewport.height}px`;
             style.removeProperty("max-height");
             const searchRow = panel.offsetHeight - list.offsetHeight;
             // The list's own padding stays even when its height is capped to nothing, so the sheet is capped too.

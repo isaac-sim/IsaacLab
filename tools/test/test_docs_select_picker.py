@@ -361,6 +361,26 @@ def test_narrow_screen_shows_a_bottom_sheet_that_a_tap_outside_closes(browser):
         page.context.close()
 
 
+def test_sheet_in_a_page_wider_than_the_screen_ends_at_the_screen_bottom(browser):
+    # A phone browser widens the window to fit such a page, and the window's height grows with it, past the screen.
+    page = open_page(browser, viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
+    try:
+        page.evaluate("() => { above.style.width = '440px'; }")
+        next_frames(page)
+        assert page.evaluate("() => innerHeight > visualViewport.height"), "the page did not widen the window"
+        page.tap(control("task"))
+        page.wait_for_selector(PANEL)
+        next_frames(page)
+        bottom, visible_bottom = page.evaluate(
+            """(panel) => [document.querySelector(panel).getBoundingClientRect().bottom,
+                visualViewport.offsetTop + visualViewport.height]""",
+            ".select-picker-panel:not([hidden])",
+        )
+        assert bottom == pytest.approx(visible_bottom, abs=1)
+    finally:
+        page.context.close()
+
+
 @pytest.mark.parametrize(
     ("height", "zoom", "entries_fit"),
     [
