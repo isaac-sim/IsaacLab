@@ -25,7 +25,7 @@ See the [TacSL Tactile Sensor](#tacsl-tactile-sensor-detailed) section below for
 Procedurally generated mountain-bike trails for the terrain generator, contributed by the Robotics and AI Institute.
 Each terrain leads from a start to a goal platform along a trail of repeated features, such as roots, jumps, or
 skinnies, with semantic vertex colors. See the
-[Trail Terrains guide](https://isaac-sim.github.io/IsaacLab/main/source/experimental-features/trail.html).
+[Trail Terrains guide](https://isaac-sim.github.io/IsaacLab/main/source/concepts/trail_terrains.html).
 
 ## Extension Structure
 
