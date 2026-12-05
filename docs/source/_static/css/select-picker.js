@@ -18,18 +18,9 @@
 //   * A disabled option is listed but cannot be chosen; its ``title`` is shown as the reason.
 //   * ``data-select-picker-search="on|off"`` forces the search box; it otherwise appears from 8 options.
 //
-// This file ties the dropdown into the page: it finds the selects, keeps them in step, and mounts, places and
-// dismisses the open list. The list itself (rendering, search, keyboard) comes from an engine, a function
-// registered with ``IsaacLabSelectPicker.use(engine)``. ``engine(host)`` gets a ``host`` with:
-//   * ``select``, ``name`` and ``searchable``: the native select, its accessible name, and whether to search.
-//   * ``optionHTML(entry)``: the inside of one list entry, the same whichever engine draws the list.
-//   * ``matcher(query)``: the search, the same whichever engine draws the list (see ``matcher`` below).
-//   * ``choose(value)``: the user chose ``value``.
-//   * ``opened()``, ``closed()``, ``changed()``: the list opened, closed, or changed its content while open.
-//   * ``mount()``: put the list where it will open; call it before focusing anything in the list.
-// and returns a view with the elements ``root`` (in the page, before the select), ``control`` (the box that
-// opens the list), ``panel`` (the floating list) and ``list`` (its scrolling part), and the methods ``sync()``
-// (re-read the select), ``focus()`` and ``close()``.
+// Each select gets a ``Picker``, which ties the dropdown into the page: it keeps the select and the dropdown in
+// step, and mounts, places and dismisses the open list. Its ``Listbox`` draws the dropdown: the control that opens
+// it, in the page before the select, and the floating panel with the search box and the list, with their keys.
 
 (() => {
     "use strict";
@@ -39,6 +30,8 @@
     const TYPO_MIN_LENGTH = 4;
     const VIEWPORT_MARGIN = 8;
     const GAP = 4;
+    const PAGE_STEP = 8;
+    const finePointerQuery = window.matchMedia("(pointer: fine)");
     // How long the result count waits before it is read out: past the update that shows the list, and past a burst of
     // typing.
     const ANNOUNCE_DELAY = 200;
@@ -49,14 +42,45 @@
     const indexDescriptor = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "selectedIndex");
     const pickers = new WeakMap();
     const openPickers = new Set();
-    let engine = null;
-    let started = false;
+    let listboxCount = 0;
 
-    // Adds a class only when missing: rewriting the attribute of the observed select would retrigger a sync.
-    const addClass = (node, name) => {
-        if (!node.classList.contains(name)) {
-            node.classList.add(name);
+    const element = (tag, className, attributes = {}) => {
+        const node = document.createElement(tag);
+        if (className) {
+            node.className = className;
         }
+        for (const [name, value] of Object.entries(attributes)) {
+            node.setAttribute(name, value);
+        }
+        return node;
+    };
+
+    // Wraps the given ``[start, end)`` ranges of the text of ``node`` in <span class="highlight">.
+    const highlight = (node, ranges) => {
+        if (!node || !ranges.length) {
+            return;
+        }
+        const text = node.textContent;
+        const marked = new Array(text.length).fill(false);
+        for (const [start, end] of ranges) {
+            marked.fill(true, start, end);
+        }
+        const fragment = document.createDocumentFragment();
+        let start = 0;
+        for (let end = 1; end <= text.length; end += 1) {
+            if (end === text.length || marked[end] !== marked[start]) {
+                const chunk = text.slice(start, end);
+                if (marked[start]) {
+                    const mark = element("span", "highlight");
+                    mark.textContent = chunk;
+                    fragment.append(mark);
+                } else {
+                    fragment.append(chunk);
+                }
+                start = end;
+            }
+        }
+        node.replaceChildren(fragment);
     };
 
     const escapeHTML = (text) => String(text).replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
@@ -178,13 +202,331 @@
         return [...labels];
     };
 
+    class Listbox {
+        constructor(picker) {
+            this.picker = picker;
+            this.select = picker.select;
+            this.id = `select-picker-${(listboxCount += 1)}`;
+            this.entries = [];
+            this.activeIndex = -1;
+            this.typed = "";
+            this.typedAt = 0;
+
+            this.root = element("div", "select-picker-trigger");
+            this.control = element("button", "select-picker-control", {
+                type: "button",
+                role: "combobox",
+                "aria-haspopup": "listbox",
+                "aria-expanded": "false",
+                "aria-controls": `${this.id}-list`,
+            });
+            if (picker.name) {
+                this.control.setAttribute("aria-label", picker.name);
+            }
+            this.valueLabel = element("span", "select-picker-value");
+            this.control.append(this.valueLabel);
+            this.root.append(this.control);
+
+            this.panel = element("div", "select-picker-panel", {id: `${this.id}-panel`});
+            this.panel.hidden = true;
+            this.search = element("input", "select-picker-search", {
+                type: "search",
+                placeholder: "Search…",
+                autocomplete: "off",
+                spellcheck: "false",
+                "aria-label": `Search ${picker.name || "options"}`,
+                "aria-controls": `${this.id}-list`,
+                "aria-autocomplete": "list",
+            });
+            this.searchRow = element("div", "select-picker-search-row");
+            this.searchRow.append(this.search);
+            this.list = element("div", "select-picker-list", {
+                id: `${this.id}-list`,
+                role: "listbox",
+                tabindex: "-1",
+                "aria-label": picker.name || "Options",
+            });
+            this.panel.append(this.searchRow, this.list);
+            this.bind();
+        }
+
+        get isOpen() {
+            return !this.panel.hidden;
+        }
+
+        bind() {
+            this.control.addEventListener("click", () => (this.isOpen ? this.close(true) : this.open()));
+            this.control.addEventListener("keydown", (event) => this.onControlKey(event));
+            this.search.addEventListener("input", () => this.render(true));
+            this.search.addEventListener("keydown", (event) => this.onListKey(event));
+            this.list.addEventListener("keydown", (event) => this.onListKey(event));
+            // A click on what is not an entry (the panel's padding, a group heading, "No matches") keeps the focus
+            // where it was, so typing, Escape and the arrow keys still reach the search box or the list.
+            this.panel.addEventListener("mousedown", (event) => {
+                if ([this.panel, this.searchRow].includes(event.target)
+                    || event.target.closest(".select-picker-group-label, .select-picker-empty")) {
+                    event.preventDefault();
+                }
+            });
+            this.list.addEventListener("pointermove", (event) => {
+                const index = this.entries.findIndex((entry) => entry.node.contains(event.target));
+                if (index !== -1 && index !== this.activeIndex && !this.entries[index].option.disabled) {
+                    this.setActive(index, false);
+                }
+            });
+            this.list.addEventListener("click", (event) => {
+                const entry = this.entries.find((candidate) => candidate.node.contains(event.target));
+                if (entry) {
+                    this.choose(entry.option);
+                }
+            });
+        }
+
+        sync() {
+            const selected = this.select.selectedOptions[0];
+            this.valueLabel.textContent = selected ? selected.text : "";
+            this.control.title = selected?.text || "";
+            this.control.disabled = this.select.disabled;
+            if (this.isOpen && !this.select.disabled) {
+                this.render(false);
+            }
+        }
+
+        focus() {
+            this.control.focus();
+        }
+
+        onControlKey(event) {
+            if (["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
+                event.preventDefault();
+                this.open("", true);
+            } else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && this.picker.searchable) {
+                event.preventDefault();
+                this.open(event.key);
+            }
+        }
+
+        onListKey(event) {
+            // Keys that pick a candidate in an input method (Chinese, Japanese, ...) are the input method's; Safari
+            // marks the key that ends the composition only with ``keyCode`` 229.
+            if (event.isComposing || event.keyCode === 229) {
+                return;
+            }
+            const steps = {ArrowDown: 1, ArrowUp: -1, PageDown: PAGE_STEP, PageUp: -PAGE_STEP};
+            if (event.key in steps) {
+                event.preventDefault();
+                this.moveActive(steps[event.key]);
+            } else if (event.key === "Home" && event.target === this.list) {
+                event.preventDefault();
+                this.setActive(this.enabledIndex(0, 1), true);
+            } else if (event.key === "End" && event.target === this.list) {
+                event.preventDefault();
+                this.setActive(this.enabledIndex(this.entries.length - 1, -1), true);
+            } else if (event.key === "Enter" || (event.key === " " && event.target === this.list)) {
+                // Space chooses as in a native select, but only in the list: in the search box it is typed.
+                event.preventDefault();
+                const entry = this.entries[this.activeIndex];
+                if (entry) {
+                    this.choose(entry.option);
+                }
+            } else if (event.key === "Escape") {
+                event.preventDefault();
+                this.close(true);
+            } else if (event.key === "Tab") {
+                // Focus goes back to the control, and the browser's own Tab then moves on from there.
+                this.close(true);
+            } else if (event.target === this.list && event.key.length === 1 && !event.ctrlKey && !event.metaKey) {
+                this.typeAhead(event.key);
+            }
+        }
+
+        // Without a search box, typed characters jump to the next option starting with them, as in a native select.
+        typeAhead(character) {
+            const now = Date.now();
+            this.typed = now - this.typedAt < 700 ? this.typed + character.toLowerCase() : character.toLowerCase();
+            this.typedAt = now;
+            const count = this.entries.length;
+            for (let offset = this.typed.length === 1 ? 1 : 0; offset <= count; offset += 1) {
+                const index = (this.activeIndex + offset + count) % count;
+                const entry = this.entries[index];
+                if (entry && !entry.option.disabled && entry.option.text.toLowerCase().startsWith(this.typed)) {
+                    this.setActive(index, true);
+                    return;
+                }
+            }
+        }
+
+        open(initialQuery = "", fromKeyboard = false) {
+            if (this.isOpen || this.select.disabled) {
+                return;
+            }
+            const searchable = this.picker.searchable;
+            this.searchRow.hidden = !searchable;
+            this.search.value = initialQuery;
+            this.picker.mount();
+            this.panel.hidden = false;
+            this.control.setAttribute("aria-expanded", "true");
+            this.entries = [];
+            this.activeIndex = -1;
+            this.render(Boolean(initialQuery), false);
+            this.picker.opened();
+            this.reveal();
+            // On a touch screen the list takes the focus, so an on-screen keyboard does not pop up over it; opened from
+            // a keyboard, or by typing, the search box does.
+            const focusTarget = searchable && (finePointerQuery.matches || fromKeyboard || initialQuery)
+                ? this.search
+                : this.list;
+            focusTarget.focus({preventScroll: true});
+        }
+
+        close(restoreFocus = false) {
+            if (!this.isOpen) {
+                return;
+            }
+            this.panel.hidden = true;
+            this.control.setAttribute("aria-expanded", "false");
+            this.search.removeAttribute("aria-activedescendant");
+            this.list.removeAttribute("aria-activedescendant");
+            this.picker.closed();
+            if (restoreFocus) {
+                this.control.focus();
+            }
+        }
+
+        choose(option) {
+            if (option.disabled) {
+                return;
+            }
+            this.close(true);
+            this.picker.choose(option.value);
+        }
+
+        // Rebuilds the list from the select's current options: those matching the search box, best matches first
+        // within each group.
+        render(queryChanged, scroll = true) {
+            const query = this.picker.searchable ? this.search.value.trim() : "";
+            const match = matcher(query);
+            const activeValue = queryChanged ? null : this.entries[this.activeIndex]?.option.value;
+            const groups = new Map();
+            for (const option of this.select.options) {
+                const description = option.dataset.description || "";
+                const found = option.hidden ? null : match({text: option.text, value: option.value, description});
+                if (!found) {
+                    continue;
+                }
+                const group = option.parentElement instanceof HTMLOptGroupElement ? option.parentElement : null;
+                if (!groups.has(group)) {
+                    groups.set(group, []);
+                }
+                const node = element("div", "select-picker-option", {role: "option", "aria-selected": String(option.selected)});
+                node.classList.toggle("selected", option.selected);
+                if (option.disabled) {
+                    node.setAttribute("aria-disabled", "true");
+                }
+                const reason = option.disabled ? option.title : "";
+                node.innerHTML = optionHTML({text: option.text, description, image: option.dataset.image, reason});
+                highlight(node.querySelector(".select-picker-label"), found.ranges.text);
+                if (!reason) {
+                    highlight(node.querySelector(".select-picker-detail"), found.ranges.description);
+                }
+                groups.get(group).push({option, node, score: found.score});
+            }
+            this.entries = [];
+            for (const members of groups.values()) {
+                if (query) {
+                    members.sort((a, b) => b.score - a.score);
+                }
+                for (const entry of members) {
+                    entry.node.id = `${this.id}-option-${this.entries.length}`;
+                    this.entries.push(entry);
+                }
+            }
+
+            const sections = [];
+            for (const [group, members] of groups) {
+                const nodes = members.map((entry) => entry.node);
+                if (!group) {
+                    sections.push(...nodes);
+                    continue;
+                }
+                const headingId = `${this.id}-group-${sections.length}`;
+                const section = element("div", "select-picker-group", {role: "group", "aria-labelledby": headingId});
+                const heading = element("div", "select-picker-group-label", {id: headingId});
+                heading.textContent = group.label;
+                section.append(heading, ...nodes);
+                sections.push(section);
+            }
+            if (!this.entries.length) {
+                const empty = element("div", "select-picker-empty");
+                empty.textContent = "No matches";
+                sections.push(empty);
+            }
+            this.list.replaceChildren(...sections);
+
+            const keep = this.entries.findIndex((entry) => entry.option.value === activeValue);
+            const selected = this.entries.findIndex((entry) => entry.option.selected && !entry.option.disabled);
+            const start = keep !== -1 ? keep : !queryChanged && selected !== -1 ? selected : this.enabledIndex(0, 1);
+            this.setActive(start, scroll);
+            this.picker.changed();
+        }
+
+        enabledIndex(from, step) {
+            for (let index = from; index >= 0 && index < this.entries.length; index += step) {
+                if (!this.entries[index].option.disabled) {
+                    return index;
+                }
+            }
+            return -1;
+        }
+
+        moveActive(step) {
+            const direction = Math.sign(step);
+            const target = Math.min(Math.max(this.activeIndex + step, 0), this.entries.length - 1);
+            const index = this.enabledIndex(target, direction);
+            this.setActive(index !== -1 ? index : this.enabledIndex(target, -direction), true);
+        }
+
+        setActive(index, scroll) {
+            this.entries[this.activeIndex]?.node.classList.remove("active");
+            this.activeIndex = index;
+            const entry = this.entries[index];
+            for (const owner of [this.search, this.list]) {
+                if (entry) {
+                    owner.setAttribute("aria-activedescendant", entry.node.id);
+                } else {
+                    owner.removeAttribute("aria-activedescendant");
+                }
+            }
+            if (entry) {
+                entry.node.classList.add("active");
+                if (scroll) {
+                    this.reveal();
+                }
+            }
+        }
+
+        // Scrolls the list, and only the list, to bring the active entry into view.
+        reveal() {
+            const node = this.entries[this.activeIndex]?.node;
+            if (!node) {
+                return;
+            }
+            const view = this.list.getBoundingClientRect();
+            const box = node.getBoundingClientRect();
+            if (box.top < view.top) {
+                this.list.scrollTop -= view.top - box.top;
+            } else if (box.bottom > view.bottom) {
+                this.list.scrollTop += box.bottom - view.bottom;
+            }
+        }
+    }
+
     class Picker {
         constructor(select) {
             this.select = select;
             this.isOpen = false;
             this.syncQueued = false;
             this.escaping = false;
-            this.guarded = new WeakSet();
             this.backdrop = document.createElement("div");
             this.backdrop.className = "select-picker-backdrop";
             this.backdrop.hidden = true;
@@ -201,29 +543,9 @@
             this.status.className = "select-picker-status";
             this.status.setAttribute("role", "status");
             const labels = labelsOf(select);
-            const name = select.getAttribute("aria-label") || (labels[0] && labelText(labels[0])) || "";
-            this.host = {
-                select,
-                name,
-                get searchable() {
-                    const mode = select.dataset.selectPickerSearch;
-                    return mode === "on" || (mode !== "off" && select.options.length >= SEARCH_THRESHOLD);
-                },
-                optionHTML,
-                matcher,
-                choose: (value) => this.choose(value),
-                opened: () => this.opened(),
-                closed: () => this.closed(),
-                changed: () => {
-                    if (this.isOpen) {
-                        this.place();
-                        this.announce();
-                    }
-                },
-                mount: () => this.mount(),
-            };
-            this.view = engine(this.host);
-            this.decorate();
+            this.name = select.getAttribute("aria-label") || (labels[0] && labelText(labels[0])) || "";
+            this.view = new Listbox(this);
+            this.wire();
             this.observe();
             // A label would otherwise move focus to the hidden select; send it to the control instead.
             for (const label of labels) {
@@ -242,38 +564,26 @@
             this.sync();
         }
 
-        // Shared classes and page wiring on the engine's elements, also after an engine rebuilds them.
-        decorate() {
-            const {root, control, panel, list} = this.view;
-            addClass(this.select, "select-picker-native");
-            addClass(root, "select-picker-trigger");
-            addClass(control, "select-picker-control");
-            addClass(panel, "select-picker-panel");
-            addClass(list, "select-picker-list");
-            if (!root.isConnected) {
-                this.select.before(root);
-            }
-            const style = this.select.getAttribute("style");
-            if (style && root.getAttribute("style") !== style) {
-                root.setAttribute("style", style);
-            }
-            if (canPopover && !panel.popover) {
+        // Whether the list has a search box.
+        get searchable() {
+            const mode = this.select.dataset.selectPickerSearch;
+            return mode === "on" || (mode !== "off" && this.select.options.length >= SEARCH_THRESHOLD);
+        }
+
+        // Puts the dropdown in the page, in place of the hidden select, and wires it to the page.
+        wire() {
+            const {root, panel} = this.view;
+            this.select.classList.add("select-picker-native");
+            this.select.before(root);
+            if (canPopover) {
                 panel.popover = "manual";
             }
-            if (this.status.parentNode !== panel) {
-                panel.append(this.status);
-            }
+            panel.append(this.status);
+            // The list can reach past a dialog it is mounted in (the sheet spans the screen), and a click there must
+            // not read as a click outside the dialog.
+            panel.addEventListener("click", (event) => event.stopPropagation());
             // Escape closes the list only, not a dialog around it as well.
             for (const node of [root, panel]) {
-                if (this.guarded.has(node)) {
-                    continue;
-                }
-                this.guarded.add(node);
-                // The list can reach past a dialog it is mounted in (the sheet spans the screen), and a click there
-                // must not read as a click outside the dialog.
-                if (node === panel) {
-                    panel.addEventListener("click", (event) => event.stopPropagation());
-                }
                 node.addEventListener("keydown", (event) => {
                     this.escaping = event.key === "Escape" && this.isOpen;
                 }, true);
@@ -327,11 +637,11 @@
 
         sync() {
             this.view.sync();
-            // An engine may have rebuilt its elements, dropping an open list with them.
-            if (this.isOpen && this.view.panel !== this.openPanel) {
-                this.closed();
+            const {root} = this.view;
+            const style = this.select.getAttribute("style");
+            if (style && root.getAttribute("style") !== style) {
+                root.setAttribute("style", style);
             }
-            this.decorate();
             this.view.control.classList.toggle("is-disabled", this.select.disabled);
             if (this.select.disabled && this.isOpen) {
                 this.view.close();
@@ -345,6 +655,14 @@
             this.select.value = value;
             this.select.dispatchEvent(new Event("input", {bubbles: true}));
             this.select.dispatchEvent(new Event("change", {bubbles: true}));
+        }
+
+        // The list changed its content (a search, a page script changing the options) while open.
+        changed() {
+            if (this.isOpen) {
+                this.place();
+                this.announce();
+            }
         }
 
         // Inside a modal dialog (the theme's narrow-screen sidebar) the rest of the page is inert.
@@ -366,13 +684,12 @@
             openPickers.add(this);
             this.isOpen = true;
             this.mount();
-            this.openPanel = this.view.panel;
-            this.openControl = this.view.control;
-            if (canPopover && !this.openPanel.matches(":popover-open")) {
-                this.openPanel.showPopover();
+            const {panel, control} = this.view;
+            if (canPopover && !panel.matches(":popover-open")) {
+                panel.showPopover();
             }
             this.backdrop.hidden = false;
-            this.openControl.classList.add("is-open");
+            control.classList.add("is-open");
             this.above = false;
             this.placedAt = "";
             // A scroller around the control, such as the sidebar, can also take it out of sight; a dropdown then closes
@@ -382,7 +699,7 @@
                     this.view.close();
                 }
             });
-            this.sight.observe(this.openControl);
+            this.sight.observe(control);
             this.status.textContent = "";
             this.announce();
             document.addEventListener("pointerdown", this.onOutside, true);
@@ -397,11 +714,12 @@
             }
             openPickers.delete(this);
             this.isOpen = false;
-            if (canPopover && this.openPanel.matches(":popover-open")) {
-                this.openPanel.hidePopover();
+            const {panel, control} = this.view;
+            if (canPopover && panel.matches(":popover-open")) {
+                panel.hidePopover();
             }
             this.backdrop.hidden = true;
-            this.openControl.classList.remove("is-open");
+            control.classList.remove("is-open");
             cancelAnimationFrame(this.frame);
             this.sight.disconnect();
             clearTimeout(this.announcing);
@@ -527,7 +845,7 @@
     }
 
     const enhance = (select) => {
-        if (!engine || !(select instanceof HTMLSelectElement) || pickers.has(select) || select.multiple) {
+        if (!(select instanceof HTMLSelectElement) || pickers.has(select) || select.multiple) {
             return pickers.get(select) || null;
         }
         const picker = new Picker(select);
@@ -543,10 +861,6 @@
     };
 
     const start = () => {
-        if (started || !engine) {
-            return;
-        }
-        started = true;
         enhanceWithin(document);
         new MutationObserver((records) => {
             for (const record of records) {
@@ -555,14 +869,9 @@
         }).observe(document.body, {childList: true, subtree: true});
     };
 
-    const use = (factory) => {
-        engine = factory;
-        if (document.readyState === "loading") {
-            document.addEventListener("DOMContentLoaded", start);
-        } else {
-            start();
-        }
-    };
-
-    window.IsaacLabSelectPicker = {use};
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", start);
+    } else {
+        start();
+    }
 })();

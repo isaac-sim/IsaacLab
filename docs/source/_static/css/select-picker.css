@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-/* Dropdown for <select data-select-picker>; see select-picker.js. The classes are set on whichever engine draws it. */
+/* Dropdown for <select data-select-picker>; see select-picker.js. */
 
 .select-picker-native {
     display: none !important;
@@ -245,7 +245,6 @@
 .select-picker-option.selected .select-picker-check {
     background: currentColor;
     --select-picker-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3.2 3L13 4.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-    /* Chrome before 120 and Safari before 15.4 know only the prefixed form; without it the box is filled. */
     -webkit-mask: no-repeat center / contain var(--select-picker-icon);
     mask: no-repeat center / contain var(--select-picker-icon);
 }

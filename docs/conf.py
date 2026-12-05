@@ -359,7 +359,6 @@ html_css_files = [
 ]
 html_js_files = [
     "css/select-picker.js",
-    "css/select-picker-listbox.js",
     "css/environment-browser.js",
     "css/demo-browser.js",
     "css/guide-browser.js",

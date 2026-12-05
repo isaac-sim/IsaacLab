@@ -11,8 +11,8 @@ The dropdown's placement depends on real layout, so these tests drive it in head
     uv run --no-project --with playwright --with pytest \
         python -m pytest --noconftest tools/test/test_docs_select_picker.py
 
-The last test also checks the built pages; it runs when ``docs/_build/current`` exists (``make current-docs``) or
-``ISAACLAB_DOCS_BUILD`` points at a build.
+The tests of the built pages, last in this file, run when ``docs/_build/current`` exists (``make current-docs``) or
+``ISAACLAB_DOCS_BUILD`` points at a build; they skip otherwise.
 """
 
 from __future__ import annotations
@@ -30,8 +30,8 @@ sync_api = pytest.importorskip("playwright.sync_api")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STATIC_DIR = REPO_ROOT / "docs" / "source" / "_static" / "css"
-SCRIPTS = ("select-picker.js", "select-picker-listbox.js")
 DOCS_BUILD = Path(os.environ.get("ISAACLAB_DOCS_BUILD", REPO_ROOT / "docs" / "_build" / "current"))
+PANEL = ".select-picker-panel:visible"
 
 TASKS = """
 <optgroup label="Classic">
@@ -108,12 +108,11 @@ def browser():
 
 
 def open_page(browser, **context):
-    """A page with the fixture markup and the dropdown scripts, without motion so geometry reads are final."""
+    """A page with the fixture markup and the dropdown script, without motion so geometry reads are final."""
     page = browser.new_context(reduced_motion="reduce", **context).new_page()
     page.set_content(PAGE)
     page.add_style_tag(path=str(STATIC_DIR / "select-picker.css"))
-    for script in SCRIPTS:
-        page.add_script_tag(path=str(STATIC_DIR / script))
+    page.add_script_tag(path=str(STATIC_DIR / "select-picker.js"))
     return page
 
 
@@ -126,9 +125,6 @@ def page(browser):
 
 def control(select_id: str) -> str:
     return f"label:has(#{select_id}) .select-picker-control"
-
-
-PANEL = ".select-picker-panel:visible"
 
 
 def open_list(page, select_id: str):
@@ -182,7 +178,10 @@ def test_search_tolerates_one_typo_per_term(page, query, expected):
 
 def test_result_count_is_read_out_after_the_list_opens(page):
     open_list(page, "task")
-    sync_api.expect(page.locator(f"{PANEL} .select-picker-status")).to_have_text("12 results")
+    status = page.locator(f"{PANEL} .select-picker-status")
+    # A status region is read out when its text changes.
+    sync_api.expect(status).to_have_attribute("role", "status")
+    sync_api.expect(status).to_have_text("12 results")
 
 
 def test_native_select_stays_the_source_of_truth(page):
