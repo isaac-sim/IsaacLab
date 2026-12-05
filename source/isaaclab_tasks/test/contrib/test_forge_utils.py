@@ -71,7 +71,7 @@ def test_noisy_pose_velocity(device):
     cfg.seed = 42
     validate_launch(cfg, {"visualizer": []})
     with ForgeEnv(cfg) as env, torch.inference_mode():
-        for pos_noise, rot_noise in ((0.0, 0.0), (0.001, 1.0)):
+        for pos_noise, rot_noise in ((0.0, 0.0), (0.001, 10.0)):
             cfg.obs_rand.fingertip_pos, cfg.obs_rand.fingertip_rot_deg = pos_noise, rot_noise
             env.reset()
             torch.testing.assert_close(env.ee_linvel_fd, torch.zeros_like(env.ee_linvel_fd))
@@ -87,7 +87,7 @@ def test_noisy_pose_velocity(device):
                 delta_yaw = yaw - previous_yaw
                 expected_yaw_rate = torch.atan2(torch.sin(delta_yaw), torch.cos(delta_yaw)) / env.physics_dt
                 torch.testing.assert_close(env.ee_angvel_fd[:, 2], expected_yaw_rate, rtol=1e-3, atol=1e-4)
-                assert torch.all(torch.linalg.vector_norm(env.noisy_fingertip_quat, dim=-1) > 0.99)
+                torch.testing.assert_close(env.noisy_fingertip_quat.norm(dim=-1), torch.ones_like(env.flip_quats))
                 torch.testing.assert_close(env.prev_fingertip_pos, env.fingertip_midpoint_pos)
                 torch.testing.assert_close(env.prev_fingertip_quat, env.fingertip_midpoint_quat)
                 _, critic = env._get_factory_obs_state_dict()

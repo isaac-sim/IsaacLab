@@ -80,16 +80,14 @@ class ForgeEnv(FactoryEnv):
         noisy_fingertip_quat = quat_mul(
             self.fingertip_midpoint_quat, quat_from_angle_axis(rot_noise_angle, rot_noise_axis)
         )
-        # With roll pi, upright-tool yaw is encoded in XYZW x/y; discard z/w tilt components.
+        # Project onto unit roll-pi yaw rotations, encoded in XYZW x/y.
         noisy_fingertip_quat[:, 2:].zero_()
-        noisy_fingertip_quat *= self.flip_quats.unsqueeze(-1)
+        noisy_fingertip_quat *= (self.flip_quats / noisy_fingertip_quat.norm(dim=-1)).unsqueeze(-1)
 
         # Differentiate consecutive noisy poses before replacing the stored observations.
         self.ee_linvel_fd = (noisy_fingertip_pos - self.noisy_fingertip_pos) / dt
         rot_diff_quat = quat_mul(noisy_fingertip_quat, quat_conjugate(self.noisy_fingertip_quat))
-        rot_diff_quat *= torch.sign(rot_diff_quat[:, 3]).unsqueeze(-1)  # W component is at index 3 in XYZW format
         self.ee_angvel_fd = axis_angle_from_quat(rot_diff_quat) / dt
-        self.ee_angvel_fd[:, 0:2] = 0.0
         self.noisy_fingertip_pos, self.noisy_fingertip_quat = noisy_fingertip_pos, noisy_fingertip_quat
 
         # Update and smooth force values.
