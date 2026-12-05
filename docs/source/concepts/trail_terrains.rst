@@ -1,4 +1,4 @@
-.. _experimental_features_trail:
+.. _trail_terrains:
 
 Trail Terrains
 ==============

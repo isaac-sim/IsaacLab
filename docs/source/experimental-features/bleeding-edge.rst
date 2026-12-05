@@ -22,7 +22,6 @@ environment runtimes, and sensors. They are not limited to the ``isaaclab_contri
    visuo_tactile_sensor
    foveated_camera
    rlinf_vla_posttraining
-   trail
    /source/features/imitation-learning/index
 
 The Warp environments guide documents the deprecated ``--frontend warp`` workflow;
@@ -78,7 +77,7 @@ The following features are currently available in ``isaaclab_contrib``:
    * - **Trail Terrains**
      - Procedurally generated mountain-bike trails for the terrain generator, with a curriculum over trail
        features and semantic vertex colors.
-     - :doc:`trail`
+     - :doc:`/source/concepts/trail_terrains`
    * - **Geometric Controllers**
      - Geometric controllers for multirotor attitude, velocity, acceleration, and position tracking
        on SO(3) (Lee et al.). Suitable for both trajectory following and RL baselines.
