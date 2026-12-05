@@ -76,15 +76,6 @@ def test_launcher_kit_source_plus_ovrtx_raises(launcher_args, source):
         validate_launch(env_cfg, launcher_args)
 
 
-def test_default_kit_runtime_plus_ovrtx_raises(monkeypatch: pytest.MonkeyPatch):
-    """A config without physics defaults to Kit, which cannot share OVRTX."""
-    monkeypatch.delenv("LIVESTREAM", raising=False)
-    renderer_only_cfg = argparse.Namespace(renderer=OVRTXRendererCfg())
-
-    with pytest.raises(ValueError, match="default Isaac Sim / Kit runtime"):
-        validate_launch(renderer_only_cfg)
-
-
 # ---------------------------------------------------------------------------
 # Invalid: OvPhysX physics + Isaac Sim / Kit
 # ---------------------------------------------------------------------------
@@ -142,6 +133,15 @@ def test_explicit_physx_plus_ovrtx_resolves_to_ovphysx():
 
     assert isinstance(env_cfg.sim.physics, OvPhysxCfg)
     assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, OVRTXRendererCfg)
+
+
+def test_default_newton_runtime_plus_ovrtx_is_valid(monkeypatch: pytest.MonkeyPatch):
+    """A config without physics defaults to Newton, which needs no Kit and can share OVRTX."""
+    monkeypatch.delenv("LIVESTREAM", raising=False)
+
+    _, kit_sources = validate_launch(argparse.Namespace(renderer=OVRTXRendererCfg()))
+
+    assert not kit_sources
 
 
 def test_default_preset_is_valid():

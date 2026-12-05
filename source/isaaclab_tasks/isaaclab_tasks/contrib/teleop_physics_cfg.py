@@ -43,8 +43,7 @@ def prepare_humanoid_teleop_environment(cfg: ManagerBasedRLEnvCfg) -> None:
         backend = "ovphysx"
     elif isinstance(physics, NewtonCfg) and isinstance(physics.solver_cfg, MJWarpSolverCfg):
         backend = "newton_mjwarp"
-    elif physics is None or isinstance(physics, PhysxCfg):
-        # SimulationContext defaults a missing selection to Kit PhysX.
+    elif isinstance(physics, PhysxCfg):
         check_backend_preparation(cfg, None)
         return
     else:
