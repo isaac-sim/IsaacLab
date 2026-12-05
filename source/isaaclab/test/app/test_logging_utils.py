@@ -6,6 +6,7 @@
 """Tests for the console logging setup shared by Isaac Lab entry points and launchers."""
 
 import contextlib
+import io
 import logging
 import sys
 import tempfile
@@ -95,3 +96,35 @@ def test_console_handlers_outlive_a_redirection(monkeypatch, capsys):
     out, err = capsys.readouterr()
     assert out == "[INFO]: Loading local copy\n"
     assert err == "[WARNING]: careful\n"
+
+
+class _Terminal(io.StringIO):
+    """A stream that reports a terminal, as stderr does in an interactive shell."""
+
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.mark.parametrize("no_color", [False, True], ids=["terminal", "no_color"])
+def test_warnings_and_errors_are_colored_on_a_terminal(monkeypatch, no_color):
+    """On a terminal, warnings print in yellow and errors in red, unless ``NO_COLOR`` is set.
+
+    test_console_handlers_print_isaaclab_info_and_all_warnings covers redirected output: its stderr is not a
+    terminal and gets no escape codes.
+    """
+    terminal = _Terminal()
+    monkeypatch.setattr(sys, "stderr", terminal)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    if no_color:
+        monkeypatch.setenv("NO_COLOR", "1")
+    else:
+        monkeypatch.delenv("NO_COLOR", raising=False)
+    with _isolated_root(monkeypatch):
+        logging_utils.configure_console_logging()
+        logging.getLogger("third_party").warning("careful")
+        logging.getLogger("third_party").error("broken")
+
+    if no_color:
+        assert terminal.getvalue() == "[WARNING]: careful\n[ERROR]: broken\n"
+    else:
+        assert terminal.getvalue() == "\033[33m[WARNING]: careful\033[0m\n\033[31m[ERROR]: broken\033[0m\n"
