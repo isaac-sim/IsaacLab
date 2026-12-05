@@ -74,37 +74,40 @@ def test_reset(delay_buffer, feature_shape):
         torch.testing.assert_close(delay_buffer.compute(data), expected.view(shape).expand_as(data))
 
 
-@pytest.mark.parametrize("hold_prob", [0.0, 0.5, 1.0])
-def test_random_time_lags(delay_buffer, hold_prob, monkeypatch):
-    """Each batch retains its target lag or resamples it; the applied lag rises by at most one per sample,
-    so reads stay in order. Reset always starts a new episode."""
-    delay_buffer = DelayBuffer(4, delay_buffer.batch_size, delay_buffer.device, min_lag=1, hold_prob=hold_prob)
-    time_lags = torch.randint(1, 5, (delay_buffer.batch_size,), device=delay_buffer.device)
+@pytest.mark.parametrize(
+    "hold_prob, expected_lags",
+    [
+        # every sample redraws, so the target 4 lasts one sample and the lag only reaches 2
+        (0.0, [[1, 2, 2, 2, 1, 2, 2, 2, 1, 2, 2, 2]] * 2),
+        # env 0 holds the target 4 against a sampled 2 and climbs 2, 3, 4; env 1 redraws; env 0 resets at step 7
+        (0.5, [[1, 2, 3, 4, 1, 2, 3, 2, 1, 2, 3, 4], [1, 2, 2, 2, 1, 2, 2, 2, 1, 2, 2, 2]]),
+        # the lag set at start holds for the episode; the reset redraws env 0
+        (1.0, [[3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2], [4] * 12]),
+    ],
+)
+def test_random_time_lags(delay_buffer, hold_prob, expected_lags, monkeypatch):
+    """Each batch holds or redraws a target lag; the applied lag rises by at most one per sample; reset starts anew."""
+    delay_buffer = DelayBuffer(4, 2, delay_buffer.device, min_lag=1, hold_prob=hold_prob)
     # Indexed assignment must accept int64 lags as well as the buffer's int32 dtype.
-    delay_buffer.set_time_lag(time_lags, list(range(delay_buffer.batch_size)))
-    target_lags = time_lags.int()
-    expected_lags = target_lags.clone()
-    first_step = torch.zeros_like(expected_lags)
-    previous = torch.zeros_like(expected_lags).unsqueeze(-1)
-    resample_all = torch.full((delay_buffer.batch_size,), 0.75, device=delay_buffer.device)
-    hold_even = torch.tensor([0.25, 0.75] * (delay_buffer.batch_size // 2), device=delay_buffer.device)
+    delay_buffer.set_time_lag(torch.tensor([3, 4], device=delay_buffer.device), [0, 1])
+    expected_lags = torch.tensor(expected_lags, dtype=torch.int, device=delay_buffer.device).T
+    first_step = torch.zeros(2, dtype=torch.int, device=delay_buffer.device)
+    previous = torch.zeros(2, 1, dtype=torch.int, device=delay_buffer.device)
+    resample_all = torch.tensor([0.75, 0.75], device=delay_buffer.device)
+    hold_first = torch.tensor([0.25, 0.75], device=delay_buffer.device)
     monkeypatch.setattr(torch, "rand", lambda *args, **kwargs: draws)
     monkeypatch.setattr(torch, "randint", lambda low, high, size, **kwargs: torch.full(size, sampled_lag, **kwargs))
 
-    for step, data in enumerate(_generate_data(delay_buffer.batch_size, 12, delay_buffer.device)):
-        # all batches resample 1, then target 4: a jump that would read three samples back climbs 2, 3, 4 instead;
-        # even batches then hold the target 4 against a sampled 2 and keep climbing toward it
+    for step, data in enumerate(_generate_data(2, 12, delay_buffer.device)):
+        # both envs redraw 1, then 4; then env 0 keeps its target when hold_prob > 0.25 while env 1 redraws 2
         sampled_lag = (1, 4, 2, 2)[step % 4]
-        draws = (resample_all, resample_all, hold_even, hold_even)[step % 4]
+        draws = (resample_all, resample_all, hold_first, hold_first)[step % 4]
         if step == 7:
             delay_buffer.reset([0])
-            target_lags[0] = expected_lags[0] = sampled_lag
             first_step[0] = step
-        target_lags[draws >= hold_prob] = sampled_lag
-        expected_lags = torch.minimum(target_lags, expected_lags + 1)
         result = delay_buffer.compute(data)
-        torch.testing.assert_close(delay_buffer.time_lags, expected_lags)
-        expected = torch.maximum(step - expected_lags, first_step).unsqueeze(-1)
+        torch.testing.assert_close(delay_buffer.time_lags, expected_lags[step])
+        expected = torch.maximum(step - expected_lags[step], first_step).unsqueeze(-1)
         torch.testing.assert_close(result, expected)
         torch.testing.assert_close(delay_buffer.compute(data + 100, update_history=False), expected)
         assert torch.all(result >= previous), "A read must never be older than the previous one."
