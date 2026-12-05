@@ -6,6 +6,7 @@
 import pytest
 import yaml
 
+from isaaclab.utils.dict import replace_strings_with_slices
 from isaaclab.utils.io import yaml as yaml_io
 from isaaclab.utils.io.yaml import dump_yaml, load_yaml
 
@@ -62,3 +63,13 @@ def test_dump_yaml_writes_tensors_as_their_shape_and_dtype(tmp_path):
     dump_yaml(str(tmp_path / "env.yaml"), {"states": {"pose": torch.zeros(32, 7)}})
 
     assert load_yaml(str(tmp_path / "env.yaml")) == {"states": {"pose": "tensor(shape=[32, 7], dtype=torch.float32)"}}
+
+
+def test_dump_yaml_writes_slices_as_strings_that_load_back(tmp_path):
+    # scene entity configs default their index selections to slice(None)
+    data = {"asset_cfg": {"joint_ids": slice(None), "body_ids": slice(1, -1, 2)}}
+    dump_yaml(str(tmp_path / "env.yaml"), data)
+
+    loaded = load_yaml(str(tmp_path / "env.yaml"))
+    assert loaded == {"asset_cfg": {"joint_ids": "slice(None,None,None)", "body_ids": "slice(1,-1,2)"}}
+    assert replace_strings_with_slices(loaded) == data
