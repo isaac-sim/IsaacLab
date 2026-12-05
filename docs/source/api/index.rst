@@ -151,12 +151,6 @@ The following modules are available in the ``isaaclab_isaacsim`` extension:
    renderers
    sensors
 
-.. toctree::
-   :hidden:
-
-   lab_isaacsim/isaaclab_isaacsim.sim.schemas
-   lab_isaacsim/isaaclab_isaacsim.sim.spawners
-
 isaaclab_newton extension
 -------------------------
 
@@ -211,6 +205,12 @@ The following modules are available in the ``isaaclab_ov`` extension:
    physics
    renderers
    sim.views
+
+.. toctree::
+   :hidden:
+
+   lab_ov/isaaclab_ov.sim.schemas
+   lab_ov/isaaclab_ov.sim.spawners
 
 isaaclab_assets extension
 -------------------------
@@ -277,7 +277,6 @@ The following public modules provide additional specialized APIs:
    lab/isaaclab.sensors.camera
    lab/isaaclab.sensors.ray_caster
    lab/isaaclab.ui.widgets
-   lab/isaaclab.ui.xr_widgets
    lab/isaaclab.utils.leapp
    lab_experimental/isaaclab_experimental.deprecated.envs.mdp.actions
    lab_experimental/isaaclab_experimental.mdp2.mdp

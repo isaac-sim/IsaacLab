@@ -1157,7 +1157,7 @@ def test_headless_streaming_recording_advances_with_physics(monkeypatch, tmp_pat
     visualizer = NewtonGLVisualizer(cfg)
     sim = object.__new__(SimulationContext)
     sim.cfg = SimpleNamespace(visualizer_cfgs=[cfg], dt=0.01)
-    sim._has_gui = sim._xr_enabled = False
+    sim._has_gui = False
     sim.get_setting = lambda name: False
     sim._physics_step_count, sim._backend_registry = 0, []
     sim.backend_manager = Mock()

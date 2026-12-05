@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import MISSING, field
 from typing import TYPE_CHECKING
 
-from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 
 import isaaclab.envs.mdp as base_mdp
 import isaaclab.sim as sim_utils
@@ -128,23 +128,8 @@ def build_gr1t2_pickplace_pipeline():
     # -------------------------------------------------------------------------
     # DexHand Retargeters (left and right hands)
     # -------------------------------------------------------------------------
-    # Resolve dex-retargeting YAML config paths from IsaacLab's retargeter data directory
-    import isaaclab_teleop.isaac_teleop_cfg as _teleop_cfg_mod
-
-    _teleop_cfg_file = _teleop_cfg_mod.__file__
-    if _teleop_cfg_file is None:
-        raise RuntimeError("Could not resolve isaaclab_teleop package path for dex-retargeting configs.")
-    _teleop_pkg_dir = os.path.dirname(_teleop_cfg_file)
-    _data_dir = os.path.join(
-        _teleop_pkg_dir,
-        "deprecated",
-        "openxr",
-        "retargeters",
-        "humanoid",
-        "fourier",
-        "data",
-    )
-    _config_dir = os.path.join(_data_dir, "configs", "dex-retargeting")
+    # The dex-retargeting YAML configs live next to this task
+    _config_dir = os.path.join(os.path.dirname(__file__), "data")
     left_yaml_path = os.path.join(_config_dir, "fourier_hand_left_dexpilot.yml")
     right_yaml_path = os.path.join(_config_dir, "fourier_hand_right_dexpilot.yml")
 

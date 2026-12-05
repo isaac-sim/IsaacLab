@@ -10,7 +10,6 @@ import warnings
 from typing import TYPE_CHECKING
 
 import torch
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
 from isaaclab_neural.physics import NeRDSolverCfg
 from isaaclab_newton.controllers.ik.newton_ik_objectives_cfg import (
     NewtonIKJointLimitObjectiveCfg,
@@ -20,6 +19,7 @@ from isaaclab_newton.controllers.ik.newton_ik_solver_cfg import NewtonIKSolverCf
 from isaaclab_newton.envs.mdp.actions.newton_ik_actions_cfg import NewtonInverseKinematicsActionCfg
 from isaaclab_newton.physics import NewtonCfg
 from isaaclab_newton.sim.schemas import MujocoRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.envs.mdp as mdp
 from isaaclab.controllers.differential_ik_cfg import DifferentialIKControllerCfg
@@ -184,7 +184,7 @@ class FrankaReachEnvCfg(ReachEnvCfg):
             "panda_joint7": 12.0,
         }
         self.scene.robot.spawn.variants["Physics"] = preset(
-            default="mujoco", isaacsim_physx="physx", physx="physx", ovphysx="physx", newton_steel="physx"
+            default="mujoco", physx="physx", ovphysx="physx", newton_steel="physx"
         )
         steel_solver = self.sim.physics.newton_steel.solver_cfg
         steel_solver.iterations = 4
@@ -282,7 +282,6 @@ class FrankaReachEnvCfg(ReachEnvCfg):
         physx_hold_profile = {"stiffness": None, "action_rate": -0.01, "curriculum_action_rate": -0.5}
         hold_profiles = {
             "default": newton_hold_profile,
-            "isaacsim_physx": physx_hold_profile,
             "physx": physx_hold_profile,
             "ovphysx": physx_hold_profile,
         }

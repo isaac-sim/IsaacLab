@@ -13,8 +13,6 @@
 import logging
 from typing import Any
 
-from pxr import Gf
-
 from isaaclab.envs.mimic_env_cfg import MimicEnvCfg
 
 logger = logging.getLogger(__name__)
@@ -23,25 +21,13 @@ logger = logging.getLogger(__name__)
 class InstructionDisplay:
     """Handles instruction display for different teleop devices."""
 
-    def __init__(self, xr: bool):
-        self.xr = xr
-
-        if self.xr:
-            from isaaclab.ui.xr_widgets import show_instruction
-
-            self._display_subtask = lambda text: show_instruction(
-                text, "/_xr/stage/xrCamera", Gf.Vec3f(1.25, 0.3, -2), target_prim_path="/subtask_instruction"
-            )
-            self._display_demo = lambda text: show_instruction(
-                text, "/_xr/stage/xrCamera", Gf.Vec3f(-1.25, 0.3, -2), target_prim_path="/demo_complete"
-            )
-        else:
-            # without labels (no Kit window) each new message is logged instead
-            self.subtask_label = None
-            self.demo_label = None
-            self._logged_text = {}
-            self._display_subtask = lambda text: self._set_text("subtask", self.subtask_label, text)
-            self._display_demo = lambda text: self._set_text("demo", self.demo_label, text)
+    def __init__(self):
+        # without labels (no Kit window) each new message is logged instead
+        self.subtask_label = None
+        self.demo_label = None
+        self._logged_text = {}
+        self._display_subtask = lambda text: self._set_text("subtask", self.subtask_label, text)
+        self._display_demo = lambda text: self._set_text("demo", self.demo_label, text)
 
     def _set_text(self, slot: str, label, text: str) -> None:
         if label is not None:

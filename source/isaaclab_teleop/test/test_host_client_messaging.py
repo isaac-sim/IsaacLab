@@ -13,8 +13,8 @@ the control pipeline must be handed the same outbound queue that
 :meth:`send_client_message` enqueues into, since that queue is the only path
 host-originated messages take to the wire.
 
-No Omniverse/Isaac Sim stack is required: the lifecycle is constructed with
-``use_kit_xr_bridge=False`` so it never touches Kit, and no session is created.
+No Omniverse/Isaac Sim stack is required: the lifecycle never touches Kit, and no
+session is created.
 """
 
 from __future__ import annotations
@@ -80,7 +80,7 @@ def _make_lifecycle(teleop, control_channel_uuid: bytes | None = _UNSET):
         pipeline_builder=lambda: MagicMock(),
         control_channel_uuid=control_channel_uuid,
     )
-    return teleop.TeleopSessionLifecycle(cfg, cloudxr_env_file=None, use_kit_xr_bridge=False)
+    return teleop.TeleopSessionLifecycle(cfg, cloudxr_env_file=None)
 
 
 class TestConstructionWithoutAKitApp:

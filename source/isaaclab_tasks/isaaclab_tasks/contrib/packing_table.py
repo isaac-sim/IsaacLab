@@ -50,7 +50,7 @@ def _spawn_with_mesh_collisions(prim_path: str, cfg: PackingTableUsdFileCfg, *ar
                     stage=stage,
                 )
     if cfg.physx_offsets:
-        from isaaclab_isaacsim.sim.schemas import PhysxCollisionCfg
+        from isaaclab_ov.sim.schemas import PhysxCollisionCfg
 
         sim_utils.apply_collision_properties(
             str(prim.GetPath()) + "/.*",

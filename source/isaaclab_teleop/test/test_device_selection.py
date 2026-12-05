@@ -201,22 +201,27 @@ class _NativeDevice(DeviceBase):
         self.callbacks[key] = callback
 
 
-def test_creation_uses_the_resolved_config_for_both_implementations():
+def test_creation_uses_the_resolved_config_for_both_implementations(monkeypatch):
     """Native callbacks and explicitly supplied Capture windows reach the selected device."""
     cfg = DeviceCfg(class_type=_NativeDevice)
 
     def callback():
         pass
 
-    native = create_teleop_device(cfg, callbacks={"R": callback}, use_kit_xr_bridge=False)
+    native = create_teleop_device(cfg, callbacks={"R": callback})
     assert native.cfg is cfg and native.callbacks == {"R": callback}
 
     from isaaclab_teleop.isaac_teleop_device import IsaacTeleopDevice
 
+    from pxr import Usd
+
+    stage = Usd.Stage.CreateInMemory()
+    monkeypatch.setattr("isaaclab.sim.utils.stage.get_current_stage", lambda: stage)
+    monkeypatch.setattr("isaaclab.sim.utils.prims.get_current_stage", lambda: stage)
     windows = []
     cfg = IsaacTeleopCfg(target_frame_prim_path="{ENV_REGEX_NS}/Robot")
     cfg.xr_cfg.anchor_prim_path = "{ENV_REGEX_NS}/Robot"
-    capture = create_teleop_device(cfg, visualizers=windows, env_prim_path="/Lab/Cells/Cell0", use_kit_xr_bridge=False)
+    capture = create_teleop_device(cfg, visualizers=windows, env_prim_path="/Lab/Cells/Cell0")
     assert isinstance(capture, IsaacTeleopDevice)
     assert capture._session_lifecycle._visualizers is windows
     assert capture._cfg.target_frame_prim_path == capture._cfg.xr_cfg.anchor_prim_path == "/Lab/Cells/Cell0/Robot"

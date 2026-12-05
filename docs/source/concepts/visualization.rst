@@ -316,7 +316,7 @@ Visualizer Overview
       .. warning::
 
          OVRTX is a kitless renderer and cannot be used in the same process as Kit
-         (``presets=isaacsim_physx``). ``presets=ovphysx`` is itself kitless and works fine with
+         (for example, Isaac Sim PhysX). ``presets=ovphysx`` is itself kitless and works fine with
          RTX rendering. Use ``presets=newton_mjwarp`` or ``presets=ovphysx`` with
          ``--viz newton``, or switch to ``--viz viser``, ``--viz rerun``,
          or ``--viz kit`` with a Kit-compatible physics backend.
@@ -1027,7 +1027,7 @@ Use ``--viz newton`` or ``--viz viser`` with those presets, or omit
 **Newton RTX rendering: incompatible with Kit**
 
 Starting Newton in RTX (``initial_renderer="rtx"``) raises a ``RuntimeError`` at startup if the active physics backend is
-``isaacsim_physx`` (i.e. ``presets=isaacsim_physx``), since OVRTX is a kitless renderer and cannot share
+Isaac Sim PhysX (``PhysxCfg``), since OVRTX is a kitless renderer and cannot share
 a process with Kit. ``presets=ovphysx`` is itself kitless and remains supported. Use
 ``presets=newton_mjwarp,ovrtx`` or ``presets=ovphysx,ovrtx`` with ``--viz newton``, or switch
 to ``--viz viser`` or ``--viz kit`` with a Kit-compatible
