@@ -550,9 +550,11 @@ def test_deterministic_request_resolves_to_the_mode_the_solver_applies(
     assert newton_backend._resolve_deterministic_mode(cfg) == expected
 
 
-@pytest.mark.parametrize(("configured", "expected"), [(None, 8), (2, 8), (16, 16)])
-def test_collision_pipeline_sizes_contacts_once_for_the_solver(configured, expected, monkeypatch):
-    """Resolve solver and explicit capacities before allocating the pipeline and its sort buffers."""
+@pytest.mark.parametrize(
+    ("configured", "model_capacity", "expected"), [(None, None, 8), (2, 16, 8), (16, None, 16), (None, 16, 16)]
+)
+def test_collision_pipeline_sizes_contacts_once_for_the_solver(configured, model_capacity, expected, monkeypatch):
+    """Allocate once at the solver capacity, honoring larger explicit pipeline or model capacities."""
     builder = newton.ModelBuilder()
     builder.add_shape_sphere(builder.add_body(), radius=0.1)
     cfg = NewtonCfg(
@@ -561,6 +563,7 @@ def test_collision_pipeline_sizes_contacts_once_for_the_solver(configured, expec
     )
     cfg.solver_cfg.class_type.prepare_builder(cfg.solver_cfg, builder)
     backend = NewtonBackend(NewtonBackendCfg(physics_cfg=cfg, device="cpu"), builder, dt=0.01)
+    backend.model.rigid_contact_max = model_capacity
     pipelines = []
     create_pipeline = MJWarpSolver.create_collision_pipeline
 

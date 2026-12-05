@@ -210,9 +210,9 @@ class NewtonCollisionPipelineCfg:
 
     Resolution order:
 
-    1. MuJoCo Warp uses its solver contact capacity, or this value if larger.
-    2. Other solvers use this value when provided, then ``model.rigid_contact_max`` when not ``None``,
-       otherwise Newton's estimate from the model shape and pair metadata.
+    1. Use this value when provided, otherwise ``model.rigid_contact_max`` when not ``None``.
+    2. MuJoCo Warp raises that capacity to its solver contact capacity, or uses the solver capacity if unset.
+    3. Other solvers use Newton's estimate from the model shape and pair metadata when unset.
 
     An explicit value is also set on the model before solver construction, so solvers that
     size contact scratch at construction use the same capacity as the collision pipeline.
