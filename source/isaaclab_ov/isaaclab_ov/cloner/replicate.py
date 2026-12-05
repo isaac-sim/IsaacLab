@@ -526,13 +526,12 @@ def _serialize_stage(
     Physics-only roots without bodies or colliders cannot use native replication. Route them
     through USD replication so their destinations exist at attachment; standalone joint cloning is unsafe.
 
-    ``filter_render_only`` omits render-only recipes when sharing a stage. Native cloning always omits them,
-    since it replicates physics only and renderers clone their own scene. Physics classification is cached
-    per source for this export only, including original-world selection and native validation.
+    ``filter_render_only`` omits render-only recipes when sharing a stage. Physics classification
+    is cached per source for this export only, including original-world selection and native validation.
     """
 
     physics_content = cache(partial(_classify_physics, stage))
-    if filter_render_only or not full_stage:
+    if filter_render_only:
         recipes = [recipe for recipe in recipes if physics_content(recipe[0])[0]]
 
     # Group worlds by their declared asset memberships, not by completed-stage discovery.
