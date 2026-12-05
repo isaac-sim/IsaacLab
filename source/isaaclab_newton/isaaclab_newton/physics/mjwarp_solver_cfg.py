@@ -27,8 +27,8 @@ class MJWarpSolverCfg(NewtonSolverCfg):
     solver_type: str = "mujoco_warp"
     """Solver type. Can be "mujoco_warp"."""
 
-    njmax: int = 300
-    """Number of constraints per environment (world)."""
+    njmax: int | None = 300
+    """Number of constraints per environment (world), or None for automatic sizing."""
 
     nconmax: int | None = None
     """Number of contact points per environment (world)."""
