@@ -123,6 +123,7 @@ class OvLibrariesXrSession:
         self._close_started = False
         self._stop_handled = False
         self._physics_rate = _CounterRate()
+        self._frame_submitted_callback: Callable[[], None] | None = None
 
     def __enter__(self) -> OvLibrariesXrSession:
         self._require_open()
@@ -144,6 +145,13 @@ class OvLibrariesXrSession:
     def shutdown_requested(self) -> bool:
         """Whether the OVXR session requested application shutdown."""
         return self._owner is not None and self._owner.shutdown_requested
+
+    def set_frame_submitted_callback(self, callback: Callable[[], None]) -> None:
+        """Register before startup. OVXR calls the callback on its render worker after each successful submission."""
+        self._require_open()
+        if self._owner is not None:
+            raise RuntimeError("Frame submission callbacks must be registered before OVXR starts")
+        self._frame_submitted_callback = callback
 
     def start_render_worker(
         self,
@@ -206,6 +214,7 @@ class OvLibrariesXrSession:
             self._cfg,
             excluded_visual_meshes,
             external_anchor_state,
+            on_frame_submitted=self._frame_submitted_callback,
         )
         self._host = host
         self._owner = OvxrSession(
@@ -673,6 +682,8 @@ class _IsaacLabOvxrApplicationInterface(OvxrApplicationInterface):
         cfg: OvLibrariesXrCfg,
         excluded_visual_meshes: Iterable[str] = (),
         external_anchor_state: OvLibrariesXrSession.ExternalAnchorState | None = None,
+        *,
+        on_frame_submitted: Callable[[], None] | None = None,
     ) -> None:
         self._bootstrap = bootstrap
         self._env = env
@@ -685,6 +696,7 @@ class _IsaacLabOvxrApplicationInterface(OvxrApplicationInterface):
         self._last_published_ordinal: int | None = None
         self._publication_closed = False
         self._camera_feeds = cfg.camera_feeds
+        self._on_frame_submitted = on_frame_submitted
         self.desktop_mirror = None
         self._external_anchor = external_anchor_state
         self._anchor_snapshot: tuple[int, np.ndarray] | None = None
@@ -774,13 +786,16 @@ class _IsaacLabOvxrApplicationInterface(OvxrApplicationInterface):
                 camera_products=tuple(MirrorProduct(panel.render_product_path, panel.label) for panel in panels),
             )
             consumers.append(self.desktop_mirror)
-        return OvxrSessionBinding(
+        binding = OvxrSessionBinding(
             renderer=self._lease.ovrtx_renderer,
             stage=self._lease.ovstage,
             ordinal_ledger=self._ordinal_ledger,
             frame_consumers=tuple(consumers),
             prepare_frame_scene=self.prepare_frame_scene if self._external_anchor is not None else None,
         )
+        if self._on_frame_submitted is not None:
+            binding = replace(binding, on_frame_submitted=self._on_frame_submitted)
+        return binding
 
     def publication_guard(self) -> contextlib.AbstractContextManager[None]:
         return self._publication_lock
