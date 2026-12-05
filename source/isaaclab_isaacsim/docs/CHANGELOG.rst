@@ -3,6 +3,21 @@ Changelog
 
 .. towncrier release notes start
 
+14.0.2 (2026-12-05)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed gravity randomization using the ambient device instead of the CPU required by the PhysX view.
+* Fixed unbounded Fabric calibration attribute names during repeated camera reinitialization by reusing
+  tags after they have been removed from every camera prim, preventing Fabric bucket growth across resets.
+* Fixed heap corruption when lxml was first imported after Kit started, which crashed Kit XR teleoperation
+  of GR1T2 hand retargeting on Isaac Sim 6.3. ``KitLauncher`` now imports ``lxml.etree`` before Kit
+  starts, so lxml keeps its own libxml2 instead of binding to the copy ``omni.kit.asset_converter`` loads
+  globally.
+
+
 14.0.1 (2026-12-04)
 ~~~~~~~~~~~~~~~~~~~
 

@@ -3,6 +3,17 @@ Changelog
 
 .. towncrier release notes start
 
+20.0.1 (2026-12-05)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab.envs.mdp.randomize_physics_scene_gravity` on Newton accumulating repeated ``"add"`` and
+  ``"scale"`` calls, which could flip gravity upward. Each call now starts from ``env.sim.cfg.gravity``, as on PhysX.
+  Boolean environment masks are resolved before sampling, so the sample count matches the selected rows.
+
+
 20.0.0 (2026-12-04)
 ~~~~~~~~~~~~~~~~~~~
 

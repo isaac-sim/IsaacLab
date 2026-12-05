@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+32.0.2 (2026-12-05)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed the Asimov ``JointZeroOffsetPositionAction`` to keep its calibration zero offset when the default joint
+  offset reloads on reset.
+
+
 32.0.1 (2026-12-04)
 ~~~~~~~~~~~~~~~~~~~
 
