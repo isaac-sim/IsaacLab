@@ -176,6 +176,21 @@ def test_search_tolerates_one_typo_per_term(page, query, expected):
     sync_api.expect(page.locator(f"{PANEL} .select-picker-status")).to_have_text(status)
 
 
+def test_a_name_typed_in_full_is_chosen_from_any_group(page):
+    # A longer name with the same words, listed first in an earlier group, does not take Enter.
+    page.evaluate(
+        """() => document.querySelector(".content").insertAdjacentHTML("afterbegin", `<label>Cross
+            <select id="cross" data-select-picker data-select-picker-search="on">
+              <optgroup label="Earlier"><option>Isaac-Lift-Cable-Franka</option></optgroup>
+              <optgroup label="Later"><option>Isaac-Lift-Franka</option></optgroup>
+            </select></label>`)"""
+    )
+    open_list(page, "cross")
+    page.keyboard.type("Isaac-Lift-Franka")
+    page.keyboard.press("Enter")
+    assert page.evaluate("() => cross.value") == "Isaac-Lift-Franka"
+
+
 def test_result_count_is_read_out_after_the_list_opens(page):
     open_list(page, "task")
     status = page.locator(f"{PANEL} .select-picker-status")

@@ -465,7 +465,11 @@
 
             const keep = this.entries.findIndex((entry) => entry.option.value === activeValue);
             const selected = this.entries.findIndex((entry) => entry.option.selected && !entry.option.disabled);
-            const start = keep !== -1 ? keep : !queryChanged && selected !== -1 ? selected : this.enabledIndex(0, 1);
+            // Otherwise the best match is active, whichever group it is in, so Enter picks a task typed in full; with
+            // no search, or among equal matches, that is the first one.
+            const best = this.entries.reduce((top, entry, index) => (
+                !entry.option.disabled && (top === -1 || entry.score > this.entries[top].score) ? index : top), -1);
+            const start = keep !== -1 ? keep : !queryChanged && selected !== -1 ? selected : best;
             this.setActive(start, scroll);
             this.picker.changed();
         }
