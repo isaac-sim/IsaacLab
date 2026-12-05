@@ -1,4 +1,4 @@
-* Fixed :func:`~isaaclab_mimic.locomanipulation_sdg.occupancy_map_utils.transform_occupancy_map` and
-  :func:`~isaaclab_mimic.locomanipulation_sdg.occupancy_map_utils.merge_occupancy_maps` shifting or dropping
-  obstacle cells. Grid construction and coordinate conversion now preserve the declared resolution;
-  merges sample occupancy cells without interpolating obstacles or stretching fractional source extents.
+* Fixed occupancy-map transforms and merges dropping, shifting, or stretching obstacles by using
+  the declared grid resolution and covering cell areas instead of sampling images. Merges use a
+  world-aligned grid so repeated unions at a fixed resolution preserve obstacle coverage. Rotations
+  conservatively cover transformed cell bounds; unknown cells remain blocked for navigation.

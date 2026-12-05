@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 import PIL.Image
 import torch
+import warp as wp
 import yaml
 from PIL import ImageDraw
 
@@ -55,6 +56,32 @@ class OccupancyMapDataValue(enum.IntEnum):
 class OccupancyMapMergeMethod(enum.IntEnum):
     UNION = 0
     INTERSECTION = 1
+
+
+_GRID_ROUND_OFF = wp.constant(8 * float(np.finfo(float).eps))
+
+
+@wp.kernel
+def _occupancy_area_kernel(
+    prefix: wp.array2d(dtype=wp.int32), matrix: wp.mat33d, round_off: wp.vec2d, output: wp.array2d(dtype=wp.bool)
+):
+    row, col = wp.tid()
+    x, y = wp.float64(col) + wp.float64(0.5), wp.float64(row) + wp.float64(0.5)
+    center_x = matrix[0, 0] * x + matrix[0, 1] * y + matrix[0, 2]
+    center_y = matrix[1, 0] * x + matrix[1, 1] * y + matrix[1, 2]
+    half_x = (wp.abs(matrix[0, 0]) + wp.abs(matrix[0, 1])) * wp.float64(0.5)
+    half_y = (wp.abs(matrix[1, 0]) + wp.abs(matrix[1, 1])) * wp.float64(0.5)
+    error_x = round_off[0] + wp.float64(_GRID_ROUND_OFF) * (
+        wp.abs(matrix[0, 0] * x) + wp.abs(matrix[0, 1] * y) + wp.abs(matrix[0, 2]) + half_x
+    )
+    error_y = round_off[1] + wp.float64(_GRID_ROUND_OFF) * (
+        wp.abs(matrix[1, 0] * x) + wp.abs(matrix[1, 1] * y) + wp.abs(matrix[1, 2]) + half_y
+    )
+    x0 = wp.clamp(int(wp.floor(center_x - half_x + error_x)), 0, prefix.shape[1] - 1)
+    x1 = wp.clamp(int(wp.ceil(center_x + half_x - error_x)), 0, prefix.shape[1] - 1)
+    y0 = wp.clamp(int(wp.floor(center_y - half_y + error_y)), 0, prefix.shape[0] - 1)
+    y1 = wp.clamp(int(wp.ceil(center_y + half_y - error_y)), 0, prefix.shape[0] - 1)
+    output[row, col] = prefix[y1, x1] - prefix[y0, x1] - prefix[y1, x0] + prefix[y0, x0] > 0
 
 
 class OccupancyMap:
@@ -270,7 +297,7 @@ free_thresh: {free_thresh}
         """Create a free grid covering the world bounds at the given resolution."""
         # Cover the bounds in whole cells, absorbing only arithmetic round-off at cell boundaries.
         cells = (np.asarray(end, dtype=float) - start) / resolution
-        round_off = 8 * np.finfo(float).eps * (np.abs(start) + np.abs(end)) / resolution
+        round_off = _GRID_ROUND_OFF * (np.abs(start) + np.abs(end)) / resolution
         width, height = np.ceil(cells - round_off).astype(int)
         data = np.full((height, width), OccupancyMapDataValue.FREESPACE, dtype=np.uint8)
         return OccupancyMap(data, resolution, (float(start[0]), float(start[1]), 0.0))
@@ -486,13 +513,43 @@ free_thresh: {free_thresh}
         return merge_occupancy_maps([self, other])
 
 
+def _occupied_cell_areas(src: OccupancyMap, dst: OccupancyMap, transform: np.ndarray) -> np.ndarray:
+    """Query source occupancy over inverse-transformed destination cell bounds on the CPU."""
+    inverse = np.linalg.inv(transform)
+    source_origin = transform_points(np.array([dst.top_left_pixel_world_coords()]), inverse)
+    inverse[:2, :2] *= dst.resolution / src.resolution * np.array([[1, -1], [-1, 1]])
+    inverse[:2, 2] = src.world_to_pixel_numpy(source_origin)[0]
+    world_scale = np.abs(src.top_left_pixel_world_coords()) + np.abs(source_origin[0])
+    round_off = _GRID_ROUND_OFF * world_scale / src.resolution
+    prefix = cv2.integral((~src.freespace_mask()).astype(np.uint8))
+    occupied = np.empty_like(dst.data, dtype=bool)
+    wp.launch(
+        _occupancy_area_kernel,
+        dim=occupied.shape,
+        inputs=[wp.array(prefix, dtype=wp.int32, device="cpu", copy=False), wp.mat33d(inverse), wp.vec2d(round_off)],
+        outputs=[wp.array(occupied, dtype=wp.bool, device="cpu", copy=False)],
+        device="cpu",
+    )
+    return occupied
+
+
 def merge_occupancy_maps(
     src_omaps: list[OccupancyMap], method: OccupancyMapMergeMethod = OccupancyMapMergeMethod.UNION
 ) -> OccupancyMap:
-    """Merge occupied regions using nearest-neighbor samples on the finest input grid resolution."""
+    """Combine blocked cell areas on a world-aligned grid at the finest input resolution.
+
+    Every destination cell overlapping a non-free source cell is blocked. Intersection combines
+    these conservative masks; it can overestimate overlap within a cell. At a fixed resolution,
+    the world-aligned grid keeps repeated unions from moving or enlarging existing obstacles.
+    """
     lower = np.min([o.bottom_left_pixel_world_coords() for o in src_omaps], axis=0)
     upper = np.max([o.top_right_pixel_world_coords() for o in src_omaps], axis=0)
-    dst = OccupancyMap.make_empty(lower, upper, min(o.resolution for o in src_omaps))
+    resolution = min(o.resolution for o in src_omaps)
+    bounds = np.array([lower, upper]) / resolution
+    round_off = _GRID_ROUND_OFF * np.maximum(1, np.abs(bounds).max(axis=0))
+    lower = np.floor(bounds[0] + round_off) * resolution
+    upper = np.ceil(bounds[1] - round_off) * resolution
+    dst = OccupancyMap.make_empty(lower, upper, resolution)
     if method == OccupancyMapMergeMethod.UNION:
         occupied = np.zeros_like(dst.data, dtype=bool)
         combine = np.logical_or
@@ -503,16 +560,7 @@ def merge_occupancy_maps(
         raise ValueError(f"Unsupported merge method: {method}")
 
     for src in src_omaps:
-        # Sample occupancy cells directly; PIL maps destination pixel edges into the source grid.
-        scale = dst.resolution / src.resolution
-        x, y = src.world_to_pixel_numpy(np.array([dst.top_left_pixel_world_coords()]))[0]
-        image = PIL.Image.fromarray(255 * src.occupied_mask().astype(np.uint8)).transform(
-            (dst.width_pixels(), dst.height_pixels()),
-            PIL.Image.Transform.AFFINE,
-            (scale, 0, x, 0, scale, y),
-            resample=PIL.Image.Resampling.NEAREST,
-        )
-        combine(occupied, np.asarray(image) > 0, out=occupied)
+        combine(occupied, _occupied_cell_areas(src, dst, np.eye(3)), out=occupied)
 
     dst.data[occupied] = OccupancyMapDataValue.OCCUPIED
     return dst
@@ -543,7 +591,11 @@ def make_translate_transform(dx: float, dy: float) -> np.ndarray:
 
 
 def transform_occupancy_map(omap: OccupancyMap, transform: np.ndarray) -> OccupancyMap:
-    """Transform an occupancy map using a 2D transform."""
+    """Cover non-free cells by querying inverse-transformed destination cell bounds.
+
+    Quarter turns preserve cell geometry exactly. Other angles conservatively query each
+    cell's bounding box, so a rotated obstacle cannot disappear between image samples.
+    """
 
     src_box_world_coords = np.array(
         [
@@ -554,29 +606,13 @@ def transform_occupancy_map(omap: OccupancyMap, transform: np.ndarray) -> Occupa
         ]
     )
 
-    src_box_pixel_coords = omap.world_to_pixel_numpy(src_box_world_coords)
-
     dst_box_world_coords = transform_points(src_box_world_coords, transform)
 
     dst_min_xy = np.min(dst_box_world_coords, axis=0)
     dst_max_xy = np.max(dst_box_world_coords, axis=0)
 
     dst = OccupancyMap.make_empty(dst_min_xy, dst_max_xy, omap.resolution)
-    dst_box_pixel_coords = dst.world_to_pixel_numpy(dst_box_world_coords)
-
-    # Map coordinates put cell edges at integers, while OpenCV samples cell centers at integers.
-    persp_transform = cv2.getPerspectiveTransform(
-        (src_box_pixel_coords - 0.5).astype(np.float32), (dst_box_pixel_coords - 0.5).astype(np.float32)
-    )
-
-    src_occupied_mask = omap.occupied_mask().astype(np.uint8) * 255
-
-    dst_occupied_mask = cv2.warpPerspective(
-        src_occupied_mask, persp_transform, (dst.width_pixels(), dst.height_pixels())
-    )
-
-    dst_occupied_mask = dst_occupied_mask > 0
-    dst.data[dst_occupied_mask] = OccupancyMapDataValue.OCCUPIED
+    dst.data[_occupied_cell_areas(omap, dst, transform)] = OccupancyMapDataValue.OCCUPIED
     return dst
 
 

@@ -43,12 +43,17 @@ def test_navigation_map_geometry():
     np.testing.assert_array_equal(omap.occupied_mask(), occupied)
 
 
-@pytest.mark.parametrize("quarter_turns", [0, 1, 2, 3])
-def test_occupancy_map_transform_keeps_cells(quarter_turns: int) -> None:
+def test_occupancy_map_transform_keeps_cells() -> None:
     occupied = np.random.default_rng(0).random((6, 9)) < 0.4
     omap = OccupancyMap.from_masks(~occupied, occupied, 0.05, (0.2, -0.1, 0.0))
-    transform = make_translate_transform(0.35, -1.2) @ make_rotate_transform(quarter_turns * np.pi / 2)
-    np.testing.assert_array_equal(omap.transformed(transform).occupied_mask(), np.rot90(occupied, quarter_turns))
+    for quarter_turns in range(4):
+        transform = make_translate_transform(0.35, -1.2) @ make_rotate_transform(quarter_turns * np.pi / 2)
+        np.testing.assert_array_equal(omap.transformed(transform).occupied_mask(), np.rot90(occupied, quarter_turns))
+    # A rotated unit square overlaps all four destination cells, including the upper-right sliver.
+    for value in (OccupancyMapDataValue.OCCUPIED, OccupancyMapDataValue.UNKNOWN):
+        omap = OccupancyMap(np.full((1, 1), value), 1.0, (0.0, 0.0, 0.0))
+        rotated = omap.transformed(make_rotate_transform(np.pi / 6))
+        np.testing.assert_array_equal(rotated.occupied_mask(), np.ones((2, 2)))
 
 
 def test_occupancy_map_merge_keeps_cells() -> None:
@@ -69,19 +74,30 @@ def test_occupancy_map_merge_keeps_cells() -> None:
     empty = OccupancyMap.make_empty(first.origin[:2], first.top_right_pixel_world_coords(), 0.05)
     expected = occupied.repeat(2, axis=0).repeat(2, axis=1)
     np.testing.assert_array_equal(merge_occupancy_maps([coarse, empty]).occupied_mask(), expected)
-
-
-@pytest.mark.parametrize(
-    ("resolution", "origin", "expected"),
-    [(1.0, (1.5, 0.0, 0.0), [[False, True, False]]), (1.2, (0.0, 0.0, 0.0), [[False, False], [True, False]])],
-)
-def test_occupancy_map_merge_samples_source_extent(
-    resolution: float, origin: tuple[float, float, float], expected: list[list[bool]]
-) -> None:
-    occupied = np.ones((1, 1), dtype=bool)
-    first = OccupancyMap.from_masks(occupied, ~occupied, 1.0, (0.0, 0.0, 0.0))
-    second = OccupancyMap.from_masks(~occupied, occupied, resolution, origin)
-    np.testing.assert_array_equal(merge_occupancy_maps([first, second]).occupied_mask(), expected)
+    for resolution, origin, expected in (
+        (1.0, (1.5, 0.0, 0.0), [[False, True, True]]),
+        (1.2, (0.0, 0.0, 0.0), [[True, True], [True, True]]),
+    ):
+        first = OccupancyMap(np.full((1, 1), OccupancyMapDataValue.FREESPACE), 1.0, (0.0, 0.0, 0.0))
+        second = OccupancyMap(np.full((1, 1), OccupancyMapDataValue.OCCUPIED), resolution, origin)
+        np.testing.assert_array_equal(merge_occupancy_maps([first, second]).occupied_mask(), expected)
+    # A cell crossing the world origin keeps both covered cells, regardless of merge grouping.
+    obstacle = OccupancyMap(np.full((1, 1), OccupancyMapDataValue.OCCUPIED), 1.0, (-0.4, 0.0, 0.0))
+    first = OccupancyMap.make_empty((-0.9, 0.0), (0.1, 1.0), 1.0)
+    second = OccupancyMap.make_empty((-1.0, 0.0), (0.0, 1.0), 1.0)
+    for maps in ([obstacle, first, second], [merge_occupancy_maps([obstacle, first]), second]):
+        merged = merge_occupancy_maps(maps)
+        assert merged.origin == (-1.0, 0.0, 0.0)
+        np.testing.assert_array_equal(merged.occupied_mask(), [[True, True]])
+    # Reconstructing a distant grid edge must not introduce another column through round-off.
+    wide = OccupancyMap(np.ones((1, 41), dtype=np.uint8), 0.05, (-2.0, 0.0, 0.0))
+    np.testing.assert_array_equal(merge_occupancy_maps([wide]).data, wide.data)
+    # Positive-area overlap must not disappear just because it misses either cell's center.
+    obstacle = OccupancyMap(np.full((1, 1), OccupancyMapDataValue.OCCUPIED), 1.0, (0.6, 0.0, 0.0))
+    for value in (OccupancyMapDataValue.OCCUPIED, OccupancyMapDataValue.UNKNOWN):
+        first = OccupancyMap(np.full((1, 1), value), 1.0, (0.0, 0.0, 0.0))
+        merged = merge_occupancy_maps([first, obstacle], OccupancyMapMergeMethod.INTERSECTION)
+        np.testing.assert_array_equal(merged.occupied_mask(), [[True, False]])
 
 
 @pytest.mark.parametrize(
