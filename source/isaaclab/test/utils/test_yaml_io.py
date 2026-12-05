@@ -62,3 +62,16 @@ def test_dump_yaml_writes_tensors_as_their_shape_and_dtype(tmp_path):
     dump_yaml(str(tmp_path / "env.yaml"), {"states": {"pose": torch.zeros(32, 7)}})
 
     assert load_yaml(str(tmp_path / "env.yaml")) == {"states": {"pose": "tensor(shape=[32, 7], dtype=torch.float32)"}}
+
+
+def test_dump_yaml_writes_slices_as_strings_that_load_back(tmp_path):
+    """Index selections such as the ``slice(None)`` defaults of a scene entity config are written as strings that
+    :func:`load_yaml` reads back and :func:`replace_strings_with_slices` turns back into slices."""
+    from isaaclab.utils.dict import replace_strings_with_slices
+
+    data = {"asset_cfg": {"joint_ids": slice(None), "body_ids": slice(1, -1, 2)}}
+    dump_yaml(str(tmp_path / "env.yaml"), data)
+
+    loaded = load_yaml(str(tmp_path / "env.yaml"))
+    assert loaded == {"asset_cfg": {"joint_ids": "slice(None,None,None)", "body_ids": "slice(1,-1,2)"}}
+    assert replace_strings_with_slices(loaded) == data

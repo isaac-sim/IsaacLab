@@ -14,13 +14,19 @@ from .. import to_dict
 
 
 class _Dumper(yaml.Dumper):
-    """Writes tensors, such as reset states given as tensors, as their shape and dtype rather than pickled, since
-    :func:`load_yaml` does not read pickled objects back."""
+    """Writes tensors, such as reset states given as tensors, as their shape and dtype, and slices, such as the
+    default index selections of :class:`~isaaclab.managers.SceneEntityCfg`, as ``"slice(start,stop,step)"`` strings
+    rather than pickled, since :func:`load_yaml` does not read pickled objects back."""
 
 
 _Dumper.add_multi_representer(
     torch.Tensor,
     lambda dumper, tensor: dumper.represent_str(f"tensor(shape={list(tensor.shape)}, dtype={tensor.dtype})"),
+)
+# same format as :func:`~isaaclab.utils.dict.replace_slices_with_strings`, which
+# :func:`~isaaclab.utils.dict.replace_strings_with_slices` turns back into slices
+_Dumper.add_representer(
+    slice, lambda dumper, value: dumper.represent_str(f"slice({value.start},{value.stop},{value.step})")
 )
 
 
@@ -48,7 +54,7 @@ def dump_yaml(filename: str, data: dict | object, sort_keys: bool = False):
 
     Note:
         The function creates any missing directory along the file's path. Tensors are written as their shape and
-        dtype.
+        dtype, and slices as ``"slice(start,stop,step)"`` strings.
 
     Args:
         filename: The path to save the file at.
