@@ -24,7 +24,7 @@ import pytest
         "IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs",
     ],
 )
-@pytest.mark.parametrize("physics", [None, "isaacsim_physx", "ovphysx", "newton_mjwarp"])
+@pytest.mark.parametrize("physics", [None, "ovphysx", "newton_mjwarp"])
 def test_registered_construction_prepares_only_standalone_backends(monkeypatch, task_name, physics):
     """Registered humanoid construction prepares a standalone backend and leaves Kit physics unprepared."""
     import gymnasium as gym
@@ -68,7 +68,8 @@ def test_registered_construction_prepares_only_standalone_backends(monkeypatch, 
 def test_humanoid_preparation_preserves_caller_changes_and_rejects_backend_switch(monkeypatch, task_name, physics):
     """Teleop preparation, copies and registered construction share one completed preparation."""
     import gymnasium as gym
-    from isaaclab_isaacsim.physics import PhysxCfg
+    from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+    from isaaclab_ov.physics import OvPhysxCfg
 
     from isaaclab.envs import ManagerBasedRLEnv
     from isaaclab.utils.string import string_to_callable
@@ -125,7 +126,7 @@ def test_humanoid_preparation_preserves_caller_changes_and_rejects_backend_switc
             assert serialized["scene"]["robot"]["spawn"]["func"].endswith(":_spawn_and_condition")
         with pytest.raises(ConstructionReached):
             gym.make(task_name, cfg=prepared)
-        prepared.sim.physics = PhysxCfg()
+        prepared.sim.physics = NewtonCfg(solver_cfg=MJWarpSolverCfg()) if physics == "ovphysx" else OvPhysxCfg()
         with pytest.raises(ValueError, match="resolve a fresh task configuration"):
             gym.make(task_name, cfg=prepared)
 
@@ -149,27 +150,8 @@ def test_humanoid_preparation_resolves_directly_built_configs():
     assert type(cfg.scene.robot_pov_cam.renderer_cfg) is OVRTXRendererCfg
 
 
-@pytest.mark.parametrize("kit", [False, True])
-def test_humanoid_preparation_resolves_the_physx_preset_like_the_simulation(monkeypatch, kit):
-    """``physics=physx`` prepares OvPhysX without Kit, as SimulationContext would later resolve it."""
-    from isaaclab_isaacsim.physics import PhysxCfg
-    from isaaclab_ov.physics import OvPhysxCfg
-
-    import isaaclab_tasks  # noqa: F401
-    from isaaclab_tasks.contrib import teleop_physics_cfg
-    from isaaclab_tasks.utils import parse_env_cfg
-
-    cfg = parse_env_cfg(
-        "IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs", device="cpu", num_envs=1, overrides=["physics=physx"]
-    )
-    monkeypatch.setattr(teleop_physics_cfg, "has_kit", lambda: kit)
-    teleop_physics_cfg.prepare_humanoid_teleop_environment(cfg)
-    assert type(cfg.sim.physics) is (PhysxCfg if kit else OvPhysxCfg)
-    assert cfg._prepared_physics_backend == (None if kit else "ovphysx")
-
-
 def test_humanoid_preparation_rejects_an_unsupported_backend():
-    """A backend without task preparation fails instead of being treated as Kit PhysX."""
+    """A backend without task preparation fails."""
     from isaaclab_newton.physics import NewtonCfg, XPBDSolverCfg
 
     from isaaclab_tasks.contrib.locomanip_pick_place.fixed_base_upper_body_ik_g1_env_cfg import (
@@ -179,7 +161,7 @@ def test_humanoid_preparation_rejects_an_unsupported_backend():
 
     cfg = FixedBaseUpperBodyIKG1EnvCfg()
     cfg.sim.physics = NewtonCfg(solver_cfg=XPBDSolverCfg())
-    with pytest.raises(ValueError, match="supports Kit PhysX, OvPhysX and Newton with MJWarp"):
+    with pytest.raises(ValueError, match="supports OvPhysX and Newton with MJWarp"):
         prepare_humanoid_teleop_environment(cfg)
 
 

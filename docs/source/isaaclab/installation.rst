@@ -175,10 +175,6 @@ Install ``uv``, clone Isaac Lab, and start a workflow:
          uv run --extra ovphysx isaaclab train --rl_library rsl_rl \
             --task Isaac-Cartpole-Direct physics=ovphysx
 
-         # Full Isaac Sim support
-         uv run --extra isaacsim isaaclab train --rl_library rsl_rl \
-            --task Isaac-Cartpole-Direct physics=isaacsim_physx
-
          # Play a policy
          uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole-Direct --viz newton
 
@@ -200,10 +196,6 @@ Install ``uv``, clone Isaac Lab, and start a workflow:
          # OV PhysX backend
          uv run --extra ovphysx isaaclab train --rl_library rsl_rl \
             --task Isaac-Cartpole-Direct physics=ovphysx
-
-         # Full Isaac Sim support
-         uv run --extra isaacsim isaaclab train --rl_library rsl_rl \
-            --task Isaac-Cartpole-Direct physics=isaacsim_physx
 
          # Play a policy
          uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole-Direct --viz newton
@@ -239,10 +231,6 @@ Install ``uv``, clone Isaac Lab, and start a workflow:
          :: OV PhysX backend
          uv run --extra ovphysx isaaclab train --rl_library rsl_rl ^
             --task Isaac-Cartpole-Direct physics=ovphysx
-
-         :: Full Isaac Sim support
-         uv run --extra isaacsim isaaclab train --rl_library rsl_rl ^
-            --task Isaac-Cartpole-Direct physics=isaacsim_physx
 
          :: Play a policy
          uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole-Direct --viz newton
@@ -603,7 +591,7 @@ changing ``pyproject.toml`` and ``uv.lock``. Run Isaac Lab against the source bu
 
 .. code-block:: text
 
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Direct physics=isaacsim_physx
+   uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Direct
 
 After changing Isaac Sim source, run the same ``--isaacsim_source`` command again. The native
 build is incremental, and the link continues to expose the updated build immediately; no

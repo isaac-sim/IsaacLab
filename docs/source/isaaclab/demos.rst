@@ -45,9 +45,8 @@ No source checkout is required.
      <div class="demo-card-grid" data-demo-list>
        <button type="button" class="demo-card is-selected" aria-pressed="true"
                data-demo-name="Zoo" data-demo-id="zoo"
-               data-demo-physics="isaacsim_physx,newton_mjwarp"
+               data-demo-physics="newton_mjwarp"
                data-demo-visualizers="kit,newton,rerun,viser"
-               data-demo-visualizers-isaacsim-physx="kit,newton,rerun,viser"
                data-demo-visualizers-newton-mjwarp="kit,newton,rerun,viser"
                data-demo-description="Animate an arm, biped, quadruped, dexterous hand, quadcopter, and rigid props in one deterministic scene.">
          <img src="../../_static/demos/zoo.jpg" alt="Robots in the Isaac Lab Zoo demo" loading="lazy">
@@ -64,9 +63,8 @@ No source checkout is required.
        </button>
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="H1 Locomotion" data-demo-id="h1-locomotion"
-               data-demo-physics="newton_mjwarp,isaacsim_physx"
+               data-demo-physics="newton_mjwarp"
                data-demo-visualizers="kit,newton,rerun,viser"
-               data-demo-visualizers-isaacsim-physx="newton,kit,rerun,viser"
                data-demo-visualizers-newton-mjwarp="newton_rtx,newton,kit,rerun,viser"
                data-demo-extras="ovrtx"
                data-demo-description="Select H1 robots and control a trained rough-terrain policy with the keyboard and follow camera.">
@@ -75,9 +73,8 @@ No source checkout is required.
        </button>
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="SONIC" data-demo-id="sonic"
-               data-demo-physics="newton_mjwarp,isaacsim_physx"
+               data-demo-physics="newton_mjwarp"
                data-demo-visualizers="newton,kit,rerun,viser"
-               data-demo-visualizers-isaacsim-physx="newton,kit,rerun,viser"
                data-demo-visualizers-newton-mjwarp="newton_rtx,newton,kit,rerun,viser"
                data-demo-extras="ovrtx"
                data-demo-description="Record G1 traversing deformable gravel and sand with released SONIC policies.">
@@ -95,7 +92,8 @@ No source checkout is required.
        </button>
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="Pick and Place" data-demo-id="pick-and-place"
-               data-demo-physics="isaacsim_physx" data-demo-visualizers="newton"
+               data-demo-physics="" data-demo-fixed-physics="true" data-demo-visualizers="newton"
+               data-demo-extras="isaacsim"
                data-demo-description="Interactively pick up a cube with a parallel robot and place it on a target.">
          <img src="../../_static/demos/pick_and_place.jpg" alt="Interactive pick and place demo" loading="lazy">
          <span>Pick and Place</span>
@@ -201,10 +199,8 @@ Use ``presets=aisle`` for the alternate camera and output presets such as ``dept
 SONIC on gravel and sand
 ------------------------
 
-The SONIC demo runs a G1 robot over gravel and sand with Newton MJWarp and MPM,
-or Isaac Sim PhysX and PBD. It requires an NVIDIA GPU. The Newton physics path records
-with Newton RTX by default; the retained Isaac Sim physics path uses Kit physics
-and Newton OpenGL visualization.
+The SONIC demo runs a G1 robot over gravel and sand with Newton MJWarp and MPM.
+It requires an NVIDIA GPU and records with Newton RTX by default.
 
 From the repository root, install the simulator, recording dependencies, and the
 additional packages used to download and run the released ONNX models:
@@ -218,18 +214,14 @@ The demo downloads the planner and tracker from
 `nvidia/GEAR-SONIC <https://huggingface.co/nvidia/GEAR-SONIC>`_ at a pinned revision.
 The robot USD is downloaded from the public Isaac asset server.
 
-Run either backend:
+Run it:
 
 .. code-block:: bash
 
    uv run --extra ov --extra video isaaclab demo sonic \
      --physics newton_mjwarp --output logs/sonic_newton
 
-   uv run --extra isaacsim --extra video isaaclab demo sonic \
-     --physics isaacsim_physx --video --output logs/sonic_physx
-
-Without ``--viz``, Newton records its viewport offscreen and opens no simulation window;
-PhysX opens the Newton visualizer and records only with ``--video``. Both commands above save
+Without ``--viz``, Newton records its viewport offscreen and opens no simulation window. The command above saves
 ``sonic_0000.mp4`` in the selected output directory (``logs/sonic`` when ``--output`` is omitted).
 The terminal reports simulation progress. Recording advances
 in simulation time, so the full MPM scene can take substantially longer than the video
@@ -239,8 +231,7 @@ With Newton physics, pass ``--viz newton_rtx`` to choose an interactive RTX visu
 With an explicit ``--viz`` selection, recording is opt-in via ``--video``.
 
 Append ``env.sim.device=cuda:1`` to select a different CUDA device for physics and SONIC
-inference. PhysX keeps state buffers on the CPU for USD readback while particle
-simulation uses the selected GPU.
+inference.
 
 ``uv run`` preserves the manually installed packages. If you run ``uv sync`` again,
 repeat the ``uv pip install`` command before launching SONIC.

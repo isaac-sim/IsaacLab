@@ -6,8 +6,6 @@
 
 import os
 
-from isaaclab_isaacsim.physics import PhysxCfg
-
 import isaaclab.sim as sim_utils
 from isaaclab.devices.device_base import DevicesCfg
 from isaaclab.devices.keyboard import Se3KeyboardCfg
@@ -133,6 +131,8 @@ class RmpFlowGalbotRightArmCubeStackEnvCfg(stack_joint_pos_env_cfg.GalbotRightAr
         self.episode_length_s = 30.0
 
         # Enable CCD for PhysX only. Newton backends do not expose this field.
+        from isaaclab_isaacsim.physics import PhysxCfg
+
         if isinstance(self.sim.physics, PhysxCfg):
             self.sim.physics.enable_ccd = True
 

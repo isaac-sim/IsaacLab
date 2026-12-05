@@ -24,7 +24,6 @@ parser = argparse.ArgumentParser(
     description="View ARL Robot 1 with Lee Position Controller.",
     conflict_handler="resolve",
 )
-parser.add_argument("--physics", default="isaacsim_physx", choices=["isaacsim_physx"], help="Physics backend.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
 parser.set_defaults(visualizer=["newton"])
@@ -33,6 +32,7 @@ if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
 
 import torch
+from isaaclab_isaacsim.physics import PhysxCfg
 
 import isaaclab.sim as sim_utils
 
@@ -45,7 +45,7 @@ from isaaclab_assets.robots.arl_robot_1 import ARL_ROBOT_1_CFG
 def main():
     """Main function to spawn arl_robot_1."""
     # ThrusterCfg is implemented in Isaac Lab and has no Newton-native execution path.
-    sim_cfg = sim_utils.SimulationCfg(dt=0.01, device=args_cli.device, use_newton_actuators=False)
+    sim_cfg = sim_utils.SimulationCfg(dt=0.01, device=args_cli.device, physics=PhysxCfg(), use_newton_actuators=False)
     with launch_simulation(sim_cfg, args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
 

@@ -4,16 +4,14 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 
-from isaaclab_isaacsim.assets import SurfaceGripperCfg
-from isaaclab_isaacsim.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
 
-from isaaclab.assets import RigidObjectCfg
+from isaaclab.assets import RigidObjectCfg, SurfaceGripperCfg
 from isaaclab.envs.mdp.actions.actions_cfg import SurfaceGripperBinaryActionCfg
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import SceneEntityCfg
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.sensors import FrameTransformerCfg
 from isaaclab.sensors.frame_transformer.frame_transformer_cfg import OffsetCfg
 from isaaclab.sim.spawners.from_files.from_files_cfg import UsdFileCfg
@@ -422,11 +420,9 @@ class GalbotRightArmCubeStackEnvCfg(GalbotLeftArmCubeStackEnvCfg):
         # post init of parent
         super().__post_init__()
         # SurfaceGripper still uses Isaac Sim's GripperView.
-        self.sim.physics = preset(
-            default=self.sim.physics.isaacsim_physx,
-            isaacsim_physx=self.sim.physics.isaacsim_physx,
-            physx=PhysxAutoCfg(isaacsim_physx=self.sim.physics.isaacsim_physx),
-        )
+        from isaaclab_tasks.contrib.stack.surface_gripper_physics_cfg import SURFACE_GRIPPER_PHYSX_CFG
+
+        self.sim.physics = SURFACE_GRIPPER_PHYSX_CFG
 
         # Surface grippers currently require CPU simulation.
         self.sim.device = "cpu"

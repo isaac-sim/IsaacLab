@@ -867,6 +867,7 @@ def test_require_hand_replay_data_option_is_off_by_default_and_documents_synchro
 def test_kitless_replay_without_ovxr_rejects_a_task_target_frame(monkeypatch, kitless, ovxr, rejected):
     """Only Kit or the OVXR session reads the task's target frame, so a headless kitless replay stops before launch."""
     import isaaclab_teleop
+    from isaaclab_isaacsim.physics import PhysxCfg
     from isaaclab_ov.physics import OvPhysxCfg
     from isaaclab_teleop.entrypoints import teleop_replay_agent as replay
 
@@ -882,8 +883,7 @@ def test_kitless_replay_without_ovxr_rejects_a_task_target_frame(monkeypatch, ki
     monkeypatch.setattr(replay, "hydra_overrides", None, raising=False)
     replay._parse_args()
     cfg = SimpleNamespace(
-        # An unset physics selection runs Isaac Sim PhysX, which needs Kit.
-        sim=SimulationCfg(physics=OvPhysxCfg() if kitless else None),
+        sim=SimulationCfg(physics=OvPhysxCfg() if kitless else PhysxCfg()),
         scene=SimpleNamespace(num_envs=1),
         isaac_teleop=isaaclab_teleop.IsaacTeleopCfg(target_frame_prim_path="{ENV_REGEX_NS}/Robot/base"),
         terminations=SimpleNamespace(),
@@ -1641,22 +1641,6 @@ def test_task_preparation_precedes_ovxr_simulation_context(monkeypatch, entrypoi
     assert calls == ["prepare", "launch", "context"]
 
 
-_UNSET_PHYSICS_TASK = "IsaacContrib-PickPlace-GR1T2-Abs"
-_UNSET_PHYSICS_OVXR_ERROR = rf"task '{_UNSET_PHYSICS_TASK}' leaves sim.physics unset.*Run this task with --xr"
-
-
-def _unset_task_physics(monkeypatch, module):
-    """Resolve the real task configuration, then leave ``sim.physics`` at its default ``None``."""
-    real_resolve = module.resolve_task_config
-
-    def resolve(*args, **kwargs):
-        env_cfg, agent_cfg = real_resolve(*args, **kwargs)
-        env_cfg.sim.physics = None
-        return env_cfg, agent_cfg
-
-    monkeypatch.setattr(module, "resolve_task_config", resolve)
-
-
 def test_ovxr_omitted_launch_options_match_documented_defaults(monkeypatch):
     """The shortened ``--ovxr`` command keeps the documented CloudXR profile, launch policy and visualizers."""
     from isaaclab.app.sim_launcher import validate_launch
@@ -1678,28 +1662,6 @@ def test_ovxr_omitted_launch_options_match_documented_defaults(monkeypatch):
     assert left_cfg.visualizer_cfgs == right_cfg.visualizer_cfgs == []
     assert parse("--ovxr", "--no-auto_launch_cloudxr").auto_launch_cloudxr is False
     assert parse("--ovxr", "--cloudxr_env", "none").cloudxr_env is None
-
-
-def test_live_ovxr_rejects_unset_task_physics_before_launch(monkeypatch):
-    agent = _load_teleop_agent(monkeypatch, "--task", _UNSET_PHYSICS_TASK, "--ovxr")
-    _unset_task_physics(monkeypatch, agent)
-    with pytest.raises(ValueError, match=_UNSET_PHYSICS_OVXR_ERROR):
-        agent._resolve_env_cfg()
-
-
-def test_replay_ovxr_rejects_unset_task_physics(monkeypatch):
-    from isaaclab_teleop.entrypoints import teleop_replay_agent as replay
-
-    from isaaclab_tasks.utils import parse_cfg
-
-    argv = ["teleop_replay_agent.py", "--task", _UNSET_PHYSICS_TASK, "--replay_file", "recording.mcap", "--ovxr"]
-    monkeypatch.setattr(sys, "argv", argv)
-    monkeypatch.setattr(replay, "args_cli", None, raising=False)
-    monkeypatch.setattr(replay, "hydra_overrides", None, raising=False)
-    replay._parse_args()
-    _unset_task_physics(monkeypatch, parse_cfg)
-    with pytest.raises(ValueError, match=_UNSET_PHYSICS_OVXR_ERROR):
-        replay._prepare_env_cfg(_UNSET_PHYSICS_TASK, 1, None, overrides=replay.hydra_overrides)
 
 
 def test_rejected_ovxr_frame_does_not_render_on_the_control_thread(monkeypatch, run_live_workflow):
