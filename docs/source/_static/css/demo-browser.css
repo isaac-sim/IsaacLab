@@ -31,7 +31,7 @@
     display: flex;
 }
 
-.demo-command-options select {
+.demo-command-options :is(select, .select-picker-trigger) {
     min-width: 0;
     width: 100%;
 }

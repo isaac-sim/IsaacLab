@@ -77,6 +77,11 @@ jobs:
       working-directory: ./docs
       run: make current-docs
 
+    - name: Test docs dropdowns in a browser
+      run: |
+        uv run --no-project --with playwright playwright install --with-deps chromium
+        uv run --no-project --with playwright --with pytest python -m pytest --noconftest tools/test/test_docs_select_picker.py -v
+
     - name: Write browser demo redirects
       run: bash .github/actions/_lib/write-browser-demo-redirects.sh
 
