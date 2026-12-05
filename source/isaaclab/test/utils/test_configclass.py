@@ -639,21 +639,6 @@ def test_config_update_nested_dict():
     assert isinstance(cfg.list_1[1].viewer, ViewerCfg)
 
 
-def test_configclass_wraps_dotted_callable_reference():
-    """Dotted callable references should be wrapped lazily and remain callable."""
-
-    @configclass
-    class NestedCallableCfg:
-        updater: str = "collections:Counter.update"
-
-    cfg = NestedCallableCfg()
-    assert isinstance(cfg.updater, ResolvableString)
-
-    counter = Counter()
-    cfg.updater(counter, {"value": 2})
-    assert counter["value"] == 2
-
-
 def test_wrap_resolvable_strings_handles_cyclic_containers():
     """Cyclic container graphs in config values should not recurse forever."""
 
@@ -897,6 +882,12 @@ def test_functions_config():
     assert cfg.func() == 1
     assert cfg.wrapped_func() == 4
     assert cfg.func_in_dict["func"]() == 1
+
+    cfg = FunctionsDemoCfg(func="collections:Counter.update")
+    assert isinstance(cfg.func, ResolvableString)
+    counter = Counter()
+    cfg.func(counter, {"value": 2})
+    assert counter["value"] == 2
 
 
 def test_class_function_impl_config():
