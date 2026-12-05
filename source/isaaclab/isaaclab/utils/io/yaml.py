@@ -14,9 +14,8 @@ from .. import to_dict
 
 
 class _Dumper(yaml.Dumper):
-    """Writes tensors, such as reset states given as tensors, as their shape and dtype, and slices, such as the
-    default index selections of :class:`~isaaclab.managers.SceneEntityCfg`, as ``"slice(start,stop,step)"`` strings
-    rather than pickled, since :func:`load_yaml` does not read pickled objects back."""
+    """Writes tensors and slices as plain strings, since :func:`load_yaml` does not read the Python-specific tags
+    PyYAML emits for them by default."""
 
 
 _Dumper.add_multi_representer(
