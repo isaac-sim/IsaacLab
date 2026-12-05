@@ -65,7 +65,8 @@ def trail_terrain(difficulty: float, cfg: TrailTerrainCfg) -> tuple[list[trimesh
 
     The trail is built along +x from x = 0 to its length, centered on y = 0: its cross-section is swept along a
     path through the features, between the start and goal platforms. The floor beside it is stretched to the
-    terrain border, then the roll and deformation terms, a catch floor below, and the decorations are applied.
+    terrain border, then the roll and deformation terms are applied, the terrain is stood on the ground, and the
+    decorations are placed.
 
     Args:
         difficulty: Difficulty in [0, 1] at which :class:`Curriculum` parameters are drawn.
@@ -100,7 +101,7 @@ def trail_terrain(difficulty: float, cfg: TrailTerrainCfg) -> tuple[list[trimesh
         roll += term.function(term, on_trail, sample)
     roll *= 1.0 - on_platform
 
-    profile, floor, borders, surface = _cross_section(width, cfg.thickness, cfg.walls, sample)
+    profile, floor, borders, surface = _cross_section(width, -cfg.ground_height, cfg.walls, sample)
     profiles = np.repeat(profile[None], len(path), axis=0)
     profiles[:, :surface, 1] -= bump[:, None]
     widening = 0.5 * max(cfg.platform_width - width, 0.0) * on_platform[:, None]
@@ -131,7 +132,15 @@ def trail_terrain(difficulty: float, cfg: TrailTerrainCfg) -> tuple[list[trimesh
     terrain.vertices = points[: len(terrain.vertices)]
     path, spawns = points[len(terrain.vertices) : -2], points[-2:]
     terrain.vertices[:, 1] = np.clip(terrain.vertices[:, 1], -half_width, half_width)
-    terrain = trimesh.util.concatenate([terrain, _catch_floor(cfg, length, terrain.bounds[0, 2] - 0.5, sample)])
+    # Stand the trail on the ground as a solid block, closing its ends, and fill the border with ground.
+    terrain.vertices[(slices + borders[1:3]).ravel(), 2] = cfg.ground_height
+    caps = []
+    for ring, flip in ((0, True), (slices[-1, 0], False)):
+        vertices = terrain.vertices[ring + np.arange(len(profile))]
+        faces = _triangulate(vertices[:, 1:])
+        caps.append(trimesh.Trimesh(vertices, faces[:, ::-1] if flip else faces, process=False))
+        caps[-1].visual.vertex_colors = _paint(cfg.colors.floor, len(vertices), sample)
+    terrain = trimesh.util.concatenate([terrain, *caps, _ground(cfg, length, sample)])
 
     if cfg.decorations is not None and sample.rng.random() < cfg.decorations.probability:
         trail_path = path[(x >= 0.0) & (x <= length)]
@@ -227,10 +236,11 @@ def _layout(
     return np.vstack([*knots, [length, y, z, 0.0]]), meshes
 
 
-def _catch_floor(cfg: TrailTerrainCfg, length: float, height: float, sample: Sampler) -> trimesh.Trimesh:
-    """A floor under the whole terrain, borders included, that catches robots leaving it."""
+def _ground(cfg: TrailTerrainCfg, length: float, sample: Sampler) -> trimesh.Trimesh:
+    """The ground under the whole terrain, borders included, level with that of neighboring terrains."""
     (x0, x1), y = np.array([-1.0, 1.0]) * (cfg.platform_length + cfg.border_width) + [0.0, length], 0.5 * cfg.size[1]
-    corners = [[x0, -y, height], [x1, -y, height], [x1, y, height], [x0, y, height]]
+    z = cfg.ground_height
+    corners = [[x0, -y, z], [x1, -y, z], [x1, y, z], [x0, y, z]]
     floor = trimesh.Trimesh(corners, [[0, 1, 2], [0, 2, 3]], process=False)
     floor.visual.vertex_colors = _paint(cfg.colors.floor, 4, sample)
     return floor
@@ -246,7 +256,7 @@ def _resample(path: np.ndarray, resolution: float) -> np.ndarray:
 
 
 def _cross_section(
-    width: float, thickness: float, walls: TrailWallsCfg, sample: Sampler
+    width: float, depth: float, walls: TrailWallsCfg, sample: Sampler
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, int]:
     """Build the trail cross-section, with heights negative.
 
@@ -260,8 +270,6 @@ def _cross_section(
     else:
         signs = (1.0, 1.0) if direction == "up" else (-1.0, -1.0)
     (left_y, left_z, left_smooth), (right_y, right_z, right_smooth) = _wall(walls, sample), _wall(walls, sample)
-    if min(signs) < 0.0:
-        thickness += _upper(walls.height)
     left_y, left_z = left_y[1:], signs[0] * left_z[1:]
     right_y, right_z = right_y[1:], signs[1] * right_z[1:]
 
@@ -270,7 +278,7 @@ def _cross_section(
     y = np.concatenate(
         [surface, width + left_y, [left_border, left_border, right_border, right_border], -right_y[::-1]]
     )
-    z = np.concatenate([0.0 * surface, -left_z, [-left_z[-1], thickness, thickness, -right_z[-1]], -right_z[::-1]])
+    z = np.concatenate([0.0 * surface, -left_z, [-left_z[-1], depth, depth, -right_z[-1]], -right_z[::-1]])
 
     border = len(surface) + len(left_y)
     floor = np.zeros(len(y), dtype=bool)

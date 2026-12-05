@@ -33,8 +33,9 @@ drawn by its :attr:`~TrailFeatureCfg.proportion`; the others shape the trail its
 - :attr:`~TrailTerrainCfg.deformations` displace the whole terrain with sinusoids, ripples, a slope, and noise.
 - :attr:`~TrailTerrainCfg.decorations` place trees, roots, and rocks beside the trail. They are off by default.
 
-The start and goal platforms are level and :attr:`~TrailTerrainCfg.platform_width` wide, and a floor below the whole
-terrain catches robots that leave it.
+The start and goal platforms are level and :attr:`~TrailTerrainCfg.platform_width` wide. Each terrain is a solid block
+standing on level ground at :attr:`~TrailTerrainCfg.ground_height`, which also fills its border, so that neighboring
+terrains meet on level ground.
 
 Roll and deformation terms are named; set one to ``None`` to disable it.
 
