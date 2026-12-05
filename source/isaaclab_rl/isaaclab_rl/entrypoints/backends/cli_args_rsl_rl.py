@@ -16,7 +16,6 @@ import re
 from pathlib import Path
 
 from isaaclab.utils.assets import retrieve_file_path
-from isaaclab.utils.string import string_to_callable
 
 from isaaclab_tasks.utils import get_checkpoint_path
 
@@ -52,26 +51,6 @@ def add_rsl_rl_args(parser: argparse.ArgumentParser) -> None:
     arg_group.add_argument(
         "--log_project_name", type=str, default=None, help="Name of the logging project when using wandb or neptune."
     )
-
-
-def register_external_tasks(argv: list[str]) -> list[str] | None:
-    """Run the ``--external_callback`` named in *argv* and return the arguments it did not consume.
-
-    Downstream code registers its tasks in the callback, so it has to run before the preset setup
-    reads the Gym metadata of those tasks.
-
-    Args:
-        argv: Command-line arguments excluding the executable name.
-
-    Returns:
-        The arguments left for Hydra, or None when no callback was requested.
-    """
-    parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--external_callback")
-    args, _ = parser.parse_known_args(argv)
-    if not args.external_callback:
-        return None
-    return string_to_callable(args.external_callback, separator=".")()
 
 
 def parse_rsl_rl_cfg(task_name: str, args_cli: argparse.Namespace) -> RslRlBaseRunnerCfg:
