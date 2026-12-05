@@ -202,6 +202,7 @@ class TaskNode:
     repeat: bool = False
     weights: tuple[float, ...] = ()  # Choice: the chance of each subtask
     stream: int | None = None  # Choice: row of MDPState.rng that draws the subtask
+    tracked: bool = False  # Kept out of its parent's completion and score
 
 
 @dataclass(frozen=True)
@@ -245,8 +246,9 @@ class TaskTree:
         return tuple(other for other in self.nodes if other.path.startswith(prefix) and other.path != node.path)
 
     def counted(self, node: TaskNode) -> tuple[TaskNode, ...]:
-        """Return the subtasks of a task that count towards its completion: those that have one."""
-        return tuple(self.node(child) for child in node.children if child in self.completes)
+        """Return the subtasks of a task that count towards its completion: those that have one and are not tracked."""
+        children = (self.node(child) for child in node.children if child in self.completes)
+        return tuple(child for child in children if not child.tracked)
 
 
 @dataclass(frozen=True)
@@ -412,6 +414,8 @@ def build_plan(
             *computed(ops[Phase.QUANTITIES]),
             *progress,
             *computed(ops[Phase.TERMINATIONS] + ops[Phase.REWARDS]),
+            # Reset events with an update hook observe every step, after its terminations and rewards.
+            *(Step(StepKind.UPDATE_STATE, op) for op in ops[Phase.RESET_EVENTS] if op.update is not None),
             *(Step(StepKind.COMPUTE_IF_DUE, op) for op in timed if op.phase is Phase.COMMANDS),
             # Commands with an update hook track something every step, like a heading.
             *(Step(StepKind.UPDATE_STATE, op) for op in ops[Phase.COMMANDS] if op.update is not None),

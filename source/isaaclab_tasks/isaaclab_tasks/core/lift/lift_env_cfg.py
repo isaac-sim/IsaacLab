@@ -36,7 +36,7 @@ from isaaclab.sim import MeshCapsuleCfg, MeshConeCfg, MeshCuboidCfg, MeshSphereC
 from isaaclab.utils import configclass
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
-from isaaclab.visualizers import VisualizerCfg
+from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
 from isaaclab_tasks.utils import PresetCfg
 
@@ -542,7 +542,6 @@ class PhysicsCfg(PresetCfg):
             nconmax=200,
             impratio=1.0,
             cone="pyramidal",
-            update_data_interval=2,
             iterations=100,
             ls_iterations=50,
             use_mujoco_contacts=False,
@@ -605,7 +604,17 @@ class ReorientEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.render_interval = self.decimation
         self.sim.physics = PhysicsCfg()
         # visualizer settings
-        self.sim.visualizer_cfgs = VisualizerCfg(eye=(-2.25, 0.0, 0.75), lookat=(0.0, 0.0, 0.45))
+        self.sim.visualizer_cfgs = VisualizerCfg(
+            eye=(-2.25, 0.0, 0.75),
+            lookat=(0.0, 0.0, 0.45),
+            cameras=[
+                TrackingCameraCfg(
+                    eye=(-1.8, -1.8, 1.45),
+                    lookat=(-0.3, 0.0, 0.45),
+                    focal_length=28.0,
+                ),
+            ],
+        )
 
     def play_mode(self):
         super().play_mode()

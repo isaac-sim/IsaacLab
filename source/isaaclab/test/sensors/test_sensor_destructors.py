@@ -57,8 +57,9 @@ def test_sensor_destructor_skips_clear_after_import_shutdown(monkeypatch):
     sensor.__del__()
 
 
-def test_camera_destructor_cleans_renderer_before_shutdown(monkeypatch):
-    """Camera destructors should still release renderer resources during normal runtime."""
+@pytest.mark.parametrize("render_path", [None, "/Render/Camera"])
+def test_camera_destructor_cleans_renderer_before_shutdown(monkeypatch, render_path):
+    """Camera destruction closes the view and releases any registered capture."""
 
     class _View:
         def __init__(self):
@@ -69,23 +70,23 @@ def test_camera_destructor_cleans_renderer_before_shutdown(monkeypatch):
 
     class _Renderer:
         def __init__(self):
-            self.cleaned = False
+            self.cleaned_paths = []
 
-        def cleanup(self, _render_data):
-            self.cleaned = True
+        def cleanup(self, path):
+            self.cleaned_paths.append(path)
 
     view = _View()
     renderer = _Renderer()
     camera = object.__new__(Camera)
     camera._view = view
     camera._renderer = renderer
-    camera._render_data = None
+    camera._render_data = render_path
     monkeypatch.setattr(SensorBase, "_clear_callbacks", lambda _self: None)
 
     camera.__del__()
 
     assert view.closed
-    assert renderer.cleaned
+    assert renderer.cleaned_paths == ([] if render_path is None else [render_path])
     assert camera._view is None
 
 
@@ -102,7 +103,7 @@ def test_camera_destructor_skips_cleanup_after_import_shutdown(monkeypatch):
     camera = object.__new__(Camera)
     camera._view = _Boom()
     camera._renderer = _Boom()
-    camera._render_data = None
+    camera._render_data = "/Render/Camera"
     monkeypatch.setattr("sys.meta_path", None)
 
     camera.__del__()

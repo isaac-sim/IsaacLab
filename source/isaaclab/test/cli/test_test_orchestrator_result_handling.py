@@ -710,7 +710,7 @@ def test_windows_timeout_keeps_output_and_kills_the_process_tree(monkeypatch, tm
 def test_performance_files_reserve_the_runner_without_xdist(monkeypatch, tmp_path):
     """Reserving every slot for timing tests must not split their measurements across pytest workers."""
     orchestrator = _load_orchestrator_module()
-    performance_files = ["test_kit_startup_performance.py", "test_robot_load_performance.py"]
+    performance_files = ["test_exclusive_a.py", "test_exclusive_b.py"]
     files = [str(tmp_path / name) for name in (*performance_files, "test_regular.py")]
     observed = {}
 
@@ -718,6 +718,7 @@ def test_performance_files_reserve_the_runner_without_xdist(monkeypatch, tmp_pat
         observed[Path(job.path).name] = (job.slots, workers)
         return orchestrator._FileResult(reports=[], status={}, failed=False)
 
+    monkeypatch.setattr(orchestrator.test_settings, "EXCLUSIVE_TESTS", performance_files)
     monkeypatch.setenv("TEST_JOBS", "4")
     monkeypatch.delenv("ISAACLAB_TEST_QUEUE", raising=False)
     monkeypatch.setattr(orchestrator, "_run_test_file", run)
@@ -732,7 +733,7 @@ def test_external_git_asset_tests_receive_extended_startup_deadline():
     orchestrator = _load_orchestrator_module()
 
     startup_deadline = orchestrator._resolve_startup_deadline(
-        "test_environments_isaacsim_physx.py", timeout=10000, is_cold_cache_test=False
+        "test_environments_newton.py", timeout=10000, is_cold_cache_test=False
     )
 
     assert startup_deadline == orchestrator.test_settings.GIT_ASSET_STARTUP_TIMEOUT

@@ -393,6 +393,9 @@ class TaskCfg:
     require: int | None = None  # Together: the subtasks that must be done, None for all of those with a completion
     worlds: dict[str, int] | None = None  # Split: the worlds of each subtask, None for even shares
     weights: dict[str, float] | None = None  # Choice: the relative chance of each subtask, None for even chances
+    # Keep the task's progress out of its parent's completion and score, for an event to watch rather than a goal, such
+    # as drops of an object. Only a subtask of a task that runs its subtasks together can be tracked
+    tracked: bool = False
 
 
 @dataclass(init=False)
@@ -406,10 +409,11 @@ class Milestone(TaskCfg):
         score: float = 1.0,
         final: bool | None = None,
         repeat: bool = False,
+        tracked: bool = False,
         **fields: Any,
     ) -> None:
         # The other fields are those of a task, as ``dataclasses.replace`` passes them.
-        super().__init__(done=done, hold=hold, score=score, final=final, repeat=repeat, **fields)
+        super().__init__(done=done, hold=hold, score=score, final=final, repeat=repeat, tracked=tracked, **fields)
 
 
 PROGRESS_FIELDS = ("done", "holding", "active", "score", "done_at", "started_at", "stage", "count")
@@ -485,7 +489,7 @@ def compose(*tasks: TaskCfg, require: int | None = None, **subtasks: TaskCfg) ->
     elif cores:
         core = cores[0]
         composed.done, composed.hold, composed.score, composed.final = core.done, core.hold, core.score, core.final
-        composed.repeat = core.repeat
+        composed.repeat, composed.tracked = core.repeat, core.tracked
         composed.subtasks, composed.mode = dict(core.subtasks), core.mode
         composed.require, composed.worlds, composed.weights = core.require, core.worlds, core.weights
     if subtasks:
@@ -525,10 +529,13 @@ def _renamed(value: Any, entities: dict[str, str]) -> Any:
     return value
 
 
-def sequence(**subtasks: TaskCfg) -> TaskCfg:
+def sequence(*, repeat: bool = False, tracked: bool = False, **subtasks: TaskCfg) -> TaskCfg:
     """Run subtasks one after another, in the same worlds. A subtask starts at the step after the previous one is
-    done, and the task is done once the last one is, which keeps running until the episode ends."""
-    return TaskCfg(subtasks=dict(subtasks), mode=TaskMode.SEQUENCE)
+    done, and the task is done once the last one is, which keeps running until the episode ends. ``repeat`` and
+    ``tracked`` are those of :class:`TaskCfg`, such as for an event of several steps to count beside the task."""
+    if not isinstance(repeat, bool) or not isinstance(tracked, bool):
+        raise TypeError("'repeat' and 'tracked' are flags of the sequence and cannot name its subtasks")
+    return TaskCfg(subtasks=dict(subtasks), mode=TaskMode.SEQUENCE, repeat=repeat, tracked=tracked)
 
 
 def choice(weights: dict[str, float] | None = None, **subtasks: TaskCfg) -> TaskCfg:

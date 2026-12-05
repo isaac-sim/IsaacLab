@@ -49,6 +49,7 @@ from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.renderers.renderer_cfg import RendererCfg
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.utils import configclass
+from isaaclab.utils.renderers import find_camera_capture_path
 
 from .ovxr_gpu_publication import _excludes_simulation_gpu, _GeometryPublicationBuffers, parse_active_cuda_gpus
 from .ovxr_scene import (
@@ -1058,7 +1059,7 @@ class OvxrRenderer(BaseRenderer):
         self._geometry_points_binding: ovstage.Query | None = None
         self._bindings = contextlib.ExitStack()
         self._closed = False
-        self._camera_render_data: list[_OvxrPanelRenderData] = []
+        self._camera_render_data: dict[str, _OvxrPanelRenderData] = {}
         """Camera panels' render data, released once the lease is released."""
         self._panels = _OvxrPanelCameras(self)
         self._render_lease = _OvxrLeaseController(self)
@@ -1153,13 +1154,15 @@ class OvxrRenderer(BaseRenderer):
 
     # Only the session's camera panels are accepted; this renderer produces no camera images.
 
-    def create_render_data(self, spec: CameraRenderSpec) -> _OvxrPanelRenderData:
+    def create_render_data(self, spec: CameraRenderSpec, *, data_path: str) -> None:
         """Reserve a camera panel that the lease selected; its product is registered when the Stage is prepared.
 
         Raises:
             ValueError: If the camera does not use the simulation device.
             RuntimeError: If the camera is not a selected camera panel, or its render data already exists.
         """
+        if data_path in self._camera_render_data:
+            raise FileExistsError(f"Capture data path {data_path!r} already exists.")
         if str(wp.get_device(spec.device)) != self._device:
             raise ValueError("Camera panels must use the simulation device.")
         camera = self._panels.accept(spec)
@@ -1173,58 +1176,62 @@ class OvxrRenderer(BaseRenderer):
         data = _OvxrPanelRenderData(spec, f"RenderCamera_{self.scene.next_camera_id}", self._device)
         self.scene.next_camera_id += 1
         camera.render_data = data
-        self._camera_render_data.append(data)
-        return data
+        self._camera_render_data[data_path] = data
 
-    def set_outputs(self, render_data: Any, output_data: dict[str, ProxyArray]) -> None:
+    def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]) -> None:
         """Do nothing: this renderer writes no camera outputs."""
 
-    def prepare_capture(self, render_data: Any, camera_data: Any, frame: ProxyArray) -> None:
+    def prepare_capture(self, render_data: str, camera_data: Any, frame: ProxyArray) -> None:
         """Do nothing: this renderer captures no camera images."""
 
-    def reset(self, render_data: Any, env_ids: Sequence[int] | None = None) -> None:
+    def reset(self, render_data: str, env_ids: Sequence[int] | None = None) -> None:
         """Do nothing: this renderer keeps no per-camera image state."""
 
     def update_camera(
-        self, render_data: Any, positions: ProxyArray, orientations: ProxyArray, intrinsics: ProxyArray
+        self, render_data: str, positions: ProxyArray, orientations: ProxyArray, intrinsics: ProxyArray
     ) -> None:
         """Keep a camera panel's latest pose sample; the next scene publication writes it.
 
         Raises:
             RuntimeError: If ``render_data`` is not a selected camera panel's.
         """
-        if not self._panels.queue_update(render_data, positions, orientations, intrinsics):
+        path = find_camera_capture_path(self._camera_render_data, render_data)
+        if path is None or not self._panels.queue_update(
+            self._camera_render_data[path], positions, orientations, intrinsics
+        ):
             raise RuntimeError("OvxrRenderer has no such camera panel to update")
 
-    def update_camera_intrinsics(self, render_data: Any, intrinsics: wp.array, parameters: wp.array) -> None:
+    def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array) -> None:
         raise RuntimeError("OvxrRenderer produces no camera images; the OVXR session renders its Stage")
 
-    def render(self, render_data: Any) -> None:
+    def render(self, render_data: str) -> None:
         raise RuntimeError("OvxrRenderer produces no camera images; the OVXR session renders its Stage")
 
-    def render_batch(self, render_data: Sequence[Any]) -> None:
+    def render_batch(self, render_data: Sequence[str]) -> None:
         """Reject a camera batch; an empty batch performs no work."""
         if render_data:
             raise RuntimeError("OvxrRenderer produces no camera images; the OVXR session renders its Stage")
 
-    def read_output(self, render_data: Any, camera_data: Any) -> None:
+    def read_output(self, render_data: str, camera_data: Any) -> None:
         raise RuntimeError("OvxrRenderer produces no camera images; the OVXR session renders its Stage")
 
-    def cleanup(self, render_data: _OvxrPanelRenderData | None) -> None:
+    def cleanup(self, render_data: str) -> None:
         """Release a camera panel's render data once the lease is released.
 
         Releasing a product removes it from the borrowed Stage, so a panel keeps its resources until the
         lease is released; :meth:`close` releases them afterwards.
         """
+        path = find_camera_capture_path(self._camera_render_data, render_data)
         if render_data is None:
             return
         self._render_lease.reject_ordinary_operation("release camera render data")
-        if render_data not in self._camera_render_data:
+        if path is None:
             return
+        data = self._camera_render_data[path]
         try:
-            render_data.cleanup()
+            data.cleanup()
         finally:
-            self._camera_render_data.remove(render_data)
+            del self._camera_render_data[path]
 
     def close(self) -> None:
         """Release panels, queries and markers once the lease is released; the registry owns the engine and Stage."""

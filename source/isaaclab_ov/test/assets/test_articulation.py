@@ -1091,7 +1091,7 @@ def test_effort_binding_excludes_implicit_pd(scene: _ArticulationScene) -> None:
 
 @pytest.mark.parametrize("scene", _ALL_DEVICES, indirect=True)
 def test_com_orientation_write_invalidates_static_inertia_cache_with_body_ordering(scene: _ArticulationScene) -> None:
-    """Partial COM writes and COM rotations follow non-identity body order.
+    """Partial COM writes, COM rotations, and inertia-driven principal axes follow non-identity body order.
 
     COM pose is a CPU-resident OVPhysX binding, and the raw ``root_view.set_attribute`` restore
     below forbids cross-device staging, so the raw COM tensors stay on the host.
@@ -1157,6 +1157,20 @@ def test_com_orientation_write_invalidates_static_inertia_cache_with_body_orderi
     torch.testing.assert_close(
         articulation.data.body_inertia.torch[:, public_body_id : public_body_id + 1],
         expected_rotated_inertia,
+    )
+
+    # A product of inertia makes OVPhysX re-derive the principal axes; the COM caches follow without a step.
+    articulation.data.body_com_quat_w  # primes the world-frame COM cache before the inertia write
+    inertia = principal_inertia.clone()
+    inertia[..., [1, 3]] = 0.5
+    articulation.set_inertias_index(inertias=inertia, body_ids=[public_body_id])
+    torch.testing.assert_close(
+        articulation.data.body_com_quat_b.torch[:, public_body_id],
+        _read_binding_to_torch(articulation, TT.BODY_COM_POSE, device)[:, backend_body_id, 3:7],
+    )
+    torch.testing.assert_close(
+        articulation.data.body_com_quat_w.torch,
+        math_utils.quat_mul(articulation.data.body_link_quat_w.torch, articulation.data.body_com_quat_b.torch),
     )
 
 
@@ -1684,6 +1698,8 @@ def test_native_actuator_submits_real_effort(scene: _ArticulationScene) -> None:
 def test_native_actuator_reset_and_gain_event_are_environment_selective(scene: _ArticulationScene) -> None:
     """Reset and randomize only the selected OVPhysX native-controller environment."""
     # Newton is only needed by the native actuator path.
+    from newton.actuators import CommandInterfaceDelay  # noqa: PLC0415
+
     from isaaclab.actuators.newton import read_group_parameter  # noqa: PLC0415
 
     class Env:
@@ -1703,15 +1719,15 @@ def test_native_actuator_reset_and_gain_event_are_environment_selective(scene: _
     scene.step(articulation, count=3)
 
     adapter = articulation.newton_actuator_adapter
-    stateful_pairs = [
-        state
-        for actuator, state in zip(adapter.actuators, adapter._states_a)
-        if state is not None and getattr(state, "delay_state", None) is not None
+    delay_states = [
+        state.command_interface_state
+        for state in adapter._states_a
+        if state is not None and isinstance(state.command_interface_state, CommandInterfaceDelay.State)
     ]
-    assert len(stateful_pairs) == 1
+    assert len(delay_states) == 1
     articulation.reset(env_ids=torch.tensor([0], device=device, dtype=torch.long))
     # The delay state is flattened environment-major over the group's joints.
-    assert stateful_pairs[0].delay_state.num_pushes.numpy().tolist() == [0] * num_joints + [1] * num_joints
+    assert delay_states[0].num_pushes.numpy().tolist() == [0] * num_joints + [1] * num_joints
 
     env = Env(articulation)
     asset_cfg = SceneEntityCfg("robot")
