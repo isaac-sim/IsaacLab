@@ -467,7 +467,6 @@ def build_cases(specs: list[ScriptSpec]) -> list[LaunchCase]:
         for physics_option, physics_backend in spec.physics_backends
         if physics_backend != "isaacsim_physx"
         for renderer_option, renderer_backend in spec.rendering_backends
-        if renderer_backend != "isaac_rtx"
         for visualizer in spec.visualizers
         if visualizer != "kit"
     ]

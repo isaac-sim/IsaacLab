@@ -27,8 +27,6 @@ The ``--deterministic`` flag
 
 The ``--deterministic`` flag is provided by :func:`isaaclab.app.add_launcher_args`.
 :class:`~isaaclab_isaacsim.app.KitLauncher` publishes ``/isaaclab/render/deterministic``.
-The Isaac RTX backend reads it on init and applies
-:func:`isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils.apply_isaac_rtx_determinism_settings`.
 
 **Strict PyTorch determinism** (calling :meth:`~isaaclab.utils.seed.configure_seed` with
 ``torch_deterministic=True`` when you pass ``--deterministic``) is wired into the RL training entrypoints
@@ -36,8 +34,7 @@ for **RL-Games**, **skrl**, **RSL-RL**, and **Stable-Baselines3**: each calls
 :meth:`~isaaclab.utils.seed.configure_seed` after constructing its framework runner or agent object
 so library initialization is not disturbed, then training proceeds with the requested global RNG and
 optional PyTorch deterministic algorithms. Whether the **rendering** half of the flag matters depends
-on the workload: **physics-only** simulation does not render at all; **RTX** rendering (non-minimal
-mode) needs it for reproducible imagery; **Newton** rendering needs Warp's global determinism mode,
+on the workload: **physics-only** simulation does not render at all; **Newton** rendering needs Warp's global determinism mode,
 which the flag sets (see :ref:`below <reproducibility-warp-determinism>`).
 
 .. _reproducibility-warp-determinism:

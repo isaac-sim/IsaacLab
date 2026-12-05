@@ -494,11 +494,7 @@ def test_build_cases_excludes_kit_and_keeps_standalone_converters():
     Kit PhysX and drop out. The ``all`` scope keeps this independent of the environment-selected slice.
     """
     cases = build_cases(select_script_scope(SPECS, "all"))
-    assert not [
-        case.id
-        for case in cases
-        if case.physics_backend == "isaacsim_physx" or case.renderer_backend == "isaac_rtx" or case.visualizer == "kit"
-    ]
+    assert not [case.id for case in cases if case.physics_backend == "isaacsim_physx" or case.visualizer == "kit"]
     headless_converters = {
         case.spec.path: case.physics_backend
         for case in cases
