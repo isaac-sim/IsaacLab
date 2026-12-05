@@ -3,6 +3,23 @@ Changelog
 
 .. towncrier release notes start
 
+21.0.0 (2026-12-05)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Register Newton camera captures with ``create_render_data(spec, data_path=path)``.
+  The caller supplies the absolute path, uses it for subsequent operations, and receives no return value.
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab.envs.mdp.randomize_physics_scene_gravity` on Newton accumulating repeated ``"add"`` and
+  ``"scale"`` calls, which could flip gravity upward. Each call now starts from ``env.sim.cfg.gravity``, as on PhysX.
+  Boolean environment masks are resolved before sampling, so the sample count matches the selected rows.
+
+
 20.0.0 (2026-12-04)
 ~~~~~~~~~~~~~~~~~~~
 
