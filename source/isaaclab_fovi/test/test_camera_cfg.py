@@ -162,8 +162,8 @@ def test_renderer_selects_the_implementation() -> None:
     def dispatch(cfg) -> type:
         return type(FoveatedCamera.__new__(FoveatedCamera, cfg))
 
-    # The default renderer is Isaac RTX.
-    assert dispatch(make_cfg()) is FoveatedRTXCamera
+    # The default renderer is Newton Warp.
+    assert dispatch(make_cfg()) is FoveatedNewtonCamera
     for renderer_type, expected in (
         ("ovrtx", FoveatedRTXCamera),
         ("newton_warp", FoveatedNewtonCamera),
