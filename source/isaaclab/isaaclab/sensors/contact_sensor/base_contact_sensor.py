@@ -182,8 +182,14 @@ class BaseContactSensor(SensorBase):
             "/".join(parents),
             lambda prim: bool(name.fullmatch(prim.GetName()))
             and "PhysxContactReportAPI" in prim.GetPrimTypeInfo().GetAppliedAPISchemas(),
+            raise_if_no_matches=False,
             traverse_instance_prims=False,
         )
+        if not bodies:
+            raise RuntimeError(
+                f"Sensor at path '{self.cfg.prim_path}' could not find any bodies with contact reporter API."
+                "\nHINT: Make sure to enable 'activate_contact_sensors' in the corresponding asset spawn configuration."
+            )
         plan = self._sim.get_clone_plan()
         filters = {}
         for expr in self.cfg.filter_prim_paths_expr:

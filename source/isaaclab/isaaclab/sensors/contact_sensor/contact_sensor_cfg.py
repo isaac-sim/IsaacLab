@@ -96,6 +96,8 @@ class ContactSensorCfg(SensorBaseCfg):
     resolved body expression contributes one column, in configuration and source traversal order.
     An expression that selects no physical body raises an initialization error. Cloned assets
     are resolved from their source instance; the selected bodies must exist in each target instance.
+    Combining an explicit ``env_0`` selector with an ``{ENV_REGEX_NS}`` selector for the same body
+    gives two columns that both report that body in environment 0.
 
     For shape-level filtering, see ``NewtonContactSensorCfg`` in ``isaaclab_newton``.
 
