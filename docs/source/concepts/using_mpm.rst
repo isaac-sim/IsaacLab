@@ -281,6 +281,126 @@ capture-stable storage:
 
 Dense grids and unbounded grids run without capture.
 
+.. _newton-mpm-sleeping:
+
+Sleeping and bounded working sets
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Particle sleeping omits quiet material from the simulation grid while keeping
+its particle state and constitutive history on the GPU. Moving particles,
+applied forces, and approaching colliders wake nearby material; a stationary
+support halo surrounds the awake region. Thresholds approximate quiescence,
+so sleeping can suppress slow creep and does not guarantee full-MPM force
+equivalence. Validate thresholds against the interactions your task needs. Try the
+moving-sphere example with compact evaluation or optional pages:
+
+.. code-block:: bash
+
+   uv run --no-sync isaaclab example mpm-sleeping
+   uv run --no-sync isaaclab example mpm-sleeping --paging
+   uv run --no-sync isaaclab example mpm-sleeping --no-sleeping
+
+The example also supports ``--streaming``, based on `Junisuke Kamohara's fixed
+moving pool <https://github.com/jnskkmhr/newton/commit/7adb5be7073f980cc780195234f47a85570a422a>`_.
+The pool follows the sphere with a stationary support ring. Recycled grains
+start with fresh material state. Use the full bed if footprints outside the
+window must persist.
+
+Set the grid options before initialization. After settling the full bed,
+enable sleeping and let the controller classify quiet particles before
+configuring the bounded working set:
+
+.. code-block:: python
+
+   from isaaclab_newton.physics import (
+       MPMSleepingCfg,
+       MPMSolverCfg,
+       MPMWorkingSetCfg,
+       configure_mpm_sleeping,
+       configure_mpm_working_set,
+   )
+
+   mpm_cfg = MPMSolverCfg(
+       grid_type="sparse",
+       max_active_cell_count=65_536,
+       reuse_grid_topology=True,
+   )
+   sleeping_cfg = MPMSleepingCfg(velocity_threshold=0.01, sleep_time=0.5)
+   working_set_cfg = MPMWorkingSetCfg(particle_capacity=32_768, page_size=32, max_active_cell_count=8192)
+
+   # After constructing the scene with mpm_cfg and settling the bed:
+   manager = sim.backend_manager
+   configure_mpm_sleeping(manager, sleeping_cfg)
+   for _ in range(classification_steps):
+       sim.step(render=False)
+       scene.update(sim.get_physics_dt())
+   configure_mpm_working_set(manager, working_set_cfg)
+   sim.step(render=False)
+   scene.update(sim.get_physics_dt())
+
+Both helpers invalidate the step graph before replacing runtime resources.
+The final ``sim.step()`` warms up and captures the new layout when capture is
+enabled. Size capacities for the largest anticipated awake region and support
+halo. Both helpers require CUDA, PIC integration, a bounded rebuildable sparse
+grid with ``reuse_grid_topology=True``, and disabled gradients. Point bases keep
+the capacity guards and rebuild topology each step.
+
+Until the dependency pins include the companion
+`Newton runtime <https://github.com/newton-physics/newton/pull/5217>`_ and
+`Warp conditional allocations <https://github.com/NVIDIA/warp/commit/ebc394da436cd0bbadedd5c7cabc40d4bac7e901>`_,
+use their source builds through ``PYTHONPATH`` with ``--no-sync``.
+
+For a coupled backend, explicitly select the particle solver and its current
+entry input state. The helpers cannot substitute the coupled parent state:
+
+.. code-block:: python
+
+   coupled = manager.backend.solver
+   sand = coupled.solver("sand")
+   configure_mpm_sleeping(manager, sleeping_cfg, solver=sand)
+   # Advance the coupled controller to classify quiet material here.
+   configure_mpm_working_set(
+       manager,
+       working_set_cfg,
+       solver=sand,
+       state=coupled.entry_state("sand", phase="input"),
+   )
+
+``page_size=0`` compacts individual particle IDs. A positive size groups
+consecutive IDs into pages and must divide ``particle_capacity``. Lanes still
+wake and sleep individually. Inactive lanes in a resident page consume
+capacity. Both modes keep canonical particle state in VRAM.
+
+Validating captured windows
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Per-step capacity checking remains enabled by default, and debug replay
+retains it inside a deferred scope. To avoid a host status read after every
+replay, use
+:func:`~isaaclab_newton.physics.defer_mpm_status_checks` around a bounded
+collection window. It requires native guarded layouts with persistent device
+fault status. By default it covers all implicit MPM solvers in the backend;
+``solvers=(sand,)`` selects an entry explicitly.
+
+.. code-block:: python
+
+   from isaaclab_newton.physics import defer_mpm_status_checks
+
+   with defer_mpm_status_checks(manager):
+       rollout = collect_rollout()
+   train(rollout)
+
+The scope checks status on entry and successful exit. A capacity fault
+suppresses the affected MPM update. Discard the whole window, including any
+coupled state, and reset or rebuild the solver before increasing capacity and
+recapturing. A reset or disabling sleeping can wake the entire particle bed.
+
+Prepare the scene before opening the scope and keep the same backend until
+exit. Run resets eagerly outside the scope. Step graphs replayed inside it
+must exclude resets, including previously captured resets that would clear
+native status before validation. Continue to check task-specific state and
+forces separately.
+
 Resets
 ^^^^^^
 
