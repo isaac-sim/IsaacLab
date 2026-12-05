@@ -89,7 +89,7 @@ def test_runner_reuses_golden_range_for_rescaled_capture(
     """A scaled depth capture must fail through the runner's reference-range selection."""
     monkeypatch.delenv("ISAACLAB_UPDATE_GOLDENS", raising=False)
     case = RenderCase("ovphysx", "ovrtx", (RenderBufferKind.DEPTH,), scene="range_reuse")
-    golden = tmp_path / case.scene / case.golden_filename(RenderBufferKind.DEPTH, "kit")
+    golden = tmp_path / case.scene / case.golden_filename(RenderBufferKind.DEPTH)
     golden.parent.mkdir()
     pnginfo = PngImagePlugin.PngInfo()
     pnginfo.add_text("range_min", "2.0")

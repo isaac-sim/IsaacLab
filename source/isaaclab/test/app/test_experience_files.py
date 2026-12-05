@@ -53,3 +53,14 @@ def test_base_experiences_enable_native_storage(source_checkout_root: Path, expe
 def test_derived_experiences_inherit_native_storage(source_checkout_root: Path, experience: str, base: str):
     """Test the derived experiences inherit native storage from a base experience."""
     assert base in _kit_dependencies(source_checkout_root / "apps", experience)
+
+
+def test_xr_experience_declares_only_shipped_extensions(source_checkout_root: Path):
+    """The XR experience depends on XR extensions Isaac Sim ships, not on a registry-only bundle."""
+    dependencies = _kit_dependencies(source_checkout_root / "apps", "isaaclab.python.xr.openxr.kit")
+
+    assert "omni.kit.xr.system.openxr" in dependencies
+    assert "omni.kit.xr.ui.window.profile" in dependencies, "omni.kit.xr.profile.ar's Kit 110 successor is missing"
+    assert not [name for name in dependencies if name.startswith("omni.kit.xr.bundle.")], (
+        "XR bundle meta-extensions are not shipped with Isaac Sim and resolve only from the Kit SDK registry"
+    )

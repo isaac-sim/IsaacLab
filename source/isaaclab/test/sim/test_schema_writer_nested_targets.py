@@ -3,10 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
+import functools
 import os
 
 import pytest
@@ -15,10 +12,16 @@ from isaaclab_isaacsim.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
 from pxr import Usd, UsdGeom, UsdPhysics
 
 import isaaclab.sim as sim_utils
-from isaaclab.sim import SimulationCfg, SimulationContext
+from isaaclab.sim import SimulationCfg as _SimulationCfg
+from isaaclab.sim import SimulationContext
 from isaaclab.sim.schemas import MassCfg, UsdPhysicsCollisionCfg, UsdPhysicsRigidBodyCfg
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+SimulationCfg = functools.partial(_SimulationCfg, physics=OvPhysxCfg())
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 LINK_REL_PATHS = ("link1", "link2", "link2/link3")

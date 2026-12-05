@@ -5,22 +5,23 @@
 
 """Render tests for the foveated camera on the Newton (Warp and OptiX) renderers.
 
-The cases live in :mod:`foveated_render_cases`; OVRTX runs them without Kit in ``test_foveated_camera_render_ovrtx``.
+The cases live in :mod:`foveated_render_cases`; OVRTX runs them in ``test_foveated_camera_render_ovrtx``.
 """
 
 import os
 
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+
 from isaaclab.test.utils import launch_test_simulation
 
-launch_test_simulation(enable_cameras=True)
+launch_test_simulation(cfg=NewtonCfg())
 
 import foveated_render_cases as cases  # noqa: E402
 import pytest  # noqa: E402
 from isaaclab_fovi.sensors import FoveatedNewtonCamera  # noqa: E402
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg  # noqa: E402
 from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg  # noqa: E402
 
-pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.isaacsim_ci]
+pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.isaacsim_ci, pytest.mark.kitless]
 
 # Each backend pairs a physics engine with the renderer under test and the implementation it selects.
 BACKENDS = {
@@ -43,14 +44,14 @@ def backend_cfg(name: str):
     return BACKENDS[name]
 
 
-def test_hybrid_gaze_turns_the_head_onto_the_fixation():
-    # Gaze that turns a rig tracks the camera's mount: Newton turns the pose it reads by the gaze. The case builds its
-    # own environment around the rig, so it runs before the shared ground scenes below.
-    cases.hybrid_gaze_turns_the_head_onto_the_fixation(backend_cfg("newton_warp"))
+@pytest.mark.parametrize("backend", ["newton_warp"])
+def test_hybrid_gaze_turns_the_head_onto_the_fixation(backend):
+    cases.hybrid_gaze_turns_the_head_onto_the_fixation(backend_cfg(backend))
 
 
-def test_binocular_gaze_fixates_a_near_point_with_both_eyes():
-    cases.binocular_gaze_fixates_a_near_point_with_both_eyes(backend_cfg("newton_warp"))
+@pytest.mark.parametrize("backend", ["newton_warp"])
+def test_binocular_gaze_fixates_a_near_point_with_both_eyes(backend):
+    cases.binocular_gaze_fixates_a_near_point_with_both_eyes(backend_cfg(backend))
 
 
 @pytest.fixture(scope="module", params=list(BACKENDS))

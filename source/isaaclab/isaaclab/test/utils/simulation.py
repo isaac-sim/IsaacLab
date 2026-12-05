@@ -26,13 +26,6 @@ def launch_test_simulation(cfg=None, **launcher_args) -> None:
         **launcher_args: Launcher arguments, for example ``device`` or ``enable_cameras``. ``device``
             defaults to :func:`~isaaclab.test.utils.resolve_test_sim_device`.
     """
-    # A test without a config or a physics override requests the default Kit runtime.
-    # Skip during collection, before importing the simulator or any Kit extensions.
-    if cfg is None and not launcher_args.get("physics"):
-        import pytest
-
-        pytest.skip("Kit-based tests are disabled", allow_module_level=True)
-
     # sim_launcher loads the backend configs (~1 s); keep this module cheap for tests that only use test_devices
     from isaaclab.app import launch_simulation
     from isaaclab.sim import SimulationCfg

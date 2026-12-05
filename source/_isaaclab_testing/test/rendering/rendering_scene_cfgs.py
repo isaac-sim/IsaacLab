@@ -7,20 +7,14 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable
 from dataclasses import MISSING, dataclass, field
 from functools import partial
 from typing import Any
 
 import torch
-from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_isaacsim.sim.schemas import PhysxCollisionCfg, PhysxDeformableBodyPropertiesCfg
-from isaaclab_isaacsim.sim.spawners.materials import PhysxSurfaceDeformableBodyMaterialCfg
-from isaaclab_newton.assets import MPMObjectCfg
 from isaaclab_newton.physics import (
     MJWarpSolverCfg,
-    MPMSolverCfg,
     NewtonCfg,
     NewtonCollisionPipelineCfg,
     NewtonShapeCfg,
@@ -28,12 +22,11 @@ from isaaclab_newton.physics import (
     VBDSolverCfg,
 )
 from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
-from isaaclab_newton.sim.schemas import MujocoJointCfg, NewtonCollisionCfg, NewtonDeformableBodyPropertiesCfg
+from isaaclab_newton.sim.schemas import NewtonDeformableBodyPropertiesCfg
 from isaaclab_newton.sim.spawners.materials import (
     NewtonDeformableBodyMaterialCfg,
     NewtonSurfaceDeformableBodyMaterialCfg,
 )
-from isaaclab_newton.sim.spawners.mpm import MPMGridCfg, MPMParticleMaterialCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from rendering_runtime import RenderingScene
 
@@ -51,7 +44,6 @@ from isaaclab.renderers.output_contract import RenderBufferKind
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg
 from isaaclab.sensors.camera.camera_isp import CameraISPMode
-from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, retrieve_file_path
 from isaaclab.utils.configclass import configclass
 from isaaclab.utils.math import (
@@ -62,7 +54,6 @@ from isaaclab.utils.math import (
     quat_mul,
 )
 
-from isaaclab_assets.robots.anymal import ANYMAL_D_CFG
 from isaaclab_assets.robots.cartpole import CARTPOLE_CFG
 from isaaclab_assets.robots.franka import FRANKA_PANDA_CFG
 from isaaclab_assets.robots.kuka_allegro import KUKA_ALLEGRO_CFG
@@ -71,7 +62,6 @@ from isaaclab_assets.robots.shadow_hand import (
     SHADOW_HAND_NEWTON_CFG,
     SHADOW_HAND_PHYSX_CFG,
 )
-from isaaclab_assets.robots.universal_robots import UR10_CFG
 
 
 @configclass
@@ -585,120 +575,6 @@ class FrankaCableRenderingSceneCfg(FrankaSoftRenderingSceneCfg):
     )
 
 
-def spawn_particle_push_robot(prim_path, cfg, translation=None, orientation=None, **kwargs):
-    """Author the robot and welded paddle in one clone prototype."""
-    from pxr import Gf, Sdf, UsdGeom, UsdPhysics
-
-    robot = sim_utils.spawn_from_usd(prim_path, cfg, translation, orientation, **kwargs)
-    for root in sim_utils.find_matching_prims(prim_path, stage=robot.GetStage()):
-        stage = root.GetStage()
-        paddle_path = f"{root.GetPath()}/ee_link/Paddle"
-        paddle = sim_utils.CuboidCfg(
-            size=(0.34, 0.24, 0.04),
-            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(rigid_body_enabled=True),
-            mass_props=sim_utils.MassCfg(mass=1.0),
-            collision_props=[
-                sim_utils.UsdPhysicsCollisionCfg(collision_enabled=True),
-                NewtonCollisionCfg(contact_margin=0.01, contact_gap=0.002),
-            ],
-            physics_material=sim_utils.RigidBodyMaterialBaseCfg(static_friction=0.8, dynamic_friction=0.7),
-        )
-        paddle.func(paddle_path, paddle, translation=(0.19, 0.0, 0.0))
-        UsdGeom.Imageable(stage.GetPrimAtPath(f"{paddle_path}/geometry/mesh")).MakeInvisible()
-        visual = sim_utils.CuboidCfg(
-            size=(0.34, 0.24, 0.04),
-            visual_material=sim_utils.PreviewSurfaceCfg(
-                diffuse_color=(0.18, 0.45, 0.82), metallic=0.25, roughness=0.35
-            ),
-        )
-        visual.func(f"{paddle_path}/PaddleVisual", visual)
-        joint = UsdPhysics.FixedJoint.Define(stage, f"{paddle_path}/FixedJoint")
-        joint.CreateBody0Rel().SetTargets([Sdf.Path(f"{root.GetPath()}/ee_link")])
-        joint.CreateBody1Rel().SetTargets([Sdf.Path(paddle_path)])
-        joint.CreateLocalPos0Attr().Set(Gf.Vec3f(0.19, 0.0, 0.0))
-        joint.CreateLocalPos1Attr().Set(Gf.Vec3f(0.0))
-        joint.CreateLocalRot0Attr().Set(Gf.Quatf(1.0))
-        joint.CreateLocalRot1Attr().Set(Gf.Quatf(1.0))
-    return robot
-
-
-@configclass
-class ParticleRenderingSceneCfg(InteractiveSceneCfg):
-    """Original UR10 workcell and tan particle pile, without task reset or IK managers."""
-
-    table = AssetBaseCfg(
-        prim_path="{ENV_REGEX_NS}/Table",
-        init_state=AssetBaseCfg.InitialStateCfg(pos=(0.5, 0.0, 0.0), rot=(0.0, 0.0, 0.70710678, 0.70710678)),
-        spawn=sim_utils.UsdFileCfg(
-            usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/Mounts/SeattleLabTable/table_instanceable.usd",
-            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(rigid_body_enabled=True, kinematic_enabled=True),
-        ),
-    )
-    ground = AssetBaseCfg(
-        prim_path="/World/GroundPlane",
-        spawn=sim_utils.GroundPlaneCfg(),
-        collision_group=-1,
-        init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, 0.0, -1.05)),
-    )
-    light = AssetBaseCfg(
-        prim_path="/World/Light", spawn=sim_utils.DomeLightCfg(color=(0.8, 0.8, 0.8), intensity=2500.0)
-    )
-    robot = UR10_CFG.replace(
-        prim_path="{ENV_REGEX_NS}/Robot",
-        init_state=UR10_CFG.init_state.replace(
-            joint_pos={
-                "shoulder_pan_joint": -2.6687801,
-                "shoulder_lift_joint": -0.9745972,
-                "elbow_joint": 3.8264365,
-                "wrist_1_joint": -1.2810427,
-                "wrist_2_joint": 1.5707960,
-                "wrist_3_joint": -1.0979838,
-            }
-        ),
-        spawn=UR10_CFG.spawn.replace(
-            func=spawn_particle_push_robot, joint_drive_props=[MujocoJointCfg(actuatorgravcomp=True)]
-        ),
-        actuators={"arm": UR10_CFG.actuators["arm"].replace(stiffness=2400.0, damping=70.0)},
-    )
-    camera = CameraCfg(
-        prim_path="{ENV_REGEX_NS}/Camera",
-        width=128,
-        height=128,
-        offset=CameraCfg.OffsetCfg(
-            pos=(1.15, -0.80, 0.55), rot=(0.541755, 0.163176, 0.237799, 0.789510), convention="opengl"
-        ),
-        spawn=sim_utils.PinholeCameraCfg(clipping_range=(0.01, 3.0)),
-    )
-    media = MPMObjectCfg(
-        prim_path="{ENV_REGEX_NS}/Media",
-        init_state=MPMObjectCfg.InitialStateCfg(pos=(0.67, 0.0, 0.0)),
-        spawn=MPMGridCfg(
-            lower=(-0.274999 / 2, -0.349999 / 2, 0.0125 - 0.099999 / 16),
-            upper=(0.274999 / 2, 0.349999 / 2, 0.0125 - 0.099999 / 16 + 0.099999),
-            voxel_size=0.025,
-            particles_per_cell=2.0,
-            particle_placement="cell_center",
-            jitter=0.0,
-            radius=0.5 * math.prod((0.274999 / 22, 0.349999 / 28, 0.099999 / 8)) ** (1.0 / 3.0),
-            material=MPMParticleMaterialCfg(density=300.0, friction=0.7, yield_pressure=1.0e12),
-            visual_color=(0.83, 0.60, 0.22),
-        ),
-    )
-
-
-@configclass
-class AnymalRenderingSceneCfg(RenderingSceneCfg):
-    """Standing ANYmal used to compare viewport and tiled presentation."""
-
-    ground = None
-    key_light = None
-    fill_light = _TASK_SKY_LIGHT.copy()
-    terrain = TerrainImporterCfg(prim_path="/World/ground", terrain_type="plane", collision_group=-1)
-    robot = ANYMAL_D_CFG.replace(
-        prim_path="{ENV_REGEX_NS}/Robot", init_state=ANYMAL_D_CFG.init_state.replace(pos=(0.0, 0.0, 0.65))
-    )
-
-
 # Gaussian-splat scenes: one asset referenced under each environment, one camera per environment, no task.
 #
 # Which scene runs on which renderer follows from two limitations of the assets and renderers:
@@ -915,7 +791,7 @@ def _make_gaussian_splats_spec(scene: str) -> RenderingSceneSpec:
     """Resolve a Gaussian-splat scene's configuration, hooks and golden-image tolerances."""
     config: dict[str, Any] = _GAUSSIAN_SPLATS_SCENES[scene]
     cfg = config["cfg"](num_envs=config["num_envs"], env_spacing=config["env_spacing"])
-    overrides = {}
+    overrides: dict[tuple[str, RenderBufferKind], tuple[float, float]] = {}
     if scene == "gaussian_splats_raspberry_4envs":
         # The legacy and ovstage scene readers share one golden and shade the berries slightly differently: 7.06 % of
         # pixels at 0.975 SSIM, above the 3 % cap OVRTX otherwise gets.
@@ -976,113 +852,6 @@ def make_rendering_scene_spec(scene: str, physics: str) -> RenderingSceneSpec:
             dt=1.0 / 120.0,
             steps_before_capture=4,
             image_tolerance_overrides={("ovrtx", RenderBufferKind.RGB): (8.0, 0.98)},
-        )
-    if scene == "mpm":
-        cfg = ParticleRenderingSceneCfg(num_envs=4, env_spacing=3.0)
-        boxes = (
-            ("WorkSurface", (1.28, 0.91, 0.04), (0.3939, 0.0, -0.02)),
-            ("BinFloor", (0.36, 0.56, 0.04), (1.2139, 0.0, -0.20)),
-            ("BinFront", (0.05, 0.66, 0.20), (1.0089, 0.0, -0.10)),
-            ("BinBack", (0.05, 0.66, 0.32), (1.4189, 0.0, -0.04)),
-            ("BinLeft", (0.41, 0.05, 0.32), (1.2139, 0.305, -0.04)),
-            ("BinRight", (0.41, 0.05, 0.32), (1.2139, -0.305, -0.04)),
-        )
-        for name, size, position in boxes:
-            vars(cfg)[f"mpm_{name}"] = RigidObjectCfg(
-                prim_path=f"{{ENV_REGEX_NS}}/MPM{name}",
-                init_state=RigidObjectCfg.InitialStateCfg(pos=position),
-                spawn=sim_utils.CuboidCfg(
-                    size=size,
-                    visible=name != "WorkSurface",
-                    rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(rigid_body_enabled=True, kinematic_enabled=True),
-                    collision_props=[
-                        sim_utils.UsdPhysicsCollisionCfg(collision_enabled=True),
-                        NewtonCollisionCfg(contact_margin=0.0125, contact_gap=0.0),
-                    ],
-                    physics_material=sim_utils.RigidBodyMaterialBaseCfg(static_friction=0.8, dynamic_friction=0.7),
-                    visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.12, 0.22, 0.34), roughness=0.65),
-                ),
-            )
-            if name != "WorkSurface":
-                vars(cfg)[f"rigid_{name}"] = AssetBaseCfg(
-                    prim_path=f"{{ENV_REGEX_NS}}/Rigid{name}",
-                    init_state=AssetBaseCfg.InitialStateCfg(pos=position),
-                    spawn=sim_utils.CuboidCfg(
-                        size=size,
-                        visible=False,
-                        collision_props=[
-                            sim_utils.UsdPhysicsCollisionCfg(collision_enabled=True),
-                            NewtonCollisionCfg(contact_margin=0.004, contact_gap=0.002),
-                        ],
-                        physics_material=sim_utils.RigidBodyMaterialBaseCfg(static_friction=0.8, dynamic_friction=0.7),
-                    ),
-                )
-        physics_cfg = NewtonCfg(
-            solver_cfg=CouplerProxyCfg(
-                entries=[
-                    CouplerEntryCfg(
-                        name="robot",
-                        solver_cfg=MJWarpSolverCfg(
-                            use_mujoco_contacts=False, integrator="implicitfast", njmax=256, nconmax=512
-                        ),
-                        bodies=[r"/World/envs/env_.*/Robot", r"/World/envs/env_.*/Table"],
-                        include_body_shapes=False,
-                        substeps=3,
-                    ),
-                    CouplerEntryCfg(
-                        name="media",
-                        solver_cfg=MPMSolverCfg(
-                            voxel_size=0.025,
-                            grid_type="sparse",
-                            grid_padding=0,
-                            strain_basis="P0",
-                            transfer_scheme="apic",
-                            max_iterations=24,
-                            tolerance=1.0e-4,
-                            warmstart_mode="auto",
-                            velocity_basis="Q1",
-                            collider_basis="pic27",
-                            collider_velocity_mode="forward",
-                            solver="auto",
-                            separate_worlds=True,
-                            project_outside_colliders=False,
-                            max_active_cell_count=6144,
-                            max_leaf_node_count=192,
-                            max_lower_node_count=32,
-                            max_upper_node_count=32,
-                        ),
-                        bodies=[rf"/World/envs/env_.*/MPM{name}" for name, _, _ in boxes],
-                        shape_label_patterns=[r".*/GroundPlane/CollisionPlane$"],
-                        all_particles=True,
-                        include_static_shapes=False,
-                        include_child_joints=False,
-                        substeps=1,
-                        in_place=True,
-                    ),
-                ],
-                proxies=[
-                    CouplerProxyMappingCfg(
-                        source="robot",
-                        destination="media",
-                        bodies=[r"/World/envs/env_.*/Robot/ee_link/Paddle"],
-                        mode="lagged",
-                        mass_scale=10.0,
-                        collision_pipeline=None,
-                    )
-                ],
-                iterations=1,
-            ),
-            collision_cfg=NewtonCollisionPipelineCfg(soft_contact_max=0),
-            num_substeps=1,
-            use_cuda_graph=True,
-        )
-        return RenderingSceneSpec(
-            cfg,
-            physics_cfg=physics_cfg,
-            dt=1.0 / 120.0,
-            steps_before_capture=60,
-            image_max_diff_pct=8.0,
-            min_ssim=0.97,
         )
     if scene == "kuka_materials":
         cfg = KukaHeterogeneousRenderingSceneCfg(num_envs=4, env_spacing=3.0)
@@ -1147,25 +916,9 @@ def make_rendering_scene_spec(scene: str, physics: str) -> RenderingSceneSpec:
         # Match the former golden harness override so neighboring task markers stay outside every camera view.
         cfg = scene_cfg_type(num_envs=4, env_spacing=3.0, lazy_sensor_update=True)
         cfg.deformable = deformable.copy()
-        cfg.robot.spawn.variants["Physics"] = "physx" if physics == "physx" else "mujoco"
+        cfg.robot.spawn.variants["Physics"] = "mujoco"
         if scene == "franka_cloth":
             cfg.robot.actuators["panda_hand"].stiffness = 2000.0
-        if physics == "physx":
-            cfg.deformable.cloning_contexts = ("isaaclab.cloner:UsdReplicateContext",)
-            cfg.deformable.spawn.deformable_props = PhysxDeformableBodyPropertiesCfg()
-            cfg.deformable.spawn.collision_props = PhysxCollisionCfg(rest_offset=0.002, contact_offset=0.01)
-            cfg.deformable.spawn.physics_material = PhysxSurfaceDeformableBodyMaterialCfg(
-                density=1000.0,
-                surface_thickness=0.001,
-                poissons_ratio=0.25,
-                youngs_modulus=1e6,
-                surface_bend_stiffness=1e6,
-                elasticity_damping=0.1,
-                bend_damping=0.1,
-                static_friction=10.0,
-                dynamic_friction=10.0,
-            )
-            physics_cfg = PhysxCfg(gpu_found_lost_pairs_capacity=2**22)
         cfg.fill_light.spawn.texture_file = retrieve_file_path(cfg.fill_light.spawn.texture_file)
         return RenderingSceneSpec(
             cfg=cfg,
@@ -1184,9 +937,7 @@ def make_rendering_scene_spec(scene: str, physics: str) -> RenderingSceneSpec:
         )
     if scene == "shadow_hand":
         cfg = ShadowHandRenderingSceneCfg(num_envs=4, env_spacing=2.0, lazy_sensor_update=True)
-        cfg.robot = {"physx": _SHADOW_HAND_PHYSX, "ovphysx": _SHADOW_HAND_PHYSX, "newton": _SHADOW_HAND_NEWTON}[
-            physics
-        ].copy()
+        cfg.robot = {"ovphysx": _SHADOW_HAND_PHYSX, "newton": _SHADOW_HAND_NEWTON}[physics].copy()
         cfg.object = _SHADOW_OBJECT.copy()
         return RenderingSceneSpec(
             cfg=cfg,

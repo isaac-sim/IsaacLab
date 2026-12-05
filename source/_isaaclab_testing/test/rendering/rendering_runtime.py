@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import torch
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
@@ -88,7 +87,6 @@ def build_rendering_scene(
     scene_cfg.camera.background_color = background_color
     if physics_cfg is None:
         physics_cfg = {
-            "physx": PhysxCfg(enable_enhanced_determinism=True, enable_external_forces_every_iteration=True),
             "ovphysx": OvPhysxCfg(enable_enhanced_determinism=True, enable_external_forces_every_iteration=True),
             "newton": NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1, debug_mode=False, use_cuda_graph=True),
         }[physics_backend]

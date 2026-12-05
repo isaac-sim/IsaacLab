@@ -25,7 +25,11 @@ rendering-correctness-kitless-ovstage = [
   "source/_isaaclab_testing/test/rendering/test_rendering_kitless_newton_ovrtx.py::test_rendering[ovstage-franka_cable-newton-ovrtx]",
 ]
 
-# Standalone OVRTX cases that populate the shader cache.
+# Nodes the shader-cache warmer runs: the standalone OVRTX subset of the lists
+# above and contributed camera scenes that use standalone OVRTX. The newton_warp
+# nodes drive the Warp rasterizer and populate no shader cache tree. Exact node
+# IDs rather than a -k expression so a parametrize-ID rename fails collection
+# instead of silently selecting nothing.
 ovrtx-cache-warm = [
   "source/isaaclab_tasks/test/contrib/test_contrib_environments_kitless.py::test_contrib_environments_kitless[IsaacContrib-Assemble-Trocar-G129-Dex3]",
   "source/isaaclab_tasks/test/contrib/test_contrib_environments_kitless.py::test_contrib_environments_kitless[IsaacContrib-Cartpole-Camera-Showcase-Direct]",

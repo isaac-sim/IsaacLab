@@ -18,7 +18,7 @@ SIMPLE_SHADING_AOVS = (
     RenderBufferKind.SIMPLE_SHADING_DIFFUSE_MDL,
     RenderBufferKind.SIMPLE_SHADING_FULL_MDL,
 )
-RTX_AOVS = (
+OVRTX_AOVS = (
     RenderBufferKind.RGB,
     RenderBufferKind.ALBEDO,
     RenderBufferKind.SEMANTIC_SEGMENTATION,
@@ -27,10 +27,8 @@ RTX_AOVS = (
     RenderBufferKind.DISTANCE_TO_IMAGE_PLANE,
     RenderBufferKind.NORMALS,
     RenderBufferKind.INSTANCE_SEGMENTATION,
-    RenderBufferKind.INSTANCE_ID_SEGMENTATION_FAST,
     RenderBufferKind.MOTION_VECTORS,
 )
-OVRTX_AOVS = tuple(aov for aov in RTX_AOVS if aov != RenderBufferKind.INSTANCE_ID_SEGMENTATION_FAST)
 NEWTON_WARP_AOVS = (
     RenderBufferKind.RGB,
     RenderBufferKind.DEPTH,
@@ -66,18 +64,11 @@ class RenderCase:
             return tuple(aov for aov in self.aovs if aov != RenderBufferKind.MOTION_VECTORS)
         return self.aovs
 
-    def golden_filename(self, aov: RenderBufferKind, namespace: str | None = None) -> str:
+    def golden_filename(self, aov: RenderBufferKind) -> str:
         """Identify the image independently of AOV bundling or OVRTX scene-reader choice."""
-        prefix = f"{namespace}-" if namespace else ""
         suffix = aov.value if self.variant is None else f"{self.variant}-{aov.value}"
-        return f"{prefix}{self.physics}-{self.renderer}-{suffix}.png"
+        return f"{self.physics}-{self.renderer}-{suffix}.png"
 
-
-_KIT_CASES = [
-    RenderCase("physx", "newton_warp", NEWTON_WARP_AOVS),
-    RenderCase("newton", "newton_warp", NEWTON_WARP_AOVS),
-]
-KIT_CASES = tuple(_KIT_CASES)
 
 _KITLESS_CASES = [
     RenderCase("ovphysx", "ovrtx", OVRTX_AOVS),
@@ -105,7 +96,6 @@ KITLESS_CASES = tuple(
 @dataclass(frozen=True)
 class SceneCoverage:
     aovs: tuple[RenderBufferKind, ...]
-    kit_physics: tuple[str, ...]
     kitless_physics: tuple[str, ...]
 
 
@@ -117,25 +107,19 @@ SPECIALIZED_SCENE_COVERAGE = {
             RenderBufferKind.DEPTH,
             RenderBufferKind.SEMANTIC_SEGMENTATION,
         ),
-        ("physx",),
         ("ovphysx", "newton"),
     ),
     "shadow_hand": SceneCoverage(
         (RenderBufferKind.RGB, RenderBufferKind.SEMANTIC_SEGMENTATION, RenderBufferKind.INSTANCE_SEGMENTATION),
-        ("physx", "newton"),
         ("ovphysx", "newton"),
     ),
     "kuka_heterogeneous": SceneCoverage(
-        (RenderBufferKind.RGB, RenderBufferKind.INSTANCE_SEGMENTATION), ("physx",), ("newton",)
+        (RenderBufferKind.RGB, RenderBufferKind.INSTANCE_SEGMENTATION),
+        ("newton",),
     ),
-    "franka_cloth": SceneCoverage((RenderBufferKind.RGB, RenderBufferKind.MOTION_VECTORS), ("newton",), ("newton",)),
-    "franka_soft": SceneCoverage((RenderBufferKind.RGB, RenderBufferKind.MOTION_VECTORS), ("newton",), ("newton",)),
+    "franka_cloth": SceneCoverage((RenderBufferKind.RGB, RenderBufferKind.MOTION_VECTORS), ("newton",)),
+    "franka_soft": SceneCoverage((RenderBufferKind.RGB, RenderBufferKind.MOTION_VECTORS), ("newton",)),
 }
-SPECIALIZED_KIT_CASES = tuple(
-    RenderCase(physics, "newton_warp", tuple(aov for aov in coverage.aovs if aov in NEWTON_WARP_AOVS), scene=scene)
-    for scene, coverage in SPECIALIZED_SCENE_COVERAGE.items()
-    for physics in coverage.kit_physics
-)
 SPECIALIZED_KITLESS_CASES = tuple(
     (stage, case)
     for scene, coverage in SPECIALIZED_SCENE_COVERAGE.items()
@@ -150,7 +134,6 @@ SPECIALIZED_KITLESS_CASES = tuple(
                 for aov in coverage.aovs
                 if aov in NEWTON_WARP_AOVS
                 # Legacy USD cloning exposes either env_0 or its clones in semantic color depending on GPU.
-                # The shared legacy and specialized Kit cases retain stable Newton-Warp semantic coverage.
                 and not (scene == "shadow_hand" and aov == RenderBufferKind.SEMANTIC_SEGMENTATION)
             ),
             scene=scene,
@@ -166,37 +149,28 @@ _GAUSSIAN_COLOR_DEPTH = (
     RenderBufferKind.RGB_HDR,
     RenderBufferKind.DISTANCE_TO_IMAGE_PLANE,
 )
-GAUSSIAN_KIT_CASES = (
-    RenderCase("newton", "newton_warp", _GAUSSIAN_COLOR_DEPTH, scene="gaussian_splats_valiant_1env"),
-    RenderCase("newton", "newton_warp", _GAUSSIAN_COLOR_DEPTH, scene="gaussian_splats_endeavor_4envs"),
-)
-# OVRTX 0.6 returns no finite splat depth, so these scenes are compared on color only.
-GAUSSIAN_KITLESS_CASES = tuple(
-    (stage, case)
-    for case in (
-        RenderCase(
-            "newton",
-            "ovrtx",
-            (RenderBufferKind.RGB, RenderBufferKind.RGB_HDR),
-            scene="gaussian_splats_valiant_1env",
-        ),
-        RenderCase(
-            "newton",
-            "ovrtx",
-            (RenderBufferKind.RGB, RenderBufferKind.RGB_HDR),
-            scene="gaussian_splats_raspberry_4envs",
-        ),
-    )
-    for stage in ("legacy", "ovstage")
-)
-KIT_RENDERING_CASES = (
-    KIT_CASES
-    + SPECIALIZED_KIT_CASES
-    + GAUSSIAN_KIT_CASES
-    + (
-        RenderCase("physx", "newton_warp", (RenderBufferKind.RGB,), scene="franka_cloth"),
-        RenderCase("newton", "newton_warp", (RenderBufferKind.RGB, RenderBufferKind.DEPTH), scene="franka_cable"),
-    )
+# OVRTX 0.6 returns no finite splat depth, so OVRTX scenes are compared on color only.
+GAUSSIAN_KITLESS_CASES = (
+    *tuple(
+        (stage, case)
+        for case in (
+            RenderCase(
+                "newton",
+                "ovrtx",
+                (RenderBufferKind.RGB, RenderBufferKind.RGB_HDR),
+                scene="gaussian_splats_valiant_1env",
+            ),
+            RenderCase(
+                "newton",
+                "ovrtx",
+                (RenderBufferKind.RGB, RenderBufferKind.RGB_HDR),
+                scene="gaussian_splats_raspberry_4envs",
+            ),
+        )
+        for stage in ("legacy", "ovstage")
+    ),
+    ("legacy", RenderCase("newton", "newton_warp", _GAUSSIAN_COLOR_DEPTH, scene="gaussian_splats_valiant_1env")),
+    ("legacy", RenderCase("newton", "newton_warp", _GAUSSIAN_COLOR_DEPTH, scene="gaussian_splats_endeavor_4envs")),
 )
 KITLESS_RENDERING_CASES = (
     KITLESS_CASES

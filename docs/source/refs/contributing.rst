@@ -1120,9 +1120,6 @@ or pruning tests. It maintains the detailed criteria for deciding whether a test
   test files by searching their text for ``pytest.mark.<marker>``, so a mark applied by a shared helper
   must also be named in the test file.
 
-Tests that start Isaac Sim / Kit are disabled for local runs and CI. Tests that exercise
-Kit configuration with a mocked launcher can still run.
-
 Use the same commands on Linux and Windows:
 
 .. code-block:: bash
