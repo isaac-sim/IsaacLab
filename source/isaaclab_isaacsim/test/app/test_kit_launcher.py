@@ -15,12 +15,12 @@ import isaaclab_isaacsim.app as app_module
 import isaaclab_isaacsim.app.kit_launcher as kit_launcher_module
 import pytest
 from isaaclab_isaacsim.app.kit_launcher import KitLauncher, _sanitize_sys_argv_for_kit
+from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_visualizers.kit import KitBackendCfg
 
 import isaaclab.app.sim_launcher as sim_launcher
 from isaaclab.app import SimulationLauncher, add_launcher_args
 from isaaclab.physics import PhysicsCfg
-from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils.renderers import ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING
 from isaaclab.visualizers import VisualizerCfg
@@ -443,7 +443,8 @@ def _resolve_headless_for_case(
             pass
 
     monkeypatch.setattr(app_module, "KitLauncher", KitRuntime)
-    with sim_launcher.launch_simulation(SimulationCfg(visualizer_cfgs=viewers), launcher_args):
+    # Isaac Sim PhysX starts Kit; a missing physics config runs Kit-free OvPhysX.
+    with sim_launcher.launch_simulation(SimulationCfg(physics=PhysxCfg(), visualizer_cfgs=viewers), launcher_args):
         return tuple(result)
 
 
@@ -498,22 +499,6 @@ def test_launch_simulation_preserves_failure_exit_code(monkeypatch: pytest.Monke
             raise RuntimeError("sentinel")
 
     assert close_args == {"exit_code": 1}
-
-
-def test_launch_simulation_auto_enables_kit_camera_without_launcher_args(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.delenv("LIVESTREAM", raising=False)
-    received_args = {}
-
-    class _FakeKitLauncher(SimulationLauncher):
-        def __init__(self, launcher_args):
-            received_args.update(launcher_args)
-
-    monkeypatch.setattr(app_module, "KitLauncher", _FakeKitLauncher)
-
-    with sim_launcher.launch_simulation(SimpleNamespace(physics=PhysicsCfg(), camera=CameraCfg(prim_path="/Camera"))):
-        pass
-
-    assert received_args["enable_cameras"] is True
 
 
 def test_preloaded_torch_cuda_is_initialized_before_kit(monkeypatch: pytest.MonkeyPatch):

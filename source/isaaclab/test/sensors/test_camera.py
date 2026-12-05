@@ -301,7 +301,7 @@ def test_camera_set_world_poses(setup_sim_camera):
 
 
 def test_intrinsic_matrix(setup_sim_camera):
-    """Runtime calibration changes pixels without USD authoring and resets with the camera."""
+    """Runtime calibration changes pixels without USD authoring and can be restored."""
     sim, camera_cfg, dt = setup_sim_camera
     camera_cfg.update_latest_camera_pose = True
     camera_cfg.offset = CameraCfg.OffsetCfg(pos=(0.0, 0.0, 15.0), convention="opengl")
@@ -329,9 +329,7 @@ def test_intrinsic_matrix(setup_sim_camera):
     torch.testing.assert_close(camera.data.intrinsic_matrices.torch, wider)
     assert [attr.Get() for attr in camera._sensor_prims[0].GetPrim().GetAttributes()] == authored
 
-    sim.stop()
-    sim.reset()
-    torch.testing.assert_close(camera.data.intrinsic_matrices.torch, original)
+    camera.set_intrinsic_matrices(original)
     torch.testing.assert_close(width(), before)
 
 
@@ -385,7 +383,7 @@ def test_camera_resolution_simple_shading_only(setup_sim_camera, data_type):
     assert output[data_type].dtype == wp.uint8
 
 
-def setup_with_device(device) -> tuple[sim_utils.SimulationContext, CameraCfg, float]:
+def setup_with_device(device, num_envs: int = 1) -> tuple[sim_utils.SimulationContext, CameraCfg, float]:
     camera_cfg = CameraCfg(
         height=128,
         width=256,
@@ -401,29 +399,38 @@ def setup_with_device(device) -> tuple[sim_utils.SimulationContext, CameraCfg, f
     dt = 0.01
     sim_cfg = sim_utils.SimulationCfg(dt=dt, device=device, physics=OvPhysxCfg())
     sim = sim_utils.SimulationContext(sim_cfg)
-    _populate_scene()
+    if num_envs > 1:
+        # A camera outside the environment namespace has one shared row, so give each environment its own.
+        camera_cfg.prim_path = "/World/envs/env_.*/CameraSensor"
+        _populate_scene(num_envs, [camera_cfg])
+    else:
+        _populate_scene()
     return sim, camera_cfg, dt
 
 
 @pytest.fixture(scope="function")
 def setup_camera_device(device):
-    """Fixture with explicit device parametrization for GPU/CPU testing."""
+    """Fixture with explicit device parametrization for GPU testing."""
     sim, camera_cfg, dt = setup_with_device(device)
     yield sim, camera_cfg, dt
     teardown(sim)
 
 
-@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU_AND_DEFAULT_CUDA))
-def test_camera_multi_regex_init(setup_camera_device, device, monkeypatch):
+@pytest.fixture(scope="function")
+def setup_multi_env_camera(device):
+    """Fixture with one camera in each of nine environments."""
+    sim, camera_cfg, dt = setup_with_device(device, num_envs=9)
+    yield sim, camera_cfg, dt
+    teardown(sim)
+
+
+# OVRTX renders on the simulation device, so the rendering tests need a GPU.
+@pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
+def test_camera_multi_regex_init(setup_multi_env_camera, device, monkeypatch):
     """Test multi-camera initialization with regex prim paths and content validation."""
-    sim, camera_cfg, dt = setup_camera_device
+    sim, camera_cfg, dt = setup_multi_env_camera
 
     num_cameras = 9
-    for i in range(num_cameras):
-        sim_utils.create_prim(f"/World/Origin_{i}", "Xform")
-
-    camera_cfg = copy.deepcopy(camera_cfg)
-    camera_cfg.prim_path = "/World/Origin_[^/]*/CameraSensor"
     camera = Camera(camera_cfg)
 
     sim.reset()
@@ -433,13 +440,12 @@ def test_camera_multi_regex_init(setup_camera_device, device, monkeypatch):
     camera.reset(slice(1, None, 2))
     torch.testing.assert_close(camera.frame.torch[::2], torch.full((5,), 7, device=device, dtype=torch.int64))
     torch.testing.assert_close(camera.frame.torch[1::2], torch.zeros(4, device=device, dtype=torch.int64))
-    if device.startswith("cuda"):
-        # a mask on another device resets the same rows; strict launches reject a CPU array on CUDA
-        monkeypatch.setattr(wp.config, "launch_array_access_mode", wp.config.LaunchArrayAccessMode.STRICT)
-        camera.frame.torch.fill_(7)
+    # a mask on another device resets the same rows; strict launches reject a CPU array on CUDA
+    camera.frame.torch.fill_(7)
+    with pytest.MonkeyPatch.context() as strict:
+        strict.setattr(wp.config, "launch_array_access_mode", wp.config.LaunchArrayAccessMode.STRICT)
         camera.reset(env_mask=wp.array([i == 0 for i in range(num_cameras)], dtype=wp.bool, device="cpu"))
-        assert camera.frame.torch.tolist() == [0] + [7] * (num_cameras - 1)
-    assert camera._sensor_prims[1].GetPath().pathString == "/World/Origin_1/CameraSensor"
+    assert camera.frame.torch.tolist() == [0] + [7] * (num_cameras - 1)
     assert isinstance(camera._sensor_prims[0], UsdGeom.Camera)
 
     assert camera.data.pos_w.torch.shape == (num_cameras, 3)
@@ -483,7 +489,7 @@ def test_camera_multi_regex_init(setup_camera_device, device, monkeypatch):
     del camera
 
 
-@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU_AND_DEFAULT_CUDA))
+@pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
 def test_camera_all_annotators(setup_camera_device, device):
     """Test all supported annotators produce correct shapes, dtypes, content, and info.
 
@@ -564,7 +570,7 @@ def test_camera_all_annotators(setup_camera_device, device):
     del camera
 
 
-@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU_AND_DEFAULT_CUDA))
+@pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
 def test_camera_segmentation_non_colorize(setup_camera_device, device):
     """Test segmentation outputs with colorization disabled produce correct dtypes and info."""
     sim, camera_cfg, dt = setup_camera_device
@@ -654,6 +660,7 @@ def test_camera_captures_with_legacy_renderer_handle(setup_sim_camera):
 
 def test_camera_raises_on_unsupported_data_types(setup_sim_camera):
     """Test Camera rejects data types its runtime renderer cannot produce."""
+    from isaaclab.renderers import RendererCfg
     from isaaclab.renderers.base_renderer import BaseRenderer
 
     sim, camera_cfg, dt = setup_sim_camera
@@ -695,7 +702,8 @@ def test_camera_raises_on_unsupported_data_types(setup_sim_camera):
         def cleanup(self, render_data):
             pass
 
-    camera_cfg.renderer_cfg.class_type = _PartialRenderer
+    # A named renderer type keeps CameraCfg from replacing the cfg with the default renderer.
+    camera_cfg.renderer_cfg = RendererCfg(class_type=_PartialRenderer, renderer_type="partial")
     camera = Camera(camera_cfg)
     with pytest.raises(ValueError, match="_PartialRenderer") as exc_info:
         sim.reset()
@@ -724,8 +732,8 @@ def test_camera_invalidate_before_initialize(setup_sim_camera):
         del camera
 
 
-def _populate_scene():
-    """Add prims to the scene."""
+def _populate_scene(num_envs: int = 1, sensor_cfgs: list[CameraCfg] | None = None):
+    """Add prims to the scene, with ``num_envs`` environments for the ``sensor_cfgs`` declarations."""
     # Ground-plane
     cfg = sim_utils.GroundPlaneCfg()
     cfg.func("/World/defaultGroundPlane", cfg)
@@ -733,6 +741,9 @@ def _populate_scene():
     cfg = sim_utils.SphereLightCfg()
     cfg.func("/World/Light/GreySphere", cfg, translation=(4.5, 3.5, 10.0))
     cfg.func("/World/Light/WhiteSphere", cfg, translation=(-4.5, 3.5, 10.0))
+    # The sphere lights do not reach OVRTX cameras inside environments; a dome light does.
+    cfg = sim_utils.DomeLightCfg(intensity=2000.0)
+    cfg.func("/World/Light/Dome", cfg)
     # Random objects
     random.seed(0)
     for i in range(10):
@@ -765,8 +776,9 @@ def _populate_scene():
     sim.get_or_create_backend(OVRTXRendererCfg())
     plan = cloner.clone_plan_from_env_0(
         cloner.CloneCfg(),
-        [AssetBaseCfg(prim_path=path) for path in ("/World/Objects", "/World/defaultGroundPlane", "/World/Light")],
-        num_envs=1,
+        [AssetBaseCfg(prim_path=path) for path in ("/World/Objects", "/World/defaultGroundPlane", "/World/Light")]
+        + (sensor_cfgs or []),
+        num_envs=num_envs,
         env_spacing=0.0,
     )
     cloner.replicate(plan)

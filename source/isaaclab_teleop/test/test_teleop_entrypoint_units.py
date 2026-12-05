@@ -867,6 +867,7 @@ def test_require_hand_replay_data_option_is_off_by_default_and_documents_synchro
 def test_kitless_replay_without_ovxr_rejects_a_task_target_frame(monkeypatch, kitless, ovxr, rejected):
     """Only Kit or the OVXR session reads the task's target frame, so a headless kitless replay stops before launch."""
     import isaaclab_teleop
+    from isaaclab_isaacsim.physics import PhysxCfg
     from isaaclab_ov.physics import OvPhysxCfg
     from isaaclab_teleop.entrypoints import teleop_replay_agent as replay
 
@@ -882,8 +883,8 @@ def test_kitless_replay_without_ovxr_rejects_a_task_target_frame(monkeypatch, ki
     monkeypatch.setattr(replay, "hydra_overrides", None, raising=False)
     replay._parse_args()
     cfg = SimpleNamespace(
-        # An unset physics selection runs Isaac Sim PhysX, which needs Kit.
-        sim=SimulationCfg(physics=OvPhysxCfg() if kitless else None),
+        # Isaac Sim PhysX needs Kit; OvPhysX runs without it.
+        sim=SimulationCfg(physics=OvPhysxCfg() if kitless else PhysxCfg()),
         scene=SimpleNamespace(num_envs=1),
         isaac_teleop=isaaclab_teleop.IsaacTeleopCfg(target_frame_prim_path="{ENV_REGEX_NS}/Robot/base"),
         terminations=SimpleNamespace(),

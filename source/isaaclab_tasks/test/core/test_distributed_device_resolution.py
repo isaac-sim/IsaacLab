@@ -137,6 +137,11 @@ def test_launch_simulation_device(monkeypatch, kit_device, cfg_device, args, env
     env_cfg = SimpleNamespace(sim=SimulationCfg(device=cfg_device))
     if kit_device == "kitless":
         env_cfg.sim.physics = PhysicsCfg()
+    else:
+        from isaaclab_isaacsim.physics import PhysxCfg
+
+        # Isaac Sim PhysX is what starts Kit; a missing physics config runs Kit-free OvPhysX.
+        env_cfg.sim.physics = PhysxCfg()
 
     with (
         patch("torch.cuda.device_count", return_value=2),
