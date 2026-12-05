@@ -684,18 +684,19 @@ def star_terrain(
     yaw = 0.0
     for _ in range(cfg.num_bars):
         # compute the length of the bar based on the yaw
-        # length changes since the bar is connected to a square border
-        bar_length = cfg.size[0]
-        if yaw < 0.25 * np.pi:
-            bar_length /= math.cos(yaw)
-        elif yaw < 0.75 * np.pi:
-            bar_length /= math.sin(yaw)
-        else:
-            bar_length /= math.cos(np.pi - yaw)
+        # the rotated bar is capped so that its corners do not cross the sub-terrain edge
+        cos_yaw, sin_yaw = abs(math.cos(yaw)), abs(math.sin(yaw))
+        half_x = 0.5 * cfg.size[0] / cos_yaw if cos_yaw > 1e-9 else math.inf
+        half_y = 0.5 * cfg.size[1] / sin_yaw if sin_yaw > 1e-9 else math.inf
+        half_length = min(half_x, half_y) - 0.5 * bar_width
+        if cos_yaw > 1e-9:
+            half_length = min(half_length, (0.5 * cfg.size[0] - 0.5 * bar_width * sin_yaw) / cos_yaw)
+        if sin_yaw > 1e-9:
+            half_length = min(half_length, (0.5 * cfg.size[1] - 0.5 * bar_width * cos_yaw) / sin_yaw)
         # compute the transform of the bar
         transform[0:3, 0:3] = tf.Rotation.from_euler("z", yaw).as_matrix()
         # add the bar to the mesh
-        dim = [bar_length - bar_width, bar_width, bar_height]
+        dim = [2.0 * half_length, bar_width, bar_height]
         bar = trimesh.creation.box(dim, transform)
         meshes_list.append(bar)
         # increment the yaw
