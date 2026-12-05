@@ -46,8 +46,9 @@ fi
 sanitize() { printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_'; }
 
 base="v1-${RUNNER_OS}-${RUNNER_ARCH}-sm${gpu_arch}-drv$(sanitize "$driver_ver")"
-collection="ovrtx-${base}-ovrtx$(sanitize "$ovrtx_ver")"
-host_dir="${RUNNER_TEMP}/isaaclab-ovrtx-shader-cache"
+# Keep the ovrtx-kitless- prefix and kitless/ leaf path so existing cache entries hit.
+collection="ovrtx-kitless-${base}-ovrtx$(sanitize "$ovrtx_ver")"
+host_dir="${RUNNER_TEMP}/isaaclab-ovrtx-shader-cache/kitless"
 
 # Write key is unique per run so each cumulative snapshot is its own immutable
 # entry; restore matches the collection prefix, newest first.
