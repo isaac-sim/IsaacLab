@@ -61,7 +61,7 @@ Replace installation commands with ``uv sync`` and launcher commands with ``uv r
 
    uv sync --extra isaacsim
    uv run --extra isaacsim isaaclab train \
-      --rl_library rsl_rl --task Isaac-Cartpole physics=isaacsim_physx
+      --rl_library rsl_rl --task Isaac-Cartpole
 
 Use ``uv run isaaclab ...`` for Newton-only workflows, ``--extra ovphysx`` for OV PhysX, and
 ``--extra isaacsim`` for full Isaac Sim support. See :ref:`installation-method-uv` for platform-specific
@@ -100,8 +100,7 @@ Understand the new package boundaries first, then make environment configuration
 
          @configclass
          class PhysicsPresets(PresetCfg):
-             isaacsim_physx: PhysxCfg = PhysxCfg(...)
-             default: PhysxCfg = isaacsim_physx
+             default: PhysxCfg = PhysxCfg(...)
 
          self.sim.physics = PhysicsPresets()
 
@@ -690,23 +689,21 @@ when no CLI override is given. Other fields are named presets selectable with
 
 .. code-block:: python
 
-   from isaaclab.physics import PhysxAutoCfg
    from isaaclab.utils import configclass
    from isaaclab_ov.physics import OvPhysxCfg
    from isaaclab_tasks.utils import PresetCfg
 
    @configclass
    class MyPhysicsCfg(PresetCfg):
-       isaacsim_physx: PhysxCfg = PhysxCfg(...)
        ovphysx: OvPhysxCfg = OvPhysxCfg()
-       physx: PhysxAutoCfg = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
-       default: PhysxCfg = isaacsim_physx  # used when no override is given
+       physx: OvPhysxCfg = ovphysx
+       default: PhysxCfg = PhysxCfg(...)  # used when no override is given
        newton_mjwarp:  NewtonCfg = NewtonCfg(...)  # selected by physics=newton_mjwarp
 
 **Selecting a preset at launch**
 
 Pass ``physics=newton_mjwarp`` on the CLI to swap the entire config section.
-Use ``physics=physx`` to opt into automatic PhysX-family selection. The legacy
+Use ``physics=physx`` to select OvPhysX. The legacy
 ``presets=NAME`` form still works for the same values.
 
 .. code-block:: bash
@@ -715,7 +712,7 @@ Use ``physics=physx`` to opt into automatic PhysX-family selection. The legacy
    uv run --extra isaacsim isaaclab train --rl_library rsl_rl \
        --task Isaac-Open-Drawer-Franka-Direct physics=newton_mjwarp
 
-   # Run with default (concrete Isaac Sim PhysX) backend
+   # Run with the task's default backend
    uv run --extra isaacsim isaaclab train --rl_library rsl_rl \
        --task Isaac-Open-Drawer-Franka-Direct
 
@@ -740,24 +737,21 @@ subclass that carries both a PhysX and a Newton variant.
    uses Newton/MJWarp as its default. The ``Before`` snippet only illustrates the
    older single-backend form, so the default differs between the two snippets.
    When migrating a task that should retain PhysX by default, use
-   ``default: PhysxCfg = isaacsim_physx`` instead. Adding backend variants should
+   ``default: PhysxCfg = PhysxCfg(...)`` instead. Adding backend variants should
    not silently change a task's established default.
 
 *After:*
 
 .. code-block:: python
 
-   from isaaclab.physics import PhysxAutoCfg
    from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
    from isaaclab_ov.physics import OvPhysxCfg
-   from isaaclab_physx.physics import PhysxCfg
    from isaaclab_tasks.utils import PresetCfg
 
    @configclass
    class ReachPhysicsCfg(PresetCfg):
-       isaacsim_physx: PhysxCfg = PhysxCfg(bounce_threshold_velocity=0.2)
-       ovphysx: OvPhysxCfg = OvPhysxCfg()
-       physx: PhysxAutoCfg = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+       ovphysx: OvPhysxCfg = OvPhysxCfg(bounce_threshold_velocity=0.2)
+       physx: OvPhysxCfg = ovphysx
        newton_mjwarp:  NewtonCfg = NewtonCfg(
            solver_cfg=MJWarpSolverCfg(
                njmax=20, nconmax=20, ls_iterations=20,
@@ -3785,17 +3779,14 @@ has been validated for those solvers:
 
 .. code-block:: python
 
-   from isaaclab.physics import PhysxAutoCfg
    from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
    from isaaclab_ov.physics import OvPhysxCfg
-   from isaaclab_physx.physics import PhysxCfg
    from isaaclab_tasks.utils import PresetCfg
 
    @configclass
    class CartpolePhysicsCfg(PresetCfg):
-       isaacsim_physx: PhysxCfg = PhysxCfg()
        ovphysx: OvPhysxCfg = OvPhysxCfg()
-       physx: PhysxAutoCfg = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+       physx: OvPhysxCfg = ovphysx
        newton_mjwarp: NewtonCfg = NewtonCfg(
            solver_cfg=MJWarpSolverCfg(njmax=5, nconmax=3),
        )
@@ -4579,14 +4570,14 @@ For detailed instructions, refer to the tuning documentation included with Isaac
 
 **Recording to OVD in Isaac Lab**
 
-To record an OVD simulation trace file in Isaac Lab, you must set the appropriate Isaac Sim Kit
-arguments. It is important that the ``omniPvdOvdRecordingDirectory`` variable is set **before**
+To record an OVD simulation trace file in Isaac Lab, run a task whose default physics is Isaac Sim
+PhysX and set the appropriate Isaac Sim Kit arguments. It is important that the ``omniPvdOvdRecordingDirectory`` variable is set **before**
 ``omniPvdOutputEnabled`` is set to ``true``.
 
 .. code-block:: bash
 
     uv run --extra isaacsim isaaclab benchmark runtime --task <task_name> \
-        --visualizer kit physics=isaacsim_physx \
+        --visualizer kit \
         --kit_args="--/persistent/physics/omniPvdOvdRecordingDirectory=/tmp/myovds/ \
         --/physics/omniPvdOutputEnabled=true"
 
