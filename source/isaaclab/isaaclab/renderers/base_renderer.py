@@ -8,14 +8,16 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from enum import StrEnum
+from typing import TYPE_CHECKING, Any, TypeAlias, Union
 
 from .camera_render_spec import CameraRenderSpec
 from .output_contract import RenderBufferKind, RenderBufferSpec
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable
 
     import torch
     import warp as wp
@@ -24,6 +26,32 @@ if TYPE_CHECKING:
     from ..sim import SimulationContext
     from ..utils.warp import ProxyArray
     from .renderer_cfg import RendererCfg
+
+
+class WriteMode(StrEnum):
+    """OV Simulation Data API modes for an Update operation."""
+
+    UPSERT = "UPSERT"
+    INSERT = "INSERT"
+
+
+ValueColumn: TypeAlias = Union[Sequence[str], "wp.array", "ProxyArray"]
+"""A string key column or a typed array of renderer input values."""
+
+
+@dataclass(frozen=True)
+class Update:
+    """Update named inputs of one registered render product.
+
+    Put the path returned by ``create_render_data()`` in ``keys=(path,)``. Each column is
+    one array-valued product attribute covering all views in sensor order.
+    """
+
+    keys: ValueColumn
+    attributes: Sequence[str]
+    columns: Sequence[ValueColumn]
+    simulation_time_ns: int | None = None
+    write_mode: WriteMode = WriteMode.UPSERT
 
 
 @dataclass(frozen=True)
@@ -145,46 +173,14 @@ class BaseRenderer(ABC):
         """
         pass
 
-    @abstractmethod
-    def update_camera(
-        self,
-        render_data: str,
-        positions: ProxyArray,
-        orientations: ProxyArray,
-        intrinsics: ProxyArray,
-    ) -> None:
-        """Update camera poses and supply initial calibration for the next render.
-
-        Backends may use ``intrinsics`` to initialize projection state. Runtime calibration changes
-        are submitted separately through :meth:`update_camera_intrinsics`.
+    def write(self, write: Sequence[Update], *, simulation_time_ns: int | None = None) -> None:
+        """Apply updates to render products.
 
         Args:
-            render_data: The capture data path from :meth:`create_render_data`.
-            positions: Camera positions in world frame. Shape ``(N,)``, dtype ``wp.vec3f``.
-                Use ``.torch`` for a ``(N, 3)`` tensor view.
-            orientations: Camera orientations as quaternions ``(x, y, z, w)``. Shape ``(N,)``,
-                dtype ``wp.quatf``. Use ``.torch`` for a ``(N, 4)`` tensor view.
-            intrinsics: Camera intrinsic matrices. Shape ``(N,)``, dtype ``wp.mat33f``.
-                Use ``.torch`` for a ``(N, 3, 3)`` tensor view.
+            write: Updates to apply.
+            simulation_time_ns: Optional simulation timestamp in nanoseconds.
         """
-        pass
-
-    def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array) -> None:
-        """Apply a proposed runtime calibration without accessing the authored USD stage.
-
-        Called only for calibration changes, independently of pose updates. The camera commits its
-        public buffers after this succeeds. Backends validate restrictions before modifying runtime
-        state, and consume the arrays before returning or order their reads on the producing Warp
-        stream; the camera reuses their storage on the next call.
-
-        Args:
-            render_data: The capture data path.
-            intrinsics: Complete proposed calibration, shape (N,), dtype ``wp.mat33f``.
-            parameters: Complete physical projection parameters, shape (5, N), dtype ``wp.float32``.
-                Rows are focal length, horizontal/vertical aperture, and horizontal/vertical aperture
-                offsets, in the scene's camera length units. Unselected cameras retain their values.
-        """
-        raise NotImplementedError(f"{type(self).__name__} does not support runtime camera calibration.")
+        raise NotImplementedError(f"{type(self).__name__} does not support renderer writes.")
 
     @abstractmethod
     def render(self, render_data: str) -> None:

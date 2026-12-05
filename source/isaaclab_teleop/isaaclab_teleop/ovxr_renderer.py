@@ -45,12 +45,12 @@ from isaaclab_ov.stage import (
 
 from pxr import Gf, Sdf, Usd, UsdGeom
 
-from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
+from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec, Update
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.renderers.renderer_cfg import RendererCfg
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.utils import configclass
-from isaaclab.utils.renderers import find_camera_capture_path
+from isaaclab.utils.renderers import camera_update_columns, find_camera_capture_path
 
 from .ovxr_gpu_publication import _excludes_simulation_gpu, _GeometryPublicationBuffers, parse_active_cuda_gpus
 from .ovxr_scene import (
@@ -1188,22 +1188,21 @@ class OvxrRenderer(BaseRenderer):
     def reset(self, render_data: str, env_ids: Sequence[int] | None = None) -> None:
         """Do nothing: this renderer keeps no per-camera image state."""
 
-    def update_camera(
-        self, render_data: str, positions: ProxyArray, orientations: ProxyArray, intrinsics: ProxyArray
-    ) -> None:
-        """Keep a camera panel's latest pose sample; the next scene publication writes it.
-
-        Raises:
-            RuntimeError: If ``render_data`` is not a selected camera panel's.
-        """
-        path = find_camera_capture_path(self._camera_render_data, render_data)
-        if path is None or not self._panels.queue_update(
-            self._camera_render_data[path], positions, orientations, intrinsics
+    def write(self, write: Sequence[Update], *, simulation_time_ns: int | None = None) -> None:
+        """Queue the selected render product's camera pose for the next panel publication."""
+        (update,) = write
+        if "camera:projectionParameters" in update.attributes:
+            raise RuntimeError("OvxrRenderer produces no camera images; the OVXR session renders its Stage")
+        (key,) = update.keys
+        path = find_camera_capture_path(self._camera_render_data, key)
+        if path is None:
+            raise RuntimeError("OvxrRenderer has no such camera panel to update")
+        data = self._camera_render_data[path]
+        columns = camera_update_columns(update, len(data.camera_paths), self._device)
+        if not self._panels.queue_update(
+            data, columns["camera:position"], columns["camera:orientation"], columns.get("camera:intrinsics")
         ):
             raise RuntimeError("OvxrRenderer has no such camera panel to update")
-
-    def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array) -> None:
-        raise RuntimeError("OvxrRenderer produces no camera images; the OVXR session renders its Stage")
 
     def render(self, render_data: str) -> None:
         raise RuntimeError("OvxrRenderer produces no camera images; the OVXR session renders its Stage")

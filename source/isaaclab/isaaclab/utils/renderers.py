@@ -5,10 +5,18 @@
 
 """Renderer-related utility helpers."""
 
+from __future__ import annotations
+
 import os
 import warnings
 from collections.abc import Mapping
-from typing import TypeVar
+from typing import TYPE_CHECKING, TypeVar
+
+if TYPE_CHECKING:
+    import warp as wp
+
+    from ..renderers import Update
+    from .warp import ProxyArray
 
 ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING = "/rtx/scenePartitioning/showAllPartitionsByDefault"
 """RTX setting that exposes partitioned content to cameras without a partition token."""
@@ -65,3 +73,48 @@ def get_camera_capture_data(captures: Mapping[str, _CaptureData], handle: object
     if path is None:
         raise KeyError(handle)
     return captures[path]
+
+
+def camera_update_columns(update: Update, view_count: int, device: str | wp.Device) -> dict[str, ProxyArray]:
+    """Unpack one pose sample or runtime calibration in sensor view order.
+
+    Pose columns contain world positions and xyzw world orientations, with optional intrinsic
+    matrices for initial calibration. Runtime calibration pairs intrinsic matrices with a
+    projection parameter array. Its five rows are focal length, horizontal and vertical aperture,
+    and horizontal and vertical aperture offsets, all in the scene's camera length units.
+
+    The sensor reuses the calibration buffers after the write. Backends must consume them before
+    returning or order their reads on the producing Warp stream.
+    """
+    import warp as wp
+
+    from ..renderers import WriteMode
+    from .warp import ProxyArray
+
+    if update.write_mode is not WriteMode.UPSERT:
+        raise NotImplementedError("Camera writes only update existing render products.")
+    dtypes = {
+        "camera:position": wp.vec3f,
+        "camera:orientation": wp.quatf,
+        "camera:intrinsics": wp.mat33f,
+        "camera:projectionParameters": wp.float32,
+    }
+    columns: dict[str, ProxyArray] = {}
+    for name, value in zip(update.attributes, update.columns, strict=True):
+        if name not in dtypes or name in columns:
+            raise ValueError(f"Unexpected or repeated camera attribute {name!r}.")
+        shape = (5, view_count) if name == "camera:projectionParameters" else (view_count,)
+        if (
+            not isinstance(value, (ProxyArray, wp.array))
+            or value.dtype != dtypes[name]
+            or value.shape != shape
+            or value.device != device
+        ):
+            raise ValueError(f"{name} requires shape {shape} and dtype {dtypes[name].__name__} on {device}.")
+        columns[name] = value if isinstance(value, ProxyArray) else ProxyArray(value)
+    if "camera:projectionParameters" in columns:
+        if columns.keys() != {"camera:intrinsics", "camera:projectionParameters"}:
+            raise ValueError("Runtime calibration requires camera:intrinsics and camera:projectionParameters together.")
+    elif "camera:position" not in columns or "camera:orientation" not in columns:
+        raise ValueError("Expected camera:position and camera:orientation, with optional camera:intrinsics.")
+    return columns

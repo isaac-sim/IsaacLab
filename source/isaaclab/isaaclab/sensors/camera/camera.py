@@ -19,7 +19,7 @@ from pxr import Usd, UsdGeom, UsdPhysics
 
 from ... import sim as sim_utils
 from ...app.logging_utils import force_log_level
-from ...renderers import BaseRenderer, CameraRenderSpec
+from ...renderers import BaseRenderer, CameraRenderSpec, Update
 from ...sim.views import FrameView
 from ...utils import replace
 from ...utils.math import (
@@ -518,9 +518,12 @@ class Camera(SensorBase):
             device=self._device,
         )
         # Let the backend validate its constraints before committing the public calibration buffers.
-        self._renderer.update_camera_intrinsics(
-            self._render_data, self._intrinsic_pending, self._intrinsic_parameters_pending
+        update = Update(
+            keys=(self._render_data,),
+            attributes=("camera:intrinsics", "camera:projectionParameters"),
+            columns=(self._intrinsic_pending, self._intrinsic_parameters_pending),
         )
+        self._renderer.write((update,))
         wp.launch(
             _camera_commit_intrinsics_kernel, self._view.count,
             [self._intrinsic_rows, self._intrinsic_pending, self._intrinsic_parameters_pending,
@@ -1041,9 +1044,12 @@ class Camera(SensorBase):
         )
         # notify renderer of updated poses (guarded in case called before initialization completes)
         if self._render_data is not None:
-            self._renderer.update_camera(
-                self._render_data, self._data.pos_w, self._data.quat_w_world, self._data.intrinsic_matrices
+            update = Update(
+                keys=(self._render_data,),
+                attributes=("camera:position", "camera:orientation", "camera:intrinsics"),
+                columns=(self._data.pos_w, self._data.quat_w_world, self._data.intrinsic_matrices),
             )
+            self._renderer.write((update,))
 
     def _update_camera_state(
         self,

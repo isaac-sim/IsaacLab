@@ -23,12 +23,12 @@ import warp as wp
 from pxr import Sdf, Usd, UsdGeom, UsdLux
 
 from isaaclab.app.settings_manager import get_settings_manager
-from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
+from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec, Update
 from isaaclab.renderers._rtx_renderer_cfg import _resolve_rtx_render_mode
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.sim import SimulationContext
 from isaaclab.sim.utils import enable_extension
-from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
+from isaaclab.utils.renderers import camera_update_columns, find_camera_capture_path, get_camera_capture_data
 from isaaclab.utils.warp.kernels import reshape_tiled_image
 from isaaclab.utils.warp.warp_math import clamp_depth_to_inf_wp, replace_inf_depth_wp
 
@@ -443,20 +443,15 @@ class IsaacRtxRenderer(BaseRenderer):
         """Update shared Fabric geometry from SDP's visual point publication."""
         self._fabric.update_geometries(self._sim.get_scene_data_provider(), self._sim.render_generation)
 
-    def update_camera(
-        self,
-        render_data: str,
-        positions: ProxyArray,
-        orientations: ProxyArray,
-        intrinsics: ProxyArray,
-    ):
-        """No-op for camera poses, which the frame view already writes into Fabric.
-        See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.update_camera`."""
-        pass
-
-    def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array):
-        """Write camera projection columns directly into Fabric from device buffers."""
-        data = get_camera_capture_data(self._camera_render_data, render_data)
+    def write(self, write: Sequence[Update], *, simulation_time_ns: int | None = None) -> None:
+        """Accept the camera sample. Replicator reads its poses from Fabric."""
+        (update,) = write
+        (path,) = update.keys
+        data = get_camera_capture_data(self._camera_render_data, path)
+        columns = camera_update_columns(update, data.spec.view_count, data.spec.device)
+        if "camera:projectionParameters" not in columns:
+            return
+        parameters = columns["camera:projectionParameters"].warp
         selection = data.intrinsic_selection
         selection.PrepareForReuse()
         wp.launch(

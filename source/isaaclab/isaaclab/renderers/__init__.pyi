@@ -10,9 +10,12 @@ __all__ = [
     "RenderBufferSpec",
     "RendererCfg",
     "RenderContext",
+    "Update",
+    "ValueColumn",
+    "WriteMode",
 ]
 
-from .base_renderer import BaseRenderer
+from .base_renderer import BaseRenderer, Update, ValueColumn, WriteMode
 from .camera_render_spec import CameraRenderSpec
 from .output_contract import RenderBufferKind, RenderBufferSpec
 from .renderer_cfg import RendererCfg

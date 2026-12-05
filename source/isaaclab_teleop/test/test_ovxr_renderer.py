@@ -24,7 +24,7 @@ import torch
 import warp as wp
 
 from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
-from isaaclab.renderers import BaseRenderer, RenderBufferKind
+from isaaclab.renderers import BaseRenderer, RenderBufferKind, Update
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.renderers.renderer_cfg import RendererCfg
 from isaaclab.sensors.camera import CameraCfg
@@ -202,12 +202,13 @@ def test_base_renderer_contract_under_the_session_lease(leased_renderer, monkeyp
     with pytest.raises(RuntimeError, match="only the OVXR session's camera panels"):
         renderer.create_render_data(spec)
     with pytest.raises(RuntimeError, match="no such camera panel"):
-        renderer.update_camera(camera, None, None, None)
+        renderer.write((Update((camera,), ("camera:position", "camera:orientation"), (None, None)),))
+    calibration = Update((camera,), ("camera:intrinsics", "camera:projectionParameters"), (None, None))
     for name, operation in {
         "render": lambda: renderer.render(camera),
         "render_batch": lambda: renderer.render_batch((camera,)),
         "read_output": lambda: renderer.read_output(camera, None),
-        "update_camera_intrinsics": lambda: renderer.update_camera_intrinsics(camera, None, None),
+        "write": lambda: renderer.write((calibration,)),
     }.items():
         with pytest.raises(RuntimeError, match="produces no camera images"):
             operation()
@@ -795,12 +796,15 @@ def test_leased_material_updates_reach_the_reserved_scene(leased_renderer, monke
         token = lease.offer_owner_transfer()
         lease.claim_owner_transfer(token)
         assert lease.materialize_deferred_stage(renderer._sim.stage, 1)
-        renderer.update_camera(
-            data,
-            wp.zeros(1, dtype=wp.vec3f, device="cpu"),
-            wp.array([[0.0, 0.0, 0.0, 1.0]], dtype=wp.quatf, device="cpu"),
-            None,
+        update = Update(
+            (data,),
+            ("camera:position", "camera:orientation"),
+            (
+                wp.zeros(1, dtype=wp.vec3f, device="cpu"),
+                wp.array([[0.0, 0.0, 0.0, 1.0]], dtype=wp.quatf, device="cpu"),
+            ),
         )
+        renderer.write((update,))
     else:
         # The render owner claims the pair first, so the Stage is prepared without deferral.
         lease.claim_owner_transfer(lease.offer_owner_transfer())
@@ -1055,9 +1059,16 @@ def test_only_the_session_camera_panel_is_accepted_and_its_pose_waits_for_public
         stage = renderer.scene.stage
         stage.write_attribute.reset_mock()
         position = wp.array([[1.0, 2.0, 3.0]], dtype=wp.vec3f, device="cpu")
-        renderer.update_camera(data, position, wp.array([[0.0, 0.0, 0.0, 1.0]], dtype=wp.quatf, device="cpu"), None)
+        update = Update(
+            (data,),
+            ("camera:position", "camera:orientation"),
+            (position, wp.array([[0.0, 0.0, 0.0, 1.0]], dtype=wp.quatf, device="cpu")),
+        )
+        renderer.write((update,))
         with pytest.raises(RuntimeError, match="no such camera panel"):
-            renderer.update_camera("/Render/UnknownCamera", position, None, None)
+            renderer.write(
+                (Update(("/Render/UnknownCamera",), ("camera:position", "camera:orientation"), (position, None)),)
+            )
         stage.write_attribute.assert_not_called()
         assert publisher.publish("step", _Ledger(23)) == 23
         (pose,) = [c for c in stage.write_attribute.call_args_list if c.args[1] == "omni:xform"]

@@ -11,6 +11,7 @@ import dataclasses
 import logging
 import uuid
 import warnings
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -18,11 +19,11 @@ from typing import TYPE_CHECKING, Any
 import newton
 import warp as wp
 
-from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
+from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec, Update
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.scene_data import REQUIRES_STAGE_AND_MODEL, SceneDataFormat
 from isaaclab.sim import SimulationContext
-from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
+from isaaclab.utils.renderers import camera_update_columns, find_camera_capture_path, get_camera_capture_data
 from isaaclab.utils.version import has_kit
 from isaaclab.utils.warp.warp_math import replace_background_depth_wp
 
@@ -217,7 +218,9 @@ class RenderData:
         """Per-output ``idToLabels`` / ``idToSemantics`` info for the requested segmentation outputs."""
         return {name: seg_mapping.info for name, (_dest, seg_mapping) in self._seg_dests.items()}
 
-    def update(self, positions: ProxyArray, orientations: ProxyArray, intrinsics: ProxyArray):
+    def update(self, positions: ProxyArray, orientations: ProxyArray, intrinsics: ProxyArray | None) -> None:
+        if self.camera_rays is None and self._distortion is None and intrinsics is None:
+            raise ValueError("Initial camera intrinsics are required to build the Newton ray field.")
         # Allocated once, since captured renders read these buffers.
         if self.camera_transforms is None:
             self.camera_transforms = wp.empty(self.view_count, dtype=wp.transformf, device=self.device)
@@ -229,13 +232,13 @@ class RenderData:
             if self._distortion is not None:
                 self.camera_rays = self._build_distortion_rays()
             else:
-                self.camera_rays = wp.empty((self.height, self.width, 1, 2), dtype=wp.vec3f, device=self.device)
-                wp.launch(
-                    _update_camera_rays,
-                    (self.height, self.width),
-                    [intrinsics.warp, self.camera_rays],
-                    device=self.device,
-                )
+                self.update_pinhole_rays(intrinsics.warp)
+
+    def update_pinhole_rays(self, intrinsics: wp.array) -> None:
+        """Build the shared ray field in place so captured renders keep its address."""
+        if self.camera_rays is None:
+            self.camera_rays = wp.empty((self.height, self.width, 1, 2), dtype=wp.vec3f, device=self.device)
+        wp.launch(_update_camera_rays, (self.height, self.width), [intrinsics, self.camera_rays], device=self.device)
 
     def _build_distortion_rays(self) -> wp.array(dtype=wp.vec3f, ndim=4):
         """Return the ``(H, W, 1, 2)`` rays of an OpenCV camera; coefficients are zero without lens distortion."""
@@ -400,22 +403,18 @@ class NewtonWarpRenderer(BaseRenderer):
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.update_geometries`."""
         pass
 
-    def update_camera(
-        self,
-        render_data: str,
-        positions: ProxyArray,
-        orientations: ProxyArray,
-        intrinsics: ProxyArray,
-    ):
-        """Update camera poses and initialize the ray field on first use.
-        See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.update_camera`."""
-        get_camera_capture_data(self._camera_render_data, render_data).update(positions, orientations, intrinsics)
-
-    def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array):
-        """Regenerate the shared native ray field in place, preserving captured render pointers."""
-        data = get_camera_capture_data(self._camera_render_data, render_data)
+    def write(self, write: Sequence[Update], *, simulation_time_ns: int | None = None) -> None:
+        """Update the selected render product's transforms and initialize its ray field."""
+        (update,) = write
+        (path,) = update.keys
+        data = get_camera_capture_data(self._camera_render_data, path)
+        columns = camera_update_columns(update, data.view_count, data.device)
+        if "camera:position" in columns:
+            data.update(columns["camera:position"], columns["camera:orientation"], columns.get("camera:intrinsics"))
+            return
         if data._distortion is not None:
             return  # The camera retains its fixed OpenCV calibration.
+        intrinsics = columns["camera:intrinsics"].warp
         if intrinsics.shape[0] > 1:
             data._intrinsic_status.zero_()
             wp.launch(
@@ -429,12 +428,7 @@ class NewtonWarpRenderer(BaseRenderer):
                     "Newton Warp requires identical camera intrinsics across environments: its native ray field "
                     "is shared across worlds. Use a uniform calibration batch or a renderer with per-view intrinsics."
                 )
-        wp.launch(
-            _update_camera_rays,
-            (data.height, data.width),
-            [intrinsics, data.camera_rays],
-            device=intrinsics.device,
-        )
+        data.update_pinhole_rays(intrinsics)
 
     def render(self, render_data: str):
         """Render and write to output buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.render`."""
