@@ -346,7 +346,9 @@ class TestVersionInfoRecorder:
             ({"mujoco-core": "4.1.0", "mujoco": "3.17.0"}, "4.1.0"),
         ],
     )
-    def test_captures_mujoco_version_from_either_distribution(self, monkeypatch, versions_by_distribution, expected):
+    def test_captures_mujoco_version_from_either_distribution(
+        self, monkeypatch: pytest.MonkeyPatch, versions_by_distribution: dict[str, str], expected: str
+    ) -> None:
         """MuJoCo's version is recorded whether it is installed as mujoco-core (4.1+) or mujoco."""
         monkeypatch.setattr(
             VersionInfoRecorder,
