@@ -127,8 +127,8 @@ Example Task
 
 ``IsaacContrib-Velocity-Trail-AnymalD-MDP2`` is an :ref:`MDP2 <mdp2>` task in which ANYmal D
 tracks velocity commands along ``isaaclab_contrib.terrains.config.TRAIL_TERRAINS_CFG``, from the start towards the goal
-platform. Episodes end at the goal or after 35 s, long enough to reach it at 1 m/s. The policy sees a height scan
-from a Newton ray caster, and the terrain has no level curriculum. Like all MDP2 tasks, it runs on Newton:
+platform. Commands of 0.7 to 1.0 m/s reach the goal within the 45 s episodes, which end there. The policy sees a
+height scan from a Newton ray caster, and a terrain curriculum moves robots that reach the goal to harder trails. Like all MDP2 tasks, it runs on Newton:
 
 .. code-block:: bash
 
