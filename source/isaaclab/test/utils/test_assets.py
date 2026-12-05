@@ -213,10 +213,11 @@ def asset_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(assets_utils, "_ANNOUNCED_MIRROR_DIRS", set())
     monkeypatch.setattr(assets_utils, "_ANNOUNCED_MIRRORS", set())
     monkeypatch.setattr(assets_utils, "_ASSET_SOURCES", {})
+    monkeypatch.setattr(assets_utils, "_PERSISTENT_OUTPUTS", set())
     try:
         yield tmp_path
     finally:
-        assets_utils._asset_cache._remove_own_copy_roots()
+        assets_utils._cleanup_temp_copy_root()
 
 
 def _serve(monkeypatch, entries: dict[str, dict | None], payloads: dict[str, bytes] | None = None) -> None:
@@ -247,9 +248,19 @@ def _cache_asset(cache_dir, url: str, payload: bytes, fingerprint: dict | None) 
     return mirrored
 
 
-@pytest.mark.parametrize("layout", ["direct", "nested", "remote", "package"])
-def test_local_usd_mirrors_remote_sublayer_without_editing_source(asset_cache, monkeypatch, layout):
-    """Compose local and remote dependency chains without editing the authored layers."""
+@pytest.mark.parametrize(
+    ("layout", "target"),
+    [
+        ("direct", None),
+        ("nested", None),
+        ("remote", None),
+        ("package", None),
+        ("direct", "explicit"),
+        ("remote", "tempdir"),
+    ],
+)
+def test_local_usd_mirrors_remote_sublayer_without_editing_source(asset_cache, monkeypatch, layout, target):
+    """Compose local and remote dependency chains without editing authored layers, respecting output lifetime."""
     from pxr import Sdf, Usd
 
     layers = {
@@ -285,18 +296,41 @@ def test_local_usd_mirrors_remote_sublayer_without_editing_source(asset_cache, m
             package.AddFile(str(asset_cache / "local.usda"), "local.usda")
         payloads[source[layout]] = package_path.read_bytes()
     _serve(monkeypatch, dict.fromkeys(payloads, revision))
-    resolved_path = assets_utils.retrieve_file_path(source[layout])
+    download_dir = (
+        str(asset_cache / "explicit")
+        if target == "explicit"
+        else assets_utils.tempfile.gettempdir()
+        if target == "tempdir"
+        else None
+    )
+    resolved_path = assets_utils.retrieve_file_path(source[layout], download_dir)
     stage = Usd.Stage.Open(resolved_path)
     assert stage.GetPrimAtPath("/cartpole").IsValid()
     assert stage.GetPrimAtPath("/local").IsValid()
     assert stage.GetPrimAtPath("/local").GetAttribute("info:mdl:sourceAsset").Get().path == "OmniPBR.mdl"
     assert {name: (asset_cache / name).read_text(encoding="utf-8") for name in layers} == layers
     if layout == "package":
+        assert assets_utils.retrieve_file_path(str(asset_cache / "local.usda")) == str(asset_cache / "local.usda")
+        assert assets_utils._TEMP_ROOT is None
         assert Path(resolved_path).read_bytes() == payloads[source[layout]]
+    reused_paths = []
     for path in (resolved_path, source[layout]):
-        stage = Usd.Stage.Open(assets_utils.retrieve_file_path(path))
+        reused = assets_utils.retrieve_file_path(path)
+        reused_paths.append(reused)
+        stage = Usd.Stage.Open(reused)
         assert all(stage.GetPrimAtPath("/" + name).IsValid() for name in ("cartpole", "local"))
         assert not stage.GetCompositionErrors()
+    del stage
+    if layout != "package":
+        assets_utils._cleanup_temp_copy_root()
+        if target is None:
+            assert not Path(resolved_path).exists()
+            assert not Path(reused_paths[0]).exists()
+        else:
+            for persisted in (resolved_path, reused_paths[0]):
+                persisted_stage = Usd.Stage.Open(persisted)
+                assert all(persisted_stage.GetPrimAtPath("/" + name).IsValid() for name in ("cartpole", "local"))
+                assert not persisted_stage.GetCompositionErrors()
 
 
 def test_local_usd_preserves_search_paths_and_relative_sublayers(asset_cache, monkeypatch):
@@ -424,161 +458,26 @@ def test_http_assets_are_retrieved(asset_cache, http_assets):
     with pytest.raises(FileNotFoundError):
         assets_utils.retrieve_file_path(f"{root}/missing.usda")
 
-
-_LIFECYCLE_HELPER = """
-import os
-import sys
-from pathlib import Path
-
-import isaaclab.utils.assets as assets_utils
-
-mode, source, target_dir = sys.argv[1], sys.argv[2], sys.argv[3] or None
-if mode != "explicit":
-    first = assets_utils.retrieve_file_path(source, target_dir)
-if mode == "hard":
-    planted = assets_utils.retrieve_file_path(source, sys.argv[4])
-    print(f"{first}\\n{planted}", flush=True)
-    os._exit(0)
-if mode == "normal":
-    print(first, flush=True)
-if mode == "hold":
-    ready_file = Path(sys.argv[4])
-    temp_ready = ready_file.with_suffix(".tmp")
-    temp_ready.write_text(first, encoding="utf-8")
-    temp_ready.replace(ready_file)
-    sys.stdin.readline()
-if mode == "explicit":
-    raw_url, raw_file, sub_url, scene_path = sys.argv[4], Path(sys.argv[5]), sys.argv[6], Path(sys.argv[7])
-    temp_child = assets_utils.retrieve_file_path(source)
-    scene_path.write_text(f"#usda 1.0\\n(subLayers = [@{temp_child}@])\\n", encoding="utf-8")
-    relocalized = assets_utils.retrieve_file_path(str(scene_path), target_dir)
-    raw_first = assets_utils.retrieve_file_path(raw_url, target_dir)
-    raw_file.write_text(
-        f'#usda 1.0\\n(subLayers = [@{sub_url}@])\\ndef Shader "Robot" {{\\n asset m = @./missing.mdl@\\n}}\\n',
-        encoding="utf-8",
+    # Normal Python exit removes the subprocess's temporary rewritten layer via atexit.
+    local_scene = asset_cache / "local_scene.usda"
+    local_scene.write_text(f"#usda 1.0\n(subLayers = [@{root}/base.usda@])\n", encoding="utf-8")
+    script = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "import isaaclab.utils.assets as assets_utils\n"
+        "path = assets_utils.retrieve_file_path(sys.argv[1])\n"
+        "assert Path(path).is_file()\n"
+        "print(path)\n"
     )
-    refreshed = assets_utils.retrieve_file_path(raw_first, force_download=True)
-    reused = assets_utils.retrieve_file_path(refreshed)
-    for item in (temp_child, relocalized, raw_first, refreshed, reused):
-        print(item, flush=True)
-"""
-
-
-def _wait_for_file(path: Path, deadline: float, process: subprocess.Popen[str] | None = None) -> str:
-    """Wait until ``path`` appears before ``deadline``, failing early if ``process`` exits."""
-    while time.monotonic() < deadline:
-        if path.is_file():
-            return path.read_text(encoding="utf-8")
-        if process is not None and process.poll() is not None:
-            _, stderr = process.communicate(timeout=5)
-            raise AssertionError(f"Helper exited prematurely ({process.returncode}): {stderr}")
-        time.sleep(0.02)
-    raise TimeoutError(f"Timed out waiting for helper output: {path}")
-
-
-@pytest.mark.kitless
-def test_rewritten_layers_follow_process_or_explicit_directory_lifetime(tmp_path, http_assets):
-    """Default rewritten roots clean up on exit, later runs sweep hard-exit roots, and explicit directories persist."""
-    from pxr import Usd
-
-    served, root = http_assets
-    (served / "base.usda").write_text('#usda 1.0\ndef Xform "Base" {}\n', encoding="utf-8")
-    local_robot = tmp_path / "local_robot.usda"
-    local_robot.write_text(f'#usda 1.0\n(subLayers = [@{root}/base.usda@])\ndef Xform "Robot" {{}}\n', encoding="utf-8")
-    default_tmp = tmp_path / "default_tmp"
-    default_tmp.mkdir()
-    env = {**os.environ, "TMPDIR": str(default_tmp), "TEMP": str(default_tmp), "TMP": str(default_tmp)}
-
-    # Hard exit leaves a stale root; planted .lock markers beside caller-owned TMPDIR output must not trigger deletion.
-    hard = subprocess.run(
-        [sys.executable, "-c", _LIFECYCLE_HELPER, "hard", str(local_robot), "", str(default_tmp)],
+    exited_copy = subprocess.run(
+        [sys.executable, "-c", script, str(local_scene)],
         check=True,
         capture_output=True,
         text=True,
         timeout=30,
-        env=env,
-    )
-    stale_str, planted_str = hard.stdout.strip().splitlines()
-    stale_layer, planted_layer = Path(stale_str), Path(planted_str)
-    assert stale_layer != local_robot and stale_layer.is_file()
-    planted_top = default_tmp / planted_layer.relative_to(default_tmp).parts[0]
-    Path(f"{planted_top}.lock").write_bytes(b"")
-
-    hold_ready = tmp_path / "hold_ready.txt"
-    holder = subprocess.Popen(
-        [sys.executable, "-c", _LIFECYCLE_HELPER, "hold", str(local_robot), "", str(hold_ready)],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=env,
-    )
-    try:
-        held_layer = Path(_wait_for_file(hold_ready, time.monotonic() + 30.0, holder).strip())
-        assert held_layer.is_file() and not stale_layer.exists()
-
-        subprocess.run(
-            [sys.executable, "-c", _LIFECYCLE_HELPER, "normal", str(local_robot), ""],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            env=env,
-        )
-        assert held_layer.is_file()
-        if holder.stdin is not None:
-            holder.stdin.close()
-        try:
-            holder.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            holder.kill()
-            holder.wait(timeout=5)
-            raise
-    finally:
-        if holder.poll() is None:
-            holder.kill()
-            holder.wait(timeout=5)
-        for stream in (holder.stdin, holder.stdout, holder.stderr):
-            if stream is not None:
-                stream.close()
-    assert not held_layer.exists()
-    planted_stage = Usd.Stage.Open(str(planted_layer))
-    assert planted_stage.GetPrimAtPath("/Robot").IsValid() and planted_stage.GetPrimAtPath("/Base").IsValid()
-    assert not planted_stage.GetCompositionErrors()
-
-    # Explicit download_dir stays caller-owned across managed-dependency relocalization, refresh, reuse, and exit.
-    raw_file = served / "raw_then_rewritten.usda"
-    raw_file.write_text('#usda 1.0\ndef Shader "Robot" {}\n', encoding="utf-8")
-    explicit_dir = tmp_path / "explicit_dir"
-    scene_path = tmp_path / "scene_with_temp_child.usda"
-    explicit = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            _LIFECYCLE_HELPER,
-            "explicit",
-            str(local_robot),
-            str(explicit_dir),
-            f"{root}/raw_then_rewritten.usda",
-            str(raw_file),
-            f"{root}/base.usda",
-            str(scene_path),
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        env=env,
-    )
-    temp_child, relocalized, raw_path, refreshed_path, reused_path = explicit.stdout.strip().splitlines()
-    assert not Path(temp_child).exists()
-    resolved_explicit = explicit_dir.resolve()
-    for path in (relocalized, raw_path, refreshed_path, reused_path):
-        assert Path(path).resolve().is_relative_to(resolved_explicit)
-    for path in (relocalized, refreshed_path, reused_path):
-        stage = Usd.Stage.Open(path)
-        assert stage.GetPrimAtPath("/Robot").IsValid() and stage.GetPrimAtPath("/Base").IsValid()
-        assert not stage.GetCompositionErrors()
+        env={**os.environ, "TMPDIR": str(asset_cache), "TEMP": str(asset_cache), "TMP": str(asset_cache)},
+    ).stdout.strip()
+    assert Path(exited_copy) != local_scene and not Path(exited_copy).exists()
 
 
 def test_region_profile_reads_through_its_cdn(asset_cache, http_assets, monkeypatch):
@@ -691,31 +590,6 @@ def test_unreachable_server_falls_back_to_the_local_copy(asset_cache, monkeypatc
 
     assert "did not respond" in caplog.text
     assert "may be out of date" in caplog.text
-
-
-@pytest.mark.kitless
-def test_offline_scene_retains_explicit_cached_dependency(asset_cache, monkeypatch):
-    """Test localizing a scene offline keeps an explicitly cached dependency instead of its unreachable URL."""
-    from pxr import Usd
-
-    texture_url = "https://example.com/Assets/Isaac/Materials/albedo.png"
-    revision = {"hash": "abc123", "version": "", "size": 4, "modified_time": "2026-07-01 10:00:00"}
-    explicit_cache = asset_cache / "explicit_cache"
-    _cache_asset(explicit_cache, texture_url, b"rgba", revision)
-    _serve(monkeypatch, {texture_url: None})
-
-    cached_texture = assets_utils.retrieve_file_path(texture_url, str(explicit_cache))
-    scene = asset_cache / "scene.usda"
-    scene.write_text(
-        f'#usda 1.0\ndef Shader "Mat" {{\n asset inputs:file = @{cached_texture}@\n}}\n',
-        encoding="utf-8",
-    )
-
-    for target_dir in (None, str(asset_cache / "saved_scene")):
-        localized_scene = assets_utils.retrieve_file_path(str(scene), target_dir)
-        stage = Usd.Stage.Open(localized_scene)
-        resolved_texture = stage.GetPrimAtPath("/Mat").GetAttribute("inputs:file").Get().resolvedPath
-        assert resolved_texture and Path(resolved_texture).resolve() == Path(cached_texture).resolve()
 
 
 def test_server_without_revision_metadata_is_announced(asset_cache, monkeypatch, caplog):

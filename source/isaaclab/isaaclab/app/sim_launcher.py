@@ -41,6 +41,7 @@ from ..utils.backend_utils import warn_kit_selector
 from ..utils.device import set_cuda_device
 from ..utils.math import create_rotation_matrix_from_view, quat_from_matrix
 from ..utils.string import string_to_callable
+from ..utils.version import has_kit
 from ..visualizers import ImageViewCfg, VisualizerBackendCfg, VisualizerCfg
 from ..visualizers.visualizer_cfg import (
     VISUALIZER_ALIAS_OPTIONS,
@@ -524,6 +525,7 @@ def launch_simulation(
         for node in configs
         if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)) and node.launcher_type
     ]
+    kit_was_running = has_kit()
     launchers = [string_to_callable(launcher_type)(launcher_args) for launcher_type in dict.fromkeys(launcher_types)]
     # after the launchers, so a started Kit already backs the settings
     device = launcher_args.get("device")
@@ -561,5 +563,9 @@ def launch_simulation(
         context = SimulationContext.instance()
         if context is not None and context is not previous_context:
             SimulationContext.clear_instance()
+        if kit_sources and not kit_was_running:
+            from ..utils.assets import _cleanup_temp_copy_root  # noqa: PLC0415
+
+            _cleanup_temp_copy_root()
         for launcher in reversed(launchers):
             launcher.close(exit_code)

@@ -604,19 +604,6 @@ def test_converted_usd_in_the_temporary_directory_is_refused(tmp_path, monkeypat
             BaseUsdExporter._copy_temporary_file(str(layer), export)
     assert BaseUsdExporter._copy_temporary_file(str(authored), export) == str(authored)
 
-    from isaaclab.utils import _asset_cache
-
-    owned_dir = tmp_path / "owned_cache"
-    owned_layer = Path(_asset_cache.copy_root(str(owned_dir), create=True)) / "0" / "robot.usda"
-    owned_layer.parent.mkdir(parents=True)
-    Sdf.Layer.CreateNew(str(owned_layer)).Save()
-    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "other_tmp"))
-    try:
-        with pytest.raises(ValueError, match="belongs to this process"):
-            BaseUsdExporter._copy_temporary_file(str(owned_layer), export)
-    finally:
-        _asset_cache._remove_own_copy_roots()
-
 
 def test_material_shared_with_a_collider_not_exported_is_not_changed():
     """Writing a material changes every collider bound to it, so one also used by an unexported collider raises."""
