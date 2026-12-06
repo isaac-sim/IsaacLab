@@ -63,7 +63,7 @@ def decorate(
         lateral = np.array([heading[1], -heading[0], 0.0]) / np.linalg.norm(heading)
         for layer in range(cfg.layers):
             for side in (-1.0, 1.0):
-                template, vertices = _sample_pose(sample, library, palette)
+                category, template, vertices = _sample_pose(sample, library, palette)
                 footprint = vertices[vertices[:, 2] <= vertices[:, 2].min() + cfg.overhang_clearance, :2]
                 center = 0.5 * (footprint.min(0) + footprint.max(0))
                 radius = np.linalg.norm(footprint - center, axis=1).max()
@@ -78,7 +78,7 @@ def decorate(
                     or trail.query(footprint + location[:2])[0].min() < clearance
                 ):
                     continue
-                placed.append((_finish(cfg, rng, template, vertices), location))
+                placed.append((_finish(cfg, rng, category, template, vertices), location))
                 locations = np.vstack([locations, location[:2]])
                 last_knot = knot
     return _rest_on(placed, terrain)
@@ -95,8 +95,8 @@ def _library(path: str) -> dict[str, list[trimesh.Trimesh]]:
 
 def _sample_pose(
     sample: Sampler, library: dict[str, list[trimesh.Trimesh]], palette: dict[str, float]
-) -> tuple[trimesh.Trimesh, np.ndarray]:
-    """Draw a decoration and its scaled and rotated vertices [m]: rocks tumble, other decorations only turn."""
+) -> tuple[str, trimesh.Trimesh, np.ndarray]:
+    """Draw a decoration, its category, and its scaled and rotated vertices [m]: rocks tumble, others only turn."""
     rng = sample.rng
     category = sample.choice(palette)
     template = library[category][rng.integers(len(library[category]))]
@@ -105,15 +105,20 @@ def _sample_pose(
     else:
         rotation = trimesh.transformations.rotation_matrix(rng.uniform(0.0, 2.0 * np.pi), [0.0, 0.0, 1.0])
     scale = rng.uniform(0.4, 1.0) * rng.uniform(0.9, 1.1, 3)
-    return template, template.vertices @ rotation[:3, :3].T * scale
+    return category, template, template.vertices @ rotation[:3, :3].T * scale
 
 
-def _finish(cfg: TrailDecorationsCfg, rng: np.random.Generator, template: trimesh.Trimesh, vertices: np.ndarray):
+def _finish(
+    cfg: TrailDecorationsCfg, rng: np.random.Generator, category: str, template: trimesh.Trimesh, vertices: np.ndarray
+):
     """Build a placed decoration with jittered colors, trimmed above :attr:`~TrailDecorationsCfg.max_height`."""
     hsv = rgb_to_hsv(template.visual.vertex_colors[:, :3] / 255.0)
     hsv[:, 0] = (hsv[:, 0] + rng.uniform(-0.05, 0.05)) % 1.0
     hsv[:, 1] = np.clip(hsv[:, 1] * rng.uniform(0.9, 1.1), 0.0, 1.0)
     hsv[:, 2] *= rng.uniform(0.4, 1.0)
+    if category == "rocks":
+        # The asset's pale gray stands out against the ground; tint the rocks a warmer, darker stone.
+        hsv[:, 0], hsv[:, 1], hsv[:, 2] = rng.uniform(0.06, 0.1), np.maximum(hsv[:, 1], 0.15), 0.6 * hsv[:, 2]
     faces = template.faces
     if cfg.max_height is not None:
         faces = faces[(vertices[faces, 2] <= cfg.max_height).any(axis=1)]

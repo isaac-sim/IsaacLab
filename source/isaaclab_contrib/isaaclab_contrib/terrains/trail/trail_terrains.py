@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -20,10 +21,15 @@ from .decorations import decorate
 from .trail_terrains_cfg import Curriculum
 
 if TYPE_CHECKING:
-    from .trail_terrains_cfg import TrailColorCfg, TrailTerrainCfg, TrailWallsCfg, Value
+    from pxr import Usd
+
+    from .trail_terrains_cfg import TrailColorCfg, TrailMaterialCfg, TrailTerrainCfg, TrailWallsCfg, Value
 
 _EPS = 0.01
 """Smallest resolved distance [m]."""
+
+_COLOR_WAVELENGTH = 4.0
+"""Typical wavelength of the color variation across a terrain [m]."""
 
 
 class Sampler:
@@ -77,6 +83,7 @@ def trail_terrain(difficulty: float, cfg: TrailTerrainCfg) -> tuple[list[trimesh
     """
     seed = cfg.seed if cfg.seed is not None else np.random.randint(2**31)
     sample = Sampler(np.random.default_rng([seed, int(np.float64(difficulty).view(np.uint64))]), difficulty)
+    field = _color_field(sample)
     width = sample(cfg.width)
     wall_width = _upper(cfg.walls.width)
     length = cfg.size[0] - 2.0 * (cfg.platform_length + cfg.border_width)
@@ -87,7 +94,7 @@ def trail_terrain(difficulty: float, cfg: TrailTerrainCfg) -> tuple[list[trimesh
         )
     half_width = 0.5 * cfg.size[1] - cfg.border_width
 
-    path, features = _layout(cfg, sample, length, width, wall_width)
+    path, features = _layout(cfg, sample, field, length, width, wall_width)
     platform = [cfg.platform_length, 0.0, 0.0, 0.0]
     path = _resample(np.vstack([path[0] - platform, path, path[-1] + platform]), cfg.path_resolution)
     x, bump, path = path[:, 0], path[:, 3], path[:, :3]
@@ -101,7 +108,7 @@ def trail_terrain(difficulty: float, cfg: TrailTerrainCfg) -> tuple[list[trimesh
         roll += term.function(term, on_trail, sample)
     roll *= 1.0 - on_platform
 
-    profile, floor, borders, surface = _cross_section(width, -cfg.ground_height, cfg.walls, sample)
+    profile, grass, borders, surface = _cross_section(width, -cfg.ground_height, cfg.walls, cfg.colors.verge, sample)
     profiles = np.repeat(profile[None], len(path), axis=0)
     profiles[:, :surface, 1] -= bump[:, None]
     widening = 0.5 * max(cfg.platform_width - width, 0.0) * on_platform[:, None]
@@ -112,12 +119,14 @@ def trail_terrain(difficulty: float, cfg: TrailTerrainCfg) -> tuple[list[trimesh
     trail.vertices[(slices + borders[:2]).ravel(), 1] -= cfg.size[1]
     trail.vertices[(slices + borders[2:]).ravel(), 1] += cfg.size[1]
 
+    # Fade each slice's region into the floor across the walls and the verge beyond them.
     start, goal = (x > length, x < 0.0) if cfg.downhill else (x < 0.0, x > length)
-    labels = np.where(floor, 1, np.select([start, goal], [2, 3], 0)[:, None]).ravel()
-    colors = np.empty((len(labels), 3), dtype=np.uint8)
-    for label, color in enumerate((cfg.colors.trail, cfg.colors.floor, cfg.colors.start, cfg.colors.goal)):
-        colors[labels == label] = _paint(color, np.count_nonzero(labels == label), sample)
-    trail.visual.vertex_colors = colors
+    values = field(trail.vertices)
+    regions = [_paint(color, values, sample) for color in (cfg.colors.trail, cfg.colors.start, cfg.colors.goal)]
+    region = np.choose(np.select([start, goal], [1, 2], 0).repeat(len(profile))[:, None], regions)
+    floor = _paint(cfg.colors.floor, values, sample)
+    grass = np.tile(grass if cfg.colors.verge > 0.0 else grass >= 0.5, len(path))[:, None]
+    trail.visual.vertex_colors = (region + grass * (floor - region.astype(float))).astype(np.uint8)
 
     for mesh, anchor in features:
         pivot = [anchor, np.interp(anchor, x, path[:, 1]), np.interp(anchor, x, path[:, 2])]
@@ -139,8 +148,10 @@ def trail_terrain(difficulty: float, cfg: TrailTerrainCfg) -> tuple[list[trimesh
         vertices = terrain.vertices[ring + np.arange(len(profile))]
         faces = _triangulate(vertices[:, 1:])
         caps.append(trimesh.Trimesh(vertices, faces[:, ::-1] if flip else faces, process=False))
-        caps[-1].visual.vertex_colors = _paint(cfg.colors.floor, len(vertices), sample)
-    terrain = trimesh.util.concatenate([terrain, *caps, _ground(cfg, length, sample)])
+        caps[-1].visual.vertex_colors = _paint(cfg.colors.floor, field(vertices), sample)
+    ground = _ground(cfg, length)
+    ground.visual.vertex_colors = _paint(cfg.colors.floor, field(ground.vertices), sample)
+    terrain = trimesh.util.concatenate([terrain, *caps, ground])
 
     if cfg.decorations is not None and sample.rng.random() < cfg.decorations.probability:
         trail_path = path[(x >= 0.0) & (x <= length)]
@@ -148,7 +159,7 @@ def trail_terrain(difficulty: float, cfg: TrailTerrainCfg) -> tuple[list[trimesh
         decorations = decorate(cfg.decorations, sample, terrain, trail_path, wall_width + 0.5 * width, bounds)
         if cfg.decorations.color is not None:
             for decoration in decorations:
-                decoration.visual.vertex_colors = _paint(cfg.decorations.color, len(decoration.vertices), sample)
+                decoration.visual.vertex_colors = _paint(cfg.decorations.color, field(decoration.vertices), sample)
         terrain = trimesh.util.concatenate([terrain, *decorations])
 
     origin = spawns[0]
@@ -197,7 +208,7 @@ def sweep(profile: np.ndarray, path: np.ndarray, angles: np.ndarray | None = Non
 
 
 def _layout(
-    cfg: TrailTerrainCfg, sample: Sampler, length: float, width: float, wall_width: float
+    cfg: TrailTerrainCfg, sample: Sampler, field: Callable, length: float, width: float, wall_width: float
 ) -> tuple[np.ndarray, list[tuple[trimesh.Trimesh, float]]]:
     """Lay features along the trail, drawing each by its proportion.
 
@@ -225,7 +236,7 @@ def _layout(
             local = np.array([[extent[0], 0.0, 0.0], [extent[1], 0.0, 0.0]])
         if segment.mesh is not None:
             segment.mesh.apply_translation(offset)
-            segment.mesh.visual.vertex_colors = _paint(feature.color, len(segment.mesh.vertices), sample)
+            segment.mesh.visual.vertex_colors = _paint(feature.color, field(segment.mesh.vertices), sample)
             meshes.append((segment.mesh, x + 0.5 * feature_length))
         bump = segment.bump if segment.bump is not None else np.zeros(len(local))
         points = np.column_stack([local + offset, bump])
@@ -236,14 +247,12 @@ def _layout(
     return np.vstack([*knots, [length, y, z, 0.0]]), meshes
 
 
-def _ground(cfg: TrailTerrainCfg, length: float, sample: Sampler) -> trimesh.Trimesh:
+def _ground(cfg: TrailTerrainCfg, length: float) -> trimesh.Trimesh:
     """The ground under the whole terrain, borders included, level with that of neighboring terrains."""
     (x0, x1), y = np.array([-1.0, 1.0]) * (cfg.platform_length + cfg.border_width) + [0.0, length], 0.5 * cfg.size[1]
     z = cfg.ground_height
     corners = [[x0, -y, z], [x1, -y, z], [x1, y, z], [x0, y, z]]
-    floor = trimesh.Trimesh(corners, [[0, 1, 2], [0, 2, 3]], process=False)
-    floor.visual.vertex_colors = _paint(cfg.colors.floor, 4, sample)
-    return floor
+    return trimesh.Trimesh(corners, [[0, 1, 2], [0, 2, 3]], process=False)
 
 
 def _resample(path: np.ndarray, resolution: float) -> np.ndarray:
@@ -256,13 +265,14 @@ def _resample(path: np.ndarray, resolution: float) -> np.ndarray:
 
 
 def _cross_section(
-    width: float, depth: float, walls: TrailWallsCfg, sample: Sampler
+    width: float, depth: float, walls: TrailWallsCfg, verge: float, sample: Sampler
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, int]:
     """Build the trail cross-section, with heights negative.
 
     Returns:
-        The polygon [m], shape (P, 2), the mask of its floor vertices, the indices of its left and right border
-        vertices, and the number of vertices on the trail surface, which come first.
+        The polygon [m], shape (P, 2), the floor weight of its vertices, the indices of its left and right border
+        vertices, and the number of vertices on the trail surface, which come first. The floor weight is 0 on the
+        trail, rises to 0.5 up smooth upward walls, is 0.5 on other walls, and is 1 from ``verge`` beyond the walls.
     """
     direction = sample.choice(walls.directions)
     if direction == "up_down":
@@ -274,17 +284,29 @@ def _cross_section(
     right_y, right_z = right_y[1:], signs[1] * right_z[1:]
 
     surface = np.linspace(0.0, width, walls.floor_resolution)
-    left_border, right_border = width + left_y[-1] + _EPS, -right_y[-1] - _EPS
+    left_verge, right_verge = width + left_y[-1] + verge + _EPS, -right_y[-1] - verge - _EPS
+    left_border, right_border = left_verge + _EPS, right_verge - _EPS
     y = np.concatenate(
-        [surface, width + left_y, [left_border, left_border, right_border, right_border], -right_y[::-1]]
+        [
+            surface,
+            width + left_y,
+            [left_verge, left_border, left_border, right_border, right_border, right_verge],
+            -right_y[::-1],
+        ]
     )
-    z = np.concatenate([0.0 * surface, -left_z, [-left_z[-1], depth, depth, -right_z[-1]], -right_z[::-1]])
+    z = np.concatenate(
+        [
+            0.0 * surface,
+            -left_z,
+            [-left_z[-1], -left_z[-1], depth, depth, -right_z[-1], -right_z[-1]],
+            -right_z[::-1],
+        ]
+    )
 
-    border = len(surface) + len(left_y)
-    floor = np.zeros(len(y), dtype=bool)
-    floor[border - 1 if signs[0] > 0.0 and left_smooth else border - len(left_y) : border + 2] = True
-    floor[border + 2 : border + 5 if signs[1] > 0.0 and right_smooth else border + 4 + len(right_y)] = True
-    return np.column_stack([y - 0.5 * width, z]), floor, border + np.arange(4), len(surface)
+    left = 0.5 * left_y / left_y[-1] if signs[0] > 0.0 and left_smooth else np.full(len(left_y), 0.5)
+    right = 0.5 * right_y / right_y[-1] if signs[1] > 0.0 and right_smooth else np.full(len(right_y), 0.5)
+    grass = np.concatenate([0.0 * surface, left, np.ones(6), right[::-1]])
+    return np.column_stack([y - 0.5 * width, z]), grass, len(surface) + len(left_y) + 1 + np.arange(4), len(surface)
 
 
 def _wall(walls: TrailWallsCfg, sample: Sampler) -> tuple[np.ndarray, np.ndarray, bool]:
@@ -308,11 +330,37 @@ def _wall(walls: TrailWallsCfg, sample: Sampler) -> tuple[np.ndarray, np.ndarray
     return wall_width * s, wall_height * rise[shape], True
 
 
-def _paint(color: TrailColorCfg, count: int, sample: Sampler) -> np.ndarray:
-    """Draw RGB vertex colors of a region, shape (count, 3)."""
-    size = 1 if color.uniform else count
-    hsv = np.column_stack([sample(channel, size) for channel in color.hsv])
-    return np.broadcast_to((hsv_to_rgb(hsv) * 255.0).astype(np.uint8), (count, 3))
+def spawn_trail_material(prim_path: str, cfg: TrailMaterialCfg, **kwargs) -> Usd.Prim:
+    """Create a preview surface whose diffuse color reads the mesh's ``displayColor``, its vertex colors."""
+    from pxr import Sdf, UsdShade
+
+    from isaaclab.sim import spawn_preview_surface
+
+    prim = spawn_preview_surface(prim_path, cfg)
+    reader = UsdShade.Shader.Define(prim.GetStage(), f"{prim_path}/DisplayColor")
+    reader.CreateIdAttr("UsdPrimvarReader_float3")
+    reader.CreateInput("varname", Sdf.ValueTypeNames.String).Set("displayColor")
+    shader = UsdShade.Shader(prim.GetStage().GetPrimAtPath(f"{prim_path}/Shader"))
+    color = shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f)
+    color.ConnectToSource(reader.CreateOutput("result", Sdf.ValueTypeNames.Float3))
+    return prim
+
+
+def _color_field(sample: Sampler) -> Callable[[np.ndarray], np.ndarray]:
+    """Draw a smooth random field over a terrain, from points [m], shape (N, 3), to values in [0, 1], shape (N, 3)."""
+    waves = sample.rng.normal(size=(3, 4, 2)) * 2.0 * np.pi / _COLOR_WAVELENGTH
+    phases = sample.rng.uniform(0.0, 2.0 * np.pi, (3, 4))
+    return lambda points: np.clip(
+        0.5 + 0.25 * np.sin(np.einsum("np,cwp->ncw", points[:, :2], waves) + phases).sum(axis=2), 0.0, 1.0
+    )
+
+
+def _paint(color: TrailColorCfg, values: np.ndarray, sample: Sampler) -> np.ndarray:
+    """RGB vertex colors of a region, shape (N, 3), placing field values, shape (N, 3), across its HSV ranges."""
+    if color.uniform:
+        values = np.broadcast_to(sample.rng.random(3), values.shape)
+    low, high = np.array([np.broadcast_to(channel, 2) for channel in color.hsv], dtype=float).T
+    return (hsv_to_rgb(low + (high - low) * values) * 255.0).astype(np.uint8)
 
 
 def _lerp(easy: float | tuple, hard: float | tuple, t: float) -> float | tuple:
