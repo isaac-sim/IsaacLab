@@ -26,7 +26,7 @@ import pytest
 )
 @pytest.mark.parametrize("physics", [None, "ovphysx", "newton_mjwarp"])
 def test_registered_construction_prepares_only_standalone_backends(monkeypatch, task_name, physics):
-    """Registered humanoid construction prepares a standalone backend and leaves Kit physics unprepared."""
+    """Registered humanoid construction prepares the selected standalone backend."""
     import gymnasium as gym
 
     from isaaclab.envs import ManagerBasedRLEnv
@@ -43,9 +43,7 @@ def test_registered_construction_prepares_only_standalone_backends(monkeypatch, 
 
     def inspect_before_simulation(self, cfg, *args, **kwargs):
         self._is_closed = True
-        selected_physics = "ovphysx" if physics is None else physics
-        expected = selected_physics if selected_physics in ("ovphysx", "newton_mjwarp") else None
-        assert cfg._prepared_physics_backend == expected
+        assert cfg._prepared_physics_backend == ("ovphysx" if physics is None else physics)
         raise ConstructionReached
 
     monkeypatch.setattr(ManagerBasedRLEnv, "__init__", inspect_before_simulation)

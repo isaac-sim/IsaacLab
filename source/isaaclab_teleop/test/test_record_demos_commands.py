@@ -13,7 +13,7 @@ import pytest
 pytestmark = pytest.mark.unit
 
 
-@pytest.mark.parametrize("backend_flags", [["--physics", "physx", "--xr"], ["--physics", "newton_mjwarp"]])
+@pytest.mark.parametrize("backend_flags", [["--physics", "physx"], ["--physics", "newton_mjwarp"]])
 def test_recording_defers_command_resampling(monkeypatch, tmp_path, backend_flags):
     """Recording defers command resampling beyond a realistic demonstration."""
     from isaaclab_teleop.entrypoints import record_demos

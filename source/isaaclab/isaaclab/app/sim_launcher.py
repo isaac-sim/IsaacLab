@@ -116,7 +116,7 @@ def fuse_kit_args(argv: list[str]) -> list[str]:
 
 
 def _walk_runtime_configs(cfg: Any, replacements: dict[int, Any] | None = None) -> tuple[Any, ...]:
-    """Collect runtime configs once per object, preserving aliases when replacing automatic backends."""
+    """Collect runtime configs once per object, preserving aliases when applying launcher selections."""
     replacements = {} if replacements is None else replacements
     visited = {}
     configs = []
@@ -211,7 +211,7 @@ def validate_launch(  # noqa: C901
 ) -> tuple[tuple[Any, ...], tuple[str, ...]]:
     """Prepare configured consumers and reject incompatible runtimes without starting them.
 
-    Applies launcher selections and resolves automatic physics/renderer configurations in place.
+    Applies launcher selections to the configurations in place.
     Task-run enumeration and :func:`launch_simulation` use this same preparation step.
 
     Args:
@@ -365,7 +365,7 @@ def validate_launch(  # noqa: C901
     configs = _walk_runtime_configs(cfg)
     replacements = {id(node): physics for node in configs if isinstance(node, PhysicsCfg) and physics is not None}
     configs = tuple(replacements.get(id(node), node) for node in configs)
-    # Decide the process runtime before resolving automatic physics and renderer backends.
+    # Decide whether the process needs Isaac Sim / Kit.
     kit_sources = []
     launcher_args["kit_visualizer"] = False
     launcher_args.setdefault("enable_cameras", False)
