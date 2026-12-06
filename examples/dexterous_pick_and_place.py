@@ -356,12 +356,7 @@ def run_demo(
                 sim.step(render=(sub == DECIMATION - 1))
                 scene.update(SIM_DT)
 
-            if (
-                video_writer is not None
-                and args_cli.output_dir is not None
-                and step_count < episode_steps
-                and ep_t % CAPTURE_STRIDE == 0
-            ):
+            if video_writer is not None and args_cli.output_dir is not None and step_count % CAPTURE_STRIDE == 0:
                 rgb = scene["camera"].data.output[cam_aov]
                 arr = rgb.torch if hasattr(rgb, "torch") else rgb
                 frame = arr[0, ..., :3].detach().cpu().numpy()
@@ -370,9 +365,9 @@ def run_demo(
                 video_writer.append_data(frame)
                 last_captured_frame = frame
                 captured_frame_count += 1
-                if ep_t == 0:
+                if step_count == 0:
                     Image.fromarray(frame).save(args_cli.output_dir / f"{tag}_start.png")
-                elif ep_t == mid_capture_step:
+                elif step_count == mid_capture_step:
                     Image.fromarray(frame).save(args_cli.output_dir / f"{tag}_mid.png")
 
             if is_deformable:
