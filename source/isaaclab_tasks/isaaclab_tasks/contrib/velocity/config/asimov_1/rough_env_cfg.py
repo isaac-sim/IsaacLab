@@ -5,7 +5,7 @@
 """Asimov-1 velocity configurations.
 
 The task builds on the shared rough-terrain velocity configuration and supports the OvPhysX backend.
-The policy is blind: the height scanner and the terrain curriculum of the shared configuration are disabled.
+The policy is blind: terrain heights are used only for termination, and the terrain curriculum is disabled.
 """
 
 import math
@@ -176,7 +176,7 @@ class Asimov1SceneCfg(MySceneCfg):
     )
     robot: ArticulationCfg = ASIMOV_1_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
     # the policy is blind
-    height_scanner = None
+    height_scanner = replace(MySceneCfg().height_scanner, prim_path="{ENV_REGEX_NS}/Robot/pelvis_link")
     self_collision = ContactSensorCfg(
         prim_path="{ENV_REGEX_NS}/Robot/.*_(elbow|knee|ankle_roll)_link",
         filter_prim_paths_expr=SELF_COLLISION_FILTER_PATHS,
@@ -494,6 +494,14 @@ class TerminationsCfg:
     base_contact = DoneTerm(
         func=mdp.illegal_contact,
         params={"sensor_cfg": SceneEntityCfg("contact_forces", body_names=TORSO_BODY), "threshold": 1.0},
+    )
+    base_height = DoneTerm(
+        func=mdp.pelvis_below_terrain_clearance,
+        params={
+            "minimum_height": 0.4,
+            "asset_cfg": SceneEntityCfg("robot"),
+            "sensor_cfg": SceneEntityCfg("height_scanner"),
+        },
     )
 
 
