@@ -14,6 +14,7 @@ from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import mdp
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
@@ -76,7 +77,9 @@ Tasks set its robot.
 
 @configclass
 class FlatVelocityPhysicsCfg(PresetCfg):
-    """Newton physics preset for flat velocity tracking."""
+    """Physics presets for flat velocity tracking."""
+
+    ovphysx: OvPhysxCfg = OvPhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
 
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(

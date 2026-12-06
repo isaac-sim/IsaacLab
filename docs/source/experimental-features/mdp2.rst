@@ -10,9 +10,9 @@ MDP2: Compiled MDPs
 
 MDP2 describes a task's MDP (actions, observations, rewards, terminations, commands, events, and quantities) as
 configuration, and compiles it into a few kernels per step. With the Warp backend, a whole environment step, physics
-included, replays as one CUDA graph. :class:`~isaaclab_experimental.envs.MDP2RLEnv` runs an MDP2 task on Newton with
-the Gym interface of :class:`~isaaclab.envs.ManagerBasedRLEnv`, so the RL wrappers work unchanged. MDP2 tasks run on
-Newton only and do not import Isaac Sim.
+included, replays as one CUDA graph. :class:`~isaaclab_experimental.envs.MDP2RLEnv` runs an MDP2 task on Newton or OvPhysX with
+the Gym interface of :class:`~isaaclab.envs.ManagerBasedRLEnv`, so the RL wrappers work unchanged. MDP2 tasks do not
+import Isaac Sim.
 
 
 Quick Start
@@ -372,8 +372,11 @@ Porting from Arena
 Limitations
 -----------
 
-- Newton only. Different robots in different worlds are not supported, since Newton's articulation views need
-  homogeneous worlds; different task configs on the same robot are.
+- OvPhysX reads and writes the scene with synchronizing calls, so its scene writes and the renders run between the
+  graphs of a step, and terms that write Newton's model, such as ``randomize_rigid_body_material`` and gravity
+  events, run on Newton only.
+- Different robots in different worlds are not supported, since Newton's articulation views need homogeneous worlds;
+  different task configs on the same robot are.
 - The environments support Isaac Lab actuators with :attr:`~isaaclab.actuators.ActuatorBase.capturable`, and
   Newton's own actuators, which run delayed, BAM, and network ones. Newton cannot capture networks loaded from
   TorchScript checkpoints, so with them the physics and the scene reset run between the graphs. Isaac Lab's own

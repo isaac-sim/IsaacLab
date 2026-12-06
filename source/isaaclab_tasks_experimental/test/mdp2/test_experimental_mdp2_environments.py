@@ -3,7 +3,8 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Smoke tests that build and step every registered experimental MDP2 task on Newton MJWarp."""
+"""Smoke tests that build and step every registered experimental MDP2 task on Newton MJWarp, and on OvPhysX those
+that support it."""
 
 import gymnasium as gym
 import isaaclab_tasks_experimental  # noqa: F401
@@ -33,9 +34,24 @@ NUM_GRAPHS = {
 which Newton runs inside the graph."""
 
 
-@pytest.mark.parametrize("task_name", MDP2_TASKS)
-def test_mdp2_environment_resets_and_steps(task_name):
-    env_cfg, _ = resolve_task_config(task_name, None, overrides=["physics=newton_mjwarp"])
+OVPHYSX_TASKS = [
+    "Isaac-Ant-MDP2",
+    "Isaac-Cartpole-Camera-MDP2",
+    "Isaac-Cartpole-MDP2",
+    "Isaac-Humanoid-MDP2",
+    "Isaac-Reach-Franka-MDP2",
+    "Isaac-Reach-UR10-MDP2",
+]
+"""Tasks without terms that write Newton's model, such as material or gravity events."""
+
+
+@pytest.mark.parametrize(
+    ("task_name", "physics"),
+    [pytest.param(task, "newton_mjwarp", id=task) for task in MDP2_TASKS]
+    + [pytest.param(task, "ovphysx", id=f"{task}-ovphysx", marks=pytest.mark.ov) for task in OVPHYSX_TASKS],
+)
+def test_mdp2_environment_resets_and_steps(task_name, physics):
+    env_cfg, _ = resolve_task_config(task_name, None, overrides=[f"physics={physics}"])
     env_cfg.sim.device = "cuda:0"
     env_cfg.scene.num_envs = 4
     env = gym.make(task_name, cfg=env_cfg)
@@ -56,7 +72,7 @@ def test_mdp2_environment_resets_and_steps(task_name):
         for before, after in zip(times, times[1:]):
             assert after - before == pytest.approx(env.unwrapped.step_dt)
         # The second step captured the step's graphs.
-        if task_name in NUM_GRAPHS:
+        if physics == "newton_mjwarp" and task_name in NUM_GRAPHS:
             assert env.unwrapped.num_graphs == NUM_GRAPHS[task_name]
     finally:
         env.close()

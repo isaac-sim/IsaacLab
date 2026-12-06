@@ -20,7 +20,7 @@ import numpy as np
 import torch
 import warp as wp
 from isaaclab_newton.physics import NewtonManager
-from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg
+from isaaclab_newton.renderers import NewtonWarpRendererCfg
 
 from isaaclab.envs.common import VecEnvObs, VecEnvStepReturn
 from isaaclab.scene import InteractiveScene
@@ -48,7 +48,7 @@ class MDP2Env:
     MDP, resets the worlds whose episodes ended, and observes them, in the order of the config's ``step`` and
     ``reset_step``, with their :class:`~.mdp2_env_cfg.Stage` s. Resets are masks over the worlds, so every step after
     the first replays as CUDA graphs, physics and rendering included: one graph for a fully capturable step, and
-    otherwise one per run of capturable work, with the work that cannot be captured run between them. Newton only.
+    otherwise one per run of capturable work, with the work that cannot be captured run between them.
 
     :attr:`observations` holds a tensor per concatenated group, flat or in the group's shape, and a dict of tensors,
     one per term with the term's shape and type, per group that is not concatenated.
@@ -80,9 +80,6 @@ class MDP2Env:
     def _init_sim(self) -> None:
         """Build the scene and the MDP; on failure, the caller clears the simulation context."""
         cfg, sim = self.cfg, self.sim
-        if not isinstance(sim.backend_manager, NewtonManager):
-            raise ValueError(f"MDP2 runs on Newton only, got {type(sim.backend_manager).__name__}.")
-
         # Terms read sensor data in kernels, so sensors refresh every step rather than when their data is read. A
         # shallow copy keeps the entities that were added to the config as attributes, and the caller's config.
         scene_cfg = copy.copy(cfg.scene)
@@ -119,8 +116,16 @@ class MDP2Env:
         self._substeps = cfg.decimation if sim.backend_manager.handles_decimation() else 1
         # Newton actuators that it cannot capture, such as networks loaded from Torch checkpoints, run on the host:
         # the physics, which steps them, and the scene reset, which resets them, then run between the graphs.
-        actuators = sim.backend_manager.backend.actuators
+        # OvPhysX synchronizes on scene writes, so they run between the graphs.
+        self._scene_capturable = isinstance(sim.backend_manager, NewtonManager)
+        actuators = sim.backend_manager.backend.actuators if self._scene_capturable else None
         self._actuators_capturable = actuators is None or actuators.is_all_graphable
+        # The scene reset also resets the cameras, which only the Newton renderers do in a graph.
+        self._reset_capturable = (
+            self._actuators_capturable
+            and self._scene_capturable
+            and all(isinstance(camera.cfg.renderer_cfg, NewtonWarpRendererCfg) for camera in self._all_cameras.values())
+        )
 
         self.scene_data = InteractiveSceneData(self.scene, sim, self.step_dt)
         self._all_envs = ProxyArray(wp.ones(self.num_envs, dtype=wp.bool, device=self.device))
@@ -155,10 +160,9 @@ class MDP2Env:
             mdp2.migrate(*previous, mdp, state)
         # The environment takes the new MDP only once it is valid, so that a rejected task leaves it as it was.
         self.mdp, self.state, self._cameras = mdp, state, cameras
-        # OptiX refits its acceleration structures on the host, which a CUDA graph cannot record: such cameras render
-        # between the graphs of a step.
-        self._render_capturable = not any(
-            isinstance(camera.cfg.renderer_cfg, NewtonOptixRendererCfg) for camera in self._cameras
+        # OptiX, a subclass of the Newton Warp renderer, refits on the host, so it renders between the graphs.
+        self._render_capturable = self._scene_capturable and all(
+            type(camera.cfg.renderer_cfg) is NewtonWarpRendererCfg for camera in self._cameras
         )
         if previous is None:
             mdp2.startup(self.mdp, self.state)
@@ -337,10 +341,10 @@ class MDP2Env:
             if item is ResetStep.OBSERVE and render:
                 work += rendering
             if item is ResetStep.EVENTS:
-                work.append((self._actuators_capturable, functools.partial(self._reset_scene, mask)))
+                work.append((self._reset_capturable, functools.partial(self._reset_scene, mask)))
                 work += [(launch.capturable, functools.partial(launch, reset)) for launch in launches.reset]
             elif item is ResetStep.COMMIT:
-                work.append((True, functools.partial(self._commit, mask)))
+                work.append((self._scene_capturable, functools.partial(self._commit, mask)))
             elif item is ResetStep.RENDER:
                 work += rendering
             elif item is ResetStep.OBSERVE:
@@ -403,8 +407,8 @@ class MDP2Env:
             self._update_scene(self.physics_dt * self._substeps)
 
     def _update_scene(self, dt: float) -> None:
-        """Refresh the asset data and the sensors other than cameras after a physics step, as the scene would."""
-        self.sim.render_context.update_scene_state(self.sim.get_physics_step_count())
+        """Refresh the asset data and the sensors other than cameras after a physics step, as the scene would. The
+        renderers take the scene state when the cameras render, outside the captured physics."""
         for asset in self._assets:
             asset.update(dt)
         if self._batched_sensors:

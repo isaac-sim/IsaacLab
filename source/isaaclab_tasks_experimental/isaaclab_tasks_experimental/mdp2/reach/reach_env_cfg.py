@@ -12,6 +12,7 @@ from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import mdp
 from isaaclab_newton.physics import NewtonCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass
@@ -39,7 +40,9 @@ joint_state = {"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel}
 
 @configclass
 class ReachPhysicsCfg(PresetCfg):
-    """Newton physics presets of the Reach tasks: the MJWarp preset of the manager Reach tasks."""
+    """Physics presets of the Reach tasks: the MJWarp preset of the manager Reach tasks."""
+
+    ovphysx: OvPhysxCfg = OvPhysxCfg(bounce_threshold_velocity=0.2)
 
     newton_mjwarp: NewtonCfg = core_reach.ReachPhysicsCfg().newton_mjwarp
     default: NewtonCfg = newton_mjwarp

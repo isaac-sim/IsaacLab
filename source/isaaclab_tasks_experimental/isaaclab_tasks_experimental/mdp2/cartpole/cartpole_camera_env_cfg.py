@@ -9,26 +9,36 @@ import math
 
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.mdp2 import mdp
-from isaaclab_newton.renderers import NewtonWarpRendererCfg
+from isaaclab_ov.renderers import RtxMinimalShadingMode, RtxRenderMode
 
 import isaaclab.sim as sim_utils
-from isaaclab.sensors import CameraCfg
+from isaaclab.assets import AssetBaseCfg
+from isaaclab.sensors import CameraCfg, ExposureCfg
 from isaaclab.utils import configclass, replace
+
+from isaaclab_tasks.utils.presets import MultiBackendRendererCfg
 
 from .cartpole_env_cfg import TASK as STATE_TASK
 from .cartpole_env_cfg import CartpoleEnvCfg, CartpoleSceneCfg, pole, reset_joints
 
 IMAGE_SIZE = 96
 FRAMES = 2
+MEAN = (0.018, 0.016, 0.011)
 
 camera = mdp2.Entity("camera")
 
 
 @configclass
 class CartpoleCameraSceneCfg(CartpoleSceneCfg):
-    """The cart-pole without its ground, which would hide it, filmed from the side."""
+    """The cart-pole without its ground, which would hide it, filmed from the side on black."""
 
     ground = None
+    # Neutral exposure renders linear radiance, so the light is far dimmer than for RTX's default exposure.
+    distant_light = AssetBaseCfg(
+        prim_path="/World/DistantLight",
+        init_state=AssetBaseCfg.InitialStateCfg(rot=(-0.1464466, -0.3535534, -0.3535534, 0.8535534)),
+        spawn=sim_utils.DistantLightCfg(color=(1.0, 1.0, 1.0), intensity=1.5),
+    )
     camera: CameraCfg = CameraCfg(
         prim_path="{ENV_REGEX_NS}/Camera",
         offset=CameraCfg.OffsetCfg(pos=(-5.0, 0.0, 2.0), rot=(0.0, 0.0, 0.0, 1.0), convention="world"),
@@ -38,7 +48,13 @@ class CartpoleCameraSceneCfg(CartpoleSceneCfg):
         ),
         width=IMAGE_SIZE,
         height=IMAGE_SIZE,
-        renderer_cfg=NewtonWarpRendererCfg(),
+        background_color=(0.0, 0.0, 0.0),
+        exposure=ExposureCfg(mode="neutral"),
+        render_settings={
+            "omni:rtx:rendermode": ("Token", RtxRenderMode.MINIMAL.value),
+            "omni:rtx:minimal:mode": ("Int", int(RtxMinimalShadingMode.FULL_MDL)),
+        },
+        renderer_cfg=MultiBackendRendererCfg(),
     )
 
 
@@ -50,7 +66,7 @@ TASK = replace(
                 "image": mdp2.Observation(
                     mdp.image_rgb,
                     inputs={"image": camera.rgb},
-                    params={"mean": (0.935,) * 3},
+                    params={"mean": MEAN},
                     history_length=FRAMES,
                 )
             },

@@ -9,6 +9,7 @@ from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import mdp
 from isaaclab_newton.physics import NewtonCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.utils import configclass, replace
@@ -23,7 +24,9 @@ from ..locomotion_env_cfg import LOCOMOTION_TASK, joint_pos, joint_wrench, joint
 
 @configclass
 class HumanoidPhysicsCfg(PresetCfg):
-    """Newton physics presets of the Humanoid task: the MJWarp preset of the other Humanoid tasks."""
+    """Physics presets of the Humanoid task: the MJWarp preset of the other Humanoid tasks."""
+
+    ovphysx: OvPhysxCfg = OvPhysxCfg()
 
     newton_mjwarp: NewtonCfg = humanoid_common.HumanoidPhysicsCfg().newton_mjwarp
     default: NewtonCfg = newton_mjwarp

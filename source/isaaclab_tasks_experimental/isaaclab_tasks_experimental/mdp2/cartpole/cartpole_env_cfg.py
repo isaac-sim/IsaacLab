@@ -11,6 +11,7 @@ from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import mdp
 from isaaclab_newton.physics import KaminoPADMMSolverCfg, MJWarpSolverCfg, NewtonCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
@@ -43,7 +44,9 @@ class CartpoleSceneCfg(InteractiveSceneCfg):
 
 @configclass
 class CartpolePhysicsCfg(PresetCfg):
-    """Newton physics presets of the Cartpole task."""
+    """Physics presets of the Cartpole task."""
+
+    ovphysx: OvPhysxCfg = OvPhysxCfg()
 
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(njmax=5, nconmax=3, cone="pyramidal", impratio=1, integrator="implicitfast"),

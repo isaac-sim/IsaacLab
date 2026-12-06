@@ -9,6 +9,7 @@ from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import mdp
 from isaaclab_newton.physics import NewtonCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.utils import configclass, replace
@@ -23,7 +24,9 @@ from ..locomotion_env_cfg import LOCOMOTION_TASK, joint_pos, joint_wrench, joint
 
 @configclass
 class AntPhysicsCfg(PresetCfg):
-    """Newton physics presets of the Ant task: the MJWarp preset of the other Ant tasks."""
+    """Physics presets of the Ant task: the MJWarp preset of the other Ant tasks."""
+
+    ovphysx: OvPhysxCfg = OvPhysxCfg()
 
     newton_mjwarp: NewtonCfg = ant_common.AntPhysicsCfg().newton_mjwarp
     default: NewtonCfg = newton_mjwarp

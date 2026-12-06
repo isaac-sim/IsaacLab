@@ -9,6 +9,7 @@ from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import mdp
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
+from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
@@ -21,7 +22,7 @@ from isaaclab.utils import configclass, replace
 
 from isaaclab_tasks.utils import PresetCfg
 
-from isaaclab_assets.robots.kuka_allegro import KUKA_ALLEGRO_CFG
+from isaaclab_assets.robots.kuka_allegro import KUKA_ALLEGRO_CFG, KUKA_ALLEGRO_FRICTION_REPLACEMENTS
 
 from ... import mdp as lift
 from ...clearance import mesh_clearance, slab_clearance
@@ -124,7 +125,13 @@ class KukaAllegroLiftSceneCfg(InteractiveSceneCfg):
 
 @configclass
 class KukaAllegroLiftPhysicsCfg(PresetCfg):
-    """Newton physics presets of the Kuka Allegro lift task."""
+    """Physics presets of the Kuka Allegro lift task."""
+
+    ovphysx: OvPhysxCfg = OvPhysxCfg(
+        gpu_max_rigid_patch_count=4 * 5 * 2**15,
+        gpu_found_lost_pairs_capacity=2**26,
+        legacy_joint_friction_replacements=KUKA_ALLEGRO_FRICTION_REPLACEMENTS,
+    )
 
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
