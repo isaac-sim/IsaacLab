@@ -20,6 +20,7 @@ defined first and pytest runs them before it creates the module-scoped scenes.
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Iterator
 from dataclasses import dataclass
 
@@ -36,6 +37,14 @@ from isaaclab_isaacsim.sim.spawners.materials import PhysxRigidBodyMaterialCfg  
 from isaaclab_ov import tensor_types as TT  # noqa: E402
 from isaaclab_ov.assets import RigidObject, RigidObjectCollection  # noqa: E402
 from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+from isaaclab_ov.test.fixtures.views.captured_sessions import (  # noqa: E402
+    binding_values,
+    binding_write,
+    replays_only,
+    session_and_binding_writes,
+    session_write_then_binding_indices,
+    writes_replay_only,
+)
 
 import isaaclab.sim as sim_utils  # noqa: E402
 from isaaclab import cloner  # noqa: E402
@@ -83,8 +92,13 @@ def _spawn_static_colliders() -> RigidObject:
     )
 
 
-def _spawn_collection(name: str, y_offset: float, spawn: sim_utils.SpawnerCfg | None = None) -> RigidObjectCollection:
-    """Author one canonical ``N=2, B=3`` local collection."""
+def _spawn_collection(
+    name: str,
+    y_offset: float,
+    spawn: sim_utils.SpawnerCfg | None = None,
+    bodies: tuple[str, ...] = ("left", "middle", "right"),
+) -> RigidObjectCollection:
+    """Author one local collection of ``N=2`` environments, canonically of ``B=3`` bodies."""
     if spawn is None:
         spawn = sim_utils.CuboidCfg(
             size=(0.2, 0.2, 0.2),
@@ -102,7 +116,7 @@ def _spawn_collection(name: str, y_offset: float, spawn: sim_utils.SpawnerCfg | 
                     spawn=spawn,
                     init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, float(body_index), 1.0)),
                 )
-                for body_index, body_name in enumerate(("left", "middle", "right"))
+                for body_index, body_name in enumerate(bodies)
             }
         )
     )
@@ -292,6 +306,101 @@ def test_collection_initialization_with_no_rigid_body(device: str) -> None:
         assert not object_collection.is_initialized
 
 
+@pytest.mark.parametrize("device", _CUDA)
+def test_session_writes_act_as_binding_writes(device: str) -> None:
+    """A replayed session write of an external wrench, which cannot be read back, moves the bodies as the binding write
+    does: the poses and velocities match after the steps, for a whole write and for two writes by disjoint masks. Pose
+    and velocity writes are compared row by row in test_session_writes_match_bindings."""
+    with build_simulation_context(device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device)) as sim:
+        cubes = _spawn_cubes("Written", y_offset=0.0)
+        sim.reset()
+        sim.step()
+        view = cubes.root_view
+        state_types = (TT.RIGID_BODY_POSE, TT.RIGID_BODY_VELOCITY)
+        snapshot = {tensor_type: wp.clone(binding_values(view, tensor_type)) for tensor_type in state_types}
+
+        def restore() -> None:
+            for tensor_type, values in snapshot.items():
+                binding_write(view, tensor_type, values)
+
+        # An external wrench applies for one step: it is written before each step, as the asset writes it.
+        wrench = torch.zeros(tuple(view.binding_for(TT.RIGID_BODY_WRENCH).shape), device=device)
+        rows = wrench.view(-1, 9)  # force, torque, world application point
+        rows[:, 2], rows[:, 5] = 20.0, 0.5
+        rows[:, 6:9] = wp.to_torch(snapshot[TT.RIGID_BODY_POSE]).view(-1, 7)[:, :3]
+        wrench = wp.from_torch(wrench)
+        view.set_attribute(TT.RIGID_BODY_WRENCH, wrench)  # captures, so the arm below replays
+        observed = {}
+        for arm in ("binding", "session"):
+            restore()
+            for _ in range(2):
+                if arm == "binding":
+                    binding_write(view, TT.RIGID_BODY_WRENCH, wrench)
+                else:
+                    view.set_attribute(TT.RIGID_BODY_WRENCH, wrench)
+                sim.step()
+            wp.synchronize_device(device)
+            observed[arm] = {t.name: wp.to_torch(binding_values(view, t)).clone() for t in state_types}
+        for name, expected in observed["binding"].items():
+            torch.testing.assert_close(
+                observed["session"][name], expected, atol=1e-5, rtol=1e-5, msg=f"RIGID_BODY_WRENCH write: {name}"
+            )
+        # Two wrench writes by disjoint masks before a step both apply, as the binding's do.
+        masks = [
+            wp.array([True, False], dtype=wp.bool, device=device),
+            wp.array([False, True], dtype=wp.bool, device=device),
+        ]
+        observed = {}
+        for arm in ("binding", "session"):
+            restore()
+            for mask in masks:
+                if arm == "binding":
+                    binding_write(view, TT.RIGID_BODY_WRENCH, wrench, mask=mask)
+                else:
+                    view.set_attribute(TT.RIGID_BODY_WRENCH, wrench, mask=mask)
+            sim.step()
+            wp.synchronize_device(device)
+            observed[arm] = wp.to_torch(binding_values(view, TT.RIGID_BODY_VELOCITY)).clone()
+        assert (observed["binding"].view(_NUM_CUBES, -1)[:, 2] > 0.0).all(), "each cube takes its own masked wrench"
+        torch.testing.assert_close(observed["session"], observed["binding"], atol=1e-5, rtol=1e-5)
+
+
+@pytest.mark.parametrize("device", _CUDA)  # the layout check is device-independent; CUDA also takes the session write
+def test_collection_of_seven_bodies_writes_its_own_rows(device: str) -> None:
+    """A collection of seven bodies, whose fused pose binding rows also hold seven lanes, writes each selected
+    (environment, body) pose to its own row, by mask and by index. The index write covers every body of the environment:
+    a partial one rewinds the other bodies (test_partial_body_pose_write_preserves_unselected_bodies_after_steps)."""
+    bodies = tuple(f"body_{index}" for index in range(7))
+    with build_simulation_context(device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device)) as sim:
+        collection = _spawn_collection("Seven", y_offset=0.0, bodies=bodies)
+        sim.reset()
+        view = collection.root_view
+
+        def poses() -> torch.Tensor:
+            raw = wp.to_torch(binding_values(view, TT.LINK_POSE)).reshape(len(bodies), _NUM_ENVS, 7)
+            return raw.transpose(0, 1).to(device).clone()
+
+        start = poses()
+        values = start.clone()
+        values[..., :3] += 0.1
+        collection.write_body_link_pose_to_sim_mask(
+            body_poses=wp.from_torch(values.contiguous(), dtype=wp.transformf),
+            env_mask=wp.array([False, True], dtype=wp.bool, device=device),
+            body_mask=wp.array([index in (0, 6) for index in range(len(bodies))], dtype=wp.bool, device=device),
+        )
+        wp.synchronize_device(device)
+        expected = start.clone()
+        expected[1, [0, 6]] = values[1, [0, 6]]
+        torch.testing.assert_close(poses(), expected, msg="by mask")
+        expected[0, :, :3] += 0.2
+        collection.write_body_link_pose_to_sim_index(
+            body_poses=wp.from_torch(expected[0:1].contiguous(), dtype=wp.transformf),
+            env_ids=torch.tensor([0], dtype=torch.int32, device=device),
+        )
+        wp.synchronize_device(device)
+        torch.testing.assert_close(poses(), expected, msg="by index")
+
+
 @dataclass
 class _RigidScene:
     """Cuboid pairs and collections that share one real OVPhysX lifecycle."""
@@ -434,6 +543,151 @@ def test_initialization_with_kinematic_enabled(scene: _RigidScene) -> None:
         cube_object.update(sim.cfg.dt)
         torch.testing.assert_close(cube_object.data.root_link_pose_w.torch, default_root_pose)
         torch.testing.assert_close(cube_object.data.root_com_vel_w.torch, default_root_vel)
+
+
+@pytest.mark.parametrize("scene", _CUDA_SCENES, indirect=True)
+@pytest.mark.parametrize(
+    "tensor_type",
+    [
+        TT.RIGID_BODY_POSE,
+        TT.RIGID_BODY_VELOCITY,
+        TT.RIGID_BODY_ACCELERATION,
+        TT.LINK_POSE,
+        TT.LINK_VELOCITY,
+    ],
+)
+def test_session_reads_match_bindings(scene: _RigidScene, tensor_type: int) -> None:
+    """A session read fills ``read_into`` with the binding's values in the binding's row order."""
+    for _ in range(3):
+        scene.sim.step()
+    # A collection reads LINK_* through its RIGID_BODY_* binding (one collection: they share the layout); the cuboid
+    # pairs read the rigid-body types.
+    served = {TT.LINK_POSE: TT.RIGID_BODY_POSE, TT.LINK_VELOCITY: TT.RIGID_BODY_VELOCITY}.get(tensor_type)
+    owners = (scene.fused,) if served else (scene.dynamic, scene.kinematic, scene.spinning)
+    for owner in owners:
+        view = owner.root_view
+        expected = binding_values(view, tensor_type)
+        replayed = wp.zeros_like(expected)
+        view.read_into(tensor_type, replayed)  # captures the read
+        replayed.fill_(-1.0)
+        with replays_only(view, tensor_type):
+            view.read_into(tensor_type, replayed)
+        torch.testing.assert_close(wp.to_torch(replayed), wp.to_torch(expected), atol=0.0, rtol=0.0)
+
+
+@pytest.mark.parametrize("scene", _CUDA_SCENES, indirect=True)
+@pytest.mark.parametrize("tensor_type", [TT.RIGID_BODY_POSE, TT.RIGID_BODY_VELOCITY])
+def test_session_writes_match_bindings(scene: _RigidScene, tensor_type: int) -> None:
+    """A session write leaves the bodies as the binding write of the same values does, in the binding's row order: a
+    whole write, a replay after its source changes in place, a masked write, and its replay after the source and the
+    mask change in place. On one owner and type, as neither changes it: an indices write takes the binding, after the
+    session writes queued before it."""
+    once = tensor_type == TT.RIGID_BODY_POSE
+    for owner in (scene.dynamic, scene.kinematic, scene.spinning, scene.fused):
+        view = owner.root_view
+        start = wp.clone(binding_values(view, tensor_type))
+        rows = view.binding_for(tensor_type).shape[0]
+        shift = torch.zeros_like(wp.to_torch(start))
+        shift.view(rows, -1)[:, :3] = torch.arange(1, rows + 1, device=shift.device).unsqueeze(1) * 0.01
+
+        def check(case: str, values: wp.array, **kwargs) -> None:
+            written, expected = session_and_binding_writes(view, tensor_type, start, values, **kwargs)
+            torch.testing.assert_close(written, expected, atol=1e-6, rtol=1e-6, msg=f"{view.prim_paths[0]}: {case}")
+
+        source = wp.from_torch(wp.to_torch(start) + shift)
+        check("whole write", source)
+        wp.to_torch(source).add_(shift)
+        check("replay after the source changed", source, replay=True)
+        selected = wp.array([row == rows - 1 for row in range(rows)], dtype=wp.bool, device=start.device)
+        masked = wp.from_torch(wp.to_torch(start) + 3 * shift)
+        check("mask", masked, mask=selected)
+        wp.to_torch(masked).add_(shift)
+        wp.copy(selected, wp.array([row % 2 == 0 for row in range(rows)], dtype=wp.bool, device=start.device))
+        check("replay after the source and the mask changed", masked, mask=selected, replay=True)
+        if once:
+            once = False
+            indices = wp.array([0], dtype=wp.int32, device=start.device)
+            written, expected = session_write_then_binding_indices(view, tensor_type, start, source, indices)
+            torch.testing.assert_close(
+                written,
+                expected,
+                atol=1e-6,
+                rtol=1e-6,
+                msg=f"{view.prim_paths[0]}: indices write after a session write",
+            )
+        binding_write(view, tensor_type, start)
+
+
+@pytest.mark.parametrize("scene", _CUDA_SCENES, indirect=True)
+def test_session_replays_run_on_one_stream(scene: _RigidScene) -> None:
+    """Replays run on the stream of the first one, so work queued there after a read sees the values; a read or write
+    made on another stream raises instead of replaying where the next step would not wait for it."""
+    view = scene.dynamic.root_view
+    expected = binding_values(view, TT.RIGID_BODY_POSE)
+    device = expected.device
+    replayed = wp.zeros_like(expected)
+    view.read_into(TT.RIGID_BODY_POSE, replayed)  # captures the read
+    replayed.fill_(-1.0)
+    copied = wp.zeros_like(expected)
+    wp.synchronize_device(device)
+    stream = wp.get_stream(device)
+    view.read_into(TT.RIGID_BODY_POSE, replayed)
+    wp.copy(copied, replayed)  # queued after the replay on the same stream
+    wp.synchronize_stream(stream)  # only this stream: a replay elsewhere leaves the copy holding -1
+    torch.testing.assert_close(wp.to_torch(copied), wp.to_torch(expected), atol=0.0, rtol=0.0)
+    poses = wp.clone(binding_values(view, TT.RIGID_BODY_POSE))
+    view.set_attribute(TT.RIGID_BODY_POSE, poses)  # captures the write
+    for other in (wp.Stream(device), wp.get_device(device).null_stream):
+        with wp.ScopedStream(other), pytest.raises(RuntimeError, match="replay on one stream"):
+            view.read_into(TT.RIGID_BODY_POSE, replayed)
+        with wp.ScopedStream(other), pytest.raises(RuntimeError, match="replay on one stream"):
+            view.set_attribute(TT.RIGID_BODY_POSE, poses)
+
+
+@pytest.mark.parametrize("scene", _CUDA_SCENES, indirect=True)
+def test_asset_writes_record_into_the_callers_graph(scene: _RigidScene) -> None:
+    """An asset's mask writes, made inside the caller's capture after a warmup call, are recorded into the caller's
+    graph: each replay writes the data its buffers then hold to the environments its masks then select, and leaves the
+    others' engine state as it was, even where the asset's buffers hold other values."""
+    cubes, device = scene.dynamic, scene.device
+    view = cubes.root_view
+    start = {t: wp.clone(binding_values(view, t)) for t in (TT.RIGID_BODY_POSE, TT.RIGID_BODY_VELOCITY)}
+    poses = wp.clone(cubes.data.root_link_pose_w.warp)
+    velocities = wp.zeros(_NUM_CUBES, dtype=wp.spatial_vectorf, device=device)
+    selected = wp.array([False, True], dtype=wp.bool, device=device)
+    moving = wp.array([True, False], dtype=wp.bool, device=device)
+
+    def write() -> None:
+        cubes.write_root_link_pose_to_sim_mask(root_pose=poses, env_mask=selected)
+        cubes.write_root_com_velocity_to_sim_mask(root_velocity=velocities, env_mask=moving)
+
+    write()  # the warmup writes outside any capture
+    stream = wp.Stream(device)
+    with wp.ScopedStream(stream), wp.ScopedCapture(device=device) as capture:
+        write()
+    # The replay reads the data and the selections in place: change all of them.
+    wp.to_torch(poses).view(-1, 7)[:, :3] += torch.tensor([0.1, 0.2, 0.3], device=device)
+    wp.copy(selected, wp.array([True, False], dtype=wp.bool, device=device))
+    wp.copy(moving, wp.array([False, True], dtype=wp.bool, device=device))
+    wp.to_torch(velocities).view(-1, 6).copy_(torch.arange(6 * _NUM_CUBES, device=device).view(-1, 6) * 0.1)
+    # Move every environment through the binding, so the asset's buffers no longer hold the engine's state there:
+    # an unselected environment must keep the state the binding set.
+    engine_poses = wp.to_torch(start[TT.RIGID_BODY_POSE]).clone().view(-1, 7)
+    engine_poses[:, :3] -= 0.05
+    engine_velocities = torch.full((_NUM_CUBES, 6), -0.3, device=device)
+    binding_write(view, TT.RIGID_BODY_POSE, wp.from_torch(engine_poses.flatten().contiguous()))
+    binding_write(view, TT.RIGID_BODY_VELOCITY, wp.from_torch(engine_velocities.flatten().contiguous()))
+    expected_poses, expected_velocities = engine_poses.clone(), engine_velocities.clone()
+    expected_poses[0] = wp.to_torch(poses).view(-1, 7)[0]
+    expected_velocities[1] = wp.to_torch(velocities).view(-1, 6)[1]
+    wp.capture_launch(capture.graph, stream=stream)
+    wp.synchronize_stream(stream)
+    written_poses = wp.to_torch(binding_values(view, TT.RIGID_BODY_POSE)).view(-1, 7)
+    written_velocities = wp.to_torch(binding_values(view, TT.RIGID_BODY_VELOCITY)).view(-1, 6)
+    torch.testing.assert_close(written_poses, expected_poses, atol=1e-6, rtol=1e-6, msg="RIGID_BODY_POSE by mask")
+    torch.testing.assert_close(written_velocities, expected_velocities, msg="RIGID_BODY_VELOCITY by mask")
+    for tensor_type, values in start.items():
+        binding_write(view, tensor_type, values)
 
 
 @pytest.mark.parametrize("scene", _CUDA_SCENES, indirect=True)
@@ -612,6 +866,57 @@ def test_wrench_reaches_only_the_selected_collection_body(scene: _RigidScene) ->
         assert not composer.active
         assert torch.count_nonzero(composer.composed_force.torch) == 0
         assert torch.count_nonzero(composer.composed_torque.torch) == 0
+
+
+@pytest.mark.parametrize("scene", test_devices(), indirect=True)
+def test_collection_masked_writes_write_only_the_selected_bodies(scene: _RigidScene) -> None:
+    """A masked pose or velocity write of a collection writes the selected (environment, body) entries and leaves every
+    other body as it was, the unselected bodies of a selected environment included. On CUDA, a second write from new
+    values and masks in the same buffers replays the captured session write. A mask shorter than the environment or
+    body count is refused, whatever the data's shape."""
+    collection, device = scene.fused, scene.device
+    view = collection.root_view
+    env_mask = wp.zeros(_NUM_ENVS, dtype=wp.bool, device=device)
+    body_mask = wp.zeros(_NUM_BODIES, dtype=wp.bool, device=device)
+    writes = (
+        (TT.LINK_POSE, 7, wp.transformf, "write_body_link_pose_to_sim_mask", "body_poses"),
+        (TT.LINK_VELOCITY, 6, wp.spatial_vectorf, "write_body_com_velocity_to_sim_mask", "body_velocities"),
+    )
+    for tensor_type, lanes, dtype, writer, argument in writes:
+        for case, (envs, bodies) in enumerate(
+            (([False, True], [True, False, True]), ([True, False], [False, True, True]))
+        ):
+            wp.copy(env_mask, wp.array(envs, dtype=wp.bool, device=device))
+            wp.copy(body_mask, wp.array(bodies, dtype=wp.bool, device=device))
+            # The fused binding is body-major; the public data is environment-major.
+            before = wp.to_torch(binding_values(view, tensor_type)).reshape(_NUM_BODIES, _NUM_ENVS, lanes)
+            before = before.transpose(0, 1).to(device)
+            values = before.clone()
+            values[..., :3] += 0.1 * (case + 1)
+            selected = torch.tensor(envs, device=device)[:, None] & torch.tensor(bodies, device=device)[None, :]
+            expected = torch.where(selected[..., None], values, before)
+            replay = device in _CUDA and case == 1
+            with writes_replay_only(view, tensor_type) if replay else contextlib.nullcontext():
+                getattr(collection, writer)(
+                    **{argument: wp.from_torch(values.contiguous(), dtype=dtype)},
+                    env_mask=env_mask,
+                    body_mask=body_mask,
+                )
+            wp.synchronize_device(device)  # the binding read below does not wait for the caller's stream
+            after = wp.to_torch(binding_values(view, tensor_type)).reshape(_NUM_BODIES, _NUM_ENVS, lanes)
+            torch.testing.assert_close(after.transpose(0, 1).to(device), expected, msg=f"{writer}, case {case}")
+    # A short mask, with full or equally short data, is refused before it leaves stale view-mask rows.
+    for rows in (_NUM_ENVS, _NUM_ENVS - 1):
+        with pytest.raises(ValueError, match="one entry per environment"):
+            collection.write_body_link_pose_to_sim_mask(
+                body_poses=wp.zeros((rows, _NUM_BODIES), dtype=wp.transformf, device=device),
+                env_mask=wp.array([True] * (_NUM_ENVS - 1), dtype=wp.bool, device=device),
+            )
+    with pytest.raises(ValueError, match="one entry per body"):
+        collection.write_body_link_pose_to_sim_mask(
+            body_poses=wp.zeros((_NUM_ENVS, _NUM_BODIES - 1), dtype=wp.transformf, device=device),
+            body_mask=wp.array([True] * (_NUM_BODIES - 1), dtype=wp.bool, device=device),
+        )
 
 
 @pytest.mark.parametrize("scene", _CUDA_SCENES, indirect=True)

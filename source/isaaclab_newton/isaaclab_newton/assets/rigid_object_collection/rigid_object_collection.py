@@ -529,7 +529,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         body_mask = self._resolve_body_mask(body_mask, body_ids)
         self.assert_shape_and_dtype_mask(body_poses, (env_mask, body_mask), wp.transformf, "body_poses")
         wp.launch(
-            shared_kernels.set_body_link_pose_to_sim_mask,
+            memory.make_masked_copy(wp.transformf, 2),
             dim=(env_mask.shape[0], body_mask.shape[0]),
             inputs=[body_poses, env_mask, body_mask],
             outputs=[self.data._sim_bind_body_link_pose_w],

@@ -723,27 +723,6 @@ def set_body_link_velocity_to_sim(
 
 
 @wp.kernel
-def set_body_link_pose_to_sim_mask(
-    data: wp.array2d(dtype=wp.transformf),
-    env_mask: wp.array(dtype=wp.bool),
-    body_mask: wp.array(dtype=wp.bool),
-    body_link_pose_w: wp.array2d(dtype=wp.transformf),
-):
-    """Write masked body link pose data to simulation buffers.
-
-    Args:
-        data: Input array of body link poses. Shape is (num_envs, num_bodies).
-        env_mask: Environments to write. Shape is (num_envs,).
-        body_mask: Bodies to write. Shape is (num_bodies,).
-        body_link_pose_w: Output array where body link poses are written. Shape is (num_envs, num_bodies).
-    """
-    env_id, body_id = wp.tid()
-    if not env_mask[env_id] or not body_mask[body_id]:
-        return
-    body_link_pose_w[env_id, body_id] = data[env_id, body_id]
-
-
-@wp.kernel
 def set_body_com_pose_to_sim_mask(
     data: wp.array2d(dtype=wp.transformf),
     body_com_pos_b: wp.array2d(dtype=wp.vec3f),

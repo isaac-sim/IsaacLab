@@ -94,15 +94,12 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         # never crosses devices.
         self._cpu_staging_buffers: dict[int, wp.array] = {}
 
-        # Read num_instances from the LINK_POSE binding. The native fused multi-prim binding lays
-        # elements out body-major-flat with ``shape == (N * B, 7)`` and ``count == N * B``. The
-        # articulation-mode mock used by iface tests exposes an instance-major view directly with
-        # ``shape == (N, B, 7)`` and ``count == N``. Dispatch via the binding's exposed shape.
+        # Read num_instances from the LINK_POSE binding: the native fused binding is body-major flat (N * B, 7) and
+        # counts N * B elements; the articulation-mode mock of the iface tests is instance-major (N, B, 7) and counts N.
         pose_binding = self._view.binding_for(TT.LINK_POSE)
-        if len(pose_binding.shape) >= 2 and pose_binding.shape[1] == num_bodies:
-            self.num_instances = pose_binding.count
-        else:
-            self.num_instances = pose_binding.count // num_bodies
+        self._fused_layout = len(pose_binding.shape) == 2
+        pose_count = pose_binding.count
+        self.num_instances = pose_count // num_bodies if self._fused_layout else pose_count
         self._num_instances = self.num_instances
 
         if self._backend_manager._sim is not None and hasattr(self._backend_manager._sim, "cfg"):
@@ -1040,13 +1037,9 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         if binding is None:
             return
 
-        B = self.num_bodies
-
-        # Disambiguate via the binding's exposed shape: the articulation-mode
-        # mock returns a directly instance-major view ``(N, B[, D])`` while the
-        # native fused multi-prim binding lays elements body-major-flat with
-        # ``shape == (N * B[, D])``.
-        is_mock_layout = len(binding.shape) >= 2 and binding.shape[1] == B
+        # The articulation-mode mock returns a directly instance-major view ``(N, B[, D])``; the native fused
+        # multi-prim binding lays elements body-major-flat with ``shape == (N * B[, D])``.
+        is_mock_layout = not self._fused_layout
 
         if is_mock_layout:
             if buf.data.dtype == wp.float32:
