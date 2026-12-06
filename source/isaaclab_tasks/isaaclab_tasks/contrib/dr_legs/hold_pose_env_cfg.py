@@ -27,7 +27,7 @@ from isaaclab.utils import configclass, replace
 from isaaclab.visualizers import VisualizerCfg
 
 import isaaclab_tasks.contrib.dr_legs.mdp as mdp
-from isaaclab_tasks.utils import PresetCfg, preset
+from isaaclab_tasks.utils import PresetCfg
 
 from isaaclab_assets.robots.dr_legs import DR_LEGS_ACTUATED_JOINTS, DR_LEGS_IMPLICIT_PD_CFG
 
@@ -78,10 +78,7 @@ def dr_legs_robot_cfg() -> ArticulationCfg:
     """Return the task-local DR Legs articulation configuration."""
     cfg = replace(DR_LEGS_IMPLICIT_PD_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     # Work around Newton issue #4173: finite implicit-PD effort rows can destabilize closed-loop P-ADMM.
-    cfg.actuators["driven_joints"].joint_effort_limit = preset(
-        default=math.inf,
-        newton_kamino=math.inf,
-    )
+    cfg.actuators["driven_joints"].joint_effort_limit = math.inf
     return cfg
 
 

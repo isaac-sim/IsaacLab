@@ -29,7 +29,7 @@ from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
 from isaaclab.visualizers import VisualizerCfg
 
-from isaaclab_tasks.utils import PresetCfg, preset
+from isaaclab_tasks.utils import PresetCfg
 
 from . import mdp
 from .keyboards import TYPING_KEYBOARD_POOL
@@ -100,7 +100,7 @@ class SO101SceneCfg(InteractiveSceneCfg):
             variants={
                 "Robot": "robot",
                 "Sensor": "sensors",
-                "Physics": preset(default="physics", newton_mjwarp="physics"),
+                "Physics": "physics",
             },
         ),
     )

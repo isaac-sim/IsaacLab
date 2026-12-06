@@ -17,7 +17,7 @@ from isaaclab.managers import SceneEntityCfg
 from isaaclab.utils import configclass
 
 import isaaclab_tasks.contrib.dr_legs.mdp as mdp
-from isaaclab_tasks.utils import PresetCfg, preset
+from isaaclab_tasks.utils import PresetCfg
 
 from isaaclab_assets.robots.dr_legs import DR_LEGS_ACTUATED_JOINTS
 
@@ -53,9 +53,9 @@ class DrLegsContactSensorCfg(PresetCfg):
 @configclass
 class WalkSceneCfg(HoldPoseSceneCfg):
     robot = dr_legs_robot_cfg()
-    robot.actuators["driven_joints"].stiffness = preset(default=15.0, newton_kamino=15.0)
-    robot.actuators["driven_joints"].damping = preset(default=0.6, newton_kamino=0.6)
-    robot.actuators["driven_joints"].armature = preset(default=0.01, newton_kamino=0.01)
+    robot.actuators["driven_joints"].stiffness = 15.0
+    robot.actuators["driven_joints"].damping = 0.6
+    robot.actuators["driven_joints"].armature = 0.01
     contact_forces = DrLegsContactSensorCfg()
 
 
