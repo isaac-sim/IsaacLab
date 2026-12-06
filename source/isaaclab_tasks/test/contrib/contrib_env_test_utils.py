@@ -116,6 +116,6 @@ def num_envs(task_name: str) -> int:
     """Return how many environments the smoke test steps for a task."""
     if task_name == "IsaacContrib-NIST-Franka":
         return 64
-    if task_name in ("IsaacContrib-Franka-Pour", "IsaacContrib-G1-Terrain", "IsaacContrib-UR10-Particle-Push"):
+    if task_name in ("IsaacContrib-Franka-Pour", "IsaacContrib-G1-Terrain"):
         return 1
     return 3 if task_name == "IsaacContrib-Multitask-Manipulation" else 2
