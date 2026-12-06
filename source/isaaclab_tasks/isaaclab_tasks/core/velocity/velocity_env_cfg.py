@@ -8,7 +8,6 @@
 import math
 from dataclasses import MISSING
 
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_neural.physics import NeRDSolverCfg
 from isaaclab_newton.physics import (
     KaminoSCCCfg,
@@ -31,7 +30,6 @@ from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg, RayCasterCfg, patterns
 from isaaclab.sim import SimulationCfg
@@ -55,9 +53,8 @@ from . import mdp
 class RoughPhysicsCfg(PresetCfg):
     """Shared backend presets for locomotion velocity environments."""
 
-    isaacsim_physx = PhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
     ovphysx = OvPhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+    physx = ovphysx
     newton_mjwarp = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             njmax=1000,

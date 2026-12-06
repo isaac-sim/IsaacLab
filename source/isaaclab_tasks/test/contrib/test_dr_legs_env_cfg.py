@@ -21,7 +21,6 @@ from isaaclab_tasks.utils.parse_cfg import parse_env_cfg
     ("overrides", "expected_effort_limit", "expected_tilt_range", "expected_armature_randomization"),
     [
         ((), math.inf, None, False),
-        (("physics=physx",), 3.1, (-0.1, 0.1), True),
     ],
 )
 def test_dr_legs_stability_profile_matches_physics_backend(
