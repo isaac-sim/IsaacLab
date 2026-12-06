@@ -38,6 +38,7 @@
         const compatibleVisualizers = () => {
             const physicsKey = `demoVisualizers${fields.physics.value
                 .split("_")
+                .filter(Boolean)
                 .map((part) => part[0].toUpperCase() + part.slice(1))
                 .join("")}`;
             return splitValues(selectedCard.dataset[physicsKey] || selectedCard.dataset.demoVisualizers);
