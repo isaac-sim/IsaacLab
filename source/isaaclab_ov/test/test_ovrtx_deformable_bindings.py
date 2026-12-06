@@ -32,6 +32,7 @@ if not _MISSING_MODULES:
     from isaaclab_ov.renderers.ovrtx_renderer import OVRTXRenderer
     from isaaclab_ov.stage import OvstageBackend
     from ovrtx import DataAccess
+    from ovstage import dltensor_to_numpy
 
     from pxr import Gf, Usd, UsdGeom
 
@@ -159,6 +160,19 @@ def test_geometry_bindings_follow_mixed_sdp_points_and_pointer_swaps(mode):
             np.testing.assert_array_equal(item.numpy(), array.numpy())
         else:
             assert (item.data if use_ovstage else item.ptr) == array.ptr
+    if use_ovstage:
+        # The cloth moves in place while only the volume receives a new buffer.
+        cloth_path, volume_path, *_ = points
+        publication.points[cloth_path].fill_(wp.vec3f(-1))
+        publication.points = {**publication.points, volume_path: wp.clone(publication.points[volume_path])}
+        renderer._warp_device.stream.cuda_stream = 43
+        renderer.update_geometries()
+        assert write.call_count == 3
+        updated = write.call_args.kwargs["tensors"]
+        assert updated[0] is data[0]
+        np.testing.assert_array_equal(dltensor_to_numpy(updated[0]), -1)
+        assert updated[1].data == publication.points[volume_path].ptr
+        assert write.call_args.kwargs["cuda_stream"] == 43
     if mode == "async":
         # Mutating live physics storage cannot change either queued snapshot.
         snapshots = [call.args[0] for call in write.call_args_list]

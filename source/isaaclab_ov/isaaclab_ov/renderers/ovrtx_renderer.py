@@ -598,6 +598,7 @@ class OVRTXRenderer(BaseRenderer):
         self._transform_writes = _AsyncWriteBuffers(SceneDataFormat.TransposedMatrix44d() for _ in range(2))
         self._object_scales: wp.array | None = None
         self._geometry_paths: list[str] = []
+        self._geometry_tensors: dict[str, tuple[wp.array, ovstage.DLTensor]] = {}
         self._visible_envs: np.ndarray | None = None
         self._hidden_marker_rows: torch.Tensor | None = None
         self._hidden_envs: wp.array | None = None
@@ -764,6 +765,7 @@ class OVRTXRenderer(BaseRenderer):
         """Bind SDP's world-space point prims without applying inherited transforms again."""
         points = self._sdp.get_geometry_points()
         self._geometry_paths = list(points)
+        self._geometry_tensors.clear()
         if not self._geometry_paths:
             return
         prim_count = len(self._geometry_paths)
@@ -1852,17 +1854,25 @@ class OVRTXRenderer(BaseRenderer):
             offsets = list(self._geometry_offsets.values())
             points = [output[start:end] for start, end in zip(offsets, [*offsets[1:], len(output)], strict=True)]
         else:
-            points = self._sdp.get_geometry_points()
-            points = [points[path] for path in self._geometry_paths]
+            point_views = self._sdp.get_geometry_points()
         timestamp = self._sdp.backend.geometry_timestamp
         if self._geometry_timestamp == timestamp:
             return
         if self._use_ovstage:
+            tensors = []
+            for path in self._geometry_paths:
+                view = point_views[path]
+                cached = self._geometry_tensors.get(path)
+                # SDP replaces the row view when a producer swaps its storage.
+                if cached is None or cached[0] is not view:
+                    cached = (view, points_tensor_from_warp(view))
+                    self._geometry_tensors[path] = cached
+                tensors.append(cached[1])
             self.scene.stage.write_attribute(
                 binding,
                 "points",
                 ordinal=self.scene.ordinal,
-                tensors=[points_tensor_from_warp(array) for array in points],
+                tensors=tensors,
                 is_array=True,
                 semantic=ovstage.AttributeSemantic.POINT,
                 cuda_stream=stream.cuda_stream or 1,
@@ -1870,6 +1880,7 @@ class OVRTXRenderer(BaseRenderer):
         elif asynchronous:
             self._geometry_writes.submit(binding, points, stream)
         else:
+            points = [point_views[path] for path in self._geometry_paths]
             binding.write(points, data_access=DataAccess.ASYNC, cuda_stream=stream.cuda_stream or 1)
         self._geometry_timestamp = timestamp
 
@@ -2255,6 +2266,7 @@ class OVRTXRenderer(BaseRenderer):
             self._transform_writes = _AsyncWriteBuffers(SceneDataFormat.TransposedMatrix44d() for _ in range(2))
             self._geometry_offsets.clear()
             self._geometry_paths = []
+            self._geometry_tensors.clear()
             self._geometry_timestamp = -1
             self._transforms_timestamp = -1
             self._output_id_color_buffers.clear()
