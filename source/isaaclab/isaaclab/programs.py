@@ -153,6 +153,11 @@ EXAMPLES = (
         newton_gl_args=("--physics", "newton_vbd"),
     ),
     ProgramSpec(
+        "dexterous-pick-and-place",
+        "examples/dexterous_pick_and_place.py",
+        "Grasp, transport, and place objects with multifingered hands across backends.",
+    ),
+    ProgramSpec(
         "heterogeneous-scene",
         "examples/heterogeneous_scene.py",
         "Compose heterogeneous task scenes.",

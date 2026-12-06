@@ -1,0 +1,1 @@
+* Added the ``dexterous-pick-and-place`` example program (``isaaclab example dexterous-pick-and-place``) for multifingered grasping, transport, and placement with ``KUKA_ALLEGRO_CFG`` and ``G129_CFG_WITH_DEX3_BASE_FIX`` across ``newton_mjwarp``, ``ovphysx``, ``isaacsim_physx``, and coupled MJWarp-VBD deformable simulation.

@@ -248,6 +248,28 @@ OVERRIDES = {
             ("isaacsim_physx", "default", "viser"): "Viser cannot import PhysX deformable attributes",
         }
     ),
+    "examples/dexterous_pick_and_place.py": ScriptOverride(
+        args=("--num_envs", "1"),
+        startup_timeout=600.0,
+        case_skip_reasons={
+            ("ovphysx", "newton_warp", v): "NewtonWarpRenderer requires a Newton physics backend" for v in VISUALIZERS
+        }
+        | {("ovphysx", r, "newton"): "Newton visualizer requires a Newton physics backend" for r in ("none", "ovrtx")}
+        | {
+            ("newton_mjwarp_vbd", r, v): "Coupled VBD deformables are not supported by Rerun or Viser viewers"
+            for r in ("none", "newton_warp", "ovrtx")
+            for v in ("rerun", "viser")
+        }
+        | (
+            {
+                ("newton_mjwarp_vbd", r, v): "Automatic volume tetrahedralization requires pytetwild"
+                for r in ("none", "newton_warp", "ovrtx")
+                for v in VISUALIZERS
+            }
+            if importlib.util.find_spec("pytetwild") is None
+            else {}
+        ),
+    ),
     "examples/mpm/newton_mpm_granular.py": ScriptOverride(fixed_physics_backend="newton_mpm"),
     "examples/mpm/newton_mpm_twoway_coupling.py": ScriptOverride(
         args=("--max_steps", "2", "--voxel_size", "0.2"),

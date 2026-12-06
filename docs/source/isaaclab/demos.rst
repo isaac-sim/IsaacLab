@@ -305,3 +305,28 @@ Focused examples
       (``initial_renderer="rtx"``) load the full render-only data center without adding physics geometry.
       Requires the external Rizon/SHARPA robot asset bundle; see the
       :download:`asset and recording setup <../../../source/isaaclab_tasks/isaaclab_tasks/contrib/gb300_sharpa_insertion/README.md>`.
+
+   .. grid-item-card:: Dexterous pick and place
+
+      .. _dexterous-pick-and-place-example:
+
+      .. figure:: ../_static/examples/dexterous_pick_and_place.jpg
+         :width: 100%
+         :alt: A KUKA iiwa7 arm and Allegro Hand transporting a cylinder toward a tabletop goal pad.
+
+         OVRTX preview on kit-less Omniverse PhysX.
+
+      A 7-DoF KUKA LBR iiwa7 with an Allegro Hand (``kuka_allegro``) or a fixed-pelvis
+      Unitree G1 upper body with Dex3 hands (``g1_dex3``) grasps, lifts, transports, and
+      places an upright cylinder using closed-loop differential inverse kinematics and
+      bundled ``isaaclab_assets`` models across ``newton_mjwarp``, ``ovphysx``,
+      ``isaacsim_physx``, and coupled MJWarp-VBD deformable simulation.
+
+      .. code-block:: bash
+
+         uvx --torch-backend cu130 isaaclab example dexterous-pick-and-place
+         uvx --torch-backend cu130 --from 'isaaclab[ovphysx]' isaaclab example dexterous-pick-and-place --robot g1_dex3 --physics ovphysx --viz none --max_steps 500
+
+      From a checkout, use ``uv run isaaclab example dexterous-pick-and-place`` and pass
+      ``--extra tetrahedralization`` with ``--physics newton_mjwarp_vbd`` for coupled
+      rigid-deformable grasping.
