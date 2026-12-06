@@ -16,15 +16,17 @@ from isaaclab.utils import configclass, replace
 
 from isaaclab_contrib.terrains.config import TRAIL_TERRAINS_CFG
 
-from isaaclab_tasks.core.velocity.velocity_env_cfg import MySceneCfg, RoughPhysicsCfg
+from isaaclab_tasks.core.velocity.velocity_env_cfg import MySceneCfg
 
 from ..velocity_flat import FlatVelocityPhysicsCfg
 from .flat_env_cfg import TASK as FLAT_TASK
 from .flat_env_cfg import AnymalDFlatMDP2EnvCfg
 
-_FLAT_SCENE = AnymalDFlatMDP2EnvCfg().scene
-_ROUGH_MJWARP = RoughPhysicsCfg().newton_mjwarp
-_MJWARP = replace(_ROUGH_MJWARP, solver_cfg=replace(_ROUGH_MJWARP.solver_cfg, cone="elliptic", impratio=100.0))
+_FLAT = AnymalDFlatMDP2EnvCfg()
+_FLAT_MJWARP = _FLAT.sim.physics.newton_mjwarp
+# A mesh gives more contacts than a plane, up to about 40 constraints per world on the hardest trails. Larger limits
+# than these slow the solver down.
+_MJWARP = replace(_FLAT_MJWARP, solver_cfg=replace(_FLAT_MJWARP.solver_cfg, nconmax=50, njmax=200))
 
 robot, scene, height_scanner = mdp2.Entity("robot"), mdp2.Entity("scene"), mdp2.Entity("height_scanner")
 _TRAIL = next(iter(TRAIL_TERRAINS_CFG.sub_terrains.values()))
@@ -128,11 +130,9 @@ class AnymalDTrailMDP2EnvCfg(AnymalDFlatMDP2EnvCfg):
     are commanded along +x, the direction of the goal, and move to harder trails as their robots reach the goal.
     """
 
-    sim: SimulationCfg = replace(
-        AnymalDFlatMDP2EnvCfg().sim, physics=FlatVelocityPhysicsCfg(newton_mjwarp=_MJWARP, default=_MJWARP)
-    )
+    sim: SimulationCfg = replace(_FLAT.sim, physics=FlatVelocityPhysicsCfg(newton_mjwarp=_MJWARP, default=_MJWARP))
     scene: MySceneCfg = replace(
-        _FLAT_SCENE,
+        _FLAT.scene,
         height_scanner=NewtonRaycastSensorCfg(
             prim_path="{ENV_REGEX_NS}/Robot/base",
             offset=NewtonRaycastSensorCfg.OffsetCfg(pos=(0.0, 0.0, 20.0)),
@@ -141,7 +141,7 @@ class AnymalDTrailMDP2EnvCfg(AnymalDFlatMDP2EnvCfg):
             global_world_only=True,
         ),
         terrain=replace(
-            _FLAT_SCENE.terrain,
+            _FLAT.scene.terrain,
             terrain_type="generator",
             terrain_generator=TRAIL_TERRAINS_CFG,
             max_init_terrain_level=1,
