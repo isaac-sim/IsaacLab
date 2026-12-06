@@ -161,7 +161,12 @@ class reset_to_grasp(ManagerTermBase):
 
         object_cfg = getattr(env.cfg.scene, asset_cfg.name)
         plan = env.scene.clone_plan
-        object_prototypes = cloner.path.get_asset_prototypes(plan, object_cfg.prim_path)
+        # Sensors declared on the object prim share its path but spawn nothing, so only spawned prototypes count.
+        object_prototypes = [
+            prototype_id
+            for prototype_id in cloner.path.get_asset_prototypes(plan, object_cfg.prim_path)
+            if getattr(plan.asset_cfgs[prototype_id], "spawn", None) is not None
+        ]
         if len(object_prototypes) == 0:
             raise ValueError(f"Could not find clone-plan prototypes for asset '{asset_cfg.name}'.")
 
