@@ -14,6 +14,7 @@ from isaaclab.sensors import patterns
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
 
+from isaaclab_contrib.terrains import TrailMaterialCfg
 from isaaclab_contrib.terrains.config import TRAIL_TERRAINS_CFG
 
 from isaaclab_tasks.core.velocity.velocity_env_cfg import MySceneCfg
@@ -144,6 +145,7 @@ class AnymalDTrailMDP2EnvCfg(AnymalDFlatMDP2EnvCfg):
             _FLAT.scene.terrain,
             terrain_type="generator",
             terrain_generator=TRAIL_TERRAINS_CFG,
+            visual_material=TrailMaterialCfg(),
             max_init_terrain_level=1,
         ),
     )

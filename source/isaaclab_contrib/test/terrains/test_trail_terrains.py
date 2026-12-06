@@ -6,6 +6,7 @@
 import numpy as np
 import pytest
 import trimesh
+from matplotlib.colors import hsv_to_rgb
 
 from isaaclab.terrains import TerrainGenerator
 from isaaclab.utils import replace
@@ -14,6 +15,7 @@ from isaaclab_contrib.terrains import (
     Curriculum,
     Sampler,
     TrailColorCfg,
+    TrailColorsCfg,
     TrailConstantRollCfg,
     TrailDecorationsCfg,
     TrailLoopsCfg,
@@ -29,7 +31,7 @@ from isaaclab_contrib.terrains.config import TRAIL_TERRAINS_CFG
 pytestmark = [pytest.mark.unit, pytest.mark.kitless]
 
 SIZE = (50.0, 40.0)
-GOAL = (255, 0, 255)
+GOAL = (hsv_to_rgb(TrailColorsCfg().goal.hsv) * 255.0).astype(np.uint8)
 
 
 @pytest.fixture

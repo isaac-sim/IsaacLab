@@ -104,10 +104,12 @@ Semantics
 
 :attr:`~TrailTerrainCfg.colors` colors the trail, the floor, and the start and goal platforms,
 :attr:`TrailFeatureCfg.color` the features, and :attr:`TrailDecorationsCfg.color` the decorations. The defaults are for
-display: the start shares the trail's brown, and decorations keep their asset colors. To decode regions from the mesh,
-for example with a color-sensitive ray caster, give each region a distinct uniform color. With Kit
-rendering, set ``visual_material=None`` in the :class:`~isaaclab.terrains.TerrainImporterCfg` to render the vertex
-colors; the Newton viewer draws each mesh in a single color.
+display: the start shares the trail's brown, the goal is gravel, the trail fades into the floor across a
+:attr:`~TrailColorsCfg.verge`, and decorations keep their asset colors. Colors vary smoothly over a few meters. To decode
+regions from the mesh, for example with a color-sensitive ray caster, give each region a distinct uniform color and set
+the verge to zero. To render the vertex colors with RTX, set ``visual_material=TrailMaterialCfg()`` in the
+:class:`~isaaclab.terrains.TerrainImporterCfg`, a matte material that reads them; the Newton viewer draws each mesh in
+a single color.
 
 Robots spawn on the start platform, and the trail leads along +x to the goal platform. With
 :attr:`~TrailTerrainCfg.downhill`, the default, the terrain is turned so that its slope descends towards the goal,

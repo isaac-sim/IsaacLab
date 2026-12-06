@@ -6,6 +6,7 @@
 __all__ = [
     "Curriculum",
     "Sampler",
+    "spawn_trail_material",
     "sweep",
     "trail_terrain",
     "TrailColorCfg",
@@ -16,6 +17,7 @@ __all__ = [
     "TrailFeatureCfg",
     "TrailJumpsCfg",
     "TrailLoopsCfg",
+    "TrailMaterialCfg",
     "TrailNoiseDeformationCfg",
     "TrailParallelRampsCfg",
     "TrailRampsCfg",
@@ -52,7 +54,7 @@ from .features_cfg import (
     TrailWavesCfg,
     TrailWingsCfg,
 )
-from .trail_terrains import Sampler, sweep, trail_terrain
+from .trail_terrains import Sampler, spawn_trail_material, sweep, trail_terrain
 from .trail_terrains_cfg import (
     Curriculum,
     TrailColorCfg,
@@ -60,6 +62,7 @@ from .trail_terrains_cfg import (
     TrailConstantRollCfg,
     TrailDecorationsCfg,
     TrailFeatureCfg,
+    TrailMaterialCfg,
     TrailNoiseDeformationCfg,
     TrailRippleDeformationCfg,
     TrailSineDeformationCfg,

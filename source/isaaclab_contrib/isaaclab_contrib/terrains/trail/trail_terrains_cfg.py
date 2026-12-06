@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import MISSING
 
+from isaaclab.sim import PreviewSurfaceCfg
 from isaaclab.terrains import SubTerrainBaseCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
@@ -35,32 +36,48 @@ Value = float | Range | Curriculum
 
 @configclass
 class TrailColorCfg:
-    """Color of a semantic region, sampled in HSV space with each channel in [0, 1]."""
+    """Color of a semantic region in HSV space, with each channel in [0, 1].
+
+    Each range is spanned by a field that varies smoothly over a few meters, shared by all regions of a terrain.
+    """
 
     hsv: tuple[float | Range, float | Range, float | Range] = MISSING
 
     uniform: bool = False
-    """Whether to draw one color for the whole region rather than one per vertex."""
+    """Whether to draw one color for the whole region rather than vary it across the region."""
 
 
 BROWN = TrailColorCfg(hsv=((0.05, 0.1), (0.4, 0.7), (0.1, 0.2)))
-GREEN = TrailColorCfg(hsv=((0.3, 0.35), (0.8, 0.9), (0.05, 0.15)))
-MAGENTA = TrailColorCfg(hsv=(5.0 / 6.0, 1.0, 1.0))
+GREEN = TrailColorCfg(hsv=((0.25, 0.3), (0.6, 0.75), (0.07, 0.13)))
+GRAVEL = TrailColorCfg(hsv=(0.09, 0.4, 0.22))
 
 
 @configclass
 class TrailColorsCfg:
     """Vertex colors that label the semantic regions of a trail.
 
-    The defaults are for display: the start shares the trail's brown. To decode regions from the mesh, for example
-    with a color-sensitive ray caster, give each region a distinct uniform color, including
-    :attr:`TrailFeatureCfg.color` and :attr:`TrailDecorationsCfg.color`.
+    The defaults are for display: the start shares the trail's brown, and the goal is gravel. To decode regions
+    from the mesh, for example with a color-sensitive ray caster, give each region a distinct uniform color, including
+    :attr:`TrailFeatureCfg.color` and :attr:`TrailDecorationsCfg.color`, and set :attr:`verge` to zero.
     """
 
     trail: TrailColorCfg = BROWN
     floor: TrailColorCfg = GREEN
     start: TrailColorCfg = BROWN
-    goal: TrailColorCfg = MAGENTA
+    goal: TrailColorCfg = GRAVEL
+
+    verge: float = 0.5
+    """Width beyond the walls across which the trail fades into the floor [m]. Zero colors each region distinctly."""
+
+
+@configclass
+class TrailMaterialCfg(PreviewSurfaceCfg):
+    """Matte material that renders the vertex colors of trails, for
+    :attr:`~isaaclab.terrains.TerrainImporterCfg.visual_material`."""
+
+    func: Callable | str = "{DIR}.trail_terrains:spawn_trail_material"
+
+    roughness: float = 1.0
 
 
 @configclass
