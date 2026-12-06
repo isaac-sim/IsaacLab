@@ -147,7 +147,11 @@ class ActuatorNetLSTM(ActuatorNetBase):
         self._network_input = wp.zeros((batch, 1, 2), dtype=wp.float32, device=self._device)
         self._hidden_state = wp.zeros((num_layers, batch, hidden_dim), dtype=wp.float32, device=self._device)
         self._cell_state = wp.zeros_like(self._hidden_state)
-        self._network_inputs = {"input": self._network_input, "h0": self._hidden_state, "c0": self._cell_state}
+        # an ONNX file takes a time-major (1, rows, 2) input, which has the memory layout of the (rows, 1, 2) buffer
+        network_input = self._network_input
+        if self.cfg.network_file.endswith(".onnx"):
+            network_input = network_input.reshape((1, batch, 2))
+        self._network_inputs = {"input": network_input, "h0": self._hidden_state, "c0": self._cell_state}
         # run the network once: Warp-NN allocates its outputs and loads its kernels, which a CUDA graph cannot record
         if not self._is_torch_fallback:
             self.network.prepare(self._network_inputs)
