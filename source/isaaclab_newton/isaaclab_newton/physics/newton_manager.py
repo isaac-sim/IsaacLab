@@ -566,6 +566,8 @@ class NewtonManager(PhysicsManager):
         if backend is None or backend.solver_observables is None:
             return
         kinds = set().union(*self._requested_solver_observables.values())
+        if backend.solver_ops.diagnostic_observables is not None:
+            kinds.update(backend.solver_ops.diagnostic_observables.kinds)
         if kinds == backend.solver_observables.kinds:
             return
         backend.solver_observables = backend.solver_observables.select(kinds) if kinds else None
@@ -576,8 +578,10 @@ class NewtonManager(PhysicsManager):
         backend.invalidate_graph()
 
     def get_solver_observables(self) -> SolverBase.Observables | None:
-        """Return the outputs populated by each solver substep, or ``None`` when unrequested."""
-        return self.backend.solver_observables if self.backend is not None else None
+        """Return caller-requested outputs populated by each solver substep, or ``None`` when unrequested."""
+        kinds = set().union(*self._requested_solver_observables.values())
+        outputs = self.backend.solver_observables if self.backend is not None else None
+        return outputs.select(kinds) if outputs is not None and kinds else None
 
     def get_scene_data_provider(self) -> SceneDataProvider:
         """Return the active scene data provider."""

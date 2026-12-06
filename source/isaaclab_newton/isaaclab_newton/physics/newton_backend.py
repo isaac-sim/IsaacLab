@@ -470,7 +470,7 @@ class NewtonBackend:
         ] = []
         """Run after each solve, before output-state swapping and force clearing."""
         self.solver_observables: SolverBase.Observables | None = None
-        """Requested solver outputs populated by every substep, or ``None``."""
+        """Consumer and diagnostic outputs populated by every substep, or ``None``."""
         self.post_step_callbacks: list[Callable[[], None]] = []
         """Run once after the last solver substep of a :meth:`step`."""
         self.solver_init_callbacks: list[Callable[[], None]] = []
@@ -546,11 +546,14 @@ class NewtonBackend:
         if not ops.single_state:
             ops.init_state(self.state_1)
         self._allocate_contacts()
-        requested = set(observable_kinds or ())
+        diagnostic = ops.diagnostic_kinds & solver.supported_observables if self.cfg.debug_mode else frozenset()
+        step_kinds = set(observable_kinds or ()) | diagnostic
+        requested = set(step_kinds)
         if self.contact_sensors:
             requested.update(SensorContact.solver_observable_kinds)
         outputs = solver.observables(requested, contacts=self.contacts) if requested else None
-        self.solver_observables = outputs.select(observable_kinds) if observable_kinds else None
+        self.solver_observables = outputs.select(step_kinds) if step_kinds else None
+        ops.diagnostic_observables = outputs.select(diagnostic) if diagnostic else None
         self.contact_observables = outputs if self.contact_sensors else None
         state_0 = self.state_0
         self.staged_body_f = wp.zeros_like(state_0.body_f) if state_0.body_count else None
