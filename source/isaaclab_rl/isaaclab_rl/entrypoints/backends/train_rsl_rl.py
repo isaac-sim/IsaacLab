@@ -23,6 +23,7 @@ from isaaclab.utils.string import list_intersection
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
+from isaaclab_tasks.utils.task_registration import run_task_registration_callback
 
 from ...utils.wandb import announce_new_run, resolve_wandb_entity
 from ..common import (
@@ -70,7 +71,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     )
     cli_args.add_rsl_rl_args(parser)
     add_launcher_args(parser)
-    remaining_args_env_registration = cli_args.register_external_tasks(argv)
+    remaining_args_env_registration = run_task_registration_callback(argv)
     args_cli, remaining_args = setup_preset_cli(parser, argv)
     if remaining_args_env_registration is not None:
         _, remaining_args_env_registration = setup_preset_cli(parser, remaining_args_env_registration)
