@@ -74,6 +74,10 @@ The following features are currently available in ``isaaclab_contrib``:
        including the :class:`~isaaclab_contrib.assets.Multirotor` asset, :class:`~isaaclab_contrib.actuators.Thruster`
        actuator with asymmetric motor dynamics, and :class:`~isaaclab_contrib.mdp.actions.ThrustAction` MDP terms.
      - API reference: :mod:`~isaaclab_contrib.assets`, :mod:`~isaaclab_contrib.actuators`, :mod:`~isaaclab_contrib.mdp`
+   * - **Trail Terrains**
+     - Procedurally generated mountain-bike trails for the terrain generator, with a curriculum over trail
+       features and semantic vertex colors.
+     - :doc:`/source/concepts/trail_terrains`
    * - **Geometric Controllers**
      - Geometric controllers for multirotor attitude, velocity, acceleration, and position tracking
        on SO(3) (Lee et al.). Suitable for both trajectory following and RL baselines.

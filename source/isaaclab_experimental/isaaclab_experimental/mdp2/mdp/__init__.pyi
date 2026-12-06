@@ -17,6 +17,7 @@ __all__ = [
     "uniform_pose_command",
     "uniform_velocity_command",
     "difficulty_scheduler",
+    "terrain_levels",
     "push_by_setting_velocity",
     "randomize_actuator_gains",
     "randomize_joint_parameters",
@@ -39,7 +40,9 @@ __all__ = [
     "base_ang_vel",
     "base_lin_vel",
     "body_incoming_wrench",
+    "distance_from_origin",
     "generated_commands",
+    "height_scan",
     "image_rgb",
     "one_hot",
     "joint_pos",
@@ -98,7 +101,7 @@ from .commands import (
     uniform_pose_command,
     uniform_velocity_command,
 )
-from .curriculums import difficulty_scheduler
+from .curriculums import difficulty_scheduler, terrain_levels
 from .events import (
     push_by_setting_velocity,
     randomize_actuator_gains,
@@ -126,7 +129,9 @@ from .observations import (
     base_ang_vel,
     base_lin_vel,
     body_incoming_wrench,
+    distance_from_origin,
     generated_commands,
+    height_scan,
     image_rgb,
     one_hot,
     joint_pos,

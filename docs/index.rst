@@ -125,6 +125,7 @@ Table of Contents
    source/concepts/actuators
    source/concepts/motion_generators
    source/concepts/sensors/index
+   source/concepts/trail_terrains
    source/concepts/renderers
    source/concepts/visualization
    source/concepts/deformables
