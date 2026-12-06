@@ -16,7 +16,7 @@ print("Python Path:", sys.path)
 base_dir = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "."))
 sys.path.append(base_dir)
 
-from isaaclab.utils.assets import retrieve_file_path
+from isaaclab.utils.assets import lease_file_path
 
 """
 Util Functions
@@ -24,8 +24,8 @@ Util Functions
 
 
 def get_gripper_open_width(obj_filepath):
-    local_path = retrieve_file_path(obj_filepath, download_dir="./")
-    obj_mesh = trimesh.load_mesh(local_path)
+    with lease_file_path(obj_filepath) as local_path:
+        obj_mesh = trimesh.load_mesh(local_path)
     aabb = obj_mesh.bounds
 
     return min(0.04, (aabb[1][1] - aabb[0][1]) / 1.25)

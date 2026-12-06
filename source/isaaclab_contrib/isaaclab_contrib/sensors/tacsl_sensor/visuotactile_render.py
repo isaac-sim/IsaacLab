@@ -14,7 +14,7 @@ import numpy as np
 import scipy
 import torch
 
-from isaaclab.utils.assets import retrieve_file_path
+from isaaclab.utils.assets import lease_file_path
 
 logger = logging.getLogger(__name__)
 
@@ -120,24 +120,13 @@ class GelsightRender:
         if self.cfg.mm_per_pixel < eps:
             raise ValueError(f"Input 'mm_per_pixel' must be positive (>= {eps}), got {self.cfg.mm_per_pixel}")
 
-        # Retrieve render data files using the configured base path
-        bg_path = self._get_render_data(self.cfg.sensor_data_dir_name, self.cfg.background_path)
-        calib_path = self._get_render_data(self.cfg.sensor_data_dir_name, self.cfg.calib_path)
-
-        if bg_path is None or calib_path is None:
-            raise FileNotFoundError(
-                "Failed to retrieve GelSight render data files. "
-                f"Base path: {self.cfg.base_data_path or 'default (Isaac Lab Nucleus)'}, "
-                f"Data dir: {self.cfg.sensor_data_dir_name}"
-            )
-
-        self.background = cv2.cvtColor(cv2.imread(bg_path), cv2.COLOR_BGR2RGB)
-
-        # Load calibration data directly
-        calib_data = np.load(calib_path)
-        calib_grad_r = calib_data["grad_r"]
-        calib_grad_g = calib_data["grad_g"]
-        calib_grad_b = calib_data["grad_b"]
+        data_dir = os.path.join(cfg.base_data_path, cfg.sensor_data_dir_name)
+        with lease_file_path(os.path.join(data_dir, cfg.background_path)) as path:
+            self.background = cv2.cvtColor(cv2.imread(path), cv2.COLOR_BGR2RGB)
+        with lease_file_path(os.path.join(data_dir, cfg.calib_path)) as path, np.load(path) as calibration:
+            calib_grad_r = calibration["grad_r"]
+            calib_grad_g = calibration["grad_g"]
+            calib_grad_b = calibration["grad_b"]
 
         image_height = self.cfg.image_height
         image_width = self.cfg.image_width
@@ -214,28 +203,6 @@ class GelsightRender:
     """
     Internal Helpers.
     """
-
-    def _get_render_data(self, data_dir: str, file_name: str) -> str:
-        """Gets the path for the GelSight render data file.
-
-        Args:
-            data_dir: The data directory name containing the render data.
-            file_name: The specific file name to retrieve.
-
-        Returns:
-            The local path to the file.
-
-        Raises:
-            FileNotFoundError: If the file is not found locally or on Nucleus.
-        """
-        # Construct path using the configured base path
-        file_path = os.path.join(self.cfg.base_data_path, data_dir, file_name)
-
-        # Cache directory for downloads
-        cache_dir = os.path.join(os.path.dirname(os.path.realpath(__file__)), data_dir)
-
-        # Use retrieve_file_path to handle local/Nucleus paths and caching
-        return retrieve_file_path(file_path, download_dir=cache_dir, force_download=False)
 
     def _generate_normals(self, img: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Generate the gradient magnitude and direction of the height map.

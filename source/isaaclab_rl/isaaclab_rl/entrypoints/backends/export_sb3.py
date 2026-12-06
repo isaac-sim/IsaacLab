@@ -31,6 +31,7 @@ import isaaclab_tasks  # noqa: F401
 
 from ..common import (
     CHECKPOINT_SELECTORS,
+    checkpoint_log_dir,
     normalize_task_name,
     resolve_checkpoint_selector,
     resolve_published_checkpoint,
@@ -188,7 +189,7 @@ def export_sb3_agent(args_cli: argparse.Namespace, env_cfg: Any, agent_cfg: dict
 
     env_cfg.scene.num_envs = 1
     env_cfg.seed = agent_cfg["seed"]
-    log_dir = os.path.dirname(checkpoint_path)
+    log_dir = checkpoint_log_dir(checkpoint_path, os.path.join("logs", "sb3", normalize_task_name(args_cli.task)))
     env_cfg.log_dir = log_dir
 
     # SB3 constructs torch.distributions.Normal even for deterministic PPO inference. Its eager argument

@@ -303,8 +303,8 @@ def get_published_pretrained_checkpoint(
 ) -> str | None:
     """Gets the path for the pre-trained checkpoint.
 
-    If the checkpoint is not cached locally then the file is downloaded.
-    The cached path is then returned.
+    Use a pre-fetched local checkpoint when present. Otherwise return a process-lifetime
+    path to the checkpoint in the shared asset cache.
 
     Args:
         workflow: The workflow.
@@ -339,15 +339,15 @@ def get_published_pretrained_checkpoint(
     ov_path = get_published_pretrained_checkpoint_path(
         workflow, task_name, physics_backend, render_backend, preset_names=preset_names
     )
-    download_dir = os.path.join(".pretrained_checkpoints", workflow)
+    prefetch_dir = os.path.join(".pretrained_checkpoints", workflow)
     if physics_backend is None:
-        download_dir = os.path.join(download_dir, task_name)
-    resume_path = os.path.join(download_dir, filename)
+        prefetch_dir = os.path.join(prefetch_dir, task_name)
+    resume_path = os.path.join(prefetch_dir, filename)
 
     if not os.path.exists(resume_path):
         print(f"Fetching pre-trained checkpoint : {ov_path}")
         try:
-            resume_path = retrieve_file_path(ov_path, download_dir)
+            resume_path = retrieve_file_path(ov_path)
         except FileNotFoundError:
             # the asset server reports a checkpoint that was never published and a server it
             # cannot reach the same way, so both are covered by the same message
@@ -374,8 +374,7 @@ def get_published_pretrained_checkpoint(
                     " a directory left behind by a container run is owned by root."
                 )
             raise RuntimeError(
-                f"Failed to download the pre-trained checkpoint '{ov_path}' into"
-                f" '{os.path.abspath(download_dir)}': {type(exc).__name__}: {exc}.{hint}"
+                f"Failed to download the pre-trained checkpoint '{ov_path}': {type(exc).__name__}: {exc}.{hint}"
             ) from exc
     else:
         print("Using pre-fetched pre-trained checkpoint")
