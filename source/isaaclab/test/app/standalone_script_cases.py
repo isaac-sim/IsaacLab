@@ -249,7 +249,6 @@ OVERRIDES = {
         }
     ),
     "examples/dexterous_pick_and_place.py": ScriptOverride(
-        args=("--num_envs", "1"),
         startup_timeout=600.0,
         case_skip_reasons={
             ("ovphysx", "newton_warp", v): "NewtonWarpRenderer requires a Newton physics backend" for v in VISUALIZERS

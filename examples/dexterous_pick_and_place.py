@@ -6,21 +6,21 @@
 """Pick, transport, and place tabletop objects with multifingered hands across backends.
 
 Multifingered grasping requires coordinated palm pose tracking and multi-contact finger
-closure across rigid and deformable solvers. This demo runs closed-loop task-space
+closure across rigid and deformable solvers. This example runs closed-loop task-space
 differential inverse kinematics and palmar power-grasp sequencing on two articulated
 manipulators bundled in ``isaaclab_assets``:
 
 * ``kuka_allegro``: 7-DoF KUKA LBR iiwa7 arm with a 16-DoF Wonik Allegro Hand.
 * ``g1_dex3``: Fixed-pelvis Unitree G1 humanoid upper body with 7-DoF Dex3 three-finger hands.
 
-Command-line flags switch the physics engine (``newton_mjwarp``, ``ovphysx``, ``physx``,
+Command-line flags switch the physics engine (``newton_mjwarp``, ``ovphysx``,
 ``isaacsim_physx``), enable coupled rigid-deformable grasping (``newton_mjwarp_vbd`` via
 :class:`~isaaclab_newton.physics.coupling.CouplerProxyCfg`), and select a kit-less camera
 renderer (``newton_warp``, ``ovrtx``).
 
 .. code-block:: bash
 
-    # Interactive KUKA-Allegro demo in the Newton OpenGL viewer
+    # Interactive KUKA-Allegro example in the Newton OpenGL viewer
     uv run isaaclab example dexterous-pick-and-place --robot kuka_allegro
 
     # Unitree G1-Dex3 on kit-less Omniverse PhysX (single 500-step episode)
@@ -35,12 +35,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from isaaclab.app import add_launcher_args, launch_simulation
+from isaaclab.app.logging_utils import configure_console_logging
 
 parser = argparse.ArgumentParser(description="Multifingered dexterous pick-and-place across Isaac Lab backends.")
 parser.add_argument(
@@ -59,7 +62,7 @@ parser.add_argument(
     "--renderer",
     default="none",
     choices=["none", "newton_warp", "ovrtx"],
-    help="Optional kit-less camera renderer for RGB frame / video capture.",
+    help="Optional kit-less camera renderer for RGB frame and video capture.",
 )
 parser.add_argument("--num_envs", type=int, default=1, help="Number of parallel environments to spawn.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Control step limit; -1 runs continuously.")
@@ -92,11 +95,10 @@ from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
 from isaaclab.assets.deformable_object import DeformableObjectCfg
 from isaaclab.controllers import DifferentialIKController, DifferentialIKControllerCfg
-from isaaclab.physics import PhysicsCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg, ContactSensorCfg
 from isaaclab.sim.spawners.materials import UsdPhysicsRigidBodyMaterialCfg
-from isaaclab.utils import configclass, instantiate, replace
+from isaaclab.utils import instantiate, replace
 
 from isaaclab_newton.physics import (  # isort: skip
     MJWarpSolverCfg,
@@ -115,17 +117,461 @@ from isaaclab_assets.robots.kuka_allegro import (  # isort: skip
 from isaaclab_assets.robots.unitree import G129_CFG_WITH_DEX3_BASE_FIX  # isort: skip
 
 if TYPE_CHECKING:
+    from pxr import Usd
+
+    from isaaclab.renderers import RendererCfg
     from isaaclab.scene import InteractiveScene
 
+logger = logging.getLogger("isaaclab.examples.dexterous_pick_and_place")
 
 SIM_DT = 1.0 / 240.0
 DECIMATION = 2
 CTRL_DT = SIM_DT * DECIMATION
+CAPTURE_STRIDE = 2
+CAPTURE_FPS = round(1.0 / (CAPTURE_STRIDE * CTRL_DT))
+
+
+def run_demo(
+    sim: sim_utils.SimulationContext,
+    scene: InteractiveScene,
+    spec: RobotTaskSpec,
+    is_deformable: bool,
+) -> dict[str, Any]:
+    """Execute closed-loop multifingered pick, lift, lateral transport, placement, and retreat."""
+    from isaaclab.utils.math import matrix_from_quat, quat_inv, subtract_frame_transforms
+
+    device = sim.device
+    num_envs = scene.num_envs
+    robot = scene["robot"]
+    env_origins = scene.env_origins
+
+    arm_ids, _ = robot.find_joints(list(spec.arm_joint_exprs), preserve_order=True)
+    hand_ids, _ = robot.find_joints(list(spec.hand_joint_names), preserve_order=True)
+    arm_limits = robot.data.joint_pos_limits.torch[:, arm_ids]
+    arm_lo = arm_limits[..., 0] + 0.03
+    arm_hi = arm_limits[..., 1] - 0.03
+    palm_body_idx = robot.find_bodies(spec.palm_body)[0][0]
+    jacobi_body_idx = palm_body_idx - 1 if robot.is_fixed_base else palm_body_idx
+
+    ik_controller = DifferentialIKController(
+        DifferentialIKControllerCfg(
+            command_type="pose",
+            use_relative_mode=False,
+            ik_method="dls",
+            ik_params={"lambda_val": 0.03},
+        ),
+        num_envs=num_envs,
+        device=device,
+    )
+
+    q_open = torch.tensor(spec.hand_open, device=device, dtype=torch.float32).unsqueeze(0).expand(num_envs, -1)
+    q_closed = torch.tensor(spec.hand_closed, device=device, dtype=torch.float32).unsqueeze(0).expand(num_envs, -1)
+    palm_quat_w = (
+        torch.tensor(spec.palm_quat_xyzw, device=device, dtype=torch.float32).unsqueeze(0).expand(num_envs, -1)
+    )
+
+    pick_w = env_origins + torch.tensor(spec.pick_pos, device=device, dtype=torch.float32)
+    goal_w = env_origins + torch.tensor(spec.goal_pos, device=device, dtype=torch.float32)
+    pre_off = torch.tensor(spec.pregrasp_offset, device=device, dtype=torch.float32)
+    grasp_off = torch.tensor(spec.grasp_offset, device=device, dtype=torch.float32)
+    lift_vec = torch.tensor((0.0, 0.0, spec.lift_height), device=device, dtype=torch.float32)
+
+    p_pre = pick_w + pre_off
+    p_grasp = pick_w + grasp_off
+    p_lift = p_grasp + lift_vec
+    p_carry = goal_w + grasp_off + lift_vec
+    place_bias = (
+        torch.tensor((0.0, 0.015, 0.001), device=device, dtype=torch.float32)
+        if spec.name == "kuka_allegro"
+        else torch.tensor((0.0, 0.020, -0.002), device=device, dtype=torch.float32)
+    )
+    p_place = goal_w + grasp_off + place_bias
+    retreat_vec = (
+        torch.tensor((-0.02, 0.008, 0.015), device=device, dtype=torch.float32)
+        if spec.name == "kuka_allegro"
+        else torch.tensor((-0.02, 0.0, 0.015), device=device, dtype=torch.float32)
+    )
+    p_retreat = (
+        goal_w + pre_off + place_bias + retreat_vec if spec.name == "kuka_allegro" else goal_w + pre_off + retreat_vec
+    )
+
+    # Phase schedule: (name, step_count, start_palm_pos, end_palm_pos, start_grip, end_grip)
+    schedule = (
+        ("pregrasp", 50, p_pre, p_pre, 0.0, 0.0),
+        ("insert", 65, p_pre, p_grasp, 0.0, 0.0),
+        ("close", 55, p_grasp, p_grasp, 0.0, 1.0),
+        ("lift", 65, p_grasp, p_lift, 1.0, 1.0),
+        ("transport", 85, p_lift, p_carry, 1.0, 1.0),
+        ("place", 70, p_carry, p_place, 1.0, 1.0),
+        ("release", 40, p_place, p_place, 1.0, 0.0),
+        ("retreat", 35, p_place, p_retreat, 0.0, 0.0),
+        ("settle", 35, p_retreat, p_retreat, 0.0, 0.0),
+    )
+    episode_steps = sum(s[1] for s in schedule)
+
+    cam_aov = "simple_shading_full_mdl" if args_cli.renderer == "ovrtx" else "rgb"
+    capture_output = args_cli.output_dir is not None and args_cli.renderer != "none"
+    mid_capture_step = ((50 + 65 + 55 + 65 + 42) // CAPTURE_STRIDE) * CAPTURE_STRIDE
+
+    def reset_episode() -> torch.Tensor:
+        scene.reset()
+        q_init = robot.data.default_joint_pos.torch.clone()
+        q_init[:, hand_ids] = q_open
+        robot.write_joint_position_to_sim_index(position=q_init)
+        robot.write_joint_velocity_to_sim_index(velocity=torch.zeros_like(q_init))
+        sim.forward()
+        scene.update(0.0)
+        ik_controller.reset()
+        # Converge elbow-up arm posture onto p_pre kinematically on rigid backends
+        # (coupled VBD starts directly at the pre-solved default_joint_pos above).
+        if not is_deformable:
+            for _ in range(50):
+                rp = robot.data.root_link_pos_w.torch
+                rq = robot.data.root_link_quat_w.torch
+                ep, eq = subtract_frame_transforms(
+                    rp,
+                    rq,
+                    robot.data.body_link_pos_w.torch[:, palm_body_idx],
+                    robot.data.body_link_quat_w.torch[:, palm_body_idx],
+                )
+                dp, dq = subtract_frame_transforms(rp, rq, p_pre, palm_quat_w)
+                ik_controller.set_command(torch.cat([dp, dq], dim=-1))
+                jw = robot.data.body_link_jacobian_w.torch[:, jacobi_body_idx, :, :][:, :, arm_ids]
+                rbw = matrix_from_quat(quat_inv(rq))
+                jb = jw.clone()
+                jb[:, :3, :] = torch.bmm(rbw, jw[:, :3, :])
+                jb[:, 3:, :] = torch.bmm(rbw, jw[:, 3:, :])
+                qa = ik_controller.compute(ep, eq, jb, q_init[:, arm_ids])
+                q_init[:, arm_ids] = torch.clamp(qa, arm_lo, arm_hi)
+                robot.write_joint_position_to_sim_index(position=q_init)
+                sim.forward()
+                scene.update(0.0)
+        robot.write_joint_velocity_to_sim_index(velocity=torch.zeros_like(q_init))
+        robot.actuators.target_command.set_position_index(value=q_init)
+        if not is_deformable:
+            obj = scene["object"]
+            pose = obj.data.default_root_pose.torch.clone()
+            pose[:, :3] = pick_w
+            obj.write_root_pose_to_sim_index(root_pose=pose)
+            obj.write_root_velocity_to_sim_index(root_velocity=torch.zeros((num_envs, 6), device=device))
+        else:
+            soft = scene["deformable"]
+            nodal_state = soft.data.default_nodal_state_w.torch.clone()
+            soft.write_nodal_state_to_sim_index(nodal_state)
+        if args_cli.renderer != "none":
+            eyes = env_origins + torch.tensor(spec.camera_eye, device=device, dtype=torch.float32)
+            tgts = env_origins + torch.tensor(spec.camera_target, device=device, dtype=torch.float32)
+            scene["camera"].set_world_poses_from_view(eyes, tgts)
+        scene.write_data_to_sim()
+        sim.forward()
+        scene.update(0.0)
+        ik_controller.reset()
+        return q_init
+
+    q_cmd = reset_episode()
+    top_cap_mask: torch.Tensor | None = None
+    bot_cap_mask: torch.Tensor | None = None
+    if is_deformable:
+        ref_pos = scene["deformable"].data.default_nodal_state_w.torch[..., :3]
+        ref_z = ref_pos[..., 2]
+        ref_span = (ref_z.max(dim=1, keepdim=True).values - ref_z.min(dim=1, keepdim=True).values).clamp(min=1e-6)
+        top_cap_mask = (ref_z >= ref_z.max(dim=1, keepdim=True).values - 0.25 * ref_span).unsqueeze(-1)
+        bot_cap_mask = (ref_z <= ref_z.min(dim=1, keepdim=True).values + 0.25 * ref_span).unsqueeze(-1)
+
+    peak_lift_m = torch.zeros(num_envs, device=device)
+    peak_contact_n = torch.zeros(num_envs, device=device)
+
+    def current_object_z() -> torch.Tensor:
+        if is_deformable:
+            return scene["deformable"].data.nodal_pos_w.torch[..., 2].mean(dim=1).clone()
+        return scene["object"].data.root_pos_w.torch[:, 2].clone()
+
+    start_z = current_object_z()
+    tag = f"{spec.name}_{args_cli.physics}_{args_cli.renderer}"
+    mp4_path: Path | None = None
+    last_captured_frame: np.ndarray | None = None
+    captured_frame_count = 0
+
+    with ExitStack() as stack:
+        video_writer = None
+        if capture_output and args_cli.output_dir is not None:
+            import imageio.v2 as iio
+            from PIL import Image
+
+            args_cli.output_dir.mkdir(parents=True, exist_ok=True)
+            mp4_path = args_cli.output_dir / f"{tag}.mp4"
+            video_writer = stack.enter_context(
+                iio.get_writer(mp4_path, fps=CAPTURE_FPS, codec="libx264", macro_block_size=None)
+            )
+
+        step_count = 0
+        while sim.is_running() and (args_cli.max_steps < 0 or step_count < args_cli.max_steps):
+            ep_t = step_count % episode_steps
+            if ep_t == 0 and step_count > 0:
+                q_cmd = reset_episode()
+                start_z = current_object_z()
+                peak_lift_m.zero_()
+                peak_contact_n.zero_()
+
+            # Resolve active manipulation phase and smoothly blended palm and finger targets.
+            cursor = 0
+            phase_name = schedule[-1][0]
+            palm_des_w = p_retreat
+            grip_frac = 0.0
+            for name, duration, p0, p1, g0, g1 in schedule:
+                if ep_t < cursor + duration:
+                    alpha = _min_jerk_alpha((ep_t - cursor + 1) / duration)
+                    phase_name = name
+                    palm_des_w = p0 + alpha * (p1 - p0)
+                    grip_frac = g0 + alpha * (g1 - g0)
+                    break
+                cursor += duration
+
+            # Differential IK in root frame using backend-neutral body_link_jacobian_w.
+            root_pos_w = robot.data.root_link_pos_w.torch
+            root_quat_w = robot.data.root_link_quat_w.torch
+            palm_pos_w = robot.data.body_link_pos_w.torch[:, palm_body_idx]
+            palm_cur_quat_w = robot.data.body_link_quat_w.torch[:, palm_body_idx]
+
+            ee_pos_b, ee_quat_b = subtract_frame_transforms(root_pos_w, root_quat_w, palm_pos_w, palm_cur_quat_w)
+            des_pos_b, des_quat_b = subtract_frame_transforms(root_pos_w, root_quat_w, palm_des_w, palm_quat_w)
+            ik_controller.set_command(torch.cat([des_pos_b, des_quat_b], dim=-1))
+
+            jac_w = robot.data.body_link_jacobian_w.torch[:, jacobi_body_idx, :, :][:, :, arm_ids]
+            rot_b_w = matrix_from_quat(quat_inv(root_quat_w))
+            jac_b = jac_w.clone()
+            jac_b[:, :3, :] = torch.bmm(rot_b_w, jac_w[:, :3, :])
+            jac_b[:, 3:, :] = torch.bmm(rot_b_w, jac_w[:, 3:, :])
+
+            q_arm_cur = robot.data.joint_pos.torch[:, arm_ids]
+            q_arm_des = torch.clamp(ik_controller.compute(ee_pos_b, ee_quat_b, jac_b, q_arm_cur), arm_lo, arm_hi)
+
+            q_cmd = q_cmd.clone()
+            q_cmd[:, arm_ids] = q_arm_des
+            q_cmd[:, hand_ids] = q_open + grip_frac * (q_closed - q_open)
+            robot.actuators.target_command.set_position_index(value=q_cmd)
+
+            for sub in range(DECIMATION):
+                scene.write_data_to_sim()
+                sim.step(render=(sub == DECIMATION - 1))
+                scene.update(SIM_DT)
+
+            if (
+                video_writer is not None
+                and args_cli.output_dir is not None
+                and step_count < episode_steps
+                and ep_t % CAPTURE_STRIDE == 0
+            ):
+                rgb = scene["camera"].data.output[cam_aov]
+                arr = rgb.torch if hasattr(rgb, "torch") else rgb
+                frame = arr[0, ..., :3].detach().cpu().numpy()
+                if frame.dtype != np.uint8:
+                    frame = np.clip(frame * 255.0, 0, 255).astype(np.uint8)
+                video_writer.append_data(frame)
+                last_captured_frame = frame
+                captured_frame_count += 1
+                if ep_t == 0:
+                    Image.fromarray(frame).save(args_cli.output_dir / f"{tag}_start.png")
+                elif ep_t == mid_capture_step:
+                    Image.fromarray(frame).save(args_cli.output_dir / f"{tag}_mid.png")
+
+            if is_deformable:
+                obj_pos_w = scene["deformable"].data.nodal_pos_w.torch.mean(dim=1)
+            else:
+                obj_pos_w = scene["object"].data.root_pos_w.torch
+                net_f = scene["contacts"].data.net_forces_w.torch.norm(dim=-1).squeeze(-1)
+                peak_contact_n = torch.maximum(peak_contact_n, net_f)
+
+            peak_lift_m = torch.maximum(peak_lift_m, obj_pos_w[:, 2] - start_z)
+            step_count += 1
+
+            if step_count % 90 == 0 or ep_t + 1 == episode_steps:
+                xy_err_mm = (obj_pos_w[:, :2] - goal_w[:, :2]).norm(dim=-1).mean().item() * 1e3
+                logger.info(
+                    "[%s | %s] step=%4d phase=%-9s peak_lift_mm=%6.1f goal_xy_err_mm=%6.1f",
+                    spec.name,
+                    args_cli.physics,
+                    step_count,
+                    phase_name,
+                    peak_lift_m.mean().item() * 1e3,
+                    xy_err_mm,
+                )
+
+    if last_captured_frame is not None and args_cli.output_dir is not None:
+        from PIL import Image
+
+        Image.fromarray(last_captured_frame).save(args_cli.output_dir / f"{tag}_end.png")
+
+    final_pos_w = (
+        scene["deformable"].data.nodal_pos_w.torch.mean(dim=1)
+        if is_deformable
+        else scene["object"].data.root_pos_w.torch
+    )
+    if is_deformable:
+        assert top_cap_mask is not None and bot_cap_mask is not None
+        nodal_w = scene["deformable"].data.nodal_pos_w.torch
+        top_c = (nodal_w * top_cap_mask).sum(dim=1) / top_cap_mask.sum(dim=1).clamp(min=1)
+        bot_c = (nodal_w * bot_cap_mask).sum(dim=1) / bot_cap_mask.sum(dim=1).clamp(min=1)
+        axis_v = top_c - bot_c
+        cos_tilt = (axis_v[:, 2] / axis_v.norm(dim=-1).clamp(min=1e-6)).clamp(-1.0, 1.0)
+        final_tilt_deg = (torch.acos(cos_tilt) * (180.0 / torch.pi)).detach().cpu().tolist()
+    else:
+        rot_obj = matrix_from_quat(scene["object"].data.root_quat_w.torch)
+        cos_tilt = rot_obj[:, 2, 2].clamp(-1.0, 1.0)
+        final_tilt_deg = (torch.acos(cos_tilt) * (180.0 / torch.pi)).detach().cpu().tolist()
+
+    goal_xy_err_mm = ((final_pos_w[:, :2] - goal_w[:, :2]).norm(dim=-1) * 1e3).detach().cpu().tolist()
+    peak_lift_mm = (peak_lift_m * 1e3).detach().cpu().tolist()
+    hand_clearance_mm = (
+        ((robot.data.body_link_pos_w.torch[:, palm_body_idx] - final_pos_w).norm(dim=-1) * 1e3).detach().cpu().tolist()
+    )
+
+    metrics: dict[str, Any] = {
+        "robot": spec.name,
+        "physics": args_cli.physics,
+        "renderer": args_cli.renderer,
+        "num_envs": num_envs,
+        "steps_executed": step_count,
+        "peak_lift_mm": [round(float(x), 2) for x in peak_lift_mm],
+        "final_goal_xy_error_mm": [round(float(x), 2) for x in goal_xy_err_mm],
+        "final_tilt_deg": [round(float(x), 2) for x in final_tilt_deg],
+        "final_palm_clearance_mm": [round(float(x), 2) for x in hand_clearance_mm],
+        "peak_net_contact_force_n": (
+            None if is_deformable else [round(float(x), 2) for x in peak_contact_n.detach().cpu().tolist()]
+        ),
+        "lifted_all": bool(all(x > 50.0 for x in peak_lift_mm)),
+        "upright_all": bool(all(t < 5.0 for t in final_tilt_deg)),
+        "placed_near_goal_all": bool(all(x < 40.0 and t < 5.0 for x, t in zip(goal_xy_err_mm, final_tilt_deg))),
+    }
+
+    if args_cli.output_dir is not None:
+        args_cli.output_dir.mkdir(parents=True, exist_ok=True)
+        if mp4_path is not None and captured_frame_count > 0:
+            metrics["video_path"] = str(mp4_path)
+            logger.info("Saved %d frames -> %s", captured_frame_count, mp4_path)
+        (args_cli.output_dir / f"{tag}.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
+
+    return metrics
+
+
+def main() -> None:
+    """Configure physics and rendering backends, build the scene, and run the example."""
+    configure_console_logging(vars(args_cli))
+    spec = SPECS[args_cli.robot]
+    is_deformable = args_cli.physics == "newton_mjwarp_vbd"
+
+    launcher_args = argparse.Namespace(**vars(args_cli))
+    if is_deformable:
+        launcher_args.physics = "newton_mjwarp"
+
+    sim_cfg = sim_utils.SimulationCfg(dt=SIM_DT, device=args_cli.device)
+    scene_cfg = _build_scene_cfg(spec, is_deformable, args_cli.renderer)
+
+    with launch_simulation([sim_cfg, scene_cfg], launcher_args) as physics_cfg:
+        if is_deformable:
+            from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
+
+            proxy_bodies = (
+                [r"/World/envs/env_[^/]+/Robot/ee_link/.*"]
+                if spec.name == "kuka_allegro"
+                else [r"/World/envs/env_[^/]+/Robot/.*right_(wrist|hand)_.*"]
+            )
+            physics_cfg = NewtonCfg(
+                solver_cfg=CouplerProxyCfg(
+                    entries=[
+                        CouplerEntryCfg(
+                            name="rigid",
+                            solver_cfg=MJWarpSolverCfg(
+                                cone="elliptic",
+                                ls_iterations=50,
+                                integrator="implicitfast",
+                                njmax=512,
+                                nconmax=384,
+                            ),
+                            bodies=[r"/World/envs/env_[^/]+/Robot.*"],
+                        ),
+                        CouplerEntryCfg(
+                            name="soft",
+                            solver_cfg=VBDSolverCfg(
+                                iterations=18,
+                                rigid_body_contact_buffer_size=256,
+                                rigid_body_particle_contact_buffer_size=4096,
+                            ),
+                            all_particles=True,
+                            include_static_shapes=True,
+                        ),
+                    ],
+                    proxies=[
+                        CouplerProxyMappingCfg(
+                            source="rigid",
+                            destination="soft",
+                            bodies=proxy_bodies,
+                            collide_interval=1,
+                            collision_pipeline=NewtonCollisionPipelineCfg(
+                                enable_rigid_soft_full_surface_contact=True,
+                            ),
+                        )
+                    ],
+                    iterations=1,
+                ),
+                soft_contact_cfg=NewtonSoftContactCfg(
+                    soft_contact_ke=4.5e4,
+                    soft_contact_kd=3.5e-2,
+                    soft_contact_mu=4.0,
+                ),
+                num_substeps=2,
+            )
+        elif isinstance(physics_cfg, NewtonCfg) and isinstance(physics_cfg.solver_cfg, MJWarpSolverCfg):
+            physics_cfg.solver_cfg.integrator = "implicitfast"
+            physics_cfg.solver_cfg.cone = "elliptic"
+            physics_cfg.solver_cfg.impratio = 10.0
+            physics_cfg.solver_cfg.iterations = 80
+            physics_cfg.solver_cfg.ls_iterations = 50
+            physics_cfg.solver_cfg.njmax = 512
+            physics_cfg.solver_cfg.nconmax = 256
+            physics_cfg.num_substeps = 2
+        elif (
+            physics_cfg is not None
+            and spec.name == "kuka_allegro"
+            and hasattr(physics_cfg, "legacy_joint_friction_replacements")
+        ):
+            physics_cfg = replace(physics_cfg, legacy_joint_friction_replacements=KUKA_ALLEGRO_FRICTION_REPLACEMENTS)
+
+        if physics_cfg is not None:
+            sim_cfg.physics = physics_cfg
+        sim = sim_utils.SimulationContext(sim_cfg)
+        sim.set_camera_view(eye=spec.camera_eye, target=spec.camera_target)
+        scene = instantiate(scene_cfg)
+        sim.register_interactive_scene(scene)
+        sim.reset()
+        logger.info("Setup complete for %s on %s.", spec.name, args_cli.physics)
+        run_demo(sim, scene, spec, is_deformable)
 
 
 @dataclass(frozen=True)
 class RobotTaskSpec:
-    """Per-embodiment workspace geometry, palm IK frame, and finger open/close postures."""
+    """Per-embodiment workspace geometry, palm IK frame, and finger open/close postures.
+
+    Attributes:
+        name: Embodiment identifier matching the ``--robot`` flag.
+        palm_body: Articulation body name tracked by task-space differential IK.
+        arm_joint_exprs: Joint regex patterns controlled by the arm IK solver.
+        hand_joint_names: Ordered finger joint names driven during grasp closure and release.
+        hand_open: Open-hand joint position targets [rad].
+        hand_closed: Closed-hand power-grasp joint position targets [rad].
+        palm_quat_xyzw: Target palm orientation in world coordinates using ``(x, y, z, w)`` ordering.
+        pregrasp_offset: World-aligned offset [m] from the object center to the pregrasp palm position.
+        grasp_offset: World-aligned offset [m] from the object center to the palmar grasp position.
+        lift_height: Vertical clearance [m] added above the grasp position during transport.
+        table_center: Environment-local tabletop box center ``(x, y, z)`` [m].
+        table_size: Tabletop box extents ``(dx, dy, dz)`` [m].
+        pick_pos: Environment-local initial cylinder center ``(x, y, z)`` [m].
+        goal_pos: Environment-local placement target center ``(x, y, z)`` [m].
+        cyl_radius: Target cylinder radius [m].
+        cyl_height: Target cylinder height [m].
+        camera_eye: Environment-local camera eye position ``(x, y, z)`` [m].
+        camera_target: Environment-local camera look-at target ``(x, y, z)`` [m].
+    """
 
     name: str
     palm_body: str
@@ -263,8 +709,8 @@ SPECS: dict[str, RobotTaskSpec] = {
 }
 
 
-def _make_renderer_cfg(renderer_name: str):
-    """Instantiate the requested kit-less camera renderer config."""
+def _make_renderer_cfg(renderer_name: str) -> RendererCfg | None:
+    """Instantiate the requested kit-less camera renderer configuration."""
     if renderer_name == "newton_warp":
         from isaaclab_newton.renderers import NewtonWarpRendererCfg
 
@@ -276,7 +722,13 @@ def _make_renderer_cfg(renderer_name: str):
     return None
 
 
-def _spawn_kuka_hand_colliders(prim_path: str, cfg, translation=None, orientation=None, **kwargs):
+def _spawn_kuka_hand_colliders(
+    prim_path: str,
+    cfg: sim_utils.UsdFileCfg,
+    translation: tuple[float, float, float] | None = None,
+    orientation: tuple[float, float, float, float] | None = None,
+    **kwargs: object,
+) -> Usd.Prim:
     """Compensate link gravity on KUKA-Allegro and bind hand friction for coupled VBD contact."""
     from pxr import Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
 
@@ -298,7 +750,13 @@ def _spawn_kuka_hand_colliders(prim_path: str, cfg, translation=None, orientatio
     return prim
 
 
-def _spawn_g1_hand_colliders(prim_path: str, cfg, translation=None, orientation=None, **kwargs):
+def _spawn_g1_hand_colliders(
+    prim_path: str,
+    cfg: sim_utils.UsdFileCfg,
+    translation: tuple[float, float, float] | None = None,
+    orientation: tuple[float, float, float, float] | None = None,
+    **kwargs: object,
+) -> Usd.Prim:
     """Promote wrist and hand ``/collisions`` Xforms onto child ``UsdGeom.Gprim`` colliders.
 
     Torso and leg ``/collisions`` prims remain untouched so ``UsdPhysics.FilteredPairsAPI``
@@ -448,14 +906,9 @@ def _build_scene_cfg(spec: RobotTaskSpec, is_deformable: bool, renderer_name: st
     coll_props = [sim_utils.UsdPhysicsCollisionCfg(), PhysxCollisionCfg(contact_offset=0.002, rest_offset=0.0)]
     cam_aov = "simple_shading_full_mdl" if renderer_name == "ovrtx" else "rgb"
 
-    @configclass
-    class DexterousPickPlaceSceneCfg(InteractiveSceneCfg):
-        pass
-
-    scene_cfg = DexterousPickPlaceSceneCfg(
+    scene_cfg = InteractiveSceneCfg(
         num_envs=args_cli.num_envs,
         env_spacing=2.6,
-        replicate_physics=True,
         lazy_sensor_update=False,
     )
     dome_intensity = 900.0 if renderer_name == "ovrtx" else 0.55
@@ -521,33 +974,19 @@ def _build_scene_cfg(spec: RobotTaskSpec, is_deformable: bool, renderer_name: st
             init_state=RigidObjectCfg.InitialStateCfg(pos=spec.table_center),
         )
 
-    # Visual placement target coaster on the tabletop (collision disabled so cylinder rests flat).
+    # Visual-only placement target coaster on the tabletop so the cylinder rests flat on the table.
     table_top_z = spec.table_center[2] + 0.5 * spec.table_size[2]
     goal_pad_pos = (spec.goal_pos[0], spec.goal_pos[1], table_top_z + 0.0015)
-    if is_deformable:
-        scene_cfg.goal_pad = AssetBaseCfg(
-            prim_path="{ENV_REGEX_NS}/GoalPad",
-            spawn=sim_utils.CylinderCfg(
-                radius=spec.cyl_radius * 1.65,
-                height=0.003,
-                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.16, 0.68, 0.38), roughness=0.4),
-            ),
-            init_state=AssetBaseCfg.InitialStateCfg(pos=goal_pad_pos),
-        )
-    else:
-        scene_cfg.goal_pad = RigidObjectCfg(
-            prim_path="{ENV_REGEX_NS}/GoalPad",
-            spawn=sim_utils.MeshCylinderCfg(
-                radius=spec.cyl_radius * 1.65,
-                height=0.003,
-                axis="Z",
-                collision_props=None,
-                rigid_props=kin_rigid,
-                mass_props=sim_utils.MassCfg(mass=0.05),
-                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.16, 0.68, 0.38), roughness=0.4),
-            ),
-            init_state=RigidObjectCfg.InitialStateCfg(pos=goal_pad_pos),
-        )
+    scene_cfg.goal_pad = AssetBaseCfg(
+        prim_path="{ENV_REGEX_NS}/GoalPad",
+        cloning_contexts=None if args_cli.physics.startswith("newton") else (),
+        spawn=sim_utils.CylinderCfg(
+            radius=spec.cyl_radius * 1.65,
+            height=0.003,
+            visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.16, 0.68, 0.38), roughness=0.4),
+        ),
+        init_state=AssetBaseCfg.InitialStateCfg(pos=goal_pad_pos),
+    )
 
     scene_cfg.robot = _build_robot_cfg(spec, high_friction)
 
@@ -629,410 +1068,6 @@ def _min_jerk_alpha(u: float) -> float:
     """Evaluate the minimum-jerk scalar interpolation polynomial on ``[0, 1]``."""
     u = max(0.0, min(1.0, u))
     return u * u * u * (10.0 + u * (-15.0 + 6.0 * u))
-
-
-def _build_scan_cfg():
-    """Build a minimal root configuration for ``launch_simulation`` renderer initialization."""
-    renderer_cfg = _make_renderer_cfg(args_cli.renderer)
-    cam_aov = "simple_shading_full_mdl" if args_cli.renderer == "ovrtx" else "rgb"
-
-    @configclass
-    class _ScanCfg:
-        physics: PhysicsCfg = PhysicsCfg()
-        camera: CameraCfg | None = (
-            CameraCfg(
-                prim_path="/World/envs/env_.*/ScanCam",
-                data_types=[cam_aov],
-                spawn=sim_utils.PinholeCameraCfg(),
-                width=args_cli.render_width,
-                height=args_cli.render_height,
-                renderer_cfg=renderer_cfg,
-            )
-            if renderer_cfg is not None
-            else None
-        )
-
-    return _ScanCfg()
-
-
-def run_demo(
-    sim: sim_utils.SimulationContext,
-    scene: InteractiveScene,
-    spec: RobotTaskSpec,
-    is_deformable: bool,
-) -> dict:
-    """Execute closed-loop multifingered pick, lift, lateral transport, placement, and retreat."""
-    from isaaclab.utils.math import subtract_frame_transforms
-
-    device = sim.device
-    num_envs = scene.num_envs
-    robot = scene["robot"]
-    env_origins = scene.env_origins
-
-    arm_ids, _ = robot.find_joints(list(spec.arm_joint_exprs), preserve_order=True)
-    hand_ids, _ = robot.find_joints(list(spec.hand_joint_names), preserve_order=True)
-    arm_limits = robot.data.joint_pos_limits.torch[:, arm_ids]
-    arm_lo = arm_limits[..., 0] + 0.03
-    arm_hi = arm_limits[..., 1] - 0.03
-    palm_body_idx = robot.find_bodies(spec.palm_body)[0][0]
-    jacobi_body_idx = palm_body_idx - 1 if robot.is_fixed_base else palm_body_idx
-
-    ik_controller = DifferentialIKController(
-        DifferentialIKControllerCfg(
-            command_type="pose",
-            use_relative_mode=False,
-            ik_method="dls",
-            ik_params={"lambda_val": 0.03},
-        ),
-        num_envs=num_envs,
-        device=device,
-    )
-
-    q_open = torch.tensor(spec.hand_open, device=device, dtype=torch.float32).unsqueeze(0).expand(num_envs, -1)
-    q_closed = torch.tensor(spec.hand_closed, device=device, dtype=torch.float32).unsqueeze(0).expand(num_envs, -1)
-    palm_quat_w = (
-        torch.tensor(spec.palm_quat_xyzw, device=device, dtype=torch.float32).unsqueeze(0).expand(num_envs, -1)
-    )
-
-    pick_w = env_origins + torch.tensor(spec.pick_pos, device=device, dtype=torch.float32)
-    goal_w = env_origins + torch.tensor(spec.goal_pos, device=device, dtype=torch.float32)
-    pre_off = torch.tensor(spec.pregrasp_offset, device=device, dtype=torch.float32)
-    grasp_off = torch.tensor(spec.grasp_offset, device=device, dtype=torch.float32)
-    lift_vec = torch.tensor((0.0, 0.0, spec.lift_height), device=device, dtype=torch.float32)
-
-    p_pre = pick_w + pre_off
-    p_grasp = pick_w + grasp_off
-    p_lift = p_grasp + lift_vec
-    p_carry = goal_w + grasp_off + lift_vec
-    place_bias = (
-        torch.tensor((0.0, 0.015, 0.001), device=device, dtype=torch.float32)
-        if spec.name == "kuka_allegro"
-        else torch.tensor((0.0, 0.020, -0.002), device=device, dtype=torch.float32)
-    )
-    p_place = goal_w + grasp_off + place_bias
-    retreat_vec = (
-        torch.tensor((-0.02, 0.008, 0.015), device=device, dtype=torch.float32)
-        if spec.name == "kuka_allegro"
-        else torch.tensor((-0.02, 0.0, 0.015), device=device, dtype=torch.float32)
-    )
-    p_retreat = (
-        goal_w + pre_off + place_bias + retreat_vec if spec.name == "kuka_allegro" else goal_w + pre_off + retreat_vec
-    )
-
-    # Phase schedule: (name, step_count, start_palm_fn, end_palm_fn, start_grip, end_grip)
-    schedule = (
-        ("pregrasp", 50, p_pre, p_pre, 0.0, 0.0),
-        ("insert", 65, p_pre, p_grasp, 0.0, 0.0),
-        ("close", 55, p_grasp, p_grasp, 0.0, 1.0),
-        ("lift", 65, p_grasp, p_lift, 1.0, 1.0),
-        ("transport", 85, p_lift, p_carry, 1.0, 1.0),
-        ("place", 70, p_carry, p_place, 1.0, 1.0),
-        ("release", 40, p_place, p_place, 1.0, 0.0),
-        ("retreat", 35, p_place, p_retreat, 0.0, 0.0),
-        ("settle", 35, p_retreat, p_retreat, 0.0, 0.0),
-    )
-    episode_steps = sum(s[1] for s in schedule)
-
-    cam_aov = "simple_shading_full_mdl" if args_cli.renderer == "ovrtx" else "rgb"
-    rendered_frames: list[np.ndarray] = []
-
-    def reset_episode() -> torch.Tensor:
-        from isaaclab.utils.math import matrix_from_quat, quat_inv
-
-        scene.reset()
-        q_init = robot.data.default_joint_pos.torch.clone()
-        q_init[:, hand_ids] = q_open
-        robot.write_joint_position_to_sim_index(position=q_init)
-        robot.write_joint_velocity_to_sim_index(velocity=torch.zeros_like(q_init))
-        sim.forward()
-        scene.update(0.0)
-        ik_controller.reset()
-        # Converge elbow-up arm posture onto p_pre kinematically on rigid backends
-        # (coupled VBD starts directly at the pre-solved default_joint_pos above).
-        if not is_deformable:
-            for _ in range(50):
-                rp = robot.data.root_link_pos_w.torch
-                rq = robot.data.root_link_quat_w.torch
-                ep, eq = subtract_frame_transforms(
-                    rp,
-                    rq,
-                    robot.data.body_link_pos_w.torch[:, palm_body_idx],
-                    robot.data.body_link_quat_w.torch[:, palm_body_idx],
-                )
-                dp, dq = subtract_frame_transforms(rp, rq, p_pre, palm_quat_w)
-                ik_controller.set_command(torch.cat([dp, dq], dim=-1))
-                jw = robot.data.body_link_jacobian_w.torch[:, jacobi_body_idx, :, :][:, :, arm_ids]
-                rbw = matrix_from_quat(quat_inv(rq))
-                jb = jw.clone()
-                jb[:, :3, :] = torch.bmm(rbw, jw[:, :3, :])
-                jb[:, 3:, :] = torch.bmm(rbw, jw[:, 3:, :])
-                qa = ik_controller.compute(ep, eq, jb, q_init[:, arm_ids])
-                q_init[:, arm_ids] = torch.clamp(qa, arm_lo, arm_hi)
-                robot.write_joint_position_to_sim_index(position=q_init)
-                sim.forward()
-                scene.update(0.0)
-        robot.write_joint_velocity_to_sim_index(velocity=torch.zeros_like(q_init))
-        robot.actuators.target_command.set_position_index(value=q_init)
-        if not is_deformable:
-            obj = scene["object"]
-            pose = obj.data.default_root_pose.torch.clone()
-            pose[:, :3] = pick_w
-            obj.write_root_pose_to_sim_index(root_pose=pose)
-            obj.write_root_velocity_to_sim_index(root_velocity=torch.zeros((num_envs, 6), device=device))
-        else:
-            soft = scene["deformable"]
-            nodal_state = soft.data.default_nodal_state_w.torch.clone()
-            soft.write_nodal_state_to_sim_index(nodal_state)
-        if args_cli.renderer != "none":
-            eyes = env_origins + torch.tensor(spec.camera_eye, device=device, dtype=torch.float32)
-            tgts = env_origins + torch.tensor(spec.camera_target, device=device, dtype=torch.float32)
-            scene["camera"].set_world_poses_from_view(eyes, tgts)
-        scene.write_data_to_sim()
-        sim.forward()
-        scene.update(0.0)
-        ik_controller.reset()
-        return q_init
-
-    q_cmd = reset_episode()
-    start_z = (
-        scene["deformable"].data.nodal_pos_w.torch[..., 2].mean(dim=1).clone()
-        if is_deformable
-        else scene["object"].data.root_pos_w.torch[:, 2].clone()
-    )
-    peak_lift_m = torch.zeros(num_envs, device=device)
-    peak_contact_n = torch.zeros(num_envs, device=device)
-
-    step_count = 0
-    while sim.is_running() and (args_cli.max_steps < 0 or step_count < args_cli.max_steps):
-        ep_t = step_count % episode_steps
-        if ep_t == 0 and step_count > 0:
-            q_cmd = reset_episode()
-
-        # Resolve active manipulation phase and smoothly blended palm + finger targets.
-        cursor = 0
-        phase_name = schedule[-1][0]
-        palm_des_w = p_retreat
-        grip_frac = 0.0
-        for name, duration, p0, p1, g0, g1 in schedule:
-            if ep_t < cursor + duration:
-                alpha = _min_jerk_alpha((ep_t - cursor + 1) / duration)
-                phase_name = name
-                palm_des_w = p0 + alpha * (p1 - p0)
-                grip_frac = g0 + alpha * (g1 - g0)
-                break
-            cursor += duration
-
-        # Differential IK in world / root frame using backend-neutral body_link_jacobian_w.
-        root_pos_w = robot.data.root_link_pos_w.torch
-        root_quat_w = robot.data.root_link_quat_w.torch
-        palm_pos_w = robot.data.body_link_pos_w.torch[:, palm_body_idx]
-        palm_cur_quat_w = robot.data.body_link_quat_w.torch[:, palm_body_idx]
-
-        ee_pos_b, ee_quat_b = subtract_frame_transforms(root_pos_w, root_quat_w, palm_pos_w, palm_cur_quat_w)
-        des_pos_b, des_quat_b = subtract_frame_transforms(root_pos_w, root_quat_w, palm_des_w, palm_quat_w)
-        ik_controller.set_command(torch.cat([des_pos_b, des_quat_b], dim=-1))
-
-        jac_w = robot.data.body_link_jacobian_w.torch[:, jacobi_body_idx, :, :][:, :, arm_ids]
-        # Rotate world-frame Jacobian rows into root frame when root_quat_w is non-identity.
-        from isaaclab.utils.math import matrix_from_quat, quat_inv
-
-        rot_b_w = matrix_from_quat(quat_inv(root_quat_w))
-        jac_b = jac_w.clone()
-        jac_b[:, :3, :] = torch.bmm(rot_b_w, jac_w[:, :3, :])
-        jac_b[:, 3:, :] = torch.bmm(rot_b_w, jac_w[:, 3:, :])
-
-        q_arm_cur = robot.data.joint_pos.torch[:, arm_ids]
-        q_arm_des = torch.clamp(ik_controller.compute(ee_pos_b, ee_quat_b, jac_b, q_arm_cur), arm_lo, arm_hi)
-
-        q_cmd = q_cmd.clone()
-        q_cmd[:, arm_ids] = q_arm_des
-        q_cmd[:, hand_ids] = q_open + grip_frac * (q_closed - q_open)
-        robot.actuators.target_command.set_position_index(value=q_cmd)
-
-        for sub in range(DECIMATION):
-            scene.write_data_to_sim()
-            sim.step(render=(sub == DECIMATION - 1))
-            scene.update(SIM_DT)
-
-        if args_cli.renderer != "none" and step_count % 2 == 0:
-            rgb = scene["camera"].data.output[cam_aov]
-            arr = rgb.torch if hasattr(rgb, "torch") else rgb
-            frame = arr[0, ..., :3].detach().cpu().numpy()
-            if frame.dtype != np.uint8:
-                frame = np.clip(frame * 255.0, 0, 255).astype(np.uint8)
-            rendered_frames.append(frame.copy())
-
-        if is_deformable:
-            obj_pos_w = scene["deformable"].data.nodal_pos_w.torch.mean(dim=1)
-        else:
-            obj_pos_w = scene["object"].data.root_pos_w.torch
-            net_f = scene["contacts"].data.net_forces_w.torch.norm(dim=-1).squeeze(-1)
-            peak_contact_n = torch.maximum(peak_contact_n, net_f)
-
-        peak_lift_m = torch.maximum(peak_lift_m, obj_pos_w[:, 2] - start_z)
-        step_count += 1
-
-        if step_count % 90 == 0 or step_count == episode_steps:
-            xy_err_mm = (obj_pos_w[:, :2] - goal_w[:, :2]).norm(dim=-1).mean().item() * 1e3
-            print(
-                f"[{spec.name} | {args_cli.physics}] step={step_count:4d} phase={phase_name:9s} "
-                f"peak_lift_mm={peak_lift_m.mean().item() * 1e3:6.1f} goal_xy_err_mm={xy_err_mm:6.1f}",
-                flush=True,
-            )
-
-    final_pos_w = (
-        scene["deformable"].data.nodal_pos_w.torch.mean(dim=1)
-        if is_deformable
-        else scene["object"].data.root_pos_w.torch
-    )
-    if is_deformable:
-        nodal_w = scene["deformable"].data.nodal_pos_w.torch
-        z_vals = nodal_w[..., 2]
-        z_span = (z_vals.max(dim=1).values - z_vals.min(dim=1).values).clamp(min=1e-6)
-        top_mask = (z_vals >= z_vals.max(dim=1, keepdim=True).values - 0.25 * z_span.unsqueeze(-1)).unsqueeze(-1)
-        bot_mask = (z_vals <= z_vals.min(dim=1, keepdim=True).values + 0.25 * z_span.unsqueeze(-1)).unsqueeze(-1)
-        top_c = (nodal_w * top_mask).sum(dim=1) / top_mask.sum(dim=1).clamp(min=1)
-        bot_c = (nodal_w * bot_mask).sum(dim=1) / bot_mask.sum(dim=1).clamp(min=1)
-        axis_v = top_c - bot_c
-        cos_tilt = (axis_v[:, 2] / axis_v.norm(dim=-1).clamp(min=1e-6)).clamp(-1.0, 1.0)
-        final_tilt_deg = (torch.acos(cos_tilt) * (180.0 / torch.pi)).detach().cpu().tolist()
-    else:
-        from isaaclab.utils.math import matrix_from_quat
-
-        rot_obj = matrix_from_quat(scene["object"].data.root_quat_w.torch)
-        cos_tilt = rot_obj[:, 2, 2].clamp(-1.0, 1.0)
-        final_tilt_deg = (torch.acos(cos_tilt) * (180.0 / torch.pi)).detach().cpu().tolist()
-
-    goal_xy_err_mm = ((final_pos_w[:, :2] - goal_w[:, :2]).norm(dim=-1) * 1e3).detach().cpu().tolist()
-    peak_lift_mm = (peak_lift_m * 1e3).detach().cpu().tolist()
-    hand_clearance_mm = (
-        ((robot.data.body_link_pos_w.torch[:, palm_body_idx] - final_pos_w).norm(dim=-1) * 1e3).detach().cpu().tolist()
-    )
-
-    metrics = {
-        "robot": spec.name,
-        "physics": args_cli.physics,
-        "renderer": args_cli.renderer,
-        "num_envs": num_envs,
-        "steps_executed": step_count,
-        "peak_lift_mm": [round(float(x), 2) for x in peak_lift_mm],
-        "final_goal_xy_error_mm": [round(float(x), 2) for x in goal_xy_err_mm],
-        "final_tilt_deg": [round(float(x), 2) for x in final_tilt_deg],
-        "final_palm_clearance_mm": [round(float(x), 2) for x in hand_clearance_mm],
-        "peak_net_contact_force_n": [round(float(x), 2) for x in peak_contact_n.detach().cpu().tolist()],
-        "lifted_all": bool(all(x > 50.0 for x in peak_lift_mm)),
-        "upright_all": bool(all(t < 5.0 for t in final_tilt_deg)),
-        "placed_near_goal_all": bool(all(x < 40.0 and t < 5.0 for x, t in zip(goal_xy_err_mm, final_tilt_deg))),
-    }
-
-    if args_cli.output_dir is not None:
-        args_cli.output_dir.mkdir(parents=True, exist_ok=True)
-        tag = f"{spec.name}_{args_cli.physics}_{args_cli.renderer}"
-        (args_cli.output_dir / f"{tag}.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
-        if rendered_frames:
-            import imageio.v2 as iio
-            from PIL import Image
-
-            mid_transport_step = 50 + 65 + 55 + 65 + 42
-            mid_idx = min(len(rendered_frames) - 1, mid_transport_step // 2)
-            Image.fromarray(rendered_frames[0]).save(args_cli.output_dir / f"{tag}_start.png")
-            Image.fromarray(rendered_frames[mid_idx]).save(args_cli.output_dir / f"{tag}_mid.png")
-            Image.fromarray(rendered_frames[-1]).save(args_cli.output_dir / f"{tag}_end.png")
-            mp4_path = args_cli.output_dir / f"{tag}.mp4"
-            with iio.get_writer(mp4_path, fps=30, codec="libx264", macro_block_size=None) as writer:
-                for fr in rendered_frames:
-                    writer.append_data(fr)
-            metrics["video_path"] = str(mp4_path)
-            (args_cli.output_dir / f"{tag}.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
-            print(f"[INFO]: Saved {len(rendered_frames)} frames -> {mp4_path}", flush=True)
-
-    return metrics
-
-
-def main() -> None:
-    """Configure physics/rendering backends, build the scene, and run the dexterous pick-and-place demo."""
-    spec = SPECS[args_cli.robot]
-    is_deformable = args_cli.physics == "newton_mjwarp_vbd"
-
-    launcher_args = argparse.Namespace(**vars(args_cli))
-    if is_deformable:
-        launcher_args.physics = "newton_mjwarp"
-
-    with launch_simulation(_build_scan_cfg(), launcher_args) as physics_cfg:
-        if is_deformable:
-            from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
-
-            proxy_bodies = (
-                [r"/World/envs/env_[^/]+/Robot/ee_link/.*"]
-                if spec.name == "kuka_allegro"
-                else [r"/World/envs/env_[^/]+/Robot/.*right_(wrist|hand)_.*"]
-            )
-            physics_cfg = NewtonCfg(
-                solver_cfg=CouplerProxyCfg(
-                    entries=[
-                        CouplerEntryCfg(
-                            name="rigid",
-                            solver_cfg=MJWarpSolverCfg(
-                                cone="elliptic",
-                                ls_iterations=50,
-                                integrator="implicitfast",
-                                njmax=512,
-                                nconmax=384,
-                            ),
-                            bodies=[r"/World/envs/env_[^/]+/Robot.*"],
-                        ),
-                        CouplerEntryCfg(
-                            name="soft",
-                            solver_cfg=VBDSolverCfg(
-                                iterations=18,
-                                rigid_body_contact_buffer_size=256,
-                                rigid_body_particle_contact_buffer_size=1024,
-                            ),
-                            all_particles=True,
-                            include_static_shapes=True,
-                        ),
-                    ],
-                    proxies=[
-                        CouplerProxyMappingCfg(
-                            source="rigid",
-                            destination="soft",
-                            bodies=proxy_bodies,
-                            collide_interval=1,
-                            collision_pipeline=NewtonCollisionPipelineCfg(
-                                enable_rigid_soft_full_surface_contact=True,
-                            ),
-                        )
-                    ],
-                    iterations=1,
-                ),
-                soft_contact_cfg=NewtonSoftContactCfg(
-                    soft_contact_ke=4.5e4,
-                    soft_contact_kd=3.5e-2,
-                    soft_contact_mu=4.0,
-                ),
-                num_substeps=2,
-            )
-        elif isinstance(physics_cfg, NewtonCfg) and isinstance(physics_cfg.solver_cfg, MJWarpSolverCfg):
-            physics_cfg.solver_cfg.integrator = "implicitfast"
-            physics_cfg.solver_cfg.cone = "elliptic"
-            physics_cfg.solver_cfg.impratio = 10.0
-            physics_cfg.solver_cfg.iterations = 80
-            physics_cfg.solver_cfg.ls_iterations = 50
-            physics_cfg.solver_cfg.njmax = 512
-            physics_cfg.solver_cfg.nconmax = 256
-            physics_cfg.num_substeps = 2
-        elif spec.name == "kuka_allegro" and hasattr(physics_cfg, "legacy_joint_friction_replacements"):
-            physics_cfg = replace(physics_cfg, legacy_joint_friction_replacements=KUKA_ALLEGRO_FRICTION_REPLACEMENTS)
-
-        sim = sim_utils.SimulationContext(
-            sim_utils.SimulationCfg(dt=SIM_DT, device=args_cli.device, physics=physics_cfg)
-        )
-        sim.set_camera_view(eye=spec.camera_eye, target=spec.camera_target)
-        scene = instantiate(_build_scene_cfg(spec, is_deformable, args_cli.renderer))
-        sim.register_interactive_scene(scene)
-        sim.reset()
-        print(f"[INFO]: Setup complete for {spec.name} on {args_cli.physics}.", flush=True)
-        run_demo(sim, scene, spec, is_deformable)
 
 
 if __name__ == "__main__":
