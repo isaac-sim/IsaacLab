@@ -16,7 +16,7 @@ from isaaclab_experimental.envs import MDP2RLEnv
 
 from isaaclab.utils.warp import ProxyArray
 
-from .reach_env_cfg import ReachMDP2EnvCfg
+from .reach_env_cfg import ReachEnvCfg
 
 
 @wp.kernel
@@ -47,13 +47,13 @@ def _set_reach_reward_weights(
         applied[0] = True
 
 
-class ReachMDP2RLEnv(MDP2RLEnv):
+class ReachRLEnv(MDP2RLEnv):
     """Apply the shared reward curriculum at the first reset after its step threshold, to the rewards that the task
     has: a reward that the task disables is left out."""
 
-    cfg: ReachMDP2EnvCfg
+    cfg: ReachEnvCfg
 
-    def __init__(self, cfg: ReachMDP2EnvCfg, **kwargs):
+    def __init__(self, cfg: ReachEnvCfg, **kwargs):
         super().__init__(cfg, **kwargs)
         self._curriculum_step = ProxyArray(wp.zeros(1, dtype=wp.int32, device=self.device))
         self._curriculum_applied = wp.zeros(1, dtype=wp.bool, device=self.device)

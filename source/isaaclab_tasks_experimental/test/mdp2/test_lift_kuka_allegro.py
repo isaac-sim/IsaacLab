@@ -15,7 +15,7 @@ import torch
 import warp as wp
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnv
-from isaaclab_tasks_experimental.mdp2.lift_kuka_allegro.lift_env_cfg import (
+from isaaclab_tasks_experimental.mdp2.lift.config.kuka_allegro.kuka_allegro_env_cfg import (
     KukaAllegroLiftEnvCfg,
     KukaAllegroLiftPhysicsCfg,
 )

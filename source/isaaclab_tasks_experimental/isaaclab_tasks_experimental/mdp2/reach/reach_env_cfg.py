@@ -5,7 +5,7 @@
 
 """Joint-position reaching: move an arm's end effector to commanded poses above a table.
 
-The arms share :data:`REACH_TASK` and :class:`ReachMDP2EnvCfg`, as the manager Reach tasks share their base config.
+The arms share :data:`REACH_TASK` and :class:`ReachEnvCfg`, as the manager Reach tasks share their base config.
 """
 
 from isaaclab_experimental import mdp2
@@ -107,7 +107,7 @@ errors, the joints of its joint velocity penalty, and its joint resets."""
 
 
 @configclass
-class ReachMDP2EnvCfg(MDP2RLEnvCfg):
+class ReachEnvCfg(MDP2RLEnvCfg):
     """Joint-position reaching with reset-driven reward weight changes."""
 
     sim: SimulationCfg = SimulationCfg(

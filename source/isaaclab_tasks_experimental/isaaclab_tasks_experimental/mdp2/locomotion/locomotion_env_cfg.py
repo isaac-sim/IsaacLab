@@ -78,7 +78,7 @@ LOCOMOTION_TASK = mdp2.TaskCfg(
             params={"pose_range": ((0.0, 0.0),) * 6, "velocity_range": ((0.0, 0.0),) * 6},
         ),
         "reset_robot_joints": mdp2.Event(
-            mdp.reset_joints_by_offset,
+            mdp.reset_joints,
             inputs={
                 "default_joint_pos": robot.default_joint_pos,
                 "default_joint_vel": robot.default_joint_vel,
@@ -87,7 +87,7 @@ LOCOMOTION_TASK = mdp2.TaskCfg(
                 "joint_ids": joints,
             },
             outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-            params={"position_range": (-0.2, 0.2), "velocity_range": (-0.1, 0.1)},
+            params={"offset": ((-0.2, 0.2), (-0.1, 0.1))},
         ),
     },
 )

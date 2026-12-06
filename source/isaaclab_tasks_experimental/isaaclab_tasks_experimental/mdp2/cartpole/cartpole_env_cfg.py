@@ -47,9 +47,6 @@ class CartpolePhysicsCfg(PresetCfg):
 
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(njmax=5, nconmax=3, cone="pyramidal", impratio=1, integrator="implicitfast"),
-        num_substeps=1,
-        debug_mode=False,
-        use_cuda_graph=True,
     )
     newton_kamino: NewtonCfg = NewtonCfg(
         solver_cfg=KaminoPADMMSolverCfg(sparse_jacobian=True), debug_mode=False, use_cuda_graph=True
@@ -60,7 +57,7 @@ class CartpolePhysicsCfg(PresetCfg):
 def reset_joints(subset: mdp2.SubsetSelector, position_range: tuple, velocity_range: tuple) -> mdp2.Event:
     """Offset the default state of some joints by uniform samples."""
     return mdp2.Event(
-        mdp.reset_joints_by_offset,
+        mdp.reset_joints,
         inputs={
             "default_joint_pos": robot.default_joint_pos,
             "default_joint_vel": robot.default_joint_vel,
@@ -69,7 +66,7 @@ def reset_joints(subset: mdp2.SubsetSelector, position_range: tuple, velocity_ra
             "joint_ids": subset,
         },
         outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-        params={"position_range": position_range, "velocity_range": velocity_range},
+        params={"offset": (position_range, velocity_range)},
     )
 
 
@@ -124,7 +121,6 @@ TASK = mdp2.TaskCfg(
         "reset_pole_position": reset_joints(pole, (-0.25 * math.pi, 0.25 * math.pi), (-0.25 * math.pi, 0.25 * math.pi)),
     },
 )
-"""The MDP of the task."""
 
 
 @configclass

@@ -47,6 +47,7 @@ from .config import (
     Tunable,
     commands,
     episode_length,
+    group_shape,
     group_terms,
     last_action,
     progress_field,
@@ -84,6 +85,7 @@ class ScheduleEntry:
     # that run together with others; the last part of the path if empty
     name: str = ""
     stage: str | None = None  # The task of a sequence that the use belongs to, see TermOp.stage
+    group_shape: tuple[int, ...] | None = None  # Observations: the shape of its concatenated group, None for flat
 
     @property
     def buffer(self) -> str:
@@ -252,7 +254,14 @@ class MDPBuilder:
         scope = {**scope, **_local_names(task, task_path, prefix)}
         self._tasks[task_path] = (replace(task, done=scope.get(task.done, task.done)), staged or restarts)
 
-        def add(kind: str, name: str, cfg: object, group: str | None = None, concatenate: bool = True) -> None:
+        def add(
+            kind: str,
+            name: str,
+            cfg: object,
+            group: str | None = None,
+            concatenate: bool = True,
+            shape: tuple[int, ...] | None = None,
+        ) -> None:
             # A time limit ends episodes; a task of a sequence can end itself with a termination on its started_at.
             if isinstance(cfg, TimeLimit) and staged:
                 raise ValueError(f"Task '{task_path}': the tasks of a sequence cannot have a time limit.")
@@ -261,7 +270,8 @@ class MDPBuilder:
             full = f"{prefix}.{name}" if prefix else name
             entry_path = (kind, full) if group is None else (kind, group, full)
             slot = ".".join((*columns, name))
-            self._add(ScheduleEntry(entry_path, _scoped(cfg, scope), concatenate, slot, None if setup else stage))
+            entry = ScheduleEntry(entry_path, _scoped(cfg, scope), concatenate, slot, None if setup else stage, shape)
+            self._add(_checked_observation(entry) if group is not None else entry)
 
         for kind in ("actions", "commands", "quantities"):
             for name, use in getattr(task, kind).items():
@@ -274,9 +284,11 @@ class MDPBuilder:
             uses = [entry for entry in self._entries.values() if entry.path[:2] == ("observations", group)]
             if uses and uses[0].concatenate != concatenate:
                 raise ValueError(f"The observations of group '{group}' must all be concatenated or all be separate.")
+            if uses and uses[0].group_shape != group_shape(observations):
+                raise ValueError(f"The observations of group '{group}' must all have the same group shape.")
             for name, observation in terms.items():
                 if observation is not None:
-                    add("observations", name, observation, group, concatenate)
+                    add("observations", name, observation, group, concatenate, group_shape(observations))
         for kind in ("rewards", "terminations", "events"):
             for name, use in getattr(task, kind).items():
                 if use is not None:
@@ -301,15 +313,24 @@ class MDPBuilder:
         return self._add(ScheduleEntry(("events", name), event))
 
     def add_observation(
-        self, group: str, name: str, observation: Observation, concatenate: bool = True
+        self,
+        group: str,
+        name: str,
+        observation: Observation,
+        concatenate: bool = True,
+        shape: tuple[int, ...] | None = None,
     ) -> ScheduleEntry:
-        """Add an observation to a group, concatenated with the group's other terms or in a buffer of its own."""
+        """Add an observation to a group, concatenated with the group's other terms or in a buffer of its own. A
+        concatenated group may have a ``shape`` per world, see :class:`ObservationGroup`."""
         if "/" in group or "/" in name:
             raise ValueError(f"Observation group and term names cannot contain '/': '{group}', '{name}'.")
         uses = [entry for entry in self._entries.values() if entry.path[:2] == ("observations", group)]
         if uses and uses[0].concatenate != concatenate:
             raise ValueError(f"The observations of group '{group}' must all be concatenated or all be in own buffers.")
-        return self._add(ScheduleEntry(("observations", group, name), observation, concatenate))
+        if uses and uses[0].group_shape != shape:
+            raise ValueError(f"The observations of group '{group}' must all have the same group shape.")
+        entry = ScheduleEntry(("observations", group, name), observation, concatenate, group_shape=shape)
+        return self._add(_checked_observation(entry))
 
     def add_reward(self, name: str, reward: Reward) -> ScheduleEntry:
         return self._add(ScheduleEntry(("rewards", name), reward))
@@ -777,7 +798,7 @@ class MDPBuilder:
         command = {"command": entry.writes[0]} if isinstance(cfg, Command) else {}
         # An action gets its columns of the action as ``action``.
         action = ["action"] if isinstance(cfg, Action) else []
-        names = [*cfg.inputs, *outputs, *command, *action, *term.state, *cfg.params]
+        names = [*cfg.inputs, *outputs, *command, *action, *term.state, *{**term.params, **cfg.params}]
         names += ["rng"] if term.random else []
         if len(set(names)) != len(names):
             errors.append(f"{entry}: inputs, outputs, state, params, and rng must have distinct names, got {names}.")
@@ -845,7 +866,8 @@ class MDPBuilder:
         }
         if term.init is not None:
             try:
-                inspect.signature(term.init).bind(None, **dict.fromkeys(cfg.params))  # Tunables at their default
+                # Tunables at their default
+                inspect.signature(term.init).bind(None, **dict.fromkeys({**term.params, **cfg.params}))
             except TypeError as error:
                 errors.append(f"{entry}: init {term.init.__name__!r} is called with (ctx, **params): {error}.")
         # Python hooks may also take ``cache``, a dict the use keeps for host objects.
@@ -1073,11 +1095,21 @@ def _allocate_columns(
         # Columns are given once the world configs merge, by name, see _allocate_slots.
         columns = slice(0, math.prod(output_shape) * max(cfg.history_length, 1))
         output = ObservationOutput(entry.buffer, columns, cfg.noise, cfg.clip, cfg.scale, cfg.history_length)
-        return replace(output, slot=entry.name or entry.path[-1]), None
+        return replace(output, slot=entry.name or entry.path[-1], group_shape=entry.group_shape), None
     if isinstance(cfg, Action):
         # Its columns of the action are given with those of every world config, by name.
         return None, slice(0, output_shape[0])
     return None, None
+
+
+def _checked_observation(entry: ScheduleEntry) -> ScheduleEntry:
+    """Return an observation's entry, or raise if its group shape does not fit the group."""
+    shape = entry.group_shape
+    if shape is not None and not entry.concatenate:
+        raise ValueError(f"{entry}: only a concatenated group can have a shape; separate terms keep their own.")
+    if shape is not None and (not shape or any(not isinstance(dim, int) or dim < 1 for dim in shape)):
+        raise ValueError(f"{entry}: a group shape is a tuple of positive ints, got {shape}.")
+    return entry
 
 
 def _check_event(entry: ScheduleEntry, errors: list[str]) -> None:
@@ -1123,8 +1155,9 @@ def _tunables(
     """Return the defaults of a use's tunable params, which are fields of the MDP of one value per world that its
     hooks read like inputs, its other params, and the default of a reward's weight."""
     cfg = entry.cfg
-    tunables = {name: value.default for name, value in cfg.params.items() if isinstance(value, Tunable)}
-    params = {name: value for name, value in cfg.params.items() if name not in tunables}
+    values = {**cfg.term.params, **cfg.params}  # The use's params over the term's defaults
+    tunables = {name: value.default for name, value in values.items() if isinstance(value, Tunable)}
+    params = {name: value for name, value in values.items() if name not in tunables}
     weight = cfg.weight if isinstance(cfg, Reward) else None
     if isinstance(weight, Tunable):
         weight = weight.default
@@ -1501,6 +1534,13 @@ def _allocate_slots(
                 # Oldest first, as in a concatenated group.
                 history = slot_ops[0].observation.history_length
                 layouts[buffer] = ((history, *slot_ops[0].shape) if history else slot_ops[0].shape, slot_ops[0].dtype)
+            group_shape = slot_ops[0].observation.group_shape
+            for op in slot_ops if group_shape is not None else ():
+                if op.shape[1:] != group_shape[1:]:
+                    errors.append(
+                        f"'{op.name}' of shape {op.shape} must share the shape {group_shape[1:]} after its first"
+                        f" dimension with its group '{buffer}' of shape {group_shape}."
+                    )
             for first, second in itertools.combinations(slot_ops, 2):
                 if not _exclusive(first, second, modes):
                     errors.append(
@@ -1515,6 +1555,17 @@ def _allocate_slots(
             if any(op.entry_key is not None for op in slot_ops):
                 slots.append(ObservationSlot(buffer, columns, size, tuple(placed[op.name] for op in slot_ops)))
         dims[buffer] = start
+        group_shapes = {op.observation.group_shape for slot_ops in named.values() for op in slot_ops}
+        if len(group_shapes) > 1:
+            errors.append(
+                f"The world configs give group '{buffer}' different shapes: {sorted(map(str, group_shapes))}."
+            )
+        elif (group_shape := group_shapes.pop()) is not None:
+            if math.prod(group_shape) != start:
+                errors.append(
+                    f"Group '{buffer}' has {start} values per world, which do not fit its shape {group_shape}."
+                )
+            layouts[buffer] = (group_shape, wp.float32)
     return tuple(placed[op.name] for op in ops), tuple(slots), dims, layouts
 
 

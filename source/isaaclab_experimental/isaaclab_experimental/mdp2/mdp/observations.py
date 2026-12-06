@@ -311,15 +311,29 @@ one_hot = Term(torch=_one_hot_torch, warp=_one_hot, shape=("worlds", "size"))
 
 
 @wp.func
-def _image_rgb(world: int, row: int, column: int, channel: int, image: wp.array4d(dtype=wp.uint8)) -> wp.uint8:
-    return image[world, row, column, channel]
+def _image_rgb(
+    world: int,
+    channel: int,
+    row: int,
+    column: int,
+    image: wp.array4d(dtype=wp.uint8),
+    mean: wp.vec3f,
+    std: wp.vec3f,
+) -> float:
+    return (float(image[world, row, column, channel]) / 255.0 - mean[channel]) / std[channel]
+
+
+def _image_rgb_torch(image: torch.Tensor, *, mean: tuple[float, ...], std: tuple[float, ...]) -> torch.Tensor:
+    image = image.permute(0, 3, 1, 2).float() / 255.0
+    return torch.stack([(image[:, channel] - mean[channel]) / std[channel] for channel in range(3)], dim=1)
 
 
 image_rgb = Term(
-    torch=lambda image: image,
+    torch=_image_rgb_torch,
     warp=_image_rgb,
-    shape=("worlds", "height", "width", "rgb_channels"),
-    dtype=wp.uint8,
+    shape=("worlds", "rgb_channels", "height", "width"),
+    params={"mean": (0.0, 0.0, 0.0), "std": (1.0, 1.0, 1.0)},
 )
-"""A camera's ``rgb`` image, ``uint8`` of shape ``(height, width, 3)``, bound as ``image=camera.rgb``. It goes in a
-group that is not concatenated: ``ObservationGroup(..., concatenate=False)``."""
+"""A camera's ``rgb`` image, bound as ``image=camera.rgb``, channel first as ``(3, height, width)``: scaled to [0, 1],
+then normalized per channel as ``(value - mean) / std``. In a concatenated group with ``shape=(3 * frames, height,
+width)`` and ``history_length=frames``, it stacks the last frames, as a convolutional policy takes them."""

@@ -232,10 +232,16 @@ class ObservationGroup:
     A concatenated group is one ``float32`` buffer of its terms in declaration order. Otherwise each term keeps its
     own buffer, shape, and type, and may output another type, such as a ``uint8`` image, when it has no noise, clip,
     scale, or history.
+
+    A concatenated group with a ``shape`` is observed in that shape, such as ``(channels, height, width)`` for a
+    convolutional policy. Its terms then share the shape after their first dimension, and concatenate along it: each
+    term in turn, each step of its history, oldest first. One channel-first image term with a history of two gives
+    both frames as one stack of channels. The buffer stays flat for :meth:`~isaaclab_experimental.mdp2.MDP.spec`.
     """
 
     terms: dict[str, Observation | None] = field(default_factory=dict)
     concatenate: bool = True  # Concatenate the terms into one buffer, or keep a buffer per term
+    shape: tuple[int, ...] | None = None  # Shape per world of a concatenated group, None for flat
 
 
 def group_terms(group: dict[str, Observation | None] | ObservationGroup) -> tuple[dict[str, Observation | None], bool]:
@@ -243,6 +249,11 @@ def group_terms(group: dict[str, Observation | None] | ObservationGroup) -> tupl
     if isinstance(group, ObservationGroup):
         return group.terms, group.concatenate
     return group, True
+
+
+def group_shape(group: dict[str, Observation | None] | ObservationGroup) -> tuple[int, ...] | None:
+    """Return the shape per world of an observation group of :attr:`TaskCfg.observations`, None for flat."""
+    return group.shape if isinstance(group, ObservationGroup) else None
 
 
 @dataclass
@@ -458,6 +469,7 @@ def compose(*tasks: TaskCfg, require: int | None = None, **subtasks: TaskCfg) ->
     composed, errors = TaskCfg(), []
     owners: dict[tuple[str, ...], int] = {}  # Task that defines each use
     concatenated: dict[str, bool] = {}  # Whether each observation group is concatenated
+    shapes: dict[str, tuple[int, ...] | None] = {}  # The shape of each observation group
 
     def merge(path: tuple[str, ...], target: dict, uses: dict, index: int) -> None:
         for name, use in uses.items():
@@ -479,7 +491,13 @@ def compose(*tasks: TaskCfg, require: int | None = None, **subtasks: TaskCfg) ->
             if concatenated.setdefault(group, concatenate) != concatenate:
                 errors.append(f"Task {index} and an earlier task disagree on whether group '{group}' is concatenated.")
                 continue
-            target = composed.observations.setdefault(group, ObservationGroup(concatenate=concatenate)).terms
+            shape = group_shape(observations)
+            if shapes.setdefault(group, shape) != shape:
+                errors.append(f"Task {index} and an earlier task give group '{group}' different shapes.")
+                continue
+            target = composed.observations.setdefault(
+                group, ObservationGroup(concatenate=concatenate, shape=shape)
+            ).terms
             merge(("observations", group), target, terms, index)
 
     # The completion and subtasks come from the one task that has them.

@@ -61,8 +61,9 @@ task. Inputs are named explicitly; nothing is gathered behind the term's back.
    )
 
 The built-in terms are in :mod:`isaaclab_experimental.mdp2.mdp` and keep the names of their counterparts in
-:mod:`isaaclab.envs.mdp`. A :class:`~isaaclab_experimental.mdp2.TaskCfg` groups the uses by role, and
-:class:`~isaaclab_experimental.envs.MDP2RLEnvCfg` holds the task with its scene and simulation. See
+:mod:`isaaclab.envs.mdp`, except :data:`~isaaclab_experimental.mdp2.mdp.reset_joints`, which joins
+``reset_joints_by_offset`` and ``reset_joints_by_scale``. A :class:`~isaaclab_experimental.mdp2.TaskCfg` groups the
+uses by role, and :class:`~isaaclab_experimental.envs.MDP2RLEnvCfg` holds the task with its scene and simulation. See
 ``isaaclab_tasks_experimental/mdp2/cartpole`` for a complete task.
 
 - **State.** A term can keep :class:`~isaaclab_experimental.mdp2.State` across steps, reset with its world's
@@ -262,7 +263,10 @@ episode ended.
 - **Observation groups.** A group in :attr:`~isaaclab_experimental.mdp2.TaskCfg.observations` is a dict of uses,
   concatenated into one ``float32`` tensor, or an :class:`~isaaclab_experimental.mdp2.ObservationGroup`. With
   ``concatenate=False``, the group is observed as a dict of tensors with each term's own shape and type, such as
-  ``uint8`` images from :data:`~isaaclab_experimental.mdp2.mdp.image_rgb`.
+  ``uint8`` images. A concatenated group with a ``shape`` is observed in that shape: its terms stack along the first
+  dimension, each step of their history oldest first. A convolutional policy takes the last two frames of
+  :data:`~isaaclab_experimental.mdp2.mdp.image_rgb`, channel first and normalized by a ``mean`` and ``std`` per
+  channel, from ``ObservationGroup({"image": image}, shape=(6, height, width))`` with ``history_length=2``.
 - **Action terms.** A :class:`~isaaclab_experimental.mdp2.DirectAction` scales its columns of the action into a
   field. An :class:`~isaaclab_experimental.mdp2.Action` runs a term's hook on its columns instead, such as
   :data:`~isaaclab_experimental.mdp2.mdp.binary_joint_position` for a gripper, which closes on either side of a

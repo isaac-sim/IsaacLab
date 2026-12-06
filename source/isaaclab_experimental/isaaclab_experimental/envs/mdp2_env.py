@@ -50,8 +50,8 @@ class MDP2Env:
     the first replays as CUDA graphs, physics and rendering included: one graph for a fully capturable step, and
     otherwise one per run of capturable work, with the work that cannot be captured run between them. Newton only.
 
-    :attr:`observations` holds a tensor per concatenated group, and a dict of tensors, one per term with the term's
-    shape and type, per group that is not concatenated.
+    :attr:`observations` holds a tensor per concatenated group, flat or in the group's shape, and a dict of tensors,
+    one per term with the term's shape and type, per group that is not concatenated.
     """
 
     diagnostics: ClassVar[bool] = False  # Whether evaluate writes the reward and termination of every term
@@ -423,14 +423,15 @@ class MDP2Env:
             camera.update(self.step_dt, force_recompute=True)
 
     def _views(self, buffers: dict[str, ProxyArray]) -> VecEnvObs:
-        """Return Torch views of observation buffers, grouped: a tensor per group, or a dict of term tensors."""
+        """Return Torch views of observation buffers, grouped: a tensor per group, in its shape, or a dict of term
+        tensors."""
         observations: VecEnvObs = {}
         for buffer, values in buffers.items():
+            shape = self.mdp.observation_layouts[buffer][0]
             if "/" not in buffer:
-                observations[buffer] = values.torch
+                observations[buffer] = values.torch.view(self.num_envs, *shape)
                 continue
             group, term = buffer.split("/")
-            shape = self.mdp.observation_layouts[buffer][0]
             observations.setdefault(group, {})[term] = values.torch.view(self.num_envs, *shape)
         return observations
 

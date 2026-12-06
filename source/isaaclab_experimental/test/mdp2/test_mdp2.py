@@ -1688,6 +1688,17 @@ def image_scene(num_worlds: int) -> PointMassScene:
     return scene
 
 
+@wp.func
+def _raw_rgb(world: int, row: int, column: int, channel: int, image: wp.array4d(dtype=wp.uint8)) -> wp.uint8:
+    return image[world, row, column, channel]
+
+
+raw_rgb = mdp2.Term(
+    torch=lambda image: image, warp=_raw_rgb, shape=("worlds", "height", "width", "rgb_channels"), dtype=wp.uint8
+)
+"""A camera's ``uint8`` image as it is."""
+
+
 def test_groups_that_are_not_concatenated_keep_each_term_shape_and_type():
     """A group that is not concatenated gives each term its own buffer, of the term's shape and element type, with
     its history first."""
@@ -1699,7 +1710,7 @@ def test_groups_that_are_not_concatenated_keep_each_term_shape_and_type():
                 "policy": {"joint_pos": mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos})},
                 "cameras": mdp2.ObservationGroup(
                     terms={
-                        "rgb": mdp2.Observation(mdp2.mdp.image_rgb, inputs={"image": camera.rgb}),
+                        "rgb": mdp2.Observation(raw_rgb, inputs={"image": camera.rgb}),
                         "joint_pos": mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos}),
                         "history": mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos}, history_length=2),
                     },
@@ -1728,14 +1739,52 @@ def test_groups_that_are_not_concatenated_keep_each_term_shape_and_type():
 
     # Other types need their own buffer, without processing.
     builder = mdp2.MDPBuilder(image_scene(num_worlds=1).schema)
-    builder.add_observation("policy", "rgb", mdp2.Observation(mdp2.mdp.image_rgb, inputs={"image": camera.rgb}))
-    scaled = mdp2.Observation(mdp2.mdp.image_rgb, inputs={"image": camera.rgb}, scale=2.0)
+    builder.add_observation("policy", "rgb", mdp2.Observation(raw_rgb, inputs={"image": camera.rgb}))
+    scaled = mdp2.Observation(raw_rgb, inputs={"image": camera.rgb}, scale=2.0)
     builder.add_observation("cameras", "scaled", scaled, concatenate=False)
     with pytest.raises(ValueError) as error:
         builder.validate()
     for name in ("policy.rgb", "cameras.scaled"):
         assert f"observations.{name}: an observation of type uint8 must be in a group with concatenate=False" in str(
             error.value
+        )
+
+
+def test_shaped_groups_stack_channel_first_frames():
+    """A concatenated group with a shape is laid out in it: a channel-first image with a history of two stacks its
+    frames, oldest first, each normalized per channel, on both backends. The shape must hold the group's
+    values, with each term sharing the shape after its first dimension, and only concatenated groups have one."""
+    camera = mdp2.Entity("camera")
+    mean, std = (0.25, 0.5, 0.75), (0.5, 1.0, 2.0)
+    params = {"mean": mean, "std": std}
+    mean_c, std_c = (torch.tensor(values, device=DEVICE)[:, None, None] for values in (mean, std))
+    image = mdp2.Observation(mdp2.mdp.image_rgb, inputs={"image": camera.rgb}, params=params, history_length=2)
+    for backend in ("torch", "warp"):
+        scene = image_scene(num_worlds=2)
+        builder = mdp2.MDPBuilder(scene.schema)
+        builder.add_task(mdp2.TaskCfg(observations={"image": mdp2.ObservationGroup({"rgb": image}, shape=(6, 2, 3))}))
+        mdp = builder.finalize(device=DEVICE, backend=backend)
+        assert mdp.observation_layouts["image"] == ((6, 2, 3), wp.float32)
+        state, transition = mdp.state(scene), mdp.transition()
+        frames = []
+        for _ in range(2):
+            rgb = scene.data("camera", "rgb").torch
+            frame = rgb.permute(0, 3, 1, 2).float() / 255.0
+            frames.append((frame - mean_c) / std_c)
+            mdp2.evaluate(mdp, state, transition)
+            rgb.copy_(255 - rgb)
+        observed = transition.observations["image"].torch.view(2, 6, 2, 3)
+        torch.testing.assert_close(observed, torch.cat(frames, dim=1))
+
+    joint = mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos})
+    for shape, message in (((2,), "do not fit its shape"), ((1, 1), "must share the shape")):
+        builder = mdp2.MDPBuilder(image_scene(num_worlds=1).schema)
+        builder.add_observation("policy", "joint_pos", joint, shape=shape)
+        with pytest.raises(ValueError, match=message):
+            builder.validate()
+    with pytest.raises(ValueError, match="only a concatenated group"):
+        mdp2.MDPBuilder(image_scene(num_worlds=1).schema).add_observation(
+            "p", "j", joint, concatenate=False, shape=(1,)
         )
 
 

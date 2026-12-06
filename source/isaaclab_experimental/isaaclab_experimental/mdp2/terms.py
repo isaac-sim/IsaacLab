@@ -83,6 +83,7 @@ class Term:
     shape: tuple[str | int, ...] = ("worlds",)  # Output shape; other names are dimensions of inputs or int params
     state: dict[str, State] = field(default_factory=dict)
     random: bool = False  # Pass the use's per-world random stream as ``rng``, see :mod:`.rng`
+    params: dict[str, Any] = field(default_factory=dict)  # Defaults of params that a use may leave out
     init: Callable | None = None  # ``fn(ctx, **params)`` run on the host once by ``startup``, to fill the state
     # False for Python hooks that cannot run inside a CUDA graph, such as hooks that read values on the host. They run
     # between the graphs, which splits them.

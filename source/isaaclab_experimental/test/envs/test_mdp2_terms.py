@@ -387,7 +387,7 @@ def test_events_agree_across_backends_and_respect_ranges(env: MDP2Env):
             params={"velocity_range": velocity_range},
         ),
         "reset_legs": mdp2.Event(
-            mdp.reset_joints_by_offset,
+            mdp.reset_joints,
             inputs={
                 "default_joint_pos": robot.default_joint_pos,
                 "default_joint_vel": robot.default_joint_vel,
@@ -396,7 +396,7 @@ def test_events_agree_across_backends_and_respect_ranges(env: MDP2Env):
                 "joint_ids": legs,
             },
             outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-            params={"position_range": (-0.1, 0.1), "velocity_range": (-0.2, 0.2)},
+            params={"offset": ((-0.1, 0.1), (-0.2, 0.2)), "scale": ((0.5, 0.5), (1.0, 1.0))},
         ),
     }
     mask = torch.arange(NUM_ENVS, device=env.device) % 2 == 0
@@ -436,7 +436,7 @@ def test_events_agree_across_backends_and_respect_ranges(env: MDP2Env):
     assert ((results["warp"]["root_com_vel_w"][mask] - data.default_root_vel.torch[mask]).abs() <= 1.0).all()
 
     leg_ids = env.scene["robot"].find_joints(list(LEG_NAMES), preserve_order=True)[0]
-    joint_offset = results["warp"]["joint_pos"][mask] - data.default_joint_pos.torch[mask]
+    joint_offset = results["warp"]["joint_pos"][mask] - 0.5 * data.default_joint_pos.torch[mask]
     assert (joint_offset[:, leg_ids].abs() <= 0.1 + 1e-6).all()
 
 

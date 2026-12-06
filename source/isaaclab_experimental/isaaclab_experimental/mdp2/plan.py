@@ -76,6 +76,7 @@ class ObservationOutput:
     noise_stream: int | None = None  # Row of MDPState.rng for the noise
     slot: str = ""  # Name of its slot of the buffer, which the ops of the same name share
     size: int = 0  # Columns of one step of history: those of its slot, which may be wider than the op's output
+    group_shape: tuple[int, ...] | None = None  # Shape per world of its concatenated group, None for flat
 
 
 @dataclass(frozen=True)

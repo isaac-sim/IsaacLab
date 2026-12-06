@@ -24,8 +24,7 @@ __all__ = [
     "randomize_rigid_body_inertia",
     "randomize_rigid_body_mass",
     "randomize_rigid_body_material",
-    "reset_joints_by_offset",
-    "reset_joints_by_scale",
+    "reset_joints",
     "reset_root_state_uniform",
     "StateGenerator",
     "FromTask",
@@ -107,8 +106,7 @@ from .events import (
     randomize_rigid_body_inertia,
     randomize_rigid_body_mass,
     randomize_rigid_body_material,
-    reset_joints_by_offset,
-    reset_joints_by_scale,
+    reset_joints,
     reset_root_state_uniform,
 )
 from .reset_states import (

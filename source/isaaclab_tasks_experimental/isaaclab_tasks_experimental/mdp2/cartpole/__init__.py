@@ -21,12 +21,12 @@ gym.register(
 )
 
 gym.register(
-    id="Isaac-Cartpole-Direct-MDP2",
+    id="Isaac-Cartpole-Camera-MDP2",
     entry_point="isaaclab_experimental.envs:MDP2RLEnv",
     disable_env_checker=True,
     kwargs={
-        "env_cfg_entry_point": f"{__name__}.cartpole_direct_env_cfg:CartpoleDirectEnvCfg",
-        "rsl_rl_cfg_entry_point": "isaaclab_tasks.core.cartpole.agents.rsl_rl_ppo_cfg:CartpoleDirectPPORunnerCfg",
+        "env_cfg_entry_point": f"{__name__}.cartpole_camera_env_cfg:CartpoleCameraEnvCfg",
+        "rsl_rl_cfg_entry_point": "isaaclab_tasks.core.cartpole.agents.rsl_rl_ppo_cfg:CartpoleCameraPPORunnerCfg",
         "default_agent": "rsl_rl",
     },
 )

@@ -52,7 +52,7 @@ cart, pole, joints = robot.joints("slider_to_cart"), robot.joints("cart_to_pole"
 def reset_joints(subset: mdp2.SubsetSelector, position_range: tuple, velocity_range: tuple) -> mdp2.Event:
     """Return an event that offsets the subset's joint state from its default by uniform samples."""
     return mdp2.Event(
-        mdp.reset_joints_by_offset,
+        mdp.reset_joints,
         inputs={
             "default_joint_pos": robot.default_joint_pos,
             "default_joint_vel": robot.default_joint_vel,
@@ -61,7 +61,7 @@ def reset_joints(subset: mdp2.SubsetSelector, position_range: tuple, velocity_ra
             "joint_ids": subset,
         },
         outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-        params={"position_range": position_range, "velocity_range": velocity_range},
+        params={"offset": (position_range, velocity_range)},
     )
 
 
@@ -826,10 +826,10 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes():
     cfg.episode_budget = budget
     env = MDP2RLEnv(cfg)
     try:
-        assert env.single_observation_space["cameras"]["rgb"].shape == (64, 96, 3)
+        assert env.single_observation_space["cameras"]["rgb"].shape == (3, 64, 96)
         observations, _ = env.reset()
-        assert observations["cameras"]["rgb"].shape == (NUM_ENVS, 64, 96, 3)
-        assert observations["cameras"]["rgb"].dtype == torch.uint8
+        assert observations["cameras"]["rgb"].shape == (NUM_ENVS, 3, 64, 96)
+        assert observations["cameras"]["rgb"].dtype == torch.float32
         images = []
         for step in range(13):
             observations, *_ = env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
@@ -840,7 +840,7 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes():
             # The cube falls by pixels per step by then, so every replayed step renders a new image.
             assert all(not torch.equal(before[name], after[name]) for before, after in zip(images, images[1:]))
             # Lit: a stale render graph draws the geometry black.
-            assert images[-1][name].amax(dim=-1).min() > 0
+            assert images[-1][name].amax(dim=1).min() > 0
 
         # Push every cart out of its bounds until the budget is spent.
         ended = []
@@ -909,6 +909,54 @@ def test_optix_cameras_render_between_the_graphs_of_a_step():
                 images.append(observations["cameras"]["rgb"].clone())
         assert env.is_captured and env.num_graphs == 2
         assert all(not torch.equal(before, after) for before, after in zip(images, images[1:]))
+    finally:
+        env.close()
+
+
+def test_shaped_group_observes_the_last_camera_frames_as_one_stack():
+    """A concatenated group with a shape is observed in it: a channel-first image with its history is one stack of
+    the camera's last two frames, scaled and shifted, through the captured step; play mode keeps the shape."""
+    cfg = cartpole_cfg()
+    cfg.scene.cube = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Cube",
+        spawn=sim_utils.CuboidCfg(
+            size=(0.2, 0.2, 0.2), rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(), mass_props=sim_utils.MassCfg(mass=1.0)
+        ),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 1.2)),
+    )
+    cfg.scene.camera = CameraCfg(
+        prim_path="{ENV_REGEX_NS}/Camera",
+        offset=CameraCfg.OffsetCfg(pos=(0.0, -1.0, 1.0), rot=(0.0, 0.0, 0.7071, 0.7071), convention="world"),
+        data_types=["rgb"],
+        width=96,
+        height=64,
+        spawn=sim_utils.PinholeCameraCfg(focal_length=2.0, horizontal_aperture=2.0, clipping_range=(0.01, 20.0)),
+        renderer_cfg=NewtonWarpRendererCfg(),
+    )
+    image = mdp2.Observation(
+        mdp.image_rgb,
+        inputs={"image": mdp2.Entity("camera").rgb},
+        params={"mean": (0.5, 0.5, 0.5)},
+        history_length=2,
+    )
+    cfg.task.observations["image"] = mdp2.ObservationGroup(terms={"rgb": image}, shape=(6, 64, 96))
+    cfg.play_mode()
+    assert cfg.task.observations["image"].shape == (6, 64, 96)
+    env = MDP2RLEnv(cfg)
+    try:
+        assert env.single_observation_space["image"].shape == (6, 64, 96)
+        env.reset()
+        frames = []
+        for _ in range(3):
+            observations, *_ = env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+            camera = env.scene.sensors["camera"].data.output["rgb"].torch
+            frames.append(camera.permute(0, 3, 1, 2).float() / 255.0 - 0.5)
+        stacked = observations["image"]
+        assert stacked.shape == (NUM_ENVS, 6, 64, 96) and stacked.dtype == torch.float32
+        # Oldest first: the frame of the step before, then this step's, which differ as the cube falls.
+        torch.testing.assert_close(stacked[:, :3], frames[-2])
+        torch.testing.assert_close(stacked[:, 3:], frames[-1])
+        assert not torch.equal(frames[-2], frames[-1])
     finally:
         env.close()
 
