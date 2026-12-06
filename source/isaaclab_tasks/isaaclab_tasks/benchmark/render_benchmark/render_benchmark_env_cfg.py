@@ -64,8 +64,7 @@ BENCHMARK_MODE: BenchmarkMode | None = _read_benchmark_mode()
 class RenderBenchmarkPhysicsCfg(PresetCfg):
     """Physics backend presets.
 
-    Pick via ``physics=newton_mjwarp`` (default), ``physics=physx`` or ``physics=ovphysx``
-    (both OvPhysX).
+    Pick via ``physics=newton_mjwarp`` (default) or ``physics=ovphysx``.
     The BVH constructors are read from the environment so ``benchmark_renderer.py`` can sweep
     them without a separate preset per combination.
     """

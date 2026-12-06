@@ -705,7 +705,7 @@ when no CLI override is given. Other fields are named presets selectable with
 **Selecting a preset at launch**
 
 Pass ``physics=newton_mjwarp`` on the CLI to swap the entire config section.
-Use ``physics=physx`` to select OvPhysX. The legacy
+Use ``physics=ovphysx`` to select OvPhysX. The legacy
 ``presets=NAME`` form still works for the same values.
 
 .. code-block:: bash
