@@ -24,6 +24,7 @@ from isaaclab_tasks.contrib.stack.stack_env_cfg import (
     raise_if_surface_gripper_on_gpu,
     raise_if_surface_gripper_on_newton,
 )
+from isaaclab_tasks.utils import preset
 
 from isaaclab_assets.robots.universal_robots import (  # isort: skip
     UR10_LONG_SUCTION_CFG,
@@ -98,7 +99,8 @@ class UR10CubeStackEnvCfg(StackEnvCfg):
         # post init of parent
         super().__post_init__()
         # SurfaceGripper still uses Isaac Sim's GripperView.
-        self.sim.physics = SURFACE_GRIPPER_PHYSX_CFG.copy()
+        physics = SURFACE_GRIPPER_PHYSX_CFG.copy()
+        self.sim.physics = preset(default=physics, physx=physics)
 
         # Set events
         self.events = EventCfgLongSuction()

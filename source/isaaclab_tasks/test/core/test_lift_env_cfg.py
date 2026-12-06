@@ -58,6 +58,7 @@ class _FakeScene(dict):
     [
         (FrankaSoftEnvCfg, (), "mujoco"),
         (FrankaSoftEnvCfg, ("newton_mjwarp_vbd_proxy",), "mujoco"),
+        (FrankaSoftEnvCfg, ("physx",), "physx"),
         (FrankaSoftCameraEnvCfg, (), "mujoco"),
     ],
 )
