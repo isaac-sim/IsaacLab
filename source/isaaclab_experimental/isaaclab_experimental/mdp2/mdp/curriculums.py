@@ -15,6 +15,7 @@ import torch
 import warp as wp
 
 from ..eager import TermContext
+from ..rng import uniform
 from ..terms import State, Term
 
 
@@ -114,3 +115,66 @@ Its ``progress`` state is the mean difficulty over ``max_difficulty``, once that
 terms interpolate between their initial and final values by it, and keep their initial values until then. The same in
 every world.
 """
+
+
+@wp.func
+def _terrain_levels(
+    world: int,
+    distance: wp.array(dtype=float),
+    level_origins: wp.array2d(dtype=wp.vec3f),
+    env_origins: wp.array(dtype=wp.vec3f),
+    level: wp.array(dtype=float),
+    promote_distance: float,
+    demote_distance: float,
+    rng: wp.int32,
+):
+    new_level = level[world]
+    if distance[world] > promote_distance:
+        new_level += 1.0
+    elif distance[world] < demote_distance:
+        new_level -= 1.0
+    num_levels = float(level_origins.shape[1])
+    if new_level >= num_levels:
+        new_level = wp.floor(wp.randf(wp.rand_init(rng, 0), 0.0, num_levels))
+    new_level = wp.clamp(new_level, 0.0, num_levels - 1.0)
+    level[world] = new_level
+    env_origins[world] = level_origins[world, int(new_level)]
+
+
+def _terrain_levels_torch(
+    mask: torch.Tensor,
+    distance: torch.Tensor,
+    level_origins: torch.Tensor,
+    env_origins: torch.Tensor,
+    level: torch.Tensor,
+    rng: torch.Tensor,
+    *,
+    promote_distance: float,
+    demote_distance: float,
+) -> None:
+    step = torch.where(distance > promote_distance, 1.0, torch.where(distance < demote_distance, -1.0, 0.0))
+    num_levels = level_origins.shape[1]
+    new_level = level + step
+    new_level = torch.where(new_level >= num_levels, uniform(rng, 0.0, num_levels).floor(), new_level)
+    level.copy_(torch.where(mask, new_level.clamp(0.0, num_levels - 1), level))
+    origins = level_origins[torch.arange(len(level), device=level.device), level.long()]
+    env_origins.copy_(torch.where(mask[:, None], origins, env_origins))
+
+
+def _init_terrain_levels(ctx: TermContext, **params) -> None:
+    """Start every world at the level that the terrain importer spawned it on."""
+    ctx.state["level"].copy_(ctx.scene_data.scene.terrain.terrain_levels)
+
+
+terrain_levels = Term(
+    torch=_terrain_levels_torch,
+    warp=_terrain_levels,
+    init=_init_terrain_levels,
+    state={"level": State(persistent=True)},
+    random=True,
+)
+"""Terrain curriculum, like MDP1's ``terrain_levels_vel``: a reset event that moves each world up a terrain level when
+the ``distance`` its robot covered in the episode that ended exceeds ``promote_distance``, and down one when it is
+below ``demote_distance``. Worlds that solve the last level go to a random one. Bind ``distance`` to a quantity, such
+as :data:`distance_from_origin`, ``level_origins=scene.level_origins``, and ``outputs={"env_origins":
+scene.env_origins}``. Its ``level`` state is each world's level."""

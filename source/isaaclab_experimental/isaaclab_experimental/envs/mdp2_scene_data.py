@@ -40,7 +40,8 @@ class InteractiveSceneData:
     ``default_joint_pos``, ``default_joint_vel``, ``joint_pos_target``, ``joint_effort_target``,
     ``applied_effort`` [N·m or N], ``soft_joint_vel_limits``, and ``soft_joint_pos_limits`` (``wp.vec2f``), per world
     and joint. The ``scene`` entity provides ``env_origins`` [m] and ``gravity_w`` (``wp.vec3f``, with magnitude)
-    [m/s^2] per world.
+    [m/s^2] per world. With a generated terrain, it also provides ``level_origins`` [m] per world and terrain level:
+    the origins of the world's terrain type at each level, which events may move ``env_origins`` between.
 
     Contact sensors provide ``net_forces_w`` [N] and their histories ``net_forces_w_history`` and
     ``net_normal_forces_w_history`` (``wp.vec3f``, most recent first), and the air and contact times
@@ -60,9 +61,9 @@ class InteractiveSceneData:
     are, a commit only tells the solver which worlds changed. Otherwise, as for the joint positions of Newton
     articulations with ball joints or on other physics backends, it passes the written worlds through the asset's
     ``write_*_to_sim_mask`` methods; joint velocities always go through them, since the asset keeps the previous ones
-    for joint accelerations. The
-    default state and the joint targets are plain buffers that need no commit. ``gravity_w`` is writable where it is
-    the physics model's own (Newton). Derived and sensor fields are read-only.
+    for joint accelerations. The default state, the joint targets, and ``env_origins`` are plain buffers that need no
+    commit. ``gravity_w`` is writable where it is the physics model's own (Newton). Derived and sensor fields are
+    read-only.
     """
 
     def __init__(self, scene: InteractiveScene, sim: SimulationContext, step_dt: float) -> None:
@@ -252,14 +253,22 @@ class InteractiveSceneData:
         self._views["scene"] = {
             "env_origins": ProxyArray(wp.from_torch(scene.env_origins.contiguous(), dtype=wp.vec3f))
         }
-        scene_fields = {"env_origins": FieldSchema((), wp.vec3f)}
+        scene_fields = {"env_origins": FieldSchema((), wp.vec3f, writable=True)}
+        scene_names = {}
+        terrain = scene.terrain
+        if terrain is not None and terrain.terrain_origins is not None:
+            # The origin at each level of the world's terrain type, which terrain curricula move the world between.
+            levels = terrain.terrain_origins[:, terrain.terrain_types].transpose(0, 1).contiguous()
+            self._views["scene"]["level_origins"] = ProxyArray(wp.from_torch(levels, dtype=wp.vec3f))
+            scene_fields["level_origins"] = FieldSchema(("terrain_levels",), wp.vec3f)
+            scene_names["terrain_levels"] = tuple(map(str, range(levels.shape[1])))
         if assets:
             # The data of every asset holds the gravity of every world, which is the model's own on Newton.
             self._views["scene"]["gravity_w"] = next(iter(assets.values())).data.GRAVITY_VEC_W
             scene_fields["gravity_w"] = FieldSchema((), wp.vec3f, writable=newton is not None)
             if newton is not None:
                 self._model_changes[FieldSelector("scene", "gravity_w")] = newton.model_properties
-        entities["scene"] = EntitySchema(names={}, fields=scene_fields)
+        entities["scene"] = EntitySchema(names=scene_names, fields=scene_fields)
 
         self.schema = SceneSchema(num_worlds=scene.num_envs, step_dt=step_dt, entities=entities)
 
