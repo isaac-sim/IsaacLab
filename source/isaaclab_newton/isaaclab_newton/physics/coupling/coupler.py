@@ -379,6 +379,25 @@ class CouplerSolver(NewtonSolver):
                 return
         solver.reset(state, world_mask=world_mask, flags=0)
 
+    def step(self, state_in, state_out, control, contacts, dt, *, observables=None) -> None:
+        """Advance one substep.
+
+        While the step is recorded in a CUDA graph, a coupled solver that marks its independent phases as tasks is
+        stepped in a Warp task group: the entries that do not depend on each other become branches of the graph
+        instead of a chain. Without task groups in Warp or in the solver, the step is unchanged.
+        """
+        device = self.native.model.device
+        if (
+            getattr(self.native, "records_tasks", False)
+            and hasattr(wp, "ScopedTaskGroup")
+            and device.is_cuda
+            and device.stream.is_capturing
+        ):
+            with wp.ScopedDevice(device), wp.ScopedTaskGroup():
+                super().step(state_in, state_out, control, contacts, dt, observables=observables)
+        else:
+            super().step(state_in, state_out, control, contacts, dt, observables=observables)
+
     def check_step(self, captured: bool, debug: bool) -> None:
         """Raise asynchronous failures, and log diagnostics, of every entry's solver."""
         for entry in self.entries.values():
