@@ -1808,7 +1808,7 @@ ui = [
 
 [[package]]
 name = "isaaclab"
-version = "50.0.0"
+version = "51.0.0"
 source = { editable = "source/isaaclab" }
 
 [[package]]
@@ -2247,7 +2247,7 @@ requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-isaacsim"
-version = "16.0.0"
+version = "17.0.0"
 source = { editable = "source/isaaclab_isaacsim" }
 dependencies = [
     { name = "isaaclab" },
@@ -2258,7 +2258,7 @@ requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-mimic"
-version = "2.2.0"
+version = "2.2.1"
 source = { editable = "source/isaaclab_mimic" }
 dependencies = [
     { name = "isaaclab" },
@@ -2301,7 +2301,7 @@ requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-ov"
-version = "12.0.0"
+version = "13.0.0"
 source = { editable = "source/isaaclab_ov" }
 dependencies = [
     { name = "isaaclab" },
@@ -2327,7 +2327,7 @@ requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-rl"
-version = "5.5.1"
+version = "5.5.2"
 source = { editable = "source/isaaclab_rl" }
 dependencies = [
     { name = "isaaclab" },
@@ -2344,7 +2344,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-tasks"
-version = "33.0.0"
+version = "33.0.1"
 source = { editable = "source/isaaclab_tasks" }
 dependencies = [
     { name = "isaaclab" },
@@ -2387,7 +2387,7 @@ requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-visualizers"
-version = "4.3.0"
+version = "4.3.1"
 source = { editable = "source/isaaclab_visualizers" }
 dependencies = [
     { name = "isaaclab" },

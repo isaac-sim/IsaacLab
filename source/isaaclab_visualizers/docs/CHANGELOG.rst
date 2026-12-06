@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+4.3.1 (2026-12-06)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed the Rerun deprecation versions. The Rerun visualizer is deprecated in Isaac Lab 3.1 and will be removed in Isaac Lab 3.2, matching the Kit visualizer. The warning, docstrings and docs previously said 3.2 and 3.3.
+
+
 4.3.0 (2026-12-05)
 ~~~~~~~~~~~~~~~~~~
 
