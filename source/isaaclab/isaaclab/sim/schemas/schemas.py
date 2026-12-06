@@ -2362,9 +2362,6 @@ def define_deformable_body_properties(
         sim_api = "PhysicsSurfaceDeformableSimAPI" if deformable_type == "surface" else "PhysicsVolumeDeformableSimAPI"
         if not sim_mesh_prim.AddAppliedSchema(sim_api):
             raise RuntimeError(f"Failed to set {deformable_type} deformable body API on prim '{sim_mesh_prim_path}'.")
-        # TODO: Temporary solution for Newton: Overwrite visual mesh with tet mesh surface points or copy
-        # surface sim mesh to vis mesh. In the future we can have separate visual from simulation mesh.
-        # This currently does not work if an asset is loaded where the visual mesh is not the simulation mesh surface.
         vis_mesh = UsdGeom.Mesh(vis_mesh_prim)
         if deformable_type == "volume":
             tet_mesh_prim = UsdGeom.TetMesh(sim_mesh_prim)
@@ -2374,9 +2371,17 @@ def define_deformable_body_properties(
                     f"Deformable body at '{prim_path}' has no surface indices on its TetMesh prim; "
                     "cannot sync to visual mesh."
                 )
-            vis_mesh.GetPointsAttr().Set(tet_mesh_prim.GetPointsAttr().Get())
-            vis_mesh.GetFaceVertexIndicesAttr().Set(np.asarray(surface_indices).flatten())
-            vis_mesh.GetFaceVertexCountsAttr().Set([3] * len(surface_indices))
+            # Volume scene data embeds the authored render vertices in the simulation tetrahedra.
+            # Copy the simulation surface only when there is no visual topology to deform.
+            visual_topology = (
+                vis_mesh.GetPointsAttr().Get(),
+                vis_mesh.GetFaceVertexIndicesAttr().Get(),
+                vis_mesh.GetFaceVertexCountsAttr().Get(),
+            )
+            if not all(values is not None and len(values) > 0 for values in visual_topology):
+                vis_mesh.GetPointsAttr().Set(tet_mesh_prim.GetPointsAttr().Get())
+                vis_mesh.GetFaceVertexIndicesAttr().Set(np.asarray(surface_indices).flatten())
+                vis_mesh.GetFaceVertexCountsAttr().Set([3] * len(surface_indices))
         else:
             sim_mesh = UsdGeom.Mesh(sim_mesh_prim)
             vis_mesh.GetFaceVertexIndicesAttr().Set(sim_mesh.GetFaceVertexIndicesAttr().Get())
