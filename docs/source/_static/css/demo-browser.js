@@ -32,7 +32,7 @@
             const previousValue = select.value;
             select.replaceChildren(...values.map((value) => new Option(value, value)));
             select.value = [previousValue, ...preferredValues].find((value) => values.includes(value)) || values[0];
-            select.disabled = values.length === 1;
+            select.disabled = values.length <= 1;
         };
 
         const compatibleVisualizers = () => {
@@ -45,7 +45,7 @@
 
         const currentCommand = () => {
             const requiredExtras = new Set(splitValues(selectedCard.dataset.demoExtras));
-            if (fields.physics.value === "isaacsim_physx" || fields.visualizer.value === "kit") {
+            if (fields.visualizer.value === "kit") {
                 requiredExtras.add("isaacsim");
             }
             if (fields.physics.value === "ovphysx") {
@@ -98,7 +98,7 @@
             }
             selectedName.textContent = selectedCard.dataset.demoId;
             selectedDescription.textContent = selectedCard.dataset.demoDescription;
-            populateSelect(fields.physics, splitValues(selectedCard.dataset.demoPhysics), ["newton_mjwarp", "isaacsim_physx"]);
+            populateSelect(fields.physics, splitValues(selectedCard.dataset.demoPhysics), ["newton_mjwarp"]);
             updateVisualizer();
         };
 

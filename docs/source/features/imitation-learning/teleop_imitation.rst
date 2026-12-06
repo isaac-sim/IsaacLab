@@ -121,16 +121,8 @@ Isaac Lab supports using `Isaac Capture <https://github.com/NVIDIA/IsaacCapture>
 to immersively stream the scene to compatible XR devices for teleoperation.
 
 Follow the steps in :ref:`cloudxr-teleoperation` to set up CloudXR and connect a headset. The Franka
-stacking task supports only the deprecated Kit XR path; for OVXR teleoperation of the humanoid tasks, see
-:ref:`ovxr-teleoperation`. When using hand tracking, we recommend the absolute action space variant of the
-task (``IsaacContrib-Stack-Cube-Franka-IK-Abs``):
-
-.. code:: bash
-
-   uv run --extra teleop,isaacsim isaaclab teleop run \
-   --task IsaacContrib-Stack-Cube-Franka-IK-Abs \
-   --viz kit \
-   --xr physics=isaacsim_physx
+stacking task does not support OVXR; for OVXR teleoperation of the humanoid tasks, see
+:ref:`ovxr-teleoperation`.
 
 .. tip::
 
