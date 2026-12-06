@@ -46,9 +46,6 @@
 
         const currentCommand = () => {
             const requiredExtras = new Set(splitValues(selectedCard.dataset.demoExtras));
-            if (fields.visualizer.value === "kit") {
-                requiredExtras.add("isaacsim");
-            }
             if (fields.physics.value === "ovphysx") {
                 requiredExtras.add("ovphysx");
             }
@@ -83,10 +80,7 @@
         };
 
         const updateVisualizer = () => {
-            const preferredVisualizers = fields.physics.value.startsWith("newton")
-                ? ["newton", "kit"]
-                : ["kit"];
-            populateSelect(fields.visualizer, compatibleVisualizers(), preferredVisualizers);
+            populateSelect(fields.visualizer, compatibleVisualizers(), ["newton"]);
             updateCommand();
         };
 

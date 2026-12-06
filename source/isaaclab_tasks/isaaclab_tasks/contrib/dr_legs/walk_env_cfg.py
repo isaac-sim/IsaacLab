@@ -9,6 +9,7 @@ Extends the hold-pose task with a base-velocity command, a gait-phase clock, a f
 contact sensor, and gait / contact / foot-clearance rewards.
 """
 
+from isaaclab_isaacsim.sensors import ContactSensorCfg as PhysXContactSensorCfg
 from isaaclab_newton.sensors import ContactSensorCfg as NewtonContactSensorCfg
 
 from isaaclab.managers import ObservationTermCfg as ObsTerm
@@ -17,7 +18,7 @@ from isaaclab.managers import SceneEntityCfg
 from isaaclab.utils import configclass
 
 import isaaclab_tasks.contrib.dr_legs.mdp as mdp
-from isaaclab_tasks.utils import PresetCfg
+from isaaclab_tasks.utils import PresetCfg, preset
 
 from isaaclab_assets.robots.dr_legs import DR_LEGS_ACTUATED_JOINTS
 
@@ -48,14 +49,22 @@ class DrLegsContactSensorCfg(PresetCfg):
         track_air_time=True,
     )
     newton_kamino = default
+    physx = PhysXContactSensorCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/foot_[^/]*",
+        history_length=3,
+        track_air_time=True,
+    )
+    isaacsim_physx = physx
 
 
 @configclass
 class WalkSceneCfg(HoldPoseSceneCfg):
     robot = dr_legs_robot_cfg()
-    robot.actuators["driven_joints"].stiffness = 15.0
-    robot.actuators["driven_joints"].damping = 0.6
-    robot.actuators["driven_joints"].armature = 0.01
+    robot.actuators["driven_joints"].stiffness = preset(default=15.0, newton_kamino=15.0, physx=5.0, isaacsim_physx=5.0)
+    robot.actuators["driven_joints"].damping = preset(default=0.6, newton_kamino=0.6, physx=0.2, isaacsim_physx=0.2)
+    robot.actuators["driven_joints"].armature = preset(
+        default=0.01, newton_kamino=0.01, physx=None, isaacsim_physx=None
+    )
     contact_forces = DrLegsContactSensorCfg()
 
 
@@ -66,12 +75,21 @@ def _newton_walk_actions_cfg() -> ActionsCfg:
     return cfg
 
 
+def _physx_walk_actions_cfg() -> ActionsCfg:
+    """Return the PhysX walking action profile."""
+    cfg = ActionsCfg()
+    cfg.joint_pos.scale = 0.3
+    return cfg
+
+
 @configclass
 class WalkActionsCfg(PresetCfg):
     """Backend-specific DR Legs walking action configurations."""
 
     default: ActionsCfg = _newton_walk_actions_cfg()
     newton_kamino: ActionsCfg = default
+    physx: ActionsCfg = _physx_walk_actions_cfg()
+    isaacsim_physx: ActionsCfg = physx
 
 
 @configclass

@@ -17,15 +17,27 @@ from isaaclab_tasks.contrib.dr_legs.dr_legs_env import DrLegsRLEnv
 from isaaclab_tasks.utils.parse_cfg import parse_env_cfg
 
 
-def test_dr_legs_stability_profile_matches_kamino():
-    """Apply the Kamino solver safeguards to the default backend."""
-    env_cfg = parse_env_cfg("IsaacContrib-DrLegs-Walk")
+@pytest.mark.parametrize(
+    ("overrides", "expected_effort_limit", "expected_tilt_range", "expected_armature_randomization"),
+    [
+        ((), math.inf, None, False),
+        (("physics=physx",), 3.1, (-0.1, 0.1), True),
+    ],
+)
+def test_dr_legs_stability_profile_matches_physics_backend(
+    overrides: tuple[str, ...],
+    expected_effort_limit: float,
+    expected_tilt_range: tuple[float, float] | None,
+    expected_armature_randomization: bool,
+):
+    """Apply solver-specific safeguards only to the default Kamino backend."""
+    env_cfg = parse_env_cfg("IsaacContrib-DrLegs-Walk", overrides=overrides)
     pose_range = env_cfg.events.reset_base.params["pose_range"]
 
-    assert env_cfg.scene.robot.actuators["driven_joints"].joint_effort_limit == math.inf
-    assert pose_range.get("roll") is None
-    assert pose_range.get("pitch") is None
-    assert env_cfg.events.randomize_joint_params is None
+    assert env_cfg.scene.robot.actuators["driven_joints"].joint_effort_limit == expected_effort_limit
+    assert pose_range.get("roll") == expected_tilt_range
+    assert pose_range.get("pitch") == expected_tilt_range
+    assert (env_cfg.events.randomize_joint_params is not None) is expected_armature_randomization
 
 
 def test_dr_legs_discards_non_finite_rewards(monkeypatch: pytest.MonkeyPatch):
