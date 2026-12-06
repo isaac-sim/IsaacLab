@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import importlib
 import logging
-import warnings
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -18,30 +17,6 @@ logger = logging.getLogger(__name__)
 
 _BACKEND_PACKAGES = {"ovphysx": "isaaclab_ov", "physx": "isaaclab_isaacsim"}
 """Packages hosting backends whose name is not ``isaaclab_<backend>``."""
-
-KIT_SELECTOR_REPLACEMENTS = {
-    "isaacsim_physx": "'ovphysx' or 'newton_mjwarp'",
-}
-"""Selectors that run on Isaac Sim (Kit), mapped to the Kit-free alternatives that replace them."""
-
-
-def warn_kit_selector(name: str, stacklevel: int = 2) -> None:
-    """Warn that selecting ``name`` runs on Isaac Sim (Kit), which is deprecated.
-
-    The selector keeps working. Names outside :data:`KIT_SELECTOR_REPLACEMENTS` are ignored.
-
-    Args:
-        name: Selected physics, renderer, or preset name.
-        stacklevel: Stack level of the warning, relative to the caller of this function.
-    """
-    replacement = KIT_SELECTOR_REPLACEMENTS.get(name)
-    if replacement is not None:
-        warnings.warn(
-            f"Selecting '{name}' runs on Isaac Sim (Kit), which is deprecated in 3.1 and removed in 3.2. "
-            f"Use {replacement} instead.",
-            FutureWarning,
-            stacklevel=stacklevel + 1,
-        )
 
 
 def get_default_renderer_cfg() -> RendererCfg:
