@@ -58,7 +58,6 @@ def test_shoe_reset_accepts_slices_and_preserves_unselected_poses(env_ids: torch
         torch.testing.assert_close(actual, expected)
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize("source_origin_on_stage", [False, True])
 def test_settled_defaults_are_placed_at_each_environment_origin(source_origin_on_stage: bool) -> None:
     """Place settled cables at origin + local pose whether or not the stage carries the source environment's origin."""
