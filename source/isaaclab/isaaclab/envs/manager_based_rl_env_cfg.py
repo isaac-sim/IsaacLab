@@ -5,10 +5,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import MISSING
+from types import FunctionType
+from typing import TYPE_CHECKING
+
+import torch
 
 from ..utils import configclass
+from .common import VecEnvStepReturn
 from .manager_based_env_cfg import ManagerBasedEnvCfg
+
+if TYPE_CHECKING:
+    from .manager_based_rl_env import ManagerBasedRLEnv
 
 
 @configclass
@@ -22,6 +31,29 @@ class ManagerBasedRLEnvCfg(ManagerBasedEnvCfg):
     ui_window_class_type: type | str | None = "isaaclab.envs.ui.manager_based_rl_env_window:ManagerBasedRLEnvWindow"
 
     # general settings
+    step_fn: Callable[[ManagerBasedRLEnv, torch.Tensor], VecEnvStepReturn] | str | None = None
+    """Function bound as the environment's ``step`` method during initialization.
+
+    The function receives the environment and a batch of actions and returns observations,
+    rewards, terminated flags, truncated flags, and extras. It owns the complete step,
+    including physics, counters, resets, observations, and any recorder calls.
+    Defaults to None, which uses the environment class's ``step`` implementation.
+    Use a module-level function or its ``module:qualname`` reference so configuration
+    dumps can reconstruct it. Bind runtime dependencies in the calling workflow,
+    rather than storing closures or partial functions in configuration.
+    Changing this setting after initialization does not rebind the method.
+    """
+
+    autoreset: bool = True
+    """Whether step resets completed episodes, including visualizer reset requests.
+
+    Set False when the caller owns episode boundaries: step returns the completed
+    transition without resetting, so the caller can capture and export it before
+    calling reset. Visualizer reset requests must then be consumed by that caller.
+    ``compute_final_obs`` is unnecessary in this mode because observations already
+    describe the completed transition.
+    """
+
     is_finite_horizon: bool = False
     """Whether the learning task is treated as a finite or infinite horizon problem for the agent.
     Defaults to False, which means the task is treated as an infinite horizon problem.
@@ -97,6 +129,12 @@ class ManagerBasedRLEnvCfg(ManagerBasedEnvCfg):
 
     Please refer to the :class:`isaaclab.managers.CommandManager` class for more details.
     """
+
+    def validate_config(self):
+        """Require custom steps to have a reconstructible configuration reference."""
+        if self.step_fn is not None and not isinstance(self.step_fn, str):
+            if not isinstance(self.step_fn, FunctionType) or "<" in self.step_fn.__qualname__:
+                raise ValueError("step_fn must be a module-level function or a module:qualname string")
 
     def play_mode(self):
         """Adjust the configuration for interactive playback and policy inference.
