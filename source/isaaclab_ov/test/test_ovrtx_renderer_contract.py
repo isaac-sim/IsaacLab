@@ -505,6 +505,7 @@ def test_lidar_output_readback(monkeypatch):
     monkeypatch.setattr(renderer, "_copy_mapped_lidar_point_cloud", copy)
 
     lidar = ovrtx_renderer_module.OVRTXLidarRenderData("Lidar", 0.1, ["/Lidar"])
+    env_mask = wp.ones(1, dtype=wp.bool, device="cpu")
     copied = []
 
     # OVRTX 0.7 skips up to one incomplete newest frame and falls back to the previous complete scan.
@@ -517,13 +518,13 @@ def test_lidar_output_readback(monkeypatch):
         types.SimpleNamespace(end_time=0.1, render_vars={lidar.point_cloud_path: "oldest"}),
     ]
     products = {lidar.render_product_path: types.SimpleNamespace(frames=frames)}
-    renderer._publish_lidar_output(lidar, products, new_lidar_data(), env_mask=wp.ones(1, dtype=wp.bool, device="cpu"))
+    renderer._publish_lidar_output(lidar, products, new_lidar_data(), env_mask=env_mask)
     assert copied == ["newest"]
 
     # If the newest frame is incomplete, the middle frame is returned.
     copied.clear()
     frames[0].render_vars = {lidar.point_cloud_path: "incomplete"}
-    renderer._publish_lidar_output(lidar, products, new_lidar_data(), env_mask=wp.ones(1, dtype=wp.bool, device="cpu"))
+    renderer._publish_lidar_output(lidar, products, new_lidar_data(), env_mask=env_mask)
     assert copied == ["middle"]
 
     # A second incomplete frame is a real publish failure. The first is skipped, so nothing is copied
@@ -532,7 +533,7 @@ def test_lidar_output_readback(monkeypatch):
     frames[1].render_vars = {lidar.point_cloud_path: "incomplete"}
     lidar_data = new_lidar_data()
     with pytest.raises(RuntimeError, match="Failed to get render data for AOV"):
-        renderer._publish_lidar_output(lidar, products, lidar_data, env_mask=wp.ones(1, dtype=wp.bool, device="cpu"))
+        renderer._publish_lidar_output(lidar, products, lidar_data, env_mask=env_mask)
     assert copied == []
     assert lidar_data.points.torch.eq(1).all()
     assert lidar_data.intensity.torch.eq(1).all()
@@ -543,12 +544,14 @@ def test_lidar_output_readback(monkeypatch):
     frames[0].render_vars = {lidar.point_cloud_path: "other-map-failure"}
     frames[1].render_vars = {lidar.point_cloud_path: "middle"}
     with pytest.raises(RuntimeError, match="something else"):
-        renderer._publish_lidar_output(lidar, products, new_lidar_data(), env_mask=wp.ones(1, dtype=wp.bool, device="cpu"))
+        renderer._publish_lidar_output(lidar, products, new_lidar_data(), env_mask=env_mask)
     assert copied == []
 
     # If the lidar product is empty, the previous returns stay in place.
     lidar_data = new_lidar_data()
-    renderer._publish_lidar_output(lidar, {lidar.render_product_path: types.SimpleNamespace(frames=[])}, lidar_data, env_mask=wp.ones(1, dtype=wp.bool, device="cpu"))
+    renderer._publish_lidar_output(
+        lidar, {lidar.render_product_path: types.SimpleNamespace(frames=[])}, lidar_data, env_mask=env_mask
+    )
     assert copied == []
     assert lidar_data.points.torch.eq(1).all()
     assert lidar_data.intensity.torch.eq(1).all()
@@ -559,7 +562,7 @@ def test_lidar_output_readback(monkeypatch):
         lidar.render_product_path: types.SimpleNamespace(frames=[types.SimpleNamespace(end_time=0.1, render_vars={})])
     }
     with pytest.raises(KeyError):
-        renderer._publish_lidar_output(lidar, missing, new_lidar_data(), env_mask=wp.ones(1, dtype=wp.bool, device="cpu"))
+        renderer._publish_lidar_output(lidar, missing, new_lidar_data(), env_mask=env_mask)
 
     # OVRTX 0.8+ does not return incomplete scans: it selects the newest frame directly and raises any map failure.
     monkeypatch.setattr(ovrtx_compat, "OVRTX_VERSION", Version("0.8.0.dev1796300399+main.a8c1467e"))
@@ -570,8 +573,8 @@ def test_lidar_output_readback(monkeypatch):
     ]
     copied.clear()
     renderer._publish_lidar_output(
-        lidar, {lidar.render_product_path: types.SimpleNamespace(frames=unordered)}, new_lidar_data()
-    , env_mask=wp.ones(1, dtype=wp.bool, device="cpu"))
+        lidar, {lidar.render_product_path: types.SimpleNamespace(frames=unordered)}, new_lidar_data(), env_mask=env_mask
+    )
     assert copied == ["newest"]
 
     copied.clear()
@@ -579,13 +582,15 @@ def test_lidar_output_readback(monkeypatch):
     lidar_data = new_lidar_data()
     with pytest.raises(RuntimeError, match="Failed to get render data for AOV"):
         renderer._publish_lidar_output(
-            lidar, {lidar.render_product_path: types.SimpleNamespace(frames=unordered)}, lidar_data
-        , env_mask=wp.ones(1, dtype=wp.bool, device="cpu"))
+            lidar, {lidar.render_product_path: types.SimpleNamespace(frames=unordered)}, lidar_data, env_mask=env_mask
+        )
     assert copied == []
     assert lidar_data.points.torch.eq(1).all()
 
     lidar_data = new_lidar_data()
-    renderer._publish_lidar_output(lidar, {lidar.render_product_path: types.SimpleNamespace(frames=[])}, lidar_data, env_mask=wp.ones(1, dtype=wp.bool, device="cpu"))
+    renderer._publish_lidar_output(
+        lidar, {lidar.render_product_path: types.SimpleNamespace(frames=[])}, lidar_data, env_mask=env_mask
+    )
     assert copied == []
     assert lidar_data.points.torch.eq(1).all()
 
