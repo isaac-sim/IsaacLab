@@ -577,12 +577,8 @@ class FrankaCableRenderingSceneCfg(FrankaSoftRenderingSceneCfg):
 
 # Gaussian-splat scenes: one asset referenced under each environment, one camera per environment, no task.
 #
-# Which scene runs on which renderer follows from three limitations of the assets and renderers:
+# Which scene runs on which renderer follows from two limitations of the assets and renderers:
 #
-# * Raspberry animation (Isaac RTX): the raspberry authors two identical time samples on its splat arrays. While the
-#   Kit timeline advances, RTX re-reads that data whenever the time changes and returns empty frames in between, so
-#   the capture is black. Avoiding it needs a test-side timeline freeze, which we do not want, so the raspberry does
-#   not run on Isaac RTX. OVRTX has no timeline and the two samples are identical, so it renders correctly.
 # * Raspberry mesh (Newton Warp): the raspberry carries a physics-only ``SimulationMesh`` TetMesh (``purpose=guide``).
 #   Newton imports it as a soft body and its Warp raytracer draws every soft-body triangle, with no purpose or
 #   visibility check, so the mesh is drawn over the splats. The raspberry therefore does not run on Newton Warp.
@@ -592,22 +588,14 @@ class FrankaCableRenderingSceneCfg(FrankaSoftRenderingSceneCfg):
 #   Gaussian scenes whose bounds overlap across environments bleed into each other's views. The Valiant bounds span
 #   about 660 m and the Endeavor background about 3000 m, against environment spacings of tens of meters, so neither
 #   runs on OVRTX across several environments. Valiant runs with one environment there, and the compact raspberry
-#   (a few centimeters) runs with several. Isaac RTX and Newton Warp isolate environments structurally and are not
-#   affected.
+#   (a few centimeters) runs with several. Newton Warp isolates environments structurally and is not affected.
 #
 # Known-bad splat depth, kept out of the cases until it is fixed:
 #
 # * OVRTX 0.6 returns no finite depth for splats in RealTimePathTracing: the synthetic-data depth pass only traces
 #   Gaussians when ``omni:rtx:minimal:mode`` is 3, so every ray misses and the output is blank. Fixed in kit-public
 #   (OMPE-116439); expected in OVRTX 0.7, when the OVRTX Valiant depth case can be added.
-# * Isaac RTX returns stochastic, speckled depth (the accumulated-depth settings have no effect), so its depth
-#   comparison uses a loose pixel tolerance and no SSIM.
 # * Newton Warp depth is smooth but inherits the camera FOV mismatch on Valiant.
-
-# Per-pixel L2 limit for Isaac RTX color comparisons, in place of the default (10). Isaac RTX speckles splats
-# with low-amplitude noise from stochastic transparency: its RGB render differs from the golden on 34 % (Valiant) and
-# 41 % (Endeavor) of pixels at the default limit, but on 5.3 % and 9.9 % at 30.
-_GAUSSIAN_SPLATS_COLOR_PIXEL_L2_THRESHOLD = 30.0
 
 
 def _gaussian_splats_asset(asset: str) -> AssetBaseCfg:

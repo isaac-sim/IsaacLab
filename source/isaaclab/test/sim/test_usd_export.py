@@ -25,8 +25,6 @@ from isaaclab.sim.usd_export.base_usd_exporter import (
 from isaaclab.sim.usd_export.physx_usd_exporter import PhysxUsdExporter
 from isaaclab.utils import assets as assets_utils
 
-pytestmark = pytest.mark.kitless
-
 
 class _Exporter(PhysxUsdExporter):
     """Reads the live collider values of rigid objects from ``colliders``, keyed by prim path."""

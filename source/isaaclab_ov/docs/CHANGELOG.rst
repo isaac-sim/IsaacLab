@@ -3,6 +3,43 @@ Changelog
 
 .. towncrier release notes start
 
+13.0.0 (2026-12-06)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* **Breaking:** Resolved contact filter regexes to rigid bodies and static colliders before native
+  binding, sharing discovery with Isaac Sim PhysX. Multi-body expressions now create one column per
+  body; use explicit descendant regexes for containers and ``{ENV_REGEX_NS}`` for environments.
+  Unmatched or nonphysical filters now fail initialization instead of silently reporting zero forces.
+
+
+12.0.0 (2026-12-05)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Register OVRTX camera captures with ``create_render_data(spec, data_path=path)``.
+  The caller supplies the absolute path, uses it for subsequent operations, and receives no return value.
+
+Fixed
+^^^^^
+
+* Fixed gravity randomization using the ambient device instead of its CPU sampling buffers.
+* Fixed :meth:`~isaaclab_ov.assets.Articulation.set_inertias_index`,
+  :meth:`~isaaclab_ov.assets.Articulation.set_inertias_mask`,
+  :meth:`~isaaclab_ov.assets.RigidObject.set_inertias_index`,
+  :meth:`~isaaclab_ov.assets.RigidObject.set_inertias_mask`,
+  :meth:`~isaaclab_ov.assets.RigidObjectCollection.set_inertias_index` and
+  :meth:`~isaaclab_ov.assets.RigidObjectCollection.set_inertias_mask` leaving the cached center-of-mass pose stale.
+  OVPhysX recomputes the principal-axis rotation when inertia is set, so ``body_com_quat_b`` and the
+  world-frame center-of-mass quantities derived from it kept the old principal axes after writing a rotated,
+  non-diagonal inertia. The writes now invalidate the cache.
+* Fixed articulation-root relocation leaving authored properties on the former root by using the shared relocation operation.
+
+
 11.0.0 (2026-12-04)
 ~~~~~~~~~~~~~~~~~~~
 

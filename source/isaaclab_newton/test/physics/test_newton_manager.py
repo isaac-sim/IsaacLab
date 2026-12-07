@@ -118,7 +118,6 @@ def test_collision_cfg_leaves_max_triangle_pairs_to_newton():
     assert args["include_static_kinematic_pairs"] is True
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_collision_cfg_filters_static_and_kinematic_pairs(device):
     """Disabling static/kinematic pairs drops immovable-immovable contacts while keeping dynamic contacts."""
@@ -207,7 +206,6 @@ def test_all_shapes_sdf_config_validates_after_update():
     cfg.validate()
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_all_shapes_sdf_provisions_analytic_colliders(device):
     """Ordinary and variant colliders have SDFs without overriding authored settings."""
@@ -597,7 +595,6 @@ def test_deterministic_collision_pipeline_grows_with_the_solver_contact_capacity
     assert observable_requests == []
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_hydroelastic_contacts_keep_per_contact_stiffness_when_nconmax_grows(device: str) -> None:
     builder = newton.ModelBuilder(gravity=(0.0, 0.0, -9.81))

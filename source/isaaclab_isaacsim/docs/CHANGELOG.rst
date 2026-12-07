@@ -3,6 +3,57 @@ Changelog
 
 .. towncrier release notes start
 
+17.0.0 (2026-12-06)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* **Breaking:** Resolved contact filter regexes to rigid bodies and static colliders before native
+  view creation. Multi-body expressions now create one column per body; use explicit descendant
+  regexes for containers and ``{ENV_REGEX_NS}`` for environments. Invalid targets fail initialization.
+* Reduced cloned contact sensor initialization work by expanding sensor paths from the clone plan
+  before native view creation, including filtered sensors, while preserving USD environment order.
+
+
+16.0.0 (2026-12-05)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Register Isaac RTX camera captures with ``create_render_data(spec, data_path=path)``.
+  The caller supplies the absolute path, uses it for subsequent operations, and receives no return value.
+
+Removed
+^^^^^^^
+
+* Removed the Isaac RTX camera renderer: ``IsaacRtxRendererCfg``, ``IsaacRtxRenderer`` and the
+  ``RtxRenderMode`` and ``RtxMinimalShadingMode`` exports of :mod:`isaaclab_isaacsim.renderers`. Use
+  :class:`~isaaclab_ov.renderers.OVRTXRendererCfg`, or :class:`~isaaclab_newton.renderers.NewtonWarpRendererCfg`
+  in runs that start Kit. :class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererGlobalSettingsCfg` remains for the
+  Kit visualizer, recording, livestreaming and XR.
+
+Fixed
+^^^^^
+
+* Fixed gravity randomization using the ambient device instead of the CPU required by the PhysX view.
+* Fixed :meth:`~isaaclab_isaacsim.assets.Articulation.set_inertias_index`,
+  :meth:`~isaaclab_isaacsim.assets.Articulation.set_inertias_mask`,
+  :meth:`~isaaclab_isaacsim.assets.RigidObject.set_inertias_index` and
+  :meth:`~isaaclab_isaacsim.assets.RigidObject.set_inertias_mask` leaving the cached center-of-mass pose stale.
+  PhysX recomputes the principal-axis rotation when inertia is set, so
+  :attr:`~isaaclab_isaacsim.assets.ArticulationData.body_com_quat_b`, :attr:`~isaaclab_isaacsim.assets.RigidObjectData.body_com_quat_b`
+  and the world-frame center-of-mass quantities derived from them kept the old principal axes after writing a
+  rotated, non-diagonal inertia. The writes now invalidate the cache, as
+  :class:`~isaaclab_isaacsim.assets.RigidObjectCollection` already did.
+* Fixed articulation-root relocation leaving authored properties on the former root by using the shared relocation operation.
+* Fixed heap corruption when lxml was first imported after Kit started, which crashed Kit XR teleoperation
+  of GR1T2 hand retargeting on Isaac Sim 6.3. ``KitLauncher`` now imports ``lxml.etree`` before Kit
+  starts, so lxml keeps its own libxml2 instead of binding to the copy ``omni.kit.asset_converter`` loads
+  globally.
+
+
 15.0.0 (2026-12-04)
 ~~~~~~~~~~~~~~~~~~~
 

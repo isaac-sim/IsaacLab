@@ -16,7 +16,7 @@ from isaaclab.utils import replace
 
 from isaaclab_tasks.utils import resolve_task_config
 
-pytestmark = [pytest.mark.kitless, pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton needs a GPU")]
+pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton needs a GPU")
 
 MDP2_TASKS = sorted(
     spec.id

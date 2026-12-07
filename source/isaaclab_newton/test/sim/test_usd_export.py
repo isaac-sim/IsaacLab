@@ -16,8 +16,6 @@ from newton.usd import PrimType, SchemaResolverNewton
 
 from pxr import Gf, Sdf, Usd, UsdPhysics, UsdShade
 
-pytestmark = pytest.mark.kitless
-
 
 def _export(
     tmp_path,

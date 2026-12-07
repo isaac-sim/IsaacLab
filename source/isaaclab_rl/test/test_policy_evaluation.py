@@ -11,7 +11,7 @@ import pytest
 
 from isaaclab_rl.entrypoints.backends import play_rsl_rl
 
-pytestmark = [pytest.mark.unit, pytest.mark.kitless]
+pytestmark = pytest.mark.unit
 
 
 def test_score_counts_each_first_episode_once():

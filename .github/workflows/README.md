@@ -45,7 +45,7 @@ Omniverse Kit-only tests, orphan fixtures, Kit golden assets, Isaac Sim-only wor
 - `Build cuRobo Docker Image` and `test-curobo` run the Newton-backed cuRobo motion-planning suite (`test_curobo_planner_franka.py`).
 - `test-contrib-environments` (`continue-on-error: true`) runs contributed-environment smoke coverage (`test_contrib_environments_kitless.py`) and Newton video-output coverage (`test_video_recording.py`), `warm-warp-cache` includes `test_environment_determinism.py`, and `isaaclab_visualizers` runs rendering-architecture and golden-image helper tests alongside the standalone visualizer suite.
 - Windows CI syncs standalone `importers`, `ov`, and `newton-neural` without the `isaacsim` extra and runs the standalone Cartpole smoke pairings.
-- The `kitless` pytest marker (still selected by `-m kitless` in the multi-GPU training smoke), the `*_kitless*` test files, and internal `kitless` job, container, test-subset, and cache names remain until follow-up cleanup changes.
+- The `*_kitless*` test files and internal `kitless` job, container, test-subset, and cache names remain until follow-up cleanup changes.
 - Linux package jobs in `.github/workflows/build.yaml` and multi-GPU unit shards in `.github/workflows/test-multi-gpu-pytest.yaml` still execute inside `Dockerfile.base`; migrating those jobs to the standalone container image, publishing only the `kitless` image from the default branch, and retiring public `base` / `kitless` image and Compose-profile naming are tracked as separate follow-up changes.
 
 Temporary minimal `if: false` stubs remain only for retired checks still listed in repository ruleset `16056339`:
