@@ -17,7 +17,7 @@ import torch
 from isaaclab.envs import DirectMARLEnv, DirectRLEnv, ManagerBasedEnv, ManagerBasedRLEnv, ManagerBasedRLEnvCfg
 from isaaclab.managers import ObservationGroupCfg, ObservationManager, ObservationTermCfg
 from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.utils import configclass, replace, to_dict
+from isaaclab.utils import configclass, replace, to_dict, update_from_dict
 
 pytestmark = pytest.mark.unit
 
@@ -44,7 +44,9 @@ def test_configured_step_owns_execution_per_environment(monkeypatch):
     monkeypatch.setattr(ManagerBasedEnv, "__init__", initialize_base)
 
     cfg = ConfiguredStepCfg(decimation=2, scene=InteractiveSceneCfg(num_envs=2, env_spacing=1.0))
-    cfg = replace(cfg, step_fn=to_dict(cfg)["step_fn"])
+    reference = to_dict(cfg)["step_fn"]
+    cfg = replace(cfg, step_fn=None)
+    update_from_dict(cfg, {"step_fn": reference})
     cfg.sim.device = "cpu"
     env = ManagerBasedRLEnv(cfg)
     default_cfg = replace(cfg, step_fn=None, autoreset=False)
