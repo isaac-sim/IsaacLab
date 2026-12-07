@@ -104,12 +104,13 @@ class Term:
 
 def hook_arguments(hook: Callable, arguments: Mapping[str, Any]) -> dict[str, Any]:
     """Return the arguments that a Python hook names, or all of them if it takes ``**kwargs``."""
-    names = _keyword_names(hook)
+    names = keyword_names(hook)
     return dict(arguments) if names is None else {name: arguments[name] for name in names if name in arguments}
 
 
 @functools.cache
-def _keyword_names(hook: Callable) -> frozenset[str] | None:
+def keyword_names(hook: Callable) -> frozenset[str] | None:
+    """Return the names of a Python hook's parameters, or None if it takes ``**kwargs``."""
     parameters = inspect.signature(hook).parameters.values()
     if any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters):
         return None

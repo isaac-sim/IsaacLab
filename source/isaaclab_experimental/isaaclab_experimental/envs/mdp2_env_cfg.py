@@ -16,7 +16,7 @@ from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass
 
-from isaaclab_experimental.mdp2 import Backend, ObservationGroup, TaskCfg
+from isaaclab_experimental.mdp2 import Backend, Observation, ObservationGroup, TaskCfg
 from isaaclab_experimental.mdp2.config import group_terms
 
 
@@ -113,7 +113,7 @@ def _without_observation_noise(task: TaskCfg) -> TaskCfg:
     observations = {}
     for group, uses in task.observations.items():
         terms, _ = group_terms(uses)
-        terms = {name: use if use is None else replace(use, noise=None) for name, use in terms.items()}
+        terms = {name: replace(use, noise=None) if isinstance(use, Observation) else use for name, use in terms.items()}
         observations[group] = replace(uses, terms=terms) if isinstance(uses, ObservationGroup) else terms
     subtasks = {name: _without_observation_noise(subtask) for name, subtask in task.subtasks.items()}
     return replace(task, observations=observations, subtasks=subtasks)

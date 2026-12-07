@@ -8,6 +8,8 @@
 The arms share :data:`REACH_TASK` and :class:`ReachEnvCfg`, as the manager Reach tasks share their base config.
 """
 
+from dataclasses import MISSING
+
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import mdp
@@ -52,11 +54,11 @@ class ReachPhysicsCfg(PresetCfg):
 
 
 REACH_TASK = mdp2.TaskCfg(
-    actions={"arm_action": None},
-    commands={"ee_pose": None},
+    actions={"arm_action": MISSING},
+    commands={"ee_pose": MISSING},
     quantities={
-        "position_error": None,
-        "orientation_error": None,
+        "position_error": MISSING,
+        "orientation_error": MISSING,
         "action_rate_scale": mdp2.Quantity(
             mdp.interpolate, inputs={"fraction": schedule}, params={"initial": 1.0, "final": 50.0}
         ),
@@ -107,7 +109,7 @@ REACH_TASK = mdp2.TaskCfg(
             scale=mdp2.quantities.action_rate_scale,
         ),
         "action_magnitude": mdp2.Reward(mdp.action_l2, inputs={"actions": mdp2.last_action}, weight=-0.005),
-        "joint_vel": None,
+        "joint_vel": MISSING,
     },
     terminations={
         "success": mdp2.Termination(
@@ -121,11 +123,11 @@ REACH_TASK = mdp2.TaskCfg(
         "time_out": mdp2.TimeLimit(episode_length_s=12.0),
     },
     events={
-        "reset_robot_joints": None,
+        "reset_robot_joints": MISSING,
         "reward_schedule": mdp2.Event(mdp.step_threshold, inputs={"steps": mdp2.steps}, params={"num_steps": 4500}),
     },
 )
-"""The MDP of the arms. Each arm's task sets the uses left ``None``: its action, its end-effector pose command and
+"""The MDP of the arms. Each arm's task sets the uses left ``MISSING``: its action, its end-effector pose command and
 errors, its joint velocity penalty, scaled by ``joint_vel_scale``, and its joint resets."""
 
 

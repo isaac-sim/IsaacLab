@@ -163,11 +163,11 @@ RESET_STATE_GENERATOR = mdp2.TaskCfg(
             },
             params={"min_clearance": 0.0},
         ),
-        "robot_table_clearance": None,
+        "robot_table_clearance": MISSING,
     },
     events={
-        "reset_robot_joints": None,
-        "reset_robot_wrist_joint": None,
+        "reset_robot_joints": MISSING,
+        "reset_robot_wrist_joint": MISSING,
         "reset_object": mdp2.Event(
             mdp.reset_root_state_uniform,
             inputs={
@@ -181,21 +181,21 @@ RESET_STATE_GENERATOR = mdp2.TaskCfg(
                 "velocity_range": ((0.0, 0.0),) * 6,
             },
         ),
-        "reset_object_to_target": None,
+        "reset_object_to_target": MISSING,
     },
 )
 """The task that generates reset states: how they are drawn, which are rejected, and what spreads them. Each robot sets
-the uses left ``None``: its joint resets, its table clearance, and the start of the object in its hand."""
+the uses left ``MISSING``: its joint resets, its table clearance, and the start of the object in its hand."""
 
 LIFT_TASK = mdp2.TaskCfg(
     actions={
         # Targets relative to the current joint positions, re-based before every physics step as in MDP1.
         "action": mdp2.DirectAction(robot.joint_pos_target, scale=0.1, offset=robot.joint_pos),
     },
-    commands={"object_pose": None},
+    commands={"object_pose": MISSING},
     quantities={
-        "thumb_force": None,
-        "finger_force": None,
+        "thumb_force": MISSING,
+        "finger_force": MISSING,
         "goal_error": mdp2.Quantity(
             lift.goal_error,
             inputs={
@@ -207,7 +207,7 @@ LIFT_TASK = mdp2.TaskCfg(
         "success": mdp2.Quantity(
             lift.succeeded, inputs=goal, params={"distance": 0.05, "contact_threshold": 0.01}, record=True
         ),
-        "abnormal_robot": None,
+        "abnormal_robot": MISSING,
         "adr_progress": mdp2.Quantity(mdp.value, inputs={"value": progress}, record=True),
     },
     observations={
@@ -236,7 +236,7 @@ LIFT_TASK = mdp2.TaskCfg(
                 noise=noise(0.2),
                 history_length=5,
             ),
-            "hand_tips_state_b": None,
+            "hand_tips_state_b": MISSING,
             "contact": mdp2.Observation(
                 lift.fingers_contact_force_b,
                 inputs={
@@ -261,7 +261,7 @@ LIFT_TASK = mdp2.TaskCfg(
     },
     rewards={
         "action_l2": mdp2.Reward(mdp.action_l2, inputs={"actions": mdp2.last_action}, weight=-0.01),
-        "fingers_to_object": None,
+        "fingers_to_object": MISSING,
         "position_tracking": mdp2.Reward(
             lift.position_command_progress,
             inputs={"command": mdp2.commands.object_pose, **goal},
@@ -340,7 +340,7 @@ LIFT_TASK = mdp2.TaskCfg(
             inputs={"asset": target, "body_ids": target.bodies(".*")},
             params={"mass_distribution_params": (0.2, 2.5), "operation": "scale"},
         ),
-        "finger_closing_speed": None,
+        "finger_closing_speed": MISSING,
         # Promoted on success: observation noise, the object's floor, and gravity move with the progress.
         "adr": mdp2.Event(
             mdp.difficulty_scheduler,
@@ -378,7 +378,7 @@ LIFT_TASK = mdp2.TaskCfg(
         ),
     },
 )
-"""The MDP of the robots. Each robot's task sets the uses left ``None``: its goal command, its grasp forces, its
+"""The MDP of the robots. Each robot's task sets the uses left ``MISSING``: its goal command, its grasp forces, its
 abnormal state, its hand observation and reward, and its finger closing speed; and the reset states of its
 :data:`RESET_STATE_GENERATOR`."""
 

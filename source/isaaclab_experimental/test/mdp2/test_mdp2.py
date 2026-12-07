@@ -8,6 +8,7 @@
 import dataclasses
 import math
 from collections.abc import Collection
+from dataclasses import MISSING
 
 import pytest
 import torch
@@ -494,6 +495,10 @@ def test_finalize_reports_all_errors():
     builder.add_event("no_interval", no_interval)
     builder.add_reward("func_arguments", mdp2.Reward(joint_pos_l2, inputs={"pos": robot.joint_pos}))
     builder.add_event("function_arguments", mdp2.Event(reset_joints_by_offset, outputs={"pos": robot.joint_pos}))
+    # A misspelled param of a term with a default would otherwise leave the default in place.
+    with_default = dataclasses.replace(joint_pos_out_of_manual_limit, params={"limit": 0.5})
+    misspelled = mdp2.Termination(with_default, inputs={"joint_pos": robot.joint_pos}, params={"limits": 1.0})
+    builder.add_termination("param_name", misspelled)
     builder.add_event("read_only", mdp2.Event(push_by_adding_velocity, outputs={"joint_vel": robot.joint_acc}))
     builder.add_reward("scale", mdp2.Reward(is_alive, inputs={"joint_pos": robot.joint_pos}, scale=robot.joint_pos))
 
@@ -512,14 +517,9 @@ def test_finalize_reports_all_errors():
     assert "rewards.no_warp: the term has no 'warp' implementation" in message
     assert "observations.policy.name_clash: inputs, outputs, state, params, and rng must have distinct names" in message
     assert "events.no_interval: interval events need an interval_range_s" in message
-    assert (
-        "rewards.func_arguments: wp.func 'joint_pos_l2_warp' must take the world, 0 output indices, and any of"
-        " ['pos']" in message
-    )
-    assert (
-        "events.function_arguments: 'reset_joints_by_offset_warp' is called with ['mask', 'rng'] of"
-        " ['cache', 'pos', 'rng']: missing a required argument: 'joint_pos'" in message
-    )
+    assert "rewards.func_arguments: its term takes no input 'pos'; it takes 'joint_pos'." in message
+    assert "events.function_arguments: its term needs 'joint_pos', which the use does not bind" in message
+    assert "terminations.param_name: its term takes no param 'limits'; did you mean 'limit'?" in message
     assert "events.read_only: 'robot.joint_acc' is read-only" in message
     assert "rewards.scale: the scale 'robot.joint_pos' must be a float field of one per world" in message
 
@@ -1626,8 +1626,11 @@ def test_world_configs_keep_python_hooks_in_their_worlds():
             )
             config.add_quantity("sum", quantity)
             # Torch-only, so that a Warp MDP runs its hook over every world; the step only sets the configs apart.
-            command = mdp2.Command(mdp2.Term(torch=count_samples_torch, state={"samples": mdp2.State()}))
-            config.add_command("count", dataclasses.replace(command, params={"step": gain}))
+            counting = mdp2.Term(
+                torch=lambda mask, command, samples, step: count_samples_torch(mask, command, samples),
+                state={"samples": mdp2.State()},
+            )
+            config.add_command("count", mdp2.Command(counting, params={"step": gain}))
             builder.replicate(config, 2)
         mdp = builder.finalize(device=DEVICE, backend=backend)
         state, transition = mdp.state(scene), mdp.transition()
@@ -1876,14 +1879,19 @@ def test_shaped_groups_stack_channel_first_frames():
 
 def test_compose_merges_tasks_in_order():
     """Composed tasks merge term by term in the order of the parts, a later part removes a use by setting it to None,
-    and two parts that define the same use conflict."""
+    a part fills the uses that another leaves MISSING, and two parts that define the same use conflict."""
     event = mdp2.Event(push_by_adding_velocity, outputs={"joint_vel": robot.joint_vel})
     observation = mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos})
     scene_part = mdp2.TaskCfg(events={"place": event}, observations={"policy": {"a": observation}})
-    embodiment = mdp2.TaskCfg(events={"reset_arm": event, "hold": event}, observations={"policy": {"b": observation}})
-    task_part = mdp2.TaskCfg(events={"hold": None, "settle": event})
+    embodiment = mdp2.TaskCfg(
+        events={"reset_arm": event, "hold": event, "settle": MISSING}, observations={"policy": {"b": observation}}
+    )
+    task_part = mdp2.TaskCfg(events={"hold": None, "settle": event, "reset_arm": MISSING})
     task = mdp2.compose(scene_part, embodiment, task_part)
     assert list(task.observations["policy"].terms) == ["a", "b"] and task.events["hold"] is None
+
+    with pytest.raises(ValueError, match=r"leaves \['events.settle'\] MISSING"):
+        mdp2.MDPBuilder(PointMassScene(num_worlds=1).schema).add_task(embodiment)
 
     builder = mdp2.MDPBuilder(PointMassScene(num_worlds=1).schema)
     builder.add_task(task)

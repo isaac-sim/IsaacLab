@@ -8,14 +8,15 @@
 from __future__ import annotations
 
 import collections
+import difflib
 import graphlib
 import inspect
 import itertools
 import math
 import re
 import typing
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, replace
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import MISSING, dataclass, field, replace
 from types import MappingProxyType
 
 import warp as wp
@@ -73,7 +74,7 @@ from .plan import (
     build_plan,
 )
 from .scene import SceneSchema
-from .terms import Implementation, hook_arguments
+from .terms import Implementation, Term, hook_arguments, keyword_names
 
 
 @dataclass(frozen=True)
@@ -220,6 +221,9 @@ class MDPBuilder:
         The uses of a subtask get its dotted path as a prefix, as in ``rewards.grasp.lift``. A task that splits the
         worlds between subtasks replicates a builder with the rest of the task for each of them.
         """
+        missing = list(_missing_uses(task))
+        if missing:
+            raise ValueError(f"The task leaves {missing} MISSING: set them, or set them to None to leave them out.")
         configs = _expand(task, self.schema.num_worlds)
         if len(configs) == 1:
             self._add_task(configs[0][0], (), (), False, {})
@@ -872,12 +876,9 @@ class MDPBuilder:
             **{name: ArrayLayout(wp.float32, 1 + len(output_shape), {}) for name in command},
             **{name: ArrayLayout(wp.float32, 2, {}) for name in action},
         }
-        if term.init is not None:
-            try:
-                # Tunables at their default
-                inspect.signature(term.init).bind(None, **dict.fromkeys({**term.params, **cfg.params}))
-            except TypeError as error:
-                errors.append(f"{entry}: init {term.init.__name__!r} is called with (ctx, **params): {error}.")
+        _check_arguments(entry, cfg, implementation, arguments, len(output_shape), errors)
+        if len(errors) > num_errors:
+            return
         # Python hooks may also take ``cache``, a dict the use keeps for host objects.
         if not isinstance(implementation.compute, wp.Function):
             arguments["cache"] = None
@@ -1290,6 +1291,96 @@ def _check_hook(
             inspect.signature(hook).bind(**dict.fromkeys(names))
         except TypeError as error:
             errors.append(f"{entry}: {hook.__name__!r} is called with {names} of {sorted(arguments)}: {error}.")
+
+
+def _missing_uses(task: TaskCfg, prefix: str = "") -> Iterator[str]:
+    """Yield the paths of the uses that a task and its subtasks leave ``MISSING``."""
+    groups = [(f"observations.{group}", group_terms(uses)[0]) for group, uses in task.observations.items()]
+    kinds = [(kind, getattr(task, kind)) for kind in ("actions", "commands", "quantities", "rewards", "terminations")]
+    for kind, uses in (*kinds, ("events", task.events), *groups):
+        yield from (f"{kind}.{prefix}{name}" for name, use in uses.items() if use is MISSING)
+    for name, subtask in task.subtasks.items():
+        yield from _missing_uses(subtask, f"{prefix}{name}.")
+
+
+def _check_arguments(
+    entry: ScheduleEntry,
+    cfg: TermCfg,
+    implementation: Implementation,
+    arguments: Mapping[str, ArrayLayout | None],
+    indices: int,
+    errors: list[str],
+) -> None:
+    """Check that a use binds every argument its hooks and init need, and only arguments that one of them takes.
+
+    The ``compute`` of a ``wp.func`` takes the world, then, unless it writes its outputs in place, ``indices`` output
+    indices.
+    """
+    indices = 0 if isinstance(cfg, (Command, Event, Action)) else indices
+    # A command gets its value as ``command``, and an action its columns as ``action``.
+    passed = {"command"} if isinstance(cfg, Command) else {"action"} if isinstance(cfg, Action) else set()
+    accepted = _bindable(cfg.term, passed)
+    described = ", ".join(map(repr, sorted(accepted))) if accepted is not None else "any arguments"
+    outputs = cfg.outputs if isinstance(cfg, (Event, Action)) else {}
+    if accepted is not None:
+        # An init may read any input through its context.
+        checked = [("output", outputs), ("param", cfg.params)]
+        checked += [("input", cfg.inputs)] if cfg.term.init is None else []
+        for kind, bound in checked:
+            for name in bound:
+                if name not in accepted:
+                    close = difflib.get_close_matches(
+                        name, sorted(accepted - {*cfg.inputs, *outputs, *cfg.params}), n=1
+                    )
+                    hint = f"did you mean {close[0]!r}?" if close else f"it takes {described or 'no arguments'}."
+                    errors.append(f"{entry}: its term takes no {kind} {name!r}; {hint}")
+
+    if cfg.term.init is not None:
+        try:
+            # Tunables at their default
+            inspect.signature(cfg.term.init).bind(None, **dict.fromkeys({**cfg.term.params, **cfg.params}))
+        except TypeError as error:
+            errors.append(f"{entry}: init {cfg.term.init.__name__!r} is called with (ctx, **params): {error}.")
+
+    for hook in (implementation.compute, implementation.update, implementation.reset):
+        if isinstance(hook, wp.Function):
+            needed = list(hook.input_types)[1 + (indices if hook is implementation.compute else 0) :]
+        elif hook is not None:
+            kinds = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+            parameters = inspect.signature(hook).parameters.values()
+            needed = [p.name for p in parameters if p.kind in kinds and p.default is inspect.Parameter.empty]
+        else:
+            continue
+        for name in needed:
+            if name not in arguments and name not in ("mask", "out", "cache"):
+                errors.append(
+                    f"{entry}: its term needs {name!r}, which the use does not bind; it takes"
+                    f" {described or 'no arguments'}."
+                )
+
+
+def _bindable(term: Term, passed: set[str]) -> set[str] | None:
+    """Return the names that a use may bind for a term: those its hooks take, less those that the MDP passes, or None
+    if a hook takes ``**kwargs``. ``passed`` names the other arguments that the MDP passes to the use."""
+    takes = set()
+    passed = {*passed, "mask", "out", "cache", "rng", *term.state}
+    for hooks in (term.torch, term.warp):
+        for hook in vars(hooks).values() if hooks is not None else ():
+            if isinstance(hook, wp.Function):
+                takes.update(hook.input_types)
+                # The world, and the output indices of compute
+                passed.update(list(hook.input_types)[: len(term.shape) if hook is hooks.compute else 1])
+            elif hook is not None:
+                names = keyword_names(hook)
+                if names is None:
+                    return None
+                takes.update(names)
+    if term.init is not None:
+        names = keyword_names(term.init)
+        if names is None:
+            return None
+        takes.update(list(inspect.signature(term.init).parameters)[1:])  # After the context
+    return takes - passed
 
 
 def _resolve_shape(

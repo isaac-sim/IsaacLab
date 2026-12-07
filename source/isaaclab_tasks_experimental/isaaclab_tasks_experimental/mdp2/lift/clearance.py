@@ -261,8 +261,6 @@ def _geometry(
         np.concatenate([mesh.vertices for mesh in robot_meshes.values()]), dtype=wp.vec3f, device=device
     )
     cache["vertex_body"] = wp.array(vertex_body, dtype=wp.int32, device=device)
-    cache["body_link_pose_w"] = robot.data.body_link_pose_w.warp
-    cache["object_pose_w"] = target.data.root_link_pose_w.warp
     cache["clearance"] = wp.zeros(robot.num_instances, dtype=wp.float32, device=device)
     return cache
 
@@ -271,6 +269,8 @@ def _mesh_clearance(
     robot: Articulation,
     target: RigidObject,
     body_ids: torch.Tensor,
+    body_link_pose_w: torch.Tensor,
+    object_pose_w: torch.Tensor,
     cache: dict,
     *,
     min_clearance: float,
@@ -286,6 +286,8 @@ def _mesh_clearance(
         cache["world_mesh"] = wp.array(world_mesh, dtype=wp.int32, device=device)
 
     robot, target, clearance = cache["robot"], cache["object"], cache["clearance"]
+    body_link_pose_w = wp.from_torch(body_link_pose_w, dtype=wp.transformf)
+    object_pose_w = wp.from_torch(object_pose_w, dtype=wp.transformf)
     # The query horizon exceeds the clearance and plausible penetrations, so that contained points get a distance.
     limits = [min_clearance, max(4.0 * min_clearance, 0.15)]
     clearance.fill_(FAR)
@@ -294,8 +296,8 @@ def _mesh_clearance(
         dim=cache["points"].shape,
         inputs=[
             cache["points"],
-            cache["object_pose_w"],
-            cache["body_link_pose_w"],
+            object_pose_w,
+            body_link_pose_w,
             robot["ids"],
             cache["mesh_body"],
             robot["centers"],
@@ -311,8 +313,8 @@ def _mesh_clearance(
         inputs=[
             cache["vertices"],
             cache["vertex_body"],
-            cache["body_link_pose_w"],
-            cache["object_pose_w"],
+            body_link_pose_w,
+            object_pose_w,
             cache["world_mesh"],
             target["ids"],
             target["centers"],
@@ -331,8 +333,7 @@ mesh_clearance = Term(torch=_mesh_clearance, capturable=False)
 Reset draws can place the object inside the arm, which the solver resolves ballistically when the episode starts.
 Signed distances from the object's ``num_object_points`` surface points to the robot's collision meshes, and from the
 robot's collision vertices to the object's collision mesh; the sign catches full containment. Inputs: the ``robot``
-and ``target`` entities, ``body_ids``, and the fields the term reads, ``body_link_pose_w`` of the robot and
-``object_pose_w``.
+and ``target`` entities, ``body_ids``, ``body_link_pose_w`` of the robot, and ``object_pose_w``.
 """
 
 
@@ -340,6 +341,8 @@ def _slab_clearance(
     robot: Articulation,
     target: RigidObject,
     body_ids: torch.Tensor,
+    body_link_pose_w: torch.Tensor,
+    object_pose_w: torch.Tensor,
     env_origins: torch.Tensor,
     cache: dict,
     *,
@@ -363,14 +366,20 @@ def _slab_clearance(
     wp.launch(
         _object_points_slab_clearance,
         dim=cache["points"].shape,
-        inputs=[cache["points"], cache["object_pose_w"], *cache["slabs"], min_clearance],
+        inputs=[cache["points"], wp.from_torch(object_pose_w, dtype=wp.transformf), *cache["slabs"], min_clearance],
         outputs=[clearance],
         device=device,
     )
     wp.launch(
         _robot_vertices_slab_clearance,
         dim=(clearance.shape[0], len(cache["vertices"])),
-        inputs=[cache["vertices"], cache["vertex_body"], cache["body_link_pose_w"], *cache["slabs"], min_clearance],
+        inputs=[
+            cache["vertices"],
+            cache["vertex_body"],
+            wp.from_torch(body_link_pose_w, dtype=wp.transformf),
+            *cache["slabs"],
+            min_clearance,
+        ],
         outputs=[clearance],
         device=device,
     )

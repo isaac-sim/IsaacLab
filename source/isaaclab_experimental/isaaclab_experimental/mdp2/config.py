@@ -10,7 +10,7 @@ from __future__ import annotations
 import dataclasses
 import enum
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field
 from typing import Any, ClassVar
 
 from .terms import Term
@@ -389,7 +389,8 @@ class TaskMode(enum.Enum):
 
 @dataclass
 class TaskCfg:
-    """Configuration of the MDP of a task. Setting a term use to ``None`` disables it.
+    """Configuration of the MDP of a task. Setting a term use to ``None`` disables it, and ``MISSING`` leaves it for
+    the tasks built on this one to set, which the builder checks.
 
     A task may also say when it is done, and hold named subtasks, which are tasks too. Its uses run whenever it runs;
     those of a subtask run when the subtask does, and their names get the subtask's name as a prefix, as in
@@ -481,9 +482,9 @@ def compose(*tasks: TaskCfg, require: int | None = None, **subtasks: TaskCfg) ->
 
     Unnamed tasks, such as those of a scene, an embodiment, and a task, merge into one: uses keep the order of the
     tasks, then their order within each task, and observation groups merge term by term. Two tasks may not both define
-    a use, unless the later one sets it to ``None``, which removes it, and only one may say when it is done or hold
-    subtasks. Named tasks become subtasks that run together, and the task is done once ``require`` of them are done
-    (None for all of them). Raises a single ``ValueError`` that lists every conflict.
+    a use, unless the later one sets it to ``None``, which removes it, or one leaves it ``MISSING``, and only one may
+    say when it is done or hold subtasks. Named tasks become subtasks that run together, and the task is done once
+    ``require`` of them are done (None for all of them). Raises a single ``ValueError`` that lists every conflict.
     """
     composed, errors = TaskCfg(), []
     owners: dict[tuple[str, ...], int] = {}  # Task that defines each use
@@ -491,7 +492,9 @@ def compose(*tasks: TaskCfg, require: int | None = None, **subtasks: TaskCfg) ->
 
     def merge(path: tuple[str, ...], target: dict, uses: dict, index: int) -> None:
         for name, use in uses.items():
-            if use is not None and target.get(name) is not None:
+            if use is MISSING and name in target:  # A placeholder does not replace a use
+                continue
+            if use is not None and use is not MISSING and target.get(name, MISSING) not in (None, MISSING):
                 errors.append(f"Tasks {owners[(*path, name)]} and {index} both define '{'.'.join((*path, name))}'.")
                 continue
             owners[(*path, name)] = index

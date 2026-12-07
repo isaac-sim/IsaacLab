@@ -89,8 +89,9 @@ Building and inspecting
 
 :class:`~isaaclab_experimental.mdp2.MDPBuilder` turns a task into an immutable
 :class:`~isaaclab_experimental.mdp2.MDP`. Between adding the task and finalizing, the schedule can be inspected and
-reordered within a phase. ``finalize`` reports every error at once, and ``mdp.describe()`` prints each op's layout and
-each runtime function's steps.
+reordered within a phase. ``finalize`` reports every error at once, such as an input or param that no hook of the
+term takes, with the names it does take, and ``mdp.describe()`` prints each op's layout and each runtime function's
+steps.
 
 .. code-block:: python
 
@@ -287,7 +288,8 @@ episode ended.
   such as those that drew its task of a choice, and writes only there.
 - **Composition.** :func:`~isaaclab_experimental.mdp2.compose` merges partial task configs term by term, such as
   those of a scene, an embodiment, and a task, and reports uses that two of them define; a later part removes a use
-  by setting it to ``None``. Uses keep the order of the parts.
+  by setting it to ``None``. Uses keep the order of the parts. A base task leaves the uses that each task built on it
+  must set ``MISSING``, as the Reach and Lift tasks do for each robot, and the builder reports those left unset.
 - **Success** is the completion of the task, built from milestones and subtasks (see `Subtasks and progress`_),
   which a :class:`~isaaclab_experimental.mdp2.Termination` ends the episode on.
 - **Episode budget.** With ``episode_budget``, ``MDP2RLEnv`` runs that many episodes over its worlds, then stops them,
