@@ -388,8 +388,8 @@ Use the remaining project commands as the task matures:
 
 The generator includes ``tests/test_registration.py`` to verify the task IDs,
 environment entry points, and default agent. Its ``pyproject.toml`` installs
-pytest for development and registers the ``unit``, ``integration``, ``smoke``,
-and ``kitless`` markers. Add project-owned behavioral tests under ``tests`` and
+pytest for development and registers the ``unit``, ``integration``, and
+``smoke`` markers. Add project-owned behavioral tests under ``tests`` and
 run them with:
 
 .. code-block:: bash

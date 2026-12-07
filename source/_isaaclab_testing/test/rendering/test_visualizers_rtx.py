@@ -48,7 +48,6 @@ pytestmark = [pytest.mark.isaacsim_ci, pytest.mark.ov]
 
 
 @pytest.mark.rendering
-@pytest.mark.kitless
 def test_newton_rtx_mpm_points_follow_world_state():
     """Authored particle geometry follows native state updates without repeating its parent transform."""
     from isaaclab_newton.assets import MPMObjectCfg
@@ -120,7 +119,6 @@ def test_newton_rtx_mpm_points_follow_world_state():
 
 
 @pytest.mark.rendering
-@pytest.mark.kitless
 def test_directly_spawned_camera_drives_rtx_window():
     """A standalone script declares its scene through ReplicateSession and displays an ordinary Camera."""
     from isaaclab_ov.physics import OvPhysxCfg
@@ -297,7 +295,6 @@ def test_newton_rtx_motion_pause_and_markers(caplog: pytest.LogCaptureFixture, m
 
 
 @pytest.mark.rendering
-@pytest.mark.kitless
 @pytest.mark.parametrize("lighting", [True, False])
 @pytest.mark.parametrize("background_color", [None, (0.0, 0.0, 1.0)])
 def test_newton_rtx_scene_sky_and_background_override(tmp_path, monkeypatch, lighting, background_color):
