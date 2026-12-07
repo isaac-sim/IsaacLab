@@ -64,14 +64,18 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
     cfg: ManagerBasedRLEnvCfg
     """Configuration for the environment."""
 
-    def __init__(self, cfg: ManagerBasedRLEnvCfg, render_mode: str | None = None, **kwargs):
+    def __init__(
+        self, cfg: ManagerBasedRLEnvCfg, render_mode: str | None = None, *, compute_final_obs: bool = False, **kwargs
+    ):
         """Initialize the environment.
 
         Args:
             cfg: The configuration for the environment.
             render_mode: The render mode for the environment. Defaults to None, which
                 is similar to ``"human"``.
+            compute_final_obs: Capture terminal observations before resets for the rollout consumer.
         """
+        self.compute_final_obs = compute_final_obs
         # -- counter for curriculum
         self.common_step_counter = 0
 
@@ -87,16 +91,12 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # initialize data and constants
         # -- set the framerate of the gym video recorder wrapper so that the playback speed of the
         #    produced video matches the simulation
-        self.metadata = {
-            **self.metadata,
-            "render_fps": 1 / self.step_dt,
-            "autoreset_mode": gym.vector.AutoresetMode.SAME_STEP
-            if cfg.autoreset
-            else gym.vector.AutoresetMode.DISABLED,
-        }
+        self.metadata = {**self.metadata, "render_fps": 1 / self.step_dt}
         self.has_rtx_sensors = self.sim.get_setting("/isaaclab/render/rtx_sensors")
         if self.cfg.step_fn is not None:
             self.step = MethodType(self.cfg.step_fn, self)
+            # A custom step owns resets; the default step's Gym metadata no longer applies.
+            self.metadata.pop("autoreset_mode", None)
         logger.info("Completed setting up the environment...")
 
     """
@@ -210,26 +210,8 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # terminal observations and published images belong to the step that captured them
         self.extras.pop("final_obs", None)
         self.extras.pop("images", None)
-        self.action_manager.process_action(action.to(self.device))
-        if self._physics_handles_actions is None:
-            self._handle_physics_actions()
-
-        # check if we need to do rendering within the physics loop
-        # note: evaluated once per step rather than once per physics substep
+        self.step_physics(action)
         is_rendering = self.sim.is_rendering
-
-        # physics-owned decimation covers all substeps in one call
-        steps_per_call = self.cfg.decimation if self._physics_handles_decimation else 1
-        for _ in range(self.cfg.decimation // steps_per_call):
-            self._sim_step_counter += steps_per_call
-            if not self._physics_handles_actions:
-                self.action_manager.apply_action()
-                self.scene.write_data_to_sim()
-            self.sim.step(render=False)
-            # render_enabled=False skips Kit (camera/GUI); standalone visualizers still update
-            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                self.sim.render(skip_app_pumping=not self.render_enabled)
-            self.scene.update(dt=self.physics_dt * steps_per_call)
 
         self.episode_length_buf += 1  # step in current episode (per env)
         self.common_step_counter += 1  # total step (common for all envs)
@@ -241,21 +223,20 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
 
         # External truncations belong to the transition, not the task outcomes used during reset.
         truncated = self.reset_time_outs
-        if self.cfg.autoreset:
-            # Resolve automatic and visualizer-requested resets before capturing or changing state.
-            if self.sim.consume_reset_request():
-                truncated = truncated | ~self.reset_buf
-                reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
-            else:
-                reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
-            if len(reset_env_ids) > 0:
-                if self.cfg.compute_final_obs:
-                    self.extras["final_obs"] = self.observation_manager.compute()
-                self._reset_idx(reset_env_ids)
-                self.sim.forward()
-                if self.render_enabled and is_rendering and self.has_rtx_sensors:
-                    for _ in range(self.cfg.num_rerenders_on_reset):
-                        self.sim.render()
+        # Resolve automatic and visualizer-requested resets before capturing or changing state.
+        if self.sim.consume_reset_request():
+            truncated = truncated | ~self.reset_buf
+            reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
+        else:
+            reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
+        if len(reset_env_ids) > 0:
+            if self.compute_final_obs:
+                self.extras["final_obs"] = self.observation_manager.compute()
+            self._reset_idx(reset_env_ids)
+            self.sim.forward()
+            if self.render_enabled and is_rendering and self.has_rtx_sensors:
+                for _ in range(self.cfg.num_rerenders_on_reset):
+                    self.sim.render()
 
         self.command_manager.compute(dt=self.step_dt)
         if "interval" in self.event_manager.active_terms:
@@ -268,6 +249,36 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         self.obs_buf = self.observation_manager.compute(update_history=True)
 
         return self.obs_buf, self.reward_buf, self.reset_terminated, truncated, self.extras
+
+    def step_without_reset(self, action: torch.Tensor) -> VecEnvStepReturn:
+        """Advance and return the completed transition; the caller owns export and reset.
+
+        Select through ``cfg.step_fn`` before construction. Visualizer reset requests remain
+        available for the caller to consume. Observations are sampled after command and interval
+        event updates, with history advanced once, just as in the default step.
+
+        Args:
+            action: Actions with shape (num_envs, action_dim).
+
+        Returns:
+            Observations, rewards, terminated flags, truncated flags, and extras before any reset.
+        """
+        self.extras.pop("final_obs", None)
+        self.extras.pop("images", None)
+        self.step_physics(action)
+        self.episode_length_buf += 1
+        self.common_step_counter += 1
+        self.reset_buf = self.termination_manager.compute()
+        self.reset_terminated = self.termination_manager.terminated
+        self.reset_time_outs = self.termination_manager.time_outs
+        self.reward_buf = self.reward_manager.compute(dt=self.step_dt)
+        self.command_manager.compute(dt=self.step_dt)
+        if "interval" in self.event_manager.active_terms:
+            self.event_manager.apply(mode="interval", dt=self.step_dt)
+        for recorder in self.video_recorders:
+            recorder.step()
+        self.obs_buf = self.observation_manager.compute(update_history=True)
+        return self.obs_buf, self.reward_buf, self.reset_terminated, self.reset_time_outs, self.extras
 
     def render(self, recompute: bool = False) -> np.ndarray | None:
         """Run rendering without stepping through the physics.

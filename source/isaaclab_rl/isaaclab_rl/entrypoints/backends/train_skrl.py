@@ -160,6 +160,7 @@ def _run(args_cli: argparse.Namespace) -> None:
                 env_cfg,
                 args_cli,
                 convert_marl_to_single_agent=isinstance(env_cfg, DirectMARLEnvCfg) and algorithm == "ppo",
+                compute_final_obs=algorithm == "amp",
             )
             cleanup.callback(lambda: close_env(env))
             env = wrap_sensor_capture(env, rank_dir, args_cli)

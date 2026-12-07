@@ -12,6 +12,7 @@ import math
 from contextlib import ExitStack
 
 from isaaclab.app import add_launcher_args, launch_simulation
+from isaaclab.utils import update_from_dict
 from isaaclab.utils.string import list_intersection, string_to_callable
 
 # Parse CLI first so we can decide whether to launch Isaac Sim Kit.
@@ -148,7 +149,9 @@ def main():
 
         # Disable all termination terms
         env_cfg.terminations = None
-        env_cfg.autoreset = False
+        update_from_dict(
+            env_cfg, {"step_fn": "isaaclab.envs.manager_based_rl_env:ManagerBasedRLEnv.step_without_reset"}
+        )
 
         recorder_cfg = EpisodeRecorderCfg()
         recorder_cfg.dataset_export_dir_path = output_dir

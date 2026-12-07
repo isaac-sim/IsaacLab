@@ -89,9 +89,7 @@ class MDP2RLEnvCfg(MDP2EnvCfg):
     """Configuration for :class:`~isaaclab_experimental.envs.MDP2RLEnv`."""
 
     is_finite_horizon: bool = False  # Whether time-outs are terminal states rather than truncations
-    # Whether step returns, in extras["final_obs"], the observations of the worlds that ended before their reset;
-    # with cameras, they render a second time per step, before the resets
-    compute_final_obs: bool = False
+
     # Episodes to run from each reset, for evaluation: worlds stop starting episodes once the budget is spent, and
     # each finished episode is recorded, see MDP2RLEnv.episode_records. None for no budget.
     episode_budget: int | None = None
