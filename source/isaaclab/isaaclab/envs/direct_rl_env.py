@@ -433,7 +433,7 @@ class DirectRLEnv(gym.Env):
         self.reset_buf = self.reset_terminated | self.reset_time_outs
         self.reward_buf = self._get_rewards()
 
-        # Resolve automatic and viewer-requested resets before capturing or changing state.
+        # Resolve automatic and visualizer-requested resets before capturing or changing state.
         if self.sim.consume_reset_request():
             self.reset_terminated |= ~self.reset_buf
             reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)

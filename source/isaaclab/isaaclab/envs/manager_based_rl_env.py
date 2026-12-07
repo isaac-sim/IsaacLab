@@ -243,7 +243,7 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
 
         self.recorder_manager.record_post_step()
 
-        # Resolve automatic and viewer-requested resets before capturing or changing state.
+        # Resolve automatic and visualizer-requested resets before capturing or changing state.
         if self.sim.consume_reset_request():
             self.reset_terminated |= ~self.reset_buf
             reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)

@@ -250,7 +250,7 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         assert "final_obs" not in extras_of(agent)
         assert extras_of(agent)["log"] == {"episode": 1}
         assert extras_of(agent)["user"] is sentinel
-    # Viewer-only and simultaneous timeout/viewer requests each complete one reset.
+    # Visualizer-only and simultaneous timeout/visualizer requests each complete one reset.
     for automatic in (False, True):
         done.zero_()
         timeout[0] = automatic

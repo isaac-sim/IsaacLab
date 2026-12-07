@@ -445,7 +445,7 @@ class DirectMARLEnv(gym.Env):
         self.reset_buf[:] = math.prod(self.terminated_dict.values()) | math.prod(self.time_out_dict.values())
         self.reward_dict = self._get_rewards()
 
-        # Resolve automatic and viewer-requested resets before capturing or changing state.
+        # Resolve automatic and visualizer-requested resets before capturing or changing state.
         if self.sim.consume_reset_request():
             manual_reset_mask = ~self.reset_buf
             for terminated in self.terminated_dict.values():
