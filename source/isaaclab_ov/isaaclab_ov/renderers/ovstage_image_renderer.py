@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import contextlib
 import math
-import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -66,13 +65,16 @@ class OvstageImageRenderer(BaseRenderer):
     def prepare_stage(self, stage: Any, num_envs: int) -> None:
         pass
 
-    def create_render_data(self, spec: CameraRenderSpec) -> str:
+    def create_render_data(self, spec: CameraRenderSpec, *, data_path: str) -> None:
         """Bind the camera's prims, one per view, to their image attribute in the simulation stage.
 
         Raises:
+            FileExistsError: If the path is already registered on this renderer.
             RuntimeError: If no component has created the simulation stage.
             ValueError: If the camera does not have one prim per view.
         """
+        if data_path in self._camera_render_data:
+            raise FileExistsError(f"Capture data path {data_path!r} already exists.")
         scene = next((s for s in self._sim.get_backends(OvstageBackendCfg) if s.cfg.scene_key is None), None)
         if scene is None:
             raise RuntimeError(
@@ -107,9 +109,7 @@ class OvstageImageRenderer(BaseRenderer):
         )
         # The stage releases its borrowers before itself; cleanup may come later and finds nothing left to release.
         scene.resources.callback(resources.close)
-        path = f"/Render/rp_{uuid.uuid4().hex}"
-        self._camera_render_data[path] = render_data
-        return path
+        self._camera_render_data[data_path] = render_data
 
     def set_outputs(self, render_data: str, output_data: dict[str, Any]) -> None:
         """Keep the camera's RGB output and make its alpha opaque."""

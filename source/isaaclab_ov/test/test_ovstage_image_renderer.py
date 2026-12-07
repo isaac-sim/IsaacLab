@@ -103,4 +103,4 @@ def test_a_camera_needs_the_simulation_stage() -> None:
     paths = tuple(f"/World/envs/env_{env}/Camera" for env in range(N))
     spec = CameraRenderSpec(cfg=SceneCfg().camera, device="cpu", num_instances=N, camera_prim_paths=paths, view_count=N)
     with pytest.raises(RuntimeError, match="nothing has created it"):
-        renderer.create_render_data(spec)
+        renderer.create_render_data(spec, data_path="/Render/A")

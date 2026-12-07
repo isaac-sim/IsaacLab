@@ -240,14 +240,16 @@ def test_simulation_bindings_preserve_chunks_and_reject_results_from_a_reset_epi
             renderer_cfg=cfg,
         )
         renderer = OvstageImageRenderer(cfg, sim=SimpleNamespace(get_backends=lambda _: [stage]))
-        render_data = renderer.create_render_data(
+        render_data = "/Render/Front"
+        renderer.create_render_data(
             CameraRenderSpec(
                 cfg=camera_cfg,
                 device=device,
                 num_instances=2,
                 camera_prim_paths=outputs["front/rgb"].prim_paths,
                 view_count=2,
-            )
+            ),
+            data_path=render_data,
         )
         camera = CameraData.allocate(["rgb", "depth"], H, W, 2, device, cfg.supported_output_types(), history_length=T)
         renderer.set_outputs(render_data, camera.output)
