@@ -75,10 +75,13 @@ import gymnasium as gym
 import numpy as np
 import torch
 
-from isaaclab.envs.mdp.recorders.recorders_cfg import ActionStateRecorderManagerCfg
-from isaaclab.managers import DatasetExportMode, RecorderTerm, RecorderTermCfg
-from isaaclab.utils import configclass
-from isaaclab.utils.datasets import HDF5DatasetFileHandler
+from isaaclab.envs.mdp.recorders import (
+    get_episode_metadata,
+    record_initial_state,
+    record_post_step,
+    record_pre_step,
+)
+from isaaclab.utils.datasets import DatasetExportMode, EpisodeRecorder, EpisodeRecorderCfg, HDF5DatasetFileHandler
 
 import isaaclab_mimic.envs  # noqa: F401
 
@@ -90,51 +93,6 @@ num_recorded = 0
 num_success = 0
 num_failures = 0
 num_attempts = 0
-
-
-class PreStepDatagenInfoRecorder(RecorderTerm):
-    """Recorder term that records the datagen info data in each step."""
-
-    def record_pre_step(self):
-        eef_pose_dict = {}
-        for eef_name in self._env.cfg.subtask_configs.keys():
-            eef_pose_dict[eef_name] = self._env.get_robot_eef_pose(eef_name)
-
-        datagen_info = {
-            "object_pose": self._env.get_object_poses(),
-            "eef_pose": eef_pose_dict,
-            "target_eef_pose": self._env.action_to_target_eef_pose(self._env.action_manager.action),
-        }
-        return "obs/datagen_info", datagen_info
-
-
-@configclass
-class PreStepDatagenInfoRecorderCfg(RecorderTermCfg):
-    """Configuration for the datagen info recorder term."""
-
-    class_type: type[RecorderTerm] = PreStepDatagenInfoRecorder
-
-
-class PreStepSubtaskTermsObservationsRecorder(RecorderTerm):
-    """Recorder term that records the subtask completion observations in each step."""
-
-    def record_pre_step(self):
-        return "obs/datagen_info/subtask_term_signals", self._env.get_subtask_term_signals()
-
-
-@configclass
-class PreStepSubtaskTermsObservationsRecorderCfg(RecorderTermCfg):
-    """Configuration for the step subtask terms observation recorder term."""
-
-    class_type: type[RecorderTerm] = PreStepSubtaskTermsObservationsRecorder
-
-
-@configclass
-class MimicRecorderManagerCfg(ActionStateRecorderManagerCfg):
-    """Mimic specific recorder terms."""
-
-    record_pre_step_datagen_info = PreStepDatagenInfoRecorderCfg()
-    record_pre_step_subtask_term_signals = PreStepSubtaskTermsObservationsRecorderCfg()
 
 
 class RateLimiter:
@@ -166,7 +124,14 @@ class RateLimiter:
 
 
 async def run_teleop_robot(
-    env, env_id, env_action_queue, shared_datagen_info_pool, success_term, exported_dataset_path, teleop_interface
+    env,
+    env_id,
+    env_action_queue,
+    shared_datagen_info_pool,
+    success_term,
+    exported_dataset_path,
+    teleop_interface,
+    recorder,
 ):
     """Run teleop robot."""
     global num_recorded
@@ -194,8 +159,9 @@ async def run_teleop_robot(
     num_recorded = 0
     while True:
         if should_reset_teleop_instance:
-            env.unwrapped.recorder_manager.reset(env_id_tensor)
+            recorder.reset(env_id_tensor)
             env.unwrapped.reset(env_ids=env_id_tensor)
+            record_initial_state(recorder, env.unwrapped, env_id_tensor)
             should_reset_teleop_instance = False
             success_step_count = 0
 
@@ -215,15 +181,15 @@ async def run_teleop_robot(
             if bool(success_term.func(env, **success_term.params)[env_id]):
                 success_step_count += 1
                 if success_step_count >= args_cli.num_success_steps:
-                    env.recorder_manager.set_success_to_episodes(
+                    recorder.set_success_to_episodes(
                         env_id_tensor, torch.tensor([[True]], dtype=torch.bool, device=env.device)
                     )
-                    teleop_episode = env.unwrapped.recorder_manager.get_episode(env_id)
+                    teleop_episode = recorder.get_episode(env_id)
                     await shared_datagen_info_pool.add_episode(teleop_episode)
 
                     recorded_episode_dataset_file_handler.write_episode(teleop_episode)
                     recorded_episode_dataset_file_handler.flush()
-                    env.recorder_manager.reset(env_id_tensor)
+                    recorder.reset(env_id_tensor)
                     num_recorded += 1
                     should_reset_teleop_instance = True
             else:
@@ -231,13 +197,24 @@ async def run_teleop_robot(
 
 
 async def run_data_generator(
-    env, env_id, env_action_queue, shared_datagen_info_pool, success_term, pause_subtask=False, export_demo=True
+    env,
+    env_id,
+    env_action_queue,
+    shared_datagen_info_pool,
+    success_term,
+    pause_subtask=False,
+    export_demo=True,
+    *,
+    recorder: EpisodeRecorder,
+    env_reset_queue: asyncio.Queue,
 ):
     """Run data generator."""
     global num_success, num_failures, num_attempts
     from isaaclab_mimic.datagen.data_generator import DataGenerator
 
-    data_generator = DataGenerator(env=env.unwrapped, src_demo_datagen_info_pool=shared_datagen_info_pool)
+    data_generator = DataGenerator(
+        env=env.unwrapped, recorder=recorder, src_demo_datagen_info_pool=shared_datagen_info_pool
+    )
     idle_action = torch.zeros(env.unwrapped.action_space.shape)[0]
     while True:
         while data_generator.src_demo_datagen_info_pool.num_datagen_infos < 1:
@@ -248,9 +225,7 @@ async def run_data_generator(
             env_id=env_id,
             success_term=success_term,
             env_action_queue=env_action_queue,
-            select_src_per_subtask=env.unwrapped.cfg.datagen_config.generation_select_src_per_subtask,
-            transform_first_robot_pose=env.unwrapped.cfg.datagen_config.generation_transform_first_robot_pose,
-            interpolate_from_last_target_pose=env.unwrapped.cfg.datagen_config.generation_interpolate_from_last_target_pose,
+            env_reset_queue=env_reset_queue,
             pause_subtask=pause_subtask,
             export_demo=export_demo,
         )
@@ -261,8 +236,10 @@ async def run_data_generator(
         num_attempts += 1
 
 
-def env_loop(env, env_action_queue, shared_datagen_info_pool, asyncio_event_loop):
+def env_loop(env, env_action_queue, shared_datagen_info_pool, asyncio_event_loop, recorder, env_reset_queue):
     """Main loop for the environment."""
+    from isaaclab_mimic.datagen.generation import get_datagen_info
+
     global num_recorded, num_success, num_failures, num_attempts
     prev_num_attempts = 0
     prev_num_recorded = 0
@@ -274,7 +251,15 @@ def env_loop(env, env_action_queue, shared_datagen_info_pool, asyncio_event_loop
     # simulate environment -- run everything in inference mode
     with contextlib.suppress(KeyboardInterrupt) and torch.inference_mode():
         while True:
-            actions = torch.zeros(env.unwrapped.action_space.shape)
+            while env_action_queue.qsize() != env.unwrapped.num_envs:
+                asyncio_event_loop.run_until_complete(asyncio.sleep(0))
+                while not env_reset_queue.empty():
+                    env_id = env_reset_queue.get_nowait()
+                    env_ids = torch.tensor([env_id], device=env.unwrapped.device)
+                    env.unwrapped.reset(env_ids=env_ids)
+                    record_initial_state(recorder, env.unwrapped, env_ids)
+                    env_reset_queue.task_done()
+            actions = torch.zeros(env.unwrapped.action_space.shape, device=env.unwrapped.device)
 
             # get actions from all the data generators
             for i in range(env.unwrapped.num_envs):
@@ -283,7 +268,15 @@ def env_loop(env, env_action_queue, shared_datagen_info_pool, asyncio_event_loop
                 actions[env_id] = action
 
             # perform action on environment
+            recorder.add_to_episodes("obs/datagen_info", get_datagen_info(env.unwrapped, actions))
+            recorder.add_to_episodes("obs/datagen_info/subtask_term_signals", env.unwrapped.get_subtask_term_signals())
+            record_pre_step(recorder, env.unwrapped, actions)
             env.step(actions)
+            record_post_step(recorder, env.unwrapped)
+            if env.unwrapped.sim.consume_reset_request():
+                recorder.export_episodes()
+                env.reset()
+                record_initial_state(recorder, env.unwrapped)
 
             # mark done so the data generators can continue with the step results
             for i in range(env.unwrapped.num_envs):
@@ -345,18 +338,19 @@ def main():
 
     # data generator is in charge of resetting the environment
     env_cfg.terminations = None
+    env_cfg.autoreset = False
 
     env_cfg.observations.policy.concatenate_terms = False
 
-    env_cfg.recorders = MimicRecorderManagerCfg()
+    recorder_cfg = EpisodeRecorderCfg()
 
-    env_cfg.recorders.dataset_export_mode = DatasetExportMode.EXPORT_NONE
+    recorder_cfg.dataset_export_mode = DatasetExportMode.EXPORT_NONE
     if args_cli.generated_output_file:
         generated_output_dir = os.path.dirname(args_cli.generated_output_file)
         generated_output_file_name = os.path.splitext(os.path.basename(args_cli.generated_output_file))[0]
-        env_cfg.recorders.dataset_export_dir_path = generated_output_dir
-        env_cfg.recorders.dataset_filename = generated_output_file_name
-        env_cfg.recorders.dataset_export_mode = DatasetExportMode.EXPORT_SUCCEEDED_ONLY
+        recorder_cfg.dataset_export_dir_path = generated_output_dir
+        recorder_cfg.dataset_filename = generated_output_file_name
+        recorder_cfg.dataset_export_mode = DatasetExportMode.EXPORT_SUCCEEDED_ONLY
 
     teleop_cfg = None
     if args_cli.teleop_env_index is not None and args_cli.teleop_env_index >= 0:
@@ -367,10 +361,10 @@ def main():
             raise ValueError(f"Unsupported teleop device: {args_cli.teleop_device!r}")
         teleop_cfg = builders[args_cli.teleop_device.lower()](pos_sensitivity=0.2, rot_sensitivity=0.5)
     with launch_simulation(env_cfg, args_cli), contextlib.ExitStack() as cleanup:
-        run_consolidated_demo(env_cfg, success_term, teleop_cfg, cleanup)
+        run_consolidated_demo(env_cfg, success_term, teleop_cfg, recorder_cfg, cleanup)
 
 
-def run_consolidated_demo(env_cfg, success_term, teleop_cfg, cleanup):
+def run_consolidated_demo(env_cfg, success_term, teleop_cfg, recorder_cfg, cleanup):
     """Create the environment and run teleoperated recording alongside real-time mimic data generation."""
     # the environment and data generation classes load USD, so they are imported once the simulation is launched
     from isaaclab.envs import ManagerBasedRLMimicEnv
@@ -382,6 +376,14 @@ def run_consolidated_demo(env_cfg, success_term, teleop_cfg, cleanup):
     # create environment
     env = gym.make(args_cli.task, cfg=env_cfg)
     cleanup.callback(env.close)
+    recorder = EpisodeRecorder(
+        recorder_cfg,
+        env.unwrapped.num_envs,
+        env.unwrapped.device,
+        env_name=args_cli.task,
+        env_metadata=get_episode_metadata(env.unwrapped),
+    )
+    cleanup.callback(recorder.close)
 
     if not isinstance(env.unwrapped, ManagerBasedRLMimicEnv):
         raise ValueError("The environment should be derived from ManagerBasedRLMimicEnv")
@@ -399,10 +401,12 @@ def run_consolidated_demo(env_cfg, success_term, teleop_cfg, cleanup):
 
     # reset before starting
     env.reset()
+    record_initial_state(recorder, env.unwrapped)
 
     # Set up asyncio stuff
     asyncio_event_loop = asyncio.get_event_loop()
     env_action_queue = asyncio.Queue()
+    env_reset_queue = asyncio.Queue()
 
     shared_datagen_info_pool_lock = asyncio.Lock()
     shared_datagen_info_pool = DataGenInfoPool(
@@ -440,6 +444,7 @@ def run_consolidated_demo(env_cfg, success_term, teleop_cfg, cleanup):
                         success_term,
                         args_cli.output_file,
                         teleop_interface,
+                        recorder,
                     )
                 )
             )
@@ -453,6 +458,8 @@ def run_consolidated_demo(env_cfg, success_term, teleop_cfg, cleanup):
                     shared_datagen_info_pool,
                     success_term,
                     export_demo=bool(args_cli.generated_output_file),
+                    recorder=recorder,
+                    env_reset_queue=env_reset_queue,
                 )
             )
         )
@@ -462,7 +469,7 @@ def run_consolidated_demo(env_cfg, success_term, teleop_cfg, cleanup):
     except asyncio.CancelledError:
         print("Tasks were cancelled.")
 
-    env_loop(env, env_action_queue, shared_datagen_info_pool, asyncio_event_loop)
+    env_loop(env, env_action_queue, shared_datagen_info_pool, asyncio_event_loop, recorder, env_reset_queue)
 
 
 if __name__ == "__main__":
