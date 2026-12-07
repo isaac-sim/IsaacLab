@@ -29,7 +29,7 @@ from ...velocity_env_cfg import (
 )
 
 _FLAT_DEFAULTS = FlatVelocityEnvCfg()
-_FLAT_MJWARP = _FLAT_DEFAULTS.sim.physics.newton_mjwarp
+_FLAT_MJWARP = FlatVelocityPhysicsCfg().newton_mjwarp
 _ANYMAL_C_MJWARP = replace(
     _FLAT_MJWARP, solver_cfg=replace(_FLAT_MJWARP.solver_cfg, njmax=120, nconmax=15, cone="elliptic", impratio=100.0)
 )

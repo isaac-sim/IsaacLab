@@ -383,7 +383,7 @@ abnormal state, its hand observation and reward, and its finger closing speed; a
 :data:`RESET_STATE_GENERATOR`."""
 
 
-def with_reset_states(task: mdp2.TaskCfg, generator: mdp2.TaskCfg) -> dict[str, mdp2.Event]:
+def with_reset_states(task: mdp2.TaskCfg, generator: mdp2.TaskCfg) -> dict[str, mdp2.Event | None]:
     """Return the events of ``task`` with its reset drawn from the states that ``generator`` generates."""
     reset = task.events["reset"]
     source = replace(reset.params["source"], task=generator)

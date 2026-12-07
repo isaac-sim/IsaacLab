@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
@@ -184,7 +185,8 @@ class TermCfg:
     phase: ClassVar[Phase]
 
     term: Term
-    inputs: dict[str, FieldSelector | SubsetSelector] = field(default_factory=dict)  # Passed by name, read-only
+    # Passed by name, read-only; Python hooks may also take scene entities
+    inputs: Mapping[str, FieldSelector | SubsetSelector | Entity] = field(default_factory=dict)
     # Constant keyword arguments, or Tunable values. The MDP keeps the values themselves, not copies: do not change
     # them after finalizing.
     params: dict[str, Any] = field(default_factory=dict)

@@ -36,7 +36,7 @@ _BASE_CONTACT = VELOCITY_TASK.terminations["base_contact"]
 _BASE_MASS = VELOCITY_TASK.events["add_base_mass"]
 
 _FLAT_DEFAULTS = FlatVelocityEnvCfg()
-_FLAT_MJWARP = _FLAT_DEFAULTS.sim.physics.newton_mjwarp
+_FLAT_MJWARP = FlatVelocityPhysicsCfg().newton_mjwarp
 _CASSIE_MJWARP = replace(_FLAT_MJWARP, solver_cfg=replace(_FLAT_MJWARP.solver_cfg, njmax=52, nconmax=15))
 
 TASK = replace(

@@ -13,6 +13,7 @@ from dataclasses import MISSING
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import mdp
+from isaaclab_isaacsim.sim.spawners.materials import PhysxRigidBodyMaterialCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
@@ -28,7 +29,7 @@ from isaaclab_tasks.utils import PresetCfg
 
 SIM_DT = 0.005
 DECIMATION = 4
-GROUND_MATERIAL = sim_utils.PhysxRigidBodyMaterialCfg(
+GROUND_MATERIAL = PhysxRigidBodyMaterialCfg(
     friction_combine_mode="multiply", restitution_combine_mode="multiply", static_friction=1.0, dynamic_friction=1.0
 )
 
@@ -281,6 +282,4 @@ class FlatVelocityEnvCfg(MDP2RLEnvCfg):
     def play_mode(self):
         """Play without the random pushes, as the MDP1 velocity tasks do."""
         super().play_mode()
-        tasks = [self.task] if isinstance(self.task, mdp2.TaskCfg) else self.task
-        tasks = [_without_pushes(task) for task in tasks]
-        self.task = tasks[0] if isinstance(self.task, mdp2.TaskCfg) else tasks
+        self.task = _without_pushes(self.task)
