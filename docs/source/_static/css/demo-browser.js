@@ -56,6 +56,9 @@
             const extras = extraOrder.filter((extra) => requiredExtras.has(extra));
 
             const parts = ["uvx", "--torch-backend", "cu130"];
+            if (requiredExtras.has("teleop")) {
+                parts.push("--index", "https://pypi.nvidia.com");
+            }
             if (extras.length) {
                 parts.push("--from", `'isaaclab[${extras.join(",")}]'`);
             }

@@ -32,6 +32,8 @@ class ProgramSpec:
     def uvx_command(self, command: str) -> str:
         """Return the command for running the program from a released package."""
         uvx = "uvx --torch-backend cu130"
+        if "teleop" in self.extras:
+            uvx += " --index https://pypi.nvidia.com"
         if not self.extras:
             return f"{uvx} isaaclab {command} {self.name}"
         extras = ",".join(self.extras)
@@ -110,7 +112,8 @@ DEMOS = (
         "pick-and-place",
         "examples/demos/pick_and_place.py",
         "Interactively pick and place a cube.",
-        **_ISAACSIM,
+        extras=_ISAACSIM["extras"] + _TELEOP["extras"],
+        required_modules=_ISAACSIM["required_modules"],
         newton_gl_args=None,
     ),
     ProgramSpec(

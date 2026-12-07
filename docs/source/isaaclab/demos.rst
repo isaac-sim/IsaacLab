@@ -99,7 +99,7 @@ from the repository root and select any required extras as described in
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="Pick and Place" data-demo-id="pick-and-place"
                data-demo-physics="" data-demo-fixed-physics="true" data-demo-visualizers="newton"
-               data-demo-extras="isaacsim"
+               data-demo-extras="isaacsim,teleop"
                data-demo-description="Interactively pick up a cube with a parallel robot and place it on a target.">
          <img src="../../_static/demos/pick_and_place.jpg" alt="Interactive pick and place demo" loading="lazy">
          <span>Pick and Place</span>
@@ -151,7 +151,7 @@ from the repository root and select any required extras as described in
        </aside>
        <aside class="admonition hint demo-command-note" data-demo-note="pick-and-place" hidden>
          <p class="admonition-title">Pick and place</p>
-         <p>Pick and place uses the Newton viewer for input. Its surface gripper still requires Isaac Sim physics.</p>
+         <p>The keyboard controls require Isaac Capture on Linux. The surface gripper uses Isaac Sim physics.</p>
        </aside>
      <aside class="admonition hint demo-command-note" data-demo-note="rizon-sharpa-coffee" hidden>
        <p class="admonition-title">Coffee assets</p>

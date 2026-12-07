@@ -303,8 +303,21 @@ def test_program_command_reports_missing_optional_dependencies(capsys):
         cli.demo(["pick-and-place"])
 
     assert (
-        "uvx --torch-backend cu130 --from 'isaaclab[isaacsim]' isaaclab demo pick-and-place" in capsys.readouterr().err
+        "uvx --torch-backend cu130 --index https://pypi.nvidia.com "
+        "--from 'isaaclab[isaacsim,teleop]' isaaclab demo pick-and-place" in capsys.readouterr().err
     )
+
+
+def test_pick_and_place_dispatches_headless_without_teleop():
+    """The launcher dispatches headless pick-and-place without the teleop extra."""
+    with (
+        mock.patch.object(programs, "find_spec", side_effect=lambda name: object() if name == "isaacsim" else None),
+        mock.patch.object(programs, "run_program") as run_program,
+    ):
+        cli.demo(["pick-and-place", "--viz", "none"])
+
+    program = next(program for program in programs.DEMOS if program.name == "pick-and-place")
+    run_program.assert_called_once_with("demo", program, ["--viz", "none"])
 
 
 @pytest.mark.parametrize(("command_name", "args"), [("demo", ["zoo", "--headless"]), ("example", ["cables"])])
