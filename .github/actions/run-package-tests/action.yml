@@ -129,12 +129,6 @@ inputs:
       back a new snapshot; only trusted post-merge cache producers use it.
     default: ''
     required: false
-  ovrtx-shader-cache-trees:
-    description: >-
-      Which OVRTX cache tree(s) this job needs: 'kit', 'kitless', or 'both'. A
-      job that only exercises one render path should request just that tree.
-    default: 'both'
-    required: false
   standalone-script-scope:
     description: 'Enable standalone script smoke tests for this scripts/ subdirectory'
     default: ''
@@ -142,10 +136,6 @@ inputs:
   standalone-script-visualizer:
     description: 'Visualizer slice used when standalone-script-scope is set; default launches without --viz'
     default: 'default'
-    required: false
-  standalone-script-runtime-group:
-    description: 'Run Kit-dependent or non-Kit standalone script cases'
-    default: ''
     required: false
   result-file:
     description: 'Optional JUnit result filename; defaults to the workflow job identifier'
@@ -286,8 +276,6 @@ runs:
       with:
         mode: restore
         publishes: ${{ inputs.ovrtx-shader-cache == 'save' }}
-        isaacsim-version: ${{ inputs.isaacsim-version }}
-        trees: ${{ inputs.ovrtx-shader-cache-trees }}
 
     - name: Setup wheelhouse registry authentication
       if: inputs.wheelhouse-image != ''
@@ -375,7 +363,6 @@ runs:
         ovrtx-shader-cache-host-dir: ${{ steps.ovrtx-cache.outputs.host-dir }}
         standalone-script-scope: ${{ inputs.standalone-script-scope }}
         standalone-script-visualizer: ${{ inputs.standalone-script-visualizer }}
-        standalone-script-runtime-group: ${{ inputs.standalone-script-runtime-group }}
 
     - name: Check Test Results
       if: always()
@@ -469,8 +456,6 @@ runs:
       uses: ./.github/actions/ovrtx-shader-cache
       with:
         mode: report
-        isaacsim-version: ${{ inputs.isaacsim-version }}
-        trees: ${{ inputs.ovrtx-shader-cache-trees }}
 
     # Not success(): compiled PSO blobs stay valid when a golden-image assertion
     # fails, so one failing assertion should not discard a whole warm run.
@@ -481,8 +466,6 @@ runs:
       uses: ./.github/actions/ovrtx-shader-cache
       with:
         mode: save
-        isaacsim-version: ${{ inputs.isaacsim-version }}
-        trees: ${{ inputs.ovrtx-shader-cache-trees }}
 
     - name: Cleanup wheelhouse artifacts
       if: always() && steps.extract-wheelhouse.outputs.wheelhouse_host_dir != ''

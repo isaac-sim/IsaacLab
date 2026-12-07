@@ -193,7 +193,6 @@ jobs:
         extra-pip-packages: "${{ steps.ov_pins.outputs.ovrtx }} ${{ steps.ov_pins.outputs.ovphysx }}"
         warp-cache: ${{ github.event_name == 'push' && 'save' || 'restore' }}
         ovrtx-shader-cache: ${{ github.event_name == 'push' && 'save' || 'restore' }}
-        ovrtx-shader-cache-trees: kitless
         result-file: arm-ci-report.xml
         container-name: isaac-lab-arm-ci
         omni-github-test-type: arm-ci
