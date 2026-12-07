@@ -5,10 +5,6 @@
 
 """Tests for USD cloner utilities (no PhysX dependency)."""
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 from unittest.mock import patch
 
 import numpy as np
@@ -20,11 +16,14 @@ import isaaclab.sim as sim_utils
 from isaaclab import cloner
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.cloner import UsdReplicateContext, grid_transforms, make_clone_plan, usd_replicate
-from isaaclab.sim import SpawnerCfg, build_simulation_context
+from isaaclab.sim import SimulationCfg, SpawnerCfg, build_simulation_context
 from isaaclab.sim.utils import queries
 from isaaclab.test.utils import resolve_test_sim_device
 
-pytestmark = [pytest.mark.integration, pytest.mark.isaacsim_ci]
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 @pytest.fixture
@@ -33,7 +32,8 @@ def sim():
 
     The cloner utilities author USD and plan bookkeeping only, with no device branch, so one device suffices.
     """
-    with build_simulation_context(device=resolve_test_sim_device(), dt=0.01, add_lighting=False) as sim:
+    sim_cfg = SimulationCfg(dt=0.01, physics=OvPhysxCfg())
+    with build_simulation_context(sim_cfg=sim_cfg, device=resolve_test_sim_device(), add_lighting=False) as sim:
         yield sim
 
 
@@ -288,3 +288,7 @@ def test_resolve_matching_prims_from_source(sim, with_clone_plan):
         env_template.format("[^/]+") + "/Robot/foo/bar",
         env_template.format("[^/]+") + "/Robot/other/bar",
     ]
+
+    # Literal environment selectors must not broaden to every planned environment.
+    matches = queries.resolve_matching_prims_from_source(env_template.format(0) + "/Robot/foo")
+    assert [expr for _, expr in matches] == [env_template.format(0) + "/Robot/foo"]

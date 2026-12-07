@@ -3,6 +3,37 @@ Changelog
 
 .. towncrier release notes start
 
+21.0.0 (2026-12-05)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Register Newton camera captures with ``create_render_data(spec, data_path=path)``.
+  The caller supplies the absolute path, uses it for subsequent operations, and receives no return value.
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab.envs.mdp.randomize_physics_scene_gravity` on Newton accumulating repeated ``"add"`` and
+  ``"scale"`` calls, which could flip gravity upward. Each call now starts from ``env.sim.cfg.gravity``, as on PhysX.
+  Boolean environment masks are resolved before sampling, so the sample count matches the selected rows.
+
+
+20.0.0 (2026-12-04)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab_newton.physics.MPMSolver` to keep convex-hull shapes as convex hulls instead of
+  retyping every convex hull of the scene as a triangle mesh. The retyping also moved those shapes, such as robot
+  links, to the much slower mesh path of Newton's rigid collision detection. Newton's implicit MPM solver accepts
+  convex hulls as colliders directly.
+* **Breaking:** Changed Newton Warp and OptiX camera registration to return a data path.
+  Pass it to subsequent renderer calls.
+
+
 19.0.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~~
 

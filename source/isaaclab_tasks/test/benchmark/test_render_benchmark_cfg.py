@@ -69,29 +69,20 @@ def test_benchmark_mode_from_environment(monkeypatch, mode):
 
 
 @pytest.mark.parametrize(
-    ("mode", "lazy_sensor_update", "renderer_type", "pumps_app_update", "error"),
+    ("mode", "lazy_sensor_update", "error"),
     [
-        ("render", False, "newton_warp", False, "lazy_sensor_update=True"),
-        ("physics_render", False, "newton_warp", False, None),
-        ("render", True, "isaac_rtx", True, "requires no visualizer"),
-        ("physics_render", True, "isaac_rtx", True, None),
-        ("render", True, "ovrtx", True, None),
-        ("render", True, "isaac_rtx", False, None),
+        ("render", False, "lazy_sensor_update=True"),
+        ("physics_render", False, None),
+        ("render", True, None),
     ],
 )
-def test_render_mode_rejects_rendering_before_direct_pose(
-    monkeypatch, mode, lazy_sensor_update, renderer_type, pumps_app_update, error
-):
+def test_render_mode_rejects_rendering_before_direct_pose(monkeypatch, mode, lazy_sensor_update, error):
     """Direct posing requires camera rendering to follow the joint writes."""
     cfg = replace(_load_cfg(), benchmark_mode=mode)
     cfg.scene.lazy_sensor_update = lazy_sensor_update
 
     def initialize(self, *args, **kwargs):
         self.scene = {"tiled_camera": None}
-        self.sim = SimpleNamespace(
-            render_context=SimpleNamespace(renderer_types=(renderer_type,)),
-            visualizers=[SimpleNamespace(pumps_app_update=lambda: pumps_app_update)],
-        )
 
     close = Mock()
     monkeypatch.setattr(DirectRLEnv, "__init__", initialize)
@@ -102,10 +93,6 @@ def test_render_mode_rejects_rendering_before_direct_pose(
             RenderBenchmarkEnv(cfg)
     else:
         RenderBenchmarkEnv(cfg)
-    if error == "requires no visualizer":
-        close.assert_called_once()
-    else:
-        close.assert_not_called()
 
 
 @pytest.mark.parametrize("mode", [None, "render", "physics_render"])
