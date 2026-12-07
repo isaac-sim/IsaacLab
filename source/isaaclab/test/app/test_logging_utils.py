@@ -15,6 +15,8 @@ import pytest
 
 from isaaclab.app import logging_utils
 
+pytestmark = pytest.mark.kitless
+
 
 @contextlib.contextmanager
 def _isolated_root(monkeypatch: pytest.MonkeyPatch):
@@ -98,33 +100,33 @@ def test_console_handlers_outlive_a_redirection(monkeypatch, capsys):
     assert err == "[WARNING]: careful\n"
 
 
-class _Terminal(io.StringIO):
-    """A stream that reports a terminal, as stderr does in an interactive shell."""
-
-    def isatty(self) -> bool:
-        return True
-
-
-@pytest.mark.parametrize("no_color", [False, True], ids=["terminal", "no_color"])
-def test_warnings_and_errors_are_colored_on_a_terminal(monkeypatch, no_color):
-    """On a terminal, warnings print in bold bright yellow and errors in bold bright red, unless ``NO_COLOR`` is set.
-
-    test_console_handlers_print_isaaclab_info_and_all_warnings covers redirected output: its stderr is not a
-    terminal and gets no escape codes.
-    """
+@pytest.mark.parametrize(
+    "env, colored",
+    [({}, True), ({"NO_COLOR": "1"}, False), ({"TERM": "dumb"}, False)],
+    ids=["terminal", "no_color", "dumb_terminal"],
+)
+def test_warnings_and_errors_are_colored_on_a_terminal(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, str], colored: bool
+) -> None:
+    """On a terminal, warnings print in bold bright yellow and errors in bold bright red, unless the environment
+    turns the colors off."""
     terminal = _Terminal()
     monkeypatch.setattr(sys, "stderr", terminal)
+    monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setenv("TERM", "xterm-256color")
-    if no_color:
-        monkeypatch.setenv("NO_COLOR", "1")
-    else:
-        monkeypatch.delenv("NO_COLOR", raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
     with _isolated_root(monkeypatch):
         logging_utils.configure_console_logging()
         logging.getLogger("third_party").warning("careful")
         logging.getLogger("third_party").error("broken")
 
-    if no_color:
-        assert terminal.getvalue() == "[WARNING]: careful\n[ERROR]: broken\n"
-    else:
+    if colored:
         assert terminal.getvalue() == "\033[1;93m[WARNING]: careful\033[0m\n\033[1;91m[ERROR]: broken\033[0m\n"
+    else:
+        assert terminal.getvalue() == "[WARNING]: careful\n[ERROR]: broken\n"
+
+
+class _Terminal(io.StringIO):
+    def isatty(self) -> bool:
+        return True
