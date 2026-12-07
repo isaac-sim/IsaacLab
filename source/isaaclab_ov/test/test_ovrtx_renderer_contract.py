@@ -547,14 +547,14 @@ def test_minimal_only_engine_renders_late_cameras_in_minimal(monkeypatch, caplog
     settings = dict(cfg.render_settings)
     paths = ("/World/envs/env_0/Late",)
     with caplog.at_level(logging.WARNING):
-        assert renderer.create_render_data(CameraRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
+        assert _register_camera(renderer, CameraRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
     assert "/World/envs/env_.*/Late" in caplog.text and "demoted to Minimal mode" in caplog.text
     assert 'omni:rtx:rendermode = "MinimalRendering"' in layers[-1]
     assert cfg.render_settings == settings
     caplog.clear()
     OVRTXRendererCfg.apply_render_mode(cfg, RtxRenderMode.MINIMAL)
     with caplog.at_level(logging.WARNING):
-        assert renderer.create_render_data(CameraRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
+        assert _register_camera(renderer, CameraRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
     assert not caplog.records
 
 
