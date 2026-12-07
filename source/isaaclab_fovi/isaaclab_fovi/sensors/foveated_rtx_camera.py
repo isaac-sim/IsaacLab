@@ -217,15 +217,6 @@ class FoveatedRTXCamera(FoveatedCamera):
         if near_clips is not None:
             self._near_clip = torch.tensor(near_clips, dtype=torch.float32, device=self._device).view(-1, 1, 1, 1)
 
-        # OVRTX owns its runtime; Kit extensions belong only to Isaac RTX.
-        if self.cfg.renderer_cfg.renderer_type == "isaac_rtx":
-            import omni.kit.app
-
-            ext_manager = omni.kit.app.get_app().get_extension_manager()
-            for ext_name in ("omni.sensors.nv.common", "omni.sensors.nv.camera"):
-                if not ext_manager.set_extension_enabled_immediate(ext_name, True):
-                    logger.warning("Could not enable Kit extension '%s'; the lens lookup may not render.", ext_name)
-
         self._initialize_sampling()
         if not self._gaze_pose_reads_angles:
             _, local_orientation = self._view.get_local_poses()
