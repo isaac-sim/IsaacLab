@@ -31,6 +31,8 @@ import time
 from datetime import datetime
 from typing import Literal
 
+from ..terminal import supports_color
+
 
 def configure_logging(
     logging_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "WARNING",
@@ -39,9 +41,10 @@ def configure_logging(
 ) -> logging.Logger:
     """Setup the logger with a colored formatter and a rate limit filter.
 
-    This function defines the default logger for IsaacLab. It adds a stream handler with a colored formatter
-    and a rate limit filter. If :attr:`save_logs_to_file` is True, it also adds a file handler to save the logs
-    to a file. The log directory can be specified using :attr:`log_dir`. If not provided, the logs will be saved
+    This function defines the default logger for IsaacLab. It adds a stream handler with a rate limit filter,
+    which prints in color only on a terminal (see :func:`~isaaclab.terminal.supports_color`).
+    If :attr:`save_logs_to_file` is True, it also adds a file handler to save the logs to a file.
+    The log directory can be specified using :attr:`log_dir`. If not provided, the logs will be saved
     to the temp directory with the sub-directory "isaaclab/logs".
 
     Existing handlers on the root logger are removed and closed, as :func:`logging.basicConfig` does with
@@ -76,8 +79,9 @@ def configure_logging(
     handler = logging.StreamHandler(sys.stdout)
     handler.setLevel(logging_level)
 
-    # add a colored formatter
-    formatter = ColoredFormatter(fmt="%(asctime)s [%(filename)s] %(levelname)s: %(message)s", datefmt="%H:%M:%S")
+    # add a colored formatter on a terminal
+    formatter_class = ColoredFormatter if supports_color(handler.stream) else logging.Formatter
+    formatter = formatter_class(fmt="%(asctime)s [%(filename)s] %(levelname)s: %(message)s", datefmt="%H:%M:%S")
     handler.setFormatter(formatter)
     handler.addFilter(RateLimitFilter(interval_seconds=5))
     root_logger.addHandler(handler)

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from ..paths import ISAACLAB_ROOT
+from ..terminal import supports_color
 
 # Default path to look for Isaac Sim is _isaac_sim symlink.
 DEFAULT_ISAAC_SIM_PATH = ISAACLAB_ROOT / "_isaac_sim"
@@ -132,19 +133,9 @@ def _colorize(text: str, color: str, stream: IO[str]) -> str:
     Returns:
         Colorized text when supported; otherwise the original text.
     """
-
-    if os.environ.get("NO_COLOR"):
-        return f"{text}"
-
-    if os.environ.get("TERM") == "dumb":
-        return f"{text}"
-
-    color_supported = hasattr(stream, "isatty") and stream.isatty()
-
-    if not color_supported:
-        return f"{text}"
-    else:
-        return f"{color}{text}{_ANSI_COLOR_RESET}"
+    if not supports_color(stream):
+        return text
+    return f"{color}{text}{_ANSI_COLOR_RESET}"
 
 
 def print_info(message: str, stream: IO[str] = sys.stdout) -> None:

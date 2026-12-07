@@ -14,11 +14,11 @@ apply the same level without constructing Kit.
 from __future__ import annotations
 
 import logging
-import os
 import sys
 from contextlib import contextmanager
 from typing import Literal, TextIO
 
+from ..terminal import supports_color
 from ..utils.logger import ColoredFormatter
 
 _INFO_HANDLER_NAME = "isaaclab_info_stream"
@@ -113,15 +113,7 @@ def ensure_console_handlers(level: int, fallback: bool = True) -> None:
             fallback_handler = StdStreamHandler("stderr")
             fallback_handler.name = _FALLBACK_HANDLER_NAME
             fallback_handler.addFilter(lambda record: not _is_isaaclab_info(record))
-            # the same check as the isaaclab CLI, so that files and pipes get no escape codes
-            stream = fallback_handler.stream
-            colored = (
-                hasattr(stream, "isatty")
-                and stream.isatty()
-                and not os.environ.get("NO_COLOR")
-                and os.environ.get("TERM") != "dumb"
-            )
-            formatter = ColoredFormatter if colored else logging.Formatter
+            formatter = ColoredFormatter if supports_color(fallback_handler.stream) else logging.Formatter
             fallback_handler.setFormatter(formatter("[%(levelname)s]: %(message)s"))
             root.addHandler(fallback_handler)
         fallback_handler.setLevel(level)
