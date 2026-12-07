@@ -532,17 +532,6 @@ class ManagerBasedEnv:
         # return observations
         return self.obs_buf, self.extras
 
-    def _handle_physics_actions(self):
-        """Let the physics backend run the actions, asset writes and decimation loop inside its step when it can.
-
-        Called by the default step; custom steps retain ownership of each physics substep.
-        """
-        self.sim.backend_manager.set_decimation(self.cfg.decimation)
-        self._physics_handles_actions = _physics_can_handle_actions(self) and self.sim.backend_manager.handle_actions(
-            self.action_manager, self.scene
-        )
-        self._physics_handles_decimation = self.sim.backend_manager.handles_decimation()
-
     def step(self, action: torch.Tensor) -> tuple[VecEnvObs, dict]:
         """Execute one time-step of the environment's dynamics.
 
@@ -569,9 +558,36 @@ class ManagerBasedEnv:
         Returns:
             A tuple containing the observations and extras.
         """
+        self.step_physics(action)
+
+        # post-step: step interval event
+        if "interval" in self.event_manager.active_terms:
+            self.event_manager.apply(mode="interval", dt=self.step_dt)
+
+        # advance video recorders (after render, before obs)
+        for recorder in self.video_recorders:
+            recorder.step()
+
+        self.obs_buf = self.observation_manager.compute(update_history=True)
+
+        return self.obs_buf, self.extras
+
+    def step_physics(self, action: torch.Tensor) -> None:
+        """Apply actions and advance one control interval, including rendering and scene updates.
+
+        Reuses backend action and decimation batching when compatible. Manager computations,
+        episode resets, and observation sampling remain in the calling step function.
+
+        Args:
+            action: Actions with shape (num_envs, action_dim).
+        """
         self.action_manager.process_action(action.to(self.device))
         if self._physics_handles_actions is None:
-            self._handle_physics_actions()
+            self.sim.backend_manager.set_decimation(self.cfg.decimation)
+            self._physics_handles_actions = _physics_can_handle_actions(
+                self
+            ) and self.sim.backend_manager.handle_actions(self.action_manager, self.scene)
+            self._physics_handles_decimation = self.sim.backend_manager.handles_decimation()
 
         # check if we need to do rendering within the physics loop
         # note: evaluated once per step rather than once per physics substep
@@ -589,18 +605,6 @@ class ManagerBasedEnv:
             if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
                 self.sim.render(skip_app_pumping=not self.render_enabled)
             self.scene.update(dt=self.physics_dt * steps_per_call)
-
-        # post-step: step interval event
-        if "interval" in self.event_manager.active_terms:
-            self.event_manager.apply(mode="interval", dt=self.step_dt)
-
-        # advance video recorders (after render, before obs)
-        for recorder in self.video_recorders:
-            recorder.step()
-
-        self.obs_buf = self.observation_manager.compute(update_history=True)
-
-        return self.obs_buf, self.extras
 
     @staticmethod
     def seed(seed: int = -1) -> int:

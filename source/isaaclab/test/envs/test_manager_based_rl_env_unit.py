@@ -49,7 +49,7 @@ def test_configured_step_owns_execution_per_environment(monkeypatch):
     update_from_dict(cfg, {"step_fn": reference})
     cfg.sim.device = "cpu"
     env = ManagerBasedRLEnv(cfg)
-    default_cfg = replace(cfg, step_fn=None, autoreset=False)
+    default_cfg = replace(cfg, step_fn=None)
     default_env = ManagerBasedRLEnv(default_cfg)
 
     action = torch.tensor([[1.0, 2.0], [3.0, 4.0]])
@@ -62,8 +62,10 @@ def test_configured_step_owns_execution_per_environment(monkeypatch):
     assert env.common_step_counter == 1
     assert default_env.common_step_counter == 0
     assert default_env.step.__func__ is ManagerBasedRLEnv.step
-    assert env.metadata["autoreset_mode"] == gym.vector.AutoresetMode.SAME_STEP
-    assert default_env.metadata["autoreset_mode"] == gym.vector.AutoresetMode.DISABLED
+    assert "autoreset_mode" not in env.metadata
+    assert default_env.metadata["autoreset_mode"] == gym.vector.AutoresetMode.SAME_STEP
+    assert "autoreset" not in to_dict(cfg)
+    assert "compute_final_obs" not in to_dict(cfg)
     from functools import partial
 
     with pytest.raises(ValueError, match="module-level"):
@@ -163,11 +165,10 @@ def test_final_observations_are_owned_and_cleared_each_step_and_reset(env_kind: 
     cls = {"manager": ManagerBasedRLEnv, "direct": DirectRLEnv, "marl": DirectMARLEnv}[env_kind]
     env = object.__new__(cls)
     env._is_closed = True
+    env.compute_final_obs = True
     env.cfg = SimpleNamespace(
         decimation=1,
         sim=SimpleNamespace(render_interval=1, dt=0.01),
-        compute_final_obs=True,
-        autoreset=True,
         action_noise_model=None,
         observation_noise_model=None,
         num_rerenders_on_reset=0,
@@ -249,10 +250,9 @@ def test_final_observations_are_owned_and_cleared_each_step_and_reset(env_kind: 
 
     if env_kind == "manager":
         # Caller-owned resets leave the completed transition and UI request available for capture.
-        env.cfg.autoreset = False
         done[0] = True
         manual_reset_requested.append(True)
-        obs, _, terminated, _, extras = env.step(actions)
+        obs, _, terminated, _, extras = env.step_without_reset(actions)
         torch.testing.assert_close(obs["policy"], torch.tensor([[11.0], [21.0]]))
         assert terminated[0] and "final_obs" not in extras
         assert env.common_step_counter == 1
@@ -260,7 +260,6 @@ def test_final_observations_are_owned_and_cleared_each_step_and_reset(env_kind: 
         env.reset(env_ids=torch.tensor([0]))
         torch.testing.assert_close(state, torch.tensor([[-1.0], [21.0]]))
         state[:] = torch.tensor([[10.0], [20.0]])
-        env.cfg.autoreset = True
 
     # step 1 ends env 0's episode: its terminal observation is the post-physics state, unaffected by the reset
     done[0] = True
@@ -304,9 +303,8 @@ def test_step_forwards_reset_state_before_observations(automatic: bool, manual: 
     calls = []
     env = object.__new__(ManagerBasedRLEnv)
     env._is_closed = True
-    env.cfg = SimpleNamespace(
-        decimation=1, sim=SimpleNamespace(dt=0.01, render_interval=1), compute_final_obs=False, autoreset=True
-    )
+    env.compute_final_obs = False
+    env.cfg = SimpleNamespace(decimation=1, sim=SimpleNamespace(dt=0.01, render_interval=1))
     env.scene = SimpleNamespace(num_envs=2, write_data_to_sim=lambda: None, update=lambda dt: None)
     env.sim = SimpleNamespace(
         device="cpu",

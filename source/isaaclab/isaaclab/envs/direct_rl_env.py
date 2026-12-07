@@ -68,18 +68,22 @@ class DirectRLEnv(gym.Env):
     }
     """Metadata for the environment."""
 
-    def __init__(self, cfg: DirectRLEnvCfg, render_mode: str | None = None, **kwargs):
+    def __init__(
+        self, cfg: DirectRLEnvCfg, render_mode: str | None = None, *, compute_final_obs: bool = False, **kwargs
+    ):
         """Initialize the environment.
 
         Args:
             cfg: The configuration object for the environment.
             render_mode: The render mode for the environment. Defaults to None, which
                 is similar to ``"human"``.
+            compute_final_obs: Capture terminal observations before resets for the rollout consumer.
 
         Raises:
             RuntimeError: If a simulation context already exists. The environment must always create one
                 since it configures the simulation context and controls the simulation.
         """
+        self.compute_final_obs = compute_final_obs
         # The env remains closed until initialization completes.
         self._is_closed = True
 
@@ -437,7 +441,7 @@ class DirectRLEnv(gym.Env):
         # -- reset envs that terminated/timed-out and log the episode information
         reset_env_ids = self._reset_envs_from_buffer()
         if reset_env_ids is None:
-            if self.cfg.compute_final_obs:
+            if self.compute_final_obs:
                 raise RuntimeError(
                     "Mask-native reset overrides must return reset indices when compute_final_obs is enabled."
                 )
@@ -461,7 +465,7 @@ class DirectRLEnv(gym.Env):
                     index_fill_(not_yet_reset, reset_env_ids, False)
                 manual_reset_ids = not_yet_reset.nonzero(as_tuple=False).squeeze(-1).int()
             if len(manual_reset_ids) > 0:
-                if self.cfg.compute_final_obs and len(reset_env_ids) == 0:
+                if self.compute_final_obs and len(reset_env_ids) == 0:
                     self.extras["final_obs"] = tree_map(torch.clone, self._compute_observations())
                 index_fill_(self.reset_terminated, manual_reset_ids, True)
                 self._reset_idx(manual_reset_ids)
@@ -686,7 +690,7 @@ class DirectRLEnv(gym.Env):
             # capture the terminal observation before reset and expose it for Same-Step autoreset.
             # apply the same observation noise as the returned obs (policy space only) so the
             # bootstrapped terminal value matches the distribution the policy is trained on.
-            if self.cfg.compute_final_obs:
+            if self.compute_final_obs:
                 # copy, since resetting may update the task buffers that observations borrow
                 self.extras["final_obs"] = tree_map(torch.clone, self._compute_observations())
             self._reset_idx(reset_env_ids)

@@ -21,15 +21,12 @@ if TYPE_CHECKING:
 
 
 def configure_rsl_rl_env_cfg(env_cfg: Any, agent_cfg: RslRlBaseRunnerCfg, *, inference: bool = False) -> None:
-    """Enable terminal observations requested by the agent before creating the environment.
+    """Configure task-specific observations requested by the runner before environment construction.
 
     Args:
         env_cfg: Environment configuration to update in place.
-        agent_cfg: Runner configuration that may require pre-reset observations.
+        agent_cfg: Runner configuration with task-specific observation requirements.
     """
-    if agent_cfg.compute_final_obs:
-        env_cfg.compute_final_obs = True
-
     if isinstance(agent_cfg, RslRlSuperMimicRunnerCfg):
         agent_cfg.algorithm.task_cfg.configure_env(env_cfg, agent_cfg, inference=inference)
         for term in agent_cfg.separate_goal_terms:
