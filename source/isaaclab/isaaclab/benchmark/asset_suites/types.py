@@ -17,7 +17,7 @@ from ..method_benchmark import MethodBenchmarkRunnerConfig, PrepareTarget
 
 AssetComponent = Literal["articulation", "rigid_object", "rigid_object_collection"]
 AssetPhysicsFamily = Literal["physx", "newton", "ovphysx"]
-AssetPhysicsVariant = Literal["physx", "isaacsim_physx", "newton_mjwarp", "newton_kamino", "ovphysx"]
+AssetPhysicsVariant = Literal["physx", "newton_mjwarp", "newton_kamino", "ovphysx"]
 InputGenerator = Callable[[MethodBenchmarkRunnerConfig], dict[str, object]]
 WorkloadKey = tuple[str, str]
 
