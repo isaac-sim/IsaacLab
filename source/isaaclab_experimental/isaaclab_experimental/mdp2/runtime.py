@@ -55,7 +55,8 @@ def apply_actions(mdp: MDP, state: MDPState, actions: ProxyArray) -> None:
 
 
 def evaluate(mdp: MDP, state: MDPState, transition: Transition) -> None:
-    """Compute terminations and rewards, resample due commands, run due interval events, and observe."""
+    """Compute terminations and rewards, resample due commands, and run due interval events. With final observations,
+    also observe the worlds that ended, into :attr:`~.compiled.Transition.final_observations`."""
     call = Call(state, transition=transition, observations=transition.observations)
     for launch in mdp.launches.evaluate:
         launch(call)
@@ -73,10 +74,10 @@ def reset(mdp: MDP, state: MDPState, mask: ProxyArray, commit: Callable[[], None
 
 
 def observe(mdp: MDP, state: MDPState, observations: dict[str, ProxyArray], mask: ProxyArray) -> None:
-    """Compute observations for the masked worlds and leave the others unchanged.
+    """Compute the observations of every world, once per step, after :func:`evaluate` and :func:`reset`.
 
-    Recomputes the quantities that observations read, and fills the observation histories of new episodes, in the
-    masked worlds. Changes no other MDP state.
+    The masked worlds start new episodes: their quantities that observations read are recomputed, and their observation
+    histories filled. The histories of the other worlds advance. Changes no other MDP state but the observations' own.
     """
     call = Call(state, mask=mask, observations=observations)
     for launch in mdp.launches.observe:
@@ -139,7 +140,7 @@ def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState) 
     startup.
     """
     for key, array in state.arrays.items():
-        carried = isinstance(key, FieldSelector) and not key.scene or key == "revision"
+        carried = isinstance(key, FieldSelector) and not key.scene or key in ("revision", "steps")
         carried |= isinstance(key, tuple) and key[0] in _CARRIED
         old = previous_state.arrays.get(key)
         if (

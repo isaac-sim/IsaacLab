@@ -201,7 +201,8 @@ def _evaluate(mdp: MDP) -> tuple[Callable[[Call], None], ...]:
     limit = "False"
     if mdp.max_episode_length is not None:
         limit = f"{length}[world] >= {code.constant(int, mdp.max_episode_length)}"
-    lines, writes = [], []
+    steps = _array(code, "steps", wp.array(dtype=wp.int32))
+    lines, writes = [f"{steps}[world] = {steps}[world] + 1"], ["steps"]
     if mdp.step_writes:
         lines.append(f"{_array(code, 'event_worlds', wp.array(dtype=wp.bool))}[world] = False")
         writes.append("event_worlds")
@@ -238,13 +239,16 @@ def _reset(mdp: MDP) -> tuple[Callable[[Call], None], ...]:
 
 
 def _observe(mdp: MDP) -> tuple[Callable[[Call], None], ...]:
-    code = Fusion("observe", mdp.num_worlds, mdp.device, _mask)
+    new = Fusion("observe_new", mdp.num_worlds, mdp.device, _mask)
+    _emit(new, mdp, mdp.plan.observe_new)
+    code = Fusion("observe", mdp.num_worlds, mdp.device)
     _emit(code, mdp, mdp.plan.observe)
-    return code.steps()
+    return (*new.steps(), *code.steps())
 
 
 def _emit(code: Fusion, mdp: MDP, steps: Iterable[Step], stepping: bool = False) -> None:
-    """Add the statements for the steps of a runtime function. ``stepping`` is true for ``evaluate``."""
+    """Add the statements for the steps of a runtime function. ``stepping`` is true for ``evaluate``, whose
+    observations are only the final ones."""
     for step in steps:
         match step.kind:
             case StepKind.UPDATE_PROGRESS:
@@ -396,11 +400,16 @@ def _compute(code: Fusion, mdp: MDP, op: TermOp, conditions: Sequence[str] = (),
 
 
 def _compute_observation(code: Fusion, mdp: MDP, op: TermOp, conditions: Sequence[str], stepping: bool) -> None:
-    """Compute an observation with its noise, clip, scale, and history into its columns of the group."""
+    """Compute an observation with its noise, clip, scale, and history into its columns of the group.
+
+    The history is a ring indexed by the world's step. Observing writes the value at its step, or fills the history in
+    new episodes and where the op's scope started at this step, then writes the group oldest first, each step in
+    ``size`` columns. Evaluate writes the final observations of the worlds that ended as observing would, and leaves the
+    history.
+    """
     observation = op.observation
     group, start = observation.group, observation.columns.start
     dtype = mdp.observation_layouts[group][1]
-    out = code.argument(("observations", group), wp.array2d(dtype=dtype), lambda call: call.observations[group].warp)
 
     value = _value(code, mdp, op)
     if observation.noise is not None:
@@ -416,54 +425,40 @@ def _compute_observation(code: Fusion, mdp: MDP, op: TermOp, conditions: Sequenc
     if observation.scale is not None:
         value = f"{value} * {code.constant(float, observation.scale)}"
 
-    # With final observations, evaluate also copies what it wrote in the worlds that ended, which reset overwrites.
-    final = []
-    if stepping and mdp.final_observations:
-        columns = [f"{start} + element"]
-        if observation.history_length:
-            columns = [f"{start} + {h * observation.size} + element" for h in range(observation.history_length)]
-        copies = code.argument(
-            ("final_observations", group),
-            wp.array2d(dtype=dtype),
-            lambda call: call.transition.final_observations[group].warp,
-        )
-        final = _under(
-            [f"if {_result(code, 'done')}[world]:"], *(f"{copies}[world, {c}] = {out}[world, {c}]" for c in columns)
-        )
-
-    if not observation.history_length:
-        code.elements(op.shape, *_under(conditions, f"{out}[world, {start} + element] = {value}", *final))
+    if stepping:
+        key, get = ("final_observations", group), lambda call: call.transition.final_observations[group].warp
+        conditions = [*conditions, f"if {_result(code, 'done')}[world]:"]
+    else:
+        key, get = ("observations", group), lambda call: call.observations[group].warp
+    out = code.argument(key, wp.array2d(dtype=dtype), get)
+    length = observation.history_length
+    if not length:
+        code.elements(op.shape, *_under(conditions, f"{out}[world, {start} + element] = {value}"))
         return
 
-    # Each thread keeps the history of its element: stepping shifts it and appends the value, and observing fills it
-    # for new episodes. An op whose scope changes also fills it when stepping, where its scope started at this step.
-    # The group holds the history oldest first, each step in ``size`` columns.
     history = _array(code, ("history", op.name), wp.array3d(dtype=wp.float32))
-    size, last = observation.size, observation.history_length - 1
-    fill = [f"for h in range({observation.history_length}):", f"    {history}[world, h, element] = value"]
-    shift = [
-        f"for h in range({last}):",
-        f"    {history}[world, h, element] = {history}[world, h + 1, element]",
-        f"{history}[world, {last}, element] = value",
-    ]
-    if stepping and op.entry_key is None:
-        update = [*shift[:-1], f"{history}[world, {last}, element] = {value}"]
-    elif stepping:
-        update = [
-            "value = " + value,
-            f"if {_array(code, op.entry_key, wp.array(dtype=wp.bool))}[world]:",
-            *(f"    {line}" for line in fill),
-            "else:",
-            *(f"    {line}" for line in shift),
-        ]
+    step = f"{_array(code, 'steps', wp.array(dtype=wp.int32))}[world]"
+    columns = [f"{start} + {h * observation.size} + element" for h in range(length)]
+    oldest_first = [f"{history}[world, ({step} + {h + 1}) % {length}, element]" for h in range(length)]
+    starts = [] if stepping else [f"{code.argument('new', wp.array(dtype=wp.bool), _mask)}[world]"]
+    if op.entry_key is not None:
+        starts.append(f"{_array(code, op.entry_key, wp.array(dtype=wp.bool))}[world]")
+    if stepping:
+        filled = [f"{out}[world, {column}] = value" for column in columns]
+        latest = [f"{out}[world, {column}] = {slot}" for column, slot in zip(columns[:-1], oldest_first)]
+        latest.append(f"{out}[world, {columns[-1]}] = value")
+        written = []
     else:
-        length = f"{_array(code, episode_length, wp.array(dtype=wp.int32))}[world]"
-        update = [f"if {length} == 0:", "    value = " + value, *(f"    {line}" for line in fill)]
-    write = [
-        f"for h in range({observation.history_length}):",
-        f"    {out}[world, {start} + h * {size} + element] = {history}[world, h, element]",
-    ]
-    code.elements(op.shape, *_under(conditions, *update, *write, *final))
+        filled = [f"{history}[world, {h}, element] = value" for h in range(length)]
+        latest = [f"{history}[world, {step} % {length}, element] = value"]
+        written = [f"{out}[world, {column}] = {slot}" for column, slot in zip(columns, oldest_first)]
+    lines = ["value = " + value]
+    if starts:
+        lines += [f"if {' or '.join(starts)}:", *(f"    {line}" for line in filled), "else:"]
+        lines += [f"    {line}" for line in latest]
+    else:
+        lines += latest
+    code.elements(op.shape, *_under(conditions, *lines, *written))
 
 
 def _run(
@@ -975,18 +970,17 @@ def _clear(code: Fusion, mdp: MDP, slot: ObservationSlot, stepping: bool) -> Non
     """
     dtype = mdp.observation_layouts[slot.buffer][1]
     group = slot.buffer
-    out = code.argument(("observations", group), wp.array2d(dtype=dtype), lambda call: call.observations[group].warp)
     covers = []
     for op in slot.ops:
         width = f"element % {slot.size} < {math.prod(op.shape)}"
         covers.append(width if op.active_key is None else f"({_runs(code, op)} and {width})")
+    if stepping:
+        # Evaluate clears only the final observations of the worlds that ended.
+        key, get = ("final_observations", group), lambda call: call.transition.final_observations[group].warp
+        covers.append(f"not {_result(code, 'done')}[world]")
+    else:
+        key, get = ("observations", group), lambda call: call.observations[group].warp
+    out = code.argument(key, wp.array2d(dtype=dtype), get)
     column, zero = f"{slot.columns.start} + element", f"wp.{dtype.__name__}(0)"
     lines = [f"if not ({' or '.join(covers)}):", f"    {out}[world, {column}] = {zero}"]
-    if stepping and mdp.final_observations:
-        copies = code.argument(
-            ("final_observations", group),
-            wp.array2d(dtype=dtype),
-            lambda call: call.transition.final_observations[group].warp,
-        )
-        lines += [f"    if {_result(code, 'done')}[world]:", f"        {copies}[world, {column}] = {zero}"]
     code.elements((slot.columns.stop - slot.columns.start,), *lines)

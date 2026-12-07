@@ -312,14 +312,15 @@ def segments(steps: Sequence[Step]) -> tuple[Segment, ...]:
 
 @dataclass(frozen=True)
 class ExecutionPlan:
-    """Ordered steps of each runtime function. ``reset`` and ``observe`` only act on the masked worlds."""
+    """Ordered steps of each runtime function. ``reset`` and ``observe_new`` only act on the masked worlds."""
 
     startup: tuple[Step, ...]
     process_actions: tuple[Step, ...]  # Once per control step, before the physics steps
     apply_actions: tuple[Step, ...]  # Before every physics step
     evaluate: tuple[Step, ...]
     reset: tuple[Step, ...]
-    observe: tuple[Step, ...]
+    observe_new: tuple[Step, ...]  # Observing starts here, in the masked worlds, which start new episodes
+    observe: tuple[Step, ...]  # Then observes every world
 
 
 def build_plan(
@@ -328,16 +329,19 @@ def build_plan(
     trees: tuple[TaskTree, ...] = (),
     slots: tuple[ObservationSlot, ...] = (),
     tuned: tuple[TunedValue, ...] = (),
+    final_observations: bool = False,
 ) -> ExecutionPlan:
     """Order the steps of every runtime function from the ops of each phase. This defines the step contract.
 
     With task trees, ``evaluate`` counts the tasks' completions after the quantities, so that terminations and
     rewards see this step's progress, and starts the tasks that sequences advanced to after the events, so that the
-    successor observations see them. The terminations, rewards, commands, and events of the step run in the tasks that
-    ran when it started. Ops with ``when`` switch on or off at the same point, and in ``observe`` for new episodes;
-    ``reset`` prepares them in all the worlds of their task. ``reset`` runs the reset events, which see the progress of
-    the episode that ended, before the tasks restart, and then the start events of the tasks that run from the start.
-    With tunable values, it first applies the values tuned for it.
+    observations see them. Observations run in ``observe``, after the resets, so that they see the new episodes; with
+    ``final_observations``, ``evaluate`` also computes them for the worlds that ended. The terminations, rewards,
+    commands, and events of the step run in the tasks that ran when it started. Ops with ``when`` switch on or off at
+    the same point, and in ``observe`` for new episodes; ``reset`` prepares them in all the worlds of their task.
+    ``reset`` runs the reset events, which see the progress of the episode that ended, before the tasks restart, and
+    then the start events of the tasks that run from the start. With tunable values, it first applies the values tuned
+    for it.
     """
     timed = [op for op in ops[Phase.COMMANDS] + ops[Phase.INTERVAL_EVENTS] if op.timer is not None]
     observations = tuple(Step(StepKind.COMPUTE, op) for op in ops[Phase.OBSERVATIONS])
@@ -422,11 +426,8 @@ def build_plan(
             *(Step(StepKind.UPDATE_STATE, op) for op in ops[Phase.COMMANDS] if op.update is not None),
             *(Step(StepKind.COMPUTE_IF_DUE, op) for op in timed if op.phase is Phase.INTERVAL_EVENTS),
             *starts,
-            # Successor observations see the new commands, the events, and the tasks that started. Their state
-            # advances after all of them.
-            *observations,
-            *clears,
-            *(Step(StepKind.UPDATE_STATE, op) for op in ops[Phase.OBSERVATIONS] if op.update is not None),
+            # The final observations see the step before the resets.
+            *((*observations, *clears) if final_observations else ()),
         ),
         reset=(
             *([Step(StepKind.APPLY_TUNED, tuned)] if tuned else []),
@@ -440,7 +441,14 @@ def build_plan(
             # State restarts last, from the fields and commands of the new episode.
             *(Step(StepKind.RESET_STATE, unswitched.get(op.name, op)) for op in stateful),
         ),
-        observe=(*observed, *([Step(StepKind.SWITCH, switched)] if switched else []), *observations, *clears),
+        observe_new=(*observed, *([Step(StepKind.SWITCH, switched)] if switched else [])),
+        # Observations see the new commands, the events, the tasks that started, and the new episodes. Their state
+        # advances after all of them.
+        observe=(
+            *observations,
+            *clears,
+            *(Step(StepKind.UPDATE_STATE, op) for op in ops[Phase.OBSERVATIONS] if op.update is not None),
+        ),
     )
 
 

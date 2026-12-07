@@ -488,7 +488,7 @@ def test_model_changes_reach_the_solver_of_captured_steps(where, capturable):
             mdp2.Term(torch=raise_pole_armature, capturable=capturable), inputs={"robot": robot}
         )
     elif where == "after-commit":
-        cfg.reset_step.insert(cfg.reset_step.index(ResetStep.OBSERVE), Stage(raise_pole_armature_stage))
+        cfg.reset_step.append(Stage(raise_pole_armature_stage))
     else:
         cfg.step.append(Stage(raise_pole_armature_stage))
     env = MDP2RLEnv(cfg)
@@ -522,19 +522,19 @@ def test_stages_run_where_they_are_in_the_step_inside_and_between_graphs():
 
         return Stage(fn)
 
-    # A stage before and after every built-in step: 0-3 in the step, 4-7 in the reset step.
+    # A stage before and after every built-in step: 0-4 in the step, 5-7 in the reset step.
     cfg = cartpole_cfg()
-    cfg.step = [stamp(0), Step.PHYSICS, stamp(1), Step.EVALUATE, stamp(2), Step.RESET, stamp(3)]
-    cfg.reset_step = [stamp(4), ResetStep.EVENTS, stamp(5), ResetStep.COMMIT, stamp(6), ResetStep.OBSERVE, stamp(7)]
+    cfg.step = [stamp(0), Step.PHYSICS, stamp(1), Step.EVALUATE, stamp(2), Step.RESET, stamp(3), Step.OBSERVE, stamp(4)]
+    cfg.reset_step = [stamp(5), ResetStep.EVENTS, stamp(6), ResetStep.COMMIT, stamp(7)]
     env = MDP2RLEnv(cfg)
     try:
         env.reset()
         for _ in range(5):
             env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
         assert env.is_captured and env.num_graphs == 1
-        assert counts.tolist() == [5.0] * 4 + [6.0] * 4
+        assert counts.tolist() == [5.0] * 5 + [6.0] * 3
         # The reset step runs inside the step's Step.RESET.
-        order = [0, 1, 2, 4, 5, 6, 7, 3]
+        order = [0, 1, 2, 5, 6, 7, 3, 4]
         assert stamps[order].tolist() == sorted(stamps.tolist())
     finally:
         env.close()
@@ -562,7 +562,7 @@ def test_built_in_steps_must_run_once_in_order():
             MDP2RLEnv(cfg)
 
     cfg = cartpole_cfg()
-    cfg.reset_step = [ResetStep.EVENTS, ResetStep.OBSERVE, ResetStep.COMMIT]
+    cfg.reset_step = [ResetStep.COMMIT, ResetStep.EVENTS]
     with pytest.raises(ValueError, match="MDP2EnvCfg.reset_step must hold"):
         MDP2RLEnv(cfg)
 
@@ -699,7 +699,7 @@ def test_verify_capture_finds_python_state_that_the_graph_freezes():
         cache["calls"] = cache.get("calls", 0) + 1
         joint_pos.add_(mask[:, None] * float(cache["calls"]))
 
-    cfg.step = [Step.PHYSICS, Step.EVALUATE, Step.RESET]
+    cfg.step = [Step.PHYSICS, Step.EVALUATE, Step.RESET, Step.OBSERVE]
     cfg.task.events["counted_reset"] = mdp2.Event(
         mdp2.Term(torch=counted_reset), outputs={"joint_pos": robot.joint_pos}
     )
@@ -751,7 +751,7 @@ def test_stages_that_write_the_scene_are_seen_by_later_work():
     cfg.task.observations["policy"]["cart_offset"] = mdp2.Observation(
         cart_offset, inputs={"body_link_pose_w": robot.body_link_pose_w}
     )
-    cfg.reset_step.insert(cfg.reset_step.index(ResetStep.OBSERVE), Stage(move_reset_carts))
+    cfg.reset_step.append(Stage(move_reset_carts))
     env = MDP2RLEnv(cfg)
     try:
         env.reset()
@@ -789,6 +789,18 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes():
         spawn=sim_utils.PinholeCameraCfg(focal_length=2.0, horizontal_aperture=2.0, clipping_range=(0.01, 20.0)),
         renderer_cfg=NewtonWarpRendererCfg(),
     )
+    # New episodes start with the cube back at the top.
+    cube = mdp2.Entity("cube")
+    cfg.task.events["reset_cube"] = mdp2.Event(
+        mdp.reset_root_state_uniform,
+        inputs={
+            "default_root_pose": cube.default_root_pose,
+            "default_root_vel": cube.default_root_vel,
+            "env_origins": mdp2.Entity("scene").env_origins,
+        },
+        outputs={"root_link_pose_w": cube.root_link_pose_w, "root_com_vel_w": cube.root_com_vel_w},
+        params={"pose_range": ((0.0, 0.0),) * 6, "velocity_range": ((0.0, 0.0),) * 6},
+    )
     # A second camera, watching from the other side; cameras share their renderer.
     cfg.scene.camera_back = cfg.scene.camera.replace(
         prim_path="{ENV_REGEX_NS}/CameraBack",
@@ -807,12 +819,17 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes():
         cart_x, inputs={"joint_pos": robot.joint_pos, "joint_ids": cart}, record=True
     )
     # Cameras that never render would observe stale images. Cameras that no term reads do not render.
-    cfg.step = [Step.PHYSICS, Step.EVALUATE, Step.RESET]
+    cfg.step = [Step.PHYSICS, Step.EVALUATE, Step.RESET, Step.OBSERVE]
     with pytest.raises(ValueError, match="must hold Step.RENDER"):
         MDP2RLEnv(cfg)
     unread = replace(cfg, task=replace(cfg.task, observations={"policy": cfg.task.observations["policy"]}))
     MDP2RLEnv(unread).close()
-    cfg.step = [Step.PHYSICS, Step.RENDER, Step.EVALUATE, Step.RESET]
+    # The cameras render after the resets, so the other terms would see the last step's images.
+    image_sum = mdp2.Term(torch=lambda image: image.float().sum(dim=(1, 2, 3)))
+    reward = mdp2.Reward(image_sum, inputs={"image": mdp2.Entity("camera").rgb})
+    with pytest.raises(ValueError, match="only observations may read cameras"):
+        MDP2RLEnv(replace(cfg, task=replace(cfg.task, rewards={**cfg.task.rewards, "image": reward})))
+    cfg.step = [Step.PHYSICS, Step.EVALUATE, Step.RESET, Step.RENDER, Step.OBSERVE]
     budget = NUM_ENVS + 4
     cfg.episode_budget = budget
     env = MDP2RLEnv(cfg)
@@ -821,6 +838,7 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes():
         observations, _ = env.reset()
         assert observations["cameras"]["rgb"].shape == (NUM_ENVS, 3, 64, 96)
         assert observations["cameras"]["rgb"].dtype == torch.float32
+        first = {name: image.clone() for name, image in observations["cameras"].items()}
         images = []
         for step in range(13):
             observations, *_ = env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
@@ -833,13 +851,17 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes():
             # Lit: a stale render graph draws the geometry black.
             assert images[-1][name].amax(dim=1).min() > 0
 
-        # Push every cart out of its bounds until the budget is spent.
-        ended = []
+        # Push every cart out of its bounds until the budget is spent. New episodes start with their own images.
+        ended, restarts = [], 0
         while env.episodes_completed < budget:
-            _, _, terminated, truncated, _ = env.step(torch.ones(NUM_ENVS, 1, device=env.device))
+            observations, _, terminated, truncated, _ = env.step(torch.ones(NUM_ENVS, 1, device=env.device))
             ended.append(int((terminated | truncated).sum()))
+            restarted = env.episode_length_buf == 0
+            restarts += int(restarted.sum())
+            for name, image in observations["cameras"].items():
+                torch.testing.assert_close(image[restarted], first[name][restarted])
         records = env.episode_records()
-        assert sum(ended) == budget and len(records["world"]) == budget
+        assert restarts > 0 and sum(ended) == budget and len(records["world"]) == budget
         # Every world ran an episode, the first worlds to end a second one, and none ended a third.
         episodes = torch.bincount(records["world"].long(), minlength=NUM_ENVS)
         assert episodes.min() == 1 and episodes.sum() == budget

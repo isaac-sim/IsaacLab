@@ -361,9 +361,9 @@ def make_task(
     host: bool = False,
     torch_hooks: bool = False,
 ) -> tuple[mdp2.MDP, mdp2.MDPState]:
-    """Finalize the task of :func:`make_builder` and create its state."""
+    """Finalize the task of :func:`make_builder`, with final observations, and create its state."""
     builder = make_builder(scene.schema, episode_length_s, random, host, torch_hooks=torch_hooks)
-    mdp = builder.finalize(device=DEVICE, backend=backend)
+    mdp = builder.finalize(device=DEVICE, backend=backend, final_observations=True)
     return mdp, mdp.state(scene)
 
 
@@ -456,20 +456,14 @@ def make_builder(
     return builder
 
 
-def env_step(mdp, state, scene, actions, transition) -> dict[str, torch.Tensor]:
-    """Step in the phase order of ``MDP2RLEnv.step``, with the analytic scene standing in for the simulation.
-
-    Returns the bootstrap observations: the successor observations before ended worlds are reset.
-    """
+def env_step(mdp, state, scene, actions, transition) -> None:
+    """Step in the phase order of ``MDP2RLEnv.step``, with the analytic scene standing in for the simulation."""
     mdp2.apply_actions(mdp, state, ProxyArray(wp.from_torch(actions)))
     scene.step()
     mdp2.evaluate(mdp, state, transition)
-    bootstrap = {group: values.torch.clone() for group, values in transition.observations.items()}
-
     scene.reset(transition.done.torch)
     mdp2.reset(mdp, state, transition.done)
     mdp2.observe(mdp, state, transition.observations, transition.done)
-    return bootstrap
 
 
 def env_reset(mdp, state, scene, observations, mask):
@@ -638,7 +632,7 @@ def test_step_ends_and_bootstraps_worlds():
         state, transition = mdp.state(scene), mdp.transition()
         state.episode_length.torch[1:] = mdp.max_episode_length - 1
 
-        bootstrap = env_step(mdp, state, scene, torch.tensor([[0.1], [0.1], [100.0]], device=DEVICE), transition)
+        env_step(mdp, state, scene, torch.tensor([[0.1], [0.1], [100.0]], device=DEVICE), transition)
 
         # A world that terminates is not truncated, but it still reached its time limit.
         assert transition.terminated.torch.tolist() == [False, False, True]
@@ -646,13 +640,12 @@ def test_step_ends_and_bootstraps_worlds():
         assert state.arrays[mdp2.time_out].torch.tolist() == [False, True, True]
         assert state.episode_length.torch.tolist() == [1, 0, 0]
 
-        observations, bootstrap = transition.observations["policy"].torch, bootstrap["policy"]
+        observations = transition.observations["policy"].torch
         final = transition.final_observations["policy"].torch
-        assert torch.equal(observations[0], bootstrap[0])  # Continuing worlds keep their successor sample.
-        assert torch.equal(bootstrap[1], bootstrap[0])  # Truncated worlds bootstrap from the pre-reset sample.
-        assert bootstrap[0].abs().sum() > 0.0 and bootstrap[2].isfinite().all()
+        # Truncated worlds bootstrap from their sample before the reset, as world 0 continues with it.
+        assert torch.equal(final[1], observations[0]) and observations[0].abs().sum() > 0.0
+        assert final[2].isfinite().all() and final[0].abs().sum() == 0.0  # Only the ended worlds have one.
         assert observations[1:].abs().sum() == 0.0  # Ended worlds observe their new episode.
-        assert torch.equal(final[1:], bootstrap[1:]) and final[0].abs().sum() == 0.0
 
 
 def test_reset_touches_only_selected_worlds():
@@ -727,6 +720,7 @@ def test_mdp_fields_subsets_weights_and_diagnostics():
         mdp2.apply_actions(mdp, state, ProxyArray(wp.from_torch(actions)))
         scene.step()
         mdp2.evaluate(mdp, state, transition)
+        mdp2.observe(mdp, state, transition.observations, transition.done)
 
         joint_pos = scene.data("robot", "joint_pos").torch
         assert torch.equal(scene.data("robot", "joint_effort_target").torch, actions[:, [1, 2, 0]])
@@ -743,6 +737,7 @@ def test_mdp_fields_subsets_weights_and_diagnostics():
         # Weights are state, and may change while the MDP runs.
         state.reward_weights.torch[:, 1] = 0.0
         mdp2.evaluate(mdp, state, transition)
+        mdp2.observe(mdp, state, transition.observations, transition.done)
 
         torch.testing.assert_close(transition.rewards.torch, torch.full((2,), mdp.step_dt, device=DEVICE))
 
@@ -789,6 +784,7 @@ def test_random_streams_are_independent_per_world_and_use():
             else:
                 scene.step()
                 mdp2.evaluate(mdp, state, transition)
+                mdp2.observe(mdp, state, transition.observations, transition.done)
             samples.append(transition.observations["noisy"].torch.clone())
         return torch.stack(samples)
 
@@ -833,11 +829,12 @@ def test_warp_matches_torch():
         for _ in range(30):
             actions = torch.randn(64, 3, device=DEVICE, generator=generator) * 2.0
             actions[:32] *= 0.01  # These worlds stay in bounds until they time out.
-            bootstrap = env_step(mdp, state, scene, actions, transition)
+            env_step(mdp, state, scene, actions, transition)
 
             buffers = (transition.rewards, transition.terminated, transition.truncated, state.episode_length)
             results = [buffer.torch.clone() for buffer in buffers]
-            results += [transition.observations["policy"].torch.clone(), bootstrap["policy"]]
+            results += [transition.observations["policy"].torch.clone()]
+            results += [transition.final_observations["policy"].torch.clone()]
             draws = [state.rng.torch.clone(), transition.observations["noisy"].torch.clone()]
             history.append((results, draws))
         runs[backend, torch_hooks] = history
@@ -1018,6 +1015,7 @@ def test_world_configs_with_fewer_actions_read_their_own_actions():
             mdp2.apply_actions(mdp, state, ProxyArray(wp.from_torch(step_actions)))
             scene.step()
             mdp2.evaluate(mdp, state, transition)
+            mdp2.observe(mdp, state, transition.observations, transition.done)
 
         # Observations of the same name share columns, as wide as the widest, in the order of the merged ops:
         # last_action (0-1), action_l2 (2), action_rate_l2 (3), narrow_rate (4), eager_l2 (5).
@@ -1116,6 +1114,7 @@ def test_library_action_and_termination_terms():
             mdp2.apply_actions(mdp, state, ProxyArray(wp.from_torch(step_actions)))
             scene.step()
             mdp2.evaluate(mdp, state, transition)
+            mdp2.observe(mdp, state, transition.observations, transition.done)
             before_time_out.append(transition.observations["policy"].torch[:, 6].tolist())
 
         policy = transition.observations["policy"].torch
@@ -1180,16 +1179,16 @@ def test_observation_history():
             env_step(mdp, state, scene, torch.ones(2, 1, device=DEVICE), transition)
             positions.append(joint_positions[:, 0].clone())
 
-        # World 0 was never reset, so its history started at zero.
-        expected = torch.stack([torch.tensor([0.0, 0.25], device=DEVICE), *positions], dim=1)
+        # World 0 was never reset: observing advanced its history, which started at zero.
+        expected = torch.stack([torch.tensor([0.5, 0.25], device=DEVICE), *positions], dim=1)
         torch.testing.assert_close(transition.observations["policy"].torch, expected)
 
         # World 0 times out: its final observation holds the history of the step, before the reset refills it.
         state.episode_length.torch[0] = mdp.max_episode_length - 1
-        bootstrap = env_step(mdp, state, scene, torch.ones(2, 1, device=DEVICE), transition)
+        env_step(mdp, state, scene, torch.ones(2, 1, device=DEVICE), transition)
 
         final = transition.final_observations["policy"].torch[0]
-        assert torch.equal(final, bootstrap["policy"][0]) and torch.equal(final[:2], expected[0, 1:])
+        assert torch.equal(final[:2], expected[0, 1:]) and final[2] > final[1]
         assert transition.observations["policy"].torch[0].tolist() == [0.0] * 3
 
 
@@ -1724,6 +1723,7 @@ def test_groups_that_are_not_concatenated_keep_each_term_shape_and_type():
         state, transition = mdp.state(scene), mdp.transition()
         scene.data("robot", "joint_pos").torch.copy_(torch.tensor([[1.0], [2.0]]))
         mdp2.evaluate(mdp, state, transition)
+        mdp2.observe(mdp, state, transition.observations, transition.done)
 
         assert dict(mdp.observation_layouts) == {
             "policy": ((1,), wp.float32),
@@ -1772,6 +1772,7 @@ def test_shaped_groups_stack_channel_first_frames():
             frame = rgb.permute(0, 3, 1, 2).float() / 255.0
             frames.append((frame - mean_c) / std_c)
             mdp2.evaluate(mdp, state, transition)
+            mdp2.observe(mdp, state, transition.observations, transition.done)
             rgb.copy_(255 - rgb)
         observed = transition.observations["image"].torch.view(2, 6, 2, 3)
         torch.testing.assert_close(observed, torch.cat(frames, dim=1))
@@ -1839,7 +1840,8 @@ def run_progress(
     mdp = builder.finalize(device=DEVICE, backend=backend, diagnostics=True)
     state, transition = mdp.state(scene), mdp.transition()
     actions = ProxyArray(wp.zeros((num_worlds, max(mdp.action_dim, 1)), dtype=wp.float32, device=DEVICE))
-    captured = mdp2.CapturedMDP(mdp, state, transition, actions, transition.done) if capture else None
+    no_worlds = ProxyArray(wp.zeros(num_worlds, dtype=wp.bool, device=DEVICE))  # The steps reset none
+    captured = mdp2.CapturedMDP(mdp, state, transition, actions, no_worlds) if capture else None
     env_reset(mdp, state, scene, transition.observations, torch.ones(num_worlds, dtype=torch.bool, device=DEVICE))
 
     joints = scene.data("robot", "joint_pos").torch
@@ -1849,8 +1851,10 @@ def run_progress(
         joints.copy_(torch.tensor(values, device=DEVICE).expand_as(joints))
         if captured is None:
             mdp2.evaluate(mdp, state, transition)
+            mdp2.observe(mdp, state, transition.observations, no_worlds)
         else:
             captured.evaluate()
+            captured.observe()
         step = {key.field if key.entity == "progress" else str(key): state.arrays[key].torch.clone() for key in fields}
         step["rewards"] = transition.rewards.torch.clone()
         step["reward_terms"] = transition.reward_terms.torch.clone()
@@ -2261,13 +2265,17 @@ def test_uses_with_when_run_where_their_field_held_at_the_start_of_the_step():
             joints.copy_(torch.tensor([[0.25, flag]], device=DEVICE))
             if step == 6:
                 # A new episode, whose reset sees the joint "a" up.
+                mask.torch.fill_(True)
                 mdp2.reset(mdp, state, mask) if captured is None else captured.reset()
                 mdp2.observe(mdp, state, transition.observations, mask) if captured is None else captured.observe()
                 mdp2.tune(mdp, state, "terminations.switched.when", False, at="step")
+            mask.torch.fill_(False)  # The step itself starts no episode.
             if captured is None:
                 mdp2.evaluate(mdp, state, transition)
+                mdp2.observe(mdp, state, transition.observations, mask)
             else:
                 captured.evaluate()
+                captured.observe()
             total = state.arrays[mdp2.term_state("rewards.gated", "total")].torch
             history.append(
                 {

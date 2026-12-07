@@ -282,6 +282,7 @@ def test_contact_terms_match_mdp1(robot_with_feet: Path):
 
             for model, state, transition in models.values():
                 mdp2.evaluate(model, state, transition)
+                mdp2.observe(model, state, transition.observations, transition.done)
                 observations = transition.observations
                 torch.testing.assert_close(observations["undesired_contacts"].torch[:, 0], undesired_contacts)
                 for name, value in expected.items():
@@ -289,6 +290,7 @@ def test_contact_terms_match_mdp1(robot_with_feet: Path):
                 assert torch.equal(transition.termination_terms.torch[:, 0], illegal_contact)
             for model, state, transition in same_feet.values():
                 mdp2.evaluate(model, state, transition)
+                mdp2.observe(model, state, transition.observations, transition.done)
                 feet_slide = transition.observations["feet_slide"].torch[:, 0]
                 torch.testing.assert_close(feet_slide, world_scales * expected["feet_slide"])
 

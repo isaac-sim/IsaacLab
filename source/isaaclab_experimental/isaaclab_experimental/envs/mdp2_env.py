@@ -44,8 +44,8 @@ from .mdp2_verify import verify_capture
 class MDP2Env:
     """An interactive scene driven by an MDP2 task, like a :class:`~isaaclab.envs.ManagerBasedEnv` without managers.
 
-    A control step applies the actions, steps the physics ``decimation`` times, renders the cameras, evaluates the
-    MDP, resets the worlds whose episodes ended, and observes them, in the order of the config's ``step`` and
+    A control step applies the actions, steps the physics ``decimation`` times, evaluates the MDP, resets the worlds
+    whose episodes ended, renders the cameras, and observes every world, in the order of the config's ``step`` and
     ``reset_step``, with their :class:`~.mdp2_env_cfg.Stage` s. Resets are masks over the worlds, so every step after
     the first replays as CUDA graphs, physics and rendering included: one graph for a fully capturable step, and
     otherwise one per run of capturable work, with the work that cannot be captured run between them.
@@ -146,12 +146,14 @@ class MDP2Env:
             diagnostics=self.diagnostics,
             final_observations=self.final_observations,
         )
-        # The cameras that some term reads render, once per control step.
-        read = {
-            selector.name if isinstance(selector, mdp2.Entity) else selector.entity
-            for op in mdp.term_ops
-            for selector in op.inputs.values()
-        }
+        # The cameras that some term reads render, once per control step, after the resets: only observations see them.
+        read = set()
+        for op in mdp.term_ops:
+            for selector in op.inputs.values():
+                name = selector.name if isinstance(selector, mdp2.Entity) else selector.entity
+                if name in self._all_cameras and op.phase is not mdp2.Phase.OBSERVATIONS:
+                    raise ValueError(f"{op.name} reads the camera '{name}': only observations may read cameras.")
+                read.add(name)
         cameras = [camera for name, camera in self._all_cameras.items() if name in read]
         if cameras and Step.RENDER not in self.cfg.step:
             raise ValueError("The task reads cameras, so MDP2EnvCfg.step must hold Step.RENDER, or they never render.")
@@ -219,8 +221,10 @@ class MDP2Env:
             seed = configure_seed(seed)
             # In place: captured graphs hold the buffer's address.
             self.state.rng.torch.copy_(rng.streams(seed, self.mdp.streams, self.num_envs, self.device))
-        for _, work in self._reset_work(self._all_envs, render=True):
+        for _, work in self._reset_work(self._all_envs):
             work()
+        self._render()
+        mdp2.observe(self.mdp, self.state, self.transition.observations, self._all_envs)
         return self.observations, self.extras
 
     def step(self, action: torch.Tensor) -> tuple[VecEnvObs, dict]:
@@ -308,47 +312,41 @@ class MDP2Env:
     def _step_work(self) -> list[tuple[bool, Callable[[], None]]]:
         """Return the work of a control step, in the order of the config's ``step``, each with whether a CUDA graph
         can capture it."""
-        transition = self.transition
+        transition, launches = self.transition, self.mdp.launches
         evaluate = Call(self.state, transition=transition, observations=transition.observations)
+        # The new episodes fill their observation histories.
+        observe = Call(self.state, mask=self._resets, observations=transition.observations)
+        rendering = [(self._render_capturable, self._render)] if self._cameras else []
         work = []
         for item in self.cfg.step:
             if item is Step.PHYSICS:
                 work.append((self._physics_capturable, self._simulate))
-            elif item is Step.RENDER:
-                work += [(self._render_capturable, self._render)] if self._cameras else []
             elif item is Step.EVALUATE:
-                work += [
-                    (launch.capturable, functools.partial(launch, evaluate)) for launch in self.mdp.launches.evaluate
-                ]
+                # The final observations see the cameras before the resets, which costs a second render.
+                work += rendering if self.final_observations else []
+                work += [(launch.capturable, functools.partial(launch, evaluate)) for launch in launches.evaluate]
                 work.append((True, self._after_evaluate))
             elif item is Step.RESET:
                 work += self._reset_work(self._resets)
+            elif item is Step.RENDER:
+                work += rendering
+            elif item is Step.OBSERVE:
+                work += [(launch.capturable, functools.partial(launch, observe)) for launch in launches.observe]
             else:
                 work.append(self._stage_work(item))
         return work
 
-    def _reset_work(self, mask: ProxyArray, render: bool = False) -> list[tuple[bool, Callable[[], None]]]:
-        """Return the work of resetting the masked worlds, in the order of the config's ``reset_step``. With
-        ``render``, the cameras render before the observations also without ``ResetStep.RENDER``."""
-        launches = self.mdp.launches
+    def _reset_work(self, mask: ProxyArray) -> list[tuple[bool, Callable[[], None]]]:
+        """Return the work of resetting the masked worlds, in the order of the config's ``reset_step``."""
         commit = functools.partial(self.scene_data.commit, mask.warp, self.mdp.reset_writes)
         reset = Call(self.state, mask=mask, commit=commit)
-        observe = Call(self.state, mask=mask, observations=self.transition.observations)
-        rendering = [(self._render_capturable, self._render)] if self._cameras else []
-        render = render and ResetStep.RENDER not in self.cfg.reset_step
         work = []
         for item in self.cfg.reset_step:
-            if item is ResetStep.OBSERVE and render:
-                work += rendering
             if item is ResetStep.EVENTS:
                 work.append((self._reset_capturable, functools.partial(self._reset_scene, mask)))
-                work += [(launch.capturable, functools.partial(launch, reset)) for launch in launches.reset]
+                work += [(launch.capturable, functools.partial(launch, reset)) for launch in self.mdp.launches.reset]
             elif item is ResetStep.COMMIT:
                 work.append((self._scene_capturable, functools.partial(self._commit, mask)))
-            elif item is ResetStep.RENDER:
-                work += rendering
-            elif item is ResetStep.OBSERVE:
-                work += [(launch.capturable, functools.partial(launch, observe)) for launch in launches.observe]
             else:
                 work.append(self._stage_work(item))
         return work
@@ -475,9 +473,6 @@ def _without_renderer_graphs(scene_cfg: Any) -> dict[str, CameraCfg]:
     }
 
 
-_OPTIONAL_STEPS = (Step.RENDER, ResetStep.RENDER)  # Built-in work that a step may leave out
-
-
 def _check_step(cfg: MDP2EnvCfg) -> None:
     """Raise if the config's step or reset step leaves out, repeats, or reorders its built-in work. Rendering may be
     left out."""
@@ -486,25 +481,24 @@ def _check_step(cfg: MDP2EnvCfg) -> None:
             "step",
             cfg.step,
             list(Step),
-            "evaluation reads the state that the physics reached, and the reset restarts the worlds that it ended",
+            "evaluation reads the state that the physics reached, the reset restarts the worlds that it ended, and the"
+            " observations see the new episodes",
         ),
         (
             "reset_step",
             cfg.reset_step,
             list(ResetStep),
-            "the commit passes the writes of the reset events to the"
-            " simulation, and the observations of the reset worlds read them",
+            "the commit passes the writes of the reset events to the simulation",
         ),
     )
     for name, items, order, reason in orders:
         builtin = [item for item in items if not isinstance(item, Stage)]
-        required = [item for item in order if item not in _OPTIONAL_STEPS]
+        required = [item for item in order if item is not Step.RENDER]
         if builtin != [item for item in order if item in builtin] or not set(required) <= set(builtin):
-            optional = [str(item) for item in order if item in _OPTIONAL_STEPS]
+            optional = " and Step.RENDER optional" if name == "step" else ""
             raise ValueError(
                 f"MDP2EnvCfg.{name} must hold {', '.join(map(str, order))} once each, in this order, with stages"
-                f" anywhere between them and {', '.join(optional)} optional, got {[str(item) for item in builtin]}:"
-                f" {reason}."
+                f" anywhere between them{optional}, got {[str(item) for item in builtin]}: {reason}."
             )
 
 

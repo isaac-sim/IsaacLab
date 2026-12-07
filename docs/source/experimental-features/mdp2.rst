@@ -207,21 +207,21 @@ between the graphs. An event that writes through an entity's methods declares it
 state once at startup, on the host, with ``fn(ctx, **params)``.
 
 **The step is a list.** ``MDP2EnvCfg.step`` holds the built-in work of a control step, and ``reset_step`` that of a
-reset, which a step's ``Step.RESET`` and ``reset()`` run. Insert a :class:`~isaaclab_experimental.envs.Stage` anywhere
+reset, which a step's ``Step.RESET`` and ``reset()`` run; ``reset()`` then renders and observes. Insert a :class:`~isaaclab_experimental.envs.Stage` anywhere
 in them; it calls ``fn(env)`` with full access to the environment, inside the step's graph unless
 ``capturable=False``:
 
 .. code-block:: python
 
-   cfg.step                # [Step.PHYSICS, Step.RENDER, Step.EVALUATE, Step.RESET]
-   cfg.reset_step          # [ResetStep.EVENTS, ResetStep.COMMIT, ResetStep.OBSERVE]
+   cfg.step                # [Step.PHYSICS, Step.EVALUATE, Step.RESET, Step.RENDER, Step.OBSERVE]
+   cfg.reset_step          # [ResetStep.EVENTS, ResetStep.COMMIT]
 
-   cfg.step.insert(cfg.step.index(Step.PHYSICS) + 1, Stage(update_height_map))         # after the physics
-   cfg.reset_step.insert(cfg.reset_step.index(ResetStep.OBSERVE), Stage(move_objects))  # after the commit
-   cfg.step.append(Stage(log_episode_length, capturable=False))                         # at the end, on the host
+   cfg.step.insert(cfg.step.index(Step.PHYSICS) + 1, Stage(update_height_map))  # after the physics
+   cfg.reset_step.append(Stage(move_objects))                                    # after the commit
+   cfg.step.append(Stage(log_episode_length, capturable=False))                  # at the end, on the host
 
-The built-in steps must each appear once, in this order, except the optional ``Step.RENDER`` and
-``ResetStep.RENDER``; the environment raises otherwise.
+The built-in steps must each appear once, in this order, except the optional ``Step.RENDER``; the environment raises
+otherwise.
 
 The fused ``wp.func`` path is what makes MDP2 fast: one kernel per statement instead of fused kernels costs Go2
 78 → 121 µs and Lift 234 → 293 µs per step at 4096 worlds, also inside a graph. Library terms use it; Python hooks and
@@ -256,10 +256,10 @@ a vision-language-action model reads camera images and named observation terms, 
 episode ended.
 
 - **Cameras** are scene entities whose data types are fields, such as ``external_camera.rgb``. ``MDP2Env`` renders
-  the cameras that terms read once per control step at ``Step.RENDER``, after the physics, inside the step's CUDA
-  graph; a step without ``Step.RENDER`` is an error when terms read cameras. Insert ``ResetStep.RENDER`` before
-  ``ResetStep.OBSERVE`` in ``reset_step`` to render them again after the resets, so that new episodes start with
-  their own images.
+  the cameras that observations read once per control step at ``Step.RENDER``, after the resets, inside the step's
+  CUDA graph, so that new episodes start with their own images; a step without ``Step.RENDER`` is an error when
+  observations read cameras. Only observations may read cameras. With ``compute_final_obs``, the cameras also render
+  before the evaluation, for the final observations.
 - **Observation groups.** A group in :attr:`~isaaclab_experimental.mdp2.TaskCfg.observations` is a dict of uses,
   concatenated into one ``float32`` tensor, or an :class:`~isaaclab_experimental.mdp2.ObservationGroup`. With
   ``concatenate=False``, the group is observed as a dict of tensors with each term's own shape and type, such as

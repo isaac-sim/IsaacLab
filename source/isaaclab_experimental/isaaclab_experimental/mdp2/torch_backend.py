@@ -35,13 +35,17 @@ def compile_launches(mdp: MDP) -> Launches:
         ),
         evaluate=(Launch(lambda call: _begin_evaluate(mdp, call)), *_launches(mdp, mdp.plan.evaluate, stepping=True)),
         reset=(Launch(lambda call: _begin_reset(mdp, call)), *_launches(mdp, mdp.plan.reset)),
-        observe=_launches(mdp, mdp.plan.observe),
+        observe=(*_launches(mdp, mdp.plan.observe_new), *_launches(mdp, mdp.plan.observe, everywhere=True)),
     )
 
 
-def _launches(mdp: MDP, steps: tuple[Step, ...], stepping: bool = False) -> tuple[Launch, ...]:
-    """Return one launch per step."""
-    return tuple(Launch(lambda call, step=step: _run(mdp, step, call, stepping), step.capturable) for step in steps)
+def _launches(
+    mdp: MDP, steps: tuple[Step, ...], stepping: bool = False, everywhere: bool = False
+) -> tuple[Launch, ...]:
+    """Return one launch per step; ``everywhere`` runs them in every world rather than the masked ones."""
+    return tuple(
+        Launch(lambda call, step=step: _run(mdp, step, call, stepping, everywhere), step.capturable) for step in steps
+    )
 
 
 def _apply_actions(mdp: MDP, call: Call, steps: tuple[Step, ...], store: bool) -> None:
@@ -91,10 +95,11 @@ def _store_actions(mdp: MDP, call: Call) -> None:
 
 
 def _begin_evaluate(mdp: MDP, call: Call) -> None:
-    """Advance the random streams and episode lengths, and clear the results of the last step."""
+    """Advance the random streams, episode lengths, and steps, and clear the results of the last step."""
     state, transition = call.state, call.transition
     rng.advance(state.rng.torch)
     state.episode_length.torch.add_(1)
+    state.arrays["steps"].torch.add_(1)
 
     transition.terminated.torch.zero_()
     timed_out = state.arrays[time_out].torch
@@ -122,7 +127,7 @@ def _active(op, state: MDPState):
     return None if op.active_key is None else state.arrays[op.active_key]
 
 
-def _run(mdp: MDP, step: Step, call: Call, stepping: bool) -> None:
+def _run(mdp: MDP, step: Step, call: Call, stepping: bool, everywhere: bool = False) -> None:
     """Run one step, for the masked worlds if the call has a mask, and only where the op is active.
 
     A step on entry runs for the worlds where the op's task just started instead.
@@ -148,7 +153,7 @@ def _run(mdp: MDP, step: Step, call: Call, stepping: bool) -> None:
             _switch(op, state, None if call.mask is None else call.mask.torch)
             return
 
-    mask = None if call.mask is None else call.mask.torch
+    mask = None if call.mask is None or everywhere else call.mask.torch
     active = _active(op, state)
     if step.entry:
         mask, active = state.arrays[op.entry_key].torch, None
@@ -251,39 +256,37 @@ def _compute(mdp: MDP, op: TermOp, call: Call, mask: torch.Tensor | None, steppi
     if observation.scale is not None:
         value = value * observation.scale
     if observation.history_length:
-        value = _history(op, state, value.reshape(mdp.num_worlds, -1), mask, push=stepping)
-
+        value = _history(op, state, value.reshape(mdp.num_worlds, -1), None if stepping else call.mask.torch, mask)
     value = value.reshape(destination.shape)
-    destination.copy_(value if mask is None else torch.where(mask[:, None, None], value, destination))
-    if stepping and transition.final_observations is not None:
+    if stepping:
         ended = transition.done.torch if mask is None else transition.done.torch & mask
         final = transition.final_observations[observation.group].torch[:, observation.columns]
-        final = final.view(destination.shape[0], steps, observation.size)[:, :, : destination.shape[2]]
+        final = final.view(mdp.num_worlds, steps, observation.size)[:, :, : destination.shape[2]]
         final.copy_(torch.where(ended[:, None, None], value, final))
+        return
+    destination.copy_(value if mask is None else torch.where(mask[:, None, None], value, destination))
 
 
-def _history(op: TermOp, state: MDPState, value: torch.Tensor, mask: torch.Tensor | None, push: bool) -> torch.Tensor:
-    """Push a value into an observation's history, or fill it where it starts: in new episodes if not ``push``,
-    and, for an op whose scope changes, where its scope started at this step.
-
-    Returns the history, oldest first, as ``(num_worlds, history_length, size)``.
-    """
+def _history(
+    op: TermOp, state: MDPState, value: torch.Tensor, new: torch.Tensor | None, mask: torch.Tensor | None
+) -> torch.Tensor:
+    """Return an observation's history, oldest first, as ``(num_worlds, history_length, size)``, with the value as its
+    latest step, or filling it where it starts: in ``new`` episodes, and, for an op whose scope changes, where its
+    scope started at this step. The history is a ring indexed by the world's step, which observing (``new`` given)
+    writes in the masked worlds, and evaluate leaves."""
     history = state.arrays["history", op.name].torch
-    selected = torch.ones_like(value[:, 0], dtype=torch.bool) if mask is None else mask
-    if push:
-        starts = torch.zeros_like(selected) if op.entry_key is None else state.arrays[op.entry_key].torch
-    else:
-        starts = state.episode_length.torch == 0
-
-    filled = value[:, None].expand_as(history)
-    if push:
-        shifted = torch.where(starts[:, None, None], filled, torch.cat([history[:, 1:], value[:, None]], dim=1))
-    else:
-        selected = selected & starts
-        shifted = filled
-
-    history.copy_(torch.where(selected[:, None, None], shifted, history))
-    return history
+    length = history.shape[1]
+    steps = state.arrays["steps"].torch.long()
+    starts = torch.zeros_like(steps, dtype=torch.bool) if new is None else new
+    if op.entry_key is not None:
+        starts = starts | state.arrays[op.entry_key].torch
+    ring = history.clone()
+    ring[torch.arange(len(steps), device=steps.device), steps % length] = value
+    ring = torch.where(starts[:, None, None], value[:, None].expand_as(ring), ring)
+    if new is not None:
+        history.copy_(ring if mask is None else torch.where(mask[:, None, None], ring, history))
+    order = (steps[:, None] + 1 + torch.arange(length, device=steps.device)) % length
+    return ring.gather(1, order[:, :, None].expand_as(ring))
 
 
 def _tick(mdp: MDP, op: TermOp, state: MDPState) -> torch.Tensor:
@@ -339,7 +342,7 @@ def _apply_tuned(tuned: tuple[TunedValue, ...], state: MDPState, mask: torch.Ten
 
 
 def _clear(mdp: MDP, slot: ObservationSlot, call: Call, stepping: bool) -> None:
-    """Zero the columns of a slot that no op writes at this step, in the masked worlds."""
+    """Zero the columns of a slot that no op writes at this step, in every world."""
     steps = slot.columns.stop - slot.columns.start
     columns = torch.arange(steps, device=mdp.device) % slot.size
     covered = torch.zeros(mdp.num_worlds, steps, dtype=torch.bool, device=mdp.device)
@@ -347,11 +350,12 @@ def _clear(mdp: MDP, slot: ObservationSlot, call: Call, stepping: bool) -> None:
         active = _active(op, call.state)
         width = columns < math.prod(op.shape)
         covered |= width if active is None else active.torch[:, None] & width
-    cleared = ~covered if call.mask is None else ~covered & call.mask.torch[:, None]
-    call.observations[slot.buffer].torch[:, slot.columns].masked_fill_(cleared, 0.0)
-    if stepping and call.transition.final_observations is not None:
+    if stepping:
+        # Evaluate clears only the final observations of the worlds that ended.
         final = call.transition.final_observations[slot.buffer].torch[:, slot.columns]
-        final.masked_fill_(cleared & call.transition.done.torch[:, None], 0.0)
+        final.masked_fill_(~covered & call.transition.done.torch[:, None], 0.0)
+        return
+    call.observations[slot.buffer].torch[:, slot.columns].masked_fill_(~covered, 0.0)
 
 
 def _progress(state: MDPState, tree: TaskTree, path: str, name: str) -> torch.Tensor:

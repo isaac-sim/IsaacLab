@@ -125,6 +125,7 @@ def evaluate(scenario: SimpleNamespace, backend: str, progress: float) -> tuple[
     state.arrays[mdp2.term_state(tracking, "best_error")].torch.copy_(scenario.best_error)
 
     mdp2.evaluate(mdp, state, transition)
+    mdp2.observe(mdp, state, transition.observations, transition.done)
     results = {
         **{group: values.torch.clone() for group, values in transition.observations.items()},
         "rewards": transition.reward_terms.torch.clone(),

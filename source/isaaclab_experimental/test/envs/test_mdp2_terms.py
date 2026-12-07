@@ -175,6 +175,7 @@ def mdp2_values(
     state, transition = model.state(env.scene_data), model.transition()
     mdp2.reset(model, state, ProxyArray(wp.ones(NUM_ENVS, dtype=wp.bool, device=env.device)))
     mdp2.evaluate(model, state, transition)
+    mdp2.observe(model, state, transition.observations, transition.done)
 
     values = {group: buffer.torch.clone() for group, buffer in transition.observations.items()}
     for op in model.ops[mdp2.Phase.TERMINATIONS]:

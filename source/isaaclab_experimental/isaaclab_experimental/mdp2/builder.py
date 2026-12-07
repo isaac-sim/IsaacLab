@@ -553,7 +553,7 @@ class MDPBuilder:
             device=device,
             backend=backend,
             ops=ops,
-            plan=build_plan(ops, self.schema, trees, slots, tuned),
+            plan=build_plan(ops, self.schema, trees, slots, tuned, final_observations),
             action_dim=action_dim,
             observation_dims=MappingProxyType(observation_dims),
             observation_layouts=MappingProxyType(observation_layouts),

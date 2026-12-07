@@ -68,7 +68,8 @@ class MDPState:
     - ``"rng"``: the random streams, ``(num_streams, num_worlds)``, see :mod:`.rng`;
     - ``"reward_weights"``: ``(num_worlds, num_rewards)``, which may change while the MDP runs, also in a CUDA graph;
     - ``("timer", op)``: seconds left per world, for a timed op;
-    - ``("history", op)``: ``(num_worlds, history_length, size)``, for an observation with a history;
+    - ``("history", op)``: ``(num_worlds, history_length, size)``, for an observation with a history, a ring indexed
+      by ``"steps"``, the control steps of each world, which ``evaluate`` counts;
     - ``("scratch", op)``: the output of a Python hook in a Warp MDP;
     - ``("selected", op)``: the worlds that the hook of a timed op, or of an op active in some worlds, acts on;
     - ``("active", op)``: the worlds where an op is active, for an op that is active in only some;
@@ -122,7 +123,7 @@ class Transition:
     terminated: ProxyArray  # (num_worlds,)
     truncated: ProxyArray  # (num_worlds,)
     done: ProxyArray  # (num_worlds,), terminated or truncated: the worlds to reset
-    observations: dict[str, ProxyArray]  # Successor observations before resets, (num_worlds, group_dim) per group
+    observations: dict[str, ProxyArray]  # Observations after resets, (num_worlds, group_dim) per group
     reward_terms: ProxyArray | None = None  # (num_worlds, num_rewards) weighted rewards, only with diagnostics
     termination_terms: ProxyArray | None = None  # (num_worlds, num_terminations) flags, only with diagnostics
     # Observations of the worlds that ended, before their reset, per group; only with final observations. The rows of
@@ -453,6 +454,7 @@ class MDP:
                 arrays["pending", key] = ProxyArray(wp.clone(arrays[key].warp))
         if self.step_writes:
             arrays["event_worlds"] = self._zeros(self.num_worlds, dtype=wp.bool)
+        arrays["steps"] = self._zeros(self.num_worlds, dtype=wp.int32)
 
         # Buffers of single ops.
         events = (Phase.STARTUP_EVENTS, Phase.INTERVAL_EVENTS, Phase.RESET_EVENTS)
