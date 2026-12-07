@@ -61,7 +61,7 @@ def image(
         save_image_to_file: Whether to write a PNG for every environment on each call.
             Defaults to False.
         image_path: Filename prefix, including an optional directory. Each saved filename
-            appends the data type, successful-trial count, environment tile, and step.
+            appends the data type, environment tile, and global step.
             Defaults to "image".
 
     Returns:
