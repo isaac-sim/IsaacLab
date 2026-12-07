@@ -243,7 +243,7 @@ PhysX-specific and shared components
 
    * - Area
      - Shared (``isaaclab``)
-     - PhysX-specific (``isaaclab_isaacsim``)
+     - PhysX-specific
    * - Configuration
      - :class:`~isaaclab.sim.SimulationCfg` and ``PhysicsCfg``
      - ``PhysxCfg`` and ``PhysxBackendCfg``
