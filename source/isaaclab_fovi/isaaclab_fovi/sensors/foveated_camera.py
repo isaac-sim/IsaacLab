@@ -81,7 +81,7 @@ def _fixed_count_style(style: str) -> bool:
 def _runtime_cmf_a_limitation(camera: FoveatedCamera) -> str:
     """Why ``camera`` cannot change its CMF constant at runtime, for messages and the viewer panel."""
     if not camera._renders_switchable_rays:
-        return "OVRTX and Isaac RTX read the retina's lens textures once, when the renderer loads the stage"
+        return "OVRTX reads the retina's lens textures once, when the renderer loads the stage"
     if not _fixed_count_style(camera.cfg.foveated_style):
         return f"a {camera.cfg.foveated_style!r} retina's sample count depends on cmf_a"
     return "the retina can change its cmf_a at runtime"
@@ -95,15 +95,14 @@ class FoveatedCamera(Camera):
 
     * ``newton_warp`` and ``newton_optix``: :class:`~isaaclab_fovi.sensors.foveated_newton_camera.FoveatedNewtonCamera`,
       which injects the foveated rays into Newton's renderer.
-    * ``isaac_rtx`` and ``ovrtx``: :class:`~isaaclab_fovi.sensors.foveated_rtx_camera.FoveatedRTXCamera`, which
+    * ``ovrtx``: :class:`~isaaclab_fovi.sensors.foveated_rtx_camera.FoveatedRTXCamera`, which
       authors a lens lookup table on the camera prim.
 
     Both are subclasses of this class and are imported on first use, so selecting one renderer does not load the
     other's runtime.
 
     The gaze turns the retina relative to the optical axis of the physical camera it looks through. Newton and OVRTX
-    turn the rendered camera pose by the gaze in each pose update; Isaac RTX writes the turned pose into the camera
-    prims, which Replicator reads.
+    turn the rendered camera pose by the gaze in each pose update.
     """
 
     cfg: FoveatedCameraCfg
@@ -129,13 +128,12 @@ class FoveatedCamera(Camera):
             from .foveated_newton_camera import FoveatedNewtonCamera
 
             return super().__new__(FoveatedNewtonCamera)
-        if renderer_type in ("isaac_rtx", "ovrtx"):
+        if renderer_type == "ovrtx":
             from .foveated_rtx_camera import FoveatedRTXCamera
 
             return super().__new__(FoveatedRTXCamera)
         raise ValueError(
-            f"Unsupported foveated renderer {renderer_type!r}; select 'newton_warp', 'newton_optix', 'isaac_rtx', or"
-            " 'ovrtx'."
+            f"Unsupported foveated renderer {renderer_type!r}; select 'newton_warp', 'newton_optix', or 'ovrtx'."
         )
 
     def __init__(self, cfg: FoveatedCameraCfg, *, turns_pose_by_gaze: bool = False):

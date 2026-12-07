@@ -52,7 +52,6 @@ from pathlib import Path
 
 import gymnasium as gym
 import torch
-from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
 from isaaclab_visualizers.kit import KitBackendCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 from isaaclab_visualizers.rerun import RerunBackendCfg
@@ -1868,7 +1867,6 @@ class AnymalDStreamingShowcaseCfg(AnymalDRoughEnvCfg):
         self.scene.streaming_camera = CameraCfg(
             prim_path=_STREAMING_CAM_PRIM_PATH, width=320, height=240, data_types=["rgb"],
             spawn=PinholeCameraCfg(focal_length=24.0, clipping_range=(0.1, 1.0e5)),
-            renderer_cfg=IsaacRtxRendererCfg(),
         )  # fmt: skip
         self.events.track_streaming_cameras = EventTermCfg(
             func=_track_streaming_cameras, mode="interval", interval_range_s=(0.0, 0.0), is_global_time=True,

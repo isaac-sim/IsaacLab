@@ -3,11 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-# note: need to enable cameras to be able to make replicator core available
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation(enable_cameras=True)
-
 import pytest
 
 from pxr import Sdf, UsdPhysics

@@ -7,17 +7,15 @@
 This script shows how to use the camera sensor from the Isaac Lab framework.
 
 Instead of using the simulator or OpenGL convention for the camera, we use the robotics or ROS convention.
-OVRTX supplies semantic and instance segmentation; it does not expose Isaac Sim's
-``instance_id_segmentation_fast`` output.
+OVRTX supplies semantic and instance segmentation.
 
 .. code-block:: bash
 
     # Usage with GUI
     uv run --extra ov python scripts/tutorials/04_sensors/run_usd_camera.py --viz newton_rtx
 
-    # Deprecated Isaac Sim path, including instance_id_segmentation_fast outputs
-    uv run --extra isaacsim python scripts/tutorials/04_sensors/run_usd_camera.py \
-        --physics isaacsim_physx --viz newton_gl --save
+    # Usage with the Newton OpenGL visualizer, saving the outputs
+    uv run --extra ov python scripts/tutorials/04_sensors/run_usd_camera.py --viz newton_gl --save
 
     # Usage with no visualizer
     uv run --extra ov python scripts/tutorials/04_sensors/run_usd_camera.py
@@ -59,7 +57,6 @@ parser.add_argument(
     ),
 )
 # append simulation launcher cli args
-parser.add_argument("--physics", default="ovphysx", choices=["ovphysx", "isaacsim_physx"], help="Physics backend.")
 add_launcher_args(parser)
 parser.set_defaults(visualizer=["newton_rtx"])
 # parse the arguments
@@ -74,7 +71,6 @@ import random
 
 import numpy as np
 import torch
-from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
 
 import isaaclab.sim as sim_utils
@@ -97,7 +93,6 @@ def define_sensor() -> "Camera":
     # This means the camera sensor will be attached to these prims.
     sim_utils.create_prim("/World/Origin_00", "Xform")
     sim_utils.create_prim("/World/Origin_01", "Xform")
-    renderer_type = IsaacRtxRendererCfg if args_cli.physics == "isaacsim_physx" else OVRTXRendererCfg
     camera_cfg = CameraCfg(
         prim_path="/World/Origin_[^/]+/CameraSensor",
         update_period=0,
@@ -109,9 +104,8 @@ def define_sensor() -> "Camera":
             "normals",
             "semantic_segmentation",
             "instance_segmentation",
-            *(["instance_id_segmentation_fast"] if args_cli.physics == "isaacsim_physx" else []),
         ],
-        renderer_cfg=renderer_type(
+        renderer_cfg=OVRTXRendererCfg(
             colorize_semantic_segmentation=True,
             colorize_instance_segmentation=True,
         ),
@@ -229,8 +223,6 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
             print("Received shape of semantic segm.   : ", camera.data.output["semantic_segmentation"].shape)
         if "instance_segmentation" in camera.data.output.keys():
             print("Received shape of instance segm.   : ", camera.data.output["instance_segmentation"].shape)
-        if "instance_id_segmentation_fast" in camera.data.output.keys():
-            print("Received shape of instance id segm.: ", camera.data.output["instance_id_segmentation_fast"].shape)
         print("-------------------------------")
 
         # Extract camera data
