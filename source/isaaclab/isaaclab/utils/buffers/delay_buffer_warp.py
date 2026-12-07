@@ -12,9 +12,8 @@ import warp as wp
 
 from ..array import index_fill_
 from ..warp.kernels import initialize_rng_state
-from ..warp.memory import resolve_1d_mask
 from . import kernels
-from .delay_buffer import _check_time_lag
+from .delay_buffer import _check_time_lag, _reset_batches
 
 
 class DelayBufferWarp:
@@ -30,9 +29,9 @@ class DelayBufferWarp:
     ``[min_lag, history_length]``. The buffer draws on the device from one Warp random state per batch, seeded at
     construction from Torch's global generator.
 
-    Recording, reading and resetting launch Warp kernels and, after the first recording call, neither allocate nor
-    synchronize with the host, so a caller may capture these calls into a CUDA graph. Resets resolve their selection
-    into a mask on the device. :meth:`set_time_lag` runs Torch operations, as the Torch buffer does.
+    Recording, reading and resetting by mask or every batch launch Warp kernels and, after the first recording call,
+    neither allocate nor synchronize with the host, so a caller may capture these calls into a CUDA graph. Resetting by
+    ids and :meth:`set_time_lag` run Torch operations, as the Torch buffer does.
     """
 
     def __init__(
@@ -73,11 +72,9 @@ class DelayBufferWarp:
         self._time_lags = wp.zeros(batch_size, dtype=wp.int32, device=device)
         # one random state per batch, built below when the buffer draws the lags
         self._rng_state: wp.array | None = None
-        # the batches a reset selects: every batch, or the ids it is given
-        self._all_mask = wp.ones(batch_size, dtype=wp.bool, device=device)
-        self._reset_mask = wp.zeros(batch_size, dtype=wp.bool, device=device)
 
-        # Torch view of the lags for set_time_lag, taken once: each view costs host time
+        # Torch views of the counts and lags for resets by ids and set_time_lag, taken once: each view costs host time
+        self._num_pushes_torch = wp.to_torch(self._num_pushes)
         self._time_lags_torch = wp.to_torch(self._time_lags)
         if hold_prob is not None:
             seed = int(torch.randint(0, 2**31 - 1, (1,)).item())
@@ -164,13 +161,17 @@ class DelayBufferWarp:
         through :meth:`set_time_lag` are kept.
 
         Args:
-            batch_ids: Batches to reset, as indices, a slice or a boolean Torch tensor. Defaults to None, which resets
-                every batch unless ``batch_mask`` is given.
-            batch_mask: Boolean mask of the batches to reset. Shape is (batch_size,). Takes precedence over
-                ``batch_ids``. Defaults to None.
+            batch_ids: Batches to reset, as indices, a slice or a boolean Torch tensor, reset with the Torch buffer's
+                operations. Defaults to None, which resets every batch unless ``batch_mask`` is given.
+            batch_mask: Boolean mask of the batches to reset, used as given. Shape is (batch_size,). Takes precedence
+                over ``batch_ids``. Defaults to None.
         """
-        mask = resolve_1d_mask(ids=batch_ids, mask=batch_mask, all_mask=self._all_mask, scratch_mask=self._reset_mask)
-        inputs = [mask, self._rng_state, self._min_lag, self._history_length, self._num_pushes, self._time_lags]
+        if batch_mask is None and batch_ids is not None:
+            lag_range = None if self._hold_prob is None else (self._min_lag, self._history_length)
+            _reset_batches(self._num_pushes_torch, self._time_lags_torch, batch_ids, lag_range)
+            return
+        # without a mask, the kernel resets every batch
+        inputs = [batch_mask, self._rng_state, self._min_lag, self._history_length, self._num_pushes, self._time_lags]
         wp.launch(kernels.reset_delay_mask, dim=self._batch_size, inputs=inputs, device=self._device)
 
     def compute(self, data: wp.array, out: wp.array, *, update_history: bool = True):

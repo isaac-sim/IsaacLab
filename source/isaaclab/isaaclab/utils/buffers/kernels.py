@@ -87,11 +87,13 @@ def read_history(
 
 @wp.kernel(enable_backward=False)
 def reset_counts(batch_mask: wp.array(dtype=wp.bool), num_pushes: wp.array(dtype=wp.int32)):
-    """Clear the sample counts of the masked batches: their next sample fills every slot, and reads before it write
-    zeros."""
+    """Clear the sample counts of the masked batches, or of every batch without a mask: their next sample fills every
+    slot, and reads before it write zeros."""
     batch_id = wp.tid()
-    if batch_mask[batch_id]:
-        num_pushes[batch_id] = 0
+    if batch_mask:
+        if not batch_mask[batch_id]:
+            return
+    num_pushes[batch_id] = 0
 
 
 """
@@ -197,11 +199,12 @@ def reset_delay_mask(
     num_pushes: wp.array(dtype=wp.int32),
     time_lags: wp.array(dtype=wp.int32),
 ):
-    """Clear the samples of the masked batches, and draw their lags again when the buffer draws them, which it shows by
-    passing its random states."""
+    """Clear the samples of the masked batches, or of every batch without a mask, and draw their lags again when the
+    buffer draws them, which it shows by passing its random states."""
     batch_id = wp.tid()
-    if not batch_mask[batch_id]:
-        return
+    if batch_mask:
+        if not batch_mask[batch_id]:
+            return
     num_pushes[batch_id] = 0
     if rng_state:
         time_lags[batch_id] = _draw_lag(rng_state, batch_id, min_lag, max_lag)

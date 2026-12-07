@@ -11,7 +11,7 @@ from collections.abc import Sequence
 import torch
 import warp as wp
 
-from ..warp.memory import resolve_1d_mask
+from ..array import index_fill_
 from . import kernels
 
 
@@ -25,9 +25,9 @@ class CircularBufferWarp:
     caller owns: :meth:`read` in time order, as :attr:`~isaaclab.utils.buffers.CircularBuffer.buffer` holds them, and
     :meth:`read_stacked` merged along ``stack_dim``, as :attr:`~isaaclab.utils.buffers.CircularBuffer.stacked` does.
 
-    Every operation launches Warp kernels and, after the first append, neither allocates nor synchronizes with the
-    host, so a caller may capture its calls into a CUDA graph. Resets resolve their selection into a mask on the
-    device.
+    Every operation but a reset by ids launches Warp kernels and, after the first append, neither allocates nor
+    synchronizes with the host, so a caller may capture its calls into a CUDA graph. A reset by ids runs the Torch
+    buffer's index fill on the device.
     """
 
     def __init__(self, max_len: int, batch_size: int, device: str, stack_dim: int | None = None):
@@ -61,11 +61,10 @@ class CircularBufferWarp:
         # slot of the newest sample, shared by every batch: the first append writes slot 0
         self._head = wp.array([-1], dtype=wp.int32, device=device)
         self._num_pushes = wp.zeros(batch_size, dtype=wp.int32, device=device)
+        # Torch view of the counts for resets by ids, taken once: each view costs host time
+        self._num_pushes_torch = wp.to_torch(self._num_pushes)
         # views of the storage by word type and block shape, built once
         self._views: dict[tuple, wp.array] = {}
-        # the batches a reset selects: every batch, or the ids it is given
-        self._all_mask = wp.ones(batch_size, dtype=wp.bool, device=device)
-        self._reset_mask = wp.zeros(batch_size, dtype=wp.bool, device=device)
 
     """
     Properties.
@@ -103,16 +102,21 @@ class CircularBufferWarp:
         """Clear the samples of the selected batches: reads write zeros for them until their next append.
 
         Args:
-            batch_ids: Batches to reset, as indices, a slice or a boolean Torch tensor. Defaults to None, which resets
-                every batch unless ``batch_mask`` is given.
-            batch_mask: Boolean mask of the batches to reset. Shape is (batch_size,). Takes precedence over
-                ``batch_ids``. Defaults to None.
+            batch_ids: Batches to reset, as indices, a slice or a boolean Torch tensor, reset with the Torch buffer's
+                index fill. Defaults to None, which resets every batch unless ``batch_mask`` is given.
+            batch_mask: Boolean mask of the batches to reset, used as given. Shape is (batch_size,). Takes precedence
+                over ``batch_ids``. Defaults to None.
         """
         if self._storage is None:
             # nothing appended yet: every batch is clear
             return
-        mask = resolve_1d_mask(ids=batch_ids, mask=batch_mask, all_mask=self._all_mask, scratch_mask=self._reset_mask)
-        wp.launch(kernels.reset_counts, dim=self._batch_size, inputs=[mask, self._num_pushes], device=self._device)
+        if batch_mask is None and batch_ids is not None:
+            index_fill_(self._num_pushes_torch, batch_ids, 0)
+            return
+        # without a mask, the kernel resets every batch
+        wp.launch(
+            kernels.reset_counts, dim=self._batch_size, inputs=[batch_mask, self._num_pushes], device=self._device
+        )
 
     def append(self, data: wp.array):
         """Append a sample.

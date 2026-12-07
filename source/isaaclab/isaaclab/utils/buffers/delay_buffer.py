@@ -165,22 +165,8 @@ class DelayBuffer:
             batch_ids: Elements to reset in the batch dimension, as indices or a boolean mask. Default is None,
                 which resets all the batch indices.
         """
-        indices = slice(None) if batch_ids is None else batch_ids
-        index_fill_(self._num_pushes, indices, 0)
-        if self._hold_prob is None:
-            return
-        if isinstance(indices, torch.Tensor) and indices.dtype == torch.bool:
-            # redraw every lag and keep the selected ones, so the mask is never compacted on the host
-            lags = torch.randint_like(self._time_lags, self._min_lag, self.history_length + 1)
-            torch.where(indices, lags, self._time_lags, out=self._time_lags)
-        else:
-            self._time_lags[indices] = torch.randint(
-                self._min_lag,
-                self.history_length + 1,
-                self._time_lags[indices].shape,
-                dtype=self._time_lags.dtype,
-                device=self.device,
-            )
+        lag_range = None if self._hold_prob is None else (self._min_lag, self.history_length)
+        _reset_batches(self._num_pushes, self._time_lags, batch_ids, lag_range)
 
     def compute(self, data: torch.Tensor, *, update_history: bool = True) -> torch.Tensor:
         """Return delayed data, optionally recording the input as a new sample.
@@ -233,6 +219,36 @@ class DelayBuffer:
         self._num_pushes.add_(1)
         self._write_index.add_(1).remainder_(self.history_length + 1)
         return result
+
+
+def _reset_batches(
+    num_pushes: torch.Tensor,
+    time_lags: torch.Tensor,
+    batch_ids: Sequence[int] | torch.Tensor | None,
+    lag_range: tuple[int, int] | None,
+):
+    """Clear the sample counts of the selected batches, as :meth:`DelayBuffer.reset` does, and draw their lags again
+    from ``lag_range``, both bounds included, when it is given.
+
+    Args:
+        num_pushes: Sample count of each batch.
+        time_lags: Lag of each batch.
+        batch_ids: Batches to reset, as indices or a boolean mask. None resets every batch.
+        lag_range: Smallest and largest lag drawn. None keeps the lags.
+    """
+    indices = slice(None) if batch_ids is None else batch_ids
+    index_fill_(num_pushes, indices, 0)
+    if lag_range is None:
+        return
+    low, high = lag_range
+    if isinstance(indices, torch.Tensor) and indices.dtype == torch.bool:
+        # redraw every lag and keep the selected ones, so the mask is never compacted on the host
+        lags = torch.randint_like(time_lags, low, high + 1)
+        torch.where(indices, lags, time_lags, out=time_lags)
+    else:
+        time_lags[indices] = torch.randint(
+            low, high + 1, time_lags[indices].shape, dtype=time_lags.dtype, device=time_lags.device
+        )
 
 
 def _check_time_lag(time_lag: int | torch.Tensor, selected_shape: torch.Size, history_length: int):
