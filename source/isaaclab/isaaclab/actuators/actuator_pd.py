@@ -47,10 +47,10 @@ class _DelayedActuator:
         self._delay_buffer = DelayBufferWarp(
             self._max_delay, self._num_envs, self._device, min_lag=cfg.min_delay, hold_prob=1.0
         )
-        # the position, velocity and effort commands of each environment, delayed in place: the collection gathers
-        # them anew each step, and a CUDA graph that captures the actuator replays over one fixed array
-        self._delayed_targets = wp.zeros((self._num_envs, 3, self.num_joints), dtype=wp.float32, device=self._device)
-        self._delayed_targets_torch = wp.to_torch(self._delayed_targets)
+        # the position, velocity and effort commands stacked as one sample and delayed in place; the collection hands
+        # over new command tensors each step, so a CUDA graph that captures the actuator needs this fixed array
+        self._stacked_commands = wp.zeros((self._num_envs, 3, self.num_joints), dtype=wp.float32, device=self._device)
+        self._stacked_commands_torch = wp.to_torch(self._stacked_commands)
 
     @property
     def positions_delay_buffer(self) -> DelayBufferWarp:
@@ -98,10 +98,10 @@ class _DelayedActuator:
         self, control_action: ArticulationActions, joint_pos: torch.Tensor, joint_vel: torch.Tensor
     ) -> ArticulationActions:
         commands = (control_action.joint_positions, control_action.joint_velocities, control_action.joint_efforts)
-        torch.stack(commands, dim=1, out=self._delayed_targets_torch)
-        self._delay_buffer.compute(self._delayed_targets, self._delayed_targets)
+        torch.stack(commands, dim=1, out=self._stacked_commands_torch)
+        self._delay_buffer.compute(self._stacked_commands, self._stacked_commands)
         control_action.joint_positions, control_action.joint_velocities, control_action.joint_efforts = (
-            self._delayed_targets_torch.unbind(1)
+            self._stacked_commands_torch.unbind(1)
         )
         return super().compute(control_action, joint_pos, joint_vel)
 

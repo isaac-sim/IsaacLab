@@ -187,9 +187,7 @@ class CircularBufferWarp:
         if not _is_contiguous_after(data, 1):
             raise ValueError("Each batch's sample must be contiguous: copy a strided sample before appending it.")
         # copy the sample in 8- or 4-byte words where its size allows
-        size = math.prod(self._sample_shape)
-        word = _word_type(data, 1, size)
-        words = size * self._itemsize // _size(word)
+        word, words = _words(data, 1, math.prod(self._sample_shape))
         data_view = _view(data, word, (self._batch_size, words), data.strides[:1])
         slots = self._storage_view(word, (self._max_len, words))
         inputs = [data_view, self._head, self._num_pushes, slots]
@@ -247,9 +245,8 @@ class CircularBufferWarp:
         ``outer`` blocks of ``inner`` elements, split at dimension ``split`` of the sample."""
         outer = math.prod(self._sample_shape[:split])
         inner = math.prod(self._sample_shape[split:])
-        word = _word_type(out, 1, inner)
+        word, words = _words(out, 1, inner)
         block = inner * self._itemsize
-        words = block // _size(word)
         out_view = _view(
             out, word, (self._batch_size, outer, self._max_len, words), (out.strides[0], self._max_len * block, block)
         )
@@ -279,16 +276,16 @@ def _is_contiguous_after(array: wp.array, lead: int) -> bool:
     return True
 
 
-def _word_type(array: wp.array, lead: int, block: int) -> type:
-    """The type that copies blocks of ``block`` elements after the first ``lead`` dimensions of ``array``: the widest of
-    8- and 4-byte words that the blocks and every stride before them are whole words of, and the array aligned to,
-    else the array's own type."""
+def _words(array: wp.array, lead: int, block: int) -> tuple[type, int]:
+    """The type that copies blocks of ``block`` elements after the first ``lead`` dimensions of ``array``, and its
+    count per block: the widest of 8- and 4-byte words that the blocks and every stride before them are whole words of,
+    and the array aligned to, else the array's own type."""
     size = block * _size(array.dtype)
     for word in (wp.uint64, wp.uint32):
         width = _size(word)
         if size % width == 0 and array.ptr % width == 0 and all(stride % width == 0 for stride in array.strides[:lead]):
-            return word
-    return array.dtype
+            return word, size // width
+    return array.dtype, block
 
 
 def _size(dtype: type) -> int:
