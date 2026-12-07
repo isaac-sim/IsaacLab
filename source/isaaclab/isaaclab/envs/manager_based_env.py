@@ -234,7 +234,6 @@ class ManagerBasedEnv:
         report_activity("Setting up managers")
         self.load_managers()
         report_activity(None)
-        self.sim.backend_manager.set_decimation(self.cfg.decimation)
 
         # Wire live plots into all active visualizers (Newton, Rerun, Viser) and create
         # Kit omni.ui ManagerLiveVisualizer widgets when a GUI window is present.
@@ -536,8 +535,9 @@ class ManagerBasedEnv:
     def _handle_physics_actions(self):
         """Let the physics backend run the actions, asset writes and decimation loop inside its step when it can.
 
-        Decided on the first step, so code that wraps the action manager after construction can mark it not graphable.
+        Called by the default step; custom steps retain ownership of each physics substep.
         """
+        self.sim.backend_manager.set_decimation(self.cfg.decimation)
         self._physics_handles_actions = _physics_can_handle_actions(self) and self.sim.backend_manager.handle_actions(
             self.action_manager, self.scene
         )
