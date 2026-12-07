@@ -371,16 +371,15 @@ class CouplerSolver(NewtonSolver):
         """Reset every entry for masked worlds, promoting a selected single MPM world to the full-reset path."""
         solver = self.native
         has_mpm_entry = any(isinstance(entry.solver_cfg, MPMSolverCfg) for entry in self.cfg.entries)
+        reset_mask: wp.array | None = world_mask
         if solver.model.world_count == 1 and has_mpm_entry:
             selected = world_mask.numpy()
             if not selected.any():
                 return
             if selected[0] and not selected[-1]:
-                check_mpm_reset_status(solver)
-                solver.reset(state, world_mask=None, flags=0)
-                return
+                reset_mask = None
         check_mpm_reset_status(solver)
-        solver.reset(state, world_mask=world_mask, flags=0)
+        solver.reset(state, world_mask=reset_mask, flags=0)
 
     def check_step(self, captured: bool, debug: bool) -> None:
         """Raise asynchronous failures, and log diagnostics, of every entry's solver."""

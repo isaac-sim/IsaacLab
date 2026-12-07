@@ -12,19 +12,9 @@
     uv run --no-sync isaaclab example mpm-sleeping --no-sleeping
     uv run --no-sync isaaclab example mpm-sleeping --streaming
 
-Requires the companion Newton sleeping/working-set implementation and Warp's
-built conditional-allocation support. The default pinned dependencies do not
-provide these experimental APIs yet. In the full-bed modes, all particle
-history stays in GPU memory. Paging groups evaluation slots in that mode.
-Settling, allocation, and final validation occur outside the captured animation.
-All modes use the same guarded sparse runtime. Use --no-sleeping to evaluate
-every particle in the bed or streaming pool.
-Sleeping is approximate and can suppress slow creep; validate interaction forces
-against full MPM for your task.
-
-The streaming mode uses Junisuke Kamohara's experimental Newton particle pool.
-It follows the sphere and recycles the trailing edge onto new terrain. The
-recycled material starts fresh, so footprints outside the pool are lost.
+Requires the companion Newton runtime and Warp conditional-allocation support.
+Sleeping preserves particle history on the GPU. The optional streaming mode uses
+Junisuke Kamohara's moving pool and initializes recycled material on new terrain.
 """
 
 from __future__ import annotations
@@ -32,6 +22,7 @@ from __future__ import annotations
 import argparse
 import logging
 import math
+from contextlib import nullcontext
 
 import numpy as np
 import warp as wp
@@ -261,11 +252,12 @@ def prepare_simulation(sim, scene) -> None:
         particle_heights = particle_heights[pool.particle_is_dynamic.numpy() != 0]
     surface_height = float(np.quantile(particle_heights, 0.99))
     backend.solver_ops.motion_height = surface_height + BALL_RADIUS - 0.02
-    backend.invalidate_graph()  # The controller height is captured by value, including in the full reference.
-    working_set_cfg = (
-        MPMWorkingSetCfg(particle_capacity=16384, page_size=32 if args_cli.paging else 0) if args_cli.sleeping else None
-    )
-    configure_mpm_working_set(manager, working_set_cfg)
+    if args_cli.sleeping:
+        configure_mpm_working_set(
+            manager, MPMWorkingSetCfg(particle_capacity=16384, page_size=32 if args_cli.paging else 0)
+        )
+    else:
+        backend.invalidate_graph()  # The controller height is captured by value.
     sim.step(render=False)  # Warm and capture the final layout with the controller disabled.
     scene.update(dt)
     backend.solver_ops.motion_enabled.fill_(1)
@@ -279,7 +271,9 @@ def run_simulator(sim, scene):
     manager = sim.backend_manager
     backend = manager.backend
     dt = sim.get_physics_dt()
-    with defer_mpm_status_checks(manager):
+    # An unlimited viewer session should surface capacity faults as they occur.
+    validation = nullcontext() if args_cli.max_steps < 0 else defer_mpm_status_checks(manager)
+    with validation:
         frames = 0
         while sim.is_running() and (args_cli.max_steps < 0 or frames < args_cli.max_steps):
             sim.step(render=False)

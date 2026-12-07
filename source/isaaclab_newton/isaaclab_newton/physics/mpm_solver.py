@@ -405,7 +405,7 @@ class MPMSolver(NewtonSolver):
         return False
 
     def supports_capture(self) -> bool:
-        """Whether the solver can be captured: on CUDA only, and only for grids with static topology.
+        """Whether the solver uses CUDA and a capture-compatible grid.
 
         On the CPU, the solver reads its rheology residual on the host and rebuilds sparse grids through
         :meth:`warp.Volume.rebuild`, neither of which Warp's CPU graph capture replays.

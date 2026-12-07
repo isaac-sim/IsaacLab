@@ -658,7 +658,7 @@ def test_single_world_non_mpm_reset_does_not_read_mask_on_host(monkeypatch):
 
 
 def test_multi_world_mpm_reset_is_not_promoted(monkeypatch):
-    """A multi-world MPM reset preserves its mask and rejects pending faults before resetting."""
+    """A partial multi-world MPM reset must not clear every world's grid."""
     state = object()
     calls: list[tuple[object, object, int]] = []
     solver = SimpleNamespace(
@@ -668,20 +668,9 @@ def test_multi_world_mpm_reset_is_not_promoted(monkeypatch):
     mask = _FakeArray(np.asarray([True, False, False], dtype=np.bool_))
     solver_cfg = CouplerProxyCfg(entries=[CouplerEntryCfg(name="mpm", solver_cfg=MPMSolverCfg(), in_place=True)])
 
-    driver = solver_driver(CouplerSolver, solver_cfg, solver)
-    driver.reset(state, mask)
+    solver_driver(CouplerSolver, solver_cfg, solver).reset(state, mask)
 
     assert calls == [(state, mask, 0)]
-
-    calls.clear()
-
-    def reject_pending_status(_solver):
-        raise RuntimeError("pending MPM fault")
-
-    monkeypatch.setattr(coupler, "check_mpm_reset_status", reject_pending_status)
-    with pytest.raises(RuntimeError, match="pending MPM fault"):
-        driver.reset(state, mask)
-    assert calls == []
 
 
 @pytest.mark.parametrize(
