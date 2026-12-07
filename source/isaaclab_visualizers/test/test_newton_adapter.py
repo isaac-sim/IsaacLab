@@ -1612,3 +1612,35 @@ def test_newton_visualizer_shows_only_the_tracking_camera_env():
 
     visualizer._followers = {}  # Tracking Camera deselected: the HUD count applies again
     assert not visualizer.tracking_env_only and visualizer.visible_env_count == 8
+
+
+def test_newton_window_is_created_with_the_legacy_gui(monkeypatch):
+    """Newton's docked workspace skips the Isaac Lab sidebar, so the window must ask for the legacy GUI."""
+
+    class _Stop(Exception):
+        pass
+
+    created = {}
+
+    def _window(*args, **kwargs):
+        created.update(kwargs)
+        raise _Stop
+
+    monkeypatch.setattr(newton_visualizer_module, "NewtonViewerGL", _window)
+    monkeypatch.setattr(newton_visualizer_module, "write_desktop_entry", lambda *args, **kwargs: None)
+    monkeypatch.setenv("DISPLAY", ":0")
+    cfg = VisualizerCfg(headless=False, backend=NewtonGLBackendCfg())
+    visualizer = cfg.backend.class_type(cfg)
+    sim = object.__new__(SimulationContext)
+    sim.cfg = SimpleNamespace(visualizer_cfgs=[cfg], dt=0.01, gravity=(0.0, 0.0, -9.81))
+    sim._has_gui = sim._xr_enabled = False
+    sim.get_setting = lambda name: False
+    sim._physics_step_count, sim._backend_registry = 0, []
+    sim.backend_manager = Mock(get_device=Mock(return_value="cpu"))
+    sim._scene_data_provider = SimpleNamespace(num_envs=1, get_interactive_scene=lambda: None)
+    sim._visualizers = [visualizer]
+
+    with pytest.raises(_Stop):
+        visualizer.initialize(sim, cameras=[])
+
+    assert created["legacy_gui"] is True
