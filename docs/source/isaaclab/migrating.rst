@@ -690,6 +690,8 @@ when no CLI override is given. Other fields are named presets selectable with
 .. code-block:: python
 
    from isaaclab.utils import configclass
+   from isaaclab_isaacsim.physics import PhysxCfg
+   from isaaclab_newton.physics import NewtonCfg
    from isaaclab_ov.physics import OvPhysxCfg
    from isaaclab_tasks.utils import PresetCfg
 
@@ -703,7 +705,7 @@ when no CLI override is given. Other fields are named presets selectable with
 **Selecting a preset at launch**
 
 Pass ``physics=newton_mjwarp`` on the CLI to swap the entire config section.
-Use ``physics=physx`` to select OvPhysX. The legacy
+Use ``physics=ovphysx`` to select OvPhysX. The legacy
 ``presets=NAME`` form still works for the same values.
 
 .. code-block:: bash

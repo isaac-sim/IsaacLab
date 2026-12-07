@@ -45,6 +45,7 @@ class _SocketCollisionPropsCfg(PresetCfg):
 
     default = [PhysxCollisionCfg(contact_offset=0.0025, rest_offset=0.0)]
     newton_mjwarp = [PhysxCollisionCfg(rest_offset=0.0), NewtonCollisionCfg(contact_gap=0.005)]
+    physx = default
 
 
 @configclass
@@ -53,6 +54,7 @@ class _PlugCollisionPropsCfg(PresetCfg):
 
     default = [PhysxCollisionCfg(contact_offset=0.0025, rest_offset=0.0)]
     newton_mjwarp = [PhysxCollisionCfg(contact_offset=0.0025, rest_offset=0.0), NewtonCollisionCfg(contact_gap=0.005)]
+    physx = default
 
 
 ASSEMBLY_SOCKET_COLLISION_PROPS_CFG = _SocketCollisionPropsCfg()

@@ -141,36 +141,13 @@ elif args_cli.asset_type == "anymal_d":
     )
 
 elif args_cli.asset_type == "objects":
+    # MJWarp requires homogeneous cloned worlds, so use one shape type across all environments.
     object_assets_cfg = [
         sim_utils.CuboidCfg(
             size=(0.3, 0.3, 0.3),
             visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(1.0, 0.0, 0.0), metallic=0.2),
         ),
-        sim_utils.SphereCfg(
-            radius=0.3,
-            visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.0, 0.0, 1.0), metallic=0.2),
-        ),
-        sim_utils.CylinderCfg(
-            radius=0.2,
-            height=0.5,
-            axis="Y",
-            visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.0, 1.0, 0.0), metallic=0.2),
-        ),
-        sim_utils.CapsuleCfg(
-            radius=0.15,
-            height=0.5,
-            axis="Z",
-            visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(1.0, 1.0, 0.0), metallic=0.2),
-        ),
-        sim_utils.ConeCfg(
-            radius=0.2,
-            height=0.5,
-            axis="Z",
-            visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(1.0, 0.0, 1.0), metallic=0.2),
-        ),
     ]
-    # MJWarp requires homogeneous cloned worlds, so use one shape type across all environments.
-    object_assets_cfg = object_assets_cfg[:1]
 
     asset_cfg = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Object",
