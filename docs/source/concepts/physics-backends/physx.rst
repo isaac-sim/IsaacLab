@@ -200,8 +200,10 @@ available for backward compatibility:
      - When the timeline stops
 
 ``IsaacEvents`` also exposes ``PRE_PHYSICS_STEP`` and ``POST_PHYSICS_STEP``
-through the ``omni.physx`` step subscription, and ``PRIM_DELETION`` during
-teardown. New code should prefer ``PhysicsEvent``.
+through the ``omni.physx`` step subscription. ``PRIM_DELETION`` is dispatched
+when the active USD stage reports a removed prim or the manager closes. Assets
+and sensors use it to unregister their callbacks. New code should prefer
+``PhysicsEvent`` for shared lifecycle events.
 
 
 Tensor views
