@@ -76,8 +76,14 @@ environment for your workflow.
 
 .. note::
 
-   Optional dependencies such as ``ovrtx``, ``rlinf``, and ``tetrahedralization`` require
+   Optional dependencies such as ``ovrtx`` and ``tetrahedralization`` require
    an explicit extra, for example ``uv run --extra ovrtx isaaclab train ...``.
+
+   RLinf also requires model-specific dependency pins. Follow :ref:`rlinf-post-training`
+   to install them, then launch with ``uv run --no-sync isaaclab train --rl_library rlinf ...``.
+   Using plain ``uv run`` or ``uv run --extra rlinf`` synchronizes against ``uv.lock``
+   and can replace the GR00T-compatible versions. Use ``uv run --no-sync hf download ...``
+   for model downloads in that environment as well.
 
 .. _troubleshooting-isaacsim-missing:
 

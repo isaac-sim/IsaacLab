@@ -49,7 +49,13 @@ adds a single recorder; to record several sources at once, list one ``VideoRecor
 
       .. code-block:: bash
 
-          uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --video
+          uv run --extra video isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --video
+
+.. note::
+
+   Recording needs ``moviepy``, which is in the optional ``video`` extra. Without it, ``--video`` stops at startup
+   with an error that names the extra. With uv, add ``--extra video`` to the command as shown; otherwise install it
+   with ``pip install "isaaclab[video]"``.
 
 ``--video`` records from the source it names, and ``--viz`` still decides which visualizers open a
 window. See :ref:`the --video sources <record_video_cli>` for every command-line form, and `Sources`_ and `Clip control`_
@@ -110,7 +116,7 @@ Example 1: Newton viewport
 
 .. code-block:: bash
 
-   uv run python scripts/tutorials/07_visualizers/run_video_recording.py \
+   uv run --extra video python scripts/tutorials/07_visualizers/run_video_recording.py \
        --example 1 --num_envs 4 --viz newton_rtx
 
 * Records the Newton interactive viewport using RTX
@@ -132,7 +138,7 @@ Example 2: Scene sensor, headless
 
 .. code-block:: bash
 
-   uv run python scripts/tutorials/07_visualizers/run_video_recording.py \
+   uv run --extra video python scripts/tutorials/07_visualizers/run_video_recording.py \
        --example 2 --num_envs 16
 
 .. raw:: html
@@ -166,7 +172,7 @@ Example 3: All sources simultaneously
 
 .. code-block:: bash
 
-   uv run python scripts/tutorials/07_visualizers/run_video_recording.py \
+   uv run --extra video python scripts/tutorials/07_visualizers/run_video_recording.py \
        --example 3 --num_envs 4 --viz newton_rtx
 
 Three independent clips are written to ``videos/recording_tutorial/example_3/``:
@@ -195,7 +201,7 @@ Record a short clip at regular intervals while training, without opening a windo
 
 .. code-block:: bash
 
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --video \
+   uv run --extra video isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --video \
        --video_length 200 --video_interval 2000
 
 With no ``--viz``, ``--video`` records from a headless Newton visualizer. This writes a
@@ -228,7 +234,7 @@ recorded. Pair them with a capture-capable visualizer that runs headless next to
 
 .. code-block:: bash
 
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --viz viser --video viz:newton
+   uv run --extra video isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --viz viser --video viz:newton
 
 Alternatively, record directly from a scene camera with ``source="sensor:<name>"``, which needs no
 visualizer.
@@ -282,6 +288,8 @@ The ``source`` string selects what to capture:
      - Newton visualizer viewport, in whichever renderer the window shows (OpenGL or RTX)
    * - ``"viz:newton:streaming_view"``
      - Newton streaming camera panel, requires ``streaming_view=True``
+   * - ``"viz:newton:tracking"``
+     - First ``TrackingCameraCfg`` of the visualizer, whichever view the window shows; see :ref:`how-to-visualizer-tracking-cameras`
    * - ``"sensor:<name>"``
      - ``env.scene.sensors[name]``, RGB (default)
    * - ``"sensor:<name>:rgb"``
@@ -307,6 +315,11 @@ types are accepted here too, e.g. ``VideoRecorderCfg(source="newton")`` is equiv
    Use ``NewtonGLBackendCfg(initial_renderer="rtx")`` to record the RTX viewport, including
    headless runs. The recorder source remains ``"viz:newton"``; ``newton_rtx`` selects the
    renderer when launching the visualizer.
+
+.. note::
+
+   Recording a Tracking Camera with ``"viz:newton:tracking"`` while the window shows another source briefly draws the
+   tracking view in the window on each recorded frame.
 
 
 Clip control

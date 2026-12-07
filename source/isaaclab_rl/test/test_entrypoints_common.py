@@ -258,7 +258,6 @@ class _RecordingScreen:
     "selectors, expected_physics, expected_renderer",
     [
         (["physics=ovphysx", "renderer=rtx"], "ovphysx", "ovrtx"),
-        (["physics=isaacsim_physx", "renderer=rtx"], "isaacsim_physx", "isaacsim_rtx"),
         (["physics=physx", "renderer=rtx"], "ovphysx", "ovrtx"),
         ([], "newton_mjwarp", "newton_renderer"),
         (["physics=physx", "presets=depth"], "ovphysx", "newton_renderer"),

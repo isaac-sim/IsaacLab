@@ -304,9 +304,7 @@ def _select_render_variants(
     for backend in requested_backends:
         selector = None
         if backend == "rtx":
-            selector = next(
-                (candidate for candidate in ("isaacsim_rtx", "rtx", "ovrtx") if candidate in variants), None
-            )
+            selector = next((candidate for candidate in ("rtx", "ovrtx") if candidate in variants), None)
         elif backend == "newton" and "newton_warp" in variants:
             selector = "newton_warp"
         if selector is not None:

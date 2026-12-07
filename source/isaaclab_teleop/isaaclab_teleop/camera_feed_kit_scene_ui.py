@@ -53,11 +53,15 @@ def _kit_render_product(camera: Any) -> Usd.Prim | None:
     """Find the camera's RenderProduct on the Kit stage for annotator attachment and partition checks."""
     # TODO: Discover the native product and its source cameras through the data API.
     path = getattr(camera, "_render_data", None)
-    if path is not None and not isinstance(path, str):
+    if isinstance(path, str):
+        resolve = getattr(getattr(camera, "_renderer", None), "get_render_product_path", None)
+        if resolve is not None:
+            path = resolve(path)
+    elif path is not None:
         path = getattr(getattr(path, "render_product", None), "path", None)
         if path:
             warnings.warn(
-                "XR feed render-data objects are deprecated. Return the RenderProduct path from create_render_data().",
+                "XR feed render-data objects are deprecated. Pass the registered capture path instead.",
                 FutureWarning,
                 stacklevel=3,
             )

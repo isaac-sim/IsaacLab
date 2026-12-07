@@ -30,7 +30,6 @@ import math
 import os
 import sys
 import tempfile
-import uuid
 import warnings
 import weakref
 from builtins import ExceptionGroup
@@ -1156,8 +1155,10 @@ class OVRTXRenderer(BaseRenderer):
             self._lidars.remove(render_data)
             render_data.cleanup()
 
-    def create_render_data(self, spec: CameraRenderSpec) -> str:
+    def create_render_data(self, spec: CameraRenderSpec, *, data_path: str) -> None:
         """Register the render products and bindings of a camera sensor in the prepared scene."""
+        if data_path in self._camera_render_data:
+            raise FileExistsError(f"Capture data path {data_path!r} already exists.")
         if str(wp.get_device(spec.device)) != self._device:
             raise ValueError("Cameras sharing an OVRTX renderer must use the simulation device.")
         camera_paths = list(spec.camera_prim_paths)
@@ -1236,11 +1237,9 @@ class OVRTXRenderer(BaseRenderer):
             raise
         self.scene.next_camera_id += 1
         # Native product paths can change during the first-frame split search.
-        path = f"/Render/rp_{uuid.uuid4().hex}"
-        self._camera_render_data[path] = render_data
+        self._camera_render_data[data_path] = render_data
         self.backend.unrendered[render_data] = self
         render_data.resources.callback(self.backend.unrendered.pop, render_data, None)
-        return path
 
     def ready_render_product_paths(self, render_data: str) -> tuple[str, ...]:
         """Return the native tile paths once the first frame has fixed the tile layout."""
@@ -1625,7 +1624,7 @@ class OVRTXRenderer(BaseRenderer):
             if any(isinstance(camera, OVRTXCameraRenderData) for camera in cameras):
                 warnings.warn(
                     "Passing a render-data object to drain_pending_renders() is deprecated. "
-                    "Pass the path returned by create_render_data().",
+                    "Pass the path passed to create_render_data().",
                     FutureWarning,
                     stacklevel=2,
                 )
