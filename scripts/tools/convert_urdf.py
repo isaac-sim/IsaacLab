@@ -89,8 +89,9 @@ args_cli = parser.parse_args()
 # Prefer kit-less: it skips Kit startup and the kitless visualizers can host the preview.
 args_cli.require_kit = not standalone_importers_available()
 
-# Select the concrete physics backend before composing the preview scene.
-args_cli.physics = "isaacsim_physx" if args_cli.require_kit else "newton_mjwarp"
+# Kit-less runs preview with Newton; Kit runs keep the default physics.
+if not args_cli.require_kit:
+    args_cli.physics = "newton_mjwarp"
 
 import os  # noqa: E402
 

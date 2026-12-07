@@ -90,7 +90,7 @@ def test_replay_loop_does_not_step_after_the_recorded_actions():
         torch.testing.assert_close(stepped, recorded.unsqueeze(0), atol=1e-6, rtol=0.0)
 
 
-@pytest.mark.parametrize("physics_args", [[], ["--physics", "isaacsim_physx"], ["--physics", "ovphysx"]])
+@pytest.mark.parametrize("physics_args", [[], ["--physics", "ovphysx"]])
 def test_replay_leaves_the_runtime_to_the_task(monkeypatch, physics_args):
     """Replay does not force Kit; the task's physics, cameras and visualizers decide whether it runs."""
     import sys
