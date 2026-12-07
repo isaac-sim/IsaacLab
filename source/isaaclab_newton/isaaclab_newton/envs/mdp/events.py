@@ -245,8 +245,8 @@ class randomize_rigid_body_collider_offsets(ManagerTermBase):
 class randomize_physics_scene_gravity(_GravityRandomization):
     """Randomize selected Newton worlds, leaving the global world unchanged.
 
-    Add and scale operate on current gravity; repeated calls accumulate. Distribution
-    is fixed at construction; distribution parameters [m/s^2] may change at runtime.
+    Add and scale start from configured gravity each call. Distribution is fixed at
+    construction; distribution parameters [m/s^2] may change at runtime.
     """
 
     def __init__(self, cfg: EventTermCfg, env: ManagerBasedEnv) -> None:
@@ -273,7 +273,7 @@ class randomize_physics_scene_gravity(_GravityRandomization):
             env: Environment owning this term.
             env_ids: Environment selection; None selects all environments.
             gravity_distribution_params: Distribution parameters [m/s^2] for add/abs, dimensionless for scale.
-            operation: Apply absolute values, add to current gravity, or scale current gravity.
+            operation: Apply absolute values, add to the baseline, or scale the baseline.
             distribution: Sampling distribution; gravity terms cache this at construction.
         """
         model = self._manager.backend.model
@@ -281,12 +281,8 @@ class randomize_physics_scene_gravity(_GravityRandomization):
             raise RuntimeError("Newton model is not initialized. Cannot randomize gravity.")
         # The trailing global-world row is not an environment.
         gravity = wp.to_torch(model.gravity)[: env.num_envs]
-        if env_ids is None:
-            env_ids = slice(None)
-        selected = gravity[env_ids]
-        if selected.shape[0] == 0:
-            return
-        gravity[env_ids] = self._sample_gravity(selected, gravity_distribution_params, operation)
+        rows = slice(None) if env_ids is None else env_ids
+        self._sample_gravity(gravity, rows, gravity_distribution_params, operation)
         self._manager.add_model_change(ModelFlags.MODEL_PROPERTIES)
 
 

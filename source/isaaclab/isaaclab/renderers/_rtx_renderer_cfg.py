@@ -108,12 +108,8 @@ def _resolve_rtx_render_mode(
         ValueError: If a setting is invalid, different shading outputs are requested, or the
             effective mode cannot produce a requested output.
     """
-    mode_type, mode_value = render_settings.get(
-        _RTX_RENDER_MODE_ATTR, ("Token", _RtxRenderMode.REAL_TIME_PATH_TRACING)
-    )
-    shading_type, shading_value = render_settings.get(
-        _RTX_MINIMAL_MODE_ATTR, ("Int", _RtxMinimalShadingMode.FULL_MDL)
-    )
+    mode_type, mode_value = render_settings.get(_RTX_RENDER_MODE_ATTR, ("Token", _RtxRenderMode.REAL_TIME_PATH_TRACING))
+    shading_type, shading_value = render_settings.get(_RTX_MINIMAL_MODE_ATTR, ("Int", _RtxMinimalShadingMode.FULL_MDL))
     if mode_type != "Token":
         raise ValueError(f"{_RTX_RENDER_MODE_ATTR} requires USD type 'Token'.")
     if shading_type != "Int":

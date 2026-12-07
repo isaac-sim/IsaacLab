@@ -168,12 +168,12 @@ def test_format_presets_rst_single_and_multi_line():
     multi = format_presets_rst(
         {
             PresetTarget.PHYSICS: ["physx", "isaacsim_physx"],
-            PresetTarget.RENDERER: ["rtx", "isaacsim_rtx", "ovrtx"],
+            PresetTarget.RENDERER: ["rtx", "ovrtx"],
             PresetTarget.DOMAIN: ["rgb", "depth"],
         }
     )
     assert "| **physics=** ``isaacsim_physx``" in multi
-    assert "**renderer=** ``isaacsim_rtx``, ``ovrtx``" in multi
+    assert "**renderer=** ``ovrtx``" in multi
     assert "**presets=** ``rgb``, ``depth``" in multi
     assert "``physx``" not in multi
     assert "``rtx``" not in multi
@@ -206,7 +206,7 @@ def test_format_presets_rst_hides_concrete_backend_mirrors_without_typed_selecto
         {
             PresetTarget.PHYSICS: [],
             PresetTarget.RENDERER: [],
-            PresetTarget.DOMAIN: ["isaacsim_physx", "isaacsim_rtx", "ovrtx", "rgb"],
+            PresetTarget.DOMAIN: ["isaacsim_physx", "ovrtx", "rgb"],
         }
     )
     assert formatted == "**presets=** ``rgb``"
@@ -467,7 +467,7 @@ def test_patch_curated_environment_tables_synchronizes_concrete_presets():
             rl_libraries={},
             presets={
                 PresetTarget.PHYSICS: ["isaacsim_physx", "newton_mjwarp", "ovphysx"],
-                PresetTarget.RENDERER: ["isaacsim_rtx", "ovrtx"],
+                PresetTarget.RENDERER: ["ovrtx"],
                 PresetTarget.DOMAIN: ["rgb"],
             },
         )
@@ -478,7 +478,6 @@ def test_patch_curated_environment_tables_synchronizes_concrete_presets():
     assert "``isaacsim_physx``" in updated
     assert "``newton_mjwarp``" in updated
     assert "``ovphysx``" in updated
-    assert "``isaacsim_rtx``" in updated
     assert "``ovrtx``" in updated
     assert "``rgb``" in updated
     assert "``physx``" not in updated
@@ -492,7 +491,7 @@ def test_environment_browser_rows_include_concrete_core_and_contributed_selector
             rl_libraries={"rsl_rl": ["PPO"], "skrl": ["PPO"]},
             presets={
                 PresetTarget.PHYSICS: ["isaacsim_physx", "newton_mjwarp"],
-                PresetTarget.RENDERER: ["isaacsim_rtx", "ovrtx"],
+                PresetTarget.RENDERER: ["ovrtx"],
                 PresetTarget.DOMAIN: ["rgb"],
             },
             supports_warp_frontend=True,
@@ -525,7 +524,7 @@ def test_environment_browser_rows_include_concrete_core_and_contributed_selector
     assert '"Isaac-Cartpole"' in updated
     assert '"rsl_rl,skrl"' in updated
     assert '"isaacsim_physx,newton_mjwarp"' in updated
-    assert '"isaacsim_rtx,ovrtx"' in updated
+    assert '"ovrtx"' in updated
     assert '"rgb"' in updated
     assert '"IsaacContrib-Cartpole"' in updated
     assert '"ovphysx"' in updated

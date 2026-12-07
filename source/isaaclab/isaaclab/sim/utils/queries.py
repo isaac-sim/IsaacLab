@@ -424,7 +424,9 @@ def resolve_matching_prims_from_source(
     if matches:
         index, matched = min(matches, key=lambda item: len(item[1].suffix))
         source_path, destination = sources[plan.topology.world_prototypes[index]], templates[index]
-        dest_expr = destination.format("[^/]+")
+        # Keep a literal instance; normalize wildcards to the segment form the glob conversion handles.
+        literal = re.escape(matched.instance) == matched.instance
+        dest_expr = destination.format(matched.instance if literal else "[^/]+")
         source_prim = get_current_stage().GetPrimAtPath(source_path)
         prims = _iter_matching_prims_in_subtree(source_path + matched.suffix, source_prim)
         results = [(prim, dest_expr + prim.GetPath().pathString[len(source_path) :]) for prim in prims]
@@ -449,23 +451,20 @@ def resolve_matching_prims_from_source(
             instance_seg = len(ns_segments) - 1
         else:
             instance_seg = next((i for i, seg in enumerate(segments) if not seg.isidentifier()), None)
-        first = find_first_matching_prim(path_expr)
-        if first is None:
+        if instance_seg is None:
+            # a concrete path names its single prim, mapped to itself; do not scan the stage for it
+            prim = get_current_stage().GetPrimAtPath(path_expr)
+            results = [(prim, prim.GetPath().pathString)] if prim.IsValid() else []
+        elif (first := find_first_matching_prim(path_expr)) is None:
             results = []
-        elif instance_seg is None:
-            # Fully concrete path: a single instance, mapped to itself.
-            results = [(first, first.GetPath().pathString)]
         else:
             instance_expr = "/" + "/".join(segments[: instance_seg + 1])
             match_segments = first.GetPath().pathString.strip("/").split("/")
             instance_root = "/" + "/".join(match_segments[: instance_seg + 1])
             trailing = segments[instance_seg + 1 :]
             walk_root = instance_root + ("/" + "/".join(trailing) if trailing else "")
-            results = []
-            for prim in find_matching_prims(walk_root):
-                path = prim.GetPath().pathString
-                if path == instance_root or path.startswith(instance_root + "/"):
-                    results.append((prim, instance_expr + path[len(instance_root) :]))
+            prims = _iter_matching_prims_in_subtree(walk_root, first.GetStage().GetPrimAtPath(instance_root))
+            results = [(prim, instance_expr + prim.GetPath().pathString[len(instance_root) :]) for prim in prims]
     if predicate is not None:
         # Whole-path regexes can select both a prim and its ancestors; their descendant sets overlap.
         unique_matches = {}
@@ -511,10 +510,10 @@ def find_global_fixed_joint_prim(
     between the two bodies. When a fixed joint has only one target body, it is considered to attach the body
     to the simulation world.
 
-    If the prim itself is a fixed joint that attaches a rigid body to the world, as for an articulation rooted at
-    its fixed world joint, that joint is returned (see :func:`_is_world_fixed_joint`). Otherwise, this function
-    finds the joint prim that has only one target under the specified prim path. If no such joint prim exists, it
-    returns None.
+    Fixed joints on the prim itself or below it are recognized as world attachments using
+    :func:`_is_world_fixed_joint`, including joints whose world endpoint targets a non-rigid Xform.
+    For compatibility with assets using generic joint schemas, joints at or below the prim with an empty body
+    target are also returned. If no such joint prim exists, this function returns None.
 
     Args:
         prim_path: The prim path to search for the fixed joint prim.
@@ -542,12 +541,6 @@ def find_global_fixed_joint_prim(
     if not prim.IsValid():
         raise ValueError(f"Prim at path '{prim_path}' is not valid.")
 
-    # an articulation rooted at its fixed world joint: the prim itself is that joint
-    if _is_world_fixed_joint(prim):
-        joint_prim = UsdPhysics.Joint(prim)
-        if not check_enabled_only or joint_prim.GetJointEnabledAttr().Get():
-            return joint_prim
-
     # note: some assets author fixed joints with the generic "Joint" schema, so every joint is checked
     # and a joint missing one of its two body targets is taken to attach the asset to the world.
     for child_prim in Usd.PrimRange(prim):
@@ -556,7 +549,11 @@ def find_global_fixed_joint_prim(
             continue
         if check_enabled_only and not joint_prim.GetJointEnabledAttr().Get():
             continue
-        if not joint_prim.GetBody0Rel().GetTargets() or not joint_prim.GetBody1Rel().GetTargets():
+        if (
+            not joint_prim.GetBody0Rel().GetTargets()
+            or not joint_prim.GetBody1Rel().GetTargets()
+            or _is_world_fixed_joint(child_prim)
+        ):
             return joint_prim
     return None
 
@@ -567,8 +564,6 @@ def _is_world_fixed_joint(prim: Usd.Prim) -> bool:
     One body target of the joint must be a rigid body or a prim under one. The other side counts as the world when
     its body target is empty or names no prim, or when neither the target nor an ancestor is a rigid body or a
     collider. A collider without a rigid-body ancestor is a static body, not the world.
-    :func:`find_global_fixed_joint_prim` applies this rule to the prim it is called on; for the joints under that
-    prim it treats only an empty body target as the world.
 
     Args:
         prim: The USD prim to check.

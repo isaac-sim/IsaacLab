@@ -433,10 +433,8 @@ task-specific modes.
 
    * - Name
      - Renderer
-   * - ``isaacsim_rtx``
-     - Concrete Isaac Sim RTX renderer
    * - ``rtx``
-     - Automatic RTX-family selection between configured alternatives
+     - OVRTX renderer
    * - ``newton_warp``
      - Newton Warp renderer
    * - ``newton_optix``
@@ -447,7 +445,7 @@ task-specific modes.
 The implicit ``default`` field is task-specific and is intentionally omitted from
 ``--help``. Do not infer a task's default backend from these conventional names;
 inspect its help output or configuration. Automatic choices such as ``physics=physx``
-and ``renderer=rtx`` are opt-in, not universal defaults.
+are opt-in, not universal defaults.
 
 Domain presets (observation modes, camera configurations, etc.) are task-specific.
 Pass ``--task=<task-name> --help`` to a training command to see all presets available
@@ -486,9 +484,8 @@ discovery.
 .. note::
 
     Legacy aliases ``newton`` → ``newton_mjwarp`` and ``kamino`` → ``newton_kamino``
-    are still accepted but emit a :class:`FutureWarning`. The renderer aliases
-    ``isaacsim_rtx_renderer`` → ``isaacsim_rtx`` and ``ovrtx_renderer`` → ``ovrtx``
-    behave the same way. Prefer the canonical names.
+    are still accepted but emit a :class:`FutureWarning`. The renderer alias
+    ``ovrtx_renderer`` → ``ovrtx`` behaves the same way. Prefer the canonical names.
 
 
 Using Presets
