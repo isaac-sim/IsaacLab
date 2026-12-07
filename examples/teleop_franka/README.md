@@ -12,7 +12,8 @@ contains installation prerequisites, runnable commands, controls, and test instr
 - `presets=diffik_abs,xr`: calibrated right Quest controller input to the existing absolute
   IK controller, with 1:1 position displacement and an operator-only XR view.
 - `presets=diffik_abs,agent`: pose targets from an external agent process to the existing
-  absolute IK controller. [`reach_agent.py`](reach_agent.py) is a minimal agent, and
+  absolute IK controller.
+  [`franka_reach_agent.py`](../../scripts/environments/agent_input/franka_reach_agent.py) is a minimal agent, and
   [`agent.py`](isaaclab_teleop_franka/agent.py) holds its action units and observations.
 - No presets: the original joint-position controller, with no teleop input or XR view.
 
