@@ -20,7 +20,7 @@ import warp as wp
 wp.config.enable_backward = False
 
 import torch
-from isaaclab_neural.record.recording import NeRDDynamicsRecorder
+from isaaclab_neural.record.recording import NeRDDynamicsRecorder, recording_step
 
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.envs import ManagerBasedRLEnv
@@ -52,7 +52,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     env_cfg.scene.num_envs = args.num_envs
     env_cfg.seed = args.seed
-    env_cfg.step_fn = ManagerBasedRLEnv.step_without_reset
+    env_cfg.step_fn = recording_step
     with launch_simulation(env_cfg, args):
         env = ManagerBasedRLEnv(env_cfg)
         capture = NeRDDynamicsRecorder(

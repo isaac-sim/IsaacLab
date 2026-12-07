@@ -27,6 +27,24 @@ from ..physics.nerd_solver import physical_contract
 from .recording_cfg import NeRDExplorationActionCfg
 
 
+def recording_step(env: ManagerBasedRLEnv, action: torch.Tensor) -> tuple:
+    """Advance exploration; the recording loop captures the transition before resetting."""
+    env.step_physics(action)
+    env.episode_length_buf += 1
+    env.common_step_counter += 1
+    env.reset_buf = env.termination_manager.compute()
+    env.reset_terminated = env.termination_manager.terminated
+    env.reset_time_outs = env.termination_manager.time_outs
+    env.reward_buf = env.reward_manager.compute(dt=env.step_dt)
+    env.command_manager.compute(dt=env.step_dt)
+    if "interval" in env.event_manager.active_terms:
+        env.event_manager.apply(mode="interval", dt=env.step_dt)
+    for recorder in env.video_recorders:
+        recorder.step()
+    env.obs_buf = env.observation_manager.compute(update_history=True)
+    return env.obs_buf, env.reward_buf, env.reset_terminated, env.reset_time_outs, env.extras
+
+
 class NeRDExplorationAction(JointPositionAction):
     """An exploration controller with a state sampler and a native joint-target generator.
 
