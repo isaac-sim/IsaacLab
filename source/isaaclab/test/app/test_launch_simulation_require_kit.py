@@ -281,22 +281,23 @@ def test_the_xr_environment_variable_launches_kit_without_the_deprecation_warnin
     assert kit_branch_taken == [True]
 
 
-def test_physics_selector_keeps_caller_fields_on_the_selected_backend():
-    """``--physics physx`` must not reset a PhysX config the caller already edited.
-
-    Selecting the backend the config already uses is not a request for default solver and buffer values.
-    """
+def test_physics_selector_keeps_caller_fields_on_the_selected_backend() -> None:
+    """Selecting the configured backend and solver preserves caller settings."""
+    from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
     from isaaclab_ov.physics import OvPhysxCfg
 
-    cfg = SimulationCfg(
-        physics=OvPhysxCfg(enable_enhanced_determinism=True, gpu_max_rigid_contact_count=123456), device="cpu"
-    )
-    sim_launcher.validate_launch(cfg, {"physics": "physx"})
-    assert cfg.physics.enable_enhanced_determinism is True
-    assert cfg.physics.gpu_max_rigid_contact_count == 123456
+    for physics, selector in (
+        (OvPhysxCfg(enable_enhanced_determinism=True, gpu_max_rigid_contact_count=123456), "physx"),
+        (NewtonCfg(num_substeps=4), "newton_mjwarp"),
+        (NewtonCfg(solver_cfg=VBDSolverCfg(), num_substeps=4), "newton_vbd"),
+    ):
+        cfg = SimulationCfg(physics=physics, device="cpu")
+        expected = physics.to_dict()
+        sim_launcher.validate_launch(cfg, {"physics": selector})
+        assert cfg.physics.to_dict() == expected
 
 
-def test_physics_selector_still_switches_backend_and_newton_solver():
+def test_physics_selector_still_switches_backend_and_newton_solver() -> None:
     """A selector still replaces a different backend, and Newton still switches solver family."""
     from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
     from isaaclab_ov.physics import OvPhysxCfg
@@ -309,9 +310,3 @@ def test_physics_selector_still_switches_backend_and_newton_solver():
     sim_launcher.validate_launch(cfg, {"physics": "newton_vbd"})
     assert isinstance(cfg.physics.solver_cfg, VBDSolverCfg)
     assert cfg.physics.num_substeps == 1
-
-    tuned = NewtonCfg(solver_cfg=VBDSolverCfg(), num_substeps=4)
-    cfg = SimulationCfg(physics=tuned, device="cpu")
-    sim_launcher.validate_launch(cfg, {"physics": "newton_vbd"})
-    assert isinstance(cfg.physics.solver_cfg, VBDSolverCfg)
-    assert cfg.physics.num_substeps == 4
