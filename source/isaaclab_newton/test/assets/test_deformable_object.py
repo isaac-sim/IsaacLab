@@ -6,16 +6,17 @@
 # ignore private usage of variables warning
 # pyright: reportPrivateUsage=none
 
+from isaaclab_newton.physics import NewtonBuilderCfg, NewtonCfg, VBDSolverCfg
+
 from isaaclab.test.utils import launch_test_simulation
 
-launch_test_simulation()
+launch_test_simulation(cfg=NewtonCfg())
 
 import numpy as np
 import pytest
 import torch
 import warp as wp
 from flaky import flaky
-from isaaclab_newton.physics import NewtonBuilderCfg, NewtonCfg, VBDSolverCfg
 from isaaclab_newton.sim.spawners.materials import (
     NewtonDeformableBodyMaterialCfg,
     NewtonSurfaceDeformableBodyMaterialCfg,

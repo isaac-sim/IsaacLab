@@ -8,6 +8,7 @@
 # Container expectations (set by the host launcher):
 #   --gpus all
 #   --user $host_uid:$host_gid
+#   --group-add 1000                   (the image's isaaclab group; owns the venv)
 #   -v <workspace>:/workspace/isaaclab:rw
 #   -v <queue_root>:/mgpu:rw           (subdirs queue/, inflight/, done/)
 #   -v <logs_dir>:/shard-logs:rw       (per-shard tee target)
@@ -35,7 +36,7 @@
 
 set +e  # keep going on errors; per-shard exit codes are aggregated at the end
 cd /workspace/isaaclab
-unset DISPLAY  # clear the var that would force Kit into headed (X11) mode
+unset DISPLAY  # prevent headless runs from connecting to an X11 display
 
 # Container-level HOME + PYTHONUSERBASE. The image runs as
 # --user $host_uid:$host_gid with no matching /etc/passwd entry, so HOME

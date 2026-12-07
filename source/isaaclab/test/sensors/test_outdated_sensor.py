@@ -3,10 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation(enable_cameras=True)
-
 import shutil
 import tempfile
 
@@ -15,24 +11,21 @@ import pytest
 import torch
 
 import isaaclab.sim as sim_utils
-from isaaclab.app.settings_manager import get_settings_manager
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils.parse_cfg import parse_env_cfg
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 @pytest.fixture()
 def temp_dir():
     """Fixture to create and clean up a temporary directory for test datasets."""
-    # this flag is necessary to prevent a bug where the simulation gets stuck randomly when running the
-    # test on many environments.
-    get_settings_manager().set("/physics/cooking/ujitsoCollisionCooking", False)
-    # create a temporary directory to store the test datasets
     temp_dir = tempfile.mkdtemp()
     yield temp_dir
-    # delete the temporary directory after the test
     shutil.rmtree(temp_dir)
 
 
@@ -48,7 +41,8 @@ def test_observations_after_reset_are_not_outdated(temp_dir, task_name, device, 
     sim_utils.create_new_stage()
 
     # parse configuration
-    env_cfg = parse_env_cfg(task_name, device=device, num_envs=num_envs, overrides=["physics=isaacsim_physx"])
+    env_cfg = parse_env_cfg(task_name, device=device, num_envs=num_envs)
+    env_cfg.sim.physics = OvPhysxCfg()
     env_cfg.wait_for_textures = False
 
     # create environment

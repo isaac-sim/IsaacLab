@@ -281,12 +281,21 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         )
 
     @staticmethod
-    def _relocate_articulation_root(
+    def relocate_articulation_root(
         articulation_prim: Any,
         companion_schema: str,
         companion_namespace: str,
     ) -> Any:
-        """Move root-bearing schemas and authored properties to the root link's parent."""
+        """Move root-bearing schemas and authored properties to the root link's parent.
+
+        Args:
+            articulation_prim: The root link whose articulation schemas must move.
+            companion_schema: The backend's articulation-root schema.
+            companion_namespace: The attribute namespace owned by that schema.
+
+        Returns:
+            The parent prim carrying the relocated root schemas and properties.
+        """
         # Keep pxr local: this module is imported while environment configs load (via the manager
         # classes), and config loading must not pull USD/omni modules before the simulation app
         # starts.
@@ -309,19 +318,19 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             companion_namespace_override = articulation_root_companion_namespace(schema_name)
             if schema_name == companion_schema:
                 properties = list(articulation_prim.GetAuthoredPropertiesInNamespace(companion_namespace))
-            elif companion_namespace_override is not None:
-                # a backend-registered schema, possibly an unregistered token the registry cannot
-                # describe, so take the namespace the backend declared for it
-                properties = list(articulation_prim.GetAuthoredPropertiesInNamespace(companion_namespace_override))
-            elif schema_name == root_schema or (
-                definition is not None and root_schema in definition.GetAppliedAPISchemas()
+            elif definition is not None and (
+                schema_name == root_schema
+                or root_schema in definition.GetAppliedAPISchemas()
+                or companion_namespace_override is not None
             ):
+                # Schema ownership is narrower than a shared namespace such as `newton`.
                 properties = []
-                if definition is not None:
-                    for property_name in definition.GetPropertyNames():
-                        prop = articulation_prim.GetProperty(property_name)
-                        if prop and prop.IsAuthored():
-                            properties.append(prop)
+                for property_name in definition.GetPropertyNames():
+                    prop = articulation_prim.GetProperty(property_name)
+                    if prop and prop.IsAuthored():
+                        properties.append(prop)
+            elif companion_namespace_override is not None:
+                properties = list(articulation_prim.GetAuthoredPropertiesInNamespace(companion_namespace_override))
             else:
                 continue
             schemas_to_move.append((schema_name, properties))
@@ -332,7 +341,17 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             for prop in properties:
                 if not prop.FlattenTo(new_root):
                     raise RuntimeError(f"Failed to move '{prop.GetPath()}' to '{new_root.GetPath()}'.")
-        for schema_name, _ in schemas_to_move:
+        for schema_name, properties in schemas_to_move:
+            for prop in properties:
+                articulation_prim.RemoveProperty(prop.GetName())
+                # Removing a local spec cannot erase an opinion supplied by a reference.
+                if prop.IsAuthored():
+                    if isinstance(prop, Usd.Attribute):
+                        prop.Block()
+                        if prop.GetConnections():
+                            prop.SetConnections([])
+                    else:
+                        prop.SetTargets([])
             if not articulation_prim.RemoveAppliedSchema(schema_name):
                 raise RuntimeError(f"Failed to remove '{schema_name}' from '{articulation_prim.GetPath()}'.")
         if articulation_prim.HasAPI(UsdPhysics.ArticulationRootAPI) or not new_root.HasAPI(
@@ -518,8 +537,7 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         if get_setting and get_setting("/isaaclab/anim_recording/enabled") and not self.supports_anim_recording:
             raise ValueError(
                 f"'--anim_recording_enabled' was set, but the active physics backend ('{type(self).__name__}') does not"
-                " support the OVD Recorder. Select the PhysX backend, e.g. by appending"
-                " 'physics=isaacsim_physx' to the command line."
+                " support the OVD Recorder. Use Isaac Sim PhysX (PhysxCfg)."
             )
 
     @abstractmethod

@@ -3,12 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-HEADLESS = True
-
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation(headless=HEADLESS)
-
 import math
 from types import SimpleNamespace
 

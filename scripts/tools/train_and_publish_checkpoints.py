@@ -264,9 +264,7 @@ def _select_physics_variants(
     for backend in requested_backends:
         selector = None
         if variants:
-            if backend == "physx" and "isaacsim_physx" in variants:
-                selector = "isaacsim_physx"
-            elif backend == "newtonmjwarp":
+            if backend == "newtonmjwarp":
                 selector = next(
                     (candidate for candidate in ("newton_mjwarp", "newton_mjwarp_vbd_proxy") if candidate in variants),
                     None,
@@ -304,9 +302,7 @@ def _select_render_variants(
     for backend in requested_backends:
         selector = None
         if backend == "rtx":
-            selector = next(
-                (candidate for candidate in ("isaacsim_rtx", "rtx", "ovrtx") if candidate in variants), None
-            )
+            selector = next((candidate for candidate in ("rtx", "ovrtx") if candidate in variants), None)
         elif backend == "newton" and "newton_warp" in variants:
             selector = "newton_warp"
         if selector is not None:

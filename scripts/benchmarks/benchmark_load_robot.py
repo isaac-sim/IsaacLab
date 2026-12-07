@@ -179,7 +179,6 @@ def main(
         physics_cfg.solver_cfg.ls_iterations = 40
         physics_cfg.solver_cfg.cone = "elliptic"
         physics_cfg.solver_cfg.impratio = 100
-        physics_cfg.solver_cfg.ls_parallel = False
         physics_cfg.solver_cfg.integrator = "implicitfast"
         physics_cfg.num_substeps = 2
 

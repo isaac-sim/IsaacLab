@@ -23,7 +23,7 @@ The packaged ``multi-asset`` example provides the reference script, ``multi_asse
       :language: python
       :linenos:
 
-With the PhysX configuration (``--physics isaacsim_physx``), this script creates multiple environments containing:
+This script creates multiple environments containing:
 
 * a rigid object collection containing a sphere, a cube, and a cylinder
 * a rigid object selected from nine geometry and material variants by the clone plan
@@ -95,17 +95,35 @@ For USD assets, assign :class:`~sim.spawners.wrappers.MultiUsdFileCfg` to the
    :end-before: ##
    :dedent: 4
 
-To spawn SimReady props found by a search, assign :class:`~sim.spawners.wrappers.SimReadyUsdFileCfg`, a
-:class:`~sim.spawners.wrappers.MultiUsdFileCfg` whose USD paths come from
-:func:`~utils.assets.search_simready_usd_paths`. The search result is cached in a JSON file, and each prop's
-rigid body is moved onto the spawned prim so that all props share one rigid-body layout. The ``simready``
-object preset of the lift environments uses it, for example in the Kuka-Allegro lift environment:
+SimReady assets
+~~~~~~~~~~~~~~~
+
+`SimReady <https://docs.omniverse.nvidia.com/simready/latest/index.html>`__ assets are USD assets prepared for
+simulation, with metadata such as their mass and the SimReady features they pass. The SimReady deployment of the
+`USD Search API <https://github.com/NVIDIA-Omniverse/usd-search>`__ finds them by description, size, mass and
+feature; its request fields are listed in its `API reference <https://search.simready.omniverse.nvidia.com/docs/>`__.
+
+In Isaac Lab, :func:`~utils.assets.search_simready_usd_paths` runs such a search and returns the matching USD
+paths. To spawn the found assets as variants of one scene asset, assign
+:class:`~sim.spawners.wrappers.SimReadyUsdFileCfg`, a :class:`~sim.spawners.wrappers.MultiUsdFileCfg` whose USD
+paths come from that search. The search result is cached in a JSON file, and each asset's rigid body is moved onto
+the spawned prim so that all assets share one rigid-body layout.
+
+The Kuka-Allegro lift environment uses it in its ``simready`` object preset:
 
 .. literalinclude:: ../../../source/isaaclab_tasks/isaaclab_tasks/core/lift/lift_env_cfg.py
    :language: python
    :start-at: simready = sim_utils.SimReadyUsdFileCfg(
    :end-before: default = shapes
    :dedent: 4
+
+To train the Kuka-Allegro lift environment with SimReady assets, or play its published policy:
+
+.. code-block:: bash
+
+   uv run isaaclab train --rl_library rsl_rl --task Isaac-Lift-KukaAllegro presets=simready
+   uv run isaaclab play --rl_library rsl_rl --task Isaac-Lift-KukaAllegro \
+       --checkpoint pretrained presets=simready
 
 Variant compatibility
 ~~~~~~~~~~~~~~~~~~~~~
@@ -169,13 +187,6 @@ The physics backend and visualizer are selected independently. Run one of these 
 
 .. tab-set::
 
-   .. tab-item:: PhysX with Kit
-
-      .. code-block:: bash
-
-         uv run --extra isaacsim isaaclab example multi-asset \
-             --physics isaacsim_physx --visualizer kit --num_envs 2048
-
    .. tab-item:: Newton MJWarp with Kit
 
       .. code-block:: bash
@@ -190,9 +201,9 @@ The physics backend and visualizer are selected independently. Run one of these 
          uv run isaaclab example multi-asset \
              --physics newton_mjwarp --visualizer newton_gl --num_envs 2048
 
-The Newton commands exercise the same :class:`~assets.RigidObjectCollectionCfg` and ``(env_ids, obj_ids)`` APIs as the
-PhysX command. They do not demonstrate per-environment object or articulation variants because of the uniform-layout
-restriction described above; use the PhysX command to inspect that part of the example. See the
+The Newton commands exercise the :class:`~assets.RigidObjectCollectionCfg` and ``(env_ids, obj_ids)`` APIs. They do not
+demonstrate per-environment object or articulation variants because of the uniform-layout restriction described above.
+See the
 :doc:`installation guide </source/isaaclab/installation>` before running
 the kitless command.
 

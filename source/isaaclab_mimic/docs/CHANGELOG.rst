@@ -3,6 +3,69 @@ Changelog
 
 .. towncrier release notes start
 
+2.2.1 (2026-12-06)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed occupancy-map transforms and merges dropping, shifting, or stretching obstacles by using
+  the declared grid resolution and covering cell areas instead of sampling images. Merges use a
+  world-aligned grid so repeated unions at a fixed resolution preserve obstacle coverage. Rotations
+  conservatively cover transformed cell bounds; unknown cells remain blocked for navigation.
+  Intersections cover only shared bounds and return an empty map when disjoint, avoiding
+  full-background work during randomized placement.
+* Fixed ``HasPose.get_pose_2d`` reporting the z component of the rotation vector instead of the euler yaw when the
+  entity also has roll or pitch, which skewed the heading used by navigation and the 2D transform used to place
+  fixture occupancy maps.
+
+
+2.2.0 (2026-12-05)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the G1 locomanipulation SDG robot camera to the default renderer and removed its Isaac RTX
+  NuRec settings.
+
+Fixed
+^^^^^
+
+* Fixed occupancy-map bounds and navigation queries accepting points outside the left or top edge by
+  sharing integer cell conversion in ``OccupancyMap.world_to_pixel_indices``.
+* Fixed asymmetric obstacle clearance and unwanted growth at zero buffer radius with a centered dilation kernel.
+* Fixed nearest-path distances disagreeing with the returned endpoint and interpolation shortening segments.
+  Path queries now share batched segment projection and cumulative lengths, including zero-length segments.
+
+
+2.1.8 (2026-12-03)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added Hydra-style ``key=value`` task overrides, such as ``physics=ovphysx``, to
+  ``scripts/imitation_learning/isaaclab_mimic/generate_dataset.py``, as ``annotate_demos.py`` accepts them,
+  so Mimic data generation can select the humanoid tasks' standalone physics backends.
+
+Changed
+^^^^^^^
+
+* Changed the GR1T2 and G1 locomanipulation Mimic environments to prepare the ``ovphysx`` or
+  ``newton_mjwarp`` backend selected through their base teleoperation tasks' physics selectors, as those
+  tasks' environments do. The G1 locomanipulation SDG task (``Isaac-G1-SteeringWheel-Locomanipulation``)
+  stays on Isaac Sim PhysX because its environment does not run that preparation.
+* Changed ``scripts/imitation_learning/robomimic/train.py`` to train without launching a simulation runtime
+  when Isaac Sim is not installed; training reads only the dataset. With Isaac Sim it still runs inside
+  the headless runtime.
+
+Fixed
+^^^^^
+
+* Allocated Mimic action batches on the environment device to avoid GPU-to-CPU-to-GPU copies.
+
+
 2.1.7 (2026-10-29)
 ~~~~~~~~~~~~~~~~~~
 

@@ -15,7 +15,6 @@ from .types import AssetBenchmarkAdapter, AssetPhysicsFamily, AssetPhysicsVarian
 _ASSET_COMPONENTS = frozenset({"articulation", "rigid_object", "rigid_object_collection"})
 _PHYSICS_VARIANT_FAMILIES: dict[str, AssetPhysicsFamily] = {
     "physx": "physx",
-    "isaacsim_physx": "physx",
     "newton_mjwarp": "newton",
     "newton_kamino": "newton",
     "ovphysx": "ovphysx",
