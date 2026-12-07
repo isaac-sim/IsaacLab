@@ -134,6 +134,30 @@ def run(argv: list[str]) -> None:
         for model in (cfg.actor.model, cfg.rollout.model):
             model.model_path = str(Path(model.model_path).expanduser().resolve())
 
+    # Match the saved optimizer layout before DCP loading: post-warmup checkpoints
+    # contain actor and critic groups, while warmup initializes only the critic group.
+    if (
+        cfg.runner.get("resume_dir")
+        and cfg.actor.get("training_backend") == "fsdp"
+        and cfg.algorithm.get("loss_type") == "actor_critic"
+        and cfg.actor.model.get("add_value_head", False)
+        and (cfg.actor.get("optim", {}).get("critic_warmup_steps") or 0) > 0
+    ):
+        from torch.distributed.checkpoint import FileSystemReader
+
+        checkpoint_dir = Path(cfg.runner.resume_dir).expanduser().resolve() / "actor" / "dcp_checkpoint"
+        if not checkpoint_dir.is_dir():
+            checkpoint_dir = checkpoint_dir.parent
+        metadata = FileSystemReader(checkpoint_dir).read_metadata()
+        prefix = "fsdp_checkpoint.optimizers.param_groups."
+        groups = {key[len(prefix) :].split(".", 1)[0] for key in metadata.state_dict_metadata if key.startswith(prefix)}
+        if groups != {"0", "1"}:
+            raise ValueError(
+                f"Cannot safely resume critic warmup from '{checkpoint_dir}': expected actor and critic groups. "
+                "RLinf does not save critic warmup progress; use a checkpoint saved after warmup has finished."
+            )
+        cfg.actor.optim.critic_warmup_steps = 0
+
     write_run_manifest(str(log_dir), library="rlinf", task=task_id, metadata={"config_name": config_name})
     validate_image_config(cfg)
     cfg = validate_cfg(cfg)

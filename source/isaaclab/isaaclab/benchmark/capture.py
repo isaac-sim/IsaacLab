@@ -321,7 +321,6 @@ def run_config_from_env_cfg(env_cfg: object) -> RunConfig:
     physics = next(name for name in physics_names.values() if name in solvers)
 
     renderer_names = {
-        "isaac_rtx": "isaacsim_rtx",
         "ovrtx": "ovrtx",
         "newton_warp": "newton",
         "newton_optix": "newton_optix",

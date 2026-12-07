@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Sub-module for PhysX renderer backends (Isaac RTX / Omniverse Replicator)."""
+"""Sub-module for Kit RTX settings and Kit rendering helpers."""
 
 from isaaclab.utils.module import lazy_export
 
