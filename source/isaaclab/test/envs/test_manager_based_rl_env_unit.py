@@ -64,6 +64,7 @@ def test_configured_step_owns_execution_per_environment(monkeypatch):
     assert default_env.step.__func__ is ManagerBasedRLEnv.step
     assert "autoreset_mode" not in env.metadata
     assert default_env.metadata["autoreset_mode"] == gym.vector.AutoresetMode.SAME_STEP
+    assert not hasattr(ManagerBasedRLEnv, "step_without_reset")
     assert "autoreset" not in to_dict(cfg)
     assert "compute_final_obs" not in to_dict(cfg)
     from functools import partial
@@ -274,19 +275,6 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
             torch.testing.assert_close(image, state)
         obs = extras_of(agent)["final_obs"]
         return obs if env_kind == "marl" else obs["policy"]
-
-    if env_kind == "manager":
-        # Caller-owned resets leave the completed transition and UI request available for capture.
-        done[0] = True
-        manual_reset_requested.append(True)
-        obs, _, terminated, _, extras = env.step_without_reset(actions)
-        torch.testing.assert_close(obs["policy"], torch.tensor([[11.0], [21.0]]))
-        assert terminated[0] and "final_obs" not in extras
-        assert env.common_step_counter == 1
-        assert env.sim.consume_reset_request()
-        env.reset(env_ids=torch.tensor([0]))
-        torch.testing.assert_close(state, torch.tensor([[-1.0], [21.0]]))
-        state[:] = torch.tensor([[10.0], [20.0]])
 
     # step 1 ends env 0's episode: its terminal observation is the post-physics state, unaffected by the reset
     done[0] = True
