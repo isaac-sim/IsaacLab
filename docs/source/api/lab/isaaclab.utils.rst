@@ -377,30 +377,32 @@ environment's physics batching and keeps recording independent of its internal s
 
 .. code-block:: python
 
-    from contextlib import closing
-
     from isaaclab.envs import ManagerBasedRLEnv
     from isaaclab.envs.mdp.recorders import record_initial_state, record_pre_step, record_post_step
     from isaaclab.utils.datasets import EpisodeRecorder, EpisodeRecorderCfg
 
     env_cfg.autoreset = False
-    with closing(ManagerBasedRLEnv(env_cfg)) as env:
-        with closing(EpisodeRecorder(EpisodeRecorderCfg(), env.num_envs, env.device)) as recorder:
-            env.reset()
-            record_initial_state(recorder, env)
-            for action in actions:
-                record_pre_step(recorder, env, action)
-                observations, rewards, terminated, truncated, extras = env.step(action)
-                record_post_step(recorder, env)
-                reset = terminated | truncated
-                if env.sim.consume_reset_request():
-                    reset.fill_(True)
-                env_ids = reset.nonzero(as_tuple=False).squeeze(-1)
-                if len(env_ids):
-                    recorder.export_episodes(env_ids)
-                    env.reset(env_ids=env_ids)
-                    record_initial_state(recorder, env, env_ids)
-            recorder.export_episodes()
+    env = ManagerBasedRLEnv(env_cfg)
+    recorder = EpisodeRecorder(EpisodeRecorderCfg(), env.num_envs, env.device)
+
+    env.reset()
+    record_initial_state(recorder, env)
+    for action in actions:
+        record_pre_step(recorder, env, action)
+        observations, rewards, terminated, truncated, extras = env.step(action)
+        record_post_step(recorder, env)
+        reset = terminated | truncated
+        if env.sim.consume_reset_request():
+            reset.fill_(True)
+        env_ids = reset.nonzero(as_tuple=False).squeeze(-1)
+        if len(env_ids):
+            recorder.export_episodes(env_ids)
+            env.reset(env_ids=env_ids)
+            record_initial_state(recorder, env, env_ids)
+    recorder.export_episodes()
+
+    recorder.close()
+    env.close()
 
 Fields can have different sample rates. ``buffer_initial_capacity`` sets initial storage per world
 and field; storage grows as needed and is reused after reset. ``get_episode`` returns an owned
