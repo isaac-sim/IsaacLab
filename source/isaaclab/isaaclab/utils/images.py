@@ -151,6 +151,8 @@ def normalize_depth(
     invalid_value: float = 0.0,
     max_depth: float | None = None,
     tanh_scale: float | None = None,
+    *,
+    out: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Replace invalid depth values and optionally rescale depth.
 
@@ -169,9 +171,11 @@ def normalize_depth(
         invalid_value: Value for NaN and infinite pixels [m]. Defaults to 0.
         max_depth: Clipping range for linear rescaling [m]. Defaults to None.
         tanh_scale: Depth scale of the ``tanh`` rescaling [m]. Defaults to None.
+        out: Optional float destination with the result's shape and device. Defaults to None, which allocates
+            a new image.
 
     Returns:
-        A new float image; metric [m] unless a rescaling is selected.
+        The float image, ``out`` when given; metric [m] unless a rescaling is selected.
 
     Raises:
         ValueError: If both rescalings are set, or the selected scale is not positive and finite.
@@ -181,12 +185,16 @@ def normalize_depth(
     for name, scale in (("max_depth", max_depth), ("tanh_scale", tanh_scale)):
         if scale is not None and not (scale > 0.0 and isfinite(scale)):
             raise ValueError(f"{name} must be positive and finite, received {scale}.")
-    images = torch.nan_to_num(images, nan=invalid_value, posinf=invalid_value, neginf=invalid_value)
+    # ``out`` in the input layout, so that the result lands in the output layout
+    target = None
+    if out is not None:
+        target = out if output_channel_dim is None else out.movedim(output_channel_dim, channel_dim)
+    images = torch.nan_to_num(images, nan=invalid_value, posinf=invalid_value, neginf=invalid_value, out=target)
     if max_depth is not None:
         images.clamp_(max=max_depth).div_(max_depth)
     elif tanh_scale is not None:
         images.div_(tanh_scale).tanh_().sub_(0.5)
-    return _move_channels(images, channel_dim, output_channel_dim)
+    return _move_channels(images, channel_dim, output_channel_dim) if out is None else out
 
 
 def normalize_normals(
@@ -207,7 +215,10 @@ def normalize_normals(
 
 
 def normalize_segmentation(
-    images: torch.Tensor, channel_dim: int = -1, output_channel_dim: int | None = None
+    images: torch.Tensor,
+    channel_dim: int = -1,
+    output_channel_dim: int | None = None,
+    out: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Convert a segmentation image to a float observation.
 
@@ -219,13 +230,19 @@ def normalize_segmentation(
         channel_dim: Position of the channel axis in ``images``. Defaults to ``-1``.
         output_channel_dim: Position of the channel axis in the result. Defaults to None,
             which keeps the input layout.
+        out: Optional float32 destination with the result's shape and device. Defaults to None,
+            which allocates a new image.
 
     Returns:
-        A new float32 image.
+        The float32 image, ``out`` when given.
     """
     if images.dtype == torch.uint8:
-        return normalize_rgb(images, channel_dim, output_channel_dim)
-    return _move_channels(images.to(torch.float32, copy=True), channel_dim, output_channel_dim)
+        return _into(normalize_rgb(images, channel_dim, output_channel_dim, out=out), out)
+    if out is None:
+        return _move_channels(images.to(torch.float32, copy=True), channel_dim, output_channel_dim)
+    target = out if output_channel_dim is None else out.movedim(output_channel_dim, channel_dim)
+    target.copy_(images)
+    return out
 
 
 def normalize_camera_image(
@@ -246,24 +263,24 @@ def normalize_camera_image(
     Args:
         images: Camera image. Shape and dtype depend on ``data_type``.
         data_type: The camera data-type string.
-        out: Optional pre-allocated float32 output, forwarded to :func:`normalize_rgb` for RGB-like
-            and colorized segmentation input. Defaults to None.
+        out: Optional destination with the result's shape, dtype and device. Defaults to None,
+            which returns a new image, or ``images`` itself for an unchanged layout.
         channel_dim: Position of the channel axis in ``images``. Defaults to ``-1``.
         output_channel_dim: Position of the channel axis in the result. Defaults to None,
             which keeps the input layout.
 
     Returns:
-        The normalized image.
+        The normalized image, ``out`` when given.
     """
     if is_rgb_like(data_type) or (data_type == "semantic_segmentation" and images.dtype == torch.uint8):
-        return normalize_rgb(images, channel_dim, output_channel_dim, out=out)
+        return _into(normalize_rgb(images, channel_dim, output_channel_dim, out=out), out)
     if data_type == "semantic_segmentation":
-        return normalize_segmentation(images, channel_dim, output_channel_dim)
+        return normalize_segmentation(images, channel_dim, output_channel_dim, out=out)
     if is_depth_like(data_type):
-        return normalize_depth(images, channel_dim, output_channel_dim)
+        return normalize_depth(images, channel_dim, output_channel_dim, out=out)
     if is_normals_like(data_type):
-        return normalize_normals(images, channel_dim, output_channel_dim)
-    return _move_channels(images, channel_dim, output_channel_dim)
+        return _into(normalize_normals(images, channel_dim, output_channel_dim), out)
+    return _into(_move_channels(images, channel_dim, output_channel_dim), out)
 
 
 def _move_channels(images: torch.Tensor, channel_dim: int, output_channel_dim: int | None) -> torch.Tensor:
@@ -271,6 +288,13 @@ def _move_channels(images: torch.Tensor, channel_dim: int, output_channel_dim: i
     if output_channel_dim is None:
         return images
     return images.movedim(channel_dim, output_channel_dim).contiguous()
+
+
+def _into(result: torch.Tensor, out: torch.Tensor | None) -> torch.Tensor:
+    """``result``, copied into ``out`` when ``out`` is given and is another tensor."""
+    if out is None or result is out:
+        return result
+    return out.copy_(result)
 
 
 """
