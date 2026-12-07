@@ -3,6 +3,25 @@ Changelog
 
 .. towncrier release notes start
 
+0.2.2 (2026-12-05)
+~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* Removed Isaac RTX support from :class:`~isaaclab_fovi.sensors.FoveatedCamera`. Use the ``ovrtx``,
+  ``newton_warp`` or ``newton_optix`` renderer.
+
+
+0.2.1 (2026-12-04)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Bound foveated camera ray buffers through the Newton capture path.
+
+
 0.2.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~
 
