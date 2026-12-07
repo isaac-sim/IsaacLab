@@ -39,6 +39,7 @@ from .config import (
 from .fusion import Fusion
 from .plan import Call, Launches, ObservationSlot, Step, StepKind, TaskNode, TaskTree, TermOp, TunedValue
 from .terms import hook_arguments
+from .torch_backend import restart_episode_streams
 
 _RESULTS = {
     "rewards": (wp.array(dtype=wp.float32), lambda call: call.transition.rewards.warp),
@@ -226,6 +227,9 @@ def _evaluate(mdp: MDP) -> tuple[Callable[[Call], None], ...]:
 
 def _reset(mdp: MDP) -> tuple[Callable[[Call], None], ...]:
     code = Fusion("reset", mdp.num_worlds, mdp.device, _mask)
+    if mdp.episode_streams:
+        # Numbering the episodes counts the masked worlds before each, which the Torch backend's function does.
+        code.call(restart_episode_streams)
     length = _array(code, episode_length, wp.array(dtype=wp.int32))
     fill = f"{code.function(_fill)}(world, {_array(code, last_action, wp.array2d(dtype=wp.float32))}, 0.0)"
     code.world(

@@ -81,7 +81,13 @@ uses by role, and :class:`~isaaclab_experimental.envs.MDP2RLEnvCfg` holds the ta
   joint velocities of joint accelerations. Fields that the simulation computes, such as body
   poses, contact forces, and joint accelerations, are read-only, and the builder rejects uses that write them.
 - **Randomness** comes from per-world streams that each use owns (``Term(random=True)`` passes ``rng``), so the Torch
-  and Warp backends draw the same numbers.
+  and Warp backends draw the same numbers. A stream starts from the seed, the use's name, and the world index, and
+  advances every step, so an episode's values depend on the world that runs it and on the lengths of that world's
+  earlier episodes. With ``MDP2EnvCfg.episode_streams`` (``finalize(episode_streams=True)``), episodes are numbered
+  in the order they start, and a reset restarts a world's streams from the number of the episode it starts instead:
+  episode ``k`` draws the same values in whichever world runs it, at any number of worlds, and
+  ``reset(options={"episode_number": k})`` reruns it. Episode records then join on ``episode_number``. Startup events
+  still draw per world.
 
 
 Building and inspecting

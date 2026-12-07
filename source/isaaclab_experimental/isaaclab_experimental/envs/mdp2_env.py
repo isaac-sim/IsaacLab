@@ -145,6 +145,7 @@ class MDP2Env:
             backend=self.cfg.backend,
             diagnostics=self.diagnostics,
             final_observations=self.final_observations,
+            episode_streams=self.cfg.episode_streams,
         )
         # The cameras that some term reads render, once per control step, after the resets: only observations see them.
         read = set()
@@ -216,11 +217,24 @@ class MDP2Env:
         return self._observations
 
     def reset(self, seed: int | None = None, options: dict[str, Any] | None = None) -> tuple[VecEnvObs, dict]:
-        """Reset every world and return their observations. A seed also reseeds the MDP's random streams."""
+        """Reset every world and return their observations. A seed also reseeds the MDP's random streams.
+
+        With :attr:`~MDP2EnvCfg.episode_streams`, a seed also numbers the episodes from 0 again, and
+        ``options={"episode_number": k}`` numbers them from ``k``, so that the worlds rerun episodes ``k``, ``k + 1``,
+        ... of a run with the same seed.
+        """
+        number = (options or {}).get("episode_number")
+        if number is not None and not self.mdp.episode_streams:
+            raise ValueError("Resetting to an episode number needs MDP2EnvCfg.episode_streams.")
         if seed is not None:
             seed = configure_seed(seed)
             # In place: captured graphs hold the buffer's address.
             self.state.rng.torch.copy_(rng.streams(seed, self.mdp.streams, self.num_envs, self.device))
+            if self.mdp.episode_streams:
+                self.state.arrays["rng_keys"].torch.copy_(rng.keys(seed, self.mdp.streams, self.device))
+                self.state.next_episode_number.torch.zero_()
+        if number is not None:
+            self.state.next_episode_number.torch.fill_(number)
         for _, work in self._reset_work(self._all_envs):
             work()
         self._render()
@@ -763,9 +777,10 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         ``terminated`` and ``truncated``, the value at the end of each recorded quantity, whether each termination
         ended it, as ``termination/<name>``, and, for each task with a completion, the episode step at which it was
         done (-1 if it was not) as ``progress/<path>``, the task's score as ``progress/score``, how often each task that
-        repeats was done as ``progress/<path>/count``, and, for a task with tunable values, the tunings its world had
-        applied as ``revision``. Rows of episodes that ended in the same
-        step are ordered by world. Waits for the device.
+        repeats was done as ``progress/<path>/count``, for a task with tunable values, the tunings its world had
+        applied as ``revision``, and, with episode streams, the episode's number in the order episodes started, which
+        its random values follow, as ``episode_number``: rows of runs with any number of worlds join on it. Rows of
+        episodes that ended in the same step are ordered by world. Waits for the device.
         """
         rows = self._records[: self.episodes_completed]
         return {name: rows[:, k] for k, name in enumerate(self._record_columns)}
@@ -824,6 +839,9 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         if self.state.revision is not None:
             self._recorded.append(self.state.revision.torch)
             self._record_columns.append("revision")
+        if self.state.episode_number is not None:  # Recorded before the reset renumbers the world
+            self._recorded.append(self.state.episode_number.torch)
+            self._record_columns.append("episode_number")
         self._records = torch.zeros(budget + 1, len(self._record_columns), device=device)
         self._worlds = torch.arange(self.num_envs, device=device)
 

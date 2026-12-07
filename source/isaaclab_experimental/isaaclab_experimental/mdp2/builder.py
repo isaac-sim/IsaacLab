@@ -411,15 +411,20 @@ class MDPBuilder:
         backend: Backend | str = Backend.TORCH,
         diagnostics: bool = False,
         final_observations: bool = False,
+        episode_streams: bool = False,
     ) -> MDP:
         """Validate the schedule and compile it into an immutable MDP.
 
         Raises a single ``ValueError`` that lists every error found. Editing the builder afterwards does not change the
         returned MDP. With ``diagnostics``, :func:`evaluate` also writes the reward and termination flag of each term.
         With ``final_observations``, it also writes the observations of the worlds that ended, before their reset, to
-        :attr:`Transition.final_observations`, in the kernels that compute them.
+        :attr:`Transition.final_observations`, in the kernels that compute them. With ``episode_streams``, episodes
+        are numbered in the order they start, and a reset restarts the random streams of a world from the number of
+        the episode it starts, so that an episode draws the same samples in whichever world runs it, whatever the
+        number of worlds, see :attr:`MDPState.episode_number`.
         """
         mdp = self._compile(device, Backend(backend), diagnostics, final_observations)
+        mdp = replace(mdp, episode_streams=episode_streams)
         backend_module = warp_backend if mdp.backend is Backend.WARP else torch_backend
         return replace(mdp, launches=backend_module.compile_launches(mdp))
 

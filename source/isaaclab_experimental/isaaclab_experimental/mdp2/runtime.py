@@ -170,15 +170,20 @@ def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState) 
     """Carry the state of an MDP over to another built on the same scene, such as for an edited task.
 
     Every array of the MDP that both key alike and shape alike carries over: the state, timers, and histories of the
-    uses that both have, the commands, quantities, and progress, the episode lengths, and the last actions. So do the
-    random streams of the uses that both have, and the values that both declare :class:`~.config.Tunable`, with those
+    uses that both have, the commands, quantities, and progress, the episode lengths, the last actions, and, with
+    episode streams in both, the episode numbers. So do the random streams of the uses that both have, with their keys,
+    and the values that both declare :class:`~.config.Tunable`, with those
     waiting for the next reset, as they may have been tuned; other reward weights and params are the new task's. The
     host objects that the Python hooks of the uses that both have keep in their cache carry over too. The init hooks of
     the uses that the previous MDP did not have, or whose hooks, params, bound fields, or worlds changed, run, as at
     startup.
     """
     for key, array in state.arrays.items():
-        carried = isinstance(key, FieldSelector) and not key.scene or key == "revision"
+        carried = (
+            isinstance(key, FieldSelector)
+            and not key.scene
+            or key in ("revision", "episode_number", "next_episode_number")
+        )
         carried |= isinstance(key, tuple) and key[0] in _CARRIED
         old = previous_state.arrays.get(key)
         if (
@@ -189,9 +194,13 @@ def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState) 
         ):
             array.torch.copy_(old.torch)
 
+    keys = state.arrays.get("rng_keys"), previous_state.arrays.get("rng_keys")
     for row, name in enumerate(mdp.streams):
         if name in previous.streams:
-            state.rng.torch[row] = previous_state.rng.torch[previous.streams.index(name)]
+            old_row = previous.streams.index(name)
+            state.rng.torch[row] = previous_state.rng.torch[old_row]
+            if None not in keys:  # The key that a reset restarts the stream from, which a reseed may have changed
+                keys[0].torch[row] = keys[1].torch[old_row]
     _migrate_tuned(previous, previous_state, mdp, state)
 
     # A use of several world configs has an op per params, bindings, and worlds: one that the previous MDP had, with

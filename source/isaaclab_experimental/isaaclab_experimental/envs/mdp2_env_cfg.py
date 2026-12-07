@@ -65,6 +65,10 @@ class MDP2EnvCfg:
     decimation: int = MISSING  # Physics steps per control step
     backend: Backend = Backend.WARP  # How the task's term implementations run
     seed: int | None = None
+    # Whether random values follow episodes rather than worlds: episodes are numbered in the order they start, and each
+    # reset restarts a world's random streams from the number of the episode it starts, so that episode k draws the
+    # same values in whichever world runs it, at any number of worlds. Startup events still draw per world.
+    episode_streams: bool = False
     capture: bool = True  # Replay each step, physics included, as one CUDA graph when the MDP allows it
     # The work of a control step, in order: the built-in steps, each once and in this order (Step.RENDER may be left
     # out), and stages anywhere

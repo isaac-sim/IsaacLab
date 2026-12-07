@@ -115,11 +115,22 @@ def _begin_evaluate(mdp: MDP, call: Call) -> None:
 
 
 def _begin_reset(mdp: MDP, call: Call) -> None:
-    """Advance the random streams of the masked worlds, and clear their episode lengths and last actions."""
+    """Advance the random streams of the masked worlds, after restarting them from the numbers of the episodes they
+    start with episode streams, and clear their episode lengths and last actions."""
     mask = call.mask.torch
+    if mdp.episode_streams:
+        restart_episode_streams(call)
     rng.advance(call.state.rng.torch, mask)
     call.state.episode_length.torch.masked_fill_(mask, 0)
     call.state.actions.torch.masked_fill_(mask[:, None], 0.0)
+
+
+def restart_episode_streams(call: Call) -> None:
+    """Number the episodes that the masked worlds start, and restart their random streams from those numbers, see
+    :func:`.rng.restart`. Both backends run it, so that they draw bitwise the same samples."""
+    arrays = call.state.arrays
+    numbers = arrays["episode_number"].torch, arrays["next_episode_number"].torch
+    rng.restart(arrays["rng"].torch, arrays["rng_keys"].torch, *numbers, call.mask.torch)
 
 
 def _active(op, state: MDPState):

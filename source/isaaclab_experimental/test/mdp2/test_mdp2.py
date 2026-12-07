@@ -801,6 +801,61 @@ def test_random_streams_are_independent_per_world_and_use():
     assert torch.equal(noisy_observations(reset_world_0=False, env=False)[:, 1], samples[:, 1])
 
 
+def test_episode_streams_follow_episodes_at_any_number_of_worlds():
+    """With episode streams, episode k draws the same values in whichever world runs it, at 4 and at 100 worlds, and a
+    world numbered from k reruns episode k. With world streams, only the episodes that run in the same world agree."""
+
+    def episodes(
+        backend: str, num_worlds: int, episode_streams: bool, first: int = 0, count: int = 12
+    ) -> list[torch.Tensor]:
+        """Run until ``count`` episodes from ``first`` on, numbered in the order they start, ended, and return the
+        observations of each at every step but its last."""
+        scene = PointMassScene(num_worlds, joint_names=("x", "y"), device=DEVICE)
+        builder = make_builder(scene.schema, episode_length_s=0.2, random=True)
+        mdp = builder.finalize(device=DEVICE, backend=backend, episode_streams=episode_streams)
+        state, transition = mdp.state(scene, seed=7), mdp.transition()
+        if first:
+            state.next_episode_number.torch.fill_(first)
+        env_reset(mdp, state, scene, transition.observations, torch.ones(num_worlds, dtype=torch.bool, device=DEVICE))
+
+        numbers = torch.arange(first, first + num_worlds, device=DEVICE)  # The episode that each world runs
+        rows: dict[int, list[torch.Tensor]] = {}
+
+        def record(observations: dict, worlds: torch.Tensor) -> None:
+            values = torch.cat([observations["policy"], observations["noisy"]], dim=1)
+            for world in worlds.nonzero().flatten().tolist():
+                rows.setdefault(int(numbers[world]), []).append(values[world])
+
+        observations = {group: values.torch for group, values in transition.observations.items()}
+        record(observations, numbers >= 0)
+        wanted, ended = range(first, first + count), set()
+        while not ended.issuperset(wanted):
+            actions = torch.zeros(num_worlds, mdp.action_dim, device=DEVICE)
+            env_step(mdp, state, scene, actions, transition)
+            done = transition.done.torch.clone()
+            ended.update(numbers[done].tolist())
+            record(observations, ~done)
+            # Episodes that start in the same step take their numbers in world order.
+            numbers = torch.where(done, numbers.max() + torch.cumsum(done, dim=0), numbers)
+            record(observations, done)
+            if episode_streams:
+                assert torch.equal(state.episode_number.torch, numbers.int())
+        return [torch.stack(rows[k]) for k in wanted]
+
+    for backend in ("torch", "warp"):
+        few, many = episodes(backend, 4, True), episodes(backend, 100, True)
+        for k in range(12):
+            torch.testing.assert_close(many[k], few[k], msg=lambda message, k=k: f"Episode {k}: {message}")
+        torch.testing.assert_close(episodes(backend, 1, True, first=5, count=1)[0], few[5])
+
+    def same(a: torch.Tensor, b: torch.Tensor) -> bool:
+        return a.shape == b.shape and torch.allclose(a, b)
+
+    # The first 4 episodes run in worlds 0 to 3 in both runs; the 4 worlds run the later ones as their next episodes.
+    few, many = episodes("torch", 4, False), episodes("torch", 100, False)
+    assert all(same(few[k], many[k]) for k in range(4)) and not any(same(few[k], many[k]) for k in range(4, 12))
+
+
 def test_fusion_cuts_kernels_where_threads_would_race():
     """A world statement reading elements that other threads write starts a new kernel."""
     code = Fusion("racing", 2, DEVICE)

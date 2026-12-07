@@ -67,6 +67,9 @@ class MDPState:
     - a field or subset selector: the selected fields of the scene, the fields of the MDP (``mdp2.last_action``,
       ``mdp2.commands.<name>``, ...), and the state of every term use, ``mdp2.term_state(use, name)``;
     - ``"rng"``: the random streams, ``(num_streams, num_worlds)``, see :mod:`.rng`;
+    - ``"rng_keys"``, ``"episode_number"`` and ``"next_episode_number"``, for an MDP with episode streams: the key of
+      each stream, ``(num_streams,)``, the number of the episode that each world runs, ``(num_worlds,)``, -1 before its
+      first reset, and the number that the next episode to start takes, ``(1,)``, all ``int32``;
     - ``"reward_weights"``: ``(num_worlds, num_rewards)``, which may change while the MDP runs, also in a CUDA graph;
     - ``("timer", op)``: seconds left per world, for a timed op;
     - ``("history", op)``: ``(num_worlds, history_length, size)``, for an observation with a history, a ring indexed
@@ -114,6 +117,18 @@ class MDPState:
     def revision(self) -> ProxyArray | None:
         """Tunings applied in each world, ``int32`` of shape ``(num_worlds,)``; None without tunable values."""
         return self.arrays.get("revision")
+
+    @property
+    def episode_number(self) -> ProxyArray | None:
+        """The number of the episode that each world runs, in the order episodes started, ``int32`` of shape
+        ``(num_worlds,)``; None without episode streams."""
+        return self.arrays.get("episode_number")
+
+    @property
+    def next_episode_number(self) -> ProxyArray | None:
+        """The number that the next episode to start takes, ``int32`` of shape ``(1,)``; None without episode
+        streams. Set it to run episodes from a given number on."""
+        return self.arrays.get("next_episode_number")
 
 
 @dataclass
@@ -191,6 +206,8 @@ class MDP:
     slots: tuple[ObservationSlot, ...] = ()  # Observation slots that some op writes only in some steps
     action_slots: tuple[ActionSlot, ...] = ()  # The columns of the action of each name, in order
     tuned: tuple[TunedValue, ...] = ()  # Values declared Tunable, which tune changes
+    # Whether a reset restarts the random streams of a world from the number of the episode it starts, see rng.restart
+    episode_streams: bool = False
     launches: Launches | None = None  # Set by finalize, None for an MDP that was only validated
 
     @property
@@ -451,6 +468,10 @@ class MDP:
 
         # Random streams and reward weights.
         arrays["rng"] = ProxyArray(wp.from_torch(rng.streams(seed, self.streams, self.num_worlds, self.device)))
+        if self.episode_streams:
+            arrays["rng_keys"] = ProxyArray(wp.from_torch(rng.keys(seed, self.streams, self.device)))
+            arrays["episode_number"] = ProxyArray(wp.full(self.num_worlds, -1, dtype=wp.int32, device=self.device))
+            arrays["next_episode_number"] = self._zeros(1, dtype=wp.int32)
         weights = np.zeros((self.num_worlds, len(self.ops[Phase.REWARDS])), dtype=np.float32)
         for index, config in enumerate(self.world_configs):
             weights[config.worlds.start : config.worlds.stop] = [op.weights[index] for op in self.ops[Phase.REWARDS]]
