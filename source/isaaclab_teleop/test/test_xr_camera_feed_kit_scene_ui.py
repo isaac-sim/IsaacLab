@@ -1077,6 +1077,9 @@ def test_image_source_attaches_rgb_cuda_annotator_and_detaches(scene_ui_module, 
     scene_ui_module.get_current_stage().DefinePrim(path, "RenderProduct")
     handle = SimpleNamespace(render_product=SimpleNamespace(path=path)) if legacy_handle else path
     camera = _replicator_camera(handle)
+    if not legacy_handle:
+        camera._render_data = "/Render/Wrist"
+        camera._renderer = SimpleNamespace(get_render_product_path={camera._render_data: path}.__getitem__)
     fallback = torch.empty((8, 12, 4), dtype=torch.uint8)
     direct = SimpleNamespace(
         shape=fallback.shape,

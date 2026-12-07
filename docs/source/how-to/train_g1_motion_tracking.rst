@@ -112,7 +112,7 @@ Record 500 control steps (10 seconds) without opening a viewer:
 
 .. code-block:: bash
 
-   uv run isaaclab play --rl_library rsl_rl --task Isaac-Motion-Tracking-G1 \
+   uv run --extra video isaaclab play --rl_library rsl_rl --task Isaac-Motion-Tracking-G1 \
        --num_envs 1 --checkpoint pretrained --video --video_length 500
 
 The recording is saved under the checkpoint's run directory in ``videos/play/`` and may contain
