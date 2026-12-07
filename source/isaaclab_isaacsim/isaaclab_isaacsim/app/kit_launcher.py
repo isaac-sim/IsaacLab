@@ -733,6 +733,13 @@ class KitLauncher(SimulationLauncher):
 
     def _create_app(self):
         """Launch and create the SimulationApp based on the parsed simulation config."""
+        # Import lxml before Kit starts so its statically linked libxml2 binds to itself.
+        # omni.kit.asset_converter loads its own libxml2 with RTLD_GLOBAL during startup; lxml
+        # imported after that resolves its exported libxml2 symbols against that copy, and a
+        # version mismatch (Isaac Sim 6.3 bundles 2.13.8, lxml builds against 2.14) corrupts the heap.
+        if importlib.util.find_spec("lxml") is not None:
+            import lxml.etree  # noqa: F401
+
         # disable sys stdout and stderr to avoid printing the warning messages
         # this is mainly done to purge the print statements from the simulation app
         stdout = sys.stdout
