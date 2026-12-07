@@ -2048,15 +2048,28 @@ class OVRTXRenderer(BaseRenderer):
                 break
             except RuntimeError as error:
                 plan = _plan_split(list(self.backend.unrendered), error, num_smaller_layouts)
+                halved = plan.halved
+                failed_num_envs = halved.num_envs_per_render_product if halved is not None else 0
                 try:
-                    if plan.halved is None:
+                    if halved is None:
                         # The plan removes the sensors that give up from the unrendered ones, so the note comes first.
                         self._note_failed_frame(error, num_smaller_layouts)
                 finally:
                     # Even without a halved sensor, the plan moves the other sensors off their failed render products.
                     self._apply_split_plan(plan, error)
-                if plan.halved is None:
+                if halved is None:
                     raise
+                if halved in self.backend.unrendered:
+                    # A try can take many seconds, so say after its renderer errors that the search goes on.
+                    logger.warning(
+                        "The first frame failed while camera %s rendered %d environments per render product."
+                        " Renderer errors before this message are expected."
+                        " Isaac Lab now tries %d render products with at most %d environments each.",
+                        halved.spec.cfg.prim_path,
+                        failed_num_envs,
+                        len(halved.products),
+                        halved.num_envs_per_render_product,
+                    )
         for data in self.backend.unrendered:
             if data.searches_split and len(data.products) > 1:
                 logger.warning(
