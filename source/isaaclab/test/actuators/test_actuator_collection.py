@@ -1003,9 +1003,8 @@ def test_masked_reset_leaves_unselected_envs_untouched(device, delay):
     )
     initial_delay = 1 if delay else 0
     collection = ActuatorCollection({"delayed": cfg}, control)
-    buffers = collection["delayed"]._delay_buffers
-    for delay_buffer in buffers:
-        delay_buffer.set_time_lag(initial_delay)
+    delay_buffer = collection["delayed"]._delay_buffer
+    delay_buffer.set_time_lag(initial_delay)
     for _ in range(3):
         collection.compute()
     env_mask = torch.tensor([False, True, False, True], device=device)
@@ -1018,8 +1017,17 @@ def test_masked_reset_leaves_unselected_envs_untouched(device, delay):
     finally:
         torch.cuda.set_sync_debug_mode("default")
 
-    for delay_buffer in buffers:
-        torch.testing.assert_close(
-            delay_buffer.time_lags, torch.where(env_mask, delay or 0, initial_delay).to(torch.int)
-        )
-        torch.testing.assert_close(delay_buffer.num_pushes, torch.where(env_mask, 0, 3))
+    torch.testing.assert_close(
+        wp.to_torch(delay_buffer.time_lags), torch.where(env_mask, delay or 0, initial_delay).to(torch.int)
+    )
+    torch.testing.assert_close(wp.to_torch(delay_buffer.num_pushes), torch.where(env_mask, 0, 3).to(torch.int))
+
+
+@pytest.mark.parametrize("name", ["positions_delay_buffer", "velocities_delay_buffer", "efforts_delay_buffer"])
+def test_per_target_delay_buffers_are_deprecated_aliases(name):
+    """The per-target delay buffer attributes warn and return the one buffer that delays every target."""
+    control = FakeActuatorControl(num_envs=2, device="cpu")
+    cfg = DelayedPDActuatorCfg(joint_names_expr=[".*"], stiffness=1.0, damping=0.0, max_delay=2)
+    actuator = ActuatorCollection({"delayed": cfg}, control)["delayed"]
+    with pytest.warns(DeprecationWarning, match="is deprecated"):
+        assert getattr(actuator, name) is actuator._delay_buffer
