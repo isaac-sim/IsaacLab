@@ -110,7 +110,7 @@ def env_loop(
                     env.reset(env_ids=env_id_tensor)
                     env_reset_queue.task_done()
 
-            actions = torch.zeros(env.action_space.shape)
+            actions = torch.zeros(env.action_space.shape, device=env.device)
             get_tasks = [env_action_queue.get() for _ in range(env.num_envs)]
             results = asyncio_event_loop.run_until_complete(asyncio.gather(*get_tasks))
             for env_id, action in results:
@@ -251,7 +251,9 @@ def setup_async_generation(
         motion_planners: Motion planner instances for all environments
 
     Returns:
-        List of asyncio tasks for data generation
+        Dictionary with the data generation asyncio tasks (``"tasks"``), the event loop (``"event_loop"``),
+        the reset and action queues (``"reset_queue"``, ``"action_queue"``) and the shared datagen info pool
+        (``"info_pool"``).
     """
     asyncio_event_loop = asyncio.get_event_loop()
     env_reset_queue = asyncio.Queue()

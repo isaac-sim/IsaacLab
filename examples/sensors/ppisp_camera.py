@@ -5,17 +5,13 @@
 
 """
 This script demonstrates USD-authored PPISP on a Gaussian scene through the Isaac Lab camera sensor with
-the Newton Warp or Isaac RTX renderer.
+the Newton Warp renderer.
 
 .. code-block:: bash
 
     # Run a finite smoke with the default Newton Warp renderer and save comparison images.
     uvx --from 'isaaclab[isaacsim]' isaaclab example ppisp-camera \
-        --input_scene /path/to/scene.usd --renderer newton_renderer --max_steps 60
-
-    # Run the same saved-image workflow with Isaac RTX.
-    uvx --from 'isaaclab[isaacsim]' isaaclab example ppisp-camera \
-        --input_scene /path/to/scene.usd --renderer isaac_rtx --max_steps 60
+        --input_scene /path/to/scene.usd --renderer newton_warp --max_steps 60
 
 """
 
@@ -23,7 +19,8 @@ from __future__ import annotations
 
 import argparse
 import os
-from typing import TYPE_CHECKING, Any
+import warnings
+from typing import TYPE_CHECKING
 
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
@@ -67,15 +64,15 @@ parser.add_argument("--disable_fabric", action="store_true", help="Disable Fabri
 parser.add_argument(
     "--renderer",
     type=str,
-    choices=["newton_renderer", "isaac_rtx"],
-    default="newton_renderer",
+    choices=["newton_warp", "newton_renderer"],
+    default="newton_warp",
     help="Camera renderer backend to use. Newton Warp is the default for this PPISP smoke.",
 )
 parser.add_argument(
     "--warmup_steps",
     type=int,
-    default=None,
-    help="Simulation/render steps to run before saving images. Defaults to 32 for Isaac RTX and 0 for Newton.",
+    default=0,
+    help="Simulation/render steps to run before saving images.",
 )
 parser.add_argument("--max_steps", type=int, default=120, help="Maximum simulation steps before exiting.")
 parser.add_argument("--save_interval", type=int, default=20, help="Interval, in steps, for saving comparison images.")
@@ -95,6 +92,9 @@ add_launcher_args(parser)
 # Camera output is required, but the example does not need an interactive visualizer.
 parser.set_defaults(enable_cameras=True)
 args_cli = parser.parse_args()
+if args_cli.renderer == "newton_renderer":
+    warnings.warn("--renderer newton_renderer is deprecated. Use --renderer newton_warp instead.", FutureWarning)
+    args_cli.renderer = "newton_warp"
 # the Gaussian particle-field scene (and remote scene URLs) need Kit's USD plugins and asset resolver,
 # even with the Newton renderer, so always start Kit
 args_cli.require_kit = True
@@ -108,8 +108,6 @@ if args_cli.image_width < 1:
     parser.error("--image_width must be at least 1.")
 if args_cli.image_height is not None and args_cli.image_height < 1:
     parser.error("--image_height must be at least 1.")
-if args_cli.warmup_steps is None:
-    args_cli.warmup_steps = 32 if args_cli.renderer == "isaac_rtx" else 0
 if args_cli.warmup_steps < 0:
     parser.error("--warmup_steps must be non-negative.")
 if args_cli.max_steps < 1:
@@ -120,12 +118,13 @@ if args_cli.save_interval < 1:
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
-from isaaclab_ppisp.cfg import PpispCfg, ppisp_cfg_from_usd_camera
+from isaaclab_newton.renderers import NewtonWarpRendererCfg
+from isaaclab_ppisp.cfg import PpispCfg, PpispProcessorCfg, ppisp_cfg_from_usd_camera
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
 from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.sensors import CameraCfg
+from isaaclab.sensors import CameraCfg, ExposureCfg
 from isaaclab.sim.spawners.materials import UsdPhysicsRigidBodyMaterialCfg
 from isaaclab.utils import configclass, instantiate
 
@@ -161,31 +160,15 @@ class PpispCameraSceneCfg(InteractiveSceneCfg):
     )
 
 
-def make_renderer_cfg() -> Any:
-    """Create the selected camera renderer cfg."""
-    if args_cli.renderer == "newton_renderer":
-        from isaaclab_newton.renderers import NewtonWarpRendererCfg
-
-        return NewtonWarpRendererCfg()
-    else:
-        from isaaclab_physx.renderers import IsaacRtxRendererCfg
-
-        return IsaacRtxRendererCfg()
-
-
 def make_sim_cfg() -> sim_utils.SimulationCfg:
-    """Create the simulation cfg matching the selected renderer."""
-    physics_cfg = None
-    if args_cli.renderer == "newton_renderer":
-        from isaaclab_newton.physics.mjwarp_solver_cfg import MJWarpSolverCfg
-        from isaaclab_newton.physics.newton_manager_cfg import NewtonCfg
-
-        physics_cfg = NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1)
+    """Create the Newton simulation cfg used with the Newton Warp renderer."""
+    from isaaclab_newton.physics.mjwarp_solver_cfg import MJWarpSolverCfg
+    from isaaclab_newton.physics.newton_manager_cfg import NewtonCfg
 
     return sim_utils.SimulationCfg(
         dt=0.005,
         device=args_cli.device,
-        physics=physics_cfg,
+        physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1),
         use_fabric=not args_cli.disable_fabric,
     )
 
@@ -374,8 +357,11 @@ def make_camera(camera_prim_path: str, *, ppisp_cfg: PpispCfg | None, width: int
         width=width,
         data_types=["rgb"],
         spawn=None,
-        isp_cfg=ppisp_cfg,
-        renderer_cfg=make_renderer_cfg(),
+        tensor_processors=[] if ppisp_cfg is None else [PpispProcessorCfg(isp_cfg=ppisp_cfg)],
+        # PPISP applies its own exposure to the scene-linear HDR output. Both sensors share the camera prim, so
+        # the PPISP sensor's neutral exposure also applies to the baseline's rendered image.
+        exposure=ExposureCfg(mode="neutral" if ppisp_cfg is not None else "default"),
+        renderer_cfg=NewtonWarpRendererCfg(),
     )
     return instantiate(camera_cfg)
 
@@ -547,8 +533,7 @@ def main() -> None:
         sim.set_camera_view(eye=[2.5, 2.5, 2.5], target=[0.0, 0.0, 0.0])
 
         scene = create_duplicated_env_scene()
-        if args_cli.renderer == "newton_renderer":
-            bake_source_camera_pose_to_envs(source_stage, source_camera_prim_path)
+        bake_source_camera_pose_to_envs(source_stage, source_camera_prim_path)
         baseline_camera = make_camera(camera_prim_path, ppisp_cfg=None, width=width, height=height)
         ppisp_camera = make_camera(camera_prim_path, ppisp_cfg=ppisp_cfg, width=width, height=height)
         print(f"[INFO] Duplicated-env camera regex: {camera_prim_path}", flush=True)

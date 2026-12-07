@@ -30,6 +30,7 @@ from PIL import Image
 
 from isaaclab.app import LoadingScreen
 from isaaclab.envs import DirectMARLEnvCfg, DirectRLEnvCfg, ManagerBasedRLEnvCfg
+from isaaclab.envs.utils.video_recorder import check_video_extra_installed
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg, parse_video_source
 from isaaclab.renderers.renderer_cfg import RendererCfg
 from isaaclab.utils.assets import retrieve_file_path
@@ -45,7 +46,7 @@ CHECKPOINT_SELECTORS = frozenset({"latest", "best"})
 
 _MISSING = object()
 _PHYSICS_BACKEND_NAMES = {"PhysxCfg": "isaacsim_physx", "OvPhysxCfg": "ovphysx"}
-_RENDERER_BACKEND_NAMES = {"isaac_rtx": "isaacsim_rtx", "newton_warp": "newton_renderer"}
+_RENDERER_BACKEND_NAMES = {"newton_warp": "newton_renderer"}
 
 
 """
@@ -124,9 +125,9 @@ def add_frontend_args(parser: argparse.ArgumentParser) -> None:
         default="torch",
         help=(
             "Runtime that constructs the environment. 'torch' uses the registered stable environment via"
-            " gym.make. 'warp' (experimental) adapts a manager-based task config onto the Warp runtime, or"
-            " dispatches a direct task to its registered Warp environment; requires isaaclab_experimental"
-            " and `physics=newton_mjwarp`."
+            " gym.make. 'warp' (deprecated: MDP2 replaces it, see the '-MDP2' tasks) adapts a manager-based"
+            " task config onto the Warp runtime, or dispatches a direct task to its registered Warp environment;"
+            " requires isaaclab_experimental and `physics=newton_mjwarp`."
         ),
     )
 
@@ -147,7 +148,7 @@ def add_video_args(parser: argparse.ArgumentParser, *, action: str) -> None:
         metavar="SOURCE",
         help=(
             f"Record videos during {action}. SOURCE defaults to 'viz': the first capture-capable visualizer --viz"
-            " selects, else a headless newton_gl. 'viz:<type>' (kit, newton_gl, newton_rtx) records from that"
+            " selects, else a headless newton. 'viz:<type>' (kit, newton) records from that"
             " visualizer (a bare type is shorthand for 'viz:<type>'), added headless when --viz does not select it;"
             " 'sensor:<name>[:<channel>]' records from a scene camera. Recorders declared in the environment config"
             " take precedence."
@@ -230,6 +231,12 @@ def add_common_train_args(
         action="store_true",
         default=False,
         help="Deprecated: export IO descriptors (removed in Isaac Lab 3.2).",
+    )
+    parser.add_argument(
+        "--export_deployment_usd",
+        action="store_true",
+        default=False,
+        help="Export environment 0 as USD to the run's log directory before startup events (rank 0 only).",
     )
     parser.add_argument(
         "--ray-proc-id",
@@ -491,7 +498,7 @@ def _renderer_name(env_cfg: Any) -> str | None:
     Only configs whose class declares ``renderer_cfg`` are read. Probing every attribute with
     :func:`getattr` instead would resolve lazily evaluated config values, notably the
     ``ResolvableString`` class handles, which imports Kit modules before
-    :class:`~isaaclab_physx.app.KitLauncher` starts and breaks the Isaac Sim runtime.
+    :class:`~isaaclab_isaacsim.app.KitLauncher` starts and breaks the Isaac Sim runtime.
     """
     for container in (env_cfg, getattr(env_cfg, "scene", None)):
         for value in vars(container).values() if container is not None else ():
@@ -526,11 +533,19 @@ def create_isaaclab_env(
     Returns:
         The created Gymnasium environment.
     """
+    if getattr(args_cli, "export_deployment_usd", False):
+        if args_cli.frontend != "torch":
+            raise NotImplementedError("Deployment USD export supports the torch task frontend only.")
+        rank_key = "JAX_RANK" if getattr(args_cli, "ml_framework", "torch").startswith("jax") else "RANK"
+        if int(os.environ.get(rank_key, "0")) == 0:
+            if not env_cfg.log_dir:
+                raise ValueError("Deployment USD export requires the training run's log_dir.")
+            env_cfg.scene.export_usd_path = str(Path(env_cfg.log_dir).resolve() / "deployment.usda")
     if args_cli.frontend == "torch":
         env = gym.make(task, cfg=env_cfg)
     else:
         # the warp frontend lives in the optional isaaclab_experimental package
-        from isaaclab_experimental.envs.frontend import WarpFrontend
+        from isaaclab_experimental.deprecated.envs.frontend import WarpFrontend
 
         env = WarpFrontend.build_env(env_cfg, task)
     if convert_marl_to_single_agent and isinstance(env.unwrapped.cfg, DirectMARLEnvCfg):
@@ -915,6 +930,7 @@ def pre_launch_video_config(env_cfg: Any, args_cli: argparse.Namespace) -> None:
         args_cli: Parsed command-line arguments.
 
     Raises:
+        ModuleNotFoundError: If recording is requested but ``moviepy`` (the ``video`` extra) is not installed.
         ValueError: If recording is requested with the warp frontend.
     """
     if not getattr(args_cli, "video", None):
@@ -926,6 +942,7 @@ def pre_launch_video_config(env_cfg: Any, args_cli: argparse.Namespace) -> None:
             "Video recording requires the standard torch frontend. "
             "Remove --video or switch to --frontend torch."
         )
+    check_video_extra_installed()
     if not env_cfg.video_recorders:
         env_cfg.video_recorders = [VideoRecorderCfg(source=args_cli.video, video_interval=2000)]
 
@@ -1027,7 +1044,9 @@ Playback.
 """
 
 
-def run_playback(step: Callable[[], None], *, dt: float, args_cli: argparse.Namespace, env_cfg: Any) -> None:
+def run_playback(
+    step: Callable[[], None], *, dt: float, args_cli: argparse.Namespace, env_cfg: Any, max_steps: int | None = None
+) -> None:
     """Step a policy until interrupted, or until the requested video clip is complete.
 
     Args:
@@ -1035,9 +1054,10 @@ def run_playback(step: Callable[[], None], *, dt: float, args_cli: argparse.Name
             :func:`torch.inference_mode`.
         dt: Environment step duration [s], used to pace real-time playback.
         args_cli: Parsed command-line arguments providing ``video``, ``video_length`` and ``real_time``.
-        env_cfg: Environment config whose first video recorder bounds the clip when ``--video_length`` is omitted.
+        env_cfg: Environment config whose video recorders bound a ``--video`` run until each finishes its first clip.
+        max_steps: Optional step limit when not recording a video.
     """
-    max_steps = video_playback_steps(args_cli, env_cfg)
+    max_steps = video_playback_steps(args_cli, env_cfg) or max_steps
     logger.info("Policy playback is running, press Ctrl+C to exit...")
     step_count = 0
     with contextlib.suppress(KeyboardInterrupt):

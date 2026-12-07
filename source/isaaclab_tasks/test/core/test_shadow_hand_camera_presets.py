@@ -25,7 +25,6 @@ from pathlib import Path
 
 import pytest
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
-from isaaclab_physx.renderers import IsaacRtxRendererCfg
 
 from isaaclab.renderers import RendererCfg
 from isaaclab.sensors import CameraCfg
@@ -54,8 +53,6 @@ def _make_cfg(renderer_type: str | None, data_types: list[str], feature_extracto
     cfg = types.SimpleNamespace()
     if renderer_type == "newton_warp":
         renderer_cfg = NewtonWarpRendererCfg()
-    elif renderer_type == "isaac_rtx":
-        renderer_cfg = IsaacRtxRendererCfg()
     else:
         renderer_cfg = RendererCfg(renderer_type=renderer_type) if renderer_type is not None else None
     cfg.scene = types.SimpleNamespace(
@@ -83,7 +80,6 @@ def _validate_cfg(cfg) -> None:
 _VALID_COMBOS = [
     # renderer_type, data_types, feature_extractor_enabled
     (None, ["rgb", "depth", "semantic_segmentation"], True),  # no renderer contract to check
-    ("isaac_rtx", ["simple_shading_full_mdl"], True),  # RTX publishes simple-shading outputs
     ("newton_warp", ["rgb", "depth", "semantic_segmentation"], True),  # warp-published outputs
     ("newton_warp", ["depth"], False),  # depth-only OK when CNN disabled
 ]
@@ -156,8 +152,7 @@ def test_camera_presets_resolve_to_valid_configs(shadow_hand_camera_presets):
 _RENDERER_PRESETS = [
     # preset_name, expected_class
     ("default", NewtonWarpRendererCfg),
-    ("isaacsim_rtx", IsaacRtxRendererCfg),
-    ("newton_renderer", NewtonWarpRendererCfg),
+    ("newton_warp", NewtonWarpRendererCfg),
 ]
 
 
@@ -170,12 +165,8 @@ def test_renderer_presets_resolve_to_expected_configs(shadow_hand_camera_presets
     assert isinstance(resolved, expected_class), (
         f"Renderer preset '{preset_name}': expected {expected_class.__name__}, got {type(resolved).__name__}"
     )
-    if preset_name == "newton_renderer":
+    if preset_name == "newton_warp":
         assert resolved.renderer_type == "newton_warp"
-
-    rtx_cfg = renderer_presets["rtx"]
-    assert isinstance(rtx_cfg, RendererCfg)
-    assert rtx_cfg.renderer_type == "auto_rtx"
 
 
 # ---------------------------------------------------------------------------
@@ -199,7 +190,7 @@ _WARP_CAMERA_PRESETS = [
 def test_warp_camera_preset_compatibility(shadow_hand_camera_presets, camera_preset, raises):
     """Warp support must match the camera preset's requested data types."""
     camera_cfg = shadow_hand_camera_presets["scene.tiled_camera"][camera_preset]
-    warp_cfg = shadow_hand_camera_presets["scene.tiled_camera.renderer_cfg"]["newton_renderer"]
+    warp_cfg = shadow_hand_camera_presets["scene.tiled_camera.renderer_cfg"]["newton_warp"]
     enabled = camera_cfg.data_types != ["depth"]
     cfg = _make_cfg(warp_cfg.renderer_type, camera_cfg.data_types, enabled)
     if raises:
@@ -214,13 +205,8 @@ def test_warp_camera_preset_compatibility(shadow_hand_camera_presets, camera_pre
     [
         (
             ShadowHandCameraManagerEnvCfg,
-            ("newton_mjwarp", "newton_renderer"),
+            ("newton_mjwarp", "newton_warp"),
             "Isaac-Reorient-Cube-Shadow-Camera_newtonmjwarp_newton_rsl_rl_feature_extractor.pth",
-        ),
-        (
-            ShadowHandCameraManagerEnvCfg,
-            ("isaacsim_physx", "isaacsim_rtx"),
-            "Isaac-Reorient-Cube-Shadow-Camera_physx_rtx_rsl_rl_feature_extractor.pth",
         ),
         (
             ShadowHandCameraManagerEnvCfg,
@@ -229,13 +215,8 @@ def test_warp_camera_preset_compatibility(shadow_hand_camera_presets, camera_pre
         ),
         (
             ShadowHandCameraEnvCfg,
-            ("newton_mjwarp", "newton_renderer"),
+            ("newton_mjwarp", "newton_warp"),
             "Isaac-Reorient-Cube-Shadow-Camera-Direct_newtonmjwarp_newton_rsl_rl_feature_extractor.pth",
-        ),
-        (
-            ShadowHandCameraEnvCfg,
-            ("isaacsim_physx", "isaacsim_rtx"),
-            "Isaac-Reorient-Cube-Shadow-Camera-Direct_physx_rtx_rsl_rl_feature_extractor.pth",
         ),
         (
             ShadowHandCameraEnvCfg,

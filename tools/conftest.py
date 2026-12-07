@@ -6,18 +6,21 @@
 import contextlib
 import logging
 import os
+import re
 import select
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import pytest
 import tomllib
-from junitparser import Error, JUnitXml, TestCase, TestSuite
+from junitparser import Error, Failure, JUnitXml, Skipped, TestCase, TestSuite
 from prettytable import PrettyTable
 
 from isaaclab.test.utils import resolve_test_sim_device
@@ -46,16 +49,13 @@ it finishes, the on-disk shader cache is populated and later tests are fast.
 """
 
 STARTUP_DEADLINE = 120
-"""Seconds to wait for Kit launch or pytest collection before declaring a
-startup hang.
+"""Seconds to wait for pytest collection before declaring a startup hang.
 
-The Kit launcher prints ``[ISAACLAB] KitLauncher initialization complete`` to
-``sys.__stderr__`` (never suppressed) when Kit finishes initializing, and pytest
-prints ``collected N items`` to stdout after collection (``N workers [M items]``
-under ``pytest-xdist``, once every worker has collected).  If none appears
-within this deadline the process is treated as hung.  Kit startup can exceed
-60 s on cold CI workers, so this catches real startup hangs without killing
-legitimate slow launches.
+pytest prints ``collected N items`` to stdout after collection (``N workers [M items]``
+under ``pytest-xdist``, once every worker has collected).  If neither appears
+within this deadline the process is treated as hung.  Cold imports and shader or
+kernel initialization on CI workers can take tens of seconds, so this catches real
+startup hangs without killing legitimate slow launches.
 """
 
 TEST_JOBS_ENV_VAR = "TEST_JOBS"
@@ -83,20 +83,36 @@ HANG_DUMP_DIR = "tests/hang-dumps"
 
 Under ``tests/`` alongside the JUnit reports and the renderer logs, because that is what CI collects as a
 job artifact. The reports carry the dump too, but ``_get_diagnostics`` truncates them to 10 000 characters
-and a Kit process has enough threads to exceed that; this is the whole dump.
+and a multi-threaded simulation process can exceed that; this is the whole dump.
 """
 
 TIMEOUT_RETRIES = 0
 """Number of times to retry a test that reaches its hard timeout before giving up."""
 
+OUTPUT_BUDGET_BYTES = 5 * 1024 * 1024
+"""Output above which a passing test file fails.
+
+Test files print at most a few hundred kilobytes. Output that grows with environment or step count stalls
+any reader slower than the test, such as a benchmark harness relaying it line by line.
+"""
+
+CAPTURED_OUTPUT_ENV_VAR = "ISAACLAB_TEST_CAPTURED_OUTPUT"
+"""Environment variable naming the file the repo-root ``conftest.py`` appends passing tests' captured output to.
+
+pytest prints that output only for a failing test, so it never reaches the streams this runner reads.
+"""
+
+OUTPUT_EXCERPT_BYTES = 64 * 1024
+"""Bytes printed from each end of a stream when the output is over :data:`OUTPUT_BUDGET_BYTES`, keeping it out of
+the job log."""
+
 SHUTDOWN_GRACE_PERIOD = 30
 """Seconds to wait for clean exit after the JUnit XML report file appears.
 
 When a test completes and writes its JUnit report, the subprocess may hang
-during ``SimulationApp.close()`` or Kit shutdown.  Rather than wasting the
-full hard timeout, we give the process a short grace period to exit, then
-kill it.  The test results are taken from the report file (pass/fail), not
-from the kill.
+during simulator or renderer teardown.  Rather than wasting the full hard
+timeout, we give the process a short grace period to exit, then kill it.
+The test results are taken from the report file (pass/fail), not from the kill.
 """
 
 HANG_DUMP_PASSES = 2
@@ -201,7 +217,7 @@ def _pipe_readable(fd):
 
 
 def _kill_process_tree(process, pgid):
-    """Kill the test process and every process it started (Kit, Isaac Sim)."""
+    """Kill the test process and every child process it started."""
     if pgid is None:
         # Windows has no process groups; taskkill walks the tree from the test process instead.
         result = subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, check=False)
@@ -285,10 +301,33 @@ _OUTPUT_LOCK = threading.Lock()
 """Serializes printing whole passes' output, so concurrently finishing files do not interleave in the job log."""
 
 
+def _excerpt(data: bytes) -> bytes:
+    """Return ``data``, or only its two ends around an omission marker when it is longer than both."""
+    if len(data) <= 2 * OUTPUT_EXCERPT_BYTES:
+        return data
+    omitted = len(data) - 2 * OUTPUT_EXCERPT_BYTES
+    return data[:OUTPUT_EXCERPT_BYTES] + f"\n... {omitted} bytes omitted ...\n".encode() + data[-OUTPUT_EXCERPT_BYTES:]
+
+
+def _describe_output_flood(output_size: int, streams: tuple[bytes, ...]) -> str:
+    """Return why output of ``output_size`` bytes fails the budget, quoting its most repeated nonblank line."""
+    counts = Counter()
+    for data in streams:
+        # Digits vary per environment and step; masking them groups one log statement under one line.
+        counts.update(re.sub(rb"\d+", b"N", line) for line in data.splitlines() if line.strip())
+    msg = f"printed {output_size / 2**20:.1f} MiB, over the {OUTPUT_BUDGET_BYTES / 2**20:.0f} MiB output budget"
+    if counts:
+        line, count = counts.most_common(1)[0]
+        msg += f"; most repeated line ({count}x): {line[:300].decode('utf-8', errors='replace')}"
+    return msg
+
+
 def _print_captured_output(label, options, stdout_data, stderr_data):
     """Print one process's captured output in a single block, unless it was already echoed as it arrived."""
     if options.echo:
         return
+    if len(stdout_data) + len(stderr_data) > OUTPUT_BUDGET_BYTES:
+        stdout_data, stderr_data = _excerpt(stdout_data), _excerpt(stderr_data)
     with _OUTPUT_LOCK:
         sys.stdout.write(f"\n{'=' * 30} output of {label} {'=' * 30}\n")
         sys.stdout.flush()
@@ -338,13 +377,13 @@ def _dump_hung_process_stacks(process, stdout_fd, stderr_fd, env, options):
         options: How the child is watched: its ``pytest-xdist`` worker count and whether to echo its output.
 
     Returns:
-        Tuple of ``(dump_section, stdout_bytes, stderr_bytes)``.  *dump_section* is a report section, or
+        Tuple of ``(dump_section, stdout_data, stderr_data)``.  *dump_section* is a report section, or
         ``""`` when the process wrote nothing -- the case when it is wedged somewhere the signal cannot be
-        delivered, or died before it could answer.  The byte strings are whatever the child wrote to its own
+        delivered, or died before it could answer.  The two bytearrays are whatever the child wrote to its own
         streams while being dumped, and belong in the captured output either way.
     """
-    stdout_data = b""
-    stderr_data = b""
+    stdout_data = bytearray()
+    stderr_data = bytearray()
     dumps = []
 
     dump_file = env.get(hang_dump.DUMP_PATH_ENV_VAR, "")
@@ -391,9 +430,8 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
         cmd: Command to execute.
         timeout: Maximum wall-clock seconds before the process is killed.
         env: Environment variables for the subprocess.
-        startup_deadline: If > 0, the process is killed early when neither
-            ``KitLauncher initialization complete`` (stderr) nor ``collected``
-            (stdout) appears within this many seconds.
+        startup_deadline: If > 0, the process is killed early when pytest does
+            not report collection (stdout) within this many seconds.
         report_file: Path to the JUnit XML report file.  When set, the process
             is given only :data:`SHUTDOWN_GRACE_PERIOD` seconds to exit after
             the file appears on disk.
@@ -407,13 +445,14 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
         the test completed but the process hung during shutdown.
     """
     options = options or _CaptureOptions()
-    stdout_data = b""
-    stderr_data = b""
+    # Grown in place: concatenating immutable bytes copies the whole buffer per read, quadratic in the output.
+    stdout_data = bytearray()
+    stderr_data = bytearray()
     process = None
 
     try:
-        # Each test gets its own session so orphaned Kit/Isaac Sim child
-        # processes cannot send SIGHUP to the next test's process group.
+        # Each test gets its own session so orphaned child processes cannot
+        # send SIGHUP to the next test's process group.
         process = subprocess.Popen(
             cmd,
             env=env,
@@ -443,12 +482,10 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
 
         while process.poll() is None:
             elapsed = time.time() - start_time
+            # Past the budget, output is still captured but no longer echoed, also while stacks are dumped.
+            echo = options.echo and len(stdout_data) + len(stderr_data) <= OUTPUT_BUDGET_BYTES
 
-            if not started and (
-                b"KitLauncher initialization complete" in stderr_data
-                or b"collected " in stdout_data
-                or b" workers [" in stdout_data
-            ):
+            if not started and (b"collected " in stdout_data or b" workers [" in stdout_data):
                 started = True
                 if options.on_started is not None:
                     options.on_started()
@@ -472,7 +509,7 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
                 # Ask the process where it is stuck before killing it -- SIGKILL below cannot be caught,
                 # so this is the only chance to get a stack out of it.
                 hang_stacks, dump_stdout, dump_stderr = _dump_hung_process_stacks(
-                    process, stdout_fd, stderr_fd, env, options
+                    process, stdout_fd, stderr_fd, env, replace(options, echo=echo)
                 )
                 stdout_data += dump_stdout
                 stderr_data += dump_stderr
@@ -488,9 +525,9 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
                 except subprocess.TimeoutExpired:
                     pass
                 wall_time = time.time() - start_time
-                return -1, stdout_data, stderr_data, kill_reason, wall_time, pre_kill_diag
+                return -1, bytes(stdout_data), bytes(stderr_data), kill_reason, wall_time, pre_kill_diag
 
-            stdout_chunk, stderr_chunk = _drain_ready_output(process, stdout_fd, stderr_fd, echo=options.echo)
+            stdout_chunk, stderr_chunk = _drain_ready_output(process, stdout_fd, stderr_fd, echo=echo)
             stdout_data += stdout_chunk
             stderr_data += stderr_chunk
 
@@ -502,7 +539,7 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
         except Exception:
             pass
 
-        # Kill any orphaned child processes (Kit, Isaac Sim) left by the test. On Windows the
+        # Kill any orphaned child processes left by the test. On Windows the
         # tree is unreachable once its root has exited.
         if pgid is not None:
             try:
@@ -512,7 +549,7 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
                 pass
 
         wall_time = time.time() - start_time
-        return process.returncode, stdout_data, stderr_data, "", wall_time, ""
+        return process.returncode, bytes(stdout_data), bytes(stderr_data), "", wall_time, ""
 
     except Exception as e:
         if process is not None and process.poll() is None:
@@ -522,7 +559,7 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
                 stdout_data += rem_out
                 stderr_data += rem_err
         stdout_data += f"\n[capture error: {e}]\n".encode()
-        return -1, stdout_data, stderr_data, "", 0.0, ""
+        return -1, bytes(stdout_data), bytes(stderr_data), "", 0.0, ""
 
 
 _SIGNAL_DESCRIPTIONS = {
@@ -842,6 +879,34 @@ def _queued_files(queue_dir):
         yield claimed
 
 
+def _case_result_status(case):
+    """Return the summary status for a JUnit test case."""
+    case_results = list(case.result) if case.result else []
+    if not case_results:
+        return "passed"
+    if any(isinstance(r, Failure) for r in case_results):
+        return "FAILED"
+    if any(isinstance(r, Error) for r in case_results):
+        return "ERROR"
+    if any(isinstance(r, Skipped) for r in case_results):
+        return "skipped"
+    return "passed"
+
+
+def _collect_case_results(report):
+    """Return per-test-case name, classname, time, and status for every case in ``report``."""
+    return [
+        {
+            "name": case.name or "",
+            "classname": case.classname or "",
+            "time": float(case.time or 0.0),
+            "result": _case_result_status(case),
+        }
+        for suite in report
+        for case in suite
+    ]
+
+
 def _read_test_report(report_file, file_name):
     """Read a pytest JUnit report and return its summary fields."""
     report = JUnitXml.fromfile(report_file)
@@ -918,6 +983,7 @@ def _merge_pass_status(prev: dict | None, new: dict) -> dict:
         "tests": prev["tests"] + new["tests"],
         "time_elapsed": prev["time_elapsed"] + new["time_elapsed"],
         "wall_time": prev["wall_time"] + new["wall_time"],
+        "cases": prev.get("cases", []) + new.get("cases", []),
         "result": prev["result"]
         if _RESULT_PRIORITY.get(prev["result"], 0) >= _RESULT_PRIORITY.get(new["result"], 0)
         else new["result"],
@@ -991,7 +1057,7 @@ def _run_one_pass(
     # Slug the full test path (not just the basename) into the report filename so
     # two concurrent shards running same-basename files (e.g.
     # ``isaaclab_newton/.../test_articulation.py`` vs
-    # ``isaaclab_physx/.../test_articulation.py``) don't write to the same path
+    # ``isaaclab_ov/.../test_articulation.py``) don't write to the same path
     # inside the shared ``/workspace/isaaclab`` mount and trigger false
     # shutdown_hang detections in sibling shards via the report-file existence check.
     # A Windows drive colon would name an alternate data stream instead of a file.
@@ -1015,10 +1081,13 @@ def _run_one_pass(
     hang_dump_file = os.path.abspath(os.path.join(HANG_DUMP_DIR, f"test-hangdump-{report_slug}{suffix}.log"))
     # The child opens this path directly, so the directory has to exist before it starts.
     os.makedirs(os.path.dirname(hang_dump_file), exist_ok=True)
+    # Outside tests/, which CI uploads: it holds every passing test's output, and is removed once read.
+    captured_output_file = os.path.join(tempfile.gettempdir(), f"isaaclab-captured-output-{report_slug}{suffix}.log")
     pass_env = {
         **ctx.env,
         JOURNAL_ENV_VAR: journal_file,
         hang_dump.DUMP_PATH_ENV_VAR: hang_dump_file,
+        CAPTURED_OUTPUT_ENV_VAR: captured_output_file,
         # Absolute for the same reason as the journal: the test process saves its renderer log from
         # inside a fixture, so a test that changed directory would leave the artifact under the
         # temporary cwd.
@@ -1029,7 +1098,7 @@ def _run_one_pass(
         sys.executable,
         "-m",
         "pytest",
-        # Keep pytest capture enabled so Kit startup logs are only shown for failed tests.
+        # Keep pytest capture enabled so startup logs are only shown for failed tests.
         "-v",  # per-test names in the log: if a file hangs, the last name pinpoints the culprit
         "--no-header",
         "--show-capture=all",
@@ -1058,7 +1127,7 @@ def _run_one_pass(
     while True:
         # Clear the renderer log too: read after the subprocess dies, it is the only renderer output a
         # crash, hang, or timeout reports, and a leftover would be attributed to the wrong run.
-        for stale_file in (report_file, journal_file, hang_dump_file, ovrtx_log.LOG_PATH):
+        for stale_file in (report_file, journal_file, hang_dump_file, captured_output_file, ovrtx_log.LOG_PATH):
             with contextlib.suppress(FileNotFoundError):
                 os.remove(stale_file)
 
@@ -1072,6 +1141,12 @@ def _run_one_pass(
         )
         _print_captured_output(pass_file_label, ctx.capture, stdout_data, stderr_data)
         total_wall_time += wall_time
+        # Output of passing tests, which pytest captured and never printed to the streams above.
+        captured_data = b""
+        with contextlib.suppress(FileNotFoundError):
+            with open(captured_output_file, "rb") as file:
+                captured_data = file.read()
+            os.remove(captured_output_file)
 
         has_report = os.path.exists(report_file)
 
@@ -1231,6 +1306,25 @@ def _run_one_pass(
 
     has_test_failures = errors > 0 or failures > 0
 
+    output_size = len(stdout_data) + len(stderr_data) + len(captured_data)
+    if output_size > OUTPUT_BUDGET_BYTES:
+        msg = _describe_output_flood(output_size, (stdout_data, stderr_data, captured_data))
+        logger.error(f"{ctx.test_file}{suffix}: {msg}")
+        if not has_test_failures:
+            return _make_failed_pass_result(
+                "output_budget",
+                pass_file_label,
+                msg,
+                report_file,
+                stdout_data,
+                stderr_data,
+                time_elapsed,
+                wall_time,
+                report=report,
+                tests=tests,
+                skipped=skipped,
+            )
+
     shutdown_hanged = kill_reason in ("shutdown_hang", "timeout") and not has_test_failures
     no_tests_collected = returncode == pytest.ExitCode.NO_TESTS_COLLECTED
     expected_empty_selection = k_expr is not None or ctx.ci_marker or skipped > 0
@@ -1287,13 +1381,14 @@ def _run_one_pass(
             "result": result,
             "time_elapsed": time_elapsed,
             "wall_time": wall_time,
+            "cases": _collect_case_results(report),
         },
         was_failure,
     )
 
 
 def _starts_renderer(test_content: str) -> bool:
-    """Return whether a test file's source starts an RTX renderer: Kit's, by enabling cameras, or OVRTX.
+    """Return whether a test file's source starts a camera or RTX renderer.
 
     The direct scene runner selects a renderer from its case matrix.
     """
@@ -1622,6 +1717,9 @@ def _format_test_file_results(test_files: list[str], test_status: dict[str, dict
                 f"{num_tests_passed}/{status['tests']}",
             ]
         )
+        for case in status.get("cases", []):
+            case_label = f"{case['classname']}::{case['name']}" if case["classname"] else case["name"]
+            table.add_row([f"    \u21b3 {case_label}", "", case["result"], f"{case['time']:0.2f}", "", ""])
 
     return summary + table.get_string()
 

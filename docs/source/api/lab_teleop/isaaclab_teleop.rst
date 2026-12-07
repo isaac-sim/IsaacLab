@@ -22,6 +22,11 @@ isaaclab_teleop
     XrCfg
     XrAnchorRotationMode
     XrAnchorSynchronizer
+    OvLibrariesXrCfg
+    OvLibrariesXrCameraFeedCfg
+    OvLibrariesXrDesktopMirrorCfg
+    OvLibrariesXrSession
+    OvxrRendererCfg
 
   .. rubric:: Functions
 
@@ -60,6 +65,27 @@ XR Camera Feedback
 
 .. autoclass:: XrCameraFeedSession
     :members:
+
+OVXR Session
+------------
+
+See :ref:`ovxr-teleoperation` for the workflow.
+
+.. autoclass:: OvLibrariesXrCfg
+    :members:
+
+.. autoclass:: OvLibrariesXrCameraFeedCfg
+    :members:
+
+.. autoclass:: OvLibrariesXrDesktopMirrorCfg
+    :members:
+
+.. autoclass:: OvLibrariesXrSession
+    :members:
+
+.. autoclass:: OvxrRendererCfg
+    :members:
+    :show-inheritance:
 
 Device
 ------

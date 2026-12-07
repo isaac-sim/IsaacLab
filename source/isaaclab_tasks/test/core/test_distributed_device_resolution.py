@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from isaaclab_isaacsim.physics import PhysxCfg
 
 import isaaclab.app.sim_launcher as sim_launcher
 from isaaclab.physics import PhysicsCfg
@@ -133,10 +134,9 @@ def test_launch_simulation_device(monkeypatch, kit_device, cfg_device, args, env
         def close(self, exit_code=0):
             pass
 
-    monkeypatch.setitem(sys.modules, "isaaclab_physx.app", types.SimpleNamespace(KitLauncher=_FakeKitLauncher))
-    env_cfg = SimpleNamespace(sim=SimulationCfg(device=cfg_device))
-    if kit_device == "kitless":
-        env_cfg.sim.physics = PhysicsCfg()
+    monkeypatch.setitem(sys.modules, "isaaclab_isaacsim.app", types.SimpleNamespace(KitLauncher=_FakeKitLauncher))
+    physics = PhysicsCfg() if kit_device == "kitless" else PhysxCfg()
+    env_cfg = SimpleNamespace(sim=SimulationCfg(device=cfg_device, physics=physics))
 
     with (
         patch("torch.cuda.device_count", return_value=2),

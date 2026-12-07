@@ -32,12 +32,13 @@
             const previousValue = select.value;
             select.replaceChildren(...values.map((value) => new Option(value, value)));
             select.value = [previousValue, ...preferredValues].find((value) => values.includes(value)) || values[0];
-            select.disabled = values.length === 1;
+            select.disabled = values.length <= 1;
         };
 
         const compatibleVisualizers = () => {
             const physicsKey = `demoVisualizers${fields.physics.value
                 .split("_")
+                .filter(Boolean)
                 .map((part) => part[0].toUpperCase() + part.slice(1))
                 .join("")}`;
             return splitValues(selectedCard.dataset[physicsKey] || selectedCard.dataset.demoVisualizers);
@@ -45,14 +46,8 @@
 
         const currentCommand = () => {
             const requiredExtras = new Set(splitValues(selectedCard.dataset.demoExtras));
-            if (fields.physics.value === "isaacsim_physx" || fields.visualizer.value === "kit") {
-                requiredExtras.add("isaacsim");
-            }
             if (fields.physics.value === "ovphysx") {
                 requiredExtras.add("ovphysx");
-            }
-            if (fields.visualizer.value === "newton_rtx") {
-                requiredExtras.add("ovrtx");
             }
             if (["rerun", "viser"].includes(fields.visualizer.value)) {
                 requiredExtras.add(fields.visualizer.value);
@@ -85,10 +80,7 @@
         };
 
         const updateVisualizer = () => {
-            const preferredVisualizers = fields.physics.value.startsWith("newton")
-                ? ["newton_gl", "kit"]
-                : ["kit"];
-            populateSelect(fields.visualizer, compatibleVisualizers(), preferredVisualizers);
+            populateSelect(fields.visualizer, compatibleVisualizers(), ["newton"]);
             updateCommand();
         };
 
@@ -101,7 +93,7 @@
             }
             selectedName.textContent = selectedCard.dataset.demoId;
             selectedDescription.textContent = selectedCard.dataset.demoDescription;
-            populateSelect(fields.physics, splitValues(selectedCard.dataset.demoPhysics), ["newton_mjwarp", "isaacsim_physx"]);
+            populateSelect(fields.physics, splitValues(selectedCard.dataset.demoPhysics), ["newton_mjwarp"]);
             updateVisualizer();
         };
 

@@ -9,18 +9,34 @@ from __future__ import annotations
 
 import os
 import tempfile
+from collections.abc import Callable
 from dataclasses import MISSING
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, Literal
 
 import warp as wp
 
 from isaaclab.renderers import RenderBufferKind, RenderBufferSpec
+from isaaclab.renderers._rtx_renderer_cfg import (
+    _apply_minimal_shading_mode,
+    _apply_render_mode,
+    _RtxMinimalShadingMode,
+    _RtxRenderMode,
+)
 from isaaclab.renderers.renderer_cfg import RendererCfg
 from isaaclab.sim import BackendCfg
 from isaaclab.utils import configclass
 
 if TYPE_CHECKING:
+    from isaaclab.sensors.camera import CameraCfg
+
     from .ovrtx_renderer import OVRTXBackend, OVRTXRenderer
+
+
+RtxRenderMode = _RtxRenderMode
+"""Execution modes for OVRTX render products."""
+
+RtxMinimalShadingMode = _RtxMinimalShadingMode
+"""Material evaluation modes for OVRTX Minimal rendering."""
 
 
 @configclass
@@ -32,7 +48,8 @@ class OVRTXBackendCfg(BackendCfg):
     """None shares the simulation scene; standalone renderers retain their own scene policy."""
     log_file_path: str = os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log")
     """Native renderer log destination."""
-    log_level: str = "verbose"
+    # FIXME: revert once OVRTX stops warning on every cloned attribute without data.
+    log_level: str = "error"
     """Native renderer log level."""
     use_ovstage: bool = MISSING
     """Whether the engine borrows a simulation-owned OVStage instead of using its internal stage."""
@@ -40,6 +57,8 @@ class OVRTXBackendCfg(BackendCfg):
     """Whether OVRTX reads its GPU transform cache, resolved before native construction."""
     device: str = MISSING
     """Normalized simulation device: ``cpu`` or ``cuda:<index>``."""
+    motion_bvh: Literal["disable", "enable", "auto"] | None = None
+    """Motion BVH mode passed to the native engine."""
 
 
 @configclass
@@ -83,7 +102,8 @@ class OVRTXRendererCfg(RendererCfg):
     stage plus injected render products) under this directory. Must be writable.
     """
 
-    log_level: str = "verbose"
+    # FIXME: revert once OVRTX stops warning on every cloned attribute without data.
+    log_level: str = "error"
     """OVRTX carb log level: "verbose", "info", "warn", "error"."""
 
     log_file_path: str = os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log")
@@ -95,11 +115,8 @@ class OVRTXRendererCfg(RendererCfg):
     Shadow rays cost render time that rarely changes what a policy learns, so they are turned off
     and opted back into for visually faithful renders.
 
-    Only the ``simple_shading_constant_diffuse``, ``simple_shading_diffuse_mdl`` and
-    ``simple_shading_full_mdl`` data types are affected, because those are the ones that put the
-    render product into RTX Minimal mode, whose ``omni:rtx:minimal:castShadows`` switch this drives.
-    OVRTX's path-traced modes offer no equivalent switch and always cast shadows, so this setting
-    does not change ``rgb`` and the other AOV outputs.
+    This drives ``omni:rtx:minimal:castShadows`` for every output in explicit Minimal mode,
+    including RGB. Path tracing always casts shadows and ignores this switch.
     """
 
     colorize_semantic_segmentation: bool = True
@@ -116,19 +133,40 @@ class OVRTXRendererCfg(RendererCfg):
     """Whether to colorize instance segmentation output. Defaults to True.
 
     If True, instance IDs are mapped to RGBA colors and returned as a ``uint8`` 4-channel array.
-    If False, raw instance IDs are returned as a ``uint32`` 1-channel array.
+    If False, raw instance IDs are returned as an ``int32`` 1-channel array.
 
     Regardless of this setting, the instance ID (or color) to prim-path mapping is exposed via
     ``camera.data.info["instance_segmentation"]["idToLabels"]`` and the instance ID (or color) to
     semantic-label mapping via ``camera.data.info["instance_segmentation"]["idToSemantics"]``.
     """
 
-    colorize_instance_id_segmentation: bool = True
-    """Whether to colorize instance ID segmentation output. Defaults to True.
+    semantic_segmentation_mapping: dict[str, tuple[int, int, int, int]] = {}
+    """RGBA colors for semantic labels such as ``{"class:robot": (61, 178, 255, 255)}``.
 
-    If True, instance IDs are mapped to RGBA colors and returned as a ``uint8`` 4-channel array.
-    If False, raw instance IDs are returned as a ``uint32`` 1-channel array.
+    Unspecified labels keep their generated colors. Applies to colorized semantic segmentation
+    pixels and their ``idToLabels`` metadata, matching the Isaac RTX palette contract.
     """
+
+    colorize_instance_id_segmentation: bool = True
+    """Retained compatibility field; ignored by the OVRTX renderer. Defaults to True.
+
+    OVRTX does not support ``instance_id_segmentation_fast``. Use
+    :attr:`colorize_instance_segmentation` to control colorization of the supported instance segmentation output.
+    """
+
+    motion_bvh: Literal["disable", "enable", "auto"] | None = None
+    """Motion BVH mode for non-visual sensor pipelines."""
+
+    apply_render_mode: ClassVar[Callable[[CameraCfg, RtxRenderMode], None]] = staticmethod(_apply_render_mode)
+    apply_minimal_shading_mode: ClassVar[Callable[[CameraCfg, RtxMinimalShadingMode], None]] = staticmethod(
+        _apply_minimal_shading_mode
+    )
+
+    def validate_config(self) -> None:
+        """Check that each color of :attr:`semantic_segmentation_mapping` has four integer channels in [0, 255]."""
+        for label, color in self.semantic_segmentation_mapping.items():
+            if len(color) != 4 or any(type(channel) is not int or not 0 <= channel <= 255 for channel in color):
+                raise ValueError(f"Semantic color for {label!r} must have four integer channels in [0, 255].")
 
     def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
         """Return the per-output layouts supported by the OVRTX renderer."""

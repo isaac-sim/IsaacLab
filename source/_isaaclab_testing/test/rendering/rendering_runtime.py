@@ -17,7 +17,6 @@ from typing import Any
 import torch
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_physx.physics import PhysxCfg
 
 from isaaclab.app import launch_simulation
 from isaaclab.physics import PhysicsCfg
@@ -58,10 +57,6 @@ class RenderingScene:
 
     def stabilize_camera(self, render_updates: int = 5) -> None:
         """Prime renderer history without advancing physics."""
-        if self.camera.cfg.renderer_cfg.renderer_type == "isaac_rtx":
-            import omni.usd
-
-            omni.usd.get_context().reset_renderer_accumulation()
         for _ in range(render_updates):
             self.render_camera()
 
@@ -86,10 +81,12 @@ def build_rendering_scene(
     """
     scene_cfg = copy.deepcopy(scene_cfg)
     scene_cfg.camera.data_types = list(data_types)
+    if {"rgb", "rgba"}.isdisjoint(scene_cfg.camera.data_types):
+        # The ISP only processes color output, which it requires.
+        scene_cfg.camera.isp_cfg = None
     scene_cfg.camera.background_color = background_color
     if physics_cfg is None:
         physics_cfg = {
-            "physx": PhysxCfg(enable_enhanced_determinism=True, enable_external_forces_every_iteration=True),
             "ovphysx": OvPhysxCfg(enable_enhanced_determinism=True, enable_external_forces_every_iteration=True),
             "newton": NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1, debug_mode=False, use_cuda_graph=True),
         }[physics_backend]

@@ -26,7 +26,7 @@ from ...managers import EventTermCfg, ManagerTermBase, SceneEntityCfg
 from ...utils import math as math_utils
 
 if TYPE_CHECKING:
-    from isaaclab_physx.assets import DeformableObject
+    from isaaclab_isaacsim.assets import DeformableObject
 
     from omni.replicator.core.scripts.utils.rng import ReplicatorRNG
     from pxr import Usd
@@ -185,6 +185,25 @@ class randomize_rigid_body_material(ManagerTermBase):
     On PhysX and OVPhysX, compliant-contact stiffness stored as negative native restitution is
     preserved. Restitution samples apply only to non-compliant shapes; friction is randomized for both.
 
+    ``contact_stiffness_range`` [N/m] (kp; Newton ke) and ``contact_damping_range`` [N*s/m]
+    (kd) default to ``None`` and preserve current gains. Stiffness must be positive: zero
+    means rigid contact on PhysX and zero spring stiffness on Newton. Use a custom event
+    for engine-specific zero stiffness. Gains use force-based units and affect Newton
+    solvers that consume ke/kd; OVPhysX runtime gain updates are unsupported.
+
+    The sampled values are per-shape material properties. The friction applied at a contact also depends
+    on the material of the other shape, such as the terrain, and on how the solver combines the two:
+
+    - **PhysX** and **OVPhysX**: Combined according to the materials' friction combine mode, see
+      :attr:`~isaaclab_isaacsim.sim.spawners.materials.PhysxRigidBodyMaterialCfg.friction_combine_mode`.
+    - **Newton with the MuJoCo Warp solver**: When both shapes have the same MuJoCo contact priority
+      (``mjc:priority``, which defaults to 0), the solver uses the larger of the two friction coefficients.
+      If the terrain friction is at or above the upper end of ``static_friction_range``, every contact
+      between the asset and the terrain uses the terrain friction, so this randomization has no effect on
+      them. To make it effective, set the terrain friction below the sampled range, or give the asset's
+      colliders a higher priority with
+      :attr:`~isaaclab_newton.sim.schemas.MujocoCollisionCfg.priority` so that their friction is used.
+
     .. attention::
         On PhysX, this function uses CPU tensors to assign the material properties. It is recommended to
         use this function only during the initialization of the environment.
@@ -215,6 +234,12 @@ class randomize_rigid_body_material(ManagerTermBase):
                 f" with type: '{type(self.asset)}'."
             )
 
+        stiffness = cfg.params.get("contact_stiffness_range")
+        if stiffness is not None and stiffness[0] <= 0:
+            raise ValueError(
+                "Contact stiffness must be positive: zero means rigid contact on PhysX and zero spring stiffness "
+                "on Newton. Use a custom event for engine-specific zero stiffness."
+            )
         self._impl = _get_backend_events(env).randomize_rigid_body_material(cfg, env)
 
     def __call__(
@@ -227,6 +252,8 @@ class randomize_rigid_body_material(ManagerTermBase):
         num_buckets: int,
         asset_cfg: SceneEntityCfg,
         make_consistent: bool = False,
+        contact_stiffness_range: tuple[float, float] | None = None,
+        contact_damping_range: tuple[float, float] | None = None,
     ) -> None:
         self._impl(
             env,
@@ -605,6 +632,8 @@ class randomize_physics_scene_gravity(ManagerTermBase):
 
     The distribution parameters are tuples of two lists with three floats each,
     representing the lower and upper bounds for the x, y, and z gravity components [m/s^2].
+    ``"add"`` and ``"scale"`` apply to the current ``env.sim.cfg.gravity`` on every call, so repeated calls
+    do not accumulate. Curricula can change the distribution parameters at runtime.
 
     Args:
         cfg: The configuration of the event term.
@@ -1233,7 +1262,8 @@ def push_by_setting_velocity(
 
     The function takes a dictionary of velocity ranges for each axis and rotation. The keys of the dictionary
     are ``x``, ``y``, ``z``, ``roll``, ``pitch``, and ``yaw``. The values are tuples of the form ``(min, max)``.
-    If the dictionary does not contain a key, the velocity is set to zero for that axis.
+    The sampled values are added to the current root velocity. If the dictionary does not contain a key,
+    the velocity along that axis is left unchanged.
     """
     asset: RigidObject | Articulation = env.scene[asset_cfg.name]
 
@@ -1747,7 +1777,7 @@ class randomize_visual_texture_material(ManagerTermBase):
             env: Environment owning this term.
         """
         super().__init__(cfg, env)
-        from isaaclab_physx.envs.mdp import events
+        from isaaclab_isaacsim.envs.mdp import events
 
         self._impl = events.randomize_visual_texture_material(cfg, env)
 
@@ -1799,7 +1829,7 @@ class randomize_visual_color(ManagerTermBase):
             env: Environment owning this term.
         """
         super().__init__(cfg, env)
-        from isaaclab_physx.envs.mdp import events
+        from isaaclab_isaacsim.envs.mdp import events
 
         self._impl = events.randomize_visual_color(cfg, env)
 
@@ -1957,9 +1987,9 @@ def _get_backend_events(env: ManagerBasedEnv) -> ModuleType:
         from isaaclab_ov.physics import OvPhysxCfg
 
         expected_cfg_type = OvPhysxCfg
-    elif "isaaclab_physx" in physics_cfg_modules:
-        from isaaclab_physx.envs.mdp import events
-        from isaaclab_physx.physics import PhysxCfg
+    elif "isaaclab_isaacsim" in physics_cfg_modules:
+        from isaaclab_isaacsim.envs.mdp import events
+        from isaaclab_isaacsim.physics import PhysxCfg
 
         expected_cfg_type = PhysxCfg
     else:
@@ -1970,7 +2000,7 @@ def _get_backend_events(env: ManagerBasedEnv) -> ModuleType:
 
 
 class _GravityRandomization(ManagerTermBase):
-    """Cache distribution bounds and sample gravity values."""
+    """Cache distribution bounds and sample gravity from the simulation's configured gravity."""
 
     def __init__(self, cfg: EventTermCfg, env: ManagerBasedEnv, device: str) -> None:
         super().__init__(cfg, env)
@@ -1981,23 +2011,31 @@ class _GravityRandomization(ManagerTermBase):
         if cfg.params["operation"] not in ("add", "scale", "abs"):
             raise NotImplementedError(f"Unknown gravity operation: {cfg.params['operation']!r}.")
         self._last_gravity_params = None
+        self._last_configured_gravity = None
 
     def _sample_gravity(
         self,
         gravity: torch.Tensor,
+        rows: torch.Tensor | slice,
         params: tuple[list[float], list[float]],
         operation: Literal["add", "scale", "abs"],
-    ) -> torch.Tensor:
+    ) -> None:
+        """Write configured gravity randomized by ``operation`` into ``gravity[rows]``, so calls never accumulate."""
+        if not isinstance(rows, slice):
+            rows = torch.as_tensor(rows, device=gravity.device)
+            if rows.dtype == torch.bool:
+                rows = torch.arange(gravity.shape[0], device=gravity.device)[rows]
         # Curricula can change bounds without rebuilding the term.
         key = (tuple(params[0]), tuple(params[1]))
         if key != self._last_gravity_params:
             self._last_gravity_params = key
             self._bounds = torch.tensor(params, device=self._sampling_device, dtype=torch.float32)
-        return _randomize_prop_by_op(
-            gravity.clone(),
-            (self._bounds[0], self._bounds[1]),
-            None,
-            slice(None),
-            operation=operation,
-            distribution=self._distribution,
+        # Runtime edits to the simulation config move the baseline.
+        configured = tuple(self._env.sim.cfg.gravity)
+        if configured != self._last_configured_gravity:
+            self._last_configured_gravity = configured
+            self._configured_gravity = torch.tensor(configured, device=self._sampling_device, dtype=torch.float32)
+        gravity[rows] = self._configured_gravity
+        _randomize_prop_by_op(
+            gravity, (self._bounds[0], self._bounds[1]), rows, slice(None), operation, self._distribution
         )

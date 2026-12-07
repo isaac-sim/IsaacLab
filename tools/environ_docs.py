@@ -28,12 +28,15 @@ from typing import TYPE_CHECKING
 
 import gymnasium as gym
 
+from isaaclab_rl.rsl_rl import RslRlDistillationRunnerCfg
+
 from isaaclab_tasks.utils.hydra import (
     _LEGACY_PRESET_ALIASES,
     PresetTarget,
     enumerate_task_presets,
     is_task_run_launchable,
 )
+from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
 if TYPE_CHECKING:
     from gymnasium.envs.registration import EnvSpec
@@ -43,11 +46,12 @@ if TYPE_CHECKING:
 # under their typed ``physics=`` or ``renderer=`` selectors, never ``presets=``.
 _BACKEND_MIRROR_NAMES = frozenset(
     {
-        "isaacsim_physx",
-        "isaacsim_rtx",
         "newton_kamino",
         "newton_mjwarp",
+        "newton_mjwarp_nerd",
         "newton_mjwarp_vbd_proxy",
+        "newton_nerd",
+        "newton_steel",
         "ovphysx",
         "ovrtx",
         "physx",
@@ -59,7 +63,14 @@ _BACKEND_MIRROR_NAMES = frozenset(
 
 # RL libraries listed in a stable order across generated docs.
 _RL_LIBRARY_ORDER = ("rl_games", "rsl_rl", "skrl", "sb3", "rlinf", "torchrl")
-_ALGORITHM_LABELS = {"": "PPO", "ppo": "PPO", "amp": "AMP", "ippo": "IPPO", "mappo": "MAPPO"}
+_ALGORITHM_LABELS = {
+    "": "PPO",
+    "ppo": "PPO",
+    "amp": "AMP",
+    "ippo": "IPPO",
+    "mappo": "MAPPO",
+    "supermimic": "SuperMimic",
+}
 
 # Gym IDs excluded from the training list. The ``-Eval`` suffix marks dedicated
 # evaluation variants (e.g. ``IsaacContrib-Assemble-Trocar-G129-Dex3-Eval``, an alias
@@ -105,7 +116,7 @@ _SELECTOR_LABELS = {
 # commands until the corresponding task supports them end to end.
 _NEWTON_MJWARP_EXCLUSIONS = frozenset(
     {
-        "IsaacContrib-Factory-Franka",
+        "IsaacContrib-NIST-Franka",
         "IsaacContrib-Place-Mug-Agibot-Left-Arm-RmpFlow",
         "IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-RmpFlow",
         "IsaacContrib-Stack-Cube-Bin-Franka-IK-Rel-Mimic",
@@ -150,6 +161,7 @@ class EnvironmentDocRow:
     # Launchable (physics, renderer, presets) combinations of the displayed names, ``None`` leaving an
     # axis to the config. Empty for tasks with nothing to select.
     launchable_runs: tuple[tuple[str | None, str | None, str | None], ...] = ()
+    training_checkpoint_libraries: tuple[str, ...] = ()
 
 
 def _supports_warp_frontend(
@@ -159,11 +171,12 @@ def _supports_warp_frontend(
     domain_preset: str | None = None,
 ) -> bool:
     """Return whether a task configuration can run through ``--frontend warp``."""
-    if presets is None or "newton_mjwarp" not in presets.get(PresetTarget.PHYSICS, []):
+    # MDP2 environments compile their own Warp step; the frontend builds manager-based and direct environments.
+    if workflow == "MDP2" or presets is None or "newton_mjwarp" not in presets.get(PresetTarget.PHYSICS, []):
         return False
 
     try:
-        from isaaclab_experimental.envs.frontend import FrontendIncompatibleError, WarpFrontend
+        from isaaclab_experimental.deprecated.envs.frontend import FrontendIncompatibleError, WarpFrontend
 
         from isaaclab_tasks.utils import resolve_task_config
 
@@ -275,12 +288,11 @@ def _infer_implicit_physics_names(task_name: str) -> set[str]:
     alias. The preset CLI excludes ``default`` from help listings, but users
     still select PhysX via ``physics=physx`` (or by falling back to default).
     """
-    from isaaclab_physx.physics import PhysxCfg
+    from isaaclab_isaacsim.physics import PhysxCfg
 
     from isaaclab.physics import PhysicsCfg
 
     from isaaclab_tasks.utils.hydra import collect_presets
-    from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
     env_cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
     names: set[str] = set()
@@ -339,7 +351,6 @@ def _domain_presets_for_docs(preset_map: dict[PresetTarget, list[str]]) -> list[
 def _default_domain_presets(task_name: str) -> tuple[str, ...]:
     """Return domain preset aliases that resolve to the task's default config."""
     from isaaclab_tasks.utils.hydra import collect_presets
-    from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
     fields_by_path = collect_presets(load_cfg_from_registry(task_name, "env_cfg_entry_point"))
     typed_targets = tuple(target for target in PresetTarget if target.base_classes)
@@ -607,10 +618,14 @@ def get_workflow(entry_point: str | Callable[..., object]) -> str:
             env_creator = gym.envs.registration.load_env_creator(entry_point)
 
     if isinstance(env_creator, type):
+        from isaaclab_experimental.envs import MDP2Env
+
         from isaaclab.envs import ManagerBasedRLEnv
 
         if issubclass(env_creator, ManagerBasedRLEnv):
             return "Manager Based"
+        if issubclass(env_creator, MDP2Env):
+            return "MDP2"
     return "Direct"
 
 
@@ -679,6 +694,11 @@ def collect_environment_doc_rows(
                     unreachable = {name for name in names if all(run[axis] != name for run in launchable_runs)}
                     preset_map[target] = [name for name in preset_map[target] if name not in unreachable]
         agents = apply_rl_library_overrides(spec.id, parse_rl_libraries_from_kwargs(spec.kwargs))
+        training_checkpoint_libraries = ()
+        if "rsl_rl_cfg_entry_point" in spec.kwargs:
+            agent_cfg = load_cfg_from_registry(spec.id, "rsl_rl_cfg_entry_point")
+            if isinstance(agent_cfg, RslRlDistillationRunnerCfg) and not agent_cfg.resume:
+                training_checkpoint_libraries = ("rsl_rl",)
         visible_domain_presets = set(_selector_names_for_docs(preset_map)[PresetTarget.DOMAIN])
         default_checkpoint_presets = ()
         if spec.id.startswith("Isaac-"):
@@ -715,6 +735,7 @@ def collect_environment_doc_rows(
                 required_extras=TASK_REQUIRED_EXTRAS.get(spec.id, ()),
                 warp_presets=warp_presets,
                 launchable_runs=launchable_runs,
+                training_checkpoint_libraries=training_checkpoint_libraries,
             )
         )
 
@@ -809,8 +830,9 @@ def render_environment_browser_task_rows(
             ",".join(row.required_extras),
             row.warp_presets,
             ["|".join(name or "" for name in run) for run in row.launchable_runs],
+            row.training_checkpoint_libraries,
         ]
-        optional_defaults = ["", False, {}, {}, "", None, []]
+        optional_defaults = ["", False, {}, {}, "", None, [], ()]
         last_value = next(
             (
                 index

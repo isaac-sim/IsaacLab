@@ -21,6 +21,8 @@ from ..sim.utils.stage import get_current_stage
 
 if TYPE_CHECKING:
     from ..cloner import ReplicateContext
+    from ..managers import ActionManager
+    from ..scene import InteractiveScene
     from ..scene_data import SceneDataBackend
     from ..sim.simulation_context import SimulationContext
     from .physics_manager_cfg import PhysicsCfg
@@ -42,12 +44,14 @@ class PhysicsEvent(Enum):
     """Physics model is being constructed.
     Fired during scene building, before simulation can run. Use this to register
     physics representations (rigid bodies, joints, constraints) with the solver.
+    Native handles need not be available yet; this event does not imply runtime readiness.
     """
 
     PHYSICS_READY = "physics_ready"
     """Physics is initialized and queryable.
     Fired after all physics data structures are created and the simulation is
-    ready to step. Assets can now read initial state (positions, velocities).
+    ready to step. Native handles and state buffers are available to callbacks, which
+    initialize consumers in callback priority order.
     """
 
     STOP = "stop"
@@ -277,12 +281,21 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         )
 
     @staticmethod
-    def _relocate_articulation_root(
+    def relocate_articulation_root(
         articulation_prim: Any,
         companion_schema: str,
         companion_namespace: str,
     ) -> Any:
-        """Move root-bearing schemas and authored properties to the root link's parent."""
+        """Move root-bearing schemas and authored properties to the root link's parent.
+
+        Args:
+            articulation_prim: The root link whose articulation schemas must move.
+            companion_schema: The backend's articulation-root schema.
+            companion_namespace: The attribute namespace owned by that schema.
+
+        Returns:
+            The parent prim carrying the relocated root schemas and properties.
+        """
         # Keep pxr local: this module is imported while environment configs load (via the manager
         # classes), and config loading must not pull USD/omni modules before the simulation app
         # starts.
@@ -305,19 +318,19 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             companion_namespace_override = articulation_root_companion_namespace(schema_name)
             if schema_name == companion_schema:
                 properties = list(articulation_prim.GetAuthoredPropertiesInNamespace(companion_namespace))
-            elif companion_namespace_override is not None:
-                # a backend-registered schema, possibly an unregistered token the registry cannot
-                # describe, so take the namespace the backend declared for it
-                properties = list(articulation_prim.GetAuthoredPropertiesInNamespace(companion_namespace_override))
-            elif schema_name == root_schema or (
-                definition is not None and root_schema in definition.GetAppliedAPISchemas()
+            elif definition is not None and (
+                schema_name == root_schema
+                or root_schema in definition.GetAppliedAPISchemas()
+                or companion_namespace_override is not None
             ):
+                # Schema ownership is narrower than a shared namespace such as `newton`.
                 properties = []
-                if definition is not None:
-                    for property_name in definition.GetPropertyNames():
-                        prop = articulation_prim.GetProperty(property_name)
-                        if prop and prop.IsAuthored():
-                            properties.append(prop)
+                for property_name in definition.GetPropertyNames():
+                    prop = articulation_prim.GetProperty(property_name)
+                    if prop and prop.IsAuthored():
+                        properties.append(prop)
+            elif companion_namespace_override is not None:
+                properties = list(articulation_prim.GetAuthoredPropertiesInNamespace(companion_namespace_override))
             else:
                 continue
             schemas_to_move.append((schema_name, properties))
@@ -328,7 +341,17 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             for prop in properties:
                 if not prop.FlattenTo(new_root):
                     raise RuntimeError(f"Failed to move '{prop.GetPath()}' to '{new_root.GetPath()}'.")
-        for schema_name, _ in schemas_to_move:
+        for schema_name, properties in schemas_to_move:
+            for prop in properties:
+                articulation_prim.RemoveProperty(prop.GetName())
+                # Removing a local spec cannot erase an opinion supplied by a reference.
+                if prop.IsAuthored():
+                    if isinstance(prop, Usd.Attribute):
+                        prop.Block()
+                        if prop.GetConnections():
+                            prop.SetConnections([])
+                    else:
+                        prop.SetTargets([])
             if not articulation_prim.RemoveAppliedSchema(schema_name):
                 raise RuntimeError(f"Failed to remove '{schema_name}' from '{articulation_prim.GetPath()}'.")
         if articulation_prim.HasAPI(UsdPhysics.ArticulationRootAPI) or not new_root.HasAPI(
@@ -338,6 +361,14 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
                 f"Failed to relocate articulation root '{articulation_prim.GetPath()}' to '{new_root.GetPath()}'."
             )
         return new_root
+
+    def _register_physics_consumer(self, consumer: Any) -> None:
+        """Allow a backend to prepare an asset or physics sensor before public readiness.
+
+        Consumers retain their normal readiness subscriptions. Backends that need early
+        native binding acquisition can initialize them directly during runtime construction.
+        The default leaves initialization to the normal callback priority order.
+        """
 
     def register_callback(
         self,
@@ -506,8 +537,8 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         if get_setting and get_setting("/isaaclab/anim_recording/enabled") and not self.supports_anim_recording:
             raise ValueError(
                 f"'--anim_recording_enabled' was set, but the active physics backend ('{type(self).__name__}') does not"
-                " support the OVD Recorder. Select the PhysX backend, e.g. by appending"
-                " 'physics=isaacsim_physx' to the command line."
+                " support the OVD Recorder, which only records Isaac Sim PhysX. Set the simulation's physics to"
+                " isaaclab_isaacsim.physics.PhysxCfg()."
             )
 
     @abstractmethod
@@ -558,8 +589,8 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         how perspective video frames are captured when no visualizer is active.
 
         Returns:
-            ``"kit"`` for backends that use Kit/Replicator (e.g. :class:`~isaaclab_physx.physics.PhysxManager`),
-            ``"newton_gl"`` for backends that use a headless Newton GL viewer
+            ``"kit"`` for backends that use Kit/Replicator (e.g. :class:`~isaaclab_isaacsim.physics.PhysxManager`),
+            ``"newton"`` for backends that use a headless Newton GL viewer
             (e.g. :class:`~isaaclab_newton.physics.NewtonManager`),
             or ``None`` if the backend does not support perspective video capture.
         """
@@ -666,6 +697,52 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
 
         When this returns ``True`` the environment should call :meth:`step`
         once per policy step instead of looping ``decimation`` times.
+        """
+        return False
+
+    def after_replay(self, num_steps: int) -> None:
+        """Do the host work of :meth:`step` for steps whose device work a CUDA graph replayed, such as advancing the
+        simulation time. The default does nothing.
+
+        Args:
+            num_steps: Calls of :meth:`step` that the graph recorded.
+        """
+
+    def supports_step_capture(self) -> bool:
+        """Whether :meth:`step` can be recorded into a CUDA graph by :meth:`capture`, as part of a step of an
+        environment that replays the graph. The default is ``False``: such environments step the physics eagerly."""
+        return False
+
+    def capture(self, fn: Callable[[], None]) -> Any:
+        """Record ``fn`` into a Warp graph, without running it, for :func:`warp.capture_launch` to replay.
+
+        ``fn`` may call :meth:`step` if :meth:`supports_step_capture` is ``True``. The backend chooses how to capture,
+        such as on a stream of its own while a renderer shares the device; the default records on Warp's current
+        stream of the device.
+
+        Args:
+            fn: Work to record. Perform lazy initialization before capture.
+
+        Returns:
+            The captured graph.
+        """
+        import warp as wp
+
+        with wp.ScopedCapture(device=self._device) as capture:
+            fn()
+        return capture.graph
+
+    def handle_actions(self, actions: ActionManager, scene: InteractiveScene) -> bool:
+        """Run the environment's actions and asset writes inside :meth:`step`, before every physics step.
+
+        The default implementation handles nothing.
+
+        Args:
+            actions: Environment action manager.
+            scene: Scene whose assets write to the simulation.
+
+        Returns:
+            Whether :meth:`step` now applies the actions and writes the assets.
         """
         return False
 

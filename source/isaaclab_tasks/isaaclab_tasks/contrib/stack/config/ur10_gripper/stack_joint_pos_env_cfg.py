@@ -3,8 +3,8 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab_physx.assets import SurfaceGripperCfg
-from isaaclab_physx.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_isaacsim.assets import SurfaceGripperCfg
+from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
 
 from isaaclab.assets import RigidObjectCfg
 from isaaclab.envs.mdp.actions.actions_cfg import SurfaceGripperBinaryActionCfg
@@ -19,10 +19,12 @@ from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 from isaaclab_tasks.contrib.stack import mdp
 from isaaclab_tasks.contrib.stack.mdp import franka_stack_events
 from isaaclab_tasks.contrib.stack.stack_env_cfg import (
+    SURFACE_GRIPPER_PHYSX_CFG,
     StackEnvCfg,
     raise_if_surface_gripper_on_gpu,
     raise_if_surface_gripper_on_newton,
 )
+from isaaclab_tasks.utils import preset
 
 from isaaclab_assets.robots.universal_robots import (  # isort: skip
     UR10_LONG_SUCTION_CFG,
@@ -96,6 +98,9 @@ class UR10CubeStackEnvCfg(StackEnvCfg):
     def __post_init__(self):
         # post init of parent
         super().__post_init__()
+        # SurfaceGripper still uses Isaac Sim's GripperView.
+        physics = SURFACE_GRIPPER_PHYSX_CFG.copy()
+        self.sim.physics = preset(default=physics, physx=physics)
 
         # Set events
         self.events = EventCfgLongSuction()

@@ -3,16 +3,42 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""OVRTX format selection without importing the optional native runtime."""
+"""OVRTX version compatibility without importing the optional native runtime."""
 
-from importlib.metadata import PackageNotFoundError, version
+from __future__ import annotations
 
-from packaging.version import Version
+import importlib.metadata
+import logging
 
-try:
-    OVRTX_VERSION = Version(version("ovrtx"))
-except PackageNotFoundError:
-    # Documentation mocks the native runtime without installing its distribution.
-    OVRTX_VERSION = None
+from packaging.version import InvalidVersion, Version
 
-OVRTX_USES_NAMED_SEGMENTATION_MAPS = OVRTX_VERSION is not None and OVRTX_VERSION.release[:2] >= (0, 7)
+logger = logging.getLogger(__name__)
+
+
+def _detect_ovrtx_version() -> Version | None:
+    """Return the installed ``ovrtx`` version from package metadata.
+
+    Returns:
+        The installed version, or ``None`` when ``ovrtx`` is absent or unparsable.
+    """
+    try:
+        raw = importlib.metadata.version("ovrtx")
+    except importlib.metadata.PackageNotFoundError:
+        # Documentation and kitless environments without ovrtx do not install its distribution.
+        return None
+    try:
+        return Version(raw)
+    except InvalidVersion:
+        logger.warning("Could not parse ovrtx version %r; assuming the OVRTX 0.7 lidar contract.", raw)
+        return None
+
+
+# Internal pre-1.0 builds report 0.8.0.dev versions; ovrtx 0.8 will not be published externally.
+# TODO: Remove once pyproject.toml pins ovrtx >= 1.0.0.
+OVRTX_VERSION: Version | None = _detect_ovrtx_version()
+"""Installed ``ovrtx`` version, or ``None`` when absent or unparsable."""
+
+
+def uses_ovrtx_08() -> bool:
+    """Return whether :data:`OVRTX_VERSION` uses the post-0.7 lidar contract."""
+    return OVRTX_VERSION is not None and OVRTX_VERSION.release[:2] >= (0, 8)
