@@ -11,6 +11,7 @@ import torch
 import yaml
 
 from .. import to_dict
+from ..dict import replace_slices_with_strings
 
 
 class _Dumper(yaml.Dumper):
@@ -22,11 +23,7 @@ _Dumper.add_multi_representer(
     torch.Tensor,
     lambda dumper, tensor: dumper.represent_str(f"tensor(shape={list(tensor.shape)}, dtype={tensor.dtype})"),
 )
-# same format as :func:`~isaaclab.utils.dict.replace_slices_with_strings`, which
-# :func:`~isaaclab.utils.dict.replace_strings_with_slices` turns back into slices
-_Dumper.add_representer(
-    slice, lambda dumper, value: dumper.represent_str(f"slice({value.start},{value.stop},{value.step})")
-)
+_Dumper.add_representer(slice, lambda dumper, value: dumper.represent_str(replace_slices_with_strings(value)))
 
 
 def load_yaml(filename: str) -> dict:

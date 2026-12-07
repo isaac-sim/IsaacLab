@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import pytest
+import torch
 import yaml
 
 from isaaclab.utils.dict import replace_strings_with_slices
@@ -55,21 +56,14 @@ def test_dump_yaml_preserves_yml_extension(monkeypatch, tmp_path, filename):
     assert load_yaml(filename) == {"value": 42}
 
 
-def test_dump_yaml_writes_tensors_as_their_shape_and_dtype(tmp_path):
-    """A tensor in a config, such as reset states given as tensors, is described rather than pickled, so that
-    :func:`load_yaml` reads the file back."""
-    import torch
-
-    dump_yaml(str(tmp_path / "env.yaml"), {"states": {"pose": torch.zeros(32, 7)}})
-
-    assert load_yaml(str(tmp_path / "env.yaml")) == {"states": {"pose": "tensor(shape=[32, 7], dtype=torch.float32)"}}
-
-
-def test_dump_yaml_writes_slices_as_strings_that_load_back(tmp_path):
-    # scene entity configs default their index selections to slice(None)
-    data = {"asset_cfg": {"joint_ids": slice(None), "body_ids": slice(1, -1, 2)}}
+def test_dump_yaml_writes_readable_tensor_and_slice_values(tmp_path):
+    """Configuration values use the readable representations accepted by the loader."""
+    data = {"states": {"pose": torch.zeros(32, 7)}, "selections": [slice(None), (slice(1, -1, 2),)]}
     dump_yaml(str(tmp_path / "env.yaml"), data)
 
     loaded = load_yaml(str(tmp_path / "env.yaml"))
-    assert loaded == {"asset_cfg": {"joint_ids": "slice(None,None,None)", "body_ids": "slice(1,-1,2)"}}
-    assert replace_strings_with_slices(loaded) == data
+    assert loaded == {
+        "states": {"pose": "tensor(shape=[32, 7], dtype=torch.float32)"},
+        "selections": ["slice(None,None,None)", ("slice(1,-1,2)",)],
+    }
+    assert replace_strings_with_slices(loaded)["selections"] == data["selections"]
