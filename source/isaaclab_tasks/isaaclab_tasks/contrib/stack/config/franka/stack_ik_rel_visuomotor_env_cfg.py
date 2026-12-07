@@ -338,7 +338,10 @@ class FrankaCubeStackVisuomotorEnvCfg(StackEnvCfg):
         # Set wrist camera
         self.scene.wrist_cam = CameraCfg(
             renderer_cfg=MultiBackendRendererCfg().rtx,
-            prim_path="{ENV_REGEX_NS}/Robot/(Geometry/.*/)?panda_hand/wrist_cam",
+            prim_path=(
+                "{ENV_REGEX_NS}/Robot/Geometry/panda_link0/panda_link1/panda_link2/panda_link3/"
+                "panda_link4/panda_link5/panda_link6/panda_link7/panda_hand/wrist_cam"
+            ),
             update_period=0.0,
             height=200,
             width=200,
