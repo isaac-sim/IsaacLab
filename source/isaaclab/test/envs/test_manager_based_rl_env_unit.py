@@ -441,6 +441,8 @@ def test_requested_resets_join_real_step_and_autoreset(viewer_reset, reset_ids, 
     assert rewards.tolist() == [2.0, 4.0, 6.0, 8.0]
     assert terminated.tolist() == ([True, True, True, False] if viewer_reset else [True, False, True, False])
     assert truncated.tolist() == [False, False, False, True]
+    # Reset events read reset_buf as the task-outcome mask; a request must not look like one.
+    assert env.reset_buf.tolist() == [False, False, True, True]
     assert observations["policy"].tolist() == expected_observation
     assert extras["final_obs"]["policy"].tolist() == [2.0, 4.0, 6.0, 8.0]
     assert env.termination_manager.get_term("success").tolist() == [False, False, True, False]
