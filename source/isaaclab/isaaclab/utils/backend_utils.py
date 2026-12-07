@@ -21,7 +21,6 @@ _BACKEND_PACKAGES = {"ovphysx": "isaaclab_ov", "physx": "isaaclab_isaacsim"}
 
 KIT_SELECTOR_REPLACEMENTS = {
     "isaacsim_physx": "'ovphysx' or 'newton_mjwarp'",
-    "isaacsim_rtx": "'ovrtx' or 'newton_renderer'",
 }
 """Selectors that run on Isaac Sim (Kit), mapped to the Kit-free alternatives that replace them."""
 
@@ -46,33 +45,10 @@ def warn_kit_selector(name: str, stacklevel: int = 2) -> None:
 
 
 def get_default_renderer_cfg() -> RendererCfg:
-    """Return the default :class:`~isaaclab.renderers.renderer_cfg.RendererCfg` for cameras.
+    """Return the default camera renderer configuration: Newton Warp."""
+    from isaaclab_newton.renderers import NewtonWarpRendererCfg
 
-    Lazily imports :mod:`isaaclab_isaacsim.renderers` and returns a new
-    :class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg` instance.
-
-    Returns:
-        A new default Isaac RTX renderer configuration.
-
-    Raises:
-        ImportError: If :mod:`isaaclab_isaacsim.renderers` cannot be imported or does not
-            expose ``IsaacRtxRendererCfg``.
-    """
-    try:
-        renderers_mod = importlib.import_module("isaaclab_isaacsim.renderers")
-    except ImportError as e:
-        raise ImportError(
-            "The default camera renderer configuration requires the optional 'isaaclab_isaacsim' "
-            "package (import 'isaaclab_isaacsim.renderers'). Install isaaclab_isaacsim or set "
-            "CameraCfg.renderer_cfg explicitly."
-        ) from e
-    try:
-        default_cls = renderers_mod.IsaacRtxRendererCfg
-    except AttributeError as e:
-        raise ImportError(
-            "Module 'isaaclab_isaacsim.renderers' is available but does not define 'IsaacRtxRendererCfg'."
-        ) from e
-    return default_cls()
+    return NewtonWarpRendererCfg()
 
 
 class FactoryBase:

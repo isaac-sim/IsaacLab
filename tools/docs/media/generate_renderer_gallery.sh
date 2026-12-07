@@ -58,21 +58,8 @@ capture_kitless() {
         "${COMMON_ARGS[@]}"
 }
 
-capture_isaac_rtx() {
-    local capture_group="$1"
-    uv run --frozen --extra isaacsim python "${CAPTURE_SCRIPT}" \
-        --renderer-backend isaac_rtx \
-        --capture-group "${capture_group}" \
-        "${COMMON_ARGS[@]}"
-}
-
 capture_kitless newton standard
 capture_kitless ovrtx standard
 for mode in "${SIMPLE_SHADING_MODES[@]}"; do
     capture_kitless ovrtx "${mode}"
-done
-
-capture_isaac_rtx standard
-for mode in "${SIMPLE_SHADING_MODES[@]}"; do
-    capture_isaac_rtx "${mode}"
 done

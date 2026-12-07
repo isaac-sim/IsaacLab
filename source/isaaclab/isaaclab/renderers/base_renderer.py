@@ -89,16 +89,16 @@ class BaseRenderer(ABC):
         pass
 
     @abstractmethod
-    def create_render_data(self, spec: CameraRenderSpec) -> str:
+    def create_render_data(self, spec: CameraRenderSpec, *, data_path: str) -> None:
         """Create render data for the given camera :class:`CameraRenderSpec`.
 
         Args:
             spec: Immutable description of the tiled camera (paths, config, device).
+            data_path: Absolute path to register on this renderer, such as ``/Sensor/Wrist``.
+                Pass it to subsequent camera operations. Cleanup makes it available for reuse.
 
-        Returns:
-            Absolute data path identifying this capture within the simulation. It stays valid until :meth:`cleanup`.
-            Pass the path back to this renderer for all subsequent camera operations. Camera still forwards
-            legacy object handles from custom implementations during the deprecation period.
+        Raises:
+            FileExistsError: If the path is already registered on this renderer.
         """
         pass
 
@@ -228,7 +228,7 @@ class BaseRenderer(ABC):
         """Release the renderer resources for a capture.
 
         Args:
-            render_data: The capture data path returned by :meth:`create_render_data`.
+            render_data: The capture data path passed to :meth:`create_render_data`.
         """
         pass
 
