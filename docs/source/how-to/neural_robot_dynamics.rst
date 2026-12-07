@@ -61,7 +61,7 @@ Configuration ownership
 -----------------------
 
 The neural package follows Isaac Lab's functional boundaries: model definitions at the root,
-solver integration in ``physics/``, training configuration in ``rl/`` and recorder terms/configuration
+solver integration in ``physics/``, training configuration in ``rl/`` and dynamics capture
 in ``record/``. The scripts own task resolution and compose those pieces before simulation starts;
 the neural library does not import task registrations or resolve presets.
 
@@ -69,7 +69,7 @@ the neural library does not import task registrations or resolve presets.
   such as ``AnymalCNeRDCfg`` are independent of recording, training and inference.
 * ``NeRDTrainingCfg`` owns optimizer, batch, noise and validation settings.
 * Recording uses an ordinary task environment configuration containing exploration actions,
-  reset/termination events and ``RecorderManager`` terms. The standard environment owns stepping.
+  reset/termination events. The script owns capture and episode boundaries; the environment owns stepping.
 * ``NeRDSolverCfg`` and ``MJWarpNeRDSolverCfg`` own checkpoint selection, articulation selection
   and inference settings. The checkpoint persists the model definition and its physical contract.
 
@@ -115,15 +115,15 @@ and constraint capacity explicitly.
 Recording architecture
 ----------------------
 
-Recording uses the existing ``RecorderManager`` hooks and the normal environment step. A dynamics recorder
-term copies state and contact inputs before physics, then adds consumed controls, free-motion labels and
-validity after physics. Exploration actions own command generators; reset events write sampled states,
+The recording script sets ``autoreset=False`` and calls ``NeRDDynamicsRecorder`` around the normal
+environment step. It copies state and contact inputs before stepping, then captures consumed controls,
+free-motion labels and validity before resetting completed episodes. Exploration actions own command generators; reset events write sampled states,
 and termination terms declare the exploration duration and reject divergent state.
 
-Frames stay batched across environments. The recorder term writes them through the native
+Frames stay batched across environments. The recorder writes them through the native
 ``TrajectoryWriter`` every ``shard_frames`` steps as one contiguous stream per environment, and each reset
-marks the next frame of its environments as an episode start. The manager exports no per-environment
-episodes, so the cost of recording does not grow with the number of episodes. Training and validation
+marks the next frame of its environments as an episode start. Capture writes no per-environment
+episode files, so the cost of recording does not grow with the number of episodes. Training and validation
 split by environment.
 
 Run policies
