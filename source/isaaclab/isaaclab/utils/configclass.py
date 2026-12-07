@@ -472,7 +472,7 @@ def _process_mutable_types(cls):
             # get class member
             f = getattr(base, key)
             # skip members
-            if _skippable_class_member(key, f):
+            if key not in ann and _skippable_class_member(key, f):
                 continue
             # store class member if it is not a type or if it is already present in annotations
             if not isinstance(f, type) or key in ann:
