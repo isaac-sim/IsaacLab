@@ -495,6 +495,7 @@ def test_finalize_reports_all_errors():
     builder.add_reward("func_arguments", mdp2.Reward(joint_pos_l2, inputs={"pos": robot.joint_pos}))
     builder.add_event("function_arguments", mdp2.Event(reset_joints_by_offset, outputs={"pos": robot.joint_pos}))
     builder.add_event("read_only", mdp2.Event(push_by_adding_velocity, outputs={"joint_vel": robot.joint_acc}))
+    builder.add_reward("scale", mdp2.Reward(is_alive, inputs={"joint_pos": robot.joint_pos}, scale=robot.joint_pos))
 
     with pytest.raises(ValueError) as error:
         builder.finalize(backend="warp")
@@ -520,6 +521,7 @@ def test_finalize_reports_all_errors():
         " ['cache', 'pos', 'rng']: missing a required argument: 'joint_pos'" in message
     )
     assert "events.read_only: 'robot.joint_acc' is read-only" in message
+    assert "rewards.scale: the scale 'robot.joint_pos' must be a float field of one per world" in message
 
 
 def test_schedule_edits_keep_phases_and_dependencies():
@@ -1374,9 +1376,10 @@ Its compute writes its state, which a quantity may do; repeating it changes noth
 """
 
 
-def test_curriculum_reads_quantity_and_scales_noise():
+def test_curriculum_reads_quantity_and_scales_noise_and_rewards():
     """A sticky quantity is shared by a reward, an observation, and a curriculum, which reads what the episodes that
-    ended left and scales observation noise by its progress, in an MDP that can be captured whole."""
+    ended left, scales observation noise by its progress, and ramps a reward by its fraction, in an MDP that can be
+    captured whole."""
     results = {}
     for backend in ("torch", "warp"):
         scene = PointMassScene(num_worlds=4, joint_names=("x", "y"), device=DEVICE)
@@ -1386,9 +1389,16 @@ def test_curriculum_reads_quantity_and_scales_noise():
         curriculum = mdp2.Event(
             mdp2.mdp.difficulty_scheduler,
             inputs={"succeeded": mdp2.quantities.reached},
-            params={"max_difficulty": 2, "min_progress": 0.5},
+            params={"max_difficulty": 4, "min_progress": 0.5},
         )
         builder.add_event("curriculum", curriculum)
+        fraction = mdp2.term_state("events.curriculum", "fraction")
+        ramp = mdp2.Quantity(mdp2.mdp.interpolate, inputs={"fraction": fraction}, params={"initial": 0.2, "final": 1.0})
+        builder.add_quantity("ramp", ramp)
+        penalty = mdp2.Reward(
+            mdp2.mdp.value, inputs={"value": mdp2.quantities.reached}, weight=-1.0, scale=mdp2.quantities.ramp
+        )
+        builder.add_reward("penalty", penalty)
         noise = mdp2.UniformNoise(-1.0, 1.0, scale=mdp2.term_state("events.curriculum", "progress"))
         observation = mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos}, noise=noise)
         builder.add_observation("policy", "joint_pos", observation)
@@ -1401,16 +1411,26 @@ def test_curriculum_reads_quantity_and_scales_noise():
 
         assert mdp.is_fully_capturable
 
-        # No episode succeeded yet, so there is no progress and no noise.
+        # No episode succeeded yet, so there is no progress and no noise, and the penalty is at its initial scale.
         env_reset(mdp, state, scene, transition.observations, all_worlds)
         assert torch.equal(transition.observations["policy"].torch[:, 0], joint_positions[:, 0])
-
-        # Every world reaches, then resets: each difficulty rises to 1 of 2, and the noise grows to half its range.
         joint_positions[:, 0] = 0.5
         mdp2.evaluate(mdp, state, transition)
-        assert (transition.rewards.torch > 0.0).all()
-        env_reset(mdp, state, scene, transition.observations, all_worlds)
+        expected = torch.full_like(transition.rewards.torch, 0.8 * mdp.step_dt)
+        torch.testing.assert_close(transition.rewards.torch, expected)
 
+        # Every world reaches, then resets: each difficulty rises to 1 of 4, which ramps the penalty, while the
+        # progress holds until it reaches 0.5, so there is still no noise.
+        env_reset(mdp, state, scene, transition.observations, all_worlds)
+        assert state.arrays[fraction].torch.tolist() == [0.25] * 4
+        assert torch.equal(transition.observations["policy"].torch[:, 0], joint_positions[:, 0])
+        joint_positions[:, 0] = 0.5
+        mdp2.evaluate(mdp, state, transition)
+        expected = torch.full_like(transition.rewards.torch, 0.6 * mdp.step_dt)
+        torch.testing.assert_close(transition.rewards.torch, expected)
+
+        # A second success brings each difficulty to 2 of 4: the noise grows to half its range.
+        env_reset(mdp, state, scene, transition.observations, all_worlds)
         assert state.arrays[mdp2.term_state("events.curriculum", "progress")].torch.tolist() == [0.5] * 4
         # The sticky state restarts after the curriculum read it, and the new episode's observation sees that.
         assert state.arrays[mdp2.term_state("quantities.reached", "reached")].torch.tolist() == [0.0] * 4
@@ -1419,7 +1439,56 @@ def test_curriculum_reads_quantity_and_scales_noise():
         assert (noise_values.abs() <= 0.5).all() and (noise_values != 0.0).any()
         results[backend] = noise_values
 
+        # A resumed run continues from a checkpoint: the next failures demote each difficulty to 1 of 4 in both.
+        resumed = mdp.state(scene)
+        mdp2.startup(mdp, resumed)
+        mdp2.restore(mdp, resumed, mdp2.checkpoint(mdp, state))
+        for run in (state, resumed):
+            env_reset(mdp, run, scene, transition.observations, all_worlds)
+            assert run.arrays[fraction].torch.tolist() == [0.25] * 4, backend
+
     assert torch.equal(results["torch"], results["warp"])
+
+
+def test_step_threshold_switches_each_world_at_its_first_reset_after_the_threshold():
+    """The step counter survives resets, and the schedule switches a world only when it resets past the threshold.
+    A checkpoint keeps both for a resumed run; with another number of worlds, it keeps only the steps."""
+    for backend in ("torch", "warp"):
+        scene = PointMassScene(num_worlds=2, joint_names=("x",), device=DEVICE)
+        builder = mdp2.MDPBuilder(scene.schema)
+        builder.add_observation(
+            "policy", "joint_pos", mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos})
+        )
+        schedule = mdp2.Event(mdp2.mdp.step_threshold, inputs={"steps": mdp2.steps}, params={"num_steps": 2})
+        builder.add_event("schedule", schedule)
+        mdp = builder.finalize(device=DEVICE, backend=backend)
+        state, transition = mdp.state(scene), mdp.transition()
+        fraction = state.arrays[mdp2.term_state("events.schedule", "fraction")].torch
+        first, second = (torch.tensor(mask, device=DEVICE) for mask in ([True, False], [False, True]))
+
+        mdp2.evaluate(mdp, state, transition)
+        mdp2.evaluate(mdp, state, transition)
+        env_reset(mdp, state, scene, transition.observations, first)
+        assert fraction.tolist() == [0.0, 0.0], backend
+        mdp2.evaluate(mdp, state, transition)
+        env_reset(mdp, state, scene, transition.observations, first)
+        assert fraction.tolist() == [1.0, 0.0], backend
+        env_reset(mdp, state, scene, transition.observations, second)
+        assert fraction.tolist() == [1.0, 1.0], backend
+        assert state.arrays[mdp2.steps].torch.tolist() == [3, 3], backend
+
+        saved = mdp2.checkpoint(mdp, state)
+        assert saved.keys() == {"mdp.steps", "events.schedule.fraction"}
+        resumed = mdp.state(scene)
+        mdp2.restore(mdp, resumed, saved)
+        assert resumed.arrays[mdp2.steps].torch.tolist() == [3, 3], backend
+        assert resumed.arrays[mdp2.term_state("events.schedule", "fraction")].torch.tolist() == [1.0, 1.0], backend
+        # Another number of worlds keeps the steps, but not the per-world progress.
+        saved = {name: value.repeat(2) for name, value in saved.items()}
+        saved["events.schedule.fraction"].zero_()
+        with pytest.warns(UserWarning, match="starts over"):
+            mdp2.restore(mdp, resumed, saved)
+        assert resumed.arrays[mdp2.term_state("events.schedule", "fraction")].torch.tolist() == [1.0, 1.0], backend
 
 
 def test_noise_scaled_by_a_quantity_follows_the_new_episode():

@@ -118,6 +118,9 @@ last_action = FieldSelector("mdp", "last_action", scene=False)
 episode_length = FieldSelector("mdp", "episode_length", scene=False)
 """Control steps since the last reset, ``int32`` of shape ``(num_worlds,)``."""
 
+steps = FieldSelector("mdp", "steps", scene=False)
+"""Control steps since the MDP started, which resets keep, ``int32`` of shape ``(num_worlds,)``."""
+
 
 def term_state(use: str, name: str) -> FieldSelector:
     """Select the state ``name`` of another term use, as in ``term_state("rewards.success", "succeeded")``.
@@ -267,12 +270,17 @@ def group_settings(group: dict[str, Observation | None] | ObservationGroup) -> O
 
 @dataclass
 class Reward(TermCfg):
-    """Configuration for a reward term, whose output adds ``weight * value * step_dt`` to the reward."""
+    """Configuration for a reward term, whose output adds ``weight * scale * value * step_dt`` to the reward.
+
+    The ``scale`` is a field that the MDP changes, such as a curriculum's ramp of a penalty, and the ``weight`` the
+    value that :func:`~.tune` changes.
+    """
 
     phase: ClassVar[Phase] = Phase.REWARDS
 
     # Initial weight, which MDPState.reward_weights holds per world; a Tunable weight can be tuned at resets
     weight: float | Tunable = 1.0
+    scale: FieldSelector | None = None  # A float field of shape (num_worlds,) that multiplies the reward, if given
 
 
 @dataclass

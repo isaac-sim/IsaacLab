@@ -55,6 +55,7 @@ __all__ = [
     "Transition",
     "WorldConfig",
     "apply_actions",
+    "checkpoint",
     "choice",
     "commands",
     "compose",
@@ -69,10 +70,12 @@ __all__ = [
     "quantities",
     "rename",
     "reset",
+    "restore",
     "sequence",
     "split",
     "startup",
     "step_dt",
+    "steps",
     "term_state",
     "terminated",
     "time_out",
@@ -123,6 +126,7 @@ from .config import (
     sequence,
     split,
     step_dt,
+    steps,
     term_state,
     terminated,
     time_out,
@@ -131,6 +135,17 @@ from .config import (
 from .eager import TermContext
 from .plan import ExecutionPlan, ObservationSlot, Segment, Step, StepKind, TaskNode, TaskTree, TunedValue
 from .rng import uniform
-from .runtime import apply_actions, evaluate, migrate, observe, process_actions, reset, startup, tune
+from .runtime import (
+    apply_actions,
+    checkpoint,
+    evaluate,
+    migrate,
+    observe,
+    process_actions,
+    reset,
+    restore,
+    startup,
+    tune,
+)
 from .scene import EntitySchema, FieldSchema, SceneData, SceneSchema
 from .terms import Implementation, State, Term

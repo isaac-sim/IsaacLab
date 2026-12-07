@@ -54,6 +54,7 @@ from .config import (
     progress_field,
     quantities,
     step_dt,
+    steps,
     term_state,
     terminated,
     time_out,
@@ -115,6 +116,8 @@ class ScheduleEntry:
         reads = [selector for selector in self.cfg.inputs.values() if isinstance(selector, FieldSelector)]
         if isinstance(self.cfg, Observation) and self.cfg.noise is not None and self.cfg.noise.scale is not None:
             reads.append(self.cfg.noise.scale)
+        if isinstance(self.cfg, Reward) and self.cfg.scale is not None:
+            reads.append(self.cfg.scale)
         return tuple(reads)
 
     @property
@@ -169,6 +172,7 @@ class CompileContext:
         default_factory=lambda: {
             last_action: ArrayLayout(wp.float32, 2, {"actions": 0}, (0,)),
             episode_length: ArrayLayout(wp.int32, 1, {}),
+            steps: ArrayLayout(wp.int32, 1, {}),
             terminated: ArrayLayout(wp.bool, 1, {}),
             time_out: ArrayLayout(wp.bool, 1, {}),
         }
@@ -851,6 +855,10 @@ class MDPBuilder:
             layout = self._resolve(entry, "noise scale", cfg.noise.scale, context)
             if layout is not None and (layout.ndim != 1 or layout.dtype is not wp.float32):
                 errors.append(f"{entry}: the noise scale '{cfg.noise.scale}' must be a float field of one per world.")
+        if isinstance(cfg, Reward) and cfg.scale is not None:
+            layout = self._resolve(entry, "scale", cfg.scale, context)
+            if layout is not None and (layout.ndim != 1 or layout.dtype is not wp.float32):
+                errors.append(f"{entry}: the scale '{cfg.scale}' must be a float field of one per world.")
 
         when, when_dtype = self._compile_when(entry, context)
         if len(errors) > num_errors:
@@ -934,6 +942,7 @@ class MDPBuilder:
                 weights=(weight,) if isinstance(cfg, Reward) else (),
                 tunables=MappingProxyType(tunables),
                 tunable_weight=isinstance(cfg, Reward) and isinstance(cfg.weight, Tunable),
+                scale=cfg.scale if isinstance(cfg, Reward) else None,
                 time_out=cfg.time_out if isinstance(cfg, Termination) else False,
                 observation=observation,
                 timer=timer,
@@ -1457,6 +1466,8 @@ def _scoped(cfg: object, scope: Mapping[FieldSelector, FieldSelector]) -> object
         changes["when"] = scope.get(cfg.when, cfg.when)
     if isinstance(cfg, Observation) and cfg.noise is not None and cfg.noise.scale is not None:
         changes["noise"] = replace(cfg.noise, scale=scope.get(cfg.noise.scale, cfg.noise.scale))
+    if isinstance(cfg, Reward) and cfg.scale is not None:
+        changes["scale"] = scope.get(cfg.scale, cfg.scale)
     return replace(cfg, **changes)
 
 
@@ -1669,7 +1680,11 @@ def _share_across_stages(context: CompileContext) -> None:
                 ops[k] = replace(op, offset=_renamed_field(op.offset, renamed))
                 continue
             inputs = {arg: _renamed_field(selector, renamed) for arg, selector in op.inputs.items()}
-            changes = {"inputs": MappingProxyType(inputs), "when": _renamed_field(op.when, renamed)}
+            changes = {
+                "inputs": MappingProxyType(inputs),
+                "when": _renamed_field(op.when, renamed),
+                "scale": _renamed_field(op.scale, renamed),
+            }
             if op.observation is not None and op.observation.noise is not None:
                 noise = replace(op.observation.noise, scale=_renamed_field(op.observation.noise.scale, renamed))
                 changes["observation"] = replace(op.observation, noise=noise)

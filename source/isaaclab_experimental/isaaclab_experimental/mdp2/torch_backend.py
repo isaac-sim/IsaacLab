@@ -15,7 +15,7 @@ import torch
 
 from . import rng
 from .compiled import MDP, MDPState
-from .config import FieldSelector, Phase, TaskMode, progress_field, term_state, terminated, time_out
+from .config import FieldSelector, Phase, TaskMode, progress_field, steps, term_state, terminated, time_out
 from .plan import Call, Launch, Launches, ObservationSlot, Step, StepKind, TaskTree, TermOp, TunedValue
 from .terms import hook_arguments
 
@@ -99,7 +99,7 @@ def _begin_evaluate(mdp: MDP, call: Call) -> None:
     state, transition = call.state, call.transition
     rng.advance(state.rng.torch)
     state.episode_length.torch.add_(1)
-    state.arrays["steps"].torch.add_(1)
+    state.arrays[steps].torch.add_(1)
 
     transition.terminated.torch.zero_()
     timed_out = state.arrays[time_out].torch
@@ -234,6 +234,8 @@ def _compute(mdp: MDP, op: TermOp, call: Call, mask: torch.Tensor | None, steppi
 
     if op.phase is Phase.REWARDS:
         value = value * (state.reward_weights.torch[:, op.index] * mdp.step_dt)
+        if op.scale is not None:
+            value = value * state.arrays[op.scale].torch
         transition.rewards.torch.add_(value)
         if mdp.diagnostics:
             transition.reward_terms.torch[:, op.index] = value
@@ -277,17 +279,17 @@ def _history(
     world's step, which observing (``new`` given) writes in the masked worlds, and evaluate leaves."""
     history = state.arrays["history", op.name].torch
     length = history.shape[1]
-    steps = state.arrays["steps"].torch.long()
-    starts = torch.zeros_like(steps, dtype=torch.bool) if new is None else new
+    world_steps = state.arrays[steps].torch.long()
+    starts = torch.zeros_like(world_steps, dtype=torch.bool) if new is None else new
     if op.entry_key is not None:
         starts = starts | state.arrays[op.entry_key].torch
     ring = history.clone()
-    ring[torch.arange(len(steps), device=steps.device), steps % length] = value
+    ring[torch.arange(len(world_steps), device=world_steps.device), world_steps % length] = value
     ring = torch.where(starts[:, None, None], value[:, None].expand_as(ring), ring)
     if new is not None:
         history.copy_(ring if mask is None else torch.where(mask[:, None, None], ring, history))
-    positions = torch.arange(length, device=steps.device)
-    order = (steps[:, None] + 1 + (positions.flip(0) if op.observation.newest_first else positions)) % length
+    positions = torch.arange(length, device=world_steps.device)
+    order = (world_steps[:, None] + 1 + (positions.flip(0) if op.observation.newest_first else positions)) % length
     return ring.gather(1, order[:, :, None].expand_as(ring))
 
 

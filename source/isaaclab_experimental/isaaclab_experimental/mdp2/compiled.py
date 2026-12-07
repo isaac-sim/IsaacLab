@@ -30,6 +30,7 @@ from .config import (
     episode_length,
     last_action,
     progress_field,
+    steps,
     term_state,
     terminated,
     time_out,
@@ -69,7 +70,7 @@ class MDPState:
     - ``"reward_weights"``: ``(num_worlds, num_rewards)``, which may change while the MDP runs, also in a CUDA graph;
     - ``("timer", op)``: seconds left per world, for a timed op;
     - ``("history", op)``: ``(num_worlds, history_length, size)``, for an observation with a history, a ring indexed
-      by ``"steps"``, the control steps of each world, which ``evaluate`` counts;
+      by ``mdp2.steps``, the control steps of each world, which ``evaluate`` counts;
     - ``("scratch", op)``: the output of a Python hook in a Warp MDP;
     - ``("selected", op)``: the worlds that the hook of a timed op, or of an op active in some worlds, acts on;
     - ``("active", op)``: the worlds where an op is active, for an op that is active in only some;
@@ -400,6 +401,7 @@ class MDP:
         arrays: dict[Hashable, ProxyArray] = {
             last_action: self._zeros(self.num_worlds, self.action_dim),
             episode_length: self._zeros(self.num_worlds, dtype=wp.int32),
+            steps: self._zeros(self.num_worlds, dtype=wp.int32),
             terminated: self._zeros(self.num_worlds, dtype=wp.bool),
             time_out: self._zeros(self.num_worlds, dtype=wp.bool),
         }
@@ -442,6 +444,7 @@ class MDP:
         noises = [op.observation.noise for op in self.ops[Phase.OBSERVATIONS]]
         selectors += [noise.scale for noise in noises if noise is not None and noise.scale is not None]
         selectors += [op.when for op in self.term_ops if op.when is not None]
+        selectors += [op.scale for op in self.term_ops if op.scale is not None]
         for selector in selectors:
             if selector not in arrays:
                 arrays[selector] = scene_data.data(selector.entity, selector.field)
@@ -460,7 +463,6 @@ class MDP:
                 arrays["pending", key] = ProxyArray(wp.clone(arrays[key].warp))
         if self.step_writes:
             arrays["event_worlds"] = self._zeros(self.num_worlds, dtype=wp.bool)
-        arrays["steps"] = self._zeros(self.num_worlds, dtype=wp.int32)
 
         # Buffers of single ops.
         events = (Phase.STARTUP_EVENTS, Phase.INTERVAL_EVENTS, Phase.RESET_EVENTS)

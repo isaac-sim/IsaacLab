@@ -23,6 +23,7 @@ class State:
     shape: tuple[str | int, ...] = ("worlds",)
     initial: float = 0.0  # Value at creation, and on reset when the term has no reset hook
     persistent: bool = False  # Whether it outlives episodes, such as data that the term's ``init`` fills once
+    checkpoint: bool = False  # Whether checkpoints keep it, as training progress that a resumed run continues
 
 
 @dataclass(frozen=True)

@@ -6,7 +6,7 @@
 """Curriculum terms, the MDP2 counterparts of :mod:`isaaclab.envs.mdp.curriculums`.
 
 A curriculum is a reset event that keeps its progress in persistent state, which other terms read through
-:func:`~isaaclab_experimental.mdp2.term_state`, for example to scale observation noise or to move a bound.
+:func:`~isaaclab_experimental.mdp2.term_state`, for example to scale observation noise or a reward, or to move a bound.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import torch
 import warp as wp
 
 from ..eager import TermContext
+from ..rng import uniform
 from ..terms import State, Term
 
 
@@ -40,9 +41,16 @@ def _promote(
 
 
 @wp.kernel
-def _set_progress(total: wp.array(dtype=float), progress: wp.array(dtype=float), scale: float, min_progress: float):
+def _set_progress(
+    total: wp.array(dtype=float),
+    fraction: wp.array(dtype=float),
+    progress: wp.array(dtype=float),
+    scale: float,
+    min_progress: float,
+):
     world = wp.tid()
     mean = total[0] * scale
+    fraction[world] = mean
     if mean >= min_progress:
         progress[world] = mean
 
@@ -51,6 +59,7 @@ def _difficulty_scheduler(
     mask: wp.array,
     succeeded: wp.array,
     difficulty: wp.array,
+    fraction: wp.array,
     progress: wp.array,
     total: wp.array,
     *,
@@ -67,13 +76,14 @@ def _difficulty_scheduler(
         device=device,
     )
     scale = 1.0 / (num_worlds * max(max_difficulty, 1))
-    wp.launch(_set_progress, dim=num_worlds, inputs=[total, progress, scale, min_progress], device=device)
+    wp.launch(_set_progress, dim=num_worlds, inputs=[total, fraction, progress, scale, min_progress], device=device)
 
 
 def _difficulty_scheduler_torch(
     mask: torch.Tensor,
     succeeded: torch.Tensor,
     difficulty: torch.Tensor,
+    fraction: torch.Tensor,
     progress: torch.Tensor,
     *,
     min_difficulty: float = 0,
@@ -86,6 +96,7 @@ def _difficulty_scheduler_torch(
     difficulty.copy_(torch.where(mask, promoted, difficulty))
 
     mean = difficulty.mean() / max(max_difficulty, 1)
+    fraction.fill_(mean)
     progress.copy_(torch.where(mean >= min_progress, mean, progress))
 
 
@@ -100,9 +111,11 @@ difficulty_scheduler = Term(
     warp=_difficulty_scheduler,
     init=_init_difficulty,
     state={
-        "difficulty": State(persistent=True),
-        "progress": State(persistent=True),
-        "total": State(shape=(1,)),  # Sum of the difficulties, which the Warp kernels keep to take their mean
+        "difficulty": State(persistent=True, checkpoint=True),
+        "fraction": State(persistent=True, checkpoint=True),
+        "progress": State(persistent=True, checkpoint=True),
+        # Sum of the difficulties, which the Warp kernels keep to take their mean
+        "total": State(shape=(1,), checkpoint=True),
     },
 )
 """Adaptive difficulty, like MDP1's ``DifficultyScheduler`` with ``initial_final_interpolate_fn``.
@@ -110,7 +123,105 @@ difficulty_scheduler = Term(
 Each world's difficulty starts at ``init_difficulty``, rises by one when the episode that ended ``succeeded`` (an
 input, such as a sticky success quantity) and falls by one otherwise, unless ``promotion_only``, within
 ``[min_difficulty, max_difficulty]``.
-Its ``progress`` state is the mean difficulty over ``max_difficulty``, once that reaches ``min_progress``: dependent
-terms interpolate between their initial and final values by it, and keep their initial values until then. The same in
-every world.
+Its ``fraction`` state is the mean difficulty over ``max_difficulty``, MDP1's ``difficulty_frac``, and its
+``progress`` state follows it once it reaches ``min_progress``: dependent terms interpolate between their initial and
+final values by either, as :data:`interpolate` does, and keep their initial values until the progress starts. The same
+in every world.
 """
+
+
+@wp.func
+def _step_threshold(world: int, steps: wp.array(dtype=wp.int32), fraction: wp.array(dtype=float), num_steps: int):
+    if steps[world] > num_steps:
+        fraction[world] = 1.0
+
+
+def _step_threshold_torch(mask: torch.Tensor, steps: torch.Tensor, fraction: torch.Tensor, *, num_steps: int) -> None:
+    fraction.copy_(torch.where(mask & (steps > num_steps), 1.0, fraction))
+
+
+step_threshold = Term(
+    torch=_step_threshold_torch,
+    warp=_step_threshold,
+    state={"fraction": State(persistent=True, checkpoint=True)},
+)
+"""Step schedule, like MDP1's ``modify_reward_weight``: a reset event whose ``fraction`` state turns from 0 to 1 at each
+world's first reset after ``num_steps`` control steps. Bind ``steps=mdp2.steps``. Dependent terms switch from their
+initial to their final values, as :data:`interpolate` does."""
+
+
+@wp.func
+def _interpolate(world: int, fraction: wp.array(dtype=float), initial: float, final: float) -> float:
+    return initial + (final - initial) * fraction[world]
+
+
+def _interpolate_torch(fraction: torch.Tensor, *, initial: float, final: float) -> torch.Tensor:
+    return initial + (final - initial) * fraction
+
+
+interpolate = Term(torch=_interpolate_torch, warp=_interpolate)
+"""``initial + (final - initial) * fraction`` per world, such as a reward's scale that a curriculum's ``fraction`` or
+``progress`` ramps."""
+
+
+@wp.func
+def _terrain_levels(
+    world: int,
+    distance: wp.array(dtype=float),
+    level_origins: wp.array2d(dtype=wp.vec3f),
+    env_origins: wp.array(dtype=wp.vec3f),
+    level: wp.array(dtype=float),
+    promote_distance: float,
+    demote_distance: float,
+    rng: wp.int32,
+):
+    new_level = level[world]
+    if distance[world] > promote_distance:
+        new_level += 1.0
+    elif distance[world] < demote_distance:
+        new_level -= 1.0
+    num_levels = float(level_origins.shape[1])
+    if new_level >= num_levels:
+        new_level = wp.floor(wp.randf(wp.rand_init(rng, 0), 0.0, num_levels))
+    new_level = wp.clamp(new_level, 0.0, num_levels - 1.0)
+    level[world] = new_level
+    env_origins[world] = level_origins[world, int(new_level)]
+
+
+def _terrain_levels_torch(
+    mask: torch.Tensor,
+    distance: torch.Tensor,
+    level_origins: torch.Tensor,
+    env_origins: torch.Tensor,
+    level: torch.Tensor,
+    rng: torch.Tensor,
+    *,
+    promote_distance: float,
+    demote_distance: float,
+) -> None:
+    step = torch.where(distance > promote_distance, 1.0, torch.where(distance < demote_distance, -1.0, 0.0))
+    num_levels = level_origins.shape[1]
+    new_level = level + step
+    new_level = torch.where(new_level >= num_levels, uniform(rng, 0.0, num_levels).floor(), new_level)
+    level.copy_(torch.where(mask, new_level.clamp(0.0, num_levels - 1), level))
+    origins = level_origins[torch.arange(len(level), device=level.device), level.long()]
+    env_origins.copy_(torch.where(mask[:, None], origins, env_origins))
+
+
+def _init_terrain_levels(ctx: TermContext, **params) -> None:
+    """Start every world at the level that the terrain importer spawned it on."""
+    ctx.state["level"].copy_(ctx.scene_data.scene.terrain.terrain_levels)
+
+
+terrain_levels = Term(
+    torch=_terrain_levels_torch,
+    warp=_terrain_levels,
+    init=_init_terrain_levels,
+    state={"level": State(persistent=True, checkpoint=True)},
+    random=True,
+)
+"""Terrain curriculum, like MDP1's ``terrain_levels_vel``: a reset event that moves each world up a terrain level when
+the ``distance`` its robot covered in the episode that ended exceeds ``promote_distance``, and down one when it is
+below ``demote_distance``. Worlds that solve the last level go to a random one. Bind ``distance`` to a quantity, such
+as :data:`distance_from_origin`, ``level_origins=scene.level_origins``, and ``outputs={"env_origins":
+scene.env_origins}``. Its ``level`` state is each world's level."""

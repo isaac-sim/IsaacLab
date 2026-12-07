@@ -268,6 +268,17 @@ class MDP2Env:
         keep replaying. See :func:`~isaaclab_experimental.mdp2.tune`."""
         mdp2.tune(self.mdp, self.state, path, value, worlds, at)
 
+    def checkpoint(self) -> dict[str, torch.Tensor]:
+        """Return what a resumed training run continues from, such as the curricula's progress, by name. See
+        :func:`~isaaclab_experimental.mdp2.checkpoint`."""
+        return mdp2.checkpoint(self.mdp, self.state)
+
+    def restore(self, saved: dict[str, torch.Tensor]) -> None:
+        """Continue from a :meth:`checkpoint`, such as when training resumes. See
+        :func:`~isaaclab_experimental.mdp2.restore`."""
+        mdp2.restore(self.mdp, self.state, saved)
+        self.common_step_counter = int(self.state.arrays[mdp2.steps].torch[0])
+
     def close(self) -> None:
         if not self._is_closed:
             # The captured steps reference scene buffers and solver hooks.

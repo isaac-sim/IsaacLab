@@ -106,6 +106,7 @@ class TermOp:
     # Default value of each tunable param, by name; the param is an input bound to the field mdp2.tunable(use, name)
     tunables: Mapping[str, Any] = MappingProxyType({})
     tunable_weight: bool = False  # Rewards: whether the weight is tunable
+    scale: FieldSelector | None = None  # Rewards: a float field of one per world that multiplies the reward
     time_out: bool = False  # Terminations: whether a true output truncates
     observation: ObservationOutput | None = None  # Observations only
     timer: tuple[float, float] | None = None  # Seconds between command resamples or interval events

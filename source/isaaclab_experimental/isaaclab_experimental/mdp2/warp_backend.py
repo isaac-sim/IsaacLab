@@ -31,6 +31,7 @@ from .config import (
     episode_length,
     last_action,
     progress_field,
+    steps,
     term_state,
     terminated,
     time_out,
@@ -201,8 +202,8 @@ def _evaluate(mdp: MDP) -> tuple[Callable[[Call], None], ...]:
     limit = "False"
     if mdp.max_episode_length is not None:
         limit = f"{length}[world] >= {code.constant(int, mdp.max_episode_length)}"
-    steps = _array(code, "steps", wp.array(dtype=wp.int32))
-    lines, writes = [f"{steps}[world] = {steps}[world] + 1"], ["steps"]
+    counter = _array(code, steps, wp.array(dtype=wp.int32))
+    lines, writes = [f"{counter}[world] = {counter}[world] + 1"], [steps]
     if mdp.step_writes:
         lines.append(f"{_array(code, 'event_worlds', wp.array(dtype=wp.bool))}[world] = False")
         writes.append("event_worlds")
@@ -377,6 +378,8 @@ def _compute(code: Fusion, mdp: MDP, op: TermOp, conditions: Sequence[str] = (),
         case Phase.REWARDS:
             weights = _array(code, "reward_weights", wp.array2d(dtype=wp.float32))
             scale = f"{weights}[world, {op.index}] * {code.constant(float, mdp.step_dt)}"
+            if op.scale is not None:
+                scale = f"{scale} * {_array(code, op.scale, wp.array(dtype=wp.float32))}[world]"
             rewards = _result(code, "rewards")
             lines = [f"reward = {scale} * {_value(code, mdp, op)}", f"{rewards}[world] = {rewards}[world] + reward"]
             writes = ["rewards"]
@@ -437,7 +440,7 @@ def _compute_observation(code: Fusion, mdp: MDP, op: TermOp, conditions: Sequenc
         return
 
     history = _array(code, ("history", op.name), wp.array3d(dtype=wp.float32))
-    step = f"{_array(code, 'steps', wp.array(dtype=wp.int32))}[world]"
+    step = f"{_array(code, steps, wp.array(dtype=wp.int32))}[world]"
     columns = [f"{start + h * observation.stride} + element" for h in range(length)]
     oldest_first = [f"{history}[world, ({step} + {h + 1}) % {length}, element]" for h in range(length)]
     starts = [] if stepping else [f"{code.argument('new', wp.array(dtype=wp.bool), _mask)}[world]"]

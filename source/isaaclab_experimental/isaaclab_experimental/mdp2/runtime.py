@@ -12,6 +12,7 @@ Each function runs its launches eagerly. To replay them as CUDA graphs, bind fix
 from __future__ import annotations
 
 import itertools
+import warnings
 from collections.abc import Callable, Sequence
 from typing import Any, Literal
 
@@ -21,7 +22,7 @@ import warp as wp
 from isaaclab.utils.warp import ProxyArray
 
 from .compiled import MDP, MDPState, Transition
-from .config import FieldSelector
+from .config import FieldSelector, steps, term_state
 from .eager import call_init
 from .plan import Call, TermOp
 
@@ -124,6 +125,43 @@ def tune(
         state.arrays["revision"].torch.add_(selected.int())
 
 
+def _checkpointed(mdp: MDP) -> dict[str, FieldSelector]:
+    """Return the arrays that checkpoints keep, by name: the control steps and the term state declared so."""
+    keys = [
+        steps,
+        *(term_state(op.use, name) for op in mdp.term_ops for name, spec in op.state.items() if spec.checkpoint),
+    ]
+    return {f"{key.entity}.{key.field}": key for key in keys}
+
+
+def checkpoint(mdp: MDP, state: MDPState) -> dict[str, torch.Tensor]:
+    """Return copies of what a resumed training run continues from, by name: the control steps, :data:`~.config.steps`,
+    and the term state declared :attr:`~.terms.State.checkpoint`, such as a curriculum's progress."""
+    return {name: state.arrays[key].torch.clone() for name, key in _checkpointed(mdp).items()}
+
+
+def restore(mdp: MDP, state: MDPState, saved: dict[str, torch.Tensor]) -> None:
+    """Copy a :func:`checkpoint` into the state, in place, so that captured steps read it.
+
+    The control steps carry over to any number of worlds. The term state needs the number of worlds that saved it:
+    with another, it keeps its own values, and the curricula start over. Values of uses that the MDP no longer has are
+    left out, and the MDP's other values keep theirs. Values that a reset event applies to the scene, such as a terrain
+    level's origin, take effect at each world's next reset.
+    """
+    clock = f"{steps.entity}.{steps.field}"
+    if clock in saved:
+        state.arrays[steps].torch.fill_(int(saved[clock].max()))
+        if saved[clock].shape[0] != mdp.num_worlds:
+            warnings.warn(
+                f"The checkpoint has {saved[clock].shape[0]} worlds and this MDP {mdp.num_worlds}: its term state,"
+                " such as the curricula's progress, starts over."
+            )
+            return
+    for name, key in _checkpointed(mdp).items():
+        if name in saved and name != clock:
+            state.arrays[key].torch.copy_(saved[name])
+
+
 _CARRIED = ("timer", "history", "on", "entered")
 """Kinds of the arrays of single ops that :func:`migrate` carries over, by the first part of their keys."""
 
@@ -140,7 +178,7 @@ def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState) 
     startup.
     """
     for key, array in state.arrays.items():
-        carried = isinstance(key, FieldSelector) and not key.scene or key in ("revision", "steps")
+        carried = isinstance(key, FieldSelector) and not key.scene or key == "revision"
         carried |= isinstance(key, tuple) and key[0] in _CARRIED
         old = previous_state.arrays.get(key)
         if (
