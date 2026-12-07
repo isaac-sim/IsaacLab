@@ -190,8 +190,6 @@ def _normalize_rgb_for_export(images, channel_dim=-1, output_channel_dim=None, m
         channel_dim, output_channel_dim = image_utils._resolve_image_channel_dims(channel_dim, output_channel_dim)
         if out is not None:
             out = image_utils._image_output(images, channel_dim, output_channel_dim, out)
-    else:
-        out = None  # The original float fallback ignores the destination.
     channel_dim %= images.ndim
     spatial_dims = tuple(dim for dim in range(1, images.ndim) if dim != channel_dim)
     result = images.float() / 255.0
