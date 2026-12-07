@@ -5087,11 +5087,12 @@ body fields are owned by :class:`~isaaclab_ov.sim.schemas.PhysxDeformableBodyPro
 **After**:
 
 .. code-block:: python
-   :emphasize-lines: 3,9,11
+   :emphasize-lines: 3,4,10,12
 
    import isaaclab.sim as sim_utils
    from isaaclab.assets import DeformableObject, DeformableObjectCfg
-   from isaaclab_physx.sim import PhysxDeformableBodyMaterialCfg, PhysxDeformableBodyPropertiesCfg
+   from isaaclab_ov.sim.schemas import PhysxDeformableBodyPropertiesCfg
+   from isaaclab_ov.sim.spawners.materials import PhysxDeformableBodyMaterialCfg
 
    cfg = DeformableObjectCfg(
        prim_path="/World/Origin.*/Cube",
