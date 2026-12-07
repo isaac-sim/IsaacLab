@@ -36,7 +36,7 @@ from builtins import ExceptionGroup
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +73,7 @@ from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
 
 from isaaclab.markers.visualization_markers_cfg import VisualizationMarkersCfg
 from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
-from isaaclab.renderers._rtx_renderer_cfg import _SIMPLE_SHADING_MODES, _resolve_rtx_render_mode
+from isaaclab.renderers._rtx_renderer_cfg import _SIMPLE_SHADING_MODES
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sensors.camera.camera_data import CameraData
 from isaaclab.sim import PreviewSurfaceCfg, SimulationContext, use_stage
@@ -92,7 +92,7 @@ from isaaclab_ov.renderers.ovrtx_annotator_utils import (
 )
 from isaaclab_ov.renderers.ovrtx_compat import uses_ovrtx_08
 from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud
-from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg, RtxRenderMode
+from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     accumulate_mesh_normals,
     create_camera_transforms_kernel,
@@ -319,11 +319,6 @@ def _resolve_env_light_partitions(
 class OVRTXBackend:
     """Own one native renderer, independently of its camera products and optional OVStage."""
 
-    # Live native backends prevent changing the process-shared graphics configuration.
-    _instances: ClassVar[weakref.WeakSet[OVRTXBackend]] = weakref.WeakSet()
-    # keep_system_alive retains the last native configuration even after every backend closes.
-    _retained_config: ClassVar[RendererConfig | None] = None
-
     def __init__(self, cfg: OVRTXBackendCfg):
         self.cfg = cfg
         self.attached = False
@@ -343,27 +338,13 @@ class OVRTXBackend:
             log_level=cfg.log_level,
             motion_bvh=cfg.motion_bvh,
             read_gpu_transforms=cfg.read_gpu_transforms,
-            keep_system_alive=True,
+            keep_system_alive=False,
             suppress_deprecation_warnings=True,
             texture_streaming_mode=TextureStreamingMode.SYNCHRONOUS,
-            enable_minimal=True if cfg.minimal_only else None,
-            enable_realtimepathtracing=False if cfg.minimal_only else None,
-            enable_pathtracing=False if cfg.minimal_only else None,
+            enable_minimal=True,
+            enable_realtimepathtracing=not cfg.minimal_only,
+            enable_pathtracing=not cfg.minimal_only,
         )
-        retained = OVRTXBackend._retained_config
-        mode_options = ("enable_minimal", "enable_realtimepathtracing", "enable_pathtracing")
-        if retained is not None and any(
-            getattr(retained, option) != getattr(native_cfg, option) for option in mode_options
-        ):
-            if OVRTXBackend._instances:
-                raise ValueError("Close all Isaac Lab OVRTX backends before changing minimal_only.")
-            # An inheriting instance clears keep-alive; destroying it releases the shared graphics resources.
-            release_cfg = dataclasses.replace(
-                retained, keep_system_alive=False,
-                enable_minimal=None, enable_realtimepathtracing=None, enable_pathtracing=None,
-            )  # fmt: skip
-            Renderer(release_cfg).destroy()
-            OVRTXBackend._retained_config = None
         # Redirection may initialize the native library and must use the same settings.
         redirect_shader_cache(native_cfg)
         self.next_camera_id = 0
@@ -374,8 +355,6 @@ class OVRTXBackend:
             self.population_env_paths: list[str] = []
             self.clone_positions: np.ndarray | None = None
         self.renderer = Renderer(native_cfg)
-        OVRTXBackend._retained_config = native_cfg
-        OVRTXBackend._instances.add(self)
 
     def detach(self) -> None:
         """Release the borrowed stage before it is rebuilt or destroyed."""
@@ -390,7 +369,6 @@ class OVRTXBackend:
             self.renderer.destroy()
             self.renderer = None
             self.attached = False
-            OVRTXBackend._instances.discard(self)
 
 
 def _path_tracing_spp(data: OVRTXCameraRenderData) -> int:
@@ -1174,14 +1152,7 @@ class OVRTXRenderer(BaseRenderer):
 
     def create_render_data(self, spec: CameraRenderSpec, *, data_path: str) -> None:
         """Register the render products and bindings of a camera sensor in the prepared scene."""
-        if self.backend.cfg.minimal_only:
-            render_mode, _ = _resolve_rtx_render_mode(spec.cfg.render_settings, spec.cfg.data_types)
-            if render_mode != RtxRenderMode.MINIMAL:
-                raise ValueError(
-                    "OVRTX minimal_only=True requires every camera to use Minimal. Select RtxRenderMode.MINIMAL"
-                    " or a simple_shading_* output, or close the simulation and recreate its OVRTX renderers"
-                    " with minimal_only=False to use RT2 cameras."
-                )
+        self.cfg.validate_camera_config(spec.cfg)
         if data_path in self._camera_render_data:
             raise FileExistsError(f"Capture data path {data_path!r} already exists.")
         if str(wp.get_device(spec.device)) != self._device:

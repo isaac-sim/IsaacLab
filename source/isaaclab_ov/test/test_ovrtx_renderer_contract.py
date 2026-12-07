@@ -12,7 +12,6 @@ import importlib.util
 import logging
 import sys
 import types
-import weakref
 from builtins import ExceptionGroup
 from collections.abc import Callable, Sequence
 from typing import Literal
@@ -29,7 +28,7 @@ from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.sensors.camera import CameraCfg
 from isaaclab.sensors.camera.camera_data import CameraData, RenderBufferKind, RenderBufferSpec
 from isaaclab.sim import PinholeCameraCfg, SimulationContext
-from isaaclab.utils import replace
+from isaaclab.utils import replace, validate
 from isaaclab.utils.warp import ProxyArray
 
 _REQUIRED_MODULES = ("isaaclab_ov", "ovrtx")
@@ -176,8 +175,6 @@ def _simulation_registry(monkeypatch):
 
     from isaaclab.renderers import RenderContext
 
-    monkeypatch.setattr(OVRTXBackend, "_retained_config", None)
-    monkeypatch.setattr(OVRTXBackend, "_instances", weakref.WeakSet())
     for name in (
         "ISAAC_LAB_OVRTX_USE_OVSTAGE",
         "ISAAC_LAB_SHARE_OVSTAGE",
@@ -242,11 +239,10 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     monkeypatch.setenv("OVRTX_SHADER_CACHE_PATH", str(tmp_path / "shader-cache"))
     monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", redirected.append)
 
-    class RecordingRendererConfig(ovrtx_renderer_module.RendererConfig):
+    class RecordingRendererConfig:
         def __init__(self, **kwargs):
             assert loaded, "The renderer must load its native dependencies without viewer setup."
             config_kwargs.update(kwargs)
-            super().__init__(**kwargs)
 
     monkeypatch.setattr(ovrtx_renderer_module, "RendererConfig", RecordingRendererConfig)
     monkeypatch.setattr(
@@ -317,9 +313,9 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     assert config_kwargs["read_gpu_transforms"] is True
     assert config_kwargs["suppress_deprecation_warnings"] is True
     assert config_kwargs["texture_streaming_mode"] is ovrtx_renderer_module.TextureStreamingMode.SYNCHRONOUS
-    assert config_kwargs["enable_minimal"] is (True if minimal_only else None)
-    assert config_kwargs["enable_realtimepathtracing"] is (False if minimal_only else None)
-    assert config_kwargs["enable_pathtracing"] is (False if minimal_only else None)
+    assert config_kwargs["enable_minimal"] is True
+    assert config_kwargs["enable_realtimepathtracing"] is (not minimal_only)
+    assert config_kwargs["enable_pathtracing"] is (not minimal_only)
     expected_contexts = {OvstageReplicateContext if use_ovstage else OvrtxReplicateContext}
     if with_physics:
         expected_contexts.add(OvPhysxReplicateContext)
@@ -368,43 +364,29 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     assert not sim._backend_registry
 
 
-def test_minimal_only_changes_release_retention_after_last_backend(monkeypatch):
-    """Changing the option releases retained graphics only after every native backend closes."""
-    events = []
-
-    def create(config):
-        events.append(("create", config))
-        return types.SimpleNamespace(destroy=lambda: events.append(("destroy", config)), detach_ovstage=lambda: None)
-
-    monkeypatch.setattr(ovrtx_renderer_module, "Renderer", create)
-    monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", lambda cfg: None)
-    cfg = OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=True, device="cpu", minimal_only=True)
-    first = OVRTXBackend(cfg)
-    second = OVRTXBackend(cfg)
-    first.close()
-    second.attached = True
-    second.detach()  # Detaching a stage must not release ownership of the live native renderer.
-    with pytest.raises(ValueError, match="Close all Isaac Lab OVRTX backends"):
-        OVRTXBackend(replace(cfg, minimal_only=False))
-    assert len(events) == 3
-    second.close()
-    for minimal_only in (False, True):
-        events.clear()
-        backend = OVRTXBackend(replace(cfg, minimal_only=minimal_only))
-        assert [event for event, _ in events] == ["create", "destroy", "create"]
-        release = events[0][1]
-        assert release.keep_system_alive is False
-        assert (release.enable_minimal, release.enable_realtimepathtracing, release.enable_pathtracing) == (
-            None,
-            None,
-            None,
-        )
-        assert events[1][1] is release
-        created = events[2][1]
-        assert (created.enable_minimal, created.enable_realtimepathtracing, created.enable_pathtracing) == (
-            (True, False, False) if minimal_only else (None, None, None)
-        )
-        backend.close()
+@pytest.mark.integration
+@pytest.mark.rendering
+def test_minimal_only_changes_after_last_backend_closes():
+    """Native mode availability is shared while engines live and released at their last close."""
+    if not torch.cuda.is_available():
+        pytest.skip("OVRTX rendering requires CUDA")
+    cfg = OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=True, device="cuda:0")
+    for minimal_only in (False, True, False):
+        first = OVRTXBackend(replace(cfg, minimal_only=minimal_only))
+        second = OVRTXBackend(replace(cfg, minimal_only=minimal_only))
+        try:
+            first.close()
+            with pytest.raises(RuntimeError, match="conflict"):
+                OVRTXBackend(replace(cfg, minimal_only=not minimal_only))
+            native = second.renderer.config
+            assert (native.enable_minimal, native.enable_realtimepathtracing, native.enable_pathtracing) == (
+                True,
+                not minimal_only,
+                not minimal_only,
+            )
+        finally:
+            first.close()
+            second.close()
 
 
 @pytest.mark.parametrize(
@@ -415,25 +397,17 @@ def test_minimal_only_changes_release_retention_after_last_backend(monkeypatch):
         (["rgb", "simple_shading_full_mdl"], "RealTimePathTracing", True),
     ],
 )
-def test_minimal_only_camera_registration_uses_effective_mode(monkeypatch, outputs, mode, accepted):
-    """Minimal-only startup accepts explicit/shortcut Minimal cameras and rejects RT2 before native authoring."""
-    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
-    renderer.backend.cfg.minimal_only = True
-    renderer._warp_device = types.SimpleNamespace(ordinal=0)
+def test_minimal_only_camera_config_uses_effective_mode(outputs, mode, accepted):
+    """Reject incompatible cameras before renderer construction, preserving the requested settings."""
     cfg = _make_camera_cfg(outputs)
+    cfg.renderer_cfg = OVRTXRendererCfg(minimal_only=True)
     OVRTXRendererCfg.apply_render_mode(cfg, RtxRenderMode(mode))
-    spec = CameraRenderSpec(cfg, "cpu", 1, (cfg.prim_path,), 1)
-    native = renderer.backend.renderer
     if accepted:
-        data = renderer.create_render_data(spec)
-        assert data in renderer._camera_render_data
-        native.add_usd_reference_from_string.assert_called_once()
-        renderer.cleanup(data)
+        validate(cfg)
     else:
-        with pytest.raises(ValueError, match="minimal_only=True requires every camera to use Minimal"):
-            renderer.create_render_data(spec)
-        native.add_usd_reference_from_string.assert_not_called()
-        assert not renderer._camera_render_data
+        with pytest.raises(ValueError, match="minimal_only=True requires a Minimal camera"):
+            validate(cfg)
+    assert cfg.render_settings["omni:rtx:rendermode"] == ("Token", mode)
 
 
 # Each missing output runs with and without batching; ``use_ovstage`` only changes the ordinal bookkeeping.
@@ -1601,7 +1575,9 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
             )
         )
 
-    renderer = SimulationContext.instance().get_or_create_backend(OVRTXRendererCfg(async_rendering=asynchronous))
+    renderer = SimulationContext.instance().get_or_create_backend(
+        OVRTXRendererCfg(async_rendering=asynchronous, minimal_only=not use_ovstage and not asynchronous)
+    )
     publication = types.SimpleNamespace(
         transform_paths=[], geometry_timestamp=0, get_geometry_batches=lambda _format: batches
     )
@@ -1638,6 +1614,8 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
                 ["rgb", "distance_to_image_plane"] if index == 0 else ["rgb", "distance_to_image_plane", "normals"]
             )
             cfg.height, cfg.width = height, width
+            if renderer.cfg.minimal_only:
+                OVRTXRendererCfg.apply_render_mode(cfg, RtxRenderMode.MINIMAL)
             # One environment per render product splits the second camera in the asynchronous rows. The test gives
             # each sensor its own value.
             split = asynchronous and index == 1

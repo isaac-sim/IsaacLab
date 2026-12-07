@@ -19,10 +19,12 @@ from isaaclab.renderers import RenderBufferKind, RenderBufferSpec
 from isaaclab.renderers._rtx_renderer_cfg import (
     _apply_minimal_shading_mode,
     _apply_render_mode,
+    _resolve_rtx_render_mode,
     _RtxMinimalShadingMode,
     _RtxRenderMode,
 )
 from isaaclab.renderers.renderer_cfg import RendererCfg
+from isaaclab.sensors.camera.camera_cfg import _render_data_types
 from isaaclab.sim import BackendCfg
 from isaaclab.utils import configclass
 
@@ -91,14 +93,11 @@ class OVRTXRendererCfg(RendererCfg):
 
     This restricts native startup; it does not select a camera's render mode. Use
     :meth:`apply_render_mode` or a ``simple_shading_*`` output to select Minimal for each camera.
-    A camera requesting RT2 is rejected when this option is True. False leaves native startup
-    settings unchanged and allows mixed-mode cameras by default.
+    Incompatible cameras fail configuration validation. False enables all rendering modes.
 
-    Native graphics resources are shared across OVRTX renderer instances in the process.
-    Use the same value for every active Isaac Lab OVRTX renderer, including viewers. To change
-    it, close all simulations using OVRTX and create new renderers with the desired value;
-    Isaac Lab releases its retained graphics resources before initializing the new modes.
-    External native OVRTX instances must also be released before changing mode availability.
+    OVRTX shares graphics resources across native renderer instances in the process. Active
+    instances must agree on mode availability. Close all renderers before changing it; graphics
+    resources are released when the last instance closes. OVXR requires all modes enabled.
     """
 
     async_rendering: bool = False
@@ -184,6 +183,13 @@ class OVRTXRendererCfg(RendererCfg):
         for label, color in self.semantic_segmentation_mapping.items():
             if len(color) != 4 or any(type(channel) is not int or not 0 <= channel <= 255 for channel in color):
                 raise ValueError(f"Semantic color for {label!r} must have four integer channels in [0, 255].")
+
+    def validate_camera_config(self, camera: CameraCfg) -> None:
+        """Validate camera outputs and render mode against native startup availability."""
+        super().validate_camera_config(camera)
+        mode, _ = _resolve_rtx_render_mode(camera.render_settings, _render_data_types(camera))
+        if self.minimal_only and mode != RtxRenderMode.MINIMAL:
+            raise ValueError("OVRTX minimal_only=True requires a Minimal camera; select Minimal or minimal_only=False.")
 
     def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
         """Return the per-output layouts supported by the OVRTX renderer."""

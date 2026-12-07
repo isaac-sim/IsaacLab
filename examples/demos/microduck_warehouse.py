@@ -9,8 +9,6 @@
 
     uv run isaaclab demo microduck-warehouse
     uv run isaaclab demo microduck-warehouse \\
-        renderer=ovrtx_minimal presets=minimal
-    uv run isaaclab demo microduck-warehouse \\
         renderer=newton_warp presets=depth
 
 Use ``presets=aisle`` for the other saved camera. Resolution and renderer settings
@@ -81,7 +79,6 @@ class WarehouseSceneCfg(InteractiveSceneCfg):
         renderer_cfg=MultiBackendRendererCfg(
             default=OVRTXRendererCfg(enable_shadows=True),
             ovrtx=OVRTXRendererCfg(enable_shadows=True),
-            ovrtx_minimal=OVRTXRendererCfg(enable_shadows=True, minimal_only=True),
             newton_warp=NewtonWarpRendererCfg(enable_textures=True, enable_shadows=True),
             newton_optix=NewtonOptixRendererCfg(enable_textures=True, enable_shadows=True),
         ),

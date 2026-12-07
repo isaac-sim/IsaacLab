@@ -119,7 +119,7 @@ Minimal-only startup
 For a workload that only needs Minimal rendering, explicitly set
 :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.minimal_only` to ``True``. This enables Minimal
 and disables PT/RT2 before native graphics initialization, avoiding their unused pipelines and
-texture buffers. The default, ``False``, leaves native startup settings unchanged.
+texture buffers. The default, ``False``, enables all rendering modes.
 
 Startup availability and per-camera render mode are separate. Select Minimal for each camera
 with ``apply_render_mode()`` or a ``simple_shading_*`` output; setting ``minimal_only=True``
@@ -154,17 +154,15 @@ The existing ``renderer=ovrtx`` preset keeps its startup behavior. To opt in for
 specific camera configuration, set ``env.scene.tiled_camera.renderer_cfg.minimal_only=true``
 after selecting ``renderer=ovrtx``; substitute that task's camera field name.
 
-All active Isaac Lab OVRTX renderers, including viewers, must use the same ``minimal_only``
-value because native graphics resources are shared across OVRTX instances in the process.
-A Minimal-only backend rejects an RT2 camera, including one added later in the same simulation,
-instead of silently rendering it in Minimal. Keep ``minimal_only=False`` for mixed workloads
-or applications that intend to add RT2 cameras later.
+All active OVRTX engines share native mode availability and must agree on it. OVXR requires
+all modes. A Minimal-only renderer rejects incompatible camera configurations, including
+cameras added later, instead of changing their requested mode. Keep ``minimal_only=False``
+for mixed workloads or applications that intend to add RT2 cameras later.
 
-To change startup availability, close every simulation using OVRTX, then create the next
-simulation with the desired ``minimal_only`` value and camera modes. Isaac Lab reuses retained
-graphics resources when the option is unchanged; when it changes, Isaac Lab releases its
-keep-alive retention and initializes graphics again. Applications owning native OVRTX instances
-outside Isaac Lab must release those instances and their retention before changing modes.
+To change availability, close every OVRTX renderer before creating the next simulation.
+The last renderer's destruction releases shared graphics resources; no resources are retained
+for the next simulation. External native instances must also close and release any keep-alive
+retention they explicitly enabled.
 
 RTX render modes
 ~~~~~~~~~~~~~~~~

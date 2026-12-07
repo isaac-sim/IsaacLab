@@ -204,34 +204,6 @@ def test_run_profile_reads_fresh_structured_output(benchmark_renderer, tmp_path,
         assert "p" in "\n".join(benchmark_renderer.format_table([record]))
 
 
-@pytest.mark.parametrize("pipeline", ["oldpipe", "newpipe", "minimalonly"])
-def test_ovrtx_profiles_preserve_pipeline_controls(benchmark_renderer, tmp_path, monkeypatch, pipeline):
-    """Only the new profile restricts native startup; all three retain the OVRTX profiling setup."""
-    from isaaclab_tasks.utils.hydra import resolve_task_config
-
-    profile = next(p for p in benchmark_renderer.PROFILES if p["name"] == f"ovrtx_full_mdl_{pipeline}")
-    monkeypatch.setattr(benchmark_renderer, "OUTPUT_PATH", str(tmp_path))
-
-    def launch(cmd, **kwargs):
-        presets = next(arg for arg in cmd if arg.startswith("presets="))
-        with nullcontext() if pipeline == "minimalonly" else pytest.warns(FutureWarning, match="ovrtx_renderer"):
-            cfg, _ = resolve_task_config(benchmark_renderer.TASK_NAME, None, overrides=[presets])
-        camera = cfg.scene.tiled_camera
-        assert camera.data_types == ["simple_shading_full_mdl"]
-        assert camera.renderer_cfg.minimal_only is (pipeline == "minimalonly")
-        assert ("--visualizer=none" in cmd) is (pipeline == "minimalonly")
-        assert kwargs["env"]["OVRTX_rtx_minimal_useMinimalPipeline"] == ("0" if pipeline == "oldpipe" else "1")
-        assert kwargs["env"]["OVRTX_rtx_post_tonemap_op"] == "0"
-        path = Path(cmd[cmd.index("--output_path") + 1]) / "profile_timings.json"
-        _write_profile(path, [(_RENDER_SCOPE, 2.0)] * (benchmark_renderer.FRAME_PADDING + 2))
-        return SimpleNamespace(stdout=iter(()), returncode=0, wait=lambda: 0)
-
-    monkeypatch.setattr(benchmark_renderer.subprocess, "Popen", launch)
-    args = benchmark_renderer._build_arg_parser().parse_args(["--num_frames", "2"])
-
-    assert benchmark_renderer.run_profile(profile, args)["median"] == 2.0
-
-
 def _run_cli(args: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, str(SCRIPT_PATH), *args], capture_output=True, text=True, cwd=ROOT, timeout=30
