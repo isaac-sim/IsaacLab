@@ -394,11 +394,8 @@ class CameraFrameStack:
         if normalize is not None and images.dtype != torch.uint8:
             if self._frame is None:
                 self._frame = self._owned(frame.shape, torch.float32)
-            normalize(images, channel_dim=-1, output_channel_dim=self._channel_dim, out=self._frame[0])
-            latest = self._frame[1]
-        else:
-            latest = self._raw(frame)
-        stacked = self._stack(latest)
+            frame = normalize(images, channel_dim=-1, output_channel_dim=self._channel_dim, out=self._frame[0])
+        stacked = self._stack(frame)
         if normalize is None or images.dtype != torch.uint8:
             return stacked.clone() if out is None else out.copy_(stacked)
         return normalize(stacked, channel_dim=self._channel_dim, output_channel_dim=None, out=out)
@@ -417,18 +414,21 @@ class CameraFrameStack:
         self._frame[0].copy_(frame)
         return self._frame[1]
 
-    def _stack(self, latest: wp.array) -> torch.Tensor:
-        """Append the latest frame and read the kept frames merged along the channel axis, oldest first.
+    def _stack(self, frame: torch.Tensor) -> torch.Tensor:
+        """Append a frame and read the kept frames merged along the channel axis, oldest first.
+
+        The LEAPP exporter replaces this method with a Torch circular buffer, so it takes the Torch frame.
 
         Args:
-            latest: The frame, channel axis in place, at the same address on every call. Shape is ``(B, H, W, C)`` or
-                ``(B, C, H, W)``; may be strided.
+            frame: The frame, channel axis in place: a raw frame, which may be strided, or the normalized frame in
+                the frame stack's tensor. Shape is ``(B, H, W, C)`` or ``(B, C, H, W)``.
 
         Returns:
             The stacked frames, in the tensor that the frame stack owns. Shape is the frame's with ``K * C`` channels.
         """
+        latest = self._frame[1] if self._frame is not None and frame is self._frame[0] else self._raw(frame)
         if self._stacked is None:
-            self._stacked = self._owned(self._stacked_shape(latest.shape), wp.dtype_to_torch(latest.dtype))
+            self._stacked = self._owned(self._stacked_shape(frame.shape), frame.dtype)
         self._graphs.capture_or_replay("stack", self._append_and_read, args=(latest, self._stacked[1]))
         return self._stacked[0]
 

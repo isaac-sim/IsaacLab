@@ -458,6 +458,7 @@ def test_camera_pixels_drive_joint_target_through_export_and_deployment(tmp_path
         (2, True, 0.5, torch.uint8),
         (2, False, None, torch.uint8),
         (1, False, 0.5, torch.float32),
+        (2, False, 0.5, torch.float32),
     ],
 )
 def test_rgb_observation_export_keeps_live_camera_input(
