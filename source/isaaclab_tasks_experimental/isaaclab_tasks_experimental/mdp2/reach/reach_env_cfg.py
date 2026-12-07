@@ -37,6 +37,9 @@ joint_limits = {
 }
 joint_state = {"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel}
 
+# The manager Reach tasks raise the motion penalties 50 and 10 fold at the first reset after 4500 steps.
+schedule = mdp2.term_state("events.reward_schedule", "fraction")
+
 
 @configclass
 class ReachPhysicsCfg(PresetCfg):
@@ -51,7 +54,16 @@ class ReachPhysicsCfg(PresetCfg):
 REACH_TASK = mdp2.TaskCfg(
     actions={"arm_action": None},
     commands={"ee_pose": None},
-    quantities={"position_error": None, "orientation_error": None},
+    quantities={
+        "position_error": None,
+        "orientation_error": None,
+        "action_rate_scale": mdp2.Quantity(
+            mdp.interpolate, inputs={"fraction": schedule}, params={"initial": 1.0, "final": 50.0}
+        ),
+        "joint_vel_scale": mdp2.Quantity(
+            mdp.interpolate, inputs={"fraction": schedule}, params={"initial": 1.0, "final": 10.0}
+        ),
+    },
     observations={
         "policy": {
             "joint_pos": mdp2.Observation(
@@ -88,7 +100,12 @@ REACH_TASK = mdp2.TaskCfg(
             inputs={"terminated": mdp2.terminated, "time_out": mdp2.time_out},
             weight=10.0,
         ),
-        "action_rate": mdp2.Reward(mdp.action_rate_l2, inputs={"actions": mdp2.last_action}, weight=-0.0001),
+        "action_rate": mdp2.Reward(
+            mdp.action_rate_l2,
+            inputs={"actions": mdp2.last_action},
+            weight=-0.0001,
+            scale=mdp2.quantities.action_rate_scale,
+        ),
         "action_magnitude": mdp2.Reward(mdp.action_l2, inputs={"actions": mdp2.last_action}, weight=-0.005),
         "joint_vel": None,
     },
@@ -103,15 +120,18 @@ REACH_TASK = mdp2.TaskCfg(
         ),
         "time_out": mdp2.TimeLimit(episode_length_s=12.0),
     },
-    events={"reset_robot_joints": None},
+    events={
+        "reset_robot_joints": None,
+        "reward_schedule": mdp2.Event(mdp.step_threshold, inputs={"steps": mdp2.steps}, params={"num_steps": 4500}),
+    },
 )
 """The MDP of the arms. Each arm's task sets the uses left ``None``: its action, its end-effector pose command and
-errors, the joints of its joint velocity penalty, and its joint resets."""
+errors, its joint velocity penalty, scaled by ``joint_vel_scale``, and its joint resets."""
 
 
 @configclass
 class ReachEnvCfg(MDP2RLEnvCfg):
-    """Joint-position reaching with reset-driven reward weight changes."""
+    """Joint-position reaching."""
 
     sim: SimulationCfg = SimulationCfg(
         dt=1 / 120,
@@ -120,6 +140,3 @@ class ReachEnvCfg(MDP2RLEnvCfg):
         visualizer_cfgs=VisualizerCfg(eye=(3.5, 3.5, 3.5)),
     )
     decimation: int = 4
-    curriculum_after_steps: int = 4500
-    curriculum_action_rate: float = -0.005
-    curriculum_joint_vel: float = -0.001

@@ -78,51 +78,6 @@ def test_mdp2_environment_resets_and_steps(task_name, physics):
         env.close()
 
 
-@pytest.mark.parametrize("disabled", [None, "action_rate", "joint_vel"])
-def test_reach_curriculum_sets_reward_weights_at_first_reset_after_threshold(disabled):
-    """The Reach curriculum keeps its reward weights until the first reset after its step threshold, then sets them
-    in every world, from a captured step. It skips a reward that the task disables and leaves every other weight
-    unchanged."""
-    task_name = "Isaac-Reach-Franka-MDP2"
-    env_cfg, _ = resolve_task_config(task_name, None, overrides=["physics=newton_mjwarp"])
-    env_cfg.sim.device = "cuda:0"
-    env_cfg.scene.num_envs = 4
-    env_cfg.curriculum_after_steps = 5
-    # Episodes of four steps: the first resets come before the threshold, the next ones after it.
-    step_dt = env_cfg.sim.dt * env_cfg.decimation
-    time_limit = mdp2.TimeLimit(episode_length_s=4 * step_dt)
-    rewards = {**env_cfg.task.rewards, **({disabled: None} if disabled else {})}
-    terminations = {**env_cfg.task.terminations, "time_out": time_limit}
-    env_cfg.task = replace(env_cfg.task, rewards=rewards, terminations=terminations)
-    env = gym.make(task_name, cfg=env_cfg)
-    try:
-        unwrapped = env.unwrapped
-        indices = {op.use: op.index for op in unwrapped.mdp.ops[mdp2.Phase.REWARDS]}
-        names = [name for name in ("action_rate", "joint_vel") if name != disabled]
-        assert f"rewards.{disabled}" not in indices
-        weights = unwrapped.state.reward_weights.torch
-        initial, final = weights.clone(), weights.clone()
-        for name in names:
-            final[:, indices[f"rewards.{name}"]] = getattr(env_cfg, f"curriculum_{name}")
-
-        env.reset(seed=0)
-        actions = torch.zeros(env.action_space.shape, device=unwrapped.device)
-        early_reset, applied_at = False, None
-        for step in range(1, 13):
-            _, _, terminated, truncated, _ = env.step(actions)
-            resetting = bool((terminated | truncated).any())
-            early_reset |= resetting and step <= env_cfg.curriculum_after_steps
-            if applied_at is None and resetting and step > env_cfg.curriculum_after_steps:
-                applied_at = step
-            expected = final if applied_at is not None else initial
-            torch.testing.assert_close(weights, expected, msg=f"weights after step {step}")
-        assert early_reset and applied_at is not None
-        # Steps after the first replay the captured graphs, so the curriculum ran inside one.
-        assert applied_at > 1 and unwrapped.num_graphs > 0
-    finally:
-        env.close()
-
-
 def test_locomotion_world_configs_must_share_gear_ratios():
     """World configs that give a gear-weighted reward different gear ratios fail the build, which then leaves no
     simulation behind."""

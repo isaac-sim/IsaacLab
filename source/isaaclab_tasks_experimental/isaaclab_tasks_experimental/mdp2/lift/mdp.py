@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Terms of the Kuka Allegro lift task, the MDP2 counterparts of :mod:`isaaclab_tasks.core.lift.mdp`.
+"""Terms of the lift tasks, the MDP2 counterparts of :mod:`isaaclab_tasks.core.lift.mdp`.
 
 Poses are ``wp.transformf`` with ``(x, y, z, w)`` quaternions. Contact terms read ``normal_force_matrix_w`` of the
 fingertip sensor, the normal forces of each fingertip against the object.
@@ -15,6 +15,8 @@ import torch
 import warp as wp
 from isaaclab_experimental.mdp2 import State, Term, TermContext
 
+import isaaclab.sim as sim_utils
+from isaaclab import cloner
 from isaaclab.utils import math as math_utils
 
 from .point_cloud import sample_object_point_cloud
@@ -311,24 +313,26 @@ MDP1's orientation factor is left out: the lift task tracks the position only.
 def _abnormal_robot(
     world: int,
     joint_vel: wp.array2d(dtype=float),
-    soft_joint_vel_limits: wp.array2d(dtype=float),
+    joint_vel_limits: wp.array2d(dtype=float),
     joint_ids: wp.array(dtype=wp.int32),
+    factor: float,
 ) -> float:
     for k in range(joint_ids.shape[0]):
         j = joint_ids[k]
-        if wp.abs(joint_vel[world, j]) > soft_joint_vel_limits[world, j]:
+        if wp.abs(joint_vel[world, j]) > factor * joint_vel_limits[world, j]:
             return 1.0
     return 0.0
 
 
 def _abnormal_robot_torch(
-    joint_vel: torch.Tensor, soft_joint_vel_limits: torch.Tensor, joint_ids: torch.Tensor
+    joint_vel: torch.Tensor, joint_vel_limits: torch.Tensor, joint_ids: torch.Tensor, *, factor: float
 ) -> torch.Tensor:
-    return (joint_vel[:, joint_ids].abs() > soft_joint_vel_limits[:, joint_ids]).any(-1).float()
+    return (joint_vel[:, joint_ids].abs() > factor * joint_vel_limits[:, joint_ids]).any(-1).float()
 
 
-abnormal_robot = Term(torch=_abnormal_robot_torch, warp=_abnormal_robot)
-"""1 where a joint speed exceeds its soft limit, a quantity that both ends the episode and is penalized.
+abnormal_robot = Term(torch=_abnormal_robot_torch, warp=_abnormal_robot, params={"factor": 1.0})
+"""1 where a joint speed exceeds ``factor`` times its ``joint_vel_limits``, such as the soft limits or the solver's,
+a quantity that both ends the episode and is penalized.
 
 MDP1 rewards the termination itself, except where the episode also times out; this term ignores time-outs.
 """
@@ -582,6 +586,113 @@ reset_to_target = Term(warp=_reset_to_target, random=True)
 Its position is the body's plus a uniform offset from ``position_range`` in the body's frame, and its orientation is
 uniformly random. The event must ask for a commit, to read the body pose that the joint reset gave. Draws that
 penetrate the hand are for the reset bank's criteria to reject.
+"""
+
+
+@wp.func
+def _reset_joints_shared_offset(
+    world: int,
+    joint_pos: wp.array2d(dtype=float),
+    joint_vel: wp.array2d(dtype=float),
+    default_joint_pos: wp.array2d(dtype=float),
+    soft_joint_pos_limits: wp.array2d(dtype=wp.vec2f),
+    joint_ids: wp.array(dtype=wp.int32),
+    position_range: wp.vec2f,
+    rng: wp.int32,
+):
+    offset = wp.randf(wp.rand_init(rng, 0), position_range[0], position_range[1])
+    for k in range(joint_ids.shape[0]):
+        j = joint_ids[k]
+        limits = soft_joint_pos_limits[world, j]
+        joint_pos[world, j] = wp.clamp(default_joint_pos[world, j] + offset, limits[0], limits[1])
+        joint_vel[world, j] = 0.0
+
+
+reset_joints_shared_offset = Term(warp=_reset_joints_shared_offset, random=True)
+"""Set the ``joint_ids`` joints at rest at their defaults plus one offset drawn from ``position_range`` per world,
+within the soft limits, like MDP1's: coupled joints, such as the fingers of a parallel gripper, stay consistent."""
+
+
+def _grasp_geometry(shape: sim_utils.SpawnerCfg) -> tuple:
+    """Identify a shape by its geometry, independently of mesh authoring and prototype order."""
+    if isinstance(shape, (sim_utils.CuboidCfg, sim_utils.MeshCuboidCfg)):
+        return ("cuboid", *shape.size)
+    if isinstance(shape, (sim_utils.SphereCfg, sim_utils.MeshSphereCfg)):
+        return ("sphere", shape.radius)
+    if isinstance(shape, (sim_utils.CapsuleCfg, sim_utils.MeshCapsuleCfg)):
+        return ("capsule", shape.radius, shape.height, shape.axis)
+    raise ValueError(f"reset_to_grasp does not support shape {type(shape).__name__}.")
+
+
+def _init_grasps(ctx: TermContext, *, grasps: tuple, **params) -> None:
+    """Store the pre-grasp of the object that each world spawned: its finger opening and its orientation."""
+    by_geometry = {_grasp_geometry(shape): (opening, orientation) for shape, opening, orientation in grasps}
+    if len(by_geometry) != len(grasps):
+        raise ValueError("reset_to_grasp needs one pre-grasp per object geometry.")
+    asset = ctx.entity("object_pose_w")
+    plan = sim_utils.SimulationContext.instance().get_clone_plan()
+    openings, orientations = ctx.state["opening"], ctx.state["orientation"]
+    assigned = torch.zeros_like(openings, dtype=torch.bool)
+    for index in cloner.path.get_asset_prototypes(plan, asset.cfg.prim_path):
+        spawn = plan.asset_cfgs[index].spawn
+        geometry = _grasp_geometry(spawn.assets_cfg[0] if isinstance(spawn, sim_utils.MultiAssetSpawnerCfg) else spawn)
+        if geometry not in by_geometry:
+            raise ValueError(f"reset_to_grasp has no pre-grasp for the object geometry {geometry}.")
+        world_ids, _ = cloner.query.get_asset_prototype_unique_world_index(plan.topology, int(index))
+        world_ids = torch.as_tensor(world_ids[world_ids >= 0], dtype=torch.long, device=openings.device)
+        opening, orientation = by_geometry[geometry]
+        openings[world_ids] = opening
+        orientations[world_ids] = orientations.new_tensor(orientation)
+        assigned[world_ids] = True
+    if not assigned.all():
+        raise ValueError("reset_to_grasp found worlds without an object.")
+
+
+@wp.func
+def _reset_to_grasp(
+    world: int,
+    object_pose_w: wp.array(dtype=wp.transformf),
+    object_vel_w: wp.array(dtype=wp.spatial_vectorf),
+    joint_pos: wp.array2d(dtype=float),
+    joint_vel: wp.array2d(dtype=float),
+    body_link_pose_w: wp.array2d(dtype=wp.transformf),
+    body_ids: wp.array(dtype=wp.int32),
+    joint_ids: wp.array(dtype=wp.int32),
+    opening: wp.array(dtype=float),
+    orientation: wp.array2d(dtype=float),
+    position_range: wp.types.matrix(shape=(3, 2), dtype=wp.float32),
+    probability: float,
+    rng: wp.int32,
+):
+    if wp.randf(wp.rand_init(rng, 0)) >= probability:
+        return
+
+    offset = wp.vec3f()
+    for axis in range(3):
+        offset[axis] = wp.randf(wp.rand_init(rng, 1 + axis), position_range[axis, 0], position_range[axis, 1])
+    hand = body_link_pose_w[world, body_ids[0]]
+    grasp = wp.quatf(orientation[world, 0], orientation[world, 1], orientation[world, 2], orientation[world, 3])
+    object_pose_w[world] = wp.transformf(wp.transform_point(hand, offset), wp.transform_get_rotation(hand) * grasp)
+    object_vel_w[world] = wp.spatial_vectorf()
+    for k in range(joint_ids.shape[0]):
+        joint_pos[world, joint_ids[k]] = opening[world]
+        joint_vel[world, joint_ids[k]] = 0.0
+
+
+reset_to_grasp = Term(
+    warp=_reset_to_grasp,
+    init=_init_grasps,
+    random=True,
+    state={"opening": State(persistent=True), "orientation": State(shape=("worlds", 4), persistent=True)},
+)
+"""Place the object at rest in an aligned pre-grasp of a parallel gripper, in a share ``probability`` of the worlds,
+like MDP1's.
+
+``grasps`` pairs each object shape with the opening of the ``joint_ids`` fingers [m or rad] and the object's
+orientation in the frame of the first of the ``body_ids`` bodies, ``(x, y, z, w)``: the geometry of the object a world
+spawned, not the order, selects its pre-grasp. The object sits at the body's position plus a uniform offset from
+``position_range`` in the body's frame. The event must ask for a commit, to read the body pose that the joint resets
+gave, and run after the reset of the fingers, whose opening it sets.
 """
 
 

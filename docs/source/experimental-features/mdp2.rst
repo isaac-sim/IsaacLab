@@ -19,7 +19,8 @@ Quick Start
 -----------
 
 The tasks ``Isaac-Cartpole-MDP2``, ``Isaac-Velocity-Flat-UnitreeGo2-MDP2``,
-``Isaac-Velocity-Flat-WalkStand-UnitreeGo2-MDP2``, and ``Isaac-Lift-KukaAllegro-MDP2`` train with RSL-RL:
+``Isaac-Velocity-Flat-WalkStand-UnitreeGo2-MDP2``, ``Isaac-Lift-KukaAllegro-MDP2``, and ``Isaac-Lift-Franka-MDP2``
+train with RSL-RL:
 
 .. code-block:: bash
 
@@ -237,7 +238,13 @@ they change:
   rather than assigning new ones.
 
 Values that change while training, such as a curriculum's difficulty, belong in term state or quantities, which
-terms read on the device: the Lift task's curriculum keeps its progress as the state of its ``adr`` event.
+terms read on the device: the Lift task's curriculum keeps its progress as the state of its ``adr`` event, and the
+Reach tasks' :data:`~isaaclab_experimental.mdp2.mdp.step_threshold` switches at the first reset after a number of
+``mdp2.steps``. Terms follow it by reading it: observation noise and a reward take a ``scale`` field, such as a
+quantity that :data:`~isaaclab_experimental.mdp2.mdp.interpolate` ramps with the curriculum, while ``weight`` stays the
+value that ``tune`` changes. A resumed run continues the curricula: ``MDP2Env.checkpoint`` returns ``mdp2.steps`` and
+the term state declared ``State(checkpoint=True)``, and ``MDP2Env.restore`` copies it back in place. RSL-RL training
+keeps it in its checkpoints and restores it on ``--resume``.
 
 ``MDP2EnvCfg.verify_capture = 20`` checks a task for such mistakes: before building, it steps the task uncaptured and
 captured from the same seed and actions, on reproducible physics where the backend offers it, and raises at the first

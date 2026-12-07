@@ -70,6 +70,7 @@ TASK = replace(
         ),
     },
     quantities={
+        **REACH_TASK.quantities,
         "position_error": mdp2.Quantity(
             mdp.position_command_error, inputs={**pose_tracking, "body_ids": robot.bodies("panda_hand")}, record=True
         ),
@@ -80,10 +81,14 @@ TASK = replace(
     rewards={
         **REACH_TASK.rewards,
         "joint_vel": mdp2.Reward(
-            mdp.joint_vel_l2, inputs={"joint_vel": robot.joint_vel, "joint_ids": franka_arm}, weight=-0.0001
+            mdp.joint_vel_l2,
+            inputs={"joint_vel": robot.joint_vel, "joint_ids": franka_arm},
+            weight=-0.0001,
+            scale=mdp2.quantities.joint_vel_scale,
         ),
     },
     events={
+        **REACH_TASK.events,
         # Offsets bound the arm away from its joint limits, and the mimic fingers start together.
         "reset_robot_joints": mdp2.Event(
             mdp.reset_joints,

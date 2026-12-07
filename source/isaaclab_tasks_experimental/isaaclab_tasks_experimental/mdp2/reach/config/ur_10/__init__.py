@@ -9,7 +9,7 @@ import gymnasium as gym
 
 gym.register(
     id="Isaac-Reach-UR10-MDP2",
-    entry_point="isaaclab_tasks_experimental.mdp2.reach.reach_env:ReachRLEnv",
+    entry_point="isaaclab_experimental.envs:MDP2RLEnv",
     disable_env_checker=True,
     kwargs={
         "env_cfg_entry_point": f"{__name__}.joint_pos_env_cfg:UR10ReachEnvCfg",
