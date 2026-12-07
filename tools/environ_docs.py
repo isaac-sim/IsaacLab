@@ -47,7 +47,6 @@ if TYPE_CHECKING:
 _BACKEND_MIRROR_NAMES = frozenset(
     {
         "isaacsim_physx",
-        "isaacsim_rtx",
         "newton_kamino",
         "newton_mjwarp",
         "newton_mjwarp_nerd",

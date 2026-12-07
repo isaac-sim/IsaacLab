@@ -15,7 +15,7 @@ Use `PresetCfg` when a field has multiple meaningful named variants that users s
 Good candidates:
 
 - Physics backend settings, such as PhysX versus Newton MJWarp.
-- Renderer settings, such as Isaac RTX, Newton Warp, or OVRTX renderers.
+- Renderer settings, such as Newton Warp or OVRTX renderers.
 - Camera data types, such as RGB, depth, albedo, or segmentation.
 - Backend-specific event or sensor configs.
 - Backend-specific schema cfg choices when PhysX, Newton, or MuJoCo require different USD physics attributes.
@@ -77,7 +77,7 @@ class MyEnvCfg:
 
 For multi-backend tasks, keep backend-specific solver values in the preset wrapper. Do not branch on backend names inside step, reward, or reset logic unless behavior truly cannot be represented as config.
 
-When a task currently defaults to `PhysxAutoCfg`, replace that default with the concrete `isaacsim_physx` variant. Preserve explicit Newton and other backend defaults. Keep `physx` as the explicit automatic selector through `PhysxAutoCfg`, matching the renderer convention where `isaacsim_rtx` is concrete and `rtx` is automatic.
+When a task currently defaults to `PhysxAutoCfg`, replace that default with the concrete `isaacsim_physx` variant. Preserve explicit Newton and other backend defaults. Keep `physx` as the explicit automatic selector through `PhysxAutoCfg`.
 
 For schema presets, import universal fragments and base cfgs from `isaaclab.sim.schemas`, PhysX-specific cfgs from `isaaclab_isaacsim.sim.schemas`, and Newton or MuJoCo cfgs from `isaaclab_newton.sim.schemas`.
 

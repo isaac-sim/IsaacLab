@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+4.0.1 (2026-12-04)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed MDP2 to read :attr:`~isaaclab.actuators.ActuatorBase.capturable` from each actuator instance, so it refuses a
+  network actuator whose network Torch runs because Warp-NN cannot.
+
+
 4.0.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~
 

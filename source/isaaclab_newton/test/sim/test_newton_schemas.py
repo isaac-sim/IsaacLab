@@ -5,11 +5,8 @@
 
 """Tests for Newton and MuJoCo schema cfg classes in isaaclab_newton."""
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 import math
+from types import SimpleNamespace
 
 import pytest
 from isaaclab_newton.sim.schemas import (
@@ -26,19 +23,13 @@ from pxr import UsdPhysics
 
 import isaaclab.sim as sim_utils
 import isaaclab.sim.schemas as schemas
-from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.sim.spawners.materials import spawn_rigid_body_material
 
 
 @pytest.fixture
 def setup_sim():
-    """Fixture to set up and tear down the simulation context."""
-    sim_utils.create_new_stage()
-    sim = SimulationContext(SimulationCfg(dt=0.1))
-    yield sim
-    sim._disable_app_control_on_stop_handle = True
-    sim.stop()
-    sim.clear_instance()
+    """Fixture to set up a standalone USD stage."""
+    yield SimpleNamespace(stage=sim_utils.create_new_stage())
 
 
 def _has_authored_api_schema(prim, schema_name: str) -> bool:
