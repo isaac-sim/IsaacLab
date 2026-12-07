@@ -147,6 +147,7 @@ def run(argv: list[str]) -> None:
                 env_cfg,
                 args_cli,
                 convert_marl_to_single_agent=isinstance(env_cfg, DirectMARLEnvCfg),
+                compute_final_obs=True,
             )
             cleanup.callback(lambda: close_env(env))
             env = wrap_sensor_capture(env, log_dir, args_cli)

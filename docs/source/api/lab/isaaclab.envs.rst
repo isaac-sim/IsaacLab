@@ -66,13 +66,14 @@ Use a module-level function or its ``module:qualname`` string reference. Closure
 cannot be reconstructed from configuration dumps; keep runtime dependencies in the workflow. The deprecated
 Warp frontend rejects custom step functions and caller-owned resets.
 
-The default ``step`` keeps action processing, physics stepping, reward and termination computation,
-reset logic, command/event updates, and observation computation visible in one function. Custom
-functions can write out the same sequence and insert their own work between any of these operations.
+The default ``step`` and ``step_without_reset`` share ``step_physics`` for action processing, backend
+batching, rendering, and scene updates. Each step explicitly orders manager computations and observations;
+only the default step resets completed episodes. Custom steps can reuse ``step_physics`` or write their
+own physics loop when they need work between substeps.
 
-Custom steps start with single-substep physics calls and own their decimation loop. The default
-step explicitly delegates actions and decimation to the backend when compatible. A custom step
-that calls the default implementation also uses that delegation.
+Custom steps start with single-substep physics calls and own their decimation loop. Calling
+``step_physics`` explicitly delegates actions and decimation to the backend when compatible.
+Both built-in steps use this shared operation.
 
 LEAPP export selects an explicit step before construction: annotation runs on the first action
 application, while subsequent physics substeps read fresh state. Training-only terms are omitted
@@ -81,10 +82,17 @@ Capability describes whether an operation supports graph capture; the step owns 
 The :ref:`recorder-capture` example shows the usual control-step capture sequence with explicit
 export and reset.
 
-For recording at control-step boundaries, select ``autoreset=False`` before constructing the environment
-and capture around the normal ``step`` call. The caller then owns both task and visualizer-requested resets.
+For recording at control-step boundaries, set ``env_cfg.step_fn = ManagerBasedRLEnv.step_without_reset``
+before construction and capture around ``env.step``. The caller then owns both task and visualizer-requested resets.
 Returned observations describe the completed transition, so no extra terminal-observation evaluation is needed.
 Commands and interval events run before post-step capture.
+
+Terminal-observation capture is a rollout requirement, not a task setting. Entry points request it
+with ``gym.make(task, cfg=env_cfg, compute_final_obs=True)`` when the learner needs pre-reset observations
+in ``extras["final_obs"]``. RSL-RL takes the choice from its runner configuration; TorchRL and SB3 training
+request it for timeout bootstrapping. Recording steps already return the completed transition.
+Custom steps own their reset semantics, so the environment does not advertise the default step's
+``autoreset_mode`` metadata when ``step_fn`` is set.
 
 Dataset recording is explicit. Environments do not construct a recorder manager or dispatch
 capture callbacks during step, reset, reset_to, or close. Recording workflows own their episode

@@ -124,7 +124,7 @@ def multi_agent_to_single_agent(env: DirectMARLEnv, state_as_observation: bool =
             """Expose the terminal observations captured by the multi-agent environment to single-agent wrappers.
 
             :class:`DirectMARLEnv` stores them per agent under ``extras[agent]["final_obs"]`` (see
-            :attr:`DirectMARLEnvCfg.compute_final_obs`), whereas single-agent wrappers read the observation
+            the ``compute_final_obs`` constructor option), whereas single-agent wrappers read the observation
             dictionary under ``extras["final_obs"]``. The environment state is not captured before a reset, so no
             terminal observation is exposed in the state-as-observation mode.
             """
