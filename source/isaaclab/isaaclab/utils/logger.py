@@ -122,9 +122,10 @@ class ColoredFormatter(logging.Formatter):
     """
 
     COLORS = {
-        "WARNING": "\033[33m",  # orange/yellow
-        "ERROR": "\033[31m",  # red
-        "CRITICAL": "\033[1;31m",  # bold red
+        # the bold bright colors of the native Omniverse logs, so that Python warnings and errors stand out as much
+        "WARNING": "\033[1;93m",  # bold bright yellow
+        "ERROR": "\033[1;91m",  # bold bright red
+        "CRITICAL": "\033[1;91m",  # bold bright red
         "INFO": "\033[0m",  # reset
         "DEBUG": "\033[0m",
     }

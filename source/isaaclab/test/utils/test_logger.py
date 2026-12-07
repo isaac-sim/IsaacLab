@@ -43,9 +43,9 @@ Tests for the ColoredFormatter class.
     [
         (logging.DEBUG, "\033[0m"),
         (logging.INFO, "\033[0m"),
-        (logging.WARNING, "\033[33m"),
-        (logging.ERROR, "\033[31m"),
-        (logging.CRITICAL, "\033[1;31m"),
+        (logging.WARNING, "\033[1;93m"),
+        (logging.ERROR, "\033[1;91m"),
+        (logging.CRITICAL, "\033[1;91m"),
     ],
 )
 def test_level_formatting(test_message, level, color):

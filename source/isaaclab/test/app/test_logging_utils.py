@@ -107,7 +107,7 @@ class _Terminal(io.StringIO):
 
 @pytest.mark.parametrize("no_color", [False, True], ids=["terminal", "no_color"])
 def test_warnings_and_errors_are_colored_on_a_terminal(monkeypatch, no_color):
-    """On a terminal, warnings print in yellow and errors in red, unless ``NO_COLOR`` is set.
+    """On a terminal, warnings print in bold bright yellow and errors in bold bright red, unless ``NO_COLOR`` is set.
 
     test_console_handlers_print_isaaclab_info_and_all_warnings covers redirected output: its stderr is not a
     terminal and gets no escape codes.
@@ -127,4 +127,4 @@ def test_warnings_and_errors_are_colored_on_a_terminal(monkeypatch, no_color):
     if no_color:
         assert terminal.getvalue() == "[WARNING]: careful\n[ERROR]: broken\n"
     else:
-        assert terminal.getvalue() == "\033[33m[WARNING]: careful\033[0m\n\033[31m[ERROR]: broken\033[0m\n"
+        assert terminal.getvalue() == "\033[1;93m[WARNING]: careful\033[0m\n\033[1;91m[ERROR]: broken\033[0m\n"
