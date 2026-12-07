@@ -1148,6 +1148,22 @@ def test_observation_noise_then_clip_then_scale():
         assert observations["policy"].torch.tolist() == [[0.625, 0.75]]
 
 
+def test_joint_pos_target_l2_wraps_the_error():
+    """A joint a full revolution past its target, or just across -pi from a target near pi, is near its target."""
+    for backend in ("torch", "warp"):
+        scene = PointMassScene(num_worlds=1, joint_names=("x", "y"), device=DEVICE)
+        builder = mdp2.MDPBuilder(scene.schema)
+        inputs = {"joint_pos": robot.joint_pos, "joint_ids": robot.joints(".*")}
+        builder.add_reward("near", mdp2.Reward(mdp2.mdp.joint_pos_target_l2, inputs=inputs, params={"target": 3.0}))
+        builder.add_termination("time_out", mdp2.TimeLimit(episode_length_s=1.0))
+        mdp = builder.finalize(device=DEVICE, backend=backend)
+        state, transition = mdp.state(scene), mdp.transition()
+        scene.data("robot", "joint_pos").torch.copy_(torch.tensor([[3.1 + 2 * math.pi, -3.0]], device=DEVICE))
+        mdp2.evaluate(mdp, state, transition)
+        expected = (0.1**2 + (2 * math.pi - 6.0) ** 2) * mdp.step_dt
+        assert transition.rewards.torch.item() == pytest.approx(expected, rel=1e-4), backend
+
+
 def test_observation_history():
     """The group holds the last values oldest first, and a new episode starts with its first value repeated."""
     for backend in ("torch", "warp"):

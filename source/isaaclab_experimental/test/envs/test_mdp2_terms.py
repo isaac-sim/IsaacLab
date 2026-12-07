@@ -216,6 +216,9 @@ def test_observations_and_rewards_match_mdp1(env: MDP2Env, backend: str):
         "joint_deviation_l1": mdp2.Observation(
             mdp.joint_deviation_l1, inputs={**joint_pos, "default_joint_pos": robot.default_joint_pos}
         ),
+        "joint_deviation_l2": mdp2.Observation(
+            mdp.joint_deviation_l2, inputs={**joint_pos, "default_joint_pos": robot.default_joint_pos}
+        ),
         "joint_pos_target_l2": mdp2.Observation(mdp.joint_pos_target_l2, inputs=joint_pos, params={"target": 0.3}),
         "joint_pos_limits": mdp2.Observation(
             mdp.joint_pos_limits, inputs={**joint_pos, "soft_joint_pos_limits": robot.soft_joint_pos_limits}
@@ -276,6 +279,7 @@ def test_observations_and_rewards_match_mdp1(env: MDP2Env, backend: str):
         "joint_vel_l1": mdp1.joint_vel_l1(mdp1_env, leg_cfg),
         "joint_vel_l2": mdp1.joint_vel_l2(mdp1_env, leg_cfg),
         "joint_deviation_l1": mdp1.joint_deviation_l1(mdp1_env, leg_cfg),
+        "joint_deviation_l2": mdp1.joint_deviation_l2(mdp1_env, leg_cfg),
         "joint_pos_target_l2": mdp1.joint_pos_target_l2(mdp1_env, target=0.3, asset_cfg=leg_cfg),
         "joint_pos_limits": mdp1.joint_pos_limits(mdp1_env, leg_cfg),
         "joint_torques_l2": mdp1.joint_torques_l2(mdp1_env, leg_cfg),
@@ -326,8 +330,8 @@ def test_terminations_match_mdp1(env: MDP2Env, backend: str):
 
     root_pose = {"root_link_pose_w": robot.root_link_pose_w}
     uses = {
-        "joint_pos_out_of_manual_limit": mdp2.Termination(
-            mdp.joint_pos_out_of_manual_limit,
+        "joint_pos_out_of_bounds": mdp2.Termination(
+            mdp.joint_pos_out_of_bounds,
             inputs={"joint_pos": robot.joint_pos, "joint_ids": legs},
             params={"bounds": (-1.5, 1.5)},
         ),
@@ -356,7 +360,7 @@ def test_terminations_match_mdp1(env: MDP2Env, backend: str):
     values = mdp2_values(env, backend, uses)
 
     expected = {
-        "joint_pos_out_of_manual_limit": mdp1.joint_pos_out_of_manual_limit(mdp1_env, (-1.5, 1.5), leg_cfg),
+        "joint_pos_out_of_bounds": mdp1.joint_pos_out_of_manual_limit(mdp1_env, (-1.5, 1.5), leg_cfg),
         "root_height_below_minimum": mdp1.root_height_below_minimum(mdp1_env, 0.5, root_cfg),
         "bad_orientation": mdp1.bad_orientation(mdp1_env, 1.0, root_cfg),
         "pose_command_success": mdp1.pose_command_success(mdp1_env, "pose"),

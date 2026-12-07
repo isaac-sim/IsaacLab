@@ -114,7 +114,7 @@ TASK = mdp2.TaskCfg(
     terminations={
         "time_out": mdp2.TimeLimit(episode_length_s=5.0),
         "cart_out_of_bounds": mdp2.Termination(
-            mdp.joint_pos_out_of_manual_limit,
+            mdp.joint_pos_out_of_bounds,
             inputs={"joint_pos": robot.joint_pos, "joint_ids": cart},
             params={"bounds": (-3.0, 3.0)},
         ),
