@@ -45,13 +45,14 @@ def prepare_humanoid_teleop_environment(cfg: ManagerBasedRLEnvCfg) -> None:
     if isinstance(cfg.sim.physics, PhysxAutoCfg):
         # A direct construction resolves this only inside SimulationContext, after preparation.
         cfg.sim.physics = _resolve_physx_auto_cfg(cfg.sim.physics, use_isaac_sim=has_kit())
+    if cfg.sim.physics is None:
+        cfg.sim.physics = NewtonCfg()
     physics = cfg.sim.physics
     if isinstance(physics, OvPhysxCfg):
         backend = "ovphysx"
     elif isinstance(physics, NewtonCfg) and isinstance(physics.solver_cfg, MJWarpSolverCfg):
         backend = "newton_mjwarp"
-    elif physics is None or isinstance(physics, PhysxCfg):
-        # SimulationContext defaults a missing selection to Kit PhysX.
+    elif isinstance(physics, PhysxCfg):
         check_backend_preparation(cfg, None)
         return
     else:
