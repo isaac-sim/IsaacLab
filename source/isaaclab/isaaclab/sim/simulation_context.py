@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import torch
 import warp as wp
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_newton.physics import NewtonCfg
 from isaaclab_visualizers.kit import KitBackendCfg
 
 from .. import cloner
@@ -147,7 +147,7 @@ class SimulationContext:
 
         use_isaac_sim = has_kit()
         if self.cfg.physics is None:
-            self.cfg.physics = PhysxCfg()
+            self.cfg.physics = NewtonCfg()
         elif not isinstance(self.cfg.physics, PhysicsCfg):
             raise TypeError(
                 f"SimulationCfg.physics must be a concrete PhysicsCfg, got {type(self.cfg.physics).__name__}."
