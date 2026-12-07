@@ -19,12 +19,10 @@ from isaaclab.renderers import RenderBufferKind, RenderBufferSpec
 from isaaclab.renderers._rtx_renderer_cfg import (
     _apply_minimal_shading_mode,
     _apply_render_mode,
-    _resolve_rtx_render_mode,
     _RtxMinimalShadingMode,
     _RtxRenderMode,
 )
 from isaaclab.renderers.renderer_cfg import RendererCfg
-from isaaclab.sensors.camera.camera_cfg import _render_data_types
 from isaaclab.sim import BackendCfg
 from isaaclab.utils import configclass
 
@@ -174,16 +172,6 @@ class OVRTXRendererCfg(RendererCfg):
         for label, color in self.semantic_segmentation_mapping.items():
             if len(color) != 4 or any(type(channel) is not int or not 0 <= channel <= 255 for channel in color):
                 raise ValueError(f"Semantic color for {label!r} must have four integer channels in [0, 255].")
-
-    def validate_camera_config(self, camera: CameraCfg) -> None:
-        """Validate camera outputs and render mode against native startup availability."""
-        super().validate_camera_config(camera)
-        mode, _ = _resolve_rtx_render_mode(camera.render_settings, _render_data_types(camera))
-        if self._minimal_only and mode != RtxRenderMode.MINIMAL:
-            raise ValueError(
-                "OVRTX started with only Minimal rendering. Declare every camera in the configuration passed to"
-                " launch_simulation; an RT2 camera cannot be added after Minimal-only startup."
-            )
 
     def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
         """Return the per-output layouts supported by the OVRTX renderer."""

@@ -689,10 +689,13 @@ Shared sensor capabilities and storage
 
 Shared concepts have one owner, but backend capabilities can differ. Validate requested features
 before allocating resources. Keep optional measurements in coherent groups with explicit absence;
-never substitute zero measurements for unsupported features. Validate camera/renderer compatibility in renderer
-configuration, before native initialization; do not silently change a requested rendering mode. A backend may extend a common data
-container with its own fields and lifecycle. Use the existing sensor factory and initialization
-root, not another capability registry or backend-specific copies of shared storage.
+never substitute zero measurements for unsupported features. Validate camera outputs and processor inputs in
+``CameraCfg.validate_config`` against the renderer configuration's declared capabilities. Reuse the existing
+``validate_config`` protocol instead of adding a second validation hook on another owner. Derive rendering
+modes from the complete launch configuration before native initialization; do not silently change a requested
+rendering mode. A backend may extend a common data container with its own fields and lifecycle. Use the
+existing sensor factory and initialization root, not another capability registry or backend-specific copies
+of shared storage.
 
 Fused domain kernels retain gravity bias and lifecycle defaults while calling common equations.
 Name factories ``make_<operation>`` and cache optional PVA updates on demand. Isolate generated

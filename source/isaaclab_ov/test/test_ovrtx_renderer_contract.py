@@ -28,7 +28,7 @@ from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.sensors.camera import CameraCfg
 from isaaclab.sensors.camera.camera_data import CameraData, RenderBufferKind, RenderBufferSpec
 from isaaclab.sim import PinholeCameraCfg, SimulationContext
-from isaaclab.utils import replace, validate
+from isaaclab.utils import replace
 from isaaclab.utils.warp import ProxyArray
 
 _REQUIRED_MODULES = ("isaaclab_ov", "ovrtx")
@@ -387,27 +387,6 @@ def test_minimal_only_changes_after_last_backend_closes():
         finally:
             first.close()
             second.close()
-
-
-@pytest.mark.parametrize(
-    "outputs, mode, accepted",
-    [
-        (["rgb"], "Minimal", True),
-        (["rgb"], "RealTimePathTracing", False),
-        (["rgb", "simple_shading_full_mdl"], "RealTimePathTracing", True),
-    ],
-)
-def test_minimal_only_camera_config_uses_effective_mode(outputs, mode, accepted):
-    """Reject incompatible cameras before renderer construction, preserving the requested settings."""
-    cfg = _make_camera_cfg(outputs)
-    cfg.renderer_cfg = OVRTXRendererCfg(_minimal_only=True)
-    OVRTXRendererCfg.apply_render_mode(cfg, RtxRenderMode(mode))
-    if accepted:
-        validate(cfg)
-    else:
-        with pytest.raises(ValueError, match="OVRTX started with only Minimal"):
-            validate(cfg)
-    assert cfg.render_settings["omni:rtx:rendermode"] == ("Token", mode)
 
 
 # Each missing output runs with and without batching; ``use_ovstage`` only changes the ordinal bookkeeping.

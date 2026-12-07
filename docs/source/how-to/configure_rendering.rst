@@ -124,9 +124,8 @@ pipelines automatically. Use the ordinary ``renderer=ovrtx`` preset with
 or renderer preset is needed. Plain ``rgb`` retains its configured render mode (RT2 by default).
 Mixed-mode cameras, OVRTX lidar, and OVXR keep all rendering modes enabled.
 
-Declare every rendering consumer before launch. A camera requiring RT2 cannot be added to
-an engine started with only Minimal; it fails validation instead of changing its requested
-mode. Closing the last renderer releases shared graphics resources, allowing the next launch
+Declare every rendering consumer before launch so the native engine starts with all required
+modes. Closing the last renderer releases shared graphics resources, allowing the next launch
 to select different modes. External native callers must also release any retained resources.
 
 RTX render modes

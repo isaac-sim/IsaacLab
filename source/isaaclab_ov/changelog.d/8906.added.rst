@@ -1,2 +1,1 @@
 * Reduced native startup memory when all launch-declared OVRTX consumers used Minimal cameras.
-  Incompatible cameras added after startup were rejected instead of silently changing render mode.

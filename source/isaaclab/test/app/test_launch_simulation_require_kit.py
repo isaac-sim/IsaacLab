@@ -96,6 +96,7 @@ def test_kit_rejects_ovrtx_before_loading_runtime(monkeypatch: pytest.MonkeyPatc
     [
         (["simple_shading_full_mdl"], None, True),
         (["rgb"], None, False),
+        (["rgb"], "minimal-setting", True),
         (["simple_shading_full_mdl"], "viewer", False),
         (["simple_shading_full_mdl"], "camera", False),
         (["simple_shading_full_mdl"], "lidar", False),
@@ -121,7 +122,9 @@ def test_kitless_ovrtx_registers_before_user_code(monkeypatch, outputs, companio
     camera = CameraCfg(data_types=outputs, renderer_cfg=sim_launcher.OVRTXRendererCfg())
     # Nested sensor declarations use the same traversal as ordinary scene cameras.
     cfg.scene.nested = types.SimpleNamespace(cameras=[camera])
-    if companion == "camera":
+    if companion == "minimal-setting":
+        camera.render_settings = {"omni:rtx:rendermode": ("Token", "Minimal")}
+    elif companion == "camera":
         cfg.scene.other = CameraCfg(data_types=["rgb"], renderer_cfg=sim_launcher.OVRTXRendererCfg())
     elif companion == "lidar":
         camera.renderer_cfg.motion_bvh = "auto"
@@ -133,8 +136,10 @@ def test_kitless_ovrtx_registers_before_user_code(monkeypatch, outputs, companio
         cfg.other.launcher_type = sim_launcher.OVRTXRendererCfg.launcher_type
     elif companion == "processor":
         camera.tensor_processors = [TensorProcessorCfg(inputs=["simple_shading_full_mdl"], outputs=["edges"])]
+    render_settings = camera.render_settings.copy()
     with launch_simulation(cfg, {"visualizer": ["newton"]}):
         assert camera.renderer_cfg._minimal_only is minimal_only
+        assert camera.render_settings == render_settings
         calls.append("user")
 
     assert calls == ["register", "user"]

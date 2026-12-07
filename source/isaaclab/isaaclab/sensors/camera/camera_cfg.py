@@ -285,8 +285,30 @@ class CameraCfg(SensorBaseCfg):
                     "Camera tensor processor func must be a TensorProcessor class or an import string"
                     f" 'module:Class', not {processor_cfg.func!r}."
                 )
-        if self.renderer_cfg is not None:
-            self.renderer_cfg.validate_camera_config(self)
+        if self.renderer_cfg is None:
+            return
+        supported_specs = self.renderer_cfg.supported_output_types()
+        if supported_specs is None:
+            return
+        supported = {str(kind) for kind in supported_specs}
+        produced: set[str] = set()
+        for processor_cfg in self.tensor_processors:
+            missing = sorted(set(processor_cfg.inputs) - produced - supported)
+            if missing:
+                name = getattr(processor_cfg.func, "__name__", str(processor_cfg.func))
+                raise ValueError(
+                    f"Camera tensor processor {name} reads {missing}, which no earlier processor produces and"
+                    f" renderer {type(self.renderer_cfg).__name__} does not render. Order the processors so the"
+                    " producer comes first, or select a renderer that supports the input."
+                )
+            produced.update(processor_cfg.outputs)
+        unsupported = sorted(set(_render_data_types(self)) - supported)
+        if unsupported:
+            raise ValueError(
+                f"Renderer {type(self.renderer_cfg).__name__} only supports data types {sorted(supported)}, "
+                f"but the camera is configured with unsupported types: {unsupported}. "
+                "Choose supported data types or select a different renderer."
+            )
 
 
 def _render_data_types(cfg: CameraCfg) -> list[str]:
