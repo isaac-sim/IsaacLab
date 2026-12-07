@@ -8,10 +8,6 @@
 
 from __future__ import annotations
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 import pytest
 
 import isaaclab.sim as sim_utils
@@ -19,7 +15,10 @@ from isaaclab.envs import DirectMARLEnv
 from isaaclab.test.env_cfgs import make_empty_direct_marl_env_cfg
 from isaaclab.test.utils import DeviceScope, test_devices
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 # Close bookkeeping is device independent; per-agent spaces are covered in test_direct_marl_env_unit.py.
@@ -27,7 +26,9 @@ pytestmark = pytest.mark.integration
 def test_initialization_and_close(device):
     """DirectMARLEnv initializes its spaces and releases its simulation context."""
     sim_utils.create_new_stage()
-    env = DirectMARLEnv(cfg=make_empty_direct_marl_env_cfg(device=device))
+    cfg = make_empty_direct_marl_env_cfg(device=device)
+    cfg.sim.physics = OvPhysxCfg()
+    env = DirectMARLEnv(cfg=cfg)
 
     try:
         assert not env._is_closed

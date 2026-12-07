@@ -323,7 +323,7 @@ def test_neutral_exposure_needs_the_rtx_schemas_that_apply_it():
     assert has_neutral_exposure(prim)
 
 
-@pytest.mark.parametrize("renderer_type", ["isaac_rtx", "ovrtx", "newton_warp"])
+@pytest.mark.parametrize("renderer_type", ["ovrtx", "newton_warp"])
 def test_ppisp_processor_requires_neutral_camera_exposure_on_rtx(renderer_type, caplog):
     """Camera preparation resolves discovery and, on RTX, requires neutral exposure instead of authoring it."""
     from isaaclab.renderers import RendererCfg

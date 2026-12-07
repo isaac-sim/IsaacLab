@@ -8,7 +8,7 @@ newton-usd-schemas>=0.8.0
 usd-exchange==3.0.1
 usd-optimize~=1.3.1
 urdf-usd-converter==0.3.4
-mujoco-usd-converter==0.7.0
+mujoco-usd-converter==0.11.0
 torch==2.11.0
 torchvision==0.26.0
 fsspec>=2026.6.0

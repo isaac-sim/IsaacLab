@@ -25,7 +25,6 @@ REQUIRES_STAGE_AND_MODEL: dict[str, tuple[bool, bool]] = {
     "newton": (False, True),
     "rerun": (False, True),
     "viser": (False, True),
-    "isaac_rtx": (True, False),
     "newton_warp": (False, True),
     "newton_optix": (False, True),
     "ovrtx": (True, False),

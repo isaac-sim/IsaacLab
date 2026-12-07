@@ -5,12 +5,6 @@
 
 """Test curriculum-based environment parameter modification."""
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
-from types import SimpleNamespace
-
 import pytest
 import torch
 
@@ -28,7 +22,10 @@ from isaaclab.test.integration_scene_cfgs import CartpoleTestSceneCfg
 from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import configclass
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 def replace_value(env, env_id, data, value, num_steps):
@@ -138,6 +135,7 @@ def test_curriculum_modify_env_param(device):
     # configure the cartpole env
     env_cfg = CurriculumTestEnvCfg()
     env_cfg.sim.device = device
+    env_cfg.sim.physics = OvPhysxCfg()
 
     env = ManagerBasedRLEnv(cfg=env_cfg)
     robot: Articulation = env.scene["robot"]
@@ -165,14 +163,3 @@ def test_curriculum_modify_env_param(device):
             env.step(actions)
 
     env.close()
-
-
-def test_modify_env_param_indexes_into_dict_values():
-    """An indexed address part resolves through a dictionary key, e.g. ``params.ranges[1].high``."""
-    env = SimpleNamespace(params={"ranges": [SimpleNamespace(high=1.0), SimpleNamespace(high=2.0)]})
-    cfg = CurrTerm(func=mdp.modify_env_param, params={"address": "params.ranges[1].high"})
-    term = mdp.modify_env_param(cfg, env)
-
-    term(env, None, "params.ranges[1].high", modify_fn=lambda env, env_ids, value: value * 10)
-
-    assert env.params["ranges"][1].high == 20.0

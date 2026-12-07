@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -57,15 +56,18 @@ class NeuralRenderer(BaseRenderer):
     def prepare_stage(self, stage: Any, num_envs: int) -> None:
         pass
 
-    def create_render_data(self, spec: CameraRenderSpec) -> str:
+    def create_render_data(self, spec: CameraRenderSpec, *, data_path: str) -> None:
         """Bind each output of the camera to the world model's frames of it, and check that the camera keeps one chunk
         of them at the model's image size and the declared layout.
 
         Raises:
+            FileExistsError: If the path is already registered on this renderer.
             ValueError: If the simulation does not run the world-model backend, the camera does not match the model,
                 :attr:`~.NeuralRendererCfg.view` names no view of the model, or the model does not predict an output
                 of the camera at its declared layout.
         """
+        if data_path in self._camera_render_data:
+            raise FileExistsError(f"Capture data path {data_path!r} already exists.")
         manager = self._sim.backend_manager
         if not isinstance(manager, NeuralManager):
             raise ValueError(
@@ -78,9 +80,7 @@ class NeuralRenderer(BaseRenderer):
             buffer = manager.frames(self.cfg.view, name)
             _check_layout(name, buffer.frames, self.cfg.outputs[RenderBufferKind(name)])
             readers[name] = buffer.reader()
-        path = f"/Render/rp_{uuid.uuid4().hex}"
-        self._camera_render_data[path] = _RenderData(readers=readers)
-        return path
+        self._camera_render_data[data_path] = _RenderData(readers=readers)
 
     def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]) -> None:
         pass

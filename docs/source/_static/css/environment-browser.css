@@ -213,9 +213,6 @@ html[data-theme="dark"] .environment-browser {
 }
 
 .environment-non-rl-note {
-    display: flex;
-    align-items: baseline;
-    gap: 0.5rem;
     margin: 1rem 0 0;
     padding: 0.65rem 0.8rem;
     border-left: 3px solid var(--pst-color-info);
@@ -228,6 +225,7 @@ html[data-theme="dark"] .environment-browser {
 }
 
 .environment-non-rl-note i {
+    margin-right: 0.5rem;
     color: var(--pst-color-info);
 }
 
