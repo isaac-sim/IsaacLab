@@ -12,9 +12,6 @@ from typing import Any
 
 import warp as wp
 
-_UNSEEN = object()
-"""Key of a stage that was never run."""
-
 
 class WarpGraphCache:
     """Caches Warp CUDA graphs by stage name: captures on first call, replays after.
@@ -29,10 +26,10 @@ class WarpGraphCache:
     subsequent replay, ensuring captured stages return the same references
     (e.g. tensor views) as eager stages.
 
-    A graph replays the addresses it recorded, so the stage's Warp array arguments are compared with those of the
-    capture: when one has moved, the call runs eagerly and the stage is captured again on the next call with the same
-    arrays. The stage runs on the device of its Warp array arguments, or Warp's current device when it takes none; on
-    the CPU, or inside a capture of the caller, it runs as it is and the caller's graph records its launches.
+    A graph replays the addresses it recorded: the arrays a stage reads and writes must stay in place between calls,
+    and a caller whose arrays move calls :meth:`invalidate` for the stage. The stage runs on the device of its Warp
+    array arguments, or Warp's current device when it takes none; on the CPU, or inside a capture of the caller, it
+    runs as it is and the caller's graph records its launches.
 
     Usage::
 
@@ -45,8 +42,6 @@ class WarpGraphCache:
     def __init__(self):
         self._graphs: dict[str, Any] = {}
         self._results: dict[str, Any] = {}
-        # addresses of each stage's Warp array arguments at its last call
-        self._keys: dict[str, tuple[int, ...]] = {}
 
     def capture_or_replay(
         self,
@@ -75,41 +70,24 @@ class WarpGraphCache:
         device = arrays[0].device if arrays else wp.get_device()
         if not device.is_cuda or device.is_capturing:
             return fn(*args, **kwargs)
-        key = tuple(array.ptr for array in arrays)
-        known = self._keys.get(stage, _UNSEEN)
-        if known == key:
-            graph = self._graphs.get(stage)
-            if graph is None:
-                # the arrays repeat after moving: capture, then run this call
-                graph = self._capture(stage, device, fn, args, kwargs)
+        graph = self._graphs.get(stage)
+        if graph is not None:
             wp.capture_launch(graph)
             return self._results[stage]
-        if known is not _UNSEEN:
-            # the arrays moved: run eagerly, and capture once they repeat
-            self.invalidate(stage)
-            self._keys[stage] = key
-            return fn(*args, **kwargs)
-        self._keys[stage] = key
         # Warm-up: run eagerly to flush first-call allocations / hasattr guards.
         fn(*args, **kwargs)
         # Capture: allocations already done, only wp.launch calls are recorded.
-        self._capture(stage, device, fn, args, kwargs)
-        return self._results[stage]
+        with wp.ScopedCapture(device=device) as capture:
+            result = fn(*args, **kwargs)
+        self._graphs[stage] = capture.graph
+        self._results[stage] = result
+        return result
 
     def invalidate(self, stage: str | None = None) -> None:
         """Drop cached graph(s). If *stage* is ``None``, drop all."""
         if stage is None:
             self._graphs.clear()
             self._results.clear()
-            self._keys.clear()
         else:
             self._graphs.pop(stage, None)
             self._results.pop(stage, None)
-            self._keys.pop(stage, None)
-
-    def _capture(self, stage: str, device: wp.Device, fn: Callable[..., Any], args: tuple, kwargs: dict[str, Any]):
-        """Capture *fn* into the stage's graph without running it, keeping its return value."""
-        with wp.ScopedCapture(device=device) as capture:
-            self._results[stage] = fn(*args, **kwargs)
-        self._graphs[stage] = capture.graph
-        return capture.graph

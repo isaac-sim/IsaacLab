@@ -202,33 +202,8 @@ class TestWarpGraphCache(unittest.TestCase):
         self.assertAlmostEqual(result.numpy()[0], 3.0, places=5)
 
     # ------------------------------------------------------------------
-    # Moved arrays and the caller's capture
+    # The caller's capture and the stage's device
     # ------------------------------------------------------------------
-
-    def test_moved_arrays_run_eagerly_until_they_repeat(self):
-        """A call whose array arguments moved runs eagerly into them, never replaying the graph of the old ones; the
-        stage is captured again once the new arrays repeat."""
-        src = wp.full(4, value=1.0, dtype=wp.float32, device=self.device)
-        outputs = [wp.zeros(4, dtype=wp.float32, device=self.device) for _ in range(2)]
-        call_count = [0]
-
-        def my_fn(a, b):
-            call_count[0] += 1
-            wp.launch(_add_one, dim=4, inputs=[a, b], device=self.device)
-            return b
-
-        self.cache.capture_or_replay("moved", my_fn, args=(src, outputs[0]))
-        self.assertEqual(call_count[0], 2)  # warm-up + capture
-        outputs[0].zero_()
-        self.cache.capture_or_replay("moved", my_fn, args=(src, outputs[1]))
-        self.assertEqual(call_count[0], 3, "A moved array should run the function eagerly")
-        self.assertAlmostEqual(outputs[0].numpy()[0], 0.0, places=5, msg="The old graph should not replay")
-        self.assertAlmostEqual(outputs[1].numpy()[0], 2.0, places=5)
-        wp.copy(src, wp.full(4, value=5.0, dtype=wp.float32, device=self.device))
-        self.cache.capture_or_replay("moved", my_fn, args=(src, outputs[1]))
-        self.cache.capture_or_replay("moved", my_fn, args=(src, outputs[1]))
-        self.assertEqual(call_count[0], 4, "Repeated arrays should be captured once, then replayed")
-        self.assertAlmostEqual(outputs[1].numpy()[0], 6.0, places=5)
 
     def test_runs_into_the_callers_capture(self):
         """Inside the caller's capture the stage runs as it is, and the caller's graph replays its launches."""

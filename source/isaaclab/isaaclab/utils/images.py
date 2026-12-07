@@ -120,8 +120,8 @@ def normalize_rgb(
             which keeps the input layout.
         mean: Constant subtracted after scaling. Defaults to None, which subtracts the per-image,
             per-channel mean over the spatial axes.
-        out: Optional pre-allocated, contiguous float32 output for the uint8 fast path. Ignored
-            otherwise. Defaults to None.
+        out: Optional contiguous float32 destination with the result's shape and device. Defaults to None,
+            which allocates a new image.
 
             .. warning::
 
@@ -130,7 +130,7 @@ def normalize_rgb(
                 two alternating buffers, or omit ``out``, when results cross ``env.step()``.
 
     Returns:
-        The normalized float32 image. Same object as ``out`` when it is used.
+        The normalized float32 image, ``out`` when given.
 
     Raises:
         ValueError: On the uint8 fast path, if a channel axis does not resolve to 1 or 3, or
@@ -142,7 +142,7 @@ def normalize_rgb(
     spatial_dims = tuple(d for d in range(1, images.ndim) if d != resolved_channel_dim)
     images = images.float() / 255.0
     images -= torch.mean(images, dim=spatial_dims, keepdim=True) if mean is None else mean
-    return _move_channels(images, channel_dim, output_channel_dim)
+    return _move_channels(images, channel_dim, output_channel_dim, out)
 
 
 def normalize_depth(
@@ -199,7 +199,10 @@ def normalize_depth(
 
 
 def normalize_normals(
-    images: torch.Tensor, channel_dim: int = -1, output_channel_dim: int | None = None
+    images: torch.Tensor,
+    channel_dim: int = -1,
+    output_channel_dim: int | None = None,
+    out: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Map unit surface normals from ``[-1, 1]`` to ``[0, 1]``.
 
@@ -208,11 +211,13 @@ def normalize_normals(
         channel_dim: Position of the channel axis in ``images``. Defaults to ``-1``.
         output_channel_dim: Position of the channel axis in the result. Defaults to None,
             which keeps the input layout.
+        out: Optional float destination with the result's shape and device. Defaults to None,
+            which allocates a new image.
 
     Returns:
-        A new float image in ``[0, 1]``.
+        The float image in ``[0, 1]``, ``out`` when given.
     """
-    return _move_channels((images + 1.0) * 0.5, channel_dim, output_channel_dim)
+    return _move_channels((images + 1.0) * 0.5, channel_dim, output_channel_dim, out)
 
 
 def normalize_segmentation(
@@ -238,12 +243,10 @@ def normalize_segmentation(
         The float32 image, ``out`` when given.
     """
     if images.dtype == torch.uint8:
-        return _into(normalize_rgb(images, channel_dim, output_channel_dim, out=out), out)
-    if out is None:
-        return _move_channels(images.to(torch.float32, copy=True), channel_dim, output_channel_dim)
-    target = out if output_channel_dim is None else out.movedim(output_channel_dim, channel_dim)
-    target.copy_(images)
-    return out
+        return normalize_rgb(images, channel_dim, output_channel_dim, out=out)
+    if out is not None:
+        return _move_channels(images, channel_dim, output_channel_dim, out)
+    return _move_channels(images.to(torch.float32, copy=True), channel_dim, output_channel_dim)
 
 
 def normalize_camera_image(
@@ -274,28 +277,26 @@ def normalize_camera_image(
         The normalized image, ``out`` when given.
     """
     if is_rgb_like(data_type) or (data_type == "semantic_segmentation" and images.dtype == torch.uint8):
-        return _into(normalize_rgb(images, channel_dim, output_channel_dim, out=out), out)
+        return normalize_rgb(images, channel_dim, output_channel_dim, out=out)
     if data_type == "semantic_segmentation":
         return normalize_segmentation(images, channel_dim, output_channel_dim, out=out)
     if is_depth_like(data_type):
         return normalize_depth(images, channel_dim, output_channel_dim, out=out)
     if is_normals_like(data_type):
-        return _into(normalize_normals(images, channel_dim, output_channel_dim), out)
-    return _into(_move_channels(images, channel_dim, output_channel_dim), out)
+        return normalize_normals(images, channel_dim, output_channel_dim, out=out)
+    return _move_channels(images, channel_dim, output_channel_dim, out)
 
 
-def _move_channels(images: torch.Tensor, channel_dim: int, output_channel_dim: int | None) -> torch.Tensor:
-    """Move the channel axis to ``output_channel_dim`` as a contiguous tensor."""
+def _move_channels(
+    images: torch.Tensor, channel_dim: int, output_channel_dim: int | None, out: torch.Tensor | None = None
+) -> torch.Tensor:
+    """Move the channel axis to ``output_channel_dim`` as a contiguous tensor, or copy into ``out`` when given."""
+    if out is not None:
+        (out if output_channel_dim is None else out.movedim(output_channel_dim, channel_dim)).copy_(images)
+        return out
     if output_channel_dim is None:
         return images
     return images.movedim(channel_dim, output_channel_dim).contiguous()
-
-
-def _into(result: torch.Tensor, out: torch.Tensor | None) -> torch.Tensor:
-    """``result``, copied into ``out`` when ``out`` is given and is another tensor."""
-    if out is None or result is out:
-        return result
-    return out.copy_(result)
 
 
 """
@@ -317,9 +318,11 @@ class CameraFrameStack:
     The frames are kept in a :class:`~isaaclab.utils.buffers.CameraCircularBufferWarp`, which appends a camera's RGB
     view of its RGBA buffer laid out channels first as it is. Each call appends the frame and reads the stack into a
     tensor that the frame stack owns, as one stage of a :class:`~isaaclab.utils.warp.WarpGraphCache`, which replays it
-    as a CUDA graph while its arrays stay in place. A frame that is not contiguous, as that view laid out channels
-    last, or that moves between calls, as a new tensor does, is first copied into a tensor that the frame stack owns.
-    The returned tensor never aliases the camera or the frame stack's tensors, so it outlives the next step.
+    as a CUDA graph over arrays that stay in place: a normalized frame is written into a tensor that the frame stack
+    owns, and a raw frame is appended as it is while it stays at the address of the first one. A raw frame that is not
+    contiguous, as that view laid out channels last, or that moves, as a new tensor does, is from then on copied into
+    the frame stack's tensor. The returned tensor never aliases the camera or the frame stack's tensors, so it outlives
+    the next step.
     """
 
     def __init__(self, num_envs: int, device: str, frame_stack: int = 1, channel_first: bool = False):
@@ -341,8 +344,8 @@ class CameraFrameStack:
         self._buffer: CameraCircularBufferWarp | None = None
         if frame_stack > 1:
             self._buffer = CameraCircularBufferWarp(frame_stack, num_envs, device, stack_dim=self._channel_dim)
-        # the latest frame, when the buffer does not take it as it is or it moves, copied into a tensor that the frame
-        # stack owns, with its Warp array; and the address of the frame appended as it is
+        # the latest frame, normalized into or copied into a tensor that the frame stack owns, with its Warp array; and
+        # the address of a raw frame appended as it is
         self._frame: tuple[torch.Tensor, wp.array] | None = None
         self._frame_ptr: int | None = None
         # the stacked frames, in a tensor that the frame stack owns, with its Warp array
@@ -370,10 +373,10 @@ class CameraFrameStack:
 
         Args:
             images: Raw camera frame. Shape is ``(B, H, W, C)``; may be a view of the camera buffer.
-            normalize: Normalizer called as ``normalize(images, channel_dim=..., output_channel_dim=...)``
-                that returns a new tensor, e.g. :func:`normalize_rgb` or a :func:`functools.partial`
-                of it. For ``uint8`` frames it is also given ``out`` when ``out`` is set, and must return it.
-                Defaults to None, which keeps the raw values.
+            normalize: Normalizer called as ``normalize(images, channel_dim=..., output_channel_dim=..., out=...)``
+                that fills and returns ``out`` when it is a tensor and returns a new float32 tensor otherwise, e.g.
+                :func:`normalize_rgb` or a :func:`functools.partial` of it. Defaults to None, which keeps the raw
+                values.
             out: Optional destination of the observation, with its shape, dtype and device. Defaults to None, which
                 returns a new tensor.
 
@@ -381,46 +384,51 @@ class CameraFrameStack:
             The observation, ``out`` when given. Shape is ``(B, H, W, K * C)`` or ``(B, K * C, H, W)`` for ``K``
             stacked frames.
         """
-        normalize_out = {} if out is None else {"out": out}
         if self._buffer is None:
             if normalize is None:
                 frame = images.movedim(-1, self._channel_dim)
                 return frame.clone(memory_format=torch.contiguous_format) if out is None else out.copy_(frame)
-            if images.dtype != torch.uint8:
-                normalize_out = {}
-            result = normalize(images, channel_dim=-1, output_channel_dim=self._channel_dim, **normalize_out)
-            return _into(result, out)
+            return normalize(images, channel_dim=-1, output_channel_dim=self._channel_dim, out=out)
 
+        frame = images.movedim(-1, self._channel_dim)
         if normalize is not None and images.dtype != torch.uint8:
-            frame = normalize(images, channel_dim=-1, output_channel_dim=self._channel_dim)
+            if self._frame is None:
+                self._frame = self._owned(frame.shape, torch.float32)
+            normalize(images, channel_dim=-1, output_channel_dim=self._channel_dim, out=self._frame[0])
+            latest = self._frame[1]
         else:
-            frame = images.movedim(-1, self._channel_dim)
-        stacked = self._stack(frame)
+            latest = self._raw(frame)
+        stacked = self._stack(latest)
         if normalize is None or images.dtype != torch.uint8:
             return stacked.clone() if out is None else out.copy_(stacked)
-        result = normalize(stacked, channel_dim=self._channel_dim, output_channel_dim=None, **normalize_out)
-        return _into(result, out)
+        return normalize(stacked, channel_dim=self._channel_dim, output_channel_dim=None, out=out)
 
-    def _stack(self, frame: torch.Tensor) -> torch.Tensor:
-        """Append a frame and read the kept frames merged along the channel axis, oldest first.
+    def _raw(self, frame: torch.Tensor) -> wp.array:
+        """The raw frame as it is while the buffer takes it and it stays at the first frame's address, else copied into
+        the frame stack's own tensor from then on."""
+        latest = wp.from_torch(frame)
+        if self._frame is None and self._buffer.accepts(latest) and self._frame_ptr in (None, latest.ptr):
+            self._frame_ptr = latest.ptr
+            return latest
+        if self._frame is None:
+            self._frame = self._owned(frame.shape, frame.dtype)
+            # the graph replays the first frame's address
+            self._graphs.invalidate("stack")
+        self._frame[0].copy_(frame)
+        return self._frame[1]
+
+    def _stack(self, latest: wp.array) -> torch.Tensor:
+        """Append the latest frame and read the kept frames merged along the channel axis, oldest first.
 
         Args:
-            frame: The frame, channel axis in place. Shape is ``(B, H, W, C)`` or ``(B, C, H, W)``; may be strided.
+            latest: The frame, channel axis in place, at the same address on every call. Shape is ``(B, H, W, C)`` or
+                ``(B, C, H, W)``; may be strided.
 
         Returns:
             The stacked frames, in the tensor that the frame stack owns. Shape is the frame's with ``K * C`` channels.
         """
-        latest = wp.from_torch(frame)
-        if self._frame is None and self._buffer.accepts(latest) and self._frame_ptr in (None, latest.ptr):
-            self._frame_ptr = latest.ptr
-        else:
-            # from now on each frame is copied into the frame stack's own tensor, which stays in place
-            if self._frame is None:
-                self._frame = self._owned(frame.shape, frame.dtype)
-            latest_torch, latest = self._frame
-            latest_torch.copy_(frame)
         if self._stacked is None:
-            self._stacked = self._owned(self._stacked_shape(frame), frame.dtype)
+            self._stacked = self._owned(self._stacked_shape(latest.shape), wp.dtype_to_torch(latest.dtype))
         self._graphs.capture_or_replay("stack", self._append_and_read, args=(latest, self._stacked[1]))
         return self._stacked[0]
 
@@ -429,9 +437,9 @@ class CameraFrameStack:
         self._buffer.append(latest)
         self._buffer.read_stacked(stacked)
 
-    def _stacked_shape(self, frame: torch.Tensor) -> list[int]:
-        """Shape of the stacked frames of ``frame``."""
-        shape = list(frame.shape)
+    def _stacked_shape(self, frame_shape: Sequence[int]) -> list[int]:
+        """Shape of the stacked frames of frames of ``frame_shape``."""
+        shape = list(frame_shape)
         shape[self._channel_dim] *= self._buffer.max_length
         return shape
 
