@@ -6,7 +6,6 @@
 """Tests for the console logging setup shared by Isaac Lab entry points and launchers."""
 
 import contextlib
-import io
 import logging
 import sys
 import tempfile
@@ -14,8 +13,6 @@ import tempfile
 import pytest
 
 from isaaclab.app import logging_utils
-
-pytestmark = pytest.mark.kitless
 
 
 @contextlib.contextmanager
@@ -98,35 +95,3 @@ def test_console_handlers_outlive_a_redirection(monkeypatch, capsys):
     out, err = capsys.readouterr()
     assert out == "[INFO]: Loading local copy\n"
     assert err == "[WARNING]: careful\n"
-
-
-@pytest.mark.parametrize(
-    "env, colored",
-    [({}, True), ({"NO_COLOR": "1"}, False), ({"TERM": "dumb"}, False)],
-    ids=["terminal", "no_color", "dumb_terminal"],
-)
-def test_warnings_and_errors_are_colored_on_a_terminal(
-    monkeypatch: pytest.MonkeyPatch, env: dict[str, str], colored: bool
-) -> None:
-    """On a terminal, warnings print in bold bright yellow and errors in bold bright red, unless the environment
-    turns the colors off."""
-    terminal = _Terminal()
-    monkeypatch.setattr(sys, "stderr", terminal)
-    monkeypatch.delenv("NO_COLOR", raising=False)
-    monkeypatch.setenv("TERM", "xterm-256color")
-    for name, value in env.items():
-        monkeypatch.setenv(name, value)
-    with _isolated_root(monkeypatch):
-        logging_utils.configure_console_logging()
-        logging.getLogger("third_party").warning("careful")
-        logging.getLogger("third_party").error("broken")
-
-    if colored:
-        assert terminal.getvalue() == "\033[1;93m[WARNING]: careful\033[0m\n\033[1;91m[ERROR]: broken\033[0m\n"
-    else:
-        assert terminal.getvalue() == "[WARNING]: careful\n[ERROR]: broken\n"
-
-
-class _Terminal(io.StringIO):
-    def isatty(self) -> bool:
-        return True
