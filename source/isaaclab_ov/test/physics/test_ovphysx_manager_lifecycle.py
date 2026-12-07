@@ -545,9 +545,12 @@ def test_live_ovd_recording(tmp_path):
                 stopped_at = manager.get_simulation_time()
                 sim.step(render=False)
                 assert manager.get_simulation_time() > stopped_at
-            # A second backend may start while a native owner is live, before a stage attaches.
-            with closing(OvPhysxBackend(default.replace(ovd_recording_capable=True))), closing(OvPhysxBackend(default)):
-                assert ovphysx.get_global_config(ovphysx.GlobalConfigKey.OVD_RECORDING_CAPABLE)
+            # A live owner permits both a matching request and an inherited setting before stage attachment.
+            capable = default.replace(ovd_recording_capable=True)
+            with closing(OvPhysxBackend(capable)):
+                for peer in (capable, default):
+                    with closing(OvPhysxBackend(peer)):
+                        assert ovphysx.get_global_config(ovphysx.GlobalConfigKey.OVD_RECORDING_CAPABLE)
         """
     )
     paths = f"capture = {str(capture)!r}\ncache = {str(tmp_path / 'cache')!r}\n"
@@ -556,21 +559,24 @@ def test_live_ovd_recording(tmp_path):
     _assert_no_atexit_errors(output)
     assert capture.stat().st_size > 0
 
-    if inspector := shutil.which("ovd-inspect"):
-        summary = json.loads(subprocess.check_output([inspector, "summary", capture]))
-        frames = [record["frame"] for record in summary["frames"] if record["completed"]]
-        actor = ["--name", "/World/Cube", "--class", "PxRigidDynamic", "--attribute", "globalPose"]
+    inspector = shutil.which("ovd-inspect")
+    if inspector is None:
+        pytest.skip("Lifecycle checks passed. Decoding cube motion requires ovd-inspect on PATH.")
 
-        def first_recorded_height(records):
-            for frame in records:
-                location = ["--segment", frame["recordingSegment"], "--context", frame["context"]]
-                command = [inspector, "inspect", capture, *location, "--frame", frame["recordedFrame"], *actor]
-                pose = json.loads(subprocess.check_output(command))
-                if pose["sample"]["state"] == "Exact":
-                    return pose["position"][2]
-            pytest.fail("No recorded cube pose in a completed frame")
+    summary = json.loads(subprocess.check_output([inspector, "summary", capture]))
+    frames = [record["frame"] for record in summary["frames"] if record["completed"]]
+    actor = ["--name", "/World/Cube", "--class", "PxRigidDynamic", "--attribute", "globalPose"]
 
-        assert first_recorded_height(reversed(frames)) < first_recorded_height(frames)
+    def first_recorded_height(records):
+        for frame in records:
+            location = ["--segment", frame["recordingSegment"], "--context", frame["context"]]
+            command = [inspector, "inspect", capture, *location, "--frame", frame["recordedFrame"], *actor]
+            pose = json.loads(subprocess.check_output(command))
+            if pose["sample"]["state"] == "Exact":
+                return pose["position"][2]
+        pytest.fail("No recorded cube pose in a completed frame")
+
+    assert first_recorded_height(reversed(frames)) < first_recorded_height(frames)
 
 
 def test_ovd_startup_errors(monkeypatch, manager_module):
