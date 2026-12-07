@@ -37,6 +37,7 @@ from ..common import (
 )
 from .export_common import (
     add_common_export_args,
+    configure_export_env,
     finalize_export_args,
     get_checkpoint_path,
     leapp_capture,
@@ -198,6 +199,7 @@ def export_sb3_agent(args_cli: argparse.Namespace, env_cfg: Any, agent_cfg: dict
     torch.distributions.Distribution.set_default_validate_args(False)
     env = None
     try:
+        configure_export_env(env_cfg)
         env = gym.make(args_cli.task, cfg=env_cfg, render_mode=None)
         policy_node_name = prepare_export_env(env, args_cli, required_obs_groups={"policy"})
         if not isinstance(env.unwrapped, ManagerBasedRLEnv):

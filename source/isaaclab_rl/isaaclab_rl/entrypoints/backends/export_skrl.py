@@ -32,6 +32,7 @@ from ...skrl import SkrlVecEnvWrapper, check_skrl_version, import_skrl_runner, r
 from ..common import resolve_published_checkpoint
 from .export_common import (
     add_common_export_args,
+    configure_export_env,
     finalize_export_args,
     get_checkpoint_path,
     is_two_tensor_lstm_state,
@@ -113,6 +114,7 @@ def export_skrl_agent(args_cli: argparse.Namespace, env_cfg: Any, agent_cfg: dic
     log_dir = os.path.dirname(os.path.dirname(resume_path))
     env_cfg.log_dir = log_dir
 
+    configure_export_env(env_cfg)
     env = gym.make(args_cli.task, cfg=env_cfg, render_mode=None)
     try:
         policy_node_name = prepare_export_env(env, args_cli, required_obs_groups={"policy"})

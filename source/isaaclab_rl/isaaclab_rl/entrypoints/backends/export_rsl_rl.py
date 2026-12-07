@@ -30,6 +30,7 @@ from ..common import resolve_seed
 from .cli_args_rsl_rl import resolve_rsl_rl_inference_checkpoint
 from .export_common import (
     add_common_export_args,
+    configure_export_env,
     finalize_export_args,
     leapp_capture,
     prepare_export_env,
@@ -131,6 +132,7 @@ def export_rsl_rl_agent(args_cli: argparse.Namespace, env_cfg: Any, agent_cfg: R
     env_cfg.log_dir = log_dir
 
     configure_rsl_rl_env_cfg(env_cfg, agent_cfg, inference=True)
+    configure_export_env(env_cfg)
     env = gym.make(args_cli.task, cfg=env_cfg, render_mode=None)
     try:
         env = wrap_rsl_rl_env(env, agent_cfg)

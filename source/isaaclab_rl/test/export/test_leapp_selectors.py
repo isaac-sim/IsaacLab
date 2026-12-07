@@ -146,9 +146,7 @@ def test_variable_osc_exports_only_actuator_gains(monkeypatch):
         lambda name, tensors, static_outputs, **kwargs: outputs.extend([*tensors, *(static_outputs or [])]),
     )
     patcher = ExportPatcher("onnx")
-    patcher._patch_action_manager_methods(manager)
-    manager.process_action(torch.zeros(1, 7))
-    manager.apply_action()
+    patcher.export_actions(manager)
 
     expected = {"arm_kp_gains": kp, "arm_kd_gains": kd}
     assert {output.name for output in outputs} == expected.keys()
