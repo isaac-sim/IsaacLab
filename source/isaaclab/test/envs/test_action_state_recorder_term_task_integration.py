@@ -9,17 +9,14 @@ This temporary relocation handoff intentionally remains in the core test tree un
 Franka task and Gym-wrapper scenario can move to the task package.
 """
 
-import shutil
-import tempfile
-import uuid
-
 import gymnasium as gym
 import pytest
 import torch
 
 import isaaclab.sim as sim_utils
-from isaaclab.envs.mdp.recorders.recorders_cfg import ActionStateRecorderManagerCfg
+from isaaclab.envs.mdp.recorders import record_initial_state
 from isaaclab.test.utils import DeviceScope, test_devices
+from isaaclab.utils.datasets import DatasetExportMode, EpisodeRecorder, EpisodeRecorderCfg
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils.parse_cfg import parse_env_cfg
@@ -27,14 +24,6 @@ from isaaclab_tasks.utils.parse_cfg import parse_env_cfg
 pytest.importorskip("ovphysx")
 
 pytestmark = [pytest.mark.integration, pytest.mark.ov]
-
-
-@pytest.fixture
-def temp_dir():
-    """Create a temporary directory for test datasets."""
-    temp_dir = tempfile.mkdtemp()
-    yield temp_dir
-    shutil.rmtree(temp_dir)
 
 
 def compare_states(compared_state, ground_truth_state, ground_truth_env_id) -> tuple[bool, str]:
@@ -65,15 +54,16 @@ def compare_states(compared_state, ground_truth_state, ground_truth_env_id) -> t
     return True, ""
 
 
-def check_initial_state_recorder_term(env):
+def check_initial_state_recorder_term(env, recorder):
     """Check values recorded by the initial state recorder terms.
 
     Args:
+        recorder: Episode storage owned by the calling workflow.
         env: Environment instance.
     """
     current_state = env.unwrapped.scene.get_state(is_relative=True)
     for env_id in range(env.unwrapped.num_envs):
-        recorded_initial_state = env.unwrapped.recorder_manager.get_episode(env_id).get_initial_state()
+        recorded_initial_state = recorder.get_episode(env_id).get_initial_state()
         are_states_equal, output_log = compare_states(recorded_initial_state, current_state, env_id)
         assert are_states_equal, output_log
 
@@ -81,30 +71,32 @@ def check_initial_state_recorder_term(env):
 @pytest.mark.parametrize("task_name", ["Isaac-Lift-Franka"])
 # Two environments, so that resetting the last one is a partial reset; recorder bookkeeping is device independent.
 @pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
-def test_action_state_recorder_terms(task_name, device, temp_dir):
+def test_action_state_recorder_terms(task_name, device):
     """Check action state recorder terms through a registered task and Gym wrapper."""
     num_envs = 2
     sim_utils.create_new_stage()
 
-    dummy_dataset_filename = f"{uuid.uuid4()}.hdf5"
-
     # parse configuration
     env_cfg = parse_env_cfg(task_name, device=device, num_envs=num_envs, overrides=["physics=ovphysx"])
     # set recorder configurations for this test
-    env_cfg.recorders = ActionStateRecorderManagerCfg()
-    env_cfg.recorders.dataset_export_dir_path = temp_dir
-    env_cfg.recorders.dataset_filename = dummy_dataset_filename
+    recorder_cfg = EpisodeRecorderCfg(dataset_export_mode=DatasetExportMode.EXPORT_NONE)
 
     # create environment
     env = gym.make(task_name, cfg=env_cfg)
+    recorder = EpisodeRecorder(recorder_cfg, env.unwrapped.num_envs, env.unwrapped.device)
 
-    # reset all environment instances to trigger post-reset recorder callbacks
+    # reset all environment instances, then capture their initial state explicitly
     env.reset()
-    check_initial_state_recorder_term(env)
+    record_initial_state(recorder, env.unwrapped)
+    check_initial_state_recorder_term(env, recorder)
 
     # reset only one environment that is not the first one
-    env.unwrapped.reset(env_ids=torch.tensor([num_envs - 1], device=env.unwrapped.device))
-    check_initial_state_recorder_term(env)
+    env_ids = torch.tensor([num_envs - 1], device=env.unwrapped.device)
+    recorder.reset(env_ids)
+    env.unwrapped.reset(env_ids=env_ids)
+    record_initial_state(recorder, env.unwrapped, env_ids)
+    check_initial_state_recorder_term(env, recorder)
 
     # close the environment
+    recorder.close()
     env.close()

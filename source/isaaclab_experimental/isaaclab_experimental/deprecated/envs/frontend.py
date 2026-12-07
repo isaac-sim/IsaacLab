@@ -91,7 +91,7 @@ class WarpFrontend:
     # are adapted (SceneEntityCfg promotion + MDP twin swap). The event manager
     # is warp-first too — it invokes term funcs with a Warp env-mask, so a stable
     # event func (which expects torch ``env_ids``) breaks at runtime; its funcs
-    # must be swapped to warp twins. The curriculum, recorder and command
+    # must be swapped to warp twins. The curriculum and command
     # managers run on the stable (torch) implementation, so their terms are left
     # untouched. A stable term left on a warp manager would break, so a missing
     # twin in these groups is a hard error; a stable term on a stable manager is
@@ -200,6 +200,10 @@ class WarpFrontend:
 
         if isinstance(cfg, MDP2EnvCfg):
             raise FrontendIncompatibleError(f"{label} is an MDP2 task: it runs on MDP2Env, not the warp managers.")
+        if isinstance(cfg, ManagerBasedRLEnvCfg) and (cfg.step_fn is not None or not cfg.autoreset):
+            raise FrontendIncompatibleError(
+                f"{label}: custom steps and caller-owned resets require the torch frontend."
+            )
         cls._require_newton_physics(cfg, label)
         cls._promote_scene_entity_cfgs(cfg)
         cls._swap_mdp(cfg, label)
