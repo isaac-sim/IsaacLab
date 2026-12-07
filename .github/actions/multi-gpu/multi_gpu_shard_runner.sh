@@ -36,7 +36,7 @@
 
 set +e  # keep going on errors; per-shard exit codes are aggregated at the end
 cd /workspace/isaaclab
-unset DISPLAY  # clear the var that would force Kit into headed (X11) mode
+unset DISPLAY  # prevent headless runs from connecting to an X11 display
 
 # Container-level HOME + PYTHONUSERBASE. The image runs as
 # --user $host_uid:$host_gid with no matching /etc/passwd entry, so HOME

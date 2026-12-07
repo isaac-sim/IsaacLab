@@ -15,8 +15,6 @@ import pytest
 import torch
 import warp as wp
 
-pytest.importorskip("isaaclab_isaacsim")
-
 import isaaclab.sim as sim_utils
 from isaaclab.assets import RigidObjectCfg
 from isaaclab.renderers import BaseRenderer
@@ -99,7 +97,7 @@ def test_camera_isp_is_resolved_during_construction(caplog, monkeypatch):
                 cfg, prim_path="/World/DiscoveredPlainCamera", tensor_processors=[], isp_cfg=CameraISPMode.AUTO_CAMERA,
             ))  # fmt: skip
         rebuilt = instantiate(spawned.cfg)
-        # Isaac RTX applies the camera's exposure, so there the deprecated path neutralizes it. The renderer
+        # OVRTX applies the camera's exposure, so there the deprecated path neutralizes it. The renderer
         # itself is not needed to author the camera.
         with monkeypatch.context() as patched, pytest.warns(FutureWarning, match="isp_cfg is deprecated"):
             patched.setattr(
@@ -107,7 +105,7 @@ def test_camera_isp_is_resolved_during_construction(caplog, monkeypatch):
             )
             rtx = instantiate(replace(
                 cfg, prim_path="/World/RtxCamera", spawn=_SPAWN, tensor_processors=[],
-                isp_cfg=PpispCfg(inputs={"exposureOffset": 2.0}), renderer_cfg=RendererCfg(renderer_type="isaac_rtx"),
+                isp_cfg=PpispCfg(inputs={"exposureOffset": 2.0}), renderer_cfg=RendererCfg(renderer_type="ovrtx"),
             ))  # fmt: skip
         # isp_cfg next to a PpispProcessorCfg would run PPISP twice, so camera construction rejects it.
         with pytest.warns(FutureWarning, match="isp_cfg is deprecated"), pytest.raises(ValueError, match="twice"):
@@ -256,7 +254,6 @@ def test_newton_hdr_background_preserves_unlit_geometry(background, device):
     [
         ("colorize_semantic_segmentation", False),
         ("colorize_instance_segmentation", False),
-        ("colorize_instance_id_segmentation", False),
         ("semantic_filter", ["class"]),
         ("semantic_segmentation_mapping", {"class:cube": (1, 2, 3, 4)}),
         ("depth_clipping_behavior", "max"),

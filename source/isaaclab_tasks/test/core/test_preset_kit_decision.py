@@ -186,8 +186,8 @@ def test_resolve_task_runs_lists_each_launchable_combination_once():
     runs = resolve_task_runs(_CAMERA_PRESETS_TASK)
 
     pairs = {(physics, renderer) for physics, renderer, _ in runs}
-    assert {("ovphysx", "ovrtx"), ("isaacsim_physx", "isaacsim_rtx")} <= pairs
-    assert not {("isaacsim_physx", "ovrtx"), ("ovphysx", "isaacsim_rtx")} & pairs
+    assert ("ovphysx", "ovrtx") in pairs
+    assert ("isaacsim_physx", "ovrtx") not in pairs
     # The Warp renderer cannot produce shaded images; the env config rejects that pairing.
     assert ("newton_mjwarp", "newton_warp", "simple_shading_full_mdl") not in runs
     # ``physx`` and ``rtx`` select a concrete backend, so they resolve to a run already listed.

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import uuid
 import warnings
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -281,7 +282,7 @@ class Camera(SensorBase):
             isp_cfg = resolve_and_normalize(self.cfg.isp_cfg, self.stage, first_path)
             if isp_cfg is not None:
                 self.cfg.tensor_processors = [PpispProcessorCfg(isp_cfg=isp_cfg), *self.cfg.tensor_processors]
-                if self.cfg.renderer_cfg.renderer_type in ("isaac_rtx", "ovrtx"):
+                if self.cfg.renderer_cfg.renderer_type == "ovrtx":
                     self.cfg.exposure = ExposureCfg(mode="neutral")
             # The processor now owns the value, so a camera built from this cfg does not forward it again.
             self.cfg.isp_cfg = None
@@ -406,7 +407,7 @@ class Camera(SensorBase):
         """Set runtime camera calibration without authoring USD.
 
         Camera buffers own the active calibration. The renderer receives device arrays directly:
-        Kit writes Fabric, OVRTX writes its scene, and Newton updates its persistent ray field.
+        OVRTX writes its scene, and Newton updates its persistent ray field.
         USD is read at initialization; saving USD does not save these runtime overrides. To persist
         calibration, configure :meth:`PinholeCameraCfg.from_intrinsic_matrix` when spawning cameras.
 
@@ -414,13 +415,13 @@ class Camera(SensorBase):
         averaged and ``cx/cy`` become half the image dimensions. OpenCV distortion cameras retain
         their spawn-time calibration and are skipped with a warning.
 
-        All three backends support uniform runtime updates to ordinary pinhole cameras: all
+        OVRTX and Newton Warp support uniform runtime updates to ordinary pinhole cameras: all
         environments in a camera batch use the same new calibration.
 
         .. warning::
             Different intrinsics per environment are unsupported in the tested tiled configurations:
 
-            * Kit/OVRTX update per-view attributes and reported intrinsic matrices, but rendered
+            * OVRTX updates per-view attributes and reported intrinsic matrices, but rendered
               views still use the first camera's projection. This also occurs with direct USD writes.
             * Newton Warp shares one ray field across environments. It raises :class:`ValueError`
               if the resulting calibration differs between environments, leaving active calibration
@@ -762,14 +763,9 @@ class Camera(SensorBase):
             # Add to list
             self._sensor_prims.append(UsdGeom.Camera(cam_prim))
 
-        self._render_data = self._renderer.create_render_data(render_spec)
-        if not isinstance(self._render_data, str):
-            warnings.warn(
-                f"{type(self._renderer).__name__}.create_render_data() returned a legacy handle. "
-                "Return an absolute capture path and keep camera resources in the renderer.",
-                FutureWarning,
-                stacklevel=2,
-            )
+        data_path = f"/CameraSensor/rp_{uuid.uuid4().hex}"
+        self._renderer.create_render_data(render_spec, data_path=data_path)
+        self._render_data = data_path
 
         # Create internal buffers (includes intrinsic matrix and pose init)
         self._create_buffers()
