@@ -17,6 +17,7 @@ import warp as wp
 
 from pxr import UsdPhysics
 
+from isaaclab import cloner
 from isaaclab.assets.rigid_object.base_rigid_object import BaseRigidObject
 from isaaclab.assets.rigid_object.rigid_object_cfg import RigidObjectCfg
 from isaaclab.sim.utils.queries import path_expr_to_glob, resolve_matching_prims_from_source
@@ -30,7 +31,7 @@ from isaaclab_ov import tensor_types as TT
 from isaaclab_ov.assets import kernels as shared_kernels
 from isaaclab_ov.assets.kernels import _body_wrench_to_world
 
-from ...sim.views.ovphysx_view import OvPhysxView, expand_env_pattern
+from ...sim.views.ovphysx_view import OvPhysxView
 from .rigid_object_data import RigidObjectData
 
 
@@ -949,7 +950,7 @@ class RigidObject(BaseRigidObject):
         # Eagerly create every binding the data container reads at init, so failures
         # surface here with a helpful message rather than as a raw wheel exception
         # (or a KeyError) at first writer call.
-        paths = expand_env_pattern(pattern, self._backend_manager._sim.get_clone_plan())
+        paths = cloner.path.expand_env_pattern(pattern, self._backend_manager._sim.get_clone_plan())
         self._root_view = OvPhysxView(self._ovphysx, prim_paths=paths, device=self._device)
         for tt in (
             TT.RIGID_BODY_POSE,

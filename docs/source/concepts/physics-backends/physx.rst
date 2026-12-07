@@ -26,7 +26,8 @@ Configure the backend with :class:`~isaaclab_isaacsim.physics.PhysxCfg` on
 
    sim_cfg = SimulationCfg(physics=PhysxCfg())
 
-The ``physics=physx`` selector selects OvPhysX (:class:`~isaaclab_ov.physics.OvPhysxCfg`), not this backend.
+Select OvPhysX (:class:`~isaaclab_ov.physics.OvPhysxCfg`) with ``physics=ovphysx``. A task's ``physx`` preset
+selects OvPhysX when the task offers it, and this backend otherwise.
 
 
 Scene configuration

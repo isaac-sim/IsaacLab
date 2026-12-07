@@ -38,6 +38,7 @@
         const compatibleVisualizers = () => {
             const physicsKey = `demoVisualizers${fields.physics.value
                 .split("_")
+                .filter(Boolean)
                 .map((part) => part[0].toUpperCase() + part.slice(1))
                 .join("")}`;
             return splitValues(selectedCard.dataset[physicsKey] || selectedCard.dataset.demoVisualizers);
@@ -45,9 +46,6 @@
 
         const currentCommand = () => {
             const requiredExtras = new Set(splitValues(selectedCard.dataset.demoExtras));
-            if (fields.visualizer.value === "kit") {
-                requiredExtras.add("isaacsim");
-            }
             if (fields.physics.value === "ovphysx") {
                 requiredExtras.add("ovphysx");
             }
@@ -82,10 +80,7 @@
         };
 
         const updateVisualizer = () => {
-            const preferredVisualizers = fields.physics.value.startsWith("newton")
-                ? ["newton", "kit"]
-                : ["kit"];
-            populateSelect(fields.visualizer, compatibleVisualizers(), preferredVisualizers);
+            populateSelect(fields.visualizer, compatibleVisualizers(), ["newton"]);
             updateCommand();
         };
 

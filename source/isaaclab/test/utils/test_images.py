@@ -227,21 +227,20 @@ class TestNormalizeDepth:
 
     @cpu_only
     @pytest.mark.parametrize(
-        ("name", "scale"),
-        [("max_depth", 0.0), ("max_depth", float("nan")), ("tanh_scale", -1.0), ("tanh_scale", math.inf)],
+        ("params", "message"),
+        [
+            ({"max_depth": 0.0}, "max_depth"),
+            ({"max_depth": float("nan")}, "max_depth"),
+            ({"tanh_scale": -1.0}, "tanh_scale"),
+            ({"tanh_scale": math.inf}, "tanh_scale"),
+            ({"max_depth": 1.0, "tanh_scale": 1.0}, "at most one"),
+        ],
     )
-    def test_rejects_invalid_rescaling(self, device: str, name: str, scale: float) -> None:
+    def test_rejects_invalid_rescaling(self, device, params, message):
         from isaaclab.utils.images import normalize_depth
 
-        with pytest.raises(ValueError, match=name):
-            normalize_depth(torch.ones(2, device=device), **{name: scale})
-
-    @cpu_only
-    def test_rejects_both_rescalings(self, device):
-        from isaaclab.utils.images import normalize_depth
-
-        with pytest.raises(ValueError, match="at most one"):
-            normalize_depth(torch.zeros(1, device=device), max_depth=1.0, tanh_scale=1.0)
+        with pytest.raises(ValueError, match=message):
+            normalize_depth(torch.ones(2, device=device), **params)
 
 
 class TestNormalizeCameraImageNormals:

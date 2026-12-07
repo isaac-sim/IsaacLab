@@ -3,6 +3,18 @@ Changelog
 
 .. towncrier release notes start
 
+33.0.1 (2026-12-06)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed FORGE policy linear and angular velocity observations to use consecutive noisy poses
+  without overwriting Factory's true-pose history, and corrected the XYZW
+  quaternion projection to retain yaw motion with unit rotations. Existing policy checkpoints may need retraining
+  because the velocity inputs changed.
+
+
 33.0.0 (2026-12-05)
 ~~~~~~~~~~~~~~~~~~~
 

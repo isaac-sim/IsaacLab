@@ -419,8 +419,8 @@ def test_demo_browser_documents_options_for_each_demo():
         assert documented_physics == {backend for _, backend in spec.physics_backends} - {"isaacsim_physx"}, (
             f"{demo_name} documents incorrect physics options"
         )
-        # the demo browser offers the visualizer types; omitting --viz is not a menu entry
-        assert set(entry["visualizers"].split(",")) == set(spec.visualizers) - {None}, (
+        # the demo browser offers the visualizer types; omitting --viz and the Kit visualizer are not menu entries
+        assert set(entry["visualizers"].split(",")) == set(spec.visualizers) - {None, "kit"}, (
             f"{demo_name} documents incorrect visualizer options"
         )
 
