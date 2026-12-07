@@ -1,0 +1,1 @@
+* Fixed :class:`~isaaclab_ov.renderers.OVRTXLidarCfg` schema authoring, point-cloud readback, and complete-scan selection for upcoming ``ovrtx`` 1.0 (``0.8.0.dev``) builds while preserving ``ovrtx`` 0.7 compatibility.
