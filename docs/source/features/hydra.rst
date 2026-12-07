@@ -438,8 +438,6 @@ task-specific modes.
      - Newton OptiX renderer for RTX GPUs; requires the ``optix`` extra
    * - ``ovrtx``
      - Concrete OVRTX renderer for supported kit-less tasks
-   * - ``ovrtx_minimal``
-     - OVRTX with Minimal-only startup; pair with Minimal camera modes or simple-shading outputs
 
 The implicit ``default`` field is task-specific and is intentionally omitted from
 ``--help``. Do not infer a task's default backend from these conventional names;

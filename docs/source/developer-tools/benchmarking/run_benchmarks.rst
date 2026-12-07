@@ -80,24 +80,6 @@ Hydra override on the camera's renderer configuration:
 Only the OVRTX renderer implements asynchronous rendering.
 See :ref:`renderers-async-data-flow` for how states, observations, and frames line up in each mode.
 
-For Minimal-only camera benchmarks, select ``renderer=ovrtx_minimal`` to avoid initializing
-unused PT/RT2 resources. Camera modes remain independent; also select a ``simple_shading_*``
-preset or configure each camera for Minimal explicitly. For example:
-
-.. code-block:: bash
-
-   uv run --extra ovrtx isaaclab benchmark runtime \
-       --task Isaac-Lift-KukaAllegro-Camera --num_envs 4096 \
-       --warmup_steps 50 --num_steps 100 --visualizer=none \
-       --output_path ./results/kuka_minimal \
-       physics=newton_mjwarp renderer=ovrtx_minimal \
-       presets=cube,single_camera,simple_shading_full_mdl64
-
-For Shadow Hand, use ``--task IsaacContrib-Reorient-Cube-Shadow-Camera-Benchmark-Direct`` and
-``presets=simple_shading_full_mdl`` with the same physics and renderer selectors. To measure
-the startup-memory reduction, repeat with ``renderer=ovrtx``, keeping every other setting
-fixed. Keep the existing ``ovrtx`` preset for workloads requiring RT2 cameras.
-
 Read the result
 ~~~~~~~~~~~~~~~
 
@@ -140,16 +122,6 @@ These statistics describe individual calls after warmup. The render sweep reads
 a separate profiling directory per profile, groups physics calls by rendered frame,
 and discards padding frames. Synchronization changes execution overlap, so use
 these runs for diagnosis rather than throughput comparisons.
-
-The Franka Cabinet render sweep also provides ``ovrtx_*_minimalonly`` profiles for all three
-Minimal shading levels. They select ``renderer=ovrtx_minimal`` and disable viewers. The existing
-``ovrtx_*_oldpipe`` and ``ovrtx_*_newpipe`` profiles keep their original startup configuration
-and only control the internal Minimal pipeline setting, so they remain usable as controls:
-
-.. code-block:: bash
-
-   BENCHMARK_MODE=render uv run --extra ovrtx python scripts/benchmarks/benchmark_renderer.py \
-       ovrtx_full_mdl_oldpipe ovrtx_full_mdl_newpipe ovrtx_full_mdl_minimalonly
 
 .. dropdown:: Canonical workstation output and provenance
 

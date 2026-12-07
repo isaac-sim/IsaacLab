@@ -342,8 +342,8 @@ class OVRTXBackend:
             suppress_deprecation_warnings=True,
             texture_streaming_mode=TextureStreamingMode.SYNCHRONOUS,
             enable_minimal=True,
-            enable_realtimepathtracing=not cfg.minimal_only,
-            enable_pathtracing=not cfg.minimal_only,
+            enable_realtimepathtracing=not cfg._minimal_only,
+            enable_pathtracing=not cfg._minimal_only,
         )
         # Redirection may initialize the native library and must use the same settings.
         redirect_shader_cache(native_cfg)

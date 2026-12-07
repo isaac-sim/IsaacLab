@@ -99,8 +99,8 @@ training that only needs simplified color, select a ``simple_shading_*`` preset 
 .. code-block:: bash
 
    uv run isaaclab train --rl_library rsl_rl \
-      --task Isaac-Cartpole-Camera --visualizer=none \
-      physics=newton_mjwarp renderer=ovrtx_minimal \
+      --task Isaac-Cartpole-Camera \
+      physics=newton_mjwarp renderer=ovrtx \
       presets=simple_shading_diffuse_mdl
 
 In RTX Minimal mode, :class:`~isaaclab_ov.renderers.OVRTXRendererCfg.enable_shadows` controls
@@ -113,56 +113,21 @@ OVRTX outputs always cast shadows, so this option does not affect regular ``rgb`
 
    renderer_cfg = OVRTXRendererCfg(enable_shadows=True)
 
-Minimal-only startup
-~~~~~~~~~~~~~~~~~~~~
+Automatic Minimal-only startup
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-For a workload that only needs Minimal rendering, explicitly set
-:attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.minimal_only` to ``True``. This enables Minimal
-and disables PT/RT2 before native graphics initialization, avoiding their unused pipelines and
-texture buffers. The default, ``False``, enables all rendering modes.
+``launch_simulation(env_cfg, ...)`` derives native OVRTX startup requirements from the
+complete configuration, including nested sensors, tensor-processor inputs, and declared
+viewer cameras. When every OVRTX consumer is a Minimal camera, it disables unused PT/RT2
+pipelines automatically. Use the ordinary ``renderer=ovrtx`` preset with
+``simple_shading_*`` outputs or explicit Minimal camera settings; no separate startup flag
+or renderer preset is needed. Plain ``rgb`` retains its configured render mode (RT2 by default).
+Mixed-mode cameras, OVRTX lidar, and OVXR keep all rendering modes enabled.
 
-Startup availability and per-camera render mode are separate. Select Minimal for each camera
-with ``apply_render_mode()`` or a ``simple_shading_*`` output; setting ``minimal_only=True``
-does not change a camera's selected mode or shading level:
-
-.. code-block:: python
-
-   from isaaclab.sensors import CameraCfg
-   from isaaclab_ov.renderers import OVRTXRendererCfg, RtxMinimalShadingMode, RtxRenderMode
-
-   camera_cfg = CameraCfg(
-       prim_path="/World/Camera",
-       width=64,
-       height=64,
-       data_types=["rgb"],
-       renderer_cfg=OVRTXRendererCfg(minimal_only=True),
-   )
-   OVRTXRendererCfg.apply_render_mode(camera_cfg, RtxRenderMode.MINIMAL)
-   OVRTXRendererCfg.apply_minimal_shading_mode(camera_cfg, RtxMinimalShadingMode.FULL_MDL)
-
-For tasks using the shared renderer presets, ``renderer=ovrtx_minimal`` selects
-``OVRTXRendererCfg(minimal_only=True)`` for their cameras. Combine it with a simple-shading
-preset or explicit Minimal camera settings:
-
-.. code-block:: bash
-
-   uv run isaaclab train --rl_library rsl_rl \
-      --task Isaac-Cartpole-Camera --visualizer=none \
-      physics=newton_mjwarp renderer=ovrtx_minimal presets=simple_shading_diffuse_mdl
-
-The existing ``renderer=ovrtx`` preset keeps its startup behavior. To opt in for just a
-specific camera configuration, set ``env.scene.tiled_camera.renderer_cfg.minimal_only=true``
-after selecting ``renderer=ovrtx``; substitute that task's camera field name.
-
-All active OVRTX engines share native mode availability and must agree on it. OVXR requires
-all modes. A Minimal-only renderer rejects incompatible camera configurations, including
-cameras added later, instead of changing their requested mode. Keep ``minimal_only=False``
-for mixed workloads or applications that intend to add RT2 cameras later.
-
-To change availability, close every OVRTX renderer before creating the next simulation.
-The last renderer's destruction releases shared graphics resources; no resources are retained
-for the next simulation. External native instances must also close and release any keep-alive
-retention they explicitly enabled.
+Declare every rendering consumer before launch. A camera requiring RT2 cannot be added to
+an engine started with only Minimal; it fails validation instead of changing its requested
+mode. Closing the last renderer releases shared graphics resources, allowing the next launch
+to select different modes. External native callers must also release any retained resources.
 
 RTX render modes
 ~~~~~~~~~~~~~~~~

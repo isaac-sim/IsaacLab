@@ -281,7 +281,7 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
         routes = {OvPhysxReplicateContext: {0}, OvrtxReplicateContext: {1}}
         OvrtxReplicateContext.prepare(sim, routes)
         assert routes == {OvPhysxReplicateContext: {0}, OvrtxReplicateContext: {1}}
-    cfg = OVRTXRendererCfg(minimal_only=minimal_only)
+    cfg = OVRTXRendererCfg(_minimal_only=minimal_only)
     renderer = sim.get_or_create_backend(cfg)
     shared = sim.get_or_create_backend(replace(cfg))
     assert shared is renderer
@@ -372,12 +372,12 @@ def test_minimal_only_changes_after_last_backend_closes():
         pytest.skip("OVRTX rendering requires CUDA")
     cfg = OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=True, device="cuda:0")
     for minimal_only in (False, True, False):
-        first = OVRTXBackend(replace(cfg, minimal_only=minimal_only))
-        second = OVRTXBackend(replace(cfg, minimal_only=minimal_only))
+        first = OVRTXBackend(replace(cfg, _minimal_only=minimal_only))
+        second = OVRTXBackend(replace(cfg, _minimal_only=minimal_only))
         try:
             first.close()
             with pytest.raises(RuntimeError, match="conflict"):
-                OVRTXBackend(replace(cfg, minimal_only=not minimal_only))
+                OVRTXBackend(replace(cfg, _minimal_only=not minimal_only))
             native = second.renderer.config
             assert (native.enable_minimal, native.enable_realtimepathtracing, native.enable_pathtracing) == (
                 True,
@@ -400,12 +400,12 @@ def test_minimal_only_changes_after_last_backend_closes():
 def test_minimal_only_camera_config_uses_effective_mode(outputs, mode, accepted):
     """Reject incompatible cameras before renderer construction, preserving the requested settings."""
     cfg = _make_camera_cfg(outputs)
-    cfg.renderer_cfg = OVRTXRendererCfg(minimal_only=True)
+    cfg.renderer_cfg = OVRTXRendererCfg(_minimal_only=True)
     OVRTXRendererCfg.apply_render_mode(cfg, RtxRenderMode(mode))
     if accepted:
         validate(cfg)
     else:
-        with pytest.raises(ValueError, match="minimal_only=True requires a Minimal camera"):
+        with pytest.raises(ValueError, match="OVRTX started with only Minimal"):
             validate(cfg)
     assert cfg.render_settings["omni:rtx:rendermode"] == ("Token", mode)
 
@@ -1576,7 +1576,7 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
         )
 
     renderer = SimulationContext.instance().get_or_create_backend(
-        OVRTXRendererCfg(async_rendering=asynchronous, minimal_only=not use_ovstage and not asynchronous)
+        OVRTXRendererCfg(async_rendering=asynchronous, _minimal_only=not use_ovstage and not asynchronous)
     )
     publication = types.SimpleNamespace(
         transform_paths=[], geometry_timestamp=0, get_geometry_batches=lambda _format: batches
@@ -1614,7 +1614,7 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
                 ["rgb", "distance_to_image_plane"] if index == 0 else ["rgb", "distance_to_image_plane", "normals"]
             )
             cfg.height, cfg.width = height, width
-            if renderer.cfg.minimal_only:
+            if renderer.cfg._minimal_only:
                 OVRTXRendererCfg.apply_render_mode(cfg, RtxRenderMode.MINIMAL)
             # One environment per render product splits the second camera in the asynchronous rows. The test gives
             # each sensor its own value.

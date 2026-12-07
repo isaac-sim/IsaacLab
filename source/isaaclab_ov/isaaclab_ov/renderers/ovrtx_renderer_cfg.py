@@ -61,8 +61,8 @@ class OVRTXBackendCfg(BackendCfg):
     """Normalized simulation device: ``cpu`` or ``cuda:<index>``."""
     motion_bvh: Literal["disable", "enable", "auto"] | None = None
     """Motion BVH mode passed to the native engine."""
-    minimal_only: bool = False
-    """Whether native startup disables PT and RT2, leaving only Minimal available."""
+    _minimal_only: bool = False
+    """Launch-resolved availability: disable PT and RT2 when all declared consumers use Minimal."""
 
 
 @configclass
@@ -88,17 +88,8 @@ class OVRTXRendererCfg(RendererCfg):
     cloning_contexts: tuple[type | str, ...] = ("isaaclab_ov.cloner:OvrtxReplicateContext",)
     """Request native OVRTX copies; clone preparation may select a shared OVStage instead."""
 
-    minimal_only: bool = False
-    """Initialize only Minimal rendering resources to reduce GPU memory usage. Defaults to False.
-
-    This restricts native startup; it does not select a camera's render mode. Use
-    :meth:`apply_render_mode` or a ``simple_shading_*`` output to select Minimal for each camera.
-    Incompatible cameras fail configuration validation. False enables all rendering modes.
-
-    OVRTX shares graphics resources across native renderer instances in the process. Active
-    instances must agree on mode availability. Close all renderers before changing it; graphics
-    resources are released when the last instance closes. OVXR requires all modes enabled.
-    """
+    _minimal_only: bool = False
+    """Derived by launch from the declared consumers; not a user-selected rendering mode."""
 
     async_rendering: bool = False
     """Trade one capture of camera latency for pipelined rendering. Defaults to False (synchronous).
@@ -188,8 +179,11 @@ class OVRTXRendererCfg(RendererCfg):
         """Validate camera outputs and render mode against native startup availability."""
         super().validate_camera_config(camera)
         mode, _ = _resolve_rtx_render_mode(camera.render_settings, _render_data_types(camera))
-        if self.minimal_only and mode != RtxRenderMode.MINIMAL:
-            raise ValueError("OVRTX minimal_only=True requires a Minimal camera; select Minimal or minimal_only=False.")
+        if self._minimal_only and mode != RtxRenderMode.MINIMAL:
+            raise ValueError(
+                "OVRTX started with only Minimal rendering. Declare every camera in the configuration passed to"
+                " launch_simulation; an RT2 camera cannot be added after Minimal-only startup."
+            )
 
     def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
         """Return the per-output layouts supported by the OVRTX renderer."""

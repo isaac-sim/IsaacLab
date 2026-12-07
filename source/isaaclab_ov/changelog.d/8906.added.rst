@@ -1,3 +1,2 @@
-* Added :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.minimal_only` to opt in to Minimal-only
-  native startup and its pipeline/buffer memory savings. The option left camera render-mode
-  selection unchanged and rejected incompatible RT2 cameras before native fallback.
+* Reduced native startup memory when all launch-declared OVRTX consumers used Minimal cameras.
+  Incompatible cameras added after startup were rejected instead of silently changing render mode.

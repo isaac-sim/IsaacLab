@@ -155,9 +155,6 @@ conventions:
        ``optix`` extra.
    * - ``ovrtx``
      - OVRTX renderer for runs without Kit.
-   * - ``ovrtx_minimal``
-     - OVRTX with Minimal-only native startup for reduced GPU memory. Select Minimal camera
-       modes separately, for example with a ``simple_shading_*`` preset.
 
 .. deprecated:: 3.1
    The ``isaaclab_physx`` package was renamed to ``isaaclab_isaacsim``, because it holds the Isaac Sim integration
