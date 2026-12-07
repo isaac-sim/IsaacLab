@@ -419,7 +419,7 @@ class RaycastCameraSceneCfg(RaycastTestSceneCfg):
 @pytest.mark.parametrize(
     ("include_collisions", "other_requests_collisions", "expected_distance"),
     [(True, False, RAY_START_HEIGHT - 1.0), (False, False, RAY_START_HEIGHT), (False, True, RAY_START_HEIGHT - 1.0)],
-    ids=["default", "visible-only", "shared-collision-request"],
+    ids=["explicit-true", "visible-only", "shared-collision-request"],
 )
 def test_visible_only_rays_share_camera_bvh(sim, include_collisions, other_requests_collisions, expected_distance):
     """An invisible collider is skipped only when no shared-BVH consumer requests it."""
@@ -434,7 +434,6 @@ def test_visible_only_rays_share_camera_bvh(sim, include_collisions, other_reque
     sensor = _step_and_read(sim, scene)
     distances = sensor.data.ray_distances.torch
     torch.testing.assert_close(distances, torch.full_like(distances, expected_distance), atol=1e-3, rtol=0)
-    assert scene["camera"]._renderer.backend is sensor.backend
 
 
 def test_renderer_and_raycast_share_backend_with_independent_query_graphs(sim):
