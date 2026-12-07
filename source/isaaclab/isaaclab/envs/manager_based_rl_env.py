@@ -271,35 +271,6 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
 
         return self.obs_buf, self.reward_buf, self.reset_terminated, self.reset_time_outs, self.extras
 
-    def step_without_reset(self, action: torch.Tensor) -> VecEnvStepReturn:
-        """Advance and return the completed transition; the caller owns export and reset.
-
-        Select through ``cfg.step_fn`` before construction. Visualizer reset requests remain
-        available for the caller to consume. Observations are sampled after command and interval
-        event updates, with history advanced once, just as in the default step.
-
-        Args:
-            action: Actions with shape (num_envs, action_dim).
-
-        Returns:
-            Observations, rewards, terminated flags, truncated flags, and extras before any reset.
-        """
-        self.extras.pop("final_obs", None)
-        self.step_physics(action)
-        self.episode_length_buf += 1
-        self.common_step_counter += 1
-        self.reset_buf = self.termination_manager.compute()
-        self.reset_terminated = self.termination_manager.terminated
-        self.reset_time_outs = self.termination_manager.time_outs
-        self.reward_buf = self.reward_manager.compute(dt=self.step_dt)
-        self.command_manager.compute(dt=self.step_dt)
-        if "interval" in self.event_manager.active_terms:
-            self.event_manager.apply(mode="interval", dt=self.step_dt)
-        for recorder in self.video_recorders:
-            recorder.step()
-        self.obs_buf = self.observation_manager.compute(update_history=True)
-        return self.obs_buf, self.reward_buf, self.reset_terminated, self.reset_time_outs, self.extras
-
     def render(self, recompute: bool = False) -> np.ndarray | None:
         """Run rendering without stepping through the physics.
 

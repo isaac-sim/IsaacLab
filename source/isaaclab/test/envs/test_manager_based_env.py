@@ -157,14 +157,3 @@ def test_step_updates_observation_history(device, env_type, cfg_factory, monkeyp
         # Continuing environments retain the initial observation and steps 1–4; reset history contains only step zero.
         assert torch.all((outputs[1][-1, 1:] - torch.arange(5, device=device)).abs() <= 0.1)
         assert torch.all(outputs[1][-1, 0].abs() <= 0.1)
-
-        # The explicit recording step preserves the terminal state until the caller resets.
-        env.reset()
-        for _ in range(4):
-            obs, _, terminated, _, extras = env.step_without_reset(action)
-        assert terminated.tolist() == [True, False, False]
-        assert env.episode_length_buf.tolist() == [4, 4, 4]
-        torch.testing.assert_close(obs["state"], torch.full((3, 1), 4.0, device=device))
-        assert "final_obs" not in extras
-        env.reset(env_ids=torch.tensor([0], device=device))
-        assert env.episode_length_buf.tolist() == [0, 4, 4]

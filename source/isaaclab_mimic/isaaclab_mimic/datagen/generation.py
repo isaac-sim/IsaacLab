@@ -27,6 +27,24 @@ num_failures = 0
 num_attempts = 0
 
 
+def generation_step(env: ManagerBasedRLEnv, action: torch.Tensor) -> tuple:
+    """Advance a demonstration; generation and annotation loops own capture and reset."""
+    env.step_physics(action)
+    env.episode_length_buf += 1
+    env.common_step_counter += 1
+    env.reset_buf = env.termination_manager.compute()
+    env.reset_terminated = env.termination_manager.terminated
+    env.reset_time_outs = env.termination_manager.time_outs
+    env.reward_buf = env.reward_manager.compute(dt=env.step_dt)
+    env.command_manager.compute(dt=env.step_dt)
+    if "interval" in env.event_manager.active_terms:
+        env.event_manager.apply(mode="interval", dt=env.step_dt)
+    for recorder in env.video_recorders:
+        recorder.step()
+    env.obs_buf = env.observation_manager.compute(update_history=True)
+    return env.obs_buf, env.reward_buf, env.reset_terminated, env.reset_time_outs, env.extras
+
+
 def get_datagen_info(env: ManagerBasedRLMimicEnv, action: torch.Tensor) -> dict:
     """Read the pre-action poses and targets used to annotate Mimic demonstrations.
 
@@ -241,7 +259,7 @@ def setup_env_config(
 
     # Configure for data generation
     env_cfg.terminations = None
-    env_cfg.step_fn = ManagerBasedRLEnv.step_without_reset
+    env_cfg.step_fn = generation_step
     env_cfg.observations.policy.concatenate_terms = False
 
     # Setup recorders

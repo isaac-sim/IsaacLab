@@ -64,7 +64,6 @@ from isaaclab.envs.mdp.recorders import (
     record_post_step,
     record_pre_step,
 )
-from isaaclab.utils import update_from_dict
 from isaaclab.utils.datasets import (
     DatasetExportMode,
     EpisodeData,
@@ -90,6 +89,24 @@ if TYPE_CHECKING:
     from isaaclab_mimic.locomanipulation_sdg.envs.locomanipulation_sdg_env import LocomanipulationSDGEnv
     from isaaclab_mimic.locomanipulation_sdg.occupancy_map_utils import OccupancyMap
     from isaaclab_mimic.locomanipulation_sdg.scene_utils import RelativePose
+
+
+def rollout_step(env: LocomanipulationSDGEnv, action: torch.Tensor) -> tuple:
+    """Advance the policy; the rollout loop exports completed episodes before resetting."""
+    env.step_physics(action)
+    env.episode_length_buf += 1
+    env.common_step_counter += 1
+    env.reset_buf = env.termination_manager.compute()
+    env.reset_terminated = env.termination_manager.terminated
+    env.reset_time_outs = env.termination_manager.time_outs
+    env.reward_buf = env.reward_manager.compute(dt=env.step_dt)
+    env.command_manager.compute(dt=env.step_dt)
+    if "interval" in env.event_manager.active_terms:
+        env.event_manager.apply(mode="interval", dt=env.step_dt)
+    for recorder in env.video_recorders:
+        recorder.step()
+    env.obs_buf = env.observation_manager.compute(update_history=True)
+    return env.obs_buf, env.reward_buf, env.reset_terminated, env.reset_time_outs, env.extras
 
 
 def _clone_state(state: dict) -> dict:
@@ -419,7 +436,7 @@ if __name__ == "__main__":
     if env_name is None:
         raise ValueError("Task/env name was not specified nor found in the dataset.")
     env_cfg = parse_env_cfg(env_name, device=args_cli.device, num_envs=1, overrides=hydra_overrides)
-    update_from_dict(env_cfg, {"step_fn": "isaaclab.envs.manager_based_rl_env:ManagerBasedRLEnv.step_without_reset"})
+    env_cfg.step_fn = rollout_step
     with ExitStack() as stack, torch.no_grad(), launch_simulation(env_cfg, args_cli):
         if args_cli.policy_host is not None:
             from policy_client import PolicyClient

@@ -371,9 +371,9 @@ Recording workflows create :class:`isaaclab.utils.datasets.EpisodeRecorder` and 
 functions at the required points. Storage accepts batched tensors and nested dictionaries;
 it has no environment reference, term registry, or lifecycle dispatch.
 
-Select ``ManagerBasedRLEnv.step_without_reset`` through ``env_cfg.step_fn`` before construction.
-Capture around that step, export completed episodes, and reset explicitly. This preserves the
-environment's shared physics batching and keeps recording independent of its internal stepping sequence:
+Define the step in the recording workflow and select it through ``env_cfg.step_fn`` before construction.
+This example advances managers and observations before capture, then exports and resets in the caller.
+``step_physics`` retains the environment's action and physics batching:
 
 .. code-block:: python
 
@@ -381,7 +381,23 @@ environment's shared physics batching and keeps recording independent of its int
     from isaaclab.envs.mdp.recorders import record_initial_state, record_pre_step, record_post_step
     from isaaclab.utils.datasets import EpisodeRecorder, EpisodeRecorderCfg
 
-    env_cfg.step_fn = ManagerBasedRLEnv.step_without_reset
+    def recording_step(env, action):
+        env.step_physics(action)
+        env.episode_length_buf += 1
+        env.common_step_counter += 1
+        env.reset_buf = env.termination_manager.compute()
+        env.reset_terminated = env.termination_manager.terminated
+        env.reset_time_outs = env.termination_manager.time_outs
+        env.reward_buf = env.reward_manager.compute(dt=env.step_dt)
+        env.command_manager.compute(dt=env.step_dt)
+        if "interval" in env.event_manager.active_terms:
+            env.event_manager.apply(mode="interval", dt=env.step_dt)
+        for recorder in env.video_recorders:
+            recorder.step()
+        env.obs_buf = env.observation_manager.compute(update_history=True)
+        return env.obs_buf, env.reward_buf, env.reset_terminated, env.reset_time_outs, env.extras
+
+    env_cfg.step_fn = recording_step
     env = ManagerBasedRLEnv(env_cfg)
     recorder = EpisodeRecorder(EpisodeRecorderCfg(), env.num_envs, env.device)
 
@@ -421,7 +437,8 @@ workflow's cleanup path. HDF5 fields and playback tensor formats are unchanged.
 
 For current observations before reset, call
 ``env.observation_manager.compute_group("recording", update_history=False)`` on a separate
-noiseless group without history or delay. With ``step_without_reset``, the observations returned by ``step`` already describe the completed transition.
+noiseless group without history or delay. When the workflow samples observations before resetting,
+``env.obs_buf`` already describes the completed transition.
 Avoid evaluating noisy policy groups a second time.
 
 .. automodule:: isaaclab.utils.datasets.episode_recorder

@@ -67,14 +67,12 @@ Use a module-level function or its ``module:qualname`` string reference. Closure
 cannot be reconstructed from configuration dumps; keep runtime dependencies in the workflow. The deprecated
 Warp frontend rejects custom step functions and caller-owned resets.
 
-The default ``step`` and ``step_without_reset`` share ``step_physics`` for action processing, backend
-batching, rendering, and scene updates. Each step explicitly orders manager computations and observations;
-only the default step resets completed episodes. Custom steps can reuse ``step_physics`` or write their
-own physics loop when they need work between substeps.
+The default ``step`` uses ``step_physics`` for action processing, backend batching, rendering, and scene
+updates. Each workflow defines its own manager computations, observation sampling, and reset sequence.
+Its step can reuse ``step_physics`` or write a physics loop when it needs work between substeps.
 
 Custom steps start with single-substep physics calls and own their decimation loop. Calling
 ``step_physics`` explicitly delegates actions and decimation to the backend when compatible.
-Both built-in steps use this shared operation.
 
 LEAPP export selects an explicit step before construction: annotation runs on the first action
 application, while subsequent physics substeps read fresh state. Training-only terms are omitted
@@ -83,10 +81,9 @@ Capability describes whether an operation supports graph capture; the step owns 
 The :ref:`recorder-capture` example shows the usual control-step capture sequence with explicit
 export and reset.
 
-For recording at control-step boundaries, set ``env_cfg.step_fn = ManagerBasedRLEnv.step_without_reset``
-before construction and capture around ``env.step``. The caller then owns both task and visualizer-requested resets.
-Returned observations describe the completed transition, so no extra terminal-observation evaluation is needed.
-Commands and interval events run before post-step capture.
+For recording at control-step boundaries, define a step in the recording workflow and assign it to
+``env_cfg.step_fn`` before construction. The workflow controls both task and visualizer-requested resets.
+A step that samples observations before reset returns the completed transition directly.
 
 Terminal-observation capture is a rollout requirement, not a task setting. Entry points request it
 with ``gym.make(task, cfg=env_cfg, compute_final_obs=True)`` when the learner needs pre-reset observations

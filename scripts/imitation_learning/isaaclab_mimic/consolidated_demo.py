@@ -350,7 +350,7 @@ def main():
 
     # data generator is in charge of resetting the environment
     env_cfg.terminations = None
-    update_from_dict(env_cfg, {"step_fn": "isaaclab.envs.manager_based_rl_env:ManagerBasedRLEnv.step_without_reset"})
+    update_from_dict(env_cfg, {"step_fn": "isaaclab_mimic.datagen.generation:generation_step"})
 
     env_cfg.observations.policy.concatenate_terms = False
 
