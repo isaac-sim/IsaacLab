@@ -18,10 +18,11 @@ from functools import cache, partial
 from itertools import chain
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import torch
 import warp as wp
 from newton import Axis, CollisionPipeline, Contacts, GeoType, Mesh, Model, ModelBuilder, ShapeFlags, State
-from newton.sensors import SensorContact, SensorIMU
+from newton.sensors import SensorContact, SensorIMU, SensorTactile
 from newton.solvers import SolverBase
 
 from isaaclab.sim import SimulationContext
@@ -451,6 +452,10 @@ class NewtonBackend:
         """Newton contact sensors keyed by their request."""
         self.imu_sensors: list[SensorIMU] = []
         """Newton IMU sensors, updated after each physics step."""
+        self.tactile_sensors: list[SensorTactile] = []
+        """Newton tactile sensors, updated after each physics step."""
+        self.sensors_timestamp: int = -1
+        """State :attr:`timestamp` at which :meth:`_update_sensors` last ran."""
         self.actuators: NewtonActuatorAdapter | None = None
         """Newton actuators run inside the step, or ``None``."""
         self.actuators_active = False
@@ -498,7 +503,8 @@ class NewtonBackend:
             self.staged_body_f = self.capture = self.solver_observables = None
             self.post_solver_substep_callbacks = []
             self.graphs = {}
-            self.contact_sensors, self.imu_sensors = {}, []
+            self.contact_sensors, self.imu_sensors, self.tactile_sensors = {}, [], []
+            self.sensors_timestamp = -1
             self.pre_actuator_callbacks, self.post_actuator_callbacks = [], []
             self.state_force_callbacks, self.post_step_callbacks, self.solver_init_callbacks = [], [], []
             self.world_mask = self.fk_mask = self._non_finite_worlds = None
@@ -752,6 +758,60 @@ class NewtonBackend:
         self.imu_sensors.append(sensor)
         return sensor
 
+    def add_tactile_sensor(
+        self,
+        shape_names_expr: str | list[str],
+        taxel_points: np.ndarray,
+        taxel_normals: np.ndarray,
+        *,
+        counterpart_shape_expr: str | list[str] | None = None,
+        max_depth: float | None = None,
+        tolerance: float = 1.0e-5,
+        reference_search: float = 5.0e-3,
+        verbose: bool | None = None,
+    ) -> SensorTactile:
+        """Add a hydroelastic tactile sensor on shapes matching ``shape_names_expr``.
+
+        Args:
+            shape_names_expr: Regex expression or list of expressions selecting sensing shapes.
+            taxel_points: Taxel positions in the sensing shape's local frame [m], shape ``(taxel_count, 3)``.
+            taxel_normals: Outward taxel normals in the sensing shape's local frame, shape ``(taxel_count, 3)``.
+            counterpart_shape_expr: Optional regex expression(s) restricting readable counterpart shapes.
+            max_depth: Maximum inward search distance [m]. Defaults to Newton's SDF domain diagonal.
+            tolerance: Accuracy of resolved deformation readings [m]. Defaults to ``1e-5``.
+            reference_search: Distance [m] searched along each taxel normal for the undeformed surface.
+            verbose: Whether to log sensor initialization details.
+
+        Returns:
+            The Newton tactile sensor, updated at the end of every step.
+        """
+        if self.collision_pipeline is None:
+            if self.solver is None:
+                raise RuntimeError(
+                    "Newton tactile sensors require an initialized solver and collision pipeline "
+                    "(call init_solver() first)."
+                )
+            raise NotImplementedError(
+                "Newton tactile sensors require Newton's collision pipeline with hydroelastic contact "
+                "(for example, MJWarpSolverCfg(use_mujoco_contacts=False))."
+            )
+        with Timer(name="newton_tactile_sensor", msg="Tactile sensor construction took:", synchronize="both"):
+            sensor = SensorTactile(
+                self.model,
+                self.collision_pipeline,
+                _compile_label_pattern(shape_names_expr),
+                taxel_points,
+                taxel_normals,
+                counterpart_shapes=_compile_label_pattern(counterpart_shape_expr),
+                max_depth=max_depth,
+                tolerance=tolerance,
+                reference_search=reference_search,
+                verbose=verbose,
+            )
+        self.tactile_sensors.append(sensor)
+        self.invalidate_graph()
+        return sensor
+
     def handles_decimation(self) -> bool:
         """Whether one :meth:`step` runs decimation without skipping actions or Lab actuator updates."""
         return self.handles_actions or (self.actuators_active and not self.lab_actuators_active)
@@ -798,6 +858,7 @@ class NewtonBackend:
                 self._launch("finish_step", self._finish_step)
         # Graph replays skip the per-substep increments.
         self.timestamp += 1
+        self.sensors_timestamp = self.timestamp
         captured = bool(self.graphs)
         if not self.device.is_capturing:
             self.solver_ops.check_step(captured, self.cfg.debug_mode)
@@ -885,6 +946,8 @@ class NewtonBackend:
                     device=self.device,
                 )
         else:
+            if self.tactile_sensors:
+                raise RuntimeError("Cannot rebuild Newton's collision pipeline while tactile sensors are bound to it.")
             args = collision_cfg.to_pipeline_args() if collision_cfg is not None else {"broad_phase": "explicit"}
             args["deterministic"] = self.deterministic_mode != wp.DeterministicMode.NOT_GUARANTEED
             if self.collision_pipeline is None:
@@ -992,12 +1055,14 @@ class NewtonBackend:
         ops.post_step(self.state_0)
 
     def _update_sensors(self) -> None:
-        """Push the current state to IMU and contact sensors."""
+        """Push the current state to IMU, contact, and tactile sensors."""
         for sensor in self.imu_sensors:
             sensor.update(self.state_0, observables=self.solver_observables)
         if self.contact_sensors:
             for sensor in self.contact_sensors.values():
                 sensor.update(self.state_0, self.contacts, observables=self.contact_observables)
+        for sensor in self.tactile_sensors:
+            sensor.update(self.state_0)
 
     def _refit_bvh(self) -> None:
         model, state = self.model, self.state_0

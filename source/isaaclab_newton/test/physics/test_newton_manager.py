@@ -168,6 +168,28 @@ def test_collision_cfg_leaves_max_triangle_pairs_to_newton():
     assert args["include_static_kinematic_pairs"] is True
 
 
+def test_hydroelastic_sdf_cfg_matches_newton_config():
+    """HydroelasticSDFCfg must match Newton's HydroelasticSDF.Config fields and defaults."""
+    import dataclasses
+
+    from isaaclab_newton.physics import HydroelasticSDFCfg
+    from newton.geometry import HydroelasticSDF
+
+    lab_fields = {f.name: getattr(HydroelasticSDFCfg(), f.name) for f in dataclasses.fields(HydroelasticSDFCfg)}
+    newton_fields = {
+        f.name: getattr(HydroelasticSDF.Config(), f.name) for f in dataclasses.fields(HydroelasticSDF.Config)
+    }
+    assert lab_fields == newton_fields
+
+    args = NewtonCollisionPipelineCfg(
+        sdf_hydroelastic_config=HydroelasticSDFCfg(output_contact_surface=True, mc_edge_clamp_min=0.0)
+    ).to_pipeline_args()
+    hydro_cfg = args["sdf_hydroelastic_config"]
+    assert isinstance(hydro_cfg, HydroelasticSDF.Config)
+    assert hydro_cfg.output_contact_surface is True
+    assert hydro_cfg.mc_edge_clamp_min == 0.0
+
+
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_collision_cfg_filters_static_and_kinematic_pairs(device):
     """Disabling static/kinematic pairs drops immovable-immovable contacts while keeping dynamic contacts."""
