@@ -115,7 +115,7 @@ and constraint capacity explicitly.
 Recording architecture
 ----------------------
 
-The recording script sets ``autoreset=False`` and calls ``NeRDDynamicsRecorder`` around the normal
+The recording script selects ``step_without_reset`` and calls ``NeRDDynamicsRecorder`` around the selected
 environment step. It copies state and contact inputs before stepping, then captures consumed controls,
 free-motion labels and validity before resetting completed episodes. Exploration actions own command generators; reset events write sampled states,
 and termination terms declare the exploration duration and reject divergent state.

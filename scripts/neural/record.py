@@ -52,7 +52,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     env_cfg.scene.num_envs = args.num_envs
     env_cfg.seed = args.seed
-    env_cfg.autoreset = False
+    env_cfg.step_fn = ManagerBasedRLEnv.step_without_reset
     with launch_simulation(env_cfg, args):
         env = ManagerBasedRLEnv(env_cfg)
         capture = NeRDDynamicsRecorder(

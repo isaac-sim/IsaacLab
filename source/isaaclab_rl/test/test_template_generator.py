@@ -214,7 +214,7 @@ def test_generator_registers_single_agent_rl_config_entry_points_for_all_librari
             env_cfg_source = (task_dir / f"{env_cfg_filename}.py").read_text()
             assert "self.amp_observation_space = spaces.Box" in env_source
             assert "def collect_reference_motions(" in env_source
-            assert "compute_final_obs = True" in env_cfg_source
+            assert "compute_final_obs" not in env_cfg_source
 
         _unregister(task_id)
 
@@ -253,6 +253,7 @@ def test_generated_manager_amp_environment_preserves_terminal_observations(tmp_p
     )
     env_class = namespace["TestEnv"]
     env = object.__new__(env_class)
+    env.compute_final_obs = True
     env.cfg = types.SimpleNamespace(num_amp_observations=2)
     env.num_envs = 2
     env.amp_observation_size = 4
@@ -276,6 +277,10 @@ def test_generated_manager_amp_environment_preserves_terminal_observations(tmp_p
         env.amp_observation_buffer,
         torch.tensor([[[100.0, 1000.0], [100.0, 1000.0]], [[4.0, 40.0], [2.0, 20.0]]]),
     )
+    # The same task's PPO entrypoint does not request AMP transition sampling.
+    env.compute_final_obs = False
+    extras.clear()
+    assert env.step(torch.zeros((2, 1)))[-1] == {}
 
 
 @pytest.mark.parametrize("external", [False, True])

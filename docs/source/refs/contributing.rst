@@ -412,13 +412,13 @@ before changing an interface. Apply these rules when adding code or cleaning up 
 * Before removing a sensor data hierarchy, compare the same ownership pattern across sensor families.
   Keep public base classes, backend data classes, and factories available through a deprecation release
   when the broader consolidation is not part of the same change.
-* Keep step ordering explicit in the step function, including the decimation loop, manager
-  computations, resets, command/event updates, and observation computation. Do not hide that
-  sequence behind broad ``simulate``, ``compute_transition``, ``reset_done``, or ``finish_step``
-  phase methods. Concrete custom step functions may place capture calls directly in that sequence.
-  Recording workflows select ``autoreset=False`` and capture around the normal ``env.step`` before
-  exporting and calling ``env.reset``. Do not copy the physics loop just to intercept episode boundaries.
-  Use ``step_fn`` only when a workflow needs different ordering inside a step.
+* Keep manager computations, resets, command/event updates, and observation sampling explicit in
+  each step function. Reuse ``step_physics`` for the concrete action/physics/render/scene operation;
+  do not hide the remaining sequence behind broad ``compute_transition`` or ``finish_step`` phases.
+  Recording workflows select ``step_without_reset`` through ``step_fn``, capture the completed
+  transition, export, and call ``env.reset``. Do not reintroduce an ``autoreset`` environment-config
+  flag or copy the physics loop just to intercept episode boundaries. Entry points request terminal
+  observations through the environment constructor; ``compute_final_obs`` is not task configuration.
   Keep capture capability separate from execution policy: select graph boundaries in the step,
   rather than wrapping manager methods and mutating capability flags to change their scheduling.
 * Keep dataset capture in recording workflows or explicit custom step functions. Standard environments

@@ -337,14 +337,17 @@ def test_success_configuration_enables_terminal_capture(explicit_success, set_co
     worker = ext._create_generic_env_wrapper("test")(
         OmegaConf.create({"isaaclab": options, "init_params": {"num_envs": 3}}), 3, 0, 1, None
     )
-    cfg = types.SimpleNamespace(compute_final_obs=False)
+    cfg = types.SimpleNamespace()
     monkeypatch.setattr(isaaclab_tasks.utils, "parse_env_cfg", lambda *args, **kwargs: cfg)
     monkeypatch.setattr(isaaclab.cli, "load_external_tasks", lambda: None)
     monkeypatch.setattr(isaaclab.app, "launch_simulation", lambda *args, **kwargs: contextlib.nullcontext())
-    monkeypatch.setattr(gym, "make", lambda *args, **kwargs: types.SimpleNamespace(unwrapped=kwargs["cfg"]))
+    monkeypatch.setattr(
+        gym, "make", lambda *args, **kwargs: types.SimpleNamespace(unwrapped=types.SimpleNamespace(**kwargs))
+    )
     env, runtime = worker._make_env_function()()
     try:
         assert env.compute_final_obs is explicit_success
+        assert not hasattr(cfg, "compute_final_obs")
     finally:
         runtime.close()
 

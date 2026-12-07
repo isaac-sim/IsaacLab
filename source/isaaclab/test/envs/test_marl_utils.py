@@ -25,7 +25,8 @@ class _FakeMultiAgentEnv:
 
     def __init__(self, compute_final_obs=False):
         self.unwrapped = self
-        self.cfg = SimpleNamespace(state_space=2, compute_final_obs=compute_final_obs)
+        self.cfg = SimpleNamespace(state_space=2)
+        self.compute_final_obs = compute_final_obs
         self.extras = {agent: {} for agent in self.possible_agents}
         self.state_space = gym.spaces.Box(low=-1.0, high=1.0, shape=(2,))
         self.sim = object()
@@ -42,7 +43,7 @@ class _FakeMultiAgentEnv:
     def step(self, actions):
         # shift the observations so a step is distinguishable from a reset
         self.obs_dict = {agent: obs + 10.0 for agent, obs in self.obs_dict.items()}
-        if self.cfg.compute_final_obs:
+        if self.compute_final_obs:
             # per-agent terminal observations, distinguishable from the returned (post-reset) observations
             for agent, obs in self.obs_dict.items():
                 self.extras[agent]["final_obs"] = obs + 100.0

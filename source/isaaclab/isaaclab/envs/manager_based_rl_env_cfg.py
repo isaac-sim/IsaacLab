@@ -41,16 +41,6 @@ class ManagerBasedRLEnvCfg(ManagerBasedEnvCfg):
     Changing this setting after initialization does not rebind the method.
     """
 
-    autoreset: bool = True
-    """Whether step resets completed episodes, including visualizer reset requests.
-
-    Set False when the caller owns episode boundaries: step returns the completed
-    transition without resetting, so the caller can capture and export it before
-    calling reset. Visualizer reset requests must then be consumed by that caller.
-    ``compute_final_obs`` is unnecessary in this mode because observations already
-    describe the completed transition.
-    """
-
     is_finite_horizon: bool = False
     """Whether the learning task is treated as a finite or infinite horizon problem for the agent.
     Defaults to False, which means the task is treated as an infinite horizon problem.
@@ -71,22 +61,6 @@ class ManagerBasedRLEnvCfg(ManagerBasedEnvCfg):
     Note:
         The base :class:`ManagerBasedRLEnv` class does not use this flag directly. It is used by the environment
         wrappers to determine what type of done signal to send to the corresponding learning agent.
-    """
-
-    compute_final_obs: bool = False
-    """Whether to capture the terminal observation before a Same-Step autoreset and expose it.
-
-    Under Same-Step autoreset (see :attr:`~isaaclab.envs.ManagerBasedRLEnv.metadata`), an environment
-    that terminates is reset within the same :meth:`~isaaclab.envs.ManagerBasedRLEnv.step` call, so the
-    returned observation belongs to the *new* episode. When this flag is True, the observation is
-    computed once more *before* the reset and stored under ``extras["final_obs"]``, so wrappers can
-    report it as the true terminal observation for value bootstrapping.
-
-    Defaults to False, which preserves the previous behavior: no terminal observation is captured,
-    ``extras["final_obs"]`` is not populated, and the extra observation computation is skipped.
-
-    Note:
-        Currently consumed by the :class:`~isaaclab_rl.sb3.Sb3VecEnvWrapper` wrapper.
     """
 
     episode_length_s: float = MISSING

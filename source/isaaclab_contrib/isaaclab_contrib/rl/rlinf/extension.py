@@ -607,13 +607,15 @@ def _create_generic_env_wrapper(task_id: str) -> type:
                     num_envs=self.cfg.init_params.num_envs,
                     overrides=list(self.cfg.init_params.get("env_overrides", None) or ()),
                 )
-                isaac_env_cfg.compute_final_obs = isaac_env_cfg.compute_final_obs or bool(
-                    self._isaaclab_cfg.get("success_observation")
-                )
                 sim_app = contextlib.ExitStack()
                 sim_app.enter_context(isaaclab.app.launch_simulation(isaac_env_cfg))
 
-                env = gym.make(self.isaaclab_env_id, cfg=isaac_env_cfg, render_mode="rgb_array").unwrapped
+                env = gym.make(
+                    self.isaaclab_env_id,
+                    cfg=isaac_env_cfg,
+                    render_mode="rgb_array",
+                    compute_final_obs=bool(self._isaaclab_cfg.get("success_observation")),
+                ).unwrapped
 
                 return env, sim_app
 
