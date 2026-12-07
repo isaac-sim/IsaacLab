@@ -3,6 +3,60 @@ Changelog
 
 .. towncrier release notes start
 
+33.0.1 (2026-12-06)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed FORGE policy linear and angular velocity observations to use consecutive noisy poses
+  without overwriting Factory's true-pose history, and corrected the XYZW
+  quaternion projection to retain yaw motion with unit rotations. Existing policy checkpoints may need retraining
+  because the velocity inputs changed.
+
+
+33.0.0 (2026-12-05)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added tracking cameras to the core tasks: a fixed view of the environment, or a view that follows the robot for
+  locomotion tasks. Record them with ``--video viz:newton_gl:tracking``.
+
+Changed
+^^^^^^^
+
+* Changed the ``rtx`` renderer preset to always select :class:`~isaaclab_ov.renderers.OVRTXRendererCfg`. It
+  selected the Isaac RTX renderer when Kit was running.
+* Changed the G1 locomanipulation XR head panels to stop isolating the camera from SceneUI, since that required the
+  removed Isaac RTX camera renderer.
+
+Removed
+^^^^^^^
+
+* Removed the ``isaacsim_rtx`` renderer preset, its ``isaacsim_rtx_renderer`` alias and
+  ``isaaclab_tasks.utils.presets.set_isaac_rtx_global_settings``.
+
+Fixed
+^^^^^
+
+* Fixed the Asimov ``JointZeroOffsetPositionAction`` to keep its calibration zero offset when the default joint
+  offset reloads on reset.
+
+
+32.0.1 (2026-12-04)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the default reference for ``Isaac-Motion-Tracking-G1`` to ``jump_and_turn`` to match the pretrained
+  example. Set ``env.commands.motion.motion_file`` to ``g1_spinkick.npz`` under the motion asset
+  directory to continue training or playing spin-kick policies.
+* Updated the default motion filename to ``g1_jump_and_turn.npz``.
+
+
 32.0.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~~
 

@@ -50,9 +50,7 @@ gym.register(
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     kwargs={
         "env_cfg_entry_point": f"{__name__}.stack_camera_rl_env_cfg:FrankaCubeStackCameraRLEnvCfg",
-        "rsl_rl_cfg_entry_point": (
-            f"{agents.__name__}.rsl_rl_distillation_cfg:FrankaStackCameraDistillationRunnerCfg"
-        ),
+        "rsl_rl_cfg_entry_point": (f"{agents.__name__}.rsl_rl_distillation_cfg:FrankaStackCameraDistillationRunnerCfg"),
         "default_agent": "rsl_rl",
     },
     disable_env_checker=True,

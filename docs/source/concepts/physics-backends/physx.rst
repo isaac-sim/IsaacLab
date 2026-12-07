@@ -273,11 +273,8 @@ PhysX-specific and shared components
      - :class:`~isaaclab.scene_data.SceneDataProvider`
      - A scene-data backend that reads poses from the tensor view or Fabric
 
-Kit-hosted rendering, such as the
-:class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg` renderer, also ships in
-``isaaclab_isaacsim`` because it requires Kit. Renderer selection is
-configured separately from the physics backend, but the kit-less OVRTX renderer
-cannot share a process with Isaac Sim PhysX. See :ref:`backend-architecture` for the
+Renderer selection is configured separately from the physics backend, but the kit-less OVRTX
+renderer cannot share a process with Isaac Sim PhysX. See :ref:`backend-architecture` for the
 factory and registry design that all backends share.
 
 
