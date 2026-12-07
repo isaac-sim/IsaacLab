@@ -449,9 +449,7 @@ before changing an interface. Apply these rules when adding code or cleaning up 
   filtering pass or cache.
   Keep a single representation of the active selection alongside its available choices. Detach borrowed
   callbacks when their producer closes; Python-owned arrays do not require a separate backend teardown.
-  Launch owns visualizer selection and derives renderer startup requirements from the complete config,
-  including nested sensors and viewer cameras. Do not add a user flag for requirements already expressed
-  by camera outputs, or scan the scene again during clone preparation. Return the final list
+  Launch owns visualizer selection, including producers retained for recording. Return the final list
   from the config scan; do not maintain a second producer list for a later resolution pass. Image
   processing belongs in ``utils.images`` and must not depend on ``envs.utils``. Bind scene references
   in simulation initialization; core simulation must not depend on environment camera adapters.
@@ -689,13 +687,9 @@ Shared sensor capabilities and storage
 
 Shared concepts have one owner, but backend capabilities can differ. Validate requested features
 before allocating resources. Keep optional measurements in coherent groups with explicit absence;
-never substitute zero measurements for unsupported features. Validate camera outputs and processor inputs in
-``CameraCfg.validate_config`` against the renderer configuration's declared capabilities. Reuse the existing
-``validate_config`` protocol instead of adding a second validation hook on another owner. Derive rendering
-modes from the complete launch configuration before native initialization; do not silently change a requested
-rendering mode. A backend may extend a common data container with its own fields and lifecycle. Use the
-existing sensor factory and initialization root, not another capability registry or backend-specific copies
-of shared storage.
+never substitute zero measurements for unsupported features. A backend may extend a common data
+container with its own fields and lifecycle. Use the existing sensor factory and initialization
+root, not another capability registry or backend-specific copies of shared storage.
 
 Fused domain kernels retain gravity bias and lifecycle defaults while calling common equations.
 Name factories ``make_<operation>`` and cache optional PVA updates on demand. Isolate generated

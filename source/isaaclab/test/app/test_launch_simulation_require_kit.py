@@ -23,7 +23,6 @@ import warnings
 
 import isaaclab_isaacsim.app as physx_app
 import pytest
-from isaaclab_ov.renderers.ovrtx_lidar_cfg import OVRTXLidarCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 import isaaclab.app.sim_launcher as sim_launcher
@@ -31,9 +30,7 @@ from isaaclab.app import SimulationLauncher, launch_simulation
 from isaaclab.physics import PhysicsCfg
 from isaaclab.renderers import RendererCfg
 from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationCfg
-from isaaclab.utils.tensor_processors import TensorProcessorCfg
 from isaaclab.visualizers import VisualizerCfg
 
 
@@ -91,20 +88,7 @@ def test_kit_rejects_ovrtx_before_loading_runtime(monkeypatch: pytest.MonkeyPatc
     assert calls == []
 
 
-@pytest.mark.parametrize(
-    "outputs, companion, minimal_only",
-    [
-        (["simple_shading_full_mdl"], None, True),
-        (["rgb"], None, False),
-        (["rgb"], "minimal-setting", True),
-        (["simple_shading_full_mdl"], "viewer", False),
-        (["simple_shading_full_mdl"], "camera", False),
-        (["simple_shading_full_mdl"], "lidar", False),
-        (["simple_shading_full_mdl"], "other-consumer", False),
-        (["edges"], "processor", True),
-    ],
-)
-def test_kitless_ovrtx_registers_before_user_code(monkeypatch, outputs, companion, minimal_only):
+def test_kitless_ovrtx_registers_before_user_code(monkeypatch: pytest.MonkeyPatch):
     calls = []
     monkeypatch.setitem(
         sys.modules, "ovrtx", types.SimpleNamespace(register_schema_paths=lambda: calls.append("register"))
@@ -113,33 +97,11 @@ def test_kitless_ovrtx_registers_before_user_code(monkeypatch, outputs, companio
         sim=SimulationCfg(
             physics=sim_launcher.NewtonCfg(),
             device="cpu",
-            visualizer_cfgs=VisualizerCfg(
-                backend=NewtonGLBackendCfg(initial_renderer="rtx" if companion == "viewer" else "opengl")
-            ),
+            visualizer_cfgs=VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx")),
         ),
         scene=InteractiveSceneCfg(num_envs=2, env_spacing=4.0),
     )
-    camera = CameraCfg(data_types=outputs, renderer_cfg=sim_launcher.OVRTXRendererCfg())
-    # Nested sensor declarations use the same traversal as ordinary scene cameras.
-    cfg.scene.nested = types.SimpleNamespace(cameras=[camera])
-    if companion == "minimal-setting":
-        camera.render_settings = {"omni:rtx:rendermode": ("Token", "Minimal")}
-    elif companion == "camera":
-        cfg.scene.other = CameraCfg(data_types=["rgb"], renderer_cfg=sim_launcher.OVRTXRendererCfg())
-    elif companion == "lidar":
-        camera.renderer_cfg.motion_bvh = "auto"
-        cfg.scene.other = OVRTXLidarCfg(
-            renderer_cfg=camera.renderer_cfg, azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
-        )
-    elif companion == "other-consumer":
-        cfg.other = RendererCfg()
-        cfg.other.launcher_type = sim_launcher.OVRTXRendererCfg.launcher_type
-    elif companion == "processor":
-        camera.tensor_processors = [TensorProcessorCfg(inputs=["simple_shading_full_mdl"], outputs=["edges"])]
-    render_settings = camera.render_settings.copy()
     with launch_simulation(cfg, {"visualizer": ["newton"]}):
-        assert camera.renderer_cfg._minimal_only is minimal_only
-        assert camera.render_settings == render_settings
         calls.append("user")
 
     assert calls == ["register", "user"]

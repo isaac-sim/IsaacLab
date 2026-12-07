@@ -60,7 +60,7 @@ class OVRTXBackendCfg(BackendCfg):
     motion_bvh: Literal["disable", "enable", "auto"] | None = None
     """Motion BVH mode passed to the native engine."""
     _minimal_only: bool = False
-    """Launch-resolved availability: disable PT and RT2 when all declared consumers use Minimal."""
+    """Whether native startup enables only RTX Minimal. Clone preparation derives it from the scene's cameras."""
 
 
 @configclass
@@ -85,9 +85,6 @@ class OVRTXRendererCfg(RendererCfg):
 
     cloning_contexts: tuple[type | str, ...] = ("isaaclab_ov.cloner:OvrtxReplicateContext",)
     """Request native OVRTX copies; clone preparation may select a shared OVStage instead."""
-
-    _minimal_only: bool = False
-    """Derived by launch from the declared consumers; not a user-selected rendering mode."""
 
     async_rendering: bool = False
     """Trade one capture of camera latency for pipelined rendering. Defaults to False (synchronous).

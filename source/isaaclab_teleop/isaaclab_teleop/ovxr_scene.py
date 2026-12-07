@@ -150,10 +150,7 @@ class _OvxrEngine:
             log_file_path=cfg.log_file_path,
             log_level=cfg.log_level,
             read_gpu_transforms=True,
-            keep_system_alive=False,
-            enable_minimal=True,
-            enable_realtimepathtracing=True,
-            enable_pathtracing=True,
+            keep_system_alive=True,
             suppress_deprecation_warnings=True,
             texture_streaming_mode=TextureStreamingMode.SYNCHRONOUS,
         )
@@ -180,7 +177,7 @@ class _OvxrEngine:
                     f" ({visible} visible)."
                 )
             # Cache redirection and failed renderer construction can retain native system state. Reserve
-            # the selection before either call; GPU selection is process-wide.
+            # the selection before either call; keep_system_alive also preserves it after close.
             _initial_gpu_selection = selection
             # Redirection may initialize the native library and must use the same settings.
             redirect_shader_cache(native_cfg)
