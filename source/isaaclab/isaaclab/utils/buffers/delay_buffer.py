@@ -148,24 +148,7 @@ class DelayBuffer:
             batch_ids = slice(None)
 
         # Validate the requested values before changing the live configuration.
-        if isinstance(time_lag, int):
-            min_time_lag = max_time_lag = time_lag
-        elif isinstance(time_lag, torch.Tensor):
-            # check valid dtype for time_lag: must be int or long
-            if time_lag.dtype not in [torch.int, torch.long]:
-                raise TypeError(f"Invalid dtype for time_lag: {time_lag.dtype}. Expected torch.int or torch.long.")
-            expected_shape = self._time_lags[batch_ids].shape
-            if time_lag.shape != expected_shape:
-                raise ValueError(f"Expected time_lag shape {expected_shape}, received {time_lag.shape}.")
-            min_time_lag = int(time_lag.min().item()) if time_lag.numel() else 0
-            max_time_lag = int(time_lag.max().item()) if time_lag.numel() else 0
-        else:
-            raise TypeError(f"Invalid type for time_lag: {type(time_lag)}. Expected int or integer tensor.")
-
-        if min_time_lag < 0:
-            raise ValueError(f"The minimum time lag cannot be negative. Received: {min_time_lag}")
-        if max_time_lag > self._history_length:
-            raise ValueError(f"The maximum time lag cannot be larger than the history length. Received: {max_time_lag}")
+        _check_time_lag(time_lag, self._time_lags[batch_ids].shape, self._history_length)
 
         if isinstance(time_lag, torch.Tensor):
             self._time_lags[batch_ids] = time_lag.to(device=self.device, dtype=self._time_lags.dtype)
@@ -250,3 +233,35 @@ class DelayBuffer:
         self._num_pushes.add_(1)
         self._write_index.add_(1).remainder_(self.history_length + 1)
         return result
+
+
+def _check_time_lag(time_lag: int | torch.Tensor, selected_shape: torch.Size, history_length: int):
+    """Check a time lag that :meth:`DelayBuffer.set_time_lag` sets for the selected batches.
+
+    Args:
+        time_lag: The lag: an integer, or an integer tensor with one lag per selected batch.
+        selected_shape: Shape of the selected batches' lags.
+        history_length: The largest lag allowed.
+
+    Raises:
+        TypeError: If ``time_lag`` is not an integer or an integer tensor.
+        ValueError: If the tensor's shape is not ``selected_shape``, or a lag is negative or larger than
+            ``history_length``.
+    """
+    if isinstance(time_lag, int):
+        min_time_lag = max_time_lag = time_lag
+    elif isinstance(time_lag, torch.Tensor):
+        # check valid dtype for time_lag: must be int or long
+        if time_lag.dtype not in [torch.int, torch.long]:
+            raise TypeError(f"Invalid dtype for time_lag: {time_lag.dtype}. Expected torch.int or torch.long.")
+        if time_lag.shape != selected_shape:
+            raise ValueError(f"Expected time_lag shape {selected_shape}, received {time_lag.shape}.")
+        min_time_lag = int(time_lag.min().item()) if time_lag.numel() else 0
+        max_time_lag = int(time_lag.max().item()) if time_lag.numel() else 0
+    else:
+        raise TypeError(f"Invalid type for time_lag: {type(time_lag)}. Expected int or integer tensor.")
+
+    if min_time_lag < 0:
+        raise ValueError(f"The minimum time lag cannot be negative. Received: {min_time_lag}")
+    if max_time_lag > history_length:
+        raise ValueError(f"The maximum time lag cannot be larger than the history length. Received: {max_time_lag}")

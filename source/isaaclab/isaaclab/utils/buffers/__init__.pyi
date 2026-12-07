@@ -5,11 +5,15 @@
 
 __all__ = [
     "CircularBuffer",
+    "CircularBufferWarp",
     "DelayBuffer",
+    "DelayBufferWarp",
     "TimestampedBuffer",
     "reset_timestamps",
 ]
 
 from .circular_buffer import CircularBuffer
+from .circular_buffer_warp import CircularBufferWarp
 from .delay_buffer import DelayBuffer
+from .delay_buffer_warp import DelayBufferWarp
 from .timestamped_buffer import TimestampedBuffer, reset_timestamps
