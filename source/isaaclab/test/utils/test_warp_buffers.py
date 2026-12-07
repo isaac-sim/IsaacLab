@@ -14,6 +14,7 @@ import warp as wp
 
 from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils.buffers import (
+    CameraCircularBufferWarp,
     CircularBuffer,
     CircularBufferWarp,
     DelayBuffer,
@@ -113,6 +114,32 @@ def test_circular_buffer_matches_torch(device, layout):
             stacked_out = torch.zeros_like(reference.stacked)
             buffer.read_stacked(wp.from_torch(stacked_out))
             torch.testing.assert_close(stacked_out, reference.stacked, msg=message)
+
+
+@pytest.mark.parametrize("device", test_devices())
+def test_camera_buffer_appends_rgb_views_of_rgba_pixels(device):
+    """The RGB view of an RGBA image, channels first, is appended as it is and stacks as CircularBuffer stacks it after
+    each append and reset; the view channels last is not taken, as CircularBufferWarp does not take it."""
+    reference = CircularBuffer(3, BATCH_SIZE, device, stack_dim=1)
+    buffer = CameraCircularBufferWarp(3, BATCH_SIZE, device, stack_dim=1)
+    rgba = _sample(0, device, (4, 5, 4), torch.uint8)
+    view = wp.from_torch(rgba[..., :3].movedim(-1, 1))
+    assert buffer.accepts(view) and buffer.accepts(wp.from_torch(_channels_first(0, device)))
+    assert not buffer.accepts(wp.from_torch(rgba[..., :3]))
+    for step in range(12):
+        rgba.copy_(_sample(step, device, (4, 5, 4), torch.uint8))
+        reference.append(rgba[..., :3].movedim(-1, 1))
+        buffer.append(view)
+        if step in RESETS:
+            selection = RESETS[step](device)
+            reference.reset(_torch_selection(selection, device))
+            buffer.reset(**selection)
+        out = torch.zeros_like(reference.stacked)
+        buffer.read_stacked(wp.from_torch(out))
+        torch.testing.assert_close(out, reference.stacked, msg=f"step {step}")
+    last = CameraCircularBufferWarp(3, BATCH_SIZE, device, stack_dim=-1)
+    with pytest.raises(ValueError, match="contiguous"):
+        last.append(wp.from_torch(rgba[..., :3]))
 
 
 @pytest.mark.parametrize("device", test_devices())

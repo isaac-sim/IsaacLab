@@ -390,9 +390,10 @@ class CameraImageBase(ManagerTermBase):
     """Base for camera image terms: validates the data type and owns the frame stack.
 
     Subclasses read their sensor output and pass it with a normalizer from
-    :mod:`isaaclab.utils.images` to :attr:`_frames`. Each subclass declares a
-    ``data_type`` argument with a default in ``__call__``, which the manager
-    resolves into the term parameters before construction.
+    :mod:`isaaclab.utils.images` to :attr:`_frames`, with the destination that the
+    observation manager supplies. Each subclass declares a ``data_type`` argument with a
+    default in ``__call__``, which the manager resolves into the term parameters before
+    construction.
     """
 
     def __init__(self, cfg: ObservationTermCfg, env: ManagerBasedEnv):
@@ -431,9 +432,9 @@ class image_rgb(CameraImageBase):
         channel_first: Whether to return ``(num_envs, C, H, W)``. Defaults to False.
         frame_stack: Number of recent frames to stack along the channel axis. Defaults to 1.
         out: Optional contiguous destination with the output shape, dtype and device. Defaults to None,
-            which allocates a new result. The observation manager supplies a fresh destination automatically.
-            Normalized uint8 frames, including stacked frames, are written directly; other inputs are copied.
-            Reusing a destination overwrites its previous contents; it must not hold a retained observation.
+            which returns a new tensor. The observation manager supplies a fresh
+            destination automatically. Reusing a destination overwrites its previous contents; it must not hold a
+            retained observation.
 
     Returns:
         The image, or ``out`` when supplied. Shape is ``(num_envs, H, W, 3 * frame_stack)``, or channel-first.
@@ -456,12 +457,7 @@ class image_rgb(CameraImageBase):
         out: torch.Tensor | None = None,
     ) -> torch.Tensor:
         images = _read_camera_output(env, sensor_cfg, data_type)[..., :3]
-        result = self._frames(images, functools.partial(normalize_rgb, mean=mean, out=out) if normalize else None)
-        if out is None:
-            return result
-        if result is not out:
-            out.copy_(result)
-        return out
+        return self._frames(images, functools.partial(normalize_rgb, mean=mean) if normalize else None, out=out)
 
 
 class image_depth(CameraImageBase):
@@ -482,10 +478,12 @@ class image_depth(CameraImageBase):
         tanh_scale: Map depth to ``tanh(depth / tanh_scale) - 0.5`` [m]. Defaults to None.
         channel_first: Whether to return ``(num_envs, C, H, W)``. Defaults to False.
         frame_stack: Number of recent frames to stack along the channel axis. Defaults to 1.
+        out: Optional contiguous destination with the output shape, dtype and device. Defaults to None,
+            which returns a new tensor. The observation manager supplies it.
 
     Returns:
-        The depth image, metric [m] unless rescaled. Shape is ``(num_envs, H, W, frame_stack)``,
-        or channel-first.
+        The depth image, metric [m] unless rescaled, or ``out`` when supplied. Shape is
+        ``(num_envs, H, W, frame_stack)``, or channel-first.
     """
 
     @staticmethod
@@ -504,6 +502,8 @@ class image_depth(CameraImageBase):
         tanh_scale: float | None = None,
         channel_first: bool = False,
         frame_stack: int = 1,
+        *,
+        out: torch.Tensor | None = None,
     ) -> torch.Tensor:
         images = _read_camera_output(env, sensor_cfg, data_type, convert_perspective_to_orthogonal)
         normalizer = None
@@ -511,7 +511,7 @@ class image_depth(CameraImageBase):
             normalizer = functools.partial(
                 normalize_depth, invalid_value=invalid_value, max_depth=max_depth, tanh_scale=tanh_scale
             )
-        return self._frames(images, normalizer)
+        return self._frames(images, normalizer, out=out)
 
 
 class image_normals(CameraImageBase):
@@ -526,6 +526,8 @@ class image_normals(CameraImageBase):
         channel_first: Whether to return ``(num_envs, C, H, W)``. Defaults to False.
         frame_stack: Number of recent frames to stack along the channel axis. Defaults to 1.
         data_type: The surface-normal camera data type. Defaults to "normals".
+        out: Optional contiguous destination with the output shape, dtype and device. Defaults to None,
+            which returns a new tensor. The observation manager supplies it.
 
     Returns:
         The normals image. Shape is ``(num_envs, H, W, 3 * frame_stack)``, or channel-first.
@@ -544,9 +546,10 @@ class image_normals(CameraImageBase):
         frame_stack: int = 1,
         *,
         data_type: str = "normals",
+        out: torch.Tensor | None = None,
     ) -> torch.Tensor:
         images = _read_camera_output(env, sensor_cfg, data_type)
-        return self._frames(images, normalize_normals if normalize else None)
+        return self._frames(images, normalize_normals if normalize else None, out=out)
 
 
 class image_segmentation(CameraImageBase):
@@ -561,6 +564,8 @@ class image_segmentation(CameraImageBase):
         normalize: Whether to normalize the image. Defaults to True.
         channel_first: Whether to return ``(num_envs, C, H, W)``. Defaults to False.
         frame_stack: Number of recent frames to stack along the channel axis. Defaults to 1.
+        out: Optional contiguous destination with the output shape, dtype and device. Defaults to None,
+            which returns a new tensor. The observation manager supplies it.
 
     Returns:
         The segmentation image. Shape is ``(num_envs, H, W, C * frame_stack)``, or channel-first.
@@ -578,9 +583,11 @@ class image_segmentation(CameraImageBase):
         normalize: bool = True,
         channel_first: bool = False,
         frame_stack: int = 1,
+        *,
+        out: torch.Tensor | None = None,
     ) -> torch.Tensor:
         images = _read_camera_output(env, sensor_cfg, data_type)
-        return self._frames(images, normalize_segmentation if normalize else None)
+        return self._frames(images, normalize_segmentation if normalize else None, out=out)
 
 
 class image_features(ManagerTermBase):

@@ -95,6 +95,36 @@ def reset_counts(batch_mask: wp.array(dtype=wp.bool), num_pushes: wp.array(dtype
 
 
 """
+Camera circular buffer kernels.
+"""
+
+
+@wp.kernel(enable_backward=False)
+def write_history_planes(
+    pixels: wp.array(dtype=wp.uint32, ndim=2),
+    head: wp.array(dtype=wp.int32),
+    num_pushes: wp.array(dtype=wp.int32),
+    storage: wp.array(dtype=wp.uint32, ndim=3),
+    channels: wp.int32,
+):
+    """Write a one-byte sample whose channels interleave in 4-byte pixels (batch, pixel), as a camera's RGBA buffer
+    holds them, as one plane per channel: each thread reads four pixels and writes their bytes of each channel as one
+    word."""
+    batch_id, q = wp.tid()
+    p0 = pixels[batch_id, 4 * q]
+    p1 = pixels[batch_id, 4 * q + 1]
+    p2 = pixels[batch_id, 4 * q + 2]
+    p3 = pixels[batch_id, 4 * q + 3]
+    plane = pixels.shape[1] / 4
+    byte = wp.uint32(255)
+    for c in range(channels):
+        shift = wp.uint32(8 * c)
+        word = ((p0 >> shift) & byte) | (((p1 >> shift) & byte) << wp.uint32(8))
+        word = word | (((p2 >> shift) & byte) << wp.uint32(16)) | (((p3 >> shift) & byte) << wp.uint32(24))
+        _write(storage, head, num_pushes, batch_id, c * plane + q, word)
+
+
+"""
 Delay buffer kernels.
 """
 

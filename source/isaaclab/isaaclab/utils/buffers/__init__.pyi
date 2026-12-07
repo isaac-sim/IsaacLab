@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 __all__ = [
+    "CameraCircularBufferWarp",
     "CircularBuffer",
     "CircularBufferWarp",
     "DelayBuffer",
@@ -12,6 +13,7 @@ __all__ = [
     "reset_timestamps",
 ]
 
+from .camera_circular_buffer_warp import CameraCircularBufferWarp
 from .circular_buffer import CircularBuffer
 from .circular_buffer_warp import CircularBufferWarp
 from .delay_buffer import DelayBuffer

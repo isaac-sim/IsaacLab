@@ -26,7 +26,8 @@ from typing import Any
 import torch
 import warp as wp
 
-from .buffers import CircularBuffer
+from .buffers import CameraCircularBufferWarp
+from .warp.graph_cache import WarpGraphCache
 
 _RGB_LIKE_PREFIXES: tuple[str, ...] = ("rgb", "albedo", "simple_shading")
 _DEPTH_LIKE_PATTERNS: tuple[str, ...] = ("depth", "distance_to")
@@ -313,7 +314,12 @@ class CameraFrameStack:
     times smaller than float32 and is exact because each frame occupies its own channel slice; it
     requires the normalizer to treat channels independently, as :func:`normalize_rgb` does.
 
-    The returned tensor never aliases the camera or ring buffer, so it outlives the next step.
+    The frames are kept in a :class:`~isaaclab.utils.buffers.CameraCircularBufferWarp`, which appends a camera's RGB
+    view of its RGBA buffer laid out channels first as it is. Each call appends the frame and reads the stack into a
+    tensor that the frame stack owns, as one stage of a :class:`~isaaclab.utils.warp.WarpGraphCache`, which replays it
+    as a CUDA graph while its arrays stay in place. A frame that is not contiguous, as that view laid out channels
+    last, or that moves between calls, as a new tensor does, is first copied into a tensor that the frame stack owns.
+    The returned tensor never aliases the camera or the frame stack's tensors, so it outlives the next step.
     """
 
     def __init__(self, num_envs: int, device: str, frame_stack: int = 1, channel_first: bool = False):
@@ -332,11 +338,17 @@ class CameraFrameStack:
         if frame_stack < 1:
             raise ValueError(f"frame_stack must be >= 1, got {frame_stack}.")
         self._channel_dim = 1 if channel_first else -1
-        self._buffer: CircularBuffer | None = None
+        self._buffer: CameraCircularBufferWarp | None = None
         if frame_stack > 1:
-            self._buffer = CircularBuffer(
-                max_len=frame_stack, batch_size=num_envs, device=device, stack_dim=self._channel_dim
-            )
+            self._buffer = CameraCircularBufferWarp(frame_stack, num_envs, device, stack_dim=self._channel_dim)
+        # the latest frame, when the buffer does not take it as it is or it moves, copied into a tensor that the frame
+        # stack owns, with its Warp array; and the address of the frame appended as it is
+        self._frame: tuple[torch.Tensor, wp.array] | None = None
+        self._frame_ptr: int | None = None
+        # the stacked frames, in a tensor that the frame stack owns, with its Warp array
+        self._stacked: tuple[torch.Tensor, wp.array] | None = None
+        # appends and reads as one CUDA graph while the frame and the stack stay in place
+        self._graphs = WarpGraphCache(device)
 
     def reset(self, env_ids: Sequence[int] | torch.Tensor | None = None):
         """Clear the frame history of the given environments.
@@ -345,36 +357,88 @@ class CameraFrameStack:
             env_ids: Environments to reset. Defaults to None, which resets all environments.
         """
         if self._buffer is not None:
-            self._buffer.reset(env_ids)
+            self._buffer.reset(batch_ids=env_ids)
 
-    def __call__(self, images: torch.Tensor, normalize: Callable[..., torch.Tensor] | None = None) -> torch.Tensor:
+    def __call__(
+        self,
+        images: torch.Tensor,
+        normalize: Callable[..., torch.Tensor] | None = None,
+        *,
+        out: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """Process the latest camera frame.
 
         Args:
             images: Raw camera frame. Shape is ``(B, H, W, C)``; may be a view of the camera buffer.
             normalize: Normalizer called as ``normalize(images, channel_dim=..., output_channel_dim=...)``
                 that returns a new tensor, e.g. :func:`normalize_rgb` or a :func:`functools.partial`
-                of it. Defaults to None, which keeps the raw values.
+                of it. For ``uint8`` frames it is also given ``out`` when ``out`` is set, and must return it.
+                Defaults to None, which keeps the raw values.
+            out: Optional destination of the observation, with its shape, dtype and device. Defaults to None, which
+                returns a new tensor.
 
         Returns:
-            The observation. Shape is ``(B, H, W, K * C)`` or ``(B, K * C, H, W)`` for ``K`` stacked frames.
+            The observation, ``out`` when given. Shape is ``(B, H, W, K * C)`` or ``(B, K * C, H, W)`` for ``K``
+            stacked frames.
         """
+        normalize_out = {} if out is None else {"out": out}
         if self._buffer is None:
             if normalize is None:
-                return images.movedim(-1, self._channel_dim).clone(memory_format=torch.contiguous_format)
-            return normalize(images, channel_dim=-1, output_channel_dim=self._channel_dim)
+                frame = images.movedim(-1, self._channel_dim)
+                return frame.clone(memory_format=torch.contiguous_format) if out is None else out.copy_(frame)
+            if images.dtype != torch.uint8:
+                normalize_out = {}
+            result = normalize(images, channel_dim=-1, output_channel_dim=self._channel_dim, **normalize_out)
+            return _into(result, out)
 
-        defer_normalize = normalize is not None and images.dtype == torch.uint8
-        if normalize is None or defer_normalize:
-            frame = images.movedim(-1, self._channel_dim)
-        else:
+        if normalize is not None and images.dtype != torch.uint8:
             frame = normalize(images, channel_dim=-1, output_channel_dim=self._channel_dim)
-        self._buffer.append(frame)
-        stacked = self._buffer.stacked
-        if defer_normalize:
-            return normalize(stacked, channel_dim=self._channel_dim, output_channel_dim=None)
-        # ``stacked`` views the ring buffer, which the next step overwrites
-        return stacked.clone()
+        else:
+            frame = images.movedim(-1, self._channel_dim)
+        stacked = self._stack(frame)
+        if normalize is None or images.dtype != torch.uint8:
+            return stacked.clone() if out is None else out.copy_(stacked)
+        result = normalize(stacked, channel_dim=self._channel_dim, output_channel_dim=None, **normalize_out)
+        return _into(result, out)
+
+    def _stack(self, frame: torch.Tensor) -> torch.Tensor:
+        """Append a frame and read the kept frames merged along the channel axis, oldest first.
+
+        Args:
+            frame: The frame, channel axis in place. Shape is ``(B, H, W, C)`` or ``(B, C, H, W)``; may be strided.
+
+        Returns:
+            The stacked frames, in the tensor that the frame stack owns. Shape is the frame's with ``K * C`` channels.
+        """
+        latest = wp.from_torch(frame)
+        if self._frame is None and self._buffer.accepts(latest) and self._frame_ptr in (None, latest.ptr):
+            self._frame_ptr = latest.ptr
+        else:
+            # from now on each frame is copied into the frame stack's own tensor, which stays in place
+            if self._frame is None:
+                self._frame = self._owned(frame.shape, frame.dtype)
+            latest_torch, latest = self._frame
+            latest_torch.copy_(frame)
+        if self._stacked is None:
+            self._stacked = self._owned(self._stacked_shape(frame), frame.dtype)
+        self._graphs.capture_or_replay("stack", self._append_and_read, args=(latest, self._stacked[1]))
+        return self._stacked[0]
+
+    def _append_and_read(self, latest: wp.array, stacked: wp.array):
+        """Append ``latest`` and read the kept frames into ``stacked``."""
+        self._buffer.append(latest)
+        self._buffer.read_stacked(stacked)
+
+    def _stacked_shape(self, frame: torch.Tensor) -> list[int]:
+        """Shape of the stacked frames of ``frame``."""
+        shape = list(frame.shape)
+        shape[self._channel_dim] *= self._buffer.max_length
+        return shape
+
+    def _owned(self, shape: Sequence[int], dtype: torch.dtype) -> tuple[torch.Tensor, wp.array]:
+        """A tensor that the frame stack owns, with its Warp array."""
+        array = wp.empty(tuple(shape), dtype=wp.dtype_from_torch(dtype), device=self._buffer.device)
+        return wp.to_torch(array), array
 
 
 """

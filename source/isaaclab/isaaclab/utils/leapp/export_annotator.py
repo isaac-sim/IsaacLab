@@ -50,6 +50,7 @@ from ...managers import ManagerTermBase
 from .. import images as image_utils
 from .. import math as math_utils
 from ..array import convert_to_torch
+from ..buffers import CircularBuffer
 from ..images import CameraFrameStack
 from .leapp_semantics import LeappTensorSemantics, resolve_semantics_axes, select_element_names
 from .proxy import _ArticulationWriteProxy, _DataProxy, _EnvProxy, _ManagerTermProxy
@@ -393,7 +394,31 @@ class ExportPatcher:
 
                 frames = getattr(term_cfg.func, "_frames", None)
                 if isinstance(frames, CameraFrameStack) and frames._buffer is not None:
-                    self._patch_history_buffer_append(frames._buffer, f"frames_{group_name}_{term_name}")
+                    self._patch_frame_stack(frames, f"frames_{group_name}_{term_name}")
+
+    def _patch_frame_stack(self, frames: CameraFrameStack, state_name: str):
+        """Stack a camera term's frames in a Torch circular buffer exported as LEAPP state.
+
+        The frame stack keeps its frames in a Warp buffer, which LEAPP cannot trace; the Torch buffer
+        replaces it from now on, its history starting empty.
+
+        Args:
+            frames: Frame stack of a camera observation term.
+            state_name: LEAPP state tensor name for the stacked frames.
+        """
+        if hasattr(frames, "_leapp_buffer"):
+            return
+        ring = frames._buffer
+        buffer = CircularBuffer(ring.max_length, ring.batch_size, ring.device, stack_dim=frames._channel_dim)
+        self._patch_history_buffer_append(buffer, state_name)
+        frames._leapp_buffer = buffer
+
+        def stack(frame: torch.Tensor) -> torch.Tensor:
+            buffer.append(frame)
+            # a view of the buffer's storage, which the frame stack copies into its output
+            return buffer.stacked
+
+        frames._stack = stack
 
     def _patch_history_buffer_append(self, circular_buffer, state_name: str):
         """Install the LEAPP state decorator once on a buffer's append method.
