@@ -1,4 +1,2 @@
-* Fixed Population-Based Training checkpoints storing a tensor objective that
-  :func:`~isaaclab_rl.rl_games.pbt.pbt_utils.load_pbt_ckpts` could not read back, which left every policy
-  uninitialized so PBT never ranked, replaced or mutated policies. Checkpoint reads are now retried from the start
-  of the file.
+* Fixed PBT checkpoint exchange by storing tensor and NumPy scalar objectives as Python numbers and retrying
+  complete metadata reads through the shared YAML I/O. Existing Python integer scores retain their exact values.

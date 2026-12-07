@@ -12,9 +12,12 @@ import socket
 from collections import OrderedDict
 from pathlib import Path
 
-import yaml
+import numpy as np
+import torch
 from prettytable import PrettyTable
 from rl_games.algos_torch.torch_ext import safe_filesystem_op, safe_save
+
+from isaaclab.utils.io import dump_yaml, load_yaml
 
 
 class DistributedArgs:
@@ -151,11 +154,11 @@ def save_pbt_checkpoint(workspace_dir, curr_policy_score, curr_iter, algo, param
         safe_save(algo.get_full_state_weights(), checkpoint_file)
         pbt_checkpoint_file = os.path.join(workspace_dir, f"{curr_iter:06d}.yaml")
 
+        if isinstance(curr_policy_score, (torch.Tensor, np.generic)):
+            curr_policy_score = curr_policy_score.item()
         pbt_checkpoint = {
             "iteration": curr_iter,
-            # environments log the objective as a tensor, which yaml.FullLoader cannot read back;
-            # .item() keeps int and float scores exactly as they were
-            "true_objective": curr_policy_score.item() if hasattr(curr_policy_score, "item") else curr_policy_score,
+            "true_objective": curr_policy_score,
             "frame": algo.frame,
             "params": params,
             "checkpoint": os.path.abspath(checkpoint_file),
@@ -163,8 +166,7 @@ def save_pbt_checkpoint(workspace_dir, curr_policy_score, curr_iter, algo, param
             "experiment_name": algo.experiment_name,
         }
 
-        with open(pbt_checkpoint_file, "w") as fobj:
-            yaml.dump(pbt_checkpoint, fobj)
+        dump_yaml(pbt_checkpoint_file, pbt_checkpoint)
 
 
 def load_pbt_ckpts(workspace_dir, cur_policy_id, num_policies, pbt_iteration) -> dict | None:
@@ -193,8 +195,7 @@ def load_pbt_ckpts(workspace_dir, cur_policy_id, num_policies, pbt_iteration) ->
                     f"Policy {cur_policy_id} [{now_str}]: Loading"
                     f" policy-{policy_idx} {pbt_checkpoint_file} (created at {created_str})"
                 )
-                # reopen the file on every attempt; a retry on a consumed handle would read an empty document
-                checkpoints[policy_idx] = safe_filesystem_op(_load_yaml, os.path.join(policy_dir, pbt_checkpoint_file))
+                checkpoints[policy_idx] = safe_filesystem_op(load_yaml, os.path.join(policy_dir, pbt_checkpoint_file))
                 break
 
     return checkpoints
@@ -293,8 +294,3 @@ class PbtTablePrinter:
                 t.add_row([k, self.fmt(before[k]), self.fmt(after[k])])
         print(header + ":")
         print(t if t._rows else "(no changes)")
-
-
-def _load_yaml(path: str):
-    with open(path) as fobj:
-        return yaml.load(fobj, Loader=yaml.FullLoader)
