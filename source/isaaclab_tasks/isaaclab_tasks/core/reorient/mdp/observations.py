@@ -16,8 +16,6 @@ import isaaclab.utils.math as math_utils
 from isaaclab.managers import ManagerTermBase, ObservationTermCfg, SceneEntityCfg
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from isaaclab.assets import Articulation, RigidObject
     from isaaclab.envs import ManagerBasedRLEnv
     from isaaclab.sensors import Camera
@@ -144,10 +142,7 @@ def shadow_hand_camera_cached_features(env: ManagerBasedRLEnv) -> torch.Tensor:
     Returns:
         Detached camera embeddings, shape ``(num_envs, 27)``.
     """
-    embeddings = getattr(env, "_shadow_hand_camera_embeddings", None)
-    if embeddings is None:
-        raise RuntimeError("Shadow Hand camera policy features must be computed before critic observations.")
-    return embeddings
+    return env._shadow_hand_camera_embeddings.detach()
 
 
 class ShadowHandCameraFeatures(ManagerTermBase):
@@ -161,7 +156,7 @@ class ShadowHandCameraFeatures(ManagerTermBase):
         from ..config.shadow_hand.feature_extractor import FeatureExtractor
 
         feature_extractor_cfg: FeatureExtractorCfg = cfg.params["feature_extractor_cfg"]
-        self._feature_extractor = FeatureExtractor(
+        self.feature_extractor = FeatureExtractor(
             feature_extractor_cfg,
             env.device,
             camera.cfg.data_types,
@@ -169,63 +164,29 @@ class ShadowHandCameraFeatures(ManagerTermBase):
             height=camera.cfg.height,
             width=camera.cfg.width,
         )
-        # ObservationManager calls terms once to infer their shape. Do not train
-        # or save a CNN checkpoint during that initialization probe.
-        self._shape_probe_pending = True
-        self._keypoints_buf = torch.empty(env.num_envs, 8, 3, dtype=torch.float32, device=env.device)
-
-    def reset(self, env_ids: Sequence[int] | None = None) -> None:
-        """Finish the shape-probe phase on the first Manager reset.
-
-        Args:
-            env_ids: Environment indices being reset. The feature extractor
-                has no per-environment state, so the indices are unused.
-        """
-        del env_ids
-        if self._shape_probe_pending:
-            self._shape_probe_pending = False
 
     def __call__(
         self,
         env: ManagerBasedRLEnv,
         feature_extractor_cfg: FeatureExtractorCfg,
         sensor_cfg: SceneEntityCfg,
-        object_cfg: SceneEntityCfg,
     ) -> torch.Tensor:
-        """Return the detached 27-dimensional cube-pose embedding.
+        """Return the 27-dimensional cube-pose prediction without training the CNN.
 
         Args:
             env: Environment containing the object and tiled camera.
             feature_extractor_cfg: Feature-extractor configuration.
             sensor_cfg: Tiled-camera scene entity.
-            object_cfg: Reoriented-object scene entity.
 
         Returns:
             Predicted object position and cube keypoints [m], shape
             ``(num_envs, 27)``.
         """
         del feature_extractor_cfg  # consumed in __init__
-        if self._shape_probe_pending:
-            embeddings = torch.zeros(env.num_envs, 27, dtype=torch.float32, device=env.device)
-            env._shadow_hand_camera_embeddings = embeddings
-            return embeddings
-
         camera: Camera = env.scene.sensors[sensor_cfg.name]
-        object_asset: RigidObject = env.scene[object_cfg.name]
-        object_pos = object_asset.data.root_pos_w.torch - env.scene.env_origins
-        object_pose = torch.cat((object_pos, object_asset.data.root_quat_w.torch), dim=-1)
-        keypoints = compute_cube_keypoints(object_pose, out=self._keypoints_buf)
-        target = torch.cat((object_pos, keypoints.flatten(start_dim=1)), dim=-1)
-        camera_output = {
-            data_type: value if isinstance(value, torch.Tensor) else value.torch
-            for data_type, value in camera.data.output.items()
-        }
-        pose_loss, embeddings = self._feature_extractor.step(camera_output, target)
-        embeddings = embeddings.clone().detach()
+        embeddings = self.feature_extractor(camera.data.output)
         env._shadow_hand_camera_embeddings = embeddings
-        if pose_loss is not None:
-            env.extras.setdefault("log", {})["pose_loss"] = pose_loss
-        return embeddings
+        return embeddings.detach()
 
 
 @functools.cache
