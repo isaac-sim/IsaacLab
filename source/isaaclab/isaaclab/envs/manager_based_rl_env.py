@@ -181,7 +181,8 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         Requests join task terminations in the normal reset and recorder lifecycle.
         Physics and rewards still advance for every environment. Requested rows
         that did not otherwise finish are marked terminated, matching viewer resets;
-        individual task termination terms are unchanged. Repeated requests coalesce.
+        ``reset_buf`` and individual task termination terms are unchanged. Repeated
+        requests coalesce.
         An explicit reset also consumes requests for the rows it resets.
 
         Args:
@@ -261,17 +262,18 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
 
         self.recorder_manager.record_post_step()
 
-        # Merge operator requests with task terminations before the shared reset
-        # boundary. Preserve task timeout/success signals for rows already done.
+        # Operator requests share the task reset boundary. reset_buf keeps reporting task
+        # outcomes only, so reset events can tell a finished episode from a requested one.
         if self.sim.consume_reset_request():
             self.request_reset()
+        reset_mask = self.reset_buf
         if self._requested_reset_buf is not None:
             self.reset_terminated |= self._requested_reset_buf & ~self.reset_buf
-            self.reset_buf |= self._requested_reset_buf
+            reset_mask = self.reset_buf | self._requested_reset_buf
             self._requested_reset_buf = None
 
-        # -- reset envs that terminated/timed-out and log the episode information
-        reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
+        # -- reset envs that terminated/timed-out or were requested, and log the episode information
+        reset_env_ids = reset_mask.nonzero(as_tuple=False).squeeze(-1).int()
         if len(reset_env_ids) > 0:
             # capture the terminal observation before reset and expose it for Same-Step autoreset.
             if self.cfg.compute_final_obs:

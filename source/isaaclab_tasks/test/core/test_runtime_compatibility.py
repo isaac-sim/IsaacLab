@@ -21,7 +21,6 @@ from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
 
 from isaaclab.app import validate_launch
-from isaaclab.physics import PhysxAutoCfg
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import resolve_task_config
@@ -35,8 +34,9 @@ _CAMERA_PRESETS_TASK = "Isaac-Cartpole-Camera-Direct"
 
 
 def test_isaacsim_physx_plus_ovrtx_raises():
-    """Concrete Isaac Sim PhysX plus OVRTX is the canonical invalid combination."""
-    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=isaacsim_physx,ovrtx"])
+    """Isaac Sim PhysX plus OVRTX is the canonical invalid combination."""
+    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=ovrtx"])
+    env_cfg.sim.physics = PhysxCfg()
     with pytest.raises(ValueError) as excinfo:
         validate_launch(env_cfg)
     msg = str(excinfo.value)
@@ -90,6 +90,16 @@ def test_default_kit_runtime_plus_ovrtx_raises(monkeypatch: pytest.MonkeyPatch):
 # ---------------------------------------------------------------------------
 
 
+def test_ovphysx_plus_kit_visualizer_raises():
+    """OvPhysX cannot share a process with the Kit visualizer."""
+    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["physics=ovphysx", "visualizer=kit"])
+    with pytest.raises(ValueError) as excinfo:
+        validate_launch(env_cfg)
+    msg = str(excinfo.value)
+    assert "OvPhysX" in msg
+    assert "Kit visualizer" in msg
+
+
 def test_ovphysx_plus_kit_physics_raises():
     """Two physics configs cannot pull OvPhysX and Kit into the same process."""
     mixed_cfg = argparse.Namespace(
@@ -125,12 +135,9 @@ def test_default_newton_plus_ovrtx_is_valid():
     assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, OVRTXRendererCfg)
 
 
-def test_explicit_auto_physx_plus_ovrtx_resolves_to_ovphysx():
-    """The ``physx`` preset remains automatic when paired with OVRTX."""
+def test_explicit_physx_plus_ovrtx_resolves_to_ovphysx():
+    """The ``physx`` preset selects OvPhysX when paired with OVRTX."""
     env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=physx,ovrtx"])
-
-    assert isinstance(env_cfg.sim.physics, PhysxAutoCfg)
-
     validate_launch(env_cfg)
 
     assert isinstance(env_cfg.sim.physics, OvPhysxCfg)
@@ -153,11 +160,8 @@ def test_rtx_with_default_newton_is_valid_and_resolves_to_ovrtx():
 
 
 def test_renderer_selector_physx_rtx_is_valid_and_resolves_to_ovphysx_and_ovrtx():
-    """The automatic PhysX and RTX selectors choose kitless backends without Kit signals."""
+    """The PhysX and RTX selectors choose OvPhysX and OVRTX."""
     env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["physics=physx", "renderer=rtx"])
-
-    assert isinstance(env_cfg.sim.physics, PhysxAutoCfg)
-
     validate_launch(env_cfg)
 
     assert isinstance(env_cfg.sim.physics, OvPhysxCfg)

@@ -10,7 +10,6 @@ The policy is blind: the height scanner and the terrain curriculum of the shared
 
 import math
 
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
@@ -22,7 +21,6 @@ from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.sensors import ContactSensorCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.terrains import TerrainImporterCfg
@@ -147,14 +145,13 @@ def _feet_sensor_cfg() -> SceneEntityCfg:
 class Asimov1PhysicsCfg(PresetCfg):
     """Physics configuration for the Asimov-1 velocity environment."""
 
-    isaacsim_physx = PhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
     ovphysx = OvPhysxCfg(
         bounce_threshold_velocity=0.5,
         friction_correlation_distance=0.025,
         friction_offset_threshold=0.04,
         gpu_max_rigid_patch_count=10 * 2**15,
     )
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+    physx = ovphysx
     default = ovphysx
 
 

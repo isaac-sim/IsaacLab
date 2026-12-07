@@ -20,7 +20,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import torch
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
@@ -31,13 +30,12 @@ from isaaclab_visualizers.viser import ViserBackendCfg
 
 from ..envs.utils.video_recorder_cfg import CAPTURE_VISUALIZER_TYPES, VideoRecorderCfg, parse_video_source
 from ..managers.manager_term_cfg import ObservationPresentationCfg
-from ..physics.physics_manager_cfg import PhysicsCfg, PhysxAutoCfg, _resolve_physx_auto_cfg
+from ..physics.physics_manager_cfg import PhysicsCfg
 from ..renderers.renderer_cfg import RendererCfg
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
 from ..sensors.camera.camera_cfg import CameraCfg
 from ..sim.simulation_cfg import SimulationCfg
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
-from ..utils.backend_utils import warn_kit_selector
 from ..utils.device import set_cuda_device
 from ..utils.math import create_rotation_matrix_from_view, quat_from_matrix
 from ..utils.string import string_to_callable
@@ -119,7 +117,7 @@ def fuse_kit_args(argv: list[str]) -> list[str]:
 
 
 def _walk_runtime_configs(cfg: Any, replacements: dict[int, Any] | None = None) -> tuple[Any, ...]:
-    """Collect runtime configs once per object, preserving aliases when replacing automatic backends."""
+    """Collect runtime configs once per object, preserving aliases when applying launcher selections."""
     replacements = {} if replacements is None else replacements
     visited = {}
     configs = []
@@ -214,7 +212,7 @@ def validate_launch(  # noqa: C901
 ) -> tuple[tuple[Any, ...], tuple[str, ...]]:
     """Prepare configured consumers and reject incompatible runtimes without starting them.
 
-    Applies launcher selections and resolves automatic physics/renderer configurations in place.
+    Applies launcher selections to the configurations in place.
     Task-run enumeration and :func:`launch_simulation` use this same preparation step.
 
     Args:
@@ -240,13 +238,11 @@ def validate_launch(  # noqa: C901
     physics = None
     if launcher_args.get("physics"):
         physics_options = {
-            "physx": lambda: PhysxAutoCfg(isaacsim_physx=PhysxCfg(), ovphysx=OvPhysxCfg()),
-            "isaacsim_physx": PhysxCfg,
+            "physx": OvPhysxCfg,
             "ovphysx": OvPhysxCfg,
             "newton_mjwarp": NewtonCfg,
             "newton_vbd": lambda: NewtonCfg(solver_cfg=VBDSolverCfg()),
         }
-        warn_kit_selector(launcher_args["physics"], stacklevel=3)
         physics = physics_options[launcher_args["physics"]]()
     visualizer_types = {
         "kit": KitBackendCfg,
@@ -370,16 +366,14 @@ def validate_launch(  # noqa: C901
     configs = _walk_runtime_configs(cfg)
     replacements = {id(node): physics for node in configs if isinstance(node, PhysicsCfg) and physics is not None}
     configs = tuple(replacements.get(id(node), node) for node in configs)
-    # Decide the process runtime before resolving automatic physics and renderer backends.
+    # Decide whether the process needs Isaac Sim / Kit.
     kit_sources = []
     launcher_args["kit_visualizer"] = False
     launcher_args.setdefault("enable_cameras", False)
     if not any(isinstance(node, PhysicsCfg) for node in configs):
         kit_sources.append("the default Isaac Sim / Kit runtime")
     for node in configs:
-        if isinstance(node, PhysxAutoCfg) and node.ovphysx is None:
-            kit_sources.append("Isaac Sim PhysX physics (PhysxCfg)")
-        elif isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)) and node.launcher_type == _KIT_LAUNCHER:
+        if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)) and node.launcher_type == _KIT_LAUNCHER:
             kit_sources.append("the Kit visualizer" if isinstance(node, VisualizerBackendCfg) else type(node).__name__)
         elif isinstance(node, VisualizerCfg) and isinstance(node.backend, KitBackendCfg):
             launcher_args["kit_visualizer"] |= not node.headless
@@ -393,9 +387,7 @@ def validate_launch(  # noqa: C901
             kit_sources.append(source)
     kit_sources = tuple(dict.fromkeys(kit_sources))
     for node in configs:
-        if isinstance(node, PhysxAutoCfg):
-            replacements[id(node)] = _resolve_physx_auto_cfg(node, bool(kit_sources))
-        elif isinstance(node, VisualizerCfg) and max_visible is not None:
+        if isinstance(node, VisualizerCfg) and max_visible is not None:
             node.max_visible_envs = max_visible
 
     configs = _walk_runtime_configs(cfg, replacements)

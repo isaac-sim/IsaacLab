@@ -25,7 +25,6 @@ from ..app.settings_manager import get_settings_manager
 from ..cloner.cloner_cfg import DEFAULT_ENV_TEMPLATE, expand_env_regex_ns
 from ..markers.vis_marker_registry import VisMarkerRegistry
 from ..physics import PhysicsCfg, PhysicsEvent, PhysicsManager
-from ..physics.physics_manager_cfg import _resolve_physx_auto_cfg
 from ..renderers.render_context import RenderContext
 from ..renderers.renderer_cfg import RendererCfg
 from ..scene_data import REQUIRES_STAGE_AND_MODEL, SceneDataProvider
@@ -153,8 +152,7 @@ class SimulationContext:
             raise TypeError(
                 f"SimulationCfg.physics must be a concrete PhysicsCfg, got {type(self.cfg.physics).__name__}."
             )
-        self._physics = _resolve_physx_auto_cfg(self.cfg.physics, use_isaac_sim=use_isaac_sim)
-        self.cfg.physics = self._physics
+        self._physics = self.cfg.physics
         self._physics.class_type._prepare_stage_creation()
 
         # Get or create stage based on config
