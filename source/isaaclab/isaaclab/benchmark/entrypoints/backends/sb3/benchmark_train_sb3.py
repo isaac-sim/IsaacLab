@@ -289,7 +289,9 @@ def run(argv: list[str]) -> BenchmarkResult:
             n_timesteps = agent_cfg.pop("n_timesteps")
 
             env_t0 = time.perf_counter_ns()
-            env = common.create_isaaclab_env(args_cli.task, env_cfg, args_cli, convert_marl_to_single_agent=True)
+            env = common.create_isaaclab_env(
+                args_cli.task, env_cfg, args_cli, convert_marl_to_single_agent=True, compute_final_obs=True
+            )
             cleanup.callback(lambda: env.close())
             env_t1 = time.perf_counter_ns()
             success_kwargs = build_success_kwargs(args_cli)

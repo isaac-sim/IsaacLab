@@ -18,6 +18,9 @@ import torchvision
 from isaaclab.sensors import save_images_to_file
 from isaaclab.utils import configclass
 from isaaclab.utils.assets import retrieve_file_path
+from isaaclab.utils.warp import ProxyArray
+
+from ...mdp.observations import compute_cube_keypoints
 
 logger = logging.getLogger(__name__)
 
@@ -222,7 +225,7 @@ class FeatureExtractor:
         else:
             self.feature_extractor.eval()
 
-    def _preprocess_images(self, camera_output: dict[str, torch.Tensor]) -> torch.Tensor:
+    def _preprocess_images(self, camera_output: dict[str, ProxyArray]) -> torch.Tensor:
         """Preprocesses and concatenates camera images into a single tensor.
 
         Each data type in :attr:`data_types` is extracted from ``camera_output``, normalized, and
@@ -236,10 +239,11 @@ class FeatureExtractor:
         """
         tensors = []
         for dt in self.data_types:
-            img = camera_output[dt].float()
+            img = camera_output[dt].torch.float()
             if dt == "rgb":
                 img = img / 255.0
             elif dt == "depth":
+                img = img.clone()
                 img[img == float("inf")] = 0
                 img /= 5.0
                 max_val = img.max()
@@ -255,7 +259,7 @@ class FeatureExtractor:
             tensors.append(img)
         return torch.cat(tensors, dim=-1)
 
-    def _save_images(self, camera_output: dict[str, torch.Tensor]):
+    def _save_images(self, camera_output: dict[str, ProxyArray]):
         """Writes configured camera data buffers to file as normalized float images.
 
         Raw camera tensors are converted to float ``[0, 1]`` before saving so that
@@ -266,9 +270,7 @@ class FeatureExtractor:
             camera_output: Dictionary mapping data type names to image tensors.
         """
         for dt in self.data_types:
-            if dt not in camera_output:
-                continue
-            img = camera_output[dt].float()
+            img = camera_output[dt].torch.float()
             if dt == "depth":
                 img = img.clone()
                 img[img == float("inf")] = 0
@@ -280,58 +282,45 @@ class FeatureExtractor:
                 img = img[..., :3] / 255.0
             save_images_to_file(img, f"shadow_hand_{dt}.png")
 
-    def step(
-        self, camera_output: dict[str, torch.Tensor], gt_pose: torch.Tensor
-    ) -> tuple[torch.Tensor | None, torch.Tensor]:
-        """Extracts features and optionally trains the CNN.
+    def __call__(self, camera_output: dict[str, ProxyArray]) -> torch.Tensor:
+        """Predict cube position and keypoints without learning or writing files.
 
-        Image saving (when :attr:`FeatureExtractorCfg.write_image_to_file` is ``True``) always
-        runs first, regardless of whether the network is enabled.  When
-        :attr:`FeatureExtractorCfg.enabled` is ``False``, the network is then bypassed and
-        zero embeddings are returned without any further image preprocessing.
-
-        Args:
-            camera_output: Dictionary mapping data type names to image tensors from the
-                tiled camera sensor.
-            gt_pose: Ground truth pose tensor (position and keypoint corners). Shape: (N, 27).
-
-        Returns:
-            tuple[torch.Tensor | None, torch.Tensor]: Pose loss (``None`` when not training
-                or when the network is disabled) and the predicted pose embedding of shape
-                (N, 27).
+        Keep the training graph for the task's explicit update, even when the RL
+        runner uses inference mode. Observation terms expose detached predictions.
         """
-        if self.cfg.write_image_to_file:
-            self._save_images(camera_output)
-
         if not self.cfg.enabled:
             batch_size = next(iter(camera_output.values())).shape[0]
-            return None, torch.zeros(batch_size, 27, dtype=torch.float32, device=self.device)
+            return torch.zeros(batch_size, 27, dtype=torch.float32, device=self.device)
+        with torch.inference_mode(False), torch.set_grad_enabled(self.cfg.train):
+            return self.feature_extractor(self._preprocess_images(camera_output))
 
-        img_input = self._preprocess_images(camera_output)
+    def update(
+        self, predicted_pose: torch.Tensor, object_pose: torch.Tensor, camera_output: dict[str, ProxyArray]
+    ) -> dict[str, torch.Tensor]:
+        """Learn and export once per task step, reusing the sampled prediction.
 
-        if self.cfg.train:
-            with torch.enable_grad():
-                with torch.inference_mode(False):
-                    self.optimizer.zero_grad()
-
-                    predicted_pose = self.feature_extractor(img_input)
-                    pose_loss = self.l2_loss(predicted_pose, gt_pose.clone()) * 100
-
-                    pose_loss.backward()
-                    self.optimizer.step()
-
-                    if self.step_count % 50000 == 0:
-                        torch.save(
-                            self.feature_extractor.state_dict(),
-                            os.path.join(self.log_dir, f"cnn_{self.step_count}_{pose_loss.detach().cpu().numpy()}.pth"),
-                        )
-
-                    self.step_count += 1
-
-                    return pose_loss, predicted_pose
-        else:
-            predicted_pose = self.feature_extractor(img_input)
-            return None, predicted_pose
+        ``object_pose`` is the environment-relative cube pose, shaped (N, 7).
+        Returns training metrics for the task log.
+        """
+        metrics = {}
+        if self.cfg.train and self.cfg.enabled:
+            with torch.inference_mode(False), torch.enable_grad():
+                keypoints = compute_cube_keypoints(object_pose).flatten(start_dim=1)
+                target = torch.cat((object_pose[:, :3], keypoints), dim=-1)
+                pose_loss = self.l2_loss(predicted_pose, target) * 100
+                self.optimizer.zero_grad()
+                pose_loss.backward()
+                self.optimizer.step()
+                if self.step_count % 50000 == 0:
+                    torch.save(
+                        self.feature_extractor.state_dict(),
+                        os.path.join(self.log_dir, f"cnn_{self.step_count}_{pose_loss.detach().cpu().numpy()}.pth"),
+                    )
+                self.step_count += 1
+                metrics["pose_loss"] = pose_loss.detach()
+        if self.cfg.write_image_to_file:
+            self._save_images(camera_output)
+        return metrics
 
     def _resolve_checkpoint_path(self) -> str:
         """Resolve the local feature-extractor checkpoint to load."""

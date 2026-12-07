@@ -142,9 +142,20 @@ import numpy as np
 import torch
 import warp as wp
 
-from isaaclab.managers import DatasetExportMode
+from isaaclab.envs.mdp.recorders import (
+    get_episode_metadata,
+    record_initial_state,
+    record_post_step,
+    record_pre_step,
+)
 from isaaclab.utils import configclass
-from isaaclab.utils.datasets import EpisodeData, HDF5DatasetFileHandler
+from isaaclab.utils.datasets import (
+    DatasetExportMode,
+    EpisodeData,
+    EpisodeRecorder,
+    EpisodeRecorderCfg,
+    HDF5DatasetFileHandler,
+)
 from isaaclab.utils.math import convert_quat
 from isaaclab.utils.seed import configure_seed
 
@@ -166,6 +177,24 @@ if TYPE_CHECKING:
     from isaaclab_mimic.locomanipulation_sdg.occupancy_map_utils import OccupancyMap
     from isaaclab_mimic.locomanipulation_sdg.path_utils import ParameterizedPath
     from isaaclab_mimic.locomanipulation_sdg.scene_utils import RelativePose
+
+
+def generation_step(env: LocomanipulationSDGEnv, action: torch.Tensor) -> tuple:
+    """Advance generated motion; the generation loop classifies and exports the episode."""
+    env.step_physics(action)
+    env.episode_length_buf += 1
+    env.common_step_counter += 1
+    env.reset_buf = env.termination_manager.compute()
+    env.reset_terminated = env.termination_manager.terminated
+    env.reset_time_outs = env.termination_manager.time_outs
+    env.reward_buf = env.reward_manager.compute(dt=env.step_dt)
+    env.command_manager.compute(dt=env.step_dt)
+    if "interval" in env.event_manager.active_terms:
+        env.event_manager.apply(mode="interval", dt=env.step_dt)
+    for recorder in env.video_recorders:
+        recorder.step()
+    env.obs_buf = env.observation_manager.compute(update_history=True)
+    return env.obs_buf, env.reward_buf, env.reset_terminated, env.reset_time_outs, env.extras
 
 
 class LocomanipulationSDGDataGenerationState(enum.IntEnum):
@@ -832,6 +861,7 @@ def populate_output_data(
 
 def replay(
     env: LocomanipulationSDGEnv,
+    recorder: EpisodeRecorder,
     input_episode_data: EpisodeData,
     lift_step: int,
     navigate_step: int,
@@ -856,6 +886,7 @@ def replay(
     5. Places the object at the end position
 
     Args:
+        recorder: Episode storage owned by the calling workflow.
         env: The locomanipulation SDG environment
         input_episode_data: Static manipulation episode data to replay
         lift_step: Recording step where lifting phase begins
@@ -875,9 +906,8 @@ def replay(
         True if the episode ended with success termination, False otherwise.
     """
 
-    # Reset recorder manager to clear any leftover episode data from previous runs
-    # This prevents duplicate exports when reset_to calls record_pre_reset
-    env.recorder_manager.reset(env_ids=[0])
+    # Discard an abandoned attempt before starting a new episode.
+    recorder.reset(env_ids=[0])
 
     # Initialize environment to starting state
     env.reset_to(
@@ -903,9 +933,9 @@ def replay(
         return False
 
     # Background placement can move fixtures and re-project robot/object root poses
-    # after reset_to records initial_state. Re-record from the projected scene.
-    env.recorder_manager.reset(env_ids=[0])
-    env.recorder_manager.record_post_reset(env_ids=[0])
+    # after reset_to. Capture the initial state from the projected scene.
+    recorder.reset(env_ids=[0])
+    record_initial_state(recorder, env, [0])
 
     if sensor_camera_view:
         import omni.kit.viewport.utility
@@ -966,8 +996,26 @@ def replay(
             env, output_data, nav_scene.base_goal, nav_scene.base_goal_approach, nav_scene.base_path_helper.points
         )
 
-        # Attach output data to environment for recording
-        env._locomanipulation_sdg_output_data = output_data
+        recorder.add_to_episodes(
+            "locomanipulation_sdg_output_data",
+            {
+                "left_hand_pose_target": output_data.left_hand_pose_target[None, :],
+                "right_hand_pose_target": output_data.right_hand_pose_target[None, :],
+                "left_hand_joint_positions_target": output_data.left_hand_joint_positions_target[None, :],
+                "right_hand_joint_positions_target": output_data.right_hand_joint_positions_target[None, :],
+                "base_velocity_target": output_data.base_velocity_target[None, :],
+                "start_fixture_pose": output_data.start_fixture_pose,
+                "end_fixture_pose": output_data.end_fixture_pose,
+                "object_pose": output_data.object_pose,
+                "base_pose": output_data.base_pose,
+                "task": torch.tensor([[output_data.data_generation_state]]),
+                "base_goal_pose": output_data.base_goal_pose,
+                "base_goal_approach_pose": output_data.base_goal_approach_pose,
+                "base_path": output_data.base_path[None, :],
+                "recording_step": torch.tensor([[output_data.recording_step]]),
+                "obstacle_fixture_poses": output_data.obstacle_fixture_poses,
+            },
+        )
 
         # Build and execute action
         action = env.build_action_vector(
@@ -977,15 +1025,19 @@ def replay(
             left_hand_pose_target=output_data.left_hand_pose_target,
             right_hand_pose_target=output_data.right_hand_pose_target,
         )
+        record_pre_step(recorder, env, action)
         _, _, reset_terminated, reset_time_outs, _ = env.step(action)
+        record_post_step(recorder, env)
+        success_terminated = "success" in env.termination_manager.active_terms and bool(
+            env.termination_manager.get_term("success")[0].item()
+        )
 
+        if env.sim.consume_reset_request():
+            break
         if reset_terminated[0] or reset_time_outs[0]:
+            recorder.set_success_to_episodes([0], torch.tensor([success_terminated], device=env.device))
+            recorder.export_episodes()
             print(f"Environment terminated at state {current_state.name}, step {recording_step}", flush=True)
-            success_terminated = False
-
-            # Check if termination was due to success
-            if hasattr(env, "termination_manager") and "success" in env.termination_manager.active_terms:
-                success_terminated = bool(env.termination_manager.get_term("success")[0].item())
 
             if success_terminated:
                 print(f"Success termination at state {current_state.name}, step {recording_step}", flush=True)
@@ -994,6 +1046,7 @@ def replay(
 
             return success_terminated
 
+    recorder.export_episodes()
     print("Replay completed!", flush=True)
     return False
 
@@ -1004,12 +1057,14 @@ if __name__ == "__main__":
     if env_name is None:
         raise ValueError("Task/env name was not specified nor found in the dataset.")
     env_cfg = parse_env_cfg(env_name, device=args_cli.device, num_envs=1, overrides=hydra_overrides)
+    env_cfg.step_fn = generation_step
     with torch.no_grad(), launch_simulation(env_cfg, args_cli):
         env_cfg.sim.device = "cpu"
-        env_cfg.recorders.dataset_export_dir_path = os.path.dirname(args_cli.output_file)
-        env_cfg.recorders.dataset_filename = os.path.basename(args_cli.output_file)
-        env_cfg.recorders.dataset_export_mode = DatasetExportMode.EXPORT_SUCCEEDED_ONLY
-        env_cfg.recorders.export_in_record_pre_reset = True
+        recorder_cfg = EpisodeRecorderCfg(
+            dataset_export_dir_path=os.path.dirname(args_cli.output_file),
+            dataset_filename=os.path.basename(args_cli.output_file),
+            dataset_export_mode=DatasetExportMode.EXPORT_SUCCEEDED_ONLY,
+        )
 
         nurec_scene_used = (
             args_cli.background_usd_path is not None or args_cli.background_occupancy_yaml_file is not None
@@ -1028,6 +1083,9 @@ if __name__ == "__main__":
         env_cfg.high_res_video = args_cli.high_res_video
 
         env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
+        recorder = EpisodeRecorder(
+            recorder_cfg, env.num_envs, env.device, env_name=env_name, env_metadata=get_episode_metadata(env)
+        )
 
         # Load input data
         input_dataset_file_handler = HDF5DatasetFileHandler()
@@ -1057,6 +1115,7 @@ if __name__ == "__main__":
 
             success = replay(
                 env=env,
+                recorder=recorder,
                 input_episode_data=input_episode_data,
                 lift_step=args_cli.lift_step,
                 navigate_step=args_cli.navigate_step,
@@ -1076,11 +1135,11 @@ if __name__ == "__main__":
 
             if success:
                 success_runs += 1
-                print("successful episodes count", env.recorder_manager.exported_successful_episode_count, flush=True)
+                print("successful episodes count", recorder.exported_successful_episode_count, flush=True)
             else:
                 print(f"Run {run_id} failed (demo={demo}), retrying...", flush=True)
 
-        env.recorder_manager.close()
+        recorder.close()
         if getattr(env, "viewport_camera_controller", None) is not None:
             env.viewport_camera_controller.update_view_to_world()
         env.close()

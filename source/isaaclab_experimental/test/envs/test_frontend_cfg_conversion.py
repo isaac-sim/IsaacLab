@@ -28,7 +28,7 @@ import importlib
 import gymnasium as gym
 import isaaclab_tasks_experimental  # noqa: F401
 import pytest
-from isaaclab_experimental.deprecated.envs.frontend import WarpFrontend
+from isaaclab_experimental.deprecated.envs.frontend import FrontendIncompatibleError, WarpFrontend
 from isaaclab_newton.physics import NewtonCfg
 
 # Registering the task packages is the whole point — import for side effects.
@@ -277,7 +277,12 @@ def test_noise_cfg_without_warp_twin_is_a_hard_error():
         WarpFrontend.adapt_cfg(cfg)
 
 
-def test_mdp2_tasks_do_not_adapt_for_warp():
+def test_incompatible_step_contracts_do_not_adapt_for_warp():
     """MDP2 tasks run on MDP2Env: the warp frontend refuses them instead of building warp managers from them."""
     cfg, _ = resolve_task_config("Isaac-Cartpole-MDP2", "", overrides=("physics=newton_mjwarp",))
     assert "MDP2" in WarpFrontend.check_compatibility(cfg)
+    cfg, _ = resolve_task_config("Isaac-Cartpole", "", overrides=("physics=newton_mjwarp",))
+    cfg.step_fn = "isaaclab.envs.manager_based_rl_env:ManagerBasedRLEnv.step"
+    assert "custom steps" in WarpFrontend.check_compatibility(cfg)
+    with pytest.raises(FrontendIncompatibleError, match="Terminal observations"):
+        WarpFrontend.build_env(cfg, "Isaac-Cartpole", compute_final_obs=True)

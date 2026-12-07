@@ -42,6 +42,65 @@ Manager Based Environment
 Manager Based RL Environment
 ----------------------------
 
+Custom step functions
+~~~~~~~~~~~~~~~~~~~~~
+
+Set :attr:`ManagerBasedRLEnvCfg.step_fn` before constructing the environment to replace
+its complete step implementation with a function. The function receives the environment
+as its first argument and the action batch as its second argument. It is bound once
+during initialization, so callers continue to use ``env.step(action)``.
+
+For example, this function delegates to the standard implementation and scales its rewards:
+
+.. code-block:: python
+
+    from isaaclab.envs import ManagerBasedRLEnv
+
+    def custom_step(env, action):
+        observations, rewards, terminated, truncated, extras = ManagerBasedRLEnv.step(env, action)
+        return observations, 2.0 * rewards, terminated, truncated, extras
+
+    env_cfg.step_fn = custom_step
+    env = ManagerBasedRLEnv(cfg=env_cfg)
+
+Use a module-level function or its ``module:qualname`` string reference. Closures and partial functions
+cannot be reconstructed from configuration dumps; keep runtime dependencies in the workflow. The deprecated
+Warp frontend rejects custom step functions and caller-owned resets.
+
+The default ``step`` uses ``step_physics`` for action processing, backend batching, rendering, and scene
+updates. Each workflow defines its own manager computations, observation sampling, and reset sequence.
+Its step can reuse ``step_physics`` or write a physics loop when it needs work between substeps.
+
+Custom steps start with single-substep physics calls and own their decimation loop. Calling
+``step_physics`` explicitly delegates actions and decimation to the backend when compatible.
+
+LEAPP export selects an explicit step before construction: annotation runs on the first action
+application, while subsequent physics substeps read fresh state. Training-only terms are omitted
+in configuration. It does not wrap action-manager methods or change their capture capability.
+Capability describes whether an operation supports graph capture; the step owns where it executes.
+The :ref:`recorder-capture` example shows the usual control-step capture sequence with explicit
+export and reset.
+
+For recording at control-step boundaries, define a step in the recording workflow and assign it to
+``env_cfg.step_fn`` before construction. The workflow controls both task and visualizer-requested resets.
+A step that samples observations before reset returns the completed transition directly.
+
+Terminal-observation capture is a rollout requirement, not a task setting. Entry points request it
+with ``gym.make(task, cfg=env_cfg, compute_final_obs=True)`` when the learner needs pre-reset observations
+in ``extras["final_obs"]``. RSL-RL takes the choice from its runner configuration; TorchRL and SB3 training
+request it for timeout bootstrapping. Recording steps already return the completed transition.
+Custom steps own their reset semantics, so the environment does not advertise the default step's
+``autoreset_mode`` metadata when ``step_fn`` is set.
+
+Dataset recording is explicit. Environments do not construct a recorder manager or dispatch
+capture callbacks during step, reset, reset_to, or close. Recording workflows own their episode
+storage, initial-state capture after reset, success classification, export, and file closure.
+See :ref:`recorder-capture` for the dataset API and migration.
+
+Calling ``env.step(action)`` inside the custom function recurses; use the explicit class
+method call shown above when delegating to the standard implementation. Leaving
+``step_fn=None`` uses the environment class's step method, including subclass overrides.
+
 .. autoclass:: ManagerBasedRLEnv
     :members:
     :inherited-members:

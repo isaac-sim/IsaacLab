@@ -5,6 +5,10 @@
 
 """Manager-based counterpart of the Shadow Hand camera reorientation task."""
 
+import torch
+
+from isaaclab.envs import ManagerBasedRLEnv
+from isaaclab.envs.common import VecEnvStepReturn
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.sensors import JointWrenchSensorCfg
@@ -35,6 +39,18 @@ _MANAGER_NEWTON_FEATURE_EXTRACTOR_CHECKPOINT = (
 _MANAGER_PHYSX_FEATURE_EXTRACTOR_CHECKPOINT = (
     f"{_PRETRAINED_CHECKPOINT_DIR}/Isaac-Reorient-Cube-Shadow-Camera_physx_rtx_rsl_rl_feature_extractor.pth"
 )
+
+
+def step_camera(env: ManagerBasedRLEnv, action: torch.Tensor) -> VecEnvStepReturn:
+    """Advance the task, then learn once from the prediction returned to the policy."""
+    result = ManagerBasedRLEnv.step(env, action)
+    extractor = env.observation_manager.cfg.policy.camera_features.func.feature_extractor
+    body = env.scene["object"].data
+    pose = torch.cat((body.root_pos_w.torch - env.scene.env_origins, body.root_quat_w.torch), dim=-1)
+    env.extras.setdefault("log", {}).update(
+        extractor.update(env._shadow_hand_camera_embeddings, pose, env.scene["tiled_camera"].data.output)
+    )
+    return result
 
 
 @configclass
@@ -72,7 +88,6 @@ class ShadowHandCameraObservationsCfg:
             params={
                 "feature_extractor_cfg": FeatureExtractorCfg(),
                 "sensor_cfg": SceneEntityCfg("tiled_camera"),
-                "object_cfg": SceneEntityCfg("object"),
             },
         )
         goal_keypoints = ObsTerm(func=mdp.shadow_hand_goal_keypoints, params={"command_name": "object_pose"})
@@ -102,6 +117,7 @@ class ShadowHandCameraManagerEnvCfg(ShadowHandManagerEnvCfg):
     """Manager-based camera task with exact Direct dynamics and observations."""
 
     # only the fields that differ from ShadowHandManagerEnvCfg are overridden
+    step_fn = step_camera
     scene: ShadowHandCameraManagerSceneCfg = ShadowHandCameraManagerSceneCfg()
     observations: ShadowHandCameraObservationsCfg = ShadowHandCameraObservationsCfg()
     feature_extractor: FeatureExtractorCfg = FeatureExtractorCfg(

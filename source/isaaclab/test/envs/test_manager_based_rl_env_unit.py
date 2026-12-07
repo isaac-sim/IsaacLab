@@ -14,10 +14,63 @@ import numpy as np
 import pytest
 import torch
 
-from isaaclab.envs import DirectMARLEnv, DirectRLEnv, ManagerBasedRLEnv
+from isaaclab.envs import DirectMARLEnv, DirectRLEnv, ManagerBasedEnv, ManagerBasedRLEnv, ManagerBasedRLEnvCfg
 from isaaclab.managers import ObservationGroupCfg, ObservationManager, ObservationTermCfg
+from isaaclab.scene import InteractiveSceneCfg
+from isaaclab.utils import configclass, replace, to_dict, update_from_dict
 
 pytestmark = pytest.mark.unit
+
+
+def configured_step(self, action):
+    self.common_step_counter += 1
+    return {"policy": action}, action.sum(dim=-1), self.reset_buf, self.reset_buf, {}
+
+
+@configclass
+class ConfiguredStepCfg(ManagerBasedRLEnvCfg):
+    step_fn = configured_step
+
+
+@pytest.mark.kitless
+def test_configured_step_owns_execution_per_environment(monkeypatch):
+    """A configured step receives its environment and bypasses the default stepping pipeline."""
+
+    def initialize_base(env, cfg):
+        env.cfg = cfg
+        env._is_closed = True
+        env.sim = SimpleNamespace(get_setting=lambda path: False)
+
+    monkeypatch.setattr(ManagerBasedEnv, "__init__", initialize_base)
+
+    cfg = ConfiguredStepCfg(decimation=2, scene=InteractiveSceneCfg(num_envs=2, env_spacing=1.0))
+    reference = to_dict(cfg)["step_fn"]
+    cfg = replace(cfg, step_fn=None)
+    update_from_dict(cfg, {"step_fn": reference})
+    cfg.sim.device = "cpu"
+    env = ManagerBasedRLEnv(cfg)
+    default_cfg = replace(cfg, step_fn=None)
+    default_env = ManagerBasedRLEnv(default_cfg)
+
+    action = torch.tensor([[1.0, 2.0], [3.0, 4.0]])
+    observations, rewards, terminated, truncated, extras = env.step(action)
+
+    assert observations["policy"] is action
+    torch.testing.assert_close(rewards, torch.tensor([3.0, 7.0]))
+    assert not terminated.any() and not truncated.any()
+    assert extras == {}
+    assert env.common_step_counter == 1
+    assert default_env.common_step_counter == 0
+    assert default_env.step.__func__ is ManagerBasedRLEnv.step
+    assert "autoreset_mode" not in env.metadata
+    assert default_env.metadata["autoreset_mode"] == gym.vector.AutoresetMode.SAME_STEP
+    assert not hasattr(ManagerBasedRLEnv, "step_without_reset")
+    assert "autoreset" not in to_dict(cfg)
+    assert "compute_final_obs" not in to_dict(cfg)
+    from functools import partial
+
+    with pytest.raises(ValueError, match="module-level"):
+        replace(cfg, step_fn=partial(configured_step)).validate_config()
 
 
 def _make_env_with_policy_obs_terms(
@@ -113,10 +166,10 @@ def test_final_observations_are_owned_and_cleared_each_step_and_reset(env_kind: 
     cls = {"manager": ManagerBasedRLEnv, "direct": DirectRLEnv, "marl": DirectMARLEnv}[env_kind]
     env = object.__new__(cls)
     env._is_closed = True
+    env.compute_final_obs = True
     env.cfg = SimpleNamespace(
         decimation=1,
         sim=SimpleNamespace(render_interval=1, dt=0.01),
-        compute_final_obs=True,
         action_noise_model=None,
         observation_noise_model=None,
         num_rerenders_on_reset=0,
@@ -173,13 +226,6 @@ def test_final_observations_are_owned_and_cleared_each_step_and_reset(env_kind: 
         group = ObservationGroupCfg()
         group.value = ObservationTermCfg(func=lambda env: state)
         env.observation_manager = ObservationManager({"policy": group}, env)
-        env.recorder_manager = SimpleNamespace(
-            record_pre_step=lambda: None,
-            record_post_step=lambda: None,
-            record_post_physics_decimation_step=lambda: None,
-            record_pre_reset=lambda ids: None,
-            record_post_reset=lambda ids: None,
-        )
         env.action_manager = SimpleNamespace(process_action=lambda action: None, apply_action=lambda: None)
         env.termination_manager = SimpleNamespace(compute=lambda: done.clone(), terminated=done, time_outs=timeout)
         env.reward_manager = SimpleNamespace(compute=lambda **kwargs: reward)
@@ -245,7 +291,8 @@ def test_step_forwards_reset_state_before_observations(automatic: bool, manual: 
     calls = []
     env = object.__new__(ManagerBasedRLEnv)
     env._is_closed = True
-    env.cfg = SimpleNamespace(decimation=1, sim=SimpleNamespace(dt=0.01, render_interval=1), compute_final_obs=False)
+    env.compute_final_obs = False
+    env.cfg = SimpleNamespace(decimation=1, sim=SimpleNamespace(dt=0.01, render_interval=1))
     env.scene = SimpleNamespace(num_envs=2, write_data_to_sim=lambda: None, update=lambda dt: None)
     env.sim = SimpleNamespace(
         device="cpu",
@@ -263,16 +310,6 @@ def test_step_forwards_reset_state_before_observations(automatic: bool, manual: 
     env.extras = {}
     env.action_manager = SimpleNamespace(process_action=lambda action: None, apply_action=lambda: None)
 
-    def recorder(*args):
-        return None
-
-    env.recorder_manager = SimpleNamespace(
-        record_pre_step=recorder,
-        record_post_physics_decimation_step=recorder,
-        record_post_step=recorder,
-        record_pre_reset=recorder,
-        record_post_reset=recorder,
-    )
     env.termination_manager = SimpleNamespace(
         compute=lambda: torch.tensor([automatic, False]),
         terminated=torch.tensor([automatic, False]),

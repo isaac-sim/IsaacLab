@@ -58,8 +58,19 @@ from typing import TYPE_CHECKING
 import gymnasium as gym
 import torch
 
-from isaaclab.envs.mdp.recorders.recorders_cfg import ActionStateRecorderManagerCfg
-from isaaclab.utils.datasets import EpisodeData, HDF5DatasetFileHandler
+from isaaclab.envs.mdp.recorders import (
+    get_episode_metadata,
+    record_initial_state,
+    record_post_step,
+    record_pre_step,
+)
+from isaaclab.utils.datasets import (
+    DatasetExportMode,
+    EpisodeData,
+    EpisodeRecorder,
+    EpisodeRecorderCfg,
+    HDF5DatasetFileHandler,
+)
 from isaaclab.utils.math import convert_quat
 
 import isaaclab_mimic.locomanipulation_sdg.envs  # noqa: F401
@@ -78,6 +89,24 @@ if TYPE_CHECKING:
     from isaaclab_mimic.locomanipulation_sdg.envs.locomanipulation_sdg_env import LocomanipulationSDGEnv
     from isaaclab_mimic.locomanipulation_sdg.occupancy_map_utils import OccupancyMap
     from isaaclab_mimic.locomanipulation_sdg.scene_utils import RelativePose
+
+
+def rollout_step(env: LocomanipulationSDGEnv, action: torch.Tensor) -> tuple:
+    """Advance the policy; the rollout loop exports completed episodes before resetting."""
+    env.step_physics(action)
+    env.episode_length_buf += 1
+    env.common_step_counter += 1
+    env.reset_buf = env.termination_manager.compute()
+    env.reset_terminated = env.termination_manager.terminated
+    env.reset_time_outs = env.termination_manager.time_outs
+    env.reward_buf = env.reward_manager.compute(dt=env.step_dt)
+    env.command_manager.compute(dt=env.step_dt)
+    if "interval" in env.event_manager.active_terms:
+        env.event_manager.apply(mode="interval", dt=env.step_dt)
+    for recorder in env.video_recorders:
+        recorder.step()
+    env.obs_buf = env.observation_manager.compute(update_history=True)
+    return env.obs_buf, env.reward_buf, env.reset_terminated, env.reset_time_outs, env.extras
 
 
 def _clone_state(state: dict) -> dict:
@@ -325,6 +354,7 @@ def build_model_input(env: LocomanipulationSDGEnv, base_goal: RelativePose, poli
 
 def eval_policy(
     env: LocomanipulationSDGEnv,
+    recorder: EpisodeRecorder,
     policy: Policy | PolicyClient,
     input_episode_data: EpisodeData,
     randomize_placement: bool = True,
@@ -338,6 +368,7 @@ def eval_policy(
     quaternion format conversion between env (xyzw) and policy (xyzw or wxyz).
 
     Args:
+        recorder: Episode storage owned by the calling workflow.
         env: The locomanipulation SDG environment.
         policy: Local GR00T policy or remote client exposing get_action().
         input_episode_data: Episode data for initial state and goal.
@@ -355,6 +386,7 @@ def eval_policy(
         env, input_episode_data, approach_distance=0.5, randomize_placement=randomize_placement
     )
 
+    record_initial_state(recorder, env)
     step = 0
 
     action_idx = 0
@@ -363,36 +395,40 @@ def eval_policy(
 
     while env.sim.is_running() and (max_steps is None or total_steps < max_steps):
         if step % inference_interval == 0:
-            model_input, dummy_action = build_model_input(env, base_goal, policy_quat_format)
+            model_input, _ = build_model_input(env, base_goal, policy_quat_format)
             model_input = {key: value.detach().cpu().numpy() for key, value in model_input.items()}
             action_dict = policy.get_action(model_input)
             action_buffer = torch.cat([torch.from_numpy(v) for v in action_dict.values()], dim=-1)
             action_idx = 0
 
-        if step < 0:
-            env.step(dummy_action)
-        else:
-            base_pose = env.get_base().get_pose()
-            action = action_buffer.clone()
-            _convert_action_pose_quats_to_env(action, policy_quat_format)
-
-            action[:, 0:7] = transform_mul(base_pose, action[:, 0:7])
-            action[:, 7:14] = transform_mul(base_pose, action[:, 7:14])
-
-            action[:, 28:31] = action[:, 28:31] * 1.0
-            _, _, reset_terminated, reset_time_outs, _ = env.step(
-                action[action_idx : action_idx + 1].mean(dim=0, keepdim=True)
-            )
-            if reset_terminated.any():
-                print("Reset terminated")
-                step = 0
-                action_idx = 0
-            if reset_time_outs.any():
-                print("Reset timeouts")
+        base_pose = env.get_base().get_pose()
+        action = action_buffer.clone()
+        _convert_action_pose_quats_to_env(action, policy_quat_format)
+        action[:, 0:7] = transform_mul(base_pose, action[:, 0:7])
+        action[:, 7:14] = transform_mul(base_pose, action[:, 7:14])
+        step_action = action[action_idx : action_idx + 1].mean(dim=0, keepdim=True)
+        record_pre_step(recorder, env, step_action)
+        _, _, terminated, truncated, _ = env.step(step_action)
+        record_post_step(recorder, env)
+        reset = terminated | truncated
+        if env.sim.consume_reset_request():
+            reset.fill_(True)
+        env_ids = reset.nonzero(as_tuple=False).squeeze(-1)
+        if len(env_ids):
+            if "success" in env.termination_manager.active_terms:
+                recorder.set_success_to_episodes(env_ids, env.termination_manager.get_term("success")[env_ids])
+            recorder.export_episodes(env_ids)
+            env.reset(env_ids=env_ids)
+            record_initial_state(recorder, env, env_ids)
+            step = -1
+            action_idx = -1
 
         step += 1
         total_steps += 1
         action_idx += 1
+
+    # A bounded rollout can end before any task termination. Store its final segment too.
+    recorder.export_episodes()
 
 
 if __name__ == "__main__":
@@ -400,6 +436,7 @@ if __name__ == "__main__":
     if env_name is None:
         raise ValueError("Task/env name was not specified nor found in the dataset.")
     env_cfg = parse_env_cfg(env_name, device=args_cli.device, num_envs=1, overrides=hydra_overrides)
+    env_cfg.step_fn = rollout_step
     with ExitStack() as stack, torch.no_grad(), launch_simulation(env_cfg, args_cli):
         if args_cli.policy_host is not None:
             from policy_client import PolicyClient
@@ -414,26 +451,30 @@ if __name__ == "__main__":
 
             policy = Policy(model_path=args_cli.model_path, embodiment_tag=args_cli.embodiment_tag)
         env_cfg.sim.device = args_cli.device
-        # Drop the SDG output-data recorder term: it pulls env._locomanipulation_sdg_output_data,
-        # which is only populated by the data-generation state machine, not during policy rollout.
-        env_cfg.recorders = ActionStateRecorderManagerCfg()
-        env_cfg.recorders.dataset_export_dir_path = os.path.dirname(args_cli.output_file)
-        env_cfg.recorders.dataset_filename = os.path.basename(args_cli.output_file)
+        recorder_cfg = EpisodeRecorderCfg(
+            dataset_export_dir_path=os.path.dirname(args_cli.output_file),
+            dataset_filename=os.path.basename(args_cli.output_file),
+            dataset_export_mode=DatasetExportMode.EXPORT_ALL,
+        )
 
         env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
+        stack.callback(env.close)
+        recorder = EpisodeRecorder(
+            recorder_cfg, env.num_envs, env.device, env_name=env_name, env_metadata=get_episode_metadata(env)
+        )
+        stack.callback(recorder.close)
 
         input_dataset_file_handler = HDF5DatasetFileHandler()
+        stack.callback(input_dataset_file_handler.close)
         input_dataset_file_handler.open(args_cli.dataset)
         input_episode_data = input_dataset_file_handler.load_episode(args_cli.demo, args_cli.device)
 
         eval_policy(
             env=env,
+            recorder=recorder,
             policy=policy,
             input_episode_data=input_episode_data,
             randomize_placement=args_cli.randomize_placement,
             policy_quat_format=args_cli.policy_quat_format,
             max_steps=args_cli.max_steps,
         )
-
-        env.reset()
-        env.close()

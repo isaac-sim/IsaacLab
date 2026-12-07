@@ -438,7 +438,6 @@ class {{ task.classname }}EnvCfg(ManagerBasedRLEnvCfg):
 {% if task.amp_selected %}
 
     # AMP settings
-    compute_final_obs = True
     num_amp_observations = 2
 {% endif %}
 
@@ -854,6 +853,8 @@ class {{ task.classname }}Env(ManagerBasedRLEnv):
 
     def step(self, action: torch.Tensor):
         observations, rewards, terminated, truncated, extras = super().step(action)
+        if not self.compute_final_obs:
+            return observations, rewards, terminated, truncated, extras
 
         for index in reversed(range(self.cfg.num_amp_observations - 1)):
             self.amp_observation_buffer[:, index + 1] = self.amp_observation_buffer[:, index]

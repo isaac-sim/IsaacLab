@@ -214,13 +214,16 @@ def test_create_isaaclab_env_uses_registered_torch_env_by_default(monkeypatch: p
     monkeypatch.setattr(rl_common.gym, "make", fake_make)
     args_cli = argparse.Namespace(video=False, frontend="torch")
 
-    env = create_isaaclab_env("Isaac-Test", env_cfg, args_cli, convert_marl_to_single_agent=False)
+    env = create_isaaclab_env(
+        "Isaac-Test", env_cfg, args_cli, convert_marl_to_single_agent=False, compute_final_obs=True
+    )
 
     assert env is expected_env
     assert len(calls) == 1
     assert calls[0][0] == "Isaac-Test"
     assert calls[0][1]["cfg"] is env_cfg
     assert "render_mode" not in calls[0][1]
+    assert calls[0][1]["compute_final_obs"] is True
 
 
 def test_create_isaaclab_env_uses_selected_warp_frontend(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -241,7 +244,7 @@ def test_create_isaaclab_env_uses_selected_warp_frontend(monkeypatch: pytest.Mon
     env = create_isaaclab_env("Isaac-Test", env_cfg, args_cli, convert_marl_to_single_agent=False)
 
     assert env is expected_env
-    assert calls == [(env_cfg, "Isaac-Test", {})]
+    assert calls == [(env_cfg, "Isaac-Test", {"compute_final_obs": False})]
 
 
 class _RecordingScreen:

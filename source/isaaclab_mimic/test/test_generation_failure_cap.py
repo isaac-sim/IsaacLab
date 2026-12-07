@@ -17,7 +17,11 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from isaaclab.utils.datasets import DatasetExportMode, EpisodeRecorder, EpisodeRecorderCfg
+
 from isaaclab_mimic.datagen import generation
+
+pytestmark = [pytest.mark.unit, pytest.mark.kitless]
 
 FUSE_STEPS = 40
 
@@ -73,7 +77,10 @@ def _run(
         step=step,
         reset=lambda env_ids=None: None,
         close=lambda: None,
-        sim=SimpleNamespace(is_stopped=lambda: False),
+        sim=SimpleNamespace(is_stopped=lambda: False, consume_reset_request=lambda: False),
+        obs_buf={"policy": torch.zeros(num_envs, 1)},
+        action_manager=SimpleNamespace(action=torch.zeros(num_envs, 7), active_terms=[]),
+        scene=SimpleNamespace(get_state=lambda **kw: {"position": torch.full((num_envs, 1), float(steps["n"]))}),
         cfg=SimpleNamespace(
             datagen_config=SimpleNamespace(
                 generation_guarantee=generation_guarantee,
@@ -82,11 +89,17 @@ def _run(
             )
         ),
     )
+    recorder = EpisodeRecorder(EpisodeRecorderCfg(dataset_export_mode=DatasetExportMode.EXPORT_NONE), num_envs, "cpu")
     try:
-        generation.env_loop(env, reset_queue, action_queue, None, loop)
+        generation.env_loop(env, reset_queue, action_queue, None, loop, recorder=recorder)
         how = "exited"
     except _Fuse:
         how = "fuse"
+    episode = recorder.get_episode(0)
+    assert len(episode.data["actions"]) == min(steps["n"], FUSE_STEPS + 1)
+    torch.testing.assert_close(
+        episode.data["states"]["position"][:, 0], torch.arange(1, min(steps["n"], FUSE_STEPS) + 1).float()
+    )
     return how, generation.num_success, generation.num_failures, generation.num_attempts
 
 

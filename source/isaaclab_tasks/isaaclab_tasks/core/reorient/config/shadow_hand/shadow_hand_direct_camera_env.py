@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import torch
 
+from isaaclab.envs.common import VecEnvStepReturn
 from isaaclab.utils.math import scale_transform
 
 from ...mdp.observations import compute_cube_keypoints
@@ -40,22 +41,20 @@ class ShadowHandCameraEnv(ShadowHandDirectEnv):
             width=self.cfg.scene.tiled_camera.width,
         )
         # keypoints buffer
-        self.gt_keypoints = torch.ones(self.num_envs, 8, 3, dtype=torch.float32, device=self.device)
         self.goal_keypoints = torch.ones(self.num_envs, 8, 3, dtype=torch.float32, device=self.device)
 
-    def _compute_image_observations(self) -> torch.Tensor:
-        # generate ground truth keypoints for in-hand cube
-        compute_cube_keypoints(pose=torch.cat((self.object_pos, self.object_rot), dim=1), out=self.gt_keypoints)
-
-        object_pose = torch.cat([self.object_pos, self.gt_keypoints.view(-1, 24)], dim=-1)
-
-        # train CNN to regress on keypoint positions
-        pose_loss, embeddings = self.feature_extractor.step(
-            self._tiled_camera.data.output,
-            object_pose,
+    def step(self, action: torch.Tensor) -> VecEnvStepReturn:
+        """Advance the task, then learn once from the prediction returned to the policy."""
+        result = super().step(action)
+        body = self.object.data
+        pose = torch.cat((body.root_pos_w.torch - self.scene.env_origins, body.root_quat_w.torch), dim=-1)
+        self.extras.setdefault("log", {}).update(
+            self.feature_extractor.update(self.embeddings, pose, self._tiled_camera.data.output)
         )
+        return result
 
-        self.embeddings = embeddings.clone().detach()
+    def _compute_image_observations(self) -> torch.Tensor:
+        self.embeddings = self.feature_extractor(self._tiled_camera.data.output)
         # compute keypoints for goal cube
         compute_cube_keypoints(
             pose=torch.cat((torch.zeros_like(self.goal_pos), self.goal_rot), dim=-1), out=self.goal_keypoints
@@ -63,17 +62,11 @@ class ShadowHandCameraEnv(ShadowHandDirectEnv):
 
         obs = torch.cat(
             (
-                self.embeddings,
+                self.embeddings.detach(),
                 self.goal_keypoints.view(-1, 24),
             ),
             dim=-1,
         )
-
-        # log pose loss from CNN training (None when disabled or in inference mode)
-        if pose_loss is not None:
-            if "log" not in self.extras:
-                self.extras["log"] = dict()
-            self.extras["log"]["pose_loss"] = pose_loss
 
         return obs
 
@@ -99,7 +92,7 @@ class ShadowHandCameraEnv(ShadowHandDirectEnv):
 
     def _compute_states(self) -> torch.Tensor:
         """Asymmetric states for the critic."""
-        return torch.cat((self.compute_full_state(), self.embeddings), dim=-1)
+        return torch.cat((self.compute_full_state(), self.embeddings.detach()), dim=-1)
 
     def _get_observations(self) -> dict:
         # proprioception observations

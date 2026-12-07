@@ -883,6 +883,18 @@ def test_functions_config():
     assert cfg.wrapped_func() == 4
     assert cfg.func_in_dict["func"]() == 1
 
+    @configclass
+    class BaseCfg:
+        callback: Callable | None = None
+
+    @configclass
+    class ChildCfg(BaseCfg):
+        callback = Counter.update
+
+    counter = Counter()
+    ChildCfg().callback(counter, {"value": 3})
+    assert counter["value"] == 3
+
     cfg = FunctionsDemoCfg(func="collections:Counter.update")
     assert isinstance(cfg.func, ResolvableString)
     counter = Counter()

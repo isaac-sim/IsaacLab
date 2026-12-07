@@ -85,8 +85,6 @@ def run(argv: list[str]) -> None:
                 agent_cfg.run_name = args_cli.run_name
             agent_cfg.device = env_cfg.sim.device
             env_cfg.seed = agent_cfg.seed
-            # terminal observations let the value estimator bootstrap correctly on time-outs
-            env_cfg.compute_final_obs = True
 
             run_name = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
             if agent_cfg.run_name:
@@ -105,6 +103,7 @@ def run(argv: list[str]) -> None:
                 env_cfg,
                 args_cli,
                 convert_marl_to_single_agent=isinstance(env_cfg, DirectMARLEnvCfg),
+                compute_final_obs=True,
             )
             cleanup.callback(lambda: close_env(env))
             env = wrap_sensor_capture(env, log_dir, args_cli)
