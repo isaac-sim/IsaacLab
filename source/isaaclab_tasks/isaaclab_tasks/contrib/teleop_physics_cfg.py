@@ -38,10 +38,13 @@ def prepare_humanoid_teleop_environment(cfg: ManagerBasedRLEnvCfg) -> None:
             was already prepared for a different physics backend.
     """
     resolve_presets(cfg)
+    if cfg.sim.physics is None:
+        # Fill in the simulation default here so the Newton preparation has a solver config to adjust.
+        cfg.sim.physics = NewtonCfg()
     physics = cfg.sim.physics
     if isinstance(physics, OvPhysxCfg):
         backend = "ovphysx"
-    elif physics is None or (isinstance(physics, NewtonCfg) and isinstance(physics.solver_cfg, MJWarpSolverCfg)):
+    elif isinstance(physics, NewtonCfg) and isinstance(physics.solver_cfg, MJWarpSolverCfg):
         backend = "newton_mjwarp"
     elif isinstance(physics, PhysxCfg):
         check_backend_preparation(cfg, None)

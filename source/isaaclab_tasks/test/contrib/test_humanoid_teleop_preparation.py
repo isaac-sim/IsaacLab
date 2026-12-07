@@ -162,6 +162,23 @@ def test_humanoid_preparation_rejects_an_unsupported_backend():
         prepare_humanoid_teleop_environment(cfg)
 
 
+def test_humanoid_preparation_prepares_unset_physics_as_newton():
+    """Unset physics is prepared as the Newton default that the simulation would select."""
+    from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+
+    from isaaclab_tasks.contrib.locomanip_pick_place.fixed_base_upper_body_ik_g1_env_cfg import (
+        FixedBaseUpperBodyIKG1EnvCfg,
+    )
+    from isaaclab_tasks.contrib.teleop_physics_cfg import prepare_humanoid_teleop_environment
+
+    cfg = FixedBaseUpperBodyIKG1EnvCfg()
+    cfg.sim.physics = None
+    prepare_humanoid_teleop_environment(cfg)
+    assert type(cfg.sim.physics) is NewtonCfg
+    assert isinstance(cfg.sim.physics.solver_cfg, MJWarpSolverCfg)
+    assert cfg._prepared_physics_backend == "newton_mjwarp"
+
+
 def _spawn_task_roundtrip_fixture(path, _cfg, **_kwargs):
     """Module-level source spawner, preserving the public callable serialization contract."""
     from pxr import UsdGeom, UsdPhysics
