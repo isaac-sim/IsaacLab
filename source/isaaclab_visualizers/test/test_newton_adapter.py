@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 import subprocess
 import sys
@@ -35,6 +36,7 @@ from isaaclab_visualizers.newton_adapter import (
     log_geo_with_expanded_plane_scale,
 )
 from newton import ModelFlags
+from newton.viewer import ViewerGL
 
 from isaaclab.sim import SimulationContext
 from isaaclab.test.utils import DeviceScope, test_devices
@@ -1644,3 +1646,5 @@ def test_newton_window_is_created_with_the_legacy_gui(monkeypatch):
         visualizer.initialize(sim, cameras=[])
 
     assert created["legacy_gui"] is True
+    # the window above is a stub, so check that the real Newton viewer still takes the argument
+    assert "legacy_gui" in inspect.signature(ViewerGL.__init__).parameters
