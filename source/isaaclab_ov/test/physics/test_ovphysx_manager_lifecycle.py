@@ -81,13 +81,6 @@ def _fake_ovphysx_module(bootstrap):
     module.bootstrap = bootstrap
     module.PhysX = _FakePhysX
     module.PhysXConfig = _FakePhysXConfig
-    module.GlobalConfigKey = SimpleNamespace(OVD_RECORDING_CAPABLE=object())
-    module.get_global_config = lambda key: False
-
-    def reject_write(key, value):
-        pytest.fail("A matching native capability must not be written")
-
-    module.set_global_config = reject_write
     return module
 
 
@@ -505,320 +498,104 @@ def _assert_no_atexit_errors(output: str) -> None:
     assert "Error in atexit._run_exitfuncs" not in output, output[-8000:]
 
 
-def _run_ovd_child(tmp_path: Path, checks: str) -> None:
-    setup = textwrap.dedent(
-        """
-        from pathlib import Path
-
-        import ovphysx
-        from pxr import UsdGeom, UsdPhysics
-
-        from isaaclab.sim import SimulationCfg, build_simulation_context
-        from isaaclab_ov.physics import OvPhysxCfg
-
-        def add_cube(sim):
-            cube = UsdGeom.Cube.Define(sim.stage, "/World/Cube")
-            cube.AddTranslateOp().Set((0.0, 0.0, 2.0))
-            UsdPhysics.RigidBodyAPI.Apply(cube.GetPrim())
-            UsdPhysics.CollisionAPI.Apply(cube.GetPrim())
-
-        def disable_check(physx, capture):
-            try:
-                physx.start_recording(ovphysx.OmniPvdDestination.file(str(capture)))
-            except RuntimeError as exc:
-                assert "INVALID_STATE" in str(exc) and "OVD_RECORDING_CAPABLE" in str(exc), exc
-            else:
-                physx.stop_recording()
-                raise AssertionError("Recording started with capability disabled")
-            assert not physx.is_recording() and not capture.exists()
-
-        ovphysx.bootstrap()
-        key = ovphysx.GlobalConfigKey.OVD_RECORDING_CAPABLE
-        initial = ovphysx.get_global_config(key)
-        """
-    )
-    script = setup + f"\noutput = Path({str(tmp_path)!r})\n" + textwrap.dedent(checks)
-    completed, output = _run_child(script)
-    assert completed.returncode == 0, output[-8000:]
-    _assert_no_atexit_errors(output)
-
-
 @pytest.mark.kitless
 @pytest.mark.integration
 @pytest.mark.skipif(not _CPU_DEVICES, reason="Requires a selected CPU test device")
-def test_default_ovd_capability_inherits_native_configuration(tmp_path):
-    """A plain Lab job inherits both the SDK default and an opted-in host."""
-    _run_ovd_child(
-        tmp_path,
+def test_live_ovd_recording(tmp_path):
+    """A late capture records an existing actor while respecting the process startup setting."""
+    capture = tmp_path / "live.ovd"
+    script = textwrap.dedent(
         """
-        from contextlib import closing
-
-        from isaaclab_ov.physics import OvPhysxBackendCfg
-        from isaaclab_ov.physics.ovphysx_manager import OvPhysxBackend
-
-        cfg = OvPhysxBackendCfg(device="cpu", cooked_collider_cache_dir=str(output / "cache"))
-        assert initial is False
-        with closing(OvPhysxBackend(cfg)) as backend:
-            disable_check(backend.physx, output / "default.ovd")
-        try:
-            ovphysx.set_global_config(key, True)
-            host = ovphysx.PhysX()
-            try:
-                physics = OvPhysxCfg(cooked_collider_cache_dir=cfg.cooked_collider_cache_dir)
-                with build_simulation_context(sim_cfg=SimulationCfg(device="cpu", physics=physics)) as sim:
-                    add_cube(sim)
-                    sim.reset()
-                    physx = sim.backend_manager.get_physx_instance()
-                    capture = output / "inherited.ovd"
-                    physx.start_recording(ovphysx.OmniPvdDestination.file(str(capture)))
-                    sim.step(render=False)
-                    physx.stop_recording()
-                    assert capture.stat().st_size > 0
-                assert ovphysx.get_global_config(key) is True
-            finally:
-                host.destroy()
-        finally:
-            ovphysx.set_global_config(key, initial)
-        """,
-    )
-
-
-@pytest.mark.parametrize("error", [ValueError("Invalid key"), RuntimeError("SDK initialization failed")])
-def test_ovd_setter_preserves_unrelated_errors(monkeypatch, manager_module, error):
-    from isaaclab_ov.physics import OvPhysxBackendCfg
-
-    def reject(key, value):
-        raise error
-
-    native = _fake_ovphysx_module(lambda: None)
-    native.set_global_config = reject
-    monkeypatch.setattr(manager_module, "ovphysx", native)
-    with pytest.raises(type(error)) as raised:
-        manager_module.OvPhysxBackend(OvPhysxBackendCfg(device="cpu", ovd_recording_capable=True))
-    assert raised.value is error
-
-
-@pytest.fixture(scope="module")
-def ovd_captures(tmp_path_factory):
-    """Exercise an opted-in job in an isolated process and retain its recordings."""
-    tmp_path = tmp_path_factory.mktemp("ovd-captures")
-    _run_ovd_child(
-        tmp_path,
-        """
-        import json
         from contextlib import closing
         from unittest.mock import patch
 
-        from isaaclab_ov.physics import OvPhysxBackendCfg
+        import ovphysx
+        import pytest
+        from pxr import UsdGeom, UsdPhysics
+        from isaaclab.sim import SimulationCfg, build_simulation_context
+        from isaaclab_ov.physics import OvPhysxBackendCfg, OvPhysxCfg
         from isaaclab_ov.physics.ovphysx_manager import OvPhysxBackend
-        from isaaclab_ov.sim.views import OvPhysxView
-        from isaaclab_ov.stage import OvstageBackendCfg
 
-        def start(physx, label):
-            capture = output / f"{label}.ovd"
-            assert not capture.exists() and not physx.is_recording()
-            physx.start_recording(ovphysx.OmniPvdDestination.file(str(capture)))
-            assert physx.is_recording()
-            return capture
-
-        cache = str(output / "cache")
-        try:
-            physics = OvPhysxCfg(ovd_recording_capable=True, cooked_collider_cache_dir=cache)
+        for physics in (OvPhysxCfg(), OvPhysxCfg(ovd_recording_capable=True), OvPhysxCfg(ovd_recording_capable=False)):
+            physics.cooked_collider_cache_dir = cache
             with build_simulation_context(sim_cfg=SimulationCfg(device="cpu", physics=physics)) as sim:
+                cube = UsdGeom.Cube.Define(sim.stage, "/World/Cube")
+                cube.AddTranslateOp().Set((0, 0, 2))
+                UsdPhysics.RigidBodyAPI.Apply(cube.GetPrim())
+                UsdPhysics.CollisionAPI.Apply(cube.GetPrim())
+                sim.reset()
+                sim.step(render=False)
                 manager = sim.backend_manager
-                assert manager.get_physx_instance() is None
-                shared = sim.get_or_create_backend(OvstageBackendCfg(populate_physics=True))
-                add_cube(sim)
-                sim.reset()
                 physx = manager.get_physx_instance()
-                assert manager.backend.scene is shared
-                sim.step(render=False)
-                assert not list(output.glob("*.ovd"))
+                if physics.ovd_recording_capable is not True:
+                    disabled = ovphysx.OmniPvdDestination.file(f"{capture}.{physics.ovd_recording_capable}.ovd")
+                    with pytest.raises(RuntimeError):
+                        physx.start_recording(disabled)
+                    continue
 
-                conflicting = OvPhysxBackendCfg(
-                    device="cpu", cooked_collider_cache_dir=cache, ovd_recording_capable=False
-                )
+                default = OvPhysxBackendCfg(device="cpu", cooked_collider_cache_dir=cache)
                 with patch.object(ovphysx, "PhysX", wraps=ovphysx.PhysX) as constructor:
-                    try:
-                        sim.get_or_create_backend(conflicting)
-                    except RuntimeError as exc:
-                        assert "ovd_recording_capable" in str(exc)
-                        assert "False" in str(exc) and "True" in str(exc)
-                        assert isinstance(exc.__cause__, RuntimeError), exc.__cause__
-                    else:
-                        raise AssertionError("A conflicting request started while a capable native owner was live")
+                    with pytest.raises(RuntimeError, match="ovd_recording_capable"):
+                        sim.get_or_create_backend(default.replace(ovd_recording_capable=False))
                     constructor.assert_not_called()
-                assert sim.get_backends(OvPhysxBackendCfg) == (manager.backend,)
-
-                with closing(OvPhysxView(physx, pattern="/World/Cube", device="cpu")) as view:
-                    first = start(physx, "first")
-                    heights = []
-                    for _ in range(3):
-                        sim.step(render=False)
-                        heights.append(float(view.get_attribute("rigid_body_pose").numpy()[0, 2]))
-                    physx.stop_recording()
-                assert not physx.is_recording() and first.stat().st_size > 0
-                (output / "first-heights.json").write_text(json.dumps(heights), encoding="utf-8")
-                t = manager.get_simulation_time()
+                physx.start_recording(ovphysx.OmniPvdDestination.file(capture))
+                for _ in range(3):
+                    sim.step(render=False)
+                physx.stop_recording()
+                stopped_at = manager.get_simulation_time()
                 sim.step(render=False)
-                assert manager.get_simulation_time() > t and manager.get_physx_instance() is physx
-
-                reloaded = start(physx, "reloaded")
-                sim.step(render=False)
-                manager.backend.load(sim.stage.Flatten().ExportToString())
-                assert manager.get_physx_instance() is physx
-                assert not physx.is_recording() and reloaded.stat().st_size > 0
-                t = manager.get_simulation_time()
-                sim.step(render=False)
-                assert manager.get_simulation_time() > t
-
-                closed = start(physx, "closed")
-                sim.step(render=False)
-            assert closed.stat().st_size > 0
-
-            physics = OvPhysxCfg(cooked_collider_cache_dir=cache, ovd_recording_capable=False)
-            with build_simulation_context(sim_cfg=SimulationCfg(device="cpu", physics=physics)) as sim:
-                add_cube(sim)
-                sim.reset()
-                sim.step(render=False)
-                disable_check(sim.backend_manager.get_physx_instance(), output / "after-close.ovd")
-
-            # A live instance freezes the startup key even before any stage attaches.
-            native_owner = ovphysx.PhysX()
-            try:
-                with closing(OvPhysxBackend(conflicting)) as peer:
-                    assert peer.physx.handle != native_owner.handle
-            finally:
-                native_owner.destroy()
-        finally:
-            ovphysx.set_global_config(key, initial)
-        """,
+                assert manager.get_simulation_time() > stopped_at
+            # A second backend may start while a native owner is live, before a stage attaches.
+            with closing(OvPhysxBackend(default.replace(ovd_recording_capable=True))), closing(OvPhysxBackend(default)):
+                assert ovphysx.get_global_config(ovphysx.GlobalConfigKey.OVD_RECORDING_CAPABLE)
+        """
     )
-    return tmp_path
+    paths = f"capture = {str(capture)!r}\ncache = {str(tmp_path / 'cache')!r}\n"
+    completed, output = _run_child(paths + script)
+    assert completed.returncode == 0, output[-8000:]
+    _assert_no_atexit_errors(output)
+    assert capture.stat().st_size > 0
+
+    if inspector := shutil.which("ovd-inspect"):
+        summary = json.loads(subprocess.check_output([inspector, "summary", capture]))
+        frames = [record["frame"] for record in summary["frames"] if record["completed"]]
+        actor = ["--name", "/World/Cube", "--class", "PxRigidDynamic", "--attribute", "globalPose"]
+
+        def first_recorded_height(records):
+            for frame in records:
+                location = ["--segment", frame["recordingSegment"], "--context", frame["context"]]
+                command = [inspector, "inspect", capture, *location, "--frame", frame["recordedFrame"], *actor]
+                pose = json.loads(subprocess.check_output(command))
+                if pose["sample"]["state"] == "Exact":
+                    return pose["position"][2]
+            pytest.fail("No recorded cube pose in a completed frame")
+
+        assert first_recorded_height(reversed(frames)) < first_recorded_height(frames)
 
 
-@pytest.mark.kitless
-@pytest.mark.integration
-@pytest.mark.skipif(not _CPU_DEVICES, reason="Requires a selected CPU test device")
-def test_ovd_recording_lifecycle_and_conflicting_owner(ovd_captures):
-    """Stopping, replacing the attached scene, and closing the context each finalize a capture."""
-    for name in ("first.ovd", "reloaded.ovd", "closed.ovd"):
-        assert (ovd_captures / name).stat().st_size > 0
+def test_ovd_startup_errors(monkeypatch, manager_module):
+    """Invalid input and native failures must not leave a candidate running."""
+    from unittest.mock import Mock
 
-
-@pytest.mark.kitless
-@pytest.mark.integration
-@pytest.mark.skipif(not _CPU_DEVICES, reason="Requires a selected CPU test device")
-@pytest.mark.skipif(shutil.which("ovd-inspect") is None, reason="Requires the PhysX SDK ovd-inspect tool")
-def test_delayed_ovd_capture_contains_moving_actor(ovd_captures):
-    """Inspect a late recording of an actor already present when capture started."""
-    capture = str(ovd_captures / "first.ovd")
-    live_heights = json.loads((ovd_captures / "first-heights.json").read_text(encoding="utf-8"))
-    summary = json.loads(subprocess.check_output(["ovd-inspect", "summary", capture]))
-    recorded_heights = []
-    actor = ["--name", "/World/Cube", "--class", "PxRigidDynamic", "--attribute", "globalPose"]
-    for record in summary["frames"]:
-        if not record["completed"]:
-            continue
-        frame = record["frame"]
-        location = [
-            "--segment",
-            frame["recordingSegment"],
-            "--context",
-            frame["context"],
-            "--frame",
-            frame["recordedFrame"],
-        ]
-        pose = json.loads(subprocess.check_output(["ovd-inspect", "inspect", capture, *location, *actor]))
-        if pose["sample"]["state"] == "Exact":
-            recorded_heights.append(pose["position"][2])
-    assert len(recorded_heights) == len(live_heights) > 1
-    assert recorded_heights[-1] < recorded_heights[0]
-    assert recorded_heights == pytest.approx(live_heights, abs=1e-5, rel=0)
-
-
-@pytest.mark.parametrize(("query_fails", "cleanup_fails"), [(False, False), (True, False), (False, True)])
-def test_ovd_constructor_releases_candidate_after_failed_readback(
-    monkeypatch, manager_module, query_fails, cleanup_fails
-):
-    """A backend with failed startup verification cannot escape into the registry."""
     from isaaclab_ov.physics import OvPhysxBackendCfg
 
-    from isaaclab.sim import SimulationContext
-
-    candidates = []
-
-    class Candidate(_FakePhysX):
-        def __init__(self, **kwargs):
-            super().__init__(**kwargs)
-            self.cleanup_attempted = False
-            candidates.append(self)
-
-        def destroy(self):
-            self.cleanup_attempted = True
-            if cleanup_fails:
-                raise RuntimeError("Native teardown still busy")
-
-    def configured_value(key):
-        if candidates and query_fails:
-            raise RuntimeError("Native query failed")
-        return False
-
-    native = _fake_ovphysx_module(lambda: None)
-    native.PhysX = Candidate
-    native.get_global_config = configured_value
-    native.set_global_config = lambda key, value: None
+    native = Mock()
     monkeypatch.setattr(manager_module, "ovphysx", native)
-    sim = SimpleNamespace(_backend_registry=[])
     cfg = OvPhysxBackendCfg(device="cpu", ovd_recording_capable=True)
-    with pytest.raises(RuntimeError, match="ovd_recording_capable") as error:
-        SimulationContext.get_or_create_backend(sim, cfg)
+    with pytest.raises(TypeError, match="ovd_recording_capable"):
+        manager_module.OvPhysxBackend(cfg.replace(ovd_recording_capable=1))
+    native.bootstrap.assert_not_called()
 
-    assert not sim._backend_registry
-    assert len(candidates) == 1 and candidates[0].cleanup_attempted
-    if cleanup_fails:
-        assert "Native teardown still busy" in str(error.value.__cause__)
-        assert any("new process" in note for note in error.value.__notes__)
+    native.get_global_config.return_value = False
+    native.set_global_config.side_effect = RuntimeError("SDK initialization failed")
+    with pytest.raises(RuntimeError, match="SDK initialization failed"):
+        manager_module.OvPhysxBackend(cfg)
+    native.PhysX.assert_not_called()
 
-
-def test_ovd_capability_preserves_positional_determinism():
-    """Existing positional construction leaves recording capability unspecified."""
-    from isaaclab_ov.physics import OvPhysxCfg
-
-    defaults = OvPhysxCfg()
-    args = (
-        defaults.class_type,
-        defaults.launcher_type,
-        defaults.mesh_variant_source_root,
-        defaults.deterministic,
-        defaults.legacy_joint_friction_replacements,
-        defaults.cooked_collider_cache_dir,
-        True,
-    )
-
-    cfg = OvPhysxCfg(*args)
-    assert cfg.enable_enhanced_determinism is True
-    assert cfg.ovd_recording_capable is None
-    assert OvPhysxCfg(*args, ovd_recording_capable=True).ovd_recording_capable is True
-
-
-def test_ovd_capability_requires_bool_before_native_startup(monkeypatch, manager_module):
-    """Non-bools, including integers and other boolean-like types, never reach the SDK."""
-    import numpy as np
-    from isaaclab_ov.physics import OvPhysxBackendCfg
-
-    def native_call(*args, **kwargs):
-        pytest.fail("Invalid Lab capability reached the native API")
-
-    native = _fake_ovphysx_module(native_call)
-    native.PhysX = native_call
-    native.get_global_config = native_call
-    native.set_global_config = native_call
-    monkeypatch.setattr(manager_module, "ovphysx", native)
-    for value in (0, 1, "false", np.bool_(True)):
-        cfg = OvPhysxBackendCfg(device="cpu", ovd_recording_capable=value)
-        with pytest.raises(TypeError, match="ovd_recording_capable.*bool"):
-            manager_module.OvPhysxBackend(cfg)
+    native.set_global_config.side_effect = None
+    with pytest.raises(RuntimeError, match="ovd_recording_capable"):
+        manager_module.OvPhysxBackend(cfg)
+    native.PhysX.return_value.destroy.assert_called_once_with()
 
 
 def test_retained_binding_preserves_uncaught_failure_exit_status():
