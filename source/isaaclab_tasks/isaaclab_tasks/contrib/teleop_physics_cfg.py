@@ -39,7 +39,6 @@ def prepare_humanoid_teleop_environment(cfg: ManagerBasedRLEnvCfg) -> None:
     """
     resolve_presets(cfg)
     if cfg.sim.physics is None:
-        # Fill in the simulation default here so the Newton preparation has a solver config to adjust.
         cfg.sim.physics = NewtonCfg()
     physics = cfg.sim.physics
     if isinstance(physics, OvPhysxCfg):
