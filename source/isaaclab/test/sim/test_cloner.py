@@ -288,3 +288,7 @@ def test_resolve_matching_prims_from_source(sim, with_clone_plan):
         env_template.format("[^/]+") + "/Robot/foo/bar",
         env_template.format("[^/]+") + "/Robot/other/bar",
     ]
+
+    # Literal environment selectors must not broaden to every planned environment.
+    matches = queries.resolve_matching_prims_from_source(env_template.format(0) + "/Robot/foo")
+    assert [expr for _, expr in matches] == [env_template.format(0) + "/Robot/foo"]

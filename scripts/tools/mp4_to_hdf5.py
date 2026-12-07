@@ -101,16 +101,9 @@ def process_video_and_demo(f_in, f_out, video_path, orig_demo_id, new_demo_id):
         orig_demo_id (int): ID of the original demo to copy.
         new_demo_id (int): ID for the new demo.
     """
-    # Get original demo data
-    actions = f_in[f"data/demo_{str(orig_demo_id)}/actions"]
-    eef_pos = f_in[f"data/demo_{str(orig_demo_id)}/obs/eef_pos"]
-    eef_quat = f_in[f"data/demo_{str(orig_demo_id)}/obs/eef_quat"]
-    gripper_pos = f_in[f"data/demo_{str(orig_demo_id)}/obs/gripper_pos"]
-    wrist_cam = f_in[f"data/demo_{str(orig_demo_id)}/obs/wrist_cam"]
-
-    # Get original video resolution
-    orig_video = f_in[f"data/demo_{str(orig_demo_id)}/obs/table_cam"]
-    target_height, target_width = orig_video.shape[1:3]
+    source = f_in[f"data/demo_{orig_demo_id}"]
+    data = {key: source[key] for key in ("actions", "obs/eef_pos", "obs/eef_quat", "obs/gripper_pos", "obs/wrist_cam")}
+    target_height, target_width = source["obs/table_cam"].shape[1:3]
 
     # Extract frames from video with original resolution
     frames = get_frames_from_mp4(video_path, target_height, target_width)
@@ -120,7 +113,7 @@ def process_video_and_demo(f_in, f_out, video_path, orig_demo_id, new_demo_id):
     # Robomimic slices every observation of a demo using the demo length (``num_samples``), so all keys must share
     # one length. Truncate both the video and the demo to the shorter of the two instead of padding; mismatched
     # slices otherwise fail batching with "Trying to resize storage that is not resizable".
-    demo_length = actions.shape[0]
+    demo_length = data["actions"].shape[0]
     num_frames = min(len(frames), demo_length)
     if len(frames) != demo_length:
         warnings.warn(
@@ -128,22 +121,11 @@ def process_video_and_demo(f_in, f_out, video_path, orig_demo_id, new_demo_id):
             f"Using the first {num_frames} steps of both.",
             stacklevel=2,
         )
-    frames = frames[:num_frames]
-
-    # Create new datasets
-    f_out.create_dataset(f"data/demo_{str(new_demo_id)}/actions", data=actions[:num_frames], compression="gzip")
-    f_out.create_dataset(f"data/demo_{str(new_demo_id)}/obs/eef_pos", data=eef_pos[:num_frames], compression="gzip")
-    f_out.create_dataset(f"data/demo_{str(new_demo_id)}/obs/eef_quat", data=eef_quat[:num_frames], compression="gzip")
-    f_out.create_dataset(
-        f"data/demo_{str(new_demo_id)}/obs/gripper_pos", data=gripper_pos[:num_frames], compression="gzip"
-    )
-    f_out.create_dataset(
-        f"data/demo_{str(new_demo_id)}/obs/table_cam", data=frames.astype(np.uint8), compression="gzip"
-    )
-    f_out.create_dataset(f"data/demo_{str(new_demo_id)}/obs/wrist_cam", data=wrist_cam[:num_frames], compression="gzip")
-
-    # Set the number of samples to the (possibly truncated) demo length
-    f_out[f"data/demo_{str(new_demo_id)}"].attrs["num_samples"] = num_frames
+    data["obs/table_cam"] = frames
+    episode = f_out.create_group(f"data/demo_{new_demo_id}")
+    for key, values in data.items():
+        episode.create_dataset(key, data=values[:num_frames], compression="gzip")
+    episode.attrs["num_samples"] = num_frames
 
 
 def main():
@@ -160,6 +142,8 @@ def main():
     os.makedirs(os.path.dirname(args.output_file), exist_ok=True)
 
     with h5py.File(args.input_file, "r") as f_in, h5py.File(args.output_file, "w") as f_out:
+        f_out.attrs.update(f_in.attrs)
+
         # Copy all data from input to output
         f_in.copy("data", f_out)
 
@@ -176,6 +160,7 @@ def main():
 
             process_video_and_demo(f_in, f_out, video_path, orig_demo_id, next_demo_id)
             next_demo_id += 1
+        f_out["data"].attrs["total"] = sum(len(episode.get("actions", ())) for episode in f_out["data"].values())
 
     print(f"Augmented data saved to {args.output_file}")
 

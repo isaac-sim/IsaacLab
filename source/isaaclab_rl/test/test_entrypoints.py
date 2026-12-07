@@ -30,7 +30,15 @@ from omegaconf import OmegaConf
 from isaaclab import cli
 from isaaclab.envs import DirectMARLEnvCfg, DirectRLEnvCfg
 
-from isaaclab_rl.entrypoints import PlaybackRequest, SimpleAgentRequest, TrainingRequest, api, dispatch, simple_agents
+from isaaclab_rl.entrypoints import (
+    PlaybackRequest,
+    SimpleAgentRequest,
+    TrainingRequest,
+    api,
+    common,
+    dispatch,
+    simple_agents,
+)
 from isaaclab_rl.entrypoints.backends import play_rlinf, train_rlinf
 from isaaclab_rl.entrypoints.simple_agents import create_random_action_policy, create_zero_action_policy
 
@@ -419,6 +427,7 @@ def test_simple_agent_video_step_budget(
         video_length=video_length,
         video_interval=None,
     )
+    monkeypatch.setattr(common, "check_video_extra_installed", lambda: None)  # moviepy is optional
     launched = mock.Mock(return_value=contextlib.nullcontext())
     monkeypatch.setattr(simple_agents, "_parse_args", lambda argv, policy: args)
     monkeypatch.setattr(simple_agents, "resolve_task_config", lambda task, agent: (cfg, None))
