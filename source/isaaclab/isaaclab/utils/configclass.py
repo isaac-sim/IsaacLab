@@ -7,7 +7,6 @@
 
 import dataclasses
 import inspect
-import re
 import sys
 import types
 from collections.abc import Callable
@@ -16,13 +15,9 @@ from dataclasses import MISSING, Field, dataclass, field
 from typing import Any, ClassVar, TypeVar, dataclass_transform
 
 from .dict import to_dict, update_from_dict
-from .string import ResolvableString
+from .string import _CALLABLE_STR_RE, ResolvableString
 
 _ConfigT = TypeVar("_ConfigT")
-
-_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
-_CALLABLE_STR_RE = re.compile(rf"^(?:\{{DIR\}}|{_NAME})(?:\.{_NAME})*:{_NAME}(?:\.{_NAME})*$")
-"""Matches ``module.path:Callable`` or ``{DIR}.module:Callable``; the callable part may be dotted."""
 
 _CONFIGCLASS_METHODS = ["to_dict", "from_dict", "replace", "copy", "validate"]
 """List of class methods added at runtime to dataclass."""
