@@ -217,11 +217,12 @@ def test_terms_match_mdp1(scenario: SimpleNamespace):
         "terminations.abnormal_robot": joint_vel_out_of_limit(mdp1_env, robot),
     }
 
-    # The latest value of each observation is the last block of its history.
+    # The latest value of each observation is the last step of its history, oldest first.
     values = {}
     for op in mdp.ops[mdp2.Phase.OBSERVATIONS]:
-        width = math.prod(op.shape)
-        values[op.name] = results[op.observation.group][:, op.observation.columns][:, -width:]
+        observation = op.observation
+        latest = observation.columns.start + (max(observation.history_length, 1) - 1) * observation.stride
+        values[op.name] = results[observation.group][:, latest : latest + math.prod(op.shape)]
     for op in mdp.ops[mdp2.Phase.REWARDS]:
         values[op.name] = results["rewards"][:, op.index] / (op.weights[0] * env.step_dt)
     for op in mdp.ops[mdp2.Phase.TERMINATIONS]:

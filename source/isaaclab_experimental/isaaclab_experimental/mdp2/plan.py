@@ -65,18 +65,24 @@ class ActionOp:
 
 @dataclass(frozen=True)
 class ObservationOutput:
-    """Where an observation op writes its output, and how the output is processed first."""
+    """Where an observation op writes its output, and how the output is processed first.
+
+    Each step of its history takes the columns of its slot, ``stride`` columns after those of the step before it in the
+    buffer: oldest first, or newest first.
+    """
 
     group: str  # Name of the observation group
-    columns: slice  # Columns of the group, for every step of the history
+    columns: slice  # Columns of the group of the first step of the history in the buffer, as wide as its slot
     noise: UniformNoise | None = None
     clip: tuple[float, float] | None = None
     scale: float | None = None
     history_length: int = 0  # Steps of history in the group, 0 for the latest value only
     noise_stream: int | None = None  # Row of MDPState.rng for the noise
     slot: str = ""  # Name of its slot of the buffer, which the ops of the same name share
-    size: int = 0  # Columns of one step of history: those of its slot, which may be wider than the op's output
+    stride: int = 0  # Columns from one step of the history to the next in the buffer
+    newest_first: bool = False  # Whether the buffer holds the history from the current step back
     group_shape: tuple[int, ...] | None = None  # Shape per world of its concatenated group, None for flat
+    by_step: bool = False  # Whether its group holds the histories step by step, see ObservationGroup
 
 
 @dataclass(frozen=True)
@@ -273,8 +279,9 @@ class ObservationSlot:
     """Columns of an observation buffer that several ops write, or that an op writes only in some steps."""
 
     buffer: str
-    columns: slice  # For every step of the history
-    size: int  # Columns of one step of history
+    columns: slice  # Of the first step of the history in the buffer
+    stride: int  # Columns from one step of the history to the next
+    steps: int  # Steps of history in the buffer, at least one
     ops: tuple[TermOp, ...]  # Ops that write it, each in its own worlds and steps
 
 

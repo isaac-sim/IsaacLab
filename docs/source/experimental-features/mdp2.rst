@@ -263,10 +263,16 @@ episode ended.
 - **Observation groups.** A group in :attr:`~isaaclab_experimental.mdp2.TaskCfg.observations` is a dict of uses,
   concatenated into one ``float32`` tensor, or an :class:`~isaaclab_experimental.mdp2.ObservationGroup`. With
   ``concatenate=False``, the group is observed as a dict of tensors with each term's own shape and type, such as
-  ``uint8`` images. A concatenated group with a ``shape`` is observed in that shape: its terms stack along the first
-  dimension, each step of their history oldest first. A convolutional policy takes the last two frames of
+  ``uint8`` images. Histories are oldest first, or newest first with ``history_newest_first=True``, as some
+  deployment runtimes expect, and each term holds its whole history in turn. With ``history_by_step=True``, each step
+  of the history holds every term instead, as MDP1's ``history_order="time"`` does, so that
+  ``ObservationGroup(terms, shape=(history_length, columns), history_by_step=True)`` gives a sequence policy one row of
+  all terms per step. A concatenated group with a ``shape`` is observed in that shape: its terms stack along the first
+  dimension, or along the second by step. A convolutional policy takes the last two frames of
   :data:`~isaaclab_experimental.mdp2.mdp.image_rgb`, channel first and normalized by a ``mean`` and ``std`` per
   channel, from ``ObservationGroup({"image": image}, shape=(6, height, width))`` with ``history_length=2``.
+  :meth:`~isaaclab_experimental.mdp2.MDP.spec` gives the columns of each term's first step in the buffer and the
+  stride to its next step.
 - **Action terms.** A :class:`~isaaclab_experimental.mdp2.DirectAction` scales its columns of the action into a
   field. An :class:`~isaaclab_experimental.mdp2.Action` runs a term's hook on its columns instead, such as
   :data:`~isaaclab_experimental.mdp2.mdp.binary_joint_position` for a gripper, which closes on either side of a

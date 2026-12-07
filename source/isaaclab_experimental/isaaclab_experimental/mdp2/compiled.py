@@ -143,12 +143,14 @@ class WorldConfig:
 @dataclass(frozen=True)
 class Columns:
     """Columns of the action, or of an observation buffer, that the ops of one name take or write, see
-    :meth:`MDP.spec`."""
+    :meth:`MDP.spec`. Each step of an observation's history takes ``columns`` moved by ``stride`` from the step before
+    it in the buffer, which holds the history oldest first, or newest first."""
 
     name: str
-    columns: slice  # For every step of the history
-    size: int  # Columns of one step of history
+    columns: slice  # Of the first step of the history in the buffer
+    stride: int  # Columns from one step of the history to the next
     history_length: int
+    newest_first: bool
     widths: Mapping[str, int]  # Columns of one step that each op takes or writes, by op name; the others are zero
     # Names of the elements of each op, by op name, such as joint names, for the ops whose inputs name them
     labels: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
@@ -264,8 +266,9 @@ class MDP:
                 Columns(
                     name=name,
                     columns=ops[0].observation.columns,
-                    size=ops[0].observation.size,
+                    stride=ops[0].observation.stride,
                     history_length=ops[0].observation.history_length,
+                    newest_first=ops[0].observation.newest_first,
                     widths=MappingProxyType({op.name: math.prod(op.shape) for op in ops}),
                     labels=labels(ops),
                 )
@@ -277,8 +280,9 @@ class MDP:
             Columns(
                 name=slot.name,
                 columns=slot.columns,
-                size=slot.columns.stop - slot.columns.start,
+                stride=slot.columns.stop - slot.columns.start,
                 history_length=0,
+                newest_first=False,
                 widths=MappingProxyType({op.name: op.columns.stop - op.columns.start for op in slot.ops}),
                 labels=labels(list(slot.ops)),
             )
@@ -309,12 +313,10 @@ class MDP:
         for op in self.ops[Phase.OBSERVATIONS]:
             if op.observation.group != buffer:
                 continue
-            columns = op.observation.columns
-            width = torch.arange(columns.stop - columns.start, device=self.device) % op.observation.size
-            written = (width < math.prod(op.shape))[None, :]
-            if op.active_key is not None:
-                written = written & state.arrays[op.active_key].torch[:, None]
-            mask[:, columns] |= written
+            columns, stride = op.observation.columns, op.observation.stride
+            steps = mask[:, columns.start :].unfold(1, columns.stop - columns.start, stride)
+            written = steps[:, : max(op.observation.history_length, 1), : math.prod(op.shape)]
+            written |= True if op.active_key is None else state.arrays[op.active_key].torch[:, None, None]
         return mask
 
     def describe(self) -> str:
@@ -356,8 +358,12 @@ class MDP:
                     details += [f"{name}={value!r}" for name, value in op.params.items()]
                     details += [f"shape {op.shape}"] if op.shape else []
                     if op.observation is not None:
-                        columns = op.observation.columns
-                        details += [f"{op.observation.group}[{columns.start}:{columns.stop}]"]
+                        observation = op.observation
+                        columns = observation.columns
+                        details += [f"{observation.group}[{columns.start}:{columns.stop}]"]
+                        if observation.history_length:
+                            order = "newest first" if observation.newest_first else "oldest first"
+                            details += [f"history {observation.history_length} every {observation.stride}, {order}"]
                     if phase is Phase.REWARDS:
                         same = len(set(op.weights)) == 1
                         details += [f"weight {op.weights[0]}" if same else f"weights {op.weights}"]
@@ -586,7 +592,8 @@ class MDP:
 def _target(step: Step) -> str:
     """Return what a step works on, for :meth:`MDP.describe`."""
     if isinstance(step.op, ObservationSlot):
-        return f"{step.op.buffer}[{step.op.columns.start}:{step.op.columns.stop}]"
+        steps = f" x{step.op.steps} every {step.op.stride}" if step.op.steps > 1 else ""
+        return f"{step.op.buffer}[{step.op.columns.start}:{step.op.columns.stop}]{steps}"
     if isinstance(step.op, tuple):
         return "tasks"
     return f"{step.op.name}{' on start' if step.entry else ''}"

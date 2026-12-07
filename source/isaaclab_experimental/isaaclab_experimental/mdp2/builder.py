@@ -35,6 +35,7 @@ from .config import (
     EventMode,
     FieldSelector,
     Observation,
+    ObservationGroup,
     Phase,
     Quantity,
     Reward,
@@ -47,7 +48,7 @@ from .config import (
     Tunable,
     commands,
     episode_length,
-    group_shape,
+    group_settings,
     group_terms,
     last_action,
     progress_field,
@@ -80,12 +81,16 @@ class ScheduleEntry:
 
     path: tuple[str, ...]  # Location in the task, e.g. ("observations", "policy", "joint_pos")
     cfg: DirectAction | Action | Command | Quantity | Observation | Reward | Termination | TimeLimit | Event
-    concatenate: bool = True  # Observations: whether the use writes its group's buffer rather than its own
     # Name of its columns, which uses of the same name share: its name in its task, after the names of its subtasks
     # that run together with others; the last part of the path if empty
     name: str = ""
     stage: str | None = None  # The task of a sequence that the use belongs to, see TermOp.stage
-    group_shape: tuple[int, ...] | None = None  # Observations: the shape of its concatenated group, None for flat
+    group: ObservationGroup | None = None  # Observations: the settings of its group, see group_settings
+
+    @property
+    def concatenate(self) -> bool:
+        """Observations: whether the use writes its group's buffer rather than its own."""
+        return self.group is None or self.group.concatenate
 
     @property
     def buffer(self) -> str:
@@ -259,8 +264,7 @@ class MDPBuilder:
             name: str,
             cfg: object,
             group: str | None = None,
-            concatenate: bool = True,
-            shape: tuple[int, ...] | None = None,
+            settings: ObservationGroup | None = None,
         ) -> None:
             # A time limit ends episodes; a task of a sequence can end itself with a termination on its started_at.
             if isinstance(cfg, TimeLimit) and staged:
@@ -270,7 +274,7 @@ class MDPBuilder:
             full = f"{prefix}.{name}" if prefix else name
             entry_path = (kind, full) if group is None else (kind, group, full)
             slot = ".".join((*columns, name))
-            entry = ScheduleEntry(entry_path, _scoped(cfg, scope), concatenate, slot, None if setup else stage, shape)
+            entry = ScheduleEntry(entry_path, _scoped(cfg, scope), slot, None if setup else stage, settings)
             self._add(_checked_observation(entry) if group is not None else entry)
 
         for kind in ("actions", "commands", "quantities"):
@@ -280,15 +284,13 @@ class MDPBuilder:
         for group, observations in task.observations.items():
             if "/" in group:
                 raise ValueError(f"Observation group names cannot contain '/': '{group}'.")
-            terms, concatenate = group_terms(observations)
+            settings = group_settings(observations)
             uses = [entry for entry in self._entries.values() if entry.path[:2] == ("observations", group)]
-            if uses and uses[0].concatenate != concatenate:
-                raise ValueError(f"The observations of group '{group}' must all be concatenated or all be separate.")
-            if uses and uses[0].group_shape != group_shape(observations):
-                raise ValueError(f"The observations of group '{group}' must all have the same group shape.")
-            for name, observation in terms.items():
+            if uses and uses[0].group != settings:
+                raise ValueError(f"The observations of group '{group}' must all have the same group settings.")
+            for name, observation in group_terms(observations)[0].items():
                 if observation is not None:
-                    add("observations", name, observation, group, concatenate, group_shape(observations))
+                    add("observations", name, observation, group, settings)
         for kind in ("rewards", "terminations", "events"):
             for name, use in getattr(task, kind).items():
                 if use is not None:
@@ -317,19 +319,17 @@ class MDPBuilder:
         group: str,
         name: str,
         observation: Observation,
-        concatenate: bool = True,
-        shape: tuple[int, ...] | None = None,
+        settings: ObservationGroup | None = None,
     ) -> ScheduleEntry:
-        """Add an observation to a group, concatenated with the group's other terms or in a buffer of its own. A
-        concatenated group may have a ``shape`` per world, see :class:`ObservationGroup`."""
+        """Add an observation to a group with ``settings``, an :class:`ObservationGroup` whose terms are not used: by
+        default, concatenated with the group's other terms."""
         if "/" in group or "/" in name:
             raise ValueError(f"Observation group and term names cannot contain '/': '{group}', '{name}'.")
+        settings = group_settings(settings or {})
         uses = [entry for entry in self._entries.values() if entry.path[:2] == ("observations", group)]
-        if uses and uses[0].concatenate != concatenate:
-            raise ValueError(f"The observations of group '{group}' must all be concatenated or all be in own buffers.")
-        if uses and uses[0].group_shape != shape:
-            raise ValueError(f"The observations of group '{group}' must all have the same group shape.")
-        entry = ScheduleEntry(("observations", group, name), observation, concatenate, group_shape=shape)
+        if uses and uses[0].group != settings:
+            raise ValueError(f"The observations of group '{group}' must all have the same group settings.")
+        entry = ScheduleEntry(("observations", group, name), observation, group=settings)
         return self._add(_checked_observation(entry))
 
     def add_reward(self, name: str, reward: Reward) -> ScheduleEntry:
@@ -1093,9 +1093,17 @@ def _allocate_columns(
     cfg = entry.cfg
     if isinstance(cfg, Observation):
         # Columns are given once the world configs merge, by name, see _allocate_slots.
-        columns = slice(0, math.prod(output_shape) * max(cfg.history_length, 1))
-        output = ObservationOutput(entry.buffer, columns, cfg.noise, cfg.clip, cfg.scale, cfg.history_length)
-        return replace(output, slot=entry.name or entry.path[-1], group_shape=entry.group_shape), None
+        output = ObservationOutput(
+            entry.buffer, slice(0, math.prod(output_shape)), cfg.noise, cfg.clip, cfg.scale, cfg.history_length
+        )
+        group = entry.group
+        return replace(
+            output,
+            slot=entry.name or entry.path[-1],
+            newest_first=group.history_newest_first,
+            group_shape=group.shape,
+            by_step=group.history_by_step,
+        ), None
     if isinstance(cfg, Action):
         # Its columns of the action are given with those of every world config, by name.
         return None, slice(0, output_shape[0])
@@ -1103,12 +1111,14 @@ def _allocate_columns(
 
 
 def _checked_observation(entry: ScheduleEntry) -> ScheduleEntry:
-    """Return an observation's entry, or raise if its group shape does not fit the group."""
-    shape = entry.group_shape
+    """Return an observation's entry, or raise if its group's settings do not fit the group."""
+    shape = entry.group.shape
     if shape is not None and not entry.concatenate:
         raise ValueError(f"{entry}: only a concatenated group can have a shape; separate terms keep their own.")
     if shape is not None and (not shape or any(not isinstance(dim, int) or dim < 1 for dim in shape)):
         raise ValueError(f"{entry}: a group shape is a tuple of positive ints, got {shape}.")
+    if entry.group.history_by_step and not entry.concatenate:
+        raise ValueError(f"{entry}: only a concatenated group can hold its history by step.")
     return entry
 
 
@@ -1522,24 +1532,40 @@ def _allocate_slots(
 
     placed, slots, dims, layouts = {}, [], {}, {}
     for buffer, named in buffers.items():
+        observations = [op.observation for slot_ops in named.values() for op in slot_ops]
+        settings = {(output.group_shape, output.by_step, output.newest_first) for output in observations}
+        if len(settings) > 1:
+            errors.append(f"The world configs give group '{buffer}' different settings: {sorted(map(str, settings))}.")
+        group_shape, by_step = observations[0].group_shape, observations[0].by_step
+        lengths = {output.history_length for output in observations}
+        if by_step and len(lengths) > 1:
+            errors.append(
+                f"Group '{buffer}' holds its history by step, so its observations must have the same history length,"
+                f" got {sorted(lengths)}."
+            )
+        steps = max(*lengths, 1)
+        # By step, the history is the first dimension of the group shape, and the terms concatenate along
+        # the next.
+        frame = group_shape[1:] if by_step and group_shape is not None else group_shape
+        if by_step and group_shape is not None and group_shape[0] != steps:
+            errors.append(f"Group '{buffer}' holds {steps} steps of history, which do not fit its shape {group_shape}.")
+        sizes = {name: max(math.prod(op.shape) for op in slot_ops) for name, slot_ops in named.items()}
         start = 0
         for name, slot_ops in named.items():
             histories = {op.observation.history_length for op in slot_ops}
             if len(histories) > 1:
                 errors.append(f"The observations named '{name}' of '{buffer}' must have the same history length.")
+            history = slot_ops[0].observation.history_length
             if "/" in buffer:
                 shapes = {(op.shape, op.dtype) for op in slot_ops}
                 if len(shapes) > 1:
                     errors.append(f"The observations '{buffer}' must have the same shape and type, got {shapes}.")
-                # Oldest first, as in a concatenated group.
-                history = slot_ops[0].observation.history_length
                 layouts[buffer] = ((history, *slot_ops[0].shape) if history else slot_ops[0].shape, slot_ops[0].dtype)
-            group_shape = slot_ops[0].observation.group_shape
-            for op in slot_ops if group_shape is not None else ():
-                if op.shape[1:] != group_shape[1:]:
+            for op in slot_ops if frame is not None else ():
+                if op.shape[1:] != frame[1:]:
                     errors.append(
-                        f"'{op.name}' of shape {op.shape} must share the shape {group_shape[1:]} after its first"
-                        f" dimension with its group '{buffer}' of shape {group_shape}."
+                        f"'{op.name}' of shape {op.shape} must share the shape {frame[1:]} after its first dimension"
+                        f" with its group '{buffer}' of shape {group_shape}."
                     )
             for first, second in itertools.combinations(slot_ops, 2):
                 if not _exclusive(first, second, modes):
@@ -1547,23 +1573,21 @@ def _allocate_slots(
                         f"'{first.name}' and '{second.name}' share the columns of '{name}' in '{buffer}', so they must"
                         " run in different world configs or in different tasks of a sequence."
                     )
-            size = max(math.prod(op.shape) for op in slot_ops)
-            columns = slice(start, start + size * max(slot_ops[0].observation.history_length, 1))
-            start = columns.stop
+            # A step of history takes its slot's columns, after those of the slot's previous step term by term, and
+            # after those of every slot of the previous step step by step.
+            columns = slice(start, start + sizes[name])
+            stride = sum(sizes.values()) if by_step else sizes[name]
+            start = columns.stop if by_step else columns.start + stride * max(history, 1)
             for op in slot_ops:
-                placed[op.name] = replace(op, observation=replace(op.observation, columns=columns, size=size))
+                placed[op.name] = replace(op, observation=replace(op.observation, columns=columns, stride=stride))
             if any(op.entry_key is not None for op in slot_ops):
-                slots.append(ObservationSlot(buffer, columns, size, tuple(placed[op.name] for op in slot_ops)))
-        dims[buffer] = start
-        group_shapes = {op.observation.group_shape for slot_ops in named.values() for op in slot_ops}
-        if len(group_shapes) > 1:
-            errors.append(
-                f"The world configs give group '{buffer}' different shapes: {sorted(map(str, group_shapes))}."
-            )
-        elif (group_shape := group_shapes.pop()) is not None:
-            if math.prod(group_shape) != start:
+                written = tuple(placed[op.name] for op in slot_ops)
+                slots.append(ObservationSlot(buffer, columns, stride, max(history, 1), written))
+        dims[buffer] = start * steps if by_step else start
+        if group_shape is not None:
+            if math.prod(group_shape) != dims[buffer]:
                 errors.append(
-                    f"Group '{buffer}' has {start} values per world, which do not fit its shape {group_shape}."
+                    f"Group '{buffer}' has {dims[buffer]} values per world, which do not fit its shape {group_shape}."
                 )
             layouts[buffer] = (group_shape, wp.float32)
     return tuple(placed[op.name] for op in ops), tuple(slots), dims, layouts

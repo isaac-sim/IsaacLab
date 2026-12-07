@@ -403,9 +403,9 @@ def _compute_observation(code: Fusion, mdp: MDP, op: TermOp, conditions: Sequenc
     """Compute an observation with its noise, clip, scale, and history into its columns of the group.
 
     The history is a ring indexed by the world's step. Observing writes the value at its step, or fills the history in
-    new episodes and where the op's scope started at this step, then writes the group oldest first, each step in
-    ``size`` columns. Evaluate writes the final observations of the worlds that ended as observing would, and leaves the
-    history.
+    new episodes and where the op's scope started at this step, then writes each step of it ``stride`` columns after
+    the step before it in the group, oldest first or newest first. Evaluate writes the final observations of the
+    worlds that ended as observing would, and leaves the history.
     """
     observation = op.observation
     group, start = observation.group, observation.columns.start
@@ -438,20 +438,22 @@ def _compute_observation(code: Fusion, mdp: MDP, op: TermOp, conditions: Sequenc
 
     history = _array(code, ("history", op.name), wp.array3d(dtype=wp.float32))
     step = f"{_array(code, 'steps', wp.array(dtype=wp.int32))}[world]"
-    columns = [f"{start} + {h * observation.size} + element" for h in range(length)]
+    columns = [f"{start + h * observation.stride} + element" for h in range(length)]
     oldest_first = [f"{history}[world, ({step} + {h + 1}) % {length}, element]" for h in range(length)]
     starts = [] if stepping else [f"{code.argument('new', wp.array(dtype=wp.bool), _mask)}[world]"]
     if op.entry_key is not None:
         starts.append(f"{_array(code, op.entry_key, wp.array(dtype=wp.bool))}[world]")
+    # The final observations end with the value, and leave the history.
+    sources = [*oldest_first[:-1], "value"] if stepping else oldest_first
+    sources = sources[::-1] if observation.newest_first else sources
+    ordered = [f"{out}[world, {column}] = {source}" for column, source in zip(columns, sources)]
     if stepping:
         filled = [f"{out}[world, {column}] = value" for column in columns]
-        latest = [f"{out}[world, {column}] = {slot}" for column, slot in zip(columns[:-1], oldest_first)]
-        latest.append(f"{out}[world, {columns[-1]}] = value")
-        written = []
+        latest, written = ordered, []
     else:
         filled = [f"{history}[world, {h}, element] = value" for h in range(length)]
         latest = [f"{history}[world, {step} % {length}, element] = value"]
-        written = [f"{out}[world, {column}] = {slot}" for column, slot in zip(columns, oldest_first)]
+        written = ordered
     lines = ["value = " + value]
     if starts:
         lines += [f"if {' or '.join(starts)}:", *(f"    {line}" for line in filled), "else:"]
@@ -972,7 +974,7 @@ def _clear(code: Fusion, mdp: MDP, slot: ObservationSlot, stepping: bool) -> Non
     group = slot.buffer
     covers = []
     for op in slot.ops:
-        width = f"element % {slot.size} < {math.prod(op.shape)}"
+        width = f"element < {math.prod(op.shape)}"
         covers.append(width if op.active_key is None else f"({_runs(code, op)} and {width})")
     if stepping:
         # Evaluate clears only the final observations of the worlds that ended.
@@ -981,6 +983,7 @@ def _clear(code: Fusion, mdp: MDP, slot: ObservationSlot, stepping: bool) -> Non
     else:
         key, get = ("observations", group), lambda call: call.observations[group].warp
     out = code.argument(key, wp.array2d(dtype=dtype), get)
-    column, zero = f"{slot.columns.start} + element", f"wp.{dtype.__name__}(0)"
-    lines = [f"if not ({' or '.join(covers)}):", f"    {out}[world, {column}] = {zero}"]
-    code.elements((slot.columns.stop - slot.columns.start,), *lines)
+    # Each thread zeroes an element of the slot in every step of the history.
+    zero = f"wp.{dtype.__name__}(0)"
+    zeros = [f"    {out}[world, {slot.columns.start + k * slot.stride} + element] = {zero}" for k in range(slot.steps)]
+    code.elements((slot.columns.stop - slot.columns.start,), f"if not ({' or '.join(covers)}):", *zeros)

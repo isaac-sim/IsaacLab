@@ -1741,7 +1741,7 @@ def test_groups_that_are_not_concatenated_keep_each_term_shape_and_type():
     builder = mdp2.MDPBuilder(image_scene(num_worlds=1).schema)
     builder.add_observation("policy", "rgb", mdp2.Observation(raw_rgb, inputs={"image": camera.rgb}))
     scaled = mdp2.Observation(raw_rgb, inputs={"image": camera.rgb}, scale=2.0)
-    builder.add_observation("cameras", "scaled", scaled, concatenate=False)
+    builder.add_observation("cameras", "scaled", scaled, mdp2.ObservationGroup(concatenate=False))
     with pytest.raises(ValueError) as error:
         builder.validate()
     for name in ("policy.rgb", "cameras.scaled"):
@@ -1780,12 +1780,12 @@ def test_shaped_groups_stack_channel_first_frames():
     joint = mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos})
     for shape, message in (((2,), "do not fit its shape"), ((1, 1), "must share the shape")):
         builder = mdp2.MDPBuilder(image_scene(num_worlds=1).schema)
-        builder.add_observation("policy", "joint_pos", joint, shape=shape)
+        builder.add_observation("policy", "joint_pos", joint, mdp2.ObservationGroup(shape=shape))
         with pytest.raises(ValueError, match=message):
             builder.validate()
     with pytest.raises(ValueError, match="only a concatenated group"):
         mdp2.MDPBuilder(image_scene(num_worlds=1).schema).add_observation(
-            "p", "j", joint, concatenate=False, shape=(1,)
+            "p", "j", joint, mdp2.ObservationGroup(concatenate=False, shape=(1,))
         )
 
 
@@ -1981,13 +1981,125 @@ def test_tasks_of_a_sequence_run_their_uses_in_turn():
 
     mdp, state, _ = run_progress(task, [[0.0, 0.25]], "warp", capture=False)
     position = mdp.spec().observations["policy"][1]
-    assert (position.name, position.columns, position.history_length) == ("position", slice(2, 4), 2)
+    assert (position.name, position.columns, position.stride, position.history_length) == (
+        "position",
+        slice(2, 3),
+        1,
+        2,
+    )
     assert dict(position.labels) == {
         "observations.policy.reach.position": ("reach",),
         "observations.policy.lift.position": ("lift",),
     }
     assert mdp.observation_mask(state, "policy").tolist() == [[True] * 4]
     assert "during reach" in mdp.describe()
+
+
+def rearranged(buffer: torch.Tensor, widths: tuple[int, ...], length: int, settings: mdp2.ObservationGroup):
+    """Return a group's buffer in the default layout, term by term and oldest first, in the layout of ``settings``."""
+    terms = [term.view(len(buffer), length, -1) for term in buffer.split([width * length for width in widths], dim=1)]
+    terms = [term.flip(1) for term in terms] if settings.history_newest_first else terms
+    if settings.history_by_step:
+        return torch.cat(terms, dim=2).flatten(1)
+    return torch.cat([term.flatten(1) for term in terms], dim=1)
+
+
+def decoded(mdp: mdp2.MDP, buffer: torch.Tensor) -> dict[str, torch.Tensor]:
+    """Return each observation's history, oldest first, read from a group's buffer by its columns in the spec."""
+    histories = {}
+    for columns in mdp.spec().observations["policy"]:
+        start, stop = columns.columns.start, columns.columns.stop
+        steps = [
+            buffer[:, start + k * columns.stride : stop + k * columns.stride] for k in range(columns.history_length)
+        ]
+        histories[columns.name] = torch.stack(steps[::-1] if columns.newest_first else steps, dim=1)
+    return histories
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        mdp2.ObservationGroup(history_newest_first=True),
+        mdp2.ObservationGroup(history_by_step=True),
+        mdp2.ObservationGroup(history_by_step=True, history_newest_first=True),
+    ],
+    ids=["newest_first", "by_step", "by_step_newest_first"],
+)
+def test_history_settings_rearrange_the_default_layout(settings):
+    """Histories by step and newest first are those of the default layout, term by term and oldest first, rearranged:
+    on both backends, in the observations and the final observations, in new episodes and in the shared slot of a
+    sequence, and as the spec reads them. By step, the history is the first dimension of the group's shape, and the
+    terms have the same history length."""
+    by_step = settings.history_by_step
+    for backend in ("torch", "warp"):
+        runs = []
+        for group in (mdp2.ObservationGroup(), dataclasses.replace(settings, shape=(3, 3) if by_step else None)):
+            scene = PointMassScene(num_worlds=2, joint_names=("x", "y"), device=DEVICE)
+            builder = mdp2.MDPBuilder(scene.schema)
+            builder.add_action("joint_effort", mdp2.DirectAction(robot.joint_effort_target))
+            for name, term in (("joint_pos", joint_pos), ("norm", joint_pos_l2)):
+                observation = mdp2.Observation(term, inputs={"joint_pos": robot.joint_pos}, history_length=3)
+                builder.add_observation("policy", name, observation, group)
+            builder.add_termination("time_out", mdp2.TimeLimit(episode_length_s=1.0))
+            mdp = builder.finalize(device=DEVICE, backend=backend, final_observations=True)
+            state, transition = mdp.state(scene), mdp.transition()
+            env_reset(mdp, state, scene, transition.observations, torch.ones(2, dtype=torch.bool, device=DEVICE))
+            steps = []
+            for step in range(6):
+                if step in (2, 3):  # The worlds time out in turn, and start new episodes
+                    state.episode_length.torch[step - 2] = mdp.max_episode_length - 1
+                env_step(mdp, state, scene, torch.tensor([[1.0, -0.5], [0.5, 2.0]], device=DEVICE), transition)
+                steps.append([transition.observations["policy"].torch.clone()])
+                steps[-1].append(transition.final_observations["policy"].torch.clone())
+            runs.append((mdp, steps))
+        (default, expected), (mdp, actual) = runs
+        assert mdp.observation_layouts["policy"][0] == ((3, 3) if by_step else (9,))
+        for buffers, defaults in zip(actual, expected):
+            for buffer, buffer_default in zip(buffers, defaults):
+                assert torch.equal(buffer, rearranged(buffer_default, (2, 1), 3, settings))
+                for name, history in decoded(mdp, buffer).items():
+                    assert torch.equal(history, decoded(default, buffer_default)[name]), name
+
+    # Reach observes both joints and lift one, so that the slot's other column is zeroed in every step once lift runs.
+    def sequence(group: mdp2.ObservationGroup) -> mdp2.TaskCfg:
+        def stage(joint: str, *observed: str) -> mdp2.TaskCfg:
+            inputs = {"joint_pos": robot.joint_pos, "joint_ids": robot.joints(*observed)}
+            position = mdp2.Observation(joint_pos_subset, inputs=inputs, history_length=2)
+            observations = {"policy": dataclasses.replace(group, terms={"position": position})}
+            return mdp2.TaskCfg(observations=observations, done=getattr(mdp2.quantities, joint))
+
+        inputs, params = {"value": mdp2.progress.stage}, {"size": 2}
+        stage_index = mdp2.Observation(mdp2.mdp.one_hot, inputs=inputs, params=params, history_length=2)
+        observations = {"policy": dataclasses.replace(group, terms={"stage": stage_index})}
+        return mdp2.compose(
+            mdp2.TaskCfg(quantities=above("reach", "lift"), observations=observations),
+            mdp2.sequence(reach=stage("reach", "reach", "lift"), lift=stage("lift", "lift")),
+        )
+
+    joints = [[0.0, 0.25], [1.0, 0.25], [1.0, 0.75], [1.0, 0.5]]
+    expected, actual = (
+        check_progress(sequence(mdp2.ObservationGroup()), joints),
+        check_progress(sequence(settings), joints),
+    )
+    for step, step_default in zip(actual, expected):
+        assert torch.equal(step["policy"], rearranged(step_default["policy"], (2, 2), 2, settings))
+    (default, default_state, _), (mdp, state, _) = (
+        run_progress(sequence(group), joints, "warp", capture=False) for group in (mdp2.ObservationGroup(), settings)
+    )
+    mask = rearranged(default.observation_mask(default_state, "policy"), (2, 2), 2, settings)
+    assert not mask.all() and torch.equal(mdp.observation_mask(state, "policy"), mask)
+
+    if by_step:
+        builder = mdp2.MDPBuilder(PointMassScene(num_worlds=1).schema)
+        builder.add_observation(
+            "policy", "a", mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos}), settings
+        )
+        recent = mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos}, history_length=2)
+        builder.add_observation("policy", "b", recent, settings)
+        with pytest.raises(ValueError, match="must have the same history length"):
+            builder.validate()
+        with pytest.raises(ValueError, match="only a concatenated group can hold its history by step"):
+            builder.add_observation("own", "a", recent, dataclasses.replace(settings, concatenate=False))
 
 
 def test_tasks_restart_their_state_timers_and_commands_when_they_start():

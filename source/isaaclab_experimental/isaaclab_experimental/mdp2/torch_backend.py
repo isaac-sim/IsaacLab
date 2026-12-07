@@ -240,10 +240,11 @@ def _compute(mdp: MDP, op: TermOp, call: Call, mask: torch.Tensor | None, steppi
         return
 
     observation = op.observation
-    # The op writes the first columns of each step of history of its slot.
-    steps = max(observation.history_length, 1)
-    slot = call.observations[observation.group].torch[:, observation.columns]
-    destination = slot.view(mdp.num_worlds, steps, observation.size)[:, :, : math.prod(op.shape)]
+    # The op writes the first columns of its slot in each step of history, ``stride`` columns apart.
+    columns, steps = observation.columns, max(observation.history_length, 1)
+    width, stride = columns.stop - columns.start, observation.stride
+    group = call.observations[observation.group].torch
+    destination = group[:, columns.start :].unfold(1, width, stride)[:, :steps, : math.prod(op.shape)]
     if observation.noise is not None:
         noise = rng.uniform(
             state.rng.torch[observation.noise_stream], observation.noise.n_min, observation.noise.n_max, op.shape
@@ -260,8 +261,8 @@ def _compute(mdp: MDP, op: TermOp, call: Call, mask: torch.Tensor | None, steppi
     value = value.reshape(destination.shape)
     if stepping:
         ended = transition.done.torch if mask is None else transition.done.torch & mask
-        final = transition.final_observations[observation.group].torch[:, observation.columns]
-        final = final.view(mdp.num_worlds, steps, observation.size)[:, :, : destination.shape[2]]
+        final = transition.final_observations[observation.group].torch[:, columns.start :]
+        final = final.unfold(1, width, stride)[:, :steps, : destination.shape[2]]
         final.copy_(torch.where(ended[:, None, None], value, final))
         return
     destination.copy_(value if mask is None else torch.where(mask[:, None, None], value, destination))
@@ -270,10 +271,10 @@ def _compute(mdp: MDP, op: TermOp, call: Call, mask: torch.Tensor | None, steppi
 def _history(
     op: TermOp, state: MDPState, value: torch.Tensor, new: torch.Tensor | None, mask: torch.Tensor | None
 ) -> torch.Tensor:
-    """Return an observation's history, oldest first, as ``(num_worlds, history_length, size)``, with the value as its
-    latest step, or filling it where it starts: in ``new`` episodes, and, for an op whose scope changes, where its
-    scope started at this step. The history is a ring indexed by the world's step, which observing (``new`` given)
-    writes in the masked worlds, and evaluate leaves."""
+    """Return an observation's history in the order of its buffer, oldest or newest first, as ``(num_worlds,
+    history_length, size)``, with the value as its latest step, or filling it where it starts: in ``new`` episodes,
+    and, for an op whose scope changes, where its scope started at this step. The history is a ring indexed by the
+    world's step, which observing (``new`` given) writes in the masked worlds, and evaluate leaves."""
     history = state.arrays["history", op.name].torch
     length = history.shape[1]
     steps = state.arrays["steps"].torch.long()
@@ -285,7 +286,8 @@ def _history(
     ring = torch.where(starts[:, None, None], value[:, None].expand_as(ring), ring)
     if new is not None:
         history.copy_(ring if mask is None else torch.where(mask[:, None, None], ring, history))
-    order = (steps[:, None] + 1 + torch.arange(length, device=steps.device)) % length
+    positions = torch.arange(length, device=steps.device)
+    order = (steps[:, None] + 1 + (positions.flip(0) if op.observation.newest_first else positions)) % length
     return ring.gather(1, order[:, :, None].expand_as(ring))
 
 
@@ -342,20 +344,21 @@ def _apply_tuned(tuned: tuple[TunedValue, ...], state: MDPState, mask: torch.Ten
 
 
 def _clear(mdp: MDP, slot: ObservationSlot, call: Call, stepping: bool) -> None:
-    """Zero the columns of a slot that no op writes at this step, in every world."""
-    steps = slot.columns.stop - slot.columns.start
-    columns = torch.arange(steps, device=mdp.device) % slot.size
-    covered = torch.zeros(mdp.num_worlds, steps, dtype=torch.bool, device=mdp.device)
+    """Zero the columns of a slot that no op writes at this step, in every world and step of history."""
+    size = slot.columns.stop - slot.columns.start
+    columns = torch.arange(size, device=mdp.device)
+    covered = torch.zeros(mdp.num_worlds, size, dtype=torch.bool, device=mdp.device)
     for op in slot.ops:
         active = _active(op, call.state)
         width = columns < math.prod(op.shape)
         covered |= width if active is None else active.torch[:, None] & width
     if stepping:
         # Evaluate clears only the final observations of the worlds that ended.
-        final = call.transition.final_observations[slot.buffer].torch[:, slot.columns]
-        final.masked_fill_(~covered & call.transition.done.torch[:, None], 0.0)
-        return
-    call.observations[slot.buffer].torch[:, slot.columns].masked_fill_(~covered, 0.0)
+        buffer, cleared = call.transition.final_observations, ~covered & call.transition.done.torch[:, None]
+    else:
+        buffer, cleared = call.observations, ~covered
+    steps = buffer[slot.buffer].torch[:, slot.columns.start :].unfold(1, size, slot.stride)[:, : slot.steps]
+    steps.masked_fill_(cleared[:, None], 0.0)
 
 
 def _progress(state: MDPState, tree: TaskTree, path: str, name: str) -> torch.Tensor:
