@@ -37,8 +37,6 @@ def install_settled_default_state(env: ManagerBasedEnv, env_ids: torch.Tensor | 
         curve = _source_curve(env, side)
         positions = read_shoelace_attribute(curve, "settledPositions", (cable.num_segments, 3))
         orientations = read_shoelace_attribute(curve, "settledOrientations", (cable.num_segments, 4), quaternion=True)
-        # Poses in the source environment's frame: its prim carries the environment origin only when
-        # the stage itself was replicated, which physics-only replication (no Kit) does not do.
         transform = _source_transform(curve, env.sim.stage.GetPrimAtPath(env.scene.env_prim_paths[0]))
         matrix = np.asarray(transform)
         positions = positions @ matrix[:3, :3] + matrix[3, :3]
