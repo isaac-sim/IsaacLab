@@ -88,8 +88,6 @@ def _simulation(monkeypatch):
 
 
 def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
-    from isaaclab_ov.renderers import OVRTXBackendCfg
-
     renderer = OVRTXRenderer(OVRTXRendererCfg(), sim=SimulationContext.instance())
     renderer.backend = SimpleNamespace(
         clone_copies=[],
@@ -98,7 +96,7 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
         clone_positions=None,
         render_products=set(),
         unrendered={},
-        cfg=OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=False, device="cpu"),
+        cfg=SimpleNamespace(read_gpu_transforms=False),
     )
     renderer.scene = renderer.backend
     renderer.backend.renderer = SimpleNamespace(

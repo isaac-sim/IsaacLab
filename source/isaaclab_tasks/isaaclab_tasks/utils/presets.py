@@ -24,6 +24,7 @@ from .hydra import PresetCfg
 class MultiBackendRendererCfg(PresetCfg):
     rtx: OVRTXRendererCfg = OVRTXRendererCfg()
     ovrtx: OVRTXRendererCfg = OVRTXRendererCfg()
+    ovrtx_minimal: OVRTXRendererCfg = OVRTXRendererCfg(minimal_only=True)
     newton_warp: NewtonWarpRendererCfg = NewtonWarpRendererCfg()
     newton_optix: NewtonOptixRendererCfg = NewtonOptixRendererCfg()
     default: NewtonWarpRendererCfg = NewtonWarpRendererCfg()

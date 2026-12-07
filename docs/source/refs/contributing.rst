@@ -687,7 +687,8 @@ Shared sensor capabilities and storage
 
 Shared concepts have one owner, but backend capabilities can differ. Validate requested features
 before allocating resources. Keep optional measurements in coherent groups with explicit absence;
-never substitute zero measurements for unsupported features. A backend may extend a common data
+never substitute zero measurements for unsupported features. Validate camera/renderer compatibility in renderer
+configuration, before native initialization; do not silently change a requested rendering mode. A backend may extend a common data
 container with its own fields and lifecycle. Use the existing sensor factory and initialization
 root, not another capability registry or backend-specific copies of shared storage.
 

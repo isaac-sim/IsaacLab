@@ -19,10 +19,12 @@ from isaaclab.renderers import RenderBufferKind, RenderBufferSpec
 from isaaclab.renderers._rtx_renderer_cfg import (
     _apply_minimal_shading_mode,
     _apply_render_mode,
+    _resolve_rtx_render_mode,
     _RtxMinimalShadingMode,
     _RtxRenderMode,
 )
 from isaaclab.renderers.renderer_cfg import RendererCfg
+from isaaclab.sensors.camera.camera_cfg import _render_data_types
 from isaaclab.sim import BackendCfg
 from isaaclab.utils import configclass
 
@@ -59,8 +61,8 @@ class OVRTXBackendCfg(BackendCfg):
     """Normalized simulation device: ``cpu`` or ``cuda:<index>``."""
     motion_bvh: Literal["disable", "enable", "auto"] | None = None
     """Motion BVH mode passed to the native engine."""
-    _minimal_only: bool = False
-    """Whether native startup enables only RTX Minimal. Clone preparation derives it from the scene's cameras."""
+    minimal_only: bool = False
+    """Whether native startup disables PT and RT2, leaving only Minimal available."""
 
 
 @configclass
@@ -85,6 +87,18 @@ class OVRTXRendererCfg(RendererCfg):
 
     cloning_contexts: tuple[type | str, ...] = ("isaaclab_ov.cloner:OvrtxReplicateContext",)
     """Request native OVRTX copies; clone preparation may select a shared OVStage instead."""
+
+    minimal_only: bool = False
+    """Initialize only Minimal rendering resources to reduce GPU memory usage. Defaults to False.
+
+    This restricts native startup; it does not select a camera's render mode. Use
+    :meth:`apply_render_mode` or a ``simple_shading_*`` output to select Minimal for each camera.
+    Incompatible cameras fail configuration validation. False enables all rendering modes.
+
+    OVRTX shares graphics resources across native renderer instances in the process. Active
+    instances must agree on mode availability. Close all renderers before changing it; graphics
+    resources are released when the last instance closes. OVXR requires all modes enabled.
+    """
 
     async_rendering: bool = False
     """Trade one capture of camera latency for pipelined rendering. Defaults to False (synchronous).
@@ -169,6 +183,13 @@ class OVRTXRendererCfg(RendererCfg):
         for label, color in self.semantic_segmentation_mapping.items():
             if len(color) != 4 or any(type(channel) is not int or not 0 <= channel <= 255 for channel in color):
                 raise ValueError(f"Semantic color for {label!r} must have four integer channels in [0, 255].")
+
+    def validate_camera_config(self, camera: CameraCfg) -> None:
+        """Validate camera outputs and render mode against native startup availability."""
+        super().validate_camera_config(camera)
+        mode, _ = _resolve_rtx_render_mode(camera.render_settings, _render_data_types(camera))
+        if self.minimal_only and mode != RtxRenderMode.MINIMAL:
+            raise ValueError("OVRTX minimal_only=True requires a Minimal camera; select Minimal or minimal_only=False.")
 
     def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
         """Return the per-output layouts supported by the OVRTX renderer."""

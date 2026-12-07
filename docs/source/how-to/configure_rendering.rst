@@ -99,19 +99,9 @@ training that only needs simplified color, select a ``simple_shading_*`` preset 
 .. code-block:: bash
 
    uv run isaaclab train --rl_library rsl_rl \
-      --task Isaac-Cartpole-Camera \
-      physics=newton_mjwarp renderer=ovrtx \
+      --task Isaac-Cartpole-Camera --visualizer=none \
+      physics=newton_mjwarp renderer=ovrtx_minimal \
       presets=simple_shading_diffuse_mdl
-
-When every OVRTX consumer of a simulation is a camera declared in its scene that renders in
-Minimal mode, OVRTX starts with only Minimal available. This avoids the memory that real-time path
-tracing and path tracing reserve even when no camera uses them. A scene with a camera that uses
-real-time path tracing keeps every mode, without this saving. A camera created after a
-Minimal-only start that requests real-time path tracing is demoted to Minimal mode with its
-configured Minimal settings, and a warning is logged; declare it in the scene to keep its mode.
-A later simulation in the same process can use other modes after the earlier one closes.
-See OVRTX's :ovrtx-docs:`startup render mode availability <core/renderer_configuration.rst#startup-render-mode-availability>`
-for the native rules.
 
 In RTX Minimal mode, :class:`~isaaclab_ov.renderers.OVRTXRendererCfg.enable_shadows` controls
 directional-light shadow rays. They improve visual faithfulness but cost render time. Path-traced
@@ -122,6 +112,57 @@ OVRTX outputs always cast shadows, so this option does not affect regular ``rgb`
    from isaaclab_ov.renderers import OVRTXRendererCfg
 
    renderer_cfg = OVRTXRendererCfg(enable_shadows=True)
+
+Minimal-only startup
+~~~~~~~~~~~~~~~~~~~~
+
+For a workload that only needs Minimal rendering, explicitly set
+:attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.minimal_only` to ``True``. This enables Minimal
+and disables PT/RT2 before native graphics initialization, avoiding their unused pipelines and
+texture buffers. The default, ``False``, enables all rendering modes.
+
+Startup availability and per-camera render mode are separate. Select Minimal for each camera
+with ``apply_render_mode()`` or a ``simple_shading_*`` output; setting ``minimal_only=True``
+does not change a camera's selected mode or shading level:
+
+.. code-block:: python
+
+   from isaaclab.sensors import CameraCfg
+   from isaaclab_ov.renderers import OVRTXRendererCfg, RtxMinimalShadingMode, RtxRenderMode
+
+   camera_cfg = CameraCfg(
+       prim_path="/World/Camera",
+       width=64,
+       height=64,
+       data_types=["rgb"],
+       renderer_cfg=OVRTXRendererCfg(minimal_only=True),
+   )
+   OVRTXRendererCfg.apply_render_mode(camera_cfg, RtxRenderMode.MINIMAL)
+   OVRTXRendererCfg.apply_minimal_shading_mode(camera_cfg, RtxMinimalShadingMode.FULL_MDL)
+
+For tasks using the shared renderer presets, ``renderer=ovrtx_minimal`` selects
+``OVRTXRendererCfg(minimal_only=True)`` for their cameras. Combine it with a simple-shading
+preset or explicit Minimal camera settings:
+
+.. code-block:: bash
+
+   uv run isaaclab train --rl_library rsl_rl \
+      --task Isaac-Cartpole-Camera --visualizer=none \
+      physics=newton_mjwarp renderer=ovrtx_minimal presets=simple_shading_diffuse_mdl
+
+The existing ``renderer=ovrtx`` preset keeps its startup behavior. To opt in for just a
+specific camera configuration, set ``env.scene.tiled_camera.renderer_cfg.minimal_only=true``
+after selecting ``renderer=ovrtx``; substitute that task's camera field name.
+
+All active OVRTX engines share native mode availability and must agree on it. OVXR requires
+all modes. A Minimal-only renderer rejects incompatible camera configurations, including
+cameras added later, instead of changing their requested mode. Keep ``minimal_only=False``
+for mixed workloads or applications that intend to add RT2 cameras later.
+
+To change availability, close every OVRTX renderer before creating the next simulation.
+The last renderer's destruction releases shared graphics resources; no resources are retained
+for the next simulation. External native instances must also close and release any keep-alive
+retention they explicitly enabled.
 
 RTX render modes
 ~~~~~~~~~~~~~~~~
