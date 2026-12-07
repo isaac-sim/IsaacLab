@@ -19,9 +19,12 @@ from isaaclab.envs import (
     SubTaskConstraintCoordinationScheme,
     SubTaskConstraintType,
 )
+from isaaclab.utils.datasets import DatasetExportMode, EpisodeRecorder, EpisodeRecorderCfg
 
 from isaaclab_mimic.datagen import generation
 from isaaclab_mimic.datagen.data_generator import DataGenerator
+
+pytestmark = [pytest.mark.unit, pytest.mark.kitless]
 
 FUSE_STEPS = 40
 
@@ -77,7 +80,10 @@ def _run(
         step=step,
         reset=lambda env_ids=None: None,
         close=lambda: None,
-        sim=SimpleNamespace(is_stopped=lambda: False),
+        sim=SimpleNamespace(is_stopped=lambda: False, consume_reset_request=lambda: False),
+        obs_buf={"policy": torch.zeros(num_envs, 1)},
+        action_manager=SimpleNamespace(action=torch.zeros(num_envs, 7), active_terms=[]),
+        scene=SimpleNamespace(get_state=lambda **kw: {"position": torch.full((num_envs, 1), float(steps["n"]))}),
         cfg=SimpleNamespace(
             datagen_config=SimpleNamespace(
                 generation_guarantee=generation_guarantee,
@@ -86,11 +92,17 @@ def _run(
             )
         ),
     )
+    recorder = EpisodeRecorder(EpisodeRecorderCfg(dataset_export_mode=DatasetExportMode.EXPORT_NONE), num_envs, "cpu")
     try:
-        generation.env_loop(env, reset_queue, action_queue, None, loop)
+        generation.env_loop(env, reset_queue, action_queue, None, loop, recorder=recorder)
         how = "exited"
     except _Fuse:
         how = "fuse"
+    episode = recorder.get_episode(0)
+    assert len(episode.data["actions"]) == min(steps["n"], FUSE_STEPS + 1)
+    torch.testing.assert_close(
+        episode.data["states"]["position"][:, 0], torch.arange(1, min(steps["n"], FUSE_STEPS) + 1).float()
+    )
     return how, generation.num_success, generation.num_failures, generation.num_attempts
 
 
@@ -177,8 +189,10 @@ def _generate_pair(constraint_type, starts, length):
     env.get_robot_eef_pose.return_value = torch.eye(4)[None]
     env.get_object_poses.return_value = {"box": box[None]}
     success = SimpleNamespace(func=lambda env: [False], params={})
+    recorder = EpisodeRecorder(EpisodeRecorderCfg(dataset_export_mode=DatasetExportMode.EXPORT_NONE), 1, env.device)
+    generator = DataGenerator(env, recorder, src_demo_datagen_info_pool=pool)
     asyncio.get_event_loop().run_until_complete(
-        DataGenerator(env, pool).generate(0, success, env_reset_queue=AsyncMock(), export_demo=False)
+        generator.generate(0, success, env_reset_queue=AsyncMock(), export_demo=False)
     )
 
     return commands, poses, box

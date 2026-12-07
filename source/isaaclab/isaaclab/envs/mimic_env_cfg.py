@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import enum
 
-from ..managers.recorder_manager import RecorderManagerBaseCfg
 from ..utils import configclass
+from ..utils.datasets import EpisodeRecorderCfg
 
 
 @configclass
@@ -238,7 +238,7 @@ class MimicEnvCfg:
     """Pairs of subtasks to sequence or coordinate. Each subtask can belong to one pair."""
 
     # Optional recorder configuration
-    mimic_recorder_config: RecorderManagerBaseCfg | None = None
+    mimic_recorder_config: EpisodeRecorderCfg | None = None
 
     def validate_config(self) -> None:
         """Reject constraints that cannot be scheduled."""
