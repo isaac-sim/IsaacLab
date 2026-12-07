@@ -70,9 +70,16 @@ The default ``step`` keeps action processing, physics stepping, reward and termi
 reset logic, command/event updates, and observation computation visible in one function. Custom
 functions can write out the same sequence and insert their own work between any of these operations.
 
-For per-physics-step capture, write the decimation loop in your script and set backend
-decimation to one before the first environment step. The :ref:`recorder-capture` example shows
-the usual control-step capture sequence with explicit export and reset.
+Custom steps start with single-substep physics calls and own their decimation loop. The default
+step explicitly delegates actions and decimation to the backend when compatible. A custom step
+that calls the default implementation also uses that delegation.
+
+LEAPP export selects an explicit step before construction: annotation runs on the first action
+application, while subsequent physics substeps read fresh state. Training-only terms are omitted
+in configuration. It does not wrap action-manager methods or change their capture capability.
+Capability describes whether an operation supports graph capture; the step owns where it executes.
+The :ref:`recorder-capture` example shows the usual control-step capture sequence with explicit
+export and reset.
 
 For recording at control-step boundaries, select ``autoreset=False`` before constructing the environment
 and capture around the normal ``step`` call. The caller then owns both task and visualizer-requested resets.

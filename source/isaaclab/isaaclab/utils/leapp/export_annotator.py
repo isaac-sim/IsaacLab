@@ -60,7 +60,7 @@ from .utils import (
 )
 
 if TYPE_CHECKING:
-    from ...envs import ManagerBasedEnv
+    from ...envs import ManagerBasedRLEnv
 
 
 logger = logging.getLogger(__name__)
@@ -268,7 +268,6 @@ class ExportPatcher:
         self._action_output_cache: list[TensorSemantics] = []
         self._captured_write_term_names: set[str] = set()
         self._fallback_term_names: set[str] = set()
-        self._pending_action_output_export: bool = False
         self._last_action_state_terms: dict[str, str | None] = {}
         self._action_term_scene_keys: dict[str, str] = {}
 
@@ -279,7 +278,7 @@ class ExportPatcher:
             env: Wrapped manager-based environment whose unwrapped instance
                 should be patched.
         """
-        unwrapped = env.env.unwrapped
+        unwrapped = env.unwrapped
         task_name = str(unwrapped.spec.id)
         self.task_name = task_name
 
@@ -290,51 +289,13 @@ class ExportPatcher:
             self._annotated_tensor_cache,
         )
 
-        self._disable_training_managers(unwrapped)
+        unwrapped.export_patcher = self
         self._patch_observation_manager(unwrapped.observation_manager, proxy_env)
         self._patch_history_buffers(unwrapped.observation_manager)
         self._patch_action_manager(
             unwrapped.action_manager,
             self._annotated_tensor_cache,
         )
-
-    # ── Disable training-only managers ─────────────────────────────
-
-    @staticmethod
-    def _disable_training_managers(unwrapped):
-        """Replace training-only manager methods with no-ops.
-
-        During export the curriculum, reward, termination, and recorder
-        managers serve no purpose.  Disabling them avoids side-effect
-        crashes (e.g. ADR curriculum terms accessing nullified noise
-        configs) and removes unnecessary computation.
-
-        Args:
-            unwrapped: Unwrapped environment whose training-only managers
-                should be disabled.
-        """
-        num_envs = unwrapped.num_envs
-        device = unwrapped.device
-        _zero_reward = torch.zeros(num_envs, device=device)
-        _no_termination = torch.zeros(num_envs, dtype=torch.bool, device=device)
-
-        def _zero_reward_compute(dt):
-            return _zero_reward
-
-        def _no_termination_compute():
-            return _no_termination
-
-        def _noop(*args, **kwargs):
-            return None
-
-        if hasattr(unwrapped, "curriculum_manager"):
-            unwrapped.curriculum_manager.compute = _noop
-
-        if hasattr(unwrapped, "reward_manager"):
-            unwrapped.reward_manager.compute = _zero_reward_compute
-
-        if hasattr(unwrapped, "termination_manager"):
-            unwrapped.termination_manager.compute = _no_termination_compute
 
     @staticmethod
     def _resolve_scene_entity_key(scene, entity: Any) -> str | None:
@@ -439,7 +400,7 @@ class ExportPatcher:
     # ── Action manager patches ────────────────────────────────────
 
     def _patch_action_manager(self, action_manager, cache):
-        """Patch action terms with write/read proxies and manager hooks.
+        """Patch action terms with write/read proxies.
 
         Args:
             action_manager: Action manager instance to patch.
@@ -475,77 +436,35 @@ class ExportPatcher:
                 )
                 self._action_term_scene_keys[term_name] = scene_key
 
-        self._patch_action_manager_methods(action_manager)
-
-    def _patch_action_manager_methods(self, action_manager):
-        """Patch ``process_action`` and ``apply_action`` on the action manager instance.
-
-        ``process_action`` marks a new policy step after the manager's native processing.
-
-        ``apply_action`` coordinates the cache and output lifecycle:
-
-        - **Tracing pass** (first ``apply_action`` after ``process_action``):
-          The cache still holds TracedTensors populated by ``compute_group``.
-          Action terms that read state (e.g. ``RelativeJointPositionAction``
-          reading ``joint_pos``) get those TracedTensors from the cache,
-          keeping the LEAPP graph connected.  After ``output_tensors()`` the
-          cache is cleared so subsequent decimation sub-steps read fresh values.
-
-        - **Remaining decimation sub-steps**: The cache is cleared **before** running
-          action terms so every ``.data`` read returns the current simulator
-          value, preserving simulation correctness.
+    def export_actions(self, action_manager):
+        """Apply and export the first substep's actions using the current observation trace.
 
         Args:
-            action_manager: Action manager whose instance methods should be
-                wrapped.
+            action_manager: Action manager whose processed actions are ready to apply.
         """
-        # the patched apply_action runs Python, so it stays in the environment's loop
-        action_manager.is_graphable = False
-        original_process = action_manager.process_action
-        original_apply = action_manager.apply_action
-        task_name = self.task_name
-        cache = self._annotated_tensor_cache
-
-        def patched_process_action(action: torch.Tensor):
-            """Process the action and request output capture on the next apply."""
-            original_process(action)
-            self._pending_action_output_export = True
-
-        def patched_apply_action():
-            """Coordinate cache lifecycle and LEAPP output annotation."""
-            if not self._pending_action_output_export:
-                cache.clear()
-                return original_apply()
-
-            # Tracing pass: cache still holds TracedTensors from compute_group.
-            self._action_output_cache.clear()
-            self._captured_write_term_names.clear()
-            original_apply()
-
-            self._action_output_cache.extend(self._collect_processed_action_fallbacks(action_manager))
-            if self._last_action_state_terms:
-                last_action_updates = {}
-                for state_name, action_name in self._last_action_state_terms.items():
-                    if action_name is None:
-                        last_action_updates[state_name] = action_manager._action
-                    else:
-                        last_action_updates[state_name] = action_manager.get_term(action_name).raw_actions
-                annotate.update_state(task_name, last_action_updates)
-            fallback_terms = self._fallback_term_names
-            static_values = self._collect_action_static_outputs(action_manager, fallback_terms)
-            annotate.output_tensors(
-                task_name,
-                self._action_output_cache,
-                static_outputs=static_values or None,
-                export_with=self.export_method,
+        self._action_output_cache.clear()
+        self._captured_write_term_names.clear()
+        action_manager.apply_action()
+        self._action_output_cache.extend(self._collect_processed_action_fallbacks(action_manager))
+        if self._last_action_state_terms:
+            annotate.update_state(
+                self.task_name,
+                {
+                    state_name: action_manager.action
+                    if action_name is None
+                    else action_manager.get_term(action_name).raw_actions
+                    for state_name, action_name in self._last_action_state_terms.items()
+                },
             )
-            self._pending_action_output_export = False
-            self._action_output_cache.clear()
-            cache.clear()
-            return None
-
-        action_manager.process_action = patched_process_action
-        action_manager.apply_action = patched_apply_action
+        static_values = self._collect_action_static_outputs(action_manager, self._fallback_term_names)
+        annotate.output_tensors(
+            self.task_name,
+            self._action_output_cache,
+            static_outputs=static_values or None,
+            export_with=self.export_method,
+        )
+        self._action_output_cache.clear()
+        self._annotated_tensor_cache.clear()
 
     # ── Observation term wrappers ─────────────────────────────────
 
@@ -787,48 +706,48 @@ class ExportPatcher:
 
 
 # ══════════════════════════════════════════════════════════════════
-# Public entry point
+# Explicit export step
 # ══════════════════════════════════════════════════════════════════
 
 
-def patch_env_for_export(
-    env: ManagerBasedEnv,
-    export_method: str,
-    required_obs_groups: set[str] | None = None,
-) -> None:
-    """Patch the env's observation and action managers for LEAPP export.
+def step_for_export(env: ManagerBasedRLEnv, action: torch.Tensor):
+    """Trace policy outputs once, then advance each physics substep with fresh state reads.
 
-    This is a thin public entry point around ``ExportPatcher``.  It mutates
-    the provided env instance in-place so that:
-
-    - Observation terms route through proxy objects that annotate tensor
-      reads from **any** scene entity data class (articulations, rigid
-      objects, sensors, etc.).
-    - Action terms route through proxy objects that annotate both data
-      reads **and** ``Articulation`` write methods.
-
-    Data properties are resolved lazily through proxies — no hardcoded
-    class list is required. To produce LEAPP input annotations, the
-    accessed data property getter must carry ``_leapp_semantics``.
-    Likewise, action-side write methods must be annotated to produce
-    semantic LEAPP outputs. Undecorated reads and writes are forwarded
-    as normal runtime access, but they do not gain semantic annotation
-    metadata through this patching path.
-
-    State reads are deduplicated across observation and action paths via a
-    shared cache, so a property like ``joint_pos`` that is read by both an
-    observation term and a relative-position action term appears as a single
-    LEAPP input edge.
-
-    The underlying env, scene, assets, and tensors remain shared with the rest
-    of the pipeline; only the manager call paths are redirected.
+    Selected through ``step_fn`` before constructing the environment. The export workflow
+    disables training terms in config and installs ``export_patcher`` before the first step.
+    Actions stay outside the physics graph because annotation executes in Python.
 
     Args:
-        env: Manager-based environment to patch in place.
-        export_method: LEAPP export backend passed to
-            :func:`annotate.output_tensors`.
-        required_obs_groups: Observation groups that should be patched, or
-            ``None`` to patch all groups.
+        env: Environment prepared for LEAPP export.
+        action: Policy actions for this environment step.
+
+    Returns:
+        Observations, zero rewards, false termination flags, and extras.
     """
-    patcher = ExportPatcher(export_method, required_obs_groups=required_obs_groups)
-    patcher.setup(env)
+    env.action_manager.process_action(action.to(env.device))
+    for substep in range(env.cfg.decimation):
+        if substep == 0:
+            env.export_patcher.export_actions(env.action_manager)
+        else:
+            env.action_manager.apply_action()
+        env.scene.write_data_to_sim()
+        env._sim_step_counter += 1
+        env.sim.step(render=False)
+        if env._sim_step_counter % env.cfg.sim.render_interval == 0 and env.sim.is_rendering:
+            env.sim.render(skip_app_pumping=not env.render_enabled)
+        env.scene.update(dt=env.physics_dt)
+        env.export_patcher._annotated_tensor_cache.clear()
+
+    env.episode_length_buf += 1
+    env.common_step_counter += 1
+    env.reset_buf = env.termination_manager.compute()
+    env.reset_terminated = env.termination_manager.terminated
+    env.reset_time_outs = env.termination_manager.time_outs
+    env.reward_buf = env.reward_manager.compute(dt=env.step_dt)
+    env.command_manager.compute(dt=env.step_dt)
+    if "interval" in env.event_manager.active_terms:
+        env.event_manager.apply(mode="interval", dt=env.step_dt)
+    for recorder in env.video_recorders:
+        recorder.step()
+    env.obs_buf = env.observation_manager.compute(update_history=True)
+    return env.obs_buf, env.reward_buf, env.reset_terminated, env.reset_time_outs, env.extras
