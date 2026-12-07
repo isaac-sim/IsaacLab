@@ -845,6 +845,7 @@ class NewtonVisualizerBase(BaseVisualizer):
                     "gravity": sim.cfg.gravity,
                 },
                 window_cfg=self.cfg.window,
+                legacy_gui=True,  # Isaac Lab draws its own sidebar; Newton's docked workspace skips it.
             )  # fmt: skip
         self._viewer.marker_groups = sim.vis_marker_registry.get_groups().values()
         self._viewer._view_controls = self._draw_streaming_view_controls
