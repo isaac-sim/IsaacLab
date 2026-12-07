@@ -165,7 +165,7 @@ def test_camera_async_ppisp_supports_explicit_and_legacy_configs(monkeypatch):
 
 @contextlib.contextmanager
 def _newton_cube_scene(device: str, num_envs: int, **camera_kwargs):
-    """Yield an unlit Newton camera above a cube in each environment, and a function that captures ``rgb_hdr``."""
+    """Yield the mounted Newton camera, an ``rgb_hdr`` capture function, and their scene."""
     pytest.importorskip("isaaclab_newton")
     pytest.importorskip("newton")
     from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg

@@ -344,7 +344,6 @@ class DirectRLEnv(gym.Env):
         self._reset_idx(indices)
 
         # update articulation kinematics
-        self.scene.write_data_to_sim()
         self.sim.forward()
 
         # if sensors are added to the scene, make sure we render to reflect changes in reset
@@ -437,8 +436,12 @@ class DirectRLEnv(gym.Env):
         # Resolve automatic and viewer-requested resets before capturing or changing state.
         if self.sim.consume_reset_request():
             self.reset_terminated |= ~self.reset_buf
-            self.reset_buf[:] = True
-        reset_env_ids = self._reset_envs_from_buffer()
+            reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
+            if self.cfg.compute_final_obs:
+                self.extras["final_obs"] = tree_map(torch.clone, self._compute_observations())
+            self._reset_idx(reset_env_ids)
+        else:
+            reset_env_ids = self._reset_envs_from_buffer()
         if reset_env_ids is None:
             if self.cfg.compute_final_obs:
                 raise RuntimeError(
@@ -449,7 +452,6 @@ class DirectRLEnv(gym.Env):
                     "Mask-native reset overrides must return reset indices when RTX reset rerenders are enabled."
                 )
         elif len(reset_env_ids) > 0:
-            self.scene.write_data_to_sim()
             self.sim.forward()
             if self.render_enabled and is_rendering and self.has_rtx_sensors:
                 for _ in range(self.cfg.num_rerenders_on_reset):

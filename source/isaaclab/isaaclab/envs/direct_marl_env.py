@@ -358,7 +358,6 @@ class DirectMARLEnv(gym.Env):
         # reset state of scene
         indices = torch.arange(self.num_envs, dtype=torch.int64, device=self.device)
         self._reset_idx(indices)
-        self.scene.write_data_to_sim()
         self.sim.forward()
         if self.has_rtx_sensors:
             for _ in range(self.cfg.num_rerenders_on_reset):
@@ -451,8 +450,9 @@ class DirectMARLEnv(gym.Env):
             manual_reset_mask = ~self.reset_buf
             for terminated in self.terminated_dict.values():
                 terminated |= manual_reset_mask
-            self.reset_buf[:] = True
-        reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1)
+            reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int64)
+        else:
+            reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1)
         if len(reset_env_ids) > 0:
             # capture the per-agent terminal observation before reset and expose it for Same-Step
             # autoreset. apply the same observation noise as the returned obs so the bootstrapped
@@ -463,7 +463,6 @@ class DirectMARLEnv(gym.Env):
                 for agent, obs in terminal_obs.items():
                     self.extras[agent]["final_obs"] = obs
             self._reset_idx(reset_env_ids)
-            self.scene.write_data_to_sim()
             self.sim.forward()
             if self.render_enabled and is_rendering and self.has_rtx_sensors:
                 for _ in range(self.cfg.num_rerenders_on_reset):

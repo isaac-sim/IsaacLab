@@ -246,14 +246,14 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # Resolve automatic and viewer-requested resets before capturing or changing state.
         if self.sim.consume_reset_request():
             self.reset_terminated |= ~self.reset_buf
-            self.reset_buf[:] = True
-        reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
+            reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
+        else:
+            reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
         if len(reset_env_ids) > 0:
             if self.cfg.compute_final_obs:
                 self.extras["final_obs"] = self.observation_manager.compute()
             self.recorder_manager.record_pre_reset(reset_env_ids)
             self._reset_idx(reset_env_ids)
-            self.scene.write_data_to_sim()
             self.sim.forward()
             if self.render_enabled and is_rendering and self.has_rtx_sensors:
                 for _ in range(self.cfg.num_rerenders_on_reset):
