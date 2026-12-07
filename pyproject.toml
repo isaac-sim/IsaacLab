@@ -399,7 +399,6 @@ markers = [
     "benchmark: test covers the Isaac Lab benchmark framework and infrastructure",
     "rendering: test exercises the rendering / camera / visualizer pipeline",
     "smoke: tests for core installation, task, and RL functionality",
-    "kitless: test must pass inside the Kit-less container, which has no Isaac Sim runtime",
     "ov: test runs or imports the OV libraries (ovphysx, ovrtx, ovstage)",
 ]
 

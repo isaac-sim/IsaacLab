@@ -231,7 +231,6 @@ def test_configure_logging_basic():
     assert rate_filter.interval == 5
 
 
-@pytest.mark.kitless
 def test_configure_logging_with_file(monkeypatch):
     """Test configure_logging with file logging in a custom (nested) directory and that reconfiguring releases it."""
     fixed_time = datetime(2026, 1, 1, 12, 0, 0)
