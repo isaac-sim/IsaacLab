@@ -498,7 +498,6 @@ def _assert_no_atexit_errors(output: str) -> None:
     assert "Error in atexit._run_exitfuncs" not in output, output[-8000:]
 
 
-@pytest.mark.kitless
 @pytest.mark.integration
 @pytest.mark.skipif(not _CPU_DEVICES, reason="Requires a selected CPU test device")
 def test_live_ovd_recording(tmp_path):
@@ -616,7 +615,6 @@ def test_retained_binding_preserves_uncaught_failure_exit_status():
     _assert_no_atexit_errors(output)
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize(
     ("device", "rate", "override", "expected"),
     [("cpu", 60, None, True), ("gpu", 120, None, True), ("gpu", 120, False, False), ("cpu", 60, True, True)],
@@ -660,7 +658,6 @@ def test_scene_settings(monkeypatch, manager, device, rate, override, expected):
             assert not prim.GetAttribute("physxScene:gpuMaxNumPartitions").HasAuthoredValue()
 
 
-@pytest.mark.kitless
 def test_scene_contact_settings_are_authored_only_when_selected(monkeypatch, manager):
     """Optional contact tuning reaches the scene prim; unset fields keep the stage value."""
     from isaaclab_ov.physics.ovphysx_manager_cfg import OvPhysxCfg
@@ -771,7 +768,6 @@ def test_default_cache_dir_rejects_a_directory_owned_by_another_user(manager_mod
         manager_module._prepare_default_cache_dir(str(target))
 
 
-@pytest.mark.kitless
 @pytest.mark.integration
 @pytest.mark.parametrize("device", _CPU_DEVICES)
 def test_shared_cpu_stage_materializes_clone_worlds(monkeypatch, device):
@@ -832,7 +828,6 @@ def test_cpu_and_cuda_scenes_run_sequentially_in_one_process():
     assert "DEVICE_SEQUENCE_OK" in output, output[-8000:]
 
 
-@pytest.mark.kitless
 @pytest.mark.integration
 @pytest.mark.skipif(not _CUDA_DEVICES, reason="Requires a selected CUDA test device")
 def test_shared_stage_rejects_joint_only_native_recipe():
@@ -870,7 +865,6 @@ def test_shared_stage_rejects_joint_only_native_recipe():
         assert sim.backend_manager.get_physx_instance() is None
 
 
-@pytest.mark.kitless
 @pytest.mark.integration
 @pytest.mark.parametrize(
     "device,shared",

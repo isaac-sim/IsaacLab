@@ -81,6 +81,8 @@ args_cli = parser.parse_args()
 
 import os
 
+from isaaclab_isaacsim.physics import PhysxCfg
+
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.scene import InteractiveSceneCfg
@@ -191,7 +193,7 @@ def main():
     print("-" * 80)
     print("-" * 80)
 
-    sim_cfg = sim_utils.SimulationCfg(device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg(device=args_cli.device, physics=PhysxCfg())
     with launch_simulation(sim_cfg, args_cli):
         # the mesh converter imports Kit modules, so load it after Kit starts
         from isaaclab.sim.converters import MeshConverter

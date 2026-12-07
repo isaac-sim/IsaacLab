@@ -21,6 +21,7 @@ import numpy as np
 import pytest
 import torch
 import warp as wp
+from packaging.version import Version
 
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
@@ -42,7 +43,7 @@ pytestmark = [
 ]
 
 if not _MISSING_MODULES:
-    from isaaclab_ov.renderers import OVRTXBackendCfg, OVRTXRendererCfg  # noqa: E402
+    from isaaclab_ov.renderers import OVRTXBackendCfg, OVRTXRendererCfg, ovrtx_compat  # noqa: E402
     from isaaclab_ov.renderers import ovrtx_renderer as ovrtx_renderer_module  # noqa: E402
     from isaaclab_ov.renderers.ovrtx_renderer import (  # noqa: E402
         _DISABLE_LINUX_CUDA_CPU_SYNC_ENV,
@@ -505,6 +506,9 @@ def test_lidar_output_readback(monkeypatch):
     lidar = ovrtx_renderer_module.OVRTXLidarRenderData("Lidar", 0.1, ["/Lidar"])
     copied = []
 
+    # OVRTX 0.7 skips up to one incomplete newest frame and falls back to the previous complete scan.
+    monkeypatch.setattr(ovrtx_compat, "OVRTX_VERSION", Version("0.7.0.1794596436"))
+
     # The newest complete lidar scan is returned.
     frames = [
         types.SimpleNamespace(end_time=0.3, render_vars={lidar.point_cloud_path: "newest"}),
@@ -555,6 +559,34 @@ def test_lidar_output_readback(monkeypatch):
     }
     with pytest.raises(KeyError):
         renderer._publish_lidar_output(lidar, missing, new_lidar_data())
+
+    # OVRTX 0.8+ does not return incomplete scans: it selects the newest frame directly and raises any map failure.
+    monkeypatch.setattr(ovrtx_compat, "OVRTX_VERSION", Version("0.8.0.dev1796300399+main.a8c1467e"))
+    unordered = [
+        types.SimpleNamespace(end_time=0.2, render_vars={lidar.point_cloud_path: "middle"}),
+        types.SimpleNamespace(end_time=0.3, render_vars={lidar.point_cloud_path: "newest"}),
+        types.SimpleNamespace(end_time=0.1, render_vars={lidar.point_cloud_path: "oldest"}),
+    ]
+    copied.clear()
+    renderer._publish_lidar_output(
+        lidar, {lidar.render_product_path: types.SimpleNamespace(frames=unordered)}, new_lidar_data()
+    )
+    assert copied == ["newest"]
+
+    copied.clear()
+    unordered[1].render_vars = {lidar.point_cloud_path: "incomplete"}
+    lidar_data = new_lidar_data()
+    with pytest.raises(RuntimeError, match="Failed to get render data for AOV"):
+        renderer._publish_lidar_output(
+            lidar, {lidar.render_product_path: types.SimpleNamespace(frames=unordered)}, lidar_data
+        )
+    assert copied == []
+    assert lidar_data.points.torch.eq(1).all()
+
+    lidar_data = new_lidar_data()
+    renderer._publish_lidar_output(lidar, {lidar.render_product_path: types.SimpleNamespace(frames=[])}, lidar_data)
+    assert copied == []
+    assert lidar_data.points.torch.eq(1).all()
 
 
 @pytest.mark.parametrize("missing", ["product", "renderer", "backend"])
