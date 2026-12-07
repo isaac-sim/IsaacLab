@@ -35,11 +35,8 @@ import weakref
 from builtins import ExceptionGroup
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar
-
-from packaging.version import Version
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +90,7 @@ from isaaclab_ov.renderers.ovrtx_annotator_utils import (
     decode_stable_id_map,
     decode_stable_id_semantic_id_map,
 )
+from isaaclab_ov.renderers.ovrtx_compat import uses_ovrtx_08
 from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
@@ -130,12 +128,6 @@ if TYPE_CHECKING:
     from isaaclab_ov.stage import OvstageBackend
 
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
-
-try:
-    OVRTX_VERSION = Version(version("ovrtx"))
-except PackageNotFoundError:
-    # Documentation mocks the native runtime without installing its distribution.
-    OVRTX_VERSION = None
 
 _FAILED_FRAME_TEXT = "failed to produce a frame"
 _FAILED_FRAME_NOTE = (
@@ -1045,8 +1037,8 @@ class OVRTXRenderer(BaseRenderer):
         A step can return several frames when the render steps across multiple lidar frame boundaries.
         When the product has no frames, the previous returns in ``lidar_data`` stay in place.
 
-        OVRTX 1.0 and newer do not return incomplete lidar scans, so the newest frame is copied directly and a
-        map failure propagates. Pre-1.0 ovrtx can return one incomplete scan, so the first failure to get
+        OVRTX 0.8+ (published as 1.0+) does not return incomplete lidar scans, so the newest frame is copied
+        directly and a map failure propagates. OVRTX 0.7 can return one incomplete scan, so the first failure to get
         PointCloud AOV render data among the two newest frames is skipped and the older frame is tried. Any other
         map failure is raised immediately. A second unpublished-AOV failure is also raised: the older frame is
         the one expected to be complete, and swallowing it would hide a real publish error. When the only
@@ -1055,8 +1047,8 @@ class OVRTXRenderer(BaseRenderer):
         # The frame array does not promise an order.
         frames = products[render_data.render_product_path].frames
 
-        # ovrtx 1.0 and above will not return incomplete lidar scans.
-        if OVRTX_VERSION and OVRTX_VERSION.major >= 1:
+        # ovrtx 1.0 and above (0.8.0.dev on main) will not return incomplete lidar scans.
+        if uses_ovrtx_08():
             if frames:
                 frame = max(frames, key=lambda frame: frame.end_time)
                 self._copy_mapped_lidar_point_cloud(
@@ -1065,7 +1057,7 @@ class OVRTXRenderer(BaseRenderer):
 
             return
 
-        # Pre-1.0 needs the two newest frames to allow one incomplete scan, so sort once. Pre-1.0 ovrtx can pair
+        # OVRTX 0.7 needs the two newest frames to allow one incomplete scan, so sort once. OVRTX 0.7 can pair
         # the in-progress frame with the previous complete frame, so the first unpublished PointCloud AOV skips
         # to the older frame. A second one is a failure of the frame that should have been complete, and must
         # propagate. Other map failures are not this incomplete-scan case and propagate immediately.
