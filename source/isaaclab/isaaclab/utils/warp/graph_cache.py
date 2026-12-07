@@ -31,8 +31,8 @@ class WarpGraphCache:
 
     A graph replays the addresses it recorded, so the stage's Warp array arguments are compared with those of the
     capture: when one has moved, the call runs eagerly and the stage is captured again on the next call with the same
-    arrays. On the CPU, or inside a capture of the caller, the stage runs as it is and the caller's graph records its
-    launches.
+    arrays. The stage runs on the device of its Warp array arguments, or Warp's current device when it takes none; on
+    the CPU, or inside a capture of the caller, it runs as it is and the caller's graph records its launches.
 
     Usage::
 
@@ -42,13 +42,7 @@ class WarpGraphCache:
         result2 = cache.capture_or_replay("my_stage_post", my_other_function)
     """
 
-    def __init__(self, device: str | None = None):
-        """Initialize the cache.
-
-        Args:
-            device: Device whose stream the stages run on. Defaults to None, which uses Warp's current device.
-        """
-        self._device = device
+    def __init__(self):
         self._graphs: dict[str, Any] = {}
         self._results: dict[str, Any] = {}
         # addresses of each stage's Warp array arguments at its last call
@@ -76,10 +70,12 @@ class WarpGraphCache:
         """
         if kwargs is None:
             kwargs = {}
-        device = wp.get_device(self._device)
+        arrays = [arg for arg in args if isinstance(arg, wp.array)]
+        # the stage launches on its arrays' device
+        device = arrays[0].device if arrays else wp.get_device()
         if not device.is_cuda or device.is_capturing:
             return fn(*args, **kwargs)
-        key = tuple(arg.ptr for arg in args if isinstance(arg, wp.array))
+        key = tuple(array.ptr for array in arrays)
         known = self._keys.get(stage, _UNSEEN)
         if known == key:
             graph = self._graphs.get(stage)

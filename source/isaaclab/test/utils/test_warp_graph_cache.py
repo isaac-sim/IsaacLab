@@ -245,6 +245,24 @@ class TestWarpGraphCache(unittest.TestCase):
         wp.capture_launch(capture.graph)
         self.assertAlmostEqual(dst.numpy()[0], 2.0, places=5)
 
+    def test_runs_on_the_device_of_its_arrays(self):
+        """A stage whose arrays are on the CPU runs eagerly on every call while Warp's current device is CUDA."""
+        src = wp.full(4, value=1.0, dtype=wp.float32, device="cpu")
+        dst = wp.zeros(4, dtype=wp.float32, device="cpu")
+        call_count = [0]
+
+        def my_fn(a, b):
+            call_count[0] += 1
+            wp.launch(_add_one, dim=4, inputs=[a, b], device="cpu")
+            return b
+
+        with wp.ScopedDevice(self.device):
+            for value in (1.0, 5.0):
+                src.fill_(value)
+                self.cache.capture_or_replay("cpu", my_fn, args=(src, dst))
+                self.assertAlmostEqual(dst.numpy()[0], value + 1.0, places=5)
+        self.assertEqual(call_count[0], 2, "Each call should run the function once, with no capture")
+
 
 if __name__ == "__main__":
     unittest.main()

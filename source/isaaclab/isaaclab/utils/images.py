@@ -348,7 +348,7 @@ class CameraFrameStack:
         # the stacked frames, in a tensor that the frame stack owns, with its Warp array
         self._stacked: tuple[torch.Tensor, wp.array] | None = None
         # appends and reads as one CUDA graph while the frame and the stack stay in place
-        self._graphs = WarpGraphCache(device)
+        self._graphs = WarpGraphCache()
 
     def reset(self, env_ids: Sequence[int] | torch.Tensor | None = None):
         """Clear the frame history of the given environments.
