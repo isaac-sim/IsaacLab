@@ -147,7 +147,6 @@ def configure_export_env(env_cfg: Any) -> None:
         from isaaclab.utils.leapp.export_annotator import step_for_export
 
         env_cfg.step_fn = step_for_export
-        env_cfg.autoreset = False
         env_cfg.rewards = {}
         env_cfg.terminations = {}
         env_cfg.curriculum = {}

@@ -371,9 +371,9 @@ Recording workflows create :class:`isaaclab.utils.datasets.EpisodeRecorder` and 
 functions at the required points. Storage accepts batched tensors and nested dictionaries;
 it has no environment reference, term registry, or lifecycle dispatch.
 
-Set ``env_cfg.autoreset=False`` before constructing a manager-based RL environment. Capture
-around its normal step, export completed episodes, and reset explicitly. This preserves the
-environment's physics batching and keeps recording independent of its internal stepping sequence:
+Select ``ManagerBasedRLEnv.step_without_reset`` through ``env_cfg.step_fn`` before construction.
+Capture around that step, export completed episodes, and reset explicitly. This preserves the
+environment's shared physics batching and keeps recording independent of its internal stepping sequence:
 
 .. code-block:: python
 
@@ -381,7 +381,7 @@ environment's physics batching and keeps recording independent of its internal s
     from isaaclab.envs.mdp.recorders import record_initial_state, record_pre_step, record_post_step
     from isaaclab.utils.datasets import EpisodeRecorder, EpisodeRecorderCfg
 
-    env_cfg.autoreset = False
+    env_cfg.step_fn = ManagerBasedRLEnv.step_without_reset
     env = ManagerBasedRLEnv(env_cfg)
     recorder = EpisodeRecorder(EpisodeRecorderCfg(), env.num_envs, env.device)
 
@@ -421,7 +421,7 @@ workflow's cleanup path. HDF5 fields and playback tensor formats are unchanged.
 
 For current observations before reset, call
 ``env.observation_manager.compute_group("recording", update_history=False)`` on a separate
-noiseless group without history or delay. With ``autoreset=False``, the observations returned by ``step`` already describe the completed transition.
+noiseless group without history or delay. With ``step_without_reset``, the observations returned by ``step`` already describe the completed transition.
 Avoid evaluating noisy policy groups a second time.
 
 .. automodule:: isaaclab.utils.datasets.episode_recorder

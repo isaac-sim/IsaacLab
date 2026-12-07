@@ -81,6 +81,7 @@ from isaaclab.envs.mdp.recorders import (
     record_post_step,
     record_pre_step,
 )
+from isaaclab.utils import update_from_dict
 from isaaclab.utils.datasets import DatasetExportMode, EpisodeRecorder, EpisodeRecorderCfg, HDF5DatasetFileHandler
 
 import isaaclab_mimic.envs  # noqa: F401
@@ -338,7 +339,7 @@ def main():
 
     # data generator is in charge of resetting the environment
     env_cfg.terminations = None
-    env_cfg.autoreset = False
+    update_from_dict(env_cfg, {"step_fn": "isaaclab.envs.manager_based_rl_env:ManagerBasedRLEnv.step_without_reset"})
 
     env_cfg.observations.policy.concatenate_terms = False
 

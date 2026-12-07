@@ -62,18 +62,22 @@ class DirectMARLEnv(gym.Env):
     }
     """Metadata for the environment."""
 
-    def __init__(self, cfg: DirectMARLEnvCfg, render_mode: str | None = None, **kwargs):
+    def __init__(
+        self, cfg: DirectMARLEnvCfg, render_mode: str | None = None, *, compute_final_obs: bool = False, **kwargs
+    ):
         """Initialize the environment.
 
         Args:
             cfg: The configuration object for the environment.
             render_mode: The render mode for the environment. Defaults to None, which
                 is similar to ``"human"``.
+            compute_final_obs: Capture terminal observations before resets for the rollout consumer.
 
         Raises:
             RuntimeError: If a simulation context already exists. The environment must always create one
                 since it configures the simulation context and controls the simulation.
         """
+        self.compute_final_obs = compute_final_obs
         # The env remains closed until initialization completes.
         self._is_closed = True
 
@@ -448,7 +452,7 @@ class DirectMARLEnv(gym.Env):
             # capture the per-agent terminal observation before reset and expose it for Same-Step
             # autoreset. apply the same observation noise as the returned obs so the bootstrapped
             # terminal value matches the distribution the policy is trained on.
-            if self.cfg.compute_final_obs:
+            if self.compute_final_obs:
                 # copy, since resetting may update the task buffers that observations borrow
                 terminal_obs = tree_map(torch.clone, self._compute_observations())
                 for agent, obs in terminal_obs.items():

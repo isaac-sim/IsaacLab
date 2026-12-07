@@ -56,6 +56,7 @@ from isaaclab.envs.mdp.recorders import (
 )
 from isaaclab.envs.utils._manual_success import _prepare_success_term
 from isaaclab.managers import CommandTermCfg
+from isaaclab.utils import update_from_dict
 from isaaclab.utils.datasets import DatasetExportMode, EpisodeRecorder, EpisodeRecorderCfg
 from isaaclab.utils.string import string_to_callable
 
@@ -440,7 +441,7 @@ def create_environment_config(
     recorder_cfg.dataset_filename = output_file_name
     recorder_cfg.dataset_export_mode = DatasetExportMode.EXPORT_SUCCEEDED_ONLY
 
-    env_cfg.autoreset = False
+    update_from_dict(env_cfg, {"step_fn": "isaaclab.envs.manager_based_rl_env:ManagerBasedRLEnv.step_without_reset"})
     return env_cfg, success_term, teleop_cfg, selected_cameras, recorder_cfg
 
 
