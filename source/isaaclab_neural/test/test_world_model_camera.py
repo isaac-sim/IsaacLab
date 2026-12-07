@@ -77,7 +77,7 @@ def test_a_camera_is_bound_to_the_world_model_backend_and_must_match_the_model(t
     # Another physics backend has no world-model frames to publish.
     renderer = NeuralRenderer(NeuralRendererCfg(), sim=SimpleNamespace(backend_manager=object(), device="cpu"))
     with pytest.raises(ValueError, match="neural physics backend"):
-        renderer.create_render_data(SimpleNamespace(cfg=SceneCfg().camera, num_instances=N))
+        renderer.create_render_data(SimpleNamespace(cfg=SceneCfg().camera, num_instances=N), data_path="/Render/A")
     # The camera is checked against the model when it binds, before any step, and must name an existing view.
     with world_model_sim(tmp_path) as sim:
         scene = InteractiveScene(  # kept alive until the camera initializes

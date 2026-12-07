@@ -200,7 +200,7 @@ def test_base_renderer_contract_under_the_session_lease(leased_renderer, monkeyp
 
     # Cameras other than the session's camera panels are rejected, and nothing produces camera images.
     with pytest.raises(RuntimeError, match="only the OVXR session's camera panels"):
-        renderer.create_render_data(spec)
+        renderer.create_render_data(spec, data_path="/Render/Camera")
     with pytest.raises(RuntimeError, match="no such camera panel"):
         renderer.update_camera(camera, None, None, None)
     for name, operation in {
@@ -789,7 +789,8 @@ def test_leased_material_updates_reach_the_reserved_scene(leased_renderer, monke
     assert renderer._visual_material_writer_ref is not None
     if deferred:
         spec = CameraRenderSpec(cfg, "cpu", 1, (cfg.prim_path,), 1)
-        data = renderer.create_render_data(spec)
+        data = "/Render/Panel"
+        renderer.create_render_data(spec, data_path=data)
         monkeypatch.setattr(ovstage.population, "add_usd_reference_from_string", lambda *a: 1)
         monkeypatch.setattr(ovstage.population, "apply_usd_changes", lambda *a, **kw: None)
         token = lease.offer_owner_transfer()
@@ -999,7 +1000,8 @@ def test_leased_camera_cleanup_waits_for_lease_release(leased_renderer, monkeypa
     lease.configure_auxiliary_camera(cfg)
     _prepare_leased_renderer(renderer, bind=False)
     renderer.prepare_stage(renderer._sim.stage, 1)
-    data = renderer.create_render_data(CameraRenderSpec(cfg, "cpu", 1, (cfg.prim_path,), 1))
+    data = "/Render/Panel"
+    renderer.create_render_data(CameraRenderSpec(cfg, "cpu", 1, (cfg.prim_path,), 1), data_path=data)
     population = ovstage.population
     removed = []
     monkeypatch.setattr(population, "add_usd_reference_from_string", lambda *args: 7)
@@ -1039,10 +1041,11 @@ def test_only_the_session_camera_panel_is_accepted_and_its_pose_waits_for_public
         _prepare_leased_renderer(renderer, bind=False)
         renderer.prepare_stage(renderer._sim.stage, 1)
         with pytest.raises(RuntimeError, match="only the OVXR session's camera panels"):
-            renderer.create_render_data(other)
-        data = renderer.create_render_data(panel)
+            renderer.create_render_data(other, data_path="/Render/Other")
+        data = "/Render/Panel"
+        renderer.create_render_data(panel, data_path=data)
         with pytest.raises(RuntimeError, match="render data already exists"):
-            renderer.create_render_data(panel)
+            renderer.create_render_data(panel, data_path="/Render/SecondPanel")
         # The application thread only reserves the product; the render owner registers it.
         assert renderer._camera_render_data[data].camera_xform_binding is None and not renderer.backend.render_products
         lease.claim_owner_transfer(lease.offer_owner_transfer())
