@@ -571,7 +571,7 @@ def test_ema_action_export_replays_and_resets(tmp_path: Path):
         for index, action in enumerate(actions[:5]):
             traced = annotate.input_tensors("ema", {"actions": action.clone()})
             capture_env.action_manager.process_action(traced)
-            capture_env.action_manager.apply_action()
+            patcher.export_actions(capture_env.action_manager)
             torch.testing.assert_close(
                 capture_env.scene["robot"].targets[-1]["value"],
                 expected_capture[index],
@@ -761,9 +761,7 @@ def test_named_last_action_observations_use_independent_feedback_states(monkeypa
 
     assert torch.equal(wrapped(env, "arm"), full_action[:, :2])
     assert torch.equal(wrapped(env, "hand"), full_action[:, 2:])
-    patcher._patch_action_manager_methods(action_manager)
-    patcher._pending_action_output_export = True
-    action_manager.apply_action()
+    patcher.export_actions(action_manager)
 
     assert set(state_payloads) == {"last_action_arm", "last_action_hand"}
     assert len(state_updates) == 1
