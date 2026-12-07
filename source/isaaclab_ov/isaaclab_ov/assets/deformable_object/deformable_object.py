@@ -19,14 +19,15 @@ import warp as wp
 from pxr import UsdShade
 
 import isaaclab.sim as sim_utils
+from isaaclab import cloner
 from isaaclab.assets.deformable_object.base_deformable_object import BaseDeformableObject
 from isaaclab.markers import VisualizationMarkers
 from isaaclab.utils.warp import ProxyArray
 from isaaclab.utils.warp.memory import resolve_1d_indices, resolve_ids
 
 from isaaclab_ov import tensor_types as TT
-from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView
 
+from ...sim.views.ovphysx_view import OvPhysxView
 from .deformable_object_data import DeformableObjectData
 from .kernels import (
     compute_nodal_state_w,
@@ -414,12 +415,13 @@ class DeformableObject(BaseDeformableObject):
                 "Ensure that a deformable material is bound or a valid TetMesh or Mesh exists below the body."
             )
 
+        plan = self._backend_manager._sim.get_clone_plan()
         root_pattern = re.sub(r"\{ENV_REGEX_NS\}", "*", root_path_expr)
         root_pattern = sim_utils.path_expr_to_glob(root_pattern)
         try:
             self._root_physx_view = OvPhysxDeformableBodyView(
                 physx_instance,
-                pattern=root_pattern,
+                prim_paths=cloner.path.expand_env_pattern(root_pattern, plan),
                 device=self._device,
                 tensor_types=body_tensor_types,
                 eager=True,
@@ -454,7 +456,7 @@ class DeformableObject(BaseDeformableObject):
             try:
                 self._material_physx_view = OvPhysxView(
                     physx_instance,
-                    pattern=material_pattern,
+                    prim_paths=cloner.path.expand_env_pattern(material_pattern, plan),
                     device="cpu",
                     tensor_types=material_tensor_types,
                     eager=True,

@@ -21,6 +21,7 @@ from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.scene_data import REQUIRES_STAGE_AND_MODEL, SceneDataFormat
 from isaaclab.sim import SimulationContext
+from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
 from isaaclab.utils.version import has_kit
 from isaaclab.utils.warp.warp_math import replace_background_depth_wp
 
@@ -270,6 +271,7 @@ class NewtonWarpRenderer(BaseRenderer):
     def __init__(self, cfg: NewtonWarpRendererCfg, *, sim: SimulationContext):
         """Pre-physics initialization."""
         super().__init__(cfg, sim=sim)
+        self._camera_render_data: dict[str, RenderData] = {}
         self.newton_sensor: SensorCamera | None = None
         # Shared, scene-static segmentation lookup builder, created lazily in ``create_render_data``.
         self._seg_mapper: NewtonSegmentationMapper | None = None
@@ -328,9 +330,11 @@ class NewtonWarpRenderer(BaseRenderer):
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.prepare_stage`."""
         pass
 
-    def create_render_data(self, spec: CameraRenderSpec) -> RenderData:
+    def create_render_data(self, spec: CameraRenderSpec, *, data_path: str) -> None:
         """Create render data for the Newton tiled camera.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.create_render_data`."""
+        if data_path in self._camera_render_data:
+            raise FileExistsError(f"Capture data path {data_path!r} already exists.")
         if spec.cfg.spawn is None or spec.cfg.spawn.distortion is None:
             for path in spec.camera_prim_paths:
                 prim = self._sim.stage.GetPrimAtPath(path)
@@ -362,11 +366,29 @@ class NewtonWarpRenderer(BaseRenderer):
         render_data = RenderData(self.backend.model, spec, seg_mapper=self._seg_mapper, renderer_cfg=self.cfg)
         far_clip = render_data.far_clip if render_data.far_clip is not None else self.cfg.max_distance
         render_data.render_config = dataclasses.replace(self.newton_sensor.default_render_config, max_distance=far_clip)
-        return render_data
+        self._camera_render_data[data_path] = render_data
 
-    def set_outputs(self, render_data: RenderData, output_data: dict[str, ProxyArray]):
+    def set_camera_rays(self, render_data: str, rays: wp.array) -> None:
+        """Set the ray field shared by every environment of this capture.
+
+        Args:
+            render_data: Capture path passed to :meth:`create_render_data`.
+            rays: Warp array of ``wp.vec3f`` on the camera device, shape ``(height, width, 1, 2)``.
+                The last axis holds the origin and unit direction in the OpenGL camera frame
+                (+X right, +Y up, -Z forward).
+
+        If the camera has no ray buffer yet, it retains this array until cleanup. Once a buffer
+        exists, each call copies into it to preserve the address used by captured renders.
+        """
+        data = get_camera_capture_data(self._camera_render_data, render_data)
+        if data.camera_rays is None:
+            data.camera_rays = rays
+        else:
+            wp.copy(data.camera_rays, rays)
+
+    def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]):
         """Store output buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.set_outputs`."""
-        render_data.set_outputs(output_data)
+        get_camera_capture_data(self._camera_render_data, render_data).set_outputs(output_data)
 
     def update_transforms(self) -> None:
         """No-op: the shared sensor pipeline refreshes transforms immediately before rendering."""
@@ -379,41 +401,43 @@ class NewtonWarpRenderer(BaseRenderer):
 
     def update_camera(
         self,
-        render_data: RenderData,
+        render_data: str,
         positions: ProxyArray,
         orientations: ProxyArray,
         intrinsics: ProxyArray,
     ):
         """Update camera poses and initialize the ray field on first use.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.update_camera`."""
-        render_data.update(positions, orientations, intrinsics)
+        get_camera_capture_data(self._camera_render_data, render_data).update(positions, orientations, intrinsics)
 
-    def update_camera_intrinsics(self, render_data: RenderData, intrinsics: wp.array, parameters: wp.array):
+    def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array):
         """Regenerate the shared native ray field in place, preserving captured render pointers."""
-        if render_data._distortion is not None:
+        data = get_camera_capture_data(self._camera_render_data, render_data)
+        if data._distortion is not None:
             return  # The camera retains its fixed OpenCV calibration.
         if intrinsics.shape[0] > 1:
-            render_data._intrinsic_status.zero_()
+            data._intrinsic_status.zero_()
             wp.launch(
                 _check_shared_intrinsics,
                 intrinsics.shape[0],
-                [intrinsics, render_data._intrinsic_status],
+                [intrinsics, data._intrinsic_status],
                 device=intrinsics.device,
             )
-            if render_data._intrinsic_status.numpy()[0]:
+            if data._intrinsic_status.numpy()[0]:
                 raise ValueError(
                     "Newton Warp requires identical camera intrinsics across environments: its native ray field "
                     "is shared across worlds. Use a uniform calibration batch or a renderer with per-view intrinsics."
                 )
         wp.launch(
             _update_camera_rays,
-            (render_data.height, render_data.width),
-            [intrinsics, render_data.camera_rays],
+            (data.height, data.width),
+            [intrinsics, data.camera_rays],
             device=intrinsics.device,
         )
 
-    def render(self, render_data: RenderData):
+    def render(self, render_data: str):
         """Render and write to output buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.render`."""
+        data = get_camera_capture_data(self._camera_render_data, render_data)
         backend, provider = self.backend, self._scene_data_provider
         poses = SceneDataFormat.Transform()
         if provider.get_transforms(poses, mapping=self._transform_mapping, count=backend.model.body_count):
@@ -424,21 +448,21 @@ class NewtonWarpRenderer(BaseRenderer):
         if isinstance(self.cfg, NewtonOptixRendererCfg):
             # OptiX work cannot be recorded in CUDA graphs.
             backend.refit_optix(timestamp)
-            self._launch_render(render_data)
+            self._launch_render(data)
         else:
             # Native triangle-mesh updates read back indices and may allocate after pointer swaps.
             use_graph = self.cfg.use_cuda_graph and backend.device.is_cuda and backend.model.tri_count == 0
             backend.refit_bvh(timestamp, use_cuda_graph=use_graph)
             if not use_graph or backend.device.is_capturing:
-                self._launch_render(render_data)
+                self._launch_render(data)
             else:
                 pointers = backend.state_pointers()
-                if render_data.graph is None or render_data.graph[0] != pointers:
+                if data.graph is None or data.graph[0] != pointers:
                     graph = newton_backend.capture_graph(
-                        backend.device, partial(self._launch_render, render_data), relaxed=has_kit()
+                        backend.device, partial(self._launch_render, data), relaxed=has_kit()
                     )
-                    render_data.graph = pointers, graph
-                wp.capture_launch(render_data.graph[1])
+                    data.graph = pointers, graph
+                wp.capture_launch(data.graph[1])
 
     def _launch_render(self, render_data: RenderData) -> None:
         """Render one camera and derive its depth aliases, HDR background and segmentation."""
@@ -485,17 +509,19 @@ class NewtonWarpRenderer(BaseRenderer):
         for dest, seg_mapping in render_data._seg_dests.values():
             seg_mapping.convert_shape_index_to_output(outputs.shape_index_image, dest)
 
-    def read_output(self, render_data: RenderData, camera_data: CameraData) -> None:
+    def read_output(self, render_data: str, camera_data: CameraData) -> None:
         """Publish segmentation metadata; pixel outputs alias the camera buffers bound in :meth:`set_outputs`.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.read_output`."""
-        camera_data.info.update(render_data.segmentation_info())
+        camera_data.info.update(get_camera_capture_data(self._camera_render_data, render_data).segmentation_info())
 
-    def cleanup(self, render_data: RenderData | None):
+    def cleanup(self, render_data: str) -> None:
         """Release the camera's buffers and captured query.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.cleanup`."""
-        if render_data:
-            render_data.graph = None
+        path = find_camera_capture_path(self._camera_render_data, render_data)
+        if path is not None:
+            self._camera_render_data.pop(path).graph = None
 
     def close(self) -> None:
         """Release borrowed native handles and SDP bindings after camera cleanup."""
+        self._camera_render_data.clear()
         self.newton_sensor = self.backend = self._scene_data_provider = self._transform_mapping = None

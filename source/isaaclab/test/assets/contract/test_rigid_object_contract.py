@@ -14,6 +14,7 @@ quantities of shape ``(N, B)``. Bookkeeping runs on CPU; getters and writers run
 stages writes through pinned CPU buffers on CUDA.
 """
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -24,6 +25,7 @@ import warp as wp
 from isaaclab.assets import BaseRigidObjectCollectionData, BaseRigidObjectData
 from isaaclab.utils.warp import ProxyArray
 
+from .backends import backends
 from .rigid_object_factory import get_rigid_object, get_rigid_object_collection
 
 # The ovphysx cases carry pytest.mark.ov from backends(); CI selects test files by that text.
@@ -231,6 +233,36 @@ def test_writes_invalidate_dependent_caches(monkeypatch, backend, asset, trigger
 
     for name, buffer in buffers.items():
         assert buffer.timestamp < data._sim_timestamp, name
+
+
+@pytest.mark.parametrize("backend", backends("physx", "ovphysx"))
+@pytest.mark.parametrize("selection", ["index", "mask"])
+@pytest.mark.parametrize("asset", _ASSETS)
+def test_inertia_writes_invalidate_com_caches(monkeypatch, backend, asset, selection):
+    obj, _, top, num_bodies = _create(asset, backend, monkeypatch)
+    data = obj.data
+    data.update(dt=0.01)
+    # PhysX re-derives the principal axes from the inertia, which rotates the body-frame center of mass.
+    buffers = {}
+    for name in ("body_com_pose_b", f"{top}_com_pose_w"):
+        getattr(data, name)
+        buffers[name] = getattr(data, "_" + name)
+        buffers[name].timestamp = data._sim_timestamp
+    method, kwarg = _writer(obj, asset, "inertias", selection)
+    method(**{kwarg: _payload((_NUM_INSTANCES, num_bodies), (9,))})
+    for name, buffer in buffers.items():
+        assert buffer.timestamp < data._sim_timestamp, name
+
+
+@pytest.mark.parametrize("backend", backends("physx"))
+@pytest.mark.parametrize("asset", _ASSETS)
+def test_prim_deletion_clears_callbacks_only_for_owned_prims(monkeypatch, backend, asset):
+    obj, _, _, _ = _create(asset, backend, monkeypatch)
+    owned = "/World/Object" if asset == "object" else "/World/object_2"
+    for prim_path, cleared in (("/World/Other", False), (owned, True)):
+        handle = obj._initialize_handle = MagicMock()
+        obj._on_prim_deletion(SimpleNamespace(payload={"prim_path": prim_path}))
+        assert handle.deregister.called == cleared
 
 
 # ---------------------------------------------------------------------------

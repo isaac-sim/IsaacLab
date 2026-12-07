@@ -19,9 +19,13 @@ The Newton viewer shows the camera's image, the foveated camera's cortical view 
 a window that shows the fisheye on a curved viewing sphere beside that view: the green lens boundary follows the camera
 mount, and the blue gaze circle and sampling grid show the retina's coverage. Use WASD or the arrow keys to move the
 camera and Q/E to lower or raise it. Drag with the left mouse button, or press I/K and J/L, to steer the gaze. Below
-the side panel's Camera Source selector, gaze sliders follow the gaze and set it, and on Newton a foveation slider
-steps the CMF constant, through other stops with ``--cmf_a_values 0.2,2,20`` plus the camera's own. H shows or hides
-the viewer controls. Pass ``--target power_drill`` to start fixating the drill.
+the side panel's Camera Source selector, gaze sliders follow the gaze and set it, a checkbox draws an eyeball at the
+camera, turned with its gaze, in the perspective view, and on Newton a foveation slider steps the CMF constant, through
+other stops with ``--cmf_a_values 0.2,2,20`` plus the camera's own. H shows or hides the viewer controls. Every
+foveated camera has these controls in the Newton viewer; the eyeball is its debug visualization, which
+``debug_vis=True`` turns on from the start. The eyeball's asset, ``IsaacLab/Foveated/active_camera_eyeball.usda``, comes
+from the Nucleus server; where it is not available, a warning says so and the eyeball checkboxes are greyed out. Pass
+``--target power_drill`` to start fixating the drill.
 
 .. figure:: ../_static/overview/sensors/foveated_camera_overview.jpg
    :alt: A retina behind a 180-degree fisheye lens on the viewing sphere, and its rendered images at two fixations.
@@ -94,7 +98,7 @@ pooled variant can share the same camera setup.
    )
    pooled_camera = camera.replace(pool_enabled=True)
 
-Newton Warp and OptiX render the retinal rays directly. Isaac RTX and OVRTX use lens lookup textures.
+Newton Warp and OptiX render the retinal rays directly. OVRTX uses lens lookup textures.
 
 The retinal field of view defaults to the angle across the short side of the physical image. The camera
 uses ideal pinhole optics or supported OpenCV distortion from ``spawn``. Supply
@@ -109,7 +113,7 @@ follow its gaze and set it in every environment, and a gaze action overrides the
 beside them switches the CMF constant among :attr:`~sensors.ViewerGazeControls.cmf_a_values`, which can be assigned
 to change the stops, with :meth:`~sensors.FoveatedCamera.set_cmf_a`, which re-samples the retina in place. That
 works on Newton for styles whose sample count does not depend on the constant, the warped-Cartesian and ``_fixn``
-isotropic ones; OVRTX and Isaac RTX read their lens textures once, so there the slider shows the constant as fixed.
+isotropic ones; OVRTX reads its lens textures once, so there the slider shows the constant as fixed.
 :meth:`~sensors.FoveatedCamera.get_world_poses` reports the mount pose. Enable
 :attr:`~sensors.FoveatedCameraCfg.mask_to_sensor_fov` to zero rays that fall outside the physical image as the gaze
 moves.
@@ -140,3 +144,97 @@ Select ``presets=depth`` for depth images.
 
 For other manager-based tasks, use :class:`~mdp.GazeActionCfg` to move gaze, :func:`~mdp.gaze_state` to
 observe it, and :class:`~mdp.gaze_teacher_labels` for optional supervision.
+
+Gaze modes
+----------
+
+:attr:`~mdp.GazeActionCfg.mode` sets what the gaze actions turn, two (tilt, pan) actions in every mode but dual gaze:
+
+* ``"software"`` (the default): the retina, relative to the camera's optical axis. The camera itself may move, for
+  example on a robot's head, with ``mount="tracked"``.
+* ``"physical"``: the joints of a rig that carries the camera. Each action steps the joint targets.
+* ``"hybrid"``: the retina at once, while the rig turns the camera after it by at most
+  :attr:`~mdp.GazeRigCfg.max_step_deg` per step. The fixation holds in the world as the head takes over, so the
+  camera ends up pointing where it looks.
+* ``"dual"`` (experimental): four actions that move the rig's joints and then the retina independently.
+
+The rig modes need a :class:`~mdp.GazeRigCfg`, which names the articulation and its pan and tilt joints,
+``mount="tracked"``, and a camera without image roll. :data:`~assets.PAN_TILT_CFG` is a two-joint
+pan-tilt mount:
+
+.. code-block:: python
+
+   from isaaclab.sim import PinholeCameraCfg
+   from isaaclab_fovi.assets import PAN_TILT_CAMERA_OFFSET, PAN_TILT_CFG
+   from isaaclab_fovi.mdp import GazeActionCfg, GazeRigCfg
+   from isaaclab_fovi.sensors import FoveatedCameraCfg
+
+   rig = PAN_TILT_CFG
+   eye = FoveatedCameraCfg(
+       prim_path="{ENV_REGEX_NS}/PanTilt/base/pan_link/tilt_link/Eye",
+       offset=PAN_TILT_CAMERA_OFFSET,
+       spawn=PinholeCameraCfg(),
+   )
+   gaze = GazeActionCfg(asset_name="eye", mode="hybrid", mount="tracked", rig=GazeRigCfg(asset_name="rig"))
+
+With a rig, :func:`~mdp.gaze_state` reports the fixation's direction from the rig's zero pose: the head's turn
+composed with the software gaze.
+
+.. figure:: ../_static/overview/sensors/foveated_camera_gaze_modes.jpg
+   :alt: Pan angles over time for the four gaze modes, with the camera's images before, during and after.
+
+   Each mode on the pan-tilt mount with Newton's MJWarp solver: the policy pans 4.5° left three times. In hybrid gaze
+   the fixation jumps at once and holds while the head takes over from the retina.
+
+.. _concepts_sensors_foveated_camera_binocular:
+
+Binocular gaze
+--------------
+
+:class:`~mdp.BinocularGazeActionCfg` moves two foveated cameras on one body with three actions: the version, their
+shared line of sight (tilt, pan), and the vergence, the angle between their lines of sight. Each eye turns from the
+version by half the vergence toward the other, in the plane of the version and the baseline, so with any vergence
+above zero the lines of sight meet; at zero they are parallel. The version moves as a single camera's gaze does in
+``"software"``, ``"physical"`` or ``"hybrid"`` mode; the vergence always turns the retinas. The eyes need one body
+to carry them, parallel optical axes and the same retina. :data:`~assets.PAN_TILT_STEREO_OFFSETS`
+places two eyes 6.5 cm apart on the pan-tilt mount:
+
+.. code-block:: python
+
+   from isaaclab_fovi.assets import PAN_TILT_STEREO_OFFSETS
+   from isaaclab_fovi.mdp import BinocularGazeActionCfg
+
+   link = "{ENV_REGEX_NS}/PanTilt/base/pan_link/tilt_link"
+   left_eye = eye.replace(prim_path=f"{link}/LeftEye", offset=PAN_TILT_STEREO_OFFSETS[0])
+   right_eye = eye.replace(prim_path=f"{link}/RightEye", offset=PAN_TILT_STEREO_OFFSETS[1])
+   gaze = BinocularGazeActionCfg(
+       asset_name="left_eye", right_asset_name="right_eye", mode="hybrid", rig=GazeRigCfg(asset_name="rig")
+   )
+
+:func:`~mdp.binocular_gaze_state` observes the version, the vergence and their velocities, and
+:class:`~mdp.binocular_gaze_teacher_labels` labels the actions that fixate a point with both eyes. Without an action
+term, :func:`~mdp.binocular_gaze_angles` turns a version and a vergence into each eye's gaze, as the action does.
+
+With ``--stereo``, the ``foveated-camera`` example looks at the scene above through two eyes on the head of a Galbot G1
+from Nucleus, in hybrid binocular gaze: the teacher's labels move both retinas onto the fixation the controls set, and
+the robot's neck turns after the version. Only the neck moves; every other joint holds a standing pose. The eyes start
+free, 6.5 cm apart in front of the robot's face, each drawn as an eyeball. Its viewer opens on a perspective view that draws each eye's line of sight and the point where they meet,
+and a window shows both eyes' cortical views. The side panel's sliders set the version and the vergence, a button
+glides the fixation onto the next object, and checkboxes hide or show that overlay and the eyeballs; I/J/K/L, or a drag
+in the eyes' window, turn the version, and U/O converge and diverge the eyes. A slider moves the eyes apart, from 2 to
+30 cm, which changes their disparity while they keep the fixation. On Newton, a foveation slider steps both eyes' CMF
+constant.
+
+The "Galbot G1 lenses" checkbox moves the eyes onto the robot's two lenses, 6 cm apart, where they have no eyeballs and
+no separation slider; clearing it frees them again:
+
+.. code-block:: bash
+
+   uv run --extra fovi isaaclab example foveated-camera --stereo --target banana
+
+.. figure:: ../_static/overview/sensors/foveated_camera_binocular.jpg
+   :alt: Left and right eye images at four fixations, with the version, head pan and vergence over time.
+
+   Two eyes on the pan-tilt mount in hybrid gaze, stepped by the teacher's labels between four objects. The fixated
+   object sits in both foveas, the version jumps to each object while the head turns after it, and the vergence
+   follows the object's distance, from 1° at 3.6 m to 10° at 0.4 m.

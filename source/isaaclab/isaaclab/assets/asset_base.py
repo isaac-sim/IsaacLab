@@ -67,7 +67,7 @@ class AssetBase(Asset, ABC):
     Unlike backend-specific interfaces (e.g. Isaac Sim PhysX) where one usually needs to call
     initialize explicitly, the asset class automatically initializes and invalidates physics
     handles when the simulation is ready or stopped. This is done by registering callbacks
-    for the backend's binding-initialization event (by default :attr:`PhysicsEvent.PHYSICS_READY`)
+    for physics initialization (by default :attr:`PhysicsEvent.PHYSICS_READY`)
     and :attr:`PhysicsEvent.STOP`.
 
     Additionally, the class registers a callback for debug visualization of the asset if a debug visualization
@@ -371,14 +371,15 @@ class AssetBase(Asset, ABC):
         def _invoke(callback_name, event):
             getattr(obj_ref, callback_name)(event)
 
-        # Acquire native bindings in the backend's initialization phase, before public readiness if needed.
+        # Acquire native physics resources once the runtime is ready.
         self._initialize_handle = physics_mgr.register_callback(
             lambda payload: PhysicsManager.safe_callback_invoke(
                 _invoke, "_initialize_callback", payload, backend_manager=physics_mgr
             ),
-            physics_mgr.binding_init_event,
+            PhysicsEvent.PHYSICS_READY,
             order=10,
         )
+        physics_mgr._register_physics_consumer(self)
         self._invalidate_initialize_handle = physics_mgr.register_callback(
             lambda payload: PhysicsManager.safe_callback_invoke(
                 _invoke, "_invalidate_initialize_callback", payload, backend_manager=physics_mgr
@@ -402,8 +403,8 @@ class AssetBase(Asset, ABC):
         """Initializes the scene elements.
 
         .. note::
-            The backend dispatches this callback once native physics handles are valid, no later
-            than :attr:`PhysicsEvent.PHYSICS_READY`.
+            Native physics handles must be valid. Backends may prepare this consumer
+            directly before publishing :attr:`PhysicsEvent.PHYSICS_READY`.
         """
         if not self._is_initialized:
             self._backend = self._backend_manager.get_backend()
@@ -418,17 +419,18 @@ class AssetBase(Asset, ABC):
         self._clear_debug_vis_handle()
 
     def _on_prim_deletion(self, event) -> None:
-        """Invalidates and clears callbacks when the prim is deleted.
+        """Clears callbacks when the stage or one of the asset's prims is deleted.
 
         Only used when the backend supports prim deletion events (e.g. PhysX).
         """
         payload = getattr(event, "payload", event) if not isinstance(event, dict) else event
         prim_path = payload.get("prim_path", "") if isinstance(payload, dict) else ""
-        if prim_path == "/":
+        if prim_path == "/" or self._owns_prim_path(prim_path):
             self._clear_callbacks()
-            return
-        if sim_utils.matches_path_expr_prefix(self.cfg.prim_path, prim_path):
-            self._clear_callbacks()
+
+    def _owns_prim_path(self, prim_path: str) -> bool:
+        """Return whether deleting ``prim_path`` removes a prim of this asset."""
+        return sim_utils.matches_path_expr_prefix(self.cfg.prim_path, prim_path)
 
     def _clear_callbacks(self) -> None:
         """Clears all registered callbacks."""

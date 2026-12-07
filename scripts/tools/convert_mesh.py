@@ -78,8 +78,6 @@ parser.add_argument(
 )
 add_launcher_args(parser)
 args_cli = parser.parse_args()
-# the mesh converter uses the Kit asset converter extension, which the Isaac Sim PhysX runtime provides
-args_cli.physics = "isaacsim_physx"
 
 import os
 

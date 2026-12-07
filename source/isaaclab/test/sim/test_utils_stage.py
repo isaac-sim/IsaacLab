@@ -5,10 +5,6 @@
 
 """Tests for stage utilities."""
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 import tempfile
 from pathlib import Path
 
@@ -164,7 +160,6 @@ def test_clear_stage():
     stage.DefinePrim("/World/Cube", "Cube")
     stage.DefinePrim("/World/Sphere", "Sphere")
     # prims the default predicate must preserve
-    stage.DefinePrim("/Keep", "Xform").SetMetadata("no_delete", True)
     stage.DefinePrim("/Render/Vars", "Scope")
 
     # Clear the stage
@@ -173,7 +168,7 @@ def test_clear_stage():
     # locally authored prims are removed; protected prims and the root survive
     for path in ("/World", "/World/Cube", "/World/Sphere"):
         assert not stage.GetPrimAtPath(path).IsValid(), path
-    for path in ("/", "/Keep", "/Render", "/Render/Vars"):
+    for path in ("/", "/Render", "/Render/Vars"):
         assert stage.GetPrimAtPath(path).IsValid(), path
 
 

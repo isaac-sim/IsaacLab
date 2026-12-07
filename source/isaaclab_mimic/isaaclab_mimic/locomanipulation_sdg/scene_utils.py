@@ -66,14 +66,8 @@ class HasPose(HasPose2d):
     def get_pose_2d(self):
         """Get the 2D pose of the entity."""
         pose = self.get_pose()
-        axis_angle = math_utils.axis_angle_from_quat(pose[..., 3:])
-
-        yaw = axis_angle[..., 2:3]
-        xy = pose[..., :2]
-
-        pose_2d = torch.cat([xy, yaw], dim=-1)
-
-        return pose_2d
+        yaw = math_utils.euler_xyz_from_quat(pose[..., 3:].reshape(-1, 4))[2]
+        return torch.cat([pose[..., :2], yaw.reshape(pose.shape[:-1] + (1,))], dim=-1)
 
 
 class SceneBody(HasPose):

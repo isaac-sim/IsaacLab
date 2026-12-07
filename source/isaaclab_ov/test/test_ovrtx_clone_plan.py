@@ -360,8 +360,13 @@ def test_create_render_data_writes_combined_stage_on_the_simulation_device(tmp_p
     renderer._device = "cuda:1"
     renderer.prepare_stage(scene, 1)
     spec = _make_camera_render_spec(num_envs=1, device="cuda:1")
-    render_data = renderer.create_render_data(spec)
-    second_camera = renderer.create_render_data(spec)
+    assert renderer.create_render_data(spec, data_path="/Render/Camera") is None
+    with pytest.raises(FileExistsError, match="/Render/Camera"):
+        renderer.create_render_data(spec, data_path="/Render/Camera")
+    assert len(reference_calls) == 1
+    render_data = renderer._camera_render_data["/Render/Camera"]
+    renderer.create_render_data(spec, data_path="/Render/Camera2")
+    second_camera = renderer._camera_render_data["/Render/Camera2"]
     (product,) = render_data.products
     (second_product,) = second_camera.products
 
@@ -383,7 +388,9 @@ def test_create_render_data_writes_combined_stage_on_the_simulation_device(tmp_p
     assert reference_layer.defaultPrim == render_data.render_scope_name
     assert reference_layer.GetPrimAtPath(product.path).typeName == "RenderProduct"
     with pytest.raises(ValueError, match="simulation device"):
-        renderer.create_render_data(replace(spec, device="cpu"))
+        renderer.create_render_data(replace(spec, device="cpu"), data_path="/Render/CpuCamera")
+    renderer.cleanup("/Render/Camera")
+    renderer.create_render_data(spec, data_path="/Render/Camera")
 
 
 @pytest.mark.parametrize("global_camera", [False, True])
@@ -420,7 +427,8 @@ def test_create_render_data_binds_camera_after_cloning(monkeypatch, global_camer
     spec = _make_camera_render_spec(num_envs=1 if global_camera else num_envs)
     if global_camera:
         spec = replace(spec, camera_prim_paths=("/World/Camera",))
-    render_data = renderer.create_render_data(spec)
+    renderer.create_render_data(spec, data_path="/Render/Camera")
+    render_data = renderer._camera_render_data["/Render/Camera"]
     (product,) = render_data.products
 
     assert call_order == ["open", "clone", "partitions", "rewrite_cameras"]

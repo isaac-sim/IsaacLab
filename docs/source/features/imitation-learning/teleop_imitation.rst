@@ -91,8 +91,8 @@ Teleoperation
 Isaac Lab supports teleoperation of robots through a variety of input devices including keyboard, SpaceMouse, and XR headsets.
 
 Run the following command to spin up the environment and teleoperate the robot using the keyboard: click the
-visualizer window and type (see :ref:`isaac-teleop-keyboard`). Familiarize yourself
-with the controls and perform the stacking task. The order of the stacked cubes should be blue (bottom), red (middle), green (top).
+visualizer window and type. Familiarize yourself with the controls (see :ref:`keyboard-teleoperation-controls`)
+and perform the stacking task. The order of the stacked cubes should be blue (bottom), red (middle), green (top).
 Once you feel sufficiently comfortable with the controls, you may shutdown
 the environment by quitting the script with Ctrl+C.
 
@@ -102,86 +102,15 @@ the environment by quitting the script with Ctrl+C.
    --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
    --viz kit \
    --num_envs 1 \
-   --sensitivity 4 \
    --teleop_device keyboard
-
-
-The Isaac Capture keyboard pipeline uses these bindings:
-
-.. code:: text
-
-   Keyboard control for SE(3)
-      Reset all commands: R
-      Toggle gripper (open/close): K
-      Move arm along x-axis: W/S
-      Move arm along y-axis: A/D
-      Move arm along z-axis: Q/E
-      Rotate arm along x-axis: Z/X
-      Rotate arm along y-axis: T/G
-      Rotate arm along z-axis: C/V
-
-For smoother and simultaneous multi-axis operation, we recommend using a SpaceMouse as the input device.
-Providing smoother demonstrations will make it easier for the policy to clone the behavior.
-Isaac Lab supports the 3Dconnexion `SpaceMouse Compact <https://3dconnexion.com/us/product/spacemouse-compact/>`__
-and `SpaceMouse Wireless <https://3dconnexion.com/us/product/spacemouse-wireless/>`__.
-To use a SpaceMouse, simply change ``--teleop_device`` accordingly:
-
-.. code:: bash
-
-   uv run --extra teleop,isaacsim isaaclab teleop run \
-   --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-   --viz kit \
-   --num_envs 1 \
-   --sensitivity 4 \
-   --teleop_device spacemouse
-
-The Isaac Capture SpaceMouse pipeline uses these bindings:
-
-.. code:: text
-
-   SpaceMouse control for SE(3)
-      Reset all commands: Right click
-      Toggle gripper (open/close): Click the left button on the SpaceMouse
-      Move arm along x/y-axis: Tilt the SpaceMouse
-      Move arm along z-axis: Push or pull the SpaceMouse
-      Rotate arm: Twist the SpaceMouse
 
 .. _isaac-teleop-spacemouse-permissions:
 
-.. tip::
-
-   If the SpaceMouse is not detected, you most likely need additional user permissions. Isaac Capture
-   reads the SpaceMouse from its HID node (``/dev/hidraw*``), which needs read and write access.
-
-   Grant the permission by installing a udev rule for the 3Dconnexion vendor id:
-
-   .. code:: bash
-
-      sudo groupadd -f plugdev && sudo usermod -aG plugdev "$USER"
-      sudo tee /etc/udev/rules.d/99-spacemouse.rules <<'EOF'
-      KERNEL=="hidraw*", ATTRS{idVendor}=="256f", TAG+="uaccess", GROUP="plugdev", MODE="0660"
-      EOF
-      sudo udevadm control --reload-rules && sudo udevadm trigger
-
-   Then unplug and reconnect the SpaceMouse, and log out and back in so the new group membership
-   applies. The rule grants access to the user on the local seat (``uaccess``) and to members of
-   ``plugdev``, rather than to every account on the machine; the ``plugdev`` membership is what makes
-   it work over SSH, where there is no local seat. Older 3Dconnexion models such as the SpaceNavigator
-   for Notebooks enumerate under the Logitech vendor id, so replace ``256f`` with ``046d`` for those.
-
-   We recommend using local deployment of Isaac Lab to use the SpaceMouse. If using container deployment (:ref:`deployment-docker`), you must give the ``isaac-lab-base`` container access to the USB bus by
-   mounting it and allowing its device cgroup in your ``docker-compose.yaml`` file:
-
-   .. code:: yaml
-
-      volumes:
-         - /dev/bus/usb:/dev/bus/usb
-      device_cgroup_rules:
-         - "c 189:* rmw"
-
-   Isaac Lab supports the SpaceMouse Compact, SpaceMouse Wireless and SpaceNavigator for Notebooks
-   from 3Dconnexion. SE(3) teleoperation additionally supports the SpaceNavigator and the
-   3Dconnexion Universal Receiver.
+For smoother and simultaneous multi-axis operation, we recommend using a SpaceMouse as the input device.
+Providing smoother demonstrations will make it easier for the policy to clone the behavior.
+To use a SpaceMouse, change ``--teleop_device`` to ``spacemouse``. See
+:ref:`keyboard-teleoperation-other-devices` for its controls and :ref:`keyboard-teleoperation-spacemouse-permissions`
+if it is not detected.
 
 
 (Optional) Teleoperation with XR Headsets
@@ -191,17 +120,9 @@ For tasks that benefit from the use of an extended reality (XR) device with hand
 Isaac Lab supports using `Isaac Capture <https://github.com/NVIDIA/IsaacCapture>`_ with NVIDIA CloudXR
 to immersively stream the scene to compatible XR devices for teleoperation.
 
-Follow the steps in :ref:`cloudxr-teleoperation` to learn how to install Isaac Capture and set up CloudXR for
-teleoperation. Once you have set it up, you can launch the cube stacking environment with the follow command to try it out
-with an XR headset. Note that when using hand tracking, we recommend using the absolute action space
-variant of the task (``IsaacContrib-Stack-Cube-Franka-IK-Abs``):
-
-.. code:: bash
-
-   uv run --extra teleop,isaacsim isaaclab teleop run \
-   --task IsaacContrib-Stack-Cube-Franka-IK-Abs \
-   --viz kit \
-   --xr
+Follow the steps in :ref:`cloudxr-teleoperation` to set up CloudXR and connect a headset. The Franka
+stacking task does not support OVXR; for OVXR teleoperation of the humanoid tasks, see
+:ref:`ovxr-teleoperation`.
 
 .. tip::
 

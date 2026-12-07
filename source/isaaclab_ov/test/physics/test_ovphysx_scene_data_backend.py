@@ -526,51 +526,6 @@ def test_ovphysx_cfg_does_not_register_unselected_backend_schemas(monkeypatch):
     assert calls == []
 
 
-def test_automatic_physx_selection_prepares_ovphysx_before_stage_creation(monkeypatch):
-    """Automatic kitless PhysX selection prepares OvPhysX before creating the USD stage."""
-    from isaaclab_isaacsim.physics import PhysxCfg
-    from isaaclab_ov.physics import OvPhysxCfg, OvPhysxManager
-
-    import isaaclab.sim.simulation_context as simulation_context_module
-    from isaaclab.physics import PhysxAutoCfg
-    from isaaclab.sim import SimulationCfg, SimulationContext
-
-    class StageCreationReached(Exception):
-        """Signal that initialization reached stage creation."""
-
-    class StubPhysxManager:
-        """Stand in for the Kit-only manager while recording its pre-stage hook."""
-
-        @classmethod
-        def _prepare_stage_creation(cls):
-            events.append("physx")
-
-    events = []
-    monkeypatch.setattr(simulation_context_module, "has_kit", lambda: False)
-    # Record schema registration so the real pre-stage hook must reach it.
-    monkeypatch.setattr(
-        OvPhysxManager,
-        "_ensure_physx_schemas_registered",
-        classmethod(lambda cls: events.append("ovphysx")),
-    )
-
-    def _stop_at_stage_creation():
-        events.append("stage")
-        raise StageCreationReached
-
-    monkeypatch.setattr(simulation_context_module, "create_new_stage", _stop_at_stage_creation)
-    cfg = SimulationCfg(create_stage_in_memory=True)
-    physics_cfg = PhysxAutoCfg(isaacsim_physx=PhysxCfg(), ovphysx=OvPhysxCfg())
-    physics_cfg.class_type = StubPhysxManager
-    cfg.physics = physics_cfg
-
-    with pytest.raises(StageCreationReached):
-        SimulationContext(cfg)
-
-    assert events == ["ovphysx", "stage"]
-    assert SimulationContext.instance() is None
-
-
 def test_scene_data_binding_is_deferred_until_requested(manager):
     """Resolve nonempty rigid/link sessions in native order, once, before their dictionaries expire."""
     from contextlib import contextmanager
@@ -700,7 +655,7 @@ def test_geometry_publication_distinguishes_undeclared_and_empty_scenes(manager,
 
 
 @pytest.mark.parametrize("node_padding", [0, 1])
-def test_deformable_only_setup_publishes_declared_geometry_in_native_order(manager, node_padding):
+def test_deformable_only_setup_publishes_declared_geometry(manager, node_padding):
     """Mixed native views fill declared geometry slices without a packing pass."""
     import isaaclab_ov.physics.ovphysx_manager as module
     import numpy as np
@@ -729,7 +684,7 @@ def test_deformable_only_setup_publishes_declared_geometry_in_native_order(manag
 
             def read(dst):
                 data = np.array(
-                    [np.arange(nodes * 3).reshape(nodes, 3) + values[path] for path in reversed(prim_paths)],
+                    [np.arange(nodes * 3).reshape(nodes, 3) + values[path] for path in prim_paths],
                     dtype=np.float32,
                 )
                 wp.copy(dst, wp.array(data, dtype=wp.float32, device="cpu"))
@@ -739,7 +694,6 @@ def test_deformable_only_setup_publishes_declared_geometry_in_native_order(manag
                 shape=(len(prim_paths), nodes, 3),
                 count=len(prim_paths),
                 dtype=SimpleNamespace(code=2, bits=32, lanes=1),
-                prim_paths=[path + "/sim" for path in reversed(prim_paths)],
                 read=read,
                 destroy=lambda: None,
             )
@@ -756,9 +710,9 @@ def test_deformable_only_setup_publishes_declared_geometry_in_native_order(manag
     provider = SceneDataProvider(backend)
     visual = provider.get_geometry_points()
     assert set(visual) == {path + "/vis" for path in values}
-    assert reads[0][0] == visual["/Clones/slot_9/Asset/vis"].ptr
+    assert reads[0][0] == visual["/Clones/slot_2/Asset/vis"].ptr
     assert reads[1][0] == reads[0][0] + reads[0][1]
-    assert visual["/Clones/slot_2/Asset/vis"].ptr == reads[0][0] + 4 * wp.types.type_size_in_bytes(wp.vec3f)
+    assert visual["/Clones/slot_9/Asset/vis"].ptr == reads[0][0] + 4 * wp.types.type_size_in_bytes(wp.vec3f)
     nodes = np.arange(12).reshape(4, 3)
     for path in ("/Clones/slot_2/Asset", "/Clones/slot_9/Asset"):
         np.testing.assert_array_equal(visual[path + "/vis"].numpy(), nodes + values[path])

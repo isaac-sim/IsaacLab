@@ -48,7 +48,7 @@ Isaac Sim PhysX implementation and a standalone (Kit-less) OvPhysX implementatio
    </video>
 
 Additionally, Isaac Lab provides multiple rendering options through the Newton Tiled Camera sensor and
-RTX, available as a standalone library OvRTX, as well as Isaac Sim Kit-based Isaac Sim RTX.
+RTX, available as a standalone library OvRTX.
 
 .. list-table::
    :header-rows: 1
@@ -68,12 +68,8 @@ RTX, available as a standalone library OvRTX, as well as Isaac Sim Kit-based Isa
      - Provides higher throughput minimal mode; supports photo-real rendering and can be combined
        with Newton or OvPhysX without requiring Isaac Sim
      - Requires the optional ``ovrtx`` runtime; may require higher VRAM for high fidelity rendering
-   * - **Isaac RTX**
-     - Isaac Sim-based workflows that require full RTX fidelity and the broadest sensor-output coverage
-     - Provides higher throughput minimal mode and photo-real rendering integrated with PhysX, Kit, and the Isaac Sim toolchain
-     - Requires the larger Isaac Sim and Kit runtime
 
-.. grid:: 1 1 3 3
+.. grid:: 1 1 2 2
    :gutter: 2
 
    .. grid-item-card:: Newton Tiled Camera
@@ -91,14 +87,6 @@ RTX, available as a standalone library OvRTX, as well as Isaac Sim Kit-based Isa
          :width: 100%
 
       Kit-less RTX materials, lighting, and camera outputs.
-
-   .. grid-item-card:: Isaac RTX
-
-      .. image:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/renderers/camera_renderer_isaac_rtx.webp
-         :alt: Material spheres rendered with Isaac RTX in Isaac Sim
-         :width: 100%
-
-      Full RTX fidelity and camera-output coverage in Isaac Sim.
 
 See :ref:`renderer-visual-comparison` for the complete output gallery.
 
@@ -217,8 +205,9 @@ Concretely, Isaac Lab offers:
 * **Imitation learning tooling** — ``isaaclab_mimic`` (deprecated) provides cuRobo-based planners
   and a dataset-generation pipeline for human demonstrations. Use
   `AutoData <https://isaac-sim.github.io/AutoData/main/>`__ for new data generation workflows.
-* **Teleoperation and XR** — ``isaaclab_teleop`` supports OpenXR, CloudXR, gamepads,
-  spacemouses, and Haply devices with retargeters for manipulators and humanoids.
+* **Teleoperation and XR** — ``isaaclab_teleop`` connects keyboards, SpaceMice, gamepads, XR
+  headsets (through OVXR and CloudXR), gloves, and leader arms to Isaac Lab through Isaac Capture,
+  with retargeters for manipulators and humanoids. Haply devices have a separate integration.
 * **Hydra configuration management** — hierarchical configs with command-line overrides and a
   preset system for multi-backend environment variants.
 * **RL library integrations** — wrappers for RSL-RL, skrl, Stable Baselines 3, and RL Games

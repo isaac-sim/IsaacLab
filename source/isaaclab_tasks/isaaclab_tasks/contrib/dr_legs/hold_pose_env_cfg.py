@@ -22,7 +22,6 @@ from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
@@ -60,7 +59,6 @@ def _kamino_newton_cfg() -> NewtonCfg:
             dynamics_solver_cfg=KaminoPADMMCfg(
                 primal_tolerance=1.0e-5,
                 dual_tolerance=1.0e-5,
-                compl_tolerance=1.0e-5,
                 rho_0=0.02,
             ),
         ),
@@ -75,8 +73,7 @@ class DrLegsPhysicsCfg(PresetCfg):
 
     default: NewtonCfg = _kamino_newton_cfg()
     newton_kamino: NewtonCfg = _kamino_newton_cfg()
-    isaacsim_physx: PhysxCfg = PhysxCfg()
-    physx: PhysxAutoCfg = PhysxAutoCfg(isaacsim_physx=isaacsim_physx)
+    physx: PhysxCfg = PhysxCfg()
 
 
 def dr_legs_robot_cfg() -> ArticulationCfg:
@@ -86,7 +83,6 @@ def dr_legs_robot_cfg() -> ArticulationCfg:
     cfg.actuators["driven_joints"].joint_effort_limit = preset(
         default=math.inf,
         newton_kamino=math.inf,
-        isaacsim_physx=3.1,
         physx=3.1,
     )
     return cfg
@@ -142,7 +138,6 @@ class DrLegsActionsCfg(PresetCfg):
     default: ActionsCfg = ActionsCfg()
     newton_kamino: ActionsCfg = ActionsCfg()
     physx: ActionsCfg = _physx_actions_cfg()
-    isaacsim_physx: ActionsCfg = physx
 
 
 @configclass
@@ -265,7 +260,6 @@ class DrLegsEventCfg(PresetCfg):
     default: EventCfg = _newton_event_cfg()
     newton_kamino: EventCfg = _newton_event_cfg()
     physx: EventCfg = EventCfg()
-    isaacsim_physx: EventCfg = physx
 
 
 @configclass

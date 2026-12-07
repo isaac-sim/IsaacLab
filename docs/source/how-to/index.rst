@@ -390,7 +390,7 @@ How-to Guides
 
          :doc:`Select and configure a Renderer </source/how-to/configure_rendering>`
 
-         Choose Newton Warp, Newton OptiX, OVRTX, or legacy Isaac RTX and tune the selected renderer.
+         Choose Newton Warp, Newton OptiX, or OVRTX and tune the selected renderer.
 
          .. container:: guide-metadata
 
@@ -542,25 +542,29 @@ How-to Guides
 
       .. container:: guide-entry
 
-         :doc:`Setting up Isaac Capture with CloudXR </source/how-to/cloudxr_teleoperation>`
+         :doc:`Teleoperating a robot arm with a keyboard </source/how-to/keyboard_teleoperation>`
 
-         Connect XR devices through CloudXR for immersive teleoperation.
+         Stack cubes with a Franka arm from the keyboard, SpaceMouse, or gamepad, then record demonstrations; no headset needed.
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`OvPhysX` :guide-tag-newton:`Newton`
 
       .. container:: guide-entry
 
-         :doc:`Kitless XR with Isaac Capture </source/how-to/kitless_xr>`
+         :doc:`Teleoperating with an XR headset (OVXR) </source/how-to/ovxr_teleoperation>`
 
-         Use Isaac Capture and OVXR for live teleoperation and MCAP replay without Isaac Sim.
+         Teleoperate a bimanual humanoid from an XR headset, record demonstrations, and replay MCAP captures without Isaac Sim.
+
+         .. container:: guide-metadata
+
+            :guide-tag:`OvPhysX` :guide-tag-newton:`Newton`
 
       .. container:: guide-entry
 
-         :doc:`Installing kitless XR </source/how-to/kitless_xr_source>`
+         :doc:`Setting up CloudXR and XR devices </source/how-to/cloudxr_teleoperation>`
 
-         Install and verify the Isaac Capture and OVXR packages for kitless XR workflows.
+         Prepare the workstation and network, connect Quest, Pico, or Apple Vision Pro, and add Manus gloves or Haptikos exoskeletons.
 
       .. container:: guide-entry
 

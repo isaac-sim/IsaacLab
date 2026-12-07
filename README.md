@@ -53,6 +53,13 @@ detailed tutorials and step-by-step guides. Follow these links to learn more abo
 - [How-to guides](https://isaac-sim.github.io/IsaacLab/main/source/how-to/index.html)
 - [Available environments](https://isaac-sim.github.io/IsaacLab/main/source/setup/environments.html)
 
+### Notebooks
+
+Prefer to learn interactively? Run the Jupyter notebooks in [`notebooks/`](notebooks):
+
+- [Explore Isaac Lab](notebooks/explore.ipynb): build scenes, switch backends, and simulate robots and deformables.
+- [Train a walking policy](notebooks/training.ipynb): customize a locomotion task, train it with PPO, and compare checkpoints.
+
 
 ## Isaac Sim Compatibility
 
