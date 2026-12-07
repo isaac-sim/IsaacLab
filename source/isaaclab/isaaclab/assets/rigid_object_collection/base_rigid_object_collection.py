@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 import torch
 import warp as wp
 
+from ... import sim as sim_utils
 from ...utils.warp import ProxyArray
 from ...utils.wrench_composer import WrenchComposer
 from ..asset_base import AssetBase
@@ -764,6 +765,12 @@ class BaseRigidObjectCollection(AssetBase):
     def _invalidate_initialize_callback(self, event) -> None:
         """Invalidates the scene elements."""
         super()._invalidate_initialize_callback(event)
+
+    def _owns_prim_path(self, prim_path: str) -> bool:
+        """Return whether deleting ``prim_path`` removes a prim of any member object."""
+        return any(
+            sim_utils.matches_path_expr_prefix(obj.prim_path, prim_path) for obj in self.cfg.rigid_objects.values()
+        )
 
     """
     Deprecated properties and methods.

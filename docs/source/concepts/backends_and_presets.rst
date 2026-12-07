@@ -149,13 +149,9 @@ conventions:
 
    * - Name
      - Meaning
-   * - ``isaacsim_rtx``
-     - Isaac Sim RTX renderer. Deprecated in 3.1 and removed in 3.2 together with the Kit path; selecting it emits a
-       ``FutureWarning``. Use ``ovrtx`` or ``newton_renderer``.
    * - ``rtx``
-     - Automatic RTX-family selection. Isaac Sim RTX is used when physics,
-       visualization, livestreaming, or another runtime choice requires Kit;
-       otherwise OVRTX is used for a fully kit-less run.
+     - RTX renderer. Selects OVRTX. OVRTX cannot run with Kit, so runs that require Kit for physics,
+       visualization, livestreaming, or XR must use ``newton_warp``.
    * - ``newton_warp``
      - Newton Warp renderer. This is the default for tasks that use the
        multi-backend renderer preset.
@@ -167,17 +163,17 @@ conventions:
 
 .. deprecated:: 3.1
    The ``isaaclab_physx`` package was renamed to ``isaaclab_isaacsim``, because it holds the Isaac Sim integration
-   (PhysX physics, Isaac RTX rendering and app launch). Replace ``isaaclab_physx`` with ``isaaclab_isaacsim`` in
-   imports, for example ``from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg``. The old name still imports
-   and emits a ``DeprecationWarning``; it is removed in 3.2. The ``isaacsim_physx`` and ``isaacsim_rtx`` selectors keep
-   their names.
+   (PhysX physics, RTX settings and app launch). Replace ``isaaclab_physx`` with ``isaaclab_isaacsim`` in
+   imports, for example ``from isaaclab_isaacsim.physics import PhysxCfg``. The old name
+   still imports and emits a ``DeprecationWarning``; it is removed in 3.2. The ``isaacsim_physx`` selector keeps its
+   name.
 
    ``isaaclab_isaacsim`` is the Kit path, so the package itself is deprecated in 3.1 and removed in 3.2 together
-   with the Kit visualizer and those selectors. Launching Kit emits a ``FutureWarning`` that lists why it is needed
+   with the Kit visualizer and that selector. Launching Kit emits a ``FutureWarning`` that lists why it is needed
    (livestreaming and XR, which have no replacement yet, do not warn). Use ``isaaclab_newton`` or ``isaaclab_ov`` for
    Kit-free runs.
 
-Automatic selectors such as ``physics=physx`` and ``renderer=rtx`` are opt-in.
+Automatic selectors such as ``physics=physx`` are opt-in.
 Defaults are concrete so that running a task without selectors is predictable.
 A solver is not a separate backend: ``newton_mjwarp`` and ``newton_kamino``
 both use Newton but configure different solvers.

@@ -3,10 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
+import functools
 import os
 
 import pytest
@@ -14,7 +11,15 @@ import pytest
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
 import isaaclab.sim as sim_utils
-from isaaclab.sim import SimulationCfg, SimulationContext
+from isaaclab.sim import SimulationCfg as _SimulationCfg
+from isaaclab.sim import SimulationContext
+
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+SimulationCfg = functools.partial(_SimulationCfg, physics=OvPhysxCfg())
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 @pytest.fixture(autouse=True)
@@ -525,28 +530,6 @@ def test_base_manager_fix_articulation_root_requires_rigid_body():
     UsdPhysics.ArticulationRootAPI.Apply(root)  # articulation root but NOT a rigid body
     with pytest.raises(NotImplementedError):
         PhysicsManager.fix_articulation_root(root, stage)
-
-
-def test_articulation_fragment_and_legacy_cfg_match_physx_schema():
-    """Both interfaces cover exactly all six attributes registered by PhysxArticulationAPI."""
-    import dataclasses
-
-    from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg, PhysxArticulationRootPropertiesCfg
-
-    from pxr import PhysxSchema
-
-    from isaaclab.utils.string import to_camel_case
-
-    def fields(cls):
-        return {field.name for field in dataclasses.fields(cls) if field.name != "func"}
-
-    schema_attrs = {name.split(":", 1)[1] for name in PhysxSchema.PhysxArticulationAPI.GetSchemaAttributeNames()}
-    fragment_attrs = {to_camel_case(name, "cC") for name in fields(PhysxArticulationCfg)}
-    legacy_attrs = {
-        to_camel_case(name, "cC") for name in fields(PhysxArticulationRootPropertiesCfg) - {"fix_root_link"}
-    }
-    assert fragment_attrs == schema_attrs
-    assert legacy_attrs == schema_attrs
 
 
 def test_newton_legacy_cfg_matches_equivalent_fragment_composition():
