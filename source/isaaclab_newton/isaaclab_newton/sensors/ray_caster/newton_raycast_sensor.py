@@ -59,11 +59,11 @@ def _resolve_bvh_hits_kernel(
 class NewtonRaycastSensor(BaseRayCaster):
     """Ray-cast sensor that queries the whole Newton scene through the model's shape BVH.
 
-    Rays are cast with :func:`newton.intersect_ray` against every collision
-    shape in the sensor's own world plus the global world (e.g. terrain), so
-    dynamic bodies are hit without configuring target meshes. The full update
-    (sensor pose, ray transform, BVH query, hit resolve) uses a sensor-owned
-    CUDA graph and the registry-owned model's shared acceleration structures.
+    Rays are cast with :func:`newton.intersect_ray` against shapes in the sensor's own
+    world plus the global world (e.g. terrain), so dynamic bodies are hit without
+    configuring target meshes. By default the shared BVH includes collision shapes;
+    see :attr:`NewtonRaycastSensorCfg.include_collision_shapes` for its shared behavior.
+    The update uses a sensor-owned CUDA graph and the registry-owned model's shared BVH.
     """
 
     cfg: NewtonRaycastSensorCfg
@@ -73,8 +73,9 @@ class NewtonRaycastSensor(BaseRayCaster):
         if cfg.max_distance <= 0.0:
             raise ValueError(f"max_distance must be positive, received {cfg.max_distance}.")
         super().__init__(cfg)
-        builder = self._sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=self._sim.cfg.physics))
-        builder.default_bvh_cfg.shape_flags |= newton.ShapeFlags.COLLIDE_SHAPES
+        if getattr(cfg, "include_collision_shapes", True):
+            builder = self._sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=self._sim.cfg.physics))
+            builder.default_bvh_cfg.shape_flags |= newton.ShapeFlags.COLLIDE_SHAPES
         self._data = NewtonRaycastSensorData()
         self._graph = None
 

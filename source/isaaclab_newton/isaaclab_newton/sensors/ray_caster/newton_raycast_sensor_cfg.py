@@ -20,12 +20,19 @@ if TYPE_CHECKING:
 class NewtonRaycastSensorCfg(RayCasterCfg):
     """Configuration for the Newton BVH ray-cast sensor.
 
-    Unlike :class:`~isaaclab.sensors.RayCasterCfg`, no target meshes are
-    configured: rays are cast against every collision shape in the Newton
-    scene through the model's shape BVH, including dynamic bodies.
+    Unlike :class:`~isaaclab.sensors.RayCasterCfg`, no target meshes are configured:
+    rays use the Newton scene's shared shape BVH, including dynamic bodies.
     """
 
     class_type: type[NewtonRaycastSensor] | str = "{DIR}.newton_raycast_sensor:NewtonRaycastSensor"
+
+    include_collision_shapes: bool = True
+    """Request collision shapes in the shared scene BVH. Defaults to True.
+
+    Set to False to leave the camera's visible-only BVH unchanged. This is not a
+    per-sensor filter: if any other consumer requests collision shapes, rays from
+    this sensor can hit them too.
+    """
 
     mesh_prim_paths: list[str] = []
     """Unused. Rays hit every shape in the Newton scene BVH."""
