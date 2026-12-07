@@ -419,6 +419,8 @@ before changing an interface. Apply these rules when adding code or cleaning up 
   Recording workflows select ``autoreset=False`` and capture around the normal ``env.step`` before
   exporting and calling ``env.reset``. Do not copy the physics loop just to intercept episode boundaries.
   Use ``step_fn`` only when a workflow needs different ordering inside a step.
+  Keep capture capability separate from execution policy: select graph boundaries in the step,
+  rather than wrapping manager methods and mutating capability flags to change their scheduling.
 * Keep dataset capture in recording workflows or explicit custom step functions. Standard environments
   must not own episode recorders, dispatch capture hooks, or consult recording capabilities when
   deciding physics action ownership. Episode storage must not depend on environment managers or

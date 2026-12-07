@@ -50,14 +50,13 @@ __all__ = [
     "build_write_connection",
     "joint_axes_resolver",
     "leapp_tensor_semantics",
-    "patch_env_for_export",
     "resolve_semantics_axes",
     "target_frame_pose_axes_resolver",
     "target_frame_quat_axes_resolver",
     "target_frame_xyz_axes_resolver",
 ]
 
-from .export_annotator import ExportPatcher, patch_env_for_export
+from .export_annotator import ExportPatcher
 from .leapp_semantics import (
     XYZ_ELEMENT_NAMES,
     QUAT_XYZW_ELEMENT_NAMES,

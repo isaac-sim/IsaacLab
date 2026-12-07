@@ -1,1 +1,3 @@
 * **Breaking:** Removed RecorderManager, its term/configuration classes, and automatic environment recording hooks. Recording workflows now own EpisodeRecorder storage and call capture functions explicitly; import DatasetExportMode from isaaclab.utils.datasets. Recording uses the normal environment step with caller-owned resets, preserving backend physics batching without copied simulation loops.
+* **Breaking:** Made ActionManager.is_graphable a read-only capability. Workflows that need Python work between physics substeps now select an explicit step instead of overriding graphability.
+* **Breaking:** Removed the thin patch_env_for_export wrapper. LEAPP workflows configure step_for_export before construction and call ExportPatcher.setup(env) to install annotations.
