@@ -7,7 +7,6 @@
 
 from dataclasses import MISSING
 
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, SteelSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
@@ -22,14 +21,13 @@ from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.markers.config import FRAME_MARKER_CFG
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import FrameTransformerCfg
 from isaaclab.sensors.frame_transformer import OffsetCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import clone, configclass, replace
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
-from isaaclab.visualizers import VisualizerCfg
+from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
 from isaaclab_tasks.utils import PresetCfg, preset
 
@@ -100,9 +98,8 @@ LIGHT_CFG = AssetBaseCfg(
 class CabinetPhysicsCfg(PresetCfg):
     """Physics backend presets for the cabinet environment."""
 
-    isaacsim_physx: PhysxCfg = PhysxCfg(bounce_threshold_velocity=0.01, friction_correlation_distance=0.00625)
     ovphysx: OvPhysxCfg = OvPhysxCfg()
-    physx: PhysxAutoCfg = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+    physx: OvPhysxCfg = ovphysx
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(njmax=90, nconmax=100, cone="pyramidal", integrator="implicitfast", impratio=1),
         num_substeps=1,
@@ -117,9 +114,13 @@ class CabinetPhysicsCfg(PresetCfg):
 
 
 CABINET_SIM_CFG = SimulationCfg(
-    dt=preset(default=1 / 600, isaacsim_physx=1 / 60, ovphysx=1 / 60, physx=1 / 60, newton_steel=1 / 60),
+    dt=preset(default=1 / 600, ovphysx=1 / 60, physx=1 / 60, newton_steel=1 / 60),
     render_interval=1,
-    visualizer_cfgs=VisualizerCfg(eye=(-2.0, 2.0, 2.0), lookat=(0.8, 0.0, 0.5)),
+    visualizer_cfgs=VisualizerCfg(
+        eye=(-2.0, 2.0, 2.0),
+        lookat=(0.8, 0.0, 0.5),
+        cameras=[TrackingCameraCfg(eye=(-1.8, 2.0, 1.6), lookat=(0.55, 0.0, 0.5), focal_length=28.0)],
+    ),
     physics=CabinetPhysicsCfg(),
 )
 """Shared simulation configuration for manager-based and direct cabinet tasks."""
@@ -133,9 +134,8 @@ class CabinetDecimationCfg(PresetCfg):
     different rates.
     """
 
-    isaacsim_physx: int = 1
-    ovphysx: int = isaacsim_physx
-    physx: int = isaacsim_physx
+    ovphysx: int = 1
+    physx: int = ovphysx
     newton_mjwarp: int = 10
     newton_steel: int = 1
     default: int = newton_mjwarp

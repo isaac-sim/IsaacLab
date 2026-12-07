@@ -321,9 +321,7 @@ API as headset optical tracking, so pair the gloves with a hand-tracking task su
 Prerequisites
 ~~~~~~~~~~~~~
 
-* **Manus gloves with a Manus SDK license**, paired with the MANUS Core application so they are
-  connected and calibrated. See the `MANUS Getting Started guide for Linux
-  <https://docs.manus-meta.com/3.1.1/Plugins/SDK/Linux/>`_.
+* **Manus gloves and dongle with a Manus SDK license.**
 
 * **The** ``manus_hand_plugin`` **plugin, built from Isaac Capture source.** The plugin streams glove
   data alongside the simulation. It is not shipped with Isaac Lab or the ``isaaccapture`` package; it
@@ -340,6 +338,8 @@ Prerequisites
         cd IsaacCapture
         git checkout release/1.7.x
 
+  #. Install the build tools and ``uv`` listed in the Isaac Capture `build prerequisites`_.
+
   #. On the host machine, outside any container, grant access to the Manus dongle. udev rules are
      processed by ``systemd-udevd``, which does not run inside Docker:
 
@@ -349,15 +349,8 @@ Prerequisites
         ./install_udev_rules.sh
         # then unplug and replug the Manus dongle
 
-  #. In the environment you build in, install ``clang-format-14``. The build enforces the format
-     check by default on Linux, and ``install_manus.sh`` does not install it:
-
-     .. code-block:: bash
-
-        sudo apt-get update
-        sudo apt-get install -y clang-format-14
-
-  #. Download the Manus SDK, then build and install the plugin and its diagnostic tool:
+  #. Download the Manus SDK and its dependencies, then build and install the plugin and its
+     diagnostic tool:
 
      .. code-block:: bash
 
@@ -457,7 +450,8 @@ Lab's ``isaaccapture`` pin, obtain the `Haptikos Robotics API <https://github.co
 and copy its ``HaptikosCpp_API_Shared`` directory into ``src/plugins/haptikos``; the C++ API is
 required even without haptic feedback. See the
 `plugin's setup instructions <https://github.com/NVIDIA/IsaacCapture/tree/release/1.7.x/src/plugins/haptikos>`_
-for account and licensing requirements.
+for account and licensing requirements. Install the build tools and ``uv`` listed in the Isaac
+Capture `build prerequisites`_ first.
 
 .. code-block:: bash
 
@@ -531,84 +525,6 @@ The headset browser shows **"This site can't be reached"** on the certificate pa
 See :ref:`isaac-teleop-known-issues` for OpenXR runtime messages.
 
 
-.. _run-isaac-lab-with-the-cloudxr-runtime:
-
-Run with Kit XR (Deprecated)
-----------------------------
-
-.. warning::
-
-   Kit XR (``--xr`` with Isaac Sim) is deprecated. Use :ref:`OVXR <ovxr-teleoperation>`; see
-   :ref:`ovxr-teleoperation-migrate-from-kit`.
-
-Kit XR renders the stereo view through Isaac Sim. It needs the ``isaacsim`` extra and the Isaac Sim
-PhysX backend:
-
-.. code-block:: bash
-
-   uv run --extra teleop,isaacsim isaaclab teleop run \
-       --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
-       --visualizer kit --xr physics=isaacsim_physx
-
-On the first launch, Isaac Sim asks you to accept the NVIDIA Omniverse License Agreement in the
-terminal; type ``Yes`` and press **Enter**. If the script seems to hang, check the terminal for this
-prompt.
-
-Then in the Isaac Sim UI:
-
-#. In the **XR** panel, set **Selected Output Plugin** to **OpenXR** and **OpenXR Runtime** to
-   **System OpenXR Runtime**.
-
-   .. figure:: ../_static/setup/cloudxr_ar_panel.jpg
-      :align: center
-      :figwidth: 50%
-      :alt: Isaac Sim UI: XR Panel
-
-#. Click **Start XR**. The viewport status bar shows "Waiting for connection" until a headset
-   connects and playback begins.
-
-   .. figure:: ../_static/setup/cloudxr_viewport.jpg
-      :align: center
-      :figwidth: 100%
-      :alt: Isaac Lab viewport showing "Waiting for connection" status after clicking Start XR
-
-#. Connect your headset as described in :ref:`connect-xr-device`.
-
-To run without a local window, omit ``--visualizer``. The XR session then starts automatically and
-streams as soon as a CloudXR client connects.
-
-Run with Docker
-~~~~~~~~~~~~~~~
-
-Kit XR teleoperation runs in a single Isaac Lab container; do not use the multi-container Docker
-Compose setup from Isaac Lab 2.x. The CloudXR runtime starts automatically with the teleop script.
-
-The container uses host networking, so the host firewall governs whether headsets can reach it.
-Apply the firewall rules from :ref:`install-isaac-teleop` on the host before starting the container.
-
-Isaac Lab Docker images run as a non-root user (uid/gid 1000). If XR teleoperation fails with
-``PermissionError: [Errno 13] Permission denied: '/root/.local/share/ov/data/exts'``, make the
-container's persistent storage writable by that user:
-
-* **Docker Compose volumes:** recreate them with
-  ``docker compose --file docker-compose.yaml --profile base --env-file .env.base down --volumes``,
-  or keep cached data with
-  ``docker run --rm -v docker_isaac-data:/data alpine chown -R 1000:1000 /data``. See
-  :ref:`deployment-docker`.
-* **Bind mounts:** create the host directories and ``sudo chown -R 1000:1000`` them first.
-
-Then run the teleop script in the container, for example to record demonstrations:
-
-.. code-block:: bash
-
-   uv run --extra teleop,isaacsim isaaclab teleop record \
-       --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
-       --num_demos 5 --dataset_file ./datasets/dataset.hdf5 \
-       --xr --visualizer kit physics=isaacsim_physx
-
-In the Isaac Sim UI, set the XR panel to **System OpenXR Runtime** and click **Start XR**, or omit
-``--visualizer kit`` to start the session automatically.
-
 .. admonition:: Next Steps
 
    * **Run an XR session**: :ref:`ovxr-teleoperation`
@@ -622,5 +538,6 @@ In the Isaac Sim UI, set the XR panel to **System OpenXR Runtime** and click **S
 .. _`NVIDIA CloudXR`: https://developer.nvidia.com/cloudxr-sdk
 .. _`Isaac XR Teleop Sample Client`: https://github.com/isaac-sim/isaac-xr-teleop-sample-client-apple
 .. _`CloudXR Network Setup`: https://docs.nvidia.com/cloudxr-sdk/latest/requirement/network_setup.html
+.. _`build prerequisites`: https://nvidia.github.io/IsaacCapture/main/development/build_from_source/index.html#one-time-setup
 .. _`Manus plugin documentation`: https://nvidia.github.io/IsaacCapture/main/device/manus.html
 .. _`Wrist Positioning -- Controllers vs Optical Hand Tracking`: https://nvidia.github.io/IsaacCapture/main/device/manus.html#wrist-positioning-controllers-vs-optical-hand-tracking

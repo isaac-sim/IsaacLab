@@ -252,16 +252,16 @@ class NewtonManager(PhysicsManager):
         self._requested_solver_observables: dict[object, set[str]] = {}
         self._handled_actions: tuple[ActionManager, InteractiveScene] | None = None
         # Site requests and replication outputs survive hard resets.
-        # (body_pattern, per_world, xform floats) -> (label, transform)
-        self._site_requests: dict[tuple[str | None, bool, tuple[float, ...]], tuple[str, wp.transform]] = {}
+        # (body_pattern, xform floats) -> (label, transform)
+        self._site_requests: dict[tuple[str | None, tuple[float, ...]], tuple[str, wp.transform]] = {}
         self._site_index_map: dict[str, SiteEntry] = {}
         self._clone: NewtonCloneRecord | None = None
         self.views.clear()
 
-    def register_site(self, body_pattern: str | None, xform: wp.transform, *, per_world: bool = False) -> str:
+    def register_site(self, body_pattern: str | None, xform: wp.transform) -> str:
         """Request a site for injection into prototypes before replication.
 
-        Sensors call this during ``__init__``. Identical ``(body_pattern, per_world, transform)`` requests share a site,
+        Sensors call this during ``__init__``. Identical ``(body_pattern, transform)`` requests share a site,
         and requests persist until :meth:`close`, so sites survive hard resets without being requested again.
         The pattern matches prototype-local body labels (e.g. ``"Robot/finger.*"``) during replication, and wildcard
         patterns create one site per matched body.
@@ -269,22 +269,19 @@ class NewtonManager(PhysicsManager):
         Args:
             body_pattern: Regex matched against body labels, or ``None`` for a global site.
             xform: Site transform relative to the body.
-            per_world: Create one bodyless site in each cloned world's frame. Requires ``body_pattern=None``.
 
         Returns:
             The assigned site label.
         """
-        if per_world and body_pattern is not None:
-            raise ValueError("per_world site registration requires body_pattern=None.")
         requests = self._site_requests
-        key = (body_pattern, per_world, tuple(xform))
+        key = (body_pattern, tuple(xform))
         if key not in requests:
             requests[key] = (f"ft_{len(requests)}", xform)
         return requests[key][0]
 
     def inject_sites(
         self, main_builder: ModelBuilder, source_builders: dict[str, ModelBuilder]
-    ) -> tuple[dict[str, int], dict[int, dict[str, list[int]]], dict[str, wp.transform]]:
+    ) -> tuple[dict[str, int], dict[int, dict[str, list[int]]]]:
         """Add unresolved sites to source builders, or to the main builder for global and shared-asset sites.
 
         Args:
@@ -292,17 +289,13 @@ class NewtonManager(PhysicsManager):
             source_builders: Source builders by source path.
 
         Returns:
-            ``(global_site_indices, source_site_indices, env_root_sites)``: global site shape indices by label,
-            builder-local site indices by ``id(builder)`` and label, and world-root site transforms by label.
+            ``(global_site_indices, source_site_indices)``: global site shape indices by label and
+            builder-local site indices by ``id(builder)`` and label.
         """
         global_sites: dict[str, int] = {}
         source_sites: dict[int, dict[str, list[int]]] = {}
-        root_sites: dict[str, wp.transform] = {}
-        for (body_pattern, per_world, _), (label, xform) in self._site_requests.items():
+        for (body_pattern, _), (label, xform) in self._site_requests.items():
             if label in self._site_index_map:
-                continue
-            if per_world:
-                root_sites[label] = xform
                 continue
             if body_pattern is None:
                 global_sites[label] = main_builder.add_site(body=-1, xform=xform, label=label)
@@ -322,7 +315,7 @@ class NewtonManager(PhysicsManager):
                 source_sites.setdefault(id(builder), {})[label] = sites
             if not matched_any:
                 raise ValueError(f"Site '{label}' with body_pattern '{body_pattern}' matched no builder bodies.")
-        return global_sites, source_sites, root_sites
+        return global_sites, source_sites
 
     def record_clone(self, record: NewtonCloneRecord, site_index_map: dict[str, SiteEntry]) -> None:
         """Record native replication outputs for model finalization and consumers.
@@ -351,22 +344,6 @@ class NewtonManager(PhysicsManager):
     def get_non_finite_worlds(self) -> wp.array:
         """Return faulted worlds; see :meth:`NewtonBackend.get_non_finite_worlds`."""
         return self.backend.get_non_finite_worlds()
-
-    def request_extended_state_attribute(self, attr: str) -> None:
-        """Request an extended state attribute (e.g. ``"body_qdd"``) from the builder before finalization.
-
-        Args:
-            attr: State attribute name (must be in ``State.EXTENDED_ATTRIBUTES``).
-        """
-        self.builder.request_state_attributes(attr)
-
-    def request_extended_contact_attribute(self, attr: str) -> None:
-        """Request an extended contact attribute (e.g. ``"force"``) from the builder before finalization.
-
-        Args:
-            attr: Contact attribute name.
-        """
-        self.builder.request_contact_attributes(attr)
 
     def add_model_change(self, change: ModelFlags) -> None:
         """Register a model change to notify the solver at the next step.
@@ -476,12 +453,10 @@ class NewtonManager(PhysicsManager):
         self.dispatch_event(PhysicsEvent.MODEL_INIT)
 
         # The builder survives hard resets, so sites already added to it are skipped.
-        global_sites, body_sites, root_sites = self.inject_sites(builder, {})
+        global_sites, body_sites = self.inject_sites(builder, {})
         site_map = self._site_index_map
         site_map.update((label, (index, None)) for label, index in global_sites.items())
         site_map.update((label, (None, [indices])) for label, indices in body_sites.get(id(builder), {}).items())
-        for label, xform in root_sites.items():
-            site_map[label] = (None, [[builder.add_site(body=-1, xform=xform, label=label)]])
 
         device = self._device
         logger.info(f"Finalizing model on device: {device}")

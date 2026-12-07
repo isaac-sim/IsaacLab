@@ -3,10 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
+import functools
 from typing import Literal
 
 import numpy as np
@@ -17,12 +14,24 @@ import trimesh
 from pxr import UsdGeom
 
 import isaaclab.terrains as terrain_gen
-from isaaclab.sim import PreviewSurfaceCfg, build_simulation_context, get_first_matching_child_prim
+from isaaclab.sim import PreviewSurfaceCfg, SimulationCfg, build_simulation_context, get_first_matching_child_prim
 from isaaclab.terrains import TerrainImporter, TerrainImporterCfg
 from isaaclab.terrains.config.rough import ROUGH_TERRAINS_CFG
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
+
+
+@pytest.fixture(autouse=True)
+def _default_ovphysx_cfg(monkeypatch):
+    """Default freshly constructed SimulationCfg instances inside build_simulation_context to OvPhysxCfg."""
+    monkeypatch.setattr(
+        "isaaclab.sim.simulation_context.SimulationCfg",
+        functools.partial(SimulationCfg, physics=OvPhysxCfg()),
+    )
 
 
 def test_terrain_generation():

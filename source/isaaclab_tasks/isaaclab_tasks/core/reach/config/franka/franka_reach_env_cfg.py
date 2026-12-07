@@ -184,7 +184,7 @@ class FrankaReachEnvCfg(ReachEnvCfg):
             "panda_joint7": 12.0,
         }
         self.scene.robot.spawn.variants["Physics"] = preset(
-            default="mujoco", isaacsim_physx="physx", physx="physx", ovphysx="physx", newton_steel="physx"
+            default="mujoco", physx="physx", ovphysx="physx", newton_steel="physx"
         )
         steel_solver = self.sim.physics.newton_steel.solver_cfg
         steel_solver.iterations = 4
@@ -282,7 +282,6 @@ class FrankaReachEnvCfg(ReachEnvCfg):
         physx_hold_profile = {"stiffness": None, "action_rate": -0.01, "curriculum_action_rate": -0.5}
         hold_profiles = {
             "default": newton_hold_profile,
-            "isaacsim_physx": physx_hold_profile,
             "physx": physx_hold_profile,
             "ovphysx": physx_hold_profile,
         }

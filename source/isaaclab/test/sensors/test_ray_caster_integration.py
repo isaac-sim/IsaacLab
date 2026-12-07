@@ -17,11 +17,6 @@ items from ``TODO_ray_caster_kernel_tests.md``:
 - Depth clipping ordering for ``MultiMeshRayCasterCamera``
 """
 
-from isaaclab.assets import AssetBaseCfg
-from isaaclab.test.utils import launch_test_simulation, resolve_test_sim_device
-
-launch_test_simulation(enable_cameras=True)
-
 import copy
 import math
 from typing import Any, cast
@@ -35,7 +30,7 @@ from pxr import UsdGeom, UsdPhysics
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
-from isaaclab.assets import Articulation, ArticulationCfg
+from isaaclab.assets import Articulation, ArticulationCfg, AssetBaseCfg
 from isaaclab.cloner import CloneCfg, ClonePlan, InclusionSet, PrototypeWorldTopology
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors.ray_caster import (
@@ -49,10 +44,14 @@ from isaaclab.sensors.ray_caster import (
 )
 from isaaclab.terrains.trimesh.utils import make_plane
 from isaaclab.terrains.utils import create_prim_from_mesh
+from isaaclab.test.utils import resolve_test_sim_device
 from isaaclab.utils import instantiate
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 _GROUND_PATH = "/World/Ground"
 _DT = 0.01
@@ -66,7 +65,9 @@ _DT = 0.01
 def _make_sim_and_ground():
     """Create a blank stage with a flat ground plane at z=0."""
     sim_utils.create_new_stage()
-    sim = sim_utils.SimulationContext(sim_utils.SimulationCfg(dt=_DT, device=resolve_test_sim_device()))
+    sim = sim_utils.SimulationContext(
+        sim_utils.SimulationCfg(dt=_DT, device=resolve_test_sim_device(), physics=OvPhysxCfg())
+    )
     mesh = make_plane(size=(100, 100), height=0.0, center_zero=True)
     create_prim_from_mesh(_GROUND_PATH, mesh)
     return sim
@@ -404,23 +405,19 @@ def test_ray_caster_rejects_mounts_missing_from_environments(sim_ground, rigid_m
     scene_cfg = InteractiveSceneCfg(
         num_envs=4,
         env_spacing=2.0,
-        clone_cfg=CloneCfg(clone_combinations=[InclusionSet(assets=["frame_a", "frame_b"]), InclusionSet(assets=[])]),
+        clone_cfg=CloneCfg(clone_combinations=[InclusionSet(assets=["frame_a"]), InclusionSet(assets=[])]),
     )
-    for name in ("a", "b"):
-        setattr(
-            scene_cfg,
-            f"frame_{name}",
-            AssetBaseCfg(
-                prim_path=f"{{ENV_REGEX_NS}}/Frame{name.upper()}",
-                spawn=sim_utils.CuboidCfg(
-                    size=(0.1, 0.1, 0.1),
-                    rigid_props=sim_utils.UsdPhysicsRigidBodyCfg() if rigid_mount else None,
-                    mass_props=sim_utils.MassCfg(mass=1.0) if rigid_mount else None,
-                    collision_props=sim_utils.UsdPhysicsCollisionCfg() if rigid_mount else None,
-                ),
-            ),
-        )
-    scene_cfg.scanner = _single_downward_ray_cfg("{ENV_REGEX_NS}/Frame[AB]")
+    scene_cfg.frame_a = AssetBaseCfg(
+        prim_path="{ENV_REGEX_NS}/FrameA",
+        cloning_contexts=("isaaclab.cloner:UsdReplicateContext",) if not rigid_mount else None,
+        spawn=sim_utils.CuboidCfg(
+            size=(0.1, 0.1, 0.1),
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg() if rigid_mount else None,
+            mass_props=sim_utils.MassCfg(mass=1.0) if rigid_mount else None,
+            collision_props=sim_utils.UsdPhysicsCollisionCfg() if rigid_mount else None,
+        ),
+    )
+    scene_cfg.scanner = _single_downward_ray_cfg("{ENV_REGEX_NS}/FrameA")
     scene = instantiate(scene_cfg)
     with pytest.raises(RuntimeError, match="found 2 instances in 4 environments"):
         sim_ground.reset()

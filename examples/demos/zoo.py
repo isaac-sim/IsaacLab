@@ -19,9 +19,7 @@ from typing import TYPE_CHECKING
 from isaaclab.app import add_launcher_args, launch_simulation
 
 parser = argparse.ArgumentParser(description="Showcase several robot families in one scene.")
-parser.add_argument(
-    "--physics", default="newton_mjwarp", choices=["isaacsim_physx", "newton_mjwarp"], help="Physics backend."
-)
+parser.add_argument("--physics", default="newton_mjwarp", choices=["newton_mjwarp"], help="Physics backend.")
 parser.add_argument("--num_envs", type=int, default=1, help="Number of zoo environments to spawn.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
@@ -45,7 +43,6 @@ from isaaclab_assets.robots.quadcopter import CRAZYFLIE_CFG  # isort: skip
 from isaaclab_assets.robots.shadow_hand import (  # isort: skip
     JOINT_NAMES as SHADOW_HAND_JOINT_NAMES,
     SHADOW_HAND_NEWTON_CFG,
-    SHADOW_HAND_PHYSX_CFG,
 )
 from isaaclab_assets.robots.unitree import G1_CFG  # isort: skip
 from isaaclab_assets.robots.universal_robots import UR10e_CFG  # isort: skip
@@ -60,7 +57,7 @@ _RIGID_PROPS = {
     "mass_props": sim_utils.MassCfg(mass=0.5),
     "collision_props": sim_utils.UsdPhysicsCollisionCfg(),
 }
-_HAND_CFG = SHADOW_HAND_NEWTON_CFG if args_cli.physics == "newton_mjwarp" else SHADOW_HAND_PHYSX_CFG
+_HAND_CFG = SHADOW_HAND_NEWTON_CFG
 
 
 @configclass
@@ -212,8 +209,6 @@ def main() -> None:
             physics_cfg.solver_cfg.ls_iterations = 40
             physics_cfg.solver_cfg.cone = "elliptic"
             physics_cfg.solver_cfg.impratio = 10.0
-            physics_cfg.solver_cfg.ls_parallel = False
-            physics_cfg.solver_cfg.update_data_interval = 2
             physics_cfg.solver_cfg.ccd_iterations = 50
             physics_cfg.num_substeps = 2
             physics_cfg.debug_mode = False
