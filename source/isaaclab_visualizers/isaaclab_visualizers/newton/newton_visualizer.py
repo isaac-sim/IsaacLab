@@ -193,6 +193,8 @@ class NewtonViewerGL(ViewerGL):
     _overlay_capture = None
     """Publisher that also receives the line and arrow overlays, while the OVRTX view draws them."""
     _view_controls = None
+    _view_sections: tuple = ()
+    """``(title, draw)`` pairs the owner supplies for the workspace: the renderer and the camera controls."""
 
     PICKING_ARROW_SCALE = 4.0
     """Screen-space size of the arrow drawn while dragging a body in the OpenGL view, relative to a contact arrow."""
@@ -271,15 +273,19 @@ class NewtonViewerGL(ViewerGL):
         if self.gui is not None:
             from imgui_bundle import implot
 
-            self._patch_viewer_panel()
             # Keep camera keys active while ImGui captures mouse input for its controls.
             self.gui.is_capturing = self.gui.should_ignore_keyboard_input
             self._implot = implot
             self._implot_ctx = implot.create_context()
             implot.set_imgui_context(self.gui.ui.imgui.get_current_context())
-            # Live plots are drawn in the sidebar, not Newton's floating window.
-            self.gui._render_scalar_plots = lambda: None
-        self.register_ui_callback(self._render_training_controls, position="side")
+            if self.gui.workspace_enabled:
+                # The docked workspace draws "panel" callbacks in its Controls tab and keeps them across model switches.
+                self.register_ui_callback(self._draw_workspace_controls, position="panel")
+            else:
+                self._patch_viewer_panel()
+                # Live plots are drawn in the sidebar, not Newton's floating window.
+                self.gui._render_scalar_plots = lambda: None
+                self.register_ui_callback(self._render_training_controls, position="side")
 
     @property
     def camera_speed(self) -> float:
@@ -415,38 +421,7 @@ class NewtonViewerGL(ViewerGL):
             imgui.set_next_item_open(False, imgui.Cond_.appearing)
             if imgui.collapsing_header("Controls"):
                 imgui.separator()
-                picking = viewer.picking_enabled and (
-                    not viewer._fullscreen_image_active or viewer.image_matches_camera
-                )
-                sections = [
-                    (
-                        "Camera",
-                        [
-                            "WASD - Move",
-                            "Shift + WASD - Move 2x faster",
-                            "QE - Up / down",
-                            "Left Click - Look around",
-                            "Middle Click - Orbit",
-                            "Shift + Middle Click - Pan",
-                            "Ctrl + Middle Click - Dolly",
-                            "Scroll - Dolly",
-                            "Ctrl + Scroll - FOV zoom",
-                            "F - Frame the model",
-                        ],
-                    ),
-                    (
-                        "Objects",
-                        ["Right Click - Pick and drag"] if picking else [],
-                    ),
-                    (
-                        "Playback",
-                        [
-                            "Space - Pause / resume rendering",
-                            ". - Step a frame (rendering paused)",
-                        ],
-                    ),
-                    ("Window", ["H - Show / hide the UI"]),
-                ]
+                sections = viewer._shortcut_sections()
                 for title, lines in sections:
                     if not lines:
                         continue
@@ -620,10 +595,86 @@ class NewtonViewerGL(ViewerGL):
         _c, self.show_inertia_boxes = imgui.checkbox("Show Inertia Boxes", self.show_inertia_boxes)
         tip("Draw each body's inertia as a box")
 
-    def _render_training_controls(self, imgui):
+    def _shortcut_sections(self) -> list[tuple[str, list[str]]]:
+        """Return the keyboard and mouse reference as ``(title, lines)`` sections; empty ones are skipped by callers."""
+        picking = self.picking_enabled and (not self._fullscreen_image_active or self.image_matches_camera)
+        sections = [
+            (
+                "Camera",
+                [
+                    "WASD - Move",
+                    "Shift + WASD - Move 2x faster",
+                    "QE - Up / down",
+                    "Left Click - Look around",
+                    "Middle Click - Orbit",
+                    "Shift + Middle Click - Pan",
+                    "Ctrl + Middle Click - Dolly",
+                    "Scroll - Dolly",
+                    "Ctrl + Scroll - FOV zoom",
+                    "F - Frame the model",
+                ],
+            ),
+            (
+                "Objects",
+                ["Right Click - Pick and drag"] if picking else [],
+            ),
+            (
+                "Playback",
+                [
+                    "Space - Pause / resume rendering",
+                    ". - Step a frame (rendering paused)",
+                ],
+            ),
+            ("Window", ["H - Show / hide the UI"]),
+        ]
+        return sections
+
+    @property
+    def uses_workspace(self) -> bool:
+        """Whether Newton's docked workspace (not the legacy sidebar) is the active GUI."""
+        return self.gui is not None and self.gui.workspace_enabled
+
+    def _draw_workspace_controls(self, imgui) -> None:
+        """Draw the Isaac Lab sections in the Controls tab of Newton's docked workspace."""
+        widgets = self.gui.workspace.widgets
+        with widgets.group("Simulation") as opened:
+            if opened:
+                imgui.text_disabled(f"Physics: {self._backend_display}")
+                imgui.push_item_width(-1)
+                self._render_training_controls(imgui, full_width=True)
+                if self._has_environment_controls():
+                    self._render_environment_controls(imgui)
+                imgui.pop_item_width()
+        for title, draw in self._view_sections:
+            with widgets.group(title) as opened:
+                if opened:
+                    imgui.push_item_width(-110 * widgets.scale)  # leave room for the label after each field
+                    draw(imgui)
+                    imgui.pop_item_width()
+        if self.marker_groups or self._lidar_available:
+            with widgets.group("Markers", default_open=False) as opened:
+                if opened:
+                    self._draw_marker_controls(imgui)
+                    if self._lidar_available:
+                        self.show_lidar_hits = _imgui_optional_checkbox(
+                            imgui, "Show Lidar Hits", self.show_lidar_hits, True, "", "Copy and draw lidar hits"
+                        )
+        with widgets.group("Shortcuts", default_open=False) as opened:
+            if opened:
+                for title, lines in self._shortcut_sections():
+                    if not lines:
+                        continue
+                    imgui.push_style_color(imgui.Col_.text, imgui.ImVec4(*widgets.accent))
+                    imgui.text(title)
+                    imgui.pop_style_color()
+                    for line in lines:
+                        imgui.text_disabled(line)
+
+    def _render_training_controls(self, imgui, full_width: bool = False):
         """Render the Isaac Lab playback controls inside the Simulation section."""
+        size = (imgui.ImVec2(-1, 0),) if full_width else ()
         pause_label = "Resume Simulation" if self._paused_training else "Pause Simulation"
-        if imgui.button(pause_label):
+        if imgui.button(pause_label, *size):
             self._paused_training = not self._paused_training
         hover_tooltip(
             imgui,
@@ -631,11 +682,11 @@ class NewtonViewerGL(ViewerGL):
         )
 
         rendering_label = "Resume Rendering" if self._paused else "Pause Rendering"
-        if imgui.button(rendering_label):
+        if imgui.button(rendering_label, *size):
             self._paused = not self._paused
         hover_tooltip(imgui, "Freeze or resume the window image (Space). The simulation keeps running")
 
-        if imgui.button("Reset Episode"):
+        if imgui.button("Reset Episode", *size):
             self._reset_requested = True
         hover_tooltip(imgui, "Reset every environment on the next step")
 
@@ -884,6 +935,10 @@ class NewtonVisualizerBase(BaseVisualizer):
             )  # fmt: skip
         self._viewer.marker_groups = sim.vis_marker_registry.get_groups().values()
         self._viewer._view_controls = self._draw_streaming_view_controls
+        self._viewer._view_sections = (
+            ("Rendering", self._draw_renderer_controls),
+            ("Camera", self._draw_camera_controls),
+        )
         self._viewer.camera_keys_suspended = not self._camera_keys_enabled
         if not self._runtime_headless:
             # keyboard input is optional: a failure here must not stop the visualizer from starting
@@ -993,6 +1048,11 @@ class NewtonVisualizerBase(BaseVisualizer):
 
     def _draw_streaming_view_controls(self, imgui) -> None:
         """Choose one declared display source without reading the other sensors."""
+        self._draw_renderer_controls(imgui)
+        self._draw_camera_controls(imgui)
+
+    def _draw_renderer_controls(self, imgui) -> None:
+        """Choose the renderer and its appearance."""
         if self._borrowing_view:  # an off-screen capture swapped the view; the window controls must not act on it
             return
         rtx_index = getattr(self, "rtx_view_index", None)
@@ -1028,6 +1088,12 @@ class NewtonVisualizerBase(BaseVisualizer):
         elif isinstance(self, NewtonGLVisualizer):
             self._draw_rtx_unavailable(imgui)
         self._draw_appearance(imgui)
+
+    def _draw_camera_controls(self, imgui) -> None:
+        """Choose the camera source and show the lens, tracking and sensor controls."""
+        if self._borrowing_view:
+            return
+        rtx_index = getattr(self, "rtx_view_index", None)
         self._draw_focal_length(imgui)
         # The OVRTX camera is chosen with the Renderer toggle, so the list holds only the other sources.
         indices = sorted(
@@ -2421,8 +2487,13 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         self._transform_mapping = self._sim.get_scene_data_provider().create_mapping(list(backend.model.body_label))
         self._viewer.set_model(self.backend.model)
         self._geometry_change_version = self.backend.geometry_change_version
-        self._viewer.register_ui_callback(self._viewer._render_training_controls, position="side")
+        if not self._viewer.uses_workspace:
+            self._viewer.register_ui_callback(self._viewer._render_training_controls, position="side")
         self._viewer._view_controls = self._draw_streaming_view_controls
+        self._viewer._view_sections = (
+            ("Rendering", self._draw_renderer_controls),
+            ("Camera", self._draw_camera_controls),
+        )
         if self._picking_enabled:
             self._viewer.wind = None
         self._apply_visible_worlds()

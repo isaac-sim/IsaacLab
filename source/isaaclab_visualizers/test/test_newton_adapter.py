@@ -11,7 +11,7 @@ import os
 import subprocess
 import sys
 import textwrap
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from functools import partial
 from types import SimpleNamespace
 from unittest.mock import Mock, call
@@ -378,6 +378,7 @@ def test_newton_viewer_camera_keys_ignore_mouse_capture(monkeypatch):
         ),
     )
     gui._viewer = viewer
+    gui.workspace_enabled = False
     gui._ui_callbacks = {"side": []}
     gui._cam_vel = np.zeros(3, dtype=np.float32)
     gui._cam_damp_tau = 0.01
@@ -576,6 +577,8 @@ def test_newton_viewer_inactive_mpm_particles_use_newton_filter(monkeypatch):
 
 
 class _Viewer:
+    uses_workspace = False
+
     def __init__(self):
         self.device = "cpu"
         self.show_contacts = False
@@ -1612,3 +1615,62 @@ def test_newton_visualizer_shows_only_the_tracking_camera_env():
 
     visualizer._followers = {}  # Tracking Camera deselected: the HUD count applies again
     assert not visualizer.tracking_env_only and visualizer.visible_env_count == 8
+
+
+def _workspace_viewer(monkeypatch, *, marker_groups=()):
+    """A Newton window with the docked workspace active and every ImGui call recorded."""
+    from newton._src.viewer.gui.viewer_gui import ViewerGui
+    from newton.viewer import ViewerGL
+
+    viewer = NewtonViewerGL.__new__(NewtonViewerGL)
+    viewer.renderer = SimpleNamespace(set_title=lambda title: None)
+    gui = ViewerGui.__new__(ViewerGui)
+    gui.ui = SimpleNamespace(
+        is_available=True,
+        imgui=SimpleNamespace(get_current_context=lambda: object()),
+        io=SimpleNamespace(want_capture_mouse=False, want_capture_keyboard=False, want_text_input=False),
+    )
+    gui._viewer = viewer
+    gui.workspace_enabled = True
+    gui._ui_callbacks = {"side": [], "panel": []}
+    drawn = []
+
+    @contextmanager
+    def group(title, *, default_open=True):
+        drawn.append(title)
+        yield True
+
+    gui.workspace = SimpleNamespace(widgets=SimpleNamespace(group=group, scale=1.0, accent=(1, 1, 1, 1)))
+    viewer.gui = gui
+    fake_implot = SimpleNamespace(create_context=lambda: object(), set_imgui_context=lambda context: None)
+    monkeypatch.setitem(sys.modules, "imgui_bundle", SimpleNamespace(implot=fake_implot))
+    monkeypatch.setattr(ViewerGL, "__init__", lambda self, *args, **kwargs: None)
+    NewtonViewerGL.__init__(viewer, window_cfg=WindowCfg())
+    viewer.marker_groups = marker_groups
+    viewer.picking_enabled, viewer._paused = False, False  # set by Newton's constructor, which is stubbed here
+    return viewer, gui, drawn
+
+
+def test_newton_workspace_draws_isaac_lab_controls_as_cards(monkeypatch):
+    """The docked workspace gets one persistent Controls-tab callback, not the legacy sidebar patch."""
+    viewer, gui, drawn = _workspace_viewer(monkeypatch)
+    assert gui._ui_callbacks["panel"] == [viewer._draw_workspace_controls]
+    assert "_render_left_panel" not in vars(gui)
+
+    viewer._view_sections = (("Rendering", Mock()), ("Camera", Mock()))
+    viewer._render_training_controls = Mock()
+    imgui = Mock()
+    viewer._draw_workspace_controls(imgui)
+
+    assert drawn == ["Simulation", "Rendering", "Camera", "Shortcuts"]
+    assert all(section.call_count == 1 for _, section in viewer._view_sections)
+    viewer._render_training_controls.assert_called_once_with(imgui, full_width=True)
+
+
+def test_newton_workspace_lists_markers_only_when_a_task_registers_them(monkeypatch):
+    """A Markers card appears for tasks that register marker groups."""
+    viewer, _, drawn = _workspace_viewer(monkeypatch, marker_groups=(object(),))
+    viewer._draw_marker_controls = Mock()
+    viewer._draw_workspace_controls(Mock())
+    assert "Markers" in drawn
+    viewer._draw_marker_controls.assert_called_once()

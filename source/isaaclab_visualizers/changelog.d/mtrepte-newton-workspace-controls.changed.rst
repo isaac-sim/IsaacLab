@@ -1,0 +1,1 @@
+* Changed the Newton visualizer to use Newton's docked workspace and draw the Isaac Lab controls (Simulation, Rendering, Camera, Markers, and Shortcuts) as cards in its Controls tab. Model overlays are in the viewport's Guides menu.
