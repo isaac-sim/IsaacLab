@@ -945,7 +945,7 @@ def test_session_reads_record_into_the_callers_graph(device: str) -> None:
                 _assert_session_matches(wp.to_torch(replayed[tensor_type]), expected, tensor_type, name)
         # A read that never ran outside any capture is refused before its setup, which a capture cannot record.
         cold = wp.zeros_like(binding_values(view, TT.DOF_VELOCITY))
-        with pytest.raises(RuntimeError, match="read once outside any capture"):
+        with pytest.raises(RuntimeError, match="must run outside a CUDA graph capture"):
             with wp.ScopedStream(stream), wp.ScopedCapture(device=device):
                 view.read_into(TT.DOF_VELOCITY, cold)
 

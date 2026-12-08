@@ -280,7 +280,8 @@ class OvPhysxCapturedSessions:
         stream = wp.get_stream(self._device)
         if not stream.is_capturing and self._stream is not None and stream.cuda_stream != self._stream.cuda_stream:
             raise RuntimeError(
-                "OvPhysX session reads and writes replay on the stream of the first replay; this call runs on another."
+                "OvPhysX session reads and writes replay on one stream, the stream of the first replay; this call runs "
+                "on another. Make them on that stream."
             )
         captured = captures.get(key)
         if captured is None:
