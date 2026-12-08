@@ -39,7 +39,6 @@ from .config import (
 from .fusion import Fusion
 from .plan import Call, Launches, ObservationSlot, Step, StepKind, TaskNode, TaskTree, TermOp, TunedValue
 from .terms import hook_arguments
-from .torch_backend import restart_episode_streams
 
 _RESULTS = {
     "rewards": (wp.array(dtype=wp.float32), lambda call: call.transition.rewards.warp),
@@ -62,6 +61,32 @@ def _fill(world: int, values: wp.array2d(dtype=wp.float32), value: float):
 def _advance(world: int, rng: wp.array2d(dtype=wp.int32)):
     for stream in range(rng.shape[0]):
         rng[stream, world] = wp.int32(wp.rand_init(rng[stream, world]))
+
+
+@wp.func
+def _restart_streams(
+    world: int,
+    rng: wp.array2d(dtype=wp.int32),
+    keys: wp.array(dtype=wp.int32),
+    episode_number: wp.array(dtype=wp.int32),
+    next_episode_number: wp.array(dtype=wp.int32),
+    reset_count: wp.array(dtype=wp.int32),
+):
+    """Number the episode that a world starts, after those of the reset worlds before it, and restart its streams from
+    that number, as :func:`.rng.restart` does. ``next_episode_number`` has already moved past the reset worlds."""
+    number = next_episode_number[0] - reset_count[reset_count.shape[0] - 1] + reset_count[world] - 1
+    episode_number[world] = number
+    for stream in range(rng.shape[0]):
+        rng[stream, world] = wp.int32(wp.rand_init(keys[stream], number))
+
+
+def _count_resets(call: Call) -> None:
+    """Count the reset worlds up to each world, which a kernel cannot do in one pass, and move the next episode
+    number past them, for :func:`_restart_streams`."""
+    arrays = call.state.arrays
+    count = arrays["reset_count"].torch
+    torch.cumsum(call.mask.torch, dim=0, dtype=torch.int32, out=count)
+    arrays["next_episode_number"].torch.add_(count[-1])
 
 
 @wp.func
@@ -228,8 +253,13 @@ def _evaluate(mdp: MDP) -> tuple[Callable[[Call], None], ...]:
 def _reset(mdp: MDP) -> tuple[Callable[[Call], None], ...]:
     code = Fusion("reset", mdp.num_worlds, mdp.device, _mask)
     if mdp.episode_streams:
-        # Numbering the episodes counts the masked worlds before each, which the Torch backend's function does.
-        code.call(restart_episode_streams)
+        code.call(_count_resets)
+        keys = ("rng_keys", "episode_number", "next_episode_number", "reset_count")
+        arrays = (_array(code, key, wp.array(dtype=wp.int32)) for key in keys)
+        code.world(
+            f"{code.function(_restart_streams)}(world, {_rng(code)}, {', '.join(arrays)})",
+            writes=["rng", "episode_number"],
+        )
     length = _array(code, episode_length, wp.array(dtype=wp.int32))
     fill = f"{code.function(_fill)}(world, {_array(code, last_action, wp.array2d(dtype=wp.float32))}, 0.0)"
     code.world(

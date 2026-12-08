@@ -69,7 +69,8 @@ class MDPState:
     - ``"rng"``: the random streams, ``(num_streams, num_worlds)``, see :mod:`.rng`;
     - ``"rng_keys"``, ``"episode_number"`` and ``"next_episode_number"``, for an MDP with episode streams: the key of
       each stream, ``(num_streams,)``, the number of the episode that each world runs, ``(num_worlds,)``, -1 before its
-      first reset, and the number that the next episode to start takes, ``(1,)``, all ``int32``;
+      first reset, and the number that the next episode to start takes, ``(1,)``, all ``int32``, and, for the Warp
+      backend, ``"reset_count"``, the reset worlds up to each world in the last reset, ``(num_worlds,)``;
     - ``"reward_weights"``: ``(num_worlds, num_rewards)``, which may change while the MDP runs, also in a CUDA graph;
     - ``("timer", op)``: seconds left per world, for a timed op;
     - ``("history", op)``: ``(num_worlds, history_length, size)``, for an observation with a history, a ring indexed
@@ -472,6 +473,7 @@ class MDP:
             arrays["rng_keys"] = ProxyArray(wp.from_torch(rng.keys(seed, self.streams, self.device)))
             arrays["episode_number"] = ProxyArray(wp.full(self.num_worlds, -1, dtype=wp.int32, device=self.device))
             arrays["next_episode_number"] = self._zeros(1, dtype=wp.int32)
+            arrays["reset_count"] = self._zeros(self.num_worlds, dtype=wp.int32)
         weights = np.zeros((self.num_worlds, len(self.ops[Phase.REWARDS])), dtype=np.float32)
         for index, config in enumerate(self.world_configs):
             weights[config.worlds.start : config.worlds.stop] = [op.weights[index] for op in self.ops[Phase.REWARDS]]
