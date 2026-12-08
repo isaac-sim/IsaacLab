@@ -136,7 +136,6 @@ def test_find_matching_prims_includes_inactive_and_undefined_prims():
     assert [prim.GetPath().pathString for prim in matches] == ["/World/Inactive", "/World/Undefined"]
 
 
-@pytest.mark.kitless
 def test_resolve_prim_path_mapping_uses_selected_stage():
     """Mapping returns eager root triples from the explicit stage or the current stage, without a clone plan."""
     current_prim = sim_utils.get_current_stage().DefinePrim("/Source/Mount/Child", "Xform")
