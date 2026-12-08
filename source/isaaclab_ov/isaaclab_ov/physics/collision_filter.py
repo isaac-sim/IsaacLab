@@ -18,14 +18,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from ..cloner import path as clone_path
-from .collision_filter import collision_memberships, compile_collision_filter, filters_collision
+from isaaclab.cloner import path as clone_path
+from isaaclab.physics.collision_filter import collision_memberships, compile_collision_filter, filters_collision
 
 if TYPE_CHECKING:
     from pxr import Usd, UsdPhysics
 
-    from ..cloner import ClonePlan
-    from ..scene import CollisionGroupCfg
+    from isaaclab.cloner import ClonePlan
+    from isaaclab.scene import CollisionGroupCfg
 
 
 GENERATED_COLLISION_ROOT = "/World/IsaacLabCollisionFilter"
@@ -98,7 +98,7 @@ def apply_collision_filter(
         if num_worlds > 1:
             env_paths = [plan.env_template.format(env_id) for env_id in range(num_worlds)]
             templates, starts = clone_path.get_world_prototype_asset_templates(plan)
-            author_environment_isolation(
+            _author_environment_isolation(
                 stage, physics_scene_path, "/World/collisions", env_paths, list(templates[: starts[1]])
             )
         return
@@ -203,7 +203,7 @@ def assets_missing_usd_destinations(stage: Usd.Stage, plan: ClonePlan) -> tuple[
     return tuple(sorted(missing))
 
 
-def author_environment_isolation(
+def _author_environment_isolation(
     stage: Usd.Stage,
     physics_scene_path: str,
     collision_root_path: str,
@@ -394,6 +394,5 @@ __all__ = [
     "GENERATED_COLLISION_ROOT",
     "apply_collision_filter",
     "assets_missing_usd_destinations",
-    "author_environment_isolation",
     "requires_collider_topology",
 ]

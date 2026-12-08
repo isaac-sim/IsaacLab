@@ -157,19 +157,7 @@ class InteractiveSceneCfg:
     """
 
     def validate_config(self) -> None:
-        """Warn about ignored per-asset collision groups and validate scene collision relationships."""
-        for name, asset_cfg in vars(self).items():
-            if name in InteractiveSceneCfg.__dataclass_fields__ or asset_cfg is None:
-                continue
-            for cfg in (asset_cfg, *getattr(asset_cfg, "rigid_objects", {}).values()):
-                field = getattr(cfg, "__dataclass_fields__", {}).get("collision_group")
-                if field is not None and cfg.collision_group != field.default:
-                    warnings.warn(
-                        f"Scene entity {name!r} sets the deprecated collision_group, which is ignored."
-                        " Configure InteractiveSceneCfg.collision_filter instead.",
-                        DeprecationWarning,
-                        stacklevel=2,
-                    )
+        """Validate scene collision relationships."""
         if self.collision_filter is None:
             return
         known_groups = set(self.collision_filter)

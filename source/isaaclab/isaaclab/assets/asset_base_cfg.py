@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from dataclasses import MISSING
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 from ..sim import SpawnerCfg
 from ..utils import configclass
@@ -80,9 +80,6 @@ class AssetBaseCfg:
 
     init_state: InitialStateCfg = InitialStateCfg()
     """Initial state of the rigid object. Defaults to identity pose."""
-
-    collision_group: Literal[0, -1] = 0
-    """Deprecated; configure collision relationships in :attr:`isaaclab.scene.InteractiveSceneCfg.collision_filter`."""
 
     debug_vis: bool = False
     """Whether to enable debug visualization for the asset. Defaults to ``False``."""

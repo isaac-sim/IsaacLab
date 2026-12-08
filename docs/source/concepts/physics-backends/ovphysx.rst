@@ -254,8 +254,7 @@ using one native environment ID per destination world. This keeps a robot,
 table and object able to contact one another without destination placeholders.
 Only declared asset subtrees are copied; unrelated authored assets are retained.
 
-Keep :attr:`~isaaclab.scene.InteractiveSceneCfg.filter_collisions` enabled to
-isolate original worlds with USD collision groups. Native GPU physics copies additionally use
+Original worlds are isolated with USD collision groups. Native GPU physics copies additionally use
 native environment-ID filtering. When :ref:`shared OVStage cloning <ov-clone-routing>` is enabled,
 both backends attach to one OVStage and clone it once; these copies use the authored USD collision groups.
 Native physics cloning remains the default while shared-stage cold binding lookup is slow in OVPhysX 0.6.3.

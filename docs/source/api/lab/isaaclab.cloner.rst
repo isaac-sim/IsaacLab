@@ -34,7 +34,6 @@
       grid_transforms
       replicate
       usd_replicate
-      filter_collisions
 
 Clone plan
 ~~~~~~~~~~

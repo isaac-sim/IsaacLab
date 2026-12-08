@@ -130,7 +130,6 @@ class ShoelaceSceneCfg(InteractiveSceneCfg):
     ground = AssetBaseCfg(
         prim_path="/World/Ground",
         spawn=sim_utils.GroundPlaneCfg(color=(0.08, 0.08, 0.08), size=(10.0, 10.0)),
-        collision_group=-1,
     )
     light = AssetBaseCfg(
         prim_path="/World/Light",

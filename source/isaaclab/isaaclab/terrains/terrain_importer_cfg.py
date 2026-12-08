@@ -27,9 +27,6 @@ class TerrainImporterCfg:
     Defaults to :class:`isaaclab.terrains.terrain_importer.TerrainImporter`.
     """
 
-    collision_group: int = -1
-    """Deprecated; configure collision relationships in :attr:`isaaclab.scene.InteractiveSceneCfg.collision_filter`."""
-
     prim_path: str = MISSING
     """The absolute path of the USD terrain prim.
 

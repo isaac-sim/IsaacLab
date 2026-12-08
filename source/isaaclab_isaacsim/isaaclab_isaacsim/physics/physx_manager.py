@@ -420,7 +420,7 @@ class PhysxManager(PhysicsManager):
             return lambda *a, **kw: None
 
     def _apply_collision_filter_impl(self, plan, groups) -> None:
-        from isaaclab.physics.physx_collision_filter import (  # noqa: PLC0415
+        from isaaclab_ov.physics.collision_filter import (  # noqa: PLC0415
             apply_collision_filter,
             assets_missing_usd_destinations,
             requires_collider_topology,

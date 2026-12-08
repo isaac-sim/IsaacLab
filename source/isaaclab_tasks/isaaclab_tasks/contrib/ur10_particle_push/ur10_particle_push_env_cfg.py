@@ -391,7 +391,6 @@ class UR10ParticlePushSceneCfg(InteractiveSceneCfg):
         prim_path="/World/GroundPlane",
         init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, 0.0, -1.05)),
         spawn=sim_utils.GroundPlaneCfg(),
-        collision_group=-1,
     )
     light = AssetBaseCfg(
         prim_path="/World/Light",
