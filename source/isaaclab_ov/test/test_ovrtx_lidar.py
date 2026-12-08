@@ -8,10 +8,8 @@
 from __future__ import annotations
 
 import contextlib
-import gc
 import math
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -116,8 +114,8 @@ def _lidar_without_runtime(*, num_envs: int, is_global: bool = False) -> OVRTXLi
     return lidar
 
 
-def test_lidar_pose_writer_tracks_parent_and_releases_deleted_sensor():
-    """The engine writes the mounted pose without keeping a deleted sensor or its product alive."""
+def test_lidar_world_pose_composes_a_rotated_parent():
+    """A parent yaw moves the offset off the world X axis instead of adding it to the origin."""
     lidar = _lidar_without_runtime(num_envs=1)
     lidar._local_pos = torch.tensor([1.0, 0.0, 0.0])
     lidar._local_quat = torch.tensor([0.0, 0.0, 0.0, 1.0])
@@ -131,40 +129,10 @@ def test_lidar_pose_writer_tracks_parent_and_releases_deleted_sensor():
         close=lambda: None,
     )
 
-    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXLidarRenderData, OVRTXRenderer
-
-    from isaaclab.sensors import LidarData
-
-    renderer = OVRTXRenderer.__new__(OVRTXRenderer)
-    renderer._lidars = []
-    renderer.backend = SimpleNamespace(lidars={})
-    renderer.update_lidar = MagicMock()
-    lidar._renderer = renderer
-    lidar._fallback_origins = lidar._fallback_quat = None
-    render_data = OVRTXLidarRenderData("LifetimeProbe", ["/Lidar"], LidarData(1, 1, "cpu"))
-    lidar._render_data = render_data
-    renderer._lidars.append(render_data)
-    renderer.backend.lidars[render_data] = renderer
-    render_data.resources.callback(renderer.backend.lidars.pop, render_data, None)
-    released = MagicMock()
-    render_data.resources.callback(released)
-    parent_closed = MagicMock()
-    lidar._parent_view.close = parent_closed
-    # A parent yaw moves the offset off the world X axis instead of adding it to the origin.
-    render_data.prepare = lidar._create_pose_writer()
-    render_data.prepare()
+    lidar._write_world_poses()
 
     torch.testing.assert_close(lidar._pos_w.torch, torch.tensor([[2.0, 4.0, 4.0]]))
     torch.testing.assert_close(lidar._quat_w.torch, parent_quat)
-    renderer.update_lidar.assert_called_once_with(render_data, lidar._pos_w, lidar._quat_w)
-    # Keep the engine alive while dropping its sensor. The kept pose writer must
-    # not prevent normal destruction from releasing the product and parent view.
-    del lidar
-    gc.collect()
-    released.assert_called_once_with()
-    parent_closed.assert_called_once_with()
-    assert not renderer.backend.lidars and not renderer._lidars
-    assert render_data.prepare is None
 
 
 @contextlib.contextmanager

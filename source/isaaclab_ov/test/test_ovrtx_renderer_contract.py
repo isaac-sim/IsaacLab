@@ -152,7 +152,7 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
     renderer.backend.attached = False
     renderer.backend.render_products = set()
     renderer.backend.unrendered = {}
-    renderer.backend.step_time = 0.0
+    renderer.backend.rendered_step = 0
     renderer.backend.lidars = {}
     cfg = OVRTXBackendCfg(scene_key=renderer.cfg, use_ovstage=False, read_gpu_transforms=True, device="cpu")
     renderer.scene.stage = renderer.scene.paths = None
@@ -329,10 +329,10 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     sim.physics_step_count = 3
     other = sim.get_or_create_backend(replace(cfg, enable_shadows=True))
     assert other.backend is not None
-    # A renderer attaching to an engine without sensors starts its clock at the current simulated time,
+    # A renderer attaching to an engine without sensors starts its clock at the current physics step,
     # whether the engine is new or already existed.
-    assert other.backend.step_time == 3 * _PHYSICS_DT
-    assert renderer.backend.step_time == (3 * _PHYSICS_DT if shared_physics else 0.0)
+    assert other.backend.rendered_step == 3
+    assert renderer.backend.rendered_step == (3 if shared_physics else 0)
     # An engine with sensors keeps its clock when a renderer attaches.
     attached, other.backend = other.backend, None
     attached.render_products.add("/Render/Product")
@@ -340,7 +340,7 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     OvrtxReplicateContext.prepare(sim, {OvrtxReplicateContext: set()})
     attached.render_products.discard("/Render/Product")
     assert other.backend is attached
-    assert other.backend.step_time == 3 * _PHYSICS_DT
+    assert other.backend.rendered_step == 3
     assert other.backend.cfg._minimal_only is minimal_only
     assert (other.backend is renderer.backend) is shared_physics
     assert (other.scene is renderer.scene) is shared_physics
@@ -572,7 +572,8 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     renderer.backend.lidars[lidars[1]] = other
     prepared = []
     for lidar in lidars:
-        lidar.prepare = lambda lidar=lidar: prepared.append(lidar)
+        # Like a live weak method, the reference returns the pose writer.
+        lidar.write_pose = lambda lidar=lidar: lambda: prepared.append(lidar)
     native = renderer.backend.renderer
     native.step_async.return_value = _finished(
         {_single_render_product(camera).path: types.SimpleNamespace(frames=[object()])}
@@ -581,7 +582,7 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
 
     # Each kept scan records the physics step that produced it.
     def keep(data, products, scan, *, env_mask):
-        scan.intensity.torch.fill_(round(renderer.backend.step_time / _PHYSICS_DT))
+        scan.intensity.torch.fill_(renderer.backend.rendered_step)
 
     monkeypatch.setattr(renderer, "_publish_lidar_output", keep)
     monkeypatch.setattr(other, "_publish_lidar_output", keep)
@@ -614,7 +615,7 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     assert prepared == lidars * 2
     # Cleanup drops the pose writer, so the engine no longer keeps the sensor alive.
     renderer.cleanup_lidar(lidars[0])
-    assert lidars[0].prepare is None and lidars[0] not in renderer.backend.lidars
+    assert lidars[0].write_pose is None and lidars[0] not in renderer.backend.lidars
 
 
 def test_lidar_publishes_only_masked_environments_of_the_kept_scan(monkeypatch):
@@ -666,17 +667,11 @@ def test_step_claims_elapsed_time_once_submitted(monkeypatch):
     assert deltas == pytest.approx([3 * _PHYSICS_DT, 3 * _PHYSICS_DT, _PHYSICS_DT, 0.0])
 
 
-def test_engine_steps_zero_for_rounding_residuals_and_an_engine_ahead():
-    """Neither a residual within one float step of the time nor an engine ahead of it is a timed step."""
+def test_engine_steps_zero_at_or_ahead_of_the_physics_step():
+    """An engine already at or past the physics step, such as after a simulation reset, has no time to step."""
     backend = OVRTXBackend.__new__(OVRTXBackend)
-    backend.step_time = 0.0
-    for _ in range(3):
-        backend.step_time += 0.1
-    assert backend.step_time != 0.3
-    assert backend.elapsed(0.3) == 0.0
-    backend.step_time = 0.075
-    assert backend.elapsed(0.05) == 0.0
-    assert backend.elapsed(0.1) == pytest.approx(0.025)
+    backend.rendered_step = 3
+    assert [backend.steps_since(step) for step in (0, 3, 5)] == [0, 0, 2]
 
 
 def test_lidar_output_readback(monkeypatch):

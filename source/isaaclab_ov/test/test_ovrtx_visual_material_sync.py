@@ -130,7 +130,7 @@ def _renderer(*, use_ovstage: bool = False):
     renderer = OVRTXRenderer.__new__(OVRTXRenderer)
     renderer.backend = OVRTXBackend.__new__(OVRTXBackend)
     vars(renderer.backend).update(
-        render_products=set(), unrendered={}, step_time=0.0, lidars={}, cfg=SimpleNamespace(use_ovstage=use_ovstage)
+        render_products=set(), unrendered={}, rendered_step=0, lidars={}, cfg=SimpleNamespace(use_ovstage=use_ovstage)
     )
     renderer.scene = renderer.backend
     renderer._initialized_scene = True
