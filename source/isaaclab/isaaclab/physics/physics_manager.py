@@ -160,7 +160,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         self._sim: SimulationContext | None = None
         self._cfg = cfg
         self._device: str = "cuda:0"
-        self._sim_time: float = 0.0
         self._callbacks: dict[int, tuple[Any, Callable, int, str | None, Any]] = {}
         self._callback_id: int = 0
         self.views: dict[str, Any] = {}
@@ -526,7 +525,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         """
         self._sim = sim_context
         self._device = sim_context.cfg.device
-        self._sim_time = 0.0
 
         # The OVD Recorder (omni.physx.pvd) only records PhysX simulations. On other backends the
         # recording would silently never start, so the process would run until manually killed
@@ -561,8 +559,9 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         pass
 
     @abstractmethod
-    def step(self) -> None:
-        """Step physics simulation by one timestep (physics only, no rendering)."""
+    def step(self) -> int:
+        """Step physics (no rendering) and return the physics steps integrated: 0 when nothing ran, the decimation
+        when the backend runs the decimation loop (:meth:`handles_decimation`), otherwise 1."""
         pass
 
     def pre_render(self) -> None:
@@ -613,7 +612,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             self.clear_callbacks()
         finally:
             self.views.clear()
-            self._sim_time = 0.0
             self._sim = None
 
         if callback_errors:
@@ -656,8 +654,8 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         return self._device
 
     def get_simulation_time(self) -> float:
-        """Get the current simulation time in seconds."""
-        return self._sim_time
+        """Get the current simulation time [s]: the physics steps integrated times the physics time step."""
+        return self._sim.get_physics_step_count() * self._sim.cfg.dt if self._sim else 0.0
 
     def get_physics_sim_view(self) -> Any:
         """Get the physics simulation view. Override in subclasses."""
@@ -700,13 +698,16 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         """
         return False
 
-    def after_replay(self, num_steps: int) -> None:
-        """Do the host work of :meth:`step` for steps whose device work a CUDA graph replayed, such as advancing the
-        simulation time. The default does nothing.
+    def after_replay(self, num_steps: int) -> int:
+        """Do the host work of :meth:`step` for steps whose device work a CUDA graph replayed.
 
         Args:
             num_steps: Calls of :meth:`step` that the graph recorded.
+
+        Returns:
+            The physics steps the replay integrated. The default is one per call.
         """
+        return num_steps
 
     def supports_step_capture(self) -> bool:
         """Whether :meth:`step` can be recorded into a CUDA graph by :meth:`capture`, as part of a step of an

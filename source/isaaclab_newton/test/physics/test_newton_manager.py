@@ -816,6 +816,29 @@ def test_model_changes_notify_the_solver_once_per_step_and_warn_once_when_ignore
     assert [record.message for record in caplog.records].count("Ignored model change") == 1
 
 
+@pytest.mark.parametrize("folded", [False, True])
+def test_simulation_time_counts_the_physics_steps_integrated(folded):
+    """A step that runs the decimation loop advances the clock by every physics step in it, eager or replayed."""
+    sim = object.__new__(SimulationContext)
+    sim.cfg, sim._is_playing, sim._visualizers, sim._physics_step_count = SimpleNamespace(dt=0.01), True, [], 0
+    sim.backend_manager = manager = object.__new__(NewtonManager)
+    manager._sim, manager._scene_data_backend = sim, SimpleNamespace(transforms_timestamp=0, geometry_timestamp=0)
+    manager.backend = SimpleNamespace(
+        decimation=4, handles_decimation=lambda: folded, step=lambda: None, device=SimpleNamespace(is_capturing=False)
+    )
+
+    sim.step(render=False)
+    sim.after_replay(2)
+    ticks = 3 * (4 if folded else 1)
+    assert sim.get_physics_step_count() == ticks
+    assert manager.get_simulation_time() == pytest.approx(ticks * 0.01)
+
+    # A step that integrates nothing does not advance the clock.
+    sim._is_playing = False
+    sim.step(render=False)
+    assert sim.get_physics_step_count() == ticks
+
+
 @pytest.mark.parametrize("supported", [True, False])
 def test_step_runs_eagerly_once_then_replays_a_graph_only_when_the_solver_supports_capture(monkeypatch, supported):
     events, replays = [], []
