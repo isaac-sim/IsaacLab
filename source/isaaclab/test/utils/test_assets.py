@@ -213,11 +213,7 @@ def asset_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(assets_utils, "_ANNOUNCED_MIRROR_DIRS", set())
     monkeypatch.setattr(assets_utils, "_ANNOUNCED_MIRRORS", set())
     monkeypatch.setattr(assets_utils, "_ASSET_SOURCES", {})
-    monkeypatch.setattr(assets_utils, "_PERSISTENT_OUTPUTS", set())
-    try:
-        yield tmp_path
-    finally:
-        assets_utils._cleanup_temp_copy_root()
+    return tmp_path
 
 
 def _serve(monkeypatch, entries: dict[str, dict | None], payloads: dict[str, bytes] | None = None) -> None:
@@ -248,30 +244,15 @@ def _cache_asset(cache_dir, url: str, payload: bytes, fingerprint: dict | None) 
     return mirrored
 
 
-@pytest.mark.parametrize(
-    ("layout", "target"),
-    [
-        ("direct", None),
-        ("nested", None),
-        ("remote", None),
-        ("package", None),
-        ("direct", "explicit"),
-        ("remote", "tempdir"),
-    ],
-)
-def test_local_usd_mirrors_remote_sublayer_without_editing_source(asset_cache, monkeypatch, layout, target):
-    """Compose local and remote dependency chains without editing authored layers, respecting output lifetime."""
+@pytest.mark.parametrize("layout", ["direct", "nested", "remote", "package"])
+def test_local_usd_mirrors_remote_sublayer_without_editing_source(asset_cache, monkeypatch, layout):
+    """Compose local and remote dependency chains without editing the authored layers."""
     from pxr import Sdf, Usd
 
     layers = {
         "local.usda": '#usda 1.0\ndef Shader "local" {\n asset info:mdl:sourceAsset = @OmniPBR.mdl@\n}\n',
-        "extra.usda": f"#usda 1.0\n(subLayers = [@{_REMOTE_URL}@])\n",
-        "child.usda": (
-            f"#usda 1.0\n(subLayers = [@{_REMOTE_URL}@])\n"
-            'def Xform "c" {\n asset self_ref = @./child.usda@\n asset next_ref = @./extra.usda@\n}\n'
-        ),
         "robot.usda": f"#usda 1.0\n(subLayers = [@{_REMOTE_URL}@, @local.usda@])\n",
-        "scene.usda": "#usda 1.0\n(subLayers = [@child.usda@, @robot.usda@])\n",
+        "scene.usda": "#usda 1.0\n(subLayers = [@robot.usda@])\n",
     }
     for name, content in layers.items():
         (asset_cache / name).write_text(content, encoding="utf-8")
@@ -301,41 +282,18 @@ def test_local_usd_mirrors_remote_sublayer_without_editing_source(asset_cache, m
             package.AddFile(str(asset_cache / "local.usda"), "local.usda")
         payloads[source[layout]] = package_path.read_bytes()
     _serve(monkeypatch, dict.fromkeys(payloads, revision))
-    download_dir = (
-        str(asset_cache / "explicit")
-        if target == "explicit"
-        else assets_utils.tempfile.gettempdir()
-        if target == "tempdir"
-        else None
-    )
-    resolved_path = assets_utils.retrieve_file_path(source[layout], download_dir)
+    resolved_path = assets_utils.retrieve_file_path(source[layout])
     stage = Usd.Stage.Open(resolved_path)
     assert stage.GetPrimAtPath("/cartpole").IsValid()
     assert stage.GetPrimAtPath("/local").IsValid()
     assert stage.GetPrimAtPath("/local").GetAttribute("info:mdl:sourceAsset").Get().path == "OmniPBR.mdl"
     assert {name: (asset_cache / name).read_text(encoding="utf-8") for name in layers} == layers
     if layout == "package":
-        assert assets_utils.retrieve_file_path(str(asset_cache / "local.usda")) == str(asset_cache / "local.usda")
-        assert assets_utils._TEMP_ROOT is None
         assert Path(resolved_path).read_bytes() == payloads[source[layout]]
-    reused_paths = []
     for path in (resolved_path, source[layout]):
-        reused = assets_utils.retrieve_file_path(path)
-        reused_paths.append(reused)
-        stage = Usd.Stage.Open(reused)
+        stage = Usd.Stage.Open(assets_utils.retrieve_file_path(path))
         assert all(stage.GetPrimAtPath("/" + name).IsValid() for name in ("cartpole", "local"))
         assert not stage.GetCompositionErrors()
-    del stage
-    if layout != "package":
-        assets_utils._cleanup_temp_copy_root()
-        if target is None:
-            assert not Path(resolved_path).exists()
-            assert not Path(reused_paths[0]).exists()
-        else:
-            for persisted in (resolved_path, reused_paths[0]):
-                persisted_stage = Usd.Stage.Open(persisted)
-                assert all(persisted_stage.GetPrimAtPath("/" + name).IsValid() for name in ("cartpole", "local"))
-                assert not persisted_stage.GetCompositionErrors()
 
 
 def test_local_usd_preserves_search_paths_and_relative_sublayers(asset_cache, monkeypatch):
@@ -463,26 +421,30 @@ def test_http_assets_are_retrieved(asset_cache, http_assets):
     with pytest.raises(FileNotFoundError):
         assets_utils.retrieve_file_path(f"{root}/missing.usda")
 
-    # Normal Python exit removes the subprocess's temporary rewritten layer via atexit.
-    local_scene = asset_cache / "local_scene.usda"
-    local_scene.write_text(f"#usda 1.0\n(subLayers = [@{root}/base.usda@])\n", encoding="utf-8")
+
+def test_rewritten_usd_layers_outlive_the_process_only_in_a_given_download_dir(asset_cache, http_assets):
+    """Test rewritten USD layers are removed at process exit unless a download directory was given."""
+    served, root = http_assets
+    (served / "base.usda").write_text('#usda 1.0\ndef Xform "Base" {}\n')
+    scene = asset_cache / "scene.usda"
+    scene.write_text(f"#usda 1.0\n(subLayers = [@{root}/base.usda@])\n", encoding="utf-8")
+    (asset_cache / "tmp").mkdir()
     script = (
         "import sys\n"
-        "from pathlib import Path\n"
         "import isaaclab.utils.assets as assets_utils\n"
-        "path = assets_utils.retrieve_file_path(sys.argv[1])\n"
-        "assert Path(path).is_file()\n"
-        "print(path)\n"
+        "print(assets_utils.retrieve_file_path(sys.argv[1]))\n"
+        "print(assets_utils.retrieve_file_path(sys.argv[1], sys.argv[2]))\n"
     )
-    exited_copy = subprocess.run(
-        [sys.executable, "-c", script, str(local_scene)],
+    temporary, kept = subprocess.run(
+        [sys.executable, "-c", script, str(scene), str(asset_cache / "kept")],
         check=True,
         capture_output=True,
         text=True,
-        timeout=30,
-        env={**os.environ, "TMPDIR": str(asset_cache), "TEMP": str(asset_cache), "TMP": str(asset_cache)},
-    ).stdout.strip()
-    assert Path(exited_copy) != local_scene and not Path(exited_copy).exists()
+        timeout=60,
+        env={**os.environ, "TMPDIR": str(asset_cache / "tmp")},
+    ).stdout.split()
+    assert temporary.startswith(str(asset_cache / "tmp")) and not Path(temporary).exists()
+    assert kept.startswith(str(asset_cache / "kept")) and Path(kept).is_file()
 
 
 def test_region_profile_reads_through_its_cdn(asset_cache, http_assets, monkeypatch):

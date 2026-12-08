@@ -9,6 +9,7 @@ import argparse
 import logging
 import signal
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import isaaclab_isaacsim.app as app_module
@@ -498,6 +499,24 @@ def test_launch_simulation_preserves_failure_exit_code(monkeypatch: pytest.Monke
             raise RuntimeError("sentinel")
 
     assert close_args == {"exit_code": 1}
+
+
+def test_close_removes_temporary_usd_layers_before_kit_exits(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    """Kit's close terminates the process without atexit handlers, so temporary layers go first."""
+    import isaaclab.utils.assets as assets_utils
+
+    monkeypatch.setattr(assets_utils.tempfile, "gettempdir", lambda: str(tmp_path))
+    temporary = Path(assets_utils._temporary_usd_dir())
+    (temporary / "isaaclab_usd_layer").mkdir(parents=True)
+    existed_at_kit_close = []
+    launcher = KitLauncher.__new__(KitLauncher)
+    launcher._app = SimpleNamespace(
+        update=lambda: None, close=lambda exit_code: existed_at_kit_close.append(temporary.exists())
+    )
+
+    launcher.close()
+
+    assert existed_at_kit_close == [False]
 
 
 def test_launch_simulation_auto_enables_kit_camera_without_launcher_args(monkeypatch: pytest.MonkeyPatch):

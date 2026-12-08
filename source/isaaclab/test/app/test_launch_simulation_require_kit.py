@@ -249,26 +249,12 @@ def test_legacy_recording_reuses_the_display_producer(kit_branch_taken, visualiz
     assert kit_branch_taken == [True] * (source == "kit")
 
 
-def test_launching_kit_warns_with_the_reason_it_is_needed(monkeypatch: pytest.MonkeyPatch, tmp_path):
-    from pathlib import Path
-
-    import isaaclab.utils.assets as assets_utils
-
-    monkeypatch.setattr(assets_utils.tempfile, "gettempdir", lambda: str(tmp_path))
-    monkeypatch.setattr(assets_utils, "_TEMP_ROOT", None)
-    temp_root_at_close: list[bool] = []
-
-    class FakeKitLauncher(SimulationLauncher):
-        def close(self, exit_code=0):
-            temp_root_at_close.append(Path(temp_root).exists())
-
-    monkeypatch.setattr(physx_app, "KitLauncher", FakeKitLauncher)
+def test_launching_kit_warns_with_the_reason_it_is_needed(kit_branch_taken):
     with pytest.warns(FutureWarning, match=r"Running on Isaac Sim \(Kit\) is deprecated .*explicit Kit requirement"):
         with launch_simulation(SimulationCfg(physics=PhysicsCfg(), device="cpu"), {"require_kit": True}):
-            temp_root = assets_utils._temp_copy_root()
-            assert Path(temp_root).is_dir()
+            pass
 
-    assert temp_root_at_close == [False]
+    assert kit_branch_taken == [True]
 
 
 @pytest.mark.parametrize("launcher_args", [{"livestream": 1}, {"xr": True}], ids=["livestream", "xr"])
