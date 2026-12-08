@@ -12,7 +12,6 @@ import warp as wp
 
 from ..warp.kernels import initialize_rng_state
 from . import kernels
-from .circular_buffer_warp import _padded_view
 
 
 class DelayBufferWarp:
@@ -203,7 +202,7 @@ class DelayBufferWarp:
         if out.ndim != 2:
             out = out.reshape(flat)
         if not data.is_contiguous:
-            kernel, data = kernels.write_delayed_strided, _padded_view(data)
+            kernel, data = kernels.write_delayed_strided, kernels.padded_view(data)
         else:
             kernel, data = kernels.write_delayed, data if data.ndim == 2 else data.reshape(flat)
         return kernel, [data, self._write_index, self._num_pushes, self._time_lags, self._storage, out]

@@ -37,6 +37,19 @@ def _element(data: wp.array(dtype=Any, ndim=4), batch_id: int, i: int):
     return data[batch_id, i // rows, (i // data.shape[3]) % data.shape[2], i % data.shape[3]]
 
 
+def padded_view(array: wp.array) -> wp.array:
+    """``array`` viewed with its strides as :func:`_element` reads it: (batch, three sample dimensions), leading sample
+    dimensions of size one added."""
+    pad = 4 - array.ndim
+    return wp.array(
+        ptr=array.ptr,
+        dtype=array.dtype,
+        shape=(array.shape[0], *(1,) * pad, *array.shape[1:]),
+        strides=(array.strides[0], *(0,) * pad, *array.strides[1:]),
+        device=array.device,
+    )
+
+
 """
 Circular buffer kernels.
 

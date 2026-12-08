@@ -183,7 +183,7 @@ class CircularBufferWarp:
             kernel = kernels.write_history
         else:
             # read each element through the sample's strides, without copying the sample first
-            data_view = _padded_view(data)
+            data_view = kernels.padded_view(data)
             slots = self._storage_view(self._storage.dtype, (self._max_len, elements))
             kernel = kernels.write_history_strided
         inputs = [data_view, self._head, self._num_pushes, slots]
@@ -271,19 +271,6 @@ def _is_contiguous_after(array: wp.array, lead: int) -> bool:
             return False
         stride *= size
     return True
-
-
-def _padded_view(array: wp.array) -> wp.array:
-    """``array`` viewed with its strides as (batch, three sample dimensions), leading sample dimensions of size one
-    added."""
-    pad = 4 - array.ndim
-    return wp.array(
-        ptr=array.ptr,
-        dtype=array.dtype,
-        shape=(array.shape[0], *(1,) * pad, *array.shape[1:]),
-        strides=(array.strides[0], *(0,) * pad, *array.strides[1:]),
-        device=array.device,
-    )
 
 
 def _view(array: wp.array, dtype: type, shape: tuple[int, ...], strides: tuple[int, ...]) -> wp.array:
