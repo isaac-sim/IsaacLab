@@ -22,8 +22,10 @@ class DelayBuffer:
     with ``hold_prob``. The caller determines when to record a sample.
 
     When recording, a lag of zero returns the current input. Until enough samples exist after initialization or reset,
-    the oldest available sample is returned. Reset only invalidates the selected batches' history;
-    no previous-episode data can be read, and the remaining batches continue uninterrupted.
+    the oldest available sample is returned. Reads stay in order: a lower lag applies at once, while a higher lag
+    rises by at most one per sample and repeats the previous frame meanwhile, so no read is older than the previous
+    one. Reset only invalidates the selected batches' history; no previous-episode data can be read, and the
+    remaining batches continue uninterrupted.
     """
 
     def __init__(
@@ -39,9 +41,10 @@ class DelayBuffer:
             device: The device used for processing.
             min_lag: Minimum lag to sample, with :attr:`history_length` as the inclusive maximum.
                 Defaults to zero. Used when ``hold_prob`` enables automatic sampling.
-            hold_prob: Probability of keeping the target lag on each recorded sample. Defaults to None, which keeps
-                lags set through :meth:`set_time_lag`. A probability draws lags per batch at initialization and reset;
-                the applied lag rises by at most one per sample toward the target, so no read is older than the last.
+            hold_prob: Probability of retaining the current lag on each recorded sample. Defaults to None,
+                preserving lags selected externally through :meth:`set_time_lag`. Setting a probability enables
+                independent per-batch sampling at initialization and reset: 1.0 keeps that lag until reset,
+                and 0.0 resamples on every recorded sample. Holding a lag keeps latency constant as frames advance.
         """
         self._history_length = max(0, history_length)
         if type(min_lag) is not int or not 0 <= min_lag <= self._history_length:
@@ -57,9 +60,7 @@ class DelayBuffer:
         self._num_pushes = torch.zeros(batch_size, dtype=torch.long, device=device)
         self._ALL_INDICES = torch.arange(batch_size, device=device)
         self._time_lags = torch.zeros(batch_size, dtype=torch.int, device=device)
-        # a hold in (0, 1) keeps the target, not the applied lag, which rises toward it by at most one per sample
-        holds_target = hold_prob is not None and 0.0 < hold_prob < 1.0
-        self._target_lags = torch.zeros_like(self._time_lags) if holds_target else None
+        self._read_lags = torch.zeros_like(self._time_lags)
         if hold_prob is not None:
             self.reset()
 
@@ -114,11 +115,9 @@ class DelayBuffer:
         """The time lag across each batch index.
 
         The shape of the tensor is (batch_size, ). The value at each index represents the delay for that index.
-        This value is used to retrieve the data from the buffer. Call :meth:`set_time_lag` to validate
+        Reads approach this lag in order, as described in the class documentation. Call :meth:`set_time_lag` to validate
         external inputs. Callers generating bounded lags on the device may update this tensor in place,
         keeping every value in ``[0, history_length]`` without a device-to-host validation round trip.
-        With ``hold_prob`` between 0 and 1, such an update changes only the applied lag, not the target that
-        :meth:`set_time_lag` and :meth:`reset` set.
         """
         return self._time_lags
 
@@ -168,16 +167,10 @@ class DelayBuffer:
         if max_time_lag > self._history_length:
             raise ValueError(f"The maximum time lag cannot be larger than the history length. Received: {max_time_lag}")
 
-        # a set lag applies now and is also the target to hold, so both are written
         if isinstance(time_lag, torch.Tensor):
-            time_lag = time_lag.to(device=self.device, dtype=self._time_lags.dtype)
-            self._time_lags[batch_ids] = time_lag
-            if self._target_lags is not None:
-                self._target_lags[batch_ids] = time_lag
+            self._time_lags[batch_ids] = time_lag.to(device=self.device, dtype=self._time_lags.dtype)
         else:
             index_fill_(self._time_lags, batch_ids, time_lag)
-            if self._target_lags is not None:
-                index_fill_(self._target_lags, batch_ids, time_lag)
 
     def reset(self, batch_ids: Sequence[int] | torch.Tensor | None = None) -> None:
         """Reset the data in the delay buffer at the specified batch indices.
@@ -197,19 +190,14 @@ class DelayBuffer:
             # redraw every lag and keep the selected ones, so the mask is never compacted on the host
             lags = torch.randint_like(self._time_lags, self._min_lag, self.history_length + 1)
             torch.where(indices, lags, self._time_lags, out=self._time_lags)
-            if self._target_lags is not None:
-                torch.where(indices, lags, self._target_lags, out=self._target_lags)
         else:
-            lags = torch.randint(
+            self._time_lags[indices] = torch.randint(
                 self._min_lag,
                 self.history_length + 1,
                 self._time_lags[indices].shape,
                 dtype=self._time_lags.dtype,
                 device=self.device,
             )
-            self._time_lags[indices] = lags
-            if self._target_lags is not None:
-                self._target_lags[indices] = lags
 
     def compute(self, data: torch.Tensor, *, update_history: bool = True) -> torch.Tensor:
         """Return delayed data, optionally recording the input as a new sample.
@@ -237,8 +225,7 @@ class DelayBuffer:
 
         data = data.to(device=self.device, dtype=self._buffer.dtype)
         if not update_history:
-            lag = torch.minimum(self._time_lags, (self._num_pushes - 1).clamp_min(0))
-            read_index = (self._write_index - 1 - lag) % (self.history_length + 1)
+            read_index = (self._write_index - 1 - self._read_lags) % (self.history_length + 1)
             has_history = (self._num_pushes > 0).view(self.batch_size, *([1] * (data.ndim - 1)))
             return torch.where(has_history, self._buffer[read_index, self._ALL_INDICES], data)
 
@@ -250,14 +237,14 @@ class DelayBuffer:
                 dtype=self._time_lags.dtype,
                 device=self.device,
             )
-            if self._target_lags is not None:
+            if self._hold_prob > 0.0:
                 resample = torch.rand(self.batch_size, device=self.device) >= self._hold_prob
-                lags = torch.where(resample, lags, self._target_lags, out=self._target_lags)
-            # in-order delivery: raising the lag by one re-reads the previous frame, never an older one
-            torch.minimum(lags, self._time_lags + 1, out=self._time_lags)
+                lags = torch.where(resample, lags, self._time_lags)
+            self._time_lags.copy_(lags)
 
         self._buffer.index_copy_(0, self._write_index, data.unsqueeze(0))
-        lag = torch.minimum(self._time_lags, self._num_pushes)
+        # a read lag rises by at most one per sample, so no read is older than the previous one
+        lag = torch.minimum(torch.minimum(self._time_lags, self._num_pushes), self._read_lags + 1, out=self._read_lags)
         read_index = (self._write_index - lag) % (self.history_length + 1)
         result = self._buffer[read_index, self._ALL_INDICES]
         self._num_pushes.add_(1)

@@ -77,16 +77,16 @@ def test_reset(delay_buffer, feature_shape):
 @pytest.mark.parametrize(
     "hold_prob, expected_lags",
     [
-        # every sample redraws, so the target 4 lasts one sample and the lag only reaches 2
+        # every sample redraws, so the lag 4 lasts one sample and reads only reach lag 2
         (0.0, [[1, 2, 2, 2, 1, 2, 2, 2, 1, 2, 2, 2]] * 2),
-        # env 0 holds the target 4 against a sampled 2 and climbs 2, 3, 4; env 1 redraws; env 0 resets at step 7
+        # env 0 holds the lag 4 against a sampled 2 and reads climb 2, 3, 4; env 1 redraws; env 0 resets at step 7
         (0.5, [[1, 2, 3, 4, 1, 2, 3, 2, 1, 2, 3, 4], [1, 2, 2, 2, 1, 2, 2, 2, 1, 2, 2, 2]]),
         # the lag set at start holds for the episode; the reset redraws env 0
         (1.0, [[3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2], [4] * 12]),
     ],
 )
 def test_random_time_lags(delay_buffer, hold_prob, expected_lags, monkeypatch):
-    """Each batch holds or redraws a target lag; the applied lag rises by at most one per sample; reset starts anew."""
+    """Each batch holds or redraws its lag; reads rise by at most one lag per sample; reset starts anew."""
     delay_buffer = DelayBuffer(4, 2, delay_buffer.device, min_lag=1, hold_prob=hold_prob)
     # Indexed assignment must accept int64 lags as well as the buffer's int32 dtype.
     delay_buffer.set_time_lag(torch.tensor([3, 4], device=delay_buffer.device), [0, 1])
@@ -99,14 +99,13 @@ def test_random_time_lags(delay_buffer, hold_prob, expected_lags, monkeypatch):
     monkeypatch.setattr(torch, "randint", lambda low, high, size, **kwargs: torch.full(size, sampled_lag, **kwargs))
 
     for step, data in enumerate(_generate_data(2, 12, delay_buffer.device)):
-        # both envs redraw 1, then 4; then env 0 keeps its target when hold_prob > 0.25 while env 1 redraws 2
+        # both envs redraw 1, then 4; then env 0 keeps its lag when hold_prob > 0.25 while env 1 redraws 2
         sampled_lag = (1, 4, 2, 2)[step % 4]
         draws = (resample_all, resample_all, hold_first, hold_first)[step % 4]
         if step == 7:
             delay_buffer.reset([0])
             first_step[0] = step
         result = delay_buffer.compute(data)
-        torch.testing.assert_close(delay_buffer.time_lags, expected_lags[step])
         expected = torch.maximum(step - expected_lags[step], first_step).unsqueeze(-1)
         torch.testing.assert_close(result, expected)
         torch.testing.assert_close(delay_buffer.compute(data + 100, update_history=False), expected)
@@ -161,14 +160,15 @@ def test_delay_buffer_cuda_graph(delay_buffer, device):
             result = delay_buffer.compute(data)
             read = delay_buffer.compute(data, update_history=False)
         delay_buffer.reset()
+        read_lags = torch.zeros_like(delay_buffer.time_lags)
         for step in range(9):
             if step == 4:
                 delay_buffer.reset([1])
             data.fill_(step)
             graph.replay()
-            expected = (step - delay_buffer.time_lags).clamp_min(0).unsqueeze(-1).to(data.dtype)
-            if step >= 4:
-                expected[1].clamp_(min=4)
+            # the read lag follows the sampled lag, bounded by the recorded history and rising one per sample
+            read_lags = torch.minimum(torch.minimum(delay_buffer.time_lags, delay_buffer.num_pushes - 1), read_lags + 1)
+            expected = (step - read_lags).unsqueeze(-1).to(data.dtype)
             torch.testing.assert_close(result, expected)
             torch.testing.assert_close(read, expected)
 

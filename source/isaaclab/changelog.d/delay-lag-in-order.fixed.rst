@@ -1,2 +1,3 @@
-* Fixed :attr:`~isaaclab.managers.ObservationTermCfg.delay_hold_prob` and :class:`~isaaclab.utils.buffers.DelayBuffer`
-  ``hold_prob`` below 1.0 returning older samples when the lag jumped up; the lag now rises by at most one per sample.
+* Fixed :class:`~isaaclab.utils.buffers.DelayBuffer` returning older samples when its lag rose within an episode,
+  including :attr:`~isaaclab.managers.ObservationTermCfg.delay_hold_prob` below 1.0; reads now rise by at most one
+  lag per sample, so no read is older than the previous one.
