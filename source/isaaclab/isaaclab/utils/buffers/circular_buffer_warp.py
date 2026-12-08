@@ -205,8 +205,12 @@ class CircularBufferWarp:
             if size % width == 0 and array.ptr % width == 0 and all(stride % width == 0 for stride in strides):
                 word = candidate
                 break
-        words = size // wp.types.type_size_in_bytes(word)
-        return _view(array, word, (*shape, words), strides), self._storage_view(word, (*slots, words))
+        width = wp.types.type_size_in_bytes(word)
+        words = size // width
+        view = wp.array(
+            ptr=array.ptr, dtype=word, shape=(*shape, words), strides=(*strides, width), device=array.device
+        )
+        return view, self._storage_view(word, (*slots, words))
 
     def _storage_view(self, dtype: type, shape: tuple[int, ...]) -> wp.array:
         """The storage as (batch, *shape) of ``dtype``, each batch's elements contiguous, built once per type and
@@ -217,7 +221,13 @@ class CircularBufferWarp:
             strides = [wp.types.type_size_in_bytes(dtype)]
             for extent in reversed(shape[1:]):
                 strides.insert(0, strides[0] * extent)
-            view = _view(self._storage, dtype, (self._batch_size, *shape), (self._storage.strides[0], *strides[:-1]))
+            view = wp.array(
+                ptr=self._storage.ptr,
+                dtype=dtype,
+                shape=(self._batch_size, *shape),
+                strides=(self._storage.strides[0], *strides),
+                device=self._device,
+            )
             self._views[(dtype, shape)] = view
         return view
 
@@ -271,15 +281,3 @@ def _is_contiguous_after(array: wp.array, lead: int) -> bool:
             return False
         stride *= size
     return True
-
-
-def _view(array: wp.array, dtype: type, shape: tuple[int, ...], strides: tuple[int, ...]) -> wp.array:
-    """A view of ``array``'s memory as ``dtype`` with ``shape``; ``strides`` gives every byte stride but the last
-    dimension's, whose elements are contiguous."""
-    return wp.array(
-        ptr=array.ptr,
-        dtype=dtype,
-        shape=shape,
-        strides=(*strides, wp.types.type_size_in_bytes(dtype)),
-        device=array.device,
-    )
