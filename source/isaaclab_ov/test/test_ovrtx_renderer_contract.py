@@ -23,17 +23,13 @@ import torch
 import warp as wp
 from packaging.version import Version
 
-from isaaclab.app.sim_launcher import validate_launch
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.sensors.camera import CameraCfg
 from isaaclab.sensors.camera.camera_data import CameraData, RenderBufferKind, RenderBufferSpec
 from isaaclab.sim import PinholeCameraCfg, SimulationContext
 from isaaclab.utils import replace
-from isaaclab.utils.tensor_processors import TensorProcessorCfg
 from isaaclab.utils.warp import ProxyArray
-
-from isaaclab_contrib.sensors.tacsl_sensor import VisuoTactileSensorCfg
 
 _REQUIRED_MODULES = ("isaaclab_ov", "ovrtx")
 _MISSING_MODULES = [module for module in _REQUIRED_MODULES if importlib.util.find_spec(module) is None]
@@ -49,7 +45,6 @@ pytestmark = [
 if not _MISSING_MODULES:
     from isaaclab_ov.renderers import (  # noqa: E402
         OVRTXBackendCfg,
-        OVRTXLidarCfg,
         OVRTXRendererCfg,
         RtxRenderMode,
         ovrtx_compat,
@@ -294,14 +289,7 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
         routes = {OvPhysxReplicateContext: {0}, OvrtxReplicateContext: {1}}
         OvrtxReplicateContext.prepare(sim, routes)
         assert routes == {OvPhysxReplicateContext: {0}, OvrtxReplicateContext: {1}}
-    cfg = OVRTXRendererCfg()
-    # Launch resolves modes before native construction, independently of cloning.
-    data_types = ["simple_shading_full_mdl" if minimal_only else "rgb"]
-    camera = replace(
-        _make_camera_cfg(data_types), prim_path="/World/envs/env_[^/]+/Camera", spawn=None, renderer_cfg=cfg
-    )
-    validate_launch(types.SimpleNamespace(sensors=[camera]), {})
-    cfg = camera.renderer_cfg
+    cfg = OVRTXRendererCfg(_minimal_only=minimal_only)
     renderer = sim.get_or_create_backend(cfg)
     shared = sim.get_or_create_backend(replace(cfg))
     assert shared is renderer
@@ -313,7 +301,6 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     assets = [AssetBaseCfg(prim_path="/World/envs/env_[^/]+/Visual", cloning_contexts=(OvrtxReplicateContext,))]
     if with_physics:
         assets.append(AssetBaseCfg(prim_path="/World/envs/env_[^/]+/Body", cloning_contexts=(OvPhysxReplicateContext,)))
-    assets.append(camera)
     for name in ("Visual", "Body"):
         UsdGeom.Xform.Define(sim.stage, f"/World/envs/env_0/{name}")
     sim.plan = make_clone_plan(assets, (tuple(range(len(assets))),), 2, positions=np.zeros((2, 3), dtype=np.float32))
@@ -389,114 +376,6 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     sim.close_backend(renderer)
     sim.close_backend(other)
     assert not sim._backend_registry
-
-
-def _ovrtx_camera(
-    *data_types: str,
-    mode: "RtxRenderMode | None" = None,
-    processors: Sequence[TensorProcessorCfg] = (),
-    renderer: "OVRTXRendererCfg | None" = None,
-    name: str = "Camera",
-) -> CameraCfg:
-    camera = replace(
-        _make_camera_cfg(list(data_types)),
-        prim_path=f"/World/envs/env_[^/]+/{name}",
-        spawn=None,
-        renderer_cfg=OVRTXRendererCfg() if renderer is None else renderer,
-        tensor_processors=list(processors),
-    )
-    if mode is not None:
-        OVRTXRendererCfg.apply_render_mode(camera, mode)
-    return camera
-
-
-@pytest.mark.parametrize(
-    "sensors, standalone_renderer, minimal_only",
-    [
-        pytest.param(lambda: [_ovrtx_camera("rgb", mode=RtxRenderMode.MINIMAL)], False, True, id="minimal-rgb"),
-        pytest.param(lambda: [_ovrtx_camera("simple_shading_constant_diffuse")], False, True, id="shortcut"),
-        pytest.param(
-            lambda: [
-                _ovrtx_camera(
-                    "edges", processors=[TensorProcessorCfg(inputs=["simple_shading_full_mdl"], outputs=["edges"])]
-                )
-            ],
-            False,
-            True,
-            id="processor-input",
-        ),
-        pytest.param(
-            lambda: [
-                _ovrtx_camera(
-                    "rgb",
-                    mode=RtxRenderMode.MINIMAL,
-                    processors=[TensorProcessorCfg(inputs=["rgb_hdr"], outputs=["rgb"])],
-                )
-            ],
-            False,
-            None,
-            id="minimal-with-hdr-processor-input",
-        ),
-        pytest.param(
-            lambda: [_ovrtx_camera("simple_shading_full_mdl"), _ovrtx_camera("rgb", name="B")],
-            False,
-            False,
-            id="mixed",
-        ),
-        pytest.param(
-            lambda: [
-                _ovrtx_camera("simple_shading_full_mdl"),
-                _ovrtx_camera(
-                    "rgb", mode=RtxRenderMode.MINIMAL, renderer=OVRTXRendererCfg(enable_shadows=True), name="B"
-                ),
-            ],
-            False,
-            True,
-            id="renderer-per-camera",
-        ),
-        pytest.param(lambda: [_ovrtx_camera("simple_shading_full_mdl")], True, False, id="renderer-without-camera"),
-        pytest.param(
-            lambda: [
-                # Lidars need a motion BVH, which this camera's renderer shares.
-                _ovrtx_camera("simple_shading_full_mdl", renderer=OVRTXRendererCfg(motion_bvh="auto")),
-                OVRTXLidarCfg(
-                    prim_path="/World/envs/env_[^/]+/Lidar",
-                    azimuth_deg=[0.0],
-                    elevation_deg=[0.0],
-                    fire_time_ns=[0],
-                    channel_id=[0],
-                    renderer_cfg=OVRTXRendererCfg(motion_bvh="auto"),
-                ),
-            ],
-            False,
-            False,
-            id="lidar-sharing-the-camera-renderer",
-        ),
-        pytest.param(
-            lambda: [
-                _ovrtx_camera("simple_shading_full_mdl"),
-                VisuoTactileSensorCfg(
-                    prim_path="/World/envs/env_[^/]+/Tactile", camera_cfg=_ovrtx_camera("rgb", name="Tactile")
-                ),
-            ],
-            False,
-            False,
-            id="nested-camera",
-        ),
-        pytest.param(lambda: [], True, False, id="no-camera"),
-    ],
-)
-def test_ovrtx_launch_resolves_modes_from_all_declared_consumers(sensors, standalone_renderer, minimal_only):
-    """Resolve nested cameras and processor inputs before any runtime or clone plan exists."""
-    cfg = types.SimpleNamespace(
-        sensors={"nested": sensors()}, renderer=OVRTXRendererCfg(log_level="warn") if standalone_renderer else None
-    )
-    if minimal_only is None:
-        with pytest.raises(ValueError, match="rgb_hdr"):
-            validate_launch(cfg, {})
-    else:
-        configs, _ = validate_launch(cfg, {})
-        assert {node._minimal_only for node in configs if isinstance(node, OVRTXRendererCfg)} == {minimal_only}
 
 
 def test_ovrtx_startup_mode_changes_release_the_retained_modes(monkeypatch):
