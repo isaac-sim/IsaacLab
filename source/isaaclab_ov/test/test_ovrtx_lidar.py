@@ -151,7 +151,10 @@ def test_cpu_mapped_spherical_cloud_preserves_returns():
     )
     data = LidarData(2, 2, "cpu")
     copy_tiled_point_cloud(
-        cloud, data.points.torch, data.intensity.torch, data.valid.torch,
+        cloud,
+        data.points.torch,
+        data.intensity.torch,
+        data.valid.torch,
         env_mask=wp.array([True, False], dtype=wp.bool, device="cpu"),
     )
     torch.testing.assert_close(data.points.torch[0, 0], torch.tensor([0.0, math.sqrt(3.0), -1.0]))
