@@ -93,29 +93,22 @@ def test_native_body_variants_have_one_geometry_owner():
 @pytest.mark.parametrize(
     "binding, expected, use_authored_scales",
     [
-        pytest.param([0, 1], [[1, 2, 2], [3, 4.5, 6.5], [5, 7, 13]], False, id="legacy_two_segments"),
-        pytest.param(
-            [2, 0, 1],
-            [[13, 17, 16], [7, 9.5, 12], [3, 4.5, 6.5], [5, 7, 13]],
-            False,
-            id="legacy_three_segments",
-        ),
         pytest.param(
             ([2, 0, 1], False),
             [[13, 17, 16], [7, 9.5, 12], [3, 4.5, 6.5], [5, 7, 13]],
             False,
-            id="explicit_open",
+            id="open",
         ),
         pytest.param(
             ([2, 0, 1], True),
             [[9, 12, 14.5], [7, 9.5, 12], [3, 4.5, 6.5]],
             True,
-            id="explicit_closed_with_authored_scales",
+            id="closed_with_authored_scales",
         ),
     ],
 )
 def test_cable_geometry_preserves_open_ends_and_closes_periodic_seam(
-    binding: list[int] | tuple[list[int], bool], expected: list[list[float]], use_authored_scales: bool
+    binding: tuple[list[int], bool], expected: list[list[float]], use_authored_scales: bool
 ) -> None:
     """Open cables retain their endpoints and periodic cables use the authored capsule lengths."""
     poses = wp.array(

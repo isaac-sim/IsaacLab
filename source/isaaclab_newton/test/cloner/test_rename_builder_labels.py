@@ -254,7 +254,7 @@ class TestVisualizationClonePlan(unittest.TestCase):
         expected_scales = {}
         for path, (count, closed) in expected.items():
             shapes = [builder.shape_label.index(f"{path}_edge_capsule_{index}") for index in range(count)]
-            self.assertEqual(record.cable_bindings[path], (shapes, True) if closed else shapes)
+            self.assertEqual(record.cable_bindings[path], (shapes, closed))
             expected_scales.update((index, builder.shape_scale[index]) for index in shapes)
         self.assertEqual(record.cable_scales, expected_scales)
 
