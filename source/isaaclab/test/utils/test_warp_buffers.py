@@ -64,6 +64,8 @@ LAYOUTS = {
     # 6 and 5 bytes per sample: copied element by element
     "half": (lambda step, device: _sample(step, device, (DIM,), torch.float16), None, 4),
     "bytes": (lambda step, device: _sample(step, device, (5,), torch.uint8), None, 4),
+    # 8 bytes per sample, but one byte off in rows of 9: too misaligned for words, copied element by element
+    "bytes_unaligned": (lambda step, device: _sample(step, device, (9,), torch.uint8)[:, 1:], None, 4),
     "grid_stacked_last": (lambda step, device: _sample(step, device, (4, 5)), -1, 4),
     "rgb_stacked_last": (lambda step, device: _sample(step, device, (4, 5, 3), torch.uint8), -1, 4),
     # 2-byte pixels, not whole words: the stack is read element by element
@@ -284,10 +286,17 @@ def _state(buffer, arrays: dict[str, wp.array]) -> list[torch.Tensor]:
     return [wp.to_torch(array).clone() for array in state]
 
 
+# Torch joining a recording changes only the stream and memory pool the calls run in: one call per buffer shows it
+TORCH_JOINS = ("circular.append", "delay.compute")
+
+
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-@pytest.mark.parametrize("torch_joins", [False, True], ids=("warp", "torch-joins"))
-@pytest.mark.parametrize("call", CAPTURED_CALLS)
-def test_buffer_calls_replay_as_they_run(device, torch_joins, call):
+@pytest.mark.parametrize(
+    "call, torch_joins",
+    [pytest.param(call, False, id=call) for call in CAPTURED_CALLS]
+    + [pytest.param(call, True, id=f"{call}-torch-joins") for call in TORCH_JOINS],
+)
+def test_buffer_calls_replay_as_they_run(device, call, torch_joins):
     """A graph recording a public call replays as the call runs outside any capture, step after step, with inputs
     changed in place: recorded by Warp alone, and with Torch joining the recording on Warp's stream from a memory
     pool of its own, as the MDP2 environment records a step."""
