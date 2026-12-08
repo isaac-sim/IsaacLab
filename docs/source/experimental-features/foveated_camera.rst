@@ -145,6 +145,46 @@ Select ``presets=depth`` for depth images.
 For other manager-based tasks, use :class:`~mdp.GazeActionCfg` to move gaze, :func:`~mdp.gaze_state` to
 observe it, and :class:`~mdp.gaze_teacher_labels` for optional supervision.
 
+.. _concepts_sensors_foveated_camera_microduck:
+
+Active vision on a walking robot
+--------------------------------
+
+Two tasks put a foveated camera on the head of the MicroDuck and tell the robot which of 16 household objects to
+reach. Its policy sees no positions: it gets the object's kind as a one-hot instruction, its proprioception, and the
+retina's image as the patch tokens of a frozen foveated DINOv3.
+
+* ``IsaacContrib-Search-MicroDuck-Fovi``: all 16 objects stand scattered over a kitchen floor, and the target may
+  start anywhere, including behind the robot.
+* ``IsaacContrib-Pursuit-MicroDuck-Fovi``: 2 to 16 objects slide back and forth along parallel lanes at up to
+  0.6 m/s, so the robot has to keep the target in view while it closes in.
+
+An episode ends when the robot reaches an object, the right one or a wrong one, falls, walks off the kitchen's open
+floor, or runs out of its 30 s. The objects have no colliders: reaching one means standing against its bounding box. Both
+tasks share one environment, scene, policy and set of rewards, and differ in where their objects stand and whether
+they move:
+
+* The policy has five actions at 10 Hz: a velocity command (forward, sideways, turn) and a gaze step (tilt, pan).
+  The published walking policy of ``IsaacContrib-Velocity-Flat-MicroDuck`` turns the velocity command into joint
+  targets at 50 Hz and is not trained further.
+* The gaze is in ``"hybrid"`` mode (see `Gaze modes`_): the retina turns at once, and the head follows through the
+  walking policy's head-pose command, so the robot stays balanced while it looks around. No reward mentions the gaze.
+* :class:`~mdp.fovi_dinov3_tokens` encodes the 128 × 128 retina inside the environment with the first five blocks
+  of a foveated DINOv3 ViT-S+, which gives an 8 × 8 map of 384-dimensional tokens. The encoder comes from the
+  ``fovi`` extra and its weights from Hugging Face on first use.
+* The policy reads the token map with a cross-attention query chosen by the instruction, and keeps a GRU memory
+  of what it has seen.
+* The starts of episodes are drawn by how often the policy currently solves them, about half the time by
+  preference, so training moves from near, visible targets to far, hidden or fast ones without a schedule.
+
+.. code-block:: bash
+
+   uv run --extra fovi --extra rsl-rl isaaclab train --rl_library rsl_rl --task IsaacContrib-Search-MicroDuck-Fovi
+   uv run --extra fovi --extra rsl-rl isaaclab train --rl_library rsl_rl --task IsaacContrib-Pursuit-MicroDuck-Fovi
+
+Both tasks run on Newton's MJWarp solver with the Newton Warp renderer, the backends the walking policy was trained
+with.
+
 Gaze modes
 ----------
 
