@@ -295,7 +295,7 @@ episode ended.
 - **Composition.** :func:`~isaaclab_experimental.mdp2.compose` merges partial task configs term by term, such as
   those of a scene, an embodiment, and a task, and reports uses that two of them define; a later part removes a use
   by setting it to ``None``. Uses keep the order of the parts. A base task leaves the uses that each task built on it
-  must set ``MISSING``, as the Reach and Lift tasks do for each robot, and the builder reports those left unset.
+  must set ``mdp2.MISSING``, as the Reach and Lift tasks do for each robot, and the builder reports those left unset.
 - **Success** is the completion of the task, built from milestones and subtasks (see `Subtasks and progress`_),
   which a :class:`~isaaclab_experimental.mdp2.Termination` ends the episode on.
 - **Episode budget.** With ``episode_budget``, ``MDP2RLEnv`` runs that many episodes over its worlds, then stops them,

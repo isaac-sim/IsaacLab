@@ -9,14 +9,14 @@ from __future__ import annotations
 
 import enum
 from collections.abc import Callable
-from dataclasses import MISSING, dataclass, replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass
 
-from isaaclab_experimental.mdp2 import Backend, Observation, ObservationGroup, TaskCfg
+from isaaclab_experimental.mdp2 import MISSING, Backend, Observation, ObservationGroup, TaskCfg
 from isaaclab_experimental.mdp2.config import group_terms
 
 

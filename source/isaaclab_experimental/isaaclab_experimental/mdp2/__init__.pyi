@@ -5,6 +5,7 @@
 
 __all__ = [
     "MDP",
+    "MISSING",
     "Action",
     "ActionRate",
     "CapturedMDP",
@@ -90,6 +91,7 @@ from .builder import MDPBuilder, ScheduleEntry
 from .capture import CapturedMDP
 from .compiled import MDP, Backend, Columns, MDPState, Spec, Transition, WorldConfig
 from .config import (
+    MISSING,
     Action,
     ActionRate,
     Command,

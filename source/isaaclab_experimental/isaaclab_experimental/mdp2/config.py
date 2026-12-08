@@ -10,10 +10,14 @@ from __future__ import annotations
 import dataclasses
 import enum
 from collections.abc import Mapping
-from dataclasses import MISSING, dataclass, field
+from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
 from .terms import Term
+
+MISSING: Any = dataclasses.MISSING
+"""Leaves a use or a config field for the tasks built on a task to set: :data:`dataclasses.MISSING`, typed so that type
+checkers accept it in a task's dicts of uses and in any field."""
 
 
 class Phase(enum.IntEnum):

@@ -8,12 +8,12 @@
 import dataclasses
 import math
 from collections.abc import Collection
-from dataclasses import MISSING
 
 import pytest
 import torch
 import warp as wp
 from isaaclab_experimental import mdp2
+from isaaclab_experimental.mdp2 import MISSING
 from isaaclab_experimental.mdp2.fusion import Fusion
 
 from isaaclab.utils.warp import ProxyArray
