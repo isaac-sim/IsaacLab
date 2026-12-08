@@ -182,6 +182,9 @@ they move:
    uv run --extra fovi --extra rsl-rl isaaclab train --rl_library rsl_rl --task IsaacContrib-Search-MicroDuck-Fovi
    uv run --extra fovi --extra rsl-rl isaaclab train --rl_library rsl_rl --task IsaacContrib-Pursuit-MicroDuck-Fovi
 
+Both tasks train 4096 environments by default and pay for closing on the target as well as for reaching it. Add
+``presets=sparse`` to pay only at an episode's end.
+
 Both tasks run on Newton's MJWarp solver with the Newton Warp renderer, the backends the walking policy was trained
 with.
 

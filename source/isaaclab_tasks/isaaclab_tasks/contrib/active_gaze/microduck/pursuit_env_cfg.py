@@ -75,10 +75,9 @@ class ObservationsCfg(base.ObservationsCfg):
 
 @configclass
 class RewardsCfg(base.RewardsCfg):
-    """The shared rewards, and coming nearer to the target than ever before in the episode; with a weight of zero
-    for that term the reward is sparse."""
+    """The shared rewards, and coming nearer to the target than ever before in the episode."""
 
-    approach = RewTerm(func=mdp.NearerThanBefore, weight=5.0)
+    approach = RewTerm(func=mdp.NearerThanBefore, weight=base.APPROACH_WEIGHT)
 
 
 @configclass

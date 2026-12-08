@@ -67,7 +67,7 @@ class SearchSceneCfg(base.ActiveVisionSceneCfg):
 class RewardsCfg(base.RewardsCfg):
     """The shared rewards, the robot's speed towards the target, and a cost for walking off the open floor."""
 
-    approach = RewTerm(func=mdp.approach_target_speed, weight=5.0)
+    approach = RewTerm(func=mdp.approach_target_speed, weight=base.APPROACH_WEIGHT)
     left_floor = RewTerm(func=mdp.ended_by, weight=-5.0, params={"term_name": "left_floor"})
 
 
@@ -111,7 +111,7 @@ class EventsCfg(base.EventsCfg):
 class MicroDuckHouseholdSearchEnvCfg(base.MicroDuckActiveVisionEnvCfg):
     """Household search with a foveated retina read by a frozen DINOv3, and hybrid gaze."""
 
-    scene: SearchSceneCfg = SearchSceneCfg(num_envs=1024, env_spacing=0.0)
+    scene: SearchSceneCfg = SearchSceneCfg(num_envs=4096, env_spacing=0.0)
     rewards: RewardsCfg = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
     events: EventsCfg = EventsCfg()

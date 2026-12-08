@@ -38,6 +38,7 @@ from isaaclab.utils.noise import UniformNoiseCfg as Unoise
 from isaaclab_tasks.contrib.microduck.flat_env_cfg import EventsCfg as WalkerEventsCfg
 from isaaclab_tasks.contrib.microduck.flat_env_cfg import MicroDuckSceneCfg, MicroDuckVelocityFlatEnvCfg
 from isaaclab_tasks.contrib.microduck.flat_env_cfg import TerminationsCfg as WalkerTerminationsCfg
+from isaaclab_tasks.utils import preset
 
 from . import mdp
 
@@ -93,6 +94,10 @@ START_SAMPLING = {
 }
 """How a reset event draws the starts of episodes; see
 :class:`~isaaclab_tasks.contrib.active_gaze.microduck.mdp.ObjectResets`."""
+
+APPROACH_WEIGHT = preset(default=5.0, sparse=0.0)
+"""Weight of a task's ``approach`` reward. ``presets=sparse`` turns the term off, which leaves only the payments at
+an episode's end."""
 
 _HEAD_JOINTS = SceneEntityCfg("robot", joint_names=["head_yaw", "head_pitch"], preserve_order=True)
 
@@ -233,7 +238,8 @@ class ObservationsCfg:
 @configclass
 class RewardsCfg:
     """Each way an episode can end pays once. A task adds ``approach``, which pays for closing on the target as it
-    happens: it knows which object is the target, and says nothing about where to look."""
+    happens: it knows which object is the target, and says nothing about where to look. Its weight is
+    :data:`APPROACH_WEIGHT`, so ``presets=sparse`` leaves the reward to the ends alone."""
 
     approach: RewTerm = MISSING
     target_reached = RewTerm(func=mdp.ended_by, weight=10.0, params={"term_name": "target_reached"})
@@ -295,7 +301,7 @@ class MicroDuckActiveVisionEnvCfg(MicroDuckVelocityFlatEnvCfg):
     """The time limit ends the task: its penalty is final, and no value is carried past it."""
 
     # Every environment at the origin: they share the place, and each camera sees its own environment only.
-    scene: ActiveVisionSceneCfg = ActiveVisionSceneCfg(num_envs=1024, env_spacing=0.0)
+    scene: ActiveVisionSceneCfg = ActiveVisionSceneCfg(num_envs=4096, env_spacing=0.0)
     observations: ObservationsCfg = ObservationsCfg()
     actions: ActionsCfg = ActionsCfg()
     commands: EmptyCfg = EmptyCfg()
