@@ -171,7 +171,7 @@ def test_camera_registers_before_cloning_and_shares_the_plan(simulation, from_en
 
 
 def test_dispatch_order_and_usd_scope(simulation):
-    """USD copies nested cameras with their owner; all contexts receive the same topology."""
+    """Nested camera declarations retain their membership while USD copies their owning subtree."""
 
     class Late(_Context):
         replicate_priority = 1
@@ -191,7 +191,7 @@ def test_dispatch_order_and_usd_scope(simulation):
         with use_stage(simulation.stage):
             camera.spawn.func(camera.prim_path, camera.spawn)
         UsdGeom.Camera.Define(simulation.stage, "/World/envs/env_0/UndeclaredCamera")
-    np.testing.assert_array_equal(session.plan.topology.world_prototypes, [0])
+    np.testing.assert_array_equal(session.plan.topology.world_prototypes, [0, 1])
     assert simulation.calls == [(Early, session.plan, (0,)), (Late, session.plan, (0,))]
     assert simulation.stage.GetPrimAtPath("/World/envs/env_1/Robot/Geometry/link/Mount/Camera").IsA(UsdGeom.Camera)
     assert not simulation.stage.GetPrimAtPath("/World/envs/env_1/UndeclaredCamera")

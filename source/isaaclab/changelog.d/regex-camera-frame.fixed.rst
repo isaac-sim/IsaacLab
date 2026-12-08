@@ -1,1 +1,1 @@
-* Fixed nested render-only sensors to inherit their owning asset's clone, preserving regex camera paths.
+* Fixed regex clone-source resolution to preserve every matching hierarchy and destination occurrence.
