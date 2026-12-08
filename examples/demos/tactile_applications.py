@@ -56,12 +56,17 @@ Controls (with the Newton GL window focused):
     uv run isaaclab demo tactile-applications
     uv run isaaclab demo tactile-applications --auto_demo
     uv run isaaclab demo tactile-applications --ring 4 --press_mm 2.8
+
+    # Record the scripted 40.5 s 5-ring showcase MP4 (side-by-side viewport, tactile map, colorbar):
+    uv run --extra video isaaclab demo tactile-applications --video --video_path tactile_applications_demo.mp4
 """
 
 from __future__ import annotations
 
 import argparse
 import math
+import shutil
+import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -84,6 +89,15 @@ parser.add_argument("--show_patch", action="store_true", help="Enable Newton hyd
 parser.add_argument("--auto_demo", action="store_true", help="Cycle the index finger across all five spinning rings.")
 parser.add_argument("--cycle_sec", type=float, default=10.5, help="Seconds per ring in --auto_demo.")
 parser.add_argument("--save_tactile_png", type=Path, default=None, help="Optional path to save the final tactile PNG.")
+parser.add_argument(
+    "--video", action="store_true", help="Record the scripted 5-ring showcase MP4 (side-by-side with depth colorbar)."
+)
+parser.add_argument(
+    "--video_path",
+    type=Path,
+    default=Path("tactile_applications_demo.mp4"),
+    help="Output MP4 path when --video is set.",
+)
 parser.add_argument("--log_interval", type=int, default=60, help="Steps between terminal peak-depth summaries.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
@@ -904,17 +918,187 @@ def _build_scene_cfg(asset_dir: Path, layouts: dict[str, np.ndarray], init_arm_r
 # ---------------------------------------------------------------------------
 
 
-def _render_tactile_image(deform_m: np.ndarray, valid_map: np.ndarray, full_scale_m: float, caption: str) -> np.ndarray:
-    """Colorize one ``(H, W)`` deformation map [m] into a ``(H, W, 3)`` uint8 RGB image with a caption."""
+def _colorize_tactile_map(deform_m: np.ndarray, valid_map: np.ndarray, full_scale_m: float) -> Image.Image:
+    """Map a ``(H, W)`` deformation depth array [m] onto the Inferno palette as a PIL RGB image."""
     x = np.clip(deform_m / full_scale_m, 0.0, 1.0) * (len(_COLOR_STOPS) - 1)
     low = np.minimum(x.astype(np.int32), len(_COLOR_STOPS) - 2)
     t = (x - low.astype(np.float32))[..., None]
     rgb = np.where(valid_map[..., None], _COLOR_STOPS[low] * (1.0 - t) + _COLOR_STOPS[low + 1] * t, _OFF_SKIN_RGB)
-    img = Image.fromarray(np.clip(rgb * 255.0, 0.0, 255.0).astype(np.uint8))
+    return Image.fromarray(np.clip(rgb * 255.0, 0.0, 255.0).astype(np.uint8))
+
+
+def _render_tactile_image(deform_m: np.ndarray, valid_map: np.ndarray, full_scale_m: float, caption: str) -> np.ndarray:
+    """Colorize one ``(H, W)`` deformation map [m] into a ``(H, W, 3)`` uint8 RGB image with a caption."""
+    img = _colorize_tactile_map(deform_m, valid_map, full_scale_m)
     ImageDraw.Draw(img).multiline_text(
         (6, 4), caption, fill=(255, 255, 255), font=ImageFont.load_default(size=max(10, img.height // 18)), spacing=2
     )
     return np.asarray(img, dtype=np.uint8)
+
+
+def _load_font(size: int, *, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """Load DejaVu Sans when available on the host, falling back to Pillow's built-in scaled font."""
+    name = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
+    for candidate in (f"/usr/share/fonts/truetype/dejavu/{name}", name):
+        try:
+            return ImageFont.truetype(candidate, size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size=size)
+
+
+def _build_colorbar_panel(height: int, full_scale_mm: float, width: int = 164) -> Image.Image:
+    """Render a vertical Inferno depth colorbar panel matching :data:`_COLOR_STOPS` and :data:`_OFF_SKIN_RGB`."""
+    bg = tuple(int(round(c * 255.0)) for c in _OFF_SKIN_RGB)
+    panel = Image.new("RGB", (width, height), bg)
+    draw = ImageDraw.Draw(panel)
+    font_hdr, font_tick = _load_font(20, bold=True), _load_font(20)
+
+    bar_x0, bar_w, bar_y0, bar_y1 = 24, 30, 96, height - 44
+    bar_x1, bar_h = bar_x0 + bar_w, (height - 44) - 96
+
+    hdr = "Depth (mm)"
+    tw = draw.textbbox((0, 0), hdr, font=font_hdr)[2]
+    draw.text((min((width - tw) // 2, width - tw - 18), 48), hdr, fill=(240, 240, 240), font=font_hdr)
+
+    x = np.linspace(1.0, 0.0, bar_h, dtype=np.float32) * (len(_COLOR_STOPS) - 1)
+    low = np.minimum(x.astype(np.int32), len(_COLOR_STOPS) - 2)
+    rgb = _COLOR_STOPS[low] * (1.0 - (x - low)[:, None]) + _COLOR_STOPS[low + 1] * (x - low)[:, None]
+    grad = Image.fromarray(np.repeat(np.clip(rgb * 255.0, 0.0, 255.0).astype(np.uint8)[:, None, :], bar_w, axis=1))
+    panel.paste(grad, (bar_x0, bar_y0))
+    draw.rectangle([bar_x0 - 1, bar_y0 - 1, bar_x1, bar_y1], outline=(120, 120, 120), width=1)
+
+    for val in np.arange(0.0, full_scale_mm + 1.0e-6, 0.2):
+        y = int(round(bar_y0 + (1.0 - val / full_scale_mm) * (bar_h - 1)))
+        draw.line([(bar_x1 + 1, y), (bar_x1 + 8, y)], fill=(205, 205, 205), width=2)
+        tb = draw.textbbox((0, 0), f"{val:.1f}", font=font_tick)
+        draw.text((bar_x1 + 14, y - (tb[3] - tb[1]) // 2 - tb[1]), f"{val:.1f}", fill=(235, 235, 235), font=font_tick)
+    return panel
+
+
+def _record_showcase_video(
+    sim: sim_utils.SimulationContext,
+    scene: InteractiveScene,
+    controller: TactileDrumController,
+    tactile: TactileSensor,
+    gl_vis: NewtonGLVisualizer,
+    full_scale_m: float,
+    output_path: Path,
+    max_frames: int = -1,
+) -> None:
+    """Record the scripted 40.5 s 5-ring showcase MP4 (NewtonGL viewport + tactile map + Inferno colorbar)."""
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        try:
+            import imageio_ffmpeg
+
+            ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+        except ImportError as exc:
+            raise RuntimeError(
+                "--video requires `ffmpeg` on PATH or the `video` extra (`uv run --extra video ...`)."
+            ) from exc
+
+    fps, out_h, left_w, right_w = int(round(1.0 / SIM_DT)), 720, 960, 720
+    colorbar = _build_colorbar_panel(out_h, full_scale_m * 1.0e3)
+    out_w = left_w + right_w + colorbar.width
+    font_title, font_sub = _load_font(32, bold=True), _load_font(24)
+
+    if getattr(gl_vis, "_viewer", None) is not None:
+        gl_vis._viewer.show_ui = False
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.Popen(
+        [
+            ffmpeg,
+            "-y",
+            "-f",
+            "rawvideo",
+            "-vcodec",
+            "rawvideo",
+            "-s",
+            f"{out_w}x{out_h}",
+            "-pix_fmt",
+            "rgb24",
+            "-r",
+            str(fps),
+            "-i",
+            "-",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "medium",
+            "-crf",
+            "18",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            str(output_path),
+        ],
+        stdin=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+    # Scripted 6-segment showcase: (ring_idx, spinning, flip_ring4, duration_s, subtitle)
+    schedule = [
+        (0, True, False, 4.65, None),
+        (1, True, False, 5.6, None),
+        (2, True, False, 10.5, None),
+        (3, True, False, 10.5, None),
+        (4, False, False, 5.2, "Radial pulse (72 BPM)"),
+        (4, False, True, 4.1, "Fingerprint"),
+    ]
+    canvas, frames = Image.new("RGB", (out_w, out_h)), 0
+    canvas.paste(colorbar, (left_w + right_w, 0))
+    try:
+        for ring_idx, spin, flip_r4, duration_s, subtitle in schedule:
+            if flip_r4:
+                controller.toggle_ring4_station()
+            else:
+                if ring_idx != controller.active_ring:
+                    controller.select_ring(ring_idx)
+                controller.spinning[ring_idx] = spin
+            for _ in range(int(round(duration_s * fps))):
+                if max_frames > 0 and frames >= max_frames:
+                    break
+                controller.step(SIM_DT)
+                scene.write_data_to_sim()
+                sim.step(render=True)
+                scene.update(SIM_DT)
+
+                gl_rgb = gl_vis.render_rgb_array()
+                cur_h, cur_w = gl_rgb.shape[:2]
+                crop_w = int(round(cur_h * (left_w / out_h)))
+                x0 = (cur_w - crop_w) // 2
+                gl_pil = Image.fromarray(gl_rgb[:, x0 : x0 + crop_w]).resize((left_w, out_h), Image.Resampling.BILINEAR)
+
+                deform_m = tactile.data.deformation_map.torch[0, 0].cpu().numpy()
+                valid_map = tactile.data.valid_map.torch[0, 0].cpu().numpy()
+                tac_pil = _colorize_tactile_map(deform_m, valid_map, full_scale_m).resize(
+                    (right_w, out_h), Image.Resampling.NEAREST
+                )
+                draw = ImageDraw.Draw(tac_pil)
+                draw.text(
+                    (20, 14), f"Ring {ring_idx}: {RING_SPECS[ring_idx].name}", fill=(255, 255, 255), font=font_title
+                )
+                if subtitle is not None:
+                    draw.text((20, 56), subtitle, fill=(225, 225, 225), font=font_sub)
+
+                canvas.paste(gl_pil, (0, 0))
+                canvas.paste(tac_pil, (left_w, 0))
+                assert proc.stdin is not None
+                proc.stdin.write(np.asarray(canvas, dtype=np.uint8).tobytes())
+                frames += 1
+            if max_frames > 0 and frames >= max_frames:
+                break
+    finally:
+        if proc.stdin is not None:
+            proc.stdin.close()
+        stderr = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr is not None else ""
+        ret = proc.wait()
+    if ret != 0:
+        raise RuntimeError(f"ffmpeg failed ({ret}): {stderr}")
+    size_mb = output_path.stat().st_size / (1024 * 1024)
+    print(f"[INFO] Saved showcase video: {output_path} ({frames / fps:.1f} s, {size_mb:.2f} MB)", flush=True)
 
 
 class TactileDrumController:
@@ -1136,7 +1320,8 @@ def main() -> None:
         layouts = {key: data[key] for key in data.files}
 
     ik = IndexFingertipIK(asset_dir, layouts)
-    init_arm_rad = ik.arm_target_rad(args_cli.ring, -HOVER_CLEARANCE_MM)
+    start_ring = 0 if args_cli.video else args_cli.ring
+    init_arm_rad = ik.arm_target_rad(start_ring, -HOVER_CLEARANCE_MM)
 
     sim_cfg = sim_utils.SimulationCfg(
         dt=SIM_DT,
@@ -1189,15 +1374,15 @@ def main() -> None:
             robot,
             drum,
             ik,
-            start_ring=args_cli.ring,
+            start_ring=start_ring,
             start_press_mm=args_cli.press_mm,
             ring_speed_deg_s=args_cli.ring_speed_deg_s,
-            spin_on_start=not args_cli.no_spin,
+            spin_on_start=False if args_cli.video else not args_cli.no_spin,
         )
         for s in range(15):
             alpha = (s + 1) / 15.0
             controller.apply_arm_target(
-                ik.arm_target_rad(args_cli.ring, -(1.0 - alpha) * HOVER_CLEARANCE_MM + alpha * args_cli.press_mm)
+                ik.arm_target_rad(start_ring, -(1.0 - alpha) * HOVER_CLEARANCE_MM + alpha * args_cli.press_mm)
             )
             scene.write_data_to_sim()
             sim.step(render=False)
@@ -1217,6 +1402,23 @@ def main() -> None:
             _apply_studio_lighting(gl_vis)
             if args_cli.show_patch and getattr(gl_vis, "_viewer", None) is not None:
                 gl_vis._viewer.show_hydro_contact_surface = True
+
+        if args_cli.video:
+            if gl_vis is None or not hasattr(gl_vis, "render_rgb_array"):
+                raise RuntimeError("--video requires the Newton GL visualizer (--visualizer newton).")
+            _record_showcase_video(
+                sim,
+                scene,
+                controller,
+                tactile,
+                gl_vis,
+                full_scale_m,
+                args_cli.video_path,
+                max_frames=args_cli.max_steps,
+            )
+            return
+
+        if gl_vis is not None:
 
             def _ui_callback(imgui) -> None:
                 controller.draw_ui(imgui, latest_peak_mm, full_scale_m)
