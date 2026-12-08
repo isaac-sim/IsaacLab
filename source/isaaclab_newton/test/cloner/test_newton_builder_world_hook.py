@@ -20,7 +20,7 @@ from pxr import Sdf, Usd, UsdGeom, UsdLux, UsdPhysics, UsdShade
 
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.cloner import make_clone_plan
-from isaaclab.physics._collision_filter import CompiledCollisionFilter
+from isaaclab.physics.collision_filter import compile_collision_filter
 from isaaclab.sim import SimulationCfg, SimulationContext, SpawnerCfg, build_simulation_context
 
 replicate_module = importlib.import_module("isaaclab_newton.cloner.replicate")
@@ -271,7 +271,6 @@ def _replicate(
     mapping: np.ndarray,
     source_builders: dict[str, newton.ModelBuilder],
     builder: newton.ModelBuilder | None = None,
-    global_shapes: dict[str, tuple[int, ...]] | None = None,
 ) -> tuple[newton.ModelBuilder, dict[tuple[int, int], int]]:
     builder = newton.ModelBuilder() if builder is None else builder
     num_worlds = mapping.shape[1]
@@ -296,7 +295,7 @@ def _replicate(
         for source, source_builder in source_builders.items()
     }
     collision_filter = NewtonCollisionFilter(
-        CompiledCollisionFilter(groups, plan.env_template), plan, builder, source_builders, source_shapes
+        compile_collision_filter(groups, plan.env_template), plan, builder, source_builders, source_shapes
     )
     offsets = {}
 
@@ -378,19 +377,11 @@ def test_inverted_group_filters_unmatched_local_and_global_shapes():
     source_builder = _builder_with_colliders(f"{source}/selected")
     source_builder.add_shape_box(source_builder.add_body(), hx=0.1, hy=0.1, hz=0.1)
     global_builder = _builder_with_colliders("/World/Ground/collider")
-    global_shapes = collider_shape_map(global_builder, {"/World/Ground/collider": 0})
     mapping = np.ones((1, 2), dtype=np.bool_)
     groups = {
         "selected": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Tool/selected",), invert_filtered_groups=True)
     }
-    builder, offsets = _replicate(
-        groups,
-        (source,),
-        mapping,
-        {source: source_builder},
-        global_builder,
-        global_shapes,
-    )
+    builder, offsets = _replicate(groups, (source,), mapping, {source: source_builder}, global_builder)
 
     expected = set()
     for world in range(2):

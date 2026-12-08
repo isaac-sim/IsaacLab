@@ -788,7 +788,6 @@ class InteractiveScene:
         """Add scene entities from the config."""
         from ..terrains.terrain_importer_cfg import TerrainImporterCfg  # noqa: PLC0415
 
-        # store paths that are in global collision filter
         # Parent prototypes must exist before anything spawned below them; sensors initialize last.
         cfg_fields = InteractiveSceneCfg.__dataclass_fields__
         all_items = [(name, cfg) for name, cfg in vars(self.cfg).items() if name not in cfg_fields and cfg is not None]

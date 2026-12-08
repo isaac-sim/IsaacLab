@@ -476,7 +476,7 @@ def _classify_physics(stage: Usd.Stage, source: str) -> tuple[bool, bool]:
     return has_physics, False
 
 
-def _serialize_stage(
+def serialize_stage(
     stage: Usd.Stage,
     recipes: Sequence[CloneRecipe],
     full_stage: bool,

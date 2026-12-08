@@ -28,8 +28,8 @@ from isaaclab.cloner import (
     make_clone_plan,
     usd_replicate,
 )
-from isaaclab.physics import PhysicsCfg
-from isaaclab.physics._collision_filter import CompiledCollisionFilter
+from isaaclab.physics import PhysicsCfg, collision_filter
+from isaaclab.physics.collision_filter import collision_memberships, compile_collision_filter, filters_collision
 from isaaclab.scene import CollisionGroupCfg, InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, SimulationContext, SpawnerCfg, build_simulation_context
 from isaaclab.sim.utils import queries
@@ -37,7 +37,7 @@ from isaaclab.test.utils import resolve_test_sim_device
 from isaaclab.utils import validate
 
 pytest.importorskip("ovphysx")
-from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+from isaaclab_ov.physics import OvPhysxCfg, OvPhysxManager  # noqa: E402
 
 pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
@@ -311,6 +311,9 @@ def test_resolve_matching_prims_from_source(sim, with_clone_plan):
 
 
 def test_collision_policy_has_one_configuration_owner():
+    assert not hasattr(collision_filter, "CompiledCollisionFilter")
+    assert not hasattr(collision_filter, "_CompiledGroup")
+    assert compile_collision_filter.__module__ == "isaaclab.physics.collision_filter"
     assert apply_collision_filter.__module__ == "isaaclab_ov.physics.collision_filter"
     assert "collision_filter" in InteractiveSceneCfg.__dataclass_fields__
     assert "collision_filter" not in PhysicsCfg.__dataclass_fields__
@@ -342,21 +345,21 @@ def test_compiled_group_filter_uses_full_paths_and_symmetric_deny_wins():
         "other_convex": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Other/convex",)),
     }
     validate(InteractiveSceneCfg(num_envs=1, env_spacing=1.0, collision_filter=groups))
-    policy = CompiledCollisionFilter(groups, "/World/cells/cell_{}")
+    policy = compile_collision_filter(groups, "/World/cells/cell_{}")
 
     exact = "/World/cells/cell_12/Exact/collider"
-    assert policy.memberships(exact) == ("exact",)
-    assert policy.memberships(f"/prefix{exact}") == ()
-    assert policy.memberships(f"{exact}/child") == ()
-    assert not policy.filters(("robot",), ("objects",))
-    assert not policy.filters(("objects",), ("supports",))
-    assert policy.filters(("robot",), ("supports",))
-    assert policy.filters(("supports",), ("robot",))
-    assert not policy.filters(("nut_sdf",), ("bolt_sdf",))
-    assert policy.filters(("nut_sdf",), ("other_convex",))
-    assert policy.filters(("bolt_sdf",), ("other_convex",))
-    assert policy.filters(("nut_sdf",), ())
-    assert policy.filters(("nut_sdf",), ("bolt_sdf", "other_convex"))
+    assert collision_memberships(policy, exact) == ("exact",)
+    assert collision_memberships(policy, f"/prefix{exact}") == ()
+    assert collision_memberships(policy, f"{exact}/child") == ()
+    assert not filters_collision(policy, ("robot",), ("objects",))
+    assert not filters_collision(policy, ("objects",), ("supports",))
+    assert filters_collision(policy, ("robot",), ("supports",))
+    assert filters_collision(policy, ("supports",), ("robot",))
+    assert not filters_collision(policy, ("nut_sdf",), ("bolt_sdf",))
+    assert filters_collision(policy, ("nut_sdf",), ("other_convex",))
+    assert filters_collision(policy, ("bolt_sdf",), ("other_convex",))
+    assert filters_collision(policy, ("nut_sdf",), ())
+    assert filters_collision(policy, ("nut_sdf",), ("bolt_sdf", "other_convex"))
 
 
 @pytest.mark.parametrize(
@@ -462,7 +465,7 @@ def test_isolation_only_reuses_compact_environment_groups() -> None:
         assert includes == [Sdf.Path(f"/World/cells/cell_{env_id}")]
 
 
-def test_compiles_manager_and_authored_groups_with_environment_isolation() -> None:
+def test_compiles_scene_and_authored_groups_with_environment_isolation() -> None:
     stage, plan = _two_env_stage()
     objects = UsdPhysics.CollisionGroup.Define(stage, "/World/AuthoredObjects")
     objects.GetCollidersCollectionAPI().CreateIncludesRel().SetTargets(
@@ -566,6 +569,12 @@ def test_deinstances_only_relevant_group_roots_in_the_stage_root_layer() -> None
     assert stage.GetPrimAtPath("/World/Relevant/group").IsInstanceProxy()
 
     plan = make_clone_plan((), ((),), 0)
+    # Authored groups inside instances require full-stage loading even without scene group declarations.
+    manager = OvPhysxManager(OvPhysxCfg())
+    manager._sim = SimpleNamespace(stage=stage, cfg=SimpleNamespace(physics_prim_path="/physicsScene"))
+    manager.apply_collision_filter(plan)
+    assert manager._requires_full_stage
+
     groups = {"selected": CollisionGroupCfg(prim_path_exprs=(r"/World/Relevant/shape",))}
     apply_collision_filter(stage, "/physicsScene", plan, groups)
 
@@ -579,7 +588,7 @@ def test_deinstances_only_relevant_group_roots_in_the_stage_root_layer() -> None
 
 def test_filter_collisions_compatibility_facade(monkeypatch) -> None:
     stage = object()
-    manager = SimpleNamespace(_collision_filter_applied=False)
+    manager = SimpleNamespace(collision_filter_applied=False)
     monkeypatch.setattr(SimulationContext, "instance", lambda: SimpleNamespace(backend_manager=manager))
     with mock.patch.object(physx_collision_filter, "author_environment_isolation") as author:
         with pytest.warns(DeprecationWarning, match=r"cloner\.filter_collisions\(\) is deprecated"):
@@ -587,7 +596,7 @@ def test_filter_collisions_compatibility_facade(monkeypatch) -> None:
         author.assert_called_once_with(stage, "/physicsScene", "/Filters", ["/env_0", "/env_1"], ["/Ground"])
 
         author.reset_mock()
-        manager._collision_filter_applied = True
+        manager.collision_filter_applied = True
         with pytest.raises(RuntimeError, match=r"cannot run after PhysicsManager\.apply_collision_filter"):
             filter_collisions(object(), "/physicsScene", "/Filters", ("/env_0",))
         author.assert_not_called()

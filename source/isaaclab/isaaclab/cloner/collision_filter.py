@@ -41,7 +41,7 @@ def filter_collisions(
     from isaaclab.sim import SimulationContext  # noqa: PLC0415
 
     sim = SimulationContext.instance()
-    if sim is not None and sim.backend_manager._collision_filter_applied:
+    if sim is not None and sim.backend_manager.collision_filter_applied:
         raise RuntimeError(
             "cloner.filter_collisions() cannot run after PhysicsManager.apply_collision_filter() for this simulation."
         )

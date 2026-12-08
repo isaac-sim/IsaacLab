@@ -52,7 +52,7 @@ class CollisionGroupCfg:
         for selector in self.prim_path_exprs:
             try:
                 re.compile(selector)
-            except (re.error, TypeError) as exc:
+            except re.error as exc:
                 raise ValueError(f"Invalid collision-group prim-path regex {selector!r}: {exc}.") from exc
 
 

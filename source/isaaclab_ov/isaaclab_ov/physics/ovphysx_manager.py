@@ -45,7 +45,7 @@ from isaaclab.utils.buffers import TimestampedBuffer
 
 from isaaclab_ov._clone import CloneRecipe, clone_transforms_from_positions
 from isaaclab_ov.cloner import OvPhysxReplicateContext
-from isaaclab_ov.cloner.replicate import _serialize_stage
+from isaaclab_ov.cloner.replicate import serialize_stage
 from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView
 from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
 
@@ -518,12 +518,14 @@ class OvPhysxManager(PhysicsManager):
         cls._physx_schemas_registered = True
 
     def _apply_collision_filter_impl(self, plan, groups) -> None:
-        from pxr import UsdPhysics  # noqa: PLC0415
+        from pxr import Usd, UsdPhysics  # noqa: PLC0415
 
         from isaaclab_ov.physics.collision_filter import apply_collision_filter  # noqa: PLC0415
 
         self._collision_filter = groups
-        if groups or any(prim.IsA(UsdPhysics.CollisionGroup) for prim in self._sim.stage.Traverse()):
+        if groups or any(
+            prim.IsA(UsdPhysics.CollisionGroup) for prim in self._sim.stage.Traverse(Usd.TraverseInstanceProxies())
+        ):
             self.require_full_stage()
         else:
             # USD groups separate original worlds (all native ID zero). Native IDs isolate
@@ -773,7 +775,7 @@ class OvPhysxManager(PhysicsManager):
 
         self._configure_physics_scenes(sim.stage, sim.cfg.physics_prim_path, self._cfg, ovphysx_device)
 
-        stage_usda, native_clones = _serialize_stage(
+        stage_usda, native_clones = serialize_stage(
             sim.stage,
             self._clone_recipes,
             full_stage,

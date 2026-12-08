@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from isaaclab.cloner import path as clone_path
-from isaaclab.physics._collision_filter import CompiledCollisionFilter
+from isaaclab.physics.collision_filter import collision_memberships, compile_collision_filter, filters_collision
 
 if TYPE_CHECKING:
     from pxr import Usd, UsdPhysics
@@ -108,7 +108,7 @@ def apply_collision_filter(
     colliders = _discover_topology(stage, plan)
     if not colliders:
         return
-    manager_policy = None if groups is None else CompiledCollisionFilter(groups, plan.env_template)
+    scene_policy = compile_collision_filter(groups or {}, plan.env_template)
     scene_inverted = bool(scene_prim.GetAttribute("physxScene:invertCollisionGroupFilter").Get())
     authored_policy = _snapshot_authored_policy(stage, tuple(colliders), scene_inverted=scene_inverted)
 
@@ -116,7 +116,7 @@ def apply_collision_filter(
     for path, world in colliders.items():
         profile = _Profile(
             world,
-            () if manager_policy is None else manager_policy.memberships(path),
+            collision_memberships(scene_policy, path),
             authored_policy.memberships[path],
         )
         profiles.setdefault(profile, []).append(path)
@@ -162,7 +162,8 @@ def apply_collision_filter(
                 allowed = [
                     generated_paths[j]
                     for j in candidates
-                    if _profiles_allow(profile, profile_list[j], manager_policy, authored_policy)
+                    if not filters_collision(scene_policy, profile.scene_groups, profile_list[j].scene_groups)
+                    and authored_policy.allows(profile.authored_groups, profile_list[j].authored_groups)
                 ]
                 filtered_groups = Sdf.RelationshipSpec(group_spec, "physics:filteredGroups", False)
                 for path in allowed:
@@ -353,19 +354,6 @@ def _deinstance_groups(stage: Usd.Stage, group_paths: tuple[str, ...]) -> None:
                         f"Cannot deinstance {instance_root_path} for collision group {group_path!r} "
                         "in the stage root layer."
                     )
-
-
-def _profiles_allow(
-    first: _Profile,
-    second: _Profile,
-    policy: CompiledCollisionFilter | None,
-    authored: _AuthoredPolicy,
-) -> bool:
-    if first.world is not None and second.world is not None and first.world != second.world:
-        return False
-    if policy is not None and policy.filters(first.scene_groups, second.scene_groups):
-        return False
-    return authored.allows(first.authored_groups, second.authored_groups)
 
 
 def _is_at_or_below(path: str, root: str) -> bool:

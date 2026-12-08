@@ -15,15 +15,12 @@ from newton import ModelBuilder, ShapeFlags
 
 from isaaclab.cloner import ClonePlan
 from isaaclab.cloner import path as clone_path
-from isaaclab.physics._collision_filter import CompiledCollisionFilter
+from isaaclab.physics.collision_filter import CollisionFilter, collision_memberships, filters_collision
 
 _CONVEX_PART_SUFFIX = re.compile(r"^(?P<label>.+)_convex_[1-9][0-9]*$")
 
-ColliderShapeMap = dict[str, tuple[int, ...]]
-"""Authored collider path to every Newton shape generated for that collider."""
 
-
-def collider_shape_map(builder: ModelBuilder, path_shape_map: Mapping[str, int]) -> ColliderShapeMap:
+def collider_shape_map(builder: ModelBuilder, path_shape_map: Mapping[str, int]) -> dict[str, tuple[int, ...]]:
     """Map authored collider paths to all colliding shapes created by one USD import.
 
     Newton's USD importer maps an authored path only to the first generated shape.
@@ -31,12 +28,12 @@ def collider_shape_map(builder: ModelBuilder, path_shape_map: Mapping[str, int])
     are folded back into their authored collider. Absolute labels produced by
     schema resolvers are retained as independent collider paths.
     """
-    candidates = set(range(builder.shape_count))
+    candidates = set(_colliding_shape_indices(builder))
     result: dict[str, list[int]] = defaultdict(list)
     claimed: set[int] = set()
     primary_paths: dict[str, str] = {}
     for path, index in path_shape_map.items():
-        if index not in candidates or not _shape_collides(builder, index):
+        if index not in candidates:
             continue
         result[path].append(index)
         claimed.add(index)
@@ -45,8 +42,6 @@ def collider_shape_map(builder: ModelBuilder, path_shape_map: Mapping[str, int])
             primary_paths[label] = path
 
     for index in sorted(candidates - claimed):
-        if not _shape_collides(builder, index):
-            continue
         label = builder.shape_label[index]
         if not isinstance(label, str) or not label.startswith("/"):
             continue
@@ -60,13 +55,13 @@ def collider_shape_map(builder: ModelBuilder, path_shape_map: Mapping[str, int])
 
 
 def _memberships_by_shape(
-    policy: CompiledCollisionFilter,
+    policy: CollisionFilter,
     collider_shapes: Mapping[str, Sequence[int]],
     universe: set[int],
 ) -> dict[int, set[str]]:
     memberships_by_shape: dict[int, set[str]] = defaultdict(set)
     for path, shape_indices in collider_shapes.items():
-        memberships = policy.memberships(path)
+        memberships = collision_memberships(policy, path)
         for shape_index in shape_indices:
             if shape_index in universe:
                 memberships_by_shape[shape_index].update(memberships)
@@ -74,7 +69,7 @@ def _memberships_by_shape(
 
 
 def _collision_filter_pairs(
-    policy: CompiledCollisionFilter,
+    policy: CollisionFilter,
     collider_shapes: Mapping[str, Sequence[int]],
     universe: Iterable[int],
     shape_worlds: Sequence[int] | None = None,
@@ -88,7 +83,7 @@ def _collision_filter_pairs(
     profiles: dict[tuple[int | None, tuple[str, ...], int | None], set[int]] = defaultdict(set)
     for shape_index in sorted(universe):
         memberships = memberships_by_shape[shape_index]
-        group_profile = tuple(name for name in policy.groups if name in memberships)
+        group_profile = tuple(name for name in policy if name in memberships)
         collision_world = None
         if shape_worlds is not None and int(shape_worlds[shape_index]) >= 0:
             collision_world = int(shape_worlds[shape_index])
@@ -110,7 +105,7 @@ def _collision_filter_pairs(
             (_, second_groups, second_owner), second_shapes = profile_items[second_index]
             if first_owner is not None and first_owner == second_owner:
                 continue
-            if not policy.filters(first_groups, second_groups):
+            if not filters_collision(policy, first_groups, second_groups):
                 continue
             pairs.update(
                 (min(first, second), max(first, second))
@@ -129,9 +124,7 @@ class NewtonCollisionFilter:
     and environment-specific pairs are added after builder assembly.
     """
 
-    def __init__(
-        self, policy: CompiledCollisionFilter, plan: ClonePlan, builder: ModelBuilder, source_builders, source_shapes
-    ):
+    def __init__(self, policy: CollisionFilter, plan: ClonePlan, builder: ModelBuilder, source_builders, source_shapes):
         self._policy = policy
         self._source_shapes = source_shapes
         self._source_builders = source_builders
@@ -219,12 +212,8 @@ class NewtonCollisionFilter:
         )
 
 
-def _shape_collides(builder: ModelBuilder, index: int) -> bool:
-    return bool(builder.shape_flags[index] & ShapeFlags.COLLIDE_SHAPES)
-
-
 def _colliding_shape_indices(builder: ModelBuilder) -> tuple[int, ...]:
-    return tuple(index for index in range(builder.shape_count) if _shape_collides(builder, index))
+    return tuple(index for index, flags in enumerate(builder.shape_flags) if flags & ShapeFlags.COLLIDE_SHAPES)
 
 
 def _add_pairs(builder: ModelBuilder, pairs: Iterable[tuple[int, int]]) -> None:

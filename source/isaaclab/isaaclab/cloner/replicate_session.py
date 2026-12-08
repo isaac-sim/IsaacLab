@@ -146,11 +146,7 @@ def clone_plan_from_env_0(
     if clone_cfg.clone_combinations or any(num_spawn_variants(getattr(cfg, "spawn", None)) != 1 for cfg in asset_cfgs):
         raise ValueError("clone_plan_from_env_0 requires homogeneous, single-variant declarations.")
     return _prepare_cloning(
-        asset_cfgs,
-        num_envs,
-        env_spacing,
-        env_template=clone_cfg.clone_template,
-        positions=positions,
+        asset_cfgs, num_envs, env_spacing, env_template=clone_cfg.clone_template, positions=positions
     )
 
 
@@ -248,13 +244,7 @@ def _prepare_cloning(
     worlds = tuple(itertools.product(*groups)) if world_prototypes is None else world_prototypes
     positions = grid_transforms(num_clones, env_spacing)[0] if positions is None else positions
     options = dict(weights=weights, shared_assets=shared, clone_strategy=clone_strategy, env_template=env_template)
-    plan = make_clone_plan(
-        asset_prototypes,
-        worlds,
-        num_clones,
-        positions=positions,
-        **options,
-    )
+    plan = make_clone_plan(asset_prototypes, worlds, num_clones, positions=positions, **options)
     source_paths = cloner_path.get_asset_prototype_paths(plan)
     prototype_root = sim.cfg.physics.mesh_variant_source_root
     for cfg, indices in declarations:

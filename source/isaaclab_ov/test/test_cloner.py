@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from isaaclab_ov.cloner import OvPhysxReplicateContext, ovphysx_replicate
-from isaaclab_ov.cloner.replicate import _serialize_stage
+from isaaclab_ov.cloner.replicate import serialize_stage
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.physics.ovphysx_manager import OvPhysxManager
 
@@ -91,7 +91,7 @@ def test_nested_clone_uses_final_target_pose(monkeypatch):
         orientation = -orientation
     assert orientation.tolist() == pytest.approx(expected_orientation.tolist())
     layer = Sdf.Layer.CreateAnonymous("export.usda")
-    serialized, native = _serialize_stage(stage, manager._clone_recipes, full_stage=True)
+    serialized, native = serialize_stage(stage, manager._clone_recipes, full_stage=True)
     assert not native
     layer.ImportFromString(serialized)
     exported = Usd.Stage.Open(layer)
@@ -120,7 +120,7 @@ def test_ovphysx_context_consumes_plan():
     assert recipes[0][3] == [0, 1, 2]
     assert recipes[1][3] == [0, 1]
     before = stage.ExportToString()
-    serialized, _ = _serialize_stage(stage, recipes, full_stage=True, plan=plan)
+    serialized, _ = serialize_stage(stage, recipes, full_stage=True, plan=plan)
     exported = Usd.Stage.CreateInMemory()
     exported.GetRootLayer().ImportFromString(serialized)
     for env_id, position in enumerate(positions):
@@ -202,7 +202,7 @@ def test_raw_replicate_preserves_source_only_geometry_variants(monkeypatch):
     assert [(source, targets, env_ids) for source, targets, _, env_ids, _ in recipes] == [
         (f"/World/envs/env_{i}/Object", [f"/World/envs/env_{i}/Object"], [i]) for i in range(2)
     ]
-    assert not _serialize_stage(stage, recipes, full_stage=False)[1]
+    assert not serialize_stage(stage, recipes, full_stage=False)[1]
 
 
 def test_raw_replicate_preserves_articulation_geometry_variants_and_env_ids(monkeypatch):
@@ -327,7 +327,7 @@ def test_clone_export_preserves_sources_and_independent_assets(full_stage, env_t
 
     for _ in range(2):
         layer = Sdf.Layer.CreateAnonymous("export.usda")
-        serialized, native = _serialize_stage(
+        serialized, native = serialize_stage(
             stage, recipes, full_stage, plan, preserve_physics_ancestors=preserve_physics_ancestors
         )
         assert layer.ImportFromString(serialized)
@@ -374,13 +374,13 @@ def test_clone_export_rechecks_physics_after_source_edits():
     joint = UsdPhysics.FixedJoint.Define(stage, source + "/Joint")
     recipes = [(source, [source, target], [], [0, 1], 0)]
     with pytest.raises(ValueError, match="without rigid bodies or colliders"):
-        _serialize_stage(stage, recipes, full_stage=False)
+        serialize_stage(stage, recipes, full_stage=False)
 
     body_path = source + "/Body"
     UsdPhysics.RigidBodyAPI.Apply(UsdGeom.Xform.Define(stage, body_path).GetPrim())
     joint.CreateBody1Rel().SetTargets([body_path])
     before = stage.GetRootLayer().ExportToString()
-    serialized, native = _serialize_stage(stage, recipes, full_stage=False)
+    serialized, native = serialize_stage(stage, recipes, full_stage=False)
     exported = Usd.Stage.CreateInMemory()
     assert exported.GetRootLayer().ImportFromString(serialized)
     assert exported.GetPrimAtPath(body_path).HasAPI(UsdPhysics.RigidBodyAPI)
@@ -391,7 +391,7 @@ def test_clone_export_rechecks_physics_after_source_edits():
     joint.GetBody1Rel().ClearTargets(True)
     stage.RemovePrim(body_path)
     with pytest.raises(ValueError, match="without rigid bodies or colliders"):
-        _serialize_stage(stage, recipes, full_stage=False)
+        serialize_stage(stage, recipes, full_stage=False)
 
 
 def test_full_stage_export_preserves_nested_authored_opinions():
@@ -408,7 +408,7 @@ def test_full_stage_export_preserves_nested_authored_opinions():
         ("/Source/Robot", ["/Target/Robot"], [], [1], 0),
     ]
     layer = Sdf.Layer.CreateAnonymous("export.usda")
-    serialized, native = _serialize_stage(stage, recipes, full_stage=True)
+    serialized, native = serialize_stage(stage, recipes, full_stage=True)
     assert not native
     assert layer.ImportFromString(serialized)
     exported = Usd.Stage.Open(layer)
@@ -427,7 +427,7 @@ def test_native_clone_export_rejects_source_overlap():
     stage.DefinePrim("/World/Source", "Xform")
     before = stage.GetRootLayer().ExportToString()
     with pytest.raises(ValueError, match="overlaps a clone source"):
-        _serialize_stage(stage, [("/World/Source", ["/World"], [], [0], 0)], full_stage=False)
+        serialize_stage(stage, [("/World/Source", ["/World"], [], [0], 0)], full_stage=False)
     assert stage.GetRootLayer().ExportToString() == before
 
 
@@ -459,7 +459,7 @@ def test_export_translates_legacy_joint_properties_without_editing_instances():
     instance.GetReferences().AddInternalReference("/Robot")
     instance.SetInstanceable(True)
     before = stage.GetRootLayer().ExportToString()
-    serialized, _ = _serialize_stage(
+    serialized, _ = serialize_stage(
         stage, [], full_stage=True, friction_replacements={"Angular|Linear": (0.2, 0.1, 0.0)}
     )
     layer = Sdf.Layer.CreateAnonymous()
@@ -512,5 +512,5 @@ def test_export_rejects_unrepresentable_legacy_joint_properties(
         replacements = {"Joint": (0.2, 0.1, 0.01)}
     before = stage.GetRootLayer().ExportToString()
     with pytest.raises(ValueError, match=f"{message}.*(/Robot/Joint)|(/Robot/Joint).*{message}"):
-        _serialize_stage(stage, [], full_stage=True, friction_replacements=replacements)
+        serialize_stage(stage, [], full_stage=True, friction_replacements=replacements)
     assert stage.GetRootLayer().ExportToString() == before
