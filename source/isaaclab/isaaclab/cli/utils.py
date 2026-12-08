@@ -132,8 +132,8 @@ def _colorize(text: str, color: str, stream: IO[str]) -> str:
     Returns:
         Colorized text when supported; otherwise the original text.
     """
-    # The same rule as isaaclab.utils.logger.supports_color. The CLI keeps its own copy, because it must load
-    # before the runtime dependencies of isaaclab.utils are installed.
+    # The CLI keeps its own copy of the color check, because it must load before the runtime dependencies of
+    # isaaclab.utils are installed.
     if os.environ.get("NO_COLOR"):
         return text
     if not os.environ.get("FORCE_COLOR") and (

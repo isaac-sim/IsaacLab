@@ -14,11 +14,12 @@ apply the same level without constructing Kit.
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from contextlib import contextmanager
-from typing import Literal, TextIO
+from typing import IO, Literal, TextIO
 
-from ..utils.logger import ColoredFormatter, supports_color
+from ..utils.logger import ColoredFormatter
 
 _INFO_HANDLER_NAME = "isaaclab_info_stream"
 _FALLBACK_HANDLER_NAME = "isaaclab_fallback_stream"
@@ -112,7 +113,7 @@ def ensure_console_handlers(level: int, fallback: bool = True) -> None:
             fallback_handler = StdStreamHandler("stderr")
             fallback_handler.name = _FALLBACK_HANDLER_NAME
             fallback_handler.addFilter(lambda record: not _is_isaaclab_info(record))
-            formatter = ColoredFormatter if supports_color(fallback_handler.stream) else logging.Formatter
+            formatter = ColoredFormatter if _supports_color(fallback_handler.stream) else logging.Formatter
             fallback_handler.setFormatter(formatter("[%(levelname)s]: %(message)s"))
             root.addHandler(fallback_handler)
         fallback_handler.setLevel(level)
@@ -166,3 +167,17 @@ class StdStreamHandler(logging.StreamHandler):
     @stream.setter
     def stream(self, stream: TextIO) -> None:
         self._stream = stream
+
+
+def _supports_color(stream: IO[str]) -> bool:
+    """Return whether text written to a stream can use ANSI colors.
+
+    ``NO_COLOR`` turns the colors off. ``FORCE_COLOR`` turns them on for output that is not a terminal but shows
+    colors, such as CI logs. Otherwise, only a terminal other than ``TERM=dumb`` gets colors, so that files and
+    pipes get no escape codes.
+    """
+    if os.environ.get("NO_COLOR"):
+        return False
+    if os.environ.get("FORCE_COLOR"):
+        return True
+    return os.environ.get("TERM") != "dumb" and hasattr(stream, "isatty") and stream.isatty()
