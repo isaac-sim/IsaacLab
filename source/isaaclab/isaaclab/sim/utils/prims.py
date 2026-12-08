@@ -73,7 +73,7 @@ def create_prim(
     A referenced USD file in other units (``metersPerUnit``) is converted to the stage's units:
 
     * Its root prim is scaled by the ratio of the units, and so is its translation unless the caller gives one.
-    * A file without authored units counts as the stage's units, and a stage without them as meters.
+    * A file without authored units counts as the stage's units.
     * Physics values authored in the file (inertia, prismatic joint limits, drive gains), files it references
       in turn, its up axis, and prims that reset the transform stack are not converted.
 
@@ -1183,8 +1183,7 @@ def _convert_reference_units(prim: Usd.Prim, stage: Usd.Stage, convert_translati
         logger.warning(f"'{layer.identifier}' is {up_axis}-up and the stage is not; its up axis is not converted.")
     if not layer.pseudoRoot.HasInfo(UsdGeom.Tokens.metersPerUnit):
         return
-    stage_mpu = UsdGeom.GetStageMetersPerUnit(stage) if UsdGeom.StageHasAuthoredMetersPerUnit(stage) else 1.0
-    units = layer.pseudoRoot.GetInfo(UsdGeom.Tokens.metersPerUnit) / stage_mpu
+    units = layer.pseudoRoot.GetInfo(UsdGeom.Tokens.metersPerUnit) / UsdGeom.GetStageMetersPerUnit(stage)
     if not math.isclose(units, 1.0):
         logger.warning(
             f"Scaling '{prim.GetPath()}' by {units:g} to convert '{layer.identifier}' to the stage's units. Inertia,"
