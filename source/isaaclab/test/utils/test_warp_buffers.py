@@ -71,19 +71,18 @@ RESETS = {2: [0, 3], 4: [1, 3], 7: [1, 4], 11: None}
 @pytest.mark.parametrize("device", test_devices())
 @pytest.mark.parametrize("layout", LAYOUTS)
 def test_circular_buffer_matches_torch(device, layout):
-    """After each append and each reset, by mask and of every batch, the history reads as CircularBuffer's:
-    in time order (for samples of up to two dimensions, as a Warp array has at most four), and stacked along
-    stack_dim; the current length is CircularBuffer's."""
+    """Before the first append the history reads zeros; after each append and each reset, by mask and of every
+    batch, it reads as CircularBuffer's: in time order (for samples of up to two dimensions, as a Warp array has at
+    most four), and stacked along stack_dim; the current length is CircularBuffer's."""
     sample, stack_dim, max_len = LAYOUTS[layout]
     reference = CircularBuffer(max_len, BATCH_SIZE, device, stack_dim=stack_dim)
-    buffer = CircularBufferWarp(max_len, BATCH_SIZE, device, stack_dim=stack_dim)
     first = sample(0, device)
-    history_out = torch.zeros((BATCH_SIZE, max_len, *first.shape[1:]), dtype=first.dtype, device=device)
-    with pytest.raises(RuntimeError, match="empty"):
-        if stack_dim is None:
-            buffer.read(wp.from_torch(history_out))
-        else:
-            buffer.read_stacked(wp.from_torch(torch.zeros_like(first)))
+    sample_shape, dtype = tuple(first.shape[1:]), wp.dtype_from_torch(first.dtype)
+    buffer = CircularBufferWarp(max_len, BATCH_SIZE, device, sample_shape, dtype, stack_dim=stack_dim)
+    history_out = torch.ones((BATCH_SIZE, max_len, *first.shape[1:]), dtype=first.dtype, device=device)
+    if first.ndim <= 3:
+        buffer.read(wp.from_torch(history_out))
+        assert not history_out.any()
     for step in range(12):
         data = sample(step, device)
         reference.append(data)
@@ -112,7 +111,7 @@ def test_delay_buffer_matches_torch(device, shape, in_place):
     batch."""
     history_length = 3
     reference = DelayBuffer(history_length, BATCH_SIZE, device)
-    buffer = DelayBufferWarp(history_length, BATCH_SIZE, device)
+    buffer = DelayBufferWarp(history_length, BATCH_SIZE, device, shape, wp.float32)
     lags = torch.tensor([0, 1, 2, 3, 1, 2], dtype=torch.int32, device=device)
     reference.set_time_lag(lags)
     wp.to_torch(buffer.time_lags).copy_(lags)
@@ -150,7 +149,9 @@ def test_delay_buffer_draws_lags(device, hold_prob):
     DelayBuffer's at those lags."""
     history_length, min_lag = 4, 1
     torch.manual_seed(0)
-    buffer = DelayBufferWarp(history_length, BATCH_SIZE, device, min_lag=min_lag, hold_prob=hold_prob)
+    buffer = DelayBufferWarp(
+        history_length, BATCH_SIZE, device, (DIM,), wp.float32, min_lag=min_lag, hold_prob=hold_prob
+    )
     reference = DelayBuffer(history_length, BATCH_SIZE, device)
     out = wp.zeros((BATCH_SIZE, DIM), dtype=wp.float32, device=device)
     history = []
@@ -184,7 +185,7 @@ def test_delay_buffer_seed_follows_torch(device):
 
     def draw() -> list[torch.Tensor]:
         torch.manual_seed(7)
-        buffers = [DelayBufferWarp(8, 64, device, hold_prob=1.0) for _ in range(2)]
+        buffers = [DelayBufferWarp(8, 64, device, (DIM,), wp.float32, hold_prob=1.0) for _ in range(2)]
         return [wp.to_torch(buffer.time_lags).clone() for buffer in buffers]
 
     first, second = draw()
@@ -195,7 +196,7 @@ def test_delay_buffer_seed_follows_torch(device):
 
 def _circular(device: str) -> tuple[CircularBufferWarp, dict[str, wp.array]]:
     """A circular buffer stacking along its first sample dimension, with its input, mask and outputs."""
-    buffer = CircularBufferWarp(3, BATCH_SIZE, device, stack_dim=1)
+    buffer = CircularBufferWarp(3, BATCH_SIZE, device, (2, DIM), wp.float32, stack_dim=1)
     arrays = {
         "data": wp.from_torch(_sample(0, device, (2, DIM)).clone()),
         "mask": wp.zeros(BATCH_SIZE, dtype=wp.bool, device=device),
@@ -207,7 +208,7 @@ def _circular(device: str) -> tuple[CircularBufferWarp, dict[str, wp.array]]:
 
 def _delay(device: str) -> tuple[DelayBufferWarp, dict[str, wp.array]]:
     """A delay buffer drawing its lags, with its input, mask and output."""
-    buffer = DelayBufferWarp(2, BATCH_SIZE, device, hold_prob=0.5)
+    buffer = DelayBufferWarp(2, BATCH_SIZE, device, (DIM,), wp.float32, hold_prob=0.5)
     arrays = {
         "data": wp.from_torch(_sample(0, device).clone()),
         "mask": wp.zeros(BATCH_SIZE, dtype=wp.bool, device=device),
@@ -289,18 +290,16 @@ def test_buffer_calls_replay_as_they_run(device, torch_joins, call):
 def test_buffers_reject_invalid_inputs(device):
     """Invalid arguments raise as they do on CircularBuffer and DelayBuffer, before any launch."""
     with pytest.raises(ValueError, match="greater than zero"):
-        CircularBufferWarp(0, BATCH_SIZE, device)
+        CircularBufferWarp(0, BATCH_SIZE, device, (DIM,), wp.float32)
     with pytest.raises(ValueError, match="stack_dim"):
-        CircularBufferWarp(2, BATCH_SIZE, device, stack_dim=0)
+        CircularBufferWarp(2, BATCH_SIZE, device, (DIM,), wp.float32, stack_dim=0)
     with pytest.raises(ValueError, match="min_lag"):
-        DelayBufferWarp(2, BATCH_SIZE, device, min_lag=3)
+        DelayBufferWarp(2, BATCH_SIZE, device, (DIM,), wp.float32, min_lag=3)
     with pytest.raises(ValueError, match="hold_prob"):
-        DelayBufferWarp(2, BATCH_SIZE, device, hold_prob=1.5)
+        DelayBufferWarp(2, BATCH_SIZE, device, (DIM,), wp.float32, hold_prob=1.5)
     with pytest.raises(IndexError, match="stack_dim"):
-        CircularBufferWarp(2, BATCH_SIZE, device, stack_dim=2).append(
-            wp.zeros((BATCH_SIZE, DIM), dtype=wp.float32, device=device)
-        )
-    history = CircularBufferWarp(2, BATCH_SIZE, device)
+        CircularBufferWarp(2, BATCH_SIZE, device, (DIM,), wp.float32, stack_dim=2)
+    history = CircularBufferWarp(2, BATCH_SIZE, device, (DIM,), wp.float32)
     with pytest.raises(ValueError, match="shape"):
         history.append(wp.zeros((BATCH_SIZE + 1, DIM), dtype=wp.float32, device=device))
     history.append(wp.zeros((BATCH_SIZE, DIM), dtype=wp.float32, device=device))
@@ -313,7 +312,30 @@ def test_buffers_reject_invalid_inputs(device):
         history.read_stacked(sample_out)
     with pytest.raises(ValueError, match="shape"):
         history.read(sample_out)
-    delay = DelayBufferWarp(2, BATCH_SIZE, device)
+    delay = DelayBufferWarp(2, BATCH_SIZE, device, (DIM,), wp.float32)
+    wide = wp.zeros((BATCH_SIZE, 2 * DIM), dtype=wp.float32, device=device)
+    with pytest.raises(ValueError, match="shape"):
+        delay.compute(wide, wp.zeros_like(wide))
     strided = wp.from_torch(torch.zeros(BATCH_SIZE, 2 * DIM, device=device)[:, ::2])
     with pytest.raises(ValueError, match="contiguous"):
         delay.compute(strided, wp.zeros((BATCH_SIZE, DIM), dtype=wp.float32, device=device))
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_buffers_record_their_first_call(device):
+    """Both buffers allocate at construction, so a graph may record their first calls; replayed, it writes what the
+    Torch buffers compute."""
+    data = wp.from_torch(_sample(0, device).clone())
+    circular = CircularBufferWarp(3, BATCH_SIZE, device, (DIM,), wp.float32)
+    delay = DelayBufferWarp(2, BATCH_SIZE, device, (DIM,), wp.float32)
+    history = wp.zeros((BATCH_SIZE, 3, DIM), dtype=wp.float32, device=device)
+    delayed = wp.zeros((BATCH_SIZE, DIM), dtype=wp.float32, device=device)
+    with wp.ScopedCapture(device=device) as capture:
+        circular.append(data)
+        circular.read(history)
+        delay.compute(data, delayed)
+    wp.capture_launch(capture.graph)
+    reference = CircularBuffer(3, BATCH_SIZE, device)
+    reference.append(wp.to_torch(data))
+    torch.testing.assert_close(wp.to_torch(history), reference.buffer)
+    torch.testing.assert_close(wp.to_torch(delayed), DelayBuffer(2, BATCH_SIZE, device).compute(wp.to_torch(data)))

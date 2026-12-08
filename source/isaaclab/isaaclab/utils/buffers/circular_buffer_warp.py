@@ -15,30 +15,43 @@ from . import kernels
 class CircularBufferWarp:
     """History of the last ``max_len`` samples of batched Warp data, as :class:`~isaaclab.utils.buffers.CircularBuffer`.
 
-    The storage is a ring of ``max_len`` slots per batch, allocated on the first append with the sample's shape and
-    type, and the slot of the newest sample is kept on the device. Each batch's sample is contiguous. An append writes
-    one sample into the oldest slot; the first one after a reset fills every slot of its batch. A reset clears the
-    batch's samples: reads write zeros for it until its next append. Reads write the kept samples into an array the
-    caller owns: :meth:`read` in time order, as :attr:`~isaaclab.utils.buffers.CircularBuffer.buffer` holds them, and
-    :meth:`read_stacked` merged along ``stack_dim``, as :attr:`~isaaclab.utils.buffers.CircularBuffer.stacked` does.
+    The storage is a ring of ``max_len`` slots per batch for samples of ``sample_shape`` and ``dtype``, allocated at
+    construction, and the slot of the newest sample is kept on the device. Each batch's sample is contiguous. An append
+    writes one sample into the oldest slot; the first one after a reset fills every slot of its batch. A reset clears
+    the batch's samples: reads write zeros for it until its next append, as they do before the first one. Reads write
+    the kept samples into an array the caller owns: :meth:`read` in time order, as
+    :attr:`~isaaclab.utils.buffers.CircularBuffer.buffer` holds them, and :meth:`read_stacked` merged along
+    ``stack_dim``, as :attr:`~isaaclab.utils.buffers.CircularBuffer.stacked` does.
 
-    Every operation launches Warp kernels and, after the first append, neither allocates nor synchronizes with the
-    host, so a caller may capture its calls into a CUDA graph. A reset selects batches by a boolean mask.
+    Every operation launches Warp kernels and neither allocates nor synchronizes with the host, so a caller may capture
+    any of its calls into a CUDA graph, the first one included. A reset selects batches by a boolean mask.
     """
 
-    def __init__(self, max_len: int, batch_size: int, device: str, stack_dim: int | None = None):
+    def __init__(
+        self,
+        max_len: int,
+        batch_size: int,
+        device: str,
+        sample_shape: tuple[int, ...],
+        dtype: type,
+        stack_dim: int | None = None,
+    ):
         """Initialize the buffer.
 
         Args:
             max_len: Number of samples kept. The minimum allowed value is 1.
             batch_size: Number of batches.
             device: Device of the buffer.
+            sample_shape: Shape of one batch's sample: the appended data's shape without its batch dimension, as the
+                producer's output array has it.
+            dtype: Warp type of the samples, for example ``wp.float32``.
             stack_dim: Dimension of the appended data, batch included, along which :meth:`read_stacked` merges the
                 kept samples, oldest first. For example, ``stack_dim=-1`` on ``(B, H, W, C)`` samples reads
                 ``(B, H, W, max_len * C)``. Defaults to None, which reads the samples with :meth:`read`.
 
         Raises:
             ValueError: If the buffer size is less than one, or ``stack_dim`` is zero.
+            IndexError: If ``stack_dim`` is invalid for the sample's number of dimensions.
         """
         if max_len < 1:
             raise ValueError(f"The buffer size should be greater than zero. However, it is set to {max_len}!")
@@ -48,12 +61,12 @@ class CircularBufferWarp:
         self._batch_size = batch_size
         self._device = device
         self._stack_dim = stack_dim
-        # allocated on the first append: (batch_size, max_len samples) of the sample's type
-        self._storage: wp.array | None = None
-        self._sample_shape: tuple[int, ...] | None = None
-        self._itemsize = 0
+        self._sample_shape = tuple(sample_shape)
+        self._itemsize = wp.types.type_size_in_bytes(dtype)
         # position of stack_dim in the sample's shape, 0 without stack_dim
-        self._position = 0
+        self._position = 0 if stack_dim is None else _stack_position(stack_dim, len(self._sample_shape) + 1)
+        # (batch_size, max_len samples)
+        self._storage = wp.zeros((batch_size, max_len * math.prod(self._sample_shape)), dtype=dtype, device=device)
         # slot of the newest sample, shared by every batch: the first append writes slot 0
         self._head = wp.array([-1], dtype=wp.int32, device=device)
         self._num_pushes = wp.zeros(batch_size, dtype=wp.int32, device=device)
@@ -99,9 +112,6 @@ class CircularBufferWarp:
             batch_mask: Boolean mask of the batches to reset, used as given. Shape is (batch_size,). Defaults to None,
                 which resets every batch.
         """
-        if self._storage is None:
-            # nothing appended yet: every batch is clear
-            return
         # without a mask, the kernel resets every batch
         wp.launch(
             kernels.reset_counts, dim=self._batch_size, inputs=[batch_mask, self._num_pushes], device=self._device
@@ -114,12 +124,9 @@ class CircularBufferWarp:
             data: The sample. Shape is (batch_size, ...), each batch's sample contiguous.
 
         Raises:
-            ValueError: If the sample has another batch size, another shape or type than the first one, or a batch's
+            ValueError: If the sample's shape or type is not ``(batch_size, *sample_shape)`` and ``dtype``, or a batch's
                 sample is not contiguous.
-            IndexError: On the first call, if ``stack_dim`` is invalid for the sample's number of dimensions.
         """
-        if self._storage is None:
-            self._allocate(data)
         expected = (self._batch_size, *self._sample_shape)
         if data.shape != expected or data.dtype != self._storage.dtype:
             raise ValueError(
@@ -137,10 +144,8 @@ class CircularBufferWarp:
                 contiguous.
 
         Raises:
-            RuntimeError: If no sample has been appended yet.
             ValueError: If ``out`` has another shape or type, or a non-contiguous history.
         """
-        self._require_storage()
         self._check_output(out, (self._batch_size, self._max_len, *self._sample_shape))
         self._write_ordered(out, 0)
 
@@ -153,12 +158,11 @@ class CircularBufferWarp:
                 samples' type, each batch's stack contiguous.
 
         Raises:
-            RuntimeError: If the buffer has no ``stack_dim``, or no sample has been appended yet.
+            RuntimeError: If the buffer has no ``stack_dim``.
             ValueError: If ``out`` has another shape or type, or a non-contiguous stack.
         """
         if self._stack_dim is None:
             raise RuntimeError("read_stacked is only available when the buffer was created with stack_dim set.")
-        self._require_storage()
         stacked = list(self._sample_shape)
         stacked[self._position] *= self._max_len
         self._check_output(out, (self._batch_size, *stacked))
@@ -167,19 +171,6 @@ class CircularBufferWarp:
     """
     Internal helpers.
     """
-
-    def _allocate(self, data: wp.array):
-        """Allocate the storage for samples of ``data``'s shape and type."""
-        if data.shape[0] != self._batch_size:
-            raise ValueError(f"Expected data of shape ({self._batch_size}, ...), received {data.shape}.")
-        sample = tuple(data.shape[1:])
-        if self._stack_dim is not None:
-            self._position = _stack_position(self._stack_dim, len(sample) + 1)
-        self._storage = wp.zeros(
-            (self._batch_size, self._max_len * math.prod(sample)), dtype=data.dtype, device=self._device
-        )
-        self._sample_shape = sample
-        self._itemsize = wp.types.type_size_in_bytes(data.dtype)
 
     def _write_sample(self, data: wp.array):
         """Write a sample into the slot after the newest one, or into every slot of a batch reset since its last
@@ -206,10 +197,6 @@ class CircularBufferWarp:
             view = _view(self._storage, dtype, (self._batch_size, *shape), (self._storage.strides[0], *strides[:-1]))
             self._views[(dtype, shape)] = view
         return view
-
-    def _require_storage(self):
-        if self._storage is None:
-            raise RuntimeError("The buffer is empty. Please append data before retrieving.")
 
     def _check_output(self, out: wp.array, expected: tuple[int, ...]):
         """Check that ``out`` has shape ``expected``, the samples' type, and one contiguous block per batch."""

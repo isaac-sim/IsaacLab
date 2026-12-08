@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import math
+
 import torch
 import warp as wp
 
@@ -18,20 +20,28 @@ class DelayBufferWarp:
 
     Each recording call writes one sample and writes each batch's sample its lag before it into an array the caller
     owns; until enough samples exist since initialization or reset, the oldest one recorded since is written. The
-    storage is a ring of ``history_length + 1`` samples over a write index kept on the device, allocated on the first
-    recording call. Samples are contiguous arrays of shape (batch_size, ...).
+    storage is a ring of ``history_length + 1`` samples of ``sample_shape`` and ``dtype`` over a write index kept on the
+    device, allocated at construction. Samples are contiguous arrays of shape (batch_size, *sample_shape).
 
     Lags are written into :attr:`time_lags` by the caller, or, with ``hold_prob`` set, drawn by the buffer from
     ``[min_lag, history_length]``. The buffer draws on the device from one Warp random state per batch, seeded at
     construction from Torch's global generator.
 
-    Recording, reading and resetting launch Warp kernels and, after the first recording call, neither allocate nor
-    synchronize with the host, so a caller may capture these calls into a CUDA graph. A reset selects batches by a
-    boolean mask.
+    Recording, reading and resetting launch Warp kernels and neither allocate nor synchronize with the host, so a caller
+    may capture any of these calls into a CUDA graph, the first one included. A reset selects batches by a boolean
+    mask.
     """
 
     def __init__(
-        self, history_length: int, batch_size: int, device: str, *, min_lag: int = 0, hold_prob: float | None = None
+        self,
+        history_length: int,
+        batch_size: int,
+        device: str,
+        sample_shape: tuple[int, ...],
+        dtype: type,
+        *,
+        min_lag: int = 0,
+        hold_prob: float | None = None,
     ):
         """Initialize the buffer.
 
@@ -40,6 +50,9 @@ class DelayBufferWarp:
                 latest sample.
             batch_size: Number of batches.
             device: Device of the buffer.
+            sample_shape: Shape of one batch's sample: the input data's shape without its batch dimension, as the
+                producer's output array has it.
+            dtype: Warp type of the samples, for example ``wp.float32``.
             min_lag: Smallest lag drawn when ``hold_prob`` is set, with ``history_length`` the inclusive largest.
                 Defaults to zero.
             hold_prob: Probability of keeping a batch's lag on each recorded sample. Defaults to None, which keeps the
@@ -60,9 +73,10 @@ class DelayBufferWarp:
         self._hold_prob = hold_prob
         self._batch_size = batch_size
         self._device = device
-        # allocated on the first recording call: (history_length + 1, batch_size, elements per sample)
-        self._storage: wp.array | None = None
-        self._sample_shape: tuple[int, ...] | None = None
+        self._sample_shape = tuple(sample_shape)
+        # (history_length + 1, batch_size, elements per sample)
+        shape = (self._history_length + 1, batch_size, math.prod(self._sample_shape))
+        self._storage = wp.zeros(shape, dtype=dtype, device=device)
         # slot of the next sample, shared by every batch, and each batch's sample count and lag
         self._write_index = wp.zeros(1, dtype=wp.int32, device=device)
         self._num_pushes = wp.zeros(batch_size, dtype=wp.int32, device=device)
@@ -140,27 +154,19 @@ class DelayBufferWarp:
                 sample since initialization or reset get the input instead.
 
         Raises:
-            ValueError: If the data has another batch size, or another shape or type than the first recorded sample,
-                ``out`` another shape or type than the data, or either is not contiguous.
+            ValueError: If the data's shape or type is not ``(batch_size, *sample_shape)`` and ``dtype``, ``out`` has
+                another shape or type than the data, or either is not contiguous.
         """
-        if data.shape[0] != self._batch_size:
-            raise ValueError(f"The input data has '{data.shape[0]}' batch size while expecting '{self._batch_size}'")
+        expected = (self._batch_size, *self._sample_shape)
+        if data.shape != expected or data.dtype != self._storage.dtype:
+            raise ValueError(
+                f"Expected data of shape {expected} and type {self._storage.dtype.__name__}, received {data.shape} and"
+                f" {data.dtype.__name__}."
+            )
         if out.shape != data.shape or out.dtype != data.dtype:
             raise ValueError(f"Expected an output of shape {data.shape} and type {data.dtype.__name__}.")
         if not (data.is_contiguous and out.is_contiguous):
             raise ValueError("The data and the output must be contiguous.")
-        if self._storage is None:
-            if not update_history:
-                wp.copy(out, data)
-                return
-            self._sample_shape = tuple(data.shape[1:])
-            shape = (self._history_length + 1, self._batch_size, data.size // self._batch_size)
-            self._storage = wp.zeros(shape, dtype=data.dtype, device=self._device)
-        elif data.shape[1:] != self._sample_shape or data.dtype != self._storage.dtype:
-            raise ValueError(
-                f"Expected data of shape {(self._batch_size, *self._sample_shape)} and type"
-                f" {self._storage.dtype.__name__}, received {data.shape} and {data.dtype.__name__}."
-            )
         if update_history:
             self._record_sample(data, out)
         else:
