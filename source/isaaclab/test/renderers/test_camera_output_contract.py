@@ -426,8 +426,10 @@ def test_camera_cfg_validates_render_settings_and_outputs():
         validate(cfg)
     for setting in ("[Int,100]", ("Int",), (1, 100)):
         cfg.render_settings = {"omni:rtx:rtpt:spp": setting}
-        with pytest.raises(ValueError, match="Camera render setting .omni:rtx:rtpt:spp."):
+        # only a string, which a shell-stripped override leaves, gets the quoting hint
+        with pytest.raises(ValueError, match="Camera render setting .omni:rtx:rtpt:spp.") as error:
             validate(cfg)
+        assert ("quote the type name" in str(error.value)) == isinstance(setting, str)
 
 
 def test_camera_processors_allow_async_rendering():
