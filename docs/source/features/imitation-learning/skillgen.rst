@@ -199,7 +199,7 @@ Download and Setup
             --teleop_device spacemouse \
             --dataset_file ./datasets/dataset_skillgen.hdf5 \
             --num_demos 10 \
-            --visualizer kit
+            --visualizer kit physics=isaacsim_physx
 
    **Annotate demonstrations for SkillGen** (writes both term and start boundaries):
 
@@ -215,7 +215,7 @@ Download and Setup
             --input_file ./datasets/dataset_skillgen.hdf5 \
             --output_file ./datasets/annotated_dataset_skillgen.hdf5 \
             --annotate_subtask_start_signals \
-            --visualizer kit
+            --visualizer kit physics=isaacsim_physx
 
 Understanding Dataset Annotation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -318,7 +318,7 @@ Start with a small dataset to verify everything works:
          --input_file ./datasets/annotated_dataset_skillgen.hdf5 \
          --output_file ./datasets/generated_dataset_small_skillgen_cube_stack.hdf5 \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen \
-         --use_skillgen --visualizer kit
+         --use_skillgen --visualizer kit physics=isaacsim_physx
 
 Full-Scale Generation
 ^^^^^^^^^^^^^^^^^^^^^
@@ -379,7 +379,7 @@ Test the adaptive stacking setup:
          --input_file ./datasets/annotated_dataset_skillgen.hdf5 \
          --output_file ./datasets/generated_dataset_small_skillgen_bin_cube_stack.hdf5 \
          --task IsaacContrib-Stack-Cube-Bin-Franka-IK-Rel-Mimic \
-         --use_skillgen --visualizer kit
+         --use_skillgen --visualizer kit physics=isaacsim_physx
 
 Full-Scale Generation
 ^^^^^^^^^^^^^^^^^^^^^
@@ -477,7 +477,7 @@ Test your trained policies:
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen \
          --num_rollouts 50 \
          --checkpoint /path/to/model_checkpoint.pth \
-         --visualizer kit
+         --visualizer kit physics=isaacsim_physx
 
 .. tab-set::
 
@@ -491,7 +491,7 @@ Test your trained policies:
          --task IsaacContrib-Stack-Cube-Bin-Franka-IK-Rel-Mimic \
          --num_rollouts 50 \
          --checkpoint /path/to/model_checkpoint.pth \
-         --visualizer kit
+         --visualizer kit physics=isaacsim_physx
 
 .. note::
 

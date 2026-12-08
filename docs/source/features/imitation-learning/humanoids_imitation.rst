@@ -85,7 +85,7 @@ Collect five demonstrations by running the following command:
 
    uv run --extra teleop,isaacsim isaaclab teleop record \
    --task IsaacContrib-PickPlace-GR1T2-Abs \
-   --visualizer kit \
+   --visualizer kit physics=isaacsim_physx \
    --xr \
    --device cpu \
    --num_demos 5 \
@@ -107,7 +107,7 @@ You can replay the collected demonstrations by running the following command:
 
    uv run --extra teleop,isaacsim isaaclab teleop replay \
    --task IsaacContrib-PickPlace-GR1T2-Abs \
-   --visualizer kit \
+   --visualizer kit physics=isaacsim_physx \
    --device cpu \
    --dataset_file ./datasets/dataset_gr1.hdf5
 
@@ -136,7 +136,7 @@ Annotate the demonstrations by running the following command:
 
    uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
    --task Isaac-PickPlace-GR1T2-Abs-Mimic-v0 \
-   --visualizer kit \
+   --visualizer kit physics=isaacsim_physx \
    --device cpu \
    --input_file ./datasets/dataset_gr1.hdf5 \
    --output_file ./datasets/dataset_annotated_gr1.hdf5
@@ -208,7 +208,7 @@ Visualize the results of the trained policy by running the following command, us
 
    uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
    --task IsaacContrib-PickPlace-GR1T2-Abs \
-   --visualizer kit \
+   --visualizer kit physics=isaacsim_physx \
    --device cpu \
    --num_rollouts 50 \
    --horizon 400 \
@@ -278,7 +278,7 @@ generated using Isaac Lab Mimic for the ``Isaac-NutPour-GR1T2-Pink-IK-Abs-Mimic-
 
       uv run --extra teleop,isaacsim isaaclab teleop record \
       --task IsaacContrib-NutPour-GR1T2-Pink-IK-Abs \
-      --visualizer kit \
+      --visualizer kit physics=isaacsim_physx \
       --device cpu \
       --xr \
       --num_demos 5 \
@@ -290,7 +290,7 @@ generated using Isaac Lab Mimic for the ``Isaac-NutPour-GR1T2-Pink-IK-Abs-Mimic-
 
       uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
       --task Isaac-NutPour-GR1T2-Pink-IK-Abs-Mimic-v0 \
-      --visualizer kit \
+      --visualizer kit physics=isaacsim_physx \
       --device cpu \
       --input_file ./datasets/dataset_gr1_nut_pouring.hdf5 \
       --output_file ./datasets/dataset_annotated_gr1_nut_pouring.hdf5
@@ -306,7 +306,7 @@ generated using Isaac Lab Mimic for the ``Isaac-NutPour-GR1T2-Pink-IK-Abs-Mimic-
 
       uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
       --task Isaac-NutPour-GR1T2-Pink-IK-Abs-Mimic-v0 \
-      --visualizer kit \
+      --visualizer kit physics=isaacsim_physx \
       --device cpu \
       --generation_num_trials 1000 \
       --num_envs 5 \
@@ -349,7 +349,7 @@ Visualize the results of the trained policy by running the following command, us
 
    uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
    --task IsaacContrib-NutPour-GR1T2-Pink-IK-Abs \
-   --visualizer kit \
+   --visualizer kit physics=isaacsim_physx \
    --device cpu \
    --num_rollouts 50 \
    --horizon 350 \
@@ -432,7 +432,7 @@ Follow the same data collection, annotation, and generation process as demonstra
       uv run --extra teleop,isaacsim isaaclab teleop record \
       --device cpu \
       --xr \
-      --visualizer kit \
+      --visualizer kit physics=isaacsim_physx \
       --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
       --dataset_file ./datasets/dataset_g1_locomanip.hdf5 \
       --num_demos 5
@@ -447,7 +447,7 @@ Follow the same data collection, annotation, and generation process as demonstra
 
       uv run --extra teleop,isaacsim isaaclab teleop replay \
       --device cpu \
-      --visualizer kit \
+      --visualizer kit physics=isaacsim_physx \
       --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
       --dataset_file ./datasets/dataset_g1_locomanip.hdf5
 
@@ -457,7 +457,7 @@ Follow the same data collection, annotation, and generation process as demonstra
 
       uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
       --device cpu \
-      --visualizer kit \
+      --visualizer kit physics=isaacsim_physx \
       --task Isaac-Locomanipulation-G1-Abs-Mimic-v0 \
       --input_file ./datasets/dataset_g1_locomanip.hdf5 \
       --output_file ./datasets/dataset_annotated_g1_locomanip.hdf5
@@ -495,7 +495,7 @@ Visualize the trained policy performance:
 
    uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
    --device cpu \
-   --visualizer kit \
+   --visualizer kit physics=isaacsim_physx \
    --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
    --num_rollouts 50 \
    --horizon 400 \
@@ -587,7 +587,7 @@ To generate the locomanipulation dataset, use the following command:
        --navigate_step 130 \
        --output_file ./datasets/generated_dataset_g1_locomanipulation_sdg.hdf5 \
        --randomize_placement \
-       --visualizer kit
+       --visualizer kit physics=isaacsim_physx
 
 .. note::
 
@@ -772,7 +772,7 @@ not import GR00T, Transformers, or GR00T's dataset schema through the policy cli
        --output_file ./datasets/rollout_output.hdf5 \
        --task Isaac-G1-SteeringWheel-Locomanipulation \
        --device cpu \
-       --visualizer kit
+       --visualizer kit physics=isaacsim_physx
 
 Optional arguments include ``--randomize_placement`` and ``--policy_quat_format wxyz`` (use if your checkpoint was trained with wxyz quaternion format).
 Use ``--max_steps 32`` for a bounded smoke run. ``--policy_port`` defaults to 5555 and
@@ -887,7 +887,7 @@ Run the generation command:
        --background_occupancy_yaml_file <PATH_TO_USD_ASSET>/hand_hold-voyager-babyboom/occupancy_map.yaml \
        --high_res_video
 
-To inspect the run in the GUI, add ``--viz kit``; adjust the perspective camera, or switch
+To inspect the run in the GUI, add ``--viz kit physics=isaacsim_physx``; adjust the perspective camera, or switch
 the viewport to the robot camera view for clearer visualization.
 
 The key parameters are:
