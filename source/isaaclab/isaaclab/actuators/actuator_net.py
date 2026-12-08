@@ -180,7 +180,7 @@ class ActuatorNetLSTM(ActuatorNetBase):
                     self.sea_input, (self.sea_hidden_state, self.sea_cell_state)
                 )
             # keep the torque until the next call, while the kernel that reads it may still run
-            self._torch_torque = torque.contiguous()
+            self._torch_torque = torque.contiguous().reshape(-1)
             torque = wp.from_torch(self._torch_torque)
         else:
             outputs = self.network(self._network_inputs)
@@ -285,7 +285,7 @@ class ActuatorNetMLP(ActuatorNetBase):
         if self._use_torch:
             with torch.inference_mode():
                 # keep the torque until the next call, while the kernel that reads it may still run
-                self._torch_torque = self.network(wp.to_torch(self._network_input)).contiguous()
+                self._torch_torque = self.network(wp.to_torch(self._network_input)).contiguous().reshape(-1)
             torque = wp.from_torch(self._torch_torque)
         else:
             torque = self.network({self._network_input_name: self._network_input})[self._network_output_name]
