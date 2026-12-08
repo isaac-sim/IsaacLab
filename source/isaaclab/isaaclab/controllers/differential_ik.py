@@ -307,7 +307,8 @@ class DifferentialIKController:
         :attr:`~isaaclab.controllers.differential_ik_cfg.DifferentialIKControllerCfg.joint_limit_avoidance_margin`
         of a limit) into the null space of the position (linear) task rows, so it never perturbs
         the commanded end-effector position. Returns zeros when disabled (``joint_limit_avoidance_gain == 0``) or
-        before joint limits are provided via :meth:`set_joint_pos_limits`.
+        before joint limits are provided via :meth:`set_joint_pos_limits`. Joints with a non-finite lower or upper
+        limit get no bias.
 
         Args:
             joint_pos: Current joint positions in shape (N, num_joints).
@@ -324,6 +325,10 @@ class DifferentialIKController:
         dist = torch.minimum(joint_pos - lower, upper - joint_pos)  # margin to nearest limit
         activation = 1.0 - (dist / self.cfg.joint_limit_avoidance_margin).clamp(0.0, 1.0)  # 1 at the limit, 0 mid-range
         dq_center = -self.cfg.joint_limit_avoidance_gain * activation * (joint_pos - q_mid)  # toward the joint center
+        # a joint without a finite range, such as a continuous joint whose PhysX limits give infinite soft limits,
+        # has no center to seek; its NaN midpoint would otherwise spread to every joint through the projector
+        bounded = torch.isfinite(lower) & torch.isfinite(upper)
+        dq_center = torch.where(bounded, dq_center, torch.zeros_like(dq_center))
         j_pos = task_jacobian[:, :3, :]
         j_pos_pinv = torch.linalg.pinv(j_pos)
         num_joints = task_jacobian.shape[2]

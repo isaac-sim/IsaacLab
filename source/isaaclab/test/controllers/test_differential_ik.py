@@ -348,6 +348,26 @@ def test_joint_limit_avoidance_stays_in_position_nullspace():
     torch.testing.assert_close(residual, torch.zeros_like(residual), atol=1e-5, rtol=0.0)
 
 
+def test_joint_limit_avoidance_ignores_unbounded_joints():
+    """A joint with infinite limits, such as a continuous joint on PhysX, gets no bias and does not turn the
+    other joints' targets into NaN; the result matches limits wide enough to keep the joint inactive."""
+    cfg = _make_cfg("adaptive_dls", joint_limit_avoidance_gain=2.0, joint_limit_avoidance_margin=0.3)
+    ee_pos, ee_quat, command, joint_pos = _pose_inputs()
+    jacobian = _well_conditioned_jacobian()
+    joint_pos[:, 0] = 0.95
+    lower = torch.full((_NUM_JOINTS,), -1.0)
+    upper = torch.full((_NUM_JOINTS,), 1.0)
+    lower[3], upper[3] = -math.inf, math.inf
+    wide_lower, wide_upper = lower.clone(), upper.clone()
+    wide_lower[3], wide_upper[3] = -1.0e9, 1.0e9
+
+    actual = _compute(cfg, ee_pos, ee_quat, jacobian, joint_pos, command, (lower, upper))
+    expected = _compute(cfg, ee_pos, ee_quat, jacobian, joint_pos, command, (wide_lower, wide_upper))
+
+    assert torch.isfinite(actual).all()
+    torch.testing.assert_close(actual, expected)
+
+
 def test_orientation_weight_and_joint_limit_avoidance_match_reference():
     """Orientation weighting combined with the null-space correction matches the reference."""
     cfg = _make_cfg("adaptive_dls", orientation_weight=(0.5, 0.25, 0.0), joint_limit_avoidance_gain=0.4)
