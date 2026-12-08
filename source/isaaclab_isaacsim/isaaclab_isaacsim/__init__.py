@@ -6,8 +6,8 @@
 """Package containing the Isaac Sim (Kit) integration for Isaac Lab: PhysX physics, Kit RTX settings and app launch.
 
 .. deprecated:: 3.1
-    This package is the Kit path, which is deprecated in 3.1 and removed in 3.2 along with the Kit visualizer and the
-    ``isaacsim_physx`` selector. The Isaac RTX camera renderer and the ``isaacsim_rtx`` selector are removed.
+    This package is the Kit path, which is deprecated in 3.1 and removed in 3.2 along with the Kit visualizer. The
+    Isaac RTX camera renderer and the ``isaacsim_rtx`` and ``isaacsim_physx`` selectors are removed.
     Use :mod:`isaaclab_newton` or :mod:`isaaclab_ov` (OvPhysX and OVRTX) for Kit-free runs. Launching Kit through
     Isaac Lab emits a :class:`FutureWarning`. This package was renamed from ``isaaclab_physx``.
 """

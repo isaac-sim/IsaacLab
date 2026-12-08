@@ -25,6 +25,7 @@ from isaaclab_newton.envs.mdp import solver_fault
 from isaaclab_newton.physics import (
     FeatherstoneSolverCfg,
     KaminoPADMMSolverCfg,
+    MJWarpSolver,
     MJWarpSolverCfg,
     MPMSolverCfg,
     NewtonBackend,
@@ -118,7 +119,6 @@ def test_collision_cfg_leaves_max_triangle_pairs_to_newton():
     assert args["include_static_kinematic_pairs"] is True
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_collision_cfg_filters_static_and_kinematic_pairs(device):
     """Disabling static/kinematic pairs drops immovable-immovable contacts while keeping dynamic contacts."""
@@ -207,7 +207,6 @@ def test_all_shapes_sdf_config_validates_after_update():
     cfg.validate()
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_all_shapes_sdf_provisions_analytic_colliders(device):
     """Ordinary and variant colliders have SDFs without overriding authored settings."""
@@ -549,55 +548,37 @@ def test_deterministic_request_resolves_to_the_mode_the_solver_applies(
     assert newton_backend._resolve_deterministic_mode(cfg) == expected
 
 
-@pytest.mark.parametrize("collision_cfg", [None, NewtonCollisionPipelineCfg()], ids=["default", "configured"])
-def test_deterministic_collision_pipeline_grows_with_the_solver_contact_capacity(collision_cfg):
-    """Contact allocation can rebuild the pipeline but must leave solver output allocation to its caller."""
-    pipelines, prepared, observable_requests = [], [], []
-
-    class FakePipeline:
-        def __init__(self, **kwargs):
-            pipelines.append(kwargs)
-            self.rigid_contact_max = kwargs.get("rigid_contact_max") or 1
-
-        def contacts(self):
-            return SimpleNamespace(rigid_contact_max=self.rigid_contact_max)
-
-    class RecordingSolver(NewtonSolver):
-        def build(self, model, mode, env_template):
-            return SimpleNamespace(
-                get_max_contact_count=lambda: 2,
-                observables=lambda *args, **kwargs: observable_requests.append((args, kwargs)),
-            )
-
-        def create_collision_pipeline(self, **kwargs):
-            return FakePipeline(**kwargs)
-
-        def prepare_contacts(self, contacts, pipeline):
-            prepared.append(contacts)
-
-    solver_cfg = NewtonSolverCfg(class_type=RecordingSolver)
-    ops = RecordingSolver(solver_cfg, None, wp.DeterministicMode.GPU_TO_GPU)
-    backend = backend_stub(
-        cfg=NewtonCfg(collision_cfg=collision_cfg, solver_cfg=solver_cfg),
-        model=None,
-        solver=ops.native,
-        solver_ops=ops,
-        collision_pipeline=None,
-        contact_sensors={"foot": object()},
-        device="cpu",
-        deterministic_mode=wp.DeterministicMode.GPU_TO_GPU,
+@pytest.mark.parametrize(
+    ("configured", "model_capacity", "expected"), [(None, None, 8), (2, 16, 8), (16, None, 16), (None, 16, 16)]
+)
+def test_collision_pipeline_sizes_contacts_once_for_the_solver(configured, model_capacity, expected, monkeypatch):
+    """Allocate once at the solver capacity, honoring larger explicit pipeline or model capacities."""
+    builder = newton.ModelBuilder()
+    builder.add_shape_sphere(builder.add_body(), radius=0.1)
+    cfg = NewtonCfg(
+        solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False, nconmax=8),
+        collision_cfg=NewtonCollisionPipelineCfg(rigid_contact_max=configured),
     )
+    cfg.solver_cfg.class_type.prepare_builder(cfg.solver_cfg, builder)
+    backend = NewtonBackend(NewtonBackendCfg(physics_cfg=cfg, device="cpu"), builder, dt=0.01)
+    backend.model.rigid_contact_max = model_capacity
+    pipelines = []
+    create_pipeline = MJWarpSolver.create_collision_pipeline
 
-    backend._allocate_contacts()
+    def record_pipeline(self, **kwargs):
+        pipeline = create_pipeline(self, **kwargs)
+        pipelines.append(pipeline)
+        return pipeline
 
-    assert pipelines[1] == {**pipelines[0], "rigid_contact_max": 2}
-    assert pipelines[0]["deterministic"] is True
-    assert backend.contacts.rigid_contact_max == 2
-    assert prepared == [backend.contacts]
-    assert observable_requests == []
+    monkeypatch.setattr(MJWarpSolver, "create_collision_pipeline", record_pipeline)
+    backend.init_solver()
+    backend._allocate_contacts()  # Contact-sensor registration must reuse the existing pipeline.
+
+    assert len(pipelines) == 1
+    assert backend.contacts.rigid_contact_max == expected
+    assert backend.solver_observables is None
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_hydroelastic_contacts_keep_per_contact_stiffness_when_nconmax_grows(device: str) -> None:
     builder = newton.ModelBuilder(gravity=(0.0, 0.0, -9.81))

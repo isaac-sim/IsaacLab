@@ -508,6 +508,9 @@ environment. Costs that are small for one environment can dominate a large batch
   lifetimes at the calling boundary; do not choose streams from input types inside an asset setter.
 * Keep per-step control flow direct, with one call to each lifecycle operation. Perform optional
   work only for the active consumer and preserve the configured update cadence.
+* Reset state setters write directly to the simulation; use ``sim.forward()`` before reading derived poses.
+  Do not use ``scene.write_data_to_sim()`` as a reset-state flush: it advances actuator commands and history
+  and belongs to physics stepping. Keep viewer reset requests separate from natural episode-completion flags.
 * Remove redundant copies and ``contiguous()`` calls only after checking layout and ownership requirements.
   Do not mutate caller-owned inputs unless the API explicitly promises an in-place operation.
 * Batch operations when supported. Avoid Python loops over environments and unnecessary host/device
@@ -1114,11 +1117,11 @@ or pruning tests. It maintains the detailed criteria for deciding whether a test
   and retry with ``uv run --extra <extra> python -m pytest ...``.
   For changes intended to reduce test time, measure before and after on the same machine and separate
   kernel compilation from execution time.
-* Mark tests for the CI selections they belong to: ``kitless`` when the test passes without Isaac Sim,
-  and ``ov`` when it runs or imports ``ovphysx``, ``ovrtx`` or ``ovstage``. Mark the whole file through
-  ``pytestmark`` when every test qualifies; otherwise mark the qualifying tests or parameters. CI selects
-  test files by searching their text for ``pytest.mark.<marker>``, so a mark applied by a shared helper
-  must also be named in the test file.
+* Mark tests for the CI selections they belong to, such as ``ov`` when the test runs or imports
+  ``ovphysx``, ``ovrtx`` or ``ovstage``. Mark the whole file through ``pytestmark`` when every test
+  qualifies; otherwise mark the qualifying tests or parameters. CI selects test files by searching
+  their text for ``pytest.mark.<marker>``, so a mark applied by a shared helper must also be named in
+  the test file.
 
 Use the same commands on Linux and Windows:
 

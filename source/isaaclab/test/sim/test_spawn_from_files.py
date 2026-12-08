@@ -7,7 +7,7 @@ import os
 from types import SimpleNamespace
 
 import pytest
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 from pxr import Usd, UsdGeom, UsdPhysics, UsdShade
 
@@ -189,7 +189,6 @@ def test_spawn_usd_with_compliant_contact_material(sim):
             assert material_prim.GetAttribute("physxMaterial:compliantContactDamping").Get() == 100.0
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize("cfg_type", [sim_utils.UsdFileCfg, sim_utils.MjcfFileCfg])
 def test_file_override_uninstances_colliders(tmp_path, cfg_type):
     """Converted assets honor ``make_uninstanceable`` so overrides can author on their instanced prims."""
