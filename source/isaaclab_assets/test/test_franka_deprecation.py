@@ -17,7 +17,9 @@ from isaaclab_assets.robots import franka
         ("FRANKA_PANDA_LEGACY_HIGH_PD_CFG", "FRANKA_PANDA_HIGH_PD_CFG", 400.0, 80.0, True),
     ],
 )
-def test_franka_legacy_config_remains_available(name, replacement, stiffness, damping, disable_gravity):
+def test_franka_legacy_config_remains_available(
+    name: str, replacement: str, stiffness: float, damping: float, disable_gravity: bool
+) -> None:
     """Deprecated imports retain the original USD and controller settings."""
     with pytest.warns(DeprecationWarning, match=rf"{name}.*{replacement}") as caught:
         cfg = getattr(franka, name)

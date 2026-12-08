@@ -27,10 +27,11 @@ nested-instance ``franka_panda_nestedInstance.usda`` remains available as an exp
 Reference: https://github.com/frankaemika/franka_ros
 """
 
-import sys as _sys
+import os as _os
 import warnings as _warnings
 from typing import TYPE_CHECKING as _TYPE_CHECKING
 
+import lazy_loader as _lazy_loader
 from isaaclab_newton.sim.schemas import MujocoRigidBodyCfg, NewtonArticulationCfg
 from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 
@@ -261,6 +262,8 @@ FRANKA_ROBOTIQ_GRIPPER_CFG.actuators = {
 """Configuration of the Franka Emika Panda robot with a Robotiq 2F-85 gripper."""
 
 
+_LAZY_LOADER_PREFIX = _os.path.dirname(_lazy_loader.__file__) + _os.sep
+
 _DEPRECATED_CONFIGS = {
     "FRANKA_PANDA_LEGACY_CFG": (_FRANKA_PANDA_LEGACY_CFG, "FRANKA_PANDA_CFG"),
     "FRANKA_PANDA_LEGACY_HIGH_PD_CFG": (_FRANKA_PANDA_LEGACY_HIGH_PD_CFG, "FRANKA_PANDA_HIGH_PD_CFG"),
@@ -278,16 +281,11 @@ def __getattr__(name: str) -> ArticulationCfg:
     if name not in _DEPRECATED_CONFIGS:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     cfg, replacement = _DEPRECATED_CONFIGS[name]
-    # Package re-exports add lazy-loader frames before reaching the caller.
-    stacklevel = 2
-    frame = _sys._getframe(1)
-    while frame is not None and frame.f_globals.get("__name__") == "lazy_loader":
-        stacklevel += 1
-        frame = frame.f_back
     _warnings.warn(
         f"{name} is deprecated. Use {replacement} and review the flat asset's physics, colliders, and actuator groups.",
         DeprecationWarning,
-        stacklevel=stacklevel,
+        stacklevel=2,
+        skip_file_prefixes=(_LAZY_LOADER_PREFIX,),
     )
     return cfg
 
