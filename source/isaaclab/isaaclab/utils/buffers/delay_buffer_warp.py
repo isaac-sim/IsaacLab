@@ -12,6 +12,7 @@ import warp as wp
 
 from ..warp.kernels import initialize_rng_state
 from . import kernels
+from .circular_buffer_warp import _padded_view
 
 
 class DelayBufferWarp:
@@ -21,7 +22,8 @@ class DelayBufferWarp:
     Each recording call writes one sample and writes each batch's sample its lag before it into an array the caller
     owns; until enough samples exist since initialization or reset, the oldest one recorded since is written. The
     storage is a ring of ``history_length + 1`` samples of ``sample_shape`` and ``dtype`` over a write index kept on the
-    device, allocated at construction. Samples are contiguous arrays of shape (batch_size, *sample_shape).
+    device, allocated at construction. Samples are arrays of shape (batch_size, *sample_shape); a strided input, such as
+    a slice of a wider array, is read through its strides.
 
     Lags are written into :attr:`time_lags` by the caller, or, with ``hold_prob`` set, drawn by the buffer from
     ``[min_lag, history_length]``. The buffer draws on the device from one Warp random state per batch, seeded at
@@ -147,15 +149,16 @@ class DelayBufferWarp:
         """Write the delayed data into ``out``, recording ``data`` as a new sample if ``update_history``.
 
         Args:
-            data: The input data. Shape is (batch_size, ...), contiguous.
-            out: The delayed data, of the shape and type of ``data``, contiguous. It may be ``data``.
+            data: The input data. Shape is (batch_size, ...), contiguous or strided.
+            out: The delayed data, of the shape and type of ``data``, contiguous. It may be ``data`` when ``data`` is
+                contiguous.
             update_history: Whether to record the input as a new sample. Defaults to True. If False, write the delayed
                 sample relative to the latest recorded one without modifying the buffer; batches with no recorded
                 sample since initialization or reset get the input instead.
 
         Raises:
             ValueError: If the data's shape or type is not ``(batch_size, *sample_shape)`` and ``dtype``, ``out`` has
-                another shape or type than the data, or either is not contiguous.
+                another shape or type than the data, or is not contiguous.
         """
         expected = (self._batch_size, *self._sample_shape)
         if data.shape != expected or data.dtype != self._storage.dtype:
@@ -165,8 +168,8 @@ class DelayBufferWarp:
             )
         if out.shape != data.shape or out.dtype != data.dtype:
             raise ValueError(f"Expected an output of shape {data.shape} and type {data.dtype.__name__}.")
-        if not (data.is_contiguous and out.is_contiguous):
-            raise ValueError("The data and the output must be contiguous.")
+        if not out.is_contiguous:
+            raise ValueError("The output must be contiguous.")
         if update_history:
             self._record_sample(data, out)
         else:
@@ -182,19 +185,25 @@ class DelayBufferWarp:
         if self._hold_prob is not None and self._hold_prob < 1.0:
             lag_inputs = [self._rng_state, self._min_lag, self._history_length, self._hold_prob, self._time_lags]
             wp.launch(kernels.resample_lags, dim=self._batch_size, inputs=lag_inputs, device=self._device)
-        dim, inputs = self._delay_inputs(data, out)
-        wp.launch(kernels.write_delayed, dim=dim, inputs=[*inputs, 1], device=self._device)
+        kernel, inputs = self._delay_inputs(data, out)
+        wp.launch(kernel, dim=inputs[-1].shape, inputs=[*inputs, 1], device=self._device)
         # counted as far as an int32 holds, as the Torch buffer's num_pushes counts every sample
         count_inputs = [self._num_pushes, self._write_index, self._history_length + 1, 2147483647]
         wp.launch(kernels.count_sample, dim=self._batch_size, inputs=count_inputs, device=self._device)
 
     def _write_delayed(self, data: wp.array, out: wp.array):
         """Write the delayed sample relative to the latest recorded one into ``out``, without recording."""
-        dim, inputs = self._delay_inputs(data, out)
-        wp.launch(kernels.write_delayed, dim=dim, inputs=[*inputs, 0], device=self._device)
+        kernel, inputs = self._delay_inputs(data, out)
+        wp.launch(kernel, dim=inputs[-1].shape, inputs=[*inputs, 0], device=self._device)
 
-    def _delay_inputs(self, data: wp.array, out: wp.array) -> tuple[tuple[int, int], list]:
-        """Launch dimension and inputs of the kernels that write the delayed sample, over (batch, elements) views."""
-        if data.ndim != 2:
-            data, out = (array.reshape((self._batch_size, -1)) for array in (data, out))
-        return data.shape, [data, self._write_index, self._num_pushes, self._time_lags, self._storage, out]
+    def _delay_inputs(self, data: wp.array, out: wp.array) -> tuple[wp.Kernel, list]:
+        """The kernel that writes the delayed sample and its inputs, launched over ``out`` viewed as (batch, elements):
+        a contiguous input viewed alike, a strided one read through its strides, without copying it first."""
+        flat = (self._batch_size, -1)
+        if out.ndim != 2:
+            out = out.reshape(flat)
+        if not data.is_contiguous:
+            kernel, data = kernels.write_delayed_strided, _padded_view(data)
+        else:
+            kernel, data = kernels.write_delayed, data if data.ndim == 2 else data.reshape(flat)
+        return kernel, [data, self._write_index, self._num_pushes, self._time_lags, self._storage, out]

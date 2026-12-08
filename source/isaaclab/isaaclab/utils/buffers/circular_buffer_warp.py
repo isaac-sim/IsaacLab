@@ -16,8 +16,9 @@ class CircularBufferWarp:
     """History of the last ``max_len`` samples of batched Warp data, as :class:`~isaaclab.utils.buffers.CircularBuffer`.
 
     The storage is a ring of ``max_len`` slots per batch for samples of ``sample_shape`` and ``dtype``, allocated at
-    construction, and the slot of the newest sample is kept on the device. Each batch's sample is contiguous. An append
-    writes one sample into the oldest slot; the first one after a reset fills every slot of its batch. A reset clears
+    construction, and the slot of the newest sample is kept on the device. An append writes one sample into the oldest
+    slot, reading a strided sample, such as a channel slice of an image, through its strides; the first one after a
+    reset fills every slot of its batch. A reset clears
     the batch's samples: reads write zeros for it until its next append, as they do before the first one. Reads write
     the kept samples into an array the caller owns: :meth:`read` in time order, as
     :attr:`~isaaclab.utils.buffers.CircularBuffer.buffer` holds them, and :meth:`read_stacked` merged along
@@ -121,11 +122,10 @@ class CircularBufferWarp:
         """Append a sample.
 
         Args:
-            data: The sample. Shape is (batch_size, ...), each batch's sample contiguous.
+            data: The sample. Shape is (batch_size, ...), contiguous or strided.
 
         Raises:
-            ValueError: If the sample's shape or type is not ``(batch_size, *sample_shape)`` and ``dtype``, or a batch's
-                sample is not contiguous.
+            ValueError: If the sample's shape or type is not ``(batch_size, *sample_shape)`` and ``dtype``.
         """
         expected = (self._batch_size, *self._sample_shape)
         if data.shape != expected or data.dtype != self._storage.dtype:
@@ -141,13 +141,14 @@ class CircularBufferWarp:
 
         Args:
             out: The history. Shape is (batch_size, max_length, ...), of the samples' type, each batch's history
-                contiguous.
+                contiguous. A Warp array has at most four dimensions, so samples of three dimensions are read with
+                :meth:`read_stacked` only.
 
         Raises:
             ValueError: If ``out`` has another shape or type, or a non-contiguous history.
         """
         self._check_output(out, (self._batch_size, self._max_len, *self._sample_shape))
-        self._write_ordered(out, 0)
+        self._write_ordered(out, time_axis=0)
 
     def read_stacked(self, out: wp.array):
         """Write the kept samples, oldest first, merged along ``stack_dim`` into ``out``, as
@@ -166,7 +167,7 @@ class CircularBufferWarp:
         stacked = list(self._sample_shape)
         stacked[self._position] *= self._max_len
         self._check_output(out, (self._batch_size, *stacked))
-        self._write_ordered(out, self._position)
+        self._write_ordered(out, time_axis=self._position)
 
     """
     Internal helpers.
@@ -175,23 +176,45 @@ class CircularBufferWarp:
     def _write_sample(self, data: wp.array):
         """Write a sample into the slot after the newest one, or into every slot of a batch reset since its last
         sample, and count it."""
-        if not _is_contiguous_after(data, 1):
-            raise ValueError("Each batch's sample must be contiguous: copy a strided sample before appending it.")
-        # copy the sample in 8- or 4-byte words where its size allows
-        word, words = _words(data, 1, math.prod(self._sample_shape))
-        data_view = _view(data, word, (self._batch_size, words), data.strides[:1])
-        slots = self._storage_view(word, (self._max_len, words))
+        elements = math.prod(self._sample_shape)
+        if _is_contiguous_after(data, 1):
+            # copy each batch's sample in 8- or 4-byte words where its size allows
+            data_view, slots = self._word_views(data, elements, (self._batch_size,), data.strides[:1], (self._max_len,))
+            kernel = kernels.write_history
+        else:
+            # read each element through the sample's strides, without copying the sample first
+            data_view = _padded_view(data)
+            slots = self._storage_view(self._storage.dtype, (self._max_len, elements))
+            kernel = kernels.write_history_strided
         inputs = [data_view, self._head, self._num_pushes, slots]
-        wp.launch(kernels.write_history, dim=data_view.shape, inputs=inputs, device=self._device)
+        wp.launch(kernel, dim=(self._batch_size, slots.shape[2]), inputs=inputs, device=self._device)
         count_inputs = [self._num_pushes, self._head, self._max_len, self._max_len]
         wp.launch(kernels.count_sample, dim=self._batch_size, inputs=count_inputs, device=self._device)
 
+    def _word_views(
+        self, array: wp.array, block: int, shape: tuple[int, ...], strides: tuple[int, ...], slots: tuple[int, ...]
+    ) -> tuple[wp.array, wp.array]:
+        """Views of ``array`` and of the storage that copy contiguous blocks of ``block`` elements as words: the widest
+        of 8- and 4-byte words that the blocks, ``array``'s address and its byte ``strides`` are whole words of, else
+        the samples' type. ``array`` is viewed as (*shape, words) with ``strides``, and the storage as
+        (batch, *slots, words)."""
+        size = block * self._itemsize
+        word = self._storage.dtype
+        for candidate in (wp.uint64, wp.uint32):
+            width = wp.types.type_size_in_bytes(candidate)
+            if size % width == 0 and array.ptr % width == 0 and all(stride % width == 0 for stride in strides):
+                word = candidate
+                break
+        words = size // wp.types.type_size_in_bytes(word)
+        return _view(array, word, (*shape, words), strides), self._storage_view(word, (*slots, words))
+
     def _storage_view(self, dtype: type, shape: tuple[int, ...]) -> wp.array:
         """The storage as (batch, *shape) of ``dtype``, each batch's elements contiguous, built once per type and
-        shape."""
+        shape. Word copies take it through :meth:`_word_views`; a strided append takes it alone, in the samples'
+        type."""
         view = self._views.get((dtype, shape))
         if view is None:
-            strides = [_size(dtype)]
+            strides = [wp.types.type_size_in_bytes(dtype)]
             for extent in reversed(shape[1:]):
                 strides.insert(0, strides[0] * extent)
             view = _view(self._storage, dtype, (self._batch_size, *shape), (self._storage.strides[0], *strides[:-1]))
@@ -208,17 +231,23 @@ class CircularBufferWarp:
         if not _is_contiguous_after(out, 1):
             raise ValueError("The output must hold each batch's samples contiguously.")
 
-    def _write_ordered(self, out: wp.array, split: int):
-        """Write the samples in time order into ``out``, each batch's history as (outer, sample, inner): each sample is
-        ``outer`` blocks of ``inner`` elements, split at dimension ``split`` of the sample."""
-        outer = math.prod(self._sample_shape[:split])
-        inner = math.prod(self._sample_shape[split:])
-        word, words = _words(out, 1, inner)
+    def _write_ordered(self, out: wp.array, time_axis: int):
+        """Write the samples in time order into ``out``, the time axis before dimension ``time_axis`` of the sample: 0
+        for :meth:`read`, the position of ``stack_dim`` for :meth:`read_stacked`.
+
+        A Warp array has at most four dimensions, so one kernel serves both reads by merging the sample's dimensions on
+        each side of the time axis: each batch's history is (outer, time, inner), with ``outer`` the product of the
+        dimensions before ``time_axis`` and ``inner`` of the rest, contiguous in the storage and in ``out``. For
+        example, (H, W, C) samples stacked along C are outer H * W and inner C, and read with :meth:`read` outer 1 and
+        inner H * W * C.
+        """
+        outer = math.prod(self._sample_shape[:time_axis])
+        inner = math.prod(self._sample_shape[time_axis:])
         block = inner * self._itemsize
-        out_view = _view(
-            out, word, (self._batch_size, outer, self._max_len, words), (out.strides[0], self._max_len * block, block)
+        strides = (out.strides[0], self._max_len * block, block)
+        out_view, storage = self._word_views(
+            out, inner, (self._batch_size, outer, self._max_len), strides, (self._max_len, outer)
         )
-        storage = self._storage_view(word, (self._max_len, outer, words))
         inputs = [storage, self._head, self._num_pushes, out_view]
         wp.launch(kernels.read_history, dim=out_view.shape, inputs=inputs, device=self._device)
 
@@ -244,21 +273,17 @@ def _is_contiguous_after(array: wp.array, lead: int) -> bool:
     return True
 
 
-def _words(array: wp.array, lead: int, block: int) -> tuple[type, int]:
-    """The type that copies blocks of ``block`` elements after the first ``lead`` dimensions of ``array``, and its
-    count per block: the widest of 8- and 4-byte words that the blocks and every stride before them are whole words of,
-    and the array aligned to, else the array's own type."""
-    size = block * _size(array.dtype)
-    for word in (wp.uint64, wp.uint32):
-        width = _size(word)
-        if size % width == 0 and array.ptr % width == 0 and all(stride % width == 0 for stride in array.strides[:lead]):
-            return word, size // width
-    return array.dtype, block
-
-
-def _size(dtype: type) -> int:
-    """Size of ``dtype`` in bytes."""
-    return wp.types.type_size_in_bytes(dtype)
+def _padded_view(array: wp.array) -> wp.array:
+    """``array`` viewed with its strides as (batch, three sample dimensions), leading sample dimensions of size one
+    added."""
+    pad = 4 - array.ndim
+    return wp.array(
+        ptr=array.ptr,
+        dtype=array.dtype,
+        shape=(array.shape[0], *(1,) * pad, *array.shape[1:]),
+        strides=(array.strides[0], *(0,) * pad, *array.strides[1:]),
+        device=array.device,
+    )
 
 
 def _view(array: wp.array, dtype: type, shape: tuple[int, ...], strides: tuple[int, ...]) -> wp.array:

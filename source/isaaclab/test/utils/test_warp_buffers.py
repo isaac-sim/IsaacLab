@@ -47,6 +47,16 @@ def _channels_first(step: int, device: str, channels: int = 3) -> torch.Tensor:
     return _sample(step, device, (4, 5, channels), torch.uint8).movedim(-1, 1).contiguous()
 
 
+def _rgb_slice(step: int, device: str) -> torch.Tensor:
+    """The RGB channels of an RGBA image, strided, as camera terms slice them before appending."""
+    return _sample(step, device, (4, 5, 4), torch.uint8)[..., :3]
+
+
+def _strided(data: torch.Tensor) -> torch.Tensor:
+    """``data`` as every other element of a wider array: equal values, strided."""
+    return data.repeat_interleave(2, dim=-1)[..., ::2]
+
+
 # name: (sample at a step, stack_dim, max_len)
 LAYOUTS = {
     "scalar": (lambda step, device: _sample(step, device, ()), None, 4),
@@ -62,6 +72,9 @@ LAYOUTS = {
     # a depth image, 96 bytes per sample: copied in 8-byte words
     "depth_channels_first_stacked": (lambda step, device: _sample(step, device, (1, 4, 6)), 1, 3),
     "rgba_channels_first_stacked": (lambda step, device: _channels_first(step, device, 4), 1, 3),
+    # strided samples, appended without a copy: an RGB slice, channels last and moved first as CameraFrameStack does
+    "rgb_slice_stacked_last": (_rgb_slice, -1, 4),
+    "rgb_slice_channels_first_stacked": (lambda step, device: _rgb_slice(step, device).movedim(-1, 1), 1, 3),
 }
 
 # step: the batches reset after its append, None for every batch
@@ -71,9 +84,10 @@ RESETS = {2: [0, 3], 4: [1, 3], 7: [1, 4], 11: None}
 @pytest.mark.parametrize("device", test_devices())
 @pytest.mark.parametrize("layout", LAYOUTS)
 def test_circular_buffer_matches_torch(device, layout):
-    """Before the first append the history reads zeros; after each append and each reset, by mask and of every
-    batch, it reads as CircularBuffer's: in time order (for samples of up to two dimensions, as a Warp array has at
-    most four), and stacked along stack_dim; the current length is CircularBuffer's."""
+    """Before the first append the history reads zeros; after each append of a contiguous or strided sample and
+    each reset, by mask and of every batch, it reads as CircularBuffer's: in time order (for samples of up to two
+    dimensions, as a Warp array has at most four), and stacked along stack_dim; the current length is
+    CircularBuffer's."""
     sample, stack_dim, max_len = LAYOUTS[layout]
     reference = CircularBuffer(max_len, BATCH_SIZE, device, stack_dim=stack_dim)
     first = sample(0, device)
@@ -104,11 +118,11 @@ def test_circular_buffer_matches_torch(device, layout):
 
 @pytest.mark.parametrize("device", test_devices())
 @pytest.mark.parametrize("shape", [(DIM,), (2, DIM)])
-@pytest.mark.parametrize("in_place", [False, True], ids=("out", "in-place"))
-def test_delay_buffer_matches_torch(device, shape, in_place):
-    """With lags written into time_lags, the delayed data matches DelayBuffer, written to another array or in
-    place: reads without recording, lags longer than the history since a reset, and resets by mask and of every
-    batch."""
+@pytest.mark.parametrize("target", ["out", "in-place", "strided-input"])
+def test_delay_buffer_matches_torch(device, shape, target):
+    """With lags written into time_lags, the delayed data matches DelayBuffer, written to another array, in place,
+    or from a strided input: reads without recording, lags longer than the history since a reset, and resets by mask
+    and of every batch."""
     history_length = 3
     reference = DelayBuffer(history_length, BATCH_SIZE, device)
     buffer = DelayBufferWarp(history_length, BATCH_SIZE, device, shape, wp.float32)
@@ -132,11 +146,12 @@ def test_delay_buffer_matches_torch(device, shape, in_place):
             reference.reset()
             buffer.reset()
         expected = reference.compute(data, update_history=update_history)
-        if in_place:
+        if target == "in-place":
             wp.to_torch(out).copy_(data)
             buffer.compute(out, out, update_history=update_history)
         else:
-            buffer.compute(wp.from_torch(data), out, update_history=update_history)
+            source = _strided(data) if target == "strided-input" else data
+            buffer.compute(wp.from_torch(source), out, update_history=update_history)
         torch.testing.assert_close(wp.to_torch(out), expected, msg=f"step {step}")
     torch.testing.assert_close(wp.to_torch(buffer.num_pushes).long(), reference.num_pushes)
 
@@ -194,11 +209,17 @@ def test_delay_buffer_seed_follows_torch(device):
         torch.testing.assert_close(lags, again)
 
 
-def _circular(device: str) -> tuple[CircularBufferWarp, dict[str, wp.array]]:
+def _input(device: str, shape: tuple[int, ...], strided: bool) -> wp.array:
+    """An input the steps write in place, contiguous or strided."""
+    data = _sample(0, device, shape)
+    return wp.from_torch(_strided(data) if strided else data.clone())
+
+
+def _circular(device: str, strided: bool = False) -> tuple[CircularBufferWarp, dict[str, wp.array]]:
     """A circular buffer stacking along its first sample dimension, with its input, mask and outputs."""
     buffer = CircularBufferWarp(3, BATCH_SIZE, device, (2, DIM), wp.float32, stack_dim=1)
     arrays = {
-        "data": wp.from_torch(_sample(0, device, (2, DIM)).clone()),
+        "data": _input(device, (2, DIM), strided),
         "mask": wp.zeros(BATCH_SIZE, dtype=wp.bool, device=device),
         "history": wp.zeros((BATCH_SIZE, 3, 2, DIM), dtype=wp.float32, device=device),
         "stacked": wp.zeros((BATCH_SIZE, 6, DIM), dtype=wp.float32, device=device),
@@ -206,11 +227,11 @@ def _circular(device: str) -> tuple[CircularBufferWarp, dict[str, wp.array]]:
     return buffer, arrays
 
 
-def _delay(device: str) -> tuple[DelayBufferWarp, dict[str, wp.array]]:
+def _delay(device: str, strided: bool = False) -> tuple[DelayBufferWarp, dict[str, wp.array]]:
     """A delay buffer drawing its lags, with its input, mask and output."""
     buffer = DelayBufferWarp(2, BATCH_SIZE, device, (DIM,), wp.float32, hold_prob=0.5)
     arrays = {
-        "data": wp.from_torch(_sample(0, device).clone()),
+        "data": _input(device, (DIM,), strided),
         "mask": wp.zeros(BATCH_SIZE, dtype=wp.bool, device=device),
         "out": wp.zeros((BATCH_SIZE, DIM), dtype=wp.float32, device=device),
     }
@@ -220,11 +241,19 @@ def _delay(device: str) -> tuple[DelayBufferWarp, dict[str, wp.array]]:
 # name: (buffer, public call)
 CAPTURED_CALLS = {
     "circular.append": (_circular, lambda buffer, arrays: buffer.append(arrays["data"])),
+    "circular.append_strided": (
+        lambda device: _circular(device, strided=True),
+        lambda buffer, arrays: buffer.append(arrays["data"]),
+    ),
     "circular.read": (_circular, lambda buffer, arrays: buffer.read(arrays["history"])),
     "circular.read_stacked": (_circular, lambda buffer, arrays: buffer.read_stacked(arrays["stacked"])),
     "circular.reset_mask": (_circular, lambda buffer, arrays: buffer.reset(batch_mask=arrays["mask"])),
     "circular.reset_all": (_circular, lambda buffer, arrays: buffer.reset()),
     "delay.compute": (_delay, lambda buffer, arrays: buffer.compute(arrays["data"], arrays["out"])),
+    "delay.compute_strided": (
+        lambda device: _delay(device, strided=True),
+        lambda buffer, arrays: buffer.compute(arrays["data"], arrays["out"]),
+    ),
     "delay.compute_without_record": (
         _delay,
         lambda buffer, arrays: buffer.compute(arrays["data"], arrays["out"], update_history=False),
@@ -305,8 +334,6 @@ def test_buffers_reject_invalid_inputs(device):
     history.append(wp.zeros((BATCH_SIZE, DIM), dtype=wp.float32, device=device))
     with pytest.raises(ValueError, match="type"):
         history.append(wp.zeros((BATCH_SIZE, DIM), dtype=wp.float64, device=device))
-    with pytest.raises(ValueError, match="contiguous"):
-        history.append(wp.from_torch(torch.zeros(BATCH_SIZE, 2 * DIM, device=device)[:, ::2]))
     sample_out = wp.zeros((BATCH_SIZE, DIM), dtype=wp.float32, device=device)
     with pytest.raises(RuntimeError, match="stack_dim"):
         history.read_stacked(sample_out)
@@ -316,9 +343,9 @@ def test_buffers_reject_invalid_inputs(device):
     wide = wp.zeros((BATCH_SIZE, 2 * DIM), dtype=wp.float32, device=device)
     with pytest.raises(ValueError, match="shape"):
         delay.compute(wide, wp.zeros_like(wide))
-    strided = wp.from_torch(torch.zeros(BATCH_SIZE, 2 * DIM, device=device)[:, ::2])
+    strided = wp.from_torch(_strided(torch.zeros(BATCH_SIZE, DIM, device=device)))
     with pytest.raises(ValueError, match="contiguous"):
-        delay.compute(strided, wp.zeros((BATCH_SIZE, DIM), dtype=wp.float32, device=device))
+        delay.compute(wp.zeros((BATCH_SIZE, DIM), dtype=wp.float32, device=device), strided)
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
