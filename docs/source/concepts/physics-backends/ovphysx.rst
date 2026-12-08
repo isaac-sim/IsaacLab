@@ -449,12 +449,14 @@ The assets follow these rules; code that drives a view directly follows them too
 - Make structural edits on the USD stage before the first ``sim.reset()``:
   OvPhysX does not report edits made through the native handle.
 
-To record session calls into its own CUDA graph, a caller runs each once outside
-the capture, then replays the graph on the session's stream, or on a stream that
-first waits for it and that it synchronizes before the next step, closing a view
-or a centre-of-mass write. It calls ``sim.forward()`` on that stream before the
-replay after a state write, and captures the graph again after closing a view or
-writing a centre of mass.
+To record session calls into its own CUDA graph, a caller:
+
+1. Runs each call once outside the capture.
+2. Replays the graph on the session's stream, or on another stream that first
+   waits for it; it then synchronizes that stream before the next step, closing a
+   view, or writing a centre of mass.
+3. Calls ``sim.forward()`` on that stream before the replay after a state write.
+4. Captures the graph again after closing a view or writing a centre of mass.
 
 Use ``try_binding_for`` when a tensor type might not apply to the selected
 prims. Reacquire raw bindings and convenience views after reset paths that
