@@ -8,19 +8,18 @@
 import math
 
 from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg
 from isaaclab_newton.assets import MPMObjectCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
 from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_newton.sim.spawners.mpm import MPMGridCfg, MPMParticleMaterialCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg, mdp
 from isaaclab.managers import EventTermCfg, ObservationGroupCfg, ObservationTermCfg, SceneEntityCfg
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg
 from isaaclab.terrains import TerrainImporterCfg
@@ -121,8 +120,7 @@ class DepthPolicyCfg:
 class TerrainPhysicsCfg(PresetCfg):
     """Rigid-body backends at a 2.5 ms solver cadence."""
 
-    isaacsim_physx = PhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx)
+    physx = PhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
     newton_mjwarp = NewtonCfg(
         num_substeps=2,
         solver_cfg=MJWarpSolverCfg(
@@ -193,11 +191,6 @@ class GranularSceneCfg(TerrainSceneCfg):
     )
     terrain = preset(
         default=terrain,
-        isaacsim_physx=replace(
-            terrain,
-            usd_path=f"{TERRAIN_ASSET_DIR}/granular_physx.usdc",
-            class_type=f"{__package__}.terrain_env:ParticleTerrainImporter",
-        ),
         physx=replace(
             terrain,
             usd_path=f"{TERRAIN_ASSET_DIR}/granular_physx.usdc",
@@ -221,7 +214,6 @@ class GranularSceneCfg(TerrainSceneCfg):
                 visual_color=(0.70, 0.55, 0.32),
             ),
         ),
-        isaacsim_physx=None,
         physx=None,
     )
     gravel = preset(
@@ -238,7 +230,6 @@ class GranularSceneCfg(TerrainSceneCfg):
                 visual_color=(0.38, 0.37, 0.34),
             ),
         ),
-        isaacsim_physx=None,
         physx=None,
     )
 
@@ -293,8 +284,8 @@ class G1PlatformsEnvCfg(ManagerBasedRLEnvCfg):
     camera_target: tuple[float, float, float] = (1.139, 3.321, 0.808)
     camera_vfov: float = 45.571
     sim = sim_utils.SimulationCfg(
-        dt=preset(default=0.005, isaacsim_physx=0.0025, physx=0.0025),
-        render_interval=preset(default=4, isaacsim_physx=8, physx=8),
+        dt=preset(default=0.005, physx=0.0025),
+        render_interval=preset(default=4, physx=8),
         physics=TerrainPhysicsCfg(),
         use_newton_actuators=False,
         physics_material=sim_utils.PhysxRigidBodyMaterialCfg(
@@ -308,7 +299,7 @@ class G1PlatformsEnvCfg(ManagerBasedRLEnvCfg):
     actions: ActionsCfg = ActionsCfg()
     observations: ObservationsCfg = ObservationsCfg()
     events: EventsCfg = EventsCfg()
-    decimation = preset(default=4, isaacsim_physx=8, physx=8)
+    decimation = preset(default=4, physx=8)
     seed = 43
     rewards = {}
     terminations = {}

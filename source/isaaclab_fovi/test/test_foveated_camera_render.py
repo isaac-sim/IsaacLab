@@ -21,7 +21,7 @@ import pytest  # noqa: E402
 from isaaclab_fovi.sensors import FoveatedNewtonCamera  # noqa: E402
 from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg  # noqa: E402
 
-pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.isaacsim_ci, pytest.mark.kitless]
+pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.isaacsim_ci]
 
 # Each backend pairs a physics engine with the renderer under test and the implementation it selects.
 BACKENDS = {

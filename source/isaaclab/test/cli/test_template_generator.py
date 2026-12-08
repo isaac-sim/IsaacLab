@@ -255,7 +255,6 @@ def test_generated_project_matches_canonical_uv_layout(tmp_path):
         "unit: test exercises isolated logic and does not launch the simulator",
         "integration: test drives the simulator/scene/environment end-to-end",
         "smoke: tests for core installation, task, and RL functionality",
-        "kitless: test must pass inside the Kit-less container, which has no Isaac Sim runtime",
     ]
 
     module_dir = project_dir / "src" / "test_project"

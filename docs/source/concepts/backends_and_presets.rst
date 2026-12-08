@@ -128,13 +128,8 @@ conventions:
 
    * - Name
      - Meaning
-   * - ``isaacsim_physx``
-     - Isaac Sim PhysX. Some tasks use this as their default. Deprecated in 3.1 and removed in 3.2 together with the
-       Kit path; selecting it emits a ``FutureWarning``. Use ``ovphysx`` or ``newton_mjwarp``.
    * - ``physx``
-     - Automatic PhysX-family selection. Isaac Sim PhysX is used when the
-       runtime needs Kit; a configured OvPhysX alternative can be used for
-       fully kit-less runs.
+     - PhysX physics. Selects OvPhysX, which cannot run with Kit.
    * - ``newton_mjwarp``
      - Newton physics with the MuJoCo-Warp solver.
    * - ``newton_kamino``
@@ -165,15 +160,13 @@ conventions:
    The ``isaaclab_physx`` package was renamed to ``isaaclab_isaacsim``, because it holds the Isaac Sim integration
    (PhysX physics, RTX settings and app launch). Replace ``isaaclab_physx`` with ``isaaclab_isaacsim`` in
    imports, for example ``from isaaclab_isaacsim.physics import PhysxCfg``. The old name
-   still imports and emits a ``DeprecationWarning``; it is removed in 3.2. The ``isaacsim_physx`` selector keeps its
-   name.
+   still imports and emits a ``DeprecationWarning``; it is removed in 3.2.
 
    ``isaaclab_isaacsim`` is the Kit path, so the package itself is deprecated in 3.1 and removed in 3.2 together
-   with the Kit visualizer and that selector. Launching Kit emits a ``FutureWarning`` that lists why it is needed
+   with the Kit visualizer. Launching Kit emits a ``FutureWarning`` that lists why it is needed
    (livestreaming and XR, which have no replacement yet, do not warn). Use ``isaaclab_newton`` or ``isaaclab_ov`` for
    Kit-free runs.
 
-Automatic selectors such as ``physics=physx`` are opt-in.
 Defaults are concrete so that running a task without selectors is predictable.
 A solver is not a separate backend: ``newton_mjwarp`` and ``newton_kamino``
 both use Newton but configure different solvers.
@@ -221,7 +214,6 @@ For a multi-backend task, the preset wrapper belongs in
 
 .. code-block:: python
 
-   from isaaclab.physics import PhysxAutoCfg
    from isaaclab.sim import SimulationCfg
    from isaaclab.utils import configclass
    from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
@@ -232,13 +224,9 @@ For a multi-backend task, the preset wrapper belongs in
 
    @configclass
    class PhysicsCfg(PresetCfg):
-       isaacsim_physx = PhysxCfg()
        ovphysx = OvPhysxCfg()
-       physx = PhysxAutoCfg(
-           isaacsim_physx=isaacsim_physx,
-           ovphysx=ovphysx,
-       )
-       default = isaacsim_physx
+       physx = ovphysx
+       default = PhysxCfg()
        newton_mjwarp = NewtonCfg(solver_cfg=MJWarpSolverCfg())
 
 
