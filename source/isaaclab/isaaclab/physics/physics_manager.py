@@ -560,7 +560,7 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
 
     @abstractmethod
     def step(self) -> int:
-        """Step physics (no rendering) and return the physics steps integrated, which :meth:`after_replay` counts too."""
+        """Step physics (no rendering) and return the physics steps integrated."""
         pass
 
     def pre_render(self) -> None:
