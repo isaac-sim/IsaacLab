@@ -127,6 +127,7 @@ if TYPE_CHECKING:
     from isaaclab.renderers.base_renderer import VisualMaterialBatch
 
     from isaaclab_ov.renderers.ovrtx_lidar_cfg import OVRTXLidarCfg
+    from isaaclab_ov.renderers.ovrtx_lidar_sensor import OVRTXLidarPose
     from isaaclab_ov.stage import OvstageBackend
 
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
@@ -331,7 +332,6 @@ class OVRTXBackend:
         self.attached = False
         self.render_products: set[str] = set()
         # Physics step reached by accepted steps. The engine has one clock, so every renderer on it shares this step.
-        # The replicate context starts it at the current physics step while the engine has no sensors.
         self.rendered_step = 0
         # Lidars of every renderer on this engine, and their renderers. Every timed step scans all of them.
         self.lidars: dict[OVRTXLidarRenderData, OVRTXRenderer] = {}
@@ -376,6 +376,11 @@ class OVRTXBackend:
         redirect_shader_cache(native_cfg)
         self.renderer = Renderer(native_cfg)
         _started_native_cfg = native_cfg
+
+    def sync_idle_step(self, step: int) -> None:
+        """Anchor an empty engine to the current step so its first sensor only spends time since registration."""
+        if not self.render_products and not self.lidars:
+            self.rendered_step = step
 
     def steps_since(self, step: int) -> int:
         """Return the physics steps from the last accepted step to ``step``, or zero if the engine is there or ahead."""
@@ -588,6 +593,7 @@ class OVRTXLidarRenderData:
     """Native resources and newest scan of one tiled lidar."""
 
     def __init__(self, scope: str, lidar_paths: list[str], scan: LidarData):
+        self.pose: OVRTXLidarPose | None = None
         self.lidar_paths = lidar_paths
         self.render_product_path = f"/{scope}/RenderProduct"
         self.point_cloud_path = f"/{scope}/Vars/PointCloud"
@@ -604,6 +610,7 @@ class OVRTXLidarRenderData:
         with self.resources:
             self.pose_writes.close()
         self.xform_binding = None
+        self.pose = None
 
 
 class OVRTXRenderer(BaseRenderer):
@@ -706,9 +713,7 @@ class OVRTXRenderer(BaseRenderer):
                 )
             )
         self.backend = self._sim.get_or_create_backend(backend_cfg)
-        if not self.backend.render_products and not self.backend.lidars:
-            # An engine without sensors has nothing to step, so its clock starts at the current physics step.
-            self.backend.rendered_step = self._sim.get_physics_step_count()
+        self.backend.sync_idle_step(self._sim.get_physics_step_count())
         self.scene = scene if use_ovstage else self.backend
         if self.cfg.async_rendering and use_ovstage:
             logger.warning("Asynchronous OVRTX rendering is unsupported with ovstage; rendering synchronously.")
@@ -1032,6 +1037,7 @@ class OVRTXRenderer(BaseRenderer):
 
         self.scene.next_camera_id += 1
         self._lidars.append(render_data)
+        self.backend.sync_idle_step(self._sim.get_physics_step_count())
         self.backend.lidars[render_data] = self
         render_data.resources.callback(self.backend.lidars.pop, render_data, None)
         return render_data
@@ -1251,6 +1257,7 @@ class OVRTXRenderer(BaseRenderer):
             spec, f"RenderCamera_{self.scene.next_camera_id}", camera_paths, self._max_envs_per_render_product
         )
         try:
+            self.backend.sync_idle_step(self._sim.get_physics_step_count())
             self._add_render_products(render_data, spec)
             if self.backend.cfg.use_ovstage:
                 render_data.camera_xform_binding = render_data.resources.enter_context(self.scene.query(camera_paths))
@@ -2199,8 +2206,8 @@ class OVRTXRenderer(BaseRenderer):
         The engine has one clock, so it steps by the simulated time since its last accepted step, whichever renderer
         took that step. A later step at the same simulated time steps by zero and still renders the cameras. A timed
         step scans every lidar on the engine and keeps each scan in its render data. Every lidar product is submitted on
-        every step, because a product left out of a timed step loses that time. Each lidar writes its pose when the
-        scene advances it, before any sensor renders.
+        every step, because a product left out of a timed step loses that time. The timed step samples each lidar's
+        current parent pose immediately before submission.
         """
         products = self.backend.render_products.copy()
         products.update(data.render_product_path for data in self.backend.lidars)
@@ -2217,6 +2224,9 @@ class OVRTXRenderer(BaseRenderer):
                 # camera poses, without advancing the sensor simulation clock.
                 self.backend.renderer.step(render_products=products, delta_time=0.0)
                 self._needs_transform_initialization = False
+            for data, renderer in lidars:
+                if data.pose is not None:
+                    renderer.update_lidar(data, *data.pose.world_poses())
             if self.backend.cfg.use_ovstage:
                 ordinal = self.scene.commit()
             elif self.cfg.async_rendering:

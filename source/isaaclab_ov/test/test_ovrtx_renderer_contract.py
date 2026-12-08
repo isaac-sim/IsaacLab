@@ -612,6 +612,91 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     assert lidars[0] not in renderer.backend.lidars
 
 
+def test_async_camera_keeps_current_lidar_scan_and_publishes_previous_frame(monkeypatch):
+    from isaaclab_ov.renderers import OVRTXLidarCfg
+
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
+    renderer.cfg.async_rendering = True
+    renderer._needs_transform_initialization = False
+    camera_cfg = _make_camera_cfg(["rgb"])
+    path = "/Render/Camera"
+    renderer.create_render_data(CameraRenderSpec(camera_cfg, "cpu", 1, (camera_cfg.prim_path,), 1), data_path=path)
+    camera = renderer._camera_render_data[path]
+    cfg = OVRTXLidarCfg(prim_path="/Lidar", azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0])
+    lidar = renderer.create_lidar_render_data(cfg, [cfg.prim_path], 1)
+    output = CameraData.allocate(
+        ["rgb"], 1, camera_cfg.height, camera_cfg.width, "cpu", renderer.supported_output_types()
+    )
+    renderer.set_outputs(path, output.output)
+
+    def read_pixels(camera, frame, buffers):
+        buffers["rgba"].fill_(frame.end_time)
+
+    def read_points(point_cloud, scan, device, *, env_mask):
+        scan.intensity.torch.fill_(point_cloud)
+
+    monkeypatch.setattr(renderer, "_process_render_frame", read_pixels)
+    monkeypatch.setattr(renderer, "_copy_mapped_lidar_point_cloud", read_points)
+    sim = SimulationContext.instance()
+    for step, published in ((1, 1), (2, 1), (3, 2)):
+        sim.physics_step_count = step
+        frame = types.SimpleNamespace(end_time=step, render_vars={lidar.point_cloud_path: step})
+        products = {
+            product: types.SimpleNamespace(frames=[frame])
+            for product in (*camera.render_product_paths, lidar.render_product_path)
+        }
+        operation = _finished(products)
+        renderer.backend.renderer.step_async.return_value = operation
+        renderer.render(path)
+        operation.wait.assert_called_once_with()
+        assert (lidar.scan.intensity.torch == step).all()
+        renderer.read_output(path, output)
+        assert (output.output["rgb"].torch == published).all()
+
+
+@pytest.mark.parametrize("first_sensor", ["camera", "lidar"])
+def test_first_sensor_after_idle_starts_at_registration_step(monkeypatch, first_sensor):
+    from isaaclab_ov.renderers import OVRTXLidarCfg
+
+    from isaaclab.sensors import LidarData
+
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
+    renderer._needs_transform_initialization = False
+    camera_cfg = _make_camera_cfg(["rgb"])
+    spec = CameraRenderSpec(camera_cfg, "cpu", 1, (camera_cfg.prim_path,), 1)
+    renderer.create_render_data(spec, data_path="/Render/OldCamera")
+    renderer.cleanup("/Render/OldCamera")
+    sim = SimulationContext.instance()
+    sim.physics_step_count = 5
+    native = renderer.backend.renderer
+    if first_sensor == "camera":
+        path = "/Render/NewCamera"
+        renderer.create_render_data(spec, data_path=path)
+        product = _single_render_product(renderer._camera_render_data[path]).path
+        native.step_async.return_value = _finished({product: types.SimpleNamespace(frames=[object()])})
+        monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
+        renderer.render(path)
+        _assert_stepped(native, {product}, 0.0)
+    else:
+        cfg = OVRTXLidarCfg(
+            prim_path="/Lidar", azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
+        )
+        lidar = renderer.create_lidar_render_data(cfg, [cfg.prim_path], 1)
+        product = lidar.render_product_path
+        native.step_async.return_value = _finished({product: types.SimpleNamespace(frames=[])})
+        output = LidarData(1, cfg.num_rays(), "cpu")
+        renderer.render_lidar(lidar, output, env_mask=lidar.all_envs)
+        native.step_async.assert_not_called()
+
+    assert renderer.backend.rendered_step == 5
+    sim.physics_step_count += 1
+    if first_sensor == "camera":
+        renderer.render(path)
+    else:
+        renderer.render_lidar(lidar, output, env_mask=lidar.all_envs)
+    _assert_stepped(native, {product}, _PHYSICS_DT)
+
+
 def test_step_claims_elapsed_time_once_submitted(monkeypatch):
     """A rejected submission leaves the elapsed time for the retry; a step that fails after submission spends it."""
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
