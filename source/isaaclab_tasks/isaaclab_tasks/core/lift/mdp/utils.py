@@ -59,6 +59,8 @@ def sample_object_point_cloud(num_envs: int, num_points: int, prim_path: str, de
 
     from pxr import UsdGeom
 
+    from isaaclab.utils.mesh import create_trimesh_from_geom_shape
+
     points = torch.zeros((num_envs, num_points, 3), dtype=torch.float32, device=device)
     xform_cache = UsdGeom.XformCache()
     # Obtain stage handle
@@ -102,18 +104,10 @@ def sample_object_point_cloud(num_envs: int, num_points: int, prim_path: str, de
                 elif prim_type == "Sphere":
                     r = UsdGeom.Sphere(prim).GetRadiusAttr().Get()
                     hasher.update(np.float32(r).tobytes())
-                elif prim_type == "Cylinder":
-                    c = UsdGeom.Cylinder(prim)
-                    hasher.update(np.float32(c.GetRadiusAttr().Get()).tobytes())
-                    hasher.update(np.float32(c.GetHeightAttr().Get()).tobytes())
-                elif prim_type == "Capsule":
-                    c = UsdGeom.Capsule(prim)
-                    hasher.update(np.float32(c.GetRadiusAttr().Get()).tobytes())
-                    hasher.update(np.float32(c.GetHeightAttr().Get()).tobytes())
-                elif prim_type == "Cone":
-                    c = UsdGeom.Cone(prim)
-                    hasher.update(np.float32(c.GetRadiusAttr().Get()).tobytes())
-                    hasher.update(np.float32(c.GetHeightAttr().Get()).tobytes())
+                elif prim_type in ("Cylinder", "Capsule", "Cone"):
+                    hasher.update(np.float32(prim.GetAttribute("radius").Get()).tobytes())
+                    hasher.update(np.float32(prim.GetAttribute("height").Get()).tobytes())
+                    hasher.update(str(prim.GetAttribute("axis").Get()).encode())
 
             prim_hashes.append(hasher.hexdigest())
 
@@ -151,7 +145,7 @@ def sample_object_point_cloud(num_envs: int, num_points: int, prim_path: str, de
                     faces = _triangulate_faces(prim)
                     mesh_tm = trimesh.Trimesh(vertices=verts, faces=faces, process=False)
                 else:
-                    mesh_tm = create_primitive_mesh(prim)
+                    mesh_tm = create_trimesh_from_geom_shape(prim)
 
                 face_weights = mesh_tm.area_faces
                 samples_np, _ = sample_surface(mesh_tm, num_points * 2, face_weight=face_weights)
@@ -170,9 +164,6 @@ def sample_object_point_cloud(num_envs: int, num_points: int, prim_path: str, de
                 pts_h = torch.cat([local_pts, ones], dim=1)
                 root_h = pts_h @ mat_t
                 samples = root_h[:, :3].detach().cpu().numpy()
-
-                if prim_type == "Cone":
-                    samples[:, 2] -= UsdGeom.Cone(prim).GetHeightAttr().Get() / 2
 
                 _PRIM_SAMPLE_CACHE[key] = samples  # cache in root frame @ num_points
 
@@ -211,32 +202,6 @@ def _triangulate_faces(prim) -> np.ndarray:
         for k in range(1, cnt - 1):
             faces.append([poly[0], poly[k], poly[k + 1]])
     return np.asarray(faces, dtype=np.int64)
-
-
-def create_primitive_mesh(prim) -> trimesh.Trimesh:
-    """Create a trimesh mesh from a USD primitive (Cube, Sphere, Cylinder, etc.)."""
-    import trimesh
-
-    from pxr import UsdGeom
-
-    prim_type = prim.GetTypeName()
-    if prim_type == "Cube":
-        size = UsdGeom.Cube(prim).GetSizeAttr().Get()
-        return trimesh.creation.box(extents=(size, size, size))
-    elif prim_type == "Sphere":
-        r = UsdGeom.Sphere(prim).GetRadiusAttr().Get()
-        return trimesh.creation.icosphere(subdivisions=3, radius=r)
-    elif prim_type == "Cylinder":
-        c = UsdGeom.Cylinder(prim)
-        return trimesh.creation.cylinder(radius=c.GetRadiusAttr().Get(), height=c.GetHeightAttr().Get())
-    elif prim_type == "Capsule":
-        c = UsdGeom.Capsule(prim)
-        return trimesh.creation.capsule(radius=c.GetRadiusAttr().Get(), height=c.GetHeightAttr().Get())
-    elif prim_type == "Cone":
-        c = UsdGeom.Cone(prim)
-        return trimesh.creation.cone(radius=c.GetRadiusAttr().Get(), height=c.GetHeightAttr().Get())
-    else:
-        raise KeyError(f"{prim_type} is not a valid primitive mesh type")
 
 
 def farthest_point_sampling(
