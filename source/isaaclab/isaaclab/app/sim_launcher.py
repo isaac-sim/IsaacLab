@@ -31,8 +31,10 @@ from isaaclab_visualizers.viser import ViserBackendCfg
 from ..envs.utils.video_recorder_cfg import CAPTURE_VISUALIZER_TYPES, VideoRecorderCfg, parse_video_source
 from ..physics.physics_manager_cfg import PhysicsCfg
 from ..renderers.renderer_cfg import RendererCfg
+from ..renderers.rtx_renderer_cfg import RtxRenderMode, resolve_rtx_render_mode
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
-from ..sensors.camera.camera_cfg import CameraCfg
+from ..sensors.camera.camera_cfg import CameraCfg, render_data_types
+from ..sensors.sensor_base_cfg import SensorBaseCfg
 from ..sim.simulation_cfg import SimulationCfg
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
 from ..utils.device import set_cuda_device
@@ -133,7 +135,7 @@ def _walk_runtime_configs(cfg: Any, replacements: dict[int, Any] | None = None) 
         if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)):
             configs.append(node)
             return node
-        if isinstance(node, (SimulationCfg, InteractiveSceneCfg, VisualizerCfg, CameraCfg, VideoRecorderCfg)):
+        if isinstance(node, (SimulationCfg, InteractiveSceneCfg, VisualizerCfg, SensorBaseCfg, VideoRecorderCfg)):
             configs.append(node)
         if isinstance(node, tuple):
             children = tuple(visit(child) for child in node)
@@ -417,6 +419,28 @@ def validate_launch(  # noqa: C901
                 f"Invalid backend combination: {conflict} cannot be used together with Isaac Sim / Kit "
                 f"({', '.join(kit_sources)}). Remove the Kit requirements and use a kitless renderer/visualizer."
             )
+    # Resolve process-wide render modes from all declarations, including nested and viewer cameras.
+    ovrtx_sensors = [
+        node
+        for node in configs
+        if isinstance(node, SensorBaseCfg) and isinstance(getattr(node, "renderer_cfg", None), OVRTXRendererCfg)
+    ]
+    ovrtx_renderers = [
+        cfg for cfg in configs if isinstance(cfg, RendererCfg) and cfg.launcher_type == OVRTXRendererCfg.launcher_type
+    ]
+    camera_modes = {
+        resolve_rtx_render_mode(sensor.render_settings, render_data_types(sensor))[0]
+        for sensor in ovrtx_sensors
+        if isinstance(sensor, CameraCfg)
+    }
+    minimal_only = (
+        camera_modes == {RtxRenderMode.MINIMAL}
+        and all(isinstance(sensor, CameraCfg) for sensor in ovrtx_sensors)
+        and all(any(sensor.renderer_cfg == renderer for sensor in ovrtx_sensors) for renderer in ovrtx_renderers)
+    )
+    for renderer in ovrtx_renderers:
+        if isinstance(renderer, OVRTXRendererCfg):
+            renderer._minimal_only = minimal_only
     launcher_args["livestream"] = livestream
 
     return configs, kit_sources
