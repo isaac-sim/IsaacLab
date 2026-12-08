@@ -66,8 +66,5 @@ and extract it. Start ``OvdNext.cmd`` on Windows or ``./OvdNext.sh`` on Linux.
 2. Select **Post-sim** and press **Play** to watch the cube fall. Press the same button again to pause.
 3. While paused, drag the timeline marker forward or backward to inspect the cube at a different step.
 
-`Watch a Franka Panda reach in OVD Viewer (13-second video) <https://github.com/user-attachments/assets/c14f8ca7-3d9f-4ba1-b42a-a0059a0582df>`_.
-The same playback controls let you pause the arm mid-reach and scrub backward to inspect the gripper's pose.
-
 For visual playback in a compatible Kit application,
 enable the OmniPVD extension and follow its `OVD import instructions <https://docs.omniverse.nvidia.com/kit/docs/omni_physics/latest/extensions/ux/source/omni.physx.pvd/docs/dev_guide/physx_visual_debugger.html#loading-an-ovd-file-from-the-file-import-menu>`_.
