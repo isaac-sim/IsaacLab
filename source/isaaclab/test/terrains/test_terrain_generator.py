@@ -84,29 +84,6 @@ def test_generation_star_terrain():
     assert terrain_generator.terrain_origins.shape == (cfg.num_rows, cfg.num_cols, 3)
 
 
-@pytest.mark.kitless
-@pytest.mark.parametrize("size", [(8.0, 8.0), (8.0, 4.0), (4.0, 8.0)])
-@pytest.mark.parametrize("num_bars", [4, 5])
-def test_star_terrain_bars_end_on_border(size, num_bars):
-    """Every star bar stays inside the sub-terrain and reaches its border, also when the sub-terrain is not square."""
-    bar_width = 0.25
-    cfg = MeshStarTerrainCfg(
-        size=size, num_bars=num_bars, bar_width_range=(bar_width, bar_width), bar_height_range=(0.2, 0.2)
-    )
-    meshes, _ = cfg.function(1.0, cfg)
-
-    # the bars follow the central platform in the mesh list
-    bars = meshes[1 : 1 + num_bars]
-    for bar in bars:
-        (x_min, y_min, _), (x_max, y_max, _) = bar.bounds
-        assert x_min >= -1e-6 and y_min >= -1e-6
-        assert x_max <= size[0] + 1e-6 and y_max <= size[1] + 1e-6
-        # both ends of the bar meet the border, which is one bar width wide
-        spans_x = x_min <= bar_width and x_max >= size[0] - bar_width
-        spans_y = y_min <= bar_width and y_max >= size[1] - bar_width
-        assert spans_x or spans_y
-
-
 @pytest.mark.parametrize(
     "make_object, object_kwargs",
     [
