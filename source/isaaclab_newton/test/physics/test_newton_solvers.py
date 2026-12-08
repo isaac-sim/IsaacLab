@@ -511,7 +511,7 @@ def test_mpm_capture_supports_only_static_topology(overrides, expected):
     assert mpm_supports_graph_capture(SimpleNamespace(**(values | overrides))) is expected
 
 
-def test_mpm_checks_sparse_grid_status_only_after_a_graph_replay():
+def test_mpm_checks_sparse_grid_status_after_eager_and_replayed_steps():
     calls = []
     solver = object.__new__(SolverImplicitMPM)
     solver.check_sparse_grid_rebuild_status = lambda: calls.append("check")
@@ -520,7 +520,7 @@ def test_mpm_checks_sparse_grid_status_only_after_a_graph_replay():
     driver.check_step(False, False)
     driver.check_step(True, False)
 
-    assert calls == ["check"]
+    assert calls == ["check", "check"]
 
 
 def test_implicit_mpm_solvers_finds_mpm_entries_of_a_coupled_solver():
