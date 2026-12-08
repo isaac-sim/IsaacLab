@@ -9,13 +9,13 @@ from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
 import numpy as np
-from isaaclab_ov.physics.collision_filter import GENERATED_COLLISION_ROOT
 
 from omni.physx import get_physx_replicator_interface
 from pxr import Sdf, Usd, UsdUtils
 
 from isaaclab import cloner
 from isaaclab.assets import DeformableObjectCfg
+from isaaclab.physics.physx_collision_filter import GENERATED_COLLISION_ROOT
 
 if TYPE_CHECKING:
     from isaaclab.cloner import ClonePlan

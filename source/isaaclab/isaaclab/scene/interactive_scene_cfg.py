@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import re
 import warnings
 from collections.abc import Callable
 from dataclasses import MISSING
@@ -40,20 +39,10 @@ class CollisionGroupCfg:
     """Whether :attr:`filtered_groups` is the allow-list rather than the deny-list."""
 
     def validate_config(self) -> None:
-        """Validate the selector regular expressions."""
+        """Reject a bare string, which would otherwise be read as a sequence of one-character names."""
         for field_name in ("prim_path_exprs", "filtered_groups"):
-            values = getattr(self, field_name)
-            if not isinstance(values, (list, tuple)):
+            if isinstance(getattr(self, field_name), str):
                 raise TypeError(f"CollisionGroupCfg.{field_name} must be a list or tuple of strings.")
-            if not all(isinstance(value, str) for value in values):
-                raise TypeError(f"CollisionGroupCfg.{field_name} must contain only strings.")
-        if not isinstance(self.invert_filtered_groups, bool):
-            raise TypeError("CollisionGroupCfg.invert_filtered_groups must be a bool.")
-        for selector in self.prim_path_exprs:
-            try:
-                re.compile(selector)
-            except re.error as exc:
-                raise ValueError(f"Invalid collision-group prim-path regex {selector!r}: {exc}.") from exc
 
 
 @configclass
@@ -168,19 +157,21 @@ class InteractiveSceneCfg:
     """
 
     def validate_config(self) -> None:
-        """Validate scene collision relationships."""
+        """Warn about ignored per-asset collision groups and validate scene collision relationships."""
+        for name, asset_cfg in vars(self).items():
+            if name in InteractiveSceneCfg.__dataclass_fields__ or asset_cfg is None:
+                continue
+            for cfg in (asset_cfg, *getattr(asset_cfg, "rigid_objects", {}).values()):
+                field = getattr(cfg, "__dataclass_fields__", {}).get("collision_group")
+                if field is not None and cfg.collision_group != field.default:
+                    warnings.warn(
+                        f"Scene entity {name!r} sets the deprecated collision_group, which is ignored."
+                        " Configure InteractiveSceneCfg.collision_filter instead.",
+                        DeprecationWarning,
+                        stacklevel=2,
+                    )
         if self.collision_filter is None:
             return
-        if not isinstance(self.collision_filter, dict):
-            raise TypeError("InteractiveSceneCfg.collision_filter must be a dictionary or None.")
-        for group_name, group_cfg in self.collision_filter.items():
-            if not isinstance(group_name, str):
-                raise TypeError("InteractiveSceneCfg.collision_filter keys must be strings.")
-            if not isinstance(group_cfg, CollisionGroupCfg):
-                raise TypeError(
-                    f"Collision group {group_name!r} must be a CollisionGroupCfg, got {type(group_cfg).__name__}."
-                )
-
         known_groups = set(self.collision_filter)
         unknown_groups = sorted(
             {name for group in self.collision_filter.values() for name in group.filtered_groups} - known_groups

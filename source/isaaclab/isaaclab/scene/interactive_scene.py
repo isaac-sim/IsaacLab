@@ -140,13 +140,8 @@ class InteractiveScene:
         cfg_fields = InteractiveSceneCfg.__dataclass_fields__
         scene_from_cfg = any(name not in cfg_fields and cfg is not None for name, cfg in vars(self.cfg).items())
         if scene_from_cfg:
-            options = dict(
-                env_template=self._env_fmt,
-                world_prototypes=world_prototypes,
-                weights=weights,
-                clone_strategy=clone_cfg.clone_strategy,
-                collision_filter=self.cfg.collision_filter,
-            )
+            options = dict(env_template=self._env_fmt, world_prototypes=world_prototypes, weights=weights)
+            options.update(clone_strategy=clone_cfg.clone_strategy, collision_filter=self.cfg.collision_filter)
             with cloner.ReplicateSession(asset_cfgs, self.num_envs, self.cfg.env_spacing, **options) as session:
                 positions = session.plan.positions
                 self._add_entities_from_cfg()

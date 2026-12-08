@@ -9,13 +9,12 @@ from types import SimpleNamespace
 from unittest import mock
 from unittest.mock import patch
 
-import isaaclab_ov.physics.collision_filter as physx_collision_filter
 import numpy as np
 import pytest
-from isaaclab_ov.physics.collision_filter import GENERATED_COLLISION_ROOT, apply_collision_filter
 
 from pxr import Sdf, Usd, UsdGeom, UsdPhysics
 
+import isaaclab.physics.physx_collision_filter as physx_collision_filter
 import isaaclab.sim as sim_utils
 from isaaclab import cloner
 from isaaclab.assets import AssetBaseCfg
@@ -30,8 +29,9 @@ from isaaclab.cloner import (
 )
 from isaaclab.physics import PhysicsCfg, collision_filter
 from isaaclab.physics.collision_filter import collision_memberships, compile_collision_filter, filters_collision
+from isaaclab.physics.physx_collision_filter import GENERATED_COLLISION_ROOT, apply_collision_filter
 from isaaclab.scene import CollisionGroupCfg, InteractiveSceneCfg
-from isaaclab.sim import SimulationCfg, SimulationContext, SpawnerCfg, build_simulation_context
+from isaaclab.sim import SimulationCfg, SpawnerCfg, build_simulation_context
 from isaaclab.sim.utils import queries
 from isaaclab.test.utils import resolve_test_sim_device
 from isaaclab.utils import validate
@@ -314,7 +314,7 @@ def test_collision_policy_has_one_configuration_owner():
     assert not hasattr(collision_filter, "CompiledCollisionFilter")
     assert not hasattr(collision_filter, "_CompiledGroup")
     assert compile_collision_filter.__module__ == "isaaclab.physics.collision_filter"
-    assert apply_collision_filter.__module__ == "isaaclab_ov.physics.collision_filter"
+    assert apply_collision_filter.__module__ == "isaaclab.physics.physx_collision_filter"
     assert "collision_filter" in InteractiveSceneCfg.__dataclass_fields__
     assert "collision_filter" not in PhysicsCfg.__dataclass_fields__
     assert "collision_filter" not in ClonePlan.__dataclass_fields__
@@ -366,22 +366,13 @@ def test_compiled_group_filter_uses_full_paths_and_symmetric_deny_wins():
     ("kwargs", "message"),
     [
         ({"prim_path_exprs": r"/World/Robot/.*"}, "prim_path_exprs must be a list or tuple"),
-        ({"prim_path_exprs": (1,)}, "prim_path_exprs must contain only strings"),
         (
             {"prim_path_exprs": (r"/World/Robot/.*",), "filtered_groups": "objects"},
             "filtered_groups must be a list or tuple",
         ),
-        (
-            {"prim_path_exprs": (r"/World/Robot/.*",), "filtered_groups": (1,)},
-            "filtered_groups must contain only strings",
-        ),
-        (
-            {"prim_path_exprs": (r"/World/Robot/.*",), "invert_filtered_groups": 1},
-            "invert_filtered_groups must be a bool",
-        ),
     ],
 )
-def test_collision_group_rejects_ambiguous_container_and_member_types(kwargs, message):
+def test_collision_group_rejects_a_bare_string(kwargs, message):
     with pytest.raises(TypeError, match=message):
         validate(CollisionGroupCfg(**kwargs))
 
@@ -390,18 +381,16 @@ def test_collision_group_accepts_hydra_list_containers():
     validate(CollisionGroupCfg(prim_path_exprs=[r"/World/Robot/.*"], filtered_groups=[]))
 
 
-@pytest.mark.parametrize(
-    ("groups", "message"),
-    [
-        ({"robot": CollisionGroupCfg(prim_path_exprs=("(",))}, "Invalid collision-group prim-path regex"),
-        (
-            {"robot": CollisionGroupCfg(prim_path_exprs=(r"/World/Robot/.*",), filtered_groups=("missing_support",))},
-            "unknown groups: missing_support",
-        ),
-    ],
-)
-def test_scene_cfg_rejects_invalid_group_policy(groups, message):
-    with pytest.raises(ValueError, match=message):
+def test_scene_cfg_warns_about_an_ignored_collision_group():
+    cfg = InteractiveSceneCfg(num_envs=1, env_spacing=1.0)
+    cfg.ground = AssetBaseCfg(prim_path="/World/Ground", collision_group=-1)
+    with pytest.warns(DeprecationWarning, match="'ground' sets the deprecated collision_group"):
+        validate(cfg)
+
+
+def test_scene_cfg_rejects_unknown_filtered_groups():
+    groups = {"robot": CollisionGroupCfg(prim_path_exprs=(r"/World/Robot/.*",), filtered_groups=("missing_support",))}
+    with pytest.raises(ValueError, match="unknown groups: missing_support"):
         validate(InteractiveSceneCfg(num_envs=1, env_spacing=1.0, collision_filter=groups))
 
 
@@ -586,20 +575,12 @@ def test_deinstances_only_relevant_group_roots_in_the_stage_root_layer() -> None
     assert not membership.IsPathIncluded("/World/Relevant/shape")
 
 
-def test_filter_collisions_compatibility_facade(monkeypatch) -> None:
+def test_filter_collisions_compatibility_facade() -> None:
     stage = object()
-    manager = SimpleNamespace(collision_filter_applied=False)
-    monkeypatch.setattr(SimulationContext, "instance", lambda: SimpleNamespace(backend_manager=manager))
     with mock.patch.object(physx_collision_filter, "author_environment_isolation") as author:
         with pytest.warns(DeprecationWarning, match=r"cloner\.filter_collisions\(\) is deprecated"):
             filter_collisions(stage, "/physicsScene", "/Filters", ("/env_0", "/env_1"), ("/Ground",))
         author.assert_called_once_with(stage, "/physicsScene", "/Filters", ["/env_0", "/env_1"], ["/Ground"])
-
-        author.reset_mock()
-        manager.collision_filter_applied = True
-        with pytest.raises(RuntimeError, match=r"cannot run after PhysicsManager\.apply_collision_filter"):
-            filter_collisions(object(), "/physicsScene", "/Filters", ("/env_0",))
-        author.assert_not_called()
 
 
 @pytest.mark.parametrize(

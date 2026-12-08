@@ -105,13 +105,12 @@ def replicate(
         if context not in sim.clone_contexts:
             sim.clone_contexts[context] = context(sim)
     contexts = sorted(routing, key=lambda context: context.replicate_priority)
-    for context in contexts:
-        if context.replicate_priority < 0:
-            sim.clone_contexts[context].replicate(plan, tuple(sorted(routing[context])))
+    # collision filtering reads the stage that USD contexts assembled, before native contexts build from it
+    for context in (context for context in contexts if context.authors_stage):
+        sim.clone_contexts[context].replicate(plan, tuple(sorted(routing[context])))
     sim.backend_manager.apply_collision_filter(plan, collision_filter)
-    for context in contexts:
-        if context.replicate_priority >= 0:
-            sim.clone_contexts[context].replicate(plan, tuple(sorted(routing[context])))
+    for context in (context for context in contexts if not context.authors_stage):
+        sim.clone_contexts[context].replicate(plan, tuple(sorted(routing[context])))
     root = sim.cfg.physics.mesh_variant_source_root
     if root and sim.stage.GetPrimAtPath(root):
         from pxr import UsdGeom  # noqa: PLC0415
@@ -171,9 +170,8 @@ class ReplicateSession:
             warnings.warn("replicate_physics is deprecated and ignored.", DeprecationWarning, stacklevel=2)
         self._collision_filter = collision_filter
         self._args = cfgs, num_clones, env_spacing
-        self._kwargs = dict(
-            env_template=env_template, clone_strategy=clone_strategy, world_prototypes=world_prototypes, weights=weights
-        )
+        self._kwargs = dict(env_template=env_template, clone_strategy=clone_strategy)
+        self._kwargs.update(world_prototypes=world_prototypes, weights=weights)
         self.plan: ClonePlan | None = None
 
     def __enter__(self) -> ReplicateSession:

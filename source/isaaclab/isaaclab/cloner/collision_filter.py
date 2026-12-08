@@ -32,19 +32,9 @@ def filter_collisions(
         collision_root_path: Root scope for the generated groups.
         prim_paths: Per-environment prim paths.
         global_paths: Global collider paths that should collide with every environment.
-
-    Raises:
-        RuntimeError: If manager-owned collision filtering has already run.
     """
-    from isaaclab_ov.physics.collision_filter import author_environment_isolation  # noqa: PLC0415
+    from ..physics.physx_collision_filter import author_environment_isolation  # noqa: PLC0415
 
-    from isaaclab.sim import SimulationContext  # noqa: PLC0415
-
-    sim = SimulationContext.instance()
-    if sim is not None and sim.backend_manager.collision_filter_applied:
-        raise RuntimeError(
-            "cloner.filter_collisions() cannot run after PhysicsManager.apply_collision_filter() for this simulation."
-        )
     warnings.warn(
         "isaaclab.cloner.filter_collisions() is deprecated; cloner.replicate() isolates worlds automatically.",
         DeprecationWarning,

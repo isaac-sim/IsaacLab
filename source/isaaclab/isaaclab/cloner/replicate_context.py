@@ -24,6 +24,10 @@ class ReplicateContext(ABC):
     replicate_priority: ClassVar[int] = 0
     """Dispatch order; lower values run first."""
 
+    authors_stage: ClassVar[bool] = False
+    """Whether this context writes the USD stage. Such contexts run before the physics manager applies collision
+    filtering, which reads the assembled stage; all others run after it."""
+
     def __init__(self, sim_context: SimulationContext):
         """Retain the simulation that owns this representation's resources.
 

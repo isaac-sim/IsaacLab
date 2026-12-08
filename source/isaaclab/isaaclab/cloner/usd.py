@@ -94,6 +94,7 @@ class UsdReplicateContext(ReplicateContext):
 
     # USD destinations must exist before native physics contexts consume them.
     replicate_priority = -100
+    authors_stage = True
 
     def replicate(self, plan: ClonePlan, asset_prototype_ids: tuple[int, ...]) -> None:
         """Replicate this context's declared sources with the same low-level USD operation."""

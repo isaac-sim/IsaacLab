@@ -18,14 +18,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from isaaclab.cloner import path as clone_path
-from isaaclab.physics.collision_filter import collision_memberships, compile_collision_filter, filters_collision
+from ..cloner import path as clone_path
+from .collision_filter import collision_memberships, compile_collision_filter, filters_collision
 
 if TYPE_CHECKING:
     from pxr import Usd, UsdPhysics
 
-    from isaaclab.cloner import ClonePlan
-    from isaaclab.scene import CollisionGroupCfg
+    from ..cloner import ClonePlan
+    from ..scene import CollisionGroupCfg
 
 
 GENERATED_COLLISION_ROOT = "/World/IsaacLabCollisionFilter"

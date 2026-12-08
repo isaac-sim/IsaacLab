@@ -17,6 +17,8 @@ from isaaclab.cloner import ClonePlan
 from isaaclab.cloner import path as clone_path
 from isaaclab.physics.collision_filter import CollisionFilter, collision_memberships, filters_collision
 
+# Newton's USD importer returns only the first shape per collider path and labels the other convex-decomposition
+# pieces ``<label>_convex_N``. This mirrors that naming; replace it once the importer maps every shape to its path.
 _CONVEX_PART_SUFFIX = re.compile(r"^(?P<label>.+)_convex_[1-9][0-9]*$")
 
 

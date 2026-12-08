@@ -2251,14 +2251,10 @@ version = "18.0.0"
 source = { editable = "source/isaaclab_isaacsim" }
 dependencies = [
     { name = "isaaclab" },
-    { name = "isaaclab-ov" },
 ]
 
 [package.metadata]
-requires-dist = [
-    { name = "isaaclab", editable = "source/isaaclab" },
-    { name = "isaaclab-ov", editable = "source/isaaclab_ov" },
-]
+requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-mimic"

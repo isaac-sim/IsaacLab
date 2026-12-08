@@ -162,8 +162,7 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         self._device: str = "cuda:0"
         self._callbacks: dict[int, tuple[Any, Callable, int, str | None, Any]] = {}
         self._callback_id: int = 0
-        self.collision_filter_applied = False
-        """Whether scene collision policy has crossed the physics assembly boundary."""
+        self._collision_filter_applied = False
         self.views: dict[str, Any] = {}
         """Backend views by prim path expression, shared by the consumers of this manager."""
 
@@ -517,10 +516,10 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
 
     def apply_collision_filter(self, plan: ClonePlan, groups: dict[str, CollisionGroupCfg] | None = None) -> None:
         """Realize collision policy after USD assembly and before native physics construction."""
-        if self.collision_filter_applied:
+        if self._collision_filter_applied:
             raise RuntimeError("Collision filtering has already been applied for this simulation.")
         self._apply_collision_filter_impl(plan, groups)
-        self.collision_filter_applied = True
+        self._collision_filter_applied = True
 
     def _apply_collision_filter_impl(self, plan: ClonePlan, groups: dict[str, CollisionGroupCfg] | None) -> None:
         """Require backends with a collision policy to provide its realization."""

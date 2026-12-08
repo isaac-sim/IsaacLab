@@ -476,7 +476,7 @@ def _classify_physics(stage: Usd.Stage, source: str) -> tuple[bool, bool]:
     return has_physics, False
 
 
-def serialize_stage(
+def _serialize_stage(
     stage: Usd.Stage,
     recipes: Sequence[CloneRecipe],
     full_stage: bool,
@@ -619,7 +619,7 @@ def serialize_stage(
                     spec = parent
 
     if full_stage and plan is not None and physics_scene_path is not None:
-        from isaaclab_ov.physics.collision_filter import apply_collision_filter  # noqa: PLC0415
+        from isaaclab.physics.physx_collision_filter import apply_collision_filter  # noqa: PLC0415
 
         apply_collision_filter(exported, physics_scene_path, plan, collision_filter)
     return layer.ExportToString(), list(native.values())
