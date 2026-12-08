@@ -29,6 +29,10 @@ class ForgeEnv(FactoryEnv):
         """Initialize additional randomization and logging tensors."""
         super().__init__(cfg, render_mode, **kwargs)
 
+        # Retain the last noisy observations for finite differencing.
+        self.noisy_fingertip_pos = self.prev_fingertip_pos.clone()
+        self.noisy_fingertip_quat = self.prev_fingertip_quat.clone()
+
         # Success prediction.
         self.success_pred_scale = 0.0
         self.first_pred_success_tx = {}
@@ -66,33 +70,25 @@ class ForgeEnv(FactoryEnv):
         # Add noise to fingertip position.
         pos_noise_level, rot_noise_level_deg = self.cfg.obs_rand.fingertip_pos, self.cfg.obs_rand.fingertip_rot_deg
         fingertip_pos_noise = torch.randn((self.num_envs, 3), dtype=torch.float32, device=self.device)
-        fingertip_pos_noise = fingertip_pos_noise @ torch.diag(
-            torch.tensor([pos_noise_level, pos_noise_level, pos_noise_level], dtype=torch.float32, device=self.device)
-        )
-        self.noisy_fingertip_pos = self.fingertip_midpoint_pos + fingertip_pos_noise
+        noisy_fingertip_pos = self.fingertip_midpoint_pos + pos_noise_level * fingertip_pos_noise
 
         rot_noise_axis = torch.randn((self.num_envs, 3), dtype=torch.float32, device=self.device)
         rot_noise_axis /= torch.linalg.norm(rot_noise_axis, dim=1, keepdim=True)
         rot_noise_angle = torch.randn((self.num_envs,), dtype=torch.float32, device=self.device) * np.deg2rad(
             rot_noise_level_deg
         )
-        self.noisy_fingertip_quat = quat_mul(
+        noisy_fingertip_quat = quat_mul(
             self.fingertip_midpoint_quat, quat_from_angle_axis(rot_noise_angle, rot_noise_axis)
         )
-        self.noisy_fingertip_quat[:, ::3].zero_()
-        self.noisy_fingertip_quat = self.noisy_fingertip_quat * self.flip_quats.unsqueeze(-1)
+        # Project onto unit roll-pi yaw rotations, encoded in XYZW x/y.
+        noisy_fingertip_quat[:, 2:].zero_()
+        noisy_fingertip_quat *= (self.flip_quats / noisy_fingertip_quat.norm(dim=-1)).unsqueeze(-1)
 
-        # Repeat finite differencing with noisy fingertip positions.
-        self.ee_linvel_fd = (self.noisy_fingertip_pos - self.prev_fingertip_pos) / dt
-        self.prev_fingertip_pos = self.noisy_fingertip_pos.clone()
-
-        # Add state differences if velocity isn't being added.
-        rot_diff_quat = quat_mul(self.noisy_fingertip_quat, quat_conjugate(self.prev_fingertip_quat))
-        rot_diff_quat *= torch.sign(rot_diff_quat[:, 3]).unsqueeze(-1)  # W component is at index 3 in XYZW format
-        rot_diff_aa = axis_angle_from_quat(rot_diff_quat)
-        self.ee_angvel_fd = rot_diff_aa / dt
-        self.ee_angvel_fd[:, 0:2] = 0.0
-        self.prev_fingertip_quat = self.noisy_fingertip_quat.clone()
+        # Differentiate consecutive noisy poses before replacing the stored observations.
+        self.ee_linvel_fd = (noisy_fingertip_pos - self.noisy_fingertip_pos) / dt
+        rot_diff_quat = quat_mul(noisy_fingertip_quat, quat_conjugate(self.noisy_fingertip_quat))
+        self.ee_angvel_fd = axis_angle_from_quat(rot_diff_quat) / dt
+        self.noisy_fingertip_pos, self.noisy_fingertip_quat = noisy_fingertip_pos, noisy_fingertip_quat
 
         # Update and smooth force values.
         self.force_sensor_world = self._robot.data.body_joint_wrench.torch[:, self.force_sensor_body_idx]

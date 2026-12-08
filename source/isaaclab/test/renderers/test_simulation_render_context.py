@@ -28,11 +28,10 @@ from isaaclab.sim import BackendCfg, SimulationContext
 from isaaclab.utils import replace
 from isaaclab.utils.warp import ProxyArray
 
-pytest.importorskip("isaaclab_isaacsim")
 pytest.importorskip("isaaclab_newton")
 
-from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
+from isaaclab_ov.renderers import OVRTXRendererCfg
 
 pytestmark = [pytest.mark.integration, pytest.mark.rendering]
 
@@ -55,7 +54,7 @@ def sim(monkeypatch):
 
 def test_renderer_registry_sharing_and_early_clone_requirements(sim):
     constructor = Mock(side_effect=_renderer)
-    cfg = IsaacRtxRendererCfg(class_type=constructor, cloning_contexts=("example:CloneContext",))
+    cfg = NewtonWarpRendererCfg(class_type=constructor, cloning_contexts=("example:CloneContext",))
     renderer = sim.get_or_create_backend(cfg)
 
     assert sim.get_or_create_backend(cfg) is renderer
@@ -66,9 +65,9 @@ def test_renderer_registry_sharing_and_early_clone_requirements(sim):
     renderer.initialize.assert_not_called()
 
     assert sim.get_or_create_backend(replace(cfg, semantic_filter="class:robot")) is not renderer
-    assert sim.get_or_create_backend(NewtonWarpRendererCfg(class_type=_renderer)) is not renderer
+    assert sim.get_or_create_backend(OVRTXRendererCfg(class_type=_renderer)) is not renderer
     sim.get_or_create_backend(BackendCfg(class_type=lambda cfg: SimpleNamespace(close=Mock())))
-    assert sim.render_context.renderer_types == ("isaac_rtx", "isaac_rtx", "newton_warp")
+    assert sim.render_context.renderer_types == ("newton_warp", "newton_warp", "ovrtx")
 
 
 def test_renderer_initializes_once_before_or_after_physics_ready(sim):
@@ -100,20 +99,6 @@ def test_renderer_initializes_once_before_or_after_physics_ready(sim):
     sim.render_context.ensure_initialize()
     first.initialize.assert_called_once_with()
     second.initialize.assert_called_once_with()
-
-
-def test_conflicting_global_settings_are_rejected_before_construction(sim):
-    constructor = Mock(side_effect=_renderer)
-    cfg = IsaacRtxRendererCfg(class_type=constructor)
-    renderer = sim.get_or_create_backend(cfg)
-    conflicting = replace(cfg, global_settings=replace(cfg.global_settings, enable_shadows=False))
-
-    with pytest.raises(ValueError, match="global settings differ"):
-        sim.get_or_create_backend(conflicting)
-
-    constructor.assert_called_once_with(cfg, sim=sim)
-    assert sim.get_or_create_backend(cfg) is renderer
-    assert sim.render_context.renderer_types == ("isaac_rtx",)
 
 
 @pytest.mark.parametrize("has_materials", [False, True])
@@ -324,6 +309,8 @@ class _CpuCamera(Camera):
         self._data.create_buffers(2, "cpu")
         self._render_outputs = {}
         self._frame = ProxyArray(wp.zeros(2, dtype=wp.int64, device="cpu"))
+        self._pose_pending = wp.zeros(2, dtype=wp.bool, device="cpu")
+        self._has_pending_poses = False
         self._ALL_INDICES = wp.array([0, 1], dtype=wp.int32, device="cpu")
         self._ALL_ENV_MASK = wp.ones(2, dtype=wp.bool, device="cpu")
         self._reset_mask = wp.zeros_like(self._ALL_ENV_MASK)

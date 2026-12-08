@@ -19,7 +19,6 @@ from isaaclab.envs.mdp.actions.actions_cfg import OperationalSpaceControllerActi
 from isaaclab.envs.utils.spaces import sample_space
 from isaaclab.physics import PhysicsCfg
 from isaaclab.sim import SimulationContext
-from isaaclab.utils.version import get_isaac_sim_version
 
 from isaaclab_tasks.utils.hydra import collect_presets, resolve_presets
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry, parse_env_cfg
@@ -251,10 +250,6 @@ def _run_environments(
         physics_preset_name: Name of the physics preset to apply (e.g., 'newton_mjwarp').
             If None, uses the environment's default physics.
     """
-
-    # skip test if stage in memory is not supported
-    if create_stage_in_memory and get_isaac_sim_version().major < 5:
-        pytest.skip("Stage in memory is not supported in this version of Isaac Sim")
 
     # skip these environments as they cannot be run with 32 environments within reasonable VRAM
     if num_envs == 32 and task_name in [

@@ -98,7 +98,7 @@ pooled variant can share the same camera setup.
    )
    pooled_camera = camera.replace(pool_enabled=True)
 
-Newton Warp and OptiX render the retinal rays directly. Isaac RTX and OVRTX use lens lookup textures.
+Newton Warp and OptiX render the retinal rays directly. OVRTX uses lens lookup textures.
 
 The retinal field of view defaults to the angle across the short side of the physical image. The camera
 uses ideal pinhole optics or supported OpenCV distortion from ``spawn``. Supply
@@ -113,7 +113,7 @@ follow its gaze and set it in every environment, and a gaze action overrides the
 beside them switches the CMF constant among :attr:`~sensors.ViewerGazeControls.cmf_a_values`, which can be assigned
 to change the stops, with :meth:`~sensors.FoveatedCamera.set_cmf_a`, which re-samples the retina in place. That
 works on Newton for styles whose sample count does not depend on the constant, the warped-Cartesian and ``_fixn``
-isotropic ones; OVRTX and Isaac RTX read their lens textures once, so there the slider shows the constant as fixed.
+isotropic ones; OVRTX reads its lens textures once, so there the slider shows the constant as fixed.
 :meth:`~sensors.FoveatedCamera.get_world_poses` reports the mount pose. Enable
 :attr:`~sensors.FoveatedCameraCfg.mask_to_sensor_fov` to zero rays that fall outside the physical image as the gaze
 moves.

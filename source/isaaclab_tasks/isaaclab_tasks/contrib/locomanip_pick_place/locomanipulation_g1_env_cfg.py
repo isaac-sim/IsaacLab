@@ -511,7 +511,7 @@ class LocomanipulationG1EnvCfg(ManagerBasedRLEnvCfg):
                 pipeline_builder=_build_g1_locomanipulation_pipeline,
                 sim_device=self.sim.device,
                 xr_cfg=self.xr,
-                xr_camera_feed_layout=XrCameraFeedLayoutCfg(placement="head_locked", use_scene_partition=True),
+                xr_camera_feed_layout=XrCameraFeedLayoutCfg(placement="head_locked"),
                 xr_camera_feeds=[
                     XrCameraFeedCfg(
                         camera_name="robot_pov_cam",
@@ -563,7 +563,7 @@ def prepare_locomanipulation_g1_for_newton_mjwarp(env_cfg: LocomanipulationG1Env
     solver_cfg.integrator = "implicitfast"
     env_cfg.sim.physics.num_substeps = 2
     # The upper body, hands, packing table and wheel match fixed-base G1, plus foot-ground
-    # contacts; keep at least its contact/constraint budget (MJWarp defaults: njmax=300).
+    # contacts; keep at least its contact/constraint budget.
     solver_cfg.nconmax = max(solver_cfg.nconmax or 0, 4096)
     solver_cfg.njmax = max(solver_cfg.njmax or 0, 1536)
     configure_packing_table_collisions(env_cfg.scene.packing_table)

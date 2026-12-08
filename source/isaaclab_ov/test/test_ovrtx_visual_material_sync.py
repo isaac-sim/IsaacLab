@@ -122,16 +122,17 @@ class _PathRecorder:
 def _renderer(*, use_ovstage: bool = False):
     events: list[str] = []
     renderer = OVRTXRenderer.__new__(OVRTXRenderer)
-    renderer.backend = SimpleNamespace(render_products=set(), unrendered={})
+    renderer.backend = SimpleNamespace(
+        render_products=set(), unrendered={}, cfg=SimpleNamespace(use_ovstage=use_ovstage)
+    )
     renderer.scene = renderer.backend
     renderer._initialized_scene = True
     renderer._needs_transform_initialization = False
-    renderer._use_ovstage = use_ovstage
     renderer.backend.renderer = _NativeRecorder(events)
     renderer._visual_material_writer_ref = None
     renderer.cfg = OVRTXRendererCfg()
     renderer._sim = SimpleNamespace(get_rendering_dt=lambda: 1.0 / 60.0)
-    renderer._camera_render_data = []
+    renderer._camera_render_data = {}
     if use_ovstage:
         from isaaclab_ov.stage import OvstageBackend
 
@@ -223,9 +224,9 @@ def test_ovstage_compiles_queries_and_publishes_selected_channel_zero_copy():
 def test_render_publishes_and_drains_material_writes_at_backend_boundary(use_ovstage, expected_events):
     renderer, events = _renderer(use_ovstage=use_ovstage)
     paths = ("/Render/Product0", "/Render/Product1")
-    renderer._camera_render_data = [
-        SimpleNamespace(render_product_paths=(path,), warp_buffers={}, first_frame_error=None) for path in paths
-    ]
+    renderer._camera_render_data = {
+        path: SimpleNamespace(render_product_paths=(path,), warp_buffers={}, first_frame_error=None) for path in paths
+    }
     renderer.backend.render_products = set(paths)
     renderer._process_render_frames = lambda *args: None
 
@@ -238,7 +239,7 @@ def test_render_publishes_and_drains_material_writes_at_backend_boundary(use_ovs
 
     writer = Writer()
     renderer._visual_material_writer_ref = lambda: writer
-    renderer.render_batch(renderer._camera_render_data)
+    renderer.render_batch(paths)
 
     assert events == expected_events
 
@@ -249,9 +250,8 @@ def test_render_publishes_and_drains_material_writes_at_backend_boundary(use_ovs
 )
 def test_ovstage_drain_does_not_mask_publish_or_floor_failure(failure, expected_events):
     renderer, events = _renderer(use_ovstage=True)
-    renderer._camera_render_data = [
-        SimpleNamespace(render_product_paths=("/RenderCamera_0/Product",), first_frame_error=None)
-    ]
+    path = "/RenderCamera_0/Product"
+    renderer._camera_render_data = {path: SimpleNamespace(render_product_paths=(path,), first_frame_error=None)}
 
     class Writer:
         def publish(self):
@@ -272,7 +272,7 @@ def test_ovstage_drain_does_not_mask_publish_or_floor_failure(failure, expected_
 
     renderer.scene.stage.advance_write_floor = advance_write_floor
     with pytest.raises(ValueError, match=failure):
-        renderer.render(renderer._camera_render_data[0])
+        renderer.render(path)
 
     assert events == expected_events
 

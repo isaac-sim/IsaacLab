@@ -316,7 +316,7 @@ Visualizer Overview
       .. warning::
 
          OVRTX is a kitless renderer and cannot be used in the same process as Kit
-         (``presets=isaacsim_physx``). ``presets=ovphysx`` is itself kitless and works fine with
+         (for example, Isaac Sim PhysX). ``presets=ovphysx`` is itself kitless and works fine with
          RTX rendering. Use ``presets=newton_mjwarp`` or ``presets=ovphysx`` with
          ``--viz newton``, or switch to ``--viz viser``, ``--viz rerun``,
          or ``--viz kit`` with a Kit-compatible physics backend.
@@ -402,10 +402,15 @@ Visualizer Overview
 
    .. tab-item:: Rerun
 
-      .. deprecated:: 3.2.0
+      .. deprecated:: 3.1.0
 
-         The Rerun visualizer is deprecated and will be removed in Isaac Lab 3.3. Use the Viser
+         The Rerun visualizer is deprecated and will be removed in Isaac Lab 3.2. Use the Viser
          visualizer (``--viz viser``) instead. Creating the visualizer at launch emits a :class:`FutureWarning`.
+
+      .. note::
+
+         The Rerun viewer can show distortion in the corners of the view on some platforms, such as Windows.
+         Because Rerun is deprecated, this is a known limitation that will not be fixed.
 
       Like Viser, `Rerun <https://rerun.io/>`_ streams simulation state to a local web server, for
       remote monitoring, timeline playback, and recording to ``.rrd`` files.
@@ -553,14 +558,14 @@ task's wrist-mounted and ego cameras. The view is supported in the Kit, Newton,
 Rerun, and Viser visualizers. **Kit** opens it as a separate **Streaming View** viewport, which can
 sit side by side with the default viewport for dual monitoring. **Newton**
 provides a **Camera Source** selector in the sidebar for switching between perspective and scene-camera
-views.
+views. A perspective view can also be a *tracking camera* that follows a robot or frames an environment.
 Selecting a scene sensor in **Camera Source** shows its channel: the **Channel** selector lists the
 sensor's outputs (RGB, depth, normals, or segmentation), and depth, normals, and segmentation are
 converted to colors for display. When the sensor is declared once per environment, **Tiled Envs**
 sets how many of its feeds are tiled into the window.
 
 See :doc:`/source/how-to/visualizer_streaming_camera_view` for the ``VisualizerCfg`` options, display
-sources, troubleshooting, migration from generated cameras, and step-by-step examples.
+sources, tracking cameras that follow a robot, troubleshooting, migration from generated cameras, and step-by-step examples.
 
 
 Visualization Markers
@@ -766,7 +771,7 @@ capture source, e.g. ``--video viz:kit``:
 
       .. code-block:: bash
 
-          uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --video
+          uv run --extra video isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --video
 
 See :doc:`/source/how-to/record_video` for clip length, interval, and multi-source options.
 
@@ -778,22 +783,23 @@ Watch training live in Kit while recording from a separate headless Newton angle
 ``--viz kit --video viz:newton`` and giving each visualizer its own camera. See
 :ref:`Recording from an independent camera angle <how_to_record_video_angle>` for the configuration.
 
-**Following a moving robot (Kit)**
+**Following a moving robot**
 
-Lock the Kit camera to a moving asset instead of updating ``eye``/``lookat`` yourself every
-step, running with ``--viz kit``:
+Declare a *tracking camera* instead of updating ``eye``/``lookat`` every step; see :ref:`how-to-visualizer-tracking-cameras`.
+This is Newton GL only. Kit ignores a ``TrackingCameraCfg`` and follows an asset with
+``KitBackendCfg(origin_type="asset", origin_track_path="robot")`` instead. For Newton GL:
 
 .. code-block:: python
 
-    from isaaclab_visualizers.kit import KitBackendCfg
-
-    from isaaclab.visualizers import VisualizerCfg
-
-    from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
+    from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
     sim_cfg.visualizer_cfgs = VisualizerCfg(
-        eye=(4.0, 4.0, 2.0),
-        backend=MultiBackendVisualizerCfg(kit=KitBackendCfg(origin_type="asset", origin_track_path="robot")),
+        cameras=[
+            TrackingCameraCfg(
+                track_path="robot",  # or "robot/panda_hand" to track a specific body
+                eye=(4.0, 4.0, 2.0),  # offset from the tracked asset
+            ),
+        ],
     )
 
 **Sharing a live view with a remote teammate**
@@ -821,7 +827,7 @@ share button in the native UI.
 Every Newton viewer has a **Visible Envs** slider in its left panel that sets how many
 environments are drawn. It changes only what is rendered, not the simulation. In the RTX view the OVRTX renderer is
 shared with scene cameras, so the hidden environments also drop out of their images while the RTX view is shown;
-the HUD notes this next to the slider.
+the HUD notes this next to the slider. Deformable (soft) objects are not hidden in the RTX view.
 
 Resolution Rules
 ~~~~~~~~~~~~~~~~
@@ -1002,7 +1008,9 @@ authored scene through Isaac Lab's OVRTX renderer, shared with cameras using the
 ``OVRTXRendererCfg``. The Newton window displays the rendered GPU image and handles window controls;
 Newton's ``ViewerRTX`` is not constructed. Scene transforms, deformable geometry, and material
 updates follow the camera renderer's normal synchronization. Perspective resolution stays
-fixed when the window is resized; the window scales the image for presentation.
+fixed when the window is resized; the window scales the image for presentation. Use the RTX view in one Newton
+window per run: windows with equal renderer settings share the renderer, the viewer camera and the viewer lights.
+Visualization markers appear in the RTX view through the viewer camera, not through an ordinary scene camera.
 Configure lights and environment placement in the scene. Viewer-only ``rtx_environment`` rigs
 and ``world_spacing`` are no longer supported: declare scene lights for studio lighting, remove
 scene lights for an unlit scene, and set ``InteractiveSceneCfg.env_spacing`` for world placement.
@@ -1019,7 +1027,7 @@ Use ``--viz newton`` or ``--viz viser`` with those presets, or omit
 **Newton RTX rendering: incompatible with Kit**
 
 Starting Newton in RTX (``initial_renderer="rtx"``) raises a ``RuntimeError`` at startup if the active physics backend is
-``isaacsim_physx`` (i.e. ``presets=isaacsim_physx``), since OVRTX is a kitless renderer and cannot share
+Isaac Sim PhysX (``PhysxCfg``), since OVRTX is a kitless renderer and cannot share
 a process with Kit. ``presets=ovphysx`` is itself kitless and remains supported. Use
 ``presets=newton_mjwarp,ovrtx`` or ``presets=ovphysx,ovrtx`` with ``--viz newton``, or switch
 to ``--viz viser`` or ``--viz kit`` with a Kit-compatible

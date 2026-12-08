@@ -41,12 +41,6 @@ parser.add_argument(
 )
 parser.add_argument("--log_interval", type=int, default=100, help="Steps between compact sensor summaries.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
-parser.add_argument(
-    "--physics",
-    default="isaacsim_physx",
-    choices=["isaacsim_physx"],
-    help="Physics backend.",
-)
 add_launcher_args(parser)
 parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
@@ -55,7 +49,8 @@ if args_cli.log_interval < 1:
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
 
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import Articulation, AssetBaseCfg, RigidObjectCfg
@@ -274,7 +269,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene") -
 def main() -> None:
     """Run the multi-mesh ray-caster camera example."""
 
-    sim_cfg = sim_utils.SimulationCfg(dt=0.005, device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg(dt=0.005, device=args_cli.device, physics=PhysxCfg())
     with launch_simulation(sim_cfg, args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera

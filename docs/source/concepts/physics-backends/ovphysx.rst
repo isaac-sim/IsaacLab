@@ -135,27 +135,19 @@ Migrating existing commands
 
 Supported contributed tasks and examples now default to OvPhysX and OVRTX.
 Install the ``ov`` extra for these defaults, and use ``--viz newton_rtx`` for
-Newton RTX visualization. Tasks with renderer presets keep an explicit Isaac RTX
-alternative for their retained Isaac Sim physics path:
+Newton RTX visualization:
 
 .. code-block:: bash
 
    uv run python scripts/environments/random_agent.py --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor \
       physics=ovphysx renderer=ovrtx --viz newton_rtx
 
-   uv run --extra isaacsim python scripts/environments/random_agent.py \
-      --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor \
-      physics=isaacsim_physx renderer=isaacsim_rtx --viz newton_gl
-
-Use only presets listed by the task's ``--help``. Migrated examples that already
-accepted ``--physics isaacsim_physx`` retain that explicit option and choose Newton
-OpenGL for its default viewer. The launcher warns when an Isaac Sim backend is
-selected: the Kit path is deprecated in 3.1 and scheduled for removal in 3.2.
+Use only presets listed by the task's ``--help``. The launcher warns when a run needs Isaac Sim:
+the Kit path is deprecated in 3.1 and scheduled for removal in 3.2.
 OVRTX and Newton RTX cannot share a process with Kit.
 
 The deprecated Franka absolute-IK alias follows the migrated OvPhysX default.
-Prefer its canonical command, ``--task Isaac-Reach-Franka physics=ovphysx presets=diffik_abs``;
-the canonical task also exposes ``physics=isaacsim_physx`` during the transition.
+Prefer its canonical command, ``--task Isaac-Reach-Franka physics=ovphysx presets=diffik_abs``.
 
 What works today
 ----------------

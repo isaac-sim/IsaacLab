@@ -8,7 +8,6 @@
 import math
 from dataclasses import MISSING
 
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_neural.physics import NeRDSolverCfg
 from isaaclab_newton.physics import (
     KaminoSCCCfg,
@@ -31,7 +30,6 @@ from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg, RayCasterCfg, patterns
 from isaaclab.sim import SimulationCfg
@@ -40,6 +38,7 @@ from isaaclab.terrains.config.rough import ROUGH_TERRAINS_CFG
 from isaaclab.utils import configclass, replace
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
+from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
 from isaaclab_tasks.utils import PresetCfg
 
@@ -54,9 +53,8 @@ from . import mdp
 class RoughPhysicsCfg(PresetCfg):
     """Shared backend presets for locomotion velocity environments."""
 
-    isaacsim_physx = PhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
     ovphysx = OvPhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+    physx = ovphysx
     newton_mjwarp = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             njmax=1000,
@@ -357,7 +355,23 @@ class CurriculumCfg:
 ##
 
 
-VELOCITY_SIM_CFG = SimulationCfg(dt=0.005, render_interval=4, physics=RoughPhysicsCfg())
+VELOCITY_SIM_CFG = SimulationCfg(
+    dt=0.005,
+    render_interval=4,
+    physics=RoughPhysicsCfg(),
+    visualizer_cfgs=VisualizerCfg(
+        cameras=[
+            TrackingCameraCfg(
+                eye=(1.8, -3.0, 1.1),
+                lookat=(0.15, 0.0, 0.0),
+                focal_length=26.0,
+                track_path="robot",
+                follow_heading=True,
+                heading_smoothing_time_constant=0.2,
+            )
+        ]
+    ),
+)
 """Shared simulation defaults for locomotion velocity tasks."""
 
 

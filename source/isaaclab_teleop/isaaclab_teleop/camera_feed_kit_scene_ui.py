@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import math
+import warnings
 from collections.abc import Callable
 from contextlib import ExitStack, suppress
 from typing import Any
@@ -46,6 +47,29 @@ def _subscribe_to_kit_frame_updates(callback: Callable[[Any], None], observer_na
         observer_name=observer_name,
     )
     return _KitFrameSubscription(observer)
+
+
+def _kit_render_product(camera: Any) -> Usd.Prim | None:
+    """Find the camera's RenderProduct on the Kit stage for annotator attachment and partition checks."""
+    # TODO: Discover the native product and its source cameras through the data API.
+    path = getattr(camera, "_render_data", None)
+    if isinstance(path, str):
+        resolve = getattr(getattr(camera, "_renderer", None), "get_render_product_path", None)
+        if resolve is not None:
+            path = resolve(path)
+    elif path is not None:
+        path = getattr(getattr(path, "render_product", None), "path", None)
+        if path:
+            warnings.warn(
+                "XR feed render-data objects are deprecated. Pass the registered capture path instead.",
+                FutureWarning,
+                stacklevel=3,
+            )
+    if not path:
+        return None
+    stage = get_current_stage()
+    prim = stage.GetPrimAtPath(path) if stage else None
+    return prim if prim and prim.GetTypeName() == "RenderProduct" else None
 
 
 def _replicator_output_to_torch(output: Any) -> torch.Tensor:
@@ -504,13 +528,10 @@ class _ReplicatorCameraFeedSource:
     @classmethod
     def try_create(cls, camera_name: str, camera: Any, cfg: Any | None = None) -> _ReplicatorCameraFeedSource | None:
         """Attach to a camera's existing RTX render product when one is available."""
-        # Keep renderer-private discovery contained in this optional presentation adapter.
-        # Backends without this RTX render-product shape use the Camera buffer fallback.
-        render_data = getattr(camera, "_render_data", None)
-        render_product = getattr(render_data, "render_product", None)
-        render_product_path = getattr(render_product, "path", None)
-        if not render_product_path:
+        product = _kit_render_product(camera)
+        if product is None:
             return None
+        render_product_path = str(product.GetPath())
 
         annotator = None
         try:
@@ -697,13 +718,17 @@ class _KitSceneUiCameraFeedPresenter:
     @staticmethod
     def validate_camera_partition(camera_name: str, camera: Any) -> None:
         """Require an unpartitioned Isaac RTX source camera before displaying its image."""
-        render_data = getattr(camera, "_render_data", None)
-        if getattr(render_data, "render_product", None) is None:
-            raise ValueError(f"Isolated XR camera feed {camera_name!r} requires an Isaac RTX camera.")
-        stage = get_current_stage()
-        for path in render_data.spec.camera_prim_paths:
-            prim = stage.GetPrimAtPath(path)
-            partition = prim.GetAttribute("omni:scenePartition") if prim else None
+        product = _kit_render_product(camera)
+        if product is None:
+            raise ValueError(f"Isolated XR camera feed {camera_name!r} requires a Kit RenderProduct.")
+        targets = product.GetRelationship("camera").GetTargets()
+        if not targets:
+            raise ValueError(f"RenderProduct {product.GetPath()} has no source cameras.")
+        for path in targets:
+            prim = product.GetStage().GetPrimAtPath(path)
+            if not prim:
+                raise ValueError(f"RenderProduct {product.GetPath()} has a missing source camera at {path}.")
+            partition = prim.GetAttribute("omni:scenePartition")
             if partition and partition.Get() not in (None, ""):
                 raise ValueError(
                     f"Isolated XR camera feed {camera_name!r} requires an unpartitioned camera; "

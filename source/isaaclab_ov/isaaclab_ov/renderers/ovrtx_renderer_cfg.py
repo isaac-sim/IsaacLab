@@ -16,13 +16,13 @@ from typing import TYPE_CHECKING, ClassVar, Literal
 import warp as wp
 
 from isaaclab.renderers import RenderBufferKind, RenderBufferSpec
-from isaaclab.renderers._rtx_renderer_cfg import (
-    _apply_minimal_shading_mode,
-    _apply_render_mode,
-    _RtxMinimalShadingMode,
-    _RtxRenderMode,
-)
 from isaaclab.renderers.renderer_cfg import RendererCfg
+from isaaclab.renderers.rtx_renderer_cfg import (
+    RtxMinimalShadingMode,
+    RtxRenderMode,
+    apply_minimal_shading_mode,
+    apply_render_mode,
+)
 from isaaclab.sim import BackendCfg
 from isaaclab.utils import configclass
 
@@ -30,13 +30,6 @@ if TYPE_CHECKING:
     from isaaclab.sensors.camera import CameraCfg
 
     from .ovrtx_renderer import OVRTXBackend, OVRTXRenderer
-
-
-RtxRenderMode = _RtxRenderMode
-"""Execution modes for OVRTX render products."""
-
-RtxMinimalShadingMode = _RtxMinimalShadingMode
-"""Material evaluation modes for OVRTX Minimal rendering."""
 
 
 @configclass
@@ -59,6 +52,8 @@ class OVRTXBackendCfg(BackendCfg):
     """Normalized simulation device: ``cpu`` or ``cuda:<index>``."""
     motion_bvh: Literal["disable", "enable", "auto"] | None = None
     """Motion BVH mode passed to the native engine."""
+    _minimal_only: bool = False
+    """Whether native startup enables only RTX Minimal. Resolved from the complete launch configuration."""
 
 
 @configclass
@@ -83,6 +78,9 @@ class OVRTXRendererCfg(RendererCfg):
 
     cloning_contexts: tuple[type | str, ...] = ("isaaclab_ov.cloner:OvrtxReplicateContext",)
     """Request native OVRTX copies; clone preparation may select a shared OVStage instead."""
+
+    _minimal_only: bool = False
+    """Derived at launch from all declared consumers; undeclared consumers retain all modes by default."""
 
     async_rendering: bool = False
     """Trade one capture of camera latency for pipelined rendering. Defaults to False (synchronous).
@@ -157,9 +155,9 @@ class OVRTXRendererCfg(RendererCfg):
     motion_bvh: Literal["disable", "enable", "auto"] | None = None
     """Motion BVH mode for non-visual sensor pipelines."""
 
-    apply_render_mode: ClassVar[Callable[[CameraCfg, RtxRenderMode], None]] = staticmethod(_apply_render_mode)
+    apply_render_mode: ClassVar[Callable[[CameraCfg, RtxRenderMode], None]] = staticmethod(apply_render_mode)
     apply_minimal_shading_mode: ClassVar[Callable[[CameraCfg, RtxMinimalShadingMode], None]] = staticmethod(
-        _apply_minimal_shading_mode
+        apply_minimal_shading_mode
     )
 
     def validate_config(self) -> None:

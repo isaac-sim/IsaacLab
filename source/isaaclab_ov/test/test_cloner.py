@@ -366,7 +366,6 @@ def test_clone_export_preserves_sources_and_independent_assets(full_stage, env_t
         assert len(recipes) == 3
 
 
-@pytest.mark.kitless
 def test_clone_export_rechecks_physics_after_source_edits():
     """Each export sees source edits and finds bodies after non-body physics in the subtree."""
     stage = Usd.Stage.CreateInMemory()

@@ -24,8 +24,6 @@ from isaaclab.sensors.camera.camera import Camera
 from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils.warp import ProxyArray
 
-pytestmark = pytest.mark.kitless
-
 DEVICE = next(iter(test_devices(DeviceScope.DEFAULT_CUDA)), "cpu")
 TILES = SimpleNamespace(render_order="tiled", tile_rendering_width=8, tile_rendering_height=8)
 
@@ -59,8 +57,12 @@ def stub_camera(
         camera._data = SimpleNamespace(
             output={name: ProxyArray(wp.from_torch(t)) for name, t in camera.renderer.items()}
         )
-        camera._render_data = SimpleNamespace(camera_rays=None)
-        camera._renderer = SimpleNamespace(cfg=TILES, cleanup=lambda render_data: None)
+        camera._render_data = "/Render/Camera"
+        camera._renderer = SimpleNamespace(
+            cfg=TILES,
+            set_camera_rays=lambda path, rays: setattr(camera, "bound_rays", rays),
+            cleanup=lambda render_data: None,
+        )
 
     monkeypatch.setattr(Camera, "_initialize_impl", initialize_renderer)
     monkeypatch.setattr(Camera, "_update_buffers_impl", render or (lambda camera, env_mask: None))
@@ -114,7 +116,7 @@ def test_native_grid_render_layout_preserves_rays_and_upright_outputs(monkeypatc
     )
     # Newton launches image tiles; a vector-shaped width of one is not valid.
     assert camera.renderer["rgba"].shape[1:3] == (highres.resolution, highres.resolution)
-    rays = wp.to_torch(camera._render_data.camera_rays)
+    rays = wp.to_torch(camera.bound_rays)
     assert rays.shape == (highres.resolution, highres.resolution, 1, 2, 3)
     torch.testing.assert_close(
         rays.reshape(-1, 2, 3)[:, 1], native_grid_directions(highres, image_rotation_deg=0).float()

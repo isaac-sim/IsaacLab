@@ -13,7 +13,7 @@ from pxr import Usd
 
 from isaaclab.test.utils import test_devices
 
-pytestmark = [pytest.mark.ov, pytest.mark.kitless, pytest.mark.integration]
+pytestmark = [pytest.mark.ov, pytest.mark.integration]
 
 _DEVICES = test_devices()
 

@@ -3,22 +3,25 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
+import functools
 import os
 
 import pytest
-from isaaclab_isaacsim.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
 
 from pxr import Usd, UsdGeom, UsdPhysics
 
 import isaaclab.sim as sim_utils
-from isaaclab.sim import SimulationCfg, SimulationContext
+from isaaclab.sim import SimulationCfg as _SimulationCfg
+from isaaclab.sim import SimulationContext
 from isaaclab.sim.schemas import MassCfg, UsdPhysicsCollisionCfg, UsdPhysicsRigidBodyCfg
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+SimulationCfg = functools.partial(_SimulationCfg, physics=OvPhysxCfg())
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 LINK_REL_PATHS = ("link1", "link2", "link2/link3")
@@ -117,7 +120,7 @@ def test_fragment_and_legacy_paths_place_apis_identically_on_usd_asset(tmp_path)
     path and one through the fragment path with equivalent values; asserts every prim in both
     subtrees carries the same applied-schema set and the same authored attribute values.
     """
-    from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyPropertiesCfg
+    from isaaclab_ov.sim.schemas import PhysxRigidBodyPropertiesCfg
 
     from isaaclab.sim.spawners.from_files.from_files import spawn_from_usd_file
     from isaaclab.sim.spawners.from_files.from_files_cfg import UsdFileCfg

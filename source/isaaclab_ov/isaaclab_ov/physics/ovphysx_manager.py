@@ -122,7 +122,7 @@ class OvPhysxManager(PhysicsManager):
         """Fix and normalize an articulation root for the OVPhysX parser."""
         root = super().fix_articulation_root(articulation_prim, stage)
         if root.HasAPI(UsdPhysics.RigidBodyAPI):
-            return cls._relocate_articulation_root(
+            return cls.relocate_articulation_root(
                 root,
                 companion_schema="PhysxArticulationAPI",
                 companion_namespace="physxArticulation",
@@ -235,13 +235,12 @@ class OvPhysxManager(PhysicsManager):
         if self.backend is not None:
             self.backend.update_kinematics()
 
-    def step(self) -> None:
+    def step(self) -> int:
         """Step the simulation by one physics timestep."""
         if self.backend is None or self.backend.physx is None:
-            return
-        dt = self.get_physics_dt()
-        self.backend.step(dt)
-        self._sim_time += dt
+            return 0
+        self.backend.step(self.get_physics_dt())
+        return 1
 
     def close(self) -> None:
         """Release ovphysx resources and clean up."""
