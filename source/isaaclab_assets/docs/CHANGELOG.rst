@@ -1,6 +1,176 @@
 Changelog
 ---------
 
+.. towncrier release notes start
+
+3.0.1 (2026-12-08)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :data:`~isaaclab_assets.robots.anymal.ANYDRIVE_3_LSTM_ACTUATOR_CFG` and
+  :data:`~isaaclab_assets.robots.unitree.GO1_ACTUATOR_CFG` to ONNX network files, which Newton runs inside its CUDA graph.
+* Changed the asset configurations to import PhysX schema configurations from :mod:`isaaclab_ov.sim.schemas`.
+  The package now depends on ``isaaclab_ov`` instead of ``isaaclab_isaacsim``.
+
+
+3.0.0 (2026-12-03)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added recorded Isaac Sim PhysX joint and body orders for OpenArm and Digit assets to preserve legacy checkpoint axes when migrating task defaults to OvPhysX.
+* Added ``H2_SHARPA_CFG``, the Unitree H2 humanoid with Sharpa Wave hands, to
+  ``isaaclab_assets.robots.unitree``. It backs the two RLinf GR00T post-training tasks.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed :obj:`~isaaclab_assets.robots.franka.FRANKA_ROBOTIQ_GRIPPER_CFG` to spawn a corrected Franka
+  asset and select its ``Robotiq_2F_85`` gripper variant, because the arm links of the Isaac Sim asset carry
+  placeholder inertias (centers of mass at the link origins, inertias near zero). The asset is hosted under
+  ``IsaacLab/Robots/FrankaEmika/Robotiq/franka_robotiq_2F_85.usd`` on the Isaac Lab Nucleus. The arm
+  links take the inertial properties of the Isaac Lab Franka asset, the Franka hand body ``panda_hand`` is replaced by
+  the flange body ``panda_link8`` that carries the gripper, the finger pads have convex-decomposition colliders with a
+  friction material, and the arm effort limits are the Franka torque limits (87 and 12 N·m instead of 5200 and
+  720 N·m). Rename ``panda_hand`` to ``panda_link8`` in body selectors and requalify policies trained with the
+  previous configuration.
+
+Fixed
+^^^^^
+
+* Fixed :obj:`~isaaclab_assets.robots.franka.FRANKA_ROBOTIQ_GRIPPER_CFG` sagging under gravity on Newton, which reads
+  the disabled gravity of rigid bodies only on the physics scene: MuJoCo Warp now compensates gravity on the bodies,
+  matching the weightless arm on PhysX.
+
+
+2.3.0 (2026-11-17)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``H2_CFG`` for the official Unitree H2 USD asset with 31 actuated joints, locomotion PD gains,
+  and an initial height that places the soles close to the ground.
+* Used the published Isaac Lab H2 USD asset.
+
+Fixed
+^^^^^
+
+* Removed the zero solver velocity limit from the G129 Dex3 waist actuators, which caused unstable arm motion.
+
+
+2.2.0 (2026-11-14)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :obj:`~isaaclab_assets.robots.asimov_1.ASIMOV_1_CFG` for the Asimov-1 humanoid with delayed PD actuators.
+
+
+2.1.0 (2026-10-17)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added MicroDuck backlash configurations for the walking and all-collisions variants, with
+  fourteen passive gearbox-play hinges per robot.
+* Added configurations for the Pollen Robotics MicroDuck walking and all-collisions variants with
+  BAM servos, and :data:`~isaaclab_assets.robots.microduck.MICRODUCK_JOINT_NAMES` with its leg and
+  head subsets in the robot's servo order. The configurations require native Newton actuator
+  execution with the MJWarp solver.
+* Added robot-owned OVPhysX friction migration profiles derived from Allegro, Kuka-Allegro, and Shadow Hand actuator settings.
+
+
+2.0.1 (2026-10-03)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the Disney Research legs and four-bar pole configurations to load their USD over HTTPS when spawned,
+  instead of cloning the Newton asset repository on import.
+
+
+2.0.0 (2026-10-02)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``FRANKA_MINIMAL_CFG`` using the same USD and actuator settings as ``FRANKA_PANDA_CFG`` with only
+  hand and fingertip colliders for applications that do not need arm contacts.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Enabled full primitive arm and gripper collisions in ``FRANKA_PANDA_CFG`` and its high-PD
+  derivative. Use ``FRANKA_MINIMAL_CFG`` or select ``Colliders=gripper_only`` to retain the previous reduced
+  collision scope. Requalify policies against the chosen robot configuration.
+* **Breaking:** changed ``FRANKA_PANDA_CFG`` and ``FRANKA_PANDA_HIGH_PD_CFG`` to use the shared
+  flat Franka asset with gripper-only collisions, a single ``panda_arm`` actuator group,
+  and a driven leader finger with a passive mimic follower.
+  Use ``FRANKA_PANDA_LEGACY_CFG`` and ``FRANKA_PANDA_LEGACY_HIGH_PD_CFG`` to retain the
+  original USD path, shoulder/forearm actuator groups, gains, and collision settings.
+  Select the ``Physics`` variant for the backend when using the main configs.
+* **Breaking:** the published ``franka_panda.usda`` now contains the flat asset. Consumers
+  needing the former nested hierarchy can explicitly select ``franka_panda_nestedInstance.usda``.
+
+
+1.0.0 (2026-09-20)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed the shipped robot configurations to the composable physics-schema
+  fragment API. The ``rigid_props``, ``collision_props``, ``articulation_props`` and
+  ``joint_drive_props`` spawner fields now hold a fragment (or a list for multiple fragments) instead of a legacy
+  properties config, and the non-USD ``fix_root_link`` and ``ensure_drives_exist`` knobs are set
+  on the spawner itself. The authored USD attributes are unchanged, but code that tuned a shipped
+  configuration in place must be updated:
+
+  * Single-fragment slots retain direct field access, for example
+    ``FRANKA_PANDA_HIGH_PD_CFG.spawn.rigid_props.disable_gravity = True``.
+    When a slot holds multiple fragments, select the one carrying the field, e.g.
+    ``next(f for f in cfg.spawn.articulation_props if isinstance(f, PhysxArticulationCfg))`` for
+    the PhysX solver iteration counts.
+  * Set ``fix_root_link`` and ``ensure_drives_exist`` on the spawner, for example
+    ``G1_INSPIRE_FTP_CFG.spawn.fix_root_link = True`` instead of
+    ``G1_INSPIRE_FTP_CFG.spawn.articulation_props.fix_root_link = True``.
+
+* Changed articulation self-collision to be authored for both backends, by
+  :class:`~isaaclab_physx.sim.schemas.PhysxArticulationCfg` and
+  :class:`~isaaclab_newton.sim.schemas.NewtonArticulationCfg`, matching what the legacy writer
+  mirrored automatically.
+
+
+0.8.2 (2026-09-17)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :obj:`~isaaclab_assets.robots.agility.DIGIT_V4_CFG` to disable colliders on the
+  RealSense camera mount's decoration meshes and to split actuators into a stable-armature and a
+  low-armature group, matching what the Digit velocity tasks previously configured per-task.
+
+
+0.8.1 (2026-09-11)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :attr:`SHADOW_HAND_PHYSX_CFG` and :attr:`SHADOW_HAND_NEWTON_CFG` to select the
+  Shadow Hand asset's ``Colliders="simplified"`` variant. Set ``spawn.variants["Colliders"]``
+  to ``"full"`` to use the previous collision model.
+
+
 0.8.0 (2026-09-06)
 ~~~~~~~~~~~~~~~~~~
 

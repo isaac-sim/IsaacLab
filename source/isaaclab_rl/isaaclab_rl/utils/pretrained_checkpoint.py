@@ -19,6 +19,7 @@ from isaaclab.envs import DirectMARLEnvCfg, DirectRLEnvCfg, ManagerBasedRLEnvCfg
 from isaaclab.physics import PhysicsCfg
 from isaaclab.renderers import RendererCfg
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR, NUCLEUS_ASSET_ROOT_DIR, retrieve_file_path
+from isaaclab.visualizers import VisualizerCfg
 
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry  # noqa: F401
 
@@ -132,8 +133,7 @@ def get_pretrained_checkpoint_preset_names(task_name: str, overrides: Sequence[s
     Returns:
         Selected non-default domain preset names in canonical order.
     """
-    from isaaclab_tasks.utils.hydra import collect_presets
-    from isaaclab_tasks.utils.preset_target import PresetTarget
+    from isaaclab_tasks.utils.hydra import PresetTarget, collect_presets
 
     selected_names = []
     for override in sys.argv[1:] if overrides is None else overrides:
@@ -320,7 +320,7 @@ def get_published_pretrained_checkpoint(
     Returns:
         The path, or None when the asset server does not report a checkpoint for this task
         and backend combination. That covers both a checkpoint that was never published and
-        a server that could not be reached, which ``omni.client`` does not distinguish, so a
+        a server that could not be reached, which the asset helpers do not distinguish, so a
         transient outage is not evidence that a checkpoint does not exist. The reason is
         printed before returning.
 
@@ -459,32 +459,37 @@ def _get_physics_backend_name(physics_cfg: PhysicsCfg | None) -> str:
         if solver_name is None:
             raise ValueError(f"Unsupported Newton solver for pretrained checkpoints: {type(solver_cfg).__name__}")
         return f"newton{solver_name}"
+    # OVPhysX configs match too: they run the same PhysX engine, so they share the PhysX checkpoints
     if "physx" in type_path:
         return "physx"
     raise ValueError(f"Unable to identify physics backend from {type(physics_cfg).__name__}")
 
 
 def _get_newton_solver_name(solver_cfg) -> str | None:
-    """Return the checkpoint name of a Newton solver config, or ``None`` when unpublished.
+    """Return the checkpoint name of a Newton solver config, or ``None`` without one.
 
-    A coupled solver is named by its entry solvers in order followed by its coupling
-    scheme, so a proxy coupler over MJWarp and VBD entries gives ``mjwarpvbdproxy``.
+    A solver is generally named by its config class without ``SolverCfg``, so ``KaminoPADMMSolverCfg``
+    gives ``kaminopadmm``. A coupled solver is named by its entry solvers in order followed by
+    its coupling scheme, so a proxy coupler over MJWarp and VBD entries gives ``mjwarpvbdproxy``.
     """
     if solver_cfg is None:
         return None
     class_name = type(solver_cfg).__name__
+    if class_name == "KaminoSCCSolverCfg":
+        # Keep existing checkpoint paths after the Kamino solver config rename.
+        return "kaminodvi"
     entries = getattr(solver_cfg, "entries", None)
     if entries is None:
-        return "mjwarp" if "mjwarp" in class_name.lower() else None
+        return class_name.removesuffix("SolverCfg").lower()
     families = (type(entry.solver_cfg).__name__.removesuffix("SolverCfg").lower() for entry in entries)
     return "".join(families) + class_name.removeprefix("Coupler").removesuffix("Cfg").lower()
 
 
 def _normalize_render_backend_name(renderer_type: str) -> str:
     """Return the normalized render backend name for a renderer type identifier."""
-    if renderer_type == "newton_warp":
+    if renderer_type in {"newton_warp", "newton_optix"}:
         return "newton"
-    if renderer_type in {"auto_rtx", "default", "isaac_rtx", "ovrtx", "rtx"}:
+    if renderer_type in {"default", "ovrtx", "rtx"}:
         return "rtx"
     raise ValueError(f"Unable to identify render backend from renderer type {renderer_type!r}")
 
@@ -500,6 +505,9 @@ def _find_renderer_cfgs(value, visited: set[int] | None = None) -> list[Renderer
 
     if isinstance(value, RendererCfg):
         return [value]
+    # a visualizer's streaming-camera renderer does not produce policy observations
+    if isinstance(value, VisualizerCfg):
+        return []
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         configs = []
         for field in dataclasses.fields(value):

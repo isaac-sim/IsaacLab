@@ -1,3 +1,4 @@
+:orphan:
 
 Spawning Multiple Assets
 ========================
@@ -13,17 +14,16 @@ prim paths resolved from an expression. Multi-asset workflows cover two related 
 
 This guide demonstrates both mechanisms and explains how their execution differs between PhysX and Newton.
 
-The sample script ``multi_asset.py`` is used as a reference, located in the
-``IsaacLab/scripts/demos`` directory.
+The packaged ``multi-asset`` example provides the reference script, ``multi_asset.py``.
 
 .. dropdown:: Code for multi_asset.py
    :icon: code
 
-   .. literalinclude:: ../../../scripts/demos/multi_asset.py
+   .. literalinclude:: ../../../examples/multi_asset.py
       :language: python
       :linenos:
 
-With the default PhysX configuration, this script creates multiple environments containing:
+This script creates multiple environments containing:
 
 * a rigid object collection containing a sphere, a cube, and a cylinder
 * a rigid object selected from nine geometry and material variants by the clone plan
@@ -42,7 +42,7 @@ want to access them as one batch. The collection exposes data with an ``(env, ob
 ``(env_ids, obj_ids)`` selections for commands. Compared with managing each object separately, the collection uses one
 batched physics view.
 
-.. literalinclude:: ../../../scripts/demos/multi_asset.py
+.. literalinclude:: ../../../examples/multi_asset.py
    :language: python
    :start-at: object_collection: RigidObjectCollectionCfg = RigidObjectCollectionCfg(
    :end-before: # articulation
@@ -51,9 +51,9 @@ batched physics view.
 The :class:`~assets.RigidObjectCollectionCfg` configuration owns a dictionary of :class:`~assets.RigidObjectCfg`
 instances. Each dictionary key is the object's stable identifier within the collection.
 
-The demo resets all collection members through the same API used by both physics backends:
+The example resets all collection members through the same API used by both physics backends:
 
-.. literalinclude:: ../../../scripts/demos/multi_asset.py
+.. literalinclude:: ../../../examples/multi_asset.py
    :language: python
    :start-at: default_pose_w = rigid_object_collection.data.default_body_pose.torch.clone()
    :end-at: rigid_object_collection.write_body_com_velocity_to_sim_index(body_velocities=default_vel_w)
@@ -70,7 +70,7 @@ plan and assigns one valid prototype combination to each environment.
 For configuration-based assets, assign :class:`~sim.spawners.wrappers.MultiAssetSpawnerCfg` to the
 :class:`~assets.RigidObjectCfg` spawn configuration:
 
-.. literalinclude:: ../../../scripts/demos/multi_asset.py
+.. literalinclude:: ../../../examples/multi_asset.py
    :language: python
    :start-at: object: RigidObjectCfg = RigidObjectCfg(
    :end-before: # object collection
@@ -89,11 +89,41 @@ round-robin order. To sample combinations randomly instead, set the strategy bef
 For USD assets, assign :class:`~sim.spawners.wrappers.MultiUsdFileCfg` to the
 :class:`~assets.ArticulationCfg` spawn configuration:
 
-.. literalinclude:: ../../../scripts/demos/multi_asset.py
+.. literalinclude:: ../../../examples/multi_asset.py
    :language: python
    :start-at: robot: ArticulationCfg = ArticulationCfg(
    :end-before: ##
    :dedent: 4
+
+SimReady assets
+~~~~~~~~~~~~~~~
+
+`SimReady <https://docs.omniverse.nvidia.com/simready/latest/index.html>`__ assets are USD assets prepared for
+simulation, with metadata such as their mass and the SimReady features they pass. The SimReady deployment of the
+`USD Search API <https://github.com/NVIDIA-Omniverse/usd-search>`__ finds them by description, size, mass and
+feature; its request fields are listed in its `API reference <https://search.simready.omniverse.nvidia.com/docs/>`__.
+
+In Isaac Lab, :func:`~utils.assets.search_simready_usd_paths` runs such a search and returns the matching USD
+paths. To spawn the found assets as variants of one scene asset, assign
+:class:`~sim.spawners.wrappers.SimReadyUsdFileCfg`, a :class:`~sim.spawners.wrappers.MultiUsdFileCfg` whose USD
+paths come from that search. The search result is cached in a JSON file, and each asset's rigid body is moved onto
+the spawned prim so that all assets share one rigid-body layout.
+
+The Kuka-Allegro lift environment uses it in its ``simready`` object preset:
+
+.. literalinclude:: ../../../source/isaaclab_tasks/isaaclab_tasks/core/lift/lift_env_cfg.py
+   :language: python
+   :start-at: simready = sim_utils.SimReadyUsdFileCfg(
+   :end-before: default = shapes
+   :dedent: 4
+
+To train the Kuka-Allegro lift environment with SimReady assets, or play its published policy:
+
+.. code-block:: bash
+
+   uv run isaaclab train --rl_library rsl_rl --task Isaac-Lift-KukaAllegro presets=simready
+   uv run isaaclab play --rl_library rsl_rl --task Isaac-Lift-KukaAllegro \
+       --checkpoint pretrained presets=simready
 
 Variant compatibility
 ~~~~~~~~~~~~~~~~~~~~~
@@ -105,16 +135,15 @@ retaining a compatible rigid-body layout. Model structurally different assets as
 Clone planning and physics replication
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-:class:`~scene.InteractiveScene` represents multi-asset variants as clone-plan prototypes. It can therefore keep
-:attr:`~cloner.CloneCfg.replicate_physics` enabled and replicate each prototype only to its assigned
-environments. Do not disable physics replication merely because a scene uses a multi-asset spawner. Reserve
-``clone_cfg.replicate_physics=False`` for per-environment stage differences that cannot be represented as clone variants;
-that mode is not supported by the Newton backend.
+:class:`~scene.InteractiveScene` represents multi-asset variants as clone-plan prototypes and dispatches each
+prototype only to its assigned environments. Physics assets use their declared clone contexts, including native
+physics replication by default. Declare per-environment stage differences as
+:attr:`~isaaclab.cloner.CloneCfg.clone_combinations` prototypes.
 
-The demo keeps physics replication enabled. For Newton, it also narrows the standalone object and articulation to one
+The example relies on physics replication. For Newton, it also narrows the standalone object and articulation to one
 variant because their batched Newton views currently require a uniform body layout across worlds:
 
-.. literalinclude:: ../../../scripts/demos/multi_asset.py
+.. literalinclude:: ../../../examples/multi_asset.py
    :language: python
    :start-at: scene_cfg = MultiObjectSceneCfg(num_envs=args_cli.num_envs
    :end-at: scene_cfg.robot.spawn.usd_path = scene_cfg.robot.spawn.usd_path[0]
@@ -122,37 +151,60 @@ variant because their batched Newton views currently require a uniform body layo
 
 For more detail on prototype assignment and replication, see :doc:`cloning`.
 
-Run the demo
-------------
+Reset-time selection
+~~~~~~~~~~~~~~~~~~~~
+
+A rigid object's multi-asset spawner defines the variants and their IDs in list order. Clone composition chooses
+the initial variant for each world. A reset event can change it before writing the episode's pose and velocity:
+
+.. code-block:: python
+
+   part_cfg = RigidObjectCfg(
+       prim_path="{ENV_REGEX_NS}/Part",
+       spawn=sim_utils.MultiUsdFileCfg(usd_path=["small_part.usd", "large_part.usd"], static=False),
+   )
+
+Call ``scene["part"].write_mesh_variant_to_sim(variant_ids, env_ids)`` to select variants. A task with matching
+fixed and movable objects selects the same ID on both. Newton owns the selected IDs, geometry, and mass properties.
+
+Multi-asset spawning keeps its initial choice unless ``static=False`` is set. Reset-time selection uses Newton
+body variants with XPBD or MJWarp with external contacts and sleeping disabled, and at least two alternatives. Every
+alternative must contain one rigid body with the same fixed/free root-joint type and kinematic flags. Newton permits
+different shape types and counts, but shapes sharing a row need compatible collision groups. Select before
+randomizing contact materials because Newton restores the variant's materials. Initial world selections are applied
+after solver construction so MuJoCo compiles a shared layout even when alternatives differ in shape type or count.
+MJWarp with MuJoCo contacts rejects
+body variants when the solver initializes. Other physics backends keep the initial choice.
+
+With supported Newton physics, ``static=False`` authors every alternative under ``/World/IsaacLabPrototypes`` and
+clones the chosen source into each world. The source parent is hidden after cloning. The default ``static=True``
+authors each alternative at its first assigned world and uses the same source-to-destination clone pass.
+
+Run the example
+---------------
 
 The physics backend and visualizer are selected independently. Run one of these commands from the repository root:
 
 .. tab-set::
 
-   .. tab-item:: PhysX with Kit
-
-      .. code-block:: bash
-
-         uv run --extra isaacsim python scripts/demos/multi_asset.py --num_envs 2048
-
    .. tab-item:: Newton MJWarp with Kit
 
       .. code-block:: bash
 
-         uv run --extra isaacsim python scripts/demos/multi_asset.py \
-             --physics newton_mjwarp --num_envs 2048
+         uv run --extra isaacsim isaaclab example multi-asset \
+             --physics newton_mjwarp --visualizer kit --num_envs 2048
 
-   .. tab-item:: Newton MJWarp with Newton GL
+   .. tab-item:: Newton MJWarp with Newton
 
       .. code-block:: bash
 
-         uv run python scripts/demos/multi_asset.py \
+         uv run isaaclab example multi-asset \
              --physics newton_mjwarp --visualizer newton_gl --num_envs 2048
 
-The Newton commands exercise the same :class:`~assets.RigidObjectCollectionCfg` and ``(env_ids, obj_ids)`` APIs as the
-PhysX command. They do not demonstrate per-environment object or articulation variants because of the uniform-layout
-restriction described above; use the PhysX command to inspect that part of the example. See the
-:doc:`Newton installation guide </source/overview/core-concepts/physical-backends/newton/installation>` before running
+The Newton commands exercise the :class:`~assets.RigidObjectCollectionCfg` and ``(env_ids, obj_ids)`` APIs. They do not
+demonstrate per-environment object or articulation variants because of the uniform-layout restriction described above.
+See the
+:doc:`installation guide </source/isaaclab/installation>` before running
 the kitless command.
 
 To stop the simulation, you can close the window, or press ``Ctrl+C`` in the terminal.

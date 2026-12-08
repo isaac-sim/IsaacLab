@@ -5,20 +5,25 @@
 
 """Internal clone payload definitions shared by the OvPhysX cloner and manager."""
 
+import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from fnmatch import fnmatchcase
 
 CloneTransform = tuple[float, float, float, float, float, float, float]
+# Source, destinations, destination poses, destination world IDs, source world ID.
+CloneRecipe = tuple[str, list[str], list[CloneTransform], list[int] | None, int | None]
 
 
-@dataclass(frozen=True)
-class CloneRecipe:
-    """One source-to-target runtime clone operation."""
+def ordered_clone_paths(paths: list[str], patterns: list[str]) -> list[str]:
+    """Order binding rows numerically within each requested body pattern."""
+    if paths == patterns:
+        return paths
 
-    source: str
-    targets: tuple[str, ...]
-    transforms: tuple[CloneTransform, ...]
-    env_ids: tuple[int, ...] | None = None
+    def order_key(path: str) -> tuple:
+        group = next((i for i, pattern in enumerate(patterns) if fnmatchcase(path, pattern)), len(patterns))
+        return group, tuple(int(part) if part.isdigit() else part for part in re.split(r"(\d+)", path))
+
+    return sorted(paths, key=order_key)
 
 
 def clone_transforms_from_positions(positions: Sequence[Sequence[float]]) -> list[CloneTransform]:

@@ -13,13 +13,55 @@ apply to the others unless it says so.
    :depth: 2
 
 
+Kit runtime
+-----------
+
+Threading-related abort during shutdown
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Affects:** Isaac Sim 6.2.0 / Isaac Lab workflows using the Kit runtime,
+independent of the physics backend.
+
+The process can abort during shutdown with ``std::terminate`` in
+``carb::thread::recursive_shared_mutex::unlock``, called from
+``omni::usd::UsdContext::Impl::render``. This is a Kit threading issue.
+
+Keep Kit application initialization, updates, and shutdown on the same main thread;
+avoid pumping Kit updates or closing the application from a worker thread.
+
+
 PhysX backends
 --------------
+
+Surface grippers require CPU simulation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Affects:** Isaac Sim PhysX surface-gripper tasks.
+
+Surface grippers require CPU simulation. This includes the UR10 Long/Short Suction stacking tasks,
+the Galbot Right Arm Suction stacking task, and its relative and absolute Mimic variants.
+Pass ``--device cpu`` when running teleoperation. Zero and random agents preserve these tasks'
+CPU defaults when ``--device`` is omitted; an explicit GPU override is unsupported.
+
+GPU articulation solver partition aliasing
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Affects:** Isaac Sim PhysX on CUDA when
+``PhysxCfg.gpu_max_num_partitions > 1``.
+
+The PhysX GPU articulation solver can corrupt articulation state when a scene contains
+more than 32 articulation instances and at least one articulation has more than 64 links.
+The corruption can appear as runaway joint velocities or NaNs in otherwise separate
+environments. See `Isaac Lab issue #8121`_ for the reported repro.
+
+As a workaround, set ``PhysxCfg(gpu_max_num_partitions=1)`` until the underlying PhysX
+issue is fixed. Isaac Lab logs a warning for managed PhysX
+:class:`~isaaclab.assets.Articulation` assets when the known conditions are detected.
 
 Sensor readings are stale immediately after a reset
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** ``physics=isaacsim_physx``, ``physics=ovphysx``, and any RTX-based renderer.
+**Affects:** Isaac Sim PhysX, ``physics=ovphysx``, and any RTX-based renderer.
 
 Many physics engines do a simulation step as a two-level call: ``forward()`` and ``simulate()``,
 where the kinematic and dynamic states are updated respectively. PhysX has only a single
@@ -45,7 +87,7 @@ agent learns successfully, the termination rate drops and the effect becomes les
 Exiting the process
 ~~~~~~~~~~~~~~~~~~~
 
-**Affects:** ``physics=isaacsim_physx``.
+**Affects:** Isaac Sim PhysX.
 
 When exiting a process with ``Ctrl+C``, occasionally the below error may appear:
 
@@ -80,7 +122,7 @@ The issue and upstream fix are described in `OpenUSD PR #4002`_.
    For kitless workflows, Isaac Lab obtains the ``pxr`` modules from ``usd-exchange``.
    ``usd-exchange`` and ``usd-core`` are alternative Python distributions of the same OpenUSD
    runtime and should not be installed together because both provide ``pxr``. They use different
-   distribution version schemes: for example, ``usd-exchange==2.3.0`` provides OpenUSD 25.05.
+   distribution version schemes: for example, ``usd-exchange==3.0.0`` provides OpenUSD 26.08.
    Isaac Sim instead uses its own Kit-bundled OpenUSD runtime.
 
 As a workaround for an affected kitless or pre-6.1 Isaac Sim runtime, limit OpenUSD to one worker
@@ -108,22 +150,13 @@ OpenUSD provider that contains the fix or to Isaac Sim 6.1 or later.
 
 .. _known-issues-closed-loop-newton:
 
-Closed-loop articulations are not available on Newton (e.g. Agility Digit)
+Closed-loop articulations are not validated on Kamino (e.g. Agility Digit)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** ``physics=newton_mjwarp``, ``physics=newton_kamino``.
+**Affects:** ``physics=newton_kamino``.
 
 Robots whose USD encodes a closed kinematic loop — such as the achilles rod and toe push-rods
-on the Agility Digit — are not currently validated on the Newton backends. The Digit-based
-contrib tasks are PhysX-only and do not expose a Newton preset at all:
-
-* ``IsaacContrib-Velocity-Flat-Digit``
-* ``IsaacContrib-Velocity-Rough-Digit``
-* ``IsaacContrib-Tracking-LocoManip-Digit``
-
-Passing ``presets=newton_mjwarp`` to these tasks is rejected, because the preset never
-selected a Newton backend on them; it only stripped a center-of-mass randomization from a
-PhysX run. Use the default PhysX configuration for Digit-based environments.
+on the Agility Digit — are not validated on ``newton_kamino``.
 
 
 Renderers
@@ -132,7 +165,7 @@ Renderers
 Blank initial frames from the camera
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** RTX-based renderers (``renderer=isaacsim_rtx``, ``renderer=ovrtx``).
+**Affects:** The OVRTX renderer (``renderer=ovrtx``).
 
 When using the :class:`~isaaclab.sensors.Camera` sensor in standalone scripts, the first few frames
 may be blank. This is a known issue with the simulator where it needs a few steps to load the material
@@ -153,62 +186,35 @@ its pose:
     for _ in range(12):
         sim.render()
 
-.. _known-issues-animated-curve-scene-partition:
+.. _known-issues-ovrtx-gaussian-cold-cache:
 
-Animated curves disappear under Isaac RTX scene partitioning
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Gaussian scenes can return near-black images with a cold OVRTX cache
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** ``renderer=isaacsim_rtx`` with scene partitioning enabled. The OVRTX backend
-updates animated-curve bounding boxes correctly and is unaffected.
+**Affects:** ``renderer=ovrtx`` with OVRTX 0.6 / OVStage 0.3 on both scene readers.
+This issue is fixed in OVRTX 0.7.
 
-Cables are authored as ``UsdGeom.BasisCurves`` and animated every frame. Kit RTX
-computes a bounding box for a curve prim once and never refreshes it while the curve
-deforms (OMPE-105749). The per-environment scene partition is sized from the union of
-the bounding boxes of the prims it contains, so that union covers the cable's *initial*
-extent plus whatever static geometry shares the partition. Once the cable moves outside
-that union it is culled and vanishes from the tiled camera images — for example a cable
-resting on a table can disappear the moment a robot arm pushes it off the edge.
+The Valiant Gaussian-splat scene can return near-black images when OVRTX's ``DerivedDataCache``
+is empty, even though the render product requests ``AllLoadingFinished`` and ``OnlyOnFirstRequest``.
+Rerunning with the populated cache can produce a valid image. Clearing only the downloaded asset
+or driver shader cache did not reproduce this failure when the derived-data cache remained warm.
 
-The bug is specific to the Isaac RTX (Kit) backend with
-:attr:`~isaaclab_physx.renderers.IsaacRtxRendererCfg.enable_scene_partitioning` enabled.
-
-The displacement needed to trip the cull is the distance from the curve's spawn extent to the edge
-of its partition's bounding box, so it depends on what else shares the partition. In a measurement
-on Kit 110.1.2, the cable in ``Isaac-Lift-Cable-Franka-Camera`` vanished at 0.6 m of displacement,
-while a lone curve in a partition containing only itself and a camera survived to roughly 4 m.
-Smaller motions render normally, which is why a settled or lightly perturbed cable looks fine.
-
-There are two workarounds:
-
-* **Pin the partition bounds.** Spawn a pair of millimetre-scale static cubes at
-  diagonally opposite corners of a box that conservatively envelops the environment's
-  workspace. They enlarge the partition's bounding-box union to that box, so the cable
-  stays inside it wherever it moves. ``Isaac-Lift-Cable-Franka`` and
-  ``Isaac-Lift-Cable-Franka-Camera`` ship this workaround as the
-  ``partition_bounds_marker_min`` and ``partition_bounds_marker_max`` scene entries; copy
-  the pattern into custom cable environments. With the markers in place, cable visibility matches
-  an unpartitioned render exactly. The markers are static visual prims without colliders, so they
-  do not participate in physics, and ``Isaac-Lift-Cable-Franka-Camera`` drops them when its
-  camera renderer has scene partitioning off.
-
-* **Disable scene partitioning.** Set
-  :attr:`~isaaclab_physx.renderers.IsaacRtxRendererCfg.enable_scene_partitioning` to
-  ``False`` to opt out of partitioning entirely, at the cost of the per-environment
-  culling.
+On Linux, this cache is under
+``${XDG_CACHE_HOME:-$HOME/.cache}/ovrtx/<ovrtx-version>/DerivedDataCache``; for example, OVRTX 0.6
+uses the ``0.6.0`` directory. Isaac Lab currently pins OVRTX 0.6, so the Valiant rendering tests
+remain marked as expected failures. There is no supported Isaac Lab configuration workaround
+for the affected version.
 
 .. _known-issues-scene-partition-count-cap:
 
 Scene partitioning is capped at 15625 partitions
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** ``renderer=isaacsim_rtx`` with scene partitioning enabled, and ``renderer=ovrtx``.
+**Affects:** ``renderer=ovrtx``.
 
 The underlying ``rtx.scenedb.plugin`` allocates a fixed-size pool of scene partitions and
-caps it at 15625, regardless of which renderer requests them. Isaac Lab assigns one scene
-partition per environment when
-:attr:`~isaaclab_physx.renderers.IsaacRtxRendererCfg.enable_scene_partitioning` is enabled
-for the Isaac RTX renderer, and OVRTX always assigns one scene partition per environment, so
-runs with more than 15625 environments exceed the pool on either backend. Once the cap is
+caps it at 15625. OVRTX always assigns one scene partition per environment, so
+runs with more than 15625 environments exceed the pool. Once the cap is
 hit, ``rtx.scenedb.plugin`` logs a warning and discards the remaining partitions:
 
 .. code-block:: text
@@ -219,6 +225,39 @@ hit, ``rtx.scenedb.plugin`` logs a warning and discards the remaining partitions
 Environments beyond the cap are left without their own partition and end up sharing one
 with another environment, so their tiled camera views can render another environment's
 geometry instead of their own.
+
+.. _known-issues-rtx-buffer-limit:
+
+Large RTX camera workloads can return black or corrupted images
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Affects:** The OVRTX renderer (``renderer=ovrtx``), independent of
+the physics backend.
+
+Increasing the camera count, resolution, or path-tracing samples per pixel (SPP) can cause camera
+views to become black or corrupted without raising an error. Simulation and training can continue
+with invalid observations.
+
+Camera views are combined into a tiled image (an atlas). On affected renderer versions, the
+rendering workload for a large atlas can exceed the supported Vulkan shader-access range for a
+buffer, approximately 4 GiB in the reported configuration. This can happen even with free GPU
+memory. The threshold depends on the padded atlas dimensions and rendering settings, so there is
+no universal camera-count limit. See `Isaac Lab issue #8412`_ for affected configurations,
+reproduction steps, and fix status.
+
+Above the renderer buffer limit, the OVRTX renderer (``renderer=ovrtx``) fails the frame with an
+error. By default, it then renders the camera sensor in smaller groups of environments, and a
+warning names the group size. Smaller groups avoid the buffer limit but not out-of-GPU-memory
+errors, because each step still renders all groups.
+
+Instead of smaller groups, you can reduce the image size, the number of
+environments, or path-tracing SPP. Then inspect images from all cameras before training. Fewer
+environments can leave the tiled image the same size because of tile padding. Path-tracing SPP is
+distinct from the direct-lighting ``samples_per_pixel`` setting.
+
+If RTX image quality is not required, the Newton Warp and Newton OptiX renderers
+(``renderer=newton_warp`` or ``renderer=newton_optix``) do not render through Vulkan and are not
+subject to this limit.
 
 Using instanceable assets for markers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -234,6 +273,8 @@ This is then replicated across other references of the same asset since physics 
 are stored in the instanceable asset's USD file and not in its stage reference's USD file.
 
 .. _instanceable assets: https://docs.isaacsim.omniverse.nvidia.com/latest/isaac_lab_tutorials/tutorial_instanceable_assets.html
+.. _Isaac Lab issue #8121: https://github.com/isaac-sim/IsaacLab/issues/8121
+.. _Isaac Lab issue #8412: https://github.com/isaac-sim/IsaacLab/issues/8412
 .. _Omniverse Isaac Sim documentation: https://docs.isaacsim.omniverse.nvidia.com/latest/overview/known_issues.html#
 .. _OpenUSD PR #4002: https://github.com/PixarAnimationStudios/OpenUSD/pull/4002
 
@@ -252,18 +293,3 @@ those links are treated as full bodies rather than zero-mass reference frames.
 However, the USD importer currently raises ``ReportError`` warnings showing unresolved references for such links
 when they lack visuals or colliders. This is a known bug in the importer; it creates references to visuals
 that do not exist. The warnings can be safely ignored until the importer is updated.
-
-
-Environment and setup
----------------------
-
-GLIBCXX errors in conda environments
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-**Affects:** conda-based installations, independent of the physics backend.
-
-Some workflows exit with an ``OSError`` indicating ``version 'GLIBCXX_3.4.30' not found``
-when running from a conda environment. The issue appears to stem from importing torch or
-torch-related packages, such as tensorboard, prior to launching ``AppLauncher``. As a
-workaround, ensure that all torch imports happen after the ``AppLauncher`` instance has been
-created, which should resolve the error.

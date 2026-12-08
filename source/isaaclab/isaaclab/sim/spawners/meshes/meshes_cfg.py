@@ -9,9 +9,10 @@ from collections.abc import Callable
 from dataclasses import MISSING
 from typing import Literal
 
-from isaaclab.sim.spawners import materials
-from isaaclab.sim.spawners.spawner_cfg import DeformableObjectSpawnerCfg, RigidObjectSpawnerCfg
-from isaaclab.utils.configclass import configclass
+from isaaclab.utils import configclass
+
+from .. import materials
+from ..spawner_cfg import DeformableObjectSpawnerCfg, RigidObjectSpawnerCfg
 
 
 @configclass
@@ -26,6 +27,8 @@ class MeshCfg(RigidObjectSpawnerCfg, DeformableObjectSpawnerCfg):
     - Deformable body properties: Applied to the parent prim: ``{prim_path}``.
     - Collision properties: Applied to the simulation mesh ``{prim_path}/sim_mesh`` for deformable bodies,
       and to the mesh prim ``{prim_path}/geometry/mesh`` otherwise.
+    - Mesh-collision properties: Applied to the mesh prim ``{prim_path}/geometry/mesh`` of rigid bodies,
+      overriding the default approximation the spawner picks for the shape. Not supported for deformable bodies.
     - Rigid body properties: Applied to the parent prim: ``{prim_path}``.
 
     where ``{prim_path}`` is the path to the prim in the USD stage and ``{prim_path}/geometry/mesh``
@@ -41,8 +44,8 @@ class MeshCfg(RigidObjectSpawnerCfg, DeformableObjectSpawnerCfg):
     visual_material_path: str = "material"
     """Path to the visual material to use for the prim. Defaults to "material".
 
-    If the path is relative, then it will be relative to the prim's path.
-    This parameter is ignored if `visual_material` is not None.
+    If the path is relative, then it will be relative to the geometry prim ``{prim_path}/geometry``.
+    This parameter is ignored if `visual_material` is None.
     """
 
     visual_material: materials.VisualMaterialCfg | None = None
@@ -55,21 +58,23 @@ class MeshCfg(RigidObjectSpawnerCfg, DeformableObjectSpawnerCfg):
     physics_material_path: str = "material"
     """Path to the physics material to use for the prim. Defaults to "material".
 
-    If the path is relative, then it will be relative to the prim's path.
-    This parameter is ignored if `physics_material` is not None.
+    If the path is relative, then it will be relative to the geometry prim ``{prim_path}/geometry``.
+    This parameter is ignored if `physics_material` is None.
     """
 
     physics_material: (
         materials.PhysicsMaterialCfg
         | materials.RigidBodyMaterialFragment
-        | list[materials.RigidBodyMaterialFragment]
+        | materials.DeformableMaterialFragment
+        | list[materials.RigidBodyMaterialFragment | materials.DeformableMaterialFragment]
         | None
     ) = None
     """Physics material properties.
 
     Accepts either a legacy material cfg, a single
-    :class:`~isaaclab.sim.spawners.materials.RigidBodyMaterialFragment`, or a list of such
-    single-namespace fragments.
+    :class:`~isaaclab.sim.spawners.materials.RigidBodyMaterialFragment` or
+    :class:`~isaaclab.sim.spawners.materials.DeformableMaterialFragment`, or a list of such
+    single-namespace fragments (rigid and deformable fragments may be mixed in one list).
 
     Note:
         If None, then no physics material will be added.
@@ -115,7 +120,7 @@ class MeshCuboidCfg(MeshCfg):
 class MeshCylinderCfg(MeshCfg):
     """Configuration parameters for a cylinder mesh prim with deformable properties.
 
-    See :meth:`spawn_cylinder` for more information.
+    See :meth:`spawn_mesh_cylinder` for more information.
     """
 
     func: Callable | str = "{DIR}.meshes:spawn_mesh_cylinder"
@@ -132,7 +137,7 @@ class MeshCylinderCfg(MeshCfg):
 class MeshCapsuleCfg(MeshCfg):
     """Configuration parameters for a capsule mesh prim.
 
-    See :meth:`spawn_capsule` for more information.
+    See :meth:`spawn_mesh_capsule` for more information.
     """
 
     func: Callable | str = "{DIR}.meshes:spawn_mesh_capsule"
@@ -149,7 +154,7 @@ class MeshCapsuleCfg(MeshCfg):
 class MeshConeCfg(MeshCfg):
     """Configuration parameters for a cone mesh prim.
 
-    See :meth:`spawn_cone` for more information.
+    See :meth:`spawn_mesh_cone` for more information.
     """
 
     func: Callable | str = "{DIR}.meshes:spawn_mesh_cone"

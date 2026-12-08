@@ -23,6 +23,10 @@ inputs:
     description: 'Path to Dockerfile, relative to the repository root'
     default: 'docker/Dockerfile.base'
     required: false
+  platform:
+    description: 'Target platform for the build and its dependency-cache identity'
+    default: 'linux/amd64'
+    required: false
   ecr-url:
     description: >
       ECR repository URL (e.g. "123456789.dkr.ecr.us-west-2.amazonaws.com/my-repo").
@@ -74,6 +78,8 @@ runs:
 
     - name: Setup docker config and login to nvcr.io
       uses: ./.github/actions/_lib/setup-docker-config
+      with:
+        base-image-ref: ${{ inputs.isaacsim-base-image }}:${{ inputs.isaacsim-version }}
 
     ##### 2: Resolve ECR URL #####
 
@@ -206,6 +212,7 @@ runs:
         dockerfile-path: ${{ inputs.dockerfile-path }}
         isaacsim-base-image: ${{ inputs.isaacsim-base-image }}
         isaacsim-version: ${{ inputs.isaacsim-version }}
+        platform: ${{ inputs.platform }}
 
     - name: Check deps cache
       id: deps-cache
@@ -229,8 +236,7 @@ runs:
           echo "deps-cache-hit=true" >> "$GITHUB_OUTPUT"
         else
           echo "🟠 Deps cache MISS 😿😿😿 (${DEPS_HASH}). Will build now. 🐢🐢🐢"
-          echo "DEPS_ECR_IMAGE=${DEPS_ECR_IMAGE}" >> "$GITHUB_ENV"
-          echo "PUSH_DEPS_IMAGE=true"             >> "$GITHUB_ENV"
+          echo "publish-image=${DEPS_ECR_IMAGE}" >> "$GITHUB_OUTPUT"
         fi
 
     ##### 6: Full build (delegated to docker-build) #####
@@ -248,6 +254,7 @@ runs:
         isaacsim-base-image: ${{ inputs.isaacsim-base-image }}
         isaacsim-version: ${{ inputs.isaacsim-version }}
         dockerfile-path: ${{ inputs.dockerfile-path }}
+        platform: ${{ inputs.platform }}
         cache-from: ${{ steps.resolve-ecr.outputs.available == 'true' && format('type=registry,ref={0}', env.CACHE_IMAGE) || '' }}
         cache-to: ${{ steps.resolve-ecr.outputs.available == 'true' && format('type=registry,ref={0},mode=max', env.CACHE_IMAGE) || '' }}
         deps-hash: ${{ steps.deps-hash.outputs.hash }}
@@ -301,8 +308,10 @@ runs:
     # install inputs hit the fast path (step 5) instead of doing a full build.
 
     - name: Push deps tag
-      if: env.PUSH_DEPS_IMAGE == 'true'
+      if: steps.deps-cache.outputs.publish-image != ''
       shell: bash
+      env:
+        DEPS_ECR_IMAGE: ${{ steps.deps-cache.outputs.publish-image }}
       run: |
         echo "🔵 Pushing deps image for future cache hits: ${DEPS_ECR_IMAGE}"
         docker tag "${{ inputs.image-tag }}" "${DEPS_ECR_IMAGE}"

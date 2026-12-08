@@ -8,24 +8,24 @@
 PhysX currently assigns a collider to the first USD collision group that contains it and implements
 only the scene-wide ``physxScene:invertCollisionGroupFilter`` switch. It does not implement the
 standard per-group ``physics:invertFilteredGroups`` attribute. Consequently, independently authored
-groups cannot be layered with environment isolation or manager groups without changing their
+groups cannot be layered with environment isolation or scene groups without changing their
 meaning. This module snapshots those inputs, partitions colliders into exclusive effective profiles,
 and lowers the resulting allow graph to one generated PhysX group per profile.
 """
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from isaaclab.cloner import path as clone_path
 from isaaclab.physics._collision_filter import CompiledCollisionFilter
 
 if TYPE_CHECKING:
     from pxr import Usd, UsdPhysics
 
     from isaaclab.cloner import ClonePlan
-    from isaaclab.physics import CollisionGroupCfg
+    from isaaclab.scene import CollisionGroupCfg
 
 
 GENERATED_COLLISION_ROOT = "/World/IsaacLabCollisionFilter"
@@ -35,7 +35,7 @@ GENERATED_COLLISION_ROOT = "/World/IsaacLabCollisionFilter"
 @dataclass(frozen=True)
 class _Profile:
     world: int | None
-    manager_groups: tuple[str, ...]
+    scene_groups: tuple[str, ...]
     authored_groups: tuple[int, ...]
 
 
@@ -63,7 +63,7 @@ def apply_collision_filter(
     plan: ClonePlan,
     groups: dict[str, CollisionGroupCfg] | None,
 ) -> None:
-    """Realize manager collision policy and environment isolation on a PhysX USD stage.
+    """Realize scene collision policy and environment isolation on a PhysX USD stage.
 
     Destination colliders must already be present in USD. Production clone plans satisfy this by
     running :class:`isaaclab.cloner.UsdReplicateContext` before the manager barrier. Native PhysX
@@ -78,7 +78,7 @@ def apply_collision_filter(
         stage: Stage containing assembled collider prims.
         physics_scene_path: Path of the active PhysX physics scene.
         plan: Completed clone layout.
-        groups: Optional backend-neutral manager policy.
+        groups: Optional backend-neutral scene policy.
 
     Raises:
         RuntimeError: If required scene/destination topology is missing or the generated namespace
@@ -99,10 +99,13 @@ def apply_collision_filter(
         raise RuntimeError(f"PhysX collision-filter namespace already exists at {GENERATED_COLLISION_ROOT!r}.")
 
     if isolate_environments and not has_policy:
-        if plan.env_ids is None or len(plan.env_ids) < 2:
+        if len(plan.topology.world_prototype_layout) < 2:
             return
-        env_paths = [plan.env_template.format(int(env_id)) for env_id in plan.env_ids]
-        global_paths = list(plan.global_paths)
+        env_paths = [
+            plan.env_template.format(int(env_id)) for env_id in range(len(plan.topology.world_prototype_layout))
+        ]
+        templates, starts = clone_path.get_world_prototype_asset_templates(plan)
+        global_paths = list(templates[: starts[1]])
         if not _authored_groups(stage) and not stage.GetPrimAtPath("/World/collisions").IsValid():
             _author_compact_environment_isolation(
                 stage, physics_scene_path, "/World/collisions", env_paths, global_paths
@@ -229,86 +232,39 @@ def _discover_topology(stage: Usd.Stage, plan: ClonePlan) -> dict[str, int | Non
     }
     if not paths:
         return {}
-    row_count = len(plan.sources)
-    if len(plan.destinations) != row_count:
-        raise ValueError("ClonePlan.sources and ClonePlan.destinations must have equal length.")
-    if plan.env_ids is None:
-        if row_count:
-            raise ValueError("ClonePlan.env_ids is required to compile replicated collision topology.")
-        env_ids: tuple[int, ...] = ()
-    else:
-        env_ids = tuple(map(int, plan.env_ids))
-    expected_shape = (row_count, len(env_ids))
-    if tuple(plan.clone_mask.shape) != expected_shape:
-        raise ValueError(f"ClonePlan.clone_mask must have shape {expected_shape}, got {plan.clone_mask.shape}.")
+    sources = clone_path.get_asset_prototype_paths(plan)
+    templates, starts, world_ids, world_starts = clone_path.get_world_prototype_asset_templates(
+        plan, include_world_indices=True
+    )
+    shared = templates[: starts[1]]
+    worlds = {}
+    for collider in paths:
+        matched = clone_path.match(collider, plan.env_template)
+        world = int(matched.instance) if matched is not None and matched.instance.isdigit() else None
+        if any(_is_at_or_below(collider, root) for root in shared):
+            world = None
+        elif plan.isolate_environments and len(plan.topology.world_prototype_layout) > 1:
+            if world is None or world >= len(plan.topology.world_prototype_layout):
+                raise RuntimeError(
+                    f"Collider {collider!r} is outside the planned worlds; declare it as a shared asset."
+                )
+        worlds[collider] = world if plan.isolate_environments else None
 
-    global_roots = tuple(plan.global_paths)
-    environment_matcher = _environment_path_matcher(plan.env_template)
-    env_id_set = set(env_ids)
-    worlds: dict[str, int | None] = {}
-    for path in paths:
-        match = environment_matcher.fullmatch(path)
-        matched_world = None if match is None else int(match.group("env"))
-        worlds[path] = matched_world if matched_world in env_id_set else None
-
-    missing: list[str] = []
-    for row, (source, destination) in enumerate(zip(plan.sources, plan.destinations)):
-        source_colliders = [path for path in paths if _is_at_or_below(path, source)]
-        for column, selected in enumerate(plan.clone_mask[row]):
-            if not selected:
+    for group in range(1, len(starts) - 1):
+        for index in range(starts[group], starts[group + 1]):
+            source = sources[plan.topology.world_prototypes[index]]
+            if source is None:
                 continue
-            world = env_ids[column]
-            destination_root = destination.format(world)
-            for source_path in source_colliders:
-                target_path = destination_root + source_path[len(source) :]
-                if target_path not in paths:
-                    missing.append(target_path)
-                    continue
-                previous = worlds[target_path]
-                if previous is not None and previous != world:
-                    raise ValueError(f"Collider {target_path!r} is assigned to worlds {previous} and {world}.")
-                worlds[target_path] = world
-
-    if missing:
-        preview = ", ".join(repr(path) for path in sorted(set(missing))[:5])
-        extra = " ..." if len(set(missing)) > 5 else ""
-        raise RuntimeError(
-            "PhysX collision filtering requires USD destination collider topology at the manager barrier;"
-            f" missing {preview}{extra}. Ensure UsdReplicateContext runs before collision filtering."
-        )
-
-    if plan.isolate_environments and len(env_ids) > 1:
-        unresolved = sorted(
-            path
-            for path, world in worlds.items()
-            if world is None and not any(_is_at_or_below(path, root) for root in global_roots)
-        )
-        if unresolved:
-            preview = ", ".join(repr(path) for path in unresolved[:5])
-            extra = " ..." if len(unresolved) > 5 else ""
-            raise RuntimeError(
-                "PhysX environment isolation found colliders outside every planned environment and "
-                f"ClonePlan.global_paths: {preview}{extra}. Declare shared collider roots as global paths."
-            )
-
-    return {
-        path: worlds[path]
-        if plan.isolate_environments and not any(_is_at_or_below(path, root) for root in global_roots)
-        else None
-        for path in sorted(paths)
-    }
-
-
-def _environment_path_matcher(env_template: str) -> re.Pattern[str]:
-    marker = "__ISAACLAB_ENV_ID__"
-    try:
-        concrete = env_template.format(marker)
-    except (IndexError, KeyError, ValueError) as exc:
-        raise ValueError(f"Invalid ClonePlan.env_template {env_template!r}.") from exc
-    if concrete.count(marker) != 1:
-        raise ValueError("ClonePlan.env_template must contain exactly one environment-id replacement field.")
-    prefix, suffix = concrete.split(marker)
-    return re.compile(rf"{re.escape(prefix)}(?P<env>-?[0-9]+){re.escape(suffix)}(?:/.*)?")
+            source_colliders = [collider for collider in paths if _is_at_or_below(collider, source)]
+            for world in world_ids[world_starts[group] : world_starts[group + 1]]:
+                destination = templates[index].format(int(world))
+                for collider in source_colliders:
+                    target = clone_path.rebase(collider, source, destination)
+                    if target not in paths:
+                        raise RuntimeError(
+                            f"PhysX collision filtering requires USD destination collider topology; missing {target!r}."
+                        )
+    return {collider: worlds[collider] for collider in sorted(paths)}
 
 
 def _snapshot_authored_policy(
@@ -414,7 +370,7 @@ def _profiles_allow(
 ) -> bool:
     if first.world is not None and second.world is not None and first.world != second.world:
         return False
-    if policy is not None and policy.filters(first.manager_groups, second.manager_groups):
+    if policy is not None and policy.filters(first.scene_groups, second.scene_groups):
         return False
     return authored.allows(first.authored_groups, second.authored_groups)
 

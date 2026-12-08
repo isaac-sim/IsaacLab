@@ -19,8 +19,8 @@ Do not use this skill for unrelated curriculum, command sampling, or reward shap
 
 1. Identify what should vary: assets, physics properties, observations, initial state, external disturbances, or rendering.
 2. Identify the task workflow: direct (`DirectRLEnv` or `DirectMARLEnv`) or manager-based. Both can use `EventManager` through an `events` config.
-3. Identify the active target backend: PhysX, Newton, or both through `PresetCfg`.
-4. Check whether the randomization function has backend-specific behavior or unsupported backends in `source/isaaclab/isaaclab/envs/mdp/events.py`.
+3. Identify the active target backend: OvPhysX, Newton, or Isaac Sim PhysX, with `PresetCfg` when alternatives are needed. The manager-based base-environment tutorials use OvPhysX without Kit.
+4. Check whether the randomization function has backend-specific behavior or unsupported backends in `source/isaaclab/isaaclab/envs/mdp/events.py` and `visual_events.py`. For portable color randomization, declare a `VisualMaterialCfg` and use `randomize_visual_material` after initialization (`startup` or `reset`), not Kit Replicator's `randomize_visual_color`.
 5. Choose the event mode:
    - Use prestartup events for USD-level properties that must be authored before simulation starts.
    - Use startup events for one-time setup randomization after simulation starts.
@@ -62,8 +62,8 @@ Keep this skill synchronized with `source/isaaclab/isaaclab/managers/event_manag
 - [Examples](examples.md)
 - [Evaluations](evaluations.md)
 - [Event manager source](../../../source/isaaclab/isaaclab/managers/event_manager.py)
-- [Direct workflow randomization tutorial](../../../docs/source/tutorials/03_envs/create_direct_rl_env.rst)
-- [Manager-based event terms tutorial](../../../docs/source/tutorials/03_envs/create_manager_base_env.rst)
+- [Direct workflow randomization tutorial](../../../docs/source/how-to/create_direct_rl_env.rst)
+- [Manager-based event terms tutorial](../../../docs/source/how-to/create_manager_base_env.rst)
 - [Curriculum utilities guide](../../../docs/source/how-to/curriculums.rst)
 - [Core Lift ADR config](../../../source/isaaclab_tasks/isaaclab_tasks/core/lift/adr_curriculum.py)
 - [Managers API](../../../docs/source/api/lab/isaaclab.managers.rst)

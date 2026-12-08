@@ -3,23 +3,9 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Launch Isaac Sim Simulator first."""
-
-from isaaclab.app import AppLauncher
-
-# launch omniverse app
-# note: need to enable cameras to be able to make replicator core available
-simulation_app = AppLauncher(headless=True, enable_cameras=True).app
-
-"""Rest everything follows."""
-
-import ast
-import inspect
-import textwrap
-
 import pytest
 
-from pxr import UsdPhysics
+from pxr import Sdf, Usd, UsdPhysics
 
 import isaaclab.sim as sim_utils
 from isaaclab.sim.utils import queries
@@ -33,7 +19,6 @@ def test_setup_teardown():
     """Create a blank new stage for each test."""
     # Setup: Create a new stage
     sim_utils.create_new_stage()
-    sim_utils.update_stage()
 
     # Yield for the test
     yield
@@ -129,22 +114,6 @@ def test_find_matching_prims_uses_unbounded_full_path_regex():
     assert [prim.GetPath().pathString for prim in matches] == ["/World/Robot/foo", "/World/A/foo", "/World/B/foo"]
 
 
-def test_find_matching_prims_has_no_inferred_traversal_bounds():
-    """The query must not narrow or prune USD traversal from the user's regex."""
-    sources = (sim_utils.find_matching_prims, queries._iter_matching_prims_in_subtree)
-    tree = ast.parse("\n".join(textwrap.dedent(inspect.getsource(function)) for function in sources))
-    called_methods = {
-        node.func.attr for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-    }
-    called_functions = {
-        node.func.id for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-    }
-
-    assert "GetPrimAtPath" not in called_methods
-    assert "PruneChildren" not in called_methods
-    assert "_bound_search" not in called_functions
-
-
 def test_find_matching_prims_fullmatches_top_level_alternation():
     """Anchoring applies to the complete expression rather than individual alternatives."""
     sim_utils.create_prim("/World/Robot/foo/bar")
@@ -165,6 +134,22 @@ def test_find_matching_prims_includes_inactive_and_undefined_prims():
     matches = sim_utils.find_matching_prims(r"/World/(Inactive|Undefined)")
 
     assert [prim.GetPath().pathString for prim in matches] == ["/World/Inactive", "/World/Undefined"]
+
+
+def test_resolve_prim_path_mapping_uses_selected_stage():
+    """Mapping returns eager root triples from the explicit stage or the current stage, without a clone plan."""
+    current_prim = sim_utils.get_current_stage().DefinePrim("/Source/Mount/Child", "Xform")
+    other_stage = Usd.Stage.CreateInMemory()
+    other_prim = other_stage.DefinePrim("/Source/Geometry/link/Mount/Child", "Xform")
+    source, destination = "/Source/(Geometry/.*/)?Mount", "/Target/env_{}/(Geometry/.*/)?Mount_1"
+
+    assert queries.resolve_prim_path_mapping(source, destination, suffix_regex="/Child") == [
+        (current_prim, "/Source/Mount", "/Target/env_{}/Mount_1")
+    ]
+    assert queries.resolve_prim_path_mapping(source, destination, other_stage, suffix_regex="/Child") == [
+        (other_prim, "/Source/Geometry/link/Mount", "/Target/env_{}/Geometry/link/Mount_1")
+    ]
+    assert queries.resolve_prim_path_mapping(source, destination, suffix_regex="/Missing") == []
 
 
 def test_get_all_matching_child_prims():
@@ -275,6 +260,7 @@ def test_find_global_fixed_joint_prim():
     assert sim_utils.find_global_fixed_joint_prim("/World/ANYmal") is None
     assert sim_utils.find_global_fixed_joint_prim("/World/Franka") is not None
     assert sim_utils.find_global_fixed_joint_prim("/World/Franka_Isaac") is not None
+    assert sim_utils.find_global_fixed_joint_prim(Sdf.Path("/World/Franka")) is not None
 
     # make fixed joint disabled manually
     joint_prim = sim_utils.find_global_fixed_joint_prim("/World/Franka")

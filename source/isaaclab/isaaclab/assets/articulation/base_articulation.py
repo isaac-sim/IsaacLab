@@ -18,8 +18,8 @@ import torch
 import warp as wp
 
 from ...sim import SimulationContext
-from ...utils.buffers import TimestampedBufferWarp
-from ...utils.leapp.leapp_semantics import OutputKindEnum, joint_names_resolver, leapp_tensor_semantics
+from ...utils.buffers import TimestampedBuffer
+from ...utils.leapp.leapp_semantics import Kind, joint_axes_resolver, leapp_tensor_semantics
 from ...utils.warp import ProxyArray
 from ..asset_base import AssetBase
 from . import ordering_kernels
@@ -27,9 +27,8 @@ from .ordering import ArticulationNameMap, ArticulationOrderingConvention, build
 from .ordering_resolvers import _resolve_articulation_ordering_names
 
 if TYPE_CHECKING:
-    from isaaclab.actuators import ActuatorCollection
-    from isaaclab.utils.wrench_composer import WrenchComposer
-
+    from ...actuators import ActuatorCollection
+    from ...utils.wrench_composer import WrenchComposer
     from .articulation_cfg import ArticulationCfg
     from .base_articulation_data import BaseArticulationData
 
@@ -451,7 +450,9 @@ class BaseArticulation(AssetBase):
 
         A floating-base articulation can translate and rotate freely in space, so
         its base contributes 6 DoFs (3 linear, 3 angular). A fixed-base articulation
-        is bolted to the world and contributes 0.
+        is bolted to the world and contributes 0. A backend may also report 0 for a base
+        that is not fixed: Newton does for a root link jointed to the world by a non-free
+        joint (for example, a revolute joint), whose DoFs are regular joints.
 
         Use this to map an actuated-joint index ``j`` to its column in the Jacobian
         / mass matrix / gravity vector: ``column = j + num_base_dofs``.
@@ -1596,7 +1597,7 @@ class BaseArticulation(AssetBase):
         body_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
         env_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
     ) -> None:
-        """Set inertias of all bodies in the simulation world frame.
+        """Set inertias of all bodies about their centers of mass, expressed in the body link frames.
 
         .. note::
             This method expects partial data.
@@ -1620,7 +1621,7 @@ class BaseArticulation(AssetBase):
         body_mask: wp.array | None = None,
         env_mask: wp.array | None = None,
     ) -> None:
-        """Set inertias of all bodies in the simulation world frame.
+        """Set inertias of all bodies about their centers of mass, expressed in the body link frames.
 
         .. note::
             This method expects full data.
@@ -1636,7 +1637,7 @@ class BaseArticulation(AssetBase):
         """
         raise NotImplementedError()
 
-    @leapp_tensor_semantics(kind=OutputKindEnum.JOINT_POSITION, element_names_resolver=joint_names_resolver)
+    @leapp_tensor_semantics(kind=Kind.JOINT_POSITION, axes_resolver=joint_axes_resolver)
     def set_joint_position_target_index(
         self,
         *,
@@ -1648,7 +1649,7 @@ class BaseArticulation(AssetBase):
         """Set joint position targets into internal buffers.
 
         .. deprecated::
-            Use :attr:`isaaclab.actuators.ActuatorCollection.command` and call
+            Use :attr:`isaaclab.actuators.ActuatorCollection.target_command` and call
             ``set_position_index``.
 
         .. note::
@@ -1675,51 +1676,7 @@ class BaseArticulation(AssetBase):
             value=target, joint_ids=joint_ids, env_ids=env_ids, full_data=full_data
         )
 
-    def _write_deprecated_native_actuator_gain(
-        self,
-        writer_name: Literal["write_actuator_stiffness_to_sim", "write_actuator_damping_to_sim"],
-        gain_name: Literal["kp", "kd"],
-        values: torch.Tensor,
-        env_ids: torch.Tensor,
-        joint_ids: torch.Tensor,
-    ) -> None:
-        """Warn and forward a legacy native-controller gain write."""
-        from isaaclab.actuators.newton import write_group_parameter  # noqa: PLC0415
-
-        warnings.warn(
-            f"{writer_name} is deprecated in 3.x and will be removed in 4.0. Use "
-            "randomize_actuator_gains for managed randomization or "
-            "isaaclab.actuators.newton.write_group_parameter for direct controller writes.",
-            DeprecationWarning,
-            stacklevel=3,
-        )
-        # Split the articulation-level joint selection into per-group columns.
-        joint_ids_long = joint_ids.to(self.device, dtype=torch.long)
-        for group_name in getattr(self.actuators, "_native_group_names", ()):
-            group_joints = self.actuators._group_joint_indices[group_name]
-            if isinstance(group_joints, slice):
-                in_group = torch.ones_like(joint_ids_long, dtype=torch.bool)
-                group_columns = joint_ids_long
-            else:
-                column_of_joint = torch.full((self.num_joints,), -1, dtype=torch.long, device=self.device)
-                group_joints = group_joints.to(self.device, dtype=torch.long)
-                column_of_joint[group_joints] = torch.arange(group_joints.numel(), device=self.device)
-                columns = column_of_joint[joint_ids_long]
-                in_group = columns >= 0
-                group_columns = columns[in_group]
-            if not bool(in_group.any()):
-                continue
-            write_group_parameter(
-                self.actuators,
-                group_name,
-                "controller",
-                gain_name,
-                values[:, in_group],
-                env_ids=env_ids,
-                joint_ids=group_columns,
-            )
-
-    @leapp_tensor_semantics(kind=OutputKindEnum.JOINT_POSITION, element_names_resolver=joint_names_resolver)
+    @leapp_tensor_semantics(kind=Kind.JOINT_POSITION, axes_resolver=joint_axes_resolver)
     def set_joint_position_target_mask(
         self,
         *,
@@ -1730,7 +1687,7 @@ class BaseArticulation(AssetBase):
         """Set joint position targets into internal buffers.
 
         .. deprecated::
-            Use :attr:`isaaclab.actuators.ActuatorCollection.command` and call
+            Use :attr:`isaaclab.actuators.ActuatorCollection.target_command` and call
             ``set_position_mask``.
 
         .. note::
@@ -1757,7 +1714,7 @@ class BaseArticulation(AssetBase):
             env_mask=_as_bool_mask(env_mask),
         )
 
-    @leapp_tensor_semantics(kind=OutputKindEnum.JOINT_VELOCITY, element_names_resolver=joint_names_resolver)
+    @leapp_tensor_semantics(kind=Kind.JOINT_VELOCITY, axes_resolver=joint_axes_resolver)
     def set_joint_velocity_target_index(
         self,
         *,
@@ -1769,7 +1726,7 @@ class BaseArticulation(AssetBase):
         """Set joint velocity targets into internal buffers.
 
         .. deprecated::
-            Use :attr:`isaaclab.actuators.ActuatorCollection.command` and call
+            Use :attr:`isaaclab.actuators.ActuatorCollection.target_command` and call
             ``set_velocity_index``.
 
         .. note::
@@ -1796,7 +1753,7 @@ class BaseArticulation(AssetBase):
             value=target, joint_ids=joint_ids, env_ids=env_ids, full_data=full_data
         )
 
-    @leapp_tensor_semantics(kind=OutputKindEnum.JOINT_VELOCITY, element_names_resolver=joint_names_resolver)
+    @leapp_tensor_semantics(kind=Kind.JOINT_VELOCITY, axes_resolver=joint_axes_resolver)
     def set_joint_velocity_target_mask(
         self,
         *,
@@ -1807,7 +1764,7 @@ class BaseArticulation(AssetBase):
         """Set joint velocity targets into internal buffers.
 
         .. deprecated::
-            Use :attr:`isaaclab.actuators.ActuatorCollection.command` and call
+            Use :attr:`isaaclab.actuators.ActuatorCollection.target_command` and call
             ``set_velocity_mask``.
 
         .. note::
@@ -1834,7 +1791,7 @@ class BaseArticulation(AssetBase):
             env_mask=_as_bool_mask(env_mask),
         )
 
-    @leapp_tensor_semantics(kind=OutputKindEnum.JOINT_EFFORT, element_names_resolver=joint_names_resolver)
+    @leapp_tensor_semantics(kind=Kind.JOINT_EFFORT, axes_resolver=joint_axes_resolver)
     def set_joint_effort_target_index(
         self,
         *,
@@ -1846,7 +1803,7 @@ class BaseArticulation(AssetBase):
         """Set joint efforts into internal buffers.
 
         .. deprecated::
-            Use :attr:`isaaclab.actuators.ActuatorCollection.command` and call
+            Use :attr:`isaaclab.actuators.ActuatorCollection.target_command` and call
             ``set_effort_index``.
 
         .. note::
@@ -1873,7 +1830,7 @@ class BaseArticulation(AssetBase):
             value=target, joint_ids=joint_ids, env_ids=env_ids, full_data=full_data
         )
 
-    @leapp_tensor_semantics(kind=OutputKindEnum.JOINT_EFFORT, element_names_resolver=joint_names_resolver)
+    @leapp_tensor_semantics(kind=Kind.JOINT_EFFORT, axes_resolver=joint_axes_resolver)
     def set_joint_effort_target_mask(
         self,
         *,
@@ -1884,7 +1841,7 @@ class BaseArticulation(AssetBase):
         """Set joint efforts into internal buffers.
 
         .. deprecated::
-            Use :attr:`isaaclab.actuators.ActuatorCollection.command` and call
+            Use :attr:`isaaclab.actuators.ActuatorCollection.target_command` and call
             ``set_effort_mask``.
 
         .. note::
@@ -2741,7 +2698,7 @@ class BaseArticulation(AssetBase):
     def _get_backend_ordered_joint_buffer(
         self,
         user_buffer: wp.array,
-        backend_buffer: wp.array | TimestampedBufferWarp | None,
+        backend_buffer: wp.array | TimestampedBuffer | None,
         *,
         component_count: int | None = None,
     ) -> wp.array:
@@ -2761,7 +2718,7 @@ class BaseArticulation(AssetBase):
         Args:
             user_buffer: Public-order joint buffer to reorder.
             backend_buffer: Backend-order staging destination, either a raw Warp
-                array or a :class:`~isaaclab.utils.buffers.TimestampedBufferWarp`.
+                array or a :class:`~isaaclab.utils.buffers.TimestampedBuffer`.
                 Required when the articulation has a non-identity joint ordering.
             component_count: Number of trailing components per joint for a
                 three-dimensional buffer, or ``None`` for a two-dimensional buffer.
@@ -2780,7 +2737,7 @@ class BaseArticulation(AssetBase):
         if backend_buffer is None:
             detail = "backend staging" if component_count is None else "3-D backend staging"
             raise RuntimeError(f"{self.__backend_name__} joint ordering requires {detail}.")
-        backend_data = backend_buffer.data if isinstance(backend_buffer, TimestampedBufferWarp) else backend_buffer
+        backend_data = backend_buffer.data if isinstance(backend_buffer, TimestampedBuffer) else backend_buffer
         if component_count is None:
             wp.launch(
                 ordering_kernels.reorder_2d_user_to_backend,
@@ -3240,7 +3197,7 @@ class BaseArticulation(AssetBase):
         joint_ids: Sequence[int] | slice | torch.Tensor | wp.array | None = None,
         env_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
     ) -> None:
-        """Deprecated. Use :attr:`isaaclab.actuators.ActuatorCollection.command` and call
+        """Deprecated. Use :attr:`isaaclab.actuators.ActuatorCollection.target_command` and call
         ``set_position_index``.
         """
         warnings.warn(
@@ -3259,7 +3216,7 @@ class BaseArticulation(AssetBase):
         joint_ids: Sequence[int] | slice | torch.Tensor | wp.array | None = None,
         env_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
     ) -> None:
-        """Deprecated. Use :attr:`isaaclab.actuators.ActuatorCollection.command` and call
+        """Deprecated. Use :attr:`isaaclab.actuators.ActuatorCollection.target_command` and call
         ``set_velocity_index``.
         """
         warnings.warn(
@@ -3278,7 +3235,7 @@ class BaseArticulation(AssetBase):
         joint_ids: Sequence[int] | slice | torch.Tensor | wp.array | None = None,
         env_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
     ) -> None:
-        """Deprecated. Use :attr:`isaaclab.actuators.ActuatorCollection.command` and call
+        """Deprecated. Use :attr:`isaaclab.actuators.ActuatorCollection.target_command` and call
         ``set_effort_index``.
         """
         warnings.warn(

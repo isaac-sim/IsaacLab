@@ -5,21 +5,55 @@
 
 from __future__ import annotations
 
+import re
 import warnings
 from collections.abc import Callable
 from dataclasses import MISSING
 from typing import TYPE_CHECKING
 
-from isaaclab.cloner import CloneCfg, InclusionSet
-from isaaclab.cloner import add as clone_add
-from isaaclab.cloner.cloner_cfg import _resolve_clone_cfg
-from isaaclab.utils import find_unique_string_name
-from isaaclab.utils.configclass import configclass
+from ..cloner import CloneCfg, InclusionSet
+from ..cloner import add as clone_add
+from ..utils import configclass, find_unique_string_name, replace
 
 if TYPE_CHECKING:
-    from isaaclab.assets import AssetBaseCfg
-
+    from ..assets import AssetBaseCfg
     from .interactive_scene import InteractiveScene
+
+
+@configclass
+class CollisionGroupCfg:
+    """Declarative membership and filtering rules for one collision group.
+
+    Prim selectors are regular expressions matched against the entire prim path. A group filters
+    collisions with the groups named by :attr:`filtered_groups`. When
+    :attr:`invert_filtered_groups` is set, it instead filters collisions with every group not
+    named by :attr:`filtered_groups`.
+    """
+
+    prim_path_exprs: tuple[str, ...] = MISSING
+    """Whole-path regular expressions selecting collider prims in this group."""
+
+    filtered_groups: tuple[str, ...] = ()
+    """Names of collision groups used by this group's filtering rule."""
+
+    invert_filtered_groups: bool = False
+    """Whether :attr:`filtered_groups` is the allow-list rather than the deny-list."""
+
+    def validate_config(self) -> None:
+        """Validate the selector regular expressions."""
+        for field_name in ("prim_path_exprs", "filtered_groups"):
+            values = getattr(self, field_name)
+            if not isinstance(values, (list, tuple)):
+                raise TypeError(f"CollisionGroupCfg.{field_name} must be a list or tuple of strings.")
+            if not all(isinstance(value, str) for value in values):
+                raise TypeError(f"CollisionGroupCfg.{field_name} must contain only strings.")
+        if not isinstance(self.invert_filtered_groups, bool):
+            raise TypeError("CollisionGroupCfg.invert_filtered_groups must be a bool.")
+        for selector in self.prim_path_exprs:
+            try:
+                re.compile(selector)
+            except (re.error, TypeError) as exc:
+                raise ValueError(f"Invalid collision-group prim-path regex {selector!r}: {exc}.") from exc
 
 
 @configclass
@@ -42,8 +76,9 @@ class InteractiveSceneCfg:
         import isaaclab.sim as sim_utils
         from isaaclab.assets import AssetBaseCfg
         from isaaclab.scene import InteractiveSceneCfg
-        from isaaclab.sensors.ray_caster import GridPatternCfg, RayCasterCfg
-        from isaaclab.utils.configclass import configclass
+        from isaaclab.sensors.ray_caster import RayCasterCfg
+        from isaaclab.sensors.ray_caster.patterns import GridPatternCfg
+        from isaaclab.utils import configclass, replace
 
         from isaaclab_assets.robots.anymal import ANYMAL_C_CFG
 
@@ -57,9 +92,9 @@ class InteractiveSceneCfg:
             )
 
             # articulation - robot 1
-            robot_1 = ANYMAL_C_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot_1")
+            robot_1 = replace(ANYMAL_C_CFG, prim_path="{ENV_REGEX_NS}/Robot_1")
             # articulation - robot 2
-            robot_2 = ANYMAL_C_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot_2")
+            robot_2 = replace(ANYMAL_C_CFG, prim_path="{ENV_REGEX_NS}/Robot_2")
             robot_2.init_state.pos = (0.0, 1.0, 0.6)
 
             # sensor - ray caster attached to the base of robot 1 that scans the ground
@@ -105,33 +140,53 @@ class InteractiveSceneCfg:
     """
 
     replicate_physics: bool | None = None
-    """Deprecated compatibility input for :attr:`CloneCfg.replicate_physics`.
+    """Deprecated and ignored. Clone contexts are selected per asset."""
 
-    ``None`` delegates to :attr:`clone_cfg`. A boolean is copied into the scene's
-    private :class:`CloneCfg` snapshot and emits a :class:`DeprecationWarning`.
-    """
-
-    clone_in_fabric: bool = False
-    """Deprecated legacy Fabric cloning flag. Default is False.
-
-    Queued replication no longer forwards this flag to the PhysX replicator;
-    ``useFabricForReplication`` is always ``False``.
-    """
+    def __post_init__(self) -> None:
+        if self.replicate_physics is not None:
+            warnings.warn(
+                "InteractiveSceneCfg.replicate_physics is deprecated and ignored.", DeprecationWarning, stacklevel=2
+            )
 
     clone_cfg: CloneCfg = CloneCfg()
-    """Cloner-owned planning and dispatch policy."""
+    """Clone execution and legal scene-combination configuration."""
 
-    def resolve_clone_cfg(self) -> CloneCfg:
-        """Return the scene's clone policy snapshot."""
-        if self.replicate_physics is not None:
-            if not isinstance(self.replicate_physics, bool):
-                raise TypeError("InteractiveSceneCfg.replicate_physics must be a bool or None.")
-            warnings.warn(
-                "InteractiveSceneCfg.replicate_physics is deprecated; use clone_cfg.replicate_physics instead.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-        return _resolve_clone_cfg(self.clone_cfg, replicate_physics=self.replicate_physics)
+    export_usd_path: str | None = None
+    """USD file to export environment 0 to after asset initialization. Defaults to None (no export).
+
+    The export happens before startup events and the first physics step; see
+    :meth:`~isaaclab.scene.InteractiveScene.export_to_usd`. On PhysX and OvPhysX, setting it also has the
+    scene read the engine before its assets initialize, which the export compares against.
+    """
+
+    collision_filter: dict[str, CollisionGroupCfg] | None = None
+    """Declarative collision groups keyed by stable policy names. Defaults to ``None``.
+
+    Selectors identify collider prims, not their containing assets. The scene passes these
+    relationships to its clone plan; the active physics backend realizes them during assembly.
+    Cross-environment isolation is configured separately by :attr:`CloneCfg.isolate_environments`.
+    """
+
+    def validate_config(self) -> None:
+        """Validate scene collision relationships."""
+        if self.collision_filter is None:
+            return
+        if not isinstance(self.collision_filter, dict):
+            raise TypeError("InteractiveSceneCfg.collision_filter must be a dictionary or None.")
+        for group_name, group_cfg in self.collision_filter.items():
+            if not isinstance(group_name, str):
+                raise TypeError("InteractiveSceneCfg.collision_filter keys must be strings.")
+            if not isinstance(group_cfg, CollisionGroupCfg):
+                raise TypeError(
+                    f"Collision group {group_name!r} must be a CollisionGroupCfg, got {type(group_cfg).__name__}."
+                )
+
+        known_groups = set(self.collision_filter)
+        unknown_groups = sorted(
+            {name for group in self.collision_filter.values() for name in group.filtered_groups} - known_groups
+        )
+        if unknown_groups:
+            raise ValueError(f"Collision filter references unknown groups: {', '.join(unknown_groups)}.")
 
 
 def add(
@@ -200,7 +255,7 @@ def add(
         else:
             target_name = find_unique_string_name(source_name, lambda name: name not in used_names)
             if cfg.prim_path in paths:
-                cfg = cfg.replace(prim_path=find_unique_string_name(cfg.prim_path, lambda path: path not in paths))
+                cfg = replace(cfg, prim_path=find_unique_string_name(cfg.prim_path, lambda path: path not in paths))
             setattr(target, target_name, cfg)
             used_names.add(target_name)
             paths.add(cfg.prim_path)
@@ -217,7 +272,7 @@ def _scene_assets(
     """List the environment-scoped spawned assets of one scene."""
     # Deferred: config construction must stay importable without isaaclab.assets
     # (kitless factories); only scene composition pays for it.
-    from isaaclab.assets import AssetBaseCfg  # noqa: PLC0415
+    from ..assets import AssetBaseCfg  # noqa: PLC0415
 
     env_root = "{ENV_REGEX_NS}/"
     base_fields, assets = InteractiveSceneCfg.__dataclass_fields__, []

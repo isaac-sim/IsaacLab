@@ -1,6 +1,37 @@
 Changelog
 ---------
 
+.. towncrier release notes start
+
+0.4.0 (2026-12-03)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``PpispProcessor`` and ``PpispProcessorCfg``, which apply PPISP as a camera tensor processor. With Isaac
+  RTX and OVRTX they require ``CameraCfg.exposure = ExposureCfg(mode="neutral")`` and raise an error otherwise,
+  instead of changing the camera's exposure.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated ``apply_rtx_exposure_overrides``; cameras neutralize their exposure with
+  ``CameraCfg.exposure = ExposureCfg(mode="neutral")``.
+
+
+0.3.2 (2026-10-18)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Applied PPISP camera configuration during sensor construction. RTX exposure overrides were authored
+  before scene cloning or native import, and rendering consumed the prepared configuration.
+* Removed repeated normalization after USD discovery and reused controller scratch buffers across
+  image resolutions with the same batch size. Exposure overrides preserved existing schema list edits.
+
+
 0.3.1 (2026-07-24)
 ~~~~~~~~~~~~~~~~~~
 

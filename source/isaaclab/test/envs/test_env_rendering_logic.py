@@ -3,22 +3,21 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Launch Isaac Sim Simulator first."""
-
-from isaaclab.app import AppLauncher
-
-# launch Kit app
 # need to set "enable_cameras" true to be able to do rendering tests
-simulation_app = AppLauncher(headless=True, enable_cameras=True).app
 
-"""Rest everything follows."""
+from isaaclab_newton.physics import NewtonCfg
+
+from isaaclab.test.utils import launch_test_simulation
+from isaaclab.visualizers import VisualizerCfg
+
+launch_test_simulation(cfg=NewtonCfg(), visualizer=["newton"])
 
 import pytest
 import torch
-from isaaclab_physx.physics import IsaacEvents
-from isaaclab_visualizers.kit import KitVisualizer, KitVisualizerCfg
+from isaaclab_visualizers.newton import NewtonGLBackendCfg, NewtonGLVisualizer
 
 import isaaclab.sim as sim_utils
+from isaaclab.assets import RigidObjectCfg
 from isaaclab.envs import (
     DirectRLEnv,
     DirectRLEnvCfg,
@@ -29,7 +28,7 @@ from isaaclab.envs import (
 )
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, SimulationContext
-from isaaclab.utils.configclass import configclass
+from isaaclab.utils import configclass
 
 pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.isaacsim_ci]
 
@@ -39,6 +38,20 @@ class EmptyManagerCfg:
     """Empty specifications for the environment."""
 
     pass
+
+
+@configclass
+class SingleBodySceneCfg(InteractiveSceneCfg):
+    """Minimal non-empty scene so Newton can construct a physics model."""
+
+    cube: RigidObjectCfg = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Cube",
+        spawn=sim_utils.CuboidCfg(
+            size=(0.2, 0.2, 0.2),
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+            mass_props=sim_utils.MassCfg(mass=1.0),
+        ),
+    )
 
 
 def create_manager_based_env(render_interval: int):
@@ -51,9 +64,12 @@ def create_manager_based_env(render_interval: int):
         decimation: int = 4
         episode_length_s: float = 100.0
         sim: SimulationCfg = SimulationCfg(
-            dt=0.005, render_interval=render_interval, visualizer_cfgs=KitVisualizerCfg()
+            dt=0.005,
+            render_interval=render_interval,
+            physics=NewtonCfg(),
+            visualizer_cfgs=VisualizerCfg(backend=NewtonGLBackendCfg()),
         )
-        scene: InteractiveSceneCfg = InteractiveSceneCfg(num_envs=1, env_spacing=1.0)
+        scene: SingleBodySceneCfg = SingleBodySceneCfg(num_envs=1, env_spacing=1.0)
         actions: EmptyManagerCfg = EmptyManagerCfg()
         observations: EmptyManagerCfg = EmptyManagerCfg()
 
@@ -70,9 +86,12 @@ def create_manager_based_rl_env(render_interval: int):
         decimation: int = 4
         episode_length_s: float = 100.0
         sim: SimulationCfg = SimulationCfg(
-            dt=0.005, render_interval=render_interval, visualizer_cfgs=KitVisualizerCfg()
+            dt=0.005,
+            render_interval=render_interval,
+            physics=NewtonCfg(),
+            visualizer_cfgs=VisualizerCfg(backend=NewtonGLBackendCfg()),
         )
-        scene: InteractiveSceneCfg = InteractiveSceneCfg(num_envs=1, env_spacing=1.0)
+        scene: SingleBodySceneCfg = SingleBodySceneCfg(num_envs=1, env_spacing=1.0)
         actions: EmptyManagerCfg = EmptyManagerCfg()
         observations: EmptyManagerCfg = EmptyManagerCfg()
         rewards: EmptyManagerCfg = EmptyManagerCfg()
@@ -103,8 +122,13 @@ def create_direct_rl_env(render_interval: int, episode_length_steps: int | None 
         action_space: int = 0
         observation_space: int = 0
         episode_length_s: float = _episode_length_s
-        sim: SimulationCfg = SimulationCfg(dt=_dt, render_interval=render_interval, visualizer_cfgs=KitVisualizerCfg())
-        scene: InteractiveSceneCfg = InteractiveSceneCfg(num_envs=1, env_spacing=1.0)
+        sim: SimulationCfg = SimulationCfg(
+            dt=_dt,
+            render_interval=render_interval,
+            physics=NewtonCfg(),
+            visualizer_cfgs=VisualizerCfg(backend=NewtonGLBackendCfg()),
+        )
+        scene: SingleBodySceneCfg = SingleBodySceneCfg(num_envs=1, env_spacing=1.0)
 
     class Env(DirectRLEnv):
         """Test environment."""
@@ -156,15 +180,18 @@ def render_callback():
     return callback, lambda: (render_time, num_render_steps)
 
 
+# Each workflow has its own step(). An interval of 10 with decimation 4 is not a multiple of the decimation,
+# so render boundaries fall mid-block and a dropped modulo check renders on every sub-step.
 @pytest.mark.parametrize("env_type", ["manager_based_env", "manager_based_rl_env", "direct_rl_env"])
-@pytest.mark.parametrize("render_interval", [1, 4, 10])
+@pytest.mark.parametrize("render_interval", [10])
 def test_env_rendering_logic(env_type, render_interval, physics_callback, render_callback):
-    """Test the rendering logic of the different environment workflows."""
+    """Test the rendering logic of the different environment workflows, and that disabling rendering
+    between steps skips rendering while physics continues."""
     physics_cb, get_physics_stats = physics_callback
     render_cb, get_render_stats = render_callback
 
     env = None
-    physics_handle = None
+    original_physics_step = None
     original_step = None
     viz = None
 
@@ -180,26 +207,21 @@ def test_env_rendering_logic(env_type, render_interval, physics_callback, render
         else:
             env = create_direct_rl_env(render_interval)
 
-        # enable the flag to render the environment
-        # note: this is only done for the unit testing to "fake" camera rendering.
-        #   normally this is set to True when cameras are created.
-        env.sim.set_setting("/isaaclab/render/rtx_sensors", True)
-
-        # disable the app from shutting down when the environment is closed
-        # FIXME: Why is this needed in this test but not in the other tests?
-        #   Without it, the test will exit after the environment is closed
-        env.sim._app_control_on_stop_handle = None  # type: ignore
-
         # Reset to initialize visualizers (they're created lazily in reset())
         env.reset()
 
-        # Ensure the default Kit visualizer is active for rendering callbacks.
-        assert isinstance(env.sim.visualizers[0], KitVisualizer)
+        # Ensure the Newton GL visualizer is active for rendering callbacks.
+        assert isinstance(env.sim.visualizers[0], NewtonGLVisualizer)
 
-        # add physics callback via physics manager (IsaacEvents is PhysX-specific)
-        physics_handle = env.sim.physics_manager.register_callback(
-            physics_cb, IsaacEvents.POST_PHYSICS_STEP, name="physics_step"
-        )
+        # Wrap physics backend step to track physics sub-steps
+        original_physics_step = env.sim.backend_manager.step
+        physics_dt = env.cfg.sim.dt
+
+        def wrapped_physics_step(*args, **kwargs):
+            physics_cb(physics_dt)
+            return original_physics_step(*args, **kwargs)
+
+        env.sim.backend_manager.step = wrapped_physics_step
 
         # Wrap visualizer step to track render calls
         viz = env.sim.visualizers[0]
@@ -238,206 +260,42 @@ def test_env_rendering_logic(env_type, render_interval, physics_callback, render
                 "Render time mismatch"
             )
 
+        # toggle rendering off between steps: standalone visualizers (pumps_app_update=False) keep
+        # updating at render_interval, whereas app-pumping visualizers are skipped while physics advances
+        env.render_enabled = False
+        for i in range(10, 15):
+            env.step(action=actions)
+
+            _, num_physics_steps = get_physics_stats()
+            assert num_physics_steps == (i + 1) * env.cfg.decimation, "Physics steps mismatch with render_enabled=False"
+            _, num_render_steps = get_render_stats()
+            assert num_render_steps == (i + 1) * env.cfg.decimation // env.cfg.sim.render_interval, (
+                "Standalone visualizer should still step when render_enabled=False"
+            )
+
+        _, num_render_steps_before = get_render_stats()
+        viz.pumps_app_update = lambda: True  # type: ignore[method-assign]
+        for i in range(15, 20):
+            env.step(action=actions)
+
+            _, num_physics_steps = get_physics_stats()
+            assert num_physics_steps == (i + 1) * env.cfg.decimation, "Physics steps mismatch with render_enabled=False"
+            _, num_render_steps = get_render_stats()
+            assert num_render_steps == num_render_steps_before, (
+                "App-pumping visualizer rendered with render_enabled=False"
+            )
+
     finally:
-        # Restore original step method
+        # Restore original step methods
         if viz is not None and original_step is not None:
             viz.step = original_step
-        # Deregister physics callback
-        if physics_handle is not None:
-            physics_handle.deregister()
+        if env is not None and original_physics_step is not None:
+            env.sim.backend_manager.step = original_physics_step
         # Close environment (this also clears SimulationContext)
         if env is not None:
             env.close()
         else:
             # If env creation failed, still clear the singleton
-            SimulationContext.clear_instance()
-
-
-@pytest.mark.parametrize("env_type", ["manager_based_env", "manager_based_rl_env", "direct_rl_env"])
-def test_env_reset_invalidates_renderer_scene_state_cadence(env_type):
-    """A same-step reset must force the next camera read to republish scene state."""
-    env = None
-    try:
-        sim_utils.create_new_stage()
-        if env_type == "manager_based_env":
-            env = create_manager_based_env(render_interval=1)
-        elif env_type == "manager_based_rl_env":
-            env = create_manager_based_rl_env(render_interval=1)
-        else:
-            env = create_direct_rl_env(render_interval=1)
-
-        env.sim.render_context._last_scene_state_step = 7
-        env.reset()
-
-        assert env.sim.render_context._last_scene_state_step is None
-    finally:
-        if env is not None:
-            env.close()
-        else:
-            SimulationContext.clear_instance()
-
-
-@pytest.mark.parametrize("env_type", ["manager_based_env", "manager_based_rl_env", "direct_rl_env"])
-def test_env_render_false_skips_rendering(env_type, physics_callback, render_callback):
-    """Test that setting render_enabled=False skips all rendering while physics continues."""
-    physics_cb, get_physics_stats = physics_callback
-    render_cb, get_render_stats = render_callback
-
-    env = None
-    physics_handle = None
-    original_step = None
-    viz = None
-
-    try:
-        # create a new stage
-        sim_utils.create_new_stage()
-
-        # create environment with render_interval=1 so rendering would happen every physics step
-        if env_type == "manager_based_env":
-            env = create_manager_based_env(render_interval=1)
-        elif env_type == "manager_based_rl_env":
-            env = create_manager_based_rl_env(render_interval=1)
-        else:
-            env = create_direct_rl_env(render_interval=1)
-
-        # enable the flag to render the environment
-        env.sim.set_setting("/isaaclab/render/rtx_sensors", True)
-
-        # disable the app from shutting down when the environment is closed
-        env.sim._app_control_on_stop_handle = None  # type: ignore
-
-        # Reset to initialize visualizers
-        env.reset()
-
-        # Ensure the default Kit visualizer is active for rendering callbacks.
-        assert isinstance(env.sim.visualizers[0], KitVisualizer)
-
-        # add physics callback
-        physics_handle = env.sim.physics_manager.register_callback(
-            physics_cb, IsaacEvents.POST_PHYSICS_STEP, name="physics_step"
-        )
-
-        # Wrap visualizer step to track render calls
-        viz = env.sim.visualizers[0]
-        original_step = viz.step
-        render_dt = env.cfg.sim.dt * env.cfg.sim.render_interval
-
-        def wrapped_step(dt):
-            original_step(dt)
-            render_cb(render_dt)
-
-        viz.step = wrapped_step
-
-        # create a zero action tensor for stepping the environment
-        actions = torch.zeros((env.num_envs, 0), device=env.device)
-
-        # Step with render_enabled=False for several steps
-        env.render_enabled = False
-        for i in range(10):
-            env.step(action=actions)
-
-            # Physics should still advance normally
-            _, num_physics_steps = get_physics_stats()
-            assert num_physics_steps == (i + 1) * env.cfg.decimation, "Physics steps mismatch with render_enabled=False"
-
-            # No rendering should have occurred
-            _, num_render_steps = get_render_stats()
-            assert num_render_steps == 0, f"Expected 0 render steps with render_enabled=False, got {num_render_steps}"
-
-    finally:
-        if viz is not None and original_step is not None:
-            viz.step = original_step
-        if physics_handle is not None:
-            physics_handle.deregister()
-        if env is not None:
-            env.close()
-        else:
-            SimulationContext.clear_instance()
-
-
-@pytest.mark.parametrize("env_type", ["manager_based_env", "manager_based_rl_env", "direct_rl_env"])
-def test_env_render_flag_mixed_steps(env_type, physics_callback, render_callback):
-    """Test that render_enabled can be toggled between steps and rendering counts are correct."""
-    physics_cb, get_physics_stats = physics_callback
-    render_cb, get_render_stats = render_callback
-
-    env = None
-    physics_handle = None
-    original_step = None
-    viz = None
-
-    try:
-        # create a new stage
-        sim_utils.create_new_stage()
-
-        # create environment with render_interval=1 so every decimation step renders
-        if env_type == "manager_based_env":
-            env = create_manager_based_env(render_interval=1)
-        elif env_type == "manager_based_rl_env":
-            env = create_manager_based_rl_env(render_interval=1)
-        else:
-            env = create_direct_rl_env(render_interval=1)
-
-        # enable the flag to render the environment
-        env.sim.set_setting("/isaaclab/render/rtx_sensors", True)
-
-        # disable the app from shutting down when the environment is closed
-        env.sim._app_control_on_stop_handle = None  # type: ignore
-
-        # Reset to initialize visualizers
-        env.reset()
-
-        # Ensure the default Kit visualizer is active for rendering callbacks.
-        assert isinstance(env.sim.visualizers[0], KitVisualizer)
-
-        # add physics callback
-        physics_handle = env.sim.physics_manager.register_callback(
-            physics_cb, IsaacEvents.POST_PHYSICS_STEP, name="physics_step"
-        )
-
-        # Wrap visualizer step to track render calls
-        viz = env.sim.visualizers[0]
-        original_step = viz.step
-        render_dt = env.cfg.sim.dt * env.cfg.sim.render_interval
-
-        def wrapped_step(dt):
-            original_step(dt)
-            render_cb(render_dt)
-
-        viz.step = wrapped_step
-
-        # create a zero action tensor for stepping the environment
-        actions = torch.zeros((env.num_envs, 0), device=env.device)
-
-        expected_render_steps = 0
-
-        # Step 5 times with render_enabled=True, then 5 with render_enabled=False
-        for i in range(10):
-            should_render = i < 5
-            env.render_enabled = should_render
-            env.step(action=actions)
-
-            # Physics always advances
-            _, num_physics_steps = get_physics_stats()
-            assert num_physics_steps == (i + 1) * env.cfg.decimation, "Physics steps mismatch in mixed test"
-
-            # Rendering only happens in the first 5 steps
-            if should_render:
-                expected_render_steps += env.cfg.decimation  # render_interval=1, so renders every decimation step
-
-            _, num_render_steps = get_render_stats()
-            assert num_render_steps == expected_render_steps, (
-                f"Render steps mismatch at step {i}: expected {expected_render_steps}, got {num_render_steps}"
-            )
-
-    finally:
-        if viz is not None and original_step is not None:
-            viz.step = original_step
-        if physics_handle is not None:
-            physics_handle.deregister()
-        if env is not None:
-            env.close()
-        else:
             SimulationContext.clear_instance()
 
 
@@ -451,8 +309,13 @@ def create_manager_based_env_no_visualizer(render_interval: int):
         decimation: int = 4
         episode_length_s: float = 100.0
         # empty visualizer_cfgs => offscreen render is the only possible rendering path
-        sim: SimulationCfg = SimulationCfg(dt=0.005, render_interval=render_interval, visualizer_cfgs=[])
-        scene: InteractiveSceneCfg = InteractiveSceneCfg(num_envs=1, env_spacing=1.0)
+        sim: SimulationCfg = SimulationCfg(
+            dt=0.005,
+            render_interval=render_interval,
+            physics=NewtonCfg(),
+            visualizer_cfgs=[],
+        )
+        scene: SingleBodySceneCfg = SingleBodySceneCfg(num_envs=1, env_spacing=1.0)
         actions: EmptyManagerCfg = EmptyManagerCfg()
         observations: EmptyManagerCfg = EmptyManagerCfg()
 
@@ -475,19 +338,19 @@ def test_headless_offscreen_render_does_not_pump_kit_every_step():
         sim_utils.create_new_stage()
 
         env = create_manager_based_env_no_visualizer(render_interval=1)
-        # simulate ``--video``; leave rtx_sensors False so offscreen is the only render reason
+        # simulate ``--video`` with offscreen render active and rtx_sensors False
+        env.sim._has_offscreen_render = True
         env.sim.set_setting("/isaaclab/video/enabled", True)
-        env.sim._app_control_on_stop_handle = None  # type: ignore
 
         env.reset()
 
-        # offscreen render is enabled (module launched with enable_cameras=True) ...
+        # offscreen render is enabled ...
         assert env.sim.has_offscreen_render, "expected offscreen render to be enabled for this test"
         # ... but it must NOT count as continuous rendering (this is the regression).
         assert not env.sim.is_rendering, "offscreen-only rendering must not report is_rendering=True (issue #6316)"
         assert not env.sim.visualizers, "expected no visualizers for the offscreen-only case"
 
-        # Count calls into sim.render() (each in-loop call would pump Kit).
+        # Count calls into sim.render().
         render_calls = {"n": 0}
         original_render = env.sim.render
 
@@ -501,7 +364,7 @@ def test_headless_offscreen_render_does_not_pump_kit_every_step():
         for _ in range(10):
             env.step(action=actions)
 
-        # No per-step rendering / Kit pumping while no frame is requested.
+        # No per-step rendering while no frame is requested.
         assert render_calls["n"] == 0, (
             f"offscreen-only stepping must not call sim.render() (issue #6316), got {render_calls['n']} calls"
         )
@@ -529,7 +392,7 @@ def test_env_render_false_with_resets(physics_callback, render_callback):
     render_cb, get_render_stats = render_callback
 
     env = None
-    physics_handle = None
+    original_physics_step = None
     original_step = None
     viz = None
 
@@ -539,17 +402,21 @@ def test_env_render_false_with_resets(physics_callback, render_callback):
         # 3-step episode: resets will occur at steps 3, 6, 9, ...
         env = create_direct_rl_env(render_interval=1, episode_length_steps=3)
 
-        env.sim.set_setting("/isaaclab/render/rtx_sensors", True)
-        env.sim._app_control_on_stop_handle = None  # type: ignore
-
         env.reset()
-        assert isinstance(env.sim.visualizers[0], KitVisualizer)
+        assert isinstance(env.sim.visualizers[0], NewtonGLVisualizer)
 
-        physics_handle = env.sim.physics_manager.register_callback(
-            physics_cb, IsaacEvents.POST_PHYSICS_STEP, name="physics_step"
-        )
+        original_physics_step = env.sim.backend_manager.step
+        physics_dt = env.cfg.sim.dt
+
+        def wrapped_physics_step(*args, **kwargs):
+            physics_cb(physics_dt)
+            return original_physics_step(*args, **kwargs)
+
+        env.sim.backend_manager.step = wrapped_physics_step
 
         viz = env.sim.visualizers[0]
+        viz.pumps_app_update = lambda: True  # type: ignore[method-assign]
+        env.sim.set_setting("/isaaclab/render/rtx_sensors", True)
         original_step = viz.step
         render_dt = env.cfg.sim.dt * env.cfg.sim.render_interval
 
@@ -570,7 +437,7 @@ def test_env_render_false_with_resets(physics_callback, render_callback):
             _, num_physics_steps = get_physics_stats()
             assert num_physics_steps == (i + 1) * env.cfg.decimation, f"Physics steps mismatch at step {i} with resets"
 
-            # No Kit rendering should occur — including post-reset re-renders
+            # No visualizer rendering should occur — including post-reset re-renders
             _, num_render_steps = get_render_stats()
             assert num_render_steps == 0, (
                 f"Expected 0 render steps with render_enabled=False and resets, got {num_render_steps} at step {i}"
@@ -579,8 +446,8 @@ def test_env_render_false_with_resets(physics_callback, render_callback):
     finally:
         if viz is not None and original_step is not None:
             viz.step = original_step
-        if physics_handle is not None:
-            physics_handle.deregister()
+        if env is not None and original_physics_step is not None:
+            env.sim.backend_manager.step = original_physics_step
         if env is not None:
             env.close()
         else:

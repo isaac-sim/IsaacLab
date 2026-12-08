@@ -8,14 +8,21 @@
 from pathlib import Path
 
 import pytest
-from isaaclab_newton.physics import KaminoPADMMSolverCfg, MJWarpSolverCfg, NewtonCfg
+from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_newton.physics import (
+    KaminoDVISolverCfg,
+    KaminoPADMMSolverCfg,
+    KaminoSCCSolverCfg,
+    MJWarpSolverCfg,
+    NewtonCfg,
+)
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
-from isaaclab_physx.physics import PhysxCfg
-from isaaclab_physx.renderers import IsaacRtxRendererCfg
+from isaaclab_ov.renderers import OVRTXRendererCfg
+from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
-from isaaclab.renderers import RendererCfg
 from isaaclab.sim import SimulationCfg
-from isaaclab.utils.configclass import configclass
+from isaaclab.utils import configclass
+from isaaclab.visualizers import VisualizerCfg
 
 from isaaclab_rl.utils import pretrained_checkpoint
 
@@ -24,7 +31,7 @@ from isaaclab_rl.utils import pretrained_checkpoint
 class _CameraCfg:
     """Minimal camera config for renderer-backend discovery."""
 
-    renderer_cfg: IsaacRtxRendererCfg | NewtonWarpRendererCfg = IsaacRtxRendererCfg()
+    renderer_cfg: OVRTXRendererCfg | NewtonWarpRendererCfg = OVRTXRendererCfg()
 
 
 @configclass
@@ -52,7 +59,7 @@ def test_get_pretrained_checkpoint_filename_includes_backends():
     [
         (("presets=depth",), ("depth",)),
         (("presets=rgb",), ()),
-        (("physics=newton_mjwarp", "renderer=newton_renderer"), ()),
+        (("physics=newton_mjwarp", "renderer=newton_warp"), ()),
     ],
 )
 def test_get_pretrained_checkpoint_preset_names_uses_non_default_domain_presets(overrides, expected):
@@ -95,9 +102,12 @@ def test_get_pretrained_checkpoint_filename_requires_both_backends():
         )
 
 
-def test_get_pretrained_checkpoint_backend_names_identifies_physx_without_renderer():
-    """Test backend discovery for a state-only PhysX task."""
-    env_cfg = _EnvCfg(camera=None)
+@pytest.mark.parametrize(
+    "visualizer_cfgs", [[], [VisualizerCfg(backend=NewtonGLBackendCfg())]], ids=["no-visualizer", "visualizer"]
+)
+def test_get_pretrained_checkpoint_backend_names_identifies_physx_without_renderer(visualizer_cfgs):
+    """Test backend discovery for a state-only PhysX task; a visualizer's renderer does not count."""
+    env_cfg = _EnvCfg(sim=SimulationCfg(physics=PhysxCfg(), visualizer_cfgs=visualizer_cfgs))
 
     assert pretrained_checkpoint.get_pretrained_checkpoint_backend_names(env_cfg) == ("physx", "none")
 
@@ -112,24 +122,33 @@ def test_get_pretrained_checkpoint_backend_names_identifies_newton_renderer():
     assert pretrained_checkpoint.get_pretrained_checkpoint_backend_names(env_cfg) == ("newtonmjwarp", "newton")
 
 
-def test_get_pretrained_checkpoint_backend_names_rejects_other_newton_solvers():
-    """Test that a non-MJWarp Newton solver is not mislabeled as MJWarp."""
-    env_cfg = _EnvCfg(sim=SimulationCfg(physics=NewtonCfg(solver_cfg=KaminoPADMMSolverCfg())))
+@pytest.mark.parametrize(
+    "solver_cfg, expected",
+    [
+        (MJWarpSolverCfg(), "newtonmjwarp"),
+        (KaminoPADMMSolverCfg(), "newtonkaminopadmm"),
+        (KaminoSCCSolverCfg(), "newtonkaminodvi"),
+    ],
+)
+def test_get_pretrained_checkpoint_backend_names_names_each_newton_solver(solver_cfg, expected):
+    """Test that each Newton solver gets its own checkpoint name rather than being mislabeled as MJWarp."""
+    env_cfg = _EnvCfg(sim=SimulationCfg(physics=NewtonCfg(solver_cfg=solver_cfg)))
 
-    with pytest.raises(ValueError, match="Unsupported Newton solver"):
-        pretrained_checkpoint.get_pretrained_checkpoint_backend_names(env_cfg)
+    assert pretrained_checkpoint.get_pretrained_checkpoint_backend_names(env_cfg) == (expected, "none")
+
+
+def test_get_pretrained_checkpoint_backend_names_preserves_deprecated_kamino_solver_name() -> None:
+    """Test that legacy Kamino configurations still identify the same checkpoints."""
+    with pytest.warns(DeprecationWarning, match="KaminoSCCSolverCfg"):
+        solver_cfg = KaminoDVISolverCfg()
+    env_cfg = _EnvCfg(sim=SimulationCfg(physics=NewtonCfg(solver_cfg=solver_cfg)))
+
+    assert pretrained_checkpoint.get_pretrained_checkpoint_backend_names(env_cfg) == ("newtonkaminodvi", "none")
 
 
 def test_get_pretrained_checkpoint_backend_names_identifies_rtx_renderer():
     """Test backend discovery for a PhysX task using RTX rendering."""
-    env_cfg = _EnvCfg(camera=_CameraCfg(renderer_cfg=IsaacRtxRendererCfg()))
-
-    assert pretrained_checkpoint.get_pretrained_checkpoint_backend_names(env_cfg) == ("physx", "rtx")
-
-
-def test_get_pretrained_checkpoint_backend_names_identifies_automatic_rtx_renderer():
-    """Test backend discovery for the runtime-selected RTX renderer."""
-    env_cfg = _EnvCfg(camera=_CameraCfg(renderer_cfg=RendererCfg(renderer_type="auto_rtx")))
+    env_cfg = _EnvCfg(camera=_CameraCfg(renderer_cfg=OVRTXRendererCfg()))
 
     assert pretrained_checkpoint.get_pretrained_checkpoint_backend_names(env_cfg) == ("physx", "rtx")
 

@@ -54,18 +54,12 @@ class JointImpedanceController:
         self._p_gains[:] = torch.tensor(self.cfg.stiffness, device=self._device)
         # -- velocity gains
         self._d_gains = torch.zeros(self.num_robots, self.num_dof, device=self._device)
-        self._d_gains[:] = 2 * torch.sqrt(self._p_gains) * torch.tensor(self.cfg.damping_ratio, device=self._device)
+        # -- configured velocity gain per unit of sqrt(stiffness), reused by the variable_kp mode
+        self._damping_scale = 2.0 * torch.tensor(self.cfg.damping_ratio, device=self._device)
+        self._d_gains[:] = torch.sqrt(self._p_gains) * self._damping_scale
         # -- position offsets
         if self.cfg.dof_pos_offset is not None:
             self._dof_pos_offset[:] = torch.tensor(self.cfg.dof_pos_offset, device=self._device)
-        # -- position gain limits
-        self._p_gains_limits = torch.zeros_like(self._dof_pos_limits)
-        self._p_gains_limits[..., 0] = self.cfg.stiffness_limits[0]
-        self._p_gains_limits[..., 1] = self.cfg.stiffness_limits[1]
-        # -- damping ratio limits
-        self._damping_ratio_limits = torch.zeros_like(self._dof_pos_limits)
-        self._damping_ratio_limits[..., 0] = self.cfg.damping_ratio_limits[0]
-        self._damping_ratio_limits[..., 1] = self.cfg.damping_ratio_limits[1]
 
     """
     Properties.
@@ -99,8 +93,11 @@ class JointImpedanceController:
         """Reset the internals."""
         pass
 
+    @torch.no_grad()
     def set_command(self, command: torch.Tensor):
         """Set target end-effector pose command.
+
+        The command is only read: its stiffness and damping ratio are clamped in the controller's own buffers.
 
         Args:
             command: The command to set. This is a tensor of shape (num_robots, num_actions) where
@@ -111,31 +108,22 @@ class JointImpedanceController:
             raise ValueError(
                 f"Invalid command shape '{command.shape}'. Expected: '{(self.num_robots, self.num_actions)}'."
             )
-        # impedance mode
         if self.cfg.impedance_mode == "fixed":
-            # joint positions
             self._dof_pos_target[:] = command
-        elif self.cfg.impedance_mode == "variable_kp":
-            # split input command
+            return
+        if self.cfg.impedance_mode == "variable_kp":
             dof_pos_command, stiffness = torch.tensor_split(command, 2, dim=-1)
-            # format command
-            stiffness = stiffness.clip_(min=self._p_gains_limits[0], max=self._p_gains_limits[1])
-            # joint positions + stiffness
-            self._dof_pos_target[:] = dof_pos_command
-            self._p_gains[:] = stiffness
-            self._d_gains[:] = 2 * torch.sqrt(self._p_gains)  # critically damped
         elif self.cfg.impedance_mode == "variable":
-            # split input command
             dof_pos_command, stiffness, damping_ratio = torch.tensor_split(command, 3, dim=-1)
-            # format command
-            stiffness = stiffness.clip_(min=self._p_gains_limits[0], max=self._p_gains_limits[1])
-            damping_ratio = damping_ratio.clip_(min=self._damping_ratio_limits[0], max=self._damping_ratio_limits[1])
-            # joint positions + stiffness + damping
-            self._dof_pos_target[:] = dof_pos_command
-            self._p_gains[:] = stiffness
-            self._d_gains[:] = 2 * torch.sqrt(self._p_gains) * damping_ratio
         else:
             raise ValueError(f"Invalid impedance mode: {self.cfg.impedance_mode}.")
+        self._dof_pos_target[:] = dof_pos_command
+        # copy before clamping, so the caller's command is never written through its split views
+        self._p_gains.copy_(stiffness).clamp_(*self.cfg.stiffness_limits)
+        if self.cfg.impedance_mode == "variable_kp":
+            self._d_gains.copy_(self._p_gains).sqrt_().mul_(self._damping_scale)
+            return
+        self._d_gains.copy_(damping_ratio).clamp_(*self.cfg.damping_ratio_limits).mul_(self._p_gains.sqrt()).mul_(2.0)
 
     def compute(
         self,
@@ -165,8 +153,9 @@ class JointImpedanceController:
             desired_dof_pos = self._dof_pos_target + dof_pos
         else:
             raise ValueError(f"Invalid dof position command mode: {self.cfg.command_type}.")
-        # compute errors
+        # clip to the joint limits
         desired_dof_pos = desired_dof_pos.clip_(min=self._dof_pos_limits[..., 0], max=self._dof_pos_limits[..., 1])
+        # compute errors
         dof_pos_error = desired_dof_pos - dof_pos
         dof_vel_error = -dof_vel
         # compute acceleration
@@ -175,7 +164,7 @@ class JointImpedanceController:
         # -- inertial compensation
         if self.cfg.inertial_compensation:
             # inverse dynamics control
-            desired_torques = mass_matrix @ des_dof_acc
+            desired_torques = (mass_matrix @ des_dof_acc.unsqueeze(-1)).squeeze(-1)
         else:
             # decoupled spring-mass control
             desired_torques = des_dof_acc

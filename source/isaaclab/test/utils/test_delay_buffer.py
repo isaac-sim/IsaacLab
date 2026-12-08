@@ -8,6 +8,7 @@ from collections.abc import Generator
 import pytest
 import torch
 
+from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import DelayBuffer
 
 pytestmark = pytest.mark.unit
@@ -37,71 +38,157 @@ def test_constant_time_lags(delay_buffer):
 
     all_data = []
     for i, data in enumerate(_generate_data(batch_size, 20, delay_buffer.device)):
+        # Reads before the first recorded sample use the input without allocating history.
+        if i == 0:
+            torch.testing.assert_close(delay_buffer.compute(data, update_history=False), data)
+            assert torch.all(delay_buffer.num_pushes == 0)
         all_data.append(data)
         # apply delay
         delayed_data = delay_buffer.compute(data)
         error = delayed_data - all_data[max(0, i - const_lag)]
         assert torch.all(error == 0)
+        torch.testing.assert_close(delay_buffer.compute(data + 100, update_history=False), delayed_data)
+        assert torch.all(delay_buffer.num_pushes == i + 1)
 
 
-def test_reset(delay_buffer):
-    """Test resetting the last two batch indices after iteration `reset_itr`."""
-    const_lag: int = 2
-    reset_itr = 10
-    batch_size: int = 10
+@pytest.mark.parametrize("feature_shape", [(), (2, 3)])
+def test_reset(delay_buffer, feature_shape):
+    """Partial and full resets return fresh samples without affecting other histories."""
+    import isaaclab.utils.buffers.delay_buffer as delay_module
 
-    delay_buffer.set_time_lag(const_lag)
-
-    all_data = []
-    for i, data in enumerate(_generate_data(batch_size, 20, delay_buffer.device)):
-        all_data.append(data)
-        # from 'reset_itr' iteration reset the last and second-to-last environments
-        if i == reset_itr:
-            delay_buffer.reset([-2, -1])
-        # apply delay
-        delayed_data = delay_buffer.compute(data)
-        # before 'reset_itr' is is similar to test_constant_time_lags
-        # after that indices [-2, -1] should be treated separately
-        if i < reset_itr:
-            error = delayed_data - all_data[max(0, i - const_lag)]
-            assert torch.all(error == 0)
-        else:
-            # error_regular = delayed_data[:-2] - all_data[max(0, i - const_lag)][:-2]
-            error2_reset = delayed_data[-2, -1] - all_data[max(reset_itr, i - const_lag)][-2, -1]
-            # assert torch.all(error_regular == 0)
-            assert torch.all(error2_reset == 0)
+    assert not hasattr(delay_module, "CircularBuffer"), "Delay storage must not depend on frame stacking."
+    delay_buffer.set_time_lag(2)
+    first_step = torch.zeros(delay_buffer.batch_size, dtype=torch.long, device=delay_buffer.device)
+    shape = (delay_buffer.batch_size, *([1] * len(feature_shape)))
+    for step in range(20):
+        data = torch.full((delay_buffer.batch_size, *feature_shape), step, device=delay_buffer.device)
+        if step in (7, 12):
+            ids = [1] if step == 7 else None
+            delay_buffer.reset(ids)
+            first_step[ids if ids is not None else slice(None)] = step
+            expected = torch.maximum(first_step, torch.full_like(first_step, step - 3))
+            torch.testing.assert_close(
+                delay_buffer.compute(data, update_history=False), expected.view(shape).expand_as(data)
+            )
+        expected = torch.maximum(first_step, torch.full_like(first_step, step - 2))
+        torch.testing.assert_close(delay_buffer.compute(data), expected.view(shape).expand_as(data))
 
 
-def test_random_time_lags(delay_buffer):
-    """Test random delays."""
-    max_lag: int = 3
-    time_lags = torch.randint(
-        low=0, high=max_lag + 1, size=(delay_buffer.batch_size,), dtype=torch.int, device=delay_buffer.device
-    )
+@pytest.mark.parametrize(
+    "hold_prob, expected_lags",
+    [
+        # every sample redraws, so the lag 4 lasts one sample and reads only reach lag 2
+        (0.0, [[1, 2, 2, 2, 1, 2, 2, 2, 1, 2, 2, 2]] * 2),
+        # env 0 holds the lag 4 against a sampled 2 and reads climb 2, 3, 4; env 1 redraws; env 0 resets at step 7
+        (0.5, [[1, 2, 3, 4, 1, 2, 3, 2, 1, 2, 3, 4], [1, 2, 2, 2, 1, 2, 2, 2, 1, 2, 2, 2]]),
+        # the lag set at start holds for the episode; the reset redraws env 0
+        (1.0, [[3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2], [4] * 12]),
+    ],
+)
+def test_random_time_lags(delay_buffer, hold_prob, expected_lags, monkeypatch):
+    """Each batch holds or redraws its lag; reads rise by at most one lag per sample; reset starts anew."""
+    delay_buffer = DelayBuffer(4, 2, delay_buffer.device, min_lag=1, hold_prob=hold_prob)
+    # Indexed assignment must accept int64 lags as well as the buffer's int32 dtype.
+    delay_buffer.set_time_lag(torch.tensor([3, 4], device=delay_buffer.device), [0, 1])
+    expected_lags = torch.tensor(expected_lags, dtype=torch.int, device=delay_buffer.device).T
+    first_step = torch.zeros(2, dtype=torch.int, device=delay_buffer.device)
+    previous = torch.zeros(2, 1, dtype=torch.int, device=delay_buffer.device)
+    resample_all = torch.tensor([0.75, 0.75], device=delay_buffer.device)
+    hold_first = torch.tensor([0.25, 0.75], device=delay_buffer.device)
+    monkeypatch.setattr(torch, "rand", lambda *args, **kwargs: draws)
+    monkeypatch.setattr(torch, "randint", lambda low, high, size, **kwargs: torch.full(size, sampled_lag, **kwargs))
 
-    delay_buffer.set_time_lag(time_lags)
+    for step, data in enumerate(_generate_data(2, 12, delay_buffer.device)):
+        # both envs redraw 1, then 4; then env 0 keeps its lag when hold_prob > 0.25 while env 1 redraws 2
+        sampled_lag = (1, 4, 2, 2)[step % 4]
+        draws = (resample_all, resample_all, hold_first, hold_first)[step % 4]
+        if step == 7:
+            delay_buffer.reset([0])
+            first_step[0] = step
+        result = delay_buffer.compute(data)
+        expected = torch.maximum(step - expected_lags[step], first_step).unsqueeze(-1)
+        torch.testing.assert_close(result, expected)
+        torch.testing.assert_close(delay_buffer.compute(data + 100, update_history=False), expected)
+        assert torch.all(result >= previous), "A read must never be older than the previous one."
+        previous = result
 
-    all_data = []
-    for i, data in enumerate(_generate_data(delay_buffer.batch_size, 20, delay_buffer.device)):
-        all_data.append(data)
-        # apply delay
-        delayed_data = delay_buffer.compute(data)
-        true_delayed_index = torch.maximum(i - delay_buffer.time_lags, torch.zeros_like(delay_buffer.time_lags))
-        true_delayed_index = true_delayed_index.tolist()
-        for i in range(delay_buffer.batch_size):
-            error = delayed_data[i] - all_data[true_delayed_index[i]][i]
-            assert torch.all(error == 0)
+
+@pytest.mark.parametrize(
+    ("time_lag", "batch_ids"),
+    [
+        (5, [2]),
+        (-1, [2]),
+        (torch.tensor([5, 1], dtype=torch.int), [2, 3]),
+        (torch.tensor([2]), [2, 3]),
+    ],
+)
+def test_invalid_time_lag_does_not_mutate_state(delay_buffer, time_lag, batch_ids, monkeypatch):
+    """Reject invalid inputs before copying or changing the live lag configuration."""
+    initial_lags = torch.arange(delay_buffer.batch_size, dtype=torch.int) % 5
+    delay_buffer.set_time_lag(initial_lags)
+    expected_lags = delay_buffer.time_lags
+    expected_values = expected_lags.clone()
+    monkeypatch.setattr(expected_lags, "clone", lambda: pytest.fail("Validate the requested lag before copying state."))
+
+    with pytest.raises(ValueError):
+        delay_buffer.set_time_lag(time_lag, batch_ids)
+
+    assert delay_buffer.time_lags is expected_lags
+    assert torch.equal(delay_buffer.time_lags, expected_values)
+    assert delay_buffer.min_time_lag == 0
+    assert delay_buffer.max_time_lag == 4
 
 
 def test_compute_result_independent_of_internal_buffer(delay_buffer):
-    """``compute()``'s returned tensor must not alias the internal circular buffer storage.
-
-    Regression: ``DelayBuffer.compute`` previously called ``.clone()`` defensively. After
-    dropping the clone (advanced indexing returns a copy), this asserts the contract is
-    preserved — mutating the result in place must not affect the next ``compute()`` output.
-    """
-    delay_buffer.set_time_lag(0)
+    """Mutating a delayed output must not corrupt retained samples."""
+    delay_buffer.set_time_lag(1)
     first = delay_buffer.compute(torch.full((delay_buffer.batch_size, 1), 1, dtype=torch.int))
-    first.fill_(999)  # mutate the returned tensor
+    first.fill_(999)
     second = delay_buffer.compute(torch.full((delay_buffer.batch_size, 1), 2, dtype=torch.int))
-    assert torch.all(second == 2), "Mutation of a prior compute() result leaked into the next call"
+    assert torch.all(second == 1)
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_delay_buffer_cuda_graph(delay_buffer, device):
+    """Sampling and ring writes work during graph replay, including across partial resets."""
+    with torch.cuda.device(device):
+        delay_buffer = DelayBuffer(4, delay_buffer.batch_size, device, min_lag=1, hold_prob=0.5)
+        data = torch.zeros(delay_buffer.batch_size, 1, device=delay_buffer.device)
+        delay_buffer.compute(data)
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            result = delay_buffer.compute(data)
+            read = delay_buffer.compute(data, update_history=False)
+        delay_buffer.reset()
+        read_lags = torch.zeros_like(delay_buffer.time_lags)
+        for step in range(9):
+            if step == 4:
+                delay_buffer.reset([1])
+            data.fill_(step)
+            graph.replay()
+            # the read lag follows the sampled lag, bounded by the recorded history and rising one per sample
+            read_lags = torch.minimum(torch.minimum(delay_buffer.time_lags, delay_buffer.num_pushes - 1), read_lags + 1)
+            expected = (step - read_lags).unsqueeze(-1).to(data.dtype)
+            torch.testing.assert_close(result, expected)
+            torch.testing.assert_close(read, expected)
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_reset_with_mask_keeps_unselected_batches_without_sync(device):
+    """A mask reset clears and redraws the selected batches on the device and keeps the others."""
+    buffer = DelayBuffer(8, 6, device, min_lag=1, hold_prob=0.5)
+    for value in range(3):
+        buffer.compute(torch.full((6, 1), float(value), device=device))
+    lags = buffer.time_lags.clone()
+    mask = torch.tensor([True, False, True, False, False, True], device=device)
+
+    torch.cuda.synchronize(device)
+    torch.cuda.set_sync_debug_mode("error")
+    try:
+        buffer.reset(mask)
+    finally:
+        torch.cuda.set_sync_debug_mode(0)
+
+    assert torch.equal(buffer.time_lags[~mask], lags[~mask])
+    assert torch.all((buffer.time_lags[mask] >= 1) & (buffer.time_lags[mask] <= 8))
+    assert torch.equal(buffer.num_pushes == 0, mask)

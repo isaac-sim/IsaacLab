@@ -3,11 +3,13 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+"""Base configuration for the end-effector reach environments."""
+
 from dataclasses import MISSING
 
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+from isaaclab_neural.physics import NeRDSolverCfg
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, SteelSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_physx.physics import PhysxCfg
 
 import isaaclab.envs.mdp as mdp
 import isaaclab.sim as sim_utils
@@ -21,13 +23,12 @@ from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.utils.configclass import configclass
+from isaaclab.utils import configclass
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
-from isaaclab.visualizers import VisualizerCfg
+from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
-from isaaclab_tasks.utils import PresetCfg
+from isaaclab_tasks.utils import PresetCfg, preset
 
 ##
 # Physics backend presets
@@ -36,9 +37,10 @@ from isaaclab_tasks.utils import PresetCfg
 
 @configclass
 class ReachPhysicsCfg(PresetCfg):
-    isaacsim_physx: PhysxCfg = PhysxCfg(bounce_threshold_velocity=0.2)
-    ovphysx: OvPhysxCfg = OvPhysxCfg()
-    physx: PhysxAutoCfg = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+    """Physics backend presets for the reach environments."""
+
+    ovphysx: OvPhysxCfg = OvPhysxCfg(bounce_threshold_velocity=0.2)
+    physx: OvPhysxCfg = ovphysx
 
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
@@ -47,13 +49,39 @@ class ReachPhysicsCfg(PresetCfg):
             cone="pyramidal",
             integrator="implicitfast",
             impratio=1,
-            update_data_interval=2,
         ),
         num_substeps=2,
         debug_mode=False,
         use_cuda_graph=True,
     )
+    newton_steel: NewtonCfg = NewtonCfg(
+        solver_cfg=SteelSolverCfg(
+            update_mass_matrix_interval=2,
+            enable_joint_limits=True,
+            enable_joint_velocity_limits=True,
+            joint_limit_activation_gap=0.1,
+            articulation_constraint_max=64,
+            free_body_constraint_max=32,
+        ),
+        num_substeps=2,
+    )
+    newton_nerd: NewtonCfg = NewtonCfg(solver_cfg=NeRDSolverCfg(articulation="{ENV_REGEX_NS}/Robot"), num_substeps=1)
     default: NewtonCfg = newton_mjwarp
+
+
+REACH_DECIMATION = 4
+"""Physics steps per control period for numerical Reach physics."""
+
+REACH_SIM_CFG = sim_utils.SimulationCfg(
+    dt=preset(default=1 / 120, newton_nerd=REACH_DECIMATION / 120),
+    render_interval=preset(default=REACH_DECIMATION, newton_nerd=1),
+    physics=ReachPhysicsCfg(),
+    visualizer_cfgs=VisualizerCfg(
+        eye=(3.5, 3.5, 3.5),
+        cameras=[TrackingCameraCfg(eye=(1.8, -1.8, 1.5), lookat=(0.3, 0.0, 0.4), focal_length=28.0)],
+    ),
+)
+"""Shared simulation defaults for Reach tasks."""
 
 
 ##
@@ -77,7 +105,7 @@ class ReachSceneCfg(InteractiveSceneCfg):
         init_state=AssetBaseCfg.InitialStateCfg(pos=(0.5, 0.0, -0.5)),
         spawn=sim_utils.CuboidCfg(
             size=(0.9, 1.3, 1.0),
-            collision_props=sim_utils.CollisionBaseCfg(),
+            collision_props=sim_utils.UsdPhysicsCollisionCfg(),
         ),
     )
 
@@ -140,7 +168,7 @@ class ObservationsCfg:
         pose_command = ObsTerm(func=mdp.generated_commands, params={"command_name": "ee_pose"})
         actions = ObsTerm(func=mdp.last_action)
 
-        def __post_init__(self) -> None:
+        def __post_init__(self):
             self.enable_corruption = True
             self.concatenate_terms = True
 
@@ -234,13 +262,7 @@ class ReachEnvCfg(ManagerBasedRLEnvCfg):
     events: EventCfg = EventCfg()
     curriculum: CurriculumCfg = CurriculumCfg()
 
-    def __post_init__(self) -> None:
-        """Post initialization."""
-        # general settings
-        self.decimation = 4
-        self.sim.render_interval = self.decimation
-        self.episode_length_s = 12.0
-        self.sim.default_visualizer_cfg = VisualizerCfg(eye=(3.5, 3.5, 3.5))
-        # simulation settings
-        self.sim.dt = 1.0 / 120.0
-        self.sim.physics = ReachPhysicsCfg()
+    # Simulation settings
+    decimation: int = preset(default=REACH_DECIMATION, newton_nerd=1)
+    episode_length_s: float = 12.0
+    sim: sim_utils.SimulationCfg = REACH_SIM_CFG

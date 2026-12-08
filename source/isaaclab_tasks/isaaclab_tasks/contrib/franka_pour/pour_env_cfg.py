@@ -17,8 +17,11 @@ from typing import Any, Literal
 
 from isaaclab_newton.assets import MPMObjectCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg
-from isaaclab_newton.sim.schemas import MujocoJointCfg
+from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
+from isaaclab_newton.sim.schemas import MujocoJointCfg, NewtonArticulationCfg
 from isaaclab_newton.sim.spawners.mpm import MPMParticleMaterialCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg
+from isaaclab_visualizers.kit import KitBackendCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
@@ -34,10 +37,11 @@ from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim.schemas import MassCfg, UsdPhysicsRigidBodyCfg
 from isaaclab.sim.spawners.from_files.from_files_cfg import GroundPlaneCfg, UsdFileCfg
 from isaaclab.sim.spawners.materials import RigidBodyMaterialBaseCfg
+from isaaclab.utils import configclass, replace
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
-from isaaclab.utils.configclass import configclass
+from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
-from isaaclab_contrib.coupling import CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
+from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
 
 from isaaclab_assets.robots.franka import FRANKA_PANDA_CFG
 
@@ -97,7 +101,7 @@ _TARGET_CUP_FRICTION = 0.8
 _MEDIA_FILL_LEVEL = 0.70
 _MEDIA_FILL_RESOLUTION = 0.005
 _MPM_VOXEL_SIZE = 0.015
-_MPM_PARTICLES_PER_CELL = 3.0
+_MPM_PARTICLES_PER_CELL = 2.5
 
 
 def _source_cup_asset_cfg() -> RigidObjectCfg:
@@ -182,7 +186,7 @@ def spawn_franka_with_arm_collisions(
     orientation: tuple[float, float, float, float] | None = None,
     **kwargs,
 ):
-    """Spawn the canonical Franka with the intended mimic and arm-collision schemas."""
+    """Spawn the canonical Franka with writable convex-hull arm colliders."""
     from pxr import Usd, UsdPhysics  # noqa: PLC0415
 
     robot_prim = sim_utils.spawn_from_usd(prim_path, cfg, translation, orientation, **kwargs)
@@ -190,29 +194,6 @@ def spawn_franka_with_arm_collisions(
         self_collision = root_prim.GetAttribute("newton:selfCollisionEnabled")
         if not self_collision or not self_collision.Set(True):
             raise RuntimeError(f"Franka asset at {root_prim.GetPath()} has no writable Newton self-collision flag.")
-
-        finger_joints = {
-            prim.GetName(): prim
-            for prim in Usd.PrimRange(root_prim, Usd.TraverseInstanceProxies())
-            if prim.GetName() in {"panda_finger_joint1", "panda_finger_joint2"}
-        }
-        if finger_joints.keys() != {"panda_finger_joint1", "panda_finger_joint2"}:
-            missing = sorted({"panda_finger_joint1", "panda_finger_joint2"}.difference(finger_joints))
-            raise RuntimeError(f"Franka asset at {root_prim.GetPath()} is missing finger joints: {missing}.")
-
-        leader_schemas = finger_joints["panda_finger_joint1"].GetMetadata("apiSchemas")
-        follower_schemas = finger_joints["panda_finger_joint2"].GetMetadata("apiSchemas")
-        leader_schema_names = [] if leader_schemas is None else list(leader_schemas.GetAppliedItems())
-        follower_schema_names = [] if follower_schemas is None else list(follower_schemas.GetAppliedItems())
-        if "NewtonMimicAPI" not in leader_schema_names or "PhysxMimicJointAPI:linear" not in follower_schema_names:
-            raise RuntimeError(
-                "The pinned Franka physics payload no longer has the expected duplicate finger-mimic schemas. "
-                "Update the asset hash and task-side override together."
-            )
-        if not finger_joints["panda_finger_joint1"].RemoveAppliedSchema("NewtonMimicAPI"):
-            raise RuntimeError("Failed to remove the redundant Franka Newton finger-mimic schema.")
-        if finger_joints["panda_finger_joint1"].HasAPI("NewtonMimicAPI"):
-            raise RuntimeError("The redundant Franka Newton finger-mimic schema is still composed after removal.")
 
         proxy_roots = {
             prim.GetName(): prim.GetParent().GetPath()
@@ -228,6 +209,24 @@ def spawn_franka_with_arm_collisions(
             collision_prim = root_prim.GetStage().GetPrimAtPath(proxy_root.AppendChild(proxy_root.name))
             UsdPhysics.CollisionAPI(collision_prim).GetCollisionEnabledAttr().Set(True)
     return robot_prim
+
+
+def spawn_static_table(
+    prim_path: str,
+    cfg: UsdFileCfg,
+    translation: tuple[float, float, float] | None = None,
+    orientation: tuple[float, float, float, float] | None = None,
+    **kwargs,
+):
+    """Keep the stationary table's colliders without a rigid-body simulation state."""
+    from pxr import Usd, UsdPhysics  # noqa: PLC0415
+
+    table_prim = sim_utils.spawn_from_usd(prim_path, cfg, translation, orientation, **kwargs)
+    for root_prim in sim_utils.find_matching_prims(prim_path, stage=table_prim.GetStage()):
+        for prim in Usd.PrimRange(root_prim):
+            if prim.HasAPI(UsdPhysics.RigidBodyAPI):
+                prim.RemoveAPI(UsdPhysics.RigidBodyAPI)
+    return table_prim
 
 
 @dataclass(frozen=True)
@@ -283,6 +282,7 @@ def _resolve_mpm_cell_cap(cfg: FrankaPourResetDatasetEnvCfg) -> int:
         if alignment <= 0:
             raise ValueError("mpm_cell_capacity_alignment must be positive.")
         particle_count = media_particle_count(cfg.scene.media)
+        # Newton activates at most one sparse voxel per particle; guard cells remain empty.
         per_world = ((particle_count + alignment - 1) // alignment) * alignment
         capacity = per_world * int(cfg.scene.num_envs)
     else:
@@ -292,7 +292,7 @@ def _resolve_mpm_cell_cap(cfg: FrankaPourResetDatasetEnvCfg) -> int:
     return capacity
 
 
-def _configure_mpm_capacities(cfg: FrankaPourResetDatasetEnvCfg) -> None:
+def configure_mpm_capacities(cfg: FrankaPourResetDatasetEnvCfg) -> None:
     """Resolve world-count-dependent MPM capacities after command-line overrides."""
     _configure_media_fill(cfg)
     solver_cfg = _mpm_solver_cfg(cfg)
@@ -325,7 +325,8 @@ class PourSceneCfg(InteractiveSceneCfg):
         init_state=AssetBaseCfg.InitialStateCfg(pos=[0.5, 0, 0], rot=[0, 0, 0.707, 0.707]),
         spawn=UsdFileCfg(
             usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/Mounts/SeattleLabTable/table_instanceable.usd",
-            rigid_props=UsdPhysicsRigidBodyCfg(rigid_body_enabled=True, kinematic_enabled=True),
+            func=spawn_static_table,
+            make_uninstanceable=True,
         ),
     )
     plane = AssetBaseCfg(
@@ -337,31 +338,21 @@ class PourSceneCfg(InteractiveSceneCfg):
         prim_path="/World/light",
         spawn=sim_utils.DomeLightCfg(color=(0.75, 0.75, 0.75), intensity=3000.0),
     )
-    robot = FRANKA_PANDA_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
+    robot = replace(FRANKA_PANDA_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     robot.spawn.usd_path = FRANKA_POUR_ROBOT_USD_PATH
+    robot.spawn.variants = {"Physics": "mujoco", "Colliders": "convex_hulls"}
     robot.spawn.func = spawn_franka_with_arm_collisions
-    robot.spawn.articulation_props.enabled_self_collisions = True
-    robot.actuators = {
-        name: actuator_cfg.replace(
-            effort_limit_sim=None,
-            velocity_limit_sim=None,
-            stiffness=None,
-            damping=None,
-            armature=None,
-        )
-        for name, actuator_cfg in robot.actuators.items()
-    }
-    robot.actuators["panda_shoulder"].stiffness = {
-        key: FRANKA_POUR_ARM_DRIVE_STIFFNESS[key] for key in ("panda_joint[1-2]", "panda_joint[3-4]")
-    }
-    robot.actuators["panda_shoulder"].damping = {
-        key: FRANKA_POUR_ARM_DRIVE_DAMPING[key] for key in ("panda_joint[1-2]", "panda_joint[3-4]")
-    }
-    robot.actuators["panda_forearm"].stiffness = {
-        "panda_joint[5-7]": FRANKA_POUR_ARM_DRIVE_STIFFNESS["panda_joint[5-7]"]
-    }
-    robot.actuators["panda_forearm"].damping = {"panda_joint[5-7]": FRANKA_POUR_ARM_DRIVE_DAMPING["panda_joint[5-7]"]}
-    robot.spawn.joint_drive_props = [MujocoJointCfg(actuatorgravcomp=True)]
+    # The pouring asset relies on arm self-collision; author it in both namespaces so whichever
+    # backend resolves the articulation sees the flag.
+    next(
+        frag for frag in robot.spawn.articulation_props if isinstance(frag, PhysxArticulationCfg)
+    ).enabled_self_collisions = True
+    next(
+        frag for frag in robot.spawn.articulation_props if isinstance(frag, NewtonArticulationCfg)
+    ).self_collision_enabled = True
+    robot.actuators["panda_arm"].stiffness = dict(FRANKA_POUR_ARM_DRIVE_STIFFNESS)
+    robot.actuators["panda_arm"].damping = dict(FRANKA_POUR_ARM_DRIVE_DAMPING)
+    robot.spawn.joint_drive_props = MujocoJointCfg(actuatorgravcomp=True)
     robot.init_state.joint_pos.update(dict(zip(_ARM_JOINT_NAMES, _ARM_HOME, strict=True)))
     robot.init_state.joint_pos["panda_finger_joint.*"] = _GRIPPER_OPEN_POSITION
 
@@ -537,7 +528,17 @@ class ResetDatasetCurriculumCfg:
 class FrankaPourResetDatasetEnvCfg(ManagerBasedRLEnvCfg):
     """Registered Franka Pour task using an externally generated reset dataset."""
 
-    scene: PourSceneCfg = PourSceneCfg(num_envs=2, env_spacing=2.5, replicate_physics=True)
+    class_type: type | str = "{DIR}.pour_env:FrankaPourEnv"
+
+    scene: PourSceneCfg = PourSceneCfg(num_envs=2, env_spacing=2.5)
+    sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
+        visualizer_cfgs=VisualizerCfg(
+            eye=(1.4, 1.4, 0.9),
+            lookat=(0.5, 0.0, 0.1),
+            backend=MultiBackendVisualizerCfg(kit=KitBackendCfg(origin_type="env", origin_env_index=0)),
+            cameras=[TrackingCameraCfg(eye=(1.4, 1.4, 0.9), lookat=(0.5, 0.0, 0.1))],
+        )
+    )
     observations: ResetDatasetObservationsCfg = ResetDatasetObservationsCfg()
     actions: ActionsCfg = ActionsCfg()
     rewards: ResetDatasetRewardsCfg = ResetDatasetRewardsCfg()
@@ -569,7 +570,7 @@ class FrankaPourResetDatasetEnvCfg(ManagerBasedRLEnvCfg):
     state_bound_max_joint_velocity: float = 20.0
     state_bound_max_cup_linear_velocity: float = 10.0
     state_bound_max_cup_angular_velocity: float = 50.0
-    particle_workspace_lower_bound: tuple[float, float, float] = (-1.0, -1.0, -0.5)
+    particle_workspace_lower_bound: tuple[float, float, float] = (-1.0, -1.0, -1.10)
     particle_workspace_upper_bound: tuple[float, float, float] = (1.5, 1.0, 1.5)
 
     particle_max_velocity: float = 10.0
@@ -591,22 +592,13 @@ class FrankaPourResetDatasetEnvCfg(ManagerBasedRLEnvCfg):
     curriculum_freeze: bool = False
 
     def __post_init__(self):
-        """Set the canonical control rate, horizon, viewer, and coupled Newton solver."""
-        from isaaclab_visualizers.kit import KitVisualizerCfg
-
+        """Set the canonical control rate, horizon, and coupled Newton solver."""
         self.decimation = 4
         self.episode_length_s = 12.0
         self.is_finite_horizon = False
         self.sim.dt = 1.0 / 120.0
         self.sim.render_interval = self.decimation
         self.sim.use_newton_actuators = True
-        self.sim.default_visualizer_cfg = KitVisualizerCfg(
-            eye=(1.4, 1.4, 0.9),
-            lookat=(0.5, 0.0, 0.1),
-            origin_type="env",
-            origin_env_index=0,
-        )
-
         self.sim.physics = NewtonCfg(
             solver_cfg=CouplerProxyCfg(
                 entries=[
@@ -620,10 +612,9 @@ class FrankaPourResetDatasetEnvCfg(ManagerBasedRLEnvCfg):
                             nconmax=400,
                         ),
                         bodies=[
-                            r"/World/envs/env_.*/Robot",
-                            r"/World/envs/env_.*/Table",
-                            r"/World/envs/env_.*/SourceCup",
-                            r"/World/envs/env_.*/TargetCup",
+                            r"{ENV_REGEX_NS}/Robot",
+                            r"{ENV_REGEX_NS}/SourceCup",
+                            r"{ENV_REGEX_NS}/TargetCup",
                         ],
                         include_static_shapes=True,
                         substeps=3,
@@ -646,8 +637,8 @@ class FrankaPourResetDatasetEnvCfg(ManagerBasedRLEnvCfg):
                             solver="jacobi",
                             separate_worlds=True,
                         ),
-                        all_particles=True,
                         bodies=[SPILL_FLOOR_LABEL_PATTERN],
+                        all_particles=True,
                         include_static_shapes=False,
                         include_child_joints=False,
                         # The tall source payload needs a smaller MPM step than the coupled rigid solve.
@@ -659,7 +650,7 @@ class FrankaPourResetDatasetEnvCfg(ManagerBasedRLEnvCfg):
                     CouplerProxyMappingCfg(
                         source=RIGID_ENTRY,
                         destination=MPM_ENTRY,
-                        bodies=[r"/World/envs/env_.*/SourceCup", r"/World/envs/env_.*/TargetCup"],
+                        bodies=[r"{ENV_REGEX_NS}/SourceCup", r"{ENV_REGEX_NS}/TargetCup"],
                         # Represent the supported or grasp-constrained 50 g cup as 50 kg only in
                         # MPM's proxy view so the roughly 140 g payload cannot create unphysical recoil.
                         mass_scale=1000.0,
@@ -820,16 +811,11 @@ class FrankaPourResetDatasetEnvCfg(ManagerBasedRLEnvCfg):
 
     def play_mode(self) -> None:
         """Configure frozen single-world dataset playback."""
-        from isaaclab_visualizers.newton import NewtonRTXVisualizerCfg
-
         super().play_mode()
         self.scene.num_envs = 1
-        self.sim.default_visualizer_cfg = NewtonRTXVisualizerCfg(
-            eye=(0.9, 0.65, 0.5),
-            lookat=(0.5, 0.0, 0.1),
-            show_particles=True,
-            particle_color=tuple(self.scene.media.spawn.visual_color),
-        )
+        self.sim.visualizer_cfgs.eye = (0.9, 0.65, 0.5)
+        if self.sim.visualizer_cfgs.cameras:
+            self.sim.visualizer_cfgs.cameras[0].eye = (0.9, 0.65, 0.5)
         self.curriculum_freeze = True
 
 

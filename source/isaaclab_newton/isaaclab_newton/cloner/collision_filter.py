@@ -11,11 +11,10 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 
-import numpy as np
 from newton import ModelBuilder, ShapeFlags
 
+from isaaclab.cloner import ClonePlan
 from isaaclab.cloner import path as clone_path
-from isaaclab.physics import CollisionGroupCfg
 from isaaclab.physics._collision_filter import CompiledCollisionFilter
 
 _CONVEX_PART_SUFFIX = re.compile(r"^(?P<label>.+)_convex_[1-9][0-9]*$")
@@ -24,11 +23,7 @@ ColliderShapeMap = dict[str, tuple[int, ...]]
 """Authored collider path to every Newton shape generated for that collider."""
 
 
-def collider_shape_map(
-    builder: ModelBuilder,
-    path_shape_map: Mapping[str, int],
-    shape_range: range | None = None,
-) -> ColliderShapeMap:
+def collider_shape_map(builder: ModelBuilder, path_shape_map: Mapping[str, int]) -> ColliderShapeMap:
     """Map authored collider paths to all colliding shapes created by one USD import.
 
     Newton's USD importer maps an authored path only to the first generated shape.
@@ -36,7 +31,7 @@ def collider_shape_map(
     are folded back into their authored collider. Absolute labels produced by
     schema resolvers are retained as independent collider paths.
     """
-    candidates = set(shape_range if shape_range is not None else range(builder.shape_count))
+    candidates = set(range(builder.shape_count))
     result: dict[str, list[int]] = defaultdict(list)
     claimed: set[int] = set()
     primary_paths: dict[str, str] = {}
@@ -62,21 +57,6 @@ def collider_shape_map(
         else:
             result[label].append(index)
     return {path: tuple(indices) for path, indices in result.items()}
-
-
-def merge_collider_shape_maps(*shape_maps: Mapping[str, Sequence[int]]) -> ColliderShapeMap:
-    """Merge collider maps while preserving each path's unique shape order."""
-    merged: ColliderShapeMap = {}
-    for shape_map in shape_maps:
-        _merge_collider_shape_map_into(merged, shape_map)
-    return merged
-
-
-def _merge_collider_shape_map_into(target: ColliderShapeMap, incoming: Mapping[str, Sequence[int]]) -> None:
-    for path, indices in incoming.items():
-        existing = target.get(path, ())
-        seen = set(existing)
-        target[path] = (*existing, *(index for index in indices if index not in seen))
 
 
 def _memberships_by_shape(
@@ -141,18 +121,6 @@ def _collision_filter_pairs(
     return frozenset(pairs)
 
 
-def _membership_signature(
-    policy: CompiledCollisionFilter,
-    collider_shapes: Mapping[str, Sequence[int]],
-    universe: Iterable[int],
-) -> tuple[tuple[int, tuple[str, ...]], ...]:
-    selected = set(universe)
-    memberships = _memberships_by_shape(policy, collider_shapes, selected)
-    return tuple(
-        (shape, tuple(name for name in policy.groups if name in memberships[shape])) for shape in sorted(selected)
-    )
-
-
 class NewtonCollisionFilter:
     """Apply declarative collision policy before Newton model finalization.
 
@@ -161,105 +129,83 @@ class NewtonCollisionFilter:
     and environment-specific pairs are added after builder assembly.
     """
 
-    def __init__(
-        self,
-        groups: dict[str, CollisionGroupCfg],
-        sources: Sequence[str],
-        destinations: Sequence[str],
-        env_ids: np.ndarray,
-        mapping: np.ndarray,
-        env_template: str,
-    ):
-        self._policy = CompiledCollisionFilter(groups, env_template)
-        self._sources = tuple(sources)
-        self._destinations = tuple(destinations)
-        self._env_ids = env_ids
-        self._mapping = mapping
-        self._global_shapes: ColliderShapeMap = {}
-        self._global_shape_indices: frozenset[int] = frozenset()
-        self._source_builders: dict[str, ModelBuilder] = {}
-        self._source_shapes: dict[str, ColliderShapeMap] = {}
-        self._preapplied_rows: set[int] = set()
-
-    def prepare(
-        self,
-        builder: ModelBuilder,
-        global_shapes: ColliderShapeMap,
-        source_builders: Mapping[str, ModelBuilder],
-        source_shapes: Mapping[str, ColliderShapeMap],
-    ) -> None:
-        """Apply reusable global and homogeneous source-local pairs before replication."""
-        self._global_shapes = global_shapes
+    def __init__(self, plan: ClonePlan, builder: ModelBuilder, source_builders, source_shapes):
+        self._policy = CompiledCollisionFilter(plan.collision_filter, plan.env_template)
+        self._source_shapes = source_shapes
+        self._source_builders = source_builders
+        self._preapplied_sources = set()
+        self._copies = []
+        self._global_shapes = collider_shape_map(builder, {})
         self._global_shape_indices = frozenset(_colliding_shape_indices(builder))
-        self._source_builders = dict(source_builders)
-        self._source_shapes = dict(source_shapes)
-        _add_pairs(builder, _collision_filter_pairs(self._policy, global_shapes, self._global_shape_indices))
+        _add_pairs(builder, _collision_filter_pairs(self._policy, self._global_shapes, self._global_shape_indices))
 
-        rows_by_source: dict[str, list[int]] = defaultdict(list)
-        for row, source in enumerate(self._sources):
-            rows_by_source[source].append(row)
-        for source, rows in rows_by_source.items():
-            source_builder = source_builders[source]
+        sources = clone_path.get_asset_prototype_paths(plan)
+        templates, starts, worlds, world_starts = clone_path.get_world_prototype_asset_templates(
+            plan, include_world_indices=True
+        )
+        destinations = defaultdict(set)
+        for group in range(len(starts) - 1):
+            for index in range(starts[group], starts[group + 1]):
+                source = sources[plan.topology.world_prototypes[index]]
+                for world in worlds[world_starts[group] : world_starts[group + 1]]:
+                    destinations[source].add(templates[index].format(int(world)))
+        for source, source_builder in source_builders.items():
             universe = _colliding_shape_indices(source_builder)
-            templates: set[frozenset[tuple[int, int]]] = set()
-            cache: dict[tuple[tuple[int, tuple[str, ...]], ...], frozenset[tuple[int, int]]] = {}
-            active_rows = {row for row in rows if np.any(self._mapping[row])}
-            for row in active_rows:
-                for column in np.flatnonzero(self._mapping[row]):
-                    destination = self._destinations[row].format(int(self._env_ids[column]))
-                    concrete_shapes = {
-                        _rebase_path(path, source, destination): indices
-                        for path, indices in source_shapes[source].items()
-                    }
-                    signature = _membership_signature(self._policy, concrete_shapes, universe)
-                    template = cache.get(signature)
-                    if template is None:
-                        template = _collision_filter_pairs(self._policy, concrete_shapes, universe)
-                        cache[signature] = template
-                    templates.add(template)
-            if len(templates) == 1:
-                _add_pairs(source_builder, next(iter(templates)))
-                self._preapplied_rows.update(active_rows)
+            cache = {}
+            for destination in destinations[source]:
+                shapes = {
+                    clone_path.rebase(path, source, destination): indices
+                    for path, indices in source_shapes[source].items()
+                }
+                memberships = _memberships_by_shape(self._policy, shapes, set(universe))
+                signature = tuple((shape, tuple(sorted(memberships[shape]))) for shape in universe)
+                if signature not in cache:
+                    cache[signature] = _collision_filter_pairs(self._policy, shapes, universe)
+            pairs = set(cache.values())
+            if len(pairs) == 1:
+                _add_pairs(source_builder, next(iter(pairs)))
+                self._preapplied_sources.add(source)
 
-    def apply_to_replicated_builder(
-        self,
-        builder: ModelBuilder,
-        source_shape_offsets: Mapping[tuple[int, int], int],
-    ) -> None:
-        """Apply residual policy after all source and per-world builders are assembled."""
-        if self._can_skip_final_expansion(builder):
+    def record_copy(self, source: str, destination: str, shape_offset: int) -> None:
+        """Record the offsets already computed by native builder assembly."""
+        self._copies.append((source, destination, shape_offset))
+
+    def apply_to_replicated_builder(self, builder: ModelBuilder) -> None:
+        """Add cross-source, global, and path-dependent pairs after native assembly."""
+        # One complete source per world already carries every local pair in compact filter blocks.
+        shape_count = sum(self._source_builders[source].shape_count for source, _, _ in self._copies)
+        copy_worlds = [
+            builder.shape_world[offset]
+            for source, _, offset in self._copies
+            if self._source_builders[source].shape_count
+        ]
+        if (
+            not self._global_shape_indices
+            and shape_count == builder.shape_count
+            and all(world >= 0 for world in copy_worlds)
+            and len(copy_worlds) == len(set(copy_worlds))
+            and all(source in self._preapplied_sources for source, _, _ in self._copies)
+        ):
             return
 
         final_shapes = dict(self._global_shapes)
-        shape_owners: dict[int, int] = {}
-        for row, source in enumerate(self._sources):
-            source_builder = self._source_builders[source]
-            source_colliders = _colliding_shape_indices(source_builder)
-            for column in np.flatnonzero(self._mapping[row]):
-                column = int(column)
-                offset = source_shape_offsets[row, column]
-                for local_index in source_colliders:
-                    shape_owners[offset + local_index] = row
-                destination = self._destinations[row].format(int(self._env_ids[column]))
-                concrete_shapes = {
-                    _rebase_path(path, source, destination): tuple(offset + index for index in indices)
-                    for path, indices in self._source_shapes[source].items()
-                }
-                _merge_collider_shape_map_into(final_shapes, concrete_shapes)
-
-        mapped_shapes = {index for indices in final_shapes.values() for index in indices}
-        supplement = {
-            path: tuple(index for index in indices if index not in mapped_shapes)
-            for path, indices in collider_shape_map(builder, {}).items()
-        }
-        _merge_collider_shape_map_into(final_shapes, {path: indices for path, indices in supplement.items() if indices})
+        owners, preapplied = {}, set()
+        for owner, (source, destination, offset) in enumerate(self._copies):
+            if source in self._preapplied_sources:
+                preapplied.add(owner)
+                owners.update(
+                    (offset + index, owner) for index in _colliding_shape_indices(self._source_builders[source])
+                )
+            for path, indices in self._source_shapes[source].items():
+                concrete = clone_path.rebase(path, source, destination)
+                final_shapes[concrete] = (*final_shapes.get(concrete, ()), *(offset + index for index in indices))
+        mapped = {index for indices in final_shapes.values() for index in indices}
+        for path, indices in collider_shape_map(builder, {}).items():
+            extra = tuple(index for index in indices if index not in mapped)
+            if extra:
+                final_shapes[path] = (*final_shapes.get(path, ()), *extra)
         pairs = _collision_filter_pairs(
-            self._policy,
-            final_shapes,
-            _colliding_shape_indices(builder),
-            builder.shape_world,
-            shape_owners,
-            self._preapplied_rows,
+            self._policy, final_shapes, _colliding_shape_indices(builder), builder.shape_world, owners, preapplied
         )
         _add_pairs(
             builder,
@@ -270,18 +216,6 @@ class NewtonCollisionFilter:
             ),
         )
 
-    def _can_skip_final_expansion(self, builder: ModelBuilder) -> bool:
-        if self._global_shape_indices:
-            return False
-        active_rows = {row for row in range(len(self._sources)) if np.any(self._mapping[row])}
-        if len(active_rows) != 1 or not active_rows.issubset(self._preapplied_rows):
-            return False
-        row = next(iter(active_rows))
-        expected = len(_colliding_shape_indices(self._source_builders[self._sources[row]])) * int(
-            np.count_nonzero(self._mapping[row])
-        )
-        return expected == len(_colliding_shape_indices(builder))
-
 
 def _shape_collides(builder: ModelBuilder, index: int) -> bool:
     return bool(builder.shape_flags[index] & ShapeFlags.COLLIDE_SHAPES)
@@ -289,13 +223,6 @@ def _shape_collides(builder: ModelBuilder, index: int) -> bool:
 
 def _colliding_shape_indices(builder: ModelBuilder) -> tuple[int, ...]:
     return tuple(index for index in range(builder.shape_count) if _shape_collides(builder, index))
-
-
-def _rebase_path(path: str, source: str, destination: str) -> str:
-    suffix = clone_path.relative_to(path, source.rstrip("/") or "/")
-    if suffix is None:
-        raise ValueError(f"Newton collider path {path!r} is outside clone source {source!r}.")
-    return (destination.rstrip("/") or "/") + suffix
 
 
 def _add_pairs(builder: ModelBuilder, pairs: Iterable[tuple[int, int]]) -> None:

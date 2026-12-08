@@ -26,23 +26,25 @@ Motor spec sheets:
     https://files.seeedstudio.com/products/Damiao/DM-J4310-en.pdf
 """
 
+from isaaclab_newton.sim.schemas import NewtonArticulationCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
+
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
+from isaaclab.utils import clone
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
 OPENARM_BI_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
         usd_path=f"{ISAAC_NUCLEUS_DIR}/Robots/OpenArm/openarm_bimanual/openarm_bimanual.usd",
-        rigid_props=sim_utils.RigidBodyPropertiesCfg(
-            disable_gravity=False,
-            max_depenetration_velocity=5.0,
-        ),
-        articulation_props=sim_utils.ArticulationRootPropertiesCfg(
-            enabled_self_collisions=False,
-            solver_position_iteration_count=8,
-            solver_velocity_iteration_count=0,
-        ),
+        rigid_props=PhysxRigidBodyCfg(disable_gravity=False, max_depenetration_velocity=5.0),
+        articulation_props=[
+            PhysxArticulationCfg(
+                enabled_self_collisions=False, solver_position_iteration_count=8, solver_velocity_iteration_count=0
+            ),
+            NewtonArticulationCfg(self_collision_enabled=False),
+        ],
     ),
     init_state=ArticulationCfg.InitialStateCfg(
         joint_pos={
@@ -102,15 +104,13 @@ OPENARM_BI_CFG = ArticulationCfg(
 OPENARM_UNI_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
         usd_path=f"{ISAAC_NUCLEUS_DIR}/Robots/OpenArm/openarm_unimanual/openarm_unimanual.usd",
-        rigid_props=sim_utils.RigidBodyPropertiesCfg(
-            disable_gravity=False,
-            max_depenetration_velocity=5.0,
-        ),
-        articulation_props=sim_utils.ArticulationRootPropertiesCfg(
-            enabled_self_collisions=False,
-            solver_position_iteration_count=8,
-            solver_velocity_iteration_count=0,
-        ),
+        rigid_props=PhysxRigidBodyCfg(disable_gravity=False, max_depenetration_velocity=5.0),
+        articulation_props=[
+            PhysxArticulationCfg(
+                enabled_self_collisions=False, solver_position_iteration_count=8, solver_velocity_iteration_count=0
+            ),
+            NewtonArticulationCfg(self_collision_enabled=False),
+        ],
     ),
     init_state=ArticulationCfg.InitialStateCfg(
         joint_pos={
@@ -152,7 +152,7 @@ OPENARM_UNI_CFG = ArticulationCfg(
 )
 """Configuration of OpenArm Unimanual robot."""
 
-OPENARM_BI_HIGH_PD_CFG = OPENARM_BI_CFG.copy()
+OPENARM_BI_HIGH_PD_CFG = clone(OPENARM_BI_CFG)
 OPENARM_BI_HIGH_PD_CFG.spawn.rigid_props.disable_gravity = True
 OPENARM_BI_HIGH_PD_CFG.actuators["openarm_arm"].stiffness = 400.0
 OPENARM_BI_HIGH_PD_CFG.actuators["openarm_arm"].damping = 80.0
@@ -163,7 +163,7 @@ OPENARM_BI_HIGH_PD_CFG.actuators["openarm_gripper"].damping = 1e2
 This configuration is useful for task-space control using differential IK.
 """
 
-OPENARM_UNI_HIGH_PD_CFG = OPENARM_UNI_CFG.copy()
+OPENARM_UNI_HIGH_PD_CFG = clone(OPENARM_UNI_CFG)
 OPENARM_UNI_HIGH_PD_CFG.spawn.rigid_props.disable_gravity = True
 OPENARM_UNI_HIGH_PD_CFG.actuators["openarm_arm"].stiffness = 400.0
 OPENARM_UNI_HIGH_PD_CFG.actuators["openarm_arm"].damping = 80.0
@@ -171,3 +171,91 @@ OPENARM_UNI_HIGH_PD_CFG.actuators["openarm_arm"].damping = 80.0
 
 This configuration is useful for task-space control using differential IK.
 """
+
+
+OPENARM_UNI_ISAACSIM_JOINT_ORDER = (
+    "openarm_joint1",
+    "openarm_joint2",
+    "openarm_joint3",
+    "openarm_joint4",
+    "openarm_joint5",
+    "openarm_joint6",
+    "openarm_joint7",
+    "openarm_finger_joint1",
+    "openarm_finger_joint2",
+    "openarm_hand_joint",
+    "openarm_ee_tcp_joint",
+)
+"""Joint order recorded from Isaac Sim PhysX 6.2 for legacy checkpoints."""
+
+
+OPENARM_UNI_ISAACSIM_BODY_ORDER = (
+    "openarm_link0",
+    "openarm_link1",
+    "openarm_link2",
+    "openarm_link3",
+    "openarm_link4",
+    "openarm_link5",
+    "openarm_link6",
+    "openarm_link7",
+    "openarm_right_finger",
+    "openarm_left_finger",
+    "openarm_hand",
+    "openarm_ee_tcp",
+)
+"""Body order recorded from Isaac Sim PhysX 6.2 for legacy checkpoints."""
+
+
+OPENARM_BI_ISAACSIM_JOINT_ORDER = (
+    "openarm_left_joint1",
+    "openarm_right_joint1",
+    "openarm_left_joint2",
+    "openarm_right_joint2",
+    "openarm_left_joint3",
+    "openarm_right_joint3",
+    "openarm_left_joint4",
+    "openarm_right_joint4",
+    "openarm_left_joint5",
+    "openarm_right_joint5",
+    "openarm_left_joint6",
+    "openarm_right_joint6",
+    "openarm_left_joint7",
+    "openarm_right_joint7",
+    "openarm_left_finger_joint1",
+    "openarm_left_finger_joint2",
+    "openarm_left_hand",
+    "openarm_right_finger_joint1",
+    "openarm_right_finger_joint2",
+    "openarm_right_hand",
+    "openarm_left_ee_tcp_joint",
+    "openarm_right_ee_tcp_joint",
+)
+"""Joint order recorded from Isaac Sim PhysX 6.2 for legacy checkpoints."""
+
+
+OPENARM_BI_ISAACSIM_BODY_ORDER = (
+    "openarm_body_link",
+    "openarm_left_link1",
+    "openarm_right_link1",
+    "openarm_left_link2",
+    "openarm_right_link2",
+    "openarm_left_link3",
+    "openarm_right_link3",
+    "openarm_left_link4",
+    "openarm_right_link4",
+    "openarm_left_link5",
+    "openarm_right_link5",
+    "openarm_left_link6",
+    "openarm_right_link6",
+    "openarm_left_link7",
+    "openarm_right_link7",
+    "openarm_left_right_finger",
+    "openarm_left_left_finger",
+    "openarm_left_hand",
+    "openarm_right_right_finger",
+    "openarm_right_left_finger",
+    "openarm_right_hand",
+    "openarm_left_ee_tcp",
+    "openarm_right_ee_tcp",
+)
+"""Body order recorded from Isaac Sim PhysX 6.2 for legacy checkpoints."""

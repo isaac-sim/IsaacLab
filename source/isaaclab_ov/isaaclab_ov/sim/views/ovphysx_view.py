@@ -49,14 +49,13 @@ import math
 from typing import Any, ClassVar, Protocol
 
 import warp as wp
+from ovphysx.types import TensorType
 
-from isaaclab_ov._runtime import import_ovphysx
+from isaaclab_ov._clone import ordered_clone_paths
 from isaaclab_ov.tensor_types import _CPU_ONLY_TYPES
 
 logger = logging.getLogger(__name__)
 
-# Pure-Python enum (no native dependency); safe to import regardless of USD state.
-TensorType = import_ovphysx("ovphysx.types").TensorType
 
 # Tensor types that cannot be written. The first group is read-only by PhysX
 # convention (accelerations, inverse mass/inertia, projected joint force); the
@@ -213,11 +212,7 @@ _DLPACK_TO_WARP_SCALAR: dict[tuple[int, int, int], Any] = {
 
 
 def _binding_scalar_dtype(binding: _BindingLike) -> Any:
-    dtype = getattr(binding, "dtype", None)
-    if dtype is None:
-        raise OvPhysxView.DtypeMismatch(
-            "OVPhysX binding does not expose DLPack dtype metadata; install the OVPhysX 0.5 dependency."
-        )
+    dtype = binding.dtype
     code = getattr(dtype.code, "value", dtype.code)
     key = (int(code), int(dtype.bits), int(dtype.lanes))
     try:
@@ -487,6 +482,39 @@ class OvPhysxView:
         self._check_device(src, device, attr, "source")
         binding.write(self._as_binding_view(src, binding, "source"), indices=indices, mask=mask)
 
+    def get_material_properties(self) -> wp.array:
+        """Read per-shape static friction, dynamic friction and restitution on the CPU.
+
+        The returned array has shape ``(num_instances, num_shapes, 3)``. Both
+        articulation and rigid-body views expose the same material interface.
+        """
+        return self.get_attribute(self._material_tensor_type())
+
+    def set_material_properties(self, values: wp.array, indices: wp.array | None = None) -> None:
+        """Write per-shape material properties for the selected instance rows.
+
+        Args:
+            values: Full CPU material tensor, shaped like :meth:`get_material_properties`.
+            indices: Optional CPU instance-row indices. If omitted, all rows are written.
+        """
+        self.set_attribute(self._material_tensor_type(), values, indices=indices)
+
+    def _material_tensor_type(self) -> TensorType:
+        """Resolve the native material binding for the prims owned by this view."""
+        for prefix, tensor_type in (
+            ("ARTICULATION_", TensorType.ARTICULATION_SHAPE_FRICTION_AND_RESTITUTION),
+            ("RIGID_BODY_", TensorType.RIGID_BODY_SHAPE_FRICTION_AND_RESTITUTION),
+        ):
+            if any(binding.tensor_type.name.startswith(prefix) for binding in self._bindings.values()):
+                return tensor_type
+        for tensor_type in (
+            TensorType.ARTICULATION_SHAPE_FRICTION_AND_RESTITUTION,
+            TensorType.RIGID_BODY_SHAPE_FRICTION_AND_RESTITUTION,
+        ):
+            if self.try_binding_for(tensor_type) is not None:
+                return tensor_type
+        raise self.AttributeUnavailable(f"No shape material binding exists for {self._target_repr()}.")
+
     # -- raw binding access (for asset/data-container adoption) ----------------
 
     def binding_for(self, name: str | Any) -> _BindingLike:
@@ -631,7 +659,14 @@ class OvPhysxView:
             return binding
         create_type = self._key_aliases.get(tensor_type, tensor_type)
         kwargs: dict[str, Any] = {"tensor_type": create_type}
-        if self._prim_paths is not None:
+        # Reuse resolved paths within each native family; rigid bodies and articulations may differ.
+        prefix = create_type.name.partition("_")[0] + "_"
+        previous = None
+        if prefix in ("RIGID_", "ARTICULATION_"):
+            previous = next((b for b in self._bindings.values() if b.tensor_type.name.startswith(prefix)), None)
+        if previous is not None:
+            kwargs["prim_paths"] = previous.prim_paths
+        elif self._prim_paths is not None:
             kwargs["prim_paths"] = self._prim_paths
         else:
             kwargs["pattern"] = self._pattern
@@ -658,6 +693,15 @@ class OvPhysxView:
                 f"Attribute {tensor_type_name(tensor_type)!r} is not available for {self._target_repr()} "
                 "(no matching prims)."
             )
+        # Variant batches are discovered in clone order, not environment order.
+        # Rebind only when needed; explicit path lists also preserve collection body order.
+        patterns = kwargs.get("prim_paths", [self._pattern])
+        paths = list(binding.prim_paths) if create_type.name.startswith(("RIGID_BODY_", "ARTICULATION_")) else []
+
+        ordered_paths = ordered_clone_paths(paths, patterns)
+        if ordered_paths != paths:
+            binding.destroy()
+            binding = self._physx.create_tensor_binding(prim_paths=ordered_paths, tensor_type=create_type)
         self._bindings[tensor_type] = binding
         self._live_views.add(self)
         return binding

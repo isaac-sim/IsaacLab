@@ -3,110 +3,175 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Tests for clone-plan routing and dispatch without a simulator runtime."""
+"""Clone lifecycle routing, authoring, and dispatch without a simulator runtime."""
 
-from dataclasses import replace
-from inspect import signature
+import inspect
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-import isaaclab.cloner.clone_plan as clone_plan
+from pxr import Usd, UsdGeom
+
 import isaaclab.cloner.replicate_session as replicate_session
-from isaaclab.cloner import CloneCfg, ClonePlan, UsdReplicateContext, make_clone_plan
+from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
+from isaaclab.cloner import (
+    CloneCfg,
+    ReplicateContext,
+    ReplicateSession,
+    UsdReplicateContext,
+    clone_plan_from_env_0,
+    grid_transforms,
+)
+from isaaclab.cloner import path as cloner_path
+from isaaclab.renderers import RenderContext, RendererCfg
 from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.sim import SimulationContext
+from isaaclab.scene_data import SceneDataProvider
+from isaaclab.sensors import CameraCfg, RayCasterCfg, SensorBaseCfg
+from isaaclab.sim import CuboidCfg, MultiAssetSpawnerCfg, PinholeCameraCfg, SimulationContext, SphereCfg
+from isaaclab.sim.spawners.wrappers import spawn_multi_asset, spawn_multi_usd_file
+from isaaclab.sim.utils.stage import use_stage
 
 
-class _Context:
-    replicate_priority = 0
-
-    def __init__(self, calls):
-        self.calls = calls
-
-    def replicate(self, plan):
-        self.calls.append((type(self), plan))
+class _Context(ReplicateContext):
+    def replicate(self, plan, asset_prototype_ids):
+        self._sim.calls.append((type(self), plan, asset_prototype_ids))
 
 
-def _plan(*context_types):
-    return ClonePlan(
-        sources=("/World/envs/env_0",),
-        destinations=("/World/envs/env_{}",),
-        clone_mask=np.ones((1, 2), dtype=np.bool_),
-        env_ids=np.arange(2, dtype=np.int64),
-        positions=np.zeros((2, 3), dtype=np.float32),
-        context_rows={context_type: (0,) for context_type in context_types},
+class _RenderContext(_Context):
+    pass
+
+
+@pytest.fixture
+def simulation(monkeypatch):
+    registry = []
+    sim = SimpleNamespace(
+        backend_manager=SimpleNamespace(clone_context_type=_Context, apply_collision_filter=lambda plan: None),
+        cfg=SimpleNamespace(physics=SimpleNamespace(mesh_variant_source_root=None)),
+        clone_contexts={},
+        _backend_registry=registry,
+        _render_context=RenderContext(registry),
+        stage=Usd.Stage.CreateInMemory(),
+        plan=None,
+        calls=[],
     )
+    sim.render_context = sim._render_context
+    sim.get_or_create_backend = lambda cfg: SimulationContext.get_or_create_backend(sim, cfg)
+    sim.clone_contexts[_Context] = _Context(sim)
+    sim.get_clone_plan = lambda: sim.plan
+    sim.set_clone_plan = lambda plan: setattr(sim, "plan", plan)
+    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+    monkeypatch.setattr(replicate_session, "has_kit", lambda: False)
+    return sim
 
 
-def test_make_clone_plan_routes_default_and_explicit_contexts(monkeypatch):
-    """Planning records the rows consumed by default and explicit clone contexts."""
-    calls = []
-
-    class Unrelated(_Context):
+def test_legacy_replicate_physics_warns_without_disabling_replication(simulation):
+    """All old cloner entry points accept False, while physics still receives the clone plan."""
+    assert "clone_in_fabric" not in InteractiveSceneCfg.__dataclass_fields__
+    assert "clone_in_fabric" not in inspect.signature(spawn_multi_asset).parameters
+    assert "clone_in_fabric" not in inspect.signature(spawn_multi_usd_file).parameters
+    with pytest.warns(DeprecationWarning, match="InteractiveSceneCfg.replicate_physics.*ignored"):
+        InteractiveSceneCfg(num_envs=2, env_spacing=1.0, replicate_physics=False)
+    with pytest.warns(DeprecationWarning, match="CloneCfg.replicate_physics.*ignored"):
+        CloneCfg(replicate_physics=False)
+    cfg = AssetBaseCfg(prim_path="{ENV_REGEX_NS}/Object", spawn=CuboidCfg(size=(1, 1, 1)))
+    with pytest.warns(DeprecationWarning, match="replicate_physics.*ignored"):
+        session = ReplicateSession((cfg,), 2, 1.0, replicate_physics=False)
+    with session:
         pass
+    assert (_Context, session.plan, (0,)) in simulation.calls
+    simulation.calls.clear()
+    with pytest.warns(DeprecationWarning, match="replicate_physics.*ignored"):
+        replicate_session.replicate(session.plan, replicate_physics=False)
+    assert (_Context, session.plan, (0,)) in simulation.calls
 
-    simulation = SimpleNamespace(
-        physics_manager=SimpleNamespace(clone_context_type=_Context),
-        _backend_registry={_Context: _Context(calls), Unrelated: Unrelated(calls)},
-        stage=object(),
+
+@pytest.mark.parametrize("override", [None, (), (_RenderContext,)])
+def test_asset_routing_preserves_explicit_overrides(simulation, override):
+    """Rendering requirements augment asset policy; physics replication is always active."""
+    simulation.render_context.clone_contexts.add(_RenderContext)
+    cfg = AssetBaseCfg(prim_path="{ENV_REGEX_NS}/Robot", spawn=CuboidCfg(size=(1, 1, 1)), cloning_contexts=override)
+    cfg.spawn.spawn_path = "/Previous/Robot"
+    with ReplicateSession((cfg,), 2, 1.0) as session:
+        assert simulation.plan is session.plan
+        assert cfg.spawn.spawn_path == "/World/envs/env_0/Robot"
+        assert not simulation.calls
+    expected = {_RenderContext}
+    if override is None:
+        expected.add(_Context)
+    assert {context for context, _, _ in simulation.calls} == expected
+    assert all(plan is session.plan and ids == (0,) for _, plan, ids in simulation.calls)
+
+
+@pytest.mark.parametrize("shared, opt_out", [(False, False), (True, False), (True, True)])
+def test_empty_and_shared_only_worlds(simulation, shared, opt_out):
+    """Empty worlds work, and shared assets honor explicit physics routing."""
+    simulation.render_context.clone_contexts.add(_RenderContext)
+    if opt_out:
+        simulation.render_context.clone_contexts.add(_Context)
+    assets = (AssetBaseCfg(prim_path="/World/Ground", cloning_contexts=() if opt_out else None),) if shared else ()
+    with ReplicateSession(assets, 3, 2.0) as session:
+        templates, starts = cloner_path.get_world_prototype_asset_templates(session.plan)
+        assert templates[: starts[1]] == (("/World/Ground",) if shared else ())
+        np.testing.assert_array_equal(session.plan.topology.world_prototype_layout, [0, 0, 0])
+        np.testing.assert_array_equal(session.plan.topology.world_prototype_starts, [0, int(shared), int(shared)])
+    assert {context for context, _, _ in simulation.calls} == (
+        {_Context, _RenderContext} if shared else {_RenderContext}
     )
-    monkeypatch.setattr(SimulationContext, "instance", lambda: simulation)
-    monkeypatch.setattr(clone_plan, "has_kit", lambda: False)
-    cfg = SimpleNamespace(
-        prim_path="/World/envs/env_[^/]+/Robot", spawn=SimpleNamespace(spawn_path=None), cloning_contexts=None
+    if opt_out:
+        assert (_Context, session.plan, ()) in simulation.calls
+
+
+@pytest.mark.parametrize("from_env_0", [False, True])
+def test_camera_registers_before_cloning_and_shares_the_plan(simulation, from_env_0):
+    """Camera requirements enter both workflows; an attached ray caster does not own a clone source."""
+    constructed = []
+    provider = SceneDataProvider(SimpleNamespace())
+    assert provider.num_envs == 0
+
+    def factory(cfg, *, sim):
+        constructed.append(cfg)
+        return object()
+
+    renderer_cfg = RendererCfg(class_type=factory, renderer_type="test", cloning_contexts=(_RenderContext,))
+    camera = CameraCfg(prim_path="{ENV_REGEX_NS}/Camera", spawn=PinholeCameraCfg(), renderer_cfg=renderer_cfg)
+    ground = AssetBaseCfg(prim_path="/Lab/Ground", spawn=CuboidCfg(size=(1, 1, 1)))
+    prop = AssetBaseCfg(prim_path="{ENV_REGEX_NS}/Prop", spawn=MultiAssetSpawnerCfg(assets_cfg=[SphereCfg(radius=1)]))
+    assets = camera, ground, prop, AssetBaseCfg(prim_path="/Lab/Ground/Material")
+    assets += SensorBaseCfg(prim_path="/Lab/Ground/Frame"), SensorBaseCfg(prim_path=camera.prim_path)
+    assets += (
+        AssetBaseCfg(prim_path="{ENV_REGEX_NS}/Prop/body"),
+        RayCasterCfg(prim_path="{ENV_REGEX_NS}/Prop", mesh_prim_paths=["/Lab/Ground"]),
     )
-
-    plan = make_clone_plan((cfg,), 2, 1.0)
-
-    assert plan.context_rows == {_Context: (0,)}
-
-    class Explicit(_Context):
-        pass
-
-    cfg.cloning_contexts = (Explicit,)
-    assert make_clone_plan((cfg,), 2, 1.0).context_rows == {Explicit: (0,)}
-
-
-def test_queue_collects_only_before_plan_publication(monkeypatch):
-    """Post-construction planning ignores cfgs built after a plan is active."""
-    cfg = object()
-    plan = _plan()
-    published = None
-    simulation = SimpleNamespace(get_clone_plan=lambda: published)
-    replicate_session.REPLICATION_QUEUE.clear()
-    monkeypatch.setattr(SimulationContext, "instance", lambda: simulation)
-
-    replicate_session.queue_replication(cfg)
-    assert [cfg] == replicate_session.REPLICATION_QUEUE
-
-    published = plan
-    replicate_session.queue_replication(object())
-    assert [cfg] == replicate_session.REPLICATION_QUEUE
+    if from_env_0:
+        plan = clone_plan_from_env_0(CloneCfg(clone_template="/Lab/Cell{}"), assets, 3, 2.0)
+        replicate_session.replicate(plan)
+    else:
+        with ReplicateSession(assets, 3, 2.0, env_template="/Lab/Cell{}") as session:
+            plan = session.plan
+    assert constructed == [camera.renderer_cfg]
+    simulation.get_or_create_backend(camera.renderer_cfg)
+    assert len(constructed) == 1
+    assert plan.asset_cfgs == assets
+    assert camera.prim_path == "/Lab/Cell[^/]+/Camera"
+    assert camera.spawn.spawn_path == "/Lab/Cell0/Camera"
+    assert plan.env_template == "/Lab/Cell{}"
+    # USD holds only the authored prototype; scene consumers need the complete planned count.
+    assert provider.num_envs == 3
+    assert ground.spawn.spawn_path == "/Lab/Ground"
+    assert prop.spawn.spawn_path is None and prop.spawn.spawn_paths == ["/Lab/Cell0/Prop"]
+    templates, starts = cloner_path.get_world_prototype_asset_templates(plan)
+    shared = templates[: starts[1]]
+    roots = [path for path, parent in zip(shared, cloner_path.get_parent_indices(shared)) if parent == -1]
+    assert roots == ["/Lab/Ground"]
+    np.testing.assert_array_equal(plan.topology.world_prototypes, [1, 0, 2])
+    np.testing.assert_array_equal(plan.topology.world_prototype_layout, [0, 0, 0])
+    assert {context for context, _, _ in simulation.calls} == {_Context, _RenderContext}
+    assert all(received is plan for _, received, _ in simulation.calls)
 
 
-@pytest.mark.parametrize("valid_set", [np.asarray([["0"]]), np.asarray([[0 + 1j]])])
-def test_make_clone_plan_rejects_non_integer_combinations(valid_set):
-    """Prototype indices must be integer data rather than values NumPy can coerce to integers."""
-    cfg = SimpleNamespace(
-        prim_path="/World/envs/env_[^/]+/Robot", spawn=SimpleNamespace(spawn_path=None), cloning_contexts=None
-    )
-
-    with pytest.raises(ValueError, match="integer prototype indices"):
-        make_clone_plan((cfg,), 2, 1.0, valid_set=valid_set)
-
-
-def test_grid_transforms_always_returns_float32():
-    """NumPy scalar inputs do not widen the public transform arrays."""
-    positions, orientations = clone_plan.grid_transforms(2, np.float64(1.0))
-
-    assert positions.dtype == orientations.dtype == np.float32
-
-
-def test_replicate_dispatches_the_same_plan_in_priority_order(monkeypatch):
-    """The manager applies filters after stage authoring and before physics replication."""
-    calls = []
+def test_dispatch_order_and_usd_scope(simulation):
+    """Nested camera declarations retain their membership while USD copies their owning subtree."""
 
     class Late(_Context):
         replicate_priority = 1
@@ -114,161 +179,151 @@ def test_replicate_dispatches_the_same_plan_in_priority_order(monkeypatch):
     class Early(_Context):
         replicate_priority = -1
 
-    plan = _plan(Late, Early)
-    published = []
-    manager = SimpleNamespace(
-        clone_context_type=Late,
-        apply_collision_filter=lambda received: calls.append(
-            ("collision_filter", received, received.isolate_environments, received.replicate_physics)
-        ),
+    contexts = UsdReplicateContext, Late, Early
+    cfg = AssetBaseCfg(prim_path="{ENV_REGEX_NS}/Robot", spawn=CuboidCfg(size=(1, 1, 1)), cloning_contexts=contexts)
+    camera = CameraCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/(Geometry/.*/)?Mount/Camera",
+        spawn=PinholeCameraCfg(),
+        renderer_cfg=RendererCfg(class_type=lambda cfg, sim: object(), renderer_type="test"),
     )
-    simulation = SimpleNamespace(
-        physics_manager=manager,
-        _backend_registry={Late: Late(calls), Early: Early(calls)},
-        get_clone_plan=lambda: None,
-        set_clone_plan=published.append,
+    with ReplicateSession((cfg, camera), 2, 1.0) as session:
+        UsdGeom.Xform.Define(simulation.stage, f"{cfg.spawn.spawn_path}/Geometry/link/Mount")
+        with use_stage(simulation.stage):
+            camera.spawn.func(camera.prim_path, camera.spawn)
+        UsdGeom.Camera.Define(simulation.stage, "/World/envs/env_0/UndeclaredCamera")
+    np.testing.assert_array_equal(session.plan.topology.world_prototypes, [0, 1])
+    assert simulation.calls == [(Early, session.plan, (0,)), (Late, session.plan, (0,))]
+    assert simulation.stage.GetPrimAtPath("/World/envs/env_1/Robot/Geometry/link/Mount/Camera").IsA(UsdGeom.Camera)
+    assert not simulation.stage.GetPrimAtPath("/World/envs/env_1/UndeclaredCamera")
+    np.testing.assert_array_equal(session.plan.positions, grid_transforms(2, 1.0)[0])
+    for world_id, position in enumerate(session.plan.positions):
+        prim = simulation.stage.GetPrimAtPath(f"/World/envs/env_{world_id}")
+        np.testing.assert_array_equal(
+            UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(0).ExtractTranslation(), position
+        )
+    cfg.cloning_contexts = (object,)
+    with pytest.raises(TypeError, match="ReplicateContext subclasses"):
+        replicate_session.replicate(session.plan)
+
+
+def test_shared_context_replaces_native_routes_with_their_union(simulation, monkeypatch):
+    """A shared representation clones disjoint physics/render assets once and removes native dispatch."""
+
+    class Shared(_Context):
+        def __init__(self, sim):
+            assert not sim.calls
+            assert _Context not in sim.clone_contexts
+            super().__init__(sim)
+
+    def prepare(sim, routing):
+        routing[Shared] = routing.pop(_Context) | routing.pop(_RenderContext)
+        sim.clone_contexts.pop(_Context)
+
+    monkeypatch.setattr(_RenderContext, "prepare", staticmethod(prepare))
+    simulation.render_context.clone_contexts.add(_RenderContext)
+    assets = (
+        AssetBaseCfg(prim_path="{ENV_REGEX_NS}/Body", cloning_contexts=(_Context,)),
+        AssetBaseCfg(prim_path="{ENV_REGEX_NS}/Visual", cloning_contexts=(_RenderContext,)),
     )
-    monkeypatch.setattr(SimulationContext, "instance", lambda: simulation)
-
-    replicate_session.replicate(plan)
-
-    assert calls == [(Early, plan), ("collision_filter", plan, True, True), (Late, plan)]
-    assert published == [plan]
-
-
-@pytest.mark.parametrize("legacy_override", [False, True])
-def test_replicate_uses_plan_policy_and_legacy_override(monkeypatch, legacy_override):
-    """Plan policy is canonical; the compatibility override publishes a copied plan."""
-    calls = []
-
-    class Physics(_Context):
+    with ReplicateSession(assets, 2, 1.0) as session:
         pass
+    assert simulation.calls == [(Shared, session.plan, (0, 1))]
+    assert set(simulation.clone_contexts) == {Shared}
 
-    class Usd(_Context):
-        pass
 
-    plan = _plan(Physics, UsdReplicateContext)
-    if not legacy_override:
-        plan = replace(plan, replicate_physics=False)
-    applied = []
-    published = []
-    simulation = SimpleNamespace(
-        physics_manager=SimpleNamespace(
-            clone_context_type=Physics,
-            apply_collision_filter=lambda received: applied.append(received),
-        ),
-        _backend_registry={UsdReplicateContext: Usd(calls)},
-        get_clone_plan=lambda: None if legacy_override else plan,
-        set_clone_plan=published.append,
+def test_grid_transforms_centers_a_float32_grid():
+    positions, orientations = grid_transforms(3, np.float64(2.0))
+    assert positions.dtype == orientations.dtype == np.float32
+    np.testing.assert_array_equal(positions, [[1, -1, 0], [1, 1, 0], [-1, -1, 0]])
+    np.testing.assert_array_equal(orientations, [[0, 0, 0, 1]] * 3)
+
+
+@pytest.mark.parametrize("unused_variant", [False, True])
+@pytest.mark.parametrize("static", [True, False])
+def test_multi_spawner_creates_concrete_asset_prototypes(simulation, unused_variant, static):
+    """Homogeneous planning rejects variants atomically; a session authors each alternative once."""
+    shapes = [CuboidCfg(size=(1, 1, 1)), SphereCfg(radius=1)]
+    object_cfg = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Object",
+        spawn=MultiAssetSpawnerCfg(assets_cfg=shapes, static=static),
     )
-    monkeypatch.setattr(SimulationContext, "instance", lambda: simulation)
+    robot = AssetBaseCfg(prim_path="{ENV_REGEX_NS}/Robot", spawn=CuboidCfg(size=(1, 1, 1)))
+    with pytest.raises(ValueError, match="single-variant"):
+        clone_plan_from_env_0(CloneCfg(), (robot, object_cfg), 2, 1.0)
+    assert robot.prim_path == "{ENV_REGEX_NS}/Robot" and robot.spawn.spawn_path is None
+    assert object_cfg.prim_path == "{ENV_REGEX_NS}/Object" and object_cfg.spawn.spawn_paths is None
+    assert simulation.plan is None
 
-    kwargs = {"replicate_physics": False} if legacy_override else {}
-    replicate_session.replicate(plan, **kwargs)
+    ground = AssetBaseCfg(prim_path="/World/Ground")
+    worlds = ((0,),) if unused_variant else None
+    if not static:
+        simulation.cfg.physics.mesh_variant_source_root = "/World/IsaacLabPrototypes"
+        simulation.render_context.clone_contexts.add(UsdReplicateContext)
+    with ReplicateSession((object_cfg, ground), 4, 2.0, world_prototypes=worlds) as session:
+        plan = session.plan
+        assert len(plan.asset_cfgs) == 3
+        for cfg, shape in zip(plan.asset_cfgs[:2], object_cfg.spawn.assets_cfg, strict=True):
+            assert cfg.spawn.assets_cfg[0] is shape
+        expected_sources = (
+            ["/World/envs/env_0/Object", None if unused_variant else "/World/envs/env_2/Object"]
+            if static
+            else ["/World/IsaacLabPrototypes/asset_0", "/World/IsaacLabPrototypes/asset_1"]
+        )
+        assert object_cfg.spawn.spawn_paths == expected_sources
+        assert cloner_path.get_asset_prototype_paths(plan)[:2] == tuple(
+            expected_sources if not unused_variant else [expected_sources[0], None]
+        )
+        np.testing.assert_array_equal(plan.topology.world_prototypes, [2, 0] if unused_variant else [2, 0, 1])
+        np.testing.assert_array_equal(
+            plan.topology.world_prototype_layout, [0, 0, 0, 0] if unused_variant else [0, 0, 1, 1]
+        )
+        if not static:
+            with use_stage(simulation.stage):
+                object_cfg.spawn.func(object_cfg.prim_path, object_cfg.spawn)
+            assert all(simulation.stage.GetPrimAtPath(path) for path in expected_sources)
+    if not static:
+        root = simulation.stage.GetPrimAtPath("/World/IsaacLabPrototypes")
+        assert UsdGeom.Imageable(root).ComputeVisibility() == UsdGeom.Tokens.invisible
+        for env in range(4):
+            path = f"/World/envs/env_{env}/Object"
+            prim = simulation.stage.GetPrimAtPath(path)
+            assert prim
+            assert UsdGeom.Imageable(prim).ComputeVisibility() == UsdGeom.Tokens.inherited
+    if unused_variant:
+        assert all(1 not in ids for _, _, ids in simulation.calls)
 
-    execution_plan = applied[0]
-    assert execution_plan.replicate_physics is False
-    assert (execution_plan is not plan) is legacy_override
-    assert calls == [(Usd, execution_plan)]
-    assert published == ([execution_plan] if legacy_override else [])
 
-
-def test_replicate_rejects_unregistered_context(monkeypatch):
-    """A routed context must register before dispatch rather than using a fallback."""
-    plan = _plan(_Context)
-    simulation = SimpleNamespace(
-        physics_manager=SimpleNamespace(clone_context_type=_Context),
-        _backend_registry={},
-        get_clone_plan=lambda: plan,
+@pytest.mark.parametrize("env_template", ["/World/envs/env_{}", "/World/envs/env_{}_robot/Scene"])
+def test_usd_replicate_orders_environments_by_index(simulation, monkeypatch, env_template):
+    """Simulation views follow stage child order, which must match environment indices."""
+    monkeypatch.setattr(replicate_session, "has_kit", lambda: True)
+    for name in ("aux_a", "aux_b"):
+        UsdGeom.Xform.Define(simulation.stage, f"/World/envs/{name}")
+    parent = simulation.stage.GetPrimAtPath("/World/envs")
+    parent.SetChildrenReorder(
+        ["aux_b", env_template.format(6).split("/")[3], "aux_a", env_template.format(0).split("/")[3]]
     )
-    monkeypatch.setattr(SimulationContext, "instance", lambda: simulation)
-
-    with pytest.raises(RuntimeError, match="must be registered"):
-        replicate_session.replicate(plan)
-
-
-@pytest.mark.parametrize(
-    ("kwargs", "expected"),
-    [
-        (
-            {"clone_cfg": CloneCfg(isolate_environments=False, replicate_physics=False)},
-            (False, False, "/World/envs/env_{}"),
-        ),
-        ({"replicate_physics": False, "env_template": "/World/cells/cell_{}"}, (True, False, "/World/cells/cell_{}")),
-    ],
-)
-def test_replicate_session_snapshots_canonical_and_legacy_policy(monkeypatch, kwargs, expected):
-    published = []
-    simulation = SimpleNamespace(
-        get_clone_plan=lambda: published[-1] if published else None,
-        set_clone_plan=published.append,
+    object_cfg = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Object",
+        spawn=MultiAssetSpawnerCfg(assets_cfg=[CuboidCfg(size=(1, 1, 1)), SphereCfg(radius=1)]),
     )
-    monkeypatch.setattr(SimulationContext, "instance", lambda: simulation)
-
-    session = replicate_session.ReplicateSession((), num_clones=2, env_spacing=1.0, **kwargs)
-    if clone_cfg := kwargs.get("clone_cfg"):
-        clone_cfg.isolate_environments = clone_cfg.replicate_physics = True
-
-    plan = session.__enter__().plan
-    assert (plan.isolate_environments, plan.replicate_physics, plan.env_template) == expected
-
-
-def test_cloner_policy_has_one_canonical_input_and_legacy_inputs_normalize():
-    for public_api in (make_clone_plan, replicate_session.ReplicateSession, clone_plan.clone_plan_from_env_0):
-        assert signature(public_api).parameters["clone_cfg"].default is None
-    for public_api in (make_clone_plan, replicate_session.ReplicateSession, replicate_session.replicate):
-        assert "isolate_environments" not in signature(public_api).parameters
-
-    default_plan = make_clone_plan((), 2, 1.0)
-    legacy_plan = make_clone_plan((), 2, 1.0, env_template="/World/cells/cell_{}")
-    assert default_plan.env_template == "/World/envs/env_{}"
-    assert default_plan.isolate_environments is default_plan.replicate_physics is True
-    assert legacy_plan.env_template == "/World/cells/cell_{}"
-
-    clone_cfg = CloneCfg(clone_template="/ignored/env_{}", isolate_environments=False, replicate_physics=False)
-    plan = clone_plan.clone_plan_from_env_0("/World/cells/cell_0", "/World/cells/cell_{}", 2, clone_cfg=clone_cfg)
-    assert plan.env_template == "/World/cells/cell_{}"
-    assert plan.isolate_environments is plan.replicate_physics is False
+    with ReplicateSession(
+        (object_cfg,), 12, 2.0, env_template=env_template, clone_strategy=lambda weights, n: np.repeat([0, 1], 6)
+    ):
+        with use_stage(simulation.stage):
+            object_cfg.spawn.func(object_cfg.prim_path, object_cfg.spawn)
+    children = [child.GetName() for child in parent.GetChildren()]
+    assert [name for name in children if name.startswith("aux_")] == ["aux_b", "aux_a"]
+    assert [name for name in children if name.startswith("env_")] == [
+        env_template.format(i).split("/")[3] for i in range(12)
+    ]
+    assert all(simulation.stage.GetPrimAtPath(env_template.format(i) + "/Object") for i in range(12))
 
 
-def test_scene_legacy_replicate_physics_normalizes_into_a_copy():
-    cfg = InteractiveSceneCfg(
-        num_envs=2,
-        env_spacing=1.0,
-        clone_cfg=CloneCfg(replicate_physics=True),
-        replicate_physics=False,
-    )
-
-    with pytest.warns(DeprecationWarning, match="clone_cfg.replicate_physics"):
-        resolved = cfg.resolve_clone_cfg()
-
-    assert resolved is not cfg.clone_cfg
-    assert resolved.replicate_physics is False
-    assert cfg.clone_cfg.replicate_physics is True
-
-
-def test_replicate_validates_options_before_stage_dispatch(monkeypatch):
-    """Invalid barrier options cannot leave partially cloned USD topology."""
-    calls = []
-
-    class Early(_Context):
-        replicate_priority = -1
-
-    plan = _plan(Early)
-    simulation = SimpleNamespace(
-        physics_manager=SimpleNamespace(),
-        _backend_registry={Early: Early(calls)},
-        get_clone_plan=lambda: plan,
-    )
-    queued = [object()]
-    monkeypatch.setattr(replicate_session, "REPLICATION_QUEUE", queued)
-    monkeypatch.setattr(SimulationContext, "instance", lambda: simulation)
-
-    for field in ("isolate_environments", "replicate_physics"):
-        invalid_plan = replace(plan, **{field: 1})
-        simulation.get_clone_plan = lambda: invalid_plan
-        with pytest.raises(TypeError, match=rf"ClonePlan\.{field} must be a bool"):
-            replicate_session.replicate(invalid_plan)
-
-    assert calls == []
-    assert queued
+def test_replicate_session_clears_plan_when_asset_init_fails(simulation):
+    """Failed construction releases the plan without dispatching any clone backend."""
+    with pytest.raises(RuntimeError, match="asset boom"):
+        with ReplicateSession((), 2, 1.0) as session:
+            assert simulation.plan is session.plan
+            raise RuntimeError("asset boom")
+    assert simulation.plan is None and not simulation.calls

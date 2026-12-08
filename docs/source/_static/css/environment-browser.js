@@ -12,151 +12,189 @@
         // Generated from the core and contributed Gym registry entries.
         // START-AUTO-GENERATED: environment-browser-task-rows
         const taskRows = [
-            ["Isaac-Ant-Direct", "rl_games,rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/classic/ant.jpg", true],
-            ["Isaac-Ant", "rl_games,rsl_rl,skrl,sb3", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/classic/ant.jpg", true],
-            ["Isaac-Cartpole-Direct", "rl_games,rsl_rl,skrl,sb3", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/classic/cartpole.jpg", true],
-            ["Isaac-Cartpole", "rl_games,rsl_rl,skrl,sb3", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/classic/cartpole.jpg", true],
-            ["Isaac-Cartpole-Camera-Direct", "rl_games,rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "isaacsim_rtx,newton_renderer,ovrtx", "albedo,depth,rgb,semantic_segmentation,simple_shading_constant_diffuse,simple_shading_diffuse_mdl,simple_shading_full_mdl", {}, "tasks/classic/cartpole.jpg", false, {"*": ["rgb"], "rl_games": ["depth"]}],
-            ["Isaac-Cartpole-Camera", "rl_games,rsl_rl", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "isaacsim_rtx,newton_renderer,ovrtx", "albedo,depth,resnet18,rgb,semantic_segmentation,simple_shading_constant_diffuse,simple_shading_diffuse_mdl,simple_shading_full_mdl,theia_tiny", {"rl_games_cfg_entry_point": ["albedo", "depth", "rgb", "semantic_segmentation", "simple_shading_constant_diffuse", "simple_shading_diffuse_mdl", "simple_shading_full_mdl"], "rl_games_feature_cfg_entry_point": ["resnet18", "theia_tiny"], "rsl_rl_cfg_entry_point": ["albedo", "depth", "rgb", "semantic_segmentation", "simple_shading_constant_diffuse", "simple_shading_diffuse_mdl", "simple_shading_full_mdl"], "rsl_rl_feature_cfg_entry_point": ["resnet18", "theia_tiny"]}, "tasks/classic/cartpole.jpg", false, {"*": ["rgb"]}],
-            ["Isaac-Fourbar-Pole-Swingup", "rsl_rl", "newton_kamino", "", "", {}, "tasks/classic/fourbar_pole.jpg"],
-            ["Isaac-Humanoid-Direct", "rl_games,rsl_rl,skrl", "isaacsim_physx,newton_mjwarp,ovphysx", "", "", {}, "tasks/classic/humanoid.jpg", true],
-            ["Isaac-Humanoid", "rl_games,rsl_rl,skrl,sb3", "isaacsim_physx,newton_mjwarp,ovphysx", "", "", {}, "tasks/classic/humanoid.jpg", true],
-            ["Isaac-Lift-Cable-Franka", "rsl_rl", "newton_mjwarp_vbd_proxy", "", "ik,joint", {}, "tasks/manipulation/franka_lift_cable.jpg", false, {"*": ["joint"]}],
-            ["Isaac-Lift-Cable-Franka-Camera", "rsl_rl", "newton_mjwarp_vbd_proxy", "isaacsim_rtx,newton_renderer,ovrtx", "ik,joint", {}, "tasks/manipulation/franka_lift_cable.jpg", false, {"*": ["joint"]}],
-            ["Isaac-Lift-Cloth-Franka", "rsl_rl", "isaacsim_physx,newton_mjwarp_vbd_proxy", "", "ik,joint", {}, "tasks/manipulation/franka_lift_cloth.jpg", false, {"*": ["joint"]}],
-            ["Isaac-Lift-Cloth-Franka-Camera", "rsl_rl", "isaacsim_physx,newton_mjwarp_vbd_proxy", "isaacsim_rtx,newton_renderer,ovrtx", "ik,joint", {}, "tasks/manipulation/franka_lift_cloth.jpg", false, {"*": ["joint"]}],
-            ["Isaac-Lift-Franka", "rsl_rl", "isaacsim_physx,newton_mjwarp,ovphysx", "", "cube,shapes", {}, "", false, {"*": ["shapes"]}],
-            ["Isaac-Lift-KukaAllegro", "rsl_rl", "isaacsim_physx,newton_mjwarp,ovphysx", "", "cube,shapes", {}, "tasks/manipulation/kuka_allegro_lift.jpg", false, {"*": ["shapes"]}],
-            ["Isaac-Lift-KukaAllegro-Camera", "rsl_rl", "isaacsim_physx,newton_mjwarp,ovphysx", "isaacsim_rtx,newton_renderer,ovrtx", "albedo128,albedo256,albedo64,cube,depth128,depth256,depth64,duo_camera,raycaster_depth128,raycaster_depth256,raycaster_depth64,rgb128,rgb256,rgb64,semantic_segmentation128,semantic_segmentation256,semantic_segmentation64,shapes,simple_shading_constant_diffuse128,simple_shading_constant_diffuse256,simple_shading_constant_diffuse64,simple_shading_diffuse_mdl128,simple_shading_diffuse_mdl256,simple_shading_diffuse_mdl64,simple_shading_full_mdl128,simple_shading_full_mdl256,simple_shading_full_mdl64,single_camera", {}, "tasks/manipulation/kuka_allegro_lift.jpg", false, {"*": ["rgb64", "shapes", "single_camera"]}],
-            ["Isaac-Lift-Soft-Franka", "rsl_rl", "isaacsim_physx,newton_mjwarp_vbd_proxy", "", "ik,joint", {}, "newton/franka-mjwarp-vbd-coupling.png", false, {"*": ["joint"]}],
-            ["Isaac-Lift-Soft-Franka-Camera", "rsl_rl", "isaacsim_physx,newton_mjwarp_vbd_proxy", "isaacsim_rtx,newton_renderer,ovrtx", "ik,joint", {}, "newton/franka-mjwarp-vbd-coupling.png", false, {"*": ["joint"]}],
-            ["Isaac-Open-Drawer-Franka-Direct", "rl_games,rsl_rl,skrl", "isaacsim_physx,newton_mjwarp,ovphysx", "", "", {}, "tasks/manipulation/franka_open_drawer.jpg"],
-            ["Isaac-Open-Drawer-Franka", "rl_games,rsl_rl,skrl", "isaacsim_physx,newton_mjwarp,ovphysx", "", "", {}, "tasks/manipulation/franka_open_drawer.jpg"],
-            ["Isaac-Pendulum-MARL-Direct", "rl_games,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/classic/cart_double_pendulum.jpg", false, {}, {"skrl": "MAPPO"}],
-            ["Isaac-Reach-Franka", "rl_games,rsl_rl,skrl", "isaacsim_physx,newton_mjwarp,ovphysx", "", "diffik,diffik_abs,joint_pos,newton_ik", {}, "tasks/manipulation/franka_reach.jpg", true, {"*": ["joint_pos"]}],
-            ["Isaac-Reach-Franka-OSC", "rsl_rl", "isaacsim_physx,newton_mjwarp,ovphysx", "", "diffik_abs", {}, "tasks/manipulation/franka_reach.jpg"],
-            ["Isaac-Reach-UR10", "rl_games,rsl_rl,skrl", "isaacsim_physx,newton_mjwarp,ovphysx", "", "", {}, "tasks/manipulation/ur10_reach.jpg", true],
-            ["Isaac-Reorient-Cube-Allegro-Direct", "rl_games,rsl_rl,skrl", "isaacsim_physx,newton_mjwarp,ovphysx", "", "", {}, "tasks/manipulation/allegro_cube.jpg", true],
-            ["Isaac-Reorient-Cube-Allegro", "rl_games,rsl_rl,skrl", "isaacsim_physx,newton_mjwarp,ovphysx", "", "randomized,reset_only", {}, "tasks/manipulation/allegro_cube.jpg", false, {"*": ["reset_only"]}],
-            ["Isaac-Reorient-Cube-Shadow-Direct", "rl_games,rsl_rl,skrl", "isaacsim_physx,newton_mjwarp,ovphysx", "", "", {}, "tasks/manipulation/shadow_cube.jpg"],
-            ["Isaac-Reorient-Cube-Shadow", "rl_games,rsl_rl,skrl", "isaacsim_physx,newton_mjwarp,ovphysx", "", "asymmetric,randomized"],
-            ["Isaac-Reorient-Cube-Shadow-Camera-Direct", "rl_games,rsl_rl", "isaacsim_physx,newton_mjwarp,ovphysx", "isaacsim_rtx,newton_renderer,ovrtx", "albedo,depth,full,rgb,semantic_segmentation,simple_shading_constant_diffuse,simple_shading_diffuse_mdl,simple_shading_full_mdl", {}, "tasks/manipulation/shadow_cube.jpg", false, {"*": ["full"]}],
-            ["Isaac-Reorient-Cube-Shadow-Camera", "rl_games,rsl_rl", "isaacsim_physx,newton_mjwarp,ovphysx", "isaacsim_rtx,newton_renderer,ovrtx", "albedo,depth,full,randomized,rgb,semantic_segmentation,simple_shading_constant_diffuse,simple_shading_diffuse_mdl,simple_shading_full_mdl", {}, "", false, {"*": ["full"]}],
-            ["Isaac-Reorient-Franka", "rsl_rl", "isaacsim_physx,newton_mjwarp,ovphysx", "", "cube,shapes", {}, "", false, {"*": ["shapes"]}],
-            ["Isaac-Reorient-KukaAllegro", "rsl_rl", "isaacsim_physx,newton_mjwarp,ovphysx", "", "cube,shapes", {}, "tasks/manipulation/kuka_allegro_reorient.jpg", false, {"*": ["shapes"]}],
-            ["Isaac-Reorient-KukaAllegro-Camera", "rsl_rl", "isaacsim_physx,newton_mjwarp,ovphysx", "isaacsim_rtx,newton_renderer,ovrtx", "albedo128,albedo256,albedo64,cube,depth128,depth256,depth64,duo_camera,raycaster_depth128,raycaster_depth256,raycaster_depth64,rgb128,rgb256,rgb64,semantic_segmentation128,semantic_segmentation256,semantic_segmentation64,shapes,simple_shading_constant_diffuse128,simple_shading_constant_diffuse256,simple_shading_constant_diffuse64,simple_shading_diffuse_mdl128,simple_shading_diffuse_mdl256,simple_shading_diffuse_mdl64,simple_shading_full_mdl128,simple_shading_full_mdl256,simple_shading_full_mdl64,single_camera", {}, "tasks/manipulation/kuka_allegro_reorient.jpg", false, {"*": ["rgb64", "shapes", "single_camera"]}],
-            ["Isaac-Shadow-Handover-Direct", "rl_games,rsl_rl,skrl", "isaacsim_physx,newton_mjwarp,ovphysx", "", "", {}, "tasks/manipulation/shadow_hand_over.jpg", false, {}, {"skrl": "MAPPO"}],
-            ["Isaac-Shadow-Handover", "rsl_rl", "isaacsim_physx,newton_mjwarp,ovphysx", "", "randomized"],
-            ["Isaac-Velocity-Flat-AnymalD", "rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/locomotion/anymal_d_flat.jpg", true],
-            ["Isaac-Velocity-Flat-Cassie", "rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "", true],
-            ["Isaac-Velocity-Flat-G1", "rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/locomotion/g1_flat.jpg", true],
-            ["Isaac-Velocity-Flat-H1", "rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/locomotion/h1_flat.jpg", true],
-            ["Isaac-Velocity-Flat-UnitreeGo2", "rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/locomotion/go2_flat.jpg", true],
-            ["Isaac-Velocity-Rough-AnymalD", "rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/locomotion/anymal_d_rough.jpg"],
-            ["Isaac-Velocity-Rough-Cassie", "rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/locomotion/anymal_d_rough.jpg"],
-            ["Isaac-Velocity-Rough-G1", "rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/locomotion/g1_rough.jpg"],
-            ["Isaac-Velocity-Rough-H1", "rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/locomotion/h1_rough.jpg"],
-            ["Isaac-Velocity-Rough-UnitreeGo2", "rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/locomotion/go2_rough.jpg"],
-            ["IsaacContrib-Assemble-Trocar-G129-Dex3", "rlinf", "", "", "", {}, "tasks/manipulation/g1_assemble_trocar.jpg"],
-            ["IsaacContrib-AutoMate-Assembly-Direct", "rl_games", "", "", "", {}, "tasks/automate/00004.jpg"],
-            ["IsaacContrib-AutoMate-Disassembly-Direct", "rl_games", "", "", "", {}, "tasks/automate/01053_disassembly.jpg"],
-            ["IsaacContrib-Cartpole-Camera-Showcase-Direct", "skrl", "", "", "box_box,box_discrete,box_multidiscrete,dict_box,dict_discrete,dict_multidiscrete,tuple_box,tuple_discrete,tuple_multidiscrete", {"skrl_box_box_cfg_entry_point": ["box_box"], "skrl_box_discrete_cfg_entry_point": ["box_discrete"], "skrl_box_multidiscrete_cfg_entry_point": ["box_multidiscrete"], "skrl_cfg_entry_point": ["box_box"], "skrl_dict_box_cfg_entry_point": ["dict_box"], "skrl_dict_discrete_cfg_entry_point": ["dict_discrete"], "skrl_dict_multidiscrete_cfg_entry_point": ["dict_multidiscrete"], "skrl_tuple_box_cfg_entry_point": ["tuple_box"], "skrl_tuple_discrete_cfg_entry_point": ["tuple_discrete"], "skrl_tuple_multidiscrete_cfg_entry_point": ["tuple_multidiscrete"]}],
-            ["IsaacContrib-Cartpole-Showcase-Direct", "skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "box_box,box_discrete,box_multidiscrete,dict_box,dict_discrete,dict_multidiscrete,discrete_box,discrete_discrete,discrete_multidiscrete,multidiscrete_box,multidiscrete_discrete,multidiscrete_multidiscrete,tuple_box,tuple_discrete,tuple_multidiscrete", {"skrl_box_box_cfg_entry_point": ["box_box"], "skrl_box_discrete_cfg_entry_point": ["box_discrete"], "skrl_box_multidiscrete_cfg_entry_point": ["box_multidiscrete"], "skrl_cfg_entry_point": ["box_box"], "skrl_dict_box_cfg_entry_point": ["dict_box"], "skrl_dict_discrete_cfg_entry_point": ["dict_discrete"], "skrl_dict_multidiscrete_cfg_entry_point": ["dict_multidiscrete"], "skrl_discrete_box_cfg_entry_point": ["discrete_box"], "skrl_discrete_discrete_cfg_entry_point": ["discrete_discrete"], "skrl_discrete_multidiscrete_cfg_entry_point": ["discrete_multidiscrete"], "skrl_multidiscrete_box_cfg_entry_point": ["multidiscrete_box"], "skrl_multidiscrete_discrete_cfg_entry_point": ["multidiscrete_discrete"], "skrl_multidiscrete_multidiscrete_cfg_entry_point": ["multidiscrete_multidiscrete"], "skrl_tuple_box_cfg_entry_point": ["tuple_box"], "skrl_tuple_discrete_cfg_entry_point": ["tuple_discrete"], "skrl_tuple_multidiscrete_cfg_entry_point": ["tuple_multidiscrete"]}],
-            ["IsaacContrib-Deploy-GearAssembly-Rizon4s-Grav", "rsl_rl", "", "", ""],
-            ["IsaacContrib-Deploy-GearAssembly-Rizon4s-Grav-ROS-Inference", "rsl_rl", "", "", ""],
-            ["IsaacContrib-Deploy-GearAssembly-UR10e-2F140", "rsl_rl", "", "", ""],
-            ["IsaacContrib-Deploy-GearAssembly-UR10e-2F140-ROS-Inference", "rsl_rl", "", "", ""],
-            ["IsaacContrib-Deploy-GearAssembly-UR10e-2F85", "rsl_rl", "", "", ""],
-            ["IsaacContrib-Deploy-GearAssembly-UR10e-2F85-ROS-Inference", "rsl_rl", "", "", ""],
-            ["IsaacContrib-Deploy-Reach-Rizon4s", "rsl_rl", "", "", ""],
-            ["IsaacContrib-Deploy-Reach-Rizon4s-ROS-Inference", "rsl_rl", "", "", ""],
-            ["IsaacContrib-Deploy-Reach-UR10e", "rsl_rl", "", "", "", {}, "tasks/manipulation/ur10e_reach.jpg"],
-            ["IsaacContrib-Deploy-Reach-UR10e-ROS-Inference", "rsl_rl", "", "", "", {}, "tasks/manipulation/ur10e_reach.jpg"],
-            ["IsaacContrib-DrLegs-HoldPose", "rsl_rl", "isaacsim_physx,newton_kamino", "", "", {}, "tasks/locomotion/dr_legs.jpg"],
-            ["IsaacContrib-DrLegs-Walk", "rsl_rl", "isaacsim_physx,newton_kamino", "", "", {}, "tasks/locomotion/dr_legs.jpg"],
-            ["IsaacContrib-ExhaustPipe-GR1T2-Pink-IK-Abs", "", "", "", ""],
-            ["IsaacContrib-Factory-Franka", "rsl_rl", "isaacsim_physx", "", "accumulator,choice,gear_mesh_large,gear_mesh_medium,gear_mesh_small,nut_thread_m16,peg_insert_12mm,peg_insert_16mm,peg_insert_4mm,peg_insert_8mm,rod_insert_12mm,rod_insert_16mm,rod_insert_4mm,rod_insert_8mm"],
-            ["IsaacContrib-Factory-GearMesh-Direct", "rl_games", "", "", "", {}, "tasks/factory/gear_mesh.jpg"],
-            ["IsaacContrib-Factory-NutThread-Direct", "rl_games", "", "", "", {}, "tasks/factory/nut_thread.jpg"],
-            ["IsaacContrib-Factory-PegInsert-Direct", "rl_games", "", "", "", {}, "tasks/factory/peg_insert.jpg"],
-            ["IsaacContrib-Forge-GearMesh-Direct", "rl_games", "", "", "", {}, "tasks/factory/gear_mesh.jpg"],
-            ["IsaacContrib-Forge-NutThread-Direct", "rl_games", "", "", "", {}, "tasks/factory/nut_thread.jpg"],
-            ["IsaacContrib-Forge-PegInsert-Direct", "rl_games", "", "", "", {}, "tasks/factory/peg_insert.jpg"],
-            ["IsaacContrib-Franka-Pour", "rsl_rl", "", "", "", {}, "tasks/manipulation/franka_pour.jpg"],
-            ["IsaacContrib-Humanoid-AMP-Dance-Direct", "skrl", "", "", "", {}, "tasks/others/humanoid_amp.jpg"],
-            ["IsaacContrib-Humanoid-AMP-Run-Direct", "skrl", "", "", "", {}, "tasks/others/humanoid_amp.jpg"],
-            ["IsaacContrib-Humanoid-AMP-Walk-Direct", "skrl", "", "", "", {}, "tasks/others/humanoid_amp.jpg"],
-            ["IsaacContrib-Keyboard-SO101", "rsl_rl", "isaacsim_physx,newton_mjwarp", "", ""],
-            ["IsaacContrib-Lift-Cube-Franka", "rl_games,rsl_rl,skrl,sb3", "", "", "", {}, "tasks/manipulation/franka_lift.jpg"],
-            ["IsaacContrib-Lift-Cube-Franka-IK-Abs", "", "", "", "", {}, "tasks/manipulation/franka_lift.jpg"],
-            ["IsaacContrib-Lift-Cube-Franka-IK-Rel", "", "", "", "", {}, "tasks/manipulation/franka_lift.jpg"],
-            ["IsaacContrib-Lift-Cube-OpenArm", "rl_games,rsl_rl", "", "", "", {}, "tasks/manipulation/openarm_uni_lift.jpg"],
-            ["IsaacContrib-Multitask-Manipulation", "rsl_rl", "", "", "", {}, "tasks/manipulation/multitask_manipulation.jpg"],
-            ["IsaacContrib-Navigation-3DObstacles-ARL-Robot-1", "rl_games,rsl_rl,skrl", "", "", "", {}, "tasks/drone_arl/arl_robot_1_navigation.jpg"],
-            ["IsaacContrib-Navigation-Flat-AnymalC", "rsl_rl,skrl", "", "", "", {}, "tasks/navigation/anymal_c_nav.jpg"],
-            ["IsaacContrib-NutPour-GR1T2-Pink-IK-Abs", "", "", "", ""],
-            ["IsaacContrib-Open-Drawer-Franka-IK-Abs", "rsl_rl", "isaacsim_physx,newton_mjwarp,ovphysx", "", ""],
-            ["IsaacContrib-Open-Drawer-Franka-IK-Rel", "rsl_rl", "isaacsim_physx,newton_mjwarp,ovphysx", "", ""],
-            ["IsaacContrib-Open-Drawer-OpenArm", "rl_games,rsl_rl", "", "", "", {}, "tasks/manipulation/openarm_uni_open_drawer.jpg"],
-            ["IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs", "", "", "", "", {}, "tasks/manipulation/g1_pick_place_fixed_base.jpg"],
-            ["IsaacContrib-PickPlace-G1-InspireFTP-Abs", "", "", "", "", {}, "tasks/manipulation/g1_pick_place.jpg"],
-            ["IsaacContrib-PickPlace-GR1T2-Abs", "", "", "isaacsim_rtx,newton_renderer,ovrtx", "", {}, "tasks/manipulation/gr-1_pick_place.jpg"],
-            ["IsaacContrib-PickPlace-GR1T2-WaistEnabled-Abs", "", "", "", "", {}, "tasks/manipulation/gr-1_pick_place_waist.jpg"],
-            ["IsaacContrib-PickPlace-Locomanipulation-G1-Abs", "", "", "isaacsim_rtx,newton_renderer,ovrtx", "", {}, "tasks/manipulation/g1_pick_place_locomanipulation.jpg"],
-            ["IsaacContrib-Place-Mug-Agibot-Left-Arm-RmpFlow", "", "isaacsim_physx", "", "", {}, "tasks/manipulation/agibot_place_mug.jpg"],
-            ["IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-RmpFlow", "", "isaacsim_physx", "", "", {}, "tasks/manipulation/agibot_place_toy.jpg"],
-            ["IsaacContrib-Reach-OpenArm", "rl_games,rsl_rl,skrl", "", "", "", {}, "tasks/manipulation/openarm_uni_reach.jpg"],
-            ["IsaacContrib-Reach-OpenArmBi", "rl_games,rsl_rl", "", "", "", {}, "tasks/manipulation/openarm_bi_reach.jpg"],
-            ["IsaacContrib-Reorient-Cube-Shadow-OpenAI-FF-Direct", "rl_games,rsl_rl,skrl", "isaacsim_physx,newton_mjwarp,ovphysx", "", "", {}, "tasks/manipulation/shadow_cube.jpg"],
-            ["IsaacContrib-Reorient-Cube-Shadow-OpenAI-LSTM-Direct", "rl_games,rsl_rl", "isaacsim_physx,newton_mjwarp,ovphysx", "", "", {}, "tasks/manipulation/shadow_cube.jpg"],
-            ["IsaacContrib-Stack-Cube-Bin-Franka-IK-Rel-Mimic", "", "isaacsim_physx", "", ""],
-            ["IsaacContrib-Stack-Cube-BlueGreen-Franka-IK-Rel", "", "isaacsim_physx", "", ""],
-            ["IsaacContrib-Stack-Cube-BlueGreenRed-Franka-IK-Rel", "", "isaacsim_physx", "", ""],
-            ["IsaacContrib-Stack-Cube-Franka", "", "isaacsim_physx", "", "", {}, "tasks/manipulation/franka_stack.jpg"],
-            ["IsaacContrib-Stack-Cube-Franka-IK-Abs", "", "isaacsim_physx", "", "", {}, "tasks/manipulation/franka_stack.jpg"],
-            ["IsaacContrib-Stack-Cube-Franka-IK-Rel", "", "isaacsim_physx", "", "", {}, "tasks/manipulation/franka_stack.jpg"],
-            ["IsaacContrib-Stack-Cube-Franka-IK-Rel-Blueprint", "", "isaacsim_physx,newton_mjwarp", "", "", {}, "tasks/manipulation/franka_stack.jpg"],
-            ["IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen", "", "isaacsim_physx", "", "", {}, "tasks/manipulation/franka_stack.jpg"],
-            ["IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor", "", "isaacsim_physx,newton_mjwarp", "", "", {}, "tasks/manipulation/franka_stack.jpg"],
-            ["IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos", "", "isaacsim_physx,newton_mjwarp", "", "", {}, "tasks/manipulation/franka_stack.jpg"],
-            ["IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow", "", "isaacsim_physx", "", "", {}, "tasks/manipulation/galbot_stack_cube.jpg"],
-            ["IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor", "", "isaacsim_physx", "isaacsim_rtx,newton_renderer,ovrtx", ""],
-            ["IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position", "", "isaacsim_physx", "isaacsim_rtx,newton_renderer,ovrtx", ""],
-            ["IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-RmpFlow", "", "isaacsim_physx", "isaacsim_rtx,newton_renderer,ovrtx", ""],
-            ["IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow", "", "isaacsim_physx", "", ""],
-            ["IsaacContrib-Stack-Cube-Instance-Randomize-Franka", "", "", "", ""],
-            ["IsaacContrib-Stack-Cube-Instance-Randomize-Franka-IK-Rel", "", "", "", ""],
-            ["IsaacContrib-Stack-Cube-RedGreen-Franka-IK-Rel", "", "isaacsim_physx", "", ""],
-            ["IsaacContrib-Stack-Cube-RedGreenBlue-Franka-IK-Rel", "", "isaacsim_physx", "", ""],
-            ["IsaacContrib-Stack-Cube-SO101-IK-Abs-v0", "", "isaacsim_physx", "", ""],
-            ["IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0", "", "isaacsim_physx", "", ""],
-            ["IsaacContrib-Stack-Cube-SO101-v0", "", "isaacsim_physx", "", ""],
-            ["IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel", "", "isaacsim_physx", "", "", {}, "tasks/manipulation/ur10_stack_surface_gripper.jpg"],
-            ["IsaacContrib-Stack-Cube-UR10-Short-Suction-IK-Rel", "", "isaacsim_physx", "", "", {}, "tasks/manipulation/ur10_stack_surface_gripper.jpg"],
-            ["IsaacContrib-TrackPositionNoObstacles-ARL-Robot-1", "rl_games,rsl_rl,skrl", "", "", "", {}, "tasks/drone_arl/arl_robot_1_track_position_state_based.jpg"],
-            ["IsaacContrib-Tracking-LocoManip-Digit", "rsl_rl", "isaacsim_physx", "", "", {}, "tasks/locomotion/agility_digit_loco_manip.jpg"],
-            ["IsaacContrib-UR10-Particle-Push", "rsl_rl", "", "", "", {}, "tasks/manipulation/ur10_particle_push.jpg"],
-            ["IsaacContrib-Velocity-Flat-AnymalB", "rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/locomotion/anymal_b_flat.jpg", true],
-            ["IsaacContrib-Velocity-Flat-AnymalC-Direct", "rl_games,rsl_rl,skrl", "", "", "", {}, "tasks/locomotion/anymal_c_flat.jpg"],
-            ["IsaacContrib-Velocity-Flat-AnymalC", "rl_games,rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/locomotion/anymal_c_flat.jpg", true],
-            ["IsaacContrib-Velocity-Flat-Digit", "rsl_rl", "isaacsim_physx", "", "", {}, "tasks/locomotion/agility_digit_flat.jpg"],
-            ["IsaacContrib-Velocity-Flat-Spot", "rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp", "", "", {}, "tasks/locomotion/spot_flat.jpg"],
-            ["IsaacContrib-Velocity-Flat-UnitreeA1", "rsl_rl,skrl,sb3", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/locomotion/a1_flat.jpg", true],
-            ["IsaacContrib-Velocity-Flat-UnitreeGo1", "rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/locomotion/go1_flat.jpg", true],
-            ["IsaacContrib-Velocity-Rough-AnymalB", "rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/locomotion/anymal_b_rough.jpg"],
-            ["IsaacContrib-Velocity-Rough-AnymalC-Direct", "rl_games,rsl_rl,skrl", "", "", "", {}, "tasks/locomotion/anymal_c_rough.jpg"],
-            ["IsaacContrib-Velocity-Rough-AnymalC", "rl_games,rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/locomotion/anymal_c_rough.jpg"],
-            ["IsaacContrib-Velocity-Rough-Digit", "rsl_rl", "isaacsim_physx", "", "", {}, "tasks/locomotion/agility_digit_rough.jpg"],
-            ["IsaacContrib-Velocity-Rough-UnitreeA1", "rsl_rl,skrl,sb3", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/locomotion/a1_rough.jpg"],
-            ["IsaacContrib-Velocity-Rough-UnitreeGo1", "rsl_rl,skrl", "isaacsim_physx,newton_kamino,newton_mjwarp,ovphysx", "", "", {}, "tasks/locomotion/go1_rough.jpg"],
+            ["Isaac-Ant-Direct", "rl_games,rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/ant.jpg", true, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Ant", "rl_games,rsl_rl,skrl,sb3", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/ant.jpg", true, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Ant-MDP2", "rsl_rl", "newton_mjwarp,ovphysx", "", "", "environment-previews/ant.jpg", false, {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Cartpole-Direct", "rl_games,rsl_rl,skrl,sb3,torchrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/cartpole.jpg", true, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Cartpole", "rl_games,rsl_rl,skrl,sb3,torchrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/cartpole.jpg", true, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Cartpole-Camera-Direct", "rl_games,rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "newton_optix,newton_warp,ovrtx", "albedo,depth,rgb,semantic_segmentation,simple_shading_constant_diffuse,simple_shading_diffuse_mdl,simple_shading_full_mdl", "environments/previews/classic/cartpole.jpg", false, {"*": ["rgb"], "rl_games": ["depth"]}, {}, {"newton_kamino|newton_optix|": ["optix"], "newton_kamino|newton_optix|albedo": ["optix"], "newton_kamino|newton_optix|depth": ["optix"], "newton_kamino|newton_optix|rgb": ["optix"], "newton_kamino|newton_optix|semantic_segmentation": ["optix"], "newton_kamino|newton_warp|": [], "newton_kamino|newton_warp|albedo": [], "newton_kamino|newton_warp|depth": [], "newton_kamino|newton_warp|rgb": [], "newton_kamino|newton_warp|semantic_segmentation": [], "newton_kamino|ovrtx|": ["ovrtx"], "newton_kamino|ovrtx|albedo": ["ovrtx"], "newton_kamino|ovrtx|depth": ["ovrtx"], "newton_kamino|ovrtx|rgb": ["ovrtx"], "newton_kamino|ovrtx|semantic_segmentation": ["ovrtx"], "newton_kamino|ovrtx|simple_shading_constant_diffuse": ["ovrtx"], "newton_kamino|ovrtx|simple_shading_diffuse_mdl": ["ovrtx"], "newton_kamino|ovrtx|simple_shading_full_mdl": ["ovrtx"], "newton_kamino||": [], "newton_kamino||albedo": [], "newton_kamino||depth": [], "newton_kamino||rgb": [], "newton_kamino||semantic_segmentation": [], "newton_mjwarp|newton_optix|": ["optix"], "newton_mjwarp|newton_optix|albedo": ["optix"], "newton_mjwarp|newton_optix|depth": ["optix"], "newton_mjwarp|newton_optix|rgb": ["optix"], "newton_mjwarp|newton_optix|semantic_segmentation": ["optix"], "newton_mjwarp|newton_warp|": [], "newton_mjwarp|newton_warp|albedo": [], "newton_mjwarp|newton_warp|depth": [], "newton_mjwarp|newton_warp|rgb": [], "newton_mjwarp|newton_warp|semantic_segmentation": [], "newton_mjwarp|ovrtx|": ["ovrtx"], "newton_mjwarp|ovrtx|albedo": ["ovrtx"], "newton_mjwarp|ovrtx|depth": ["ovrtx"], "newton_mjwarp|ovrtx|rgb": ["ovrtx"], "newton_mjwarp|ovrtx|semantic_segmentation": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_constant_diffuse": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_diffuse_mdl": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_full_mdl": ["ovrtx"], "newton_mjwarp||": [], "newton_mjwarp||albedo": [], "newton_mjwarp||depth": [], "newton_mjwarp||rgb": [], "newton_mjwarp||semantic_segmentation": [], "newton_steel|newton_optix|": ["optix"], "newton_steel|newton_optix|albedo": ["optix"], "newton_steel|newton_optix|depth": ["optix"], "newton_steel|newton_optix|rgb": ["optix"], "newton_steel|newton_optix|semantic_segmentation": ["optix"], "newton_steel|newton_warp|": [], "newton_steel|newton_warp|albedo": [], "newton_steel|newton_warp|depth": [], "newton_steel|newton_warp|rgb": [], "newton_steel|newton_warp|semantic_segmentation": [], "newton_steel|ovrtx|": ["ovrtx"], "newton_steel|ovrtx|albedo": ["ovrtx"], "newton_steel|ovrtx|depth": ["ovrtx"], "newton_steel|ovrtx|rgb": ["ovrtx"], "newton_steel|ovrtx|semantic_segmentation": ["ovrtx"], "newton_steel|ovrtx|simple_shading_constant_diffuse": ["ovrtx"], "newton_steel|ovrtx|simple_shading_diffuse_mdl": ["ovrtx"], "newton_steel|ovrtx|simple_shading_full_mdl": ["ovrtx"], "newton_steel||": [], "newton_steel||albedo": [], "newton_steel||depth": [], "newton_steel||rgb": [], "newton_steel||semantic_segmentation": [], "ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_optix|albedo": ["optix", "ovphysx"], "ovphysx|newton_optix|depth": ["optix", "ovphysx"], "ovphysx|newton_optix|rgb": ["optix", "ovphysx"], "ovphysx|newton_optix|semantic_segmentation": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|newton_warp|albedo": ["ovphysx"], "ovphysx|newton_warp|depth": ["ovphysx"], "ovphysx|newton_warp|rgb": ["ovphysx"], "ovphysx|newton_warp|semantic_segmentation": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|albedo": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|depth": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|rgb": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|semantic_segmentation": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_constant_diffuse": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_diffuse_mdl": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_full_mdl": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx"], "ovphysx||albedo": ["ovphysx"], "ovphysx||depth": ["ovphysx"], "ovphysx||rgb": ["ovphysx"], "ovphysx||semantic_segmentation": ["ovphysx"], "|newton_optix|": ["optix"], "|newton_optix|albedo": ["optix"], "|newton_optix|depth": ["optix"], "|newton_optix|rgb": ["optix"], "|newton_optix|semantic_segmentation": ["optix"], "|newton_warp|": [], "|newton_warp|albedo": [], "|newton_warp|depth": [], "|newton_warp|rgb": [], "|newton_warp|semantic_segmentation": [], "|ovrtx|": ["ovrtx"], "|ovrtx|albedo": ["ovrtx"], "|ovrtx|depth": ["ovrtx"], "|ovrtx|rgb": ["ovrtx"], "|ovrtx|semantic_segmentation": ["ovrtx"], "|ovrtx|simple_shading_constant_diffuse": ["ovrtx"], "|ovrtx|simple_shading_diffuse_mdl": ["ovrtx"], "|ovrtx|simple_shading_full_mdl": ["ovrtx"], "||": [], "||albedo": [], "||depth": [], "||rgb": [], "||semantic_segmentation": []}],
+            ["Isaac-Cartpole-Camera", "rl_games,rsl_rl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "newton_optix,newton_warp,ovrtx", "albedo,depth,resnet18,rgb,semantic_segmentation,simple_shading_constant_diffuse,simple_shading_diffuse_mdl,simple_shading_full_mdl,theia_tiny", "environments/previews/classic/cartpole.jpg", false, {"*": ["rgb"], "rsl_rl": ["resnet18", "theia_tiny"]}, {}, {"newton_kamino|newton_optix|": ["optix"], "newton_kamino|newton_optix|albedo": ["optix"], "newton_kamino|newton_optix|depth": ["optix"], "newton_kamino|newton_optix|resnet18": ["optix"], "newton_kamino|newton_optix|rgb": ["optix"], "newton_kamino|newton_optix|semantic_segmentation": ["optix"], "newton_kamino|newton_optix|theia_tiny": ["optix"], "newton_kamino|newton_warp|": [], "newton_kamino|newton_warp|albedo": [], "newton_kamino|newton_warp|depth": [], "newton_kamino|newton_warp|resnet18": [], "newton_kamino|newton_warp|rgb": [], "newton_kamino|newton_warp|semantic_segmentation": [], "newton_kamino|newton_warp|theia_tiny": [], "newton_kamino|ovrtx|": ["ovrtx"], "newton_kamino|ovrtx|albedo": ["ovrtx"], "newton_kamino|ovrtx|depth": ["ovrtx"], "newton_kamino|ovrtx|resnet18": ["ovrtx"], "newton_kamino|ovrtx|rgb": ["ovrtx"], "newton_kamino|ovrtx|semantic_segmentation": ["ovrtx"], "newton_kamino|ovrtx|simple_shading_constant_diffuse": ["ovrtx"], "newton_kamino|ovrtx|simple_shading_diffuse_mdl": ["ovrtx"], "newton_kamino|ovrtx|simple_shading_full_mdl": ["ovrtx"], "newton_kamino|ovrtx|theia_tiny": ["ovrtx"], "newton_kamino||": [], "newton_kamino||albedo": [], "newton_kamino||depth": [], "newton_kamino||resnet18": [], "newton_kamino||rgb": [], "newton_kamino||semantic_segmentation": [], "newton_kamino||theia_tiny": [], "newton_mjwarp|newton_optix|": ["optix"], "newton_mjwarp|newton_optix|albedo": ["optix"], "newton_mjwarp|newton_optix|depth": ["optix"], "newton_mjwarp|newton_optix|resnet18": ["optix"], "newton_mjwarp|newton_optix|rgb": ["optix"], "newton_mjwarp|newton_optix|semantic_segmentation": ["optix"], "newton_mjwarp|newton_optix|theia_tiny": ["optix"], "newton_mjwarp|newton_warp|": [], "newton_mjwarp|newton_warp|albedo": [], "newton_mjwarp|newton_warp|depth": [], "newton_mjwarp|newton_warp|resnet18": [], "newton_mjwarp|newton_warp|rgb": [], "newton_mjwarp|newton_warp|semantic_segmentation": [], "newton_mjwarp|newton_warp|theia_tiny": [], "newton_mjwarp|ovrtx|": ["ovrtx"], "newton_mjwarp|ovrtx|albedo": ["ovrtx"], "newton_mjwarp|ovrtx|depth": ["ovrtx"], "newton_mjwarp|ovrtx|resnet18": ["ovrtx"], "newton_mjwarp|ovrtx|rgb": ["ovrtx"], "newton_mjwarp|ovrtx|semantic_segmentation": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_constant_diffuse": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_diffuse_mdl": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_full_mdl": ["ovrtx"], "newton_mjwarp|ovrtx|theia_tiny": ["ovrtx"], "newton_mjwarp||": [], "newton_mjwarp||albedo": [], "newton_mjwarp||depth": [], "newton_mjwarp||resnet18": [], "newton_mjwarp||rgb": [], "newton_mjwarp||semantic_segmentation": [], "newton_mjwarp||theia_tiny": [], "newton_steel|newton_optix|": ["optix"], "newton_steel|newton_optix|albedo": ["optix"], "newton_steel|newton_optix|depth": ["optix"], "newton_steel|newton_optix|resnet18": ["optix"], "newton_steel|newton_optix|rgb": ["optix"], "newton_steel|newton_optix|semantic_segmentation": ["optix"], "newton_steel|newton_optix|theia_tiny": ["optix"], "newton_steel|newton_warp|": [], "newton_steel|newton_warp|albedo": [], "newton_steel|newton_warp|depth": [], "newton_steel|newton_warp|resnet18": [], "newton_steel|newton_warp|rgb": [], "newton_steel|newton_warp|semantic_segmentation": [], "newton_steel|newton_warp|theia_tiny": [], "newton_steel|ovrtx|": ["ovrtx"], "newton_steel|ovrtx|albedo": ["ovrtx"], "newton_steel|ovrtx|depth": ["ovrtx"], "newton_steel|ovrtx|resnet18": ["ovrtx"], "newton_steel|ovrtx|rgb": ["ovrtx"], "newton_steel|ovrtx|semantic_segmentation": ["ovrtx"], "newton_steel|ovrtx|simple_shading_constant_diffuse": ["ovrtx"], "newton_steel|ovrtx|simple_shading_diffuse_mdl": ["ovrtx"], "newton_steel|ovrtx|simple_shading_full_mdl": ["ovrtx"], "newton_steel|ovrtx|theia_tiny": ["ovrtx"], "newton_steel||": [], "newton_steel||albedo": [], "newton_steel||depth": [], "newton_steel||resnet18": [], "newton_steel||rgb": [], "newton_steel||semantic_segmentation": [], "newton_steel||theia_tiny": [], "ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_optix|albedo": ["optix", "ovphysx"], "ovphysx|newton_optix|depth": ["optix", "ovphysx"], "ovphysx|newton_optix|resnet18": ["optix", "ovphysx"], "ovphysx|newton_optix|rgb": ["optix", "ovphysx"], "ovphysx|newton_optix|semantic_segmentation": ["optix", "ovphysx"], "ovphysx|newton_optix|theia_tiny": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|newton_warp|albedo": ["ovphysx"], "ovphysx|newton_warp|depth": ["ovphysx"], "ovphysx|newton_warp|resnet18": ["ovphysx"], "ovphysx|newton_warp|rgb": ["ovphysx"], "ovphysx|newton_warp|semantic_segmentation": ["ovphysx"], "ovphysx|newton_warp|theia_tiny": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|albedo": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|depth": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|resnet18": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|rgb": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|semantic_segmentation": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_constant_diffuse": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_diffuse_mdl": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_full_mdl": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|theia_tiny": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx"], "ovphysx||albedo": ["ovphysx"], "ovphysx||depth": ["ovphysx"], "ovphysx||resnet18": ["ovphysx"], "ovphysx||rgb": ["ovphysx"], "ovphysx||semantic_segmentation": ["ovphysx"], "ovphysx||theia_tiny": ["ovphysx"], "|newton_optix|": ["optix"], "|newton_optix|albedo": ["optix"], "|newton_optix|depth": ["optix"], "|newton_optix|resnet18": ["optix"], "|newton_optix|rgb": ["optix"], "|newton_optix|semantic_segmentation": ["optix"], "|newton_optix|theia_tiny": ["optix"], "|newton_warp|": [], "|newton_warp|albedo": [], "|newton_warp|depth": [], "|newton_warp|resnet18": [], "|newton_warp|rgb": [], "|newton_warp|semantic_segmentation": [], "|newton_warp|theia_tiny": [], "|ovrtx|": ["ovrtx"], "|ovrtx|albedo": ["ovrtx"], "|ovrtx|depth": ["ovrtx"], "|ovrtx|resnet18": ["ovrtx"], "|ovrtx|rgb": ["ovrtx"], "|ovrtx|semantic_segmentation": ["ovrtx"], "|ovrtx|simple_shading_constant_diffuse": ["ovrtx"], "|ovrtx|simple_shading_diffuse_mdl": ["ovrtx"], "|ovrtx|simple_shading_full_mdl": ["ovrtx"], "|ovrtx|theia_tiny": ["ovrtx"], "||": [], "||albedo": [], "||depth": [], "||resnet18": [], "||rgb": [], "||semantic_segmentation": [], "||theia_tiny": []}],
+            ["Isaac-Cartpole-Camera-MDP2", "rsl_rl", "newton_kamino,newton_mjwarp,ovphysx", "newton_optix,newton_warp,ovrtx", "", "environments/previews/classic/cartpole.jpg", false, {}, {}, {"newton_kamino|newton_optix|": ["optix"], "newton_kamino|newton_warp|": [], "newton_kamino|ovrtx|": ["ovrtx"], "newton_kamino||": [], "newton_mjwarp|newton_optix|": ["optix"], "newton_mjwarp|newton_warp|": [], "newton_mjwarp|ovrtx|": ["ovrtx"], "newton_mjwarp||": [], "ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx"], "|newton_optix|": ["optix"], "|newton_warp|": [], "|ovrtx|": ["ovrtx"], "||": []}],
+            ["Isaac-Cartpole-MDP2", "rsl_rl", "newton_kamino,newton_mjwarp,ovphysx", "", "", "environment-previews/cartpole.jpg", false, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Fourbar-Pole-Swingup", "rsl_rl", "newton_kamino", "", "", "environment-previews/fourbar_pole.jpg", false, {}, {}, {"newton_kamino||": [], "||": []}],
+            ["Isaac-Humanoid-Direct", "rl_games,rsl_rl,skrl", "newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/humanoid.jpg", true, {}, {}, {"newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Humanoid", "rl_games,rsl_rl,skrl,sb3", "newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/humanoid.jpg", true, {}, {}, {"newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Humanoid-MDP2", "rsl_rl", "newton_mjwarp,ovphysx", "", "", "environment-previews/humanoid.jpg", false, {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Lift-Cable-Franka", "rsl_rl", "newton_mjwarp_vbd_proxy", "", "ik,joint", "environment-previews/franka_lift_cable.jpg", false, {"*": ["joint"]}, {}, {"newton_mjwarp_vbd_proxy||": [], "newton_mjwarp_vbd_proxy||ik": [], "newton_mjwarp_vbd_proxy||joint": [], "||": [], "||ik": [], "||joint": []}],
+            ["Isaac-Lift-Cable-Franka-Camera", "rsl_rl", "newton_mjwarp_vbd_proxy", "newton_optix,newton_warp,ovrtx", "ik,joint", "environment-previews/franka_lift_cable.jpg", false, {"*": ["joint"]}, {}, {"newton_mjwarp_vbd_proxy|newton_optix|": ["optix"], "newton_mjwarp_vbd_proxy|newton_optix|ik": ["optix"], "newton_mjwarp_vbd_proxy|newton_optix|joint": ["optix"], "newton_mjwarp_vbd_proxy|newton_warp|": [], "newton_mjwarp_vbd_proxy|newton_warp|ik": [], "newton_mjwarp_vbd_proxy|newton_warp|joint": [], "newton_mjwarp_vbd_proxy|ovrtx|": ["ovrtx"], "newton_mjwarp_vbd_proxy|ovrtx|ik": ["ovrtx"], "newton_mjwarp_vbd_proxy|ovrtx|joint": ["ovrtx"], "newton_mjwarp_vbd_proxy||": [], "newton_mjwarp_vbd_proxy||ik": [], "newton_mjwarp_vbd_proxy||joint": [], "|newton_optix|": ["optix"], "|newton_optix|ik": ["optix"], "|newton_optix|joint": ["optix"], "|newton_warp|": [], "|newton_warp|ik": [], "|newton_warp|joint": [], "|ovrtx|": ["ovrtx"], "|ovrtx|ik": ["ovrtx"], "|ovrtx|joint": ["ovrtx"], "||": [], "||ik": [], "||joint": []}],
+            ["Isaac-Lift-Cloth-Franka", "rsl_rl", "newton_mjwarp_vbd_proxy,ovphysx", "", "ik,joint", "environment-previews/franka_lift_cloth.jpg", false, {"*": ["joint"]}, {}, {"newton_mjwarp_vbd_proxy||": [], "newton_mjwarp_vbd_proxy||ik": [], "newton_mjwarp_vbd_proxy||joint": [], "ovphysx||": ["ovphysx"], "ovphysx||ik": ["ovphysx"], "ovphysx||joint": ["ovphysx"], "||": [], "||ik": [], "||joint": []}],
+            ["Isaac-Lift-Cloth-Franka-Camera", "rsl_rl", "newton_mjwarp_vbd_proxy,ovphysx", "newton_warp,ovrtx", "ik,joint", "environment-previews/franka_lift_cloth.jpg", false, {"*": ["joint"]}, {}, {"newton_mjwarp_vbd_proxy|newton_warp|": [], "newton_mjwarp_vbd_proxy|newton_warp|ik": [], "newton_mjwarp_vbd_proxy|newton_warp|joint": [], "newton_mjwarp_vbd_proxy|ovrtx|": ["ovrtx"], "newton_mjwarp_vbd_proxy|ovrtx|ik": ["ovrtx"], "newton_mjwarp_vbd_proxy|ovrtx|joint": ["ovrtx"], "newton_mjwarp_vbd_proxy||": [], "newton_mjwarp_vbd_proxy||ik": [], "newton_mjwarp_vbd_proxy||joint": [], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|newton_warp|ik": ["ovphysx"], "ovphysx|newton_warp|joint": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|ik": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|joint": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx"], "ovphysx||ik": ["ovphysx"], "ovphysx||joint": ["ovphysx"], "|newton_warp|": [], "|newton_warp|ik": [], "|newton_warp|joint": [], "|ovrtx|": ["ovrtx"], "|ovrtx|ik": ["ovrtx"], "|ovrtx|joint": ["ovrtx"], "||": [], "||ik": [], "||joint": []}],
+            ["Isaac-Lift-Franka", "rsl_rl", "newton_mjwarp,newton_steel,ovphysx", "", "cube,minimal,shapes", "environment-previews/franka_lift.jpg", false, {"*": ["shapes"]}, {}, {"newton_mjwarp||": [], "newton_mjwarp||cube": [], "newton_mjwarp||minimal": [], "newton_mjwarp||shapes": [], "newton_steel||": [], "newton_steel||cube": [], "newton_steel||minimal": [], "newton_steel||shapes": [], "ovphysx||": ["ovphysx"], "ovphysx||cube": ["ovphysx"], "ovphysx||minimal": ["ovphysx"], "ovphysx||shapes": ["ovphysx"], "||": [], "||cube": [], "||minimal": [], "||shapes": []}],
+            ["Isaac-Lift-Franka-MDP2", "rsl_rl", "newton_mjwarp", "", "", "environment-previews/franka_lift.jpg", false, {}, {}, {"newton_mjwarp||": [], "||": []}],
+            ["Isaac-Lift-KukaAllegro", "rsl_rl", "newton_mjwarp,newton_steel,ovphysx", "", "cube,shapes,simready", "environment-previews/kuka_allegro_lift.jpg", false, {"*": ["shapes"]}, {}, {"newton_mjwarp||": [], "newton_mjwarp||cube": [], "newton_mjwarp||shapes": [], "newton_mjwarp||simready": [], "newton_steel||": [], "newton_steel||cube": [], "newton_steel||shapes": [], "newton_steel||simready": [], "ovphysx||": ["ovphysx"], "ovphysx||cube": ["ovphysx"], "ovphysx||shapes": ["ovphysx"], "ovphysx||simready": ["ovphysx"], "||": [], "||cube": [], "||shapes": [], "||simready": []}],
+            ["Isaac-Lift-KukaAllegro-Camera", "rsl_rl", "newton_mjwarp,newton_steel,ovphysx", "newton_optix,newton_warp,ovrtx", "albedo128,albedo256,albedo64,cube,depth128,depth256,depth64,duo_camera,raycaster_depth128,raycaster_depth256,raycaster_depth64,rgb128,rgb256,rgb64,semantic_segmentation128,semantic_segmentation256,semantic_segmentation64,shapes,simple_shading_constant_diffuse128,simple_shading_constant_diffuse256,simple_shading_constant_diffuse64,simple_shading_diffuse_mdl128,simple_shading_diffuse_mdl256,simple_shading_diffuse_mdl64,simple_shading_full_mdl128,simple_shading_full_mdl256,simple_shading_full_mdl64,simready,single_camera", "environment-previews/kuka_allegro_lift.jpg", false, {"*": ["rgb64", "shapes", "single_camera"]}, {}, {"newton_mjwarp|newton_optix|": ["optix"], "newton_mjwarp|newton_optix|albedo128": ["optix"], "newton_mjwarp|newton_optix|albedo256": ["optix"], "newton_mjwarp|newton_optix|albedo64": ["optix"], "newton_mjwarp|newton_optix|cube": ["optix"], "newton_mjwarp|newton_optix|depth128": ["optix"], "newton_mjwarp|newton_optix|depth256": ["optix"], "newton_mjwarp|newton_optix|depth64": ["optix"], "newton_mjwarp|newton_optix|duo_camera": ["optix"], "newton_mjwarp|newton_optix|rgb128": ["optix"], "newton_mjwarp|newton_optix|rgb256": ["optix"], "newton_mjwarp|newton_optix|rgb64": ["optix"], "newton_mjwarp|newton_optix|semantic_segmentation128": ["optix"], "newton_mjwarp|newton_optix|semantic_segmentation256": ["optix"], "newton_mjwarp|newton_optix|semantic_segmentation64": ["optix"], "newton_mjwarp|newton_optix|shapes": ["optix"], "newton_mjwarp|newton_optix|simready": ["optix"], "newton_mjwarp|newton_optix|single_camera": ["optix"], "newton_mjwarp|newton_warp|": [], "newton_mjwarp|newton_warp|albedo128": [], "newton_mjwarp|newton_warp|albedo256": [], "newton_mjwarp|newton_warp|albedo64": [], "newton_mjwarp|newton_warp|cube": [], "newton_mjwarp|newton_warp|depth128": [], "newton_mjwarp|newton_warp|depth256": [], "newton_mjwarp|newton_warp|depth64": [], "newton_mjwarp|newton_warp|duo_camera": [], "newton_mjwarp|newton_warp|rgb128": [], "newton_mjwarp|newton_warp|rgb256": [], "newton_mjwarp|newton_warp|rgb64": [], "newton_mjwarp|newton_warp|semantic_segmentation128": [], "newton_mjwarp|newton_warp|semantic_segmentation256": [], "newton_mjwarp|newton_warp|semantic_segmentation64": [], "newton_mjwarp|newton_warp|shapes": [], "newton_mjwarp|newton_warp|simready": [], "newton_mjwarp|newton_warp|single_camera": [], "newton_mjwarp|ovrtx|": ["ovrtx"], "newton_mjwarp|ovrtx|albedo128": ["ovrtx"], "newton_mjwarp|ovrtx|albedo256": ["ovrtx"], "newton_mjwarp|ovrtx|albedo64": ["ovrtx"], "newton_mjwarp|ovrtx|cube": ["ovrtx"], "newton_mjwarp|ovrtx|depth128": ["ovrtx"], "newton_mjwarp|ovrtx|depth256": ["ovrtx"], "newton_mjwarp|ovrtx|depth64": ["ovrtx"], "newton_mjwarp|ovrtx|duo_camera": ["ovrtx"], "newton_mjwarp|ovrtx|rgb128": ["ovrtx"], "newton_mjwarp|ovrtx|rgb256": ["ovrtx"], "newton_mjwarp|ovrtx|rgb64": ["ovrtx"], "newton_mjwarp|ovrtx|semantic_segmentation128": ["ovrtx"], "newton_mjwarp|ovrtx|semantic_segmentation256": ["ovrtx"], "newton_mjwarp|ovrtx|semantic_segmentation64": ["ovrtx"], "newton_mjwarp|ovrtx|shapes": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_constant_diffuse128": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_constant_diffuse256": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_constant_diffuse64": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_diffuse_mdl128": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_diffuse_mdl256": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_diffuse_mdl64": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_full_mdl128": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_full_mdl256": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_full_mdl64": ["ovrtx"], "newton_mjwarp|ovrtx|simready": ["ovrtx"], "newton_mjwarp|ovrtx|single_camera": ["ovrtx"], "newton_mjwarp||": [], "newton_mjwarp||albedo128": [], "newton_mjwarp||albedo256": [], "newton_mjwarp||albedo64": [], "newton_mjwarp||cube": [], "newton_mjwarp||depth128": [], "newton_mjwarp||depth256": [], "newton_mjwarp||depth64": [], "newton_mjwarp||duo_camera": [], "newton_mjwarp||raycaster_depth128": [], "newton_mjwarp||raycaster_depth256": [], "newton_mjwarp||raycaster_depth64": [], "newton_mjwarp||rgb128": [], "newton_mjwarp||rgb256": [], "newton_mjwarp||rgb64": [], "newton_mjwarp||semantic_segmentation128": [], "newton_mjwarp||semantic_segmentation256": [], "newton_mjwarp||semantic_segmentation64": [], "newton_mjwarp||shapes": [], "newton_mjwarp||simready": [], "newton_mjwarp||single_camera": [], "newton_steel|newton_optix|": ["optix"], "newton_steel|newton_optix|albedo128": ["optix"], "newton_steel|newton_optix|albedo256": ["optix"], "newton_steel|newton_optix|albedo64": ["optix"], "newton_steel|newton_optix|cube": ["optix"], "newton_steel|newton_optix|depth128": ["optix"], "newton_steel|newton_optix|depth256": ["optix"], "newton_steel|newton_optix|depth64": ["optix"], "newton_steel|newton_optix|duo_camera": ["optix"], "newton_steel|newton_optix|rgb128": ["optix"], "newton_steel|newton_optix|rgb256": ["optix"], "newton_steel|newton_optix|rgb64": ["optix"], "newton_steel|newton_optix|semantic_segmentation128": ["optix"], "newton_steel|newton_optix|semantic_segmentation256": ["optix"], "newton_steel|newton_optix|semantic_segmentation64": ["optix"], "newton_steel|newton_optix|shapes": ["optix"], "newton_steel|newton_optix|simready": ["optix"], "newton_steel|newton_optix|single_camera": ["optix"], "newton_steel|newton_warp|": [], "newton_steel|newton_warp|albedo128": [], "newton_steel|newton_warp|albedo256": [], "newton_steel|newton_warp|albedo64": [], "newton_steel|newton_warp|cube": [], "newton_steel|newton_warp|depth128": [], "newton_steel|newton_warp|depth256": [], "newton_steel|newton_warp|depth64": [], "newton_steel|newton_warp|duo_camera": [], "newton_steel|newton_warp|rgb128": [], "newton_steel|newton_warp|rgb256": [], "newton_steel|newton_warp|rgb64": [], "newton_steel|newton_warp|semantic_segmentation128": [], "newton_steel|newton_warp|semantic_segmentation256": [], "newton_steel|newton_warp|semantic_segmentation64": [], "newton_steel|newton_warp|shapes": [], "newton_steel|newton_warp|simready": [], "newton_steel|newton_warp|single_camera": [], "newton_steel|ovrtx|": ["ovrtx"], "newton_steel|ovrtx|albedo128": ["ovrtx"], "newton_steel|ovrtx|albedo256": ["ovrtx"], "newton_steel|ovrtx|albedo64": ["ovrtx"], "newton_steel|ovrtx|cube": ["ovrtx"], "newton_steel|ovrtx|depth128": ["ovrtx"], "newton_steel|ovrtx|depth256": ["ovrtx"], "newton_steel|ovrtx|depth64": ["ovrtx"], "newton_steel|ovrtx|duo_camera": ["ovrtx"], "newton_steel|ovrtx|rgb128": ["ovrtx"], "newton_steel|ovrtx|rgb256": ["ovrtx"], "newton_steel|ovrtx|rgb64": ["ovrtx"], "newton_steel|ovrtx|semantic_segmentation128": ["ovrtx"], "newton_steel|ovrtx|semantic_segmentation256": ["ovrtx"], "newton_steel|ovrtx|semantic_segmentation64": ["ovrtx"], "newton_steel|ovrtx|shapes": ["ovrtx"], "newton_steel|ovrtx|simple_shading_constant_diffuse128": ["ovrtx"], "newton_steel|ovrtx|simple_shading_constant_diffuse256": ["ovrtx"], "newton_steel|ovrtx|simple_shading_constant_diffuse64": ["ovrtx"], "newton_steel|ovrtx|simple_shading_diffuse_mdl128": ["ovrtx"], "newton_steel|ovrtx|simple_shading_diffuse_mdl256": ["ovrtx"], "newton_steel|ovrtx|simple_shading_diffuse_mdl64": ["ovrtx"], "newton_steel|ovrtx|simple_shading_full_mdl128": ["ovrtx"], "newton_steel|ovrtx|simple_shading_full_mdl256": ["ovrtx"], "newton_steel|ovrtx|simple_shading_full_mdl64": ["ovrtx"], "newton_steel|ovrtx|simready": ["ovrtx"], "newton_steel|ovrtx|single_camera": ["ovrtx"], "newton_steel||": [], "newton_steel||albedo128": [], "newton_steel||albedo256": [], "newton_steel||albedo64": [], "newton_steel||cube": [], "newton_steel||depth128": [], "newton_steel||depth256": [], "newton_steel||depth64": [], "newton_steel||duo_camera": [], "newton_steel||raycaster_depth128": [], "newton_steel||raycaster_depth256": [], "newton_steel||raycaster_depth64": [], "newton_steel||rgb128": [], "newton_steel||rgb256": [], "newton_steel||rgb64": [], "newton_steel||semantic_segmentation128": [], "newton_steel||semantic_segmentation256": [], "newton_steel||semantic_segmentation64": [], "newton_steel||shapes": [], "newton_steel||simready": [], "newton_steel||single_camera": [], "ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_optix|albedo128": ["optix", "ovphysx"], "ovphysx|newton_optix|albedo256": ["optix", "ovphysx"], "ovphysx|newton_optix|albedo64": ["optix", "ovphysx"], "ovphysx|newton_optix|cube": ["optix", "ovphysx"], "ovphysx|newton_optix|depth128": ["optix", "ovphysx"], "ovphysx|newton_optix|depth256": ["optix", "ovphysx"], "ovphysx|newton_optix|depth64": ["optix", "ovphysx"], "ovphysx|newton_optix|duo_camera": ["optix", "ovphysx"], "ovphysx|newton_optix|rgb128": ["optix", "ovphysx"], "ovphysx|newton_optix|rgb256": ["optix", "ovphysx"], "ovphysx|newton_optix|rgb64": ["optix", "ovphysx"], "ovphysx|newton_optix|semantic_segmentation128": ["optix", "ovphysx"], "ovphysx|newton_optix|semantic_segmentation256": ["optix", "ovphysx"], "ovphysx|newton_optix|semantic_segmentation64": ["optix", "ovphysx"], "ovphysx|newton_optix|shapes": ["optix", "ovphysx"], "ovphysx|newton_optix|simready": ["optix", "ovphysx"], "ovphysx|newton_optix|single_camera": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|newton_warp|albedo128": ["ovphysx"], "ovphysx|newton_warp|albedo256": ["ovphysx"], "ovphysx|newton_warp|albedo64": ["ovphysx"], "ovphysx|newton_warp|cube": ["ovphysx"], "ovphysx|newton_warp|depth128": ["ovphysx"], "ovphysx|newton_warp|depth256": ["ovphysx"], "ovphysx|newton_warp|depth64": ["ovphysx"], "ovphysx|newton_warp|duo_camera": ["ovphysx"], "ovphysx|newton_warp|rgb128": ["ovphysx"], "ovphysx|newton_warp|rgb256": ["ovphysx"], "ovphysx|newton_warp|rgb64": ["ovphysx"], "ovphysx|newton_warp|semantic_segmentation128": ["ovphysx"], "ovphysx|newton_warp|semantic_segmentation256": ["ovphysx"], "ovphysx|newton_warp|semantic_segmentation64": ["ovphysx"], "ovphysx|newton_warp|shapes": ["ovphysx"], "ovphysx|newton_warp|simready": ["ovphysx"], "ovphysx|newton_warp|single_camera": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|albedo128": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|albedo256": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|albedo64": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|cube": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|depth128": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|depth256": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|depth64": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|duo_camera": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|rgb128": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|rgb256": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|rgb64": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|semantic_segmentation128": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|semantic_segmentation256": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|semantic_segmentation64": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|shapes": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_constant_diffuse128": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_constant_diffuse256": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_constant_diffuse64": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_diffuse_mdl128": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_diffuse_mdl256": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_diffuse_mdl64": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_full_mdl128": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_full_mdl256": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_full_mdl64": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simready": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|single_camera": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx"], "ovphysx||albedo128": ["ovphysx"], "ovphysx||albedo256": ["ovphysx"], "ovphysx||albedo64": ["ovphysx"], "ovphysx||cube": ["ovphysx"], "ovphysx||depth128": ["ovphysx"], "ovphysx||depth256": ["ovphysx"], "ovphysx||depth64": ["ovphysx"], "ovphysx||duo_camera": ["ovphysx"], "ovphysx||raycaster_depth128": ["ovphysx"], "ovphysx||raycaster_depth256": ["ovphysx"], "ovphysx||raycaster_depth64": ["ovphysx"], "ovphysx||rgb128": ["ovphysx"], "ovphysx||rgb256": ["ovphysx"], "ovphysx||rgb64": ["ovphysx"], "ovphysx||semantic_segmentation128": ["ovphysx"], "ovphysx||semantic_segmentation256": ["ovphysx"], "ovphysx||semantic_segmentation64": ["ovphysx"], "ovphysx||shapes": ["ovphysx"], "ovphysx||simready": ["ovphysx"], "ovphysx||single_camera": ["ovphysx"], "|newton_optix|": ["optix"], "|newton_optix|albedo128": ["optix"], "|newton_optix|albedo256": ["optix"], "|newton_optix|albedo64": ["optix"], "|newton_optix|cube": ["optix"], "|newton_optix|depth128": ["optix"], "|newton_optix|depth256": ["optix"], "|newton_optix|depth64": ["optix"], "|newton_optix|duo_camera": ["optix"], "|newton_optix|rgb128": ["optix"], "|newton_optix|rgb256": ["optix"], "|newton_optix|rgb64": ["optix"], "|newton_optix|semantic_segmentation128": ["optix"], "|newton_optix|semantic_segmentation256": ["optix"], "|newton_optix|semantic_segmentation64": ["optix"], "|newton_optix|shapes": ["optix"], "|newton_optix|simready": ["optix"], "|newton_optix|single_camera": ["optix"], "|newton_warp|": [], "|newton_warp|albedo128": [], "|newton_warp|albedo256": [], "|newton_warp|albedo64": [], "|newton_warp|cube": [], "|newton_warp|depth128": [], "|newton_warp|depth256": [], "|newton_warp|depth64": [], "|newton_warp|duo_camera": [], "|newton_warp|rgb128": [], "|newton_warp|rgb256": [], "|newton_warp|rgb64": [], "|newton_warp|semantic_segmentation128": [], "|newton_warp|semantic_segmentation256": [], "|newton_warp|semantic_segmentation64": [], "|newton_warp|shapes": [], "|newton_warp|simready": [], "|newton_warp|single_camera": [], "|ovrtx|": ["ovrtx"], "|ovrtx|albedo128": ["ovrtx"], "|ovrtx|albedo256": ["ovrtx"], "|ovrtx|albedo64": ["ovrtx"], "|ovrtx|cube": ["ovrtx"], "|ovrtx|depth128": ["ovrtx"], "|ovrtx|depth256": ["ovrtx"], "|ovrtx|depth64": ["ovrtx"], "|ovrtx|duo_camera": ["ovrtx"], "|ovrtx|rgb128": ["ovrtx"], "|ovrtx|rgb256": ["ovrtx"], "|ovrtx|rgb64": ["ovrtx"], "|ovrtx|semantic_segmentation128": ["ovrtx"], "|ovrtx|semantic_segmentation256": ["ovrtx"], "|ovrtx|semantic_segmentation64": ["ovrtx"], "|ovrtx|shapes": ["ovrtx"], "|ovrtx|simple_shading_constant_diffuse128": ["ovrtx"], "|ovrtx|simple_shading_constant_diffuse256": ["ovrtx"], "|ovrtx|simple_shading_constant_diffuse64": ["ovrtx"], "|ovrtx|simple_shading_diffuse_mdl128": ["ovrtx"], "|ovrtx|simple_shading_diffuse_mdl256": ["ovrtx"], "|ovrtx|simple_shading_diffuse_mdl64": ["ovrtx"], "|ovrtx|simple_shading_full_mdl128": ["ovrtx"], "|ovrtx|simple_shading_full_mdl256": ["ovrtx"], "|ovrtx|simple_shading_full_mdl64": ["ovrtx"], "|ovrtx|simready": ["ovrtx"], "|ovrtx|single_camera": ["ovrtx"], "||": [], "||albedo128": [], "||albedo256": [], "||albedo64": [], "||cube": [], "||depth128": [], "||depth256": [], "||depth64": [], "||duo_camera": [], "||raycaster_depth128": [], "||raycaster_depth256": [], "||raycaster_depth64": [], "||rgb128": [], "||rgb256": [], "||rgb64": [], "||semantic_segmentation128": [], "||semantic_segmentation256": [], "||semantic_segmentation64": [], "||shapes": [], "||simready": [], "||single_camera": []}],
+            ["Isaac-Lift-KukaAllegro-MDP2", "rsl_rl", "newton_mjwarp", "", "", "environment-previews/kuka_allegro_lift.jpg", false, {}, {}, {"newton_mjwarp||": [], "||": []}],
+            ["Isaac-Lift-Soft-Franka", "rsl_rl", "newton_mjwarp_vbd_proxy,ovphysx", "", "ik,joint", "environment-previews/franka_lift_soft.jpg", false, {"*": ["joint"]}, {}, {"newton_mjwarp_vbd_proxy||": ["tetrahedralization"], "newton_mjwarp_vbd_proxy||ik": ["tetrahedralization"], "newton_mjwarp_vbd_proxy||joint": ["tetrahedralization"], "ovphysx||": ["ovphysx", "tetrahedralization"], "ovphysx||ik": ["ovphysx", "tetrahedralization"], "ovphysx||joint": ["ovphysx", "tetrahedralization"], "||": ["tetrahedralization"], "||ik": ["tetrahedralization"], "||joint": ["tetrahedralization"]}],
+            ["Isaac-Lift-Soft-Franka-Camera", "rsl_rl", "newton_mjwarp_vbd_proxy,ovphysx", "newton_warp,ovrtx", "ik,joint", "environment-previews/franka_lift_soft.jpg", false, {"*": ["joint"]}, {}, {"newton_mjwarp_vbd_proxy|newton_warp|": ["tetrahedralization"], "newton_mjwarp_vbd_proxy|newton_warp|ik": ["tetrahedralization"], "newton_mjwarp_vbd_proxy|newton_warp|joint": ["tetrahedralization"], "newton_mjwarp_vbd_proxy|ovrtx|": ["ovrtx", "tetrahedralization"], "newton_mjwarp_vbd_proxy|ovrtx|ik": ["ovrtx", "tetrahedralization"], "newton_mjwarp_vbd_proxy|ovrtx|joint": ["ovrtx", "tetrahedralization"], "newton_mjwarp_vbd_proxy||": ["tetrahedralization"], "newton_mjwarp_vbd_proxy||ik": ["tetrahedralization"], "newton_mjwarp_vbd_proxy||joint": ["tetrahedralization"], "ovphysx|newton_warp|": ["ovphysx", "tetrahedralization"], "ovphysx|newton_warp|ik": ["ovphysx", "tetrahedralization"], "ovphysx|newton_warp|joint": ["ovphysx", "tetrahedralization"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx", "tetrahedralization"], "ovphysx|ovrtx|ik": ["ovphysx", "ovrtx", "tetrahedralization"], "ovphysx|ovrtx|joint": ["ovphysx", "ovrtx", "tetrahedralization"], "ovphysx||": ["ovphysx", "tetrahedralization"], "ovphysx||ik": ["ovphysx", "tetrahedralization"], "ovphysx||joint": ["ovphysx", "tetrahedralization"], "|newton_warp|": ["tetrahedralization"], "|newton_warp|ik": ["tetrahedralization"], "|newton_warp|joint": ["tetrahedralization"], "|ovrtx|": ["ovrtx", "tetrahedralization"], "|ovrtx|ik": ["ovrtx", "tetrahedralization"], "|ovrtx|joint": ["ovrtx", "tetrahedralization"], "||": ["tetrahedralization"], "||ik": ["tetrahedralization"], "||joint": ["tetrahedralization"]}],
+            ["Isaac-Motion-Tracking-G1", "rsl_rl", "", "", "state_obs", "", false, {}, {}, {"||": [], "||state_obs": []}],
+            ["Isaac-Open-Drawer-Franka-Direct", "rl_games,rsl_rl,skrl", "newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/franka_open_drawer.jpg", false, {}, {}, {"newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Open-Drawer-Franka", "rl_games,rsl_rl,skrl", "newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/franka_open_drawer.jpg", false, {}, {}, {"newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Pendulum-MARL-Direct", "rl_games,skrl", "newton_kamino,newton_mjwarp,ovphysx", "", "", "environment-previews/cart_double_pendulum.jpg", false, {}, {"skrl": "MAPPO"}, {"newton_kamino||": [], "newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Reach-Franka", "rl_games,rsl_rl,skrl", "newton_mjwarp,newton_steel,ovphysx", "", "diffik,diffik_abs,hold,joint_pos,minimal,newton_ik", "environment-previews/franka_reach.jpg", true, {"*": ["joint_pos"]}, {}, {"newton_mjwarp||": [], "newton_mjwarp||diffik": [], "newton_mjwarp||diffik_abs": [], "newton_mjwarp||hold": [], "newton_mjwarp||joint_pos": [], "newton_mjwarp||minimal": [], "newton_mjwarp||newton_ik": [], "newton_steel||": [], "newton_steel||diffik": [], "newton_steel||diffik_abs": [], "newton_steel||hold": [], "newton_steel||joint_pos": [], "newton_steel||minimal": [], "newton_steel||newton_ik": [], "ovphysx||": ["ovphysx"], "ovphysx||diffik": ["ovphysx"], "ovphysx||diffik_abs": ["ovphysx"], "ovphysx||hold": ["ovphysx"], "ovphysx||joint_pos": ["ovphysx"], "ovphysx||minimal": ["ovphysx"], "||": [], "||diffik": [], "||diffik_abs": [], "||hold": [], "||joint_pos": [], "||minimal": [], "||newton_ik": []}, ["joint_pos", "minimal"]],
+            ["Isaac-Reach-Franka-MDP2", "rsl_rl", "newton_mjwarp,ovphysx", "", "", "environment-previews/franka_reach.jpg", false, {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Reach-Franka-OSC", "rsl_rl", "newton_mjwarp,newton_steel,ovphysx", "", "diffik_abs,minimal", "environment-previews/franka_reach.jpg", false, {"*": ["diffik_abs"]}, {}, {"newton_mjwarp||": [], "newton_mjwarp||diffik_abs": [], "newton_mjwarp||minimal": [], "newton_steel||": [], "newton_steel||diffik_abs": [], "newton_steel||minimal": [], "ovphysx||": ["ovphysx"], "ovphysx||diffik_abs": ["ovphysx"], "ovphysx||minimal": ["ovphysx"], "||": [], "||diffik_abs": [], "||minimal": []}],
+            ["Isaac-Reach-SO101-MDP2", "rsl_rl", "newton_mjwarp,ovphysx", "", "", "", false, {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Reach-UR10", "rl_games,rsl_rl,skrl", "newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/ur10_reach.jpg", true, {}, {}, {"newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Reach-UR10-MDP2", "rsl_rl", "newton_mjwarp,ovphysx", "", "", "environment-previews/ur10_reach.jpg", false, {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Reorient-Cube-Allegro-Direct", "rl_games,rsl_rl,skrl", "newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/allegro_cube.jpg", true, {}, {}, {"newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Reorient-Cube-Allegro", "rl_games,rsl_rl,skrl", "newton_mjwarp,newton_steel,ovphysx", "", "randomized,reset_only", "environment-previews/allegro_cube.jpg", false, {"*": ["reset_only"]}, {}, {"newton_mjwarp||": [], "newton_mjwarp||randomized": [], "newton_mjwarp||reset_only": [], "newton_steel||": [], "newton_steel||randomized": [], "newton_steel||reset_only": [], "ovphysx||": ["ovphysx"], "ovphysx||randomized": ["ovphysx"], "ovphysx||reset_only": ["ovphysx"], "||": [], "||randomized": [], "||reset_only": []}],
+            ["Isaac-Reorient-Cube-Shadow-Direct", "rl_games,rsl_rl,skrl", "newton_mjwarp,ovphysx", "", "", "environment-previews/shadow_cube.jpg", false, {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Reorient-Cube-Shadow", "rl_games,rsl_rl,skrl", "newton_mjwarp,ovphysx", "", "asymmetric,randomized", "environment-previews/shadow_cube.jpg", false, {}, {}, {"newton_mjwarp||": [], "newton_mjwarp||asymmetric": [], "newton_mjwarp||randomized": [], "ovphysx||": ["ovphysx"], "ovphysx||asymmetric": ["ovphysx"], "ovphysx||randomized": ["ovphysx"], "||": [], "||asymmetric": [], "||randomized": []}],
+            ["Isaac-Reorient-Cube-Shadow-Camera-Direct", "rl_games,rsl_rl", "newton_mjwarp,ovphysx", "newton_optix,newton_warp,ovrtx", "albedo,full,rgb,semantic_segmentation,simple_shading_constant_diffuse,simple_shading_diffuse_mdl,simple_shading_full_mdl", "environments/previews/manipulation/shadow_cube.jpg", false, {"*": ["full"]}, {}, {"newton_mjwarp|newton_optix|": ["optix"], "newton_mjwarp|newton_optix|albedo": ["optix"], "newton_mjwarp|newton_optix|full": ["optix"], "newton_mjwarp|newton_optix|rgb": ["optix"], "newton_mjwarp|newton_optix|semantic_segmentation": ["optix"], "newton_mjwarp|newton_warp|": [], "newton_mjwarp|newton_warp|albedo": [], "newton_mjwarp|newton_warp|full": [], "newton_mjwarp|newton_warp|rgb": [], "newton_mjwarp|newton_warp|semantic_segmentation": [], "newton_mjwarp|ovrtx|": ["ovrtx"], "newton_mjwarp|ovrtx|albedo": ["ovrtx"], "newton_mjwarp|ovrtx|full": ["ovrtx"], "newton_mjwarp|ovrtx|rgb": ["ovrtx"], "newton_mjwarp|ovrtx|semantic_segmentation": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_constant_diffuse": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_diffuse_mdl": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_full_mdl": ["ovrtx"], "newton_mjwarp||": [], "newton_mjwarp||albedo": [], "newton_mjwarp||full": [], "newton_mjwarp||rgb": [], "newton_mjwarp||semantic_segmentation": [], "ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_optix|albedo": ["optix", "ovphysx"], "ovphysx|newton_optix|full": ["optix", "ovphysx"], "ovphysx|newton_optix|rgb": ["optix", "ovphysx"], "ovphysx|newton_optix|semantic_segmentation": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|newton_warp|albedo": ["ovphysx"], "ovphysx|newton_warp|full": ["ovphysx"], "ovphysx|newton_warp|rgb": ["ovphysx"], "ovphysx|newton_warp|semantic_segmentation": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|albedo": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|full": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|rgb": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|semantic_segmentation": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_constant_diffuse": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_diffuse_mdl": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_full_mdl": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx"], "ovphysx||albedo": ["ovphysx"], "ovphysx||full": ["ovphysx"], "ovphysx||rgb": ["ovphysx"], "ovphysx||semantic_segmentation": ["ovphysx"], "|newton_optix|": ["optix"], "|newton_optix|albedo": ["optix"], "|newton_optix|full": ["optix"], "|newton_optix|rgb": ["optix"], "|newton_optix|semantic_segmentation": ["optix"], "|newton_warp|": [], "|newton_warp|albedo": [], "|newton_warp|full": [], "|newton_warp|rgb": [], "|newton_warp|semantic_segmentation": [], "|ovrtx|": ["ovrtx"], "|ovrtx|albedo": ["ovrtx"], "|ovrtx|full": ["ovrtx"], "|ovrtx|rgb": ["ovrtx"], "|ovrtx|semantic_segmentation": ["ovrtx"], "|ovrtx|simple_shading_constant_diffuse": ["ovrtx"], "|ovrtx|simple_shading_diffuse_mdl": ["ovrtx"], "|ovrtx|simple_shading_full_mdl": ["ovrtx"], "||": [], "||albedo": [], "||full": [], "||rgb": [], "||semantic_segmentation": []}],
+            ["Isaac-Reorient-Cube-Shadow-Camera", "rl_games,rsl_rl", "newton_mjwarp,ovphysx", "newton_optix,newton_warp,ovrtx", "albedo,full,randomized,rgb,semantic_segmentation,simple_shading_constant_diffuse,simple_shading_diffuse_mdl,simple_shading_full_mdl", "environments/previews/manipulation/shadow_cube.jpg", false, {"*": ["full"]}, {}, {"newton_mjwarp|newton_optix|": ["optix"], "newton_mjwarp|newton_optix|albedo": ["optix"], "newton_mjwarp|newton_optix|full": ["optix"], "newton_mjwarp|newton_optix|randomized": ["optix"], "newton_mjwarp|newton_optix|rgb": ["optix"], "newton_mjwarp|newton_optix|semantic_segmentation": ["optix"], "newton_mjwarp|newton_warp|": [], "newton_mjwarp|newton_warp|albedo": [], "newton_mjwarp|newton_warp|full": [], "newton_mjwarp|newton_warp|randomized": [], "newton_mjwarp|newton_warp|rgb": [], "newton_mjwarp|newton_warp|semantic_segmentation": [], "newton_mjwarp|ovrtx|": ["ovrtx"], "newton_mjwarp|ovrtx|albedo": ["ovrtx"], "newton_mjwarp|ovrtx|full": ["ovrtx"], "newton_mjwarp|ovrtx|randomized": ["ovrtx"], "newton_mjwarp|ovrtx|rgb": ["ovrtx"], "newton_mjwarp|ovrtx|semantic_segmentation": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_constant_diffuse": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_diffuse_mdl": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_full_mdl": ["ovrtx"], "newton_mjwarp||": [], "newton_mjwarp||albedo": [], "newton_mjwarp||full": [], "newton_mjwarp||randomized": [], "newton_mjwarp||rgb": [], "newton_mjwarp||semantic_segmentation": [], "ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_optix|albedo": ["optix", "ovphysx"], "ovphysx|newton_optix|full": ["optix", "ovphysx"], "ovphysx|newton_optix|randomized": ["optix", "ovphysx"], "ovphysx|newton_optix|rgb": ["optix", "ovphysx"], "ovphysx|newton_optix|semantic_segmentation": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|newton_warp|albedo": ["ovphysx"], "ovphysx|newton_warp|full": ["ovphysx"], "ovphysx|newton_warp|randomized": ["ovphysx"], "ovphysx|newton_warp|rgb": ["ovphysx"], "ovphysx|newton_warp|semantic_segmentation": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|albedo": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|full": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|randomized": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|rgb": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|semantic_segmentation": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_constant_diffuse": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_diffuse_mdl": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_full_mdl": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx"], "ovphysx||albedo": ["ovphysx"], "ovphysx||full": ["ovphysx"], "ovphysx||randomized": ["ovphysx"], "ovphysx||rgb": ["ovphysx"], "ovphysx||semantic_segmentation": ["ovphysx"], "|newton_optix|": ["optix"], "|newton_optix|albedo": ["optix"], "|newton_optix|full": ["optix"], "|newton_optix|randomized": ["optix"], "|newton_optix|rgb": ["optix"], "|newton_optix|semantic_segmentation": ["optix"], "|newton_warp|": [], "|newton_warp|albedo": [], "|newton_warp|full": [], "|newton_warp|randomized": [], "|newton_warp|rgb": [], "|newton_warp|semantic_segmentation": [], "|ovrtx|": ["ovrtx"], "|ovrtx|albedo": ["ovrtx"], "|ovrtx|full": ["ovrtx"], "|ovrtx|randomized": ["ovrtx"], "|ovrtx|rgb": ["ovrtx"], "|ovrtx|semantic_segmentation": ["ovrtx"], "|ovrtx|simple_shading_constant_diffuse": ["ovrtx"], "|ovrtx|simple_shading_diffuse_mdl": ["ovrtx"], "|ovrtx|simple_shading_full_mdl": ["ovrtx"], "||": [], "||albedo": [], "||full": [], "||randomized": [], "||rgb": [], "||semantic_segmentation": []}],
+            ["Isaac-Reorient-KukaAllegro", "rsl_rl", "newton_mjwarp,newton_steel,ovphysx", "", "cube,shapes,simready", "environment-previews/kuka_allegro_reorient.jpg", false, {"*": ["shapes"]}, {}, {"newton_mjwarp||": [], "newton_mjwarp||cube": [], "newton_mjwarp||shapes": [], "newton_mjwarp||simready": [], "newton_steel||": [], "newton_steel||cube": [], "newton_steel||shapes": [], "newton_steel||simready": [], "ovphysx||": ["ovphysx"], "ovphysx||cube": ["ovphysx"], "ovphysx||shapes": ["ovphysx"], "ovphysx||simready": ["ovphysx"], "||": [], "||cube": [], "||shapes": [], "||simready": []}],
+            ["Isaac-Reorient-KukaAllegro-Camera", "rsl_rl", "newton_mjwarp,newton_steel,ovphysx", "newton_optix,newton_warp,ovrtx", "albedo128,albedo256,albedo64,cube,depth128,depth256,depth64,duo_camera,raycaster_depth128,raycaster_depth256,raycaster_depth64,rgb128,rgb256,rgb64,semantic_segmentation128,semantic_segmentation256,semantic_segmentation64,shapes,simple_shading_constant_diffuse128,simple_shading_constant_diffuse256,simple_shading_constant_diffuse64,simple_shading_diffuse_mdl128,simple_shading_diffuse_mdl256,simple_shading_diffuse_mdl64,simple_shading_full_mdl128,simple_shading_full_mdl256,simple_shading_full_mdl64,simready,single_camera", "environment-previews/kuka_allegro_reorient.jpg", false, {"*": ["rgb64", "shapes", "single_camera"]}, {}, {"newton_mjwarp|newton_optix|": ["optix"], "newton_mjwarp|newton_optix|albedo128": ["optix"], "newton_mjwarp|newton_optix|albedo256": ["optix"], "newton_mjwarp|newton_optix|albedo64": ["optix"], "newton_mjwarp|newton_optix|cube": ["optix"], "newton_mjwarp|newton_optix|depth128": ["optix"], "newton_mjwarp|newton_optix|depth256": ["optix"], "newton_mjwarp|newton_optix|depth64": ["optix"], "newton_mjwarp|newton_optix|duo_camera": ["optix"], "newton_mjwarp|newton_optix|rgb128": ["optix"], "newton_mjwarp|newton_optix|rgb256": ["optix"], "newton_mjwarp|newton_optix|rgb64": ["optix"], "newton_mjwarp|newton_optix|semantic_segmentation128": ["optix"], "newton_mjwarp|newton_optix|semantic_segmentation256": ["optix"], "newton_mjwarp|newton_optix|semantic_segmentation64": ["optix"], "newton_mjwarp|newton_optix|shapes": ["optix"], "newton_mjwarp|newton_optix|simready": ["optix"], "newton_mjwarp|newton_optix|single_camera": ["optix"], "newton_mjwarp|newton_warp|": [], "newton_mjwarp|newton_warp|albedo128": [], "newton_mjwarp|newton_warp|albedo256": [], "newton_mjwarp|newton_warp|albedo64": [], "newton_mjwarp|newton_warp|cube": [], "newton_mjwarp|newton_warp|depth128": [], "newton_mjwarp|newton_warp|depth256": [], "newton_mjwarp|newton_warp|depth64": [], "newton_mjwarp|newton_warp|duo_camera": [], "newton_mjwarp|newton_warp|rgb128": [], "newton_mjwarp|newton_warp|rgb256": [], "newton_mjwarp|newton_warp|rgb64": [], "newton_mjwarp|newton_warp|semantic_segmentation128": [], "newton_mjwarp|newton_warp|semantic_segmentation256": [], "newton_mjwarp|newton_warp|semantic_segmentation64": [], "newton_mjwarp|newton_warp|shapes": [], "newton_mjwarp|newton_warp|simready": [], "newton_mjwarp|newton_warp|single_camera": [], "newton_mjwarp|ovrtx|": ["ovrtx"], "newton_mjwarp|ovrtx|albedo128": ["ovrtx"], "newton_mjwarp|ovrtx|albedo256": ["ovrtx"], "newton_mjwarp|ovrtx|albedo64": ["ovrtx"], "newton_mjwarp|ovrtx|cube": ["ovrtx"], "newton_mjwarp|ovrtx|depth128": ["ovrtx"], "newton_mjwarp|ovrtx|depth256": ["ovrtx"], "newton_mjwarp|ovrtx|depth64": ["ovrtx"], "newton_mjwarp|ovrtx|duo_camera": ["ovrtx"], "newton_mjwarp|ovrtx|rgb128": ["ovrtx"], "newton_mjwarp|ovrtx|rgb256": ["ovrtx"], "newton_mjwarp|ovrtx|rgb64": ["ovrtx"], "newton_mjwarp|ovrtx|semantic_segmentation128": ["ovrtx"], "newton_mjwarp|ovrtx|semantic_segmentation256": ["ovrtx"], "newton_mjwarp|ovrtx|semantic_segmentation64": ["ovrtx"], "newton_mjwarp|ovrtx|shapes": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_constant_diffuse128": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_constant_diffuse256": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_constant_diffuse64": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_diffuse_mdl128": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_diffuse_mdl256": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_diffuse_mdl64": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_full_mdl128": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_full_mdl256": ["ovrtx"], "newton_mjwarp|ovrtx|simple_shading_full_mdl64": ["ovrtx"], "newton_mjwarp|ovrtx|simready": ["ovrtx"], "newton_mjwarp|ovrtx|single_camera": ["ovrtx"], "newton_mjwarp||": [], "newton_mjwarp||albedo128": [], "newton_mjwarp||albedo256": [], "newton_mjwarp||albedo64": [], "newton_mjwarp||cube": [], "newton_mjwarp||depth128": [], "newton_mjwarp||depth256": [], "newton_mjwarp||depth64": [], "newton_mjwarp||duo_camera": [], "newton_mjwarp||raycaster_depth128": [], "newton_mjwarp||raycaster_depth256": [], "newton_mjwarp||raycaster_depth64": [], "newton_mjwarp||rgb128": [], "newton_mjwarp||rgb256": [], "newton_mjwarp||rgb64": [], "newton_mjwarp||semantic_segmentation128": [], "newton_mjwarp||semantic_segmentation256": [], "newton_mjwarp||semantic_segmentation64": [], "newton_mjwarp||shapes": [], "newton_mjwarp||simready": [], "newton_mjwarp||single_camera": [], "newton_steel|newton_optix|": ["optix"], "newton_steel|newton_optix|albedo128": ["optix"], "newton_steel|newton_optix|albedo256": ["optix"], "newton_steel|newton_optix|albedo64": ["optix"], "newton_steel|newton_optix|cube": ["optix"], "newton_steel|newton_optix|depth128": ["optix"], "newton_steel|newton_optix|depth256": ["optix"], "newton_steel|newton_optix|depth64": ["optix"], "newton_steel|newton_optix|duo_camera": ["optix"], "newton_steel|newton_optix|rgb128": ["optix"], "newton_steel|newton_optix|rgb256": ["optix"], "newton_steel|newton_optix|rgb64": ["optix"], "newton_steel|newton_optix|semantic_segmentation128": ["optix"], "newton_steel|newton_optix|semantic_segmentation256": ["optix"], "newton_steel|newton_optix|semantic_segmentation64": ["optix"], "newton_steel|newton_optix|shapes": ["optix"], "newton_steel|newton_optix|simready": ["optix"], "newton_steel|newton_optix|single_camera": ["optix"], "newton_steel|newton_warp|": [], "newton_steel|newton_warp|albedo128": [], "newton_steel|newton_warp|albedo256": [], "newton_steel|newton_warp|albedo64": [], "newton_steel|newton_warp|cube": [], "newton_steel|newton_warp|depth128": [], "newton_steel|newton_warp|depth256": [], "newton_steel|newton_warp|depth64": [], "newton_steel|newton_warp|duo_camera": [], "newton_steel|newton_warp|rgb128": [], "newton_steel|newton_warp|rgb256": [], "newton_steel|newton_warp|rgb64": [], "newton_steel|newton_warp|semantic_segmentation128": [], "newton_steel|newton_warp|semantic_segmentation256": [], "newton_steel|newton_warp|semantic_segmentation64": [], "newton_steel|newton_warp|shapes": [], "newton_steel|newton_warp|simready": [], "newton_steel|newton_warp|single_camera": [], "newton_steel|ovrtx|": ["ovrtx"], "newton_steel|ovrtx|albedo128": ["ovrtx"], "newton_steel|ovrtx|albedo256": ["ovrtx"], "newton_steel|ovrtx|albedo64": ["ovrtx"], "newton_steel|ovrtx|cube": ["ovrtx"], "newton_steel|ovrtx|depth128": ["ovrtx"], "newton_steel|ovrtx|depth256": ["ovrtx"], "newton_steel|ovrtx|depth64": ["ovrtx"], "newton_steel|ovrtx|duo_camera": ["ovrtx"], "newton_steel|ovrtx|rgb128": ["ovrtx"], "newton_steel|ovrtx|rgb256": ["ovrtx"], "newton_steel|ovrtx|rgb64": ["ovrtx"], "newton_steel|ovrtx|semantic_segmentation128": ["ovrtx"], "newton_steel|ovrtx|semantic_segmentation256": ["ovrtx"], "newton_steel|ovrtx|semantic_segmentation64": ["ovrtx"], "newton_steel|ovrtx|shapes": ["ovrtx"], "newton_steel|ovrtx|simple_shading_constant_diffuse128": ["ovrtx"], "newton_steel|ovrtx|simple_shading_constant_diffuse256": ["ovrtx"], "newton_steel|ovrtx|simple_shading_constant_diffuse64": ["ovrtx"], "newton_steel|ovrtx|simple_shading_diffuse_mdl128": ["ovrtx"], "newton_steel|ovrtx|simple_shading_diffuse_mdl256": ["ovrtx"], "newton_steel|ovrtx|simple_shading_diffuse_mdl64": ["ovrtx"], "newton_steel|ovrtx|simple_shading_full_mdl128": ["ovrtx"], "newton_steel|ovrtx|simple_shading_full_mdl256": ["ovrtx"], "newton_steel|ovrtx|simple_shading_full_mdl64": ["ovrtx"], "newton_steel|ovrtx|simready": ["ovrtx"], "newton_steel|ovrtx|single_camera": ["ovrtx"], "newton_steel||": [], "newton_steel||albedo128": [], "newton_steel||albedo256": [], "newton_steel||albedo64": [], "newton_steel||cube": [], "newton_steel||depth128": [], "newton_steel||depth256": [], "newton_steel||depth64": [], "newton_steel||duo_camera": [], "newton_steel||raycaster_depth128": [], "newton_steel||raycaster_depth256": [], "newton_steel||raycaster_depth64": [], "newton_steel||rgb128": [], "newton_steel||rgb256": [], "newton_steel||rgb64": [], "newton_steel||semantic_segmentation128": [], "newton_steel||semantic_segmentation256": [], "newton_steel||semantic_segmentation64": [], "newton_steel||shapes": [], "newton_steel||simready": [], "newton_steel||single_camera": [], "ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_optix|albedo128": ["optix", "ovphysx"], "ovphysx|newton_optix|albedo256": ["optix", "ovphysx"], "ovphysx|newton_optix|albedo64": ["optix", "ovphysx"], "ovphysx|newton_optix|cube": ["optix", "ovphysx"], "ovphysx|newton_optix|depth128": ["optix", "ovphysx"], "ovphysx|newton_optix|depth256": ["optix", "ovphysx"], "ovphysx|newton_optix|depth64": ["optix", "ovphysx"], "ovphysx|newton_optix|duo_camera": ["optix", "ovphysx"], "ovphysx|newton_optix|rgb128": ["optix", "ovphysx"], "ovphysx|newton_optix|rgb256": ["optix", "ovphysx"], "ovphysx|newton_optix|rgb64": ["optix", "ovphysx"], "ovphysx|newton_optix|semantic_segmentation128": ["optix", "ovphysx"], "ovphysx|newton_optix|semantic_segmentation256": ["optix", "ovphysx"], "ovphysx|newton_optix|semantic_segmentation64": ["optix", "ovphysx"], "ovphysx|newton_optix|shapes": ["optix", "ovphysx"], "ovphysx|newton_optix|simready": ["optix", "ovphysx"], "ovphysx|newton_optix|single_camera": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|newton_warp|albedo128": ["ovphysx"], "ovphysx|newton_warp|albedo256": ["ovphysx"], "ovphysx|newton_warp|albedo64": ["ovphysx"], "ovphysx|newton_warp|cube": ["ovphysx"], "ovphysx|newton_warp|depth128": ["ovphysx"], "ovphysx|newton_warp|depth256": ["ovphysx"], "ovphysx|newton_warp|depth64": ["ovphysx"], "ovphysx|newton_warp|duo_camera": ["ovphysx"], "ovphysx|newton_warp|rgb128": ["ovphysx"], "ovphysx|newton_warp|rgb256": ["ovphysx"], "ovphysx|newton_warp|rgb64": ["ovphysx"], "ovphysx|newton_warp|semantic_segmentation128": ["ovphysx"], "ovphysx|newton_warp|semantic_segmentation256": ["ovphysx"], "ovphysx|newton_warp|semantic_segmentation64": ["ovphysx"], "ovphysx|newton_warp|shapes": ["ovphysx"], "ovphysx|newton_warp|simready": ["ovphysx"], "ovphysx|newton_warp|single_camera": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|albedo128": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|albedo256": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|albedo64": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|cube": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|depth128": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|depth256": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|depth64": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|duo_camera": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|rgb128": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|rgb256": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|rgb64": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|semantic_segmentation128": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|semantic_segmentation256": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|semantic_segmentation64": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|shapes": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_constant_diffuse128": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_constant_diffuse256": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_constant_diffuse64": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_diffuse_mdl128": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_diffuse_mdl256": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_diffuse_mdl64": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_full_mdl128": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_full_mdl256": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simple_shading_full_mdl64": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|simready": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|single_camera": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx"], "ovphysx||albedo128": ["ovphysx"], "ovphysx||albedo256": ["ovphysx"], "ovphysx||albedo64": ["ovphysx"], "ovphysx||cube": ["ovphysx"], "ovphysx||depth128": ["ovphysx"], "ovphysx||depth256": ["ovphysx"], "ovphysx||depth64": ["ovphysx"], "ovphysx||duo_camera": ["ovphysx"], "ovphysx||raycaster_depth128": ["ovphysx"], "ovphysx||raycaster_depth256": ["ovphysx"], "ovphysx||raycaster_depth64": ["ovphysx"], "ovphysx||rgb128": ["ovphysx"], "ovphysx||rgb256": ["ovphysx"], "ovphysx||rgb64": ["ovphysx"], "ovphysx||semantic_segmentation128": ["ovphysx"], "ovphysx||semantic_segmentation256": ["ovphysx"], "ovphysx||semantic_segmentation64": ["ovphysx"], "ovphysx||shapes": ["ovphysx"], "ovphysx||simready": ["ovphysx"], "ovphysx||single_camera": ["ovphysx"], "|newton_optix|": ["optix"], "|newton_optix|albedo128": ["optix"], "|newton_optix|albedo256": ["optix"], "|newton_optix|albedo64": ["optix"], "|newton_optix|cube": ["optix"], "|newton_optix|depth128": ["optix"], "|newton_optix|depth256": ["optix"], "|newton_optix|depth64": ["optix"], "|newton_optix|duo_camera": ["optix"], "|newton_optix|rgb128": ["optix"], "|newton_optix|rgb256": ["optix"], "|newton_optix|rgb64": ["optix"], "|newton_optix|semantic_segmentation128": ["optix"], "|newton_optix|semantic_segmentation256": ["optix"], "|newton_optix|semantic_segmentation64": ["optix"], "|newton_optix|shapes": ["optix"], "|newton_optix|simready": ["optix"], "|newton_optix|single_camera": ["optix"], "|newton_warp|": [], "|newton_warp|albedo128": [], "|newton_warp|albedo256": [], "|newton_warp|albedo64": [], "|newton_warp|cube": [], "|newton_warp|depth128": [], "|newton_warp|depth256": [], "|newton_warp|depth64": [], "|newton_warp|duo_camera": [], "|newton_warp|rgb128": [], "|newton_warp|rgb256": [], "|newton_warp|rgb64": [], "|newton_warp|semantic_segmentation128": [], "|newton_warp|semantic_segmentation256": [], "|newton_warp|semantic_segmentation64": [], "|newton_warp|shapes": [], "|newton_warp|simready": [], "|newton_warp|single_camera": [], "|ovrtx|": ["ovrtx"], "|ovrtx|albedo128": ["ovrtx"], "|ovrtx|albedo256": ["ovrtx"], "|ovrtx|albedo64": ["ovrtx"], "|ovrtx|cube": ["ovrtx"], "|ovrtx|depth128": ["ovrtx"], "|ovrtx|depth256": ["ovrtx"], "|ovrtx|depth64": ["ovrtx"], "|ovrtx|duo_camera": ["ovrtx"], "|ovrtx|rgb128": ["ovrtx"], "|ovrtx|rgb256": ["ovrtx"], "|ovrtx|rgb64": ["ovrtx"], "|ovrtx|semantic_segmentation128": ["ovrtx"], "|ovrtx|semantic_segmentation256": ["ovrtx"], "|ovrtx|semantic_segmentation64": ["ovrtx"], "|ovrtx|shapes": ["ovrtx"], "|ovrtx|simple_shading_constant_diffuse128": ["ovrtx"], "|ovrtx|simple_shading_constant_diffuse256": ["ovrtx"], "|ovrtx|simple_shading_constant_diffuse64": ["ovrtx"], "|ovrtx|simple_shading_diffuse_mdl128": ["ovrtx"], "|ovrtx|simple_shading_diffuse_mdl256": ["ovrtx"], "|ovrtx|simple_shading_diffuse_mdl64": ["ovrtx"], "|ovrtx|simple_shading_full_mdl128": ["ovrtx"], "|ovrtx|simple_shading_full_mdl256": ["ovrtx"], "|ovrtx|simple_shading_full_mdl64": ["ovrtx"], "|ovrtx|simready": ["ovrtx"], "|ovrtx|single_camera": ["ovrtx"], "||": [], "||albedo128": [], "||albedo256": [], "||albedo64": [], "||cube": [], "||depth128": [], "||depth256": [], "||depth64": [], "||duo_camera": [], "||raycaster_depth128": [], "||raycaster_depth256": [], "||raycaster_depth64": [], "||rgb128": [], "||rgb256": [], "||rgb64": [], "||semantic_segmentation128": [], "||semantic_segmentation256": [], "||semantic_segmentation64": [], "||shapes": [], "||simready": [], "||single_camera": []}],
+            ["Isaac-Shadow-Handover-Direct", "rl_games,rsl_rl,skrl", "newton_mjwarp,ovphysx", "", "", "environment-previews/shadow_hand_over.jpg", false, {}, {"skrl": "MAPPO"}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Shadow-Handover", "rsl_rl", "newton_mjwarp,ovphysx", "", "randomized", "environment-previews/shadow_hand_over.jpg", false, {}, {}, {"newton_mjwarp||": [], "newton_mjwarp||randomized": [], "ovphysx||": ["ovphysx"], "ovphysx||randomized": ["ovphysx"], "||": [], "||randomized": []}],
+            ["Isaac-Velocity-Flat-AnymalD", "rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/anymal_d_flat.jpg", true, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Velocity-Flat-AnymalD-MDP2", "rsl_rl", "newton_mjwarp", "", "", "environment-previews/anymal_d_flat.jpg", false, {}, {}, {"newton_mjwarp||": [], "||": []}],
+            ["Isaac-Velocity-Flat-Cassie", "rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/cassie_flat.jpg", true, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Velocity-Flat-Cassie-MDP2", "rsl_rl", "newton_mjwarp", "", "", "environment-previews/cassie_flat.jpg", false, {}, {}, {"newton_mjwarp||": [], "||": []}],
+            ["Isaac-Velocity-Flat-G1", "rsl_rl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/g1_flat.jpg", true, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Velocity-Flat-G1-MDP2", "rsl_rl", "newton_mjwarp", "", "", "environment-previews/g1_flat.jpg", false, {}, {}, {"newton_mjwarp||": [], "||": []}],
+            ["Isaac-Velocity-Flat-H1", "rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/h1_flat.jpg", true, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Velocity-Flat-H1-MDP2", "rsl_rl", "newton_mjwarp", "", "", "environment-previews/h1_flat.jpg", false, {}, {}, {"newton_mjwarp||": [], "||": []}],
+            ["Isaac-Velocity-Flat-H2", "rsl_rl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "", false, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Velocity-Flat-UnitreeGo2", "rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/go2_flat.jpg", true, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Velocity-Flat-UnitreeGo2-MDP2", "rsl_rl", "newton_mjwarp", "", "", "environment-previews/go2_flat.jpg", false, {}, {}, {"newton_mjwarp||": [], "||": []}],
+            ["Isaac-Velocity-Flat-WalkStand-UnitreeGo2-MDP2", "rsl_rl", "newton_mjwarp", "", "", "", false, {}, {}, {"newton_mjwarp||": [], "||": []}],
+            ["Isaac-Velocity-Rough-AnymalD", "rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/anymal_d_rough.jpg", false, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Velocity-Rough-Cassie", "rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/cassie_rough.jpg", false, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Velocity-Rough-G1", "rsl_rl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/g1_rough.jpg", false, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Velocity-Rough-G1-29DoF", "rsl_rl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/g1_rough.jpg", false, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Velocity-Rough-G1-Depth-Student", "rsl_rl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "newton_optix,newton_warp,ovrtx", "", "environments/previews/locomotion/g1_rough.jpg", false, {}, {}, {"newton_kamino|newton_optix|": ["optix"], "newton_kamino|newton_warp|": [], "newton_kamino|ovrtx|": ["ovrtx"], "newton_kamino||": [], "newton_mjwarp|newton_optix|": ["optix"], "newton_mjwarp|newton_warp|": [], "newton_mjwarp|ovrtx|": ["ovrtx"], "newton_mjwarp||": [], "newton_steel|newton_optix|": ["optix"], "newton_steel|newton_warp|": [], "newton_steel|ovrtx|": ["ovrtx"], "newton_steel||": [], "ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx"], "|newton_optix|": ["optix"], "|newton_warp|": [], "|ovrtx|": ["ovrtx"], "||": []}, null, ["rsl_rl"]],
+            ["Isaac-Velocity-Rough-H1", "rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/h1_rough.jpg", false, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Velocity-Rough-H2", "rsl_rl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "", false, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Velocity-Rough-UnitreeGo2", "rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/go2_rough.jpg", false, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["IsaacContrib-Assemble-Trocar-G129-Dex3", "rlinf", "newton_mjwarp,ovphysx", "", "", "environments/previews/manipulation/g1_assemble_trocar.jpg", false, {}, {}, {"newton_mjwarp||": ["ovrtx"], "ovphysx||": ["ovphysx", "ovrtx"], "||": ["ovphysx", "ovrtx"]}],
+            ["IsaacContrib-AutoMate-Assembly-Direct", "rl_games", "", "", "", "environment-previews/automate_assembly.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-AutoMate-Disassembly-Direct", "rl_games", "", "", "", "environment-previews/automate_disassembly.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Cartpole-Camera-Showcase-Direct", "skrl", "", "", "box_box,box_discrete,box_multidiscrete,dict_box,dict_discrete,dict_multidiscrete,tuple_box,tuple_discrete,tuple_multidiscrete", "", false, {}, {}, {"||": ["ovphysx", "ovrtx"], "||box_box": ["ovphysx", "ovrtx"], "||box_discrete": ["ovphysx", "ovrtx"], "||box_multidiscrete": ["ovphysx", "ovrtx"], "||dict_box": ["ovphysx", "ovrtx"], "||dict_discrete": ["ovphysx", "ovrtx"], "||dict_multidiscrete": ["ovphysx", "ovrtx"], "||tuple_box": ["ovphysx", "ovrtx"], "||tuple_discrete": ["ovphysx", "ovrtx"], "||tuple_multidiscrete": ["ovphysx", "ovrtx"]}],
+            ["IsaacContrib-Cartpole-Lidar-Direct", "rl_games,rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/classic/cartpole.jpg", false, {}, {}, {"newton_kamino||": ["ovrtx"], "newton_mjwarp||": ["ovrtx"], "newton_steel||": ["ovrtx"], "ovphysx||": ["ovphysx", "ovrtx"], "||": ["ovrtx"]}],
+            ["IsaacContrib-Cartpole-Lidar", "rl_games,rsl_rl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/classic/cartpole.jpg", false, {}, {}, {"newton_kamino||": ["ovrtx"], "newton_mjwarp||": ["ovrtx"], "newton_steel||": ["ovrtx"], "ovphysx||": ["ovphysx", "ovrtx"], "||": ["ovrtx"]}],
+            ["IsaacContrib-Cartpole-Showcase-Direct", "skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "box_box,box_discrete,box_multidiscrete,dict_box,dict_discrete,dict_multidiscrete,discrete_box,discrete_discrete,discrete_multidiscrete,multidiscrete_box,multidiscrete_discrete,multidiscrete_multidiscrete,tuple_box,tuple_discrete,tuple_multidiscrete", "environment-previews/cartpole.jpg", false, {}, {}, {"newton_kamino||": [], "newton_kamino||box_box": [], "newton_kamino||box_discrete": [], "newton_kamino||box_multidiscrete": [], "newton_kamino||dict_box": [], "newton_kamino||dict_discrete": [], "newton_kamino||dict_multidiscrete": [], "newton_kamino||discrete_box": [], "newton_kamino||discrete_discrete": [], "newton_kamino||discrete_multidiscrete": [], "newton_kamino||multidiscrete_box": [], "newton_kamino||multidiscrete_discrete": [], "newton_kamino||multidiscrete_multidiscrete": [], "newton_kamino||tuple_box": [], "newton_kamino||tuple_discrete": [], "newton_kamino||tuple_multidiscrete": [], "newton_mjwarp||": [], "newton_mjwarp||box_box": [], "newton_mjwarp||box_discrete": [], "newton_mjwarp||box_multidiscrete": [], "newton_mjwarp||dict_box": [], "newton_mjwarp||dict_discrete": [], "newton_mjwarp||dict_multidiscrete": [], "newton_mjwarp||discrete_box": [], "newton_mjwarp||discrete_discrete": [], "newton_mjwarp||discrete_multidiscrete": [], "newton_mjwarp||multidiscrete_box": [], "newton_mjwarp||multidiscrete_discrete": [], "newton_mjwarp||multidiscrete_multidiscrete": [], "newton_mjwarp||tuple_box": [], "newton_mjwarp||tuple_discrete": [], "newton_mjwarp||tuple_multidiscrete": [], "newton_steel||": [], "newton_steel||box_box": [], "newton_steel||box_discrete": [], "newton_steel||box_multidiscrete": [], "newton_steel||dict_box": [], "newton_steel||dict_discrete": [], "newton_steel||dict_multidiscrete": [], "newton_steel||discrete_box": [], "newton_steel||discrete_discrete": [], "newton_steel||discrete_multidiscrete": [], "newton_steel||multidiscrete_box": [], "newton_steel||multidiscrete_discrete": [], "newton_steel||multidiscrete_multidiscrete": [], "newton_steel||tuple_box": [], "newton_steel||tuple_discrete": [], "newton_steel||tuple_multidiscrete": [], "ovphysx||": ["ovphysx"], "ovphysx||box_box": ["ovphysx"], "ovphysx||box_discrete": ["ovphysx"], "ovphysx||box_multidiscrete": ["ovphysx"], "ovphysx||dict_box": ["ovphysx"], "ovphysx||dict_discrete": ["ovphysx"], "ovphysx||dict_multidiscrete": ["ovphysx"], "ovphysx||discrete_box": ["ovphysx"], "ovphysx||discrete_discrete": ["ovphysx"], "ovphysx||discrete_multidiscrete": ["ovphysx"], "ovphysx||multidiscrete_box": ["ovphysx"], "ovphysx||multidiscrete_discrete": ["ovphysx"], "ovphysx||multidiscrete_multidiscrete": ["ovphysx"], "ovphysx||tuple_box": ["ovphysx"], "ovphysx||tuple_discrete": ["ovphysx"], "ovphysx||tuple_multidiscrete": ["ovphysx"], "||": [], "||box_box": [], "||box_discrete": [], "||box_multidiscrete": [], "||dict_box": [], "||dict_discrete": [], "||dict_multidiscrete": [], "||discrete_box": [], "||discrete_discrete": [], "||discrete_multidiscrete": [], "||multidiscrete_box": [], "||multidiscrete_discrete": [], "||multidiscrete_multidiscrete": [], "||tuple_box": [], "||tuple_discrete": [], "||tuple_multidiscrete": []}],
+            ["IsaacContrib-Deploy-GearAssembly-Rizon4s-Grav", "rsl_rl", "", "", "", "environment-previews/rizon4s_gear_assembly.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Deploy-GearAssembly-Rizon4s-Grav-ROS-Inference", "rsl_rl", "", "", "", "environment-previews/rizon4s_gear_assembly.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Deploy-GearAssembly-UR10e-2F140", "rsl_rl", "", "", "", "environment-previews/ur10e_2f140_gear_assembly.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Deploy-GearAssembly-UR10e-2F140-ROS-Inference", "rsl_rl", "", "", "", "environment-previews/ur10e_2f140_gear_assembly.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Deploy-GearAssembly-UR10e-2F85", "rsl_rl", "", "", "", "environment-previews/ur10e_2f85_gear_assembly.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Deploy-GearAssembly-UR10e-2F85-ROS-Inference", "rsl_rl", "", "", "", "environment-previews/ur10e_2f85_gear_assembly.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Deploy-Reach-Rizon4s", "rsl_rl", "", "", "", "environment-previews/rizon4s_reach.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Deploy-Reach-Rizon4s-ROS-Inference", "rsl_rl", "", "", "", "environment-previews/rizon4s_reach.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Deploy-Reach-UR10e", "rsl_rl", "", "", "", "environment-previews/ur10e_reach.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Deploy-Reach-UR10e-ROS-Inference", "rsl_rl", "", "", "", "environment-previews/ur10e_reach.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-DrLegs-HoldPose", "rsl_rl", "newton_kamino", "", "", "environment-previews/dr_legs.jpg", false, {}, {}, {"newton_kamino||": [], "||": []}],
+            ["IsaacContrib-DrLegs-Walk", "rsl_rl", "newton_kamino", "", "", "environment-previews/dr_legs.jpg", false, {}, {}, {"newton_kamino||": [], "||": []}],
+            ["IsaacContrib-ExhaustPipe-GR1T2-Pink-IK-Abs", "", "", "", "", "environment-previews/gr1_exhaust_pipe.jpg", false, {}, {}, {"||": ["isaacsim"]}],
+            ["IsaacContrib-Factory-GearMesh-Direct", "rl_games", "", "", "", "environment-previews/gear_mesh.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Factory-NutThread-Direct", "rl_games", "", "", "", "environment-previews/nut_thread.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Factory-PegInsert-Direct", "rl_games", "", "", "", "environment-previews/peg_insert.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Forge-GearMesh-Direct", "rl_games", "", "", "", "environment-previews/gear_mesh.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Forge-NutThread-Direct", "rl_games", "", "", "", "environment-previews/nut_thread.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Forge-PegInsert-Direct", "rl_games", "", "", "", "environment-previews/peg_insert.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Franka-Pour", "rsl_rl", "", "", "", "environment-previews/franka_pour.jpg", false, {}, {}, {"||": []}],
+            ["IsaacContrib-G1-Terrain", "", "newton_mjwarp", "", "granular,platforms,ramps", "", true, {}, {}, {"newton_mjwarp||": [], "newton_mjwarp||granular": [], "newton_mjwarp||platforms": [], "newton_mjwarp||ramps": [], "||": [], "||granular": [], "||platforms": [], "||ramps": []}],
+            ["IsaacContrib-Humanoid-AMP-Dance-Direct", "skrl", "", "", "", "environment-previews/humanoid_amp.jpg", false, {}, {}, {"||": ["isaacsim"]}],
+            ["IsaacContrib-Humanoid-AMP-Run-Direct", "skrl", "", "", "", "environment-previews/humanoid_amp.jpg", false, {}, {}, {"||": ["isaacsim"]}],
+            ["IsaacContrib-Humanoid-AMP-Walk-Direct", "skrl", "", "", "", "environment-previews/humanoid_amp.jpg", false, {}, {}, {"||": ["isaacsim"]}],
+            ["IsaacContrib-Keyboard-SO101", "rsl_rl", "newton_mjwarp,newton_steel", "", "", "environment-previews/so101_keyboard.jpg", false, {}, {}, {"newton_mjwarp||": [], "newton_steel||": [], "||": []}],
+            ["IsaacContrib-Lift-Cube-Franka", "rl_games,rsl_rl,skrl,sb3", "", "", "", "environment-previews/franka_lift.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Lift-Cube-Franka-IK-Abs", "", "", "", "", "environment-previews/franka_lift.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Lift-Cube-Franka-IK-Rel", "", "", "", "", "environment-previews/franka_lift.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Lift-Cube-OpenArm", "rl_games,rsl_rl", "", "", "", "environment-previews/openarm_uni_lift.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Multitask-Manipulation", "rsl_rl", "", "", "", "environment-previews/multitask_manipulation.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-NIST-Franka", "rsl_rl", "", "", "", "environment-previews/nist_franka.jpg", false, {}, {}, {"||": []}],
+            ["IsaacContrib-Navigation-3DObstacles-ARL-Robot-1", "rl_games,rsl_rl,skrl", "", "", "", "environments/previews/drone_arl/arl_robot_1_navigation.jpg", false, {}, {}, {"||": ["isaacsim"]}],
+            ["IsaacContrib-Navigation-Flat-AnymalC", "rsl_rl,skrl", "", "", "", "environment-previews/anymal_c_nav.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-NutPour-GR1T2-Pink-IK-Abs", "", "", "", "", "environment-previews/gr1_nut_pour.jpg", false, {}, {}, {"||": ["isaacsim"]}],
+            ["IsaacContrib-Open-Drawer-Franka-IK-Abs", "rsl_rl", "newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/franka_open_drawer.jpg", false, {}, {}, {"newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["IsaacContrib-Open-Drawer-Franka-IK-Rel", "rsl_rl", "newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/franka_open_drawer.jpg", false, {}, {}, {"newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["IsaacContrib-Open-Drawer-OpenArm", "rl_games,rsl_rl", "", "", "", "environment-previews/openarm_uni_open_drawer.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Pack-AGX-Orin-H2-Sharpa", "rlinf", "", "", "", "", false, {}, {}, {"||": ["isaacsim"]}],
+            ["IsaacContrib-Pick-And-Place-Apple-H2-Sharpa", "rlinf", "", "", "", "", false, {}, {}, {"||": ["isaacsim"]}],
+            ["IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs", "", "newton_mjwarp,ovphysx", "newton_optix,newton_warp,ovrtx", "rgb", "environment-previews/g1_pick_place_fixed_base.jpg", false, {}, {}, {"newton_mjwarp|newton_optix|": ["optix"], "newton_mjwarp|newton_optix|rgb": ["optix"], "newton_mjwarp|newton_warp|": [], "newton_mjwarp|newton_warp|rgb": [], "newton_mjwarp|ovrtx|": ["ovrtx"], "newton_mjwarp|ovrtx|rgb": ["ovrtx"], "newton_mjwarp||": ["ovrtx"], "newton_mjwarp||rgb": ["ovrtx"], "ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_optix|rgb": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|newton_warp|rgb": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|rgb": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx", "ovrtx"], "ovphysx||rgb": ["ovphysx", "ovrtx"], "|newton_optix|": ["optix", "ovphysx"], "|newton_optix|rgb": ["optix", "ovphysx"], "|newton_warp|": ["ovphysx"], "|newton_warp|rgb": ["ovphysx"], "|ovrtx|": ["ovphysx", "ovrtx"], "|ovrtx|rgb": ["ovphysx", "ovrtx"], "||": ["ovphysx", "ovrtx"], "||rgb": ["ovphysx", "ovrtx"]}],
+            ["IsaacContrib-PickPlace-G1-InspireFTP-Abs", "", "", "", "", "environment-previews/g1_pick_place.jpg", false, {}, {}, {"||": ["isaacsim"]}],
+            ["IsaacContrib-PickPlace-GR1T2-Abs", "", "newton_mjwarp,ovphysx", "newton_optix,newton_warp,ovrtx", "", "environment-previews/gr_1_pick_place.jpg", false, {}, {}, {"newton_mjwarp|newton_optix|": ["optix"], "newton_mjwarp|newton_warp|": [], "newton_mjwarp|ovrtx|": ["ovrtx"], "newton_mjwarp||": ["ovrtx"], "ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx", "ovrtx"], "|newton_optix|": ["optix", "ovphysx"], "|newton_warp|": ["ovphysx"], "|ovrtx|": ["ovphysx", "ovrtx"], "||": ["ovphysx", "ovrtx"]}],
+            ["IsaacContrib-PickPlace-GR1T2-WaistEnabled-Abs", "", "newton_mjwarp,ovphysx", "", "", "environment-previews/gr_1_pick_place_waist.jpg", false, {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-PickPlace-Locomanipulation-G1-Abs", "", "newton_mjwarp,ovphysx", "newton_optix,newton_warp,ovrtx", "", "environment-previews/g1_pick_place_locomanipulation.jpg", false, {}, {}, {"newton_mjwarp|newton_optix|": ["optix"], "newton_mjwarp|newton_warp|": [], "newton_mjwarp|ovrtx|": ["ovrtx"], "newton_mjwarp||": ["ovrtx"], "ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx", "ovrtx"], "|newton_optix|": ["optix", "ovphysx"], "|newton_warp|": ["ovphysx"], "|ovrtx|": ["ovphysx", "ovrtx"], "||": ["ovphysx", "ovrtx"]}],
+            ["IsaacContrib-Place-Mug-Agibot-Left-Arm-RmpFlow", "", "ovphysx", "", "", "environment-previews/agibot_place_mug.jpg", false, {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-RmpFlow", "", "ovphysx", "", "", "environment-previews/agibot_place_toy.jpg", false, {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Reach-OpenArm", "rl_games,rsl_rl,skrl", "", "", "", "environment-previews/openarm_uni_reach.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Reach-OpenArmBi", "rl_games,rsl_rl", "", "", "", "environment-previews/openarm_bi_reach.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Reorient-Cube-Shadow-OpenAI-FF-Direct", "rl_games,rsl_rl,skrl", "newton_mjwarp,ovphysx", "", "", "environment-previews/shadow_cube.jpg", false, {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["IsaacContrib-Reorient-Cube-Shadow-OpenAI-LSTM-Direct", "rl_games,rsl_rl", "newton_mjwarp,ovphysx", "", "", "environment-previews/shadow_cube.jpg", false, {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["IsaacContrib-Shoelace-DualFranka", "rsl_rl", "", "", "", "environment-previews/shoelace_dual_franka.jpg", false, {}, {}, {"||": []}],
+            ["IsaacContrib-Stack-Cube-Bin-Franka-IK-Rel-Mimic", "", "ovphysx", "", "", "environment-previews/franka_bin_stack.jpg", false, {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Stack-Cube-BlueGreen-Franka-IK-Rel", "", "ovphysx", "", "", "environment-previews/franka_stack.jpg", false, {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Stack-Cube-BlueGreenRed-Franka-IK-Rel", "", "ovphysx", "", "", "environment-previews/franka_stack.jpg", false, {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Stack-Cube-Franka", "", "ovphysx", "", "", "environment-previews/franka_stack.jpg", false, {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Stack-Cube-Franka-IK-Abs", "", "ovphysx", "", "", "environment-previews/franka_stack.jpg", false, {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Stack-Cube-Franka-IK-Rel", "", "ovphysx", "", "", "environment-previews/franka_stack.jpg", false, {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Stack-Cube-Franka-IK-Rel-Blueprint", "", "ovphysx", "", "", "environment-previews/franka_stack.jpg", false, {}, {}, {"ovphysx||": ["ovphysx", "ovrtx"], "||": ["ovphysx", "ovrtx"]}],
+            ["IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen", "", "ovphysx", "", "", "environment-previews/franka_stack.jpg", false, {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor", "", "ovphysx", "", "", "environment-previews/franka_stack.jpg", false, {}, {}, {"ovphysx||": ["ovphysx", "ovrtx"], "||": ["ovphysx", "ovrtx"]}],
+            ["IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos", "", "ovphysx", "", "", "environment-previews/franka_stack.jpg", false, {}, {}, {"ovphysx||": ["ovphysx", "ovrtx"], "||": ["ovphysx", "ovrtx"]}],
+            ["IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow", "", "ovphysx", "", "", "environment-previews/galbot_stack_cube.jpg", false, {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor", "", "ovphysx", "newton_optix,newton_warp,ovrtx", "", "environment-previews/galbot_stack_cube.jpg", false, {}, {}, {"ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx", "ovrtx"], "|newton_optix|": ["optix", "ovphysx"], "|newton_warp|": ["ovphysx"], "|ovrtx|": ["ovphysx", "ovrtx"], "||": ["ovphysx", "ovrtx"]}],
+            ["IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position", "", "ovphysx", "newton_optix,newton_warp,ovrtx", "", "environment-previews/galbot_stack_cube.jpg", false, {}, {}, {"ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx", "ovrtx"], "|newton_optix|": ["optix", "ovphysx"], "|newton_warp|": ["ovphysx"], "|ovrtx|": ["ovphysx", "ovrtx"], "||": ["ovphysx", "ovrtx"]}],
+            ["IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-RmpFlow", "", "ovphysx", "newton_optix,newton_warp,ovrtx", "", "environment-previews/galbot_stack_cube.jpg", false, {}, {}, {"ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx", "ovrtx"], "|newton_optix|": ["optix", "ovphysx"], "|newton_warp|": ["ovphysx"], "|ovrtx|": ["ovphysx", "ovrtx"], "||": ["ovphysx", "ovrtx"]}],
+            ["IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow", "", "", "", "", "environment-previews/galbot_right_suction_stack.jpg", false, {}, {}, {"||": ["isaacsim"]}],
+            ["IsaacContrib-Stack-Cube-Instance-Randomize-Franka", "", "", "", "", "environment-previews/franka_instance_randomize_stack.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Stack-Cube-Instance-Randomize-Franka-IK-Rel", "", "", "", "", "environment-previews/franka_instance_randomize_stack.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Stack-Cube-RedGreen-Franka-IK-Rel", "", "ovphysx", "", "", "environment-previews/franka_stack.jpg", false, {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Stack-Cube-RedGreenBlue-Franka-IK-Rel", "", "ovphysx", "", "", "environment-previews/franka_stack.jpg", false, {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Stack-Cube-SO101-IK-Abs-v0", "", "ovphysx", "", "", "environment-previews/so101_stack.jpg", false, {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0", "", "ovphysx", "", "", "environment-previews/so101_stack.jpg", false, {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Stack-Cube-SO101-v0", "", "ovphysx", "", "", "environment-previews/so101_stack.jpg", false, {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel", "", "", "", "", "environment-previews/ur10_stack_surface_gripper.jpg", false, {}, {}, {"||": ["isaacsim"]}],
+            ["IsaacContrib-Stack-Cube-UR10-Short-Suction-IK-Rel", "", "", "", "", "environment-previews/ur10_stack_surface_gripper.jpg", false, {}, {}, {"||": ["isaacsim"]}],
+            ["IsaacContrib-TableTop-PickPlace-Franka", "", "newton_mjwarp,newton_steel", "", "", "environment-previews/heterogeneous_tabletop.jpg", false, {}, {}, {"newton_mjwarp||": [], "newton_steel||": [], "||": []}],
+            ["IsaacContrib-TrackPositionNoObstacles-ARL-Robot-1", "rl_games,rsl_rl,skrl", "", "", "", "environments/previews/drone_arl/arl_robot_1_track_position_state_based.jpg", false, {}, {}, {"||": ["isaacsim"]}],
+            ["IsaacContrib-Tracking-LocoManip-Digit", "rsl_rl", "newton_mjwarp,ovphysx", "", "", "environment-previews/agility_digit_loco_manip.jpg", false, {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-UR10-Particle-Push", "rsl_rl", "", "", "", "environment-previews/ur10_particle_push.jpg", false, {}, {}, {"||": []}],
+            ["IsaacContrib-Velocity-Flat-AnymalB", "rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/anymal_b_flat.jpg", true, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Velocity-Flat-AnymalB-MDP2", "rsl_rl", "newton_mjwarp", "", "", "environment-previews/anymal_b_flat.jpg", false, {}, {}, {"newton_mjwarp||": [], "||": []}],
+            ["IsaacContrib-Velocity-Flat-AnymalC-Direct", "rl_games,rsl_rl,skrl", "", "", "", "environment-previews/anymal_c_flat.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Velocity-Flat-AnymalC", "rl_games,rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/anymal_c_flat.jpg", true, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Velocity-Flat-AnymalC-MDP2", "rsl_rl", "newton_mjwarp", "", "", "environment-previews/anymal_c_flat.jpg", false, {}, {}, {"newton_mjwarp||": [], "||": []}],
+            ["IsaacContrib-Velocity-Flat-Digit", "rsl_rl", "newton_mjwarp,ovphysx", "", "", "environment-previews/agility_digit_flat.jpg", false, {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Velocity-Flat-MicroDuck", "rsl_rl", "", "", "backlash", "environment-previews/microduck_flat.jpg", false, {}, {}, {"||": [], "||backlash": []}],
+            ["IsaacContrib-Velocity-Flat-Spot", "rsl_rl,skrl", "newton_mjwarp,ovphysx", "", "", "environments/previews/locomotion/spot_flat.jpg", false, {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Velocity-Flat-UnitreeA1", "rsl_rl,skrl,sb3", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/a1_flat.jpg", true, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Velocity-Flat-UnitreeA1-MDP2", "rsl_rl", "newton_mjwarp", "", "", "environment-previews/a1_flat.jpg", false, {}, {}, {"newton_mjwarp||": [], "||": []}],
+            ["IsaacContrib-Velocity-Flat-UnitreeGo1", "rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/go1_flat.jpg", true, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Velocity-Flat-UnitreeGo1-MDP2", "rsl_rl", "newton_mjwarp", "", "", "environment-previews/go1_flat.jpg", false, {}, {}, {"newton_mjwarp||": [], "||": []}],
+            ["IsaacContrib-Velocity-Rough-AnymalB", "rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/anymal_b_rough.jpg", false, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["IsaacContrib-Velocity-Rough-AnymalC-Direct", "rl_games,rsl_rl,skrl", "", "", "", "environments/previews/locomotion/anymal_c_rough.jpg", false, {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Velocity-Rough-AnymalC", "rl_games,rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/anymal_c_rough.jpg", false, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["IsaacContrib-Velocity-Rough-Asimov1", "rsl_rl", "ovphysx", "", "", "", false, {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Velocity-Rough-Digit", "rsl_rl", "newton_mjwarp,ovphysx", "", "", "environments/previews/locomotion/agility_digit_rough.jpg", false, {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Velocity-Rough-MicroDuck", "rsl_rl", "", "", "backlash", "environment-previews/microduck_flat.jpg", false, {}, {}, {"||": [], "||backlash": []}],
+            ["IsaacContrib-Velocity-Rough-UnitreeA1", "rsl_rl,skrl,sb3", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/a1_rough.jpg", false, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["IsaacContrib-Velocity-Rough-UnitreeGo1", "rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/go1_rough.jpg", false, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
         ];
         // END-AUTO-GENERATED: environment-browser-task-rows
 
     const splitValues = (value) => value ? value.split(",") : [];
+    const selectors = ["physics", "renderer", "presets"];
+    const runKey = (values) => selectors.map((selector) => values[selector]).join("|");
     const tasks = taskRows.map(([
-        task, rl, physics, renderer, presets, agentPresetCompatibility = {}, previewImage = "", supportsWarpFrontend = false,
+        task, rl, physics, renderer, presets, previewImage = "", supportsWarpFrontend = false,
         pretrainedCheckpointPresetCompatibility = {},
         defaultAlgorithms = {},
+        runExtras = {},
+        warpPresets = null,
+        trainingCheckpointLibraries = [],
     ]) => ({
         task,
         scope: task.startsWith("IsaacContrib-") ? "contrib" : "core",
@@ -164,11 +202,13 @@
         physics: splitValues(physics),
         renderer: splitValues(renderer),
         presets: splitValues(presets),
-        agentPresetCompatibility,
         previewImage,
         supportsWarpFrontend,
         pretrainedCheckpointPresetCompatibility,
         defaultAlgorithms,
+        runExtras,
+        warpPresets,
+        trainingCheckpointLibraries,
     }));
 
     const builder = document.querySelector("[data-environment-browser]");
@@ -184,41 +224,133 @@
     );
     const commandOutput = builder.querySelector("[data-command-output]");
     const nonRlNote = builder.querySelector("[data-non-rl-note]");
+    const optixNote = builder.querySelector("[data-optix-note]");
     const copyButton = builder.querySelector("[data-copy-command]");
     const copyStatus = builder.querySelector("[data-copy-status]");
     const modeButtons = [...builder.querySelectorAll("[data-command-mode]")];
-    const scopeButtons = [...builder.querySelectorAll("[data-task-scope]")];
+    const scopeButtons = [...taskBrowser.querySelectorAll("[data-task-scope]")];
     const taskList = taskBrowser.querySelector("[data-task-list]");
     const taskSearch = taskBrowser.querySelector("[data-task-search]");
     const taskCategory = taskBrowser.querySelector("[data-task-category]");
     const taskCount = taskBrowser.querySelector("[data-task-count]");
     const taskEmpty = taskBrowser.querySelector("[data-task-empty]");
+    const taskCardRefreshers = new WeakMap();
     const state = {
         mode: "train",
         scope: "core",
         task: "Isaac-Cartpole",
-        benchmarkWorkload: "runtime",
+        benchmarkWorkload: "collection",
+        benchmarkChannel: "develop",
     };
-    const rlLibraryExtras = {rl_games: "rl-games", sb3: "sb3", skrl: "skrl", rlinf: "rlinf"};
+    const rlLibraryExtras = {rl_games: "rl-games", sb3: "sb3", skrl: "skrl", rlinf: "rlinf", torchrl: "torchrl"};
     let benchmarkRows = [];
+    const benchmarkErrors = new Set();
 
     const categoryFor = (task) => {
         if (/Velocity|Navigation|TrackPosition|Locomanip|Humanoid/.test(task)) {
             return "locomotion";
         }
-        if (/Lift|Reach|Reorient|Drawer|Handover|Keyboard|Assemble|Assembly|Factory|Forge|Stack|PickPlace|Place|Particle|Cabinet|Gear|Trocar/.test(task)) {
+        if (/Lift|Reach|Reorient|Drawer|Handover|Keyboard|Assemble|Assembly|Factory|NIST|Forge|Stack|PickPlace|Place|Particle|Cabinet|Gear|Trocar/.test(task)) {
             return "manipulation";
         }
         return "classic";
     };
 
-    const preferredValue = (values, preferred) => preferred.find((value) => values.includes(value)) || values[0] || "";
+    // Direct/camera/MDP2 variants of the same task are folded into a single card; this only strips
+    // exact trailing suffixes, so unrelated tasks that merely contain "Camera"/"Direct"/"MDP2"
+    // elsewhere in their name are never merged.
+    const variantOrder = ["manager", "direct", "camera", "direct-camera", "mdp2"];
+    const variantLabels = {manager: "Manager", direct: "Direct", camera: "Camera", "direct-camera": "Direct-Camera", mdp2: "MDP2"};
+    const variantOf = (task) => {
+        if (task.endsWith("-MDP2")) {
+            return "mdp2";
+        }
+        if (task.endsWith("-Camera-Direct")) {
+            return "direct-camera";
+        }
+        if (task.endsWith("-Direct")) {
+            return "direct";
+        }
+        if (task.endsWith("-Camera")) {
+            return "camera";
+        }
+        return "manager";
+    };
+    const baseTaskName = (task) => task
+        .replace(/-Camera-Direct$/, "")
+        .replace(/-Direct$/, "")
+        .replace(/-Camera$/, "")
+        .replace(/-MDP2$/, "");
+
+    const groupTasks = (taskList) => {
+        const groups = new Map();
+        for (const task of taskList) {
+            const base = baseTaskName(task.task);
+            if (!groups.has(base)) {
+                groups.set(base, []);
+            }
+            groups.get(base).push(task);
+        }
+        for (const variants of groups.values()) {
+            variants.sort((left, right) => (
+                variantOrder.indexOf(variantOf(left.task)) - variantOrder.indexOf(variantOf(right.task))
+            ));
+        }
+        return groups;
+    };
+
+    // Keep capability labels compact on the cards while retaining the full names in tooltips and
+    // accessible labels.
+    const capabilitySymbolSets = [
+        ["physics", [
+            ["newton_kamino", "kamino", "Newton Kamino"],
+            ["newton_mjwarp", "mjwarp", "Newton MJWarp"],
+            ["newton_mjwarp_vbd_proxy", "mjwarp vbd", "Newton MJWarp VBD proxy"],
+            ["newton_steel", "steel", "Newton Steel"],
+            ["ovphysx", "ovphysx", "OV PhysX"],
+        ]],
+        ["renderer", [
+            ["newton_optix", "optix", "Newton OptiX"],
+            ["newton_warp", "warp", "Newton Warp"],
+            ["ovrtx", "ovrtx", "OV RTX"],
+        ]],
+        ["rl", [
+            ["rl_games", "rl_games", "RL Games"],
+            ["rsl_rl", "rsl_rl", "RSL-RL"],
+            ["skrl", "skrl", "skrl"],
+            ["sb3", "sb3", "Stable-Baselines3"],
+            ["rlinf", "rlinf", "RLinf"],
+        ]],
+    ];
+
+    const buildCapabilitySymbols = (task) => {
+        const values = {physics: task.physics, renderer: task.renderer, rl: task.rl};
+        const icons = {physics: "fa-gears", renderer: "fa-eye", rl: "fa-chart-line"};
+        return capabilitySymbolSets.flatMap(([type, symbols]) => symbols
+            .filter(([value]) => values[type].includes(value))
+            .map(([, shortLabel, fullLabel]) => {
+                const symbol = document.createElement("span");
+                symbol.className = `environment-task-symbol environment-task-symbol-${type}`;
+                symbol.title = fullLabel;
+                symbol.setAttribute("aria-label", fullLabel);
+                const icon = document.createElement("i");
+                icon.className = `fa-solid ${icons[type]}`;
+                icon.setAttribute("aria-hidden", "true");
+                const label = document.createElement("span");
+                label.textContent = shortLabel;
+                symbol.replaceChildren(icon, label);
+                return symbol;
+            }));
+    };
+
+    const preferredValue = (values, preferred) => preferred.find((value) => value && values.includes(value)) || values[0] || "";
 
     const populateSelect = (select, values, preferred) => {
         const choices = values.length ? values : [""];
         select.replaceChildren(...choices.map((value) => new Option(value || "default", value)));
         select.value = preferredValue(values, preferred);
         select.disabled = values.length === 0;
+        select.preferred = preferred;
     };
 
     const selectedTask = () => tasks.find((task) => task.task === state.task) || tasks[0];
@@ -233,61 +365,99 @@
         }
         const taskName = task.task;
         const imageRules = [
-            [/Fourbar/, "tasks/classic/fourbar_pole.jpg"],
-            [/Cartpole/, "tasks/classic/cartpole.jpg"],
-            [/Pendulum/, "tasks/classic/cart_double_pendulum.jpg"],
-            [/^Isaac-Ant/, "tasks/classic/ant.jpg"],
-            [/^Isaac-Humanoid/, "tasks/classic/humanoid.jpg"],
-            [/Lift-Cable-Franka/, "tasks/manipulation/franka_lift_cable.jpg"],
-            [/Lift-Cloth-Franka/, "tasks/manipulation/franka_lift_cloth.jpg"],
-            [/Lift-Soft-Franka/, "newton/franka-mjwarp-vbd-coupling.png"],
-            [/Lift-(Cube-)?Franka/, "tasks/manipulation/franka_lift.jpg"],
-            [/Lift-KukaAllegro/, "tasks/manipulation/kuka_allegro_lift.jpg"],
-            [/Open-Drawer-Franka/, "tasks/manipulation/franka_open_drawer.jpg"],
-            [/Reach-Franka/, "tasks/manipulation/franka_reach.jpg"],
-            [/Reach-UR10/, "tasks/manipulation/ur10_reach.jpg"],
-            [/Reorient-Cube-Allegro/, "tasks/manipulation/allegro_cube.jpg"],
-            [/Reorient-Cube-Shadow/, "tasks/manipulation/shadow_cube.jpg"],
-            [/Reorient-Franka/, "tasks/manipulation/franka_lift.jpg"],
-            [/Reorient-KukaAllegro/, "tasks/manipulation/kuka_allegro_reorient.jpg"],
-            [/Shadow-Handover/, "tasks/manipulation/shadow_hand_over.jpg"],
-            [/Keyboard-SO101/, "tasks/manipulation/so101_keyboard.jpg"],
-            [/AnymalB/, "tasks/locomotion/anymal_b_flat.jpg"],
-            [/AnymalC/, "tasks/locomotion/anymal_c_flat.jpg"],
-            [/AnymalD/, "tasks/locomotion/anymal_d_flat.jpg"],
-            [/Cassie/, "tasks/locomotion/agility_digit_flat.jpg"],
-            [/Digit/, "tasks/locomotion/agility_digit_flat.jpg"],
-            [/Velocity-Flat-G1/, "tasks/locomotion/g1_flat.jpg"],
-            [/Velocity-Rough-G1/, "tasks/locomotion/g1_rough.jpg"],
-            [/Velocity-Flat-H1/, "tasks/locomotion/h1_flat.jpg"],
-            [/Velocity-Rough-H1/, "tasks/locomotion/h1_rough.jpg"],
-            [/Spot/, "tasks/locomotion/spot_flat.jpg"],
-            [/UnitreeA1/, "tasks/locomotion/a1_flat.jpg"],
-            [/UnitreeGo1/, "tasks/locomotion/go1_flat.jpg"],
-            [/UnitreeGo2/, "tasks/locomotion/go2_flat.jpg"],
+            [/Fourbar/, "environments/previews/classic/fourbar_pole.jpg"],
+            [/Cartpole/, "environments/previews/classic/cartpole.jpg"],
+            [/Pendulum/, "environments/previews/classic/cart_double_pendulum.jpg"],
+            [/^Isaac-Ant/, "environments/previews/classic/ant.jpg"],
+            [/^Isaac-Humanoid/, "environments/previews/classic/humanoid.jpg"],
+            [/Lift-Cable-Franka/, "environments/previews/manipulation/franka_lift_cable.jpg"],
+            [/Lift-Cloth-Franka/, "environments/previews/manipulation/franka_lift_cloth.jpg"],
+            [/Lift-Soft-Franka/, "environment-previews/franka_lift_soft.jpg"],
+            [/Lift-(Cube-)?Franka/, "environments/previews/manipulation/franka_lift.jpg"],
+            [/Lift-KukaAllegro/, "environments/previews/manipulation/kuka_allegro_lift.jpg"],
+            [/Open-Drawer-Franka/, "environments/previews/manipulation/franka_open_drawer.jpg"],
+            [/Reach-Franka/, "environments/previews/manipulation/franka_reach.jpg"],
+            [/Reach-UR10/, "environments/previews/manipulation/ur10_reach.jpg"],
+            [/Reorient-Cube-Allegro/, "environments/previews/manipulation/allegro_cube.jpg"],
+            [/Reorient-Cube-Shadow/, "environments/previews/manipulation/shadow_cube.jpg"],
+            [/Reorient-KukaAllegro/, "environments/previews/manipulation/kuka_allegro_reorient.jpg"],
+            [/Shadow-Handover/, "environments/previews/manipulation/shadow_hand_over.jpg"],
+            [/AnymalB/, "environments/previews/locomotion/anymal_b_flat.jpg"],
+            [/AnymalC/, "environments/previews/locomotion/anymal_c_flat.jpg"],
+            [/AnymalD/, "environments/previews/locomotion/anymal_d_flat.jpg"],
+            [/Cassie/, "environments/previews/locomotion/cassie_flat.jpg"],
+            [/Digit/, "environments/previews/locomotion/agility_digit_flat.jpg"],
+            [/Velocity-Flat-G1/, "environments/previews/locomotion/g1_flat.jpg"],
+            [/Velocity-Rough-G1/, "environments/previews/locomotion/g1_rough.jpg"],
+            [/Velocity-Flat-H1/, "environments/previews/locomotion/h1_flat.jpg"],
+            [/Velocity-Rough-H1/, "environments/previews/locomotion/h1_rough.jpg"],
+            [/Spot/, "environments/previews/locomotion/spot_flat.jpg"],
+            [/UnitreeA1/, "environments/previews/locomotion/a1_flat.jpg"],
+            [/UnitreeGo1/, "environments/previews/locomotion/go1_flat.jpg"],
+            [/UnitreeGo2/, "environments/previews/locomotion/go2_flat.jpg"],
         ];
-        return imageRules.find(([pattern]) => pattern.test(taskName))?.[1] || "tasks/classic/cartpole.jpg";
+        return imageRules.find(([pattern]) => pattern.test(taskName))?.[1] || "environments/previews/classic/cartpole.jpg";
     };
 
-    const previewVideos = {
-        "Isaac-Cartpole": "cartpole-newton-mjwarp-rsl-rl.mp4",
-        "Isaac-Ant": "ant-newton-mjwarp-rsl-rl.mp4",
-        "Isaac-Velocity-Rough-G1": "velocity-rough-g1-newton-mjwarp-rsl-rl.mp4",
-        "Isaac-Lift-KukaAllegro": "lift-kuka-allegro-newton-mjwarp-rsl-rl.mp4",
+    const previewBaseUrl = "https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/";
+    const failedPreviewVideos = new Set();
+
+    const previewImageUrl = (task) => {
+        if (taskPreviewVideoUrls[task.task]) {
+            return null;
+        }
+        const imagePath = previewImageFor(task);
+        return imagePath.startsWith("environments/previews/")
+            ? new URL(imagePath, previewBaseUrl).href
+            : new URL(`../../_static/${imagePath}`, window.location.href).href;
+    };
+
+    // Preview clips live next to the remote task images, one folder per category, and share the image's file name.
+    // Tasks without an uploaded clip fall back to the image.
+    const previewClipNames = {
+        motion_tracking: ["g1_supermimic_dance"],
+        classic: ["ant", "cart_double_pendulum", "cartpole", "fourbar_pole", "humanoid"],
+        locomotion: ["agility_digit_flat", "anymal_d_flat", "anymal_d_rough", "cassie_flat", "cassie_rough", "dr_legs", "g1_flat", "g1_rough", "go2_flat", "go2_rough", "h1_flat", "h1_rough"],
+        manipulation: ["allegro_cube", "franka_lift", "franka_lift_cable", "franka_lift_cloth", "franka_lift_soft", "franka_open_drawer", "franka_reach", "kuka_allegro_lift", "kuka_allegro_reorient", "shadow_cube", "shadow_hand_over", "ur10_reach"],
+    };
+    const previewClipFolders = Object.fromEntries(
+        Object.entries(previewClipNames).flatMap(([folder, names]) => names.map((name) => [name, folder])),
+    );
+
+    const taskPreviewVideoUrls = {
+        "Isaac-Velocity-Flat-H2": "https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/environments/previews/locomotion/h2_flat.mp4",
+        "Isaac-Velocity-Rough-H2": "https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/environments/previews/locomotion/h2_rough.mp4",
+        "Isaac-Motion-Tracking-G1": "https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/environments/previews/locomotion/g1_jump_and_turn.mp4",
+    };
+
+    const previewVideoUrl = (task) => {
+        if (taskPreviewVideoUrls[task.task]) {
+            return taskPreviewVideoUrls[task.task];
+        }
+        const name = previewImageFor(task).split("/").pop().replace(/\.[^.]+$/, "");
+        const folder = previewClipFolders[name];
+        return folder ? new URL(`environments/previews/${folder}/${name}.mp4`, previewBaseUrl).href : null;
     };
 
     const updateTaskControls = () => {
         const task = selectedTask();
         populateSelect(fields.rl, task.rl, [fields.rl.value, "rsl_rl", "rl_games", "skrl", "sb3"]);
-        const physics = state.scope === "warp" ? ["newton_mjwarp"] : task.physics;
-        populateSelect(fields.physics, physics, [fields.physics.value, "newton_mjwarp", "isaacsim_physx", "ovphysx", "newton_kamino"]);
-        const preferredRenderer = fields.physics.value.startsWith("newton") ? "newton_renderer" : "isaacsim_rtx";
-        populateSelect(fields.renderer, task.renderer, [fields.renderer.value, preferredRenderer, "ovrtx"]);
-        populateSelect(fields.presets, task.presets, [fields.presets.value, "joint", "ik", "rgb", "cube", "single_camera"]);
+        // "" leaves the selector to the task's config; it is listed last so named options are preferred.
+        const withDefault = (values) => (values.length ? [...values, ""] : []);
+        const physics = state.scope === "warp" ? ["newton_mjwarp"] : withDefault(task.physics);
+        populateSelect(fields.physics, physics, [fields.physics.value, "newton_mjwarp", "ovphysx", "newton_kamino"]);
+        const preferredRenderer = fields.physics.value === "ovphysx" ? "ovrtx" : "newton_warp";
+        populateSelect(fields.renderer, withDefault(task.renderer), [fields.renderer.value, preferredRenderer, "ovrtx"]);
+        const presets = state.scope === "warp" ? (task.warpPresets ?? task.presets) : task.presets;
+        populateSelect(fields.presets, withDefault(presets), [fields.presets.value, "joint", "ik", "rgb", "cube", "single_camera"]);
+        settleSelectors("physics");
     };
 
     const updateModeControls = () => {
         const supportsRl = selectedTask().rl.length > 0;
+        if (!supportsRl) {
+            state.mode = "train";
+        }
         for (const modeButton of modeButtons) {
             modeButton.disabled = !supportsRl;
             const isActive = supportsRl && modeButton.dataset.commandMode === state.mode;
@@ -309,21 +479,58 @@
         }
     };
 
+    const selectorValues = () => Object.fromEntries(selectors.map((selector) => [selector, fields[selector].value]));
+
+    const isLaunchable = (task, values) => Object.hasOwn(task.runExtras, runKey(values));
+
+    // Keep ``kept`` and move the other selectors to the first launchable choice, preferring their current values.
+    const settleSelectors = (kept) => {
+        const task = selectedTask();
+        const current = selectorValues();
+        if (!isLaunchable(task, current)) {
+            // Current value first, then the preferred options, then the rest of the options.
+            const choices = (selector) => {
+                if (selector === kept) {
+                    return [current[selector]];
+                }
+                const options = [...fields[selector].options].map((option) => option.value);
+                const preferred = (fields[selector].preferred || []).filter((value) => options.includes(value));
+                return [...new Set([current[selector], ...preferred, ...options])];
+            };
+            const [physicsChoices, rendererChoices, presetChoices] = selectors.map(choices);
+            const settled = physicsChoices.flatMap((physics) => rendererChoices.flatMap((renderer) => (
+                presetChoices.map((presets) => ({physics, renderer, presets}))
+            ))).find((values) => isLaunchable(task, values));
+            if (settled) {
+                selectors.forEach((selector) => { fields[selector].value = settled[selector]; });
+            }
+        }
+        const values = selectorValues();
+        for (const selector of selectors) {
+            for (const option of fields[selector].options) {
+                option.disabled = !isLaunchable(task, {...values, [selector]: option.value});
+                option.title = option.disabled ? "Not available with the current selection" : "";
+            }
+        }
+    };
+
+    const incompatibleBackends = () => !isLaunchable(selectedTask(), selectorValues());
+
+    const updateCommand = () => {
+        const incompatible = incompatibleBackends();
+        commandOutput.textContent = currentCommand();
+        commandOutput.closest(".environment-command-output").classList.toggle("is-disabled", incompatible);
+        builder.querySelector("[data-backend-warning]").hidden = !incompatible;
+        optixNote.hidden = fields.renderer.value !== "newton_optix";
+        builder.querySelector("[data-training-checkpoint-note]").hidden = state.mode !== "train"
+            || !selectedTask().trainingCheckpointLibraries.includes(fields.rl.value);
+        copyButton.disabled = incompatible;
+        copyStatus.textContent = "";
+    };
+
     const currentCommand = () => {
-        const extras = [];
-        if (fields.physics.value === "ovphysx" && fields.renderer.value === "ovrtx") {
-            extras.push("ov");
-        } else {
-            if (fields.physics.value === "ovphysx") {
-                extras.push("ovphysx");
-            }
-            if (fields.renderer.value === "ovrtx") {
-                extras.push("ovrtx");
-            }
-        }
-        if (fields.physics.value === "isaacsim_physx" || fields.renderer.value === "isaacsim_rtx") {
-            extras.push("isaacsim");
-        }
+        const task = selectedTask();
+        const extras = [...(task.runExtras[runKey(selectorValues())] || [])];
         if (rlLibraryExtras[fields.rl.value]) {
             extras.push(rlLibraryExtras[fields.rl.value]);
         }
@@ -332,19 +539,12 @@
         if (extras.length) {
             parts.push("--extra", extras.join(","));
         }
-        const task = selectedTask();
         const supportsRl = task.rl.length > 0;
         parts.push("isaaclab", supportsRl ? state.mode : "zero_agent");
         if (supportsRl && fields.rl.value) {
             parts.push("--rl_library", fields.rl.value);
         }
         parts.push("--task", state.task);
-        const selectedAgent = Object.entries(task.agentPresetCompatibility).find(([agent, presets]) => (
-            agent.startsWith(`${fields.rl.value}_`) && presets.includes(fields.presets.value)
-        ))?.[0];
-        if (selectedAgent && selectedAgent !== `${fields.rl.value}_cfg_entry_point`) {
-            parts.push("--agent", selectedAgent);
-        }
         const selectedAlgorithm = task.defaultAlgorithms[fields.rl.value];
         if (selectedAlgorithm) {
             parts.push("--algorithm", selectedAlgorithm);
@@ -357,7 +557,9 @@
                 parts.push(`${selector}=${fields[selector].value}`);
             }
         }
-        if (supportsRl && fields.checkpoint.checked) {
+        if (state.mode === "train" && task.trainingCheckpointLibraries.includes(fields.rl.value)) {
+            parts.push("--checkpoint", "/path/to/teacher/model.pt");
+        } else if (supportsRl && fields.checkpoint.checked) {
             parts.push("--checkpoint", "pretrained");
         }
         return parts.join(" ");
@@ -366,25 +568,46 @@
     const updatePreview = () => {
         const previewImage = preview.querySelector("[data-preview-image]");
         const previewVideo = preview.querySelector("[data-preview-video]");
-        const videoName = fields.rl.value === "rsl_rl" && fields.physics.value === "newton_mjwarp"
-            ? previewVideos[state.task]
-            : undefined;
-        const previewImageName = previewImageFor(selectedTask()).split("/").pop();
-        previewImage.src = new URL(`../../_images/${previewImageName}`, window.location.href).href;
-        previewImage.alt = `${state.task} preview`;
-        if (videoName) {
-            const videoUrl = new URL(`../../_static/${videoName}`, window.location.href).href;
-            if (previewVideo.src !== videoUrl) {
-                previewVideo.src = videoUrl;
-            }
-            previewVideo.setAttribute("aria-label", `${state.task} preview`);
-            previewVideo.hidden = false;
-            previewImage.hidden = true;
-            previewVideo.play().catch(() => {});
+        const videoUrl = previewVideoUrl(selectedTask());
+        const imageUrl = previewImageUrl(selectedTask());
+        if (imageUrl) {
+            previewImage.src = imageUrl;
         } else {
+            previewImage.removeAttribute("src");
+        }
+        previewImage.hidden = !imageUrl;
+        previewImage.alt = `${state.task} preview`;
+        // Keep the image up until the clip has a frame; tasks without a clip keep their image.
+        const showVideo = () => {
+            if (previewVideo.src === videoUrl) {
+                previewVideo.hidden = false;
+                previewImage.hidden = true;
+                previewVideo.play().catch(() => {});
+            }
+        };
+        if (videoUrl && !failedPreviewVideos.has(videoUrl)) {
+            previewVideo.onerror = () => {
+                if (previewVideo.src === videoUrl) {
+                    failedPreviewVideos.add(videoUrl);
+                    previewVideo.hidden = true;
+                    previewImage.hidden = !imageUrl;
+                }
+            };
+            previewVideo.onloadeddata = showVideo;
+            previewVideo.setAttribute("aria-label", `${state.task} preview`);
+            if (previewVideo.src !== videoUrl) {
+                previewVideo.hidden = true;
+                previewImage.hidden = !imageUrl;
+                previewVideo.src = videoUrl;
+            } else if (previewVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+                showVideo();
+            }
+        } else {
+            previewVideo.onerror = null;
+            previewVideo.onloadeddata = null;
             previewVideo.pause();
             previewVideo.hidden = true;
-            previewImage.hidden = false;
+            previewImage.hidden = !imageUrl;
         }
         preview.querySelector("[data-preview-task]").textContent = state.task;
         const supportsRl = selectedTask().rl.length > 0;
@@ -395,16 +618,18 @@
         preview.querySelector("[data-preview-physics]").textContent = fields.physics.value || "Default";
         preview.querySelector("[data-preview-renderer]").textContent = fields.renderer.value || "Default";
         preview.querySelector("[data-preview-presets]").textContent = fields.presets.value || "Default";
-        const latestVramRows = benchmarkRows
+        const latestVramRow = benchmarkRows
             .filter((row) => row.task === state.task && row.physics_backend === fields.physics.value)
-            .sort((left, right) => right.recorded_at_utc.localeCompare(left.recorded_at_utc));
-        const latestTraining = latestVramRows.find((row) => row.workload === "training");
+            .filter((row) => !selectedTask().renderer.length || row.rendering_backend === fields.renderer.value)
+            .filter((row) => row.rl_library === fields.rl.value)
+            .filter((row) => Number.isFinite(Number(row.vram_mean_gb)) && Number(row.vram_mean_gb) > 0)
+            .sort((left, right) => right.recorded_at_utc.localeCompare(left.recorded_at_utc))[0];
         const vram = preview.querySelector("[data-preview-vram]");
-        vram.textContent = latestTraining
-            ? `${Number(latestTraining.vram_mean_gb).toFixed(2)} GB`
+        vram.textContent = latestVramRow
+            ? `${Number(latestVramRow.vram_mean_gb).toFixed(1)}GB (${latestVramRow.num_envs} envs)`
             : "Not available";
-        vram.title = latestTraining
-            ? `Peak VRAM: ${Number(latestTraining.vram_peak_gb).toFixed(2)} GB`
+        vram.title = latestVramRow
+            ? `Peak VRAM: ${Number(latestVramRow.vram_peak_gb).toFixed(2)} GB · measured ${(latestVramRow.measurement_timestamp || latestVramRow.recorded_at_utc).slice(0, 10)}`
             : "";
         updateBenchmark();
     };
@@ -413,8 +638,11 @@
         fields.task.value = state.task;
         updateTaskControls();
         updateModeControls();
-        commandOutput.textContent = currentCommand();
+        updateCommand();
         updatePreview();
+        for (const card of taskList.querySelectorAll(".environment-task-card")) {
+            taskCardRefreshers.get(card)?.();
+        }
         for (const row of taskList.querySelectorAll("[data-task-name]")) {
             const isSelected = row.dataset.taskName === state.task;
             row.classList.toggle("is-selected", isSelected);
@@ -422,44 +650,108 @@
         }
     };
 
+    const createTaskCard = (variants) => {
+        const card = document.createElement("div");
+        card.className = "environment-task-card";
+
+        const selectButton = document.createElement("button");
+        selectButton.type = "button";
+        selectButton.className = "environment-task-card-select";
+
+        const hasVideo = Boolean(taskPreviewVideoUrls[variants[0].task]);
+        const media = document.createElement(hasVideo ? "video" : "img");
+        if (hasVideo) {
+            media.muted = true;
+            media.playsInline = true;
+            media.preload = "metadata";
+            media.setAttribute("aria-hidden", "true");
+        } else {
+            media.alt = "";
+            media.loading = "lazy";
+        }
+
+        const content = document.createElement("span");
+        content.className = "environment-task-card-content";
+        const nameEl = document.createElement("span");
+        nameEl.className = "environment-task-name";
+        const symbolsEl = document.createElement("span");
+        symbolsEl.className = "environment-task-symbols";
+        content.append(nameEl);
+        selectButton.append(media, content);
+
+        const variantsRow = document.createElement("div");
+        variantsRow.className = "environment-task-variants";
+        variantsRow.setAttribute("role", "group");
+        variantsRow.setAttribute("aria-label", "Task variant");
+        for (const variantTask of variants) {
+            const variantButton = document.createElement("button");
+            variantButton.type = "button";
+            variantButton.textContent = variantLabels[variantOf(variantTask.task)];
+            variantButton.dataset.taskName = variantTask.task;
+            variantButton.addEventListener("click", (event) => {
+                event.stopPropagation();
+                state.task = variantTask.task;
+                refreshCard();
+                updateSelection();
+            });
+            variantsRow.append(variantButton);
+        }
+
+        const refreshCard = () => {
+            const activeTask = variants.find((task) => task.task === state.task) || variants[0];
+            const isSelected = variants.includes(activeTask) && activeTask.task === state.task;
+            const mediaUrl = hasVideo ? previewVideoUrl(activeTask) : previewImageUrl(activeTask);
+            if (media.src !== mediaUrl) {
+                media.src = mediaUrl;
+            }
+            selectButton.dataset.taskName = activeTask.task;
+            selectButton.setAttribute("aria-pressed", String(isSelected));
+            nameEl.textContent = activeTask.task;
+            symbolsEl.replaceChildren(...buildCapabilitySymbols(activeTask));
+            card.classList.toggle("is-selected", isSelected);
+            for (const button of variantsRow.querySelectorAll("[data-task-name]")) {
+                const isActiveVariant = button.dataset.taskName === state.task;
+                button.classList.toggle("is-selected", isActiveVariant);
+                button.setAttribute("aria-pressed", String(isActiveVariant));
+            }
+        };
+
+        selectButton.addEventListener("click", () => {
+            state.task = selectButton.dataset.taskName;
+            updateSelection();
+        });
+
+        taskCardRefreshers.set(card, refreshCard);
+        refreshCard();
+        card.append(selectButton, variantsRow, symbolsEl);
+        return card;
+    };
+
     const renderTasks = () => {
         const query = taskSearch.value.trim().toLowerCase();
         const category = taskCategory.value;
-        const visibleTasks = tasksForScope().filter((task) => {
-            const matchesQuery = task.task.toLowerCase().includes(query);
+        const matchesFilter = (task) => {
+            const searchableValues = [
+                task.task,
+                ...(task.physics.length ? task.physics : ["Default"]),
+                ...(task.renderer.length ? task.renderer : ["Default"]),
+                ...(task.rl.length ? task.rl : ["Not supported"]),
+            ];
+            const matchesQuery = searchableValues.some((value) => value.toLowerCase().includes(query));
             const matchesCategory = category === "all"
                 || categoryFor(task.task) === category;
             return matchesQuery && matchesCategory;
-        });
-        taskList.replaceChildren(...visibleTasks.map((task) => {
-            const button = document.createElement("button");
-            button.type = "button";
-            button.className = "environment-task-row";
-            button.dataset.taskName = task.task;
-            const isSelected = task.task === state.task;
-            button.classList.toggle("is-selected", isSelected);
-            button.setAttribute("aria-pressed", String(isSelected));
-            button.innerHTML = `<span class="environment-task-name"></span><span class="environment-task-meta"></span>`;
-            button.querySelector(".environment-task-name").textContent = task.task;
-            const meta = button.querySelector(".environment-task-meta");
-            const workflow = task.task.includes("Direct") ? "Direct" : "Manager based";
-            const rlSupport = task.rl.length
-                ? `${task.rl.length} RL ${task.rl.length === 1 ? "library" : "libraries"}`
-                : "RL not supported";
-            meta.replaceChildren(...[workflow, rlSupport].map((label) => {
-                const badge = document.createElement("span");
-                badge.textContent = label;
-                return badge;
-            }));
-            button.addEventListener("click", () => {
-                state.task = task.task;
-                updateSelection();
-            });
-            return button;
-        }));
-        taskCount.textContent = `${visibleTasks.length} ${visibleTasks.length === 1 ? "task" : "tasks"}`;
-        taskEmpty.hidden = visibleTasks.length !== 0;
-        taskList.hidden = visibleTasks.length === 0;
+        };
+        const groups = groupTasks(tasksForScope());
+        const visibleGroups = [...groups.values()]
+            .map((variants) => variants.filter(matchesFilter))
+            .filter((variants) => variants.length > 0);
+
+        taskList.replaceChildren(...visibleGroups.map(createTaskCard));
+        const matchingTaskCount = visibleGroups.reduce((total, variants) => total + variants.length, 0);
+        taskCount.textContent = `${matchingTaskCount} ${matchingTaskCount === 1 ? "task" : "tasks"}`;
+        taskEmpty.hidden = visibleGroups.length !== 0;
+        taskList.hidden = visibleGroups.length === 0;
     };
 
     const initializeTasks = () => {
@@ -467,32 +759,6 @@
         fields.task.value = state.task;
         renderTasks();
         updateSelection();
-    };
-
-    const parseCsv = (contents) => {
-        const parseLine = (line) => {
-            const values = [];
-            let value = "";
-            let quoted = false;
-            for (let index = 0; index < line.length; index += 1) {
-                const character = line[index];
-                if (character === '"' && quoted && line[index + 1] === '"') {
-                    value += '"';
-                    index += 1;
-                } else if (character === '"') {
-                    quoted = !quoted;
-                } else if (character === "," && !quoted) {
-                    values.push(value);
-                    value = "";
-                } else {
-                    value += character;
-                }
-            }
-            values.push(value);
-            return values;
-        };
-        const [header, ...lines] = contents.trim().split(/\r?\n/).map(parseLine);
-        return lines.map((line) => Object.fromEntries(header.map((name, index) => [name, line[index]])));
     };
 
     const formatFps = (value) => {
@@ -514,13 +780,52 @@
             .find((candidate) => candidate >= paddedValue);
     };
     const backendLabels = {
-        isaacsim_physx: "Isaac Sim PhysX",
-        newton_kamino: "Newton Kamino",
-        newton_mjwarp: "Newton MJWarp",
-        ovphysx: "OV PhysX",
+        isaacsim_physx: "physx",
+        newton_mjwarp: "mjwarp",
+        newton_kamino: "kamino",
+        newton_mjwarp_vbd_proxy: "mjwarp + vbd",
+        ovphysx: "ovphysx",
     };
     const backendOrder = Object.keys(backendLabels);
     const backendClass = (backend) => `environment-chart-backend-${backend.replaceAll("_", "-")}`;
+    const rendererLabels = {
+        isaacsim_rtx: "rtx",
+        newton_warp: "newton",
+        ovrtx: "ovrtx",
+    };
+    const isBenchmarkPair = (physics, renderer) => renderer === "none"
+        || (physics === "isaacsim_physx" && renderer === "isaacsim_rtx")
+        || (physics === "ovphysx" && renderer === "ovrtx")
+        || (["newton_mjwarp", "newton_mjwarp_vbd_proxy"].includes(physics)
+            && ["newton_warp", "ovrtx"].includes(renderer));
+    // Snapshots contain one fixed camera profile per physics/renderer pair.
+    const seriesKey = (row) => JSON.stringify([row.physics_backend, row.rendering_backend]);
+    const configurationLabel = (row) => [
+        backendLabels[row.physics_backend] || row.physics_backend,
+        rendererLabels[row.rendering_backend],
+    ].filter(Boolean).join(" + ");
+    const seriesLabel = (row) => [
+        backendLabels[row.physics_backend] || row.physics_backend,
+        rendererLabels[row.rendering_backend]
+            || (row.task.includes("Camera") ? "Unspecified renderer" : ""),
+        row.task_presets ? row.task_presets.split(",").join(", ")
+            : (row.task.includes("Camera") ? "Presets not recorded" : ""),
+        row.camera_resolution ? `${row.camera_resolution} px` : "",
+        `${Number(row.num_envs).toLocaleString()} envs`,
+        row.rl_library,
+    ].filter(Boolean).join(" · ");
+    const benchmarkSeries = (rows) => [...new Map(rows.map((row) => [seriesKey(row), row])).values()]
+        .sort((left, right) => backendOrder.indexOf(left.physics_backend) - backendOrder.indexOf(right.physics_backend)
+            || seriesKey(left).localeCompare(seriesKey(right)));
+    const seriesColor = (row, rows) => {
+        const index = benchmarkSeries(rows).findIndex((candidate) => seriesKey(candidate) === seriesKey(row));
+        return `hsl(${(index * 137.508 + 30) % 360} 65% 42%)`;
+    };
+
+    const benchmarkDate = (row) => (row.snapshot_date_utc || row.benchmark_date_utc).slice(0, 10);
+    const benchmarkFps = (row) => Number(row[state.benchmarkWorkload === "collection"
+        ? "collection_fps_mean" : "total_fps_mean"]);
+    const benchmarkMetricLabel = () => state.benchmarkWorkload === "collection" ? "Collection FPS" : "Training FPS";
 
     const renderBenchmarkChart = (rows, maximum) => {
         const namespace = "http://www.w3.org/2000/svg";
@@ -531,19 +836,20 @@
             }
             return element;
         };
-        const svg = createSvgElement("svg", {viewBox: "0 0 900 400", role: "img"});
-        const workloadLabel = state.benchmarkWorkload === "runtime" ? "collection" : "training";
+        const svg = createSvgElement("svg", {viewBox: "0 0 600 360", role: "img"});
+        const workloadLabel = state.benchmarkWorkload === "collection" ? "collection" : "training";
         svg.setAttribute("aria-label", `${state.task} ${workloadLabel} throughput history in frames per second`);
-        const width = 900;
-        const height = 400;
-        const margins = {top: 38, right: 38, bottom: 60, left: 82};
+        const width = 600;
+        const height = 360;
+        const margins = {top: 38, right: 50, bottom: 60, left: 65};
         const plotWidth = width - margins.left - margins.right;
         const plotHeight = height - margins.top - margins.bottom;
-        const benchmarkDate = (row) => (row.benchmark_date_utc || row.recorded_at_utc).slice(0, 10);
-        const dateKeys = [...new Set(rows.map(benchmarkDate))].sort();
+        const snapshots = benchmarks.getAttribute(`data-benchmark-${state.benchmarkChannel}-dates`)
+            .split(",").map((entry) => entry.split(":"));
+        const dateKeys = snapshots.map(([date]) => date);
         const latestBySeriesAndDate = new Map();
         for (const row of rows) {
-            const key = `${row.physics_backend}:${benchmarkDate(row)}`;
+            const key = `${seriesKey(row)}:${benchmarkDate(row)}`;
             if (!latestBySeriesAndDate.has(key) || latestBySeriesAndDate.get(key).recorded_at_utc < row.recorded_at_utc) {
                 latestBySeriesAndDate.set(key, row);
             }
@@ -570,7 +876,7 @@
             x: 15, y: margins.top + plotHeight / 2, class: "environment-chart-axis-title",
             transform: `rotate(-90 15 ${margins.top + plotHeight / 2})`, "text-anchor": "middle",
         });
-        axisTitle.textContent = "Total FPS";
+        axisTitle.textContent = benchmarkMetricLabel();
         svg.appendChild(axisTitle);
 
         const visibleDateIndexes = dateKeys.length <= 4
@@ -581,44 +887,50 @@
             const label = createSvgElement("text", {
                 x: xPosition(date), y: height - 15, class: "environment-chart-axis-label", "text-anchor": "middle",
             });
-            label.textContent = new Date(`${date}T00:00:00Z`).toLocaleDateString(undefined, {
-                month: "short", day: "numeric", year: "numeric", timeZone: "UTC",
-            });
+            label.textContent = snapshots[index][1]
+                || new Date(`${date}T00:00:00Z`).toLocaleDateString(undefined, {
+                    month: "short", day: "numeric", year: "numeric", timeZone: "UTC",
+                });
             svg.appendChild(label);
         }
 
-        const backends = [...new Set(plottedRows.map((row) => row.physics_backend))]
-            .sort((left, right) => backendOrder.indexOf(left) - backendOrder.indexOf(right));
-        for (const backend of backends) {
+        const configurations = benchmarkSeries(plottedRows);
+        for (const representative of configurations) {
             const series = plottedRows
-                .filter((row) => row.physics_backend === backend)
+                .filter((row) => seriesKey(row) === seriesKey(representative))
                 .sort((left, right) => benchmarkDate(left).localeCompare(benchmarkDate(right)));
-            const seriesClass = backendClass(backend);
-            if (series.length > 1) {
-                const points = series.map((row) => {
-                    const date = benchmarkDate(row);
-                    return `${xPosition(date)},${yPosition(Number(row.total_fps_mean))}`;
-                }).join(" ");
-                svg.appendChild(createSvgElement("polyline", {
-                    points, class: `environment-chart-line ${seriesClass}`,
+            const seriesClass = backendClass(representative.physics_backend);
+            const style = `--environment-series-color: ${seriesColor(representative, rows)}`;
+            // Do not draw a trend through a snapshot with no measurement.
+            for (let index = 1; index < series.length; index += 1) {
+                const previous = series[index - 1];
+                const current = series[index];
+                if (dateKeys.indexOf(benchmarkDate(current)) - dateKeys.indexOf(benchmarkDate(previous)) !== 1) {
+                    continue;
+                }
+                svg.appendChild(createSvgElement("line", {
+                    x1: xPosition(benchmarkDate(previous)), y1: yPosition(benchmarkFps(previous)),
+                    x2: xPosition(benchmarkDate(current)), y2: yPosition(benchmarkFps(current)),
+                    class: `environment-chart-line ${seriesClass}`, style,
                 }));
             }
             for (const [index, row] of series.entries()) {
                 const date = benchmarkDate(row);
-                const value = Number(row.total_fps_mean);
+                const value = benchmarkFps(row);
                 const x = xPosition(date);
                 const y = yPosition(value);
                 const circle = createSvgElement("circle", {
-                    cx: x, cy: y, r: 5, class: `environment-chart-point ${seriesClass}`,
+                    cx: x, cy: y, r: 5, class: `environment-chart-point ${seriesClass}`, style,
                 });
                 const title = createSvgElement("title");
-                const tooltipWorkload = state.benchmarkWorkload === "runtime" ? "Collection" : "Training";
-                title.textContent = `${backendLabels[backend] || backend} · ${tooltipWorkload}: ${Math.round(value).toLocaleString()} FPS on ${date}`;
+                const tooltipWorkload = state.benchmarkWorkload === "collection" ? "Collection" : "Training";
+                title.textContent = `${seriesLabel(row)} · ${tooltipWorkload}: ${Math.round(value).toLocaleString()} FPS · measured ${(row.measurement_timestamp || row.recorded_at_utc).slice(0, 10)}`;
                 circle.appendChild(title);
                 svg.appendChild(circle);
-                if (index === series.length - 1) {
+                // Dense camera charts expose exact values in tooltips without overlapping labels.
+                if (index === series.length - 1 && configurations.length <= 3) {
                     const valueLabel = createSvgElement("text", {
-                        x, y: y - 11, class: `environment-chart-value ${seriesClass}`, "text-anchor": "middle",
+                        x, y: y - 11, class: `environment-chart-value ${seriesClass}`, "text-anchor": "middle", style,
                     });
                     valueLabel.textContent = formatFps(value);
                     svg.appendChild(valueLabel);
@@ -628,65 +940,117 @@
         return svg;
     };
 
-    const renderBenchmarkLegend = (rows) => {
-        const legend = benchmarks.querySelector(".environment-benchmark-legend");
-        const backends = [...new Set(rows.map((row) => row.physics_backend))]
-            .sort((left, right) => backendOrder.indexOf(left) - backendOrder.indexOf(right));
-        const entries = backends.map((backend) => {
-            const entry = document.createElement("span");
-            entry.innerHTML = `<i class="environment-legend-swatch ${backendClass(backend)}"></i>`;
-            entry.append(backendLabels[backend] || backend);
-            return entry;
-        });
-        legend.replaceChildren(...entries);
+    const renderBenchmarkTable = (rows) => {
+        const container = benchmarks.querySelector("[data-benchmark-table]");
+        container.hidden = rows.length === 0;
+        const table = document.createElement("table");
+        table.setAttribute("aria-label", `${state.task} · ${benchmarkMetricLabel()}`);
+        const header = table.createTHead().insertRow();
+        for (const label of ["Configuration", "Mean FPS"]) {
+            const cell = document.createElement("th");
+            cell.scope = "col";
+            cell.textContent = label;
+            header.appendChild(cell);
+        }
+        const body = table.createTBody();
+        const configurations = benchmarkSeries(rows);
+        for (const physics of selectedTask().physics) {
+            for (const renderer of selectedTask().renderer.length ? selectedTask().renderer : ["none"]) {
+                if (!isBenchmarkPair(physics, renderer)) {
+                    continue;
+                }
+                if (!rows.some((row) => row.physics_backend === physics
+                    && (renderer === "none" || row.rendering_backend === renderer))) {
+                    configurations.push({physics_backend: physics, rendering_backend: renderer, missing: true});
+                }
+            }
+        }
+        for (const representative of configurations) {
+            const entry = body.insertRow();
+            const configuration = document.createElement("th");
+            configuration.scope = "row";
+            const label = document.createElement("span");
+            const swatch = document.createElement("i");
+            swatch.className = `environment-legend-swatch ${backendClass(representative.physics_backend)}`;
+            swatch.style.setProperty("--environment-series-color", representative.missing
+                ? "var(--environment-muted)" : seriesColor(representative, rows));
+            swatch.setAttribute("aria-hidden", "true");
+            label.append(swatch, configurationLabel(representative));
+            configuration.title = representative.missing
+                ? `${rendererLabels[representative.rendering_backend] || ""} 8,192-environment matching-profile run unavailable`.trim()
+                : seriesLabel(representative);
+            configuration.appendChild(label);
+            entry.appendChild(configuration);
+            const row = rows.filter((candidate) => seriesKey(candidate) === seriesKey(representative))
+                .sort((left, right) => benchmarkDate(right).localeCompare(benchmarkDate(left))
+                    || right.recorded_at_utc.localeCompare(left.recorded_at_utc))[0];
+            const value = entry.insertCell();
+            if (!row) {
+                value.textContent = "Not available";
+                value.className = "environment-benchmark-missing";
+                continue;
+            }
+            value.textContent = Math.round(benchmarkFps(row)).toLocaleString();
+            const measuredDate = (row.measurement_timestamp || row.recorded_at_utc).slice(0, 10);
+            value.title = `Measured ${measuredDate} · source record ${row.source_record_id} · ${row.source_entry_key} · commit ${row.git_commit}`;
+        }
+
+        container.replaceChildren(table);
     };
 
     const updateBenchmark = () => {
         if (!benchmarks) {
             return;
         }
-        const taskRows = benchmarkRows.filter((row) => row.task === state.task);
-        const rows = taskRows.filter((row) => row.workload === state.benchmarkWorkload);
+        const taskRows = benchmarkRows.filter((row) => row.task === state.task && row.channel === state.benchmarkChannel);
+        const rows = taskRows;
         const chart = benchmarks.querySelector("[data-benchmark-chart]");
         const empty = benchmarks.querySelector("[data-benchmark-empty]");
-        const toolbar = benchmarks.querySelector(".environment-benchmark-toolbar");
-        const maximum = standardFpsScale(Math.max(...taskRows.map((row) => Number(row.total_fps_mean))));
+        const failed = benchmarkErrors.has(state.benchmarkChannel);
+        const maximum = standardFpsScale(Math.max(...taskRows.flatMap((row) => [Number(row.collection_fps_mean), Number(row.total_fps_mean)])));
         chart.hidden = rows.length === 0;
-        empty.hidden = rows.length !== 0;
-        toolbar.hidden = taskRows.length === 0;
-        renderBenchmarkLegend(rows);
+        empty.hidden = rows.length !== 0 || failed;
+        benchmarks.querySelector("[data-benchmark-error]").hidden = !failed;
+        renderBenchmarkTable(rows);
         chart.replaceChildren(...(rows.length ? [renderBenchmarkChart(rows, maximum)] : []));
     };
 
-    const renderBenchmarks = async () => {
+    const renderBenchmarks = () => {
         if (!benchmarks) {
             return;
         }
-        try {
-            const source = new URL(benchmarks.dataset.benchmarkSource, window.location.href);
-            const response = await fetch(source);
-            if (!response.ok) {
-                throw new Error(`Benchmark request failed with ${response.status}`);
+        const snapshots = JSON.parse(document.querySelector("[data-environment-benchmark-rows]").textContent);
+        benchmarkRows = ["release", "develop"].flatMap((channel) => {
+            try {
+                return snapshots[channel]
+                    .filter((row) => row.data_origin === "measured" && row.workload === "training")
+                    .filter((row) => [row.collection_fps_mean, row.total_fps_mean]
+                        .every((value) => Number.isFinite(Number(value)) && Number(value) > 0))
+                    .filter((row) => row.task.startsWith("Isaac-"))
+                    // Snapshots predating the rename record Newton Warp as ``newton_renderer``.
+                    .map((row) => (row.rendering_backend === "newton_renderer" ? {...row, rendering_backend: "newton_warp"} : row))
+                    .filter((row) => isBenchmarkPair(row.physics_backend, row.rendering_backend))
+                    .map((row) => ({...row, channel}));
+            } catch (error) {
+                benchmarkErrors.add(channel);
+                console.error(error);
+                return [];
             }
-            benchmarkRows = parseCsv(await response.text()).filter((row) => row.data_origin === "measured");
-            updatePreview();
-        } catch (error) {
-            benchmarks.querySelector("[data-benchmark-chart]").hidden = true;
-            benchmarks.querySelector("[data-benchmark-empty]").hidden = true;
-            benchmarks.querySelector(".environment-benchmark-toolbar").hidden = true;
-            benchmarks.querySelector("[data-benchmark-error]").hidden = false;
-            console.error(error);
-        }
+        });
+        updatePreview();
     };
 
     fields.task.addEventListener("change", () => {
         state.task = fields.task.value;
         updateSelection();
     });
+    for (const selector of selectors) {
+        fields[selector].addEventListener("change", () => settleSelectors(selector));
+    }
     for (const field of [fields.rl, fields.physics, fields.renderer, fields.presets, fields.checkpoint]) {
         field.addEventListener("change", () => {
             updateModeControls();
-            commandOutput.textContent = currentCommand();
+            updateCommand();
             updatePreview();
         });
     }
@@ -702,7 +1066,7 @@
                 modeButton.setAttribute("aria-pressed", String(isActive));
             }
             updateModeControls();
-            commandOutput.textContent = currentCommand();
+            updateCommand();
             updatePreview();
         });
     }
@@ -739,9 +1103,20 @@
             modeButton.classList.toggle("is-active", isActive);
             modeButton.setAttribute("aria-pressed", String(isActive));
         }
-        commandOutput.textContent = currentCommand();
+        updateCommand();
         updatePreview();
     });
+    for (const button of benchmarks?.querySelectorAll("[data-benchmark-channel]") || []) {
+        button.addEventListener("click", () => {
+            state.benchmarkChannel = button.dataset.benchmarkChannel;
+            for (const channelButton of benchmarks.querySelectorAll("[data-benchmark-channel]")) {
+                const isActive = channelButton === button;
+                channelButton.classList.toggle("is-active", isActive);
+                channelButton.setAttribute("aria-pressed", String(isActive));
+            }
+            updatePreview();
+        });
+    }
     for (const button of benchmarks?.querySelectorAll("[data-benchmark-workload]") || []) {
         button.addEventListener("click", () => {
             state.benchmarkWorkload = button.dataset.benchmarkWorkload;
@@ -754,6 +1129,9 @@
         });
     }
     copyButton.addEventListener("click", async () => {
+        if (incompatibleBackends()) {
+            return;
+        }
         const command = currentCommand();
         try {
             await navigator.clipboard.writeText(command);

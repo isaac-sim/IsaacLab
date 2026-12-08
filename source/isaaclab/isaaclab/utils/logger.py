@@ -44,7 +44,11 @@ def configure_logging(
     to a file. The log directory can be specified using :attr:`log_dir`. If not provided, the logs will be saved
     to the temp directory with the sub-directory "isaaclab/logs".
 
+    Existing handlers on the root logger are removed and closed, as :func:`logging.basicConfig` does with
+    ``force=True``, so a log file opened by a previous call is released.
+
     The log file name is formatted as "isaaclab_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.log".
+    If the timestamped file already exists, new records are appended to preserve its contents.
     The log record format is "%(asctime)s [%(filename)s:%(lineno)d] %(levelname)s: %(message)s".
     The date format is "%Y-%m-%d %H:%M:%S".
 
@@ -62,10 +66,11 @@ def configure_logging(
     # isaaclab's own loggers inherit this level unless overridden
     root_logger.setLevel(logging_level)
 
-    # remove existing handlers
+    # remove and close existing handlers so that a replaced file handler releases its log file
     # Note: iterate over a copy [:] to avoid modifying list during iteration
     for handler in root_logger.handlers[:]:
         root_logger.removeHandler(handler)
+        handler.close()
 
     # add a stream handler with default level
     handler = logging.StreamHandler(sys.stdout)
@@ -88,7 +93,7 @@ def configure_logging(
         log_file_path = os.path.join(log_dir, f"isaaclab_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.log")
 
         # create the file handler
-        file_handler = logging.FileHandler(log_file_path, mode="w", encoding="utf-8")
+        file_handler = logging.FileHandler(log_file_path, mode="a", encoding="utf-8")
         file_handler.setLevel(logging.DEBUG)
         file_formatter = logging.Formatter(
             fmt="%(asctime)s [%(filename)s:%(lineno)d] %(levelname)s: %(message)s", datefmt="%Y-%m-%d %H:%M:%S"

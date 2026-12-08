@@ -8,7 +8,7 @@
 # Runs the non-default-GPU subset of unit tests across the multi-GPU runner
 # pool's GPUs in parallel. Uses the same ECR-pulled isaac-lab image as the
 # single-GPU CI; only diffs are the runner label and the env vars that pin
-# Kit and the test parametrize to the shard's non-default GPU.
+# the test parametrize to the shard's non-default GPU.
 #
 # Adding a new test to multi-GPU coverage: give its device parametrize a
 # non-default-capable scope — argless ``isaaclab.test.utils.test_devices()``
@@ -42,6 +42,7 @@ jobs:
     outputs:
       unit: ${{ steps.unit.outputs.should_run }}
       smoke: ${{ steps.smoke.outputs.should_run }}
+      split_gpu: ${{ steps.split_gpu.outputs.should_run }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6
         with:
@@ -56,8 +57,9 @@ jobs:
           triggered-jobs-pr: multi-GPU sharded unit tests
           patterns: |
             ^source/isaaclab/isaaclab/test/utils/ :: Device-scope test helpers
-            ^source/isaaclab/isaaclab/app/app_launcher\.py$ :: Device selection at launch
+            ^source/isaaclab/isaaclab/app/sim_launcher\.py$ :: Device selection at launch
             ^source/.+/test/.+/test_.*\.py$ :: Device-parametrized test files
+            ^tools/(conftest|test_settings)\.py$ :: Test collection and settings
             ^\.github/workflows/test-multi-gpu-pytest\.yaml$ :: This workflow
             ^\.github/actions/(run-tests|run-package-tests|ecr-build-push-pull|multi-gpu|detect-changes)/ :: Shared actions
 
@@ -73,17 +75,33 @@ jobs:
           triggered-jobs-pr: multi-GPU training smoke
           patterns: |
             ^source/isaaclab/ :: Core library (app, sim, scene, renderers, sensors)
-            ^source/isaaclab_(newton|physx|ov)/ :: Physics and renderer backends
+            ^source/isaaclab_(newton|ov)/ :: Physics and renderer backends
             ^source/isaaclab_ppisp/ :: Render pipeline the Newton renderer imports
             ^source/isaaclab_rl/ :: RL library integration (rsl_rl entry point)
             ^source/isaaclab_visualizers/ :: Visualizer and renderer coupling
             ^source/isaaclab_tasks/isaaclab_tasks/(__init__\.py$|utils/|core/cartpole/(agents/|__init__\.py$|cartpole_direct_)) :: Direct Cartpole envs, their registration and agent configs, plus the preset resolution the presets= selector goes through
             ^source/isaaclab_assets/isaaclab_assets/robots/cartpole\.py$ :: CARTPOLE_CFG, the only asset these envs load
             ^scripts/reinforcement_learning/ :: Multi-GPU training entry point
-            ^docker/Dockerfile\.(base|kitless)$ :: CI image definitions
+            ^docker/Dockerfile\.kitless$ :: CI image definition
             ^(pyproject\.toml|uv\.lock)$ :: Dependency graph (image identity)
             ^\.github/workflows/test-multi-gpu-pytest\.yaml$ :: This workflow
             ^\.github/actions/(run-tests|run-package-tests|ecr-build-push-pull|multi-gpu|detect-changes)/ :: Shared actions
+
+      # Split physics/rendering GPU publication lives in isaaclab_teleop, outside the smoke filter, and
+      # its two-GPU cases run nowhere else. The kit-less job runs for either filter.
+      - name: Detect changes (split-GPU publication)
+        id: split_gpu
+        uses: ./.github/actions/detect-changes
+        with:
+          triggered-jobs-pr: multi-GPU split rendering
+          patterns: |
+            ^source/isaaclab_teleop/isaaclab_teleop/(ovxr_renderer|ovxr_scene|ovxr_gpu_publication|tools/check_cuda_peer)\.py$ :: Split-GPU publication
+            ^source/isaaclab_teleop/test/test_(ovxr_renderer|check_cuda_peer)\.py$ :: Split-GPU tests
+            ^source/isaaclab_ov/ :: OVStage and OVRTX helpers used by split-GPU publication
+            ^docker/Dockerfile\.kitless$ :: CI image definition
+            ^(pyproject\.toml|uv\.lock)$ :: Dependency graph (image identity)
+            ^\.github/workflows/test-multi-gpu-pytest\.yaml$ :: This workflow
+            ^\.github/actions/(run-tests|ecr-build-push-pull|detect-changes)/ :: Shared actions
 
   config:
     name: Load Config
@@ -107,14 +125,11 @@ jobs:
   build:
     name: Build / cache image
     needs: [config, changes]
-    if: needs.changes.outputs.unit == 'true' || needs.changes.outputs.smoke == 'true'
-    # Must run on the SAME pool as the test job. The ECR cache repo is resolved
+    if: needs.changes.outputs.unit == 'true'
+    # Must run on the SAME pool as the test jobs. The ECR cache repo is resolved
     # per runner pool (single-GPU `gpu` runners -> gitci-docker-cache; multi-GPU
-    # runners -> multigpu-docker-cache). If this built on `[self-hosted, gpu]`
-    # the image would land in gitci-docker-cache, which the multi-GPU test job
-    # cannot see, so it would rebuild from scratch on the scarce multi-GPU
-    # runner. Building here populates multigpu-docker-cache so the test job's
-    # pull hits.
+    # runners -> multigpu-docker-cache), so an image built on `[self-hosted, gpu]`
+    # would be invisible to the multi-GPU test jobs.
     runs-on: [self-hosted, linux, x64, multi-gpu]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6
@@ -122,11 +137,7 @@ jobs:
           fetch-depth: 1
           lfs: true
 
-      # Pre-populates the ECR exact-commit tag from deps-cache (registry-side
-      # alias). Without this prior step, run-package-tests' internal
-      # ecr-build-push-pull hits exact-cache-miss + deps-cache-hit and leaves
-      # no local image, causing `docker run` to fail with `pull access
-      # denied`. Mirrors the build → test split in build.yaml.
+      # Pushes the exact-commit tag: built on a miss, aliased registry-side on a deps-cache hit.
       - uses: ./.github/actions/ecr-build-push-pull
         env:
           NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
@@ -140,8 +151,8 @@ jobs:
   build-kitless:
     name: Build / cache kit-less image
     needs: [config, changes]
-    # Only the training smoke uses this image; the sharded unit tests are Kit-only.
-    if: needs.changes.outputs.smoke == 'true'
+    # Only the training smoke and split-GPU tests use this image.
+    if: needs.changes.outputs.smoke == 'true' || needs.changes.outputs.split_gpu == 'true'
     # Same pool as the test job for the same reason as ``build`` above -- the ECR cache repo is
     # per pool, so building elsewhere would force a rebuild on the scarce multi-GPU runner.
     runs-on: [self-hosted, linux, x64, multi-gpu]
@@ -167,18 +178,13 @@ jobs:
   test-multi-gpu-pytest:
     name: Multi-GPU unit tests
     needs: [config, build, changes]
-    # ``always()`` is load-bearing: ``build`` is skipped when neither gate fires, and GitHub skips
-    # a job whose dependency skipped unless the condition carries a status function. Without it a
-    # gate-miss would silently skip the shards too.
-    if: always() && needs.build.result == 'success'
+    if: needs.changes.outputs.unit == 'true'
     # The ``multi-gpu`` label is the multi-GPU pool. Do NOT add ``gpu`` here:
     # in this fleet ``gpu`` tags single-GPU runners, so requiring it routes the
     # job onto a 1-GPU box and the shard runner aborts with "Need at least 2
     # visible devices; found 1".
     runs-on: [self-hosted, linux, x64, multi-gpu]
-    # Shards plus the full training-smoke matrix. The smoke alone is ~30 min
-    # (Kit boot dominates the Kit-renderer cases), so 60 no longer fits.
-    timeout-minutes: 120
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6
@@ -234,10 +240,8 @@ jobs:
 
       - name: Pull image from ECR
         # Pulls the per-commit image the build job pushed. ecr-build-push-pull
-        # handles ECR auth via the EC2 IAM role, and on exact-cache-hit (which
-        # the build job's deps-cache-hit registry-tag created for this SHA)
-        # it pulls the image locally and tags it as ``$CI_IMAGE_TAG`` for our
-        # parallel ``docker run`` block below.
+        # handles ECR auth via the EC2 IAM role and, on the exact-tag hit, leaves
+        # the image locally as ``$CI_IMAGE_TAG`` for the ``docker run`` block below.
         uses: ./.github/actions/ecr-build-push-pull
         env:
           NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
@@ -247,6 +251,17 @@ jobs:
           isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
           dockerfile-path: docker/Dockerfile.base
           cache-tag: cache-base
+
+      - name: Resolve Warp cache key
+        id: warp-cache-key
+        uses: ./.github/actions/warp-cache-key
+
+      - name: Restore Warp kernel cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.warp-cache-key.outputs.host-dir }}
+          key: ${{ steps.warp-cache-key.outputs.key }}
+          restore-keys: ${{ steps.warp-cache-key.outputs.restore-keys }}
 
       - name: Run shards in parallel on local GPUs (1-docker N-shard)
         # ONE container hosts all N pytest shards as parallel subshells, each
@@ -258,34 +273,10 @@ jobs:
           IMAGE_TAG: ${{ env.CI_IMAGE_TAG }}
           INCLUDE_FILES: ${{ steps.discover.outputs.include }}
           PATHS: ${{ steps.discover.outputs.paths }}
-        if: needs.changes.outputs.unit == 'true'
+          # Files per shard at once, as the package jobs in build.yaml run them.
+          TEST_JOBS: "4"
+          WARP_CACHE_HOST_DIR: ${{ steps.warp-cache-key.outputs.host-dir }}
         run: bash .github/actions/multi-gpu/multi_gpu_host_launcher.sh
-
-      - name: Multi-GPU training smoke (Kit renderer)
-        # Real multi-rank training runs, outside the sharded device-parametrized
-        # path above: a multi-GPU job owns several GPUs at once, so a per-device
-        # shard cannot express it. Unsharded, all GPUs exposed; the tests choose
-        # their own device order.
-        #
-        # Uses the shared run-tests action rather than a bespoke ``docker run``:
-        # passing a file path (not ``tools``) skips the conftest sharding
-        # orchestrator, so this is a plain single pytest run, while still
-        # inheriting the standard container contract -- writable HOME, the Isaac
-        # Sim cache mounts, and junit results collected into ``reports/``.
-        # Runs on failure too, so a red shard does not hide smoke coverage.
-        if: always() && needs.changes.outputs.smoke == 'true'
-        uses: ./.github/actions/run-tests
-        with:
-          test-path: source/isaaclab/test/multi_gpu/test_multi_gpu_training_smoke.py
-          result-file: multi-gpu-smoke-report.xml
-          container-name: isaac-lab-mgpu-smoke-${{ github.run_id }}-${{ github.run_attempt }}
-          image-tag: ${{ env.CI_IMAGE_TAG }}
-          pytest-options: -m "not kitless"
-          # Run the checkout, not the image's baked-in copy. ecr-build-push-pull serves a
-          # commit-tagged or deps-cache image, so on a cache hit the container carries source
-          # from whenever that image was built -- CI then reports a pass or fail for code this
-          # commit never contained. The shard launcher already bind-mounts for this reason.
-          volume-mount-source: ${{ github.workspace }}
 
       - name: Aggregated test summary
         # Per-shard + per-file pass/total/walltime, plus a combined table, also
@@ -295,16 +286,21 @@ jobs:
           RUNTIME_DIR: ${{ env.MGPU_RUNTIME_DIR }}
         run: python3 .github/actions/multi-gpu/aggregate_test_summary.py
 
+  # Temporary skipped stub until removed from repository ruleset 16056339.
+  test-multi-gpu-smoke-kit:
+    name: Multi-GPU training smoke (Kit)
+    runs-on: ubuntu-latest
+    if: false
+    steps:
+      - run: "true"
+
   test-multi-gpu-smoke-kitless:
     name: Multi-GPU training smoke (kit-less)
     needs: [config, build-kitless, changes]
-    # Split out of ``Multi-GPU unit tests`` so a kit-less image build that fails -- or a runner
-    # that dies under it -- cannot take down the Kit-renderer lane, which needs a different image
-    # entirely. When two multi-GPU runners are free the lanes also overlap; when only one is, the
-    # scheduler serialises them onto it, which is the previous behaviour.
-    if: always() && needs.build-kitless.result == 'success' && needs.changes.outputs.smoke == 'true'
+    if: >-
+      always() && needs.build-kitless.result == 'success' &&
+      (needs.changes.outputs.smoke == 'true' || needs.changes.outputs.split_gpu == 'true')
     runs-on: [self-hosted, linux, x64, multi-gpu]
-    # One lane only; the 120 min ceiling on the sharded job covers shards + Kit smoke together.
     timeout-minutes: 60
     steps:
       - name: Checkout repository
@@ -327,18 +323,52 @@ jobs:
           isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
           dockerfile-path: docker/Dockerfile.kitless
           cache-tag: cache-kitless
+          pull-on-deps-hit: 'true'
 
       - name: Multi-GPU training smoke (kitless renderer)
-        # Same tests as the Kit lane with the marker inverted, but run in the kit-less image,
-        # which already carries ``ov[all]``. Each stack runs in the image built for it, and the
-        # job split keeps a kitless-renderer fault from taking down the Kit-renderer coverage
-        # that guards renderer device selection.
+        if: needs.changes.outputs.smoke == 'true'
         uses: ./.github/actions/run-tests
+        env:
+          ISAACLAB_TEST_REQUIRE_MULTI_GPU: "1"
         with:
           test-path: source/isaaclab/test/multi_gpu/test_multi_gpu_training_smoke.py
           result-file: multi-gpu-smoke-kitless-report.xml
           container-name: isaac-lab-mgpu-smoke-kitless-${{ github.run_id }}-${{ github.run_attempt }}
           image-tag: ${{ env.CI_KITLESS_IMAGE_TAG }}
-          pytest-options: -m kitless
-          # Same reason as the Kit step above.
+          pytest-options: -n 4
           volume-mount-source: ${{ github.workspace }}
+
+      - name: Split physics and rendering GPUs (kitless renderer)
+        # These cases need two GPUs at once, which the one-device shards never expose, so they
+        # skip everywhere else. This step selects cuda:0 and cuda:1; the next step fails on skips.
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/run-tests
+        env:
+          ISAACLAB_TEST_DEVICES: "011"
+        with:
+          test-path: source/isaaclab_teleop/test/test_check_cuda_peer.py
+          result-file: multi-gpu-split-rendering-report.xml
+          container-name: isaac-lab-mgpu-split-rendering-${{ github.run_id }}-${{ github.run_attempt }}
+          image-tag: ${{ env.CI_KITLESS_IMAGE_TAG }}
+          # The kitless image does not install isaaclab_teleop, and the CI user cannot write its venv, so
+          # import it from the mounted source. Split-GPU publication needs only the OV libraries in the image.
+          pytest-options: >-
+            source/isaaclab_teleop/test/test_ovxr_renderer.py::test_rigid_publication_uses_target_device_and_retains_failed_producer
+            source/isaaclab_teleop/test/test_ovxr_renderer.py::test_geometry_publication_cuda_devices_resize_and_failed_consumption
+            -o pythonpath=/workspace/isaaclab/source/isaaclab_teleop
+          volume-mount-source: ${{ github.workspace }}
+
+      - name: Require the split-GPU cases to run
+        # Every case above skips on a runner without two GPUs; fail instead of passing vacuously.
+        if: ${{ !cancelled() }}
+        run: |
+          python3 - reports/multi-gpu-split-rendering-report.xml <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          cases = list(ET.parse(sys.argv[1]).getroot().iter("testcase"))
+          skipped = [case.get("name") for case in cases if case.find("skipped") is not None]
+          if not cases or skipped:
+              print(f"::error::split-GPU rendering ran {len(cases)} cases and skipped {skipped}")
+              sys.exit(1)
+          PY

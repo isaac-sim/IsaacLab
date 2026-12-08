@@ -7,11 +7,6 @@
 
 from __future__ import annotations
 
-from isaaclab.app import AppLauncher
-
-# launch omniverse app
-simulation_app = AppLauncher(headless=True).app
-
 from pathlib import Path
 
 import h5py
@@ -22,9 +17,13 @@ import isaaclab.sim as sim_utils
 from isaaclab.envs import ManagerBasedEnv
 from isaaclab.managers import DatasetExportMode, RecorderManagerBaseCfg, RecorderTerm, RecorderTermCfg
 from isaaclab.test.env_cfgs import make_empty_manager_based_env_cfg
-from isaaclab.utils.configclass import configclass
+from isaaclab.test.utils import DeviceScope, test_devices
+from isaaclab.utils import configclass
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 class DummyStepRecorderTerm(RecorderTerm):
@@ -64,11 +63,13 @@ def get_dataset_shapes(file_path: Path) -> dict[str, tuple[int, ...]]:
     return shapes
 
 
-@pytest.mark.parametrize("device", ["cuda:0", "cpu"])
+# Recorder wiring is device independent, so one device covers it.
+@pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
 def test_manager_based_env_close_exports_buffered_recorder_data(device: str, tmp_path: Path):
     """Environment stepping and close should record and export buffered episodes."""
     sim_utils.create_new_stage()
     env_cfg = make_empty_manager_based_env_cfg(device=device, num_envs=2)
+    env_cfg.sim.physics = OvPhysxCfg()
     env_cfg.recorders = DummyRecorderManagerCfg(
         export_in_close=True,
         dataset_export_dir_path=str(tmp_path),
@@ -79,6 +80,9 @@ def test_manager_based_env_close_exports_buffered_recorder_data(device: str, tmp
     num_steps = 3
 
     try:
+        # the empty config builds no action or observation terms
+        assert env.action_manager.total_action_dim == 0
+        assert env.observation_manager.group_obs_dim == {}
         for _ in range(num_steps):
             env.step(torch.randn_like(env.action_manager.action))
 

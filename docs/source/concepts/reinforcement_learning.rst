@@ -4,10 +4,8 @@
 Reinforcement Learning
 ======================
 
-Isaac Lab provides a common workflow for training and evaluating policies with
-several reinforcement learning (RL) libraries. This page helps you choose a
-library, run your first experiment, and understand the options you are most
-likely to use.
+Use ``train`` and ``play`` to train and evaluate policies with any supported
+reinforcement learning (RL) library.
 
 If you are starting a new robotics project and do not need a feature unique to
 another library, start with **RSL-RL**.
@@ -33,7 +31,27 @@ To evaluate the latest compatible checkpoint in the interactive visualizer:
 
 The ``train`` and ``play`` commands work across the supported RL libraries.
 
-.. figure:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/rl_learning_progression_anymald.gif
+For a bounded evaluation of an RSL-RL policy on a manager-based task, add ``--evaluate``:
+
+.. code-block:: bash
+
+   uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole --checkpoint latest --evaluate
+
+This reports each environment's first completed episode: mean reward, mean duration and termination
+fractions. It exits after at most one task episode limit and skips policy export. Physics presets,
+agent overrides, checkpoint selection and environment cleanup follow normal playback.
+
+
+Try pretrained controllers directly below: perturb Cartpole or command G1,
+ANYmal-D, and MicroDuck with travel and yaw controls. These compact browser
+scenes illustrate policy control; use native playback for full task evaluation.
+
+.. isaaclab-demos:: cartpole, g1, anymal, microduck
+   :title: Try pretrained controllers
+   :physics: rigid
+   :activity: policy
+
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/reinforcement_learning/rl_learning_progression_anymal_d.gif
    :width: 100%
    :align: center
    :alt: ANYmal-D locomotion at RSL-RL training iterations 0, 100, and 299
@@ -45,9 +63,7 @@ The ``train`` and ``play`` commands work across the supported RL libraries.
 Choose an RL library
 --------------------
 
-All supported libraries use the same Isaac Lab environments, but they differ in
-algorithms, configuration style, and intended workflow. Choose based on the
-features your experiment needs, not on a single throughput result.
+Choose a library for the algorithms and configuration tools your experiment needs.
 
 .. list-table::
    :widths: 18 28 36 18
@@ -63,9 +79,10 @@ features your experiment needs, not on a single throughput result.
        distillation, and recurrent and CNN-based policies
      - Included by default
    * - **skrl**
-     - JAX workflows or explicit multi-agent training
-     - PPO, AMP, IPPO, and MAPPO with PyTorch or JAX
-     - ``--extra skrl``
+     - PyTorch, JAX, or NVIDIA Warp workflows, explicit multi-agent training,
+       and support for different Gymnasium spaces
+     - PPO, AMP, IPPO, and MAPPO with PyTorch, JAX or NVIDIA Warp. Different Gymnasium spaces.
+     - ``--extra skrl`` for PyTorch and NVIDIA Warp, or ``--extra skrl-jax`` for JAX
    * - **RL-Games**
      - Existing RL-Games projects or population-based workflows
      - PPO, SAC, A2C, population-based training, distributed training, and Ray
@@ -80,14 +97,23 @@ features your experiment needs, not on a single throughput result.
      - RL fine-tuning of Vision-Language-Action models
      - Distributed GR00T and OpenVLA post-training with Ray and FSDP
      - Specialized setup
+   * - **TorchRL**
+     - Building custom algorithms from PyTorch-native RL components
+     - PPO reference runner on a ``torchrl.envs.EnvBase`` wrapper that keeps observation groups and
+       terminal observations, with unified training and playback
+     - ``--extra torchrl``
 
 Install optional dependencies by selecting the corresponding ``uv`` extra when running a command:
 
 .. code-block:: bash
 
    uv run --extra skrl isaaclab train --rl_library skrl --task Isaac-Cartpole
+   uv run --extra skrl isaaclab train --rl_library skrl --task Isaac-Cartpole --ml_framework warp
+   uv run --extra skrl-jax isaaclab train --rl_library skrl --task Isaac-Cartpole --ml_framework jax
    uv run --extra rl-games isaaclab train --rl_library rl_games --task Isaac-Cartpole
    uv run --extra sb3 isaaclab train --rl_library sb3 --task Isaac-Cartpole
+   uv run --extra torchrl isaaclab train --rl_library torchrl --task Isaac-Cartpole
+   uv run --extra torchrl isaaclab play --rl_library torchrl --task Isaac-Cartpole --checkpoint latest
 
 
 Typical training workflow
@@ -112,16 +138,65 @@ Then run a few training iterations on a limited number of environments:
 If both commands succeed, remove the smoke-test overrides and use the task's
 tuned defaults.
 
-Monitor training
-~~~~~~~~~~~~~~~~
+.. _monitor-training:
+.. _rl-training-logging:
 
-Start TensorBoard in a second terminal:
+Log training progress
+~~~~~~~~~~~~~~~~~~~~~
+
+Use **TensorBoard** to inspect local runs, or **Weights & Biases (W&B)** to track
+experiments online and compare results with your team. Logging is configured by
+the RL library, so the options differ between runners.
+
+**TensorBoard.** RSL-RL logs to TensorBoard by default under ``logs/rsl_rl/``.
+Start the dashboard in a second terminal:
 
 .. code-block:: bash
 
    uv run python -m tensorboard.main --logdir logs
 
-Focus on trends across multiple iterations:
+Open ``http://localhost:6006``. Using ``logs`` includes runs from all libraries;
+use ``--logdir logs/rsl_rl`` to focus on RSL-RL. RL-Games, Stable-Baselines3, and
+the TorchRL runner also write TensorBoard logs. For skrl, logging frequency is
+controlled by ``agent.experiment.write_interval``; ``auto`` enables periodic logging
+and ``0`` disables it.
+
+**Weights & Biases.** Add the ``wandb`` extra, sign in, then select W&B when
+starting a run. For RSL-RL:
+
+.. code-block:: bash
+
+   uv run --extra wandb wandb login
+   uv run --extra wandb isaaclab train --rl_library rsl_rl --task Isaac-Cartpole \
+       --logger wandb --log_project_name isaaclab --run_name cartpole_baseline
+
+Choose a descriptive run name so you can distinguish experiments in the dashboard.
+For other runners, use their own tracking options:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 80
+
+   * - Library
+     - W&B configuration
+   * - RSL-RL
+     - ``--logger wandb --log_project_name <project>``.
+   * - RL-Games
+     - ``--track --wandb-project-name <project> --wandb-entity <user-or-team>``.
+       The entity is required; ``--wandb-name`` optionally names the run.
+   * - skrl
+     - Set ``agent.experiment.wandb`` to ``True`` in the agent configuration and
+       provide ``project`` and, optionally, ``entity`` in
+       ``agent.experiment.wandb_kwargs``.
+
+Keep the library's extra alongside ``--extra wandb`` when needed, for example
+``uv run --extra rl-games --extra wandb isaaclab train ...``. The supplied SB3 and
+TorchRL runners use TensorBoard and do not expose a W&B command-line switch.
+
+RSL-RL also offers ``--logger neptune --log_project_name <project>``. It requires
+``neptune-client`` and Neptune credentials in the training environment.
+
+**What to watch.** Focus on trends across multiple iterations:
 
 * **Mean reward** should generally improve, although its absolute value is
   task-specific.
@@ -152,6 +227,17 @@ Use ``play`` with one of the following checkpoint selectors:
      - Downloads a published checkpoint for a supported task and backend.
    * - ``/path/to/checkpoint``
      - Loads a specific checkpoint.
+   * - ``wandb:<entity>/<project>/<run_id>``
+     - Downloads the latest checkpoint of a W&B run (RSL-RL only). A run URL also works; append
+       ``?checkpoint=<iteration>`` to choose an iteration.
+
+RLinf accepts a checkpoint path, ``latest``, or ``best``. Its selectors search the
+training manifests (``run.json``) under ``logs/rlinf/`` in the launch directory,
+matching the training task and ``--config_name``. First run training and let it save
+at least one checkpoint; a manifest alone is insufficient. ``latest`` selects the
+highest saved step from the newest compatible run with weights. For RLinf, ``best``
+is currently an alias for ``latest``, not a reward-based selection.
+See :ref:`rlinf-post-training` for paths and examples.
 
 For example, play the best local checkpoint and record a short video:
 
@@ -172,16 +258,12 @@ For example, play the best local checkpoint and record a short video:
 Pretrained checkpoints
 ~~~~~~~~~~~~~~~~~~~~~~
 
-Published pretrained checkpoints are available only for supported core tasks,
-and availability may vary by RL library and backend combination. Other
-registered tasks, including contributed tasks, are not covered by the
-published checkpoint set.
+Pretrained checkpoints are published for selected core tasks and RL-library/backend
+combinations. Contributed tasks are not included.
 
-Pass ``--checkpoint pretrained`` to load the published policy matching the
-resolved task configuration. The selector does not guarantee that an artifact
-exists for every registered task: if the matching artifact has not been
-published, the command reports that it is unavailable and exits. In that case,
-train the task locally and use ``latest`` or an explicit checkpoint path.
+Use ``--checkpoint pretrained`` to load a published policy for the resolved task
+configuration. If none is available, the command exits with a message. Train the
+task locally and use ``latest`` or an explicit checkpoint path instead.
 
 Maintainers can generate the preferred core-task checkpoint matrix with
 ``scripts/tools/train_and_publish_checkpoints.py``. Use ``--list --all --core``
@@ -205,9 +287,15 @@ Resume from the latest compatible checkpoint:
    uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole \
        --checkpoint latest
 
-When loading an explicit checkpoint, use the same task, agent, ML framework,
-and observation/action presets used during training. A checkpoint stores policy
-state; it cannot make incompatible observations or actions compatible.
+With RSL-RL, you can also resume from a W&B run, for example one trained on a cluster:
+
+.. code-block:: bash
+
+   uv run --extra wandb isaaclab train --rl_library rsl_rl --task Isaac-Cartpole \
+       --checkpoint wandb:<entity>/<project>/<run_id>
+
+When loading a checkpoint, match the original task, agent, ML framework, and
+observation/action presets.
 
 Configure an experiment
 -----------------------
@@ -220,11 +308,12 @@ creating one from scratch.
 Discover tasks and agents
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-List registered tasks, then inspect the task-specific help:
+List registered tasks, then inspect the task-specific help. The list includes an RL Libraries column,
+since each task supports only the libraries it registers a config for:
 
 .. code-block:: bash
 
-   uv run python scripts/environments/list_envs.py
+   uv run isaaclab list_envs --show_presets
    uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --help
 
 Use ``--agent`` to select an alternate registered configuration. For example:
@@ -255,8 +344,8 @@ whose network matches the selected preset.
 Override configuration with Hydra
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Hydra allows you to override environment and agent configurations after the
-regular command-line options:
+Append Hydra overrides after the command-line options to change environment or
+agent settings:
 
 .. code-block:: bash
 
@@ -280,7 +369,7 @@ and other domains. Append selectors without leading dashes:
 
    uv run isaaclab train --rl_library rsl_rl \
        --task Isaac-Cartpole-Camera-Direct \
-       physics=newton_mjwarp renderer=newton_renderer presets=rgb
+       physics=newton_mjwarp renderer=newton_warp presets=rgb
 
 Not every task supports every backend. See
 :doc:`/source/concepts/backends_and_presets` for the presets declared by a
@@ -290,17 +379,13 @@ task.
 
    Use the same physics, renderer, domain, and observation/action presets for
    training and playback. Changing an observation or action preset can change
-   the policy architecture and cause checkpoint shape errors. This is a feature
-   and reflects that the selected configuration defines the policy contract.
+   the policy architecture and cause checkpoint shape errors.
 
 Scale training
 --------------
 
-Isaac Lab collects experience from many environments in parallel.
-``--num_envs`` controls the number of simulation instances. Increasing it can
-improve sample collection until simulation cost, optimizer structure, or GPU
-memory becomes the bottleneck. Use ``--num_envs`` to scale up or down as needed,
-but recognize that more environments do not always make training faster.
+``--num_envs`` sets the number of parallel environments. Increasing it can speed up
+data collection until simulation, optimization, or GPU memory becomes the bottleneck.
 
 Isaac Lab also supports distributed training for RSL-RL, RL-Games, and skrl.
 See :doc:`/source/features/multi_gpu` for details on scaling training across
@@ -309,9 +394,7 @@ multiple GPUs.
 Specialized workflows
 ---------------------
 
-The standard training workflow is sufficient for most tasks. The following
-workflows are useful when transferring an existing policy, training multiple
-agents, using JAX, or post-training a vision-language-action model.
+These workflows cover policy transfer, multi-agent training, JAX, and VLA post-training.
 
 RSL-RL distillation
 ~~~~~~~~~~~~~~~~~~~
@@ -342,6 +425,11 @@ The task and distillation configuration determine which observations are
 available to the teacher and student. Make sure the checkpoint was produced by
 a compatible teacher configuration.
 
+Tasks whose default agent is already a distillation runner, such as
+``Isaac-Velocity-Rough-G1-Depth-Student``, need only ``--checkpoint``; the
+:doc:`G1 visual locomotion guide </source/policy_deployment/07_g1_sim2real/training_and_deploying_a_g1_visual_locomotion_policy>`
+names its teacher task.
+
 skrl multi-agent training
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -369,6 +457,19 @@ Use ``--algorithm IPPO`` to run the corresponding independent-policy workflow.
 The selected task must expose a multi-agent interface supported by the
 algorithm.
 
+skrl training with NVIDIA Warp
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+skrl can also train policies with NVIDIA Warp instead of PyTorch. This is useful when
+integrating with an NVIDIA Warp-based learning stack or experimenting with NVIDIA Warp
+compilation and execution:
+
+.. code-block:: bash
+
+   uv run --extra skrl isaaclab train --rl_library skrl \
+       --task Isaac-Reach-Franka \
+       --ml_framework warp
+
 skrl training with JAX
 ~~~~~~~~~~~~~~~~~~~~~~
 
@@ -378,15 +479,20 @@ compilation and execution:
 
 .. code-block:: bash
 
-   uv run --extra skrl isaaclab train --rl_library skrl \
+   uv run --extra skrl-jax isaaclab train --rl_library skrl \
        --task Isaac-Reach-Franka \
        --ml_framework jax
 
-Install a CUDA-enabled JAX build that matches your platform before using this
-workflow. JAX preallocates GPU memory by default, so ensure that the simulation
-and learner can share the available memory. See the `skrl installation guide
+.. note::
+
+   The ``skrl-jax`` extra installs JAX with CUDA 13 support and the skrl JAX
+   dependencies. Use it instead of the ``skrl`` extra for this workflow.
+
+JAX preallocates GPU memory by default, so ensure that the simulation and
+learner can share the available memory. See the `skrl installation guide
 <https://skrl.readthedocs.io/en/latest/intro/installation.html>`__ and the `JAX
-installation guide <https://docs.jax.dev/en/latest/installation.html>`__.
+installation guide <https://docs.jax.dev/en/latest/installation.html>`__ for
+more information.
 
 RLinf VLA post-training
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -396,11 +502,15 @@ instructions to robot actions. RLinf uses reinforcement learning to adapt a
 pretrained VLA model to a task, improving its behavior using task rewards
 rather than demonstrations alone.
 
-Provide an RLinf experiment configuration and the base model to post-train:
+First complete the dependency installation in :ref:`rlinf-post-training`, including
+``uv sync --inexact --extra rlinf --extra video --extra ov`` and the subsequent
+GR00T version-pinning steps for your model. Then provide an RLinf experiment
+configuration and the base model to post-train. The launch command uses the
+installed dependencies; ``--no-sync`` preserves the manually pinned GR00T packages:
 
 .. code-block:: bash
 
-   uv run --extra rlinf isaaclab train --rl_library rlinf \
+   uv run --no-sync isaaclab train --rl_library rlinf \
        --config_name isaaclab_ppo_gr00t_assemble_trocar \
        --model_path /path/to/base_model
 
@@ -411,10 +521,7 @@ installation, distributed execution, configuration, and evaluation.
 Programmatic use
 ----------------
 
-Downstream applications and automated scripts can invoke the same training
-dispatcher used by the command line. Constructing a request directly avoids creating an
-``argparse.Namespace`` and provides a stable interface for launching training
-from Python:
+From Python, use the same dispatcher as the command line:
 
 .. code-block:: python
 
@@ -499,8 +606,22 @@ Prefer the ``latest`` or ``best`` checkpoint selectors when available. Manifest
 discovery filters incompatible runs before attempting to load their
 checkpoints.
 
-Next steps
-----------
+.. Maintenance notes
+
+   This page is the source of truth for the ``isaaclab-training-rl-agents`` and
+   ``isaaclab-debugging-rl-training`` agent skills
+   (`skills/user/train-rl-agents/
+   <../../../skills/user/train-rl-agents/SKILL.md>`__,
+   `skills/user/debug-rl-training/
+   <../../../skills/user/debug-rl-training/SKILL.md>`__). When you change this
+   page, update those skills so their guidance stays in sync. See
+   :doc:`/source/developer-tools/agent_skills`.
+
+
+.. _next-steps:
+
+Where to go next
+----------------
 
 * :ref:`tutorial-run-rl-training` explains how an Isaac Lab environment is
   wrapped for an RL library.
@@ -512,7 +633,7 @@ Next steps
 
 * :doc:`/source/features/multi_gpu` covers multi-GPU and multi-node training.
 
-* :doc:`/source/features/reproducibility` covers reproducible experiments.
+* :doc:`/source/how-to/reproducibility` covers reproducible experiments.
 
 * :doc:`/source/how-to/capture_sensor_frames` covers image-observation
   diagnostics.
@@ -522,14 +643,3 @@ Next steps
 .. _RL-Games: https://github.com/Denys88/rl_games
 .. _Stable-Baselines3: https://stable-baselines3.readthedocs.io/
 .. _RLinf: https://github.com/RLinf/RLinf
-
-.. seealso::
-
-   This page is the source of truth for the ``isaaclab-training-rl-agents`` and
-   ``isaaclab-debugging-rl-training`` agent skills
-   (`skills/user/train-rl-agents/
-   <../../../skills/user/train-rl-agents/SKILL.md>`__,
-   `skills/user/debug-rl-training/
-   <../../../skills/user/debug-rl-training/SKILL.md>`__). When you change this
-   page, update those skills so their guidance stays in sync. See
-   :doc:`/source/overview/developer-guide/agent_skills`.

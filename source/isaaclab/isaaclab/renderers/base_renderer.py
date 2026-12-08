@@ -15,12 +15,15 @@ from .camera_render_spec import CameraRenderSpec
 from .output_contract import RenderBufferKind, RenderBufferSpec
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     import torch
+    import warp as wp
 
-    from isaaclab.sensors.camera.camera_data import CameraData
-    from isaaclab.utils.warp import ProxyArray
+    from ..sensors.camera.camera_data import CameraData
+    from ..sim import SimulationContext
+    from ..utils.warp import ProxyArray
+    from .renderer_cfg import RendererCfg
 
 
 @dataclass(frozen=True)
@@ -37,6 +40,16 @@ class VisualMaterialBatch:
 class BaseRenderer(ABC):
     """Abstract base class for renderer implementations."""
 
+    def __init__(self, cfg: RendererCfg, *, sim: SimulationContext) -> None:
+        """Bind this renderer to its owning simulation.
+
+        Args:
+            cfg: Renderer configuration.
+            sim: Simulation that creates and owns this renderer through its backend registry.
+        """
+        self.cfg = cfg
+        self._sim = sim
+
     def initialize(self) -> None:
         """Post-physics one-time initialization hook. Called only once."""
         return
@@ -49,21 +62,6 @@ class BaseRenderer(ABC):
         one environment-id device array for partial writes, and provides an idempotent ``close()``.
         """
         return None
-
-    def prepare_cameras(self, stage: Any, spec: CameraRenderSpec) -> None:
-        """Pre-render per-camera setup the backend needs.
-
-        The default implementation is a no-op. Renderer subclasses override
-        to perform whatever per-camera initialization their backend requires
-        — e.g. authoring stage attributes on the resolved camera prims,
-        configuring per-tile GPU buffers, or any other state setup.
-
-        Args:
-            stage: Scene stage the camera prims live on, or ``None``
-                when no stage context applies. Stage-less backends ignore it.
-            spec: Immutable description of the tiled camera bundle.
-        """
-        return
 
     @abstractmethod
     def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
@@ -91,29 +89,44 @@ class BaseRenderer(ABC):
         pass
 
     @abstractmethod
-    def create_render_data(self, spec: CameraRenderSpec) -> Any:
+    def create_render_data(self, spec: CameraRenderSpec, *, data_path: str) -> None:
         """Create render data for the given camera :class:`CameraRenderSpec`.
 
         Args:
             spec: Immutable description of the tiled camera (paths, config, device).
+            data_path: Absolute path to register on this renderer, such as ``/Sensor/Wrist``.
+                Pass it to subsequent camera operations. Cleanup makes it available for reuse.
 
-        Returns:
-            Renderer-specific data for subsequent :meth:`render` / :meth:`read_output` calls.
+        Raises:
+            FileExistsError: If the path is already registered on this renderer.
         """
         pass
 
     @abstractmethod
-    def set_outputs(self, render_data: Any, output_data: dict[str, ProxyArray]) -> None:
+    def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]) -> None:
         """Store reference to output buffers for writing during render.
 
         Args:
-            render_data: The render data object from :meth:`create_render_data`.
+            render_data: The capture data path from :meth:`create_render_data`.
             output_data: Dictionary mapping output names (e.g. ``"rgb"``, ``"depth"``)
                 to pre-allocated :class:`~isaaclab.utils.warp.ProxyArray` wrappers where
                 rendered data will be written. Use ``.warp`` for the underlying warp array
                 or ``.torch`` for a zero-copy tensor view.
         """
         pass
+
+    def prepare_capture(self, render_data: str, camera_data: CameraData, frame: ProxyArray) -> None:
+        """Snapshot metadata for the next capture when its image will be delivered asynchronously.
+
+        Synchronous renderers need no snapshot. Delayed captures publish their pose, calibration,
+        and frame indices through ``camera_data.info[output_name]["capture"]`` without changing
+        the live camera fields.
+
+        Args:
+            render_data: The capture data path.
+            camera_data: Current camera pose and calibration.
+            frame: Current per-environment capture indices, shape (N,), dtype ``wp.int64``.
+        """
 
     @abstractmethod
     def update_transforms(self) -> None:
@@ -135,15 +148,18 @@ class BaseRenderer(ABC):
     @abstractmethod
     def update_camera(
         self,
-        render_data: Any,
+        render_data: str,
         positions: ProxyArray,
         orientations: ProxyArray,
         intrinsics: ProxyArray,
     ) -> None:
-        """Update camera poses and intrinsics for the next render.
+        """Update camera poses and supply initial calibration for the next render.
+
+        Backends may use ``intrinsics`` to initialize projection state. Runtime calibration changes
+        are submitted separately through :meth:`update_camera_intrinsics`.
 
         Args:
-            render_data: The render data object from :meth:`create_render_data`.
+            render_data: The capture data path from :meth:`create_render_data`.
             positions: Camera positions in world frame. Shape ``(N,)``, dtype ``wp.vec3f``.
                 Use ``.torch`` for a ``(N, 3)`` tensor view.
             orientations: Camera orientations as quaternions ``(x, y, z, w)``. Shape ``(N,)``,
@@ -153,42 +169,89 @@ class BaseRenderer(ABC):
         """
         pass
 
-    @abstractmethod
-    def render(self, render_data: Any) -> None:
-        """Perform rendering and write to output buffers.
+    def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array) -> None:
+        """Apply a proposed runtime calibration without accessing the authored USD stage.
+
+        Called only for calibration changes, independently of pose updates. The camera commits its
+        public buffers after this succeeds. Backends validate restrictions before modifying runtime
+        state, and consume the arrays before returning or order their reads on the producing Warp
+        stream; the camera reuses their storage on the next call.
 
         Args:
-            render_data: The render data object from :meth:`create_render_data`.
+            render_data: The capture data path.
+            intrinsics: Complete proposed calibration, shape (N,), dtype ``wp.mat33f``.
+            parameters: Complete physical projection parameters, shape (5, N), dtype ``wp.float32``.
+                Rows are focal length, horizontal/vertical aperture, and horizontal/vertical aperture
+                offsets, in the scene's camera length units. Unselected cameras retain their values.
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not support runtime camera calibration.")
+
+    @abstractmethod
+    def render(self, render_data: str) -> None:
+        """Submit a capture; :meth:`read_output` publishes its camera's available observation.
+
+        Args:
+            render_data: The capture data path from :meth:`create_render_data`.
         """
         pass
 
-    @abstractmethod
-    def read_output(self, render_data: Any, camera_data: CameraData) -> None:
-        """Read rendered outputs from the renderer into the camera data container.
+    def render_batch(self, render_data: Sequence[str]) -> None:
+        """Submit captures for a collection of cameras.
+
+        All camera poses and shared scene state must be prepared before calling this method.
+        An empty sequence is a no-op. Each path must belong to this renderer and appear once.
+        The default implementation calls :meth:`render` for each camera; subclasses may override
+        this method to submit all cameras together.
 
         Args:
-            render_data: The render data object from :meth:`create_render_data`.
+            render_data: Capture data paths from :meth:`create_render_data`.
+        """
+        for data in render_data:
+            self.render(data)
+
+    @abstractmethod
+    def read_output(self, render_data: str, camera_data: CameraData) -> None:
+        """Read rendered outputs from the renderer into the camera data container.
+
+        Asynchronous renderers may return the previous capture with its matching metadata in
+        ``camera_data.info``. Publishing one camera must not change another camera's observations.
+
+        Args:
+            render_data: The capture data path from :meth:`create_render_data`.
             camera_data: The :class:`~isaaclab.sensors.camera.camera_data.CameraData`
                 instance to populate.
         """
         pass
 
     @abstractmethod
-    def cleanup(self, render_data: Any) -> None:
-        """Release renderer resources associated with the given render data.
+    def cleanup(self, render_data: str) -> None:
+        """Release the renderer resources for a capture.
 
         Args:
-            render_data: The render data object to clean up, or ``None``.
+            render_data: The capture data path passed to :meth:`create_render_data`.
         """
         pass
+
+    def reset(self, render_data: str, env_ids: Sequence[int] | None = None) -> None:
+        """Reset the renderer-owned state of a camera when its environments reset.
+
+        A renderer implementation drops whatever per-camera state must not survive a reset.
+        Examples are pending asynchronous observations and accumulated temporal render history.
+        The default does nothing.
+
+        Args:
+            render_data: The capture data path from :meth:`create_render_data`.
+            env_ids: Environments being reset, or ``None`` for all. An implementation may reset
+                more than the given environments when its state is not separable per environment.
+        """
 
     def close(self) -> None:
         """Release resources owned by the renderer itself rather than by a render data.
 
         A renderer is shared by every camera whose configuration resolves to it (see
-        :meth:`~isaaclab.renderers.render_context.RenderContext.get_renderer`), so state it owns
+        :meth:`~isaaclab.sim.SimulationContext.get_or_create_backend`), so state it owns
         outlives any single camera and cannot be released from :meth:`cleanup`.
-        :meth:`~isaaclab.renderers.render_context.RenderContext.close` calls this once at
+        :meth:`~isaaclab.sim.SimulationContext.clear_instance` calls this once at
         simulation teardown, while the stage and the underlying renderer backend are still alive.
 
         The default implementation is a no-op, for backends whose state lives entirely on the

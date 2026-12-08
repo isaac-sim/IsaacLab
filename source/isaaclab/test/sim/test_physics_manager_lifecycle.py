@@ -7,91 +7,168 @@
 
 import gc
 import weakref
+from dataclasses import dataclass, replace
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
-import numpy as np
 import pytest
 
-from isaaclab.cloner import ClonePlan
-from isaaclab.physics import CollisionGroupCfg, PhysicsCfg, PhysicsEvent, PhysicsManager
-from isaaclab.renderers import RendererCfg
+from isaaclab.physics import PhysicsCfg, PhysicsEvent, PhysicsManager
+from isaaclab.renderers import RenderContext, RendererCfg
 from isaaclab.visualizers import VisualizerCfg
 
 
-def _plan(**kwargs):
-    values = dict(
-        sources=(),
-        destinations=(),
-        clone_mask=np.empty((0, 0), dtype=np.bool_),
-        env_ids=np.empty(0, dtype=np.int64),
+def test_backend_registry_identity_and_lifecycle():
+    """Share by type/cfg, construct once, and release only the selected resource after successful cleanup."""
+    from isaaclab.sim import BackendCfg, SimulationContext
+
+    # SimulationContext owns backends directly, with no second registry or lookup layer.
+    sim_package = Path(__file__).parents[2] / "isaaclab" / "sim"
+    assert not (sim_package / "service_locator.py").exists()
+    assert not hasattr(SimulationContext, "services")
+    assert not hasattr(SimulationContext, "register_backend")
+    assert not hasattr(SimulationContext, "get_backend")
+    assert not hasattr(BackendCfg, "close")
+    assert issubclass(RendererCfg, BackendCfg)
+    assert not hasattr(RenderContext, "get_renderer")
+    assert "BACKEND_CFG_READY" not in PhysicsEvent.__members__
+    assert "_renderer_entries" not in RenderContext.__slots__
+    assert all(
+        "resource_key" not in cfg_type.__dataclass_fields__ for cfg_type in (PhysicsCfg, RendererCfg, VisualizerCfg)
     )
-    return ClonePlan(**(values | kwargs))
 
+    @dataclass(kw_only=True)
+    class Cfg(BackendCfg):
+        values: list[int]
 
-def _initialize_manager(monkeypatch, manager, collision_filter=None):
-    monkeypatch.setattr(manager, "_callbacks", {})
-    cfg = PhysicsCfg(class_type=manager, collision_filter=collision_filter)
-    manager.initialize(SimpleNamespace(physics_manager=manager, cfg=SimpleNamespace(physics=cfg, device="cpu")))
-    return cfg
+        def __deepcopy__(self, memo):
+            pytest.fail("Registering a finalized cfg must not copy it.")
 
-
-def test_backend_registry_uses_only_backend_type():
-    """Backend type is both the public and stored identity of a native resource."""
-    import inspect
-
-    from isaaclab.sim import SimulationContext
+    @dataclass(kw_only=True)
+    class OtherCfg(Cfg):
+        pass
 
     class Backend:
-        def __init__(self, value):
-            created.append(value)
+        def __init__(self, cfg):
+            if not cfg.values:
+                raise ValueError("construction failed")
+            self.cfg = cfg
+            self.close = Mock()
+
+        def __eq__(self, other):
+            return isinstance(other, Backend)
 
     class OtherBackend(Backend):
         pass
 
     context = object.__new__(SimulationContext)
-    context._backend_registry = {}
-    created = []
+    context._backend_registry = []
+    cfg = Cfg(class_type=Backend, values=[1])
+    with pytest.raises(ValueError, match="construction failed"):
+        context.get_or_create_backend(replace(cfg, values=[]))
+    assert not context._backend_registry
 
-    first = context.get_or_create_backend(Backend, 1)
-    same = context.get_or_create_backend(Backend, 2)
-    other_type = context.get_or_create_backend(OtherBackend, 4)
+    first = context.get_or_create_backend(cfg)
+    assert first.cfg is cfg
+    different_cfg = replace(cfg, values=[1, 2])
+    second = context.get_or_create_backend(different_cfg)
+    other_cfg = context.get_or_create_backend(OtherCfg(class_type=Backend, values=[1]))
+    other_type = context.get_or_create_backend(replace(cfg, class_type=OtherBackend))
+    assert len({id(resource) for resource in (first, second, other_cfg, other_type)}) == 4
+    assert context.get_or_create_backend(Cfg(class_type=Backend, values=[1])) is first
+    snapshot = context.get_backends(Cfg)
+    assert [id(resource) for resource in snapshot] == [
+        id(resource) for resource in (first, second, other_cfg, other_type)
+    ]
+    assert tuple(map(id, context.get_backends(OtherCfg))) == (id(other_cfg),)
+    assert context.get_backends(RendererCfg) == ()
 
-    assert same is first
-    assert other_type is not first
-    assert created == [1, 4]
-    assert set(context._backend_registry) == {Backend, OtherBackend}
-    assert "resource_key" not in inspect.signature(SimulationContext.get_or_create_backend).parameters
-    cfg_types = (PhysicsCfg, RendererCfg, VisualizerCfg)
-    assert all("resource_key" not in cfg_type.__dataclass_fields__ for cfg_type in cfg_types)
+    context.close_backend(first)
+    first.close.assert_called_once_with()
+    assert len(snapshot) == 4
+    assert all(resource is not first for resource in context.get_backends(Cfg))
+    assert all(resource.close.call_count == 0 for resource in (second, other_cfg, other_type))
+    replacement = context.get_or_create_backend(cfg)
+    assert replacement is not first
+    with pytest.raises(KeyError):
+        context.close_backend(first)
+    replacement.close.assert_not_called()
+
+    second.close.side_effect = RuntimeError("release failed")
+    with pytest.raises(RuntimeError, match="release failed"):
+        context.close_backend(second)
+    assert context.get_or_create_backend(different_cfg) is second
+    second.close.side_effect = None
+    context.close_backend(second)
+    assert second.close.call_count == 2
+
+    # Backend declarations require close(); plain construction cfgs only share Python-owned data.
+    data_cfg = Cfg(class_type=lambda cfg: list(cfg.values), values=[3])
+    data = context.get_or_create_backend(data_cfg)
+    with pytest.raises(AttributeError, match="close"):
+        context.close_backend(data)
+    assert context.get_or_create_backend(data_cfg) is data
+
+    @dataclass
+    class DataCfg:
+        class_type: object
+        values: list[int]
+
+    data_cfg = DataCfg(class_type=data_cfg.class_type, values=data_cfg.values)
+    data = context.get_or_create_backend(data_cfg)
+    assert context.get_or_create_backend(replace(data_cfg)) is data
+    context.close_backend(data)
+    assert context.get_or_create_backend(data_cfg) == data
+    assert context.get_or_create_backend(data_cfg) is not data
 
 
-def test_service_locator_abstraction_is_removed():
-    """Backend ownership stays directly on SimulationContext."""
-    from pathlib import Path
+class _TestManager(PhysicsManager):
+    """Concrete manager exposing only the shared lifecycle implementation."""
 
-    from isaaclab.sim import SimulationContext
-
-    sim_package = Path(__file__).parents[2] / "isaaclab" / "sim"
-    assert not (sim_package / "service_locator.py").exists()
-    assert not hasattr(SimulationContext, "services")
-
-
-def test_close_runs_all_live_stop_listeners_and_aggregates_failures(monkeypatch):
-    """STOP fan-out and shared-state cleanup survive an individual listener failure."""
-
-    class TestManager(PhysicsManager):
+    def reset(self, soft: bool = False) -> None:
         pass
 
-    events = []
-    monkeypatch.setattr(TestManager, "_callbacks", {})
-    monkeypatch.setattr(TestManager, "_callback_id", 0)
-    monkeypatch.setattr(PhysicsManager, "_sim", SimpleNamespace(physics_manager=TestManager))
-    monkeypatch.setattr(PhysicsManager, "_cfg", object())
-    monkeypatch.setattr(PhysicsManager, "_sim_time", 1.0)
-    monkeypatch.setattr(PhysicsManager, "_collision_filter_applied", True)
-    monkeypatch.setattr(PhysicsManager, "views", {(TestManager, "/World/Robot"): object()})
+    def forward(self) -> None:
+        pass
 
-    TestManager.register_callback(
+    def get_scene_data_backend(self):
+        return None
+
+    def step(self) -> int:
+        return 1
+
+
+def test_physics_manager_close_only_clears_its_own_state():
+    """Closing one physics manager does not clear another manager's state."""
+
+    active = _TestManager(None)
+    inactive = _TestManager(None)
+
+    active.close()
+    assert active._sim is None
+
+    active_sim = SimpleNamespace(backend_manager=active)
+    active._sim, active._cfg = active_sim, "active-cfg"
+
+    inactive._callbacks = {1: (None, lambda _: None, 0, "stale", None)}
+    inactive.close()
+    assert inactive._callbacks == {}
+    assert (active._sim, active._cfg) == (active_sim, "active-cfg")
+
+    active.close()
+    assert (active._sim, active._cfg) == (None, "active-cfg")
+
+
+def test_close_runs_all_live_stop_listeners_and_aggregates_failures():
+    """STOP fan-out and shared-state cleanup survive an individual listener failure."""
+
+    manager = _TestManager(None)
+    events = []
+    manager._sim = SimpleNamespace(backend_manager=manager)
+    manager.views["/World/Robot"] = object()
+
+    manager.register_callback(
         lambda _payload: events.append("first"),
         PhysicsEvent.STOP,
         order=0,
@@ -104,7 +181,7 @@ def test_close_runs_all_live_stop_listeners_and_aggregates_failures(monkeypatch)
 
     collected_listener = CollectedListener()
     listener_ref = weakref.ref(collected_listener)
-    TestManager.register_callback(collected_listener.callback, PhysicsEvent.STOP, order=1)
+    manager.register_callback(collected_listener.callback, PhysicsEvent.STOP, order=1)
     del collected_listener
     gc.collect()
     assert listener_ref() is None
@@ -113,13 +190,13 @@ def test_close_runs_all_live_stop_listeners_and_aggregates_failures(monkeypatch)
         events.append("failed")
         raise ReferenceError("listener failure")
 
-    TestManager.register_callback(
+    manager.register_callback(
         failing_listener,
         PhysicsEvent.STOP,
         order=2,
         wrap_weak_ref=False,
     )
-    TestManager.register_callback(
+    manager.register_callback(
         lambda _payload: events.append("last"),
         PhysicsEvent.STOP,
         order=3,
@@ -127,119 +204,49 @@ def test_close_runs_all_live_stop_listeners_and_aggregates_failures(monkeypatch)
     )
 
     with pytest.raises(RuntimeError, match=r"1 callback\(s\) failed") as exc_info:
-        TestManager.close()
+        manager.close()
 
     assert isinstance(exc_info.value.__cause__, ReferenceError)
     assert events == ["first", "failed", "last"]
-    assert TestManager._callbacks == {}
-    assert PhysicsManager._sim is None
-    assert PhysicsManager._cfg is None
-    assert PhysicsManager._sim_time == 0.0
-    assert not PhysicsManager._collision_filter_applied
-    assert PhysicsManager.views == {}
+    assert manager._callbacks == {}
+    assert manager._sim is None
+    assert manager.views == {}
 
 
-def test_collision_filter_policy_is_config_owned_and_applied_once(monkeypatch):
-    calls = []
-
-    class TestManager(PhysicsManager):
-        @classmethod
-        def _apply_collision_filter_impl(cls, plan, cfg):
-            calls.append((plan, cfg, plan.isolate_environments, plan.replicate_physics))
-
-    groups = {"robot": CollisionGroupCfg(prim_path_exprs=(r"/World/envs/env_.*/Robot/.*",))}
-    physics_cfg = _initialize_manager(monkeypatch, TestManager, groups)
-    plan = _plan()
-
-    with pytest.raises(RuntimeError, match="assembly barrier did not run"):
-        TestManager._require_collision_filter_barrier()
-
-    TestManager.apply_collision_filter(plan)
-
-    assert physics_cfg.collision_filter == groups
-    assert calls == [(plan, physics_cfg.collision_filter, True, True)]
-    TestManager._require_collision_filter_barrier()
-    with pytest.raises(RuntimeError, match="already been applied"):
-        TestManager.apply_collision_filter(plan)
-
-    TestManager.close()
-    assert not PhysicsManager._collision_filter_applied
-
-
-def test_base_manager_never_silently_ignores_requested_collision_filtering(monkeypatch):
-    class TestManager(PhysicsManager):
-        pass
-
-    groups = {"robot": CollisionGroupCfg(prim_path_exprs=(r"/World/Robot/.*",))}
-    _initialize_manager(monkeypatch, TestManager, groups)
-
-    with pytest.raises(NotImplementedError, match="does not implement declarative collision filtering"):
-        TestManager.apply_collision_filter(_plan(isolate_environments=False))
-    assert not PhysicsManager._collision_filter_applied
-    TestManager.close()
-
-
-def test_base_manager_ignores_isolation_for_visual_only_clone_plan(monkeypatch):
-    class NativeContext:
-        pass
-
-    class VisualContext:
-        pass
-
-    class TestManager(PhysicsManager):
-        clone_context_type = NativeContext
-
-    _initialize_manager(monkeypatch, TestManager)
-    plan = _plan(
-        sources=("/World/envs/env_0/Visual",),
-        destinations=("/World/envs/env_{}/Visual",),
-        clone_mask=np.ones((1, 2), dtype=np.bool_),
-        env_ids=np.arange(2, dtype=np.int64),
-        context_rows={VisualContext: (0,)},
-    )
-    TestManager.apply_collision_filter(plan)
-
-    assert PhysicsManager._collision_filter_applied
-    TestManager.close()
-
-
-def test_close_surfaces_stop_errors_stored_by_safe_callback_invoke(monkeypatch):
+def test_close_surfaces_stop_errors_stored_by_safe_callback_invoke():
     """STOP failures stored for an external event bus are drained during close."""
 
-    class TestManager(PhysicsManager):
+    class TestManager(_TestManager):
         _callback_exception = None
 
-        @classmethod
-        def store_callback_exception(cls, exception):
-            cls._callback_exception = exception
+        def store_callback_exception(self, exception):
+            self._callback_exception = exception
 
-        @classmethod
-        def raise_callback_exception_if_any(cls):
-            if cls._callback_exception is not None:
-                exception = cls._callback_exception
-                cls._callback_exception = None
+        def raise_callback_exception_if_any(self):
+            if self._callback_exception is not None:
+                exception = self._callback_exception
+                self._callback_exception = None
                 raise exception
 
+    manager = TestManager(None)
     events = []
-    monkeypatch.setattr(TestManager, "_callbacks", {})
-    monkeypatch.setattr(TestManager, "_callback_id", 0)
-    monkeypatch.setattr(PhysicsManager, "_sim", SimpleNamespace(physics_manager=TestManager))
+    manager._sim = SimpleNamespace(backend_manager=manager)
 
     def fail_stop(_payload):
         events.append("failed")
         raise ValueError("stored STOP failure")
 
-    TestManager.register_callback(
+    manager.register_callback(
         lambda payload: PhysicsManager.safe_callback_invoke(
             fail_stop,
             payload,
-            physics_manager=TestManager,
+            backend_manager=manager,
         ),
         PhysicsEvent.STOP,
         order=0,
         wrap_weak_ref=False,
     )
-    TestManager.register_callback(
+    manager.register_callback(
         lambda _payload: events.append("last"),
         PhysicsEvent.STOP,
         order=1,
@@ -247,97 +254,105 @@ def test_close_surfaces_stop_errors_stored_by_safe_callback_invoke(monkeypatch):
     )
 
     with pytest.raises(RuntimeError, match=r"1 callback\(s\) failed") as exc_info:
-        TestManager.close()
+        manager.close()
 
     assert isinstance(exc_info.value.__cause__, ValueError)
     assert events == ["failed", "last"]
-    assert TestManager._callback_exception is None
-    assert TestManager._callbacks == {}
-    assert PhysicsManager._sim is None
+    assert manager._callback_exception is None
+    assert manager._callbacks == {}
+    assert manager._sim is None
 
 
-def test_clear_instance_finishes_teardown_after_physics_close_failure(monkeypatch):
-    """A STOP failure is re-raised only after the remaining context teardown."""
+@pytest.mark.parametrize("renderer_first", [False, True])
+@pytest.mark.parametrize("fail_cleanup", [False, True])
+def test_clear_instance_closes_renderers_before_native_backends(monkeypatch, renderer_first, fail_cleanup):
+    """Creation order and cleanup failures do not change ownership or teardown phases."""
     import isaaclab.sim.simulation_context as context_module
-    from isaaclab.sim import SimulationContext
+    from isaaclab.sim import BackendCfg, SimulationContext
 
     events = []
 
-    class FailingManager:
-        @classmethod
-        def close(cls):
+    class Manager:
+        def stop(self):
+            events.append("stop")
+            if fail_cleanup:
+                raise RuntimeError("STOP failed")
+
+        def close(self):
             events.append("physics")
-            raise RuntimeError("STOP failed")
+            if fail_cleanup:
+                raise RuntimeError("physics close failed")
 
-    class Visualizer:
+    class Resource:
         def __init__(self, name, error=None):
             self.name = name
             self.error = error
 
+        def stop(self):
+            events.append(f"{self.name}_stop")
+
         def close(self):
             events.append(self.name)
-            if self.error is not None:
+            if fail_cleanup and self.error is not None:
                 raise self.error
 
-    class Backend:
-        def __init__(self, name, error=None):
-            self.name = name
-            self.error = error
-
-        def clear(self):
-            events.append(self.name)
-            if self.error is not None:
-                raise self.error
-
-    class OtherBackend(Backend):
-        pass
-
-    class InvalidBackend:
-        pass
-
-    class RenderContext:
-        def close(self):
-            events.append("renderers")
-
-    context = SimpleNamespace(
-        physics_manager=FailingManager,
-        _render_context=RenderContext(),
-        _visualizers=[
-            Visualizer("visualizer_failed", ValueError("visualizer failed")),
-            Visualizer("visualizer_last"),
-        ],
-        _backend_registry={
-            Backend: Backend("backend_failed", LookupError("backend failed")),
-            OtherBackend: OtherBackend("backend_last"),
-            InvalidBackend: InvalidBackend(),
-        },
+    context = object.__new__(SimulationContext)
+    context.backend_manager = Manager()
+    context._backend_registry = []
+    context._render_context = RenderContext(context._backend_registry)
+    context._render_context._visual_material_writers = (Resource("writers"),)
+    context._visualizers = [Resource("visualizer_failed", ValueError("visualizer failed")), Resource("visualizer_last")]
+    context._pending_visualizers = [Resource("visualizer_pending")]
+    context.clone_contexts = {object: object()}
+    groups = (
+        (RendererCfg, (("renderer_failed", OSError("renderer failed")), ("renderer_last", None))),
+        (BackendCfg, (("backend_failed", LookupError("backend failed")), ("backend_last", None))),
     )
+    for cfg_type, resources in groups if renderer_first else reversed(groups):
+        for name, error in resources:
+            context.get_or_create_backend(
+                cfg_type(class_type=lambda cfg, *, sim=None, name=name, error=error: Resource(name, error))
+            )
+    context.get_or_create_backend(SimpleNamespace(class_type=lambda cfg: Resource("data")))
     monkeypatch.setattr(SimulationContext, "_instance", context)
     monkeypatch.setattr(context_module.stage_utils, "close_stage", lambda: events.append("stage"))
     monkeypatch.setattr(context_module, "clear_resolve_matching_names_cache", lambda: events.append("cache"))
     monkeypatch.setattr(context_module.gc, "collect", lambda: events.append("gc"))
 
-    with pytest.raises(RuntimeError, match=r"3 error\(s\) occurred during teardown") as exc_info:
+    if fail_cleanup:
+        with pytest.raises(RuntimeError, match=r"5 error\(s\) occurred during teardown") as exc_info:
+            SimulationContext.clear_instance()
+        assert str(exc_info.value) == (
+            "SimulationContext.clear_instance(): 5 error(s) occurred during teardown: "
+            "RuntimeError: STOP failed; RuntimeError: physics close failed; OSError: renderer failed; "
+            "ValueError: visualizer failed; LookupError: backend failed"
+        )
+        assert str(exc_info.value.__cause__) == "STOP failed"
+    else:
         SimulationContext.clear_instance()
 
-    assert str(exc_info.value) == (
-        "SimulationContext.clear_instance(): 3 error(s) occurred during teardown: "
-        "RuntimeError: STOP failed; ValueError: visualizer failed; LookupError: backend failed"
-    )
-    assert str(exc_info.value.__cause__) == "STOP failed"
+    SimulationContext.clear_instance()
     assert events == [
+        "stop",
+        *([] if fail_cleanup else ["visualizer_failed_stop", "visualizer_last_stop"]),
         "physics",
-        "renderers",
+        "writers",
+        "renderer_failed",
+        "renderer_last",
         "visualizer_failed",
         "visualizer_last",
-        "backend_failed",
+        "visualizer_pending",
+        # native backends close newest first
         "backend_last",
+        "backend_failed",
         "stage",
         "cache",
         "gc",
     ]
     assert context._visualizers == []
-    assert context._backend_registry == {}
+    assert context._pending_visualizers == []
+    assert context._backend_registry == []
+    assert context.clone_contexts == {}
     assert SimulationContext.instance() is None
 
 
@@ -347,8 +362,7 @@ def test_clear_instance_drops_owned_context_references_before_garbage_collection
     from isaaclab.sim import SimulationContext
 
     class Manager:
-        @classmethod
-        def close(cls):
+        def close(self):
             pass
 
     class RenderContext:
@@ -356,13 +370,16 @@ def test_clear_instance_drops_owned_context_references_before_garbage_collection
             pass
 
     class Context:
-        pass
+        def stop(self):
+            pass
 
     context = Context()
-    context.physics_manager = Manager
+    context.backend_manager = Manager()
     context._render_context = RenderContext()
     context._visualizers = []
-    context._backend_registry = {}
+    context._pending_visualizers = []
+    context._backend_registry = []
+    context.clone_contexts = {}
     context_ref = weakref.ref(context)
     context_alive_during_gc = []
 
@@ -380,3 +397,54 @@ def test_clear_instance_drops_owned_context_references_before_garbage_collection
 
     assert context_alive_during_gc == [False]
     assert context_ref() is None
+
+
+def test_class_level_runtime_access_forwards_to_active_manager(monkeypatch):
+    """Deprecated class-level calls bind to the active simulation's manager; instance access is unchanged."""
+    from isaaclab.sim import SimulationContext
+
+    class _OtherManager(_TestManager):
+        pass
+
+    manager = _TestManager(None)
+    manager._device = "cuda:1"
+    manager.views["/World/Robot"] = "view"
+    sim = SimpleNamespace(backend_manager=manager)
+    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+
+    with pytest.warns(DeprecationWarning, match="sim.backend_manager.get_device"):
+        assert _TestManager.get_device() == "cuda:1"
+    with pytest.warns(DeprecationWarning, match="sim.backend_manager.views"):
+        assert _TestManager.views == {"/World/Robot": "view"}
+    # Explicit unbound calls and classmethods are not forwarded.
+    assert PhysicsManager.get_device(_OtherManager(None)) == "cuda:0"
+    assert not hasattr(_TestManager, "missing_attribute")
+    # A class that the active manager is not an instance of has nothing to forward to.
+    with pytest.raises(TypeError, match="instance method"):
+        _OtherManager.get_device()
+    monkeypatch.setattr(SimulationContext, "instance", lambda: None)
+    with pytest.raises(TypeError, match="instance method"):
+        _TestManager.get_device()
+
+
+def test_simulation_context_physics_manager_is_deprecated_alias():
+    """``sim.physics_manager`` returns ``sim.backend_manager`` with a deprecation warning."""
+    from isaaclab.sim import SimulationContext
+
+    sim = SimulationContext.__new__(SimulationContext)
+    sim.backend_manager = _TestManager(None)
+    with pytest.warns(DeprecationWarning, match="backend_manager"):
+        assert sim.physics_manager is sim.backend_manager
+
+
+def test_deprecated_active_resolves_omitted_manager(monkeypatch):
+    """Data-class constructors fall back to the active manager with a deprecation warning."""
+    from isaaclab.sim import SimulationContext
+
+    manager = _TestManager(None)
+    monkeypatch.setattr(SimulationContext, "instance", lambda: SimpleNamespace(backend_manager=manager))
+    with pytest.warns(DeprecationWarning, match="Data\\(\\) without backend_manager"):
+        assert _TestManager._deprecated_active("Data()") is manager
+    monkeypatch.setattr(SimulationContext, "instance", lambda: None)
+    with pytest.raises(RuntimeError, match="requires backend_manager"):
+        _TestManager._deprecated_active("Data()")

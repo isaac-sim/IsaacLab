@@ -10,6 +10,7 @@ import functools
 import importlib
 import inspect
 import re
+import sys
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -69,12 +70,12 @@ def string_to_slice(s: str):
         The slice object.
     """
     # extract the content inside the slice()
-    match = re.match(r"slice\((.*),(.*),(.*)\)", s)
+    match = re.fullmatch(r"slice\((.*),(.*),(.*)\)", s.strip())
     if not match:
         raise ValueError(f"Invalid slice string format: {s}")
 
     # extract start, stop, and step values
-    start_str, stop_str, step_str = match.groups()
+    start_str, stop_str, step_str = (part.strip() for part in match.groups())
 
     # convert 'None' to None and other strings to integers
     start = None if start_str == "None" else int(start_str)
@@ -126,7 +127,7 @@ def callable_to_string(value: Callable, separator: str = ":") -> str:
         separator: The separator between the module path and the function name. Defaults to ":".
 
     Raises:
-        ValueError: When the input argument is not a callable object.
+        ValueError: When the input argument is not a callable object, or a lambda's source cannot be located.
 
     Returns:
         A string representation of the callable object.
@@ -134,19 +135,25 @@ def callable_to_string(value: Callable, separator: str = ":") -> str:
     # check if callable
     if not callable(value):
         raise ValueError(f"The input argument is not callable: {value}.")
-    # check if lambda function
+    # read a lazy reference's metadata, since resolving it would import its module
+    if isinstance(value, ResolvableString):
+        return str(value) if is_lambda_expression(value) else f"{value.__module__}{separator}{value.__qualname__}"
     if value.__name__ == "<lambda>":
-        # we resolve the lambda expression by checking the source code and extracting the line with lambda expression
-        # we also remove any comments from the line
-        lambda_line = inspect.getsourcelines(value)[0][0].strip().split("lambda")[1].strip().split(",")[0]
-        lambda_line = re.sub(r"#.*$", "", lambda_line).rstrip()
-        return f"lambda {lambda_line}"
-    else:
-        # get the module and function name
-        module_name = value.__module__
-        function_name = value.__name__
-        # return the string
-        return f"{module_name}{separator}{function_name}"
+        return _lambda_source(value)
+    module_name, name = value.__module__, value.__name__
+    qualname = getattr(value, "__qualname__", name)
+    owner = getattr(value, "__self__", None)
+    if isinstance(owner, type):
+        # name a classmethod through the class it is bound to, which may be a subclass
+        module_name, qualname = owner.__module__, f"{owner.__qualname__}.{name}"
+    if qualname != name:
+        # use the dotted path only if it leads back to the callable (not for local or instance-bound ones)
+        target = sys.modules.get(module_name)
+        for attr in qualname.split("."):
+            target = getattr(target, attr, None)
+        if target == value:
+            name = qualname
+    return f"{module_name}{separator}{name}"
 
 
 def string_to_callable(name: str, separator: str = ":") -> Callable:
@@ -154,39 +161,28 @@ def string_to_callable(name: str, separator: str = ":") -> Callable:
 
     Args:
         name: The function name. The format should be 'module:attribute_name' or a
-            lambda expression of format: 'lambda x: x'.
+            lambda expression of format: 'lambda x: x'. Attribute names may contain
+            dots to resolve callables nested under classes or other module attributes.
         separator: The separator between the module path and the function name. Defaults to ":".
 
     Raises:
-        ValueError: When the resolved attribute is not a function.
-        ValueError: When the module cannot be found.
+        ValueError: If the reference is malformed or the lambda expression is unsafe.
+        ModuleNotFoundError: If the module or one of its dependencies cannot be found.
+        AttributeError: If the attribute is missing or is not callable.
 
     Returns:
         Callable: The function loaded from the module.
     """
-    name_is_lambda = is_lambda_expression(name)
-    if name_is_lambda:
+    if is_lambda_expression(name):
         _validate_lambda_expression(name)
-
-    try:
-        if name_is_lambda:
-            callable_object = eval(name, {"__builtins__": {}}, {})
-        else:
-            mod_name, attr_name = name.rsplit(separator, 1)
-            mod = importlib.import_module(mod_name)
-            callable_object = getattr(mod, attr_name)
-        # check if attribute is callable
-        if callable(callable_object):
-            return callable_object
-        else:
-            raise AttributeError(f"The imported object is not callable: '{name}'")
-    except (ValueError, ModuleNotFoundError) as e:
-        msg = (
-            f"Could not resolve the input string '{name}' into callable object."
-            " The format of input should be 'module:attribute_name'.\n"
-            f"Received the error:\n {e}."
-        )
-        raise ValueError(msg)
+        return eval(name, {"__builtins__": {}}, {})
+    mod_name, attr_name = name.rsplit(separator, 1)
+    callable_object = importlib.import_module(mod_name)
+    for attr in attr_name.split("."):
+        callable_object = getattr(callable_object, attr)
+    if not callable(callable_object):
+        raise AttributeError(f"The imported object is not callable: '{name}'")
+    return callable_object
 
 
 class ResolvableString(str):
@@ -270,71 +266,50 @@ def _resolve_matching_names_impl(
     list_of_strings: tuple[str, ...],
     preserve_order: bool,
     raise_when_no_match: bool,
-) -> tuple[tuple[int, ...], tuple[str, ...]]:
-    """Cached implementation of :func:`resolve_matching_names`.
+) -> tuple[tuple[int, ...], tuple[str, ...], tuple[int, ...], bool]:
+    """Cached implementation shared by :func:`resolve_matching_names` and :func:`resolve_matching_names_values`.
 
-    All arguments are hashable so that ``functools.cache`` can store results.
-    Returns tuples (immutable) to protect the cached data from mutation;
-    the public wrapper converts these back to fresh lists for each caller.
+    All arguments are hashable so that ``functools.cache`` can store results. Returns immutable tuples
+    (matched indices, matched names, index of the key each match came from, whether every key matched)
+    to protect the cached data from mutation; the public wrappers convert these back to fresh lists.
     """
-    # find matching patterns
-    index_list = []
-    names_list = []
-    key_idx_list = []
+    index_list: list[int] = []
+    names_list: list[str] = []
+    key_idx_list: list[int] = []
     # book-keeping to check that we always have a one-to-one mapping
     # i.e. each target string should match only one regular expression
-    target_strings_match_found = [None for _ in range(len(list_of_strings))]
-    keys_match_found = [[] for _ in range(len(keys))]
-    # loop over all target strings
+    target_strings_match_found: list[str | None] = [None] * len(list_of_strings)
+    keys_match_found: list[list[str]] = [[] for _ in keys]
     for target_index, potential_match_string in enumerate(list_of_strings):
         for key_index, re_key in enumerate(keys):
             if re.fullmatch(re_key, potential_match_string):
-                # check if match already found
-                if target_strings_match_found[target_index]:
+                if target_strings_match_found[target_index] is not None:
                     raise ValueError(
                         f"Multiple matches for '{potential_match_string}':"
                         f" '{target_strings_match_found[target_index]}' and '{re_key}'!"
                     )
-                # add to list
                 target_strings_match_found[target_index] = re_key
                 index_list.append(target_index)
                 names_list.append(potential_match_string)
                 key_idx_list.append(key_index)
-                # add for regex key
                 keys_match_found[key_index].append(potential_match_string)
-    # reorder keys if they should be returned in order of the query keys
+    # matches are collected in target order; a stable sort by key groups them in query order instead
     if preserve_order:
-        reordered_index_list = [None] * len(index_list)
-        global_index = 0
-        for key_index in range(len(keys)):
-            for key_idx_position, key_idx_entry in enumerate(key_idx_list):
-                if key_idx_entry == key_index:
-                    reordered_index_list[key_idx_position] = global_index
-                    global_index += 1
-        # reorder index and names list
-        index_list_reorder = [None] * len(index_list)
-        names_list_reorder = [None] * len(index_list)
-        for idx, reorder_idx in enumerate(reordered_index_list):
-            index_list_reorder[reorder_idx] = index_list[idx]
-            names_list_reorder[reorder_idx] = names_list[idx]
-        # update
-        index_list = index_list_reorder
-        names_list = names_list_reorder
-    # check that all regular expressions are matched
-    if not all(keys_match_found):
-        if not raise_when_no_match:
-            return (), ()
+        order = sorted(range(len(index_list)), key=key_idx_list.__getitem__)
+        index_list = [index_list[i] for i in order]
+        names_list = [names_list[i] for i in order]
+        key_idx_list = [key_idx_list[i] for i in order]
+    all_matched = all(keys_match_found)
+    if not all_matched and raise_when_no_match:
         # make this print nicely aligned for debugging
         msg = "\n"
         for key, value in zip(keys, keys_match_found):
             msg += f"\t{key}: {value}\n"
-        msg += f"Available strings: {list_of_strings}\n"
-        # raise error
+        msg += f"Available strings: {list(list_of_strings)}\n"
         raise ValueError(
             f"Not all regular expressions are matched! Please check that the regular expressions are correct: {msg}"
         )
-    # return immutable tuples for safe caching
-    return tuple(index_list), tuple(names_list)
+    return tuple(index_list), tuple(names_list), tuple(key_idx_list), all_matched
 
 
 def resolve_matching_names(
@@ -381,15 +356,19 @@ def resolve_matching_names(
         ValueError: When not all regular expressions are matched and :attr:`raise_when_no_match` is True.
     """
     _keys = (keys,) if isinstance(keys, str) else tuple(keys)
-    idx, names = _resolve_matching_names_impl(_keys, tuple(list_of_strings), preserve_order, raise_when_no_match)
+    idx, names, _, all_matched = _resolve_matching_names_impl(
+        _keys, tuple(list_of_strings), preserve_order, raise_when_no_match
+    )
+    if not all_matched:
+        return [], []
     return list(idx), list(names)
 
 
 def clear_resolve_matching_names_cache() -> None:
-    """Discard all cached results from :func:`resolve_matching_names`.
+    """Discard cached results shared by the name and name-value resolvers.
 
     Call this when the simulation scene is torn down so that cached
-    name-resolution entries from destroyed assets do not accumulate
+    entries from :func:`resolve_matching_names` and :func:`resolve_matching_names_values` do not accumulate
     across scene rebuilds in long-lived processes.
     """
     _resolve_matching_names_impl.cache_clear()
@@ -404,10 +383,8 @@ def resolve_matching_names_values(
     """Match a list of regular expressions in a dictionary against a list of strings and return
     the matched indices, names, and values.
 
-    Note:
-        Unlike :func:`resolve_matching_names`, this function is not cached. Current callers
-        use it during initialization only (e.g. action/actuator config resolution), so caching
-        would add complexity without a measurable benefit.
+    Regex matching results are cached, but values are read from ``data`` on every call. Use
+    :func:`clear_resolve_matching_names_cache` to discard the cached matching results.
 
     If the :attr:`preserve_order` is False, the ordering of the matched indices and names is the same as the order
     of the provided list of strings. This means that the ordering is dictated by the order of the target strings
@@ -436,70 +413,14 @@ def resolve_matching_names_values(
         ValueError: When multiple matches are found for a string in the dictionary.
         ValueError: When not all regular expressions in the data keys are matched (if strict is True).
     """
-    # check valid input
     if not isinstance(data, dict):
         raise TypeError(f"Input argument `data` should be a dictionary. Received: {data}")
-    # find matching patterns
-    index_list = []
-    names_list = []
-    values_list = []
-    key_idx_list = []
-    # book-keeping to check that we always have a one-to-one mapping
-    # i.e. each target string should match only one regular expression
-    target_strings_match_found = [None for _ in range(len(list_of_strings))]
-    keys_match_found = [[] for _ in range(len(data))]
-    # loop over all target strings
-    for target_index, potential_match_string in enumerate(list_of_strings):
-        for key_index, (re_key, value) in enumerate(data.items()):
-            if re.fullmatch(re_key, potential_match_string):
-                # check if match already found
-                if target_strings_match_found[target_index]:
-                    raise ValueError(
-                        f"Multiple matches for '{potential_match_string}':"
-                        f" '{target_strings_match_found[target_index]}' and '{re_key}'!"
-                    )
-                # add to list
-                target_strings_match_found[target_index] = re_key
-                index_list.append(target_index)
-                names_list.append(potential_match_string)
-                values_list.append(value)
-                key_idx_list.append(key_index)
-                # add for regex key
-                keys_match_found[key_index].append(potential_match_string)
-    # reorder keys if they should be returned in order of the query keys
-    if preserve_order:
-        reordered_index_list = [None] * len(index_list)
-        global_index = 0
-        for key_index in range(len(data)):
-            for key_idx_position, key_idx_entry in enumerate(key_idx_list):
-                if key_idx_entry == key_index:
-                    reordered_index_list[key_idx_position] = global_index
-                    global_index += 1
-        # reorder index and names list
-        index_list_reorder = [None] * len(index_list)
-        names_list_reorder = [None] * len(index_list)
-        values_list_reorder = [None] * len(index_list)
-        for idx, reorder_idx in enumerate(reordered_index_list):
-            index_list_reorder[reorder_idx] = index_list[idx]
-            names_list_reorder[reorder_idx] = names_list[idx]
-            values_list_reorder[reorder_idx] = values_list[idx]
-        # update
-        index_list = index_list_reorder
-        names_list = names_list_reorder
-        values_list = values_list_reorder
-    # check that all regular expressions are matched
-    if strict and not all(keys_match_found):
-        # make this print nicely aligned for debugging
-        msg = "\n"
-        for key, value in zip(data.keys(), keys_match_found):
-            msg += f"\t{key}: {value}\n"
-        msg += f"Available strings: {list_of_strings}\n"
-        # raise error
-        raise ValueError(
-            f"Not all regular expressions are matched! Please check that the regular expressions are correct: {msg}"
-        )
-    # return
-    return index_list, names_list, values_list
+    items = tuple(data.items())
+    idx, names, key_idx, _ = _resolve_matching_names_impl(
+        tuple(key for key, _ in items), tuple(list_of_strings), preserve_order, strict
+    )
+    values = [value for _, value in items]
+    return list(idx), list(names), [values[i] for i in key_idx]
 
 
 def _resolve_matching_values_dense(value: dict[str, float | int] | float | int, names: list[str]) -> tuple[float, ...]:
@@ -508,8 +429,7 @@ def _resolve_matching_values_dense(value: dict[str, float | int] | float | int, 
     Scalars broadcast to every name. Mapping entries resolve through
     :func:`resolve_matching_names_values`; names not matched by any pattern
     resolve to zero. This zero fill is the shared contract for actuator
-    configuration values across model parsing, alias comparison, and USD
-    authoring.
+    configuration values across model parsing and alias comparison.
     """
     if isinstance(value, (float, int)):
         return (float(value),) * len(names)
@@ -522,45 +442,40 @@ def _resolve_matching_values_dense(value: dict[str, float | int] | float | int, 
 
 def find_unique_string_name(initial_name: str, is_unique_fn: Callable[[str], bool]) -> str:
     """Find a unique string name based on the predicate function provided.
-    The string is appended with "_N", where N is a natural number till the resultant string
-    is unique.
+
+    The string is appended with "_N", where N is a natural number, until the resultant string is unique.
+
     Args:
-        initial_name (str): The initial string name.
-        is_unique_fn (Callable[[str], bool]): The predicate function to validate against.
+        initial_name: The initial string name.
+        is_unique_fn: The predicate function to validate against.
+
     Returns:
-        str: A unique string based on input function.
+        A unique string based on input function.
     """
     if is_unique_fn(initial_name):
         return initial_name
     iterator = 1
-    result = initial_name + "_" + str(iterator)
-    while not is_unique_fn(result):
-        result = initial_name + "_" + str(iterator)
+    while not is_unique_fn(result := f"{initial_name}_{iterator}"):
         iterator += 1
     return result
 
 
-def find_root_prim_path_from_regex(prim_path_regex: str) -> tuple[str, int]:
+def find_root_prim_path_from_regex(prim_path_regex: str) -> tuple[str | None, int | None]:
     """Find the first prim above the regex pattern prim and its position.
+
     Args:
-        prim_path_regex (str): full prim path including the regex pattern prim.
+        prim_path_regex: Full prim path including the regex pattern prim.
+
     Returns:
-        Tuple[str, int]: First position is the prim path to the parent of the regex prim.
-                    Second position represents the level of the regex prim in the USD stage tree representation.
+        The prim path to the parent of the regex prim and the level of the regex prim in the USD stage tree.
+        Both are None when the path contains no regex pattern.
     """
+    regex_chars = set(r".^$*+?{}[]\|()")
     prim_paths_list = str(prim_path_regex).split("/")
-    root_idx = None
-    for prim_path_idx in range(len(prim_paths_list)):
-        chars = set("[]*|^")
-        if any((c in chars) for c in prim_paths_list[prim_path_idx]):
-            root_idx = prim_path_idx
-            break
-    root_prim_path = None
-    tree_level = None
-    if root_idx is not None:
-        root_prim_path = "/".join(prim_paths_list[:root_idx])
-        tree_level = root_idx
-    return root_prim_path, tree_level
+    for root_idx, prim_path in enumerate(prim_paths_list):
+        if regex_chars.intersection(prim_path):
+            return "/".join(prim_paths_list[:root_idx]), root_idx
+    return None, None
 
 
 def list_intersection(list1: list[Any], list2: list[Any] | None) -> list[Any]:
@@ -580,3 +495,43 @@ def list_intersection(list1: list[Any], list2: list[Any] | None) -> list[Any]:
         return list1
     set2 = set(list2)
     return [x for x in list1 if x in set2]
+
+
+@functools.lru_cache(maxsize=16)
+def _lambdas_by_line(source: str) -> dict[int, list[ast.Lambda]]:
+    """Index the lambdas of a source file by line, parsing the file once."""
+    index = {}
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Lambda):
+            index.setdefault(node.lineno, []).append(node)
+    return index
+
+
+def _lambda_source(value: Callable) -> str:
+    """Extract a lambda expression from the source file that defines it."""
+    code = value.__code__
+    lines, _ = inspect.findsource(value)
+    positions = {(line, col, end_line, end_col) for line, end_line, col, end_col in code.co_positions() if end_col}
+
+    def contains_code(node: ast.Lambda) -> bool:
+        span = (node.lineno, node.col_offset, node.end_lineno, node.end_col_offset)
+        # an enclosing lambda's code creates this one with exactly its span; its own code lies strictly inside
+        return span not in positions and all(span[:2] <= pos[:2] and pos[2:] <= span[2:] for pos in positions)
+
+    candidates = _lambdas_by_line("".join(lines)).get(code.co_firstlineno, [])
+    # without column positions (python -X no_debug_ranges) lambdas sharing a line cannot be told apart
+    if not positions and len(candidates) > 1:
+        raise ValueError(
+            f"Could not locate the source of lambda {value}: line {code.co_firstlineno} of {code.co_filename} holds"
+            " several lambdas and the interpreter recorded no column positions."
+        )
+    # several lambdas may share a line: the innermost one containing the code's positions is the source
+    nodes = [node for node in candidates if contains_code(node)]
+    if not nodes:
+        raise ValueError(f"Could not locate the source of lambda: {value}.")
+    node = nodes[-1]
+    if node.lineno == node.end_lineno:
+        # AST columns are UTF-8 byte offsets
+        return lines[node.lineno - 1].encode()[node.col_offset : node.end_col_offset].decode()
+    # a lambda spanning lines may rely on its enclosing brackets, so join it into one expression
+    return ast.unparse(node)

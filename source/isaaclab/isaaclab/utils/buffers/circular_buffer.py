@@ -7,6 +7,11 @@ from collections.abc import Sequence
 
 import torch
 
+from ..array import index_fill_
+
+# Frame size up to which one staged shift is faster than K - 1 slot copies (measured crossover is ~4 MiB).
+_STAGED_SHIFT_MAX_FRAME_BYTES = 2 * 1024 * 1024
+
 
 class CircularBuffer:
     """Circular buffer for storing a history of batched tensor data.
@@ -103,7 +108,12 @@ class CircularBuffer:
         Returns:
             Complete circular buffer with most recent entry at the end and oldest entry at the beginning of
             dimension 1. The shape is [batch_size, max_length, data.shape[1:]].
+
+        Raises:
+            RuntimeError: If no data has been appended yet.
         """
+        if self._buffer is None:
+            raise RuntimeError("The buffer is empty. Please append data before retrieving.")
         if self._stack_dim_internal is None:
             return torch.transpose(self._buffer, dim0=0, dim1=1)
         return torch.movedim(self._buffer, source=self._stack_dim_internal, destination=1)
@@ -133,29 +143,22 @@ class CircularBuffer:
     Operations.
     """
 
-    def reset(self, batch_ids: Sequence[int] | None = None):
+    def reset(self, batch_ids: Sequence[int] | slice | None = None):
         """Reset the circular buffer at the specified batch indices.
 
         Args:
             batch_ids: Elements to reset in the batch dimension. Default is None, which resets all the batch indices.
         """
-        # nothing to reset; arming the backfill would cost one full-buffer pass in append
-        if batch_ids is not None and len(batch_ids) == 0:
-            return
-        batch_ids_resolved: Sequence[int] | slice
         if batch_ids is None:
-            batch_ids_resolved = slice(None)
-        else:
-            batch_ids_resolved = batch_ids
-        self._num_pushes[batch_ids_resolved] = 0
+            batch_ids = slice(None)
+        # An empty reset must not arm a full-buffer backfill on the next append.
+        num_batches = len(range(self.batch_size)[batch_ids]) if isinstance(batch_ids, slice) else len(batch_ids)
+        if num_batches == 0:
+            return
+        index_fill_(self._num_pushes, batch_ids, 0)
         self._need_reset = True
         if self._buffer is not None:
-            # set buffer at batch_id reset indices to 0.0 so that the buffer() getter returns
-            # the cleared circular buffer after reset.
-            if self._stack_dim_internal is None:
-                self._buffer[:, batch_ids_resolved] = 0.0
-            else:
-                self._buffer[batch_ids_resolved] = 0.0
+            index_fill_(self._buffer, batch_ids, 0.0, dim=1 if self._stack_dim_internal is None else 0)
 
     def append(self, data: torch.Tensor):
         """Append the data to the circular buffer.
@@ -165,7 +168,7 @@ class CircularBuffer:
                 Shape is (batch_size, ...).
 
         Raises:
-            ValueError: If the input data has a different batch size than the buffer.
+            ValueError: If the input data has a different batch size or frame shape than the buffer.
             IndexError: On the first call, if the configured ``stack_dim`` is invalid for the
                 appended data's rank.
         """
@@ -173,20 +176,22 @@ class CircularBuffer:
         if data.shape[0] != self.batch_size:
             raise ValueError(f"The input data has '{data.shape[0]}' batch size while expecting '{self.batch_size}'")
 
-        data = data.to(self._device)
-
         if self._buffer is None:
             self._allocate_buffer(data)
 
-        # Shift slots so the newest write lands at the last K slot. Iterating front-to-back
-        # keeps adjacent-slot copies non-overlapping. Cheap at the typical frame-stack K=2-4.
-        if self._stack_dim_internal is None:
-            for i in range(self._max_len_int - 1):
-                self._buffer[i].copy_(self._buffer[i + 1])
-            self._buffer[-1] = data
+        k_pos = 0 if self._stack_dim_internal is None else self._stack_dim_internal
+        frame_shape = self._buffer.shape[:k_pos] + self._buffer.shape[k_pos + 1 :]
+        if data.shape != frame_shape:
+            raise ValueError(f"Expected data shape {frame_shape}, received {data.shape}.")
+        data = data.to(self._device)
+
+        # Drop the oldest slot and write the newest at the last K slot.
+        k = self._max_len_int
+        if k > 2 and data.numel() * data.element_size() <= _STAGED_SHIFT_MAX_FRAME_BYTES:
+            # small frames are launch bound: stage the overlapping shift in two kernels regardless of K
+            self._buffer.copy_(torch.cat((self._buffer.narrow(k_pos, 1, k - 1), data.unsqueeze(k_pos)), dim=k_pos))
         else:
-            k_pos = self._stack_dim_internal
-            k = self._max_len_int
+            # large frames are bandwidth bound: front-to-back slot copies move the least data
             for i in range(k - 1):
                 self._buffer.narrow(k_pos, i, 1).copy_(self._buffer.narrow(k_pos, i + 1, 1))
             self._buffer.narrow(k_pos, k - 1, 1).copy_(data.unsqueeze(k_pos))
@@ -230,18 +235,20 @@ class CircularBuffer:
     def __getitem__(self, key: torch.Tensor) -> torch.Tensor:
         """Retrieve the data from the circular buffer in last-in-first-out (LIFO) fashion.
 
-        If the requested index is larger than the number of pushes since the last call to :meth:`reset`,
-        the oldest stored data is returned.
+        If the requested index exceeds the available history since the last call to :meth:`reset`
+        or the buffer capacity, the oldest stored data is returned. Reset batches return zeros
+        until the next append.
 
         Args:
-            key: The index to retrieve from the circular buffer. The index should be less than the number of pushes
-                since the last call to :meth:`reset`. Shape is (batch_size,).
+            key: The number of steps back from the newest entry, with zero selecting the newest.
+                Indices beyond the retained history select the oldest stored entry. Shape is (batch_size,).
 
         Returns:
             The data from the circular buffer. Shape is (batch_size, ...).
 
         Raises:
-            ValueError: If the input key has a different batch size than the buffer.
+            ValueError: If the input key does not have shape (batch_size,).
+            TypeError: If the key does not contain integer history indices.
             RuntimeError: If the buffer is empty.
             NotImplementedError: If the buffer was created with ``stack_dim`` set.
         """
@@ -249,15 +256,15 @@ class CircularBuffer:
             raise NotImplementedError(
                 "Indexing via __getitem__ is not supported in stacked-output mode. Use .stacked or .buffer instead."
             )
-        # check the batch size
-        if len(key) != self.batch_size:
-            raise ValueError(f"The argument 'key' has length {key.shape[0]}, while expecting {self.batch_size}")
+        # a column key would broadcast against _num_pushes and select a matrix
+        if key.shape != (self.batch_size,):
+            raise ValueError(f"Expected key shape ({self.batch_size},), received {key.shape}.")
+        if key.dtype.is_floating_point or key.dtype.is_complex or key.dtype == torch.bool:
+            raise TypeError(f"Expected integer history indices, received {key.dtype}.")
         if self._buffer is None:
             raise RuntimeError("The buffer is empty. Please append data before retrieving.")
 
-        # Clamp to [0, ..] so batches with _num_pushes == 0 return the zeroed slot.
-        valid_keys = torch.clamp(torch.minimum(key, self._num_pushes - 1), min=0)
-        # The buffer is stored oldest->newest along dimension 0, so the most
-        # recent item lives at the last index.
-        index_in_buffer = (self._max_len_int - 1 - valid_keys).to(dtype=torch.long)
+        # The buffer is stored oldest->newest along dimension 0. The first append after a reset fills every slot,
+        # so keys past a batch's history already land on its oldest frame (or on zeros before that append).
+        index_in_buffer = (self._max_len_int - 1) - key.long().clamp(0, self._max_len_int - 1)
         return self._buffer[index_in_buffer, self._ALL_INDICES]

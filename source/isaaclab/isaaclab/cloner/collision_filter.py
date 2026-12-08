@@ -37,10 +37,11 @@ def filter_collisions(
     Raises:
         RuntimeError: If manager-owned collision filtering has already run.
     """
-    from isaaclab.physics import PhysicsManager  # noqa: PLC0415
     from isaaclab.physics._physx_collision_filter import _author_compact_environment_isolation  # noqa: PLC0415
+    from isaaclab.sim import SimulationContext  # noqa: PLC0415
 
-    if PhysicsManager._collision_filter_applied:
+    sim = SimulationContext.instance()
+    if sim is not None and sim.backend_manager._collision_filter_applied:
         raise RuntimeError(
             "cloner.filter_collisions() cannot run after PhysicsManager.apply_collision_filter() for this simulation."
         )

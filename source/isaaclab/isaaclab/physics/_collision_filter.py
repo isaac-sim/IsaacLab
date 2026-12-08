@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from .physics_manager_cfg import CollisionGroupCfg
+if TYPE_CHECKING:
+    from ..scene import CollisionGroupCfg
 
 
 @dataclass(frozen=True)
@@ -25,15 +27,11 @@ class CompiledCollisionFilter:
 
     def __init__(self, groups: dict[str, CollisionGroupCfg], env_template: str):
         """Compile group selectors using the clone plan's environment template."""
-        try:
-            env_regex_ns = env_template.format("[^/]+")
-        except (IndexError, KeyError, ValueError) as exc:
-            raise ValueError(f"Invalid environment template {env_template!r}.") from exc
+        env_regex_ns = env_template.format("[^/]+")
         self.groups = {
             name: _CompiledGroup(
                 selectors=tuple(
-                    re.compile(selector.replace("{ENV_REGEX_NS}", env_regex_ns))
-                    for selector in group.prim_path_exprs
+                    re.compile(selector.replace("{ENV_REGEX_NS}", env_regex_ns)) for selector in group.prim_path_exprs
                 ),
                 filtered_groups=frozenset(group.filtered_groups),
                 invert_filtered_groups=group.invert_filtered_groups,
@@ -58,9 +56,7 @@ class CompiledCollisionFilter:
             group = self.groups[group_name]
             if not second and group.invert_filtered_groups:
                 return True
-            if any(
-                (other_name in group.filtered_groups) != group.invert_filtered_groups for other_name in second
-            ):
+            if any((other_name in group.filtered_groups) != group.invert_filtered_groups for other_name in second):
                 return True
         return False
 

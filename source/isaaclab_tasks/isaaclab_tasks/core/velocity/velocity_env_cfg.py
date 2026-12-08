@@ -3,18 +3,22 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+"""Base configuration for the velocity-tracking locomotion environments on rough terrain."""
+
 import math
 from dataclasses import MISSING
 
+from isaaclab_neural.physics import NeRDSolverCfg
 from isaaclab_newton.physics import (
-    KaminoPADMMSolverCfg,
+    KaminoSCCCfg,
+    KaminoSCCSolverCfg,
     MJWarpSolverCfg,
     NewtonCfg,
     NewtonCollisionPipelineCfg,
     NewtonShapeCfg,
+    SteelSolverCfg,
 )
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_physx.physics import PhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
@@ -26,26 +30,22 @@ from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg, RayCasterCfg, patterns
 from isaaclab.sim import SimulationCfg
 from isaaclab.terrains import TerrainImporterCfg
+from isaaclab.terrains.config.rough import ROUGH_TERRAINS_CFG
+from isaaclab.utils import configclass, replace
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
-from isaaclab.utils.configclass import configclass
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
+from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
-import isaaclab_tasks.core.velocity.mdp as mdp
 from isaaclab_tasks.utils import PresetCfg
 
-##
-# Pre-defined configs
-##
-from isaaclab.terrains.config.rough import ROUGH_TERRAINS_CFG  # isort: skip
-
+from . import mdp
 
 ##
-# Physics presets
+# Physics backend presets
 ##
 
 
@@ -53,9 +53,8 @@ from isaaclab.terrains.config.rough import ROUGH_TERRAINS_CFG  # isort: skip
 class RoughPhysicsCfg(PresetCfg):
     """Shared backend presets for locomotion velocity environments."""
 
-    isaacsim_physx = PhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
     ovphysx = OvPhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+    physx = ovphysx
     newton_mjwarp = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             njmax=1000,
@@ -70,7 +69,27 @@ class RoughPhysicsCfg(PresetCfg):
         debug_mode=False,
         default_shape_cfg=NewtonShapeCfg(margin=0.0, ke=160000.0, kd=1100.0),
     )
-    newton_kamino = NewtonCfg(solver_cfg=KaminoPADMMSolverCfg(max_contacts_per_world=64))
+    newton_nerd = replace(newton_mjwarp, solver_cfg=NeRDSolverCfg(articulation="{ENV_REGEX_NS}/Robot"), num_substeps=1)
+    newton_steel = NewtonCfg(
+        solver_cfg=SteelSolverCfg(
+            update_mass_matrix_interval=2,
+            enable_joint_limits=True,
+            contact_friction_gap_max=0.02,
+            articulation_constraint_max=192,
+            free_body_constraint_max=32,
+        ),
+        collision_cfg=NewtonCollisionPipelineCfg(max_triangle_pairs=12_000_000),
+        num_substeps=2,
+        default_shape_cfg=NewtonShapeCfg(margin=0.01, ke=160000.0, kd=1100.0),
+    )
+    newton_kamino = NewtonCfg(
+        solver_cfg=KaminoSCCSolverCfg(
+            max_contacts_per_world=64,
+            sparse_jacobian=True,
+            sparse_dynamics=True,
+            dynamics_solver_cfg=KaminoSCCCfg(bilateral_solver_type="LLTBRCM"),
+        )
+    )
     default = newton_mjwarp
 
 
@@ -90,7 +109,7 @@ class MySceneCfg(InteractiveSceneCfg):
         terrain_generator=ROUGH_TERRAINS_CFG,
         max_init_terrain_level=5,
         collision_group=-1,
-        physics_material=sim_utils.RigidBodyMaterialCfg(
+        physics_material=sim_utils.PhysxRigidBodyMaterialCfg(
             friction_combine_mode="multiply",
             restitution_combine_mode="multiply",
             static_friction=1.0,
@@ -105,11 +124,11 @@ class MySceneCfg(InteractiveSceneCfg):
     )
     # robots
     robot: ArticulationCfg = MISSING
-    # sensors -- the concrete implementation is selected automatically from the active physics
-    # backend (Newton / PhysX / OvPhysX); backend-specific fields such as ``global_world_only`` are
-    # documented on the config and ignored by the backends that do not use them.
+    # sensors: the concrete implementation is selected automatically from the active physics backend;
+    # backend-specific fields such as ``global_world_only`` are ignored by the backends that do not use them
     height_scanner = RayCasterCfg(
         prim_path="{ENV_REGEX_NS}/Robot/base",
+        update_period=0.02,
         offset=RayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 20.0)),
         ray_alignment="yaw",
         pattern_cfg=patterns.GridPatternCfg(resolution=0.1, size=[1.6, 1.0]),
@@ -117,7 +136,9 @@ class MySceneCfg(InteractiveSceneCfg):
         mesh_prim_paths=["/World/ground"],
         global_world_only=True,
     )
-    contact_forces = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/Robot/[^/]*", history_length=3, track_air_time=True)
+    contact_forces = ContactSensorCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/[^/]*", history_length=3, track_air_time=True, update_period=0.005
+    )
     # lights
     sky_light = AssetBaseCfg(
         prim_path="/World/skyLight",
@@ -214,9 +235,7 @@ class EventsCfg:
         mode="startup",
         params={
             "asset_cfg": SceneEntityCfg("robot", body_names="base"),
-            # Multiplicative ±25% log-uniform. Scale-invariant across robot sizes
-            # (no per-robot kg overrides needed) with geometric mean 1.0 and
-            # symmetric inverse perturbation (acceleration symmetric around nominal).
+            # multiplicative +-25% log-uniform: scale-invariant across robot sizes with geometric mean 1.0
             "mass_distribution_params": (1 / 1.25, 1.25),
             "operation": "scale",
             "distribution": "log_uniform",
@@ -336,12 +355,34 @@ class CurriculumCfg:
 ##
 
 
+VELOCITY_SIM_CFG = SimulationCfg(
+    dt=0.005,
+    render_interval=4,
+    physics=RoughPhysicsCfg(),
+    visualizer_cfgs=VisualizerCfg(
+        cameras=[
+            TrackingCameraCfg(
+                eye=(1.8, -3.0, 1.1),
+                lookat=(0.15, 0.0, 0.0),
+                focal_length=26.0,
+                track_path="robot",
+                follow_heading=True,
+                heading_smoothing_time_constant=0.2,
+            )
+        ]
+    ),
+)
+"""Shared simulation defaults for locomotion velocity tasks."""
+
+
 @configclass
 class LocomotionVelocityRoughEnvCfg(ManagerBasedRLEnvCfg):
     """Configuration for the locomotion velocity-tracking environment."""
 
-    # Simulation settings — shared physics preset (PhysX + MJWarp) for all rough-terrain envs
-    sim: SimulationCfg = SimulationCfg(physics=RoughPhysicsCfg())
+    # Simulation settings
+    sim: SimulationCfg = VELOCITY_SIM_CFG
+    decimation: int = 4
+    episode_length_s: float = 20.0
     # Scene settings
     scene: MySceneCfg = MySceneCfg(num_envs=4096, env_spacing=2.5)
     # Basic settings
@@ -356,19 +397,7 @@ class LocomotionVelocityRoughEnvCfg(ManagerBasedRLEnvCfg):
 
     def __post_init__(self):
         """Post initialization."""
-        # general settings
-        self.decimation = 4
-        self.episode_length_s = 20.0
-        # simulation settings
-        self.sim.dt = 0.005
-        self.sim.render_interval = self.decimation
         self.sim.physics_material = self.scene.terrain.physics_material
-        # update sensor update periods
-        # we tick all the sensors based on the smallest update period (physics update period)
-        if self.scene.height_scanner is not None:
-            self.scene.height_scanner.update_period = self.decimation * self.sim.dt
-        if self.scene.contact_forces is not None:
-            self.scene.contact_forces.update_period = self.sim.dt
 
         # check if terrain levels curriculum is enabled - if so, enable curriculum for terrain generator
         # this generates terrains with increasing difficulty and is useful for training

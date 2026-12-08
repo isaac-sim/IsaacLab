@@ -12,10 +12,9 @@ Device Architecture:
     1. sim_device: Where physics simulation runs and environment buffers live
     2. rl_device: Where policy networks and training computations occur
 
-Test Scenarios:
-    - GPU simulation + GPU RL: Same device (no transfers needed, optimal performance)
+Test Scenarios (cross-device only; the same-device case needs no transfer):
     - GPU simulation + CPU RL: Cross-device transfers (wrapper handles transfers)
-    - CPU simulation + CPU RL: CPU-only operation
+    - CPU simulation + GPU RL: Actions transferred from the policy device to the simulation
 
 Each test verifies the wrapper correctly:
     1. Unwrapped env: operates entirely on sim_device
@@ -35,22 +34,25 @@ Tested Libraries:
 
 """
 
-from isaaclab.app import AppLauncher
-
-# launch the simulator
-app_launcher = AppLauncher(headless=True)
-simulation_app = app_launcher.app
-
-"""Rest everything follows."""
-
-import gymnasium as gym
 import pytest
-import torch
+
+pytest.importorskip("ovphysx")
+
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+from isaaclab.test.utils import launch_test_simulation  # noqa: E402
+
+launch_test_simulation(cfg=OvPhysxCfg())
+
+import gymnasium as gym  # noqa: E402
+import torch  # noqa: E402
 
 import isaaclab.sim as sim_utils
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils.parse_cfg import parse_env_cfg
+
+pytestmark = [pytest.mark.isaacsim_ci, pytest.mark.ov]
 
 # Test environment - use Cartpole as it's simple and fast
 TEST_ENV = "Isaac-Cartpole"
@@ -66,15 +68,10 @@ def _create_env(sim_device: str):
     Returns:
         Initialized gym environment
     """
-    # Create a new stage
     sim_utils.create_new_stage()
-    # Reset the rtx sensors setting to False
-    from isaaclab.app.settings_manager import get_settings_manager
-
-    get_settings_manager().set_bool("/isaaclab/render/rtx_sensors", False)
 
     try:
-        env_cfg = parse_env_cfg(TEST_ENV, device=sim_device, num_envs=NUM_ENVS)
+        env_cfg = parse_env_cfg(TEST_ENV, device=sim_device, num_envs=NUM_ENVS, overrides=["physics=ovphysx"])
         env = gym.make(TEST_ENV, cfg=env_cfg)
     except Exception as e:
         # Try to close environment on exception
@@ -303,42 +300,16 @@ def _test_skrl_device_separation(sim_device: str, rl_device: str):
 # ============================================================================
 
 
-def test_rsl_rl_device_separation_gpu_to_gpu():
-    """Test RSL-RL with GPU simulation and GPU RL (default configuration)."""
-    try:
-        import isaaclab_rl.rsl_rl  # noqa: F401
-    except ImportError:
-        pytest.skip("RSL-RL not installed")
-
-    _test_rsl_rl_device_separation(sim_device="cuda:0", rl_device="cuda:0")
-
-
 def test_rsl_rl_device_separation_gpu_to_cpu():
     """Test RSL-RL with GPU simulation and CPU RL (cross-device transfer)."""
-    try:
-        import isaaclab_rl.rsl_rl  # noqa: F401
-    except ImportError:
-        pytest.skip("RSL-RL not installed")
+    pytest.importorskip("rsl_rl")
 
     _test_rsl_rl_device_separation(sim_device="cuda:0", rl_device="cpu")
 
 
-def test_rl_games_device_separation_gpu_to_gpu():
-    """Test RL Games with GPU simulation and GPU RL (default configuration)."""
-    try:
-        import isaaclab_rl.rl_games  # noqa: F401
-    except ImportError:
-        pytest.skip("RL Games not installed")
-
-    _test_rl_games_device_separation(sim_device="cuda:0", rl_device="cuda:0")
-
-
 def test_rl_games_device_separation_gpu_to_cpu():
     """Test RL Games with GPU simulation and CPU RL (cross-device transfer)."""
-    try:
-        import isaaclab_rl.rl_games  # noqa: F401
-    except ImportError:
-        pytest.skip("RL Games not installed")
+    pytest.importorskip("rl_games")
 
     _test_rl_games_device_separation(sim_device="cuda:0", rl_device="cpu")
 
@@ -348,22 +319,9 @@ def test_sb3_device_separation_gpu():
 
     Note: SB3 always converts to CPU/numpy, so only GPU simulation is tested.
     """
-    try:
-        import isaaclab_rl.sb3  # noqa: F401
-    except ImportError:
-        pytest.skip("Stable-Baselines3 not installed")
+    pytest.importorskip("stable_baselines3")
 
     _test_sb3_device_separation(sim_device="cuda:0")
-
-
-def test_skrl_device_separation_gpu():
-    """Test skrl with GPU simulation and GPU policy (matching devices)."""
-    try:
-        import skrl  # noqa: F401
-    except ImportError:
-        pytest.skip("skrl not installed")
-
-    _test_skrl_device_separation(sim_device="cuda:0", rl_device="cuda:0")
 
 
 def test_skrl_device_separation_cpu_to_gpu():

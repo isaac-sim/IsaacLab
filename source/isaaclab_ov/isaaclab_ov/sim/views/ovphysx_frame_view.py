@@ -8,22 +8,22 @@
 from __future__ import annotations
 
 import logging
-import re
-from typing import Any
 
+import numpy as np
 import warp as wp
 
-from pxr import Gf, Usd, UsdGeom, UsdPhysics
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
 import isaaclab.sim as sim_utils
 from isaaclab import cloner
 from isaaclab.physics import PhysicsEvent
+from isaaclab.scene_data import SceneDataFormat
+from isaaclab.sim.utils.queries import resolve_prim_path_mapping
 from isaaclab.sim.views.base_frame_view import BaseFrameView
 from isaaclab.sim.views.usd_frame_view import UsdFrameView
 from isaaclab.sim.views.xform_space_writer import FrameViewLocalSpaceWriter, FrameViewWorldSpaceWriter
+from isaaclab.utils.string import resolve_matching_names
 from isaaclab.utils.warp import ProxyArray
-
-from isaaclab_ov.physics import OvPhysxManager
 
 logger = logging.getLogger(__name__)
 
@@ -264,7 +264,7 @@ def _write_site_local_from_local_poses_indexed(
 
 
 class OvPhysxFrameView(BaseFrameView):
-    """Batched prim view for non-physics prims tracked as sites on OVPhysX bodies.
+    """Batched frame view with read-only access to OVPhysX body frames.
 
     Each matched USD prim is resolved at init to a ``(body_index, site_local)``
     pair via ancestor walk: the nearest ancestor carrying ``UsdPhysics.RigidBodyAPI``
@@ -273,10 +273,8 @@ class OvPhysxFrameView(BaseFrameView):
     frame (``body_index = WORLD_BODY_INDEX``) and ``site_local`` stores the prim's
     USD world transform.
 
-    Body world poses are read each step via an OVPhysX ``RIGID_BODY_POSE`` tensor
-    binding -- the same data path the contact sensor uses -- and **not** via the
-    scene data provider's Newton model. This keeps the view usable in scenes
-    that do not declare the ``NEWTON_MODEL`` scene-data requirement.
+    Body world poses are read through an OVPhysX ``RIGID_BODY_POSE`` tensor binding.
+    A view of the body itself supports reads; writes remain owned by the asset API.
 
     World poses are computed on GPU as ``body_q[body_index] * site_local`` via
     a Warp kernel, with the world-attached branch returning ``site_local``
@@ -289,11 +287,6 @@ class OvPhysxFrameView(BaseFrameView):
     Getters return :class:`~isaaclab.utils.warp.ProxyArray`.  Setters
     accept ``wp.array``.
 
-    Limitations (v1):
-        All resolved rigid-body ancestors (plus their USD parents for local-pose
-        queries) must share a single env-wildcarded path pattern. Mixed
-        body-types per view raise :class:`NotImplementedError`. The common
-        case (one body type, wildcarded across envs) is fully supported.
     """
 
     def __init__(self, prim_path: str, device: str = "cpu", stage: Usd.Stage | None = None, **kwargs):
@@ -316,19 +309,41 @@ class OvPhysxFrameView(BaseFrameView):
         sim = sim_utils.SimulationContext.instance()
         plan = sim.get_clone_plan() if sim is not None else None
         self._clone_plan = plan
-        source_matches = tuple(cloner.query.iter_sources(plan, prim_path)) if plan is not None else ()
-        self._source_records = []
-        self._prims: list[Usd.Prim] = []
-        for source_root, destination_template, source_path, env_ids in source_matches:
-            source_pattern = re.compile(source_path)
-            source_prims = sim_utils.get_all_matching_child_prims(
-                source_root,
-                lambda prim: source_pattern.fullmatch(prim.GetPath().pathString) is not None,
-                stage=stage,
+        matches = []
+        if plan is not None:
+            sources = cloner.path.get_asset_prototype_paths(plan)
+            templates, starts, worlds, world_starts = cloner.path.get_world_prototype_asset_templates(
+                plan, include_world_indices=True
             )
-            self._prims.extend(source_prims)
-            self._source_records.extend((source_root, destination_template, prim, env_ids) for prim in source_prims)
-        if not source_matches:
+            # Resolve frame expressions through the closest declared asset, then inspect only its prototype subtree.
+            for group in np.flatnonzero(np.diff(world_starts[1:])) + 1:
+                for index in range(*starts[group : group + 2]):
+                    if (matched := cloner.path.match(prim_path, templates[index])) is not None:
+                        matches.append((group, index, matched))
+        self._source_sites = []
+        self._prims: list[Usd.Prim] = []
+        root_worlds = cloner.path.get_root_worlds(plan, prim_path) if plan is not None else None
+        if root_worlds is not None:
+            source = sim_utils.find_first_matching_prim(plan.env_template.format("[^/]+"), stage=stage)
+            self._prims = [source]
+            self._source_sites = [(str(source.GetPath()), plan.env_template, source, root_worlds)]
+        elif matches:
+            suffix = min((matched.suffix for _, _, matched in matches), key=len)
+            for group, index, matched in matches:
+                if matched.suffix != suffix:
+                    continue
+                env_ids = worlds[world_starts[group] : world_starts[group + 1]]
+                env_ids = env_ids[
+                    resolve_matching_names(matched.instance, env_ids.astype(str), raise_when_no_match=False)[0]
+                ]
+                if not len(env_ids):
+                    continue
+                root, template = sources[plan.topology.world_prototypes[index]], templates[index]
+                prims = resolve_prim_path_mapping(root, template, stage, suffix_regex=suffix)
+                for prim, source_root, destination_root in prims:
+                    self._prims.append(prim)
+                    self._source_sites.append((source_root, destination_root, prim, env_ids))
+        else:
             self._prims = sim_utils.find_matching_prims(prim_path, stage=stage)
         if not self._prims:
             raise ValueError(f"OvPhysxFrameView: pattern {prim_path!r} matched zero prims.")
@@ -337,165 +352,108 @@ class OvPhysxFrameView(BaseFrameView):
         self._usd_view: UsdFrameView | None = None
 
         # Try synchronous init; defer to PHYSICS_READY if the PhysX instance is not yet alive.
-        physx = self._try_get_physx()
+        self._backend_manager = sim.backend_manager
+        self._scene_data_provider = sim.get_scene_data_provider()
+        physx = self._backend_manager.get_physx_instance()
         if physx is not None:
-            self._initialize_impl(physx)
+            self._initialize_impl()
         else:
-            OvPhysxManager.register_callback(
+            self._backend_manager.register_callback(
                 self._on_physics_ready,
                 PhysicsEvent.PHYSICS_READY,
                 name=f"ovphysx_frame_view_{prim_path}",
             )
 
-    @staticmethod
-    def _try_get_physx() -> Any | None:
-        """Return the active OVPhysX ``PhysX`` instance, or ``None`` if not yet created."""
-        return OvPhysxManager.get_physx_instance()
-
     def _on_physics_ready(self, _event) -> None:
-        """Replace any prior root view when the OVPhysX ``PhysX`` instance becomes ready."""
-        physx = self._try_get_physx()
-        if physx is None:
-            raise RuntimeError("OvPhysxFrameView: PHYSICS_READY fired but OvPhysxManager has no PhysX instance.")
-        previous_root_view = getattr(self, "_root_view", None)
-        if previous_root_view is not None:
-            previous_root_view.close()
-            self._root_view = None
-            self._pose_binding = None
-        self._initialize_impl(physx)
+        """Resolve frames when the OVPhysX instance becomes ready."""
+        self._initialize_impl()
 
-    def _initialize_impl(self, physx: Any) -> None:
-        """Resolve prims to rigid-body ancestors and create a RIGID_BODY_POSE tensor binding.
+    def _initialize_impl(self) -> None:
+        """Resolve prims to rigid-body ancestors in the shared scene-data publication.
 
-        With a ClonePlan, site discovery reads only its authored source prims, whether or not
-        destination USD prims exist. The RIGID_BODY_POSE binding is the source of truth for the
-        site count, and per-env site paths are synthesized from the source prim paths.
+        Site discovery reads authored sources and expands their declared destinations.
+        The publication provides the row mapping for those bodies, independent of USD copies.
         """
-        from isaaclab_ov import tensor_types as TT  # noqa: PLC0415
-        from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView  # noqa: PLC0415
-
         xform_cache = UsdGeom.XformCache(Usd.TimeCode.Default())
         identity_xform7 = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 
-        # 0. Reject prim_paths that resolve to a rigid body itself: a FrameView
-        #    should track a non-physics child of a body (a sensor frame), not
-        #    the body. Mirrors the Newton guard at
-        #    ``newton_site_frame_view.py:572-584``.
-        for prim in self._prims:
-            if self._prim_or_template_has_rigid_body_api(prim):
-                raise ValueError(
-                    f"OvPhysxFrameView prim '{prim.GetPath().pathString}' resolves to a rigid body. "
-                    "FrameView should only be used for non-physics prims (cameras, sensor mounts, "
-                    "Xform markers). Use OvPhysX's RigidObject or Articulation APIs to control "
-                    "physics bodies directly, or point prim_path at a non-physics child of the body."
-                )
-
-        # 1. Resolve each (template) prim's ancestor body + the prim->ancestor offset.
-        per_prim_ancestor: list[str | None] = []
-        per_prim_site_local: list[list[float]] = []
-        for prim in self._prims:
-            ap, sl = self._resolve_rigid_body_ancestor(prim, xform_cache)
-            per_prim_ancestor.append(ap)
-            per_prim_site_local.append(sl)
-
-        # 2. Same resolution for each prim's USD parent (used by local-pose queries).
-        parent_ancestor: list[str | None] = []
-        parent_site_local: list[list[float]] = []
-        for prim in self._prims:
+        self._contains_physics_frames = any(prim.HasAPI(UsdPhysics.RigidBodyAPI) for prim in self._prims)
+        sources = self._source_sites or [
+            (str(prim.GetPath()), str(prim.GetPath()), prim, (-1,)) for prim in self._prims
+        ]
+        sites = []
+        for source_root, destination_template, prim, env_ids in sources:
+            body, local = self._resolve_rigid_body_ancestor(prim, xform_cache)
             parent = prim.GetParent()
-            if parent and parent.IsValid() and parent.GetPath().pathString != "/":
-                pap, psl = self._resolve_rigid_body_ancestor(parent, xform_cache)
-            else:
-                pap, psl = None, identity_xform7
-            parent_ancestor.append(pap)
-            parent_site_local.append(psl)
-
-        # 3. Dedup discovered ancestor paths into env-wildcarded patterns (one binding per pattern).
-        all_ancestors = [p for p in (per_prim_ancestor + parent_ancestor) if p is not None]
-        patterns = sorted({self._env_wildcardify(p) for p in all_ancestors})
-        if len(patterns) > 1:
-            raise NotImplementedError(
-                f"OvPhysxFrameView v1 supports a single body-type pattern; resolved {len(patterns)}"
-                f" patterns under prim_path={self._prim_path!r}: {patterns}."
+            parent_body, parent_local = (
+                self._resolve_rigid_body_ancestor(parent, xform_cache)
+                if parent and not parent.IsPseudoRoot()
+                else (None, identity_xform7)
             )
-
-        # 4. Create the RIGID_BODY_POSE binding (or operate in world-only mode).
-        if patterns:
-            pattern = patterns[0]
-            self._root_view = OvPhysxView(physx, pattern=pattern, device=self._device)
-            # ``try_binding_for`` returns None for a zero-match binding (the view rejects a
-            # 0-count binding); surface that as the explicit zero-bodies error below.
-            self._pose_binding = self._root_view.try_binding_for(TT.RIGID_BODY_POSE)
-            if self._pose_binding is None:
-                raise RuntimeError(
-                    f"OvPhysxFrameView: RIGID_BODY_POSE binding for pattern {pattern!r} matched zero bodies."
-                )
-            self._pose_buf = wp.zeros(self._pose_binding.shape, dtype=wp.float32, device=self._device)
-            binding_paths: list[str] = list(self._pose_binding.prim_paths)
-        else:
-            # All prims resolved as world-attached: no binding needed; kernels only hit the -1 branch.
-            self._root_view = None
-            self._pose_binding = None
-            self._pose_buf = wp.zeros((1, 7), dtype=wp.float32, device=self._device)
-            binding_paths = []
-
-        world_sites = self._expand_world_sites_from_clone_plan(xform_cache) if not binding_paths else []
-        # 5. Expand source prim data to one entry per binding row.
-        if binding_paths and len(binding_paths) > len(self._prims):
-            template_ancestor = per_prim_ancestor[0]
-            template_site_local = per_prim_site_local[0]
-            template_parent_ancestor = parent_ancestor[0]
-            template_parent_site_local = parent_site_local[0]
-            template_path = self._prims[0].GetPath().pathString
-
-            per_prim_ancestor = []
-            per_prim_site_local = []
-            parent_ancestor = []
-            parent_site_local = []
-            synthetic_prim_paths: list[str] = []
-            for body_path in binding_paths:
-                env_match = re.search(r"/World/envs/env_(\d+)", body_path)
-                env_token = env_match.group(0) if env_match else None
-                # Re-target the template path's env segment to this row's env_id.
-                if env_token is not None:
-                    synthetic_path = re.sub(r"/World/envs/env_\d+", env_token, template_path)
-                    ap = re.sub(r"/World/envs/env_\d+", env_token, template_ancestor) if template_ancestor else None
-                    pap = (
-                        re.sub(r"/World/envs/env_\d+", env_token, template_parent_ancestor)
-                        if template_parent_ancestor
-                        else None
+            source_path = Sdf.Path(source_root)
+            source_inverse = Gf.Matrix4d(1)
+            if self._source_sites:
+                source_match = cloner.path.match(source_root, self._clone_plan.env_template)
+                if source_match is not None:
+                    source_anchor = self._stage.GetPrimAtPath(
+                        self._clone_plan.env_template.format(source_match.instance)
                     )
-                else:
-                    synthetic_path = template_path
-                    ap = template_ancestor
-                    pap = template_parent_ancestor
-                per_prim_ancestor.append(ap)
-                per_prim_site_local.append(template_site_local)
-                parent_ancestor.append(pap)
-                parent_site_local.append(template_parent_site_local)
-                synthetic_prim_paths.append(synthetic_path)
-            self._synthetic_prim_paths: list[str] | None = synthetic_prim_paths
-            self._prims = [self._prims[0]] * len(binding_paths)
-        elif world_sites:
-            _, self._prims, per_prim_site_local, parent_site_local, synthetic_paths = map(
-                list, zip(*world_sites, strict=True)
-            )
-            per_prim_ancestor = [None] * len(world_sites)
-            parent_ancestor = [None] * len(world_sites)
-            self._synthetic_prim_paths = synthetic_paths
-        else:
-            self._synthetic_prim_paths = None
+                    source_inverse = xform_cache.GetLocalToWorldTransform(source_anchor).GetInverse()
+            for env_id in env_ids:
+                destination = Sdf.Path(destination_template.format(env_id))
+                site_path = str(destination.AppendPath(prim.GetPath().MakeRelativePath(source_path)))
+                body_path = str(destination.AppendPath(Sdf.Path(body).MakeRelativePath(source_path))) if body else None
+                parent_path = (
+                    str(destination.AppendPath(Sdf.Path(parent_body).MakeRelativePath(source_path)))
+                    if parent_body
+                    else None
+                )
+                site_local, parent_site_local = local, parent_local
+                if self._source_sites and (body is None or parent_body is None):
+                    placement = Gf.Matrix4d(1)
+                    if self._clone_plan.positions is not None:
+                        placement.SetTranslateOnly(Gf.Vec3d(*map(float, self._clone_plan.positions[env_id])))
+                    if body is None:
+                        site_local = _gf_matrix_to_xform7(
+                            xform_cache.GetLocalToWorldTransform(prim) * source_inverse * placement
+                        )
+                    if parent_body is None:
+                        destination_parent = Sdf.Path(site_path).GetParentPath()
+                        parent_match = cloner.path.match(str(destination_parent), self._clone_plan.env_template)
+                        if parent_match is None:
+                            # A shared parent above the cloned world does not inherit its placement.
+                            parent_world = xform_cache.GetLocalToWorldTransform(
+                                self._stage.GetPrimAtPath(destination_parent)
+                            )
+                        elif not parent_match.suffix:
+                            parent_world = placement
+                        else:
+                            parent_world = xform_cache.GetLocalToWorldTransform(parent) * source_inverse * placement
+                        parent_site_local = _gf_matrix_to_xform7(parent_world)
+                sites.append((int(env_id), prim, site_path, body_path, site_local, parent_path, parent_site_local))
+        sites.sort(key=lambda site: site[0])
+        (
+            _,
+            self._prims,
+            self._synthetic_prim_paths,
+            per_prim_ancestor,
+            per_prim_site_local,
+            parent_ancestor,
+            parent_site_local,
+        ) = map(list, zip(*sites, strict=True))
 
-        # 6. Build site_body and parent_site_body indices into the binding's row order.
-        path_to_row = {p: i for i, p in enumerate(binding_paths)}
-        site_bodies = [
-            path_to_row.get(ap, WORLD_BODY_INDEX) if ap is not None else WORLD_BODY_INDEX for ap in per_prim_ancestor
-        ]
-        parent_bodies = [
-            path_to_row.get(pap, WORLD_BODY_INDEX) if pap is not None else WORLD_BODY_INDEX for pap in parent_ancestor
-        ]
+        # Resolve sites against the shared scene-data publication once, in destination order.
+        body_paths = list(dict.fromkeys(path for path in (*per_prim_ancestor, *parent_ancestor) if path is not None))
+        self._body_count = len(body_paths)
+        self._body_mapping = self._scene_data_provider.create_mapping(body_paths) if body_paths else None
+        self._body_transforms = SceneDataFormat.Transform()
+        # Reads bind the shared publication; a view of static frames only reads none and keeps this empty array.
+        self._body_transforms.transforms = wp.empty(0, dtype=wp.transformf, device=self._device)
+        path_to_row = {path: i for i, path in enumerate(body_paths)}
+        site_bodies = [path_to_row[ap] if ap is not None else WORLD_BODY_INDEX for ap in per_prim_ancestor]
+        parent_bodies = [path_to_row[pap] if pap is not None else WORLD_BODY_INDEX for pap in parent_ancestor]
 
-        # 7. Allocate Warp arrays.
+        # Allocate Warp arrays.
         device = self._device
         self._site_body = wp.array(site_bodies, dtype=wp.int32, device=device)
         self._site_local = wp.array([wp.transform(*x) for x in per_prim_site_local], dtype=wp.transformf, device=device)
@@ -505,58 +463,13 @@ class OvPhysxFrameView(BaseFrameView):
         )
 
         count = len(per_prim_ancestor)
-        self._pos_buf = wp.zeros(count, dtype=wp.vec3f, device=device)
-        self._quat_buf = wp.zeros(count, dtype=wp.vec4f, device=device)
+        self._pos_buf, self._quat_buf = self._allocate_world_pose_buffers(count, device)
         self._local_pos_buf = wp.zeros(count, dtype=wp.vec3f, device=device)
         self._local_quat_buf = wp.zeros(count, dtype=wp.vec4f, device=device)
         self._pos_ta = ProxyArray(self._pos_buf)
         self._quat_ta = ProxyArray(self._quat_buf)
         self._local_pos_ta = ProxyArray(self._local_pos_buf)
         self._local_quat_ta = ProxyArray(self._local_quat_buf)
-
-    def _expand_world_sites_from_clone_plan(
-        self, xform_cache: UsdGeom.XformCache
-    ) -> list[tuple[int, Usd.Prim, list[float], list[float], str]]:
-        """Return plan-ordered source prims and projected poses for source-only world sites."""
-        if sum(len(env_ids) for _, _, _, env_ids in self._source_records) <= len(self._prims):
-            return []
-        plan = self._clone_plan
-        if plan is None:
-            raise RuntimeError("OvPhysxFrameView requires a clone plan for source-only world sites.")
-        plan_env_ids = range(plan.clone_mask.shape[1]) if plan.env_ids is None else plan.env_ids
-        column_by_env_id = {int(env_id): column for column, env_id in enumerate(plan_env_ids)}
-
-        records: list[tuple[int, Usd.Prim, list[float], list[float], str]] = []
-        for source_root, destination_template, source_prim, env_ids in self._source_records:
-            source_prim_path = source_prim.GetPath().pathString
-            suffix = cloner.path.relative_to(source_prim_path, source_root)
-            if suffix is None:
-                raise RuntimeError(f"OvPhysxFrameView source prim {source_prim_path!r} is not under {source_root!r}.")
-            source_world = xform_cache.GetLocalToWorldTransform(source_prim)
-            source_parent_world = xform_cache.GetLocalToWorldTransform(source_prim.GetParent())
-            source_match = cloner.path.match(source_root, destination_template)
-            source_anchor_world = Gf.Matrix4d(1.0)
-            if source_match is not None:
-                template_prefix, _ = cloner.path.split(destination_template)
-                source_anchor_path = template_prefix + source_match.instance
-                source_anchor = self._stage.GetPrimAtPath(source_anchor_path)
-                if not source_anchor.IsValid():
-                    raise RuntimeError(f"OvPhysxFrameView source anchor {source_anchor_path!r} is not on the stage.")
-                source_anchor_world = xform_cache.GetLocalToWorldTransform(source_anchor)
-            source_inverse = source_anchor_world.GetInverse()
-
-            for env_id in env_ids:
-                env_id = int(env_id)
-                destination_root = destination_template.format(env_id)
-                destination_world = Gf.Matrix4d(1.0)
-                if plan.positions is not None:
-                    destination_world.SetTranslateOnly(Gf.Vec3d(*map(float, plan.positions[column_by_env_id[env_id]])))
-                site_world = _gf_matrix_to_xform7(source_world * source_inverse * destination_world)
-                parent_world = _gf_matrix_to_xform7(source_parent_world * source_inverse * destination_world)
-                records.append((env_id, source_prim, site_world, parent_world, destination_root + suffix))
-
-        records.sort(key=lambda record: column_by_env_id[record[0]])
-        return records
 
     def _resolve_rigid_body_ancestor(
         self,
@@ -565,13 +478,6 @@ class OvPhysxFrameView(BaseFrameView):
     ) -> tuple[str | None, list[float]]:
         """Walk USD ancestors to find the nearest prim with ``UsdPhysics.RigidBodyAPI``.
 
-        Under OVPhysX scenes built with ``clone_usd=False`` (the default for
-        :class:`~isaaclab.scene.InteractiveScene`), only ``env_0`` carries the
-        authored RigidBodyAPI -- ``env_1..N`` exist only as physics-layer clones
-        and the corresponding USD prims (when present) are untyped Xforms.
-        :meth:`_prim_or_template_has_rigid_body_api` handles this by checking
-        the prim's env_0 equivalent when the API is not directly applied.
-
         Returns:
             ``(ancestor_path, [tx, ty, tz, qx, qy, qz, qw])``. ``ancestor_path`` is
             ``None`` when no rigid-body ancestor exists; the local transform in
@@ -579,45 +485,18 @@ class OvPhysxFrameView(BaseFrameView):
         """
         prim_world_tf = xform_cache.GetLocalToWorldTransform(prim)
         prim_world_tf.Orthonormalize()
-        # If the prim itself is a rigid body (directly or via env_0 template), the site offset is identity.
-        if self._prim_or_template_has_rigid_body_api(prim):
+        # A body frame has no offset from itself.
+        if prim.HasAPI(UsdPhysics.RigidBodyAPI):
             return prim.GetPath().pathString, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
         ancestor = prim.GetParent()
         while ancestor and ancestor.IsValid() and ancestor.GetPath().pathString != "/":
-            if self._prim_or_template_has_rigid_body_api(ancestor):
+            if ancestor.HasAPI(UsdPhysics.RigidBodyAPI):
                 ancestor_world_tf = xform_cache.GetLocalToWorldTransform(ancestor)
                 ancestor_world_tf.Orthonormalize()
                 local_tf = prim_world_tf * ancestor_world_tf.GetInverse()
                 return ancestor.GetPath().pathString, _gf_matrix_to_xform7(local_tf)
             ancestor = ancestor.GetParent()
         return None, _gf_matrix_to_xform7(prim_world_tf)
-
-    def _prim_or_template_has_rigid_body_api(self, prim: Usd.Prim) -> bool:
-        """Return whether the prim (or its ``env_0`` equivalent) has ``RigidBodyAPI`` applied.
-
-        Falls back to the env_0 template lookup so that ``clone_usd=False`` envs
-        (whose USD prims lack physics schemas) still resolve to the right body.
-        """
-        if prim.HasAPI(UsdPhysics.RigidBodyAPI):
-            return True
-        path = prim.GetPath().pathString
-        env_zero_path = self._env_zero_equivalent(path)
-        if env_zero_path == path:
-            return False
-        template_prim = self._stage.GetPrimAtPath(env_zero_path) if self._stage is not None else None
-        if template_prim is None or not template_prim.IsValid():
-            return False
-        return template_prim.HasAPI(UsdPhysics.RigidBodyAPI)
-
-    @staticmethod
-    def _env_zero_equivalent(path: str) -> str:
-        """Replace ``/World/envs/env_<digits>`` with ``/World/envs/env_0`` for template lookup."""
-        return re.sub(r"/World/envs/env_\d+", "/World/envs/env_0", path)
-
-    @staticmethod
-    def _env_wildcardify(path: str) -> str:
-        """Replace ``/World/envs/env_<digits>`` with ``/World/envs/env_*`` for binding patterns."""
-        return re.sub(r"/World/envs/env_\d+", "/World/envs/env_*", path)
 
     # ------------------------------------------------------------------
     # Properties
@@ -636,9 +515,7 @@ class OvPhysxFrameView(BaseFrameView):
     def prim_paths(self) -> list[str]:
         """List of one prim path per site.
 
-        For ``clone_usd=False`` scenes (where ``env_1..N`` have no USD prim)
-        the paths are synthesized by replacing ``env_0`` in the template prim's
-        path with each binding row's env_id.
+        Native-only clones use the destination paths declared by the clone plan.
         """
         if hasattr(self, "_synthetic_prim_paths") and self._synthetic_prim_paths is not None:
             return self._synthetic_prim_paths
@@ -671,21 +548,12 @@ class OvPhysxFrameView(BaseFrameView):
             )
 
     def _current_body_q(self) -> wp.array:
-        """Refresh and return the body-pose array sourced from the OVPhysX tensor binding.
-
-        Reads ``RIGID_BODY_POSE`` data into ``self._pose_buf`` and returns a
-        ``wp.transformf`` view. When no rigid-body ancestors were resolved at
-        init time (every prim was world-attached), the binding is ``None`` and
-        the returned view is a single-element placeholder buffer -- kernels
-        access it only via the world-attached (``site_body[i] == -1``) branch.
-
-        Returns:
-            ``wp.array(dtype=wp.transformf)`` -- a view over the binding-pose
-            buffer ``[num_bodies]``.
-        """
-        if self._pose_binding is not None:
-            self._root_view.read_into("rigid_body_pose", self._pose_buf)
-        return self._pose_buf.view(wp.transformf)
+        """Read body poses from the shared scene-data publication."""
+        if self._body_count:
+            self._scene_data_provider.get_transforms(
+                self._body_transforms, mapping=self._body_mapping, count=self._body_count
+            )
+        return self._body_transforms.transforms
 
     # ------------------------------------------------------------------
     # World / local pose APIs (Tasks 5 & 6)
@@ -700,9 +568,13 @@ class OvPhysxFrameView(BaseFrameView):
     # ------------------------------------------------------------------
 
     def _make_world_space_writer(self) -> FrameViewWorldSpaceWriter:
+        if self._contains_physics_frames:
+            raise ValueError("Use the asset API to write physics body transforms.")
         return _OvPhysxWorldSpaceWriter(self)
 
     def _make_local_space_writer(self) -> FrameViewLocalSpaceWriter:
+        if self._contains_physics_frames:
+            raise ValueError("Use the asset API to write physics body transforms.")
         return _OvPhysxLocalSpaceWriter(self)
 
     # ------------------------------------------------------------------

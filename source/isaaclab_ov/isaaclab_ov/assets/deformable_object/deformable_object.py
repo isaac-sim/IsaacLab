@@ -19,14 +19,15 @@ import warp as wp
 from pxr import UsdShade
 
 import isaaclab.sim as sim_utils
+from isaaclab import cloner
 from isaaclab.assets.deformable_object.base_deformable_object import BaseDeformableObject
 from isaaclab.markers import VisualizationMarkers
 from isaaclab.utils.warp import ProxyArray
+from isaaclab.utils.warp.memory import resolve_1d_indices, resolve_ids
 
 from isaaclab_ov import tensor_types as TT
-from isaaclab_ov.physics import OvPhysxManager
-from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView
 
+from ...sim.views.ovphysx_view import OvPhysxView
 from .deformable_object_data import DeformableObjectData
 from .kernels import (
     compute_nodal_state_w,
@@ -68,7 +69,7 @@ class DeformableObject(BaseDeformableObject):
             cfg: Configuration instance for the deformable object.
         """
         super().__init__(cfg)
-        OvPhysxManager.require_full_stage()
+        self._backend_manager.require_full_stage()
         self._DTYPE_TO_TORCH_TRAILING_DIMS = {**self._DTYPE_TO_TORCH_TRAILING_DIMS, vec6f: (6,)}
         self._deformable_type: str | None = None
         self._root_physx_view: OvPhysxDeformableBodyView | None = None
@@ -233,6 +234,7 @@ class DeformableObject(BaseDeformableObject):
         self._data._nodal_state_w.timestamp = -1.0
         self._data._root_pos_w.timestamp = -1.0
         self.root_view.set_attribute(self._sim_nodal_position_type, self._get_nodal_pos_w_f32(), indices=env_ids)
+        self._backend_manager.get_scene_data_backend().geometry_timestamp += 1
 
     def write_nodal_velocity_to_sim_index(
         self,
@@ -322,11 +324,11 @@ class DeformableObject(BaseDeformableObject):
         )
 
     def _initialize_impl(self) -> None:
-        physx_instance = OvPhysxManager.get_physx_instance()
+        physx_instance = self._backend_manager.get_physx_instance()
         if physx_instance is None:
             raise RuntimeError("OvPhysxManager has not been initialized yet.")
         self._ovphysx = physx_instance
-        self._device = OvPhysxManager.get_device()
+        self._device = self._backend_manager.get_device()
         if not wp.get_device(self._device).is_cuda:
             raise RuntimeError(
                 f"OVPhysX deformable tensors require a CUDA simulation device; received {self._device!r}."
@@ -413,12 +415,13 @@ class DeformableObject(BaseDeformableObject):
                 "Ensure that a deformable material is bound or a valid TetMesh or Mesh exists below the body."
             )
 
+        plan = self._backend_manager._sim.get_clone_plan()
         root_pattern = re.sub(r"\{ENV_REGEX_NS\}", "*", root_path_expr)
         root_pattern = sim_utils.path_expr_to_glob(root_pattern)
         try:
             self._root_physx_view = OvPhysxDeformableBodyView(
                 physx_instance,
-                pattern=root_pattern,
+                prim_paths=cloner.path.expand_env_pattern(root_pattern, plan),
                 device=self._device,
                 tensor_types=body_tensor_types,
                 eager=True,
@@ -453,7 +456,7 @@ class DeformableObject(BaseDeformableObject):
             try:
                 self._material_physx_view = OvPhysxView(
                     physx_instance,
-                    pattern=material_pattern,
+                    prim_paths=cloner.path.expand_env_pattern(material_pattern, plan),
                     device="cpu",
                     tensor_types=material_tensor_types,
                     eager=True,
@@ -528,19 +531,7 @@ class DeformableObject(BaseDeformableObject):
         dtype=wp.int32
     ):
         """Resolve environment indices to a device-resident int32 Warp array."""
-        if env_ids is None or (isinstance(env_ids, slice) and env_ids == slice(None)):
-            return self._ALL_INDICES
-        if isinstance(env_ids, torch.Tensor):
-            values = env_ids.to(device=self.device, dtype=torch.int32).contiguous()
-            return wp.from_torch(values, dtype=wp.int32)
-        if isinstance(env_ids, wp.array):
-            if env_ids.dtype != wp.int32:
-                values = wp.to_torch(env_ids).to(device=self.device, dtype=torch.int32).contiguous()
-                return wp.from_torch(values, dtype=wp.int32)
-            if str(env_ids.device) != self.device:
-                return wp.clone(env_ids, device=self.device)
-            return env_ids
-        return wp.array(list(env_ids), dtype=wp.int32, device=self.device)
+        return resolve_1d_indices(resolve_ids(ids=env_ids, all_ids=self._ALL_INDICES))
 
     @staticmethod
     def _arrays_overlap(first: wp.array, second: wp.array) -> bool:

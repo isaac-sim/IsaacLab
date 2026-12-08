@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
+import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import gymnasium as gym
@@ -43,8 +45,8 @@ from environ_docs import (  # noqa: E402
     ENVIRONMENT_BROWSER_TASKS_END_MARKER,
     ENVIRONMENT_BROWSER_TASKS_START_MARKER,
     EnvironmentDocRow,
-    _apply_preset_exclusions,
     _physics_names_for_docs,
+    _supports_warp_frontend,
     apply_rl_library_overrides,
     collect_environment_browser_preview_images,
     collect_environment_doc_rows,
@@ -63,13 +65,14 @@ from environ_docs import (  # noqa: E402
 from isaaclab.envs import ManagerBasedRLEnv  # noqa: E402
 
 import isaaclab_tasks  # noqa: E402, F401
-from isaaclab_tasks.utils.preset_target import PresetTarget  # noqa: E402
+from isaaclab_tasks.utils.hydra import PresetTarget  # noqa: E402
 
 
-def test_is_training_task_filters_inference_variants():
+def test_is_training_task_filters_non_training_variants():
     assert is_training_task("Isaac-Cartpole")
     assert not is_training_task("IsaacContrib-Assemble-Trocar-G129-Dex3-Eval")
     assert not is_training_task("Isaac-Repose-Cube-Shadow-Vision-Benchmark-Direct-v0")
+    assert not is_training_task("Isaac-RenderBenchmark-Franka-Cabinet")
 
 
 def test_get_workflow_detects_custom_manager_based_subclass():
@@ -77,6 +80,16 @@ def test_get_workflow_detects_custom_manager_based_subclass():
         pass
 
     assert get_workflow(CustomManagerBasedEnv) == "Manager Based"
+
+
+def test_mdp2_tasks_use_the_mdp2_workflow_without_the_warp_frontend():
+    import isaaclab_tasks_experimental  # noqa: F401
+
+    spec = gym.spec("Isaac-Cartpole-MDP2")
+    workflow = get_workflow(spec.entry_point)
+
+    assert workflow == "MDP2"
+    assert not _supports_warp_frontend(spec.id, workflow, {PresetTarget.PHYSICS: ["newton_mjwarp"]})
 
 
 def test_collect_environment_doc_rows_detects_custom_manager_based_subclasses():
@@ -114,15 +127,30 @@ def test_parse_rl_libraries_from_kwargs_handles_multi_agent_and_amp():
     assert agents["skrl"] == ["PPO", "AMP", "IPPO", "MAPPO"]
 
 
-def test_parse_rl_libraries_detects_vision_config_from_filename():
+def test_parse_rl_libraries_does_not_label_canonical_amp_alias_as_ppo():
+    kwargs = {
+        "env_cfg_entry_point": "ignored",
+        "skrl_cfg_entry_point": "agents:skrl_amp_cfg.yaml",
+        "skrl_amp_cfg_entry_point": "agents:skrl_amp_cfg.yaml",
+    }
+
+    assert parse_rl_libraries_from_kwargs(kwargs) == {"skrl": ["AMP"]}
+
+
+def test_parse_rl_libraries_does_not_treat_recipe_names_as_algorithms():
     kwargs = {
         "env_cfg_entry_point": "ignored",
         "rl_games_cfg_entry_point": "agents:rl_games_ppo_vision_cfg.yaml",
+        "rl_games_recurrent_cfg_entry_point": "agents:rl_games_recurrent_ppo_cfg.yaml",
         "rsl_rl_cfg_entry_point": "agents.rsl_rl_ppo_cfg:RunnerCfg",
+        "rsl_rl_recurrent_cfg_entry_point": "agents.rsl_rl_ppo_cfg:RecurrentRunnerCfg",
+        "skrl_cfg_entry_point": "agents:skrl_ppo_cfg.yaml",
+        "skrl_recurrent_cfg_entry_point": "agents:skrl_recurrent_ppo_cfg.yaml",
     }
     agents = parse_rl_libraries_from_kwargs(kwargs)
-    assert agents["rl_games"] == ["VISION"]
+    assert agents["rl_games"] == ["PPO"]
     assert agents["rsl_rl"] == ["PPO"]
+    assert agents["skrl"] == ["PPO"]
 
 
 def test_apply_rl_library_overrides_supplements_registry_gaps():
@@ -134,18 +162,18 @@ def test_apply_rl_library_overrides_supplements_registry_gaps():
 
 
 def test_format_presets_rst_single_and_multi_line():
-    single = format_presets_rst({PresetTarget.PHYSICS: ["physx", "isaacsim_physx", "newton_mjwarp"]})
-    assert single == "**physics=** ``isaacsim_physx``, ``newton_mjwarp``"
+    single = format_presets_rst({PresetTarget.PHYSICS: ["physx", "newton_mjwarp"]})
+    assert single == "**physics=** ``newton_mjwarp``"
 
     multi = format_presets_rst(
         {
-            PresetTarget.PHYSICS: ["physx", "isaacsim_physx"],
-            PresetTarget.RENDERER: ["rtx", "isaacsim_rtx", "ovrtx"],
+            PresetTarget.PHYSICS: ["physx", "ovphysx"],
+            PresetTarget.RENDERER: ["rtx", "ovrtx"],
             PresetTarget.DOMAIN: ["rgb", "depth"],
         }
     )
-    assert "| **physics=** ``isaacsim_physx``" in multi
-    assert "**renderer=** ``isaacsim_rtx``, ``ovrtx``" in multi
+    assert "| **physics=** ``ovphysx``" in multi
+    assert "**renderer=** ``ovrtx``" in multi
     assert "**presets=** ``rgb``, ``depth``" in multi
     assert "``physx``" not in multi
     assert "``rtx``" not in multi
@@ -154,22 +182,22 @@ def test_format_presets_rst_single_and_multi_line():
 def test_format_presets_rst_hides_domain_names_duplicated_by_physics():
     formatted = format_presets_rst(
         {
-            PresetTarget.PHYSICS: ["isaacsim_physx", "newton_kamino", "newton_mjwarp", "physx"],
+            PresetTarget.PHYSICS: ["newton_kamino", "newton_mjwarp", "physx"],
             PresetTarget.DOMAIN: ["newton_mjwarp", "physx"],
         }
     )
-    assert formatted == "**physics=** ``isaacsim_physx``, ``newton_kamino``, ``newton_mjwarp``"
+    assert formatted == "**physics=** ``newton_kamino``, ``newton_mjwarp``"
     assert "presets=" not in formatted
 
 
 def test_format_presets_rst_hides_physics_backend_mirrors_without_physics_preset():
     formatted = format_presets_rst(
         {
-            PresetTarget.PHYSICS: ["isaacsim_physx", "newton_mjwarp", "physx"],
-            PresetTarget.DOMAIN: ["newton_mjwarp", "ovphysx", "physx"],
+            PresetTarget.PHYSICS: ["newton_mjwarp", "physx"],
+            PresetTarget.DOMAIN: ["newton_mjwarp", "newton_steel", "ovphysx", "physx"],
         }
     )
-    assert formatted == "**physics=** ``isaacsim_physx``, ``newton_mjwarp``"
+    assert formatted == "**physics=** ``newton_mjwarp``"
     assert "ovphysx" not in formatted
 
 
@@ -178,7 +206,7 @@ def test_format_presets_rst_hides_concrete_backend_mirrors_without_typed_selecto
         {
             PresetTarget.PHYSICS: [],
             PresetTarget.RENDERER: [],
-            PresetTarget.DOMAIN: ["isaacsim_physx", "isaacsim_rtx", "ovrtx", "rgb"],
+            PresetTarget.DOMAIN: ["ovrtx", "rgb"],
         }
     )
     assert formatted == "**presets=** ``rgb``"
@@ -187,58 +215,80 @@ def test_format_presets_rst_hides_concrete_backend_mirrors_without_typed_selecto
 def test_format_presets_rst_keeps_ovphysx_on_physics():
     formatted = format_presets_rst(
         {
-            PresetTarget.PHYSICS: ["isaacsim_physx", "newton_kamino", "newton_mjwarp", "ovphysx", "physx"],
+            PresetTarget.PHYSICS: ["newton_kamino", "newton_mjwarp", "ovphysx", "physx"],
             PresetTarget.DOMAIN: ["newton_mjwarp", "physx"],
         }
     )
-    assert formatted == ("**physics=** ``isaacsim_physx``, ``newton_kamino``, ``newton_mjwarp``, ``ovphysx``")
+    assert formatted == ("**physics=** ``newton_kamino``, ``newton_mjwarp``, ``ovphysx``")
 
 
-def test_physics_names_for_docs_infers_physx_from_default():
+def test_physics_names_for_docs_infers_physx_from_default(monkeypatch):
+    from isaaclab_isaacsim.physics import PhysxCfg
+    from isaaclab_newton.physics import NewtonCfg
+
+    from isaaclab.sim import SimulationCfg
+    from isaaclab.utils import configclass
+
+    from isaaclab_tasks.utils import PresetCfg
+
+    @configclass
+    class LegacyPhysicsCfg(PresetCfg):
+        default = PhysxCfg()
+        newton_mjwarp = NewtonCfg()
+
+    @configclass
+    class LegacyEnvCfg:
+        sim = SimulationCfg(physics=LegacyPhysicsCfg())
+
+    task_name = "Isaac-Test-Legacy-Physics"
+    monkeypatch.setitem(
+        gym.registry,
+        task_name,
+        EnvSpec(id=task_name, entry_point=ManagerBasedRLEnv, kwargs={"env_cfg_entry_point": LegacyEnvCfg}),
+    )
     names = _physics_names_for_docs(
-        "IsaacContrib-Velocity-Flat-AnymalC",
+        task_name,
         {PresetTarget.PHYSICS: ["newton_mjwarp"], PresetTarget.DOMAIN: [], PresetTarget.RENDERER: []},
     )
     assert names == ["newton_mjwarp", "physx"]
 
 
-@pytest.mark.parametrize(
-    "task_name",
-    [
-        "IsaacContrib-Factory-Franka",
-        "IsaacContrib-Stack-Cube-Franka",
-        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor",
-        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position",
-        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-RmpFlow",
-        "IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel",
-    ],
-)
-def test_preset_exclusions_remove_runtime_disabled_task_combinations(task_name: str):
-    presets = {
-        PresetTarget.PHYSICS: ["isaacsim_physx", "newton_mjwarp"],
-        PresetTarget.RENDERER: ["isaacsim_rtx", "newton_renderer"],
-        PresetTarget.DOMAIN: ["rgb"],
+def test_collect_environment_doc_rows_reports_curated_mjwarp_support():
+    # Exercise every explicit stack-task exclusion plus representative supported and guarded rows.
+    expected = {
+        "IsaacContrib-NIST-Franka": False,
+        "IsaacContrib-Place-Mug-Agibot-Left-Arm-RmpFlow": False,
+        "IsaacContrib-Stack-Cube-Bin-Franka-IK-Rel-Mimic": False,
+        "IsaacContrib-Stack-Cube-BlueGreen-Franka-IK-Rel": False,
+        "IsaacContrib-Stack-Cube-BlueGreenRed-Franka-IK-Rel": False,
+        "IsaacContrib-Stack-Cube-Franka": False,
+        "IsaacContrib-Stack-Cube-Franka-IK-Abs": False,
+        "IsaacContrib-Stack-Cube-Franka-IK-Rel": False,
+        "IsaacContrib-Stack-Cube-Franka-IK-Rel-Blueprint": False,
+        "IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen": False,
+        "IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor": False,
+        "IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos": False,
+        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow": False,
+        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor": False,
+        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position": False,
+        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-RmpFlow": False,
+        "IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow": False,
+        "IsaacContrib-Stack-Cube-RedGreen-Franka-IK-Rel": False,
+        "IsaacContrib-Stack-Cube-RedGreenBlue-Franka-IK-Rel": False,
+        "IsaacContrib-Stack-Cube-SO101-IK-Abs-v0": False,
+        "IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0": False,
+        "IsaacContrib-Stack-Cube-SO101-v0": False,
+        "IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel": False,
     }
 
-    excluded = _apply_preset_exclusions(task_name, presets)
-
-    assert excluded == {
-        PresetTarget.PHYSICS: ["isaacsim_physx"],
-        PresetTarget.RENDERER: ["isaacsim_rtx", "newton_renderer"],
-        PresetTarget.DOMAIN: ["rgb"],
+    rows = collect_environment_doc_rows([gym.spec(task_name) for task_name in expected])
+    actual = {
+        row.task_name: "newton_mjwarp" in row.presets.get(PresetTarget.PHYSICS, [])
+        for row in rows
+        if row.presets is not None
     }
 
-
-def test_preset_exclusions_keep_supported_task_combinations():
-    presets = {
-        PresetTarget.PHYSICS: ["isaacsim_physx", "newton_mjwarp"],
-        PresetTarget.RENDERER: ["isaacsim_rtx", "newton_renderer"],
-        PresetTarget.DOMAIN: ["rgb"],
-    }
-
-    unchanged = _apply_preset_exclusions("Isaac-Lift-Franka", presets)
-
-    assert unchanged == presets
+    assert actual == expected
 
 
 def test_collect_environment_doc_rows_from_mock_specs():
@@ -267,32 +317,6 @@ def test_collect_environment_doc_rows_from_mock_specs():
     assert "sb3" in rows[0].rl_libraries
 
 
-def test_collect_environment_doc_rows_includes_registered_agent_preset_compatibility():
-    specs = [
-        EnvSpec(
-            id="Isaac-Camera",
-            entry_point="isaaclab.envs:ManagerBasedRLEnv",
-            kwargs={
-                "env_cfg_entry_point": "cfg:CameraEnvCfg",
-                "rsl_rl_cfg_entry_point": "agents:state_cfg",
-                "rsl_rl_feature_cfg_entry_point": "agents:feature_cfg",
-                "agent_preset_compatibility": {
-                    "rsl_rl_cfg_entry_point": ("rgb",),
-                    "rsl_rl_feature_cfg_entry_point": ("resnet18",),
-                    "missing_cfg_entry_point": ("unused",),
-                },
-            },
-        )
-    ]
-
-    rows = collect_environment_doc_rows(specs)
-
-    assert rows[0].agent_preset_compatibility == {
-        "rsl_rl_cfg_entry_point": ("rgb",),
-        "rsl_rl_feature_cfg_entry_point": ("resnet18",),
-    }
-
-
 def test_collect_environment_doc_rows_includes_checkpoint_preset_compatibility():
     """Checkpoint preset availability must be carried into generated browser rows."""
     row = collect_environment_doc_rows([gym.spec("Isaac-Cartpole-Camera-Direct")])[0]
@@ -301,6 +325,63 @@ def test_collect_environment_doc_rows_includes_checkpoint_preset_compatibility()
         "*": ("rgb",),
         "rl_games": ("depth",),
     }
+
+
+@pytest.mark.parametrize(
+    "task_name, expected_libraries",
+    [
+        ("Isaac-Velocity-Rough-G1-Depth-Student", ["rsl_rl"]),
+        ("Isaac-Velocity-Rough-G1-29DoF", []),
+        ("Isaac-Velocity-Flat-AnymalD", []),  # Distillation is an alternate agent, not the builder's default.
+    ],
+)
+def test_environment_browser_training_checkpoint_requirement(task_name, expected_libraries):
+    """Only a default distillation runner requires a teacher in generated training commands."""
+    row = collect_environment_doc_rows([gym.spec(task_name)])[0]
+    rendered = render_environment_browser_task_rows([row])
+    browser_row = json.loads(rendered.splitlines()[1].strip().removesuffix(","))
+
+    assert (browser_row[11] if len(browser_row) > 11 else []) == expected_libraries
+
+
+def test_franka_browser_presets_follow_frontend_and_publication_support():
+    """Holding remains selectable in Torch without advertising Warp support or an unpublished checkpoint."""
+    spec = gym.spec("Isaac-Reach-Franka")
+    kwargs = {key: value for key, value in spec.kwargs.items() if key != "pretrained_checkpoint_preset_compatibility"}
+    kwargs["pretrained_checkpoint_training_presets"] = {"rsl_rl": ("hold",)}
+    row = collect_environment_doc_rows([replace(spec, kwargs=kwargs)])[0]
+    rendered = render_environment_browser_task_rows([row])
+    browser_row = json.loads(rendered.splitlines()[1].strip().removesuffix(","))
+    torch_presets = browser_row[4].split(",")
+    warp_presets = browser_row[10] if len(browser_row) > 10 and browser_row[10] is not None else torch_presets
+
+    assert browser_row[6] is True
+    assert "hold" in torch_presets
+    assert "joint_pos" in warp_presets
+    assert "hold" not in warp_presets
+    assert "hold" not in browser_row[7].get("rsl_rl", ())
+
+
+@pytest.mark.parametrize(
+    "task_name, expected",
+    [
+        ("IsaacContrib-AutoMate-Assembly-Direct", {"||": ["ovphysx"]}),
+        (
+            "Isaac-Cartpole-Camera-Direct",
+            {
+                "newton_mjwarp|newton_warp|": [],
+                "ovphysx|ovrtx|": ["ovphysx", "ovrtx"],
+                "newton_mjwarp|newton_optix|": ["optix"],
+            },
+        ),
+        ("Isaac-Lift-Soft-Franka", {"||": ["tetrahedralization"], "ovphysx||": ["ovphysx", "tetrahedralization"]}),
+    ],
+)
+def test_collect_environment_doc_rows_includes_required_extras(task_name: str, expected):
+    row = collect_environment_doc_rows([gym.spec(task_name)])[0]
+    rendered = render_environment_browser_task_rows([row])
+    browser_row = json.loads(rendered.splitlines()[1].strip().removesuffix(","))
+    assert expected.items() <= browser_row[9].items()
 
 
 def test_collect_environment_doc_rows_excludes_deprecated_task_aliases():
@@ -400,8 +481,8 @@ def test_patch_curated_environment_tables_synchronizes_concrete_presets():
             workflow="Manager Based",
             rl_libraries={},
             presets={
-                PresetTarget.PHYSICS: ["isaacsim_physx", "newton_mjwarp", "ovphysx"],
-                PresetTarget.RENDERER: ["isaacsim_rtx", "ovrtx"],
+                PresetTarget.PHYSICS: ["newton_mjwarp", "ovphysx"],
+                PresetTarget.RENDERER: ["ovrtx"],
                 PresetTarget.DOMAIN: ["rgb"],
             },
         )
@@ -409,10 +490,8 @@ def test_patch_curated_environment_tables_synchronizes_concrete_presets():
 
     updated = patch_curated_environment_tables(original, rows)
 
-    assert "``isaacsim_physx``" in updated
     assert "``newton_mjwarp``" in updated
     assert "``ovphysx``" in updated
-    assert "``isaacsim_rtx``" in updated
     assert "``ovrtx``" in updated
     assert "``rgb``" in updated
     assert "``physx``" not in updated
@@ -425,13 +504,9 @@ def test_environment_browser_rows_include_concrete_core_and_contributed_selector
             workflow="Manager Based",
             rl_libraries={"rsl_rl": ["PPO"], "skrl": ["PPO"]},
             presets={
-                PresetTarget.PHYSICS: ["isaacsim_physx", "newton_mjwarp"],
-                PresetTarget.RENDERER: ["isaacsim_rtx", "ovrtx"],
+                PresetTarget.PHYSICS: ["newton_kamino", "newton_mjwarp"],
+                PresetTarget.RENDERER: ["ovrtx"],
                 PresetTarget.DOMAIN: ["rgb"],
-            },
-            agent_preset_compatibility={
-                "rsl_rl_cfg_entry_point": ("rgb",),
-                "rsl_rl_feature_cfg_entry_point": ("resnet18", "theia_tiny"),
             },
             supports_warp_frontend=True,
             pretrained_checkpoint_preset_compatibility={"*": ("rgb",), "rsl_rl": ("depth",)},
@@ -462,10 +537,9 @@ def test_environment_browser_rows_include_concrete_core_and_contributed_selector
 
     assert '"Isaac-Cartpole"' in updated
     assert '"rsl_rl,skrl"' in updated
-    assert '"isaacsim_physx,newton_mjwarp"' in updated
-    assert '"isaacsim_rtx,ovrtx"' in updated
+    assert '"newton_kamino,newton_mjwarp"' in updated
+    assert '"ovrtx"' in updated
     assert '"rgb"' in updated
-    assert '"rsl_rl_feature_cfg_entry_point": ["resnet18", "theia_tiny"]' in updated
     assert '"IsaacContrib-Cartpole"' in updated
     assert '"ovphysx"' in updated
     assert '"tasks/classic/cartpole.jpg"' in updated
@@ -489,13 +563,13 @@ def test_environment_browser_rows_include_mappo_as_the_skrl_default():
 
     rendered = render_environment_browser_task_rows(rows)
 
-    assert '["Isaac-Multi-Agent-Direct", "skrl", "", "", "", {}, "", false, {}, {"skrl": "MAPPO"}]' in rendered
+    assert '["Isaac-Multi-Agent-Direct", "skrl", "", "", "", "", false, {}, {"skrl": "MAPPO"}]' in rendered
 
 
 def test_collect_environment_browser_preview_images_preserves_generated_assignments():
     content = (
         f"{ENVIRONMENT_BROWSER_TASKS_START_MARKER}\n"
-        'const taskRows = [\n    ["Isaac-Cartpole", "rsl_rl", "newton_mjwarp", "", "", {}, '
+        'const taskRows = [\n    ["Isaac-Cartpole", "rsl_rl", "newton_mjwarp", "", "", '
         '"tasks/classic/cartpole.jpg"],\n];\n'
         f"{ENVIRONMENT_BROWSER_TASKS_END_MARKER}\n"
     )

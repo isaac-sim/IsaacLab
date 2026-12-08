@@ -3,14 +3,18 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from dataclasses import MISSING
+from __future__ import annotations
 
+from dataclasses import MISSING
+from typing import TYPE_CHECKING
+
+from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
-from isaaclab_physx.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
-from isaaclab.devices.openxr import XrCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
@@ -18,28 +22,45 @@ from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.markers.config import FRAME_MARKER_CFG
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors.frame_transformer.frame_transformer_cfg import FrameTransformerCfg, OffsetCfg
-from isaaclab.sim.schemas.schemas_cfg import RigidBodyPropertiesCfg
 from isaaclab.sim.spawners.from_files.from_files_cfg import GroundPlaneCfg, UsdFileCfg
+from isaaclab.utils import clone, configclass
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
-from isaaclab.utils.configclass import configclass
 
 from isaaclab_tasks.utils import PresetCfg
 
+from .. import ISAACLAB_TELEOP_AVAILABLE
 from . import mdp
 from .mdp import stack_events
 
+if TYPE_CHECKING:
+    from isaaclab_teleop import XrCfg
+
 # Shared rigid-body properties for the three stacking cubes (robot-neutral).
-_CUBE_PROPERTIES = RigidBodyPropertiesCfg(
-    solver_position_iteration_count=16,
-    solver_velocity_iteration_count=1,
-    max_angular_velocity=1000.0,
-    max_linear_velocity=1000.0,
-    max_depenetration_velocity=5.0,
-    disable_gravity=False,
-)
+_CUBE_PROPERTIES = [
+    PhysxRigidBodyCfg(
+        solver_position_iteration_count=16,
+        solver_velocity_iteration_count=1,
+        max_angular_velocity=1000.0,
+        max_linear_velocity=1000.0,
+        max_depenetration_velocity=5.0,
+        disable_gravity=False,
+    )
+]
+
+
+def _make_default_xr_cfg() -> XrCfg | None:
+    """Create the default stack XR configuration when Isaac Lab Teleop is installed."""
+    if not ISAACLAB_TELEOP_AVAILABLE:
+        return None
+
+    from isaaclab_teleop import XrCfg
+
+    return XrCfg(
+        anchor_pos=(-0.1, -0.5, -1.05),
+        anchor_rot=(0, 0, -0.5, 0.866),
+    )
 
 
 def make_ee_frame_cfg(
@@ -60,7 +81,7 @@ def make_ee_frame_cfg(
     Returns:
         The configured :class:`FrameTransformerCfg`.
     """
-    marker_cfg = FRAME_MARKER_CFG.copy()
+    marker_cfg = clone(FRAME_MARKER_CFG)
     marker_cfg.markers["frame"].scale = marker_scale
     marker_cfg.prim_path = "/Visuals/FrameTransformer"
     return FrameTransformerCfg(
@@ -74,7 +95,7 @@ def make_ee_frame_cfg(
     )
 
 
-def apply_default_semantics(scene: "ObjectTableSceneCfg") -> None:
+def apply_default_semantics(scene: ObjectTableSceneCfg) -> None:
     """Tag the table, ground, and robot with their semantic classes.
 
     Call this from a robot env cfg's ``__post_init__`` after the robot has been set (the robot is
@@ -287,11 +308,23 @@ class TerminationsCfg:
     success = DoneTerm(func=mdp.cubes_stacked)
 
 
+SURFACE_GRIPPER_PHYSX_CFG = PhysxCfg(
+    bounce_threshold_velocity=0.01,
+    gpu_found_lost_aggregate_pairs_capacity=1024 * 1024 * 4,
+    gpu_total_aggregate_pairs_capacity=2**21,
+    friction_correlation_distance=0.00625,
+    # Let object contacts stall position-driven grippers before they tunnel through a grasp.
+    solve_articulation_contact_last=True,
+)
+"""Isaac Sim PhysX configuration of the stack tasks with a surface gripper, which only Isaac Sim implements."""
+
+
 @configclass
 class PhysicsCfg(PresetCfg):
     """Physics backend presets for stack tasks."""
 
-    isaacsim_physx = PhysxCfg(
+    ovphysx = OvPhysxCfg(
+        friction_offset_threshold=0.04,
         bounce_threshold_velocity=0.01,
         gpu_found_lost_aggregate_pairs_capacity=1024 * 1024 * 4,
         gpu_total_aggregate_pairs_capacity=2**21,
@@ -307,10 +340,8 @@ class PhysicsCfg(PresetCfg):
             nconmax=200,
             impratio=10.0,
             cone="elliptic",
-            update_data_interval=2,
             iterations=100,
             ls_iterations=15,
-            ls_parallel=False,
             use_mujoco_contacts=False,
             ccd_iterations=35,
         ),
@@ -319,14 +350,14 @@ class PhysicsCfg(PresetCfg):
         num_substeps=2,
         debug_mode=False,
     )
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx)
-    default = isaacsim_physx
+    physx = ovphysx
+    default = ovphysx
 
 
 def raise_if_surface_gripper_on_newton(env_cfg) -> None:
     """Reject Newton physics for scenes that configure a surface gripper.
 
-    Surface grippers are a PhysX/Isaac Sim feature (:class:`~isaaclab_physx.assets.SurfaceGripperCfg`)
+    Surface grippers are a PhysX/Isaac Sim feature (:class:`~isaaclab_isaacsim.assets.SurfaceGripperCfg`)
     with no Newton equivalent. This raises an actionable error at config-validation time
     instead of failing later during scene creation with an opaque ``isaacsim.core`` import error.
 
@@ -338,7 +369,7 @@ def raise_if_surface_gripper_on_newton(env_cfg) -> None:
     if isinstance(env_cfg.sim.physics, NewtonCfg):
         raise ValueError(
             "Surface grippers are only supported by the PhysX backend; the Newton backend has no "
-            "surface-gripper implementation. Re-run this task with physics=isaacsim_physx (the default)."
+            "surface-gripper implementation. Re-run this task with its default physics."
         )
 
 
@@ -361,7 +392,7 @@ class StackEnvCfg(ManagerBasedRLEnvCfg):
     """Configuration for the stacking environment."""
 
     # Scene settings
-    scene: ObjectTableSceneCfg = ObjectTableSceneCfg(num_envs=1, env_spacing=2.5, replicate_physics=False)
+    scene: ObjectTableSceneCfg = ObjectTableSceneCfg(num_envs=1, env_spacing=2.5)
     # Basic settings
     observations: ObservationsCfg = ObservationsCfg()
     actions: ActionsCfg = ActionsCfg()
@@ -374,10 +405,7 @@ class StackEnvCfg(ManagerBasedRLEnvCfg):
     events = None
     curriculum = None
 
-    xr: XrCfg = XrCfg(
-        anchor_pos=(-0.1, -0.5, -1.05),
-        anchor_rot=(0, 0, -0.5, 0.866),
-    )
+    xr: XrCfg | None = _make_default_xr_cfg()
 
     def __post_init__(self):
         """Post initialization."""
