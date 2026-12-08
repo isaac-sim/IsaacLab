@@ -136,7 +136,7 @@ def test_lidar_world_pose_composes_a_rotated_parent():
 
 
 def test_cpu_mapped_spherical_cloud_preserves_returns():
-    """Decode a CPU fallback map containing an oblique hit and a missed slot."""
+    """Write a CPU fallback map only into environments selected by the mask."""
     from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud
 
     from isaaclab.sensors import LidarData
@@ -144,17 +144,28 @@ def test_cpu_mapped_spherical_cloud_preserves_returns():
     class MappedCloud(dict):
         params = {"coordsType": np.array([1]), "tileStridePoints": np.array([2])}
 
+    coordinates = np.array([[90.0, -30.0, 2.0], [10.0, 20.0, 3.0]], dtype=np.float32)
+    flags = np.array([0x40, 0], dtype=np.int32)
+    intensity = np.array([0.75, 1.0], dtype=np.float32)
     cloud = MappedCloud(
-        Coordinates=np.array([[90.0, -30.0, 2.0], [10.0, 20.0, 3.0]], dtype=np.float32),
-        Flags=np.array([0x40, 0], dtype=np.int32),
-        Intensity=np.array([0.75, 1.0], dtype=np.float32),
+        Coordinates=np.concatenate((coordinates, coordinates), axis=0),
+        Flags=np.concatenate((flags, flags), axis=0),
+        Intensity=np.concatenate((intensity, intensity), axis=0),
     )
-    data = LidarData(1, 2, "cpu")
-    copy_tiled_point_cloud(cloud, data.points.torch, data.intensity.torch, data.valid.torch)
+    data = LidarData(2, 2, "cpu")
+    env_mask = wp.array([True, False], dtype=wp.bool, device="cpu")
+    copy_tiled_point_cloud(
+        cloud,
+        data.points.torch,
+        data.intensity.torch,
+        data.valid.torch,
+        env_mask=env_mask,
+    )
     torch.testing.assert_close(data.points.torch[0, 0], torch.tensor([0.0, math.sqrt(3.0), -1.0]))
     assert torch.isinf(data.points.torch[0, 1]).all()
-    torch.testing.assert_close(data.valid.torch, torch.tensor([[True, False]]))
-    torch.testing.assert_close(data.intensity.torch, torch.tensor([[0.75, 0.0]]))
+    torch.testing.assert_close(data.valid.torch, torch.tensor([[True, False], [False, False]]))
+    torch.testing.assert_close(data.intensity.torch, torch.tensor([[0.75, 0.0], [0.0, 0.0]]))
+    assert torch.isinf(data.points.torch[1]).all()
 
 
 @pytest.mark.integration
@@ -181,7 +192,6 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
                 mass_props=sim_utils.MassCfg(mass=1.0),
             ),
         )
-        # Two rays, fired together. instant_lidar publishes the whole scan in one render step.
         lidar = _lidar_cfg(
             prim_path="{ENV_REGEX_NS}/Lidar",
             scan_type="solidState",
@@ -192,11 +202,10 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
             instant_lidar=True,
             offset=OVRTXLidarCfg.OffsetCfg(pos=(0.2, 0.1, 3.0), rot=(0.0, 0.0, 0.5, math.sqrt(0.75))),
         )
-
-        # Same pattern in spherical coordinates and in the world frame. replace() keeps instant_lidar.
         spherical = replace(lidar, prim_path="{ENV_REGEX_NS}/Spherical", elements_coords_type="SPHERICAL")
         world = replace(lidar, prim_path="{ENV_REGEX_NS}/WorldLidar", output_frame_of_reference="WORLD")
         world_spherical = replace(world, prim_path="{ENV_REGEX_NS}/WorldSpherical", elements_coords_type="SPHERICAL")
+        periodic = replace(lidar, prim_path="{ENV_REGEX_NS}/Periodic", update_period=10.0)
 
     with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=OvPhysxCfg())) as sim:
         scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0))
@@ -208,28 +217,36 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
         data = lidar.data
         points, valid = data.points.torch, data.valid.torch
 
-        # Both tiles hit. Each environment has two rays, and every return is valid and finite.
         assert points.shape == (2, 2, 3)
         assert valid.all()
         assert torch.isfinite(points).all()
-
-        # Hits are sensor-local. The tiles are 8 m apart, so a world-frame leak would separate the rows.
         torch.testing.assert_close(points[0], points[1], atol=1e-3, rtol=0.0)
 
-        # Spherical samples convert to the same Cartesian points. This does not compare sensor and world frames.
         for native, converted in ((lidar, scene["spherical"]), (scene["world"], scene["world_spherical"])):
             expected, actual = native.data, converted.data
             assert expected.valid.torch.all()
             torch.testing.assert_close(actual.valid.torch, expected.valid.torch)
             torch.testing.assert_close(actual.points.torch, expected.points.torch, atol=1e-4, rtol=1e-5)
 
-        # Reset is per environment. Clearing tile 0 leaves the captured returns of tile 1 in place.
         kept = points[1].clone()
         lidar.reset(env_ids=[0])
         assert not lidar.data.valid.torch[0].any()
         assert not torch.isfinite(lidar.data.points.torch[0]).any()
         assert lidar.data.valid.torch[1].all()
         torch.testing.assert_close(lidar.data.points.torch[1], kept)
+
+        periodic = scene["periodic"]
+        periodic_kept = periodic.data.points.torch[1].clone()
+        periodic.reset(env_ids=[0])
+        target = scene["target"]
+        pose = target.data.root_link_pose_w.torch.clone()
+        pose[1, :3] += pose.new_tensor([0.3, 0.3, -0.3])
+        target.write_root_pose_to_sim_index(root_pose=pose)
+        sim.step()
+        scene.update(sim.get_physics_dt())
+        assert not torch.allclose(lidar.data.points.torch[1], kept, atol=1e-3)
+        assert periodic.data.valid.torch[0].all()
+        torch.testing.assert_close(periodic.data.points.torch[1], periodic_kept)
 
 
 @pytest.mark.integration
@@ -248,7 +265,6 @@ def test_referenced_lidar_follows_authored_mount():
 
     def spawn_platform(path, cfg, **kwargs):
         platform = sim_utils.spawn_cuboid(path, cfg, **kwargs)
-        # 30° about Y pitches the forward ray off vertical. The mount is 3 m above the platform origin.
         mount = OVRTXLidarCfg.OffsetCfg(
             pos=(0.3, 0.0, 3.0), rot=(0.0, math.sin(math.pi / 12), 0.0, math.cos(math.pi / 12))
         )
@@ -270,7 +286,6 @@ def test_referenced_lidar_follows_authored_mount():
                 mass_props=sim_utils.MassCfg(mass=1.0),
             ),
         )
-        # spawn=None binds the prim authored on the platform instead of creating another lidar.
         lidar = _lidar_cfg(
             prim_path="{ENV_REGEX_NS}/Platform/Lidar",
             spawn=None,
@@ -284,19 +299,14 @@ def test_referenced_lidar_follows_authored_mount():
         sim.reset()
         platform = scene["platform"]
         pose = platform.data.root_link_pose_w.torch.clone()
-
-        # The top face is at z = 0.5. A 30° tilt over the remaining 2.5 m shifts the hit toward -X.
         local_hit = pose.new_tensor([0.3 - 2.5 * math.tan(math.pi / 6), 0.0, 0.5])
 
-        # The first pass leaves both platforms still. The second moves environment 1 by 0.4 m.
         for displacement in (0.0, 0.4):
             pose[1, 0] += displacement
             platform.write_root_pose_to_sim_index(root_pose=pose)
             sim.step()
             scene.update(sim.get_physics_dt())
             data = scene["lidar"].data
-
-            # Both tiles hit. World points follow the platform: pose plus the platform-frame hit.
             assert data.valid.torch.all()
             torch.testing.assert_close(data.points.torch[:, 0], pose[:, :3] + local_hit, atol=1e-3, rtol=0.0)
 
@@ -365,14 +375,11 @@ def test_lidar_capture(update_period, instant_lidar, frame_rate):
         lidar_time = 0.0
         since_capture = 0.0
         closed_scan = False
-        # A step that does not close a scan leaves the last complete scan in place.
         held_scan = None
-        # Half a second of sim time, reading the lidar every step like an observation term.
         for step in range(math.ceil(0.5 / dt)):
             sim.step()
             scene.update(dt)
             since_capture += dt
-            # Reset leaves the sensor unsampled, so the first positive step always captures.
             if lidar_time == 0.0 or since_capture >= update_period - 1e-6:
                 previous = lidar_time
                 lidar_time += sample_dt
