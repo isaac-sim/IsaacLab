@@ -106,10 +106,11 @@ def test_obs_space_follows_clip_constraint():
             assert np.all(term_space.high == high)
 
 
-@pytest.mark.kitless
-@pytest.mark.parametrize("env_kind", ["manager", "direct", "marl"])
-def test_final_observations_are_owned_and_cleared_each_step_and_reset(env_kind: str) -> None:
-    """Autoreset and viewer-reset steps expose owned terminal observations; later steps and resets drop them."""
+@pytest.mark.parametrize(
+    "env_kind,rendering", [("manager", False), ("manager", True), ("direct", True), ("marl", True)]
+)
+def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind: str, rendering: bool) -> None:
+    """Reset sources share one forward/render boundary and preserve only the current terminal sample."""
     cls = {"manager": ManagerBasedRLEnv, "direct": DirectRLEnv, "marl": DirectMARLEnv}[env_kind]
     env = object.__new__(cls)
     env._is_closed = True
@@ -119,35 +120,53 @@ def test_final_observations_are_owned_and_cleared_each_step_and_reset(env_kind: 
         compute_final_obs=True,
         action_noise_model=None,
         observation_noise_model=None,
-        num_rerenders_on_reset=0,
+        num_rerenders_on_reset=2,
         wait_for_textures=False,
         events=True,
     )
     agents = ["a", "b"] if env_kind == "marl" else [None]
     state = torch.tensor([[10.0], [20.0]])
+    poses, image = state.clone(), state.clone()
+    calls = []
     manual_reset_requested = []
 
     def extras_of(agent):
         return env.extras[agent] if agent else env.extras
 
-    def reset(ids):
+    def reset(ids) -> None:
+        calls.append("reset")
         state[ids] = -1
         for agent in agents:
             extras_of(agent)["log"] = {"episode": 1}
 
+    def simulate(**kwargs) -> None:
+        state.add_(1)
+        poses.copy_(state)
+
+    def forward() -> None:
+        poses.copy_(state)
+        calls.append("forward")
+
+    def render(**kwargs) -> None:
+        image.copy_(poses)
+        calls.append("render")
+
     env.sim = SimpleNamespace(
         device="cpu",
-        is_rendering=False,
+        is_rendering=rendering,
         is_playing=lambda: True,
         consume_reset_request=lambda: manual_reset_requested.pop() if manual_reset_requested else False,
-        step=lambda **kwargs: state.add_(1),
-        forward=lambda: None,
+        step=simulate,
+        forward=forward,
+        render=render,
     )
     env.scene = SimpleNamespace(
-        num_envs=2, write_data_to_sim=lambda: None, update=lambda **kwargs: None, reset_to=lambda *args, **kwargs: None
+        num_envs=2,
+        write_data_to_sim=lambda: calls.append("write"),
+        update=lambda **kwargs: None,
+        reset_to=lambda *args, **kwargs: None,
     )
-    env.render_enabled = False
-    env.has_rtx_sensors = False
+    env.render_enabled = env.has_rtx_sensors = rendering
     env.video_recorders = []
     env._physics_handles_decimation = False
     env._physics_handles_actions = False
@@ -178,10 +197,10 @@ def test_final_observations_are_owned_and_cleared_each_step_and_reset(env_kind: 
             record_post_step=lambda: None,
             record_post_physics_decimation_step=lambda: None,
             record_pre_reset=lambda ids: None,
-            record_post_reset=lambda ids: None,
+            record_post_reset=lambda ids: torch.testing.assert_close((image if rendering else poses)[ids], state[ids]),
         )
         env.action_manager = SimpleNamespace(process_action=lambda action: None, apply_action=lambda: None)
-        env.termination_manager = SimpleNamespace(compute=lambda: done.clone(), terminated=done, time_outs=timeout)
+        env.termination_manager = SimpleNamespace(compute=lambda: done | timeout, terminated=done, time_outs=timeout)
         env.reward_manager = SimpleNamespace(compute=lambda **kwargs: reward)
         env.command_manager = SimpleNamespace(compute=lambda **kwargs: None)
     else:
@@ -200,6 +219,9 @@ def test_final_observations_are_owned_and_cleared_each_step_and_reset(env_kind: 
             actions = {a: torch.zeros(2, 1) for a in agents}
 
     def terminal(agent):
+        torch.testing.assert_close(poses, state)
+        if rendering:
+            torch.testing.assert_close(image, state)
         obs = extras_of(agent)["final_obs"]
         return obs if env_kind == "marl" else obs["policy"]
 
@@ -208,6 +230,9 @@ def test_final_observations_are_owned_and_cleared_each_step_and_reset(env_kind: 
     env.step(actions)
     for agent in agents:
         torch.testing.assert_close(terminal(agent), torch.tensor([[11.0], [21.0]]))
+    assert calls.count("write") == 1
+    assert calls.count("reset") == calls.count("forward") == 1
+    assert calls.count("render") == (3 if rendering else 0)  # one physics render, two configured reset renders
     # step 2 has no reset, so no terminal observation remains from step 1
     done[0] = False
     env.step(actions)
@@ -218,18 +243,29 @@ def test_final_observations_are_owned_and_cleared_each_step_and_reset(env_kind: 
     done[0] = True
     env.step(actions)
     assert all("final_obs" in extras_of(agent) for agent in agents)
+    calls.clear()
     _, extras = env.reset()
+    assert "write" not in calls
     for agent in agents:
         assert "final_obs" not in extras_of(agent)
         assert extras_of(agent)["log"] == {"episode": 1}
         assert extras_of(agent)["user"] is sentinel
-    # a viewer reset on a step without an episode end still exposes the pre-reset observations
-    done[0] = False
-    manual_reset_requested.append(True)
-    state[:] = torch.tensor([[30.0], [40.0]])
-    env.step(actions)
-    for agent in agents:
-        torch.testing.assert_close(terminal(agent), torch.tensor([[31.0], [41.0]]))
+    # Visualizer-only and simultaneous timeout/visualizer requests each complete one reset.
+    for automatic in (False, True):
+        done.zero_()
+        timeout[0] = automatic
+        manual_reset_requested.append(True)
+        state[:] = torch.tensor([[30.0], [40.0]])
+        calls.clear()
+        _, _, terminated, truncated, _ = env.step(actions)
+        for agent in agents:
+            torch.testing.assert_close(terminal(agent), torch.tensor([[31.0], [41.0]]))
+            torch.testing.assert_close(terminated[agent] if agent else terminated, torch.tensor([not automatic, True]))
+            torch.testing.assert_close(truncated[agent] if agent else truncated, torch.tensor([automatic, False]))
+        assert env.reset_buf.tolist() == [automatic, False]
+        assert calls.count("write") == 1
+        assert calls.count("reset") == calls.count("forward") == 1
+        assert calls.count("render") == (3 if rendering else 0)
     # reset_to does the same for manager-based environments
     if env_kind == "manager":
         env.step(actions)
@@ -237,55 +273,3 @@ def test_final_observations_are_owned_and_cleared_each_step_and_reset(env_kind: 
         env.reset_to({}, None)
         assert "final_obs" not in env.extras
         assert env.extras["user"] is sentinel
-
-
-@pytest.mark.parametrize("automatic,manual", [(True, False), (False, True), (True, True)])
-def test_step_forwards_reset_state_before_observations(automatic: bool, manual: bool):
-    """Both reset routes reconcile derived poses exactly once before observations read them."""
-    calls = []
-    env = object.__new__(ManagerBasedRLEnv)
-    env._is_closed = True
-    env.cfg = SimpleNamespace(decimation=1, sim=SimpleNamespace(dt=0.01, render_interval=1), compute_final_obs=False)
-    env.scene = SimpleNamespace(num_envs=2, write_data_to_sim=lambda: None, update=lambda dt: None)
-    env.sim = SimpleNamespace(
-        device="cpu",
-        is_rendering=False,
-        step=lambda render: None,
-        consume_reset_request=lambda: manual,
-        forward=lambda: calls.append("forward"),
-    )
-    env._physics_handles_decimation = False
-    env._physics_handles_actions = False
-    env.render_enabled = False
-    env._sim_step_counter = 0
-    env.episode_length_buf = torch.zeros(2, dtype=torch.long)
-    env.common_step_counter = 0
-    env.extras = {}
-    env.action_manager = SimpleNamespace(process_action=lambda action: None, apply_action=lambda: None)
-
-    def recorder(*args):
-        return None
-
-    env.recorder_manager = SimpleNamespace(
-        record_pre_step=recorder,
-        record_post_physics_decimation_step=recorder,
-        record_post_step=recorder,
-        record_pre_reset=recorder,
-        record_post_reset=recorder,
-    )
-    env.termination_manager = SimpleNamespace(
-        compute=lambda: torch.tensor([automatic, False]),
-        terminated=torch.tensor([automatic, False]),
-        time_outs=torch.zeros(2, dtype=torch.bool),
-    )
-    env.reward_manager = SimpleNamespace(compute=lambda dt: torch.zeros(2))
-    env._reset_idx = lambda ids: calls.append("reset")
-    env.command_manager = SimpleNamespace(compute=lambda dt: None)
-    env.event_manager = SimpleNamespace(active_terms={})
-    env.video_recorders = []
-    env.observation_manager = SimpleNamespace(compute=lambda update_history: calls.append("observe") or {})
-
-    env.step(torch.zeros(2, 1))
-    assert calls[-1] == "observe"
-    assert calls.count("forward") == 1
-    assert max(i for i, call in enumerate(calls) if call == "reset") < calls.index("forward") < calls.index("observe")

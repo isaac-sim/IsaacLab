@@ -54,17 +54,14 @@ class DrLegsContactSensorCfg(PresetCfg):
         history_length=3,
         track_air_time=True,
     )
-    isaacsim_physx = physx
 
 
 @configclass
 class WalkSceneCfg(HoldPoseSceneCfg):
     robot = dr_legs_robot_cfg()
-    robot.actuators["driven_joints"].stiffness = preset(default=15.0, newton_kamino=15.0, physx=5.0, isaacsim_physx=5.0)
-    robot.actuators["driven_joints"].damping = preset(default=0.6, newton_kamino=0.6, physx=0.2, isaacsim_physx=0.2)
-    robot.actuators["driven_joints"].armature = preset(
-        default=0.01, newton_kamino=0.01, physx=None, isaacsim_physx=None
-    )
+    robot.actuators["driven_joints"].stiffness = preset(default=15.0, newton_kamino=15.0, physx=5.0)
+    robot.actuators["driven_joints"].damping = preset(default=0.6, newton_kamino=0.6, physx=0.2)
+    robot.actuators["driven_joints"].armature = preset(default=0.01, newton_kamino=0.01, physx=None)
     contact_forces = DrLegsContactSensorCfg()
 
 
@@ -89,7 +86,6 @@ class WalkActionsCfg(PresetCfg):
     default: ActionsCfg = _newton_walk_actions_cfg()
     newton_kamino: ActionsCfg = default
     physx: ActionsCfg = _physx_walk_actions_cfg()
-    isaacsim_physx: ActionsCfg = physx
 
 
 @configclass

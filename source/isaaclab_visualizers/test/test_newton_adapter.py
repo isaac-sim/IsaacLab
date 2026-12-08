@@ -935,7 +935,6 @@ def test_newton_scene_camera_replaces_perspective_rendering(monkeypatch):
 
 
 @pytest.mark.rendering
-@pytest.mark.kitless
 @pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
 def test_newton_scene_camera_controls_apply_uniformly_to_active_copies(monkeypatch, device):
     """Only compatible cameras are offered; selection is lazy and navigation follows live parent poses."""
@@ -1312,7 +1311,6 @@ def test_infer_newton_marker_cfg_frame_prim_usd_still_maps_to_frame_renderer():
     assert spec.renderer == "frame"
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize("device", test_devices())
 def test_marker_batches_preserve_selected_instances(device, marker_registry, monkeypatch) -> None:
     """Shared geometry keeps each prototype's color/scale, filtering, and live tensor updates."""

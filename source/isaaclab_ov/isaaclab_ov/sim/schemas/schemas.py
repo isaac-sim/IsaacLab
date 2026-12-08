@@ -34,7 +34,7 @@ __all__ = [
 
 
 def apply_physx_joint(cfg, prim_path: str, stage: Usd.Stage | None = None) -> bool:
-    """Apply a :class:`~isaaclab_isaacsim.sim.schemas.PhysxJointCfg` fragment to a joint prim.
+    """Apply a :class:`~isaaclab_ov.sim.schemas.PhysxJointCfg` fragment to a joint prim.
 
     Like :func:`~isaaclab.sim.schemas.apply_namespaced`, this applies ``PhysxJointAPI`` and writes
     each non-``None`` field under the ``physxJoint:`` namespace. It additionally reproduces the
@@ -42,7 +42,7 @@ def apply_physx_joint(cfg, prim_path: str, stage: Usd.Stage | None = None) -> bo
     converted from rad/s to deg/s, since PhysX stores angular joint velocity limits in degrees.
 
     Args:
-        cfg: The :class:`~isaaclab_isaacsim.sim.schemas.PhysxJointCfg` fragment.
+        cfg: The :class:`~isaaclab_ov.sim.schemas.PhysxJointCfg` fragment.
         prim_path: The prim path of the joint.
         stage: The stage where to find the prim. Defaults to None, in which case the current
             stage is used.

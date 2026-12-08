@@ -162,17 +162,17 @@ def test_apply_rl_library_overrides_supplements_registry_gaps():
 
 
 def test_format_presets_rst_single_and_multi_line():
-    single = format_presets_rst({PresetTarget.PHYSICS: ["physx", "isaacsim_physx", "newton_mjwarp"]})
-    assert single == "**physics=** ``isaacsim_physx``, ``newton_mjwarp``"
+    single = format_presets_rst({PresetTarget.PHYSICS: ["physx", "newton_mjwarp"]})
+    assert single == "**physics=** ``newton_mjwarp``"
 
     multi = format_presets_rst(
         {
-            PresetTarget.PHYSICS: ["physx", "isaacsim_physx"],
+            PresetTarget.PHYSICS: ["physx", "ovphysx"],
             PresetTarget.RENDERER: ["rtx", "ovrtx"],
             PresetTarget.DOMAIN: ["rgb", "depth"],
         }
     )
-    assert "| **physics=** ``isaacsim_physx``" in multi
+    assert "| **physics=** ``ovphysx``" in multi
     assert "**renderer=** ``ovrtx``" in multi
     assert "**presets=** ``rgb``, ``depth``" in multi
     assert "``physx``" not in multi
@@ -182,22 +182,22 @@ def test_format_presets_rst_single_and_multi_line():
 def test_format_presets_rst_hides_domain_names_duplicated_by_physics():
     formatted = format_presets_rst(
         {
-            PresetTarget.PHYSICS: ["isaacsim_physx", "newton_kamino", "newton_mjwarp", "physx"],
+            PresetTarget.PHYSICS: ["newton_kamino", "newton_mjwarp", "physx"],
             PresetTarget.DOMAIN: ["newton_mjwarp", "physx"],
         }
     )
-    assert formatted == "**physics=** ``isaacsim_physx``, ``newton_kamino``, ``newton_mjwarp``"
+    assert formatted == "**physics=** ``newton_kamino``, ``newton_mjwarp``"
     assert "presets=" not in formatted
 
 
 def test_format_presets_rst_hides_physics_backend_mirrors_without_physics_preset():
     formatted = format_presets_rst(
         {
-            PresetTarget.PHYSICS: ["isaacsim_physx", "newton_mjwarp", "physx"],
+            PresetTarget.PHYSICS: ["newton_mjwarp", "physx"],
             PresetTarget.DOMAIN: ["newton_mjwarp", "newton_steel", "ovphysx", "physx"],
         }
     )
-    assert formatted == "**physics=** ``isaacsim_physx``, ``newton_mjwarp``"
+    assert formatted == "**physics=** ``newton_mjwarp``"
     assert "ovphysx" not in formatted
 
 
@@ -206,7 +206,7 @@ def test_format_presets_rst_hides_concrete_backend_mirrors_without_typed_selecto
         {
             PresetTarget.PHYSICS: [],
             PresetTarget.RENDERER: [],
-            PresetTarget.DOMAIN: ["isaacsim_physx", "ovrtx", "rgb"],
+            PresetTarget.DOMAIN: ["ovrtx", "rgb"],
         }
     )
     assert formatted == "**presets=** ``rgb``"
@@ -215,11 +215,11 @@ def test_format_presets_rst_hides_concrete_backend_mirrors_without_typed_selecto
 def test_format_presets_rst_keeps_ovphysx_on_physics():
     formatted = format_presets_rst(
         {
-            PresetTarget.PHYSICS: ["isaacsim_physx", "newton_kamino", "newton_mjwarp", "ovphysx", "physx"],
+            PresetTarget.PHYSICS: ["newton_kamino", "newton_mjwarp", "ovphysx", "physx"],
             PresetTarget.DOMAIN: ["newton_mjwarp", "physx"],
         }
     )
-    assert formatted == ("**physics=** ``isaacsim_physx``, ``newton_kamino``, ``newton_mjwarp``, ``ovphysx``")
+    assert formatted == ("**physics=** ``newton_kamino``, ``newton_mjwarp``, ``ovphysx``")
 
 
 def test_physics_names_for_docs_infers_physx_from_default(monkeypatch):
@@ -466,7 +466,7 @@ def test_patch_curated_environment_tables_synchronizes_concrete_presets():
             workflow="Manager Based",
             rl_libraries={},
             presets={
-                PresetTarget.PHYSICS: ["isaacsim_physx", "newton_mjwarp", "ovphysx"],
+                PresetTarget.PHYSICS: ["newton_mjwarp", "ovphysx"],
                 PresetTarget.RENDERER: ["ovrtx"],
                 PresetTarget.DOMAIN: ["rgb"],
             },
@@ -475,7 +475,6 @@ def test_patch_curated_environment_tables_synchronizes_concrete_presets():
 
     updated = patch_curated_environment_tables(original, rows)
 
-    assert "``isaacsim_physx``" in updated
     assert "``newton_mjwarp``" in updated
     assert "``ovphysx``" in updated
     assert "``ovrtx``" in updated
@@ -490,7 +489,7 @@ def test_environment_browser_rows_include_concrete_core_and_contributed_selector
             workflow="Manager Based",
             rl_libraries={"rsl_rl": ["PPO"], "skrl": ["PPO"]},
             presets={
-                PresetTarget.PHYSICS: ["isaacsim_physx", "newton_mjwarp"],
+                PresetTarget.PHYSICS: ["newton_kamino", "newton_mjwarp"],
                 PresetTarget.RENDERER: ["ovrtx"],
                 PresetTarget.DOMAIN: ["rgb"],
             },
@@ -523,7 +522,7 @@ def test_environment_browser_rows_include_concrete_core_and_contributed_selector
 
     assert '"Isaac-Cartpole"' in updated
     assert '"rsl_rl,skrl"' in updated
-    assert '"isaacsim_physx,newton_mjwarp"' in updated
+    assert '"newton_kamino,newton_mjwarp"' in updated
     assert '"ovrtx"' in updated
     assert '"rgb"' in updated
     assert '"IsaacContrib-Cartpole"' in updated
