@@ -70,10 +70,13 @@ COPY source/ source/
 # it was created with; otherwise it deletes and rebuilds it.
 # robomimic declares imageio-ffmpeg for optional video helpers. As in Dockerfile.base, its bundled
 # FFmpeg binary stays out of the distributed image.
+# The venv is group-writable, not world-writable: CI runs the image as the runner's uid with
+# ``--group-add 1000`` (the isaaclab group) and installs test-only packages into the venv.
 RUN uv venv --seed "${VIRTUAL_ENV}" \
  && uv sync --frozen --inexact --extra all --extra importers --extra test --extra optix \
       --extra fovi --extra mimic --extra newton-neural --extra teleop --extra tetrahedralization \
       --no-install-package imageio-ffmpeg \
+ && chmod -R g+rwX "${VIRTUAL_ENV}/lib" "${VIRTUAL_ENV}/bin" \
  && python -c "import importlib.metadata as m; \
       names = {d.metadata['Name'].lower() for d in m.distributions()}; \
       assert 'isaacsim' not in names; \
