@@ -93,6 +93,11 @@ Choose a library for the algorithms and configuration tools your experiment need
      - PPO with Stable-Baselines3 callbacks, logging, and model APIs; best suited
        to smaller experiments
      - ``--extra sb3``
+   * - **Isaac RL Post-Training (RLPT)**
+     - Raising the success rate of a pretrained robot policy such as GR00T
+     - PPO fine-tuning of the action head, and DSRL, RFS and SAC-edit steering of a
+       frozen policy, with base and trained policies scored by the same evaluator
+     - Specialized setup
    * - **RLinf**
      - RL fine-tuning of Vision-Language-Action models
      - Distributed GR00T and OpenVLA post-training with Ray and FSDP
@@ -394,7 +399,8 @@ multiple GPUs.
 Specialized workflows
 ---------------------
 
-These workflows cover policy transfer, multi-agent training, JAX, and VLA post-training.
+These workflows cover policy transfer, multi-agent training, JAX, and post-training of pretrained
+robot policies.
 
 RSL-RL distillation
 ~~~~~~~~~~~~~~~~~~~
@@ -493,6 +499,49 @@ learner can share the available memory. See the `skrl installation guide
 <https://skrl.readthedocs.io/en/latest/intro/installation.html>`__ and the `JAX
 installation guide <https://docs.jax.dev/en/latest/installation.html>`__ for
 more information.
+
+.. _isaac-rl-post-training:
+
+Isaac RL Post-Training (RLPT)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+`Isaac RL Post-Training <https://github.com/nvidia-isaac/isaac-rlpt>`_ (RLPT) raises the
+success rate of a pretrained robot policy, such as GR00T, on a chosen task with reinforcement
+learning in simulation. It can fine-tune the policy's action head with PPO, or steer a frozen
+policy with methods such as DSRL, RFS and SAC-edit.
+
+RLPT is installed from its own repository. Each of its example workflows sets up an environment
+that pins Isaac Sim, Isaac Lab, the base model and RLPT, and registers ``isaac_rlpt`` as an
+``--rl_library`` choice, so training uses the usual ``isaaclab train`` command. Follow the
+workflow's README for installation, then run the command from the workflow folder.
+
+**Franka cube stacking.** Fine-tune GR00T N1.5 with PPO on
+``Isaac-Stack-Cube-Franka-IK-Rel-Visuomotor-v0``, starting from the public
+`RLinf-Gr00t-SFT-Stack-cube <https://huggingface.co/RLinf/RLinf-Gr00t-SFT-Stack-cube>`_
+checkpoint. Install by following the
+`Isaac Lab workflow <https://github.com/nvidia-isaac/isaac-rlpt/tree/main/example_workflows/isaaclab_gr00t_posttraining>`_,
+then train:
+
+.. code-block:: bash
+
+   uv run isaaclab train --rl_library isaac_rlpt \
+       --task Isaac-Stack-Cube-Franka-IK-Rel-Visuomotor-v0 \
+       --model_path /path/to/RLinf-Gr00t-SFT-Stack-cube --algorithm ppo --num_envs 16
+
+**Unitree G1 humanoid.** Fine-tune GR00T N1.7 with PPO on a
+`G1 Factory <https://github.com/NVlabs/G1-Factory>`_ task in
+`Isaac Lab-Arena <https://github.com/isaac-sim/IsaacLab-Arena>`_. Install by following the
+`G1 Factory workflow <https://github.com/nvidia-isaac/isaac-rlpt/tree/main/example_workflows/g1_arena_posttraining>`_,
+then train on the drill pick-and-place task:
+
+.. code-block:: bash
+
+   uv run isaaclab train --rl_library isaac_rlpt --task LMDrillPnP --algorithm ppo \
+       --model_path nvidia/Isaac-RLPT-GR00T-1.7-G1-Arena
+
+Runs are written to ``logs/isaac_rlpt/``. Evaluation, multi-GPU training, the other algorithms,
+base models and simulators are covered in the
+`RLPT documentation <https://github.com/nvidia-isaac/isaac-rlpt#documentation>`_.
 
 RLinf VLA post-training
 ~~~~~~~~~~~~~~~~~~~~~~~
