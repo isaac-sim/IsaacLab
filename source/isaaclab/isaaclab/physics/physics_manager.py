@@ -537,8 +537,8 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         if get_setting and get_setting("/isaaclab/anim_recording/enabled") and not self.supports_anim_recording:
             raise ValueError(
                 f"'--anim_recording_enabled' was set, but the active physics backend ('{type(self).__name__}') does not"
-                " support the OVD Recorder. Select the PhysX backend, e.g. by appending"
-                " 'physics=isaacsim_physx' to the command line."
+                " support the OVD Recorder, which only records Isaac Sim PhysX. Set the simulation's physics to"
+                " isaaclab_isaacsim.physics.PhysxCfg()."
             )
 
     @abstractmethod

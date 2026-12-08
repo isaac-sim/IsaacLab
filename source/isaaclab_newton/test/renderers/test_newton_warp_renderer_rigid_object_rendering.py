@@ -33,7 +33,7 @@ from rigid_object_rendering_contract import (  # noqa: E402
     run_rigid_object_scale_and_pose_rendering_contract,
 )
 
-pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.isaacsim_ci, pytest.mark.kitless]
+pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.isaacsim_ci]
 
 
 def test_kinematic_rigid_object_scale_and_pose_are_rendered() -> None:

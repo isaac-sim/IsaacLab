@@ -56,7 +56,6 @@ integration available; ``physics=...`` selects it for the task:
 
 - **Newton** (kitless): ``--extra leapp`` (no Isaac Sim extra)
 - **OV PhysX**: ``--extra ovphysx --extra leapp`` with ``physics=ovphysx``
-- **Isaac Sim PhysX**: ``--extra isaacsim --extra leapp`` with ``physics=isaacsim_physx``
 
 See :ref:`uv-run-training` and :ref:`installation-optional-extras` for the full
 extras model used by training and play.
@@ -116,8 +115,7 @@ Exporting a Policy
 
 Use ``--rl_library`` to select the RL library that produced the checkpoint. The supported
 libraries are ``rsl_rl``, ``rl_games``, ``skrl``, and ``sb3``. Export runs headless by default.
-Use the same backend extra and ``physics=...`` selector that you used for training. For Isaac Sim
-Kit launches in non-interactive shells, set the EULA variables so startup does not prompt:
+Use the same backend extra and ``physics=...`` selector that you used for training:
 
 .. tab-set::
    :sync-group: os
@@ -135,11 +133,6 @@ Kit launches in non-interactive shells, set the EULA variables so startup does n
          uv run --extra ovphysx --extra leapp isaaclab leapp export --rl_library <rl_library> \
              --task <TASK_NAME> physics=ovphysx
 
-         # Isaac Sim PhysX backend
-         OMNI_KIT_ACCEPT_EULA=Y ACCEPT_EULA=Y uv run --extra isaacsim --extra leapp isaaclab leapp export \
-             --rl_library <rl_library> \
-             --task <TASK_NAME> physics=isaacsim_physx
-
    .. tab-item:: :icon:`fa-brands fa-windows` Windows
       :sync: windows
 
@@ -153,18 +146,12 @@ Kit launches in non-interactive shells, set the EULA variables so startup does n
          uv run --extra ovphysx --extra leapp isaaclab leapp export --rl_library <rl_library> ^
              --task <TASK_NAME> physics=ovphysx
 
-         :: Isaac Sim PhysX backend
-         set OMNI_KIT_ACCEPT_EULA=Y
-         set ACCEPT_EULA=Y
-         uv run --extra isaacsim --extra leapp isaaclab leapp export --rl_library <rl_library> ^
-             --task <TASK_NAME> physics=isaacsim_physx
-
 When ``--checkpoint`` is omitted, the exporter uses the selected task's agent configuration to
 find the default checkpoint in the newest matching local run. This avoids hardcoding the
 experiment directory or training iteration in the command. Pass ``--checkpoint <PATH_TO_CHECKPOINT>``
 to export a specific model instead.
 
-For example, to export a Humanoid policy trained with RSL-RL on Isaac Sim PhysX:
+For example, to export a Humanoid policy trained with RSL-RL on OV PhysX:
 
 .. tab-set::
    :sync-group: os
@@ -174,19 +161,16 @@ For example, to export a Humanoid policy trained with RSL-RL on Isaac Sim PhysX:
 
       .. code-block:: bash
 
-         OMNI_KIT_ACCEPT_EULA=Y ACCEPT_EULA=Y uv run --extra isaacsim --extra leapp isaaclab leapp export \
-             --rl_library rsl_rl \
-             --task Isaac-Humanoid physics=isaacsim_physx
+         uv run --extra ovphysx --extra leapp isaaclab leapp export --rl_library rsl_rl \
+             --task Isaac-Humanoid physics=ovphysx
 
    .. tab-item:: :icon:`fa-brands fa-windows` Windows
       :sync: windows
 
       .. code-block:: batch
 
-         set OMNI_KIT_ACCEPT_EULA=Y
-         set ACCEPT_EULA=Y
-         uv run --extra isaacsim --extra leapp isaaclab leapp export --rl_library rsl_rl ^
-             --task Isaac-Humanoid physics=isaacsim_physx
+         uv run --extra ovphysx --extra leapp isaaclab leapp export --rl_library rsl_rl ^
+             --task Isaac-Humanoid physics=ovphysx
 
 By default, the export artifacts are saved in the same directory as the checkpoint. The
 exported graph is named after the task.

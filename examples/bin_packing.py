@@ -45,12 +45,12 @@ parser = argparse.ArgumentParser(
     conflict_handler="resolve",
 )
 parser.add_argument("--num_envs", type=int, default=16, help="Number of environments to spawn.")
-parser.add_argument("--physics", default="ovphysx", choices=["isaacsim_physx", "ovphysx"], help="Physics backend.")
+parser.add_argument("--physics", default="ovphysx", choices=["ovphysx"], help="Physics backend.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
 args_cli = parser.parse_args()
 if args_cli.visualizer is None:
-    args_cli.visualizer = ["newton_gl" if args_cli.physics == "isaacsim_physx" else "newton_rtx"]
+    args_cli.visualizer = ["newton_rtx"]
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
 
@@ -60,7 +60,7 @@ from random import Random
 
 import torch
 import warp as wp
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 import isaaclab.utils.math as math_utils
@@ -310,32 +310,24 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene) -> 
         None: The simulator side-effects are applied through ``scene`` and ``sim``.
     """
     with ExitStack() as stack:
-        if args_cli.physics == "ovphysx":
-            from isaaclab_ov.sim.views import OvPhysxView
+        from isaaclab_ov.sim.views import OvPhysxView
 
-            root_view = stack.enter_context(
-                closing(
-                    OvPhysxView(
-                        sim.backend_manager.get_physx_instance(),
-                        pattern="/World/envs/env_*/Groceries/Grocery_*",
-                        device=scene.device,
-                        eager=True,
-                        tensor_types=["rigid_body_pose"],
-                    )
+        root_view = stack.enter_context(
+            closing(
+                OvPhysxView(
+                    sim.backend_manager.get_physx_instance(),
+                    pattern="/World/envs/env_*/Groceries/Grocery_*",
+                    device=scene.device,
+                    eager=True,
+                    tensor_types=["rigid_body_pose"],
                 )
             )
-            get_transforms = partial(root_view.get_attribute, "rigid_body_pose")
-            set_transforms = partial(root_view.set_attribute, "rigid_body_pose")
-            get_velocities = partial(root_view.get_attribute, "rigid_body_velocity")
-            set_velocities = partial(root_view.set_attribute, "rigid_body_velocity")
-            set_masses = partial(root_view.set_attribute, "rigid_body_mass")
-        else:
-            root_view = sim.backend_manager.get_physics_sim_view().create_rigid_body_view(
-                "/World/envs/env_*/Groceries/Grocery_*"
-            )
-            get_transforms, set_transforms = root_view.get_transforms, root_view.set_transforms
-            get_velocities, set_velocities = root_view.get_velocities, root_view.set_velocities
-            set_masses = root_view.set_masses
+        )
+        get_transforms = partial(root_view.get_attribute, "rigid_body_pose")
+        set_transforms = partial(root_view.set_attribute, "rigid_body_pose")
+        get_velocities = partial(root_view.get_attribute, "rigid_body_velocity")
+        set_velocities = partial(root_view.set_attribute, "rigid_body_velocity")
+        set_masses = partial(root_view.set_attribute, "rigid_body_mass")
         device = scene.device
         if root_view.count == 0:
             raise RuntimeError("The flat grocery view matched no rigid bodies.")
