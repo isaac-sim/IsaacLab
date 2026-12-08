@@ -13,7 +13,7 @@ from isaaclab.sensors.camera import CameraCfg
 from isaaclab.sim import PinholeCameraCfg
 from isaaclab.utils import validate
 
-pytestmark = [pytest.mark.unit, pytest.mark.kitless]
+pytestmark = pytest.mark.unit
 
 _SPP = "omni:rtx:rtpt:spp"
 
