@@ -66,15 +66,6 @@ class ResetSampledConstantNoiseModel(NoiseModel):
             env_ids = slice(None)
         self._sampled_noise[env_ids] = self._sample_noise(self._sampled_noise[env_ids])
 
-    def _sample_noise(self, like: torch.Tensor) -> torch.Tensor:
-        """Sample one noise value per element of ``like``.
-
-        The noise function is applied to the identity of its operation (ones for ``"scale"``, zeros
-        otherwise), so the result is the noise term itself for every operation.
-        """
-        identity = torch.ones_like(like) if self._noise_cfg.operation == "scale" else torch.zeros_like(like)
-        return self._noise_cfg.func(identity, self._noise_cfg)
-
     def __call__(self, data: torch.Tensor) -> torch.Tensor:
         """Apply the pre-sampled noise to the data.
 
@@ -87,8 +78,8 @@ class ResetSampledConstantNoiseModel(NoiseModel):
         Returns:
             The data with the noise applied. Shape is the same as the input data.
         """
-        # on first apply, sample an independent noise value for every component of every environment
-        if self._sampled_noise is None:
+        # on first apply, or if the observation shape changes, sample an independent value per component
+        if self._sampled_noise is None or self._sampled_noise.shape != data.shape:
             self._sampled_noise = self._sample_noise(data)
 
         # apply the noise based on operation
@@ -100,6 +91,15 @@ class ResetSampledConstantNoiseModel(NoiseModel):
             return self._sampled_noise
         else:
             raise ValueError(f"Unknown operation in noise: {self._noise_cfg.operation}")
+
+    def _sample_noise(self, like: torch.Tensor) -> torch.Tensor:
+        """Sample one noise value per element of ``like``.
+
+        The noise function is applied to the identity of its operation (ones for ``"scale"``, zeros
+        otherwise), so the result is the noise term itself for every operation.
+        """
+        identity = torch.ones_like(like) if self._noise_cfg.operation == "scale" else torch.zeros_like(like)
+        return self._noise_cfg.func(identity, self._noise_cfg)
 
 
 @configclass
