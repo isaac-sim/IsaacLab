@@ -5,6 +5,7 @@
 
 """Package containing the core framework."""
 
+import importlib.machinery
 import importlib.metadata
 import importlib.util
 import os
@@ -131,7 +132,7 @@ def _expose_newton_usd_schemas():
         os.environ["PXR_PLUGINPATH_NAME"] = os.pathsep.join(filter(None, (plugins, search_path)))
 
 
-def _expose_physx_usd_schemas():
+def _expose_physx_usd_schemas() -> None:
     """Put the PhysX USD schemas the standalone importers apply on OpenUSD's plugin search path.
 
     The standalone URDF and MJCF importers apply PhysX schemas such as ``PhysicsJointStateAPI``
@@ -143,13 +144,17 @@ def _expose_physx_usd_schemas():
     Kit registers its own ``physxSchema`` plugin, so this applies only where the standalone
     importers run, which excludes environments with the Isaac Sim runtime.
     """
-    from .utils.version import standalone_importers_available
-
-    if not standalone_importers_available():
-        return
+    # Mirrors ``isaaclab.utils.version.standalone_importers_available`` with standard-library calls
+    # only: the installation CLI imports this package before runtime dependencies such as
+    # ``lazy_loader`` are installed.
     try:
+        importlib.metadata.distribution("isaacsim-asset-isolated")
         provider = importlib.metadata.distribution("physx-usd-schemas")
     except importlib.metadata.PackageNotFoundError:
+        return
+    # The Isaac Sim runtime ships ``isaacsim`` as a regular package, which hides the importers' namespace.
+    found = importlib.machinery.PathFinder().find_spec("isaacsim")
+    if found is None or found.origin is not None:
         return
     search_path = os.environ.get("PXR_PLUGINPATH_NAME", "")
     entries = search_path.split(os.pathsep)
