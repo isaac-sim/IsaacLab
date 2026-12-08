@@ -5,9 +5,10 @@
 
 """Lidar sensor.
 
-An ``OmniLidar`` prim carries a LidarWpm scan. Those
+``spawn_lidar`` authors an ``OmniLidar`` prim carrying ``LidarWpm`` on OVRTX 0.7, or an
+``OmniSensorLidar`` prim carrying ``lidar.generic.wpm`` on OVRTX 0.8 and newer. Those
 model attributes are written explicitly because the host USD runtime does not have the
-``omniSensor`` schema registered. An unregistered ``OmniLidar`` type is not Xformable, so the pose
+``omniSensor`` schema registered. An unregistered lidar prim type is not Xformable, so the pose
 written to the renderer composes the local mount pose with the parent prim's world pose.
 A renderer that implements lidar capture reads those attributes.
 """
@@ -28,6 +29,8 @@ from isaaclab.sim.views import FrameView
 from isaaclab.utils import math as math_utils
 from isaaclab.utils.warp import ProxyArray
 
+from .ovrtx_compat import uses_ovrtx_08
+
 if TYPE_CHECKING:
     from .ovrtx_lidar_cfg import OVRTXLidarCfg
 
@@ -39,14 +42,14 @@ def _apply_api_schemas(prim, names: tuple[str, ...]) -> None:
     prim.SetMetadata("apiSchemas", schemas)
 
 
-def _author_output(prim, prefix: str, cfg: OVRTXLidarCfg, ray_type: str) -> None:
+def _author_output(prim, prefix: str, cfg: OVRTXLidarCfg, ray_type: str, *, harmonized: bool) -> None:
     """Write the LidarWpm output contract."""
+    coords_type = cfg.elements_coords_type.lower() if harmonized else cfg.elements_coords_type
+    frame = cfg.output_frame_of_reference.lower() if harmonized else cfg.output_frame_of_reference
     prim.CreateAttribute(f"{prefix}:scanType", Sdf.ValueTypeNames.Token).Set(cfg.scan_type)
     prim.CreateAttribute(f"{prefix}:rayType", Sdf.ValueTypeNames.Token).Set(ray_type)
-    prim.CreateAttribute(f"{prefix}:elementsCoordsType", Sdf.ValueTypeNames.Token).Set(cfg.elements_coords_type)
-    prim.CreateAttribute(f"{prefix}:outputFrameOfReference", Sdf.ValueTypeNames.Token).Set(
-        cfg.output_frame_of_reference
-    )
+    prim.CreateAttribute(f"{prefix}:elementsCoordsType", Sdf.ValueTypeNames.Token).Set(coords_type)
+    prim.CreateAttribute(f"{prefix}:outputFrameOfReference", Sdf.ValueTypeNames.Token).Set(frame)
     prim.CreateAttribute(f"{prefix}:instantLidar", Sdf.ValueTypeNames.Bool).Set(cfg.instant_lidar)
     prim.CreateAttribute(f"{prefix}:includeInvalidPoints", Sdf.ValueTypeNames.Bool).Set(cfg.include_invalid_points)
     prim.CreateAttribute(f"{prefix}:maxReturns", Sdf.ValueTypeNames.UInt).Set(cfg.max_returns)
@@ -66,15 +69,23 @@ def _author_pattern(prim, prefix: str, cfg: OVRTXLidarCfg) -> None:
     prim.CreateAttribute(f"{prefix}:channelId", Sdf.ValueTypeNames.UIntArray).Set(Vt.UIntArray(cfg.channel_id))
 
 
-def _author_wpm(prim, cfg: OVRTXLidarCfg) -> None:
+def _author_wpm(prim, cfg: OVRTXLidarCfg, *, harmonized: bool) -> None:
     """Write ``LidarWpm`` and its ``p001`` firing pattern."""
     firing_pattern = "p001"
-    _apply_api_schemas(
-        prim, ("OmniSensorGenericLidarWpmAPI", f"OmniSensorGenericLidarWpmFiringPatternAPI:{firing_pattern}")
-    )
-    prefix = "omni:sensor:LidarWpm"
-    _author_output(prim, prefix, cfg, "idealized")
-    prim.CreateAttribute(f"{prefix}:tiledSubSampling", Sdf.ValueTypeNames.UInt).Set(int(cfg.tiled_subsampling))
+    if harmonized:
+        schemas = ("OmniSensorLidarGenericWpmAPI", f"OmniSensorLidarGenericWpmFiringPatternAPI:{firing_pattern}")
+        prefix = "omni:sensor:lidar:generic:wpm"
+        subsampling_attr = f"{prefix}:tiledSubsampling"
+        # OVRTX 0.8 treats 0 as automatic division by tile count; 1 preserves every authored slot.
+        subsampling = max(1, int(cfg.tiled_subsampling))
+    else:
+        schemas = ("OmniSensorGenericLidarWpmAPI", f"OmniSensorGenericLidarWpmFiringPatternAPI:{firing_pattern}")
+        prefix = "omni:sensor:LidarWpm"
+        subsampling_attr = f"{prefix}:tiledSubSampling"
+        subsampling = int(cfg.tiled_subsampling)
+    _apply_api_schemas(prim, schemas)
+    _author_output(prim, prefix, cfg, "idealized", harmonized=harmonized)
+    prim.CreateAttribute(subsampling_attr, Sdf.ValueTypeNames.UInt).Set(subsampling)
     prim.CreateAttribute(f"{prefix}:minDetectableReflectance", Sdf.ValueTypeNames.Float).Set(0.0)
     prim.CreateAttribute(f"{prefix}:detectorNoiseVariance", Sdf.ValueTypeNames.Float).Set(0.0)
     for name in (
@@ -91,15 +102,17 @@ def _author_wpm(prim, cfg: OVRTXLidarCfg) -> None:
 
 @clone
 def spawn_lidar(prim_path: str, cfg: OVRTXLidarCfg) -> Usd.Prim:
-    """Spawn one ``OmniLidar`` prim. The clone decorator replicates it across matching parents.
+    """Spawn one lidar prim. The clone decorator replicates it across matching parents.
 
     The prim is authored with explicit model attributes because the host runtime does not have the
     ``omniSensor`` schema registered. A renderer that supports lidar reads those attributes.
     """
     stage = get_current_stage()
-    prim = stage.DefinePrim(prim_path, "OmniLidar")
+    harmonized = uses_ovrtx_08()
+    prim_type = "OmniSensorLidar" if harmonized else "OmniLidar"
+    prim = stage.DefinePrim(prim_path, prim_type)
     if not prim.IsValid():
-        raise RuntimeError(f"Failed to create an OmniLidar prim at '{prim_path}'.")
+        raise RuntimeError(f"Failed to create an {prim_type} prim at '{prim_path}'.")
 
     xform = UsdGeom.Xformable(prim)
     xform.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(*cfg.offset.pos))
@@ -107,12 +120,17 @@ def spawn_lidar(prim_path: str, cfg: OVRTXLidarCfg) -> Usd.Prim:
     xform.AddOrientOp(UsdGeom.XformOp.PrecisionFloat).Set(Gf.Quatf(float(w), Gf.Vec3f(float(x), float(y), float(z))))
     xform.AddScaleOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(1.0, 1.0, 1.0))
 
-    prim.CreateAttribute("omni:sensor:modelName", Sdf.ValueTypeNames.String).Set("LidarWpm")
-    prim.CreateAttribute("cameraSensorType", Sdf.ValueTypeNames.Token).Set("lidar")
+    if harmonized:
+        prim.CreateAttribute("omni:sensor:modelName", Sdf.ValueTypeNames.String).Set("lidar.generic.wpm")
+        prim.CreateAttribute("omni:sensor:modelVendor", Sdf.ValueTypeNames.String).Set("nvidia")
+        frame_rate_attr = "omni:sensor:frameRateHz"
+    else:
+        prim.CreateAttribute("omni:sensor:modelName", Sdf.ValueTypeNames.String).Set("LidarWpm")
+        frame_rate_attr = "omni:sensor:frameRate"
     prim.CreateAttribute("visibility", Sdf.ValueTypeNames.Token).Set("invisible")
-    prim.CreateAttribute("omni:sensor:frameRate", Sdf.ValueTypeNames.Double2).Set(Gf.Vec2d(10.0, 1.0))
+    prim.CreateAttribute(frame_rate_attr, Sdf.ValueTypeNames.Double2).Set(Gf.Vec2d(*cfg.frame_rate))
 
-    _author_wpm(prim, cfg)
+    _author_wpm(prim, cfg, harmonized=harmonized)
 
     return prim
 
@@ -287,18 +305,21 @@ class OVRTXLidar(SensorBase):
             self._parent_view = None
 
     def _update_buffers_impl(self, env_mask: wp.array):
-        """Capture every tile when any environment is due. A tiled product cannot render one tile.
+        """Capture every tile when any environment is due, and write only the due environments.
 
-        A forced capture still renders when the sampling period has not expired. ``update`` marks
-        the buffers dirty without filling ``_is_outdated``, so the empty mask is not a reason to
-        keep the previous scan.
+        A tiled product cannot render one tile. A forced capture still renders when the sampling
+        period has not expired. ``update`` marks the buffers dirty without filling ``_is_outdated``,
+        so a forced capture, like ``update_period == 0``, writes every environment.
         """
-        if self.cfg.update_period > 0.0 and not self._force_capture and not bool(env_mask.numpy().any()):
+        due_envs_only = self.cfg.update_period > 0.0 and not self._force_capture
+        if due_envs_only and not bool(env_mask.numpy().any()):
             return
 
         self._push_renderer_pose()
         self._sim.render_context.update_scene_state(self._sim.get_physics_step_count())
-        self._renderer.render_lidar(self._render_data, self._data)
+        self._renderer.render_lidar(
+            self._render_data, self._data, env_mask=env_mask if due_envs_only else self._ALL_ENV_MASK
+        )
 
     def _push_renderer_pose(self) -> None:
         """Write the current world pose of every tile. Safe to call more than once per step."""

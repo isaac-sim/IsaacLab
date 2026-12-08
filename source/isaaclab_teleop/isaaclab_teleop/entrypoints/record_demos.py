@@ -399,9 +399,7 @@ def create_environment_config(
             selected_cameras = resolve_ovxr_camera_feeds(
                 env_cfg, args_cli, ovxr_renderer_cfg(args_cli.ovrtx_active_cuda_gpus)
             )
-        env_cfg = prepare_ovxr_launch(
-            env_cfg, args_cli.task, env_cfg.scene.num_envs, keep=tuple(args_cli.ovxr_camera_feed or ())
-        )
+        env_cfg = prepare_ovxr_launch(env_cfg, env_cfg.scene.num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
 
     if isinstance(teleop_cfg, IsaacTeleopCfg):
         if args_cli.using_ovxr or teleop_cfg.prepare_environment is not None:

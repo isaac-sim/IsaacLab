@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import logging
 import math
 import os
 import re
@@ -33,9 +32,6 @@ if TYPE_CHECKING:
     from isaaclab.sim import SimulationContext
 
     from isaaclab_ov.renderers.ovrtx_renderer import OVRTXBackend
-
-
-logger = logging.getLogger(__name__)
 
 
 def _clone_recipes(
@@ -165,9 +161,10 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
 
     @staticmethod
     def prepare(sim: SimulationContext, routing: dict[type[cloner.ReplicateContext], set[int]]) -> None:
-        """Resolve OVRTX's clone route and acquire resources before replication begins.
+        """Choose OVRTX's clone route, then delegate resource acquisition to the OVRTX renderer.
 
-        Select runtime settings here without importing renderer implementations.
+        The route is chosen without importing renderer implementations. Each renderer acquires its configured
+        stage and native engine before replication begins.
 
         Args:
             sim: Simulation that owns the configured consumers and native resources.
@@ -178,7 +175,7 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
             return
         initialized = next((renderer for renderer in renderers if renderer.backend is not None), None)
         if initialized is not None:
-            use_ovstage = initialized._use_ovstage
+            use_ovstage = initialized.backend.cfg.use_ovstage
             share_ovstage = initialized.backend.cfg.scene_key is None
         else:
             # Default to native OVRTX cloning to preserve camera-task throughput on both physics backends.
@@ -200,42 +197,9 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
             routing.setdefault(OvstageReplicateContext, set()).update(routing.pop(OvrtxReplicateContext, ()))
             sim.clone_contexts.pop(OvrtxReplicateContext, None)
 
-        # Stage ownership is settled before native construction. Register the stage before its borrowers.
         for renderer in renderers:
-            if renderer.backend is not None:
-                continue
-            read_gpu_transforms = os.environ.get("ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS", "1").strip()
-            if read_gpu_transforms not in {"0", "1"}:
-                raise ValueError(
-                    f"Invalid ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS: {read_gpu_transforms!r}. Expected 0 or 1."
-                )
-            backend_cfg = OVRTXBackendCfg(
-                scene_key=None if share_ovstage else renderer.cfg,
-                log_file_path=renderer.cfg.log_file_path,
-                log_level=renderer.cfg.log_level,
-                use_ovstage=use_ovstage,
-                read_gpu_transforms=read_gpu_transforms == "1",
-                motion_bvh=renderer.cfg.motion_bvh,
-                device=sim.device,
-            )
-            if share_ovstage and any(other.cfg != backend_cfg for other in sim.get_backends(OVRTXBackendCfg)):
-                raise ValueError(
-                    "A shared OVStage requires one OVRTX engine; use the same native logging/transform settings."
-                )
-            scene = None
-            if use_ovstage:
-                scene = sim.get_or_create_backend(
-                    OvstageBackendCfg(
-                        scene_key=None if share_ovstage else backend_cfg,
-                        populate_physics=share_ovstage,
-                        defer_render_copies=share_ovstage,
-                    )
-                )
-            renderer.backend = sim.get_or_create_backend(backend_cfg)
-            renderer.scene = scene if use_ovstage else renderer.backend
-            renderer._use_ovstage = use_ovstage
-            if renderer.cfg.async_rendering and use_ovstage:
-                logger.warning("Asynchronous OVRTX rendering is unsupported with ovstage; rendering synchronously.")
+            if renderer.backend is None:
+                renderer.prepare_native_resources(use_ovstage=use_ovstage, share_ovstage=share_ovstage)
 
     def replicate(self, plan: ClonePlan, asset_prototype_ids: tuple[int, ...]) -> None:
         """Publish routed copies, environment paths and positions to native OVRTX scene owners.

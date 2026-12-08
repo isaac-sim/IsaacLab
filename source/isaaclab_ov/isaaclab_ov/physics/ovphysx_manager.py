@@ -487,7 +487,7 @@ class OvPhysxManager(PhysicsManager):
         """Fix and normalize an articulation root for the OVPhysX parser."""
         root = super().fix_articulation_root(articulation_prim, stage)
         if root.HasAPI(UsdPhysics.RigidBodyAPI):
-            return cls._relocate_articulation_root(
+            return cls.relocate_articulation_root(
                 root,
                 companion_schema="PhysxArticulationAPI",
                 companion_namespace="physxArticulation",
@@ -630,19 +630,18 @@ class OvPhysxManager(PhysicsManager):
                 sessions.update_kinematics()  # over a held query, on the stream where the link-pose replays read it
             self.kinematics_dirty = False
 
-    def step(self) -> None:
+    def step(self) -> int:
         """Step the simulation by one physics timestep."""
         if self.backend is None or self.backend.physx is None:
-            return
-        dt = self.get_physics_dt()
+            return 0
         if self.backend.captured_sessions is not None:
             self.backend.captured_sessions.wait()  # ovphysx forbids stepping while a captured replay runs
-        self.backend.physx.step_sync(dt=dt)
+        self.backend.physx.step_sync(dt=self.get_physics_dt())
         self.kinematics_dirty = True
         self.update_kinematics()
         self._scene_data_backend.transforms_timestamp += 1
         self._scene_data_backend.geometry_timestamp += 1
-        self._sim_time += dt
+        return 1
 
     def close(self) -> None:
         """Release ovphysx resources and clean up."""

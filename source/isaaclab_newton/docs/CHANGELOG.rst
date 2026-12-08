@@ -3,6 +3,53 @@ Changelog
 
 .. towncrier release notes start
 
+21.0.1 (2026-12-08)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the collision pipeline to be built once with the solver's contact capacity as its rigid contact capacity,
+  for solvers that copy the contacts into a buffer of their own (MuJoCo Warp with ``use_mujoco_contacts=False``),
+  unless an explicit pipeline or model contact capacity is larger, instead of
+  growing the contacts after construction. The solver copies at most its capacity, so the simulation is unchanged
+  while the contacts fit it.
+* Changed :attr:`~isaaclab_newton.physics.MJWarpSolverCfg.njmax` to default to ``None``, which lets the solver
+  size the constraint capacity from the model, consistent with ``nconmax``. Set ``njmax=300`` to keep the
+  previous fixed capacity.
+
+
+21.0.0 (2026-12-05)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Register Newton camera captures with ``create_render_data(spec, data_path=path)``.
+  The caller supplies the absolute path, uses it for subsequent operations, and receives no return value.
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab.envs.mdp.randomize_physics_scene_gravity` on Newton accumulating repeated ``"add"`` and
+  ``"scale"`` calls, which could flip gravity upward. Each call now starts from ``env.sim.cfg.gravity``, as on PhysX.
+  Boolean environment masks are resolved before sampling, so the sample count matches the selected rows.
+
+
+20.0.0 (2026-12-04)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab_newton.physics.MPMSolver` to keep convex-hull shapes as convex hulls instead of
+  retyping every convex hull of the scene as a triangle mesh. The retyping also moved those shapes, such as robot
+  links, to the much slower mesh path of Newton's rigid collision detection. Newton's implicit MPM solver accepts
+  convex hulls as colliders directly.
+* **Breaking:** Changed Newton Warp and OptiX camera registration to return a data path.
+  Pass it to subsequent renderer calls.
+
+
 19.0.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~~
 

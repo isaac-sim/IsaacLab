@@ -3,6 +3,88 @@ Changelog
 
 .. towncrier release notes start
 
+34.0.0 (2026-12-08)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the task configurations to import PhysX schema and material configurations from :mod:`isaaclab_ov`.
+* Set Isaac Sim PhysX explicitly on the GR1T2 exhaust pipe and nut pouring tasks, which relied on the
+  previous default physics.
+* Changed the ``physx`` physics preset to always select the task's :class:`~isaaclab_ov.physics.OvPhysxCfg` when the
+  task has one. It selected Isaac Sim PhysX when Kit was running. The DR legs, G1 terrain, SO101 keyboard, NIST and
+  surface-gripper stack tasks have no OvPhysX configuration and keep Isaac Sim PhysX under ``physx``.
+
+Removed
+^^^^^^^
+
+* Removed the ``isaacsim_physx`` physics preset from every task. Use ``physx`` or ``ovphysx``.
+
+Fixed
+^^^^^
+
+* Fixed the dual-Franka shoelace task installing both laces displaced by the first environment's origin when the
+  stage is not replicated (Kit-less Newton runs with more than one environment): the settled lace poses are now
+  read in the frame of the source environment prim.
+* Fixed :func:`~isaaclab_tasks.contrib.teleop_physics_cfg.prepare_humanoid_teleop_environment` failing on a
+  configuration whose ``sim.physics`` is unset. It now prepares the default Newton physics.
+
+
+33.0.1 (2026-12-06)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed FORGE policy linear and angular velocity observations to use consecutive noisy poses
+  without overwriting Factory's true-pose history, and corrected the XYZW
+  quaternion projection to retain yaw motion with unit rotations. Existing policy checkpoints may need retraining
+  because the velocity inputs changed.
+
+
+33.0.0 (2026-12-05)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added tracking cameras to the core tasks: a fixed view of the environment, or a view that follows the robot for
+  locomotion tasks. Record them with ``--video viz:newton_gl:tracking``.
+
+Changed
+^^^^^^^
+
+* Changed the ``rtx`` renderer preset to always select :class:`~isaaclab_ov.renderers.OVRTXRendererCfg`. It
+  selected the Isaac RTX renderer when Kit was running.
+* Changed the G1 locomanipulation XR head panels to stop isolating the camera from SceneUI, since that required the
+  removed Isaac RTX camera renderer.
+
+Removed
+^^^^^^^
+
+* Removed the ``isaacsim_rtx`` renderer preset, its ``isaacsim_rtx_renderer`` alias and
+  ``isaaclab_tasks.utils.presets.set_isaac_rtx_global_settings``.
+
+Fixed
+^^^^^
+
+* Fixed the Asimov ``JointZeroOffsetPositionAction`` to keep its calibration zero offset when the default joint
+  offset reloads on reset.
+
+
+32.0.1 (2026-12-04)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the default reference for ``Isaac-Motion-Tracking-G1`` to ``jump_and_turn`` to match the pretrained
+  example. Set ``env.commands.motion.motion_file`` to ``g1_spinkick.npz`` under the motion asset
+  directory to continue training or playing spin-kick policies.
+* Updated the default motion filename to ``g1_jump_and_turn.npz``.
+
+
 32.0.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~~
 

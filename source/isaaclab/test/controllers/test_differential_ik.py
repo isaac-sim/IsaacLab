@@ -3,11 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-from isaaclab.utils import replace
-
-launch_test_simulation()
-
 import math
 
 import numpy as np
@@ -18,7 +13,13 @@ import isaaclab.sim as sim_utils
 from isaaclab import cloner
 from isaaclab.assets import Articulation
 from isaaclab.controllers import DifferentialIKController, DifferentialIKControllerCfg
-from isaaclab.test.utils import DeviceScope, test_devices
+from isaaclab.test.utils import DeviceScope, launch_test_simulation, test_devices
+from isaaclab.utils import replace
+
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+launch_test_simulation(cfg=OvPhysxCfg())
 
 from isaaclab.utils.math import (  # isort:skip
     compute_pose_error,
@@ -401,8 +402,8 @@ def sim():
     stage = sim_utils.create_new_stage()
     # Constants
     num_envs = 1
-    # Load kit helper
-    sim_cfg = sim_utils.SimulationCfg(dt=0.01)
+    # Load physics helper
+    sim_cfg = sim_utils.SimulationCfg(dt=0.01, physics=OvPhysxCfg())
     sim = sim_utils.SimulationContext(sim_cfg)
     # TODO: Remove this once we have a better way to handle this.
     sim._app_control_on_stop_handle = None

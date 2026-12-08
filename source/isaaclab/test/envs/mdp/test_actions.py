@@ -19,7 +19,9 @@ from isaaclab.envs.mdp.actions.actions_cfg import (
     BinaryJointPositionActionCfg,
     DifferentialInverseKinematicsActionCfg,
     JointEffortActionCfg,
+    JointPositionActionCfg,
     JointPositionToLimitsActionCfg,
+    JointVelocityActionCfg,
     OperationalSpaceControllerActionCfg,
 )
 from isaaclab.envs.mdp.actions.binary_joint_actions import AbsBinaryJointPositionAction, BinaryJointPositionAction
@@ -328,3 +330,28 @@ def test_subclass_overriding_action_methods_does_not_inherit_is_graphable() -> N
     assert not Processes.is_graphable
     assert Declares.is_graphable
     assert Inherits.is_graphable
+
+
+@pytest.mark.parametrize(
+    ("cfg_type", "default_name", "sign"),
+    [(JointPositionActionCfg, "default_joint_pos", 1.0), (JointVelocityActionCfg, "default_joint_vel", -1.0)],
+)
+def test_reset_refreshes_default_offset(cfg_type, default_name, sign):
+    """Reset reads current asset defaults for selected environments; explicit offsets stay fixed."""
+    env = _make_env(["a", "b"])
+    env.scene["robot"].num_joints = 3
+    defaults = torch.empty(2, 3)
+    env.scene["robot"].data = SimpleNamespace(**{default_name: SimpleNamespace(torch=defaults)})
+    for use_default in (True, False):
+        defaults.fill_(-1.0)
+        cfg = cfg_type(asset_name="robot", joint_names=["a", "b"], offset=-1.0, use_default_offset=use_default)
+        action = cfg.class_type(cfg, env)
+        defaults.copy_(sign * torch.arange(6.0).reshape(2, 3))
+        expected = torch.full((2, 2), -1.0)
+        for rows in (torch.tensor([1]), (0, 1), None):
+            action.reset(rows)
+            if use_default:
+                selected = slice(None) if rows is None else torch.as_tensor(rows)
+                expected[selected] = defaults[selected, :2]
+            action.process_actions(torch.zeros(2, 2))
+            torch.testing.assert_close(action.processed_actions, expected)

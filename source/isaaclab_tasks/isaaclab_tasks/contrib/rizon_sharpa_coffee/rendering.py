@@ -96,7 +96,7 @@ class CoffeeGLVisualizer(NewtonGLVisualizer):
                     UsdShade.MaterialBindingAPI.Apply(water.GetPrim()).Bind(material)
                 usd = stage.GetRootLayer().ExportToString()
                 renderer.geometry_resources.callback(self._geometry_queries.pop, renderer, None)
-                if renderer._use_ovstage:
+                if renderer.backend.cfg.use_ovstage:
                     reference = ovstage.population.add_usd_reference_from_string(renderer.scene.stage, usd, root)
                     renderer.geometry_resources.callback(renderer._remove_usd_reference, reference)
                     ovstage.population.apply_usd_changes(renderer.scene.stage, ordinal=renderer.scene.ordinal)
@@ -110,7 +110,7 @@ class CoffeeGLVisualizer(NewtonGLVisualizer):
             semantics = {"points": ovstage.AttributeSemantic.POINT, "normals": ovstage.AttributeSemantic.NORMAL}
             for path, values in attributes.items():
                 for name, array in values.items():
-                    if renderer._use_ovstage:
+                    if renderer.backend.cfg.use_ovstage:
                         renderer.scene.stage.write_attribute(
                             queries[path], name, ordinal=renderer.scene.ordinal,
                             tensors=[ovstage.make_dltensor(array, dtype=OVSTAGE_POINT_DTYPE)

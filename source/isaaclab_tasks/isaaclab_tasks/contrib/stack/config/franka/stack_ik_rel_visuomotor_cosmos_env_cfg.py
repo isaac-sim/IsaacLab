@@ -12,7 +12,7 @@ from isaaclab.sensors import CameraCfg
 from isaaclab.utils import configclass
 
 from isaaclab_tasks.contrib.stack import mdp
-from isaaclab_tasks.utils.presets import MultiBackendRendererCfg, set_isaac_rtx_global_settings
+from isaaclab_tasks.utils.presets import MultiBackendRendererCfg
 
 from . import stack_ik_rel_visuomotor_env_cfg
 
@@ -150,12 +150,6 @@ class FrankaCubeStackVisuomotorCosmosEnvCfg(stack_ik_rel_visuomotor_env_cfg.Fran
 
         # Set settings for camera rendering
         self.num_rerenders_on_reset = 1
-        for camera_cfg in (self.scene.table_cam, self.scene.wrist_cam):
-            set_isaac_rtx_global_settings(
-                camera_cfg.renderer_cfg,
-                dome_light_upper_lower_strategy=4,
-                antialiasing_mode="Off",
-            )
 
         # List of image observations in policy observations
         self.image_obs_list = ["table_cam", "wrist_cam"]

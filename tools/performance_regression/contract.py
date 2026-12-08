@@ -40,8 +40,6 @@ RUNTIME_COMPATIBILITY: dict[str, Any] = {
     },
     "by_render_backend": {
         "newton": ("newton",),
-        # Kit's RTX renderer, versioned with the Isaac Sim build it ships in.
-        "isaacsim_rtx": ("isaacsim",),
         # Standalone OV RTX renderer, shipped as its own package.
         "ovrtx": ("ovrtx",),
     },
