@@ -11,12 +11,18 @@ Demos
 Select a demo, choose its backend and visualizer, then copy the command to run it locally.
 No source checkout is required.
 
+The commands use ``uvx --torch-backend cu130`` to select
+:ref:`CUDA-enabled PyTorch <installation-cuda-pytorch>` in an isolated package environment.
+To run a demo from a source checkout, use ``uv run isaaclab demo <name>``
+from the repository root and select any required extras as described in
+:ref:`installation-optional-extras`.
+
 .. raw:: html
 
    <div class="environment-browser demo-browser" data-demo-browser>
      <section class="environment-command-panel" aria-label="Isaac Lab demo command builder">
        <div class="environment-command-row environment-command-row-primary demo-command-row">
-         <span class="environment-command-prefix">uvx isaaclab demo</span>
+         <span class="environment-command-prefix">uvx --torch-backend cu130 isaaclab demo</span>
          <strong class="demo-command-selection" data-demo-name>zoo</strong>
        </div>
        <div class="environment-command-row demo-command-options">
@@ -300,7 +306,7 @@ Focused examples
 
       .. code-block:: bash
 
-         uvx isaaclab example sharpa-rj45
+         uvx --torch-backend cu130 isaaclab example sharpa-rj45
 
       From a checkout, use ``uv run isaaclab example sharpa-rj45``.
       The Newton visualizer displays one GB300 rack; ``--viz kit`` and a Newton window that starts in RTX
