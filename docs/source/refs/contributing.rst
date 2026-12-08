@@ -446,7 +446,8 @@ before changing an interface. Apply these rules when adding code or cleaning up 
   Complete shared resource initialization at its lifecycle boundary; registering the first consumer
   should not initialize the shared resource or transfer its handles.
   Resolve selections once at initialization; backends should consume the final selection without a second
-  filtering pass or cache.
+  filtering pass or cache. For selected clone prototypes, resolve source/destination pairs directly;
+  preserve occurrence names instead of rebuilding expressions to repeat selection.
   Keep a single representation of the active selection alongside its available choices. Detach borrowed
   callbacks when their producer closes; Python-owned arrays do not require a separate backend teardown.
   Launch owns visualizer selection, including producers retained for recording. Return the final list

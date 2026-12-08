@@ -378,6 +378,31 @@ def find_matching_prims(prim_path_regex: str, stage: Usd.Stage | None = None) ->
     return list(_iter_matching_prims_in_subtree(prim_path_regex, stage.GetPseudoRoot()))
 
 
+def iter_source_prim_paths(
+    source_expr: str, destination: str, stage: Usd.Stage, suffix: str
+) -> Iterator[tuple[Usd.Prim, str]]:
+    """Resolve a clone source hierarchy while preserving its destination's instance naming.
+
+    Source and destination share the relative hierarchy expression; the destination can
+    additionally carry a world slot or occurrence suffix. ``suffix`` selects descendants
+    below each resolved source; literal sources use an exact lookup.
+    """
+    from pxr import Sdf  # noqa: PLC0415
+
+    prefix = source_expr
+    while not Sdf.Path.IsValidPathString(prefix):
+        prefix = prefix.rpartition("/")[0] or "/"
+    expression = source_expr[len(prefix) :]
+    sources = find_matching_prims(source_expr, stage) if expression else [stage.GetPrimAtPath(prefix)]
+    for source in sources:
+        if not source.IsValid():
+            continue
+        source_path = source.GetPath().pathString
+        target = destination.replace(expression, source_path[len(prefix) :], 1)
+        for prim in _iter_matching_prims_in_subtree(source_path + suffix, source):
+            yield prim, target + prim.GetPath().pathString[len(source_path) :]
+
+
 def resolve_matching_prims_from_source(
     path_expr: str,
     predicate: Callable[[Usd.Prim], bool] | None = None,
@@ -385,7 +410,6 @@ def resolve_matching_prims_from_source(
     env_regex_ns: str = DEFAULT_ENV_TEMPLATE.format("[^/]+"),
     raise_if_no_matches: bool = True,
     traverse_instance_prims: bool = True,
-    stage: Usd.Stage | None = None,
 ) -> list[tuple[Usd.Prim, str]]:
     """Resolve matching prims from a single(source) instance when multiple instances are present.
 
@@ -401,7 +425,6 @@ def resolve_matching_prims_from_source(
         env_regex_ns: Namespace pattern that marks one instance root when no clone plan applies.
         raise_if_no_matches: Whether to raise if no prim matches ``path_expr``. Defaults to True.
         traverse_instance_prims: Whether to traverse instance prims when applying ``predicate``.
-        stage: Stage containing the authored sources. Defaults to the current stage.
 
     Returns:
         A list of ``(source_prim, destination_expr)`` pairs. Empty only when
@@ -410,9 +433,7 @@ def resolve_matching_prims_from_source(
     Raises:
         RuntimeError: If no prim matches ``path_expr`` and ``raise_if_no_matches`` is True.
     """
-    from pxr import Sdf  # noqa: PLC0415
-
-    stage = get_current_stage() if stage is None else stage
+    stage = get_current_stage()
     plan = SimulationContext.instance().get_clone_plan()
     matches = []
     if plan is not None:
@@ -432,16 +453,7 @@ def resolve_matching_prims_from_source(
         # Keep a literal instance; normalize wildcards to the segment form the glob conversion handles.
         literal = re.escape(matched.instance) == matched.instance
         dest_expr = destination.format(matched.instance if literal else "[^/]+")
-        source_root = source_path
-        # A declared source can itself contain an optional hierarchy. Search its concrete
-        # source world and retain the matched hierarchy in the destination expression.
-        source_world = cloner.path.match(source_path, plan.env_template)
-        if not Sdf.Path.IsValidPathString(source_path) and source_world is not None:
-            source_root = plan.env_template.format(source_world.instance)
-            dest_expr = plan.env_template.format(matched.instance if literal else "[^/]+")
-        source_prim = stage.GetPrimAtPath(source_root)
-        prims = _iter_matching_prims_in_subtree(source_path + matched.suffix, source_prim)
-        results = [(prim, dest_expr + prim.GetPath().pathString[len(source_root) :]) for prim in prims]
+        results = list(iter_source_prim_paths(source_path, dest_expr, stage, matched.suffix))
     else:
         # No clone plan, or ``path_expr`` is not owned by any plan row. Resolve from the stage
         # in two phases (mirroring the clone-plan branch above): (1) locate ONE instance root to
