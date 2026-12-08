@@ -45,34 +45,35 @@ class ResetSampledConstantNoiseModel(NoiseModel):
         super().__init__(noise_model_cfg, num_envs, device)
         # store the noise configuration
         self._noise_cfg = noise_model_cfg.noise_cfg
-        self._sampled_noise = torch.zeros((num_envs, 1), device=self._device)
-        self._num_components: int | None = None
+        # per-environment, per-component noise; allocated by the first observation, which sets its shape
+        self._sampled_noise: torch.Tensor | None = None
 
     def reset(self, env_ids: Sequence[int] | slice | None = None):
         """Reset the noise model by sampling NEW noise values.
 
         This method samples new noise for the specified environments using the configured noise function.
-        The sampled noise will remain constant until the next reset.
+        The sampled noise will remain constant until the next reset. Resets before the first observation
+        are skipped, since that observation sets the noise shape and samples every environment.
 
         Args:
             env_ids: The environment ids to reset the noise model for. Defaults to None,
                 in which case all environments are considered.
         """
+        if self._sampled_noise is None:
+            return
         # resolve the environment ids
         if env_ids is None:
             env_ids = slice(None)
+        self._sampled_noise[env_ids] = self._sample_noise(self._sampled_noise[env_ids])
 
-        # Use the existing noise function to sample new noise
-        # Create dummy data to sample from the noise function
-        dummy_data = torch.zeros(
-            (len(range(self._num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids), 1),
-            device=self._device,
-        )
+    def _sample_noise(self, like: torch.Tensor) -> torch.Tensor:
+        """Sample one noise value per element of ``like``.
 
-        # Sample noise using the configured noise function
-        sampled_noise = self._noise_model_cfg.noise_cfg.func(dummy_data, self._noise_model_cfg.noise_cfg)
-
-        self._sampled_noise[env_ids] = sampled_noise
+        The noise function is applied to the identity of its operation (ones for ``"scale"``, zeros
+        otherwise), so the result is the noise term itself for every operation.
+        """
+        identity = torch.ones_like(like) if self._noise_cfg.operation == "scale" else torch.zeros_like(like)
+        return self._noise_cfg.func(identity, self._noise_cfg)
 
     def __call__(self, data: torch.Tensor) -> torch.Tensor:
         """Apply the pre-sampled noise to the data.
@@ -86,11 +87,9 @@ class ResetSampledConstantNoiseModel(NoiseModel):
         Returns:
             The data with the noise applied. Shape is the same as the input data.
         """
-        # on first apply, expand noise to match last dim of data
-        if self._num_components is None:
-            *_, self._num_components = data.shape
-            # expand noise from (num_envs,1) to (num_envs, num_components)
-            self._sampled_noise = self._sampled_noise.repeat(1, self._num_components)
+        # on first apply, sample an independent noise value for every component of every environment
+        if self._sampled_noise is None:
+            self._sampled_noise = self._sample_noise(data)
 
         # apply the noise based on operation
         if self._noise_cfg.operation == "add":
