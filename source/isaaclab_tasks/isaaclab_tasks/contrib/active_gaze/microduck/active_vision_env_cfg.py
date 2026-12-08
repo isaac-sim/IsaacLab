@@ -315,7 +315,9 @@ class MicroDuckActiveVisionEnvCfg(MicroDuckVelocityFlatEnvCfg):
         # The task policy decides at 10 Hz. The walking policy runs within each of its steps, at the rate it was
         # trained at (:attr:`~isaaclab.managers.ActionTerm.apply_period`).
         self.decimation = self.actions.walker.decimation * WALKER_STEPS_PER_DECISION
-        self.sim.render_interval = self.decimation
+        # A viewer shows every step of the walking policy, as in the walking task. The policy's camera is rendered
+        # when its image is read, once per decision, whatever this interval.
+        self.sim.render_interval = self.actions.walker.decimation
         self.episode_length_s = EPISODE_LENGTH_S
         # The walking task sizes its solver for a robot alone on a plane; each object is a kinematic body, which
         # costs the solver six constraint rows.
