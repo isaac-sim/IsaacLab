@@ -31,7 +31,6 @@ from isaaclab.sensors import SensorBaseCfg
 from isaaclab.sim import MultiAssetSpawnerCfg, MultiUsdFileCfg, SimulationContext, SpawnerCfg
 from isaaclab.sim.utils.newton_model_utils import resolve_display_color
 
-from isaaclab_newton.cloner.collision_filter import NewtonCollisionFilter, collider_shape_map
 from isaaclab_newton.cloner.newton_clone_utils import (
     add_deformable_from_usd,
     add_visual_deformables_to_sources,
@@ -39,6 +38,7 @@ from isaaclab_newton.cloner.newton_clone_utils import (
     replicate_builder_mapping,
 )
 from isaaclab_newton.physics import NewtonBuilderCfg, NewtonCfg, NewtonCloneRecord
+from isaaclab_newton.physics.collision_filter import NewtonCollisionFilter, collider_shape_map
 from isaaclab_newton.physics.newton_builder import (
     create_builder,
     import_builder_lights,

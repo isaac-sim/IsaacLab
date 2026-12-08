@@ -36,7 +36,8 @@ def filter_collisions(
     Raises:
         RuntimeError: If manager-owned collision filtering has already run.
     """
-    from isaaclab.physics._physx_collision_filter import _author_compact_environment_isolation  # noqa: PLC0415
+    from isaaclab_ov.physics.collision_filter import author_environment_isolation  # noqa: PLC0415
+
     from isaaclab.sim import SimulationContext  # noqa: PLC0415
 
     sim = SimulationContext.instance()
@@ -49,6 +50,4 @@ def filter_collisions(
         DeprecationWarning,
         stacklevel=2,
     )
-    _author_compact_environment_isolation(
-        stage, physicsscene_path, collision_root_path, list(prim_paths), list(global_paths)
-    )
+    author_environment_isolation(stage, physicsscene_path, collision_root_path, list(prim_paths), list(global_paths))

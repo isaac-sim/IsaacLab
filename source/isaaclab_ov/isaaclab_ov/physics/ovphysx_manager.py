@@ -520,7 +520,7 @@ class OvPhysxManager(PhysicsManager):
     def _apply_collision_filter_impl(self, plan, groups) -> None:
         from pxr import UsdPhysics  # noqa: PLC0415
 
-        from isaaclab.physics._physx_collision_filter import apply_collision_filter  # noqa: PLC0415
+        from isaaclab_ov.physics.collision_filter import apply_collision_filter  # noqa: PLC0415
 
         self._collision_filter = groups
         if groups or any(prim.IsA(UsdPhysics.CollisionGroup) for prim in self._sim.stage.Traverse()):

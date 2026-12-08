@@ -26,8 +26,8 @@ from isaaclab.sim import SimulationCfg, SimulationContext, SpawnerCfg, build_sim
 replicate_module = importlib.import_module("isaaclab_newton.cloner.replicate")
 
 
-from isaaclab_newton.cloner.collision_filter import NewtonCollisionFilter, collider_shape_map
 from isaaclab_newton.cloner.newton_clone_utils import replicate_builder_mapping
+from isaaclab_newton.physics.collision_filter import NewtonCollisionFilter, collider_shape_map
 
 from isaaclab.scene import CollisionGroupCfg
 

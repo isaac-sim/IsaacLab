@@ -9,12 +9,13 @@ from types import SimpleNamespace
 from unittest import mock
 from unittest.mock import patch
 
+import isaaclab_ov.physics.collision_filter as physx_collision_filter
 import numpy as np
 import pytest
+from isaaclab_ov.physics.collision_filter import GENERATED_COLLISION_ROOT, apply_collision_filter
 
 from pxr import Sdf, Usd, UsdGeom, UsdPhysics
 
-import isaaclab.physics._physx_collision_filter as physx_collision_filter
 import isaaclab.sim as sim_utils
 from isaaclab import cloner
 from isaaclab.assets import AssetBaseCfg
@@ -29,7 +30,6 @@ from isaaclab.cloner import (
 )
 from isaaclab.physics import PhysicsCfg
 from isaaclab.physics._collision_filter import CompiledCollisionFilter
-from isaaclab.physics._physx_collision_filter import GENERATED_COLLISION_ROOT, apply_collision_filter
 from isaaclab.scene import CollisionGroupCfg, InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, SimulationContext, SpawnerCfg, build_simulation_context
 from isaaclab.sim.utils import queries
@@ -311,6 +311,7 @@ def test_resolve_matching_prims_from_source(sim, with_clone_plan):
 
 
 def test_collision_policy_has_one_configuration_owner():
+    assert apply_collision_filter.__module__ == "isaaclab_ov.physics.collision_filter"
     assert "collision_filter" in InteractiveSceneCfg.__dataclass_fields__
     assert "collision_filter" not in PhysicsCfg.__dataclass_fields__
     assert "collision_filter" not in ClonePlan.__dataclass_fields__
@@ -580,7 +581,7 @@ def test_filter_collisions_compatibility_facade(monkeypatch) -> None:
     stage = object()
     manager = SimpleNamespace(_collision_filter_applied=False)
     monkeypatch.setattr(SimulationContext, "instance", lambda: SimpleNamespace(backend_manager=manager))
-    with mock.patch.object(physx_collision_filter, "_author_compact_environment_isolation") as author:
+    with mock.patch.object(physx_collision_filter, "author_environment_isolation") as author:
         with pytest.warns(DeprecationWarning, match=r"cloner\.filter_collisions\(\) is deprecated"):
             filter_collisions(stage, "/physicsScene", "/Filters", ("/env_0", "/env_1"), ("/Ground",))
         author.assert_called_once_with(stage, "/physicsScene", "/Filters", ["/env_0", "/env_1"], ["/Ground"])

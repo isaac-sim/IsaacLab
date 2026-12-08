@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Compile backend-neutral collision policy into PhysX USD collision groups.
+"""Compile collision policy into USD groups shared by OVPhysX and Isaac Sim PhysX.
 
 PhysX currently assigns a collider to the first USD collision group that contains it and implements
 only the scene-wide ``physxScene:invertCollisionGroupFilter`` switch. It does not implement the
@@ -102,9 +102,7 @@ def apply_collision_filter(
         templates, starts = clone_path.get_world_prototype_asset_templates(plan)
         global_paths = list(templates[: starts[1]])
         if not _authored_groups(stage) and not stage.GetPrimAtPath("/World/collisions").IsValid():
-            _author_compact_environment_isolation(
-                stage, physics_scene_path, "/World/collisions", env_paths, global_paths
-            )
+            author_environment_isolation(stage, physics_scene_path, "/World/collisions", env_paths, global_paths)
             return
 
     colliders = _discover_topology(stage, plan)
@@ -175,7 +173,7 @@ def apply_collision_filter(
         )
 
 
-def _author_compact_environment_isolation(
+def author_environment_isolation(
     stage: Usd.Stage,
     physics_scene_path: str,
     collision_root_path: str,
@@ -375,4 +373,4 @@ def _is_at_or_below(path: str, root: str) -> bool:
     return path == root or path.startswith(root + "/")
 
 
-__all__ = ["GENERATED_COLLISION_ROOT", "apply_collision_filter"]
+__all__ = ["GENERATED_COLLISION_ROOT", "apply_collision_filter", "author_environment_isolation"]

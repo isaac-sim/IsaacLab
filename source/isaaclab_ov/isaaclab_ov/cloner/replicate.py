@@ -619,7 +619,7 @@ def _serialize_stage(
                     spec = parent
 
     if full_stage and plan is not None and physics_scene_path is not None:
-        from isaaclab.physics._physx_collision_filter import apply_collision_filter  # noqa: PLC0415
+        from isaaclab_ov.physics.collision_filter import apply_collision_filter  # noqa: PLC0415
 
         apply_collision_filter(exported, physics_scene_path, plan, collision_filter)
     return layer.ExportToString(), list(native.values())
