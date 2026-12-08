@@ -217,8 +217,8 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # note: evaluated once per step rather than once per physics substep
         is_rendering = self.sim.is_rendering
 
-        # physics-owned decimation covers all substeps in one call
-        steps_per_call = self.cfg.decimation if self._physics_handles_decimation else 1
+        # physics-owned decimation covers several substeps in one call
+        steps_per_call = self._physics_steps_per_call
         for _ in range(self.cfg.decimation // steps_per_call):
             self._sim_step_counter += steps_per_call
             if not self._physics_handles_actions:

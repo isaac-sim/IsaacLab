@@ -119,7 +119,8 @@ class ManagerBasedEnv:
         # store inputs to class
         self.cfg = cfg
         # initialize internal variables
-        self._physics_handles_decimation = False
+        # physics steps that one call of the physics backend advances, decided on the first step
+        self._physics_steps_per_call = 1
         # decided on the first step
         self._physics_handles_actions: bool | None = None
 
@@ -552,11 +553,22 @@ class ManagerBasedEnv:
         """Let the physics backend run the actions, asset writes and decimation loop inside its step when it can.
 
         Decided on the first step, so code that wraps the action manager after construction can mark it not graphable.
+
+        A backend that runs the decimation loop without the actions runs it in one call, or in runs of
+        :attr:`~isaaclab.managers.ActionManager.apply_period` physics steps when a term gives one, with the actions
+        applied before each run.
         """
-        self._physics_handles_actions = _physics_can_handle_actions(self) and self.sim.backend_manager.handle_actions(
+        backend = self.sim.backend_manager
+        self._physics_handles_actions = _physics_can_handle_actions(self) and backend.handle_actions(
             self.action_manager, self.scene
         )
-        self._physics_handles_decimation = self.sim.backend_manager.handles_decimation()
+        self._physics_steps_per_call = 1
+        if backend.handles_decimation():
+            self._physics_steps_per_call = self.cfg.decimation
+            period = self.action_manager.apply_period
+            if period is not None and not self._physics_handles_actions:
+                self._physics_steps_per_call = math.gcd(self.cfg.decimation, period)
+                backend.set_decimation(self._physics_steps_per_call)
 
     def step(self, action: torch.Tensor) -> tuple[VecEnvObs, dict]:
         """Execute one time-step of the environment's dynamics.
@@ -594,8 +606,8 @@ class ManagerBasedEnv:
         # note: evaluated once per step rather than once per physics substep
         is_rendering = self.sim.is_rendering
 
-        # physics-owned decimation covers all substeps in one call
-        steps_per_call = self.cfg.decimation if self._physics_handles_decimation else 1
+        # physics-owned decimation covers several substeps in one call
+        steps_per_call = self._physics_steps_per_call
         for _ in range(self.cfg.decimation // steps_per_call):
             self._sim_step_counter += steps_per_call
             if not self._physics_handles_actions:

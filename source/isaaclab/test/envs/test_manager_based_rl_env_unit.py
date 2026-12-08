@@ -169,6 +169,7 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     env.render_enabled = env.has_rtx_sensors = rendering
     env.video_recorders = []
     env._physics_handles_decimation = False
+    env._physics_steps_per_call = 1
     env._physics_handles_actions = False
     env._sim_step_counter = env.common_step_counter = 0
     env.episode_length_buf = torch.zeros(2, dtype=torch.long)
