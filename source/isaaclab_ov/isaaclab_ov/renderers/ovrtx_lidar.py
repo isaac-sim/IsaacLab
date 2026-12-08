@@ -70,13 +70,19 @@ def _channel(mapped, name: str, *, clone: bool = True) -> torch.Tensor | None:
 
 
 def copy_tiled_point_cloud(
-    mapped, points: torch.Tensor, intensity: torch.Tensor, valid: torch.Tensor, *, env_mask: wp.array
+    mapped,
+    points: torch.Tensor,
+    intensity: torch.Tensor,
+    valid: torch.Tensor,
+    *,
+    env_mask: wp.array,
+    skip_leading_tiles: int = 0,
 ) -> None:
     """Copy one mapped point cloud into per-environment buffers.
 
-    ``points`` has shape ``(num_envs, num_rays, 3)``. Tile ``i`` is environment ``i``, which is the
-    render-product relationship order. Misses stay non-finite. A dense cloud must contain one slot
-    per authored ray. A compacted cloud is rejected because it does not identify the authored ray.
+    ``points`` has shape ``(num_envs, num_rays, 3)``. After ``skip_leading_tiles`` tiles are dropped, tile ``i`` is
+    environment ``i``, which is the render-product relationship order. Misses stay non-finite. A dense cloud must
+    contain one slot per authored ray. A compacted cloud is rejected because it does not identify the authored ray.
 
     Args:
         mapped: Mapped PointCloud render variable. CUDA clouds must stay mapped until the
@@ -85,16 +91,22 @@ def copy_tiled_point_cloud(
         intensity: Destination intensity, shape ``(num_envs, num_rays)``.
         valid: Destination hit mask, shape ``(num_envs, num_rays)``.
         env_mask: Environments to write, shape ``(num_envs,)``. Other environments keep their returns.
+        skip_leading_tiles: Tiles at the start of the cloud that are not environments of this product. A later
+            render product uses 1 for the prepended source lidar.
 
     Raises:
         RuntimeError: If the tile count, layout, or ray count does not match the destination.
     """
     num_envs, num_rays, _ = points.shape
     tile_count = _scalar(mapped, "tileCount")
+    expected_tiles = num_envs + skip_leading_tiles
     if tile_count is None:
-        tile_count = num_envs
-    if tile_count != num_envs:
-        raise RuntimeError(f"OVRTX lidar returned {tile_count} tiles for {num_envs} environments.")
+        tile_count = expected_tiles
+    if tile_count != expected_tiles:
+        expected = f"{num_envs} environments"
+        if skip_leading_tiles:
+            expected += f" and {skip_leading_tiles} leading tiles"
+        raise RuntimeError(f"OVRTX lidar returned {tile_count} tiles for {expected}.")
 
     coordinates = _channel(mapped, "Coordinates", clone=False)
     flags = _channel(mapped, "Flags", clone=False)
@@ -154,6 +166,15 @@ def copy_tiled_point_cloud(
             raise RuntimeError(
                 f"OVRTX lidar returned {coordinates.shape[0]} points for {tile_count} tiles of {stride} rays."
             )
+
+        if skip_leading_tiles:
+            drop = skip_leading_tiles * stride
+            coordinates = coordinates[drop:]
+            flags = flags[drop:]
+            signal = signal[drop:]
+            tile_count -= skip_leading_tiles
+        if tile_count != num_envs:
+            raise RuntimeError(f"OVRTX lidar returned {tile_count} tiles for {num_envs} environments.")
 
         coords_type = _scalar(mapped, "coordsType")
         if coords_type not in (0, _SPHERICAL):

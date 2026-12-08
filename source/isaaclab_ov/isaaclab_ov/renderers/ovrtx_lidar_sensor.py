@@ -156,10 +156,10 @@ class OVRTXLidar(SensorBase):
     """Lidar sensor captured by one renderer.
 
     Each environment contributes one LidarWpm prim.
-    ``scan_type`` selects a solid-state or rotary scan. A capture submits those prims as
-    tiles of one lidar render product, in environment order, and writes the split point cloud into
-    :attr:`data`. The buffer length is the full scan: one firing of the pattern for a solid-state
-    scan, or one firing at every azimuth step for a rotary scan.
+    ``scan_type`` selects a solid-state or rotary scan. A capture may submit those prims through
+    several render products, each a contiguous range of environments, and writes the point cloud into
+    :attr:`data` with one row per environment. The buffer length is the full scan: one firing of the
+    pattern for a solid-state scan, or one firing at every azimuth step for a rotary scan.
     """
 
     cfg: OVRTXLidarCfg

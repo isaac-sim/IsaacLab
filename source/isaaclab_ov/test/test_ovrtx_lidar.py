@@ -249,6 +249,37 @@ def test_cpu_mapped_spherical_cloud_preserves_returns(monkeypatch, raw_version, 
     assert torch.isinf(data.points.torch[1]).all()
 
 
+@pytest.mark.kitless
+def test_copy_skips_the_leading_source_tile():
+    """The first tile of a later render product is the source lidar and is not written."""
+    from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud
+
+    from isaaclab.sensors import LidarData
+
+    class MappedCloud(dict):
+        params = {"coordsType": np.array([0]), "tileStridePoints": np.array([1]), "tileCount": np.array([3])}
+
+    cloud = MappedCloud(
+        Coordinates=np.array([[9.0, 9.0, 9.0], [1.0, 0.0, 0.0], [0.0, 2.0, 0.0]], dtype=np.float32),
+        Flags=np.array([0x40, 0x40, 0], dtype=np.int32),
+        Intensity=np.array([0.1, 0.5, 0.9], dtype=np.float32),
+    )
+    data = LidarData(2, 1, "cpu")
+    env_mask = wp.ones(2, dtype=wp.bool, device="cpu")
+    copy_tiled_point_cloud(
+        cloud,
+        data.points.torch,
+        data.intensity.torch,
+        data.valid.torch,
+        env_mask=env_mask,
+        skip_leading_tiles=1,
+    )
+    torch.testing.assert_close(data.points.torch[0, 0], torch.tensor([1.0, 0.0, 0.0]))
+    assert torch.isinf(data.points.torch[1, 0]).all()
+    torch.testing.assert_close(data.intensity.torch[:, 0], torch.tensor([0.5, 0.0]))
+    torch.testing.assert_close(data.valid.torch[:, 0], torch.tensor([True, False]))
+
+
 @pytest.mark.integration
 @pytest.mark.rendering
 @pytest.mark.ov
