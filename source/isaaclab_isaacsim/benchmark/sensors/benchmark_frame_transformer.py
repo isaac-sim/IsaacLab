@@ -43,7 +43,7 @@ args_cli = parser.parse_args()
 import torch
 import warp as wp
 from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import RigidObjectCfg
