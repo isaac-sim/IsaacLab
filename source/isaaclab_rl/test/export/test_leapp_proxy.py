@@ -29,8 +29,6 @@ from isaaclab.utils.leapp.leapp_semantics import Kind
 from isaaclab.utils.leapp.proxy import _ArticulationWriteProxy, _DataProxy, _EnvProxy
 from isaaclab.utils.warp import ProxyArray
 
-pytestmark = pytest.mark.kitless
-
 
 class _TestScene(dict):
     """Minimal scene mapping for LEAPP proxy tests."""

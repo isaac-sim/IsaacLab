@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
+import onnx
 import pytest
 import torch
 import warp as wp
@@ -21,6 +22,7 @@ from newton.actuators import (
     ClampingMaxEffort,
     ClampingPositionBased,
     CommandInterfaceDelay,
+    DriveNeuralMLP,
     DrivePD,
     parse_actuator_prim,
 )
@@ -39,13 +41,18 @@ from isaaclab.actuators import (
 from isaaclab.actuators.newton import NewtonActuatorAdapter
 from isaaclab.actuators.newton.physx_runtime import PhysxActuatorRuntime
 from isaaclab.sim import SimulationCfg, SimulationContext
+from isaaclab.sim.schemas import schemas_actuators
 from isaaclab.sim.schemas.schemas_actuators import (
     author_actuator_prims,
     define_actuator_properties,
     resave_checkpoint_with_metadata,
 )
 from isaaclab.test.utils import DeviceScope, test_devices
-from isaaclab.test.utils.actuator_equivalence import make_dummy_lstm_checkpoint, make_dummy_mlp_checkpoint
+from isaaclab.test.utils.actuator_equivalence import (
+    make_dummy_lstm_checkpoint,
+    make_dummy_mlp_checkpoint,
+    make_newton_lstm_checkpoint,
+)
 
 _JOINT_NAMES = ["pd_a", "pd_b", "dc_a", "dc_b", "remote_a", "remote_b"]
 
@@ -227,6 +234,73 @@ def test_checkpoint_export_preserves_metadata_and_variable_batches(kind, device)
         Path(path).unlink()
         if converted_path is not None:
             Path(converted_path).unlink()
+
+
+def test_onnx_checkpoint_reaches_newton_as_is_with_the_configured_metadata(tmp_path):
+    """Newton gets an ONNX checkpoint as it is, with the configured metadata over the file's and its other properties
+    kept, or the file itself when the file already holds the configured metadata."""
+    onnx_path = make_newton_lstm_checkpoint(str(tmp_path))
+    source = onnx.load(onnx_path)
+    source.metadata_props.add(key="license", value="BSD-3-Clause")
+    onnx.save(source, onnx_path)
+    configured = resave_checkpoint_with_metadata(onnx_path, {"model_type": "lstm", "vel_scale": 0.5})
+    model = onnx.load(configured)
+    Path(configured).unlink()
+    assert model.graph == source.graph
+    assert {prop.key: prop.value for prop in model.metadata_props}["license"] == "BSD-3-Clause"
+    assert {k: schemas_actuators._read_onnx_metadata(model)[k] for k in ("hidden_size", "vel_scale")} == {
+        "hidden_size": 4,
+        "vel_scale": 0.5,
+    }
+    assert resave_checkpoint_with_metadata(onnx_path, {"model_type": "lstm"}) == onnx_path
+
+
+def test_mlp_config_torque_scale_overrides_the_onnx_effort_scale(tmp_path):
+    """The configured MLP torque scale is written as the key Newton reads first, so the file's cannot shadow it."""
+    path = tmp_path / "mlp.onnx"
+    torch.onnx.export(torch.nn.Linear(6, 1), (torch.zeros(1, 6),), str(path), dynamo=False)
+    model = onnx.load(str(path))
+    model.metadata_props.add(key="metadata", value='{"model_type": "mlp", "effort_scale": 5.0}')
+    onnx.save(model, str(path))
+    cfg = ActuatorNetMLPCfg(
+        joint_names_expr=["mlp"],
+        network_file=str(path),
+        input_order="pos_vel",
+        input_idx=[0, 1, 2],
+        pos_scale=1.0,
+        vel_scale=1.0,
+        torque_scale=2.0,
+        saturation_effort=10.0,
+    )
+    exported = schemas_actuators._exported_model_path(cfg, ["mlp"])["mlp"].path
+    assert DriveNeuralMLP(exported).effort_scale == 2.0
+    Path(exported).unlink()
+
+
+def test_mlp_history_indices_reach_newton_as_isaac_lab_reads_them(tmp_path):
+    """A negative MLP history index counts back from the oldest sample on both actuator paths: Newton, which takes only
+    non-negative indices, gets the index Isaac Lab's actuator reads, and an index before the oldest sample is rejected
+    as Isaac Lab's actuator rejects it."""
+    path = tmp_path / "mlp.onnx"
+    input_idx = [3, 0, -2, 3]
+    num_inputs = 2 * len(input_idx)
+    torch.onnx.export(torch.nn.Linear(num_inputs, 1), (torch.zeros(1, num_inputs),), str(path), dynamo=False)
+    cfg = ActuatorNetMLPCfg(
+        joint_names_expr=["mlp"],
+        network_file=str(path),
+        input_order="pos_vel",
+        input_idx=iter(input_idx),  # any iterable: the hand-off reads it once
+        pos_scale=1.0,
+        vel_scale=1.0,
+        torque_scale=1.0,
+        saturation_effort=10.0,
+    )
+    exported = schemas_actuators._exported_model_path(cfg, ["mlp"])["mlp"].path
+    assert DriveNeuralMLP(exported).input_idx == [3, 0, 2, 3]
+    Path(exported).unlink()
+    cfg.input_idx = [max(input_idx), -max(input_idx) - 2]
+    with pytest.raises(IndexError, match="must be at least"):
+        schemas_actuators._exported_model_path(cfg, ["mlp"])
 
 
 def test_from_usd_groups_by_structure_and_preserves_per_dof_values():

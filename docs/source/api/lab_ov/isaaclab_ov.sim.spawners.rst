@@ -1,7 +1,7 @@
-isaaclab_isaacsim.sim.spawners
-==============================
+isaaclab_ov.sim.spawners
+========================
 
-.. automodule:: isaaclab_isaacsim.sim.spawners.materials
+.. automodule:: isaaclab_ov.sim.spawners.materials
 
   .. rubric:: Classes
 
@@ -77,9 +77,9 @@ Deprecated Aliases
 Additional Public Classes
 -------------------------
 
-The following classes are part of the public :mod:`isaaclab_isaacsim.sim.spawners.materials` API.
+The following classes are part of the public :mod:`isaaclab_ov.sim.spawners.materials` API.
 
-.. currentmodule:: isaaclab_isaacsim.sim.spawners.materials
+.. currentmodule:: isaaclab_ov.sim.spawners.materials
 
 .. autosummary::
    :nosignatures:

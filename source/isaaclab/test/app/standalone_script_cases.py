@@ -242,12 +242,6 @@ OVERRIDES = {
     # Cold Warp kernel and OVRTX shader caches take this demo past the default five-minute budget.
     "examples/bin_packing.py": ScriptOverride(startup_timeout=600.0),
     "examples/heterogeneous_scene.py": ScriptOverride(args=("--num_task", "2")),
-    "examples/deformables.py": ScriptOverride(
-        case_skip_reasons={
-            ("isaacsim_physx", "default", "rerun"): "Rerun cannot import PhysX deformable attributes",
-            ("isaacsim_physx", "default", "viser"): "Viser cannot import PhysX deformable attributes",
-        }
-    ),
     "examples/mpm/newton_mpm_granular.py": ScriptOverride(fixed_physics_backend="newton_mpm"),
     "examples/mpm/newton_mpm_twoway_coupling.py": ScriptOverride(
         args=("--max_steps", "2", "--voxel_size", "0.2"),

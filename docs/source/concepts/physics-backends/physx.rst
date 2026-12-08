@@ -17,8 +17,7 @@ Selecting the backend
 ---------------------
 
 Configure the backend with :class:`~isaaclab_isaacsim.physics.PhysxCfg` on
-:attr:`isaaclab.sim.SimulationCfg.physics`, or select it from the command line
-with ``physics=isaacsim_physx`` when the task exposes that preset:
+:attr:`isaaclab.sim.SimulationCfg.physics`:
 
 .. code-block:: python
 
@@ -27,12 +26,8 @@ with ``physics=isaacsim_physx`` when the task exposes that preset:
 
    sim_cfg = SimulationCfg(physics=PhysxCfg())
 
-The ``physx`` selector is automatic. It selects a
-:class:`~isaaclab.physics.PhysxAutoCfg` that holds a ``PhysxCfg`` and, when
-the task supports it, an :class:`~isaaclab_ov.physics.OvPhysxCfg`. When the
-simulation is launched, the auto configuration resolves to Isaac Sim PhysX if
-the run needs Kit, and otherwise to OvPhysX when one is configured. Use
-``isaacsim_physx`` to require the Isaac Sim path.
+Select OvPhysX (:class:`~isaaclab_ov.physics.OvPhysxCfg`) with ``physics=ovphysx``. A task's ``physx`` preset
+selects OvPhysX when the task offers it, and this backend otherwise.
 
 
 Scene configuration
@@ -60,8 +55,8 @@ copied:
 Per-prim physics properties are not part of ``PhysxCfg``. They are authored
 through the USD schema configurations described in
 :doc:`/source/concepts/schema_cfgs`. PhysX-only schema configurations, such as
-:class:`~isaaclab_isaacsim.sim.schemas.PhysxRigidBodyPropertiesCfg`, live in
-:mod:`isaaclab_isaacsim.sim.schemas`.
+:class:`~isaaclab_ov.sim.schemas.PhysxRigidBodyPropertiesCfg`, live in
+:mod:`isaaclab_ov.sim.schemas`.
 
 Fabric
 ^^^^^^
@@ -248,10 +243,9 @@ PhysX-specific and shared components
 
    * - Area
      - Shared (``isaaclab``)
-     - PhysX-specific (``isaaclab_isaacsim``)
+     - PhysX-specific
    * - Configuration
-     - :class:`~isaaclab.sim.SimulationCfg`, ``PhysicsCfg``, and
-       :class:`~isaaclab.physics.PhysxAutoCfg`
+     - :class:`~isaaclab.sim.SimulationCfg` and ``PhysicsCfg``
      - ``PhysxCfg`` and ``PhysxBackendCfg``
    * - Runtime
      - :func:`~isaaclab.app.launch_simulation` and ``SimulationLauncher``
@@ -268,7 +262,7 @@ PhysX-specific and shared components
      - ``PhysxReplicateContext``
    * - USD schemas
      - Shared schema configurations
-     - ``Physx*`` schema configurations in :mod:`isaaclab_isaacsim.sim.schemas`
+     - ``Physx*`` schema configurations in :mod:`isaaclab_ov.sim.schemas`
    * - Scene data
      - :class:`~isaaclab.scene_data.SceneDataProvider`
      - A scene-data backend that reads poses from the tensor view or Fabric
