@@ -23,7 +23,7 @@ from isaaclab.test.utils import DeviceScope, test_devices
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_box_acquisition_lift_release_and_rebind(device):
     """Payloads lift after hard resets, release on command, and reset independently."""
-    legacy_cfg = PhysxSurfaceGripperCfg(*([None] * 8), 0.01, 5.0, 3.0, 0.1)
+    legacy_cfg = PhysxSurfaceGripperCfg(*([None] * 7), 0.01, 5.0, 3.0, 0.1)
     assert (
         legacy_cfg.max_grip_distance,
         legacy_cfg.coaxial_force_limit,

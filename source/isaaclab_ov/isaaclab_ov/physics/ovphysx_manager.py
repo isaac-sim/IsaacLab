@@ -431,6 +431,8 @@ class OvPhysxManager(PhysicsManager):
         self._warmup_done: bool = False
         self._requires_full_stage: bool = False
         self._collision_filter = None
+        # Whether the exported full stage still needs the collision policy compiled into it.
+        self._compiles_collision_filter = False
         self._clone_recipes: list[CloneRecipe] = []
         self._atexit_registered: bool = False
         self._scene_data_backend: OvPhysxSceneDataBackend | None = None
@@ -523,9 +525,10 @@ class OvPhysxManager(PhysicsManager):
         from isaaclab_ov.physics.collision_filter import apply_collision_filter  # noqa: PLC0415
 
         self._collision_filter = groups
-        if groups or any(
+        self._compiles_collision_filter = bool(groups) or any(
             prim.IsA(UsdPhysics.CollisionGroup) for prim in self._sim.stage.Traverse(Usd.TraverseInstanceProxies())
-        ):
+        )
+        if self._compiles_collision_filter:
             self.require_full_stage()
         else:
             # USD groups separate original worlds (all native ID zero). Native IDs isolate
@@ -783,7 +786,8 @@ class OvPhysxManager(PhysicsManager):
             friction_replacements=self._cfg.legacy_joint_friction_replacements,
             filter_render_only=shared_scene is not None,
             preserve_physics_ancestors=shared_scene is not None,
-            physics_scene_path=sim.cfg.physics_prim_path,
+            # The live stage already isolates worlds unless the policy must be compiled into the export.
+            physics_scene_path=sim.cfg.physics_prim_path if self._compiles_collision_filter else None,
             collision_filter=self._collision_filter,
         )
         self._stage_usda = stage_usda

@@ -663,7 +663,6 @@ TABLECLOTH_ASSETS = {
     "ground": AssetBaseCfg(
         prim_path="/World/defaultGroundPlane",
         spawn=sim_utils.GroundPlaneCfg(visible=False),
-        collision_group=-1,
     ),
     "light": AssetBaseCfg(
         prim_path="/World/Light",
