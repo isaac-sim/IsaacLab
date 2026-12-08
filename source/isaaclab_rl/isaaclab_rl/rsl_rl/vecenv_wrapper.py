@@ -159,8 +159,6 @@ class RslRlVecEnvWrapper(VecEnv):
         # record step information
         obs_dict, rew, terminated, truncated, extras = self.env.step(actions)
         extras = dict(extras)
-        # Images are logged once: drop them from the environment's persistent extras after handing them over.
-        self.unwrapped.extras.pop("images", None)
         if "final_obs" in extras:
             extras["final_obs"] = TensorDict(extras["final_obs"], batch_size=[self.num_envs])
         # compute dones for compatibility with RSL-RL

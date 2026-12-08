@@ -333,8 +333,9 @@ class DirectRLEnv(gym.Env):
         Returns:
             A tuple containing the observations and extras.
         """
-        # terminal observations belong to the step that captured them
+        # terminal observations and published images belong to the step that captured them
         self.extras.pop("final_obs", None)
+        self.extras.pop("images", None)
         # set the seed
         if seed is not None:
             self.seed(seed)
@@ -398,8 +399,9 @@ class DirectRLEnv(gym.Env):
         Returns:
             A tuple containing the observations, rewards, resets (terminated and truncated) and extras.
         """
-        # terminal observations belong to the step that captured them
+        # terminal observations and published images belong to the step that captured them
         self.extras.pop("final_obs", None)
+        self.extras.pop("images", None)
         action = action.to(self.device)
         # add action noise
         if self.cfg.action_noise_model:
