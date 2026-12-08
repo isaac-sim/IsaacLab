@@ -85,7 +85,8 @@ def test_spawn_urdf(sim):
     if not standalone_importers_available():
         pytest.skip("isaacsim_urdf_importer is not installed in this environment.")
     # The first spawn builds USD's schema registry before the converter loads the importer,
-    # so the PhysX schemas the importer applies must already be part of it.
+    # so the PhysX schemas the importer applies must already be part of it. Reusing a cached
+    # conversion would skip the importer.
     ground = sim_utils.CuboidCfg(size=(1.0, 1.0, 0.1))
     ground.func("/World/Ground", ground)
     # Spawn franka from the repository's URDF; the converter loads the importer itself
@@ -93,6 +94,7 @@ def test_spawn_urdf(sim):
         asset_path=os.path.join(
             os.path.dirname(isaaclab.__file__), "controllers", "config", "data", "lula_franka_gen.urdf"
         ),
+        force_usd_conversion=True,
         fix_base=True,
         joint_drive=sim_utils.UrdfConverterCfg.JointDriveCfg(
             gains=sim_utils.UrdfConverterCfg.JointDriveCfg.PDGainsCfg(stiffness=None, damping=None)

@@ -653,11 +653,12 @@ def _plugin_search_path(env: dict[str, str]) -> str:
     return subprocess.run([sys.executable, "-c", code], env=env, check=True, capture_output=True, text=True).stdout
 
 
-def test_physx_schemas_are_exposed_only_without_isaac_sim(tmp_path):
+def test_physx_schemas_are_exposed_only_without_isaac_sim(tmp_path) -> None:
     """Verify that Isaac Lab exposes the importer's PhysX schemas only where Kit does not register its own.
 
-    Kit reports a second ``physxSchema`` plugin as a duplicate, so the Isaac Sim runtime, whose regular
-    ``isaacsim`` package shadows the standalone importers, must keep the search path untouched.
+    Kit reports a second ``physxSchema`` plugin as a duplicate, so the PhysX plugin paths must stay off
+    the search path under the Isaac Sim runtime, whose regular ``isaacsim`` package shadows the
+    standalone importers.
     """
     try:
         metadata.distribution("physx-usd-schemas")
