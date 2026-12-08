@@ -423,28 +423,60 @@ def test_http_assets_are_retrieved(asset_cache, http_assets):
 
 
 def test_rewritten_usd_layers_outlive_the_process_only_in_a_given_download_dir(asset_cache, http_assets):
-    """Test rewritten USD layers are removed at process exit unless a download directory was given."""
+    """Test rewritten USD layers and their re-retrievals outlive exit only when a download directory was given."""
+    from pxr import Usd
+
     served, root = http_assets
-    (served / "base.usda").write_text('#usda 1.0\ndef Xform "Base" {}\n')
+    (served / "base.usda").write_text('#usda 1.0\ndef Xform "Scene" {\n def Xform "Base" {}\n}\n')
     scene = asset_cache / "scene.usda"
-    scene.write_text(f"#usda 1.0\n(subLayers = [@{root}/base.usda@])\n", encoding="utf-8")
-    (asset_cache / "tmp").mkdir()
-    script = (
-        "import sys\n"
-        "import isaaclab.utils.assets as assets_utils\n"
-        "print(assets_utils.retrieve_file_path(sys.argv[1]))\n"
-        "print(assets_utils.retrieve_file_path(sys.argv[1], sys.argv[2]))\n"
+    scene.write_text(
+        f'#usda 1.0\n(defaultPrim = "Scene"\n subLayers = [@{root}/base.usda@])\ndef Xform "Scene" {{}}\n',
+        encoding="utf-8",
     )
-    temporary, kept = subprocess.run(
-        [sys.executable, "-c", script, str(scene), str(asset_cache / "kept")],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        env={**os.environ, "TMPDIR": str(asset_cache / "tmp")},
-    ).stdout.split()
-    assert temporary.startswith(str(asset_cache / "tmp")) and not Path(temporary).exists()
-    assert kept.startswith(str(asset_cache / "kept")) and Path(kept).is_file()
+    (asset_cache / "tmp").mkdir()
+    export_path = asset_cache / "export.usda"
+    script = (
+        "import json, sys\n"
+        "from types import SimpleNamespace\n"
+        "from pxr import Usd\n"
+        "import isaaclab.utils.assets as assets_utils\n"
+        "from isaaclab.sim.usd_export.base_usd_exporter import BaseUsdExporter\n"
+        "from isaaclab.sim.utils.prims import add_usd_reference\n"
+        "class Exporter(BaseUsdExporter):\n"
+        "    compute_diff = staticmethod(lambda _: [])\n"
+        "    _reduce_stage_to_environment = staticmethod(lambda _: None)\n"
+        "temporary = assets_utils.retrieve_file_path(sys.argv[1])\n"
+        "reused_temporary = assets_utils.retrieve_file_path(temporary)\n"
+        "kept = assets_utils.retrieve_file_path(sys.argv[1], sys.argv[2])\n"
+        "stage = Usd.Stage.CreateInMemory()\n"
+        "stage.SetDefaultPrim(stage.DefinePrim('/World', 'Xform'))\n"
+        "add_usd_reference('/World/Scene', kept, stage=stage)\n"
+        "reused_kept = stage.GetRootLayer().GetPrimAtPath('/World/Scene').referenceList.prependedItems[0].assetPath\n"
+        "mock_scene = SimpleNamespace(\n"
+        "    stage=stage, num_envs=1, env_ns='/World/envs', env_prim_paths=['/World/envs/env_0'],\n"
+        "    articulations={}, rigid_objects={}, rigid_object_collections={},\n"
+        "    deformable_objects={}, cable_objects={},\n"
+        "    sim=SimpleNamespace(get_physics_step_count=lambda: 0, get_gravity=lambda: (0.0, 0.0, -9.81)),\n"
+        "    cfg=SimpleNamespace(replicate_physics=False),\n"
+        ")\n"
+        "Exporter(mock_scene).export(sys.argv[3])\n"
+        "print(json.dumps([temporary, reused_temporary, kept, reused_kept]))\n"
+    )
+    temporary, reused_temporary, kept, reused_kept = json.loads(
+        subprocess.run(
+            [sys.executable, "-c", script, str(scene), str(asset_cache / "kept"), str(export_path)],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env={**os.environ, "TMPDIR": str(asset_cache / "tmp")},
+        ).stdout.splitlines()[-1]
+    )
+    for path in (temporary, reused_temporary):
+        assert path.startswith(str(asset_cache / "tmp")) and not Path(path).exists()
+    for path in (kept, reused_kept):
+        assert path.startswith(str(asset_cache / "kept")) and Path(path).is_file()
+    assert Usd.Stage.Open(str(export_path)).GetPrimAtPath("/World/Scene/Base").IsValid()
 
 
 def test_region_profile_reads_through_its_cdn(asset_cache, http_assets, monkeypatch):
