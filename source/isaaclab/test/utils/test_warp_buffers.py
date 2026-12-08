@@ -64,8 +64,9 @@ LAYOUTS = {
     # 6 and 5 bytes per sample: copied element by element
     "half": (lambda step, device: _sample(step, device, (DIM,), torch.float16), None, 4),
     "bytes": (lambda step, device: _sample(step, device, (5,), torch.uint8), None, 4),
-    # 8 bytes per sample, but one byte off in rows of 9: too misaligned for words, copied element by element
-    "bytes_unaligned": (lambda step, device: _sample(step, device, (9,), torch.uint8)[:, 1:], None, 4),
+    # 8 bytes per sample, copied element by element: rows 9 bytes apart, or starting one byte off a word
+    "bytes_odd_rows": (lambda step, device: _sample(step, device, (9,), torch.uint8)[:, :8], None, 4),
+    "bytes_offset": (lambda step, device: _sample(step, device, (16,), torch.uint8)[:, 1:9], None, 4),
     "grid_stacked_last": (lambda step, device: _sample(step, device, (4, 5)), -1, 4),
     "rgb_stacked_last": (lambda step, device: _sample(step, device, (4, 5, 3), torch.uint8), -1, 4),
     # 2-byte pixels, not whole words: the stack is read element by element
