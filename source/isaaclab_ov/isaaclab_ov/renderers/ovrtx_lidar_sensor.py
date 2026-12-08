@@ -16,7 +16,6 @@ A renderer that implements lidar capture reads those attributes.
 from __future__ import annotations
 
 import sys
-import weakref
 from typing import TYPE_CHECKING
 
 import torch
@@ -293,9 +292,6 @@ class OVRTXLidar(SensorBase):
             positions, rotations = self.cfg.offset.pos, self.cfg.offset.rot
         self._local_pos = torch.tensor(positions, dtype=torch.float32, device=self._device)
         self._local_quat = torch.tensor(rotations, dtype=torch.float32, device=self._device)
-        # Any sensor on the engine can take the timed step, so the engine writes this pose before every timed step.
-        # A weak reference lets a deleted sensor go.
-        self._render_data.write_pose = weakref.WeakMethod(self._push_renderer_pose)
         self._push_renderer_pose()
 
     def _invalidate_initialize_callback(self, event):
@@ -323,6 +319,7 @@ class OVRTXLidar(SensorBase):
         if due_envs_only and not bool(env_mask.numpy().any()):
             return
 
+        self._push_renderer_pose()
         self._sim.render_context.update_scene_state(self._sim.get_physics_step_count())
         self._renderer.render_lidar(
             self._render_data, self._data, env_mask=env_mask if due_envs_only else self._ALL_ENV_MASK

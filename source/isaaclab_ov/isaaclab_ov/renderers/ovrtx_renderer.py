@@ -598,12 +598,9 @@ class OVRTXLidarRenderData:
         """Newest complete scan of every environment. Any sensor on the engine can take the timed step, so the scan
         waits here until this lidar publishes it."""
         self.all_envs = wp.ones(len(lidar_paths), dtype=wp.bool, device=scan.points.warp.device)
-        self.write_pose: weakref.WeakMethod[Callable[[], None]] | None = None
-        """The sensor's pose writer, called before every timed step. A weak reference lets a deleted sensor go."""
 
     def cleanup(self) -> None:
         """Release the pose writes before releasing the binding."""
-        self.write_pose = None
         with self.resources:
             self.pose_writes.close()
         self.xform_binding = None
@@ -2202,13 +2199,14 @@ class OVRTXRenderer(BaseRenderer):
         The engine has one clock, so it steps by the simulated time since its last accepted step, whichever renderer
         took that step. A later step at the same simulated time steps by zero and still renders the cameras. A timed
         step scans every lidar on the engine and keeps each scan in its render data. Every lidar product is submitted on
-        every step, because a product left out of a timed step loses that time.
+        every step, because a product left out of a timed step loses that time. Each lidar writes its own pose when it
+        updates, so a lidar that updates after another sensor took the timed step scans at its previous pose.
         """
         products = self.backend.render_products.copy()
         products.update(data.render_product_path for data in self.backend.lidars)
         step = self._sim.get_physics_step_count()
         delta_time = self.backend.steps_since(step) * self._sim.get_physics_dt()
-        lidars = self._prepare_lidars() if delta_time else ()
+        lidars = tuple(self.backend.lidars.items()) if delta_time else ()
         material_writer = self._visual_material_writer_ref() if self._visual_material_writer_ref is not None else None
         try:
             if material_writer is not None:
@@ -2259,15 +2257,6 @@ class OVRTXRenderer(BaseRenderer):
             result = self.backend.submit(products, step, delta_time, ordinal=ordinal).wait().fetch()
             self._keep_lidar_scans(result, lidars)
             self._process_render_products(render_data, result)
-
-    def _prepare_lidars(self) -> tuple[tuple[OVRTXLidarRenderData, OVRTXRenderer], ...]:
-        """Write the current pose of every lidar on this engine before a timed step, and return them."""
-        lidars = tuple(self.backend.lidars.items())
-        for data, _ in lidars:
-            write_pose = data.write_pose() if data.write_pose is not None else None
-            if write_pose is not None:
-                write_pose()
-        return lidars
 
     @staticmethod
     def _keep_lidar_scans(

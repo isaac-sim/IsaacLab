@@ -570,10 +570,6 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     renderer._lidars.remove(lidars[1])
     other._lidars.append(lidars[1])
     renderer.backend.lidars[lidars[1]] = other
-    prepared = []
-    for lidar in lidars:
-        # Like a live weak method, the reference returns the pose writer.
-        lidar.write_pose = lambda lidar=lidar: lambda: prepared.append(lidar)
     native = renderer.backend.renderer
     native.step_async.return_value = _finished(
         {_single_render_product(camera).path: types.SimpleNamespace(frames=[object()])}
@@ -591,12 +587,11 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     env_mask = wp.ones(1, dtype=wp.bool, device="cpu")
     sim = SimulationContext.instance()
 
-    # A camera read takes the timed step for every product, after writing every lidar pose.
+    # A camera read takes the timed step for every product.
     sim.physics_step_count = 2
     renderer.render(path)
     _assert_stepped(native, products, 2 * _PHYSICS_DT)
     assert native.step_async.call_count == 1
-    assert prepared == lidars
     for lidar, output in zip(lidars, outputs):
         renderer.backend.lidars[lidar].render_lidar(lidar, output, env_mask=env_mask)
         assert (output.intensity.torch == 2).all()
@@ -612,10 +607,9 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     renderer.render_lidar(lidars[0], outputs[0], env_mask=env_mask)
     assert (outputs[0].intensity.torch == 3).all()
     assert native.step_async.call_count == 3
-    assert prepared == lidars * 2
-    # Cleanup drops the pose writer, so the engine no longer keeps the sensor alive.
+    # Cleanup removes the lidar from the engine, so later steps leave its product out.
     renderer.cleanup_lidar(lidars[0])
-    assert lidars[0].write_pose is None and lidars[0] not in renderer.backend.lidars
+    assert lidars[0] not in renderer.backend.lidars
 
 
 def test_step_claims_elapsed_time_once_submitted(monkeypatch):
