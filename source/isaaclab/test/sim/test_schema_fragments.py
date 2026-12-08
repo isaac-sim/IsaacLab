@@ -42,8 +42,8 @@ def test_apply_namespaced_writes_only_set_fields():
 
 
 def test_apply_rigid_body_properties_composes_namespaces():
-    from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
     from isaaclab_newton.sim.schemas import MujocoRigidBodyCfg
+    from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
     from isaaclab.sim.schemas import UsdPhysicsRigidBodyCfg, apply_rigid_body_properties
 
@@ -194,7 +194,7 @@ def test_legacy_physx_tendon_cfg_does_not_leak_physx_only_fields_to_mujoco():
     """Legacy ``PhysxFixedTendonPropertiesCfg`` only forwards shared stiffness/damping to ``MjcTendon``."""
     import inspect
 
-    from isaaclab_isaacsim.sim.schemas import PhysxFixedTendonPropertiesCfg
+    from isaaclab_ov.sim.schemas import PhysxFixedTendonPropertiesCfg
 
     from isaaclab.sim.schemas import modify_fixed_tendon_properties
 

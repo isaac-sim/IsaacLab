@@ -165,7 +165,7 @@ def test_camera_async_ppisp_supports_explicit_and_legacy_configs(monkeypatch):
 
 @contextlib.contextmanager
 def _newton_cube_scene(device: str, num_envs: int, **camera_kwargs):
-    """Yield an unlit Newton camera above a cube in each environment, and a function that captures ``rgb_hdr``."""
+    """Yield the mounted Newton camera, an ``rgb_hdr`` capture function, and their scene."""
     pytest.importorskip("isaaclab_newton")
     pytest.importorskip("newton")
     from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
@@ -186,7 +186,7 @@ def _newton_cube_scene(device: str, num_envs: int, **camera_kwargs):
             ),
         )
         scene_cfg.camera = CameraCfg(
-            prim_path="{ENV_REGEX_NS}/Camera",
+            prim_path="{ENV_REGEX_NS}/Cube/Camera",
             width=32,
             height=32,
             offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 2.0), convention="opengl"),
@@ -204,7 +204,7 @@ def _newton_cube_scene(device: str, num_envs: int, **camera_kwargs):
             camera.update(sim.get_physics_dt(), force_recompute=True)
             return camera.data.output["rgb_hdr"].warp.numpy()
 
-        yield camera, capture
+        yield camera, capture, scene
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
@@ -225,16 +225,36 @@ def test_camera_tensor_processors_chain_and_replace_render_outputs(device):
         data_types=["rgb_hdr", "bounding_box_3d"], background_color=(0.25, 0.5, 0.75), tensor_processors=processors
     )
     background = np.array([0.050876088, 0.21404114, 0.52252155])
-    with _newton_cube_scene(device, 2, **camera_kwargs) as (camera, capture):
+    with _newton_cube_scene(device, 2, **camera_kwargs) as (camera, capture, scene):
         # Later captures read the new render rather than the published replacement.
         for _ in range(2):
             np.testing.assert_allclose(capture()[:, 0, 0], [2 * background] * 2, atol=1e-6)
         # env_mask reaches each processor once per capture with one flag per environment.
         assert set(camera.data.output) == set(camera.data.info) == {"rgb_hdr", "bounding_box_3d"}
         assert _ScaleProcessor.masks == [[True, True]] * 4
+        positions = camera.data.pos_w.torch.clone()
         camera.reset(env_ids=[1])
         assert _ScaleProcessor.events == [("reset", "bounding_box_3d", [1]), ("reset", "rgb_hdr", [1])]
-    assert _ScaleProcessor.events[2:] == [("close", "bounding_box_3d"), ("close", "rgb_hdr")]
+
+        # A sensor reset precedes the reset event that moves its parent. Only that camera
+        # adopts the new pose; ordinary parent motion leaves frozen camera poses unchanged.
+        poses = scene["cube"].data.root_link_pose_w.torch.clone()
+        poses[:, 2] += 1.0
+        scene["cube"].write_root_pose_to_sim_index(root_pose=poses)
+        capture()
+        positions[1, 2] += 1.0
+        torch.testing.assert_close(camera.data.pos_w.torch, positions)
+        poses[:, 2] += 1.0
+        scene["cube"].write_root_pose_to_sim_index(root_pose=poses)
+        capture()
+        torch.testing.assert_close(camera.data.pos_w.torch, positions)
+        camera.reset()
+        camera.set_world_poses(positions[:1], env_ids=[0])
+        capture()
+        positions[1, 2] += 1.0
+        torch.testing.assert_close(camera.data.pos_w.torch, positions)
+        _ScaleProcessor.events.clear()
+    assert _ScaleProcessor.events == [("close", "bounding_box_3d"), ("close", "rgb_hdr")]
 
 
 @pytest.mark.parametrize("background", [None, (0.25, 0.5, 0.75)])
@@ -242,7 +262,7 @@ def test_camera_tensor_processors_chain_and_replace_render_outputs(device):
 def test_newton_hdr_background_preserves_unlit_geometry(background, device):
     """HDR misses use linear background color while unlit geometry remains black, including graph replay."""
     expected = (0.0, 0.0, 0.0) if background is None else (0.050876088, 0.21404114, 0.52252155)
-    with _newton_cube_scene(device, 1, data_types=["rgb_hdr"], background_color=background) as (_, capture):
+    with _newton_cube_scene(device, 1, data_types=["rgb_hdr"], background_color=background) as (_, capture, _):
         for _ in range(2):
             pixels = capture()[0]
             np.testing.assert_allclose(pixels[16, 16], 0.0, atol=1e-6)

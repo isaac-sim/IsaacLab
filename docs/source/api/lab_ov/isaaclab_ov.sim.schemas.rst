@@ -1,7 +1,7 @@
-isaaclab_isaacsim.sim.schemas
-=============================
+isaaclab_ov.sim.schemas
+=======================
 
-.. automodule:: isaaclab_isaacsim.sim.schemas
+.. automodule:: isaaclab_ov.sim.schemas
 
   PhysX-specific schema configuration classes. Each cfg below extends a
   solver-common base in :mod:`isaaclab.sim.schemas` with PhysX-namespaced
@@ -65,7 +65,7 @@ isaaclab_isaacsim.sim.schemas
     define_deformable_body_properties
     modify_deformable_body_properties
 
-.. currentmodule:: isaaclab_isaacsim.sim.schemas
+.. currentmodule:: isaaclab_ov.sim.schemas
 
 Rigid Body
 ----------
@@ -189,9 +189,9 @@ Schema define and modify functions remain unified in
 Additional Public Classes
 -------------------------
 
-The following classes are part of the public :mod:`isaaclab_isaacsim.sim.schemas` API.
+The following classes are part of the public :mod:`isaaclab_ov.sim.schemas` API.
 
-.. currentmodule:: isaaclab_isaacsim.sim.schemas
+.. currentmodule:: isaaclab_ov.sim.schemas
 
 .. autosummary::
    :nosignatures:

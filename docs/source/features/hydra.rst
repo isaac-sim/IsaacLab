@@ -232,8 +232,7 @@ override is given:
 
     @configclass
     class PhysicsPresetsCfg(PresetCfg):
-        isaacsim_physx: PhysxCfg = PhysxCfg()
-        default: PhysxCfg = isaacsim_physx
+        default: PhysxCfg = PhysxCfg()
         newton_mjwarp: NewtonCfg = NewtonCfg()
 
     @configclass
@@ -337,7 +336,7 @@ For simple values (scalars, lists) that don't warrant a full subclass, use the
 
     # Scalar preset -- no boilerplate subclass
     self.scene.robot.actuators["legs"].armature = preset(
-        default=0.0, isaacsim_physx=0.0, newton_mjwarp=0.01, physx=0.0
+        default=0.0, newton_mjwarp=0.01, physx=0.0
     )
 
 This creates the same fields as a ``PresetCfg`` subclass. The ``default`` argument
@@ -413,10 +412,8 @@ task-specific modes.
 
    * - Name
      - Backend
-   * - ``isaacsim_physx``
-     - Concrete Isaac Sim PhysX configuration
    * - ``physx``
-     - Automatic PhysX-family selection between configured alternatives
+     - OvPhysX configuration
    * - ``newton_mjwarp``
      - Newton physics with the MuJoCo-Warp solver
    * - ``newton_kamino``
@@ -444,8 +441,7 @@ task-specific modes.
 
 The implicit ``default`` field is task-specific and is intentionally omitted from
 ``--help``. Do not infer a task's default backend from these conventional names;
-inspect its help output or configuration. Automatic choices such as ``physics=physx``
-are opt-in, not universal defaults.
+inspect its help output or configuration.
 
 Domain presets (observation modes, camera configurations, etc.) are task-specific.
 Pass ``--task=<task-name> --help`` to a training command to see all presets available

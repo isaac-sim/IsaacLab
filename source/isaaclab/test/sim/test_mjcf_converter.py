@@ -25,7 +25,7 @@ import isaaclab.sim as sim_utils
 from isaaclab.sim.converters import MjcfConverter, MjcfConverterCfg
 
 # The Kit-less container mounts the checkout read-only, so ``usd_dir`` goes under ``tmp_path``.
-pytestmark = [pytest.mark.integration, pytest.mark.isaacsim_ci, pytest.mark.kitless]
+pytestmark = [pytest.mark.integration, pytest.mark.isaacsim_ci]
 
 
 _MJCF_IMPORTER_MODULE = "isaacsim.asset.importer.mjcf"

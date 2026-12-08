@@ -35,11 +35,8 @@ import weakref
 from builtins import ExceptionGroup
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar
-
-from packaging.version import Version
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +73,7 @@ from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
 
 from isaaclab.markers.visualization_markers_cfg import VisualizationMarkersCfg
 from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
-from isaaclab.renderers._rtx_renderer_cfg import _SIMPLE_SHADING_MODES
+from isaaclab.renderers._rtx_renderer_cfg import _SIMPLE_SHADING_MODES, _resolve_rtx_render_mode
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sensors.camera.camera_data import CameraData
 from isaaclab.sim import PreviewSurfaceCfg, SimulationContext, use_stage
@@ -93,8 +90,9 @@ from isaaclab_ov.renderers.ovrtx_annotator_utils import (
     decode_stable_id_map,
     decode_stable_id_semantic_id_map,
 )
+from isaaclab_ov.renderers.ovrtx_compat import uses_ovrtx_08
 from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud
-from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg
+from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg, RtxRenderMode
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     accumulate_mesh_normals,
     create_camera_transforms_kernel,
@@ -130,12 +128,6 @@ if TYPE_CHECKING:
     from isaaclab_ov.stage import OvstageBackend
 
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
-
-try:
-    OVRTX_VERSION = Version(version("ovrtx"))
-except PackageNotFoundError:
-    # Documentation mocks the native runtime without installing its distribution.
-    OVRTX_VERSION = None
 
 _FAILED_FRAME_TEXT = "failed to produce a frame"
 _FAILED_FRAME_NOTE = (
@@ -181,6 +173,10 @@ _DEPTH_VAR_BUFFER_KEYS: dict[str, tuple[str, ...]] = {
 # Opts Linux out of the host wait, onto the same GPU-side ordering every other platform uses.
 # See :meth:`OVRTXRenderer._map_render_var_to_dlpack`.
 _DISABLE_LINUX_CUDA_CPU_SYNC_ENV = "ISAAC_LAB_OVRTX_DISABLE_LINUX_CUDA_CPU_SYNC"
+
+_STARTUP_MODE_OPTIONS = ("enable_minimal", "enable_realtimepathtracing", "enable_pathtracing")
+_started_native_cfg: RendererConfig | None = None
+"""Native configuration of this process's last OVRTX engine; ``keep_system_alive`` retains its startup modes."""
 
 
 def _tile_columns(num_envs: int) -> int:
@@ -328,6 +324,7 @@ class OVRTXBackend:
     """Own one native renderer, independently of its camera products and optional OVStage."""
 
     def __init__(self, cfg: OVRTXBackendCfg):
+        global _started_native_cfg
         self.cfg = cfg
         self.attached = False
         self.render_products: set[str] = set()
@@ -349,9 +346,10 @@ class OVRTXBackend:
             keep_system_alive=True,
             suppress_deprecation_warnings=True,
             texture_streaming_mode=TextureStreamingMode.SYNCHRONOUS,
+            enable_minimal=True,
+            enable_realtimepathtracing=not cfg._minimal_only,
+            enable_pathtracing=not cfg._minimal_only,
         )
-        # Redirection may initialize the native library and must use the same settings.
-        redirect_shader_cache(native_cfg)
         self.next_camera_id = 0
         if not cfg.use_ovstage:
             # Prepared by clone dispatch, consumed after camera overrides are authored.
@@ -359,7 +357,18 @@ class OVRTXBackend:
             self.clone_env_paths: list[str] = []
             self.population_env_paths: list[str] = []
             self.clone_positions: np.ndarray | None = None
+        started = _started_native_cfg
+        if started is not None and any(
+            getattr(started, option) != getattr(native_cfg, option) for option in _STARTUP_MODE_OPTIONS
+        ):
+            # OVRTX keeps an earlier engine's modes after it closes. A renderer that omits the modes inherits them,
+            # and destroying it without keep-alive releases them.
+            release_cfg = dataclasses.replace(started, keep_system_alive=False, **dict.fromkeys(_STARTUP_MODE_OPTIONS))
+            Renderer(release_cfg).destroy()
+        # Redirection may initialize the native library and must use the same settings.
+        redirect_shader_cache(native_cfg)
         self.renderer = Renderer(native_cfg)
+        _started_native_cfg = native_cfg
 
     def detach(self) -> None:
         """Release the borrowed stage before it is rebuilt or destroyed."""
@@ -987,13 +996,13 @@ class OVRTXRenderer(BaseRenderer):
         finally:
             mapping.unmap(stream=stream)
 
-    def render_lidar(self, render_data: OVRTXLidarRenderData, lidar_data: LidarData) -> None:
+    def render_lidar(self, render_data: OVRTXLidarRenderData, lidar_data: LidarData, *, env_mask: wp.array) -> None:
         """Capture one tiled lidar product and publish its point cloud.
 
         The capture submits only this lidar. Another lidar's pose is written when that lidar
         captures, so including it here would replace its buffers with a scan from a stale pose.
         Camera products stay on the camera step. A lidar needs the point cloud immediately, so this
-        submission waits.
+        submission waits. The product traces every tile; only the tiles in ``env_mask`` are written.
         """
         if not self._initialized_scene:
             raise RuntimeError("Scene not initialized. Call initialize() first.")
@@ -1035,18 +1044,23 @@ class OVRTXRenderer(BaseRenderer):
         if self._use_ovstage:
             result = self.backend.renderer.step(render_products=requested, delta_time=delta_time, ordinal=ordinal)
 
-        self._publish_lidar_output(render_data, result, lidar_data)
+        self._publish_lidar_output(render_data, result, lidar_data, env_mask=env_mask)
 
     def _publish_lidar_output(
-        self, render_data: OVRTXLidarRenderData, products: RenderProductSetOutputs, lidar_data: LidarData
+        self,
+        render_data: OVRTXLidarRenderData,
+        products: RenderProductSetOutputs,
+        lidar_data: LidarData,
+        *,
+        env_mask: wp.array,
     ) -> None:
         """Copy the newest complete lidar scan into ``lidar_data``.
 
         A step can return several frames when the render steps across multiple lidar frame boundaries.
         When the product has no frames, the previous returns in ``lidar_data`` stay in place.
 
-        OVRTX 1.0 and newer do not return incomplete lidar scans, so the newest frame is copied directly and a
-        map failure propagates. Pre-1.0 ovrtx can return one incomplete scan, so the first failure to get
+        OVRTX 0.8+ (published as 1.0+) does not return incomplete lidar scans, so the newest frame is copied
+        directly and a map failure propagates. OVRTX 0.7 can return one incomplete scan, so the first failure to get
         PointCloud AOV render data among the two newest frames is skipped and the older frame is tried. Any other
         map failure is raised immediately. A second unpublished-AOV failure is also raised: the older frame is
         the one expected to be complete, and swallowing it would hide a real publish error. When the only
@@ -1055,17 +1069,17 @@ class OVRTXRenderer(BaseRenderer):
         # The frame array does not promise an order.
         frames = products[render_data.render_product_path].frames
 
-        # ovrtx 1.0 and above will not return incomplete lidar scans.
-        if OVRTX_VERSION and OVRTX_VERSION.major >= 1:
+        # ovrtx 1.0 and above (0.8.0.dev on main) will not return incomplete lidar scans.
+        if uses_ovrtx_08():
             if frames:
                 frame = max(frames, key=lambda frame: frame.end_time)
                 self._copy_mapped_lidar_point_cloud(
-                    frame.render_vars[render_data.point_cloud_path], lidar_data, Device.CUDA
+                    frame.render_vars[render_data.point_cloud_path], lidar_data, Device.CUDA, env_mask=env_mask
                 )
 
             return
 
-        # Pre-1.0 needs the two newest frames to allow one incomplete scan, so sort once. Pre-1.0 ovrtx can pair
+        # OVRTX 0.7 needs the two newest frames to allow one incomplete scan, so sort once. OVRTX 0.7 can pair
         # the in-progress frame with the previous complete frame, so the first unpublished PointCloud AOV skips
         # to the older frame. A second one is a failure of the frame that should have been complete, and must
         # propagate. Other map failures are not this incomplete-scan case and propagate immediately.
@@ -1075,7 +1089,7 @@ class OVRTXRenderer(BaseRenderer):
         for i in range(len(frames)):
             try:
                 self._copy_mapped_lidar_point_cloud(
-                    frames[i].render_vars[render_data.point_cloud_path], lidar_data, Device.CUDA
+                    frames[i].render_vars[render_data.point_cloud_path], lidar_data, Device.CUDA, env_mask=env_mask
                 )
 
                 # A complete lidar scan was produced in this step. Break the loop.
@@ -1090,7 +1104,7 @@ class OVRTXRenderer(BaseRenderer):
                     raise
 
     def _copy_mapped_lidar_point_cloud(
-        self, point_cloud: RenderVarOutput, lidar_data: LidarData, device: Device
+        self, point_cloud: RenderVarOutput, lidar_data: LidarData, device: Device, *, env_mask: wp.array
     ) -> None:
         """Map one point cloud and copy it into the lidar buffers.
 
@@ -1117,7 +1131,13 @@ class OVRTXRenderer(BaseRenderer):
             if device is Device.CUDA and mapped_point_count(mapped) == 0:
                 raise RuntimeError("OVRTX lidar CUDA point cloud was empty")
 
-            copy_tiled_point_cloud(mapped, lidar_data.points.torch, lidar_data.intensity.torch, lidar_data.valid.torch)
+            copy_tiled_point_cloud(
+                mapped,
+                lidar_data.points.torch,
+                lidar_data.intensity.torch,
+                lidar_data.valid.torch,
+                env_mask=env_mask,
+            )
 
     def update_lidar(
         self,
@@ -1161,6 +1181,19 @@ class OVRTXRenderer(BaseRenderer):
             raise FileExistsError(f"Capture data path {data_path!r} already exists.")
         if str(wp.get_device(spec.device)) != self._device:
             raise ValueError("Cameras sharing an OVRTX renderer must use the simulation device.")
+        if self.backend.cfg._minimal_only and (
+            _resolve_rtx_render_mode(spec.cfg.render_settings, spec.cfg.data_types)[0] != RtxRenderMode.MINIMAL
+        ):
+            logger.warning(
+                "Camera %r requests real-time path tracing, but OVRTX started with only Minimal rendering, so the"
+                " camera is demoted to Minimal mode. Declare it in the scene to keep its mode, at the cost of the"
+                " Minimal-only memory saving.",
+                spec.cfg.prim_path,
+            )
+            # OVRTX's native fallback renders Diffuse MDL with shadows, ignoring the camera's Minimal settings.
+            cfg = dataclasses.replace(spec.cfg, render_settings=dict(spec.cfg.render_settings))
+            OVRTXRendererCfg.apply_render_mode(cfg, RtxRenderMode.MINIMAL)
+            spec = dataclasses.replace(spec, cfg=cfg)
         camera_paths = list(spec.camera_prim_paths)
         env_partitions = {Sdf.Path(path): f"env_{i}" for i, path in enumerate(self.scene.clone_env_paths)}
         source_root = next((root for root in Sdf.Path(camera_paths[0]).GetPrefixes() if root in env_partitions), None)
