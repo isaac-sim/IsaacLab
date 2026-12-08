@@ -54,10 +54,9 @@ def standardize_xform_ops(
 
     1. Validates that the prim is Xformable
     2. Captures the current local transform (translation, rotation, scale)
-    3. Keeps unit scale conversions (xformOp:scale:unitsResolve) as part of the captured scale
-    4. Creates or reuses standard transform operations (translate, orient, scale)
-    5. Sets the transform operation order to [translate, orient, scale]
-    6. Applies the preserved or user-specified transform values
+    3. Creates or reuses standard transform operations (translate, orient, scale)
+    4. Sets the transform operation order to [translate, orient, scale]
+    5. Applies the preserved or user-specified transform values
 
     The entire modification is performed within an ``Sdf.ChangeBlock`` for optimal performance
     when processing multiple prims.

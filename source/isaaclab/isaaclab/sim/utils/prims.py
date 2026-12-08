@@ -187,33 +187,6 @@ def create_prim(
     return prim
 
 
-def _convert_reference_units(prim: Usd.Prim, stage: Usd.Stage, convert_translation: bool):
-    """Scales a prim referencing a USD file by the ratio of the file's ``metersPerUnit`` to the stage's.
-
-    The prim is scaled once, when it is created, so the conversion is never applied twice.
-
-    Args:
-        prim: The standardized prim referencing the file.
-        stage: The stage the prim is on.
-        convert_translation: Whether the prim's translation came from the file and is converted too.
-    """
-    from pxr import Pcp, Usd, UsdGeom  # noqa: PLC0415
-
-    # a reference that composes nothing (a muted layer, a file without a default prim) has nothing to convert
-    arcs = Usd.PrimCompositionQuery(prim).GetCompositionArcs()
-    layer = next((arc.GetTargetLayer() for arc in arcs if arc.GetArcType() == Pcp.ArcTypeReference), None)
-    if layer is None or not layer.pseudoRoot.HasInfo(UsdGeom.Tokens.metersPerUnit):
-        return
-    stage_mpu = UsdGeom.GetStageMetersPerUnit(stage) if UsdGeom.StageHasAuthoredMetersPerUnit(stage) else 1.0
-    units = layer.pseudoRoot.GetInfo(UsdGeom.Tokens.metersPerUnit) / stage_mpu
-    if not math.isclose(units, 1.0):
-        scale_op = UsdGeom.XformOp(prim.GetAttribute("xformOp:scale"))
-        scale_op.Set(scale_op.Get() * units)
-        if convert_translation:
-            translate_op = UsdGeom.XformOp(prim.GetAttribute("xformOp:translate"))
-            translate_op.Set(translate_op.Get() * units)
-
-
 def delete_prim(prim_path: str | Sequence[str], stage: Usd.Stage | None = None) -> bool:
     """Removes the USD Prim and its descendants from the scene if able.
 
@@ -1186,3 +1159,30 @@ def _to_tuple(value: Any) -> tuple[float, ...]:
     if value.ndim != 1:
         raise ValueError(f"Input value is not one dimensional: {value.shape}")
     return tuple(value.tolist())
+
+
+def _convert_reference_units(prim: Usd.Prim, stage: Usd.Stage, convert_translation: bool):
+    """Scales a prim referencing a USD file by the ratio of the file's ``metersPerUnit`` to the stage's.
+
+    The prim is scaled once, when it is created, so the conversion is never applied twice.
+
+    Args:
+        prim: The standardized prim referencing the file.
+        stage: The stage the prim is on.
+        convert_translation: Whether the prim's translation came from the file and is converted too.
+    """
+    from pxr import Pcp, Usd, UsdGeom  # noqa: PLC0415
+
+    # a reference that composes nothing (a muted layer, a file without a default prim) has nothing to convert
+    arcs = Usd.PrimCompositionQuery(prim).GetCompositionArcs()
+    layer = next((arc.GetTargetLayer() for arc in arcs if arc.GetArcType() == Pcp.ArcTypeReference), None)
+    if layer is None or not layer.pseudoRoot.HasInfo(UsdGeom.Tokens.metersPerUnit):
+        return
+    stage_mpu = UsdGeom.GetStageMetersPerUnit(stage) if UsdGeom.StageHasAuthoredMetersPerUnit(stage) else 1.0
+    units = layer.pseudoRoot.GetInfo(UsdGeom.Tokens.metersPerUnit) / stage_mpu
+    if not math.isclose(units, 1.0):
+        scale_op = UsdGeom.XformOp(prim.GetAttribute("xformOp:scale"))
+        scale_op.Set(scale_op.Get() * units)
+        if convert_translation:
+            translate_op = UsdGeom.XformOp(prim.GetAttribute("xformOp:translate"))
+            translate_op.Set(translate_op.Get() * units)

@@ -154,11 +154,14 @@ def test_create_prim_converts_reference_units(tmp_path, file_meters_per_unit, sc
 
     prim = sim_utils.create_prim("/World/Asset", usd_path=usd_path, scale=scale, stage=sim_utils.get_current_stage())
 
-    # views standardize prims again after spawning, which must not convert again
-    for _ in range(2):
+    def size():
         bound = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_]).ComputeWorldBound(prim)
-        np.testing.assert_allclose(bound.ComputeAlignedRange().GetSize(), (expected_size,) * 3, rtol=1e-6)
-        sim_utils.standardize_xform_ops(prim)
+        return bound.ComputeAlignedRange().GetSize()
+
+    np.testing.assert_allclose(size(), (expected_size,) * 3, rtol=1e-6)
+    # views standardize prims again after spawning, which must not convert again
+    sim_utils.standardize_xform_ops(prim)
+    np.testing.assert_allclose(size(), (expected_size,) * 3, rtol=1e-6)
 
 
 @pytest.mark.parametrize(
