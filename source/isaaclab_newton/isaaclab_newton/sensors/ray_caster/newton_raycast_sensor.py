@@ -73,7 +73,8 @@ class NewtonRaycastSensor(BaseRayCaster):
         if cfg.max_distance <= 0.0:
             raise ValueError(f"max_distance must be positive, received {cfg.max_distance}.")
         super().__init__(cfg)
-        if getattr(cfg, "include_collision_shapes", True):
+        # Plain RayCasterCfg also resolves to this sensor on Newton and keeps the collision-shape default.
+        if not isinstance(cfg, NewtonRaycastSensorCfg) or cfg.include_collision_shapes:
             builder = self._sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=self._sim.cfg.physics))
             builder.default_bvh_cfg.shape_flags |= newton.ShapeFlags.COLLIDE_SHAPES
         self._data = NewtonRaycastSensorData()
@@ -114,7 +115,7 @@ class NewtonRaycastSensor(BaseRayCaster):
         # Flat views and scratch buffers for newton.intersect_ray.
         self._ray_starts_w_flat = self._ray_starts_w.reshape((ray_count,))
         self._ray_directions_w_flat = self._ray_directions_w.reshape((ray_count,))
-        global_world_only = bool(getattr(self.cfg, "global_world_only", False))
+        global_world_only = self.cfg.global_world_only
         if global_world_only:
             world_ids = np.full(ray_count, -1, dtype=np.int32)
         else:
@@ -133,7 +134,7 @@ class NewtonRaycastSensor(BaseRayCaster):
             ray_origins=self._ray_starts_w_flat,
             ray_directions=self._ray_directions_w_flat,
             ray_worlds=self._ray_worlds,
-            enable_global_world=not bool(getattr(self.cfg, "global_world_only", False)),
+            enable_global_world=not self.cfg.global_world_only,
             out_dist=self._hit_dist,
             out_normal=self._hit_normal,
         )
