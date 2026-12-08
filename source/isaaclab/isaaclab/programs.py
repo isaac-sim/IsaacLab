@@ -125,6 +125,11 @@ DEMOS = (
     ),
     ProgramSpec("teapot-fill", "examples/demos/teapot_fill.py", "Fill and pour a teapot with MPM fluid."),
     ProgramSpec(
+        "tactile-applications",
+        "examples/demos/tactile_applications.py",
+        "Explore hydroelastic tactile sensing applications with Rizon 4s, Sharpa Wave, and a 5-ring drum.",
+    ),
+    ProgramSpec(
         "rizon-sharpa-coffee",
         "examples/demos/rizon_sharpa_coffee.py",
         "Scoop, dissolve and stir coffee using IK (external Rizon/Sharpa robot assets required).",

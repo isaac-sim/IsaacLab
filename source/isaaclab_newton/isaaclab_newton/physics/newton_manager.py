@@ -16,7 +16,7 @@ import numpy as np
 import warp as wp
 from newton import Axis, Contacts, ModelBuilder, ModelFlags, State
 from newton.selection import ArticulationView
-from newton.sensors import SensorContact, SensorIMU
+from newton.sensors import SensorContact, SensorIMU, SensorTactile
 from newton.solvers import SolverBase
 
 from pxr import UsdGeom
@@ -733,3 +733,27 @@ class NewtonManager(PhysicsManager):
     def add_imu_sensor(self, sites: list[int]) -> SensorIMU:
         """Add an IMU sensor at sites; see :meth:`NewtonBackend.add_imu_sensor`."""
         return self.backend.add_imu_sensor(sites)
+
+    def add_tactile_sensor(
+        self,
+        shape_names_expr: str | list[str],
+        taxel_points: np.ndarray,
+        taxel_normals: np.ndarray,
+        *,
+        counterpart_shape_expr: str | list[str] | None = None,
+        max_depth: float | None = None,
+        tolerance: float = 1.0e-5,
+        reference_search: float = 5.0e-3,
+        verbose: bool | None = None,
+    ) -> SensorTactile:
+        """Add a hydroelastic tactile sensor; see :meth:`NewtonBackend.add_tactile_sensor`."""
+        return self.backend.add_tactile_sensor(
+            shape_names_expr,
+            taxel_points,
+            taxel_normals,
+            counterpart_shape_expr=counterpart_shape_expr,
+            max_depth=max_depth,
+            tolerance=tolerance,
+            reference_search=reference_search,
+            verbose=verbose,
+        )
