@@ -154,47 +154,75 @@ def test_standardize_xform_ops_with_transform_matrix():
     assert "xformOp:scale" in prim.GetPropertyNames()
 
 
-def test_standardize_xform_ops_with_units_resolve():
-    """Test standardize_xform_ops handles scale:unitsResolve attribute."""
-    # obtain stage handle
-    stage = sim_utils.get_current_stage()
-
-    # Create a prim
-    prim_path = "/World/TestUnitsResolve"
-    prim = stage.DefinePrim(prim_path, "Xform")
+@pytest.mark.parametrize(
+    "units_op, expected_translation, expected_scale",
+    [
+        # outside xformOpOrder: no effect in USD, so the scale is kept
+        ("attribute", 1.0, 2.0),
+        # Metrics Assembler layout: listed after the scale op, applied once
+        ("inner", 1.0, 0.002),
+        # listed without a scale op
+        ("only", 1.0, 0.001),
+        # listed before the translate op, so it also converts the translation
+        ("outer", 0.001, 0.002),
+    ],
+)
+def test_standardize_xform_ops_with_units_resolve(units_op, expected_translation, expected_scale):
+    """Test standardize_xform_ops keeps the effect of scale:unitsResolve on the local transform exactly once."""
+    prim = sim_utils.get_current_stage().DefinePrim("/World/TestUnitsResolve", "Xform")
     xformable = UsdGeom.Xformable(prim)
+    # millimeters to meters, as for an asset authored in millimeters
+    if units_op == "outer":
+        xformable.AddScaleOp(UsdGeom.XformOp.PrecisionDouble, "unitsResolve").Set(Gf.Vec3d(0.001))
+    xformable.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(1.0, 2.0, 3.0))
+    if units_op != "only":
+        xformable.AddScaleOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(2.0))
+    if units_op in ("inner", "only"):
+        xformable.AddScaleOp(UsdGeom.XformOp.PrecisionDouble, "unitsResolve").Set(Gf.Vec3d(0.001))
+    elif units_op == "attribute":
+        prim.CreateAttribute("xformOp:scale:unitsResolve", Sdf.ValueTypeNames.Double3).Set(Gf.Vec3d(0.001))
 
-    # Add scale operation
-    scale_op = xformable.AddScaleOp(UsdGeom.XformOp.PrecisionDouble)
-    scale_op.Set(Gf.Vec3d(1.0, 1.0, 1.0))
+    assert sim_utils.standardize_xform_ops(prim) is True
 
-    # Manually add a unitsResolve scale attribute (simulating imported asset with different units)
-    units_resolve_attr = prim.CreateAttribute("xformOp:scale:unitsResolve", Sdf.ValueTypeNames.Double3)
-    units_resolve_attr.Set(Gf.Vec3d(100.0, 100.0, 100.0))  # e.g., cm to m conversion
-
-    # Verify both attributes exist
-    assert "xformOp:scale" in prim.GetPropertyNames()
-    assert "xformOp:scale:unitsResolve" in prim.GetPropertyNames()
-
-    # Get pose before standardization
-    pos_before, quat_before = sim_utils.resolve_prim_pose(prim)
-
-    # Apply standardize_xform_ops
-    result = sim_utils.standardize_xform_ops(prim)
-    assert result is True
-
-    # Get pose after standardization
-    pos_after, quat_after = sim_utils.resolve_prim_pose(prim)
-    # Verify pose is preserved
-    assert_vec3_close(Gf.Vec3d(*pos_before), pos_after, eps=1e-5)
-    assert_quat_close(quat_before, quat_after, eps=1e-5)
-
-    # Verify unitsResolve is removed
     assert "xformOp:scale:unitsResolve" not in prim.GetPropertyNames()
+    assert_vec3_close(prim.GetAttribute("xformOp:translate").Get(), [expected_translation * v for v in (1.0, 2.0, 3.0)])
+    assert_vec3_close(prim.GetAttribute("xformOp:scale").Get(), (expected_scale,) * 3)
 
-    # Verify scale is updated (1.0 * 100.0 = 100.0)
-    scale = prim.GetAttribute("xformOp:scale").Get()
-    assert_vec3_close(scale, (100.0, 100.0, 100.0))
+
+@pytest.mark.parametrize("is_internal", [False, True], ids=["file_reference", "internal_reference"])
+def test_standardize_xform_ops_with_referenced_units_resolve(is_internal):
+    """Test a scale:unitsResolve composed through a reference is applied once, however often it is standardized."""
+    stage = sim_utils.get_current_stage()
+    asset = stage if is_internal else Usd.Stage.CreateInMemory()
+    asset_root = UsdGeom.Xform.Define(asset, "/Assets/Root")
+    asset_root.AddScaleOp(UsdGeom.XformOp.PrecisionDouble, "unitsResolve").Set(Gf.Vec3d(0.01))
+    prim = stage.DefinePrim("/World/Asset", "Xform")
+    if is_internal:
+        prim.GetReferences().AddInternalReference("/Assets/Root")
+    else:
+        prim.GetReferences().AddReference(asset.GetRootLayer().identifier, "/Assets/Root")
+
+    # views standardize prims again after spawning
+    for _ in range(2):
+        assert sim_utils.standardize_xform_ops(prim) is True
+        assert_vec3_close(prim.GetAttribute("xformOp:scale").Get(), (0.01, 0.01, 0.01))
+
+
+@pytest.mark.parametrize("scale_op", ["scale_x", "transform"])
+def test_standardize_xform_ops_keeps_scale_without_scale_op(scale_op):
+    """Test the scale of a single-axis scale op or a transform matrix is kept when the prim has no scale op."""
+    prim = sim_utils.get_current_stage().DefinePrim("/World/TestScale", "Xform")
+    xformable = UsdGeom.Xformable(prim)
+    if scale_op == "scale_x":
+        xformable.AddXformOp(UsdGeom.XformOp.TypeScaleX, UsdGeom.XformOp.PrecisionDouble).Set(2.0)
+        expected_scale = (2.0, 1.0, 1.0)
+    else:
+        xformable.AddTransformOp().Set(Gf.Matrix4d().SetScale(Gf.Vec3d(3.0)))
+        expected_scale = (3.0, 3.0, 3.0)
+
+    assert sim_utils.standardize_xform_ops(prim) is True
+
+    assert_vec3_close(prim.GetAttribute("xformOp:scale").Get(), expected_scale)
 
 
 def test_standardize_xform_ops_with_hierarchy():
