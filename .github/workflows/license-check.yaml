@@ -184,7 +184,8 @@ jobs:
           echo "::error::Missing Isaac Sim image configuration in $config"
           exit 1
         fi
-        image_tag="isaac-lab-ci:pr-${{ github.event.pull_request.number }}-${{ github.sha }}"
+        # build.yaml pushes its CI image under the unsuffixed tag in the same ECR repository.
+        image_tag="isaac-lab-ci:pr-${{ github.event.pull_request.number }}-${{ github.sha }}-base"
         echo "base_image=${base_image}:${base_tag}" >> "$GITHUB_OUTPUT"
         echo "base_image_name=${base_image}" >> "$GITHUB_OUTPUT"
         echo "base_image_tag=${base_tag}" >> "$GITHUB_OUTPUT"
