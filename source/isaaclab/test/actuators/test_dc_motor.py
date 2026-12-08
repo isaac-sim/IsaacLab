@@ -200,7 +200,6 @@ def test_lstm_actuator_clips_with_torque_speed_curve(tmp_path):
     cfg = ActuatorNetLSTMCfg(
         joint_names_expr=["joint_.*"],
         network_file=str(network_file),
-        loader="torch",
         saturation_effort=120.0,
         actuator_effort_limit=80.0,
         actuator_velocity_limit=7.5,

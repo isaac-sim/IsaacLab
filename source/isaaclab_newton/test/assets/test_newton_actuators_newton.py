@@ -158,7 +158,6 @@ def _neural_actuators(mlp_path: str, lstm_path: str) -> dict[str, ActuatorBaseCf
         "mlp_legs": ActuatorNetMLPCfg(
             joint_names_expr=[".*HAA"],
             network_file=mlp_path,
-            loader="warp",
             saturation_effort=120.0,
             actuator_effort_limit=80.0,
             actuator_velocity_limit=7.5,
@@ -171,7 +170,6 @@ def _neural_actuators(mlp_path: str, lstm_path: str) -> dict[str, ActuatorBaseCf
         "lstm_legs": ActuatorNetLSTMCfg(
             joint_names_expr=[".*HFE"],
             network_file=lstm_path,
-            loader="warp",
             saturation_effort=120.0,
             actuator_effort_limit=80.0,
             actuator_velocity_limit=7.5,
@@ -534,7 +532,6 @@ def decimated_onnx_runs(device: str, tmp_path_factory) -> dict:
             "lstm_legs": ActuatorNetLSTMCfg(
                 joint_names_expr=[".*HFE"],
                 network_file=onnx_path,
-                loader="warp",
                 saturation_effort=120.0,
                 actuator_effort_limit=80.0,
                 actuator_velocity_limit=7.5,

@@ -121,10 +121,9 @@ layout, so one file serves both; an LSTM file keeps its scales inside its graph 
 Newton's LSTM drive requires. See the :mod:`isaaclab.actuators` API reference
 for configuration details.
 
-Select the inference engine explicitly with ``loader``, which is required and has no default.
-``loader="warp"`` runs the network with Warp-NN, reading an ONNX file as it is or exporting a TorchScript file to
-ONNX; a CUDA graph can record it. ``loader="torch"`` runs a TorchScript file with Torch and is not CUDA graph
-capturable. The loader is never switched automatically: unsupported operators or tensor shapes fail during
+The network file's extension selects the runtime. An ``.onnx`` file runs with Warp-NN, which a CUDA graph can record;
+any other file is a TorchScript module that Torch runs, which a CUDA graph cannot record. There is no fallback between
+the two: unsupported operators or tensor shapes in an ONNX file fail during
 initialization. For legacy ANYdrive checkpoints, use ``anydrive_3_lstm.onnx`` in place of ``anydrive_3_lstm_jit.pt``
 in the same asset directory, as the standard ANYmal configurations already do. Custom models must preserve the
 batch dimension in their torque outputs, including a single joint sample; for example, use ``squeeze(-1)``
