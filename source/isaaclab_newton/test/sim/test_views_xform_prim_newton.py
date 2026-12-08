@@ -36,6 +36,8 @@ from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, SimulationContext, build_simulation_context
 from isaaclab.utils import configclass
 
+pytestmark = pytest.mark.kitless
+
 NEWTON_SIM_CFG = SimulationCfg(physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()))
 WORLD_MARKER_POS = (5.0, 3.0, 1.0)
 SITE_PATH = "/World/Robot/SiteFrame"
@@ -273,8 +275,35 @@ def test_frame_created_before_model_covers_selected_envs(device, parent, envs, c
 
 
 # ==================================================================
-# Newton edge case: interleaved clone prototypes
+# Newton edge cases: regex sources and interleaved clone prototypes
 # ==================================================================
+
+
+@pytest.mark.parametrize("mount_path", ["Mount", "Geometry/link/Mount"])
+def test_regex_clone_source_resolves_to_concrete_frames(mount_path):
+    """Optional source hierarchies resolve before Newton binds frames to replicated bodies."""
+    device = test_devices(DeviceScope.CUDA)[0]
+    num_envs = 3
+    with _sim_context(device, num_envs=num_envs) as sim:
+        cube_cfg = _SceneCfg(num_envs=num_envs, env_spacing=2.0).cube.spawn
+        cube_cfg.func("/World/envs/env_0/Cube", cube_cfg, translation=(0.0, 0.0, 1.0))
+        sim_utils.create_prim(f"/World/envs/env_0/Cube/{mount_path}", translation=CHILD_OFFSET)
+        expression = "/World/envs/env_[^/]+/Cube/(Geometry/.*/)?Mount"
+        assets = [
+            AssetBaseCfg(prim_path="/World/envs/env_[^/]+/Cube"),
+            AssetBaseCfg(prim_path=expression, spawn=sim_utils.PinholeCameraCfg(), cloning_contexts=()),
+        ]
+        plan = cloner.clone_plan_from_env_0(cloner.CloneCfg(), assets, num_envs, 2.0)
+        cloner.replicate(plan)
+        view = FrameView(expression, device=device)
+        sim.reset()
+
+        assert view.count == num_envs
+        expected = _get_body_positions(num_envs, device) + torch.tensor(CHILD_OFFSET, device=device)
+        torch.testing.assert_close(view.get_world_poses()[0].torch, expected, atol=1e-5, rtol=0)
+        # The renderer mirror must receive valid concrete destination paths, too.
+        assert view._site_prim_paths == [f"/World/envs/env_{i}/Cube/{mount_path}" for i in range(num_envs)]
+        view.close()
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import re
 import sys
 
 import numpy as np
@@ -284,7 +283,6 @@ class NewtonSiteFrameView(BaseFrameView):
         plan = sim_utils.SimulationContext.instance().get_clone_plan()
         groups = ()
         if plan is not None:
-            sources = cloner.path.get_asset_prototype_paths(plan)
             templates, starts, worlds, world_starts = cloner.path.get_world_prototype_asset_templates(
                 plan, include_world_indices=True
             )
@@ -308,16 +306,13 @@ class NewtonSiteFrameView(BaseFrameView):
                     ]
                     if not len(env_ids):
                         continue
-                    root, template = sources[plan.topology.world_prototypes[index]], templates[index]
-                    pattern = re.compile(root + suffix)
-                    prims = sim_utils.get_all_matching_child_prims(
-                        root, lambda prim: pattern.fullmatch(prim.GetPath().pathString) is not None, stage=stage
-                    )
-                    if not prims:
-                        raise RuntimeError(f"FrameView '{path_expr}' could not resolve source prim '{root + suffix}'.")
                     ids = tuple(map(int, env_ids))
-                    source_args = validate_xform_ops, root, template, ids, stage
-                    specs.extend((expression_index, self._resolve_source_prim(prim, *source_args)) for prim in prims)
+                    source_expr = templates[index].format(ids[0]) + suffix
+                    for prim, destination in sim_utils.resolve_matching_prims_from_source(source_expr, stage=stage):
+                        destination_match = cloner.path.match(destination, plan.env_template)
+                        template = plan.env_template + destination_match.suffix
+                        source_args = validate_xform_ops, prim.GetPath().pathString, template, ids, stage
+                        specs.append((expression_index, self._resolve_source_prim(prim, *source_args)))
                 continue
 
             root_worlds = cloner.path.get_root_worlds(plan, path_expr) if plan is not None else None
