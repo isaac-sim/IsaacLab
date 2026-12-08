@@ -96,13 +96,16 @@ class RslRlEarlyStopWrapper:
         """Save final checkpoint and flush the TensorBoard writer."""
         if self.runner.logger.writer is not None:
             it = self.runner.current_learning_iteration
-            self.runner.save(os.path.join(self.runner.logger.log_dir, f"model_{it}.pt"))
+            # RSL-RL leaves the iteration unset until the first update finishes.
+            if it is not None:
+                self.runner.save(os.path.join(self.runner.logger.log_dir, f"model_{it}.pt"))
             self.runner.logger.stop_logging_writer()
 
     @property
     def framework_iteration_count(self) -> int:
         """Return completed runner iterations, including an active rollout."""
-        return self.runner.current_learning_iteration + 1
+        it = self.runner.current_learning_iteration
+        return 0 if it is None else it + 1
 
 
 class SuccessRateTrackerWrapper:

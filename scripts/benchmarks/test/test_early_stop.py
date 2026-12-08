@@ -284,6 +284,18 @@ class TestRslRlEarlyStopWrapper:
         wrapper = RslRlEarlyStopWrapper(env, runner, 0.5, 3, num_steps_per_env=2)
         assert wrapper.framework_iteration_count == 43
 
+    def test_before_first_iteration(self):
+        """RSL-RL leaves the iteration unset until the first update; count is 0 and no checkpoint is saved."""
+        env = _FakeEnv([{"log": {DEFAULT_SUCCESS_TAG: 0.9}}] * 100)
+        runner = _FakeRunner()
+        runner.current_learning_iteration = None
+        with RslRlEarlyStopWrapper(env, runner, 0.5, 1, num_steps_per_env=2) as wrapper:
+            assert wrapper.framework_iteration_count == 0
+            for _ in range(10):
+                env.step(None)
+        assert runner.saved == []
+        assert runner.logger.stopped is True
+
 
 class TestRlGamesEarlyStopObserver:
     def test_delegates_every_call_to_base(self):
