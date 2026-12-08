@@ -131,9 +131,41 @@ def _expose_newton_usd_schemas():
         os.environ["PXR_PLUGINPATH_NAME"] = os.pathsep.join(filter(None, (plugins, search_path)))
 
 
+def _expose_physx_usd_schemas():
+    """Put the PhysX USD schemas the standalone importers apply on OpenUSD's plugin search path.
+
+    The standalone URDF and MJCF importers apply PhysX schemas such as ``PhysicsJointStateAPI``
+    and import ``physx-usd-schemas`` to register them when they are first loaded. Like the MuJoCo
+    schemas above, that misses an already built schema registry, so converting an asset after
+    anything has created a prim fails with "Cannot find a valid schema". The importer finds the
+    exposed plugins already registered and skips its own registration.
+
+    Kit registers its own ``physxSchema`` plugin, so this applies only where the standalone
+    importers run, which excludes environments with the Isaac Sim runtime.
+    """
+    from .utils.version import standalone_importers_available
+
+    if not standalone_importers_available():
+        return
+    try:
+        provider = importlib.metadata.distribution("physx-usd-schemas")
+    except importlib.metadata.PackageNotFoundError:
+        return
+    search_path = os.environ.get("PXR_PLUGINPATH_NAME", "")
+    entries = search_path.split(os.pathsep)
+    missing = []
+    for module in ("PhysxSchema", "OmniUsdPhysicsDeformableSchema"):
+        plugins = str(provider.locate_file(f"physx_usd_schemas/{module}/resources"))
+        if os.path.isfile(os.path.join(plugins, "plugInfo.json")) and plugins not in entries:
+            missing.append(plugins)
+    if missing:
+        os.environ["PXR_PLUGINPATH_NAME"] = os.pathsep.join(filter(None, (search_path, *missing)))
+
+
 _deprioritize_prebundle_paths()
 _expose_mujoco_usd_schemas()
 _expose_newton_usd_schemas()
+_expose_physx_usd_schemas()
 
 
 try:

@@ -19,7 +19,10 @@ import json
 import math
 import os
 import shutil
+import subprocess
+import sys
 import warnings
+from importlib import metadata
 from types import SimpleNamespace
 
 import isaaclab
@@ -642,3 +645,28 @@ def test_physics_variant_raises_again_on_retry(tmp_path):
         with pytest.raises(ValueError, match="no 'not_a_variant' physics variant"):
             UrdfConverter(config)
         assert not os.path.exists(os.path.join(output_dir, ".asset_hash"))
+
+
+def _plugin_search_path(env: dict[str, str]) -> str:
+    """Return the OpenUSD plugin search path that importing Isaac Lab sets up in a fresh process."""
+    code = "import os, isaaclab; print(os.environ.get('PXR_PLUGINPATH_NAME', ''))"
+    return subprocess.run([sys.executable, "-c", code], env=env, check=True, capture_output=True, text=True).stdout
+
+
+def test_physx_schemas_are_exposed_only_without_isaac_sim(tmp_path):
+    """Verify that Isaac Lab exposes the importer's PhysX schemas only where Kit does not register its own.
+
+    Kit reports a second ``physxSchema`` plugin as a duplicate, so the Isaac Sim runtime, whose regular
+    ``isaacsim`` package shadows the standalone importers, must keep the search path untouched.
+    """
+    try:
+        metadata.distribution("physx-usd-schemas")
+    except metadata.PackageNotFoundError:
+        pytest.skip("Needs physx-usd-schemas, which the standalone importers prefer.")
+    env = {name: value for name, value in os.environ.items() if name != "PXR_PLUGINPATH_NAME"}
+    assert "physx_usd_schemas" in _plugin_search_path(env)
+
+    (tmp_path / "isaacsim").mkdir()
+    (tmp_path / "isaacsim" / "__init__.py").touch()
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(tmp_path), env.get("PYTHONPATH"))))
+    assert "physx_usd_schemas" not in _plugin_search_path(env)

@@ -81,9 +81,13 @@ def test_spawn_usd_fails(sim):
 
 @pytest.mark.isaacsim_ci
 def test_spawn_urdf(sim):
-    """Test loading prim from URDF file."""
+    """Test loading prim from URDF file into a scene that already holds another asset."""
     if not standalone_importers_available():
         pytest.skip("isaacsim_urdf_importer is not installed in this environment.")
+    # The first spawn builds USD's schema registry before the converter loads the importer,
+    # so the PhysX schemas the importer applies must already be part of it.
+    ground = sim_utils.CuboidCfg(size=(1.0, 1.0, 0.1))
+    ground.func("/World/Ground", ground)
     # Spawn franka from the repository's URDF; the converter loads the importer itself
     cfg = sim_utils.UrdfFileCfg(
         asset_path=os.path.join(
