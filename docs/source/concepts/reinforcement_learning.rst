@@ -399,8 +399,7 @@ multiple GPUs.
 Specialized workflows
 ---------------------
 
-These workflows cover policy transfer, multi-agent training, JAX, and post-training of pretrained
-robot policies.
+These workflows cover policy transfer, multi-agent training, JAX, and robot-policy post-training.
 
 RSL-RL distillation
 ~~~~~~~~~~~~~~~~~~~
