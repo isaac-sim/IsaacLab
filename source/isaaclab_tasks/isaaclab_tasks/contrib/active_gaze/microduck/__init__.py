@@ -17,7 +17,7 @@ from .. import ISAACLAB_FOVI_AVAILABLE
 if ISAACLAB_FOVI_AVAILABLE:
     gym.register(
         id="IsaacContrib-Search-MicroDuck-Fovi",
-        entry_point=f"{__name__}.env:MicroDuckActiveVisionEnv",
+        entry_point="isaaclab.envs:ManagerBasedRLEnv",
         disable_env_checker=True,
         kwargs={
             "env_cfg_entry_point": f"{__name__}.search_env_cfg:MicroDuckHouseholdSearchEnvCfg",
@@ -28,7 +28,7 @@ if ISAACLAB_FOVI_AVAILABLE:
 
     gym.register(
         id="IsaacContrib-Pursuit-MicroDuck-Fovi",
-        entry_point=f"{__name__}.env:MicroDuckActiveVisionEnv",
+        entry_point="isaaclab.envs:ManagerBasedRLEnv",
         disable_env_checker=True,
         kwargs={
             "env_cfg_entry_point": f"{__name__}.pursuit_env_cfg:MicroDuckHouseholdPursuitEnvCfg",

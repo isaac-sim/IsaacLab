@@ -92,9 +92,10 @@ class WalkerAction(ActionTerm):
     """Walks the robot with a frozen policy; the actions are its (vx, vy, wz) velocity command.
 
     Actions in [-1, 1] scale to :attr:`WalkerActionCfg.velocity_limits`. The walking policy runs every
-    :attr:`WalkerActionCfg.decimation` physics steps on the observations it was trained with and sets all 14 joint
-    targets. Its head-pose command comes from the gaze action named by :attr:`WalkerActionCfg.gaze_action_name`, so
-    the head follows the gaze through the policy that keeps the robot balanced.
+    :attr:`WalkerActionCfg.decimation` physics steps, several times in an environment step, on the observations it
+    was trained with, and sets all 14 joint targets. Its head-pose command comes from the gaze action named by
+    :attr:`WalkerActionCfg.gaze_action_name`, which it turns at each of its steps, so the head follows the gaze
+    through the policy that keeps the robot balanced.
     """
 
     cfg: WalkerActionCfg
@@ -129,19 +130,22 @@ class WalkerAction(ActionTerm):
             term.params = {}
         self._observations = ObservationManager({"walker": observations}, env)
 
-        # Newton may run every physics step of an environment step inside one action application.
-        steps_per_apply = env.cfg.decimation if env.sim.backend_manager.handles_decimation() else 1
-        if cfg.decimation % steps_per_apply:
+        if env.cfg.decimation % cfg.decimation:
             raise ValueError(
-                f"The walking policy's period of {cfg.decimation} physics steps must be a multiple of the"
-                f" {steps_per_apply} steps the physics backend runs per action application."
+                f"An environment step of {env.cfg.decimation} physics steps is not a whole number of the walking"
+                f" policy's steps of {cfg.decimation}."
             )
-        self._period = cfg.decimation // steps_per_apply
-        self._counter = 0
+        # The physics step at which the walking policy last ran: none yet.
+        self._ran_at = -cfg.decimation
 
     @property
     def action_dim(self) -> int:
         return 3
+
+    @property
+    def apply_period(self) -> int:
+        """The walking policy's period: the physics backend stops for it this often within an environment step."""
+        return self.cfg.decimation
 
     @property
     def raw_actions(self) -> torch.Tensor:
@@ -169,15 +173,16 @@ class WalkerAction(ActionTerm):
 
     @torch.no_grad()
     def apply_actions(self) -> None:
-        if self._counter % self._period == 0:
+        # Applied every physics step, or every few of them when the physics backend runs several per call.
+        step = self._env.sim.get_physics_step_count()
+        if not 0 <= step - self._ran_at < self.cfg.decimation:
+            self._ran_at = step
             self._follow_gaze()
             # Advancing the history gives the joint velocities the one-step lag the policy was trained with.
             observations = self._observations.compute_group("walker", update_history=True)
             self._joint_actions[:] = self.policy(observations)
             self._joints.process_actions(self._joint_actions)
-            self._counter = 0
         self._joints.apply_actions()
-        self._counter += 1
 
     def reset(self, env_ids=None) -> None:
         rows = slice(None) if env_ids is None else env_ids
@@ -189,8 +194,9 @@ class WalkerAction(ActionTerm):
         self._observations.reset(env_ids)
 
     def _follow_gaze(self) -> None:
-        """Command the head to the gaze action's joint targets."""
+        """Turn the gaze by one step of the walking policy, and command the head to its joint targets."""
         gaze: HeadFollowGazeAction = self._env.action_manager.get_term(self.cfg.gaze_action_name)
+        gaze.turn()
         if self._head_slots is None:
             names = list(gaze.cfg.rig.joint_names)
             self._head_slots = [MICRODUCK_HEAD_JOINT_NAMES.index(name) for name in names]
@@ -224,7 +230,8 @@ class HeadFollowGazeAction(GazeAction):
 
     The retina turns at once and the fixation is held in the world, as in hybrid gaze. The joint targets that would
     turn the head after it are left for :class:`WalkerAction`, which hands them to the walking policy as its
-    head-pose command: that policy sets every joint and keeps the robot balanced.
+    head-pose command: that policy sets every joint and keeps the robot balanced. The gaze turns by its action at
+    each step of the walking policy (:meth:`turn`), not once per environment step.
 
     An episode starts with the gaze straight ahead, tilted to the height at which the object its start is set about
     is seen (:attr:`~ObjectResets.set_about`). That object's angle from the line of sight is then its eccentricity in
@@ -235,8 +242,7 @@ class HeadFollowGazeAction(GazeAction):
 
     def __init__(self, cfg: HeadFollowGazeActionCfg, env: ManagerBasedEnv):
         super().__init__(cfg, env)
-        # The environment hands this term its actions from two places within one step, and the gaze step is
-        # recorded for the memory it reads: one buffer keeps that to one recording.
+        # The gaze step is recorded for the memory it reads its actions from: one buffer keeps that to one recording.
         self._actions = torch.zeros(self.num_envs, self.action_dim, device=self.device)
 
     @property
@@ -246,6 +252,9 @@ class HeadFollowGazeAction(GazeAction):
 
     def process_actions(self, actions: torch.Tensor) -> None:
         self._actions.copy_(actions)
+
+    def turn(self) -> None:
+        """Turn the gaze by the actions of this environment step."""
         super().process_actions(self._actions)
 
     def apply_actions(self) -> None:

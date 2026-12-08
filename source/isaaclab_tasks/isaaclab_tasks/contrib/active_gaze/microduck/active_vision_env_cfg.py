@@ -70,6 +70,9 @@ RETINA_FIELD_RADIUS_DEG = math.degrees(math.atan(_HORIZONTAL_APERTURE / CAMERA_A
 """Radius of the retina's circular field [deg]: half the image's height, 26 deg, so the whole field is inside the
 image when the gaze is on the camera's axis."""
 
+WALKER_STEPS_PER_DECISION = 5
+"""Steps of the walking policy, 20 ms each, in one step of the environment: the task policy decides at 10 Hz."""
+
 GAZE_STEP_DEG = 1.64
 """Angle the gaze turns in one step of the walker at a full action [deg]: 8.2 deg per decision, 82 deg/s. The body
 turns at up to 57 deg/s, so the eye can lead it."""
@@ -294,9 +297,6 @@ class MicroDuckActiveVisionEnvCfg(MicroDuckVelocityFlatEnvCfg):
     """MicroDuck steered by velocity commands, with a foveated head camera under hybrid gaze, among household
     objects of which it is told one to reach."""
 
-    action_repeat: int = 5
-    """Steps of the walking policy per decision of the task policy."""
-
     is_finite_horizon: bool = True
     """The time limit ends the task: its penalty is final, and no value is carried past it."""
 
@@ -312,6 +312,10 @@ class MicroDuckActiveVisionEnvCfg(MicroDuckVelocityFlatEnvCfg):
 
     def __post_init__(self):
         super().__post_init__()
+        # The task policy decides at 10 Hz. The walking policy runs within each of its steps, at the rate it was
+        # trained at (:attr:`~isaaclab.managers.ActionTerm.apply_period`).
+        self.decimation = self.actions.walker.decimation * WALKER_STEPS_PER_DECISION
+        self.sim.render_interval = self.decimation
         self.episode_length_s = EPISODE_LENGTH_S
         # The walking task sizes its solver for a robot alone on a plane; each object is a kinematic body, which
         # costs the solver six constraint rows.

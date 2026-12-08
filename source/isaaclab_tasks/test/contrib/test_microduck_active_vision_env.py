@@ -36,6 +36,9 @@ def test_a_step_is_five_walker_steps_that_walk_the_robot_and_slide_the_objects()
         env = gym.make(TASK, cfg=env_cfg).unwrapped
         env.reset()
         robot, collection, objects = env.scene["robot"], env.scene["objects"], mdp.scene_objects(env)
+        walker = env.action_manager.get_term("walker")
+        ran_at = []
+        walker.policy.register_forward_hook(lambda *_: ran_at.append(env.sim.get_physics_step_count()))
 
         # A step of the task policy is five steps of the walking policy, each of four physics steps of 5 ms.
         assert env.step_dt == pytest.approx(0.1)
@@ -49,10 +52,13 @@ def test_a_step_is_five_walker_steps_that_walk_the_robot_and_slide_the_objects()
         with torch.inference_mode():
             for _ in range(STEPS):
                 before, velocity = objects.positions.clone(), objects.velocity.clone()
-                walker_steps = env.common_step_counter
+                begun = env.sim.get_physics_step_count()
                 _, _, terminated, truncated, _ = env.step(forward)
                 running &= ~(terminated | truncated)
-                assert env.common_step_counter - walker_steps == env.cfg.action_repeat
+                # The walking policy ran at its own rate within the step, though the physics steps are run several
+                # at a time.
+                assert ran_at[-5:] == [begun + index * walker.cfg.decimation for index in range(5)]
+                assert env.sim.get_physics_step_count() - begun == 5 * walker.cfg.decimation
 
                 # The objects of an episode move along their lanes at their own speeds. They are where the task put
                 # them, at rest on the floor: nothing of the physics moves them.

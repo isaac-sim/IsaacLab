@@ -136,8 +136,9 @@ class ObjectResets(ManagerTermBase):
         """Arrange a value per bin as (kinds, then the size of each feature in :attr:`axes`)."""
         return values.reshape(len(self.names), *self._sizes)
 
-    def advance(self, env: ManagerBasedRLEnv, dt: float) -> None:
-        """Move the objects for ``dt`` seconds [s]. The objects of this term stand still."""
+    def advance(self, env: ManagerBasedRLEnv) -> None:
+        """Move the objects to where they are at the present step of each episode. The objects of this term stand
+        still."""
 
     def _draw_starts(
         self, env: ManagerBasedRLEnv, env_ids: torch.Tensor | slice, sampling: str
@@ -232,8 +233,11 @@ class ObjectResets(ManagerTermBase):
 
 
 def scene_objects(env: ManagerBasedRLEnv, event_name: str = "objects") -> ObjectResets:
-    """The reset event that holds which objects are in each environment's episode and where."""
-    return env.event_manager.get_term_cfg(event_name).func
+    """The reset event that holds which objects are in each environment's episode and where, with objects that move
+    brought to the present step of each episode."""
+    objects: ObjectResets = env.event_manager.get_term_cfg(event_name).func
+    objects.advance(env)
+    return objects
 
 
 def target_distance(env: ManagerBasedRLEnv, robot_name: str = "robot") -> torch.Tensor:
@@ -462,7 +466,8 @@ class SlideObjects(ObjectResets):
     object then moves along its lane at a speed of its own, drawn once: uniform in ``-max_speed`` to ``max_speed``,
     the sign being the way it sets off, and it turns back at the lane's ends. The term moves the objects itself by
     writing their poses (:meth:`advance`): they are kinematic bodies with no collider the robot can touch, so nothing
-    of their motion reaches the robot.
+    of their motion reaches the robot, and where they are matters only when a step's terminations, rewards and
+    observations ask (:func:`scene_objects`).
 
     The robot starts near the middle, within ``start_half_width`` of the row along the lanes, clear of every other
     object and of the lanes they are about to move down.
@@ -492,6 +497,10 @@ class SlideObjects(ObjectResets):
             raise ValueError(
                 f"A row of {len(self.names)} kinds of object holds 1 to that many, not {params['counts']}."
             )
+        self._moved_to = torch.zeros(env.num_envs, dtype=torch.long, device=env.device)
+        """The step of each episode that its objects have been moved to."""
+        self._moved_at: int | None = None
+        """The environment step at which the objects were last moved."""
 
     def __call__(
         self,
@@ -560,15 +569,23 @@ class SlideObjects(ObjectResets):
         offset = torch.where(torch.rand(count, device=device) < 0.5, -offset, offset)
 
         self.set_about[env_ids] = 0
+        self._moved_to[env_ids] = 0
         self._stand_robot(env, env_ids, start, bearing - offset)
         self._stand_objects(env_ids, target, present, placed, velocity)
 
-    def advance(self, env: ManagerBasedRLEnv, dt: float) -> None:
-        """Move every object along its lane for ``dt`` seconds [s], turning it back at the lane's ends."""
+    def advance(self, env: ManagerBasedRLEnv) -> None:
+        """Move every object along its lane to the present step of its episode, turning it back at the lane's ends."""
+        if env.common_step_counter == self._moved_at:
+            return
+        self._moved_at = env.common_step_counter
+        elapsed = (env.episode_length_buf - self._moved_to)[:, None] * env.step_dt
+        self._moved_to[:] = env.episode_length_buf
+        # A lane folded out into a line twice its length, where an object keeps its course: the second half is the
+        # way back.
         half_length = self.cfg.params["lane_length"] / 2.0
-        along = self.positions[..., 0] + self.velocity * dt
-        beyond = self.present & (along.abs() > half_length)
-        along = torch.where(beyond, along.sign() * (2.0 * half_length - along.abs()), along)
-        self.velocity = torch.where(beyond, -self.velocity, self.velocity)
-        self.positions[..., 0] = along
+        course = (self.positions[..., 0] + self.velocity * elapsed + half_length) % (4.0 * half_length)
+        back = self.present & (course > 2.0 * half_length)
+        along = torch.where(back, 3.0 * half_length - course, course - half_length)
+        self.positions[..., 0] = torch.where(self.present, along, self.positions[..., 0])
+        self.velocity = torch.where(back, -self.velocity, self.velocity)
         self._write(None)
