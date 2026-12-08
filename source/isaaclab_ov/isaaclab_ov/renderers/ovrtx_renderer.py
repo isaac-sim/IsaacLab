@@ -391,11 +391,6 @@ def _path_tracing_spp(data: OVRTXCameraRenderData) -> int:
     return int(data.spec.cfg.render_settings.get("omni:rtx:rtpt:spp", ("Int", 1))[1])
 
 
-def _camera_name(spec: CameraRenderSpec) -> str:
-    """Return the configured prim path of a camera sensor, quoted the same way in every message."""
-    return repr(spec.cfg.prim_path)
-
-
 def _split_priority(data: OVRTXCameraRenderData) -> int:
     """Return the pixels of the largest tiled image of a camera sensor times its path-tracing samples per pixel."""
     product = data.products[0]
@@ -479,11 +474,11 @@ class OVRTXCameraRenderData:
         if max_envs == "auto" and not self.searches_split:
             # create_render_data completes the camera paths below an environment root, so this is unexpected.
             logger.warning(
-                "Camera %s has %d camera prim(s) for %d environments."
+                "Camera %r has %d camera prim(s) for %d environments."
                 " If its first frame fails, the renderer cannot render its environments in smaller groups."
                 " To turn off this warning, set ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT=all."
                 " This also turns off the automatic search for the other cameras.",
-                _camera_name(spec),
+                spec.cfg.prim_path,
                 len(camera_paths),
                 self.num_envs,
             )
@@ -539,7 +534,7 @@ class OVRTXCameraRenderData:
         if count > 1 and len(self.camera_paths) != self.num_envs:
             raise ValueError(
                 f"ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT={max_envs} needs a camera prim in each environment,"
-                f" but camera {_camera_name(self.spec)} has {len(self.camera_paths)} camera prim(s)"
+                f" but camera {self.spec.cfg.prim_path!r} has {len(self.camera_paths)} camera prim(s)"
                 f" for {self.num_envs} environments."
                 " Set ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT=all."
             )
@@ -1543,7 +1538,7 @@ class OVRTXRenderer(BaseRenderer):
                     )
                 if not same:
                     raise RuntimeError(
-                        f"Camera {_camera_name(render_data.spec)}: the environments from {product.env_offset} on"
+                        f"Camera {render_data.spec.cfg.prim_path!r}: the environments from {product.env_offset} on"
                         f" returned a different map of segmentation labels ({key}) than the first environments."
                         " The camera has one map of labels for all environments, so some labels would be wrong."
                         " Set ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT=all."
@@ -1726,7 +1721,7 @@ class OVRTXRenderer(BaseRenderer):
                 spp = _path_tracing_spp(data)
                 samples = "sample" if spp == 1 else "samples"
                 cameras.append(
-                    f"{_camera_name(data.spec)} ({data.num_envs_per_render_product} environments of"
+                    f"{data.spec.cfg.prim_path!r} ({data.num_envs_per_render_product} environments of"
                     f" {data.width}x{data.height} pixels, {spp} path-tracing {samples} per pixel"
                     " in the camera configuration)"
                 )
@@ -2043,7 +2038,7 @@ class OVRTXRenderer(BaseRenderer):
         failed = next((data for data in cameras if data.first_frame_error is not None), None)
         if failed is not None:
             raise RuntimeError(
-                f"Camera {_camera_name(failed.spec)} renders no frames,"
+                f"Camera {failed.spec.cfg.prim_path!r} renders no frames,"
                 " because its first frame failed and no smaller group of environments rendered."
                 " The error above gives the cause."
             ) from failed.first_frame_error
@@ -2069,7 +2064,7 @@ class OVRTXRenderer(BaseRenderer):
         for data in self.backend.unrendered:
             if data.searches_split and len(data.products) > 1:
                 logger.warning(
-                    "The first frame failed while camera %s rendered all %d environments in one render product."
+                    "The first frame failed while camera %r rendered all %d environments in one render product."
                     " A render product renders the images of a group of environments."
                     " The camera now uses %d render products with at most %d environments each."
                     " Set ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT=%d to skip this search."
@@ -2077,7 +2072,7 @@ class OVRTXRenderer(BaseRenderer):
                     " It also lowers the peak GPU memory at startup,"
                     " because the renderer frees the memory of the failed render products only a few frames later."
                     " If several camera sensors warn, set the smallest value.",
-                    _camera_name(data.spec),
+                    data.spec.cfg.prim_path,
                     data.num_envs,
                     len(data.products),
                     data.num_envs_per_render_product,
@@ -2263,7 +2258,7 @@ class OVRTXRenderer(BaseRenderer):
         errors = self.drain_pending_renders()
         if errors:
             raise ExceptionGroup(
-                f"OVRTX renders failed before the renderer added the render products of camera {_camera_name(spec)}",
+                f"OVRTX renders failed before the renderer added the render products of camera {spec.cfg.prim_path!r}",
                 errors,
             )
         if self.cfg.temp_usd_dir is not None:

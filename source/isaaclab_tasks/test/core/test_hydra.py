@@ -479,6 +479,15 @@ def test_register_task_warns_about_a_misspelled_field():
         _register(PresetCfgEnvCfg(), overrides=["env.backend.dtt=0.001"])
 
 
+@pytest.mark.parametrize("value", ["[Int,100]", "(Int,100)", "{Int:100}", " ['Int',"])
+def test_register_task_warns_about_malformed_containers(value: str) -> None:
+    """Container-like overrides get quoting guidance without rejecting intentional strings."""
+    with pytest.warns(UserWarning, match="double quotes.*single quotes") as caught:
+        env_cfg, _, _ = _register(PresetCfgEnvCfg(), overrides=[f"env.range={value}"])
+    assert repr(value) in str(caught[0].message)
+    assert env_cfg.range == value
+
+
 def test_resolve_task_config_replaces_task_without_migration_warnings(monkeypatch, tmp_path):
     """Repeated composition uses the latest task config without Hydra migration warnings."""
     import sys
@@ -1206,6 +1215,12 @@ def test_parse_val_types():
     assert _parse_val("hello") == "hello"
     assert _parse_val('"quoted"') == "quoted"
     assert _parse_val("'single'") == "single"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert _parse_val("['Int',100]") == ["Int", 100]
+        assert _parse_val("('Int',100)") == ("Int", 100)
+        assert _parse_val("{'Int':100}") == {"Int": 100}
+        assert _parse_val("'[Int,100]'") == "[Int,100]"
 
 
 # =============================================================================

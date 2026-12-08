@@ -10,35 +10,24 @@ from typing import Any
 import pytest
 
 from isaaclab.sensors.camera import CameraCfg
-from isaaclab.sim import PinholeCameraCfg
 from isaaclab.utils import validate
 
 pytestmark = pytest.mark.unit
 
-_SPP = "omni:rtx:rtpt:spp"
-
-
-@pytest.mark.parametrize("setting", [("Int", 100), ["Int", 100]], ids=["tuple", "list"])
-def test_camera_cfg_accepts_a_render_setting_pair(setting: tuple[str, Any] | list[Any]) -> None:
-    """A tuple from Python code and a list from a command-line override are both valid pairs."""
-    validate(_make_cfg(setting))
-
 
 @pytest.mark.parametrize(
-    "setting",
-    # Windows PowerShell 5.1 strips the inner quotes of '...=["Int",100]' and gives the string. ('Int',) has no value.
-    ["[Int,100]", ("Int",)],
-    ids=["unquoted-string", "no-value"],
+    ("setting", "valid"),
+    [(("Int", 100), True), (["Int", 100], True), ("[Int,100]", False), (("Int",), False), ((1, 100), False)],
+    ids=["tuple", "list", "string", "no-value", "non-string-type"],
 )
-def test_camera_cfg_rejects_a_render_setting_that_is_not_a_pair(setting: Any) -> None:
-    """A render setting that is not a pair fails at validation, with its name and value, not at the camera start."""
-    with pytest.raises(ValueError) as error:
-        validate(_make_cfg(setting))
-    assert repr(_SPP) in str(error.value)
-    assert f"not {setting!r}." in str(error.value)
-
-
-def _make_cfg(setting: Any) -> CameraCfg:
-    return CameraCfg(
-        prim_path="/World/Camera", width=4, height=4, spawn=PinholeCameraCfg(), render_settings={_SPP: setting}
+def test_camera_cfg_render_setting_pairs(setting: Any, valid: bool) -> None:
+    """Validate tuple/list pairs before startup and identify malformed settings by name and value."""
+    cfg = CameraCfg(
+        prim_path="/World/Camera", width=4, height=4, spawn=None, render_settings={"omni:rtx:rtpt:spp": setting}
     )
+    if valid:
+        validate(cfg)
+    else:
+        with pytest.raises(ValueError, match="Camera render setting 'omni:rtx:rtpt:spp'") as error:
+            validate(cfg)
+        assert f"not {setting!r}." in str(error.value)

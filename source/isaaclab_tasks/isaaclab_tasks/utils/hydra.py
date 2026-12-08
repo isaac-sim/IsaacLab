@@ -767,6 +767,14 @@ def _parse_val(s: str):
     try:
         return ast.literal_eval(s)
     except (ValueError, SyntaxError):
+        if s.lstrip().startswith(("[", "(", "{")):
+            warnings.warn(
+                f"Override value {s!r} is not a valid Python literal and is kept as a string."
+                " If you intended a container, put double quotes around the override and single quotes"
+                " around text elements, for example \"env.field=['text',1]\".",
+                UserWarning,
+                stacklevel=user_stacklevel(),
+            )
         return s
 
 
