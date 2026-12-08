@@ -55,7 +55,7 @@ from isaaclab.visualizers.camera_follower import CameraFollower
 from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg, TrackingCameraCfg, WindowCfg
 
 from isaaclab_visualizers.desktop_entry import write_desktop_entry
-from isaaclab_visualizers.lidar_points import frame_visualizer_closeup, scene_has_lidar, sync_lidar_hits
+from isaaclab_visualizers.lidar_points import scene_has_lidar, sync_lidar_hits
 from isaaclab_visualizers.newton.newton_overlay_meshes import OverlayMeshPublisher
 from isaaclab_visualizers.newton.newton_visualization_markers import render_newton_visualization_markers
 
@@ -881,6 +881,7 @@ class NewtonVisualizerBase(BaseVisualizer):
                     "gravity": sim.cfg.gravity,
                 },
                 window_cfg=self.cfg.window,
+                legacy_gui=True,  # Isaac Lab draws its own sidebar; Newton's docked workspace skips it.
             )  # fmt: skip
         self._viewer.marker_groups = sim.vis_marker_registry.get_groups().values()
         self._viewer._view_controls = self._draw_streaming_view_controls
@@ -2049,7 +2050,6 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
                 self._sensor_tiles[view] = camera.num_instances
                 if self.cfg.view is None and not isinstance(self.cfg.streaming_envs, list) and view.cfg.envs == (0,):
                     view.cfg.envs = tuple(range(min(DEFAULT_TILED_ENVS, camera.num_instances)))
-        frame_visualizer_closeup(self, cameras)
         self._select_camera(0)
         if self.cfg.enable_markers and self.rtx_view_index is not None:
             # OVRTX draws markers as stage prims; the viewer camera's renderer shares the registry's groups.
@@ -2488,7 +2488,7 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
 
                 if data.pos_w is not None:
                     positions = data.pos_w.torch
-                elif self.physics_backend in ("physx", "isaacsim_physx"):
+                elif self.physics_backend == "physx":
                     # PhysX exposes body-major poses even when pose tracking is disabled.
                     poses = wp.to_torch(sensor.body_physx_view.get_transforms())
                     positions = poses.view(forces.shape[1], forces.shape[0], 7).transpose(0, 1)[..., :3]

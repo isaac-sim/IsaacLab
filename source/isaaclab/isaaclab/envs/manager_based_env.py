@@ -470,7 +470,6 @@ class ManagerBasedEnv:
         self._reset_idx(env_ids)
 
         # update articulation kinematics
-        self.scene.write_data_to_sim()
         self.sim.forward()
         # if sensors are added to the scene, make sure we render to reflect changes in reset
         if self.has_rtx_sensors and self.cfg.num_rerenders_on_reset > 0:

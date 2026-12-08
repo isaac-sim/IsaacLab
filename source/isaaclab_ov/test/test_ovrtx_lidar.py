@@ -7,8 +7,8 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
-from importlib.metadata import version as package_version
 from types import SimpleNamespace
 
 import numpy as np
@@ -16,8 +16,8 @@ import pytest
 import torch
 import warp as wp
 from isaaclab_ov.renderers import OVRTXLidarCfg
+from isaaclab_ov.renderers.ovrtx_compat import uses_ovrtx_08
 from isaaclab_ov.renderers.ovrtx_lidar_sensor import OVRTXLidar
-from packaging.version import Version
 
 from isaaclab.utils import validate
 from isaaclab.utils.warp import ProxyArray
@@ -135,26 +135,118 @@ def test_lidar_world_pose_composes_a_rotated_parent():
     torch.testing.assert_close(lidar._quat_w.torch, parent_quat)
 
 
-def test_cpu_mapped_spherical_cloud_preserves_returns():
-    """Decode a CPU fallback map containing an oblique hit and a missed slot."""
+@contextlib.contextmanager
+def _mock_ovrtx_version(monkeypatch, raw_version: str):
+    """Override the reported ``ovrtx`` package version for ``ovrtx_compat``."""
+    from isaaclab_ov.renderers import ovrtx_compat
+
+    real_version = ovrtx_compat.importlib.metadata.version
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            ovrtx_compat.importlib.metadata,
+            "version",
+            lambda name: raw_version if name == "ovrtx" else real_version(name),
+        )
+        patch.setattr(ovrtx_compat, "OVRTX_VERSION", ovrtx_compat._detect_ovrtx_version())
+        yield
+
+
+@pytest.mark.kitless
+@pytest.mark.parametrize(
+    ("raw_version", "harmonized"),
+    [
+        ("0.7.0.1794596436", False),
+        ("0.8.0.dev1795501657+main.5271b279", True),
+    ],
+)
+def test_spawn_lidar_authors_runtime_schema(monkeypatch, raw_version, harmonized):
+    """Pre-release 0.8 builds select the harmonized OmniSensorLidar schema; 0.7 keeps OmniLidar."""
+    from isaaclab_ov.renderers import ovrtx_lidar_sensor
+
+    from pxr import Usd
+
+    import isaaclab.sim as sim_utils
+
+    stage = Usd.Stage.CreateInMemory()
+    with _mock_ovrtx_version(monkeypatch, raw_version), sim_utils.use_stage(stage):
+        prim = ovrtx_lidar_sensor.spawn_lidar(
+            "/World/Lidar",
+            _lidar_cfg(
+                prim_path="/World/Lidar",
+                frame_rate=(25.0, 2.0),
+                elements_coords_type="SPHERICAL",
+                output_frame_of_reference="WORLD",
+                tiled_subsampling=0,
+            ),
+        )
+
+    schemas = tuple(prim.GetMetadata("apiSchemas").GetAddedOrExplicitItems())
+    assert not prim.GetAttribute("cameraSensorType").IsValid()
+    if harmonized:
+        assert prim.GetTypeName() == "OmniSensorLidar"
+        assert schemas == ("OmniSensorLidarGenericWpmAPI", "OmniSensorLidarGenericWpmFiringPatternAPI:p001")
+        assert prim.GetAttribute("omni:sensor:modelName").Get() == "lidar.generic.wpm"
+        assert prim.GetAttribute("omni:sensor:modelVendor").Get() == "nvidia"
+        assert tuple(prim.GetAttribute("omni:sensor:frameRateHz").Get()) == (25.0, 2.0)
+        assert prim.GetAttribute("omni:sensor:lidar:generic:wpm:elementsCoordsType").Get() == "spherical"
+        assert prim.GetAttribute("omni:sensor:lidar:generic:wpm:outputFrameOfReference").Get() == "world"
+        assert prim.GetAttribute("omni:sensor:lidar:generic:wpm:tiledSubsampling").Get() == 1
+    else:
+        assert prim.GetTypeName() == "OmniLidar"
+        assert schemas == ("OmniSensorGenericLidarWpmAPI", "OmniSensorGenericLidarWpmFiringPatternAPI:p001")
+        assert prim.GetAttribute("omni:sensor:modelName").Get() == "LidarWpm"
+        assert tuple(prim.GetAttribute("omni:sensor:frameRate").Get()) == (25.0, 2.0)
+        assert prim.GetAttribute("omni:sensor:LidarWpm:elementsCoordsType").Get() == "SPHERICAL"
+        assert prim.GetAttribute("omni:sensor:LidarWpm:outputFrameOfReference").Get() == "WORLD"
+        assert prim.GetAttribute("omni:sensor:LidarWpm:tiledSubSampling").Get() == 0
+
+
+@pytest.mark.kitless
+@pytest.mark.parametrize(
+    ("raw_version", "layout"),
+    [
+        ("0.7.0.1794596436", "interleaved_2d"),
+        ("0.7.0.1794596436", "interleaved_3d"),
+        ("0.8.0.dev1796300399+main.a8c1467e", "planar_3d"),
+    ],
+)
+def test_cpu_mapped_spherical_cloud_preserves_returns(monkeypatch, raw_version, layout):
+    """Disambiguate three-ray interleaved 0.7 clouds from three-ray planar 0.8 clouds."""
     from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud
 
     from isaaclab.sensors import LidarData
 
     class MappedCloud(dict):
-        params = {"coordsType": np.array([1]), "tileStridePoints": np.array([2])}
+        params = {"coordsType": np.array([1]), "tileStridePoints": np.array([3])}
+        if layout != "interleaved_2d":
+            params["tileCount"] = np.array([2])
 
+    interleaved = np.array([[90.0, -30.0, 2.0], [10.0, 20.0, 3.0], [0.0, 0.0, 4.0]], dtype=np.float32)
+    if layout == "planar_3d":
+        coordinates = np.array([[[90.0, 10.0, 0.0], [-30.0, 20.0, 0.0], [2.0, 3.0, 4.0]]], dtype=np.float32)
+        flags = np.array([[0x40, 0, 0x40]], dtype=np.uint8)
+        intensity = np.array([[0.75, 1.0, 0.5]], dtype=np.float32)
+    else:
+        coordinates = interleaved[None, :, :] if layout == "interleaved_3d" else interleaved
+        flags = np.array([0x40, 0, 0x40], dtype=np.int32)
+        intensity = np.array([0.75, 1.0, 0.5], dtype=np.float32)
     cloud = MappedCloud(
-        Coordinates=np.array([[90.0, -30.0, 2.0], [10.0, 20.0, 3.0]], dtype=np.float32),
-        Flags=np.array([0x40, 0], dtype=np.int32),
-        Intensity=np.array([0.75, 1.0], dtype=np.float32),
+        Coordinates=np.concatenate((coordinates, coordinates), axis=0),
+        Flags=np.concatenate((flags, flags), axis=0),
+        Intensity=np.concatenate((intensity, intensity), axis=0),
     )
-    data = LidarData(1, 2, "cpu")
-    copy_tiled_point_cloud(cloud, data.points.torch, data.intensity.torch, data.valid.torch)
+
+    data = LidarData(2, 3, "cpu")
+    env_mask = wp.array([True, False], dtype=wp.bool, device="cpu")
+    with _mock_ovrtx_version(monkeypatch, raw_version):
+        copy_tiled_point_cloud(cloud, data.points.torch, data.intensity.torch, data.valid.torch, env_mask=env_mask)
     torch.testing.assert_close(data.points.torch[0, 0], torch.tensor([0.0, math.sqrt(3.0), -1.0]))
     assert torch.isinf(data.points.torch[0, 1]).all()
-    torch.testing.assert_close(data.valid.torch, torch.tensor([[True, False]]))
-    torch.testing.assert_close(data.intensity.torch, torch.tensor([[0.75, 0.0]]))
+    torch.testing.assert_close(data.points.torch[0, 2], torch.tensor([4.0, 0.0, 0.0]))
+    torch.testing.assert_close(data.valid.torch, torch.tensor([[True, False, True], [False, False, False]]))
+    torch.testing.assert_close(data.intensity.torch, torch.tensor([[0.75, 0.0, 0.5], [0.0, 0.0, 0.0]]))
+
+    assert torch.isinf(data.points.torch[1]).all()
 
 
 @pytest.mark.integration
@@ -197,6 +289,7 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
         spherical = replace(lidar, prim_path="{ENV_REGEX_NS}/Spherical", elements_coords_type="SPHERICAL")
         world = replace(lidar, prim_path="{ENV_REGEX_NS}/WorldLidar", output_frame_of_reference="WORLD")
         world_spherical = replace(world, prim_path="{ENV_REGEX_NS}/WorldSpherical", elements_coords_type="SPHERICAL")
+        periodic = replace(lidar, prim_path="{ENV_REGEX_NS}/Periodic", update_period=10.0)
 
     with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=OvPhysxCfg())) as sim:
         scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0))
@@ -230,6 +323,21 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
         assert not torch.isfinite(lidar.data.points.torch[0]).any()
         assert lidar.data.valid.torch[1].all()
         torch.testing.assert_close(lidar.data.points.torch[1], kept)
+
+        # After a reset of environment 0, the periodic lidar captures again but writes only that
+        # environment. Environment 1 is not due and keeps its scan although its target moved.
+        periodic = scene["periodic"]
+        periodic_kept = periodic.data.points.torch[1].clone()
+        periodic.reset(env_ids=[0])
+        target = scene["target"]
+        pose = target.data.root_link_pose_w.torch.clone()
+        pose[1, :3] += pose.new_tensor([0.3, 0.3, -0.3])
+        target.write_root_pose_to_sim_index(root_pose=pose)
+        sim.step()
+        scene.update(sim.get_physics_dt())
+        assert not torch.allclose(lidar.data.points.torch[1], kept, atol=1e-3)
+        assert periodic.data.valid.torch[0].all()
+        torch.testing.assert_close(periodic.data.points.torch[1], periodic_kept)
 
 
 @pytest.mark.integration
@@ -314,7 +422,7 @@ def test_referenced_lidar_follows_authored_mount():
         pytest.param(
             (60.0, 1.0),
             marks=pytest.mark.skipif(
-                Version(package_version("ovrtx")).major < 1,
+                not uses_ovrtx_08(),
                 reason="A 60 Hz lidar scan ends 1 ns early and is not published.",
             ),
         ),

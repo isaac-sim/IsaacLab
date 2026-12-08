@@ -437,7 +437,7 @@ class PhysxJointCfg(JointDriveFragment):
     A single-namespace fragment (see :class:`~isaaclab.sim.schemas.SchemaFragment`) for the
     PhysX joint add-on schema. Applied alongside :class:`~isaaclab.sim.schemas.UsdPhysicsDriveCfg`
     via :func:`~isaaclab.sim.schemas.apply_joint_drive_properties`. Written with the dedicated
-    :func:`~isaaclab_isaacsim.sim.schemas.apply_physx_joint` writer, which converts
+    :func:`~isaaclab_ov.sim.schemas.apply_physx_joint` writer, which converts
     :attr:`max_joint_velocity` from rad/s to deg/s for angular (revolute) joints.
 
     .. _PhysxJointAPI: https://docs.omniverse.nvidia.com/kit/docs/omni_usd_schema_physics/104.2/class_physx_schema_physx_joint_a_p_i.html
@@ -447,7 +447,7 @@ class PhysxJointCfg(JointDriveFragment):
     _usd_applied_schema: ClassVar[str | None] = "PhysxJointAPI"
     # Override the generic applier: ``max_joint_velocity`` needs joint-type-aware rad->deg
     # conversion for angular joints, which ``apply_namespaced`` cannot do.
-    func: Callable | str = "isaaclab_isaacsim.sim.schemas:apply_physx_joint"
+    func: Callable | str = "isaaclab_ov.sim.schemas:apply_physx_joint"
 
     def __post_init__(self):
         # Deprecation alias: ``max_velocity`` -> ``max_joint_velocity`` (the USD attr is
@@ -463,7 +463,7 @@ class PhysxJointCfg(JointDriveFragment):
         populates ``Model.joint_velocity_limit``; the PhysX engine consumes it natively.
 
     .. note::
-        Authored in rad/s; :func:`~isaaclab_isaacsim.sim.schemas.apply_physx_joint` converts it to
+        Authored in rad/s; :func:`~isaaclab_ov.sim.schemas.apply_physx_joint` converts it to
         deg/s for angular (revolute) joints (PhysX's angular convention) and writes linear
         (prismatic) joints unchanged, matching the legacy
         :func:`~isaaclab.sim.schemas.modify_joint_drive_properties`.
@@ -1292,7 +1292,7 @@ class FixedTendonPropertiesCfg(PhysxFixedTendonPropertiesCfg):
 
     .. deprecated:: 3.1
         ``FixedTendonPropertiesCfg`` was relocated to
-        :mod:`isaaclab_isaacsim.sim.schemas` and renamed to
+        :mod:`isaaclab_ov.sim.schemas` and renamed to
         :class:`PhysxFixedTendonPropertiesCfg`. The legacy name remains as a
         deprecation alias and is scheduled for removal in 3.2.
     """
@@ -1300,7 +1300,7 @@ class FixedTendonPropertiesCfg(PhysxFixedTendonPropertiesCfg):
     def __post_init__(self):
         warnings.warn(
             "'FixedTendonPropertiesCfg' is deprecated and will be removed in 3.2. Use"
-            " 'isaaclab_isaacsim.sim.schemas.PhysxFixedTendonPropertiesCfg' instead.",
+            " 'isaaclab_ov.sim.schemas.PhysxFixedTendonPropertiesCfg' instead.",
             DeprecationWarning,
             stacklevel=2,
         )
@@ -1349,7 +1349,7 @@ class SpatialTendonPropertiesCfg(PhysxSpatialTendonPropertiesCfg):
 
     .. deprecated:: 3.1
         ``SpatialTendonPropertiesCfg`` was relocated to
-        :mod:`isaaclab_isaacsim.sim.schemas` and renamed to
+        :mod:`isaaclab_ov.sim.schemas` and renamed to
         :class:`PhysxSpatialTendonPropertiesCfg`. The legacy name remains as a
         deprecation alias and is scheduled for removal in 3.2.
     """
@@ -1357,7 +1357,7 @@ class SpatialTendonPropertiesCfg(PhysxSpatialTendonPropertiesCfg):
     def __post_init__(self):
         warnings.warn(
             "'SpatialTendonPropertiesCfg' is deprecated and will be removed in 3.2. Use"
-            " 'isaaclab_isaacsim.sim.schemas.PhysxSpatialTendonPropertiesCfg' instead.",
+            " 'isaaclab_ov.sim.schemas.PhysxSpatialTendonPropertiesCfg' instead.",
             DeprecationWarning,
             stacklevel=2,
         )
@@ -1379,7 +1379,7 @@ class PhysxTendonAxisRootCfg(FixedTendonFragment):
     """
 
     _usd_applied_schema: ClassVar[str | None] = "PhysxTendonAxisRootAPI"
-    func: Callable | str = "isaaclab_isaacsim.sim.schemas.schemas:_tune_tendon_schema"
+    func: Callable | str = "isaaclab_ov.sim.schemas.schemas:_tune_tendon_schema"
 
     instance_names: str | list[str] | None = None
     """Existing tendon instances to tune; ``None`` selects all root instances."""
@@ -1428,7 +1428,7 @@ class PhysxTendonAxisCfg(FixedTendonFragment):
     """
 
     _usd_applied_schema: ClassVar[str | None] = "PhysxTendonAxisAPI"
-    func: Callable | str = "isaaclab_isaacsim.sim.schemas.schemas:_tune_tendon_schema"
+    func: Callable | str = "isaaclab_ov.sim.schemas.schemas:_tune_tendon_schema"
 
     instance_names: str | list[str] | None = None
     """Existing tendon-axis instances to tune; ``None`` selects all axis instances."""
@@ -1459,7 +1459,7 @@ class PhysxTendonAttachmentRootCfg(SpatialTendonFragment):
     """
 
     _usd_applied_schema: ClassVar[str | None] = "PhysxTendonAttachmentRootAPI"
-    func: Callable | str = "isaaclab_isaacsim.sim.schemas.schemas:_tune_tendon_schema"
+    func: Callable | str = "isaaclab_ov.sim.schemas.schemas:_tune_tendon_schema"
 
     instance_names: str | list[str] | None = None
     """Existing spatial-tendon instances to tune; ``None`` selects all attachment roots."""

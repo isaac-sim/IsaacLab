@@ -85,13 +85,13 @@ def test_setup_preset_cli_namespace_carries_no_preset_attributes(monkeypatch, sp
 
     parser = _make_parser()
     parser.add_argument("--kit_args")
-    parser.set_defaults(physics="isaacsim_physx", visualizer=["kit"])
+    parser.set_defaults(physics="ovphysx", visualizer=["kit"])
     args, remaining = setup_preset_cli(parser)
     assert remaining == [*(f"{key}={value}" for key, value in selections.items()), "presets=albedo"]
     assert vars(args) == dict(task="Foo-v0", kit_args=kit_args)
     assert sys.argv == original
     _, defaults = setup_preset_cli(parser, [])
-    assert defaults == ["physics=isaacsim_physx", "visualizer=kit"]
+    assert defaults == ["physics=ovphysx", "visualizer=kit"]
     with pytest.raises(SystemExit):
         setup_preset_cli(parser, [*tokens, "renderer=ovrtx"])
     for key in selections:
@@ -281,10 +281,9 @@ def test_help_text_branch_strings(monkeypatch, capsys, build_key, expected_phras
         "IsaacContrib-Stack-Cube-SO101-IK-Abs-v0",
     ],
 )
-@pytest.mark.parametrize("physics", [None, "isaacsim_physx", "ovphysx", "newton_mjwarp"])
+@pytest.mark.parametrize("physics", [None, "ovphysx", "newton_mjwarp"])
 def test_teleop_tasks_resolve_public_physics_selectors(monkeypatch, task_name, physics):
     """Resolve registered tasks through the public flag parser before backend preparation."""
-    from isaaclab_isaacsim.physics import PhysxCfg
     from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
     from isaaclab_ov.physics import OvPhysxCfg
 
@@ -297,40 +296,10 @@ def test_teleop_tasks_resolve_public_physics_selectors(monkeypatch, task_name, p
         arguments.extend(["--physics", physics])
     _, selections = setup_preset_cli(_make_parser(), arguments)
     cfg = parse_env_cfg(task_name, device="cpu", num_envs=1, overrides=selections)
-    expected_type = {None: OvPhysxCfg, "isaacsim_physx": PhysxCfg, "ovphysx": OvPhysxCfg, "newton_mjwarp": NewtonCfg}
+    expected_type = {None: OvPhysxCfg, "ovphysx": OvPhysxCfg, "newton_mjwarp": NewtonCfg}
     assert isinstance(cfg.sim.physics, expected_type[physics])
     assert cfg.scene.num_envs == 1 and cfg.sim.device == "cpu"
     if "SO101" in task_name:
         assert cfg.scene.robot.spawn.variants["Physics"] == ("physics" if physics == "newton_mjwarp" else "physx")
     if physics == "newton_mjwarp":
         assert isinstance(cfg.sim.physics.solver_cfg, MJWarpSolverCfg)
-    if physics == "ovphysx" and "SO101" in task_name:
-        # The OvPhysX selection keeps the task's Isaac Sim PhysX grasp tuning.
-        _, physx_selections = setup_preset_cli(_make_parser(), ["--task", task_name, "--physics", "isaacsim_physx"])
-        physx_cfg = parse_env_cfg(task_name, device="cpu", num_envs=1, overrides=physx_selections).sim.physics
-        for name in ("bounce_threshold_velocity", "friction_correlation_distance", "solve_articulation_contact_last"):
-            assert getattr(cfg.sim.physics, name) == getattr(physx_cfg, name), name
-
-
-@pytest.mark.parametrize("kit", [False, True])
-def test_so101_teleop_automatic_physx_selects_tuned_ovphysx_without_kit(kit):
-    """The ``physx`` selector resolves to the task's tuned OvPhysX config without Kit and to Isaac Sim PhysX with it."""
-    from isaaclab_isaacsim.physics import PhysxCfg
-    from isaaclab_ov.physics import OvPhysxCfg
-
-    from isaaclab.app import validate_launch
-
-    import isaaclab_tasks  # noqa: F401 -- registers the public task IDs
-    from isaaclab_tasks.utils import parse_env_cfg
-    from isaaclab_tasks.utils.hydra import setup_preset_cli
-
-    task_name = "IsaacContrib-Stack-Cube-SO101-IK-Abs-v0"
-
-    def resolve(physics):
-        _, selections = setup_preset_cli(_make_parser(), ["--task", task_name, "--physics", physics])
-        return parse_env_cfg(task_name, device="cpu", num_envs=1, overrides=selections)
-
-    cfg = resolve("physx")
-    validate_launch(cfg, {"visualizer": ["kit"]} if kit else {})
-    assert type(cfg.sim.physics) is (PhysxCfg if kit else OvPhysxCfg)
-    assert cfg.sim.physics == resolve("isaacsim_physx" if kit else "ovphysx").sim.physics
