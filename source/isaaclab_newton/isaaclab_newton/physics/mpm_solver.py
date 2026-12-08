@@ -277,8 +277,7 @@ class MPMSolver(NewtonSolver):
         """
 
     def check_step(self, captured: bool, debug: bool) -> None:
-        """Raise sparse-grid rebuild failures after every step, eager or replayed: an eager rebuild in place only records
-        its failure, so a run without capture would otherwise never raise it."""
+        """Raise sparse-grid rebuild failures, which an eager rebuild records without raising, after every step."""
         self.native.check_sparse_grid_rebuild_status()
 
 

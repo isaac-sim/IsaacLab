@@ -1,4 +1,3 @@
-* Fixed :meth:`~isaaclab.sim.SimulationContext.get_physics_step_count` to count the physics steps integrated, after
-  each step, so a Newton step that runs the whole decimation loop counts every physics step in it and a step that
-  integrates nothing counts none. :meth:`~isaaclab.physics.PhysicsManager.get_simulation_time` derives from that
-  count on every backend, which also fixes it returning 0 on PhysX.
+* Fixed the simulation clock to count the physics steps integrated: :meth:`~isaaclab.physics.PhysicsManager.step` and
+  ``after_replay`` return them, so a Newton step folding the decimation loop counts each one, an idle step none, and
+  :meth:`~isaaclab.physics.PhysicsManager.get_simulation_time` (count times ``dt``) is no longer 0 on PhysX.

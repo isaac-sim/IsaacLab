@@ -218,9 +218,8 @@ def test_env_rendering_logic(env_type, render_interval, physics_callback, render
         physics_dt = env.cfg.sim.dt
 
         def wrapped_physics_step(*args, **kwargs):
-            steps = original_physics_step(*args, **kwargs)
             physics_cb(physics_dt)
-            return steps
+            return original_physics_step(*args, **kwargs)
 
         env.sim.backend_manager.step = wrapped_physics_step
 
@@ -410,9 +409,8 @@ def test_env_render_false_with_resets(physics_callback, render_callback):
         physics_dt = env.cfg.sim.dt
 
         def wrapped_physics_step(*args, **kwargs):
-            steps = original_physics_step(*args, **kwargs)
             physics_cb(physics_dt)
-            return steps
+            return original_physics_step(*args, **kwargs)
 
         env.sim.backend_manager.step = wrapped_physics_step
 

@@ -560,8 +560,7 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
 
     @abstractmethod
     def step(self) -> int:
-        """Step physics (no rendering) and return the physics steps integrated: 0 when nothing ran, the decimation
-        when the backend runs the decimation loop (:meth:`handles_decimation`), otherwise 1."""
+        """Step physics (no rendering) and return the physics steps integrated, which :meth:`after_replay` counts too."""
         pass
 
     def pre_render(self) -> None:
@@ -699,13 +698,11 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         return False
 
     def after_replay(self, num_steps: int) -> int:
-        """Do the host work of :meth:`step` for steps whose device work a CUDA graph replayed.
+        """Do the host work of :meth:`step` for steps whose device work a CUDA graph replayed, and return the physics
+        steps they integrated, one per call by default.
 
         Args:
             num_steps: Calls of :meth:`step` that the graph recorded.
-
-        Returns:
-            The physics steps the replay integrated. The default is one per call.
         """
         return num_steps
 
