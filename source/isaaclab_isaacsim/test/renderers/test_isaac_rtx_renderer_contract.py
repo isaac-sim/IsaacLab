@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import sys
 import types
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
 
@@ -228,8 +228,9 @@ def test_create_render_data_uses_unique_sdf_safe_render_product_name(monkeypatch
         patch.object(stage_utils, "get_current_stage", return_value=stage),
     ):
         for _ in range(num_names):
-            renderer.create_render_data(spec)
+            render_data = renderer.create_render_data(spec)
             names.append(create_tiled.call_args.kwargs["name"])
+            renderer.cleanup(render_data)
 
     # Every call must mint a distinct name — a reused default was the original bug.
     assert len(set(names)) == num_names
@@ -283,8 +284,10 @@ def test_simple_shading_configures_its_render_product(
 
     import isaaclab.sim.utils.stage as stage_utils
 
+    values = {"/isaaclab/has_gui": False}
     settings = MagicMock()
-    settings.get.return_value = False
+    settings.get.side_effect = values.get
+    settings.set.side_effect = values.__setitem__
 
     rp = MagicMock()
     rp.path = "/Render/OmniverseKit/HydraTextures/rp_test"
@@ -339,7 +342,8 @@ def test_simple_shading_configures_its_render_product(
         patch.object(stage_utils, "get_current_stage", return_value=stage),
         patch.object(rtx_renderer.Usd, "EditContext", return_value=nullcontext()),
     ):
-        renderer.create_render_data(spec)
+        render_data = renderer.create_render_data(spec)
+        renderer.cleanup(render_data)
 
     assert operation_order.index("settings") > max(
         index for index, operation in enumerate(operation_order) if operation == "attach"
@@ -367,27 +371,29 @@ def test_simple_shading_configures_its_render_product(
     global_setting_calls = [
         setting_call
         for setting_call in settings.set.call_args_list
-        if setting_call.args
-        and setting_call.args[0] in ("/rtx/minimal/mode", "/rtx/rendermode", "/rtx/sdg/force/disableColorRender")
+        if setting_call.args and setting_call.args[0] in ("/rtx/minimal/mode", "/rtx/rendermode")
     ]
     assert global_setting_calls == []
 
 
 @pytest.mark.parametrize(
-    ("has_gui", "expected_disable_color_render"),
+    ("has_gui", "camera_data_types", "expected_disable_color_render"),
     [
-        pytest.param(True, False, id="gui-keeps-color-rendering"),
-        pytest.param(False, True, id="headless-uses-depth-only-rendering"),
+        pytest.param(True, [["depth"]], False, id="gui-keeps-color-rendering"),
+        pytest.param(False, [["depth"]], True, id="headless-uses-depth-only-rendering"),
+        pytest.param(False, [["rgb"], ["depth"]], False, id="color-then-depth-only-keeps-color-rendering"),
+        pytest.param(False, [["depth"], ["rgb"], ["rgb"]], False, id="depth-then-two-color-products"),
     ],
 )
-def test_depth_only_camera_color_render_setting(monkeypatch, has_gui, expected_disable_color_render):
-    """Depth-only cameras must not disable color rendering for an active GUI.
+def test_depth_only_camera_color_render_setting(monkeypatch, has_gui, camera_data_types, expected_disable_color_render):
+    """Depth-only cameras must not disable color rendering for an active GUI or a color camera.
 
     ``disableColorRender`` is a global RTX setting, so enabling it for a depth-only
-    camera also blacks out the viewport. Headless execution should retain the
-    depth-only optimization.
+    camera also blacks out the viewport and every color camera in the process,
+    whichever camera is created first. Headless execution with only depth-only
+    cameras should retain the depth-only optimization.
     """
-    _, syntheticdata_module = _install_omni_stubs(monkeypatch)
+    replicator_core_module, syntheticdata_module = _install_omni_stubs(monkeypatch)
     monkeypatch.setattr(syntheticdata_module, "SyntheticData", MagicMock(), raising=False)
 
     import isaaclab_isaacsim.renderers.isaac_rtx_renderer as rtx_renderer
@@ -395,35 +401,41 @@ def test_depth_only_camera_color_render_setting(monkeypatch, has_gui, expected_d
 
     import isaaclab.sim.utils.stage as stage_utils
 
+    values = {"/isaaclab/has_gui": has_gui}
     settings = MagicMock()
-    settings.get.return_value = has_gui
+    settings.get.side_effect = values.get
+    settings.set.side_effect = values.__setitem__
 
-    # Camera validation terminates create_render_data immediately after the
-    # color-render setting is selected, keeping this a lightweight unit test.
+    # Stub Kit services while allowing camera and render-data initialization to succeed.
     stage = MagicMock()
     stage.SelectPrims.return_value.GetCount.return_value = 1
-    stage.GetPrimAtPath.return_value.IsA.return_value = False
-    spec = SimpleNamespace(
-        camera_prim_paths=["/World/NotACamera"],
-        cfg=SimpleNamespace(data_types=["depth"]),
-    )
-    renderer = rtx_renderer.IsaacRtxRenderer.__new__(rtx_renderer.IsaacRtxRenderer)
-    renderer.cfg = IsaacRtxRendererCfg()
-
+    stage.GetPrimAtPath.return_value.IsA.return_value = True
+    rp = MagicMock(path="/Render/rp_test")
+    replicator_core_module.create = SimpleNamespace(render_product_tiled=MagicMock(return_value=rp))
+    replicator_core_module.AnnotatorRegistry = MagicMock()
     with (
         patch.object(rtx_renderer, "get_settings_manager", return_value=settings),
         patch.object(rtx_renderer, "get_isaac_sim_version", return_value=version.parse("6.0")),
         patch.object(stage_utils, "get_current_stage", return_value=stage),
-        pytest.raises(RuntimeError, match="is not a Camera"),
+        ExitStack() as products,
     ):
-        renderer.create_render_data(spec)
+        for data_types in camera_data_types:
+            renderer = rtx_renderer.IsaacRtxRenderer.__new__(rtx_renderer.IsaacRtxRenderer)
+            renderer.cfg = IsaacRtxRendererCfg()
+            spec = SimpleNamespace(
+                camera_prim_paths=["/World/Camera"],
+                device="cpu",
+                cfg=SimpleNamespace(data_types=data_types, width=64, height=64),
+            )
+            products.callback(renderer.cleanup, renderer.create_render_data(spec))
 
-    color_render_calls = [
-        setting_call
-        for setting_call in settings.set.call_args_list
-        if setting_call.args[0] == "/rtx/sdg/force/disableColorRender"
-    ]
-    assert color_render_calls[-1] == call("/rtx/sdg/force/disableColorRender", expected_disable_color_render)
+        assert values["/rtx/sdg/force/disableColorRender"] is expected_disable_color_render
+        settings.set.reset_mock()
+    if ["rgb"] in camera_data_types:
+        settings.set.assert_called_once_with("/rtx/sdg/force/disableColorRender", not has_gui)
+    else:
+        settings.set.assert_not_called()
+    assert values["/rtx/sdg/force/disableColorRender"] is (not has_gui)
 
 
 _MISSING = object()

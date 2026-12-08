@@ -125,6 +125,8 @@ class IsaacRtxRenderData:
     intrinsic_selection: Any = None
     intrinsic_row_attribute: str = ""
     intrinsic_stage: Any = None
+    color_render_registered: bool = False
+    """Whether this product owns one entry in the process-wide color-camera count."""
 
     def __post_init__(self):
         """Compile the stage-bound calibration columns owned by this render product."""
@@ -172,6 +174,9 @@ class IsaacRtxRenderer(BaseRenderer):
 
     Requires Isaac Sim.
     """
+
+    # All renderer instances share Kit's color-render switch.
+    _active_color_products = 0
 
     def __init__(self, cfg: IsaacRtxRendererCfg, *, sim: SimulationContext):
         super().__init__(cfg, sim=sim)
@@ -283,9 +288,6 @@ class IsaacRtxRenderer(BaseRenderer):
             needs_color_render = any(
                 data_type in spec.cfg.data_types for data_type in ("rgb", "rgba", str(RenderBufferKind.RGB_HDR))
             )
-            has_gui = settings.get("/isaaclab/has_gui")
-            if simple_shading_mode is None and (not needs_color_render or has_gui):
-                settings.set("/rtx/sdg/force/disableColorRender", not needs_color_render and not has_gui)
         else:
             unsupported = []
             if "albedo" in spec.cfg.data_types:
@@ -448,7 +450,14 @@ class IsaacRtxRenderer(BaseRenderer):
                 enable_minimal_render_mode=not needs_color_render,
             )
 
-        return IsaacRtxRenderData(annotators=annotators, render_product=rp, spec=spec)
+        render_data = IsaacRtxRenderData(annotators=annotators, render_product=rp, spec=spec)
+        render_data.color_render_registered = needs_color_render or simple_shading_mode is not None
+        IsaacRtxRenderer._active_color_products += int(render_data.color_render_registered)
+        settings.set(
+            "/rtx/sdg/force/disableColorRender",
+            not (settings.get("/isaaclab/has_gui") or IsaacRtxRenderer._active_color_products),
+        )
+        return render_data
 
     def _apply_simple_shading_settings(
         self,
@@ -695,7 +704,7 @@ class IsaacRtxRenderer(BaseRenderer):
     def cleanup(self, render_data: IsaacRtxRenderData | None):
         """Detach annotators, destroy the owned tiled render product, and drop held refs.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.cleanup`."""
-        if render_data is None:
+        if render_data is None or render_data.render_product is None:
             return
 
         for annotator in render_data.annotators.values():
@@ -703,6 +712,11 @@ class IsaacRtxRenderer(BaseRenderer):
 
         render_data.render_product.destroy()
         render_data.render_product = None
+        IsaacRtxRenderer._active_color_products -= int(render_data.color_render_registered)
+        if render_data.color_render_registered and IsaacRtxRenderer._active_color_products == 0:
+            settings = get_settings_manager()
+            settings.set("/rtx/sdg/force/disableColorRender", not settings.get("/isaaclab/has_gui"))
+        render_data.color_render_registered = False
 
         render_data.intrinsic_selection = None
         if render_data.intrinsic_stage is not None and render_data.spec is not None:
