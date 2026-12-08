@@ -59,13 +59,10 @@ STAND_TASK = replace(
         ),
     },
 )
-"""The task with zero velocity commands, rewarding the robot for standing still in its default pose."""
 
 
 @configclass
 class UnitreeGo2FlatEnvCfg(FlatVelocityEnvCfg):
-    """Configuration of the Unitree Go2 flat velocity environment."""
-
     scene: FlatVelocitySceneCfg = FlatVelocitySceneCfg(
         num_envs=4096, env_spacing=2.5, robot=replace(UNITREE_GO2_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     )
@@ -74,6 +71,4 @@ class UnitreeGo2FlatEnvCfg(FlatVelocityEnvCfg):
 
 @configclass
 class UnitreeGo2FlatWalkStandEnvCfg(UnitreeGo2FlatEnvCfg):
-    """The Go2 flat environment with half of the worlds walking and the other half standing still."""
-
     task: mdp2.TaskCfg = mdp2.split(walk=TASK, stand=STAND_TASK)

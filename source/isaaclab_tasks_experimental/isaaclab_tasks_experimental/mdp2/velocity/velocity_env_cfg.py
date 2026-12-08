@@ -8,11 +8,10 @@
 from __future__ import annotations
 
 import math
-from dataclasses import MISSING
 
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
-from isaaclab_experimental.mdp2 import mdp
+from isaaclab_experimental.mdp2 import MISSING, mdp
 from isaaclab_isaacsim.sim.spawners.materials import PhysxRigidBodyMaterialCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
 from isaaclab_ov.physics import OvPhysxCfg
@@ -48,12 +47,9 @@ velocity_tracking = {**root_state, "command": mdp2.commands.base_velocity}
 
 @configclass
 class FlatVelocitySceneCfg(InteractiveSceneCfg):
-    """A robot on a ground plane with contact sensors on all its bodies."""
-
     terrain = TerrainImporterCfg(
         prim_path="/World/ground",
         terrain_type="plane",
-        collision_group=-1,
         physics_material=GROUND_MATERIAL,
     )
     robot: ArticulationCfg = MISSING
@@ -70,37 +66,27 @@ FLAT_TERRAIN_SCENE = replace(
     height_scanner=None,
     contact_forces=replace(_ROUGH_SCENE.contact_forces, update_period=SIM_DT),
 )
-"""The manager velocity tasks' scene on a plane, with their terrain material and sky, without the height scanner.
-
-Tasks set its robot.
-"""
 
 
 @configclass
 class FlatVelocityPhysicsCfg(PresetCfg):
-    """Physics presets for flat velocity tracking."""
-
     ovphysx: OvPhysxCfg = OvPhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
 
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             njmax=65,
             nconmax=35,
-            cone="pyramidal",
-            impratio=1.0,
             integrator="implicitfast",
             use_mujoco_contacts=False,
         ),
         collision_cfg=NewtonCollisionPipelineCfg(max_triangle_pairs=2_500_000),
         num_substeps=2,
-        debug_mode=False,
-        default_shape_cfg=NewtonShapeCfg(margin=0.0, ke=160000.0, kd=1100.0),
+        default_shape_cfg=NewtonShapeCfg(ke=160000.0, kd=1100.0),
     )
     default: NewtonCfg = newton_mjwarp
 
 
 def _without_pushes(task: mdp2.TaskCfg) -> mdp2.TaskCfg:
-    """Return a task and its subtasks without the random pushes."""
     subtasks = {name: _without_pushes(subtask) for name, subtask in task.subtasks.items()}
     return replace(task, events={**task.events, "push_robot": None}, subtasks=subtasks)
 
@@ -260,26 +246,19 @@ VELOCITY_TASK = mdp2.TaskCfg(
         ),
     },
 )
-"""The MDP shared by the flat velocity robots, as the manager velocity tasks share their base config. Robots whose base
-body is not ``base`` or whose feet do not match ``.*_foot`` set them in the terms that use them, and robots set their
-action rate weight."""
 
 
 @configclass
 class FlatVelocityEnvCfg(MDP2RLEnvCfg):
-    """Configuration for flat-ground velocity tracking."""
-
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
         dt=SIM_DT,
         render_interval=DECIMATION,
         physics=FlatVelocityPhysicsCfg(),
         physics_material=GROUND_MATERIAL,
-        use_newton_actuators=True,
     )
     scene: FlatVelocitySceneCfg = FlatVelocitySceneCfg(num_envs=4096, env_spacing=2.5)
     decimation: int = DECIMATION
 
     def play_mode(self):
-        """Play without the random pushes, as the MDP1 velocity tasks do."""
         super().play_mode()
         self.task = _without_pushes(self.task)

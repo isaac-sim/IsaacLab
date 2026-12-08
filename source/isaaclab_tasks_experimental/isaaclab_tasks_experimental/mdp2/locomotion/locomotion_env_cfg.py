@@ -8,10 +8,8 @@
 The robots share :data:`LOCOMOTION_TASK`, as the direct Ant and Humanoid environments share their environment class.
 """
 
-from dataclasses import MISSING
-
 from isaaclab_experimental import mdp2
-from isaaclab_experimental.mdp2 import mdp
+from isaaclab_experimental.mdp2 import MISSING, mdp
 
 from . import mdp as locomotion
 
@@ -50,7 +48,7 @@ LOCOMOTION_TASK = mdp2.TaskCfg(
     },
     rewards={
         "progress": mdp2.Reward(
-            locomotion.progress_reward, inputs=to_target, params={**target, "step_dt": mdp2.step_dt}, weight=1.0
+            locomotion.progress_reward, inputs=to_target, params={**target, "step_dt": mdp2.step_dt}
         ),
         "alive": MISSING,
         "upright": mdp2.Reward(
@@ -93,5 +91,3 @@ LOCOMOTION_TASK = mdp2.TaskCfg(
         ),
     },
 )
-"""The MDP of both robots. Each robot's task sets the uses left ``MISSING``: its actions, the scales of its velocity and
-foot force observations, its reward weights, its time limit, and its minimum torso height."""

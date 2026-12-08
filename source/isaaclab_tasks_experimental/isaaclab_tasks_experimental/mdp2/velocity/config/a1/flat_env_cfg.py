@@ -50,8 +50,6 @@ TASK = replace(
 
 @configclass
 class UnitreeA1FlatEnvCfg(FlatVelocityEnvCfg):
-    """Configuration of the Unitree A1 flat velocity environment."""
-
     sim: SimulationCfg = replace(
         _FLAT_DEFAULTS.sim, physics=FlatVelocityPhysicsCfg(newton_mjwarp=_A1_MJWARP, default=_A1_MJWARP)
     )

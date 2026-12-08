@@ -40,7 +40,6 @@ from ...lift_env_cfg import (
 )
 
 GOAL_RANGE = ((-0.7, -0.3), (-0.25, 0.25), (0.55, 0.95))
-"""Ranges of the commanded object position x, y, and z in the robot's root frame [m]."""
 
 hand = robot.bodies("palm_link", ".*_tip")
 thumb = fingertip_contacts.bodies("thumb_link_3")
@@ -49,8 +48,6 @@ fingers = fingertip_contacts.bodies("(index|middle|ring)_link_3")
 
 @configclass
 class KukaAllegroLiftSceneCfg(LiftSceneCfg):
-    """A Kuka arm with an Allegro hand next to a table with one of 16 objects, and object contacts on the fingertips."""
-
     robot: ArticulationCfg = replace(KUKA_ALLEGRO_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     fingertip_contacts = ContactSensorCfg(
         prim_path="{ENV_REGEX_NS}/Robot/ee_link/(index|middle|ring|thumb)_link_3",
@@ -60,8 +57,6 @@ class KukaAllegroLiftSceneCfg(LiftSceneCfg):
 
 @configclass
 class KukaAllegroLiftPhysicsCfg(LiftPhysicsCfg):
-    """Physics presets of the Kuka Allegro lift task, with the asset's joint friction migration."""
-
     ovphysx: OvPhysxCfg = replace(
         LiftPhysicsCfg().ovphysx, legacy_joint_friction_replacements=KUKA_ALLEGRO_FRICTION_REPLACEMENTS
     )
@@ -126,7 +121,6 @@ GENERATOR = replace(
         ),
     },
 )
-"""The reset states of the Kuka Allegro, spread over how far the hand and then the object travel."""
 
 TASK = replace(
     LIFT_TASK,
@@ -205,8 +199,6 @@ TASK = replace(
 
 @configclass
 class KukaAllegroLiftEnvCfg(LiftEnvCfg):
-    """Configuration of the Kuka Allegro lift environment."""
-
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
         dt=SIM_DT, render_interval=DECIMATION, physics=KukaAllegroLiftPhysicsCfg()
     )

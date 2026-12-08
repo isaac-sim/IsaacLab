@@ -48,9 +48,7 @@ TASK = replace(
         "track_lin_vel_xy_exp": mdp2.Reward(
             mdp.track_lin_vel_xy_exp, inputs=velocity_tracking, params={"std": 0.5}, weight=2.0
         ),
-        "track_ang_vel_z_exp": mdp2.Reward(
-            mdp.track_ang_vel_z_exp, inputs=velocity_tracking, params={"std": 0.5}, weight=1.0
-        ),
+        "track_ang_vel_z_exp": mdp2.Reward(mdp.track_ang_vel_z_exp, inputs=velocity_tracking, params={"std": 0.5}),
         "lin_vel_z_l2": mdp2.Reward(mdp.lin_vel_z_l2, inputs=root_state, weight=-2.0),
         "ang_vel_xy_l2": mdp2.Reward(mdp.ang_vel_xy_l2, inputs=root_state, weight=-0.05),
         "dof_torques_l2": mdp2.Reward(
@@ -134,13 +132,10 @@ TASK = replace(
         ),
     },
 )
-"""The MDP of the task, adapted to Cassie's biped gait and reset."""
 
 
 @configclass
 class CassieFlatEnvCfg(FlatVelocityEnvCfg):
-    """Cassie's flat velocity task on MJWarp."""
-
     sim: SimulationCfg = replace(
         _FLAT_DEFAULTS.sim, physics=FlatVelocityPhysicsCfg(newton_mjwarp=_CASSIE_MJWARP, default=_CASSIE_MJWARP)
     )

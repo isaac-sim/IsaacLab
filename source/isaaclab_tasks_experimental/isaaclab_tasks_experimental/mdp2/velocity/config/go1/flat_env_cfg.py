@@ -58,8 +58,6 @@ TASK = replace(
 
 @configclass
 class UnitreeGo1FlatEnvCfg(FlatVelocityEnvCfg):
-    """Flat-ground velocity tracking with the Unitree Go1."""
-
     sim: SimulationCfg = replace(
         _FLAT_DEFAULTS.sim, physics=FlatVelocityPhysicsCfg(newton_mjwarp=_GO1_MJWARP, default=_GO1_MJWARP)
     )

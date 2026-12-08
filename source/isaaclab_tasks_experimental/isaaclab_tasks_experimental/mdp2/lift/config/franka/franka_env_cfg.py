@@ -38,7 +38,6 @@ from ...lift_env_cfg import (
 )
 
 GOAL_RANGE = ((0.3, 0.7), (-0.25, 0.25), (0.55, 0.95))
-"""Ranges of the commanded object position x, y, and z in the robot's root frame [m], which faces the table."""
 
 GRASPS = (
     (MeshCuboidCfg(size=(0.05, 0.05, 0.05), **OBJECT_PHYSICS), 0.026, (0.0, 0.0, 0.0, 1.0)),
@@ -50,7 +49,6 @@ GRASPS = (
     (MeshCapsuleCfg(radius=0.025, height=0.2, **OBJECT_PHYSICS), 0.026, (0.0, 2.0**-0.5, 0.0, 2.0**-0.5)),
     (MeshCapsuleCfg(radius=0.01, height=0.2, **OBJECT_PHYSICS), 0.011, (0.0, 2.0**-0.5, 0.0, 2.0**-0.5)),
 )
-"""The objects the gripper can hold, with their finger openings [m] and orientations in the hand frame [xyzw]."""
 
 arm = robot.joints("panda_joint.*")
 gripper = robot.joints("panda_finger_joint.*")
@@ -65,8 +63,6 @@ motion_penalty = {"weight": -0.1, "scale": mdp2.quantities.motion_penalty_scale}
 
 @configclass
 class FrankaLiftSceneCfg(LiftSceneCfg):
-    """A Franka next to a table with one of 8 objects it can grasp, and object contacts on its fingers."""
-
     robot: ArticulationCfg = replace(
         FRANKA_PANDA_LIFT_CFG,
         prim_path="{ENV_REGEX_NS}/Robot",
@@ -158,7 +154,6 @@ GENERATOR = replace(
         ),
     },
 )
-"""The reset states of the Franka, taken as harvested: spreading them would discard the starts near a grasp."""
 
 TASK = replace(
     LIFT_TASK,
@@ -256,12 +251,9 @@ TASK = replace(
 
 @configclass
 class FrankaLiftEnvCfg(LiftEnvCfg):
-    """Configuration of the Franka lift environment."""
-
     scene: FrankaLiftSceneCfg = FrankaLiftSceneCfg(num_envs=4096, env_spacing=3)
     task: mdp2.TaskCfg = TASK
 
     def play_mode(self):
-        """Play at the gripper's datasheet speed: the hand's damping caps closing at 0.2 m/s."""
         super().play_mode()
         self.task = replace(self.task, events={**self.task.events, "finger_closing_speed": None})

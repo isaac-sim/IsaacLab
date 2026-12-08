@@ -51,10 +51,10 @@ TASK = replace(
     },
     rewards={
         "track_lin_vel_xy_exp": mdp2.Reward(
-            mdp.track_lin_vel_xy_yaw_frame_exp, inputs=velocity_tracking, params={"std": 0.5}, weight=1.0
+            mdp.track_lin_vel_xy_yaw_frame_exp, inputs=velocity_tracking, params={"std": 0.5}
         ),
         "track_ang_vel_z_exp": mdp2.Reward(
-            mdp.track_ang_vel_z_world_exp, inputs=world_yaw_tracking, params={"std": 0.5}, weight=1.0
+            mdp.track_ang_vel_z_world_exp, inputs=world_yaw_tracking, params={"std": 0.5}
         ),
         "lin_vel_z_l2": mdp2.Reward(mdp.lin_vel_z_l2, inputs=root_state, weight=-0.2),
         "ang_vel_xy_l2": mdp2.Reward(mdp.ang_vel_xy_l2, inputs=root_state, weight=-0.05),
@@ -178,8 +178,6 @@ TASK = replace(
 
 @configclass
 class G1FlatEnvCfg(FlatVelocityEnvCfg):
-    """Flat-ground velocity tracking with the Unitree G1."""
-
     sim: SimulationCfg = replace(
         _FLAT_DEFAULTS.sim, physics=FlatVelocityPhysicsCfg(newton_mjwarp=_G1_MJWARP, default=_G1_MJWARP)
     )

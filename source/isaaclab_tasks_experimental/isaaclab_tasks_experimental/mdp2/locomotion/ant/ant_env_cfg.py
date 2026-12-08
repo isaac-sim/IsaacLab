@@ -24,8 +24,6 @@ from ..locomotion_env_cfg import LOCOMOTION_TASK, joint_pos, joint_wrench, joint
 
 @configclass
 class AntPhysicsCfg(PresetCfg):
-    """Physics presets of the Ant task: the MJWarp preset of the other Ant tasks."""
-
     ovphysx: OvPhysxCfg = OvPhysxCfg()
 
     newton_mjwarp: NewtonCfg = ant_common.AntPhysicsCfg().newton_mjwarp
@@ -94,13 +92,11 @@ TASK = replace(
 
 @configclass
 class AntEnvCfg(MDP2RLEnvCfg):
-    """Ant locomotion on MJWarp."""
-
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
         dt=1 / 120,
         render_interval=2,
         physics=AntPhysicsCfg(),
-        physics_material=sim_utils.RigidBodyMaterialBaseCfg(static_friction=1.0, dynamic_friction=1.0, restitution=0.0),
+        physics_material=sim_utils.RigidBodyMaterialBaseCfg(static_friction=1.0, dynamic_friction=1.0),
     )
     scene: AntSceneCfg = AntSceneCfg(num_envs=4096, env_spacing=5.0)
     decimation: int = 2

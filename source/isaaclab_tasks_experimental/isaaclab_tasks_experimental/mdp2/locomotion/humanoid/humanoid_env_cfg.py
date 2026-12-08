@@ -24,8 +24,6 @@ from ..locomotion_env_cfg import LOCOMOTION_TASK, joint_pos, joint_wrench, joint
 
 @configclass
 class HumanoidPhysicsCfg(PresetCfg):
-    """Physics presets of the Humanoid task: the MJWarp preset of the other Humanoid tasks."""
-
     ovphysx: OvPhysxCfg = OvPhysxCfg()
 
     newton_mjwarp: NewtonCfg = humanoid_common.HumanoidPhysicsCfg().newton_mjwarp
@@ -98,13 +96,11 @@ TASK = replace(
 
 @configclass
 class HumanoidEnvCfg(MDP2RLEnvCfg):
-    """Humanoid locomotion on MJWarp."""
-
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
         dt=1 / 120,
         render_interval=2,
         physics=HumanoidPhysicsCfg(),
-        physics_material=sim_utils.RigidBodyMaterialBaseCfg(static_friction=1.0, dynamic_friction=1.0, restitution=0.0),
+        physics_material=sim_utils.RigidBodyMaterialBaseCfg(static_friction=1.0, dynamic_friction=1.0),
     )
     scene: HumanoidSceneCfg = HumanoidSceneCfg(num_envs=4096, env_spacing=5.0)
     decimation: int = 2

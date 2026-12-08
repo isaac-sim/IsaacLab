@@ -9,11 +9,9 @@ The robots share :data:`LIFT_TASK`, :data:`RESET_STATE_GENERATOR`, and :class:`L
 tasks share their base config.
 """
 
-from dataclasses import MISSING
-
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
-from isaaclab_experimental.mdp2 import mdp
+from isaaclab_experimental.mdp2 import MISSING, mdp
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_physx.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
@@ -34,10 +32,9 @@ from .clearance import mesh_clearance
 SIM_DT = 1 / 120
 DECIMATION = 4  # 30 Hz control
 OBJECT_PHYSICS = {
-    "physics_material": RigidBodyMaterialBaseCfg(static_friction=0.5),
+    "physics_material": RigidBodyMaterialBaseCfg(),
     "collision_props": [PhysxCollisionCfg(contact_offset=0.002)],
 }
-"""Physics properties shared by the object shapes."""
 
 robot = mdp2.Entity("robot")
 target = mdp2.Entity("object")
@@ -65,8 +62,6 @@ progress = mdp2.term_state("events.adr", "progress")
 
 @configclass
 class LiftSceneCfg(InteractiveSceneCfg):
-    """A robot next to a table with one of 16 objects, and the object contacts of its fingertips."""
-
     robot: ArticulationCfg = MISSING
     object: RigidObjectCfg = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Object",
@@ -108,7 +103,7 @@ class LiftSceneCfg(InteractiveSceneCfg):
             collision_props=sim_utils.UsdPhysicsCollisionCfg(),
             visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.25, 0.15, 0.15)),
         ),
-        init_state=RigidObjectCfg.InitialStateCfg(pos=(-0.55, 0.0, 0.235), rot=(0.0, 0.0, 0.0, 1.0)),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(-0.55, 0.0, 0.235)),
     )
     plane = AssetBaseCfg(
         prim_path="/World/GroundPlane", spawn=sim_utils.GroundPlaneCfg(color=(1.0, 1.0, 1.0)), collision_group=-1
@@ -120,33 +115,22 @@ class LiftSceneCfg(InteractiveSceneCfg):
 
 @configclass
 class LiftPhysicsCfg(PresetCfg):
-    """Physics presets of the lift tasks."""
-
     ovphysx: OvPhysxCfg = OvPhysxCfg(gpu_max_rigid_patch_count=4 * 5 * 2**15, gpu_found_lost_pairs_capacity=2**26)
 
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
-            solver="newton",
             integrator="implicitfast",
-            njmax=300,
             nconmax=200,
-            impratio=1.0,
-            cone="pyramidal",
-            iterations=100,
-            ls_iterations=50,
             use_mujoco_contacts=False,
-            ccd_iterations=35,
         ),
         collision_cfg=NewtonCollisionPipelineCfg(rigid_contact_max=4000000),
         default_shape_cfg=NewtonShapeCfg(),
         num_substeps=2,
-        debug_mode=False,
     )
     default: NewtonCfg = newton_mjwarp
 
 
 def noise(bound: float) -> mdp2.UniformNoise:
-    """Return noise in ``[-bound, bound]`` at full curriculum progress, and none before the curriculum starts."""
     return mdp2.UniformNoise(-bound, bound, scale=progress)
 
 
@@ -184,8 +168,6 @@ RESET_STATE_GENERATOR = mdp2.TaskCfg(
         "reset_object_to_target": MISSING,
     },
 )
-"""The task that generates reset states: how they are drawn, which are rejected, and what spreads them. Each robot sets
-the uses left ``MISSING``: its joint resets, its table clearance, and the start of the object in its hand."""
 
 LIFT_TASK = mdp2.TaskCfg(
     actions={
@@ -272,7 +254,7 @@ LIFT_TASK = mdp2.TaskCfg(
             lift.success_reward, inputs=goal, params={"pos_std": 0.05, "contact_threshold": 0.01}, weight=10.0
         ),
         "early_termination": mdp2.Reward(mdp.value, inputs={"value": mdp2.quantities.abnormal_robot}, weight=-50.0),
-        "good_finger_contact": mdp2.Reward(lift.contacts, inputs=grasp, params={"threshold": 0.01}, weight=1.0),
+        "good_finger_contact": mdp2.Reward(lift.contacts, inputs=grasp, params={"threshold": 0.01}),
         "contact_count": mdp2.Reward(
             lift.contact_count,
             inputs={"normal_force_matrix_w": fingertip_contacts.normal_force_matrix_w, "body_ids": fingertips},
@@ -371,20 +353,16 @@ LIFT_TASK = mdp2.TaskCfg(
                 "groups": mdp.prototype_groups,
                 "sampler": ResetStateSamplerCfg(
                     history_length=10,
-                    scores=[BetaSamplingScoreCfg(target=0.5, kappa=1.0, weight=0.5)],
+                    scores=[BetaSamplingScoreCfg(kappa=1.0, weight=0.5)],
                     uniform_weight=1e-2,
                 ),
             },
         ),
     },
 )
-"""The MDP of the robots. Each robot's task sets the uses left ``MISSING``: its goal command, its grasp forces, its
-abnormal state, its hand observation and reward, and its finger closing speed; and the reset states of its
-:data:`RESET_STATE_GENERATOR`."""
 
 
 def with_reset_states(task: mdp2.TaskCfg, generator: mdp2.TaskCfg) -> dict[str, mdp2.Event | None]:
-    """Return the events of ``task`` with its reset drawn from the states that ``generator`` generates."""
     reset = task.events["reset"]
     source = replace(reset.params["source"], task=generator)
     return {**task.events, "reset": replace(reset, params={**reset.params, "source": source})}
@@ -392,15 +370,12 @@ def with_reset_states(task: mdp2.TaskCfg, generator: mdp2.TaskCfg) -> dict[str, 
 
 @configclass
 class LiftEnvCfg(MDP2RLEnvCfg):
-    """Configuration of the lift environments."""
-
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
         dt=SIM_DT, render_interval=DECIMATION, physics=LiftPhysicsCfg()
     )
     decimation: int = DECIMATION
 
     def play_mode(self):
-        """Start the curriculum at its end, as the MDP1 lift does, so that a trained policy plays with gravity."""
         super().play_mode()
         adr = self.task.events["adr"]
         params = {**adr.params, "init_difficulty": adr.params["max_difficulty"], "promotion_only": True}

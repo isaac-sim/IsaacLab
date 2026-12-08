@@ -40,9 +40,7 @@ TASK = replace(
         "joint_pos": mdp2.DirectAction(robot.joint_pos_target, scale=0.5, offset=robot.default_joint_pos, subset=joints)
     },
     rewards={
-        "track_lin_vel_xy_exp": mdp2.Reward(
-            mdp.track_lin_vel_xy_exp, inputs=velocity_tracking, params={"std": 0.5}, weight=1.0
-        ),
+        "track_lin_vel_xy_exp": mdp2.Reward(mdp.track_lin_vel_xy_exp, inputs=velocity_tracking, params={"std": 0.5}),
         "track_ang_vel_z_exp": mdp2.Reward(
             mdp.track_ang_vel_z_exp, inputs=velocity_tracking, params={"std": 0.5}, weight=0.5
         ),
@@ -86,8 +84,6 @@ TASK = replace(
 
 @configclass
 class AnymalCFlatEnvCfg(FlatVelocityEnvCfg):
-    """Flat-ground velocity tracking with ANYmal C."""
-
     sim: SimulationCfg = replace(
         _FLAT_DEFAULTS.sim, physics=FlatVelocityPhysicsCfg(newton_mjwarp=_ANYMAL_C_MJWARP, default=_ANYMAL_C_MJWARP)
     )
