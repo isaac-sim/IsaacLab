@@ -121,6 +121,15 @@ layout, so one file serves both; an LSTM file keeps its scales inside its graph 
 Newton's LSTM drive requires. See the :mod:`isaaclab.actuators` API reference
 for configuration details.
 
+Select the inference engine explicitly with ``loader``, which has no default whenever ``network_file`` is set.
+``loader="warp"`` runs the network with Warp-NN, reading an ONNX file as it is or exporting a TorchScript file to
+ONNX; a CUDA graph can record it. ``loader="torch"`` runs a TorchScript file with Torch and is not CUDA graph
+capturable. The loader is never switched automatically: unsupported operators or tensor shapes fail during
+initialization. For legacy ANYdrive checkpoints, use ``anydrive_3_lstm.onnx`` in place of ``anydrive_3_lstm_jit.pt``
+in the same asset directory, as the standard ANYmal configurations already do. Custom models must preserve the
+batch dimension in their torque outputs, including a single joint sample; for example, use ``squeeze(-1)``
+to remove a trailing unit output dimension instead of an unrestricted ``squeeze()``.
+
 **BamActuatorCfg.** A parameter-identified model of a small voltage-controlled servo, described in
 :ref:`actuators-bam`. Unlike the PD models it takes no stiffness or damping: its position loop is
 the servo firmware's, and its damping is the motor's back-EMF.

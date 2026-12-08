@@ -25,6 +25,19 @@ class ActuatorNetLSTMCfg(DCMotorCfg):
     network_file: str | None = None
     """ONNX file in Newton's LSTM layout or TorchScript module; required unless a USD actuator provides one."""
 
+    loader: Literal["warp", "torch"] | None = None
+    """How the network file is loaded and run; required whenever :attr:`network_file` is set, with no default.
+
+    * ``"warp"``: Warp-NN runs the network, so a CUDA graph can record it. An ONNX file is read as it is and a
+      TorchScript file is exported to ONNX first. A network with an operator or shape that Warp-NN does not support
+      fails during initialization.
+    * ``"torch"``: Torch runs a TorchScript module. The actuator is not CUDA graph capturable, and an ONNX file is
+      rejected.
+
+    The loader is never switched automatically. It selects Isaac Lab's own inference; a USD actuator that Newton
+    runs accepts only ``"warp"``.
+    """
+
 
 @configclass
 class ActuatorNetMLPCfg(DCMotorCfg):
@@ -38,6 +51,19 @@ class ActuatorNetMLPCfg(DCMotorCfg):
 
     network_file: str | None = None
     """ONNX file or TorchScript module of the network; required unless a USD actuator provides one."""
+
+    loader: Literal["warp", "torch"] | None = None
+    """How the network file is loaded and run; required whenever :attr:`network_file` is set, with no default.
+
+    * ``"warp"``: Warp-NN runs the network, so a CUDA graph can record it. An ONNX file is read as it is and a
+      TorchScript file is exported to ONNX first. A network with an operator or shape that Warp-NN does not support
+      fails during initialization.
+    * ``"torch"``: Torch runs a TorchScript module. The actuator is not CUDA graph capturable, and an ONNX file is
+      rejected.
+
+    The loader is never switched automatically. It selects Isaac Lab's own inference; a USD actuator that Newton
+    runs accepts only ``"warp"``.
+    """
 
     pos_scale: float | None = None
     """Scaling of the joint position errors input to the network."""

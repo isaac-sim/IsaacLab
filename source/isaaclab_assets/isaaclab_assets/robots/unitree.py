@@ -40,6 +40,7 @@ HEALTHCARE_S3 = "https://omniverse-content-production.s3-us-west-2.amazonaws.com
 GO1_ACTUATOR_CFG = ActuatorNetMLPCfg(
     joint_names_expr=[".*_hip_joint", ".*_thigh_joint", ".*_calf_joint"],
     network_file=f"{ISAACLAB_NUCLEUS_DIR}/ActuatorNets/Unitree/unitree_go1.onnx",
+    loader="warp",
     pos_scale=-1.0,
     vel_scale=1.0,
     torque_scale=1.0,

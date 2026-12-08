@@ -477,6 +477,8 @@ def _exported_model_path(cfg: ActuatorNetMLPCfg | ActuatorNetLSTMCfg, joint_name
     """Return a configured neural checkpoint for every joint, or no overrides when the checkpoint is unset."""
     if cfg.network_file is None:
         return {}
+    if cfg.loader == "torch":
+        raise ValueError("loader='torch' is not supported for an actuator that Newton runs; use loader='warp'.")
     meta: dict[str, Any] = {}
     if isinstance(cfg, ActuatorNetMLPCfg):
         indices = list(cfg.input_idx)
