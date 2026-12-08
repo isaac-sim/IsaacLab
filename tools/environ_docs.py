@@ -88,6 +88,8 @@ RL_LIBRARY_OVERRIDES: dict[str, dict[str, list[str]]] = {
 TASK_REQUIRED_EXTRAS: dict[str, tuple[str, ...]] = {
     "Isaac-Lift-Soft-Franka": ("tetrahedralization",),
     "Isaac-Lift-Soft-Franka-Camera": ("tetrahedralization",),
+    "IsaacContrib-AutoMate-Assembly-Direct": ("ovphysx",),
+    "IsaacContrib-AutoMate-Disassembly-Direct": ("ovphysx",),
 }
 
 # Legacy markers retained for the table-formatting helpers. The public
