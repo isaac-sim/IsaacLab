@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -157,7 +158,7 @@ def test_example_catalog_lists_packaged_examples(capsys):
     assert "bin-packing" in output
     assert "newton-dominoes" in output
     assert "mpm-two-way-coupling" in output
-    assert "uvx --torch-backend cu130 --from 'isaaclab[isaacsim,rsl-rl]' isaaclab example mpm-g1-coupling" in output
+    assert "uv run --extra isaacsim --extra rsl-rl isaaclab example mpm-g1-coupling" in output
     assert "uvx --torch-backend cu130 --from 'isaaclab[ov]' isaaclab example camera" in output
     assert "teapot-fill" not in output
 
@@ -298,13 +299,51 @@ def test_program_command_rejects_unknown_name(command):
 
 
 def test_program_command_reports_missing_optional_dependencies(capsys):
-    """A program with missing extras must print its complete uvx installation command."""
+    """A source checkout uses the extras resolved by its own project."""
+    with mock.patch.object(programs, "find_spec", return_value=None), pytest.raises(SystemExit, match="2"):
+        cli.demo(["pick-and-place"])
+
+    assert "uv run --extra isaacsim --extra teleop isaaclab demo pick-and-place" in capsys.readouterr().err
+
+
+def test_installed_program_reports_version_matched_isaacsim_install(monkeypatch, capsys):
+    """A released wheel points to the overrides for that exact release."""
+    monkeypatch.setattr(programs, "ISAACLAB_ROOT", Path(programs.__file__).resolve().parent)
+    monkeypatch.setattr(programs, "__version__", "3.1.0")
+    dist = mock.Mock()
+    dist.read_text.return_value = None
+    monkeypatch.setattr(programs.metadata, "distribution", lambda _: dist)
     with mock.patch.object(programs, "find_spec", return_value=None), pytest.raises(SystemExit, match="2"):
         cli.demo(["pick-and-place"])
 
     assert (
-        "uvx --torch-backend cu130 --index https://pypi.nvidia.com "
-        "--from 'isaaclab[isaacsim,teleop]' isaaclab demo pick-and-place" in capsys.readouterr().err
+        "uvx --python 3.12 --torch-backend cu130 --prerelease=allow "
+        "--index https://pypi.nvidia.com --index-strategy unsafe-best-match "
+        "--overrides https://raw.githubusercontent.com/isaac-sim/IsaacLab/v3.1.0/tools/wheel_builder/uv-overrides.txt "
+        "--from 'isaaclab[isaacsim,teleop]==3.1.0' isaaclab demo pick-and-place"
+    ) in capsys.readouterr().err
+
+
+def test_local_wheel_reports_local_install_hint(monkeypatch, capsys):
+    """An installed build from a local artifact has no indexed release to reinstall."""
+    monkeypatch.setattr(programs, "ISAACLAB_ROOT", Path(programs.__file__).resolve().parent)
+    monkeypatch.setattr(programs, "__version__", "3.1.0")
+    dist = mock.Mock()
+    dist.read_text.return_value = '{"url":"file:///tmp/isaaclab-3.1.0-py3-none-any.whl"}'
+    monkeypatch.setattr(programs.metadata, "distribution", lambda _: dist)
+    with mock.patch.object(programs, "find_spec", return_value=None), pytest.raises(SystemExit, match="2"):
+        cli.demo(["pick-and-place"])
+
+    error = capsys.readouterr().err
+    assert "Install this build's wheel with the isaacsim, teleop extras and matching overrides" in error
+    assert "uvx" not in error
+
+
+def test_standalone_teleop_command_selects_compatible_python():
+    """A teleop-only example needs Python 3.12 and uses the default package index."""
+    haply = next(program for program in programs.EXAMPLES if program.name == "haply-teleoperation")
+    assert haply.uvx_command("example") == (
+        "uvx --python 3.12 --torch-backend cu130 --from 'isaaclab[teleop]' isaaclab example haply-teleoperation"
     )
 
 

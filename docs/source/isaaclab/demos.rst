@@ -17,6 +17,8 @@ To run a demo from a source checkout, use ``uv run isaaclab demo <name>``
 from the repository root and select any required extras as described in
 :ref:`installation-optional-extras`.
 
+.. isaaclab-demo-wheel-options::
+
 .. raw:: html
 
    <div class="environment-browser demo-browser" data-demo-browser>
@@ -98,7 +100,7 @@ from the repository root and select any required extras as described in
        </button>
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="Pick and Place" data-demo-id="pick-and-place"
-               data-demo-physics="" data-demo-fixed-physics="true" data-demo-visualizers="newton"
+               data-demo-physics="" data-demo-fixed-physics="true" data-demo-visualizers="kit"
                data-demo-extras="isaacsim,teleop"
                data-demo-description="Interactively pick up a cube with a parallel robot and place it on a target.">
          <img src="../../_static/demos/pick_and_place.jpg" alt="Interactive pick and place demo" loading="lazy">
@@ -151,7 +153,9 @@ from the repository root and select any required extras as described in
        </aside>
        <aside class="admonition hint demo-command-note" data-demo-note="pick-and-place" hidden>
          <p class="admonition-title">Pick and place</p>
-         <p>The keyboard controls require Isaac Capture on Linux. The surface gripper uses Isaac Sim physics.</p>
+         <p>The published wheel command runs the Kit-based demo. From a current Linux checkout, run
+           <code>uv run --extra isaacsim --extra teleop isaaclab demo pick-and-place --viz newton</code>
+           to use the Newton viewer and Isaac Capture keyboard controls.</p>
        </aside>
      <aside class="admonition hint demo-command-note" data-demo-note="rizon-sharpa-coffee" hidden>
        <p class="admonition-title">Coffee assets</p>

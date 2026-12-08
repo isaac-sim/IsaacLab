@@ -266,16 +266,29 @@ class IsaacLabIsaacSimInstall(SphinxDirective):
         return _parse_rst(self, content)
 
 
+def _wheel_overrides_url(config: Config) -> str:
+    """Return the resolver overrides for the documented wheel release."""
+    tag = config.isaaclab_wheel_source_tag
+    return f"https://raw.githubusercontent.com/isaac-sim/IsaacLab/{tag}/tools/wheel_builder/uv-overrides.txt"
+
+
+class IsaacLabDemoWheelOptions(SphinxDirective):
+    """Expose the published wheel settings to the native demo command builder."""
+
+    def run(self) -> list[nodes.Node]:
+        version = escape(self.config.isaaclab_wheel_version, quote=True)
+        overrides = escape(_wheel_overrides_url(self.config), quote=True)
+        html = f'<span hidden data-demo-wheel-version="{version}" data-demo-wheel-overrides="{overrides}"></span>'
+        return [nodes.raw("", html, format="html")]
+
+
 class IsaacLabUvIsaacSimWheelInstall(SphinxDirective):
     """Render the Isaac Lab wheel command for the current Isaac Sim version."""
 
     has_content = False
 
     def run(self) -> list[nodes.Node]:
-        branch = self.config.isaaclab_wheel_source_tag
-        overrides_url = (
-            f"https://raw.githubusercontent.com/isaac-sim/IsaacLab/{branch}/tools/wheel_builder/uv-overrides.txt"
-        )
+        overrides_url = _wheel_overrides_url(self.config)
         content = f"""\
 .. code-block:: bash
 
@@ -294,10 +307,7 @@ class IsaacLabUvImportersWheelInstall(SphinxDirective):
     has_content = False
 
     def run(self) -> list[nodes.Node]:
-        branch = self.config.isaaclab_wheel_source_tag
-        overrides_url = (
-            f"https://raw.githubusercontent.com/isaac-sim/IsaacLab/{branch}/tools/wheel_builder/uv-overrides.txt"
-        )
+        overrides_url = _wheel_overrides_url(self.config)
         content = f"""\
 .. code-block:: bash
 
@@ -421,6 +431,7 @@ def setup(app):
     app.add_role("isaaclab-source", IsaacLabSourceLink())
     app.add_directive("isaaclab-benchmark-data", IsaacLabBenchmarkData)
     app.add_directive("isaaclab-demos", IsaacLabDemos)
+    app.add_directive("isaaclab-demo-wheel-options", IsaacLabDemoWheelOptions)
     app.add_directive("isaaclab-clone-commands", IsaacLabCloneCommands)
     app.add_directive("isaaclab-clone-https", IsaacLabCloneHttps)
     app.add_directive("isaaclab-isaacsim-install", IsaacLabIsaacSimInstall)
