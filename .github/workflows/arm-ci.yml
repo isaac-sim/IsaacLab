@@ -176,12 +176,13 @@ jobs:
 
     # GB10 allocates GPU memory from host RAM, and CUDA does not count reclaimable page cache,
     # so the cache left by earlier jobs and the image build makes test allocations fail with
-    # out of memory. Drop it before the tests (the runner user has no root).
+    # out of memory. Drop it through the image built above (the runner user has no root).
     - name: Runner health and page-cache drop (pre)
       shell: bash
       run: |
         .github/scripts/runner_health.sh pre-test
-        docker run --rm --privileged ubuntu:24.04 sh -c 'sync; echo 3 > /proc/sys/vm/drop_caches'
+        docker run --rm --privileged --user root --entrypoint sh ${{ needs.config.outputs.ci_image_tag }}-arm64 \
+          -c 'sync; echo 3 > /proc/sys/vm/drop_caches'
         .github/scripts/runner_health.sh after-cache-drop
 
     # Same action as the x86 test jobs, with four file slots; rendering files still
