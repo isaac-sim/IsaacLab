@@ -1109,11 +1109,13 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             self._wrench_kernel_out = self._wrench_buf
         else:
             self._wrench_buf = wp.zeros((B * N, 9), dtype=wp.float32, device=self._device)
+            # The kernel writes (env, body) entries into the body-major rows (row = body * N + env).
+            row, lane = self._wrench_buf.strides
             self._wrench_kernel_out = wp.array(
                 ptr=self._wrench_buf.ptr,
                 shape=(N, B, 9),
                 dtype=wp.float32,
-                strides=(9 * 4, N * 9 * 4, 4),
+                strides=(row, N * row, lane),
                 device=self._device,
             )
 
@@ -1297,8 +1299,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             device = self._device
         # The articulation-mode mock returns a directly instance-major view ``(N, B[, D])``; the native fused
         # multi-prim binding lays elements body-major-flat with ``shape == (N * B[, D])``.
-        is_mock_layout = not self._fused_layout
-        if is_mock_layout:
+        if not self._fused_layout:
             float32_data = (
                 instance_major_data if instance_major_data.dtype == wp.float32 else instance_major_data.view(wp.float32)
             )

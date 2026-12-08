@@ -1039,9 +1039,7 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
 
         # The articulation-mode mock returns a directly instance-major view ``(N, B[, D])``; the native fused
         # multi-prim binding lays elements body-major-flat with ``shape == (N * B[, D])``.
-        is_mock_layout = not self._fused_layout
-
-        if is_mock_layout:
+        if not self._fused_layout:
             if buf.data.dtype == wp.float32:
                 view = buf.data
             else:

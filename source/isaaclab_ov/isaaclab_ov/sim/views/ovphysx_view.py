@@ -54,7 +54,7 @@ from ovphysx.types import TensorType
 from isaaclab_ov._clone import ordered_clone_paths
 from isaaclab_ov.tensor_types import _CPU_ONLY_TYPES
 
-from .ovphysx_captured_sessions import OvPhysxCapturedSessions
+from .ovphysx_captured_sessions import READS, OvPhysxCapturedSessions
 
 logger = logging.getLogger(__name__)
 
@@ -465,7 +465,7 @@ class OvPhysxView:
         # A collection key reads the type its binding was created as, in that binding's layout.
         key = self._key_aliases.get(tt, tt)
         sessions = OvPhysxCapturedSessions.for_physx(self._physx)
-        if sessions is not None and sessions.takes_read(key):
+        if sessions is not None and key in READS:
             sessions.read_into(self, key, binding, view)
             return
         binding.read(view)
