@@ -122,6 +122,19 @@ def test_capture_env_sensors_accepts_proxyarray_and_skips_missing_outputs(tmp_pa
         np.testing.assert_array_equal(np.asarray(image), pixels[0].numpy())
 
 
+def test_capture_env_sensors_logger_format_attaches_images_to_step_info(tmp_path: Path) -> None:
+    """The logger format hands each captured grid to the RL library once, through the step info."""
+    rgb = torch.full((1, 2, 2, 3), 7, dtype=torch.uint8)
+    env = _FakeEnv({"front": _make_sensor({"rgb": rgb})})
+    wrapper = _make_capture_wrapper(tmp_path, env=env, frame_count=1, interval=2, output_format="logger")
+
+    assert "images" not in wrapper.step(None)[-1]
+    info = wrapper.step(None)[-1]
+    assert info["images"]["front/rgb"].dtype == torch.uint8
+    torch.testing.assert_close(info["images"]["front/rgb"], rgb[0])
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_capture_env_sensors_rejects_unknown_output_format(tmp_path: Path) -> None:
     """Only tensorboard and file output formats are supported."""
     with pytest.raises(ValueError, match="Unsupported sensor capture output format"):
@@ -165,6 +178,14 @@ def test_wrap_sensor_capture_returns_env_when_disabled(tmp_path: Path) -> None:
     args_cli = argparse.Namespace(capture_env_sensors=0)
 
     assert wrap_sensor_capture(env, str(tmp_path), args_cli) is env
+
+
+def test_wrap_sensor_capture_rejects_logger_format_without_library_support(tmp_path: Path) -> None:
+    """Only RL libraries that log step-info images accept the logger format."""
+    args_cli = argparse.Namespace(capture_env_sensors=1, capture_env_sensors_format="logger")
+
+    with pytest.raises(ValueError, match="only supported with RSL-RL"):
+        wrap_sensor_capture(_FakeEnv(), str(tmp_path), args_cli)
 
 
 def test_enable_cameras_for_video_enables_cameras_for_sensor_capture() -> None:
