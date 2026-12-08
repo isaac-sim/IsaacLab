@@ -163,8 +163,8 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
     def prepare(sim: SimulationContext, routing: dict[type[cloner.ReplicateContext], set[int]]) -> None:
         """Choose OVRTX's clone route, then delegate resource acquisition to the OVRTX renderer.
 
-        The route is chosen without importing renderer implementations. The registered renderer's type resolves
-        startup availability and acquires the stage and native engine before replication begins.
+        The route is chosen without importing renderer implementations. Each renderer acquires its configured
+        stage and native engine before replication begins.
 
         Args:
             sim: Simulation that owns the configured consumers and native resources.
@@ -197,10 +197,9 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
             routing.setdefault(OvstageReplicateContext, set()).update(routing.pop(OvrtxReplicateContext, ()))
             sim.clone_contexts.pop(OvrtxReplicateContext, None)
 
-        plan = sim.get_clone_plan()
-        type(renderers[0]).prepare_native_resources(
-            sim, plan.asset_cfgs if plan is not None else (), use_ovstage=use_ovstage, share_ovstage=share_ovstage
-        )
+        for renderer in renderers:
+            if renderer.backend is None:
+                renderer.prepare_native_resources(use_ovstage=use_ovstage, share_ovstage=share_ovstage)
 
     def replicate(self, plan: ClonePlan, asset_prototype_ids: tuple[int, ...]) -> None:
         """Publish routed copies, environment paths and positions to native OVRTX scene owners.

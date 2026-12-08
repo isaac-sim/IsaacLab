@@ -23,6 +23,7 @@ import torch
 import warp as wp
 from packaging.version import Version
 
+from isaaclab.app.sim_launcher import validate_launch
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.sensors.camera import CameraCfg
@@ -294,6 +295,13 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
         OvrtxReplicateContext.prepare(sim, routes)
         assert routes == {OvPhysxReplicateContext: {0}, OvrtxReplicateContext: {1}}
     cfg = OVRTXRendererCfg()
+    # Launch resolves modes before native construction, independently of cloning.
+    data_types = ["simple_shading_full_mdl" if minimal_only else "rgb"]
+    camera = replace(
+        _make_camera_cfg(data_types), prim_path="/World/envs/env_[^/]+/Camera", spawn=None, renderer_cfg=cfg
+    )
+    validate_launch(types.SimpleNamespace(sensors=[camera]), {})
+    cfg = camera.renderer_cfg
     renderer = sim.get_or_create_backend(cfg)
     shared = sim.get_or_create_backend(replace(cfg))
     assert shared is renderer
@@ -305,11 +313,6 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     assets = [AssetBaseCfg(prim_path="/World/envs/env_[^/]+/Visual", cloning_contexts=(OvrtxReplicateContext,))]
     if with_physics:
         assets.append(AssetBaseCfg(prim_path="/World/envs/env_[^/]+/Body", cloning_contexts=(OvPhysxReplicateContext,)))
-    # The scene's camera selects the startup modes; it references an existing prim, so it is not cloned.
-    data_types = ["simple_shading_full_mdl" if minimal_only else "rgb"]
-    camera = replace(
-        _make_camera_cfg(data_types), prim_path="/World/envs/env_[^/]+/Camera", spawn=None, renderer_cfg=cfg
-    )
     assets.append(camera)
     for name in ("Visual", "Body"):
         UsdGeom.Xform.Define(sim.stage, f"/World/envs/env_0/{name}")
@@ -323,6 +326,10 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     assert other.backend.cfg._minimal_only is minimal_only
     assert (other.backend is renderer.backend) is shared_physics
     assert (other.scene is renderer.scene) is shared_physics
+    late = OVRTXRenderer(replace(cfg, _minimal_only=not minimal_only), sim=sim)
+    with pytest.raises(ValueError, match="startup modes are fixed"):
+        late.prepare_native_resources(use_ovstage=use_ovstage, share_ovstage=shared_physics)
+    late.close()
     assert loaded == [str(dependency)] * (1 if shared_physics else 2)
     assert len(redirected) == (1 if shared_physics else 2)
     assert renderer.backend.renderer is not None
@@ -427,7 +434,7 @@ def _ovrtx_camera(
                 )
             ],
             False,
-            False,
+            None,
             id="minimal-with-hdr-processor-input",
         ),
         pytest.param(
@@ -479,30 +486,17 @@ def _ovrtx_camera(
         pytest.param(lambda: [], True, False, id="no-camera"),
     ],
 )
-def test_ovrtx_starts_minimal_only_when_every_consumer_is_a_minimal_scene_camera(
-    monkeypatch, sensors, standalone_renderer, minimal_only
-):
-    """Clone preparation omits real-time path tracing and path tracing only when the scene's cameras need neither."""
-    from isaaclab_ov.cloner import OvrtxReplicateContext
-
-    from isaaclab.cloner import make_clone_plan
-
-    monkeypatch.setattr(ovrtx_renderer_module, "_started_native_cfg", None)
-    monkeypatch.setattr(ovrtx_renderer_module, "Renderer", lambda cfg: types.SimpleNamespace(destroy=lambda: None))
-    monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", lambda cfg: None)
-    sim = SimulationContext.instance()
-    declared = sensors()
-    # Sensors register their renderers before cloning; TacSL constructs its camera later.
-    renderer_cfgs = [sensor.renderer_cfg for sensor in declared if hasattr(sensor, "renderer_cfg")]
-    if standalone_renderer:
-        renderer_cfgs.append(OVRTXRendererCfg(log_level="warn"))
-    for renderer_cfg in renderer_cfgs:
-        sim.get_or_create_backend(renderer_cfg)
-    sim.plan = make_clone_plan(declared, (tuple(range(len(declared))),), 1) if declared else None
-
-    OvrtxReplicateContext.prepare(sim, {OvrtxReplicateContext: set()})
-
-    assert {renderer.backend.cfg._minimal_only for renderer in sim.get_backends(OVRTXRendererCfg)} == {minimal_only}
+def test_ovrtx_launch_resolves_modes_from_all_declared_consumers(sensors, standalone_renderer, minimal_only):
+    """Resolve nested cameras and processor inputs before any runtime or clone plan exists."""
+    cfg = types.SimpleNamespace(
+        sensors={"nested": sensors()}, renderer=OVRTXRendererCfg(log_level="warn") if standalone_renderer else None
+    )
+    if minimal_only is None:
+        with pytest.raises(ValueError, match="rgb_hdr"):
+            validate_launch(cfg, {})
+    else:
+        configs, _ = validate_launch(cfg, {})
+        assert {node._minimal_only for node in configs if isinstance(node, OVRTXRendererCfg)} == {minimal_only}
 
 
 def test_ovrtx_startup_mode_changes_release_the_retained_modes(monkeypatch):
@@ -540,29 +534,19 @@ def test_ovrtx_startup_mode_changes_release_the_retained_modes(monkeypatch):
         sim.close_backend(backend)
 
 
-def test_minimal_only_engine_renders_late_cameras_in_minimal(monkeypatch, caplog):
-    """A late camera that requests a disabled mode is demoted to Minimal with a warning, without changing its config."""
+def test_minimal_only_engine_rejects_incompatible_late_cameras(monkeypatch):
+    """Reject unavailable modes before creating render products; accept compatible late cameras."""
     renderer, _ = _make_search_cameras(monkeypatch, use_ovstage=False, num_envs=1, cameras=[])
     renderer.backend.cfg._minimal_only = True
-    build, layers = ovrtx_renderer_module.build_render_product_as_string, []
-    monkeypatch.setattr(
-        ovrtx_renderer_module,
-        "build_render_product_as_string",
-        lambda *args, **kwargs: layers.append(build(*args, **kwargs)) or layers[-1],
-    )
     cfg = replace(_make_camera_cfg(["rgb"]), prim_path="/World/envs/env_.*/Late")
     settings = dict(cfg.render_settings)
     paths = ("/World/envs/env_0/Late",)
-    with caplog.at_level(logging.WARNING):
-        assert _register_camera(renderer, CameraRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
-    assert "/World/envs/env_.*/Late" in caplog.text and "demoted to Minimal mode" in caplog.text
-    assert 'omni:rtx:rendermode = "MinimalRendering"' in layers[-1]
+    with pytest.raises(ValueError, match="Declare every camera in the launch configuration"):
+        _register_camera(renderer, CameraRenderSpec(cfg, "cpu", 1, paths, 1))
     assert cfg.render_settings == settings
-    caplog.clear()
+    assert not renderer._camera_render_data
     OVRTXRendererCfg.apply_render_mode(cfg, RtxRenderMode.MINIMAL)
-    with caplog.at_level(logging.WARNING):
-        assert _register_camera(renderer, CameraRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
-    assert not caplog.records
+    assert _register_camera(renderer, CameraRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
 
 
 # Each missing output runs with and without batching; ``use_ovstage`` only changes the ordinal bookkeeping.
