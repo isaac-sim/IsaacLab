@@ -264,6 +264,7 @@ def test_mlp_config_torque_scale_overrides_the_onnx_effort_scale(tmp_path):
     onnx.save(model, str(path))
     cfg = ActuatorNetMLPCfg(
         joint_names_expr=["mlp"],
+        loader="warp",
         network_file=str(path),
         input_order="pos_vel",
         input_idx=[0, 1, 2],
@@ -287,6 +288,7 @@ def test_mlp_history_indices_reach_newton_as_isaac_lab_reads_them(tmp_path):
     torch.onnx.export(torch.nn.Linear(num_inputs, 1), (torch.zeros(1, num_inputs),), str(path), dynamo=False)
     cfg = ActuatorNetMLPCfg(
         joint_names_expr=["mlp"],
+        loader="warp",
         network_file=str(path),
         input_order="pos_vel",
         input_idx=iter(input_idx),  # any iterable: the hand-off reads it once
@@ -449,7 +451,7 @@ def test_configuration_overrides_only_the_values_it_sets(tmp_path, caplog):
         # A zero delay removes the asset's delay.
         "remote_b": DelayedPDActuatorCfg(joint_names_expr=["remote_b"], stiffness=None, damping=None, max_delay=0),
         "remote_keep": RemotizedPDActuatorCfg(joint_names_expr=["remote_keep"], stiffness=99.0, damping=None),
-        "mlp": ActuatorNetMLPCfg(joint_names_expr=["mlp"], actuator_effort_limit=0.5),
+        "mlp": ActuatorNetMLPCfg(joint_names_expr=["mlp"], loader="warp", actuator_effort_limit=0.5),
     }
     with caplog.at_level(logging.WARNING):
         author_actuator_prims(stage, "/World/Robot", cfgs)
@@ -564,7 +566,7 @@ def test_actuators_without_a_matching_drive_are_replaced(tmp_path, caplog):
             "saturation_effort.*pd_a",
         ),
         (
-            {"group": ActuatorNetMLPCfg(joint_names_expr=["pd_a"], network_file="unused.pt")},
+            {"group": ActuatorNetMLPCfg(joint_names_expr=["pd_a"], network_file="unused.pt", loader="warp")},
             "network_file.*input_order",
         ),
     ],

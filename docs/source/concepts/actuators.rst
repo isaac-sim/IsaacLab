@@ -121,7 +121,7 @@ layout, so one file serves both; an LSTM file keeps its scales inside its graph 
 Newton's LSTM drive requires. See the :mod:`isaaclab.actuators` API reference
 for configuration details.
 
-Select the inference engine explicitly with ``loader``, which has no default whenever ``network_file`` is set.
+Select the inference engine explicitly with ``loader``, which is required and has no default.
 ``loader="warp"`` runs the network with Warp-NN, reading an ONNX file as it is or exporting a TorchScript file to
 ONNX; a CUDA graph can record it. ``loader="torch"`` runs a TorchScript file with Torch and is not CUDA graph
 capturable. The loader is never switched automatically: unsupported operators or tensor shapes fail during

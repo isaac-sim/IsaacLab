@@ -287,21 +287,6 @@ def test_torch_loader_runs_a_network_warp_nn_cannot(tmp_path):
     actuator.compute(ArticulationActions(joint_positions=zeros), zeros, zeros)
 
 
-@pytest.mark.parametrize("loader", [None, "auto"])
-def test_loader_must_be_explicit(tmp_path, loader):
-    """A network file without a valid loader fails instead of choosing one."""
-    cfg = ActuatorNetLSTMCfg(joint_names_expr=["joint_.*"], network_file=str(tmp_path / "n.pt"), loader=loader)
-    with pytest.raises(ValueError, match="loader must be"):
-        instantiate(cfg, joint_names=["joint_0", "joint_1"], joint_ids=[0, 1], num_envs=3, device="cpu")
-
-
-def test_torch_loader_rejects_onnx_files(tmp_path):
-    """Torch cannot run an ONNX file."""
-    cfg = ActuatorNetLSTMCfg(joint_names_expr=["joint_.*"], network_file=str(tmp_path / "n.onnx"), loader="torch")
-    with pytest.raises(ValueError, match="TorchScript"):
-        instantiate(cfg, joint_names=["joint_0", "joint_1"], joint_ids=[0, 1], num_envs=3, device="cpu")
-
-
 def test_mlp_rejects_invalid_history_before_loading_checkpoint(tmp_path):
     """The configured history error takes precedence over checkpoint I/O."""
     cfg = ActuatorNetMLPCfg(

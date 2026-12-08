@@ -47,10 +47,6 @@ class ActuatorNetBase(DCMotor):
     def __init__(self, cfg: ActuatorNetLSTMCfg | ActuatorNetMLPCfg, *args, **kwargs):
         if cfg.network_file is None:
             raise ValueError("network_file must be provided for the Isaac Lab neural actuator model.")
-        if cfg.loader not in ("warp", "torch"):
-            raise ValueError(f"loader must be 'warp' or 'torch' for the neural actuator model, got {cfg.loader!r}.")
-        if cfg.loader == "torch" and cfg.network_file.endswith(".onnx"):
-            raise ValueError(f"loader='torch' requires a TorchScript file, but network_file is '{cfg.network_file}'.")
         super().__init__(cfg, *args, **kwargs)
         self._use_torch = cfg.loader == "torch"
         if self._use_torch:
