@@ -42,6 +42,7 @@ args_cli = parser.parse_args()
 
 import torch
 import warp as wp
+from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
@@ -85,7 +86,7 @@ class FrameTransformerBenchmarkSceneCfg(InteractiveSceneCfg):
 def main() -> None:
     """Run the benchmark and print latency statistics."""
     sim_dt = 1.0 / 120.0
-    sim_cfg = sim_utils.SimulationCfg(dt=sim_dt, device=args_cli.device, gravity=(0.0, 0.0, 0.0))
+    sim_cfg = sim_utils.SimulationCfg(dt=sim_dt, device=args_cli.device, gravity=(0.0, 0.0, 0.0), physics=PhysxCfg())
     with launch_simulation(sim_cfg, args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
 

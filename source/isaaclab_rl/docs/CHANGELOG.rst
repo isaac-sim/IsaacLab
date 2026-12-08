@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+5.5.2 (2026-12-08)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed PBT checkpoint exchange by storing tensor and NumPy scalar objectives as Python numbers and retrying
+  complete metadata reads through the shared YAML I/O. Existing Python integer scores retain their exact values.
+
+
 5.5.1 (2026-12-06)
 ~~~~~~~~~~~~~~~~~~
 

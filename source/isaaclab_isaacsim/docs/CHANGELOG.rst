@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+15.0.1 (2026-12-08)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Set Isaac Sim PhysX explicitly in the contact sensor, frame transformer, IMU/PVA and ray caster benchmarks,
+  which relied on the previous default physics.
+
+
 15.0.0 (2026-12-06)
 ~~~~~~~~~~~~~~~~~~~
 

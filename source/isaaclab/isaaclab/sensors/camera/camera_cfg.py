@@ -134,7 +134,9 @@ class CameraCfg(SensorBaseCfg):
 
     If True, the latest camera pose is updated in the camera's data which will slow down performance
     due to the use of :class:`FrameView`.
-    If False, the pose of the camera during initialization is returned.
+    If False, the pose is read at initialization and the first capture after a reset, including
+    changes made by reset events. Explicit pose setters take effect immediately and are preserved
+    at that capture. Parent motion between resets is not tracked in the camera data.
     """
 
     semantic_filter: str | list[str] = "*:*"

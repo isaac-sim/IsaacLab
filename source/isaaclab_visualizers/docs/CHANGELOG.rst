@@ -3,6 +3,20 @@ Changelog
 
 .. towncrier release notes start
 
+4.2.2 (2026-12-08)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Kept the configured Kit, Newton, and Viser camera pose instead of moving it to frame every environment origin.
+
+Fixed
+^^^^^
+
+* Fixed the Newton visualizer missing its Isaac Lab sidebar (Model Overlays, renderer and camera controls, markers, and ghosts) after the Newton bump moved ``ViewerGL`` to a docked workspace. The window is created with ``legacy_gui=True`` until those controls are ported to the new workspace.
+
+
 4.2.1 (2026-12-06)
 ~~~~~~~~~~~~~~~~~~
 

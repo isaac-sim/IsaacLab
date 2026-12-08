@@ -3,6 +3,18 @@ Changelog
 
 .. towncrier release notes start
 
+12.0.1 (2026-12-08)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab_ov.renderers.ovrtx_lidar_sensor.OVRTXLidar` overwriting the returns of
+  every environment when only some were due. A capture still traces all tiles, but with
+  ``update_period > 0`` it writes only the due environments, so each environment keeps its own
+  sampling period after partial resets.
+
+
 12.0.0 (2026-12-06)
 ~~~~~~~~~~~~~~~~~~~
 
