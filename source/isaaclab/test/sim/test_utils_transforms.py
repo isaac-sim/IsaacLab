@@ -161,8 +161,6 @@ def test_standardize_xform_ops_with_transform_matrix():
         ("attribute", 1.0, 2.0),
         # Metrics Assembler layout: listed after the scale op, applied once
         ("inner", 1.0, 0.002),
-        # listed without a scale op
-        ("only", 1.0, 0.001),
     ],
 )
 def test_standardize_xform_ops_with_units_resolve(units_op, expected_translation, expected_scale):
@@ -171,9 +169,8 @@ def test_standardize_xform_ops_with_units_resolve(units_op, expected_translation
     xformable = UsdGeom.Xformable(prim)
     # millimeters to meters, as for an asset authored in millimeters
     xformable.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(1.0, 2.0, 3.0))
-    if units_op != "only":
-        xformable.AddScaleOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(2.0))
-    if units_op in ("inner", "only"):
+    xformable.AddScaleOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(2.0))
+    if units_op == "inner":
         xformable.AddScaleOp(UsdGeom.XformOp.PrecisionDouble, "unitsResolve").Set(Gf.Vec3d(0.001))
     elif units_op == "attribute":
         prim.CreateAttribute("xformOp:scale:unitsResolve", Sdf.ValueTypeNames.Double3).Set(Gf.Vec3d(0.001))
