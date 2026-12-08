@@ -378,31 +378,6 @@ def find_matching_prims(prim_path_regex: str, stage: Usd.Stage | None = None) ->
     return list(_iter_matching_prims_in_subtree(prim_path_regex, stage.GetPseudoRoot()))
 
 
-def iter_source_prim_paths(
-    source_expr: str, destination: str, stage: Usd.Stage, suffix: str
-) -> Iterator[tuple[Usd.Prim, str]]:
-    """Resolve a clone source hierarchy while preserving its destination's instance naming.
-
-    Source and destination share the relative hierarchy expression; the destination can
-    additionally carry a world slot or occurrence suffix. ``suffix`` selects descendants
-    below each resolved source; literal sources use an exact lookup.
-    """
-    from pxr import Sdf  # noqa: PLC0415
-
-    prefix = source_expr
-    while not Sdf.Path.IsValidPathString(prefix):
-        prefix = prefix.rpartition("/")[0] or "/"
-    expression = source_expr[len(prefix) :]
-    sources = find_matching_prims(source_expr, stage) if expression else [stage.GetPrimAtPath(prefix)]
-    for source in sources:
-        if not source.IsValid():
-            continue
-        source_path = source.GetPath().pathString
-        target = destination.replace(expression, source_path[len(prefix) :], 1)
-        for prim in _iter_matching_prims_in_subtree(source_path + suffix, source):
-            yield prim, target + prim.GetPath().pathString[len(source_path) :]
-
-
 def resolve_matching_prims_from_source(
     path_expr: str,
     predicate: Callable[[Usd.Prim], bool] | None = None,
@@ -433,7 +408,6 @@ def resolve_matching_prims_from_source(
     Raises:
         RuntimeError: If no prim matches ``path_expr`` and ``raise_if_no_matches`` is True.
     """
-    stage = get_current_stage()
     plan = SimulationContext.instance().get_clone_plan()
     matches = []
     if plan is not None:
@@ -453,7 +427,9 @@ def resolve_matching_prims_from_source(
         # Keep a literal instance; normalize wildcards to the segment form the glob conversion handles.
         literal = re.escape(matched.instance) == matched.instance
         dest_expr = destination.format(matched.instance if literal else "[^/]+")
-        results = list(iter_source_prim_paths(source_path, dest_expr, stage, matched.suffix))
+        source_prim = get_current_stage().GetPrimAtPath(source_path)
+        prims = _iter_matching_prims_in_subtree(source_path + matched.suffix, source_prim)
+        results = [(prim, dest_expr + prim.GetPath().pathString[len(source_path) :]) for prim in prims]
     else:
         # No clone plan, or ``path_expr`` is not owned by any plan row. Resolve from the stage
         # in two phases (mirroring the clone-plan branch above): (1) locate ONE instance root to
@@ -477,9 +453,9 @@ def resolve_matching_prims_from_source(
             instance_seg = next((i for i, seg in enumerate(segments) if not seg.isidentifier()), None)
         if instance_seg is None:
             # a concrete path names its single prim, mapped to itself; do not scan the stage for it
-            prim = stage.GetPrimAtPath(path_expr)
+            prim = get_current_stage().GetPrimAtPath(path_expr)
             results = [(prim, prim.GetPath().pathString)] if prim.IsValid() else []
-        elif (first := find_first_matching_prim(path_expr, stage)) is None:
+        elif (first := find_first_matching_prim(path_expr)) is None:
             results = []
         else:
             instance_expr = "/" + "/".join(segments[: instance_seg + 1])

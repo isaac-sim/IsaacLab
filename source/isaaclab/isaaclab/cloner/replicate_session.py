@@ -219,6 +219,10 @@ def _prepare_cloning(
             )
             if isinstance(cfg, SensorBaseCfg) or covered:
                 continue
+        # Nested render-only sensors are authored before their owning asset is copied.
+        if isinstance(cfg, SensorBaseCfg) and cfg.cloning_contexts == ():
+            if any(cfg.prim_path.startswith(parent.prim_path + "/") for parent in spawned):
+                continue
         if cloner_path.match(cfg.prim_path, env_template) is None:
             shared.extend(indices)
         else:

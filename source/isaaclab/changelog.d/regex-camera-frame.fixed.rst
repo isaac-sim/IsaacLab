@@ -1,1 +1,1 @@
-* Fixed clone-source queries to resolve hierarchy expressions while preserving destination occurrence names.
+* Fixed nested render-only sensors to inherit their owning asset's clone, preserving regex camera paths.

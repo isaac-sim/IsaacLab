@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import posixpath
 import re
 import sys
 
@@ -22,7 +21,6 @@ import isaaclab.sim as sim_utils
 from isaaclab import cloner
 from isaaclab.physics import PhysicsEvent
 from isaaclab.scene_data import SceneDataFormat
-from isaaclab.sim.utils.queries import iter_source_prim_paths
 from isaaclab.sim.views.base_frame_view import BaseFrameView
 from isaaclab.sim.views.fabric_xform_selection import FabricXformSelection
 from isaaclab.sim.views.xform_space_writer import FrameViewLocalSpaceWriter, FrameViewWorldSpaceWriter
@@ -304,22 +302,22 @@ class NewtonSiteFrameView(BaseFrameView):
                 for group, index, matched in matches:
                     if matched.suffix != suffix:
                         continue
-                    ids = tuple(
-                        int(i)
-                        for i in worlds[world_starts[group] : world_starts[group + 1]]
-                        if re.fullmatch(matched.instance, str(i))
-                    )
-                    if not ids:
+                    env_ids = worlds[world_starts[group] : world_starts[group + 1]]
+                    env_ids = env_ids[
+                        resolve_matching_names(matched.instance, env_ids.astype(str), raise_when_no_match=False)[0]
+                    ]
+                    if not len(env_ids):
                         continue
-                    source_expr = sources[plan.topology.world_prototypes[index]]
-                    prims = list(iter_source_prim_paths(source_expr, templates[index], stage, suffix))
+                    root, template = sources[plan.topology.world_prototypes[index]], templates[index]
+                    pattern = re.compile(root + suffix)
+                    prims = sim_utils.get_all_matching_child_prims(
+                        root, lambda prim: pattern.fullmatch(prim.GetPath().pathString) is not None, stage=stage
+                    )
                     if not prims:
-                        raise RuntimeError(
-                            f"FrameView '{path_expr}' could not resolve source prim '{source_expr + suffix}'."
-                        )
-                    for prim, template in prims:
-                        source_args = validate_xform_ops, template, ids, stage
-                        specs.append((expression_index, self._resolve_source_prim(prim, *source_args)))
+                        raise RuntimeError(f"FrameView '{path_expr}' could not resolve source prim '{root + suffix}'.")
+                    ids = tuple(map(int, env_ids))
+                    source_args = validate_xform_ops, root, template, ids, stage
+                    specs.extend((expression_index, self._resolve_source_prim(prim, *source_args)) for prim in prims)
                 continue
 
             root_worlds = cloner.path.get_root_worlds(plan, path_expr) if plan is not None else None
@@ -332,7 +330,7 @@ class NewtonSiteFrameView(BaseFrameView):
             prims = sim_utils.find_matching_prims(path_expr, stage)
             if not prims:
                 raise RuntimeError(f"FrameView '{path_expr}' could not resolve a source prim.")
-            source_args = validate_xform_ops, None, None, stage
+            source_args = validate_xform_ops, None, None, None, stage
             specs.extend((expression_index, self._resolve_source_prim(prim, *source_args)) for prim in prims)
 
         return specs
@@ -341,13 +339,17 @@ class NewtonSiteFrameView(BaseFrameView):
         self,
         prim,
         validate_xform_ops: bool,
+        source_root: str | None,
         destination_template: str | None,
         env_ids: tuple[int, ...] | None,
         stage,
     ) -> _SiteSpec:
         """Resolve one source prim into body patterns, local frame, xform scale, and destination paths."""
         prim_path = prim.GetPath().pathString
-        dest_paths = tuple(destination_template.format(i) for i in env_ids) if env_ids is not None else (prim_path,)
+        dest_paths = (prim_path,)
+        if source_root is not None and destination_template is not None and env_ids is not None:
+            suffix = cloner.path.relative_to(prim_path, source_root)
+            dest_paths = tuple(destination_template.format(env_id) + suffix for env_id in env_ids)
         physics_frame = prim.HasAPI(UsdPhysics.RigidBodyAPI) or prim.HasAPI(UsdPhysics.CollisionAPI)
         self._contains_physics_frames |= physics_frame
         if validate_xform_ops and not physics_frame:
@@ -368,22 +370,38 @@ class NewtonSiteFrameView(BaseFrameView):
             if body_prim.HasAPI(UsdPhysics.RigidBodyAPI):
                 pos, quat = sim_utils.resolve_prim_pose(prim, body_prim)
                 body_path = body_prim.GetPath().pathString
-                if env_ids is not None:
-                    relative = posixpath.relpath(body_path, prim_path)
-                    body_patterns = tuple(
-                        posixpath.normpath(f"{destination_template.format(i)}/{relative}") for i in env_ids
-                    )
+                spec_tail = (wp.transform(pos, quat), scale, False, env_ids, dest_paths)
+                if source_root is not None and destination_template is not None:
+                    assert env_ids is not None
+                    suffix = cloner.path.relative_to(body_path, source_root)
+                    # A separately declared frame can be cloned below a body outside its source root.
+                    if suffix is None and source_root.startswith(body_path + "/"):
+                        suffix = source_root[len(body_path) :]
+                        body_patterns = []
+                        for env_id in env_ids:
+                            destination_root = destination_template.format(env_id)
+                            if not destination_root.endswith(suffix):
+                                raise RuntimeError(
+                                    f"FrameView destination root '{destination_root}' does not end with '{suffix}'."
+                                )
+                            body_patterns.append(destination_root[: -len(suffix)])
+                        return (tuple(body_patterns), *spec_tail)
+                    if suffix is None:
+                        raise RuntimeError(f"FrameView source body '{body_path}' is not under '{source_root}'.")
+                    body_patterns = tuple(destination_template.format(env_id) + suffix for env_id in env_ids)
                 else:
                     body_patterns = (body_path,)
-                return body_patterns, wp.transform(pos, quat), scale, False, env_ids, dest_paths
+                return (body_patterns, *spec_tail)
             body_prim = body_prim.GetParent()
 
-        ref_prim = None
-        if env_ids is not None:
-            matched = cloner.path.match(prim_path, destination_template.partition("{}")[0] + "{}")
-            ref_prim = stage.GetPrimAtPath(prim_path.removesuffix(matched.suffix)) if matched else prim
-        pos, quat = sim_utils.resolve_prim_pose(prim, ref_prim)
-        return None, wp.transform(pos, quat), scale, env_ids is not None, env_ids, dest_paths
+        ref_path = source_root
+        if source_root is not None and destination_template is not None:
+            matched = cloner.path.match(source_root, destination_template.partition("{}")[0] + "{}")
+            if matched is not None:
+                ref_path = source_root.removesuffix(matched.suffix)
+        ref_prim = stage.GetPrimAtPath(ref_path) if ref_path is not None else None
+        pos, quat = sim_utils.resolve_prim_pose(prim, ref_prim if ref_prim and ref_prim.IsValid() else None)
+        return None, wp.transform(pos, quat), scale, source_root is not None, env_ids, dest_paths
 
     def _on_physics_ready(self, _event) -> None:
         """Callback invoked when the Newton model becomes available."""

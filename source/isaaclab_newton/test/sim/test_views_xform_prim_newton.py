@@ -36,8 +36,6 @@ from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, SimulationContext, build_simulation_context
 from isaaclab.utils import configclass
 
-pytestmark = pytest.mark.kitless
-
 NEWTON_SIM_CFG = SimulationCfg(physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()))
 WORLD_MARKER_POS = (5.0, 3.0, 1.0)
 SITE_PATH = "/World/Robot/SiteFrame"
@@ -228,22 +226,18 @@ def test_close_before_reset_cancels_deferred_initialization(device):
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 @pytest.mark.parametrize(
-    "parent, envs, created, mount_path, occurrences",
+    "parent, envs, created",
     [
-        ("Prop", "env_[^/]+", "before_reset", "Mount", 0),
-        ("Prop", "env_1", "before_replication", "Mount", 0),
-        ("Cube", "env_1", "before_reset", "Mount", 0),
-        ("Cube", "env_[^/]+", "before_reset", "Mount", 1),
-        ("Cube", "env_[^/]+", "before_reset", "Geometry/link/Mount", 2),
+        ("Prop", "env_[^/]+", "before_reset"),
+        ("Prop", "env_1", "before_replication"),
+        ("Cube", "env_1", "before_reset"),
     ],
 )
-def test_frame_created_before_model_covers_selected_envs(
-    device, parent, envs, created, mount_path, occurrences, monkeypatch
-):
-    """Pre-model views preserve selected worlds, optional hierarchies, and repeated source names.
+def test_frame_created_before_model_covers_selected_envs(device, parent, envs, created):
+    """A view created before the Newton model exists has one frame per selected env, at that env's pose.
 
-    ``Prop`` is static and ``Cube`` is a rigid body. Zero occurrences means the frame inherits
-    its parent's cloning; positive counts declare independent camera-style sources.
+    ``Prop`` is a non-physics Xform (static frame), ``Cube`` a rigid body (body-local frame). Each frame is
+    paired with its own env's destination prim.
     """
     num_envs, prop_pos = 3, (0.3, 0.2, 0.0)
     with _sim_context(device, num_envs=num_envs) as sim:
@@ -252,29 +246,17 @@ def test_frame_created_before_model_covers_selected_envs(
         cube_cfg = _SceneCfg(num_envs=num_envs, env_spacing=2.0).cube.spawn
         cube_cfg.func("/World/envs/env_0/Cube", cube_cfg, translation=(0.0, 0.0, 1.0))
         sim_utils.create_prim("/World/envs/env_0/Prop", "Xform", translation=prop_pos)
-        sim_utils.create_prim(f"/World/envs/env_0/{parent}/{mount_path}", translation=CHILD_OFFSET)
+        sim_utils.create_prim(f"/World/envs/env_0/{parent}/Mount", translation=CHILD_OFFSET)
         assets = [AssetBaseCfg(prim_path=f"/World/envs/env_.*/{name}") for name in ("Cube", "Prop")]
         assets.append(AssetBaseCfg(prim_path="/World/defaultGroundPlane"))
-        expression = f"/World/envs/env_[^/]+/{parent}/(Geometry/.*/)?Mount"
-        if occurrences:
-            assets.append(AssetBaseCfg(prim_path=expression, spawn=sim_utils.PinholeCameraCfg(), cloning_contexts=()))
-        plan = cloner.make_clone_plan(
-            assets,
-            ((0, 1, *(3,) * occurrences),),
-            num_envs,
-            shared_assets=(2,),
-            positions=cloner.grid_transforms(num_envs, 2.0)[0],
-        )
-        sim.set_clone_plan(plan)
-        suffixes = ("", "_1")[: max(1, occurrences)]
-        paths = [f"/World/envs/{envs}/{parent}/(Geometry/.*/)?Mount{suffix}" for suffix in suffixes]
+        plan = cloner.clone_plan_from_env_0(cloner.CloneCfg(), assets, num_envs, 2.0)
+        path = f"/World/envs/{envs}/{parent}/Mount"
+
         if created == "before_replication":
-            view = FrameView(paths, device=device)
+            view = FrameView(path, device=device)
         cloner.replicate(plan)
-        # A backend must resolve its selected prototype without re-entering scene selection.
-        monkeypatch.setattr(sim_utils, "resolve_matching_prims_from_source", None)
         if created == "before_reset":
-            view = FrameView(paths, device=device)
+            view = FrameView(path, device=device)
         sim.reset()
 
         env_ids = list(range(num_envs)) if envs == "env_[^/]+" else [1]
@@ -282,14 +264,17 @@ def test_frame_created_before_model_covers_selected_envs(
             parent_pos = _get_body_positions(num_envs, device)[env_ids]
         else:
             parent_pos = torch.as_tensor(plan.positions, device=device)[env_ids] + torch.tensor(prop_pos, device=device)
-        assert view.count == len(env_ids) * len(suffixes)
-        expected = (parent_pos + torch.tensor(CHILD_OFFSET, device=device)).repeat(len(suffixes), 1)
+        assert view.count == len(env_ids)
+        expected = parent_pos + torch.tensor(CHILD_OFFSET, device=device)
         torch.testing.assert_close(view.get_world_poses()[0].torch, expected, atol=1e-5, rtol=0)
-        # No public API exposes the concrete paths used to mirror frames to the renderer.
-        assert view._site_prim_paths == [
-            f"/World/envs/env_{i}/{parent}/{mount_path}{suffix}" for suffix in suffixes for i in env_ids
-        ]
-        view.close()
+        # each frame is paired with its own env's prim, in view order; the private pairing list is read
+        # because nothing public exposes which prims receive the mirrored poses
+        assert view._site_prim_paths == [f"/World/envs/env_{i}/{parent}/Mount" for i in env_ids]
+
+
+# ==================================================================
+# Newton edge case: interleaved clone prototypes
+# ==================================================================
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
