@@ -72,10 +72,12 @@ from PIL import Image
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
 
 from isaaclab.markers.visualization_markers_cfg import VisualizationMarkersCfg
-from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
+from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec, RendererCfg
 from isaaclab.renderers._rtx_renderer_cfg import _SIMPLE_SHADING_MODES, _resolve_rtx_render_mode
 from isaaclab.scene_data import SceneDataFormat
+from isaaclab.sensors.camera.camera_cfg import CameraCfg, _render_data_types
 from isaaclab.sensors.camera.camera_data import CameraData
+from isaaclab.sensors.sensor_base_cfg import SensorBaseCfg
 from isaaclab.sim import PreviewSurfaceCfg, SimulationContext, use_stage
 from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
 from isaaclab.utils.warp import ProxyArray
@@ -112,6 +114,7 @@ from isaaclab_ov.renderers.ovrtx_usd import (
 )
 from isaaclab_ov.renderers.visual_materials import OVRTXVisualMaterialWriter
 from isaaclab_ov.stage import (
+    OvstageBackendCfg,
     export_stage_to_string,
     points_tensor_from_warp,
     xform_tensor_from_numpy,
@@ -575,6 +578,38 @@ class OVRTXLidarRenderData:
         self.xform_binding = None
 
 
+def _starts_minimal_only(sim: SimulationContext, declared: tuple[Any, ...]) -> bool:
+    """Return whether every OVRTX consumer of the simulation is a camera of its scene that renders in RTX Minimal."""
+    # Sensors such as TacSL declare a camera that they construct later.
+    declared += tuple(value for cfg in declared for value in vars(cfg).values() if isinstance(value, SensorBaseCfg))
+    sensors = [
+        cfg
+        for cfg in declared
+        if isinstance(cfg, SensorBaseCfg) and isinstance(getattr(cfg, "renderer_cfg", None), OVRTXRendererCfg)
+    ]
+    return (
+        bool(sensors)
+        # A lidar keeps every mode, including when it shares a camera's renderer configuration.
+        and all(isinstance(sensor, CameraCfg) and _renders_minimal(sensor) for sensor in sensors)
+        # Every renderer on the OVRTX runtime, such as an OVXR session's, must render a declared camera.
+        and all(
+            any(sensor.renderer_cfg == renderer.cfg for sensor in sensors)
+            for renderer in sim.get_backends(RendererCfg)
+            if renderer.cfg.launcher_type == OVRTXRendererCfg.launcher_type
+        )
+    )
+
+
+def _renders_minimal(camera: CameraCfg) -> bool:
+    """Return whether a camera's render settings and renderer inputs resolve to RTX Minimal."""
+    try:
+        mode, _ = _resolve_rtx_render_mode(camera.render_settings, _render_data_types(camera))
+    except ValueError:
+        # Camera creation may still drop the conflicting processor, such as PPISP without camera attributes.
+        return False
+    return mode == RtxRenderMode.MINIMAL
+
+
 class OVRTXRenderer(BaseRenderer):
     """OVRTX Renderer implementation using the ovrtx library.
 
@@ -643,6 +678,69 @@ class OVRTXRenderer(BaseRenderer):
         writer = OVRTXVisualMaterialWriter(self, batches)
         self._visual_material_writer_ref = weakref.ref(writer)
         return writer
+
+    @classmethod
+    def prepare_native_resources(
+        cls, sim: SimulationContext, declared: tuple[Any, ...], *, use_ovstage: bool, share_ovstage: bool
+    ) -> None:
+        """Resolve startup availability for the simulation's OVRTX renderers and acquire their stage and engine.
+
+        The declarations decide availability once for every renderer without an engine. When an engine is
+        already running, new engines inherit its availability instead. Renderers with an engine keep it.
+
+        Args:
+            sim: Simulation that owns the renderers and their native resources.
+            declared: Asset and sensor declarations of the simulation's clone plan.
+            use_ovstage: Whether engines borrow a simulation-owned OVStage instead of using their internal stage.
+            share_ovstage: Whether every renderer shares one engine and the simulation's OVStage with OVPhysX.
+
+        Raises:
+            ValueError: If ``ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS`` is not ``0`` or ``1``, or if engines sharing
+                an OVStage need different native settings.
+        """
+        renderers = sim.get_backends(OVRTXRendererCfg)
+        initialized = next((renderer for renderer in renderers if renderer.backend is not None), None)
+        # Render-mode availability is process-wide; later renderers keep the running engines' availability.
+        minimal_only = (
+            initialized.backend.cfg._minimal_only if initialized is not None else _starts_minimal_only(sim, declared)
+        )
+        # Stage ownership is settled before native construction. Register the stage before its borrowers.
+        for renderer in renderers:
+            if renderer.backend is not None:
+                continue
+            read_gpu_transforms = os.environ.get("ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS", "1").strip()
+            if read_gpu_transforms not in {"0", "1"}:
+                raise ValueError(
+                    f"Invalid ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS: {read_gpu_transforms!r}. Expected 0 or 1."
+                )
+            backend_cfg = OVRTXBackendCfg(
+                scene_key=None if share_ovstage else renderer.cfg,
+                log_file_path=renderer.cfg.log_file_path,
+                log_level=renderer.cfg.log_level,
+                use_ovstage=use_ovstage,
+                read_gpu_transforms=read_gpu_transforms == "1",
+                motion_bvh=renderer.cfg.motion_bvh,
+                device=sim.device,
+                _minimal_only=minimal_only,
+            )
+            if share_ovstage and any(other.cfg != backend_cfg for other in sim.get_backends(OVRTXBackendCfg)):
+                raise ValueError(
+                    "A shared OVStage requires one OVRTX engine; use the same native logging/transform settings."
+                )
+            scene = None
+            if use_ovstage:
+                scene = sim.get_or_create_backend(
+                    OvstageBackendCfg(
+                        scene_key=None if share_ovstage else backend_cfg,
+                        populate_physics=share_ovstage,
+                        defer_render_copies=share_ovstage,
+                    )
+                )
+            renderer.backend = sim.get_or_create_backend(backend_cfg)
+            renderer.scene = scene if use_ovstage else renderer.backend
+            renderer._use_ovstage = use_ovstage
+            if renderer.cfg.async_rendering and use_ovstage:
+                logger.warning("Asynchronous OVRTX rendering is unsupported with ovstage; rendering synchronously.")
 
     def prepare_stage(self, stage: Usd.Stage, num_envs: int) -> None:
         """Load, clone, and bind the shared scene before any camera products are registered."""

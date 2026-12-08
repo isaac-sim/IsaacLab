@@ -60,7 +60,7 @@ class OVRTXBackendCfg(BackendCfg):
     motion_bvh: Literal["disable", "enable", "auto"] | None = None
     """Motion BVH mode passed to the native engine."""
     _minimal_only: bool = False
-    """Whether native startup enables only RTX Minimal. Clone preparation derives it from the scene's cameras."""
+    """Whether native startup enables only RTX Minimal. The OVRTX renderer derives it from the scene's cameras."""
 
 
 @configclass
