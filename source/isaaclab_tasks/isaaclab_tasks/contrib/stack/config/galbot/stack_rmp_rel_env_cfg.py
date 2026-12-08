@@ -130,11 +130,9 @@ class RmpFlowGalbotRightArmCubeStackEnvCfg(stack_joint_pos_env_cfg.GalbotRightAr
         self.decimation = 6
         self.episode_length_s = 30.0
 
-        # Enable CCD for PhysX only. Newton backends do not expose this field.
-        from isaaclab_isaacsim.physics import PhysxCfg
-
-        if isinstance(self.sim.physics, PhysxCfg):
-            self.sim.physics.enable_ccd = True
+        # Enable CCD in the Isaac Sim PhysX options the parent sets for the surface gripper.
+        self.sim.physics.default.enable_ccd = True
+        self.sim.physics.physx.enable_ccd = True
 
 
 ##

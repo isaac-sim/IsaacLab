@@ -8,6 +8,7 @@ import pytest
 from isaaclab.utils import validate
 
 import isaaclab_tasks  # noqa: F401
+from isaaclab_tasks.utils import resolve_presets
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
 _SURFACE_GRIPPER_TASKS = [
@@ -28,3 +29,12 @@ def test_surface_gripper_tasks_default_to_cpu(task_name: str) -> None:
     env_cfg.sim.device = "cuda:0"
     with pytest.raises(ValueError, match="only supported on the CPU simulation device"):
         validate(env_cfg)
+
+
+@pytest.mark.parametrize("selected", [(), ("physx",)], ids=["default", "physx"])
+def test_galbot_rmpflow_suction_task_enables_ccd(selected: tuple[str, ...]) -> None:
+    """The Galbot right-arm RmpFlow task enables CCD in the Isaac Sim PhysX it selects."""
+    env_cfg = load_cfg_from_registry("IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow", "env_cfg_entry_point")
+    env_cfg = resolve_presets(env_cfg, selected=selected)
+
+    assert env_cfg.sim.physics.enable_ccd
