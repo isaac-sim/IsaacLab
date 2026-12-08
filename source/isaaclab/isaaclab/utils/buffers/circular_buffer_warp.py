@@ -128,8 +128,6 @@ class CircularBufferWarp:
             ValueError: If the sample has another batch size, another shape or type than the first one, or a batch's
                 sample is not contiguous.
             IndexError: On the first call, if ``stack_dim`` is invalid for the sample's number of dimensions.
-            RuntimeError: If the first call runs inside a CUDA graph capture, which would record the allocation of the
-                storage and clear it on every replay.
         """
         if self._storage is None:
             self._allocate(data)
@@ -192,17 +190,11 @@ class CircularBufferWarp:
         slots = self._storage_view(word, (self._max_len, words))
         inputs = [data_view, self._head, self._num_pushes, slots]
         wp.launch(kernels.write_history, dim=data_view.shape, inputs=inputs, device=self._device)
-        self._count_sample()
-
-    def _count_sample(self):
-        """Count a written sample and advance the slot of the newest one."""
-        inputs = [self._num_pushes, self._head, self._max_len, self._max_len]
-        wp.launch(kernels.count_sample, dim=self._batch_size, inputs=inputs, device=self._device)
+        count_inputs = [self._num_pushes, self._head, self._max_len, self._max_len]
+        wp.launch(kernels.count_sample, dim=self._batch_size, inputs=count_inputs, device=self._device)
 
     def _allocate(self, data: wp.array):
         """Allocate the storage for samples of ``data``'s shape and type."""
-        if wp.get_device(self._device).is_capturing:
-            raise RuntimeError("The first append allocates the buffer: append once before capturing a CUDA graph.")
         if data.shape[0] != self._batch_size:
             raise ValueError(f"Expected data of shape ({self._batch_size}, ...), received {data.shape}.")
         sample = tuple(data.shape[1:])

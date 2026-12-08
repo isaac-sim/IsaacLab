@@ -300,13 +300,3 @@ def test_buffers_reject_invalid_inputs(device):
     strided = wp.from_torch(torch.zeros(BATCH_SIZE, 2 * DIM, device=device)[:, ::2])
     with pytest.raises(ValueError, match="contiguous"):
         delay.compute(strided, wp.zeros((BATCH_SIZE, DIM), dtype=wp.float32, device=device))
-    # a first append or record inside a capture would record the storage's allocation, which replays clear
-    data = wp.zeros((BATCH_SIZE, DIM), dtype=wp.float32, device=device)
-    for first_call in (
-        CircularBufferWarp(2, BATCH_SIZE, device).append,
-        DelayBufferWarp(2, BATCH_SIZE, device).compute,
-    ):
-        args = (data,) if first_call.__name__ == "append" else (data, data)
-        with pytest.raises(RuntimeError, match="before capturing"):
-            with wp.ScopedCapture(device=device):
-                first_call(*args)

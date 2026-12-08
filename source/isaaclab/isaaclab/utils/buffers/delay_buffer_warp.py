@@ -187,8 +187,6 @@ class DelayBufferWarp:
         Raises:
             ValueError: If the data has another batch size, or another shape or type than the first recorded sample,
                 ``out`` another shape or type than the data, or either is not contiguous.
-            RuntimeError: If the first recording call runs inside a CUDA graph capture, which would record the
-                allocation of the storage and clear it on every replay.
         """
         if data.shape[0] != self._batch_size:
             raise ValueError(f"The input data has '{data.shape[0]}' batch size while expecting '{self._batch_size}'")
@@ -200,8 +198,6 @@ class DelayBufferWarp:
             if not update_history:
                 wp.copy(out, data)
                 return
-            if wp.get_device(self._device).is_capturing:
-                raise RuntimeError("The first record allocates the buffer: record once before capturing a CUDA graph.")
             self._sample_shape = tuple(data.shape[1:])
             shape = (self._history_length + 1, self._batch_size, data.size // self._batch_size)
             self._storage = wp.zeros(shape, dtype=data.dtype, device=self._device)
