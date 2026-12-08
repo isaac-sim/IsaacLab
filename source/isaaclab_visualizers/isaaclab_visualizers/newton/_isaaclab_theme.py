@@ -72,7 +72,6 @@ def install_isaaclab_theme(gui: ViewerGui, *, workspace_enabled: bool = False) -
     gui._render_ui = render
 
 
-
 class _TimelineDrawList:
     """Translate Newton's ImGui 1.92.9 draw call for older bindings."""
 

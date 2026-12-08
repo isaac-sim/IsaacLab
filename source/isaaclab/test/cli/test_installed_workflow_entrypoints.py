@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
 import sys
 from contextlib import nullcontext
@@ -286,6 +287,59 @@ def test_newton_gl_reset_restarts_current_program_after_cleanup(monkeypatch):
     visualizer.request_close.assert_not_called()
     other_visualizer.request_close.assert_not_called()
     kit_visualizer.request_close.assert_not_called()
+    assert not SimulationContext._reset_callbacks
+
+
+@pytest.mark.parametrize("transition", ["kitless_to_kit", "kit_to_kitless", "kit_restart"])
+def test_newton_gl_uses_a_fresh_process_for_kit_programs(monkeypatch, transition):
+    """Preserve Kit startup settings by replacing the process before starting another simulation."""
+    from types import SimpleNamespace
+
+    from isaaclab.app import sim_launcher
+    from isaaclab.sim import SimulationCfg
+
+    first_uses_kit = transition != "kitless_to_kit"
+    visualizer = _visualizer("newton")
+    events = []
+
+    class FakeKitLauncher:
+        device = None
+
+        def __init__(self, args):
+            events.append("kit_start")
+
+        def close(self, exit_code):
+            events.append("kit_close")
+
+    monkeypatch.setattr(sim_launcher, "_KIT_LAUNCHER", "fake_kit:FakeKitLauncher")
+    monkeypatch.setitem(sys.modules, "fake_kit", SimpleNamespace(FakeKitLauncher=FakeKitLauncher))
+
+    def run_script(path):
+        first = not events
+        require_kit = first_uses_kit if first else not first_uses_kit
+        with sim_launcher.launch_simulation(SimulationCfg(device="cpu"), {"require_kit": require_kit}):
+            if not first:
+                pytest.fail("An incompatible program started in the original process.")
+            for callback in tuple(SimulationContext._reset_callbacks.values()):
+                callback(mock.Mock(visualizers=[visualizer]))
+            _, on_select, on_restart, _ = visualizer._configure_program_browser.call_args.args
+            if transition == "kit_restart":
+                on_restart()
+            else:
+                on_select("example:cables")
+        events.append("simulation_closed")
+
+    forwarded_args = ["--viz", "newton", "--device", "cpu", "--max_steps", "23"]
+    monkeypatch.setattr(programs, "_run_script", run_script)
+    with pytest.warns(FutureWarning, match="Running on Isaac Sim") if first_uses_kit else contextlib.nullcontext():
+        with mock.patch("os.execv", side_effect=lambda *_: events.append("exec")) as execv:
+            cli.demo(["zoo", *forwarded_args])
+
+    args = ["demo", "zoo", *forwarded_args] if transition == "kit_restart" else ["example", "cables", "--viz", "newton"]
+    execv.assert_called_once_with(sys.executable, [sys.executable, "-m", "isaaclab", *args])
+    assert events == (
+        ["kit_start", "simulation_closed", "exec", "kit_close"] if first_uses_kit else ["simulation_closed", "exec"]
+    )
     assert not SimulationContext._reset_callbacks
 
 

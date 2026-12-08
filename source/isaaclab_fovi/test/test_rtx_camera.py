@@ -27,8 +27,6 @@ from isaaclab.sensors.camera.camera import Camera
 from isaaclab.sim import PinholeCameraCfg
 from isaaclab.utils.warp import ProxyArray
 
-pytestmark = pytest.mark.kitless
-
 
 def test_async_ovrtx_with_the_sensor_mask_is_rejected(monkeypatch) -> None:
     # The camera never initializes, so its destructor has nothing to release.

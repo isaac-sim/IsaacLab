@@ -39,7 +39,7 @@ PhysicsBackend = Literal[
     "newton_mpm",
 ]
 # "newton" selects Newton's built-in Warp renderer.
-RenderingBackend = Literal["none", "isaacsim_rtx", "ovrtx", "newton"]
+RenderingBackend = Literal["none", "ovrtx", "newton"]
 RunStatus = Literal["completed", "interrupted", "crashed"]
 
 

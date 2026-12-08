@@ -19,7 +19,7 @@ class ProgramBrowser:
     """List packaged programs in Newton GL windows and remember the one the user picks.
 
     Picking a program or requesting a reset stops the current simulation. After the program
-    cleans up, the launcher runs the selection or restarts the current program in the same window.
+    cleans up, the launcher retains the window between Kitless programs or starts a fresh process for Kit.
     """
 
     def __init__(

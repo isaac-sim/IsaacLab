@@ -1,5 +1,5 @@
-* Added visualizer stepping requests to advance one physics frame while simulation was paused.
-* Added :meth:`~isaaclab.app.SimulationLauncher.session` to reuse process runtimes across successive simulations.
+* Added visualizer stepping requests to advance one simulation step while paused.
+* Added :meth:`~isaaclab.app.SimulationLauncher.session` to reuse launchers across Kitless simulations.
 * Added scoped loading-activity callbacks for native viewer progress displays.
-* Added packaged demos and examples to the Newton viewer’s Examples tab. Switching programs or restarting the
-  current program retained the native window and its layout.
+* Added packaged demos and examples to the Newton viewer’s Examples tab. Kitless switches and restarts retained the
+  native window and its layout. Kit switches and restarts used a fresh process.

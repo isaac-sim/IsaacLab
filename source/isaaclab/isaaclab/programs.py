@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
@@ -338,7 +339,7 @@ def run_program(command: str, program: ProgramSpec, args: list[str] | None = Non
                     return
 
                 from .app.loading_screen import LoadingScreen
-                from .app.sim_launcher import SimulationLauncher
+                from .app.sim_launcher import SimulationLauncher, _ProgramRequiresFreshProcess
                 from .sim import SimulationContext
 
                 if not runtime_session_started:
@@ -368,24 +369,28 @@ def run_program(command: str, program: ProgramSpec, args: list[str] | None = Non
 
                     SimulationContext.add_reset_callback(_RESET_CALLBACK_NAME, on_reset)
                     try:
-                        try:
-                            _run_script(path)
-                        except SystemExit as exc:
-                            if exc.code not in (None, 0) or (
-                                browser.selected is None and not browser.restart_requested
-                            ):
-                                raise
+                        _run_script(path)
+                    except _ProgramRequiresFreshProcess:
+                        break
+                    except SystemExit as exc:
+                        if exc.code not in (None, 0) or (browser.selected is None and not browser.restart_requested):
+                            raise
                     finally:
                         SimulationContext.remove_reset_callback(_RESET_CALLBACK_NAME)
-                    screen.close()
-                if browser.restart_requested:
-                    continue
-                if browser.selected is None:
-                    return
-                command, program = browser.selected
-                forwarded_args = [*(program.newton_gl_args or ()), "--viz", "newton"]
+                if not browser.restart_requested:
+                    if browser.selected is None:
+                        return
+                    command, program = browser.selected
+                    forwarded_args = [*(program.newton_gl_args or ()), "--viz", "newton"]
+                if SimulationLauncher._session_uses_kit:
+                    break
         finally:
             sys.argv = original_argv
+        # The simulation has released its consumers. Replace the process before closing Kit,
+        # whose shutdown can exit the process. The fresh invocation resolves its own launch settings.
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.execv(sys.executable, [sys.executable, "-m", "isaaclab", command, program.name, *forwarded_args])
 
 
 def run_program_cli(command: str, catalog: tuple[ProgramSpec, ...], args: list[str] | None = None) -> None:

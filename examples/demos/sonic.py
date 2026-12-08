@@ -31,7 +31,6 @@ import gymnasium as gym
 import numpy as np
 import torch
 import warp as wp
-from isaaclab_isaacsim.physics import PhysxCfg
 
 wp.config.enable_backward = False
 
@@ -62,7 +61,7 @@ def main() -> None:
     parser.add_argument(
         "--physics",
         dest="physics_preset",
-        choices=("newton_mjwarp", "isaacsim_physx"),
+        choices=("newton_mjwarp",),
         help="Physics backend (default: newton_mjwarp)",
     )
     parser.add_argument(
@@ -91,12 +90,9 @@ def main() -> None:
     task = "IsaacContrib-G1-Terrain"
     overrides.insert(0, "presets=granular")
     cfg, _ = resolve_task_config(task, None, overrides=overrides)
-    is_physx = isinstance(cfg.sim.physics, PhysxCfg)
     if not isinstance(cfg.sim.visualizer_cfgs, list):
         cfg.sim.visualizer_cfgs = [cfg.sim.visualizer_cfgs]
-    offline_default = (
-        use_default_visualizer and not is_physx and not any(viewer.backend for viewer in cfg.sim.visualizer_cfgs)
-    )
+    offline_default = use_default_visualizer and not any(viewer.backend for viewer in cfg.sim.visualizer_cfgs)
     args.video = args.video or offline_default
     duration = args.seconds or cfg.duration
     step_dt = cfg.sim.dt * cfg.decimation
@@ -106,7 +102,7 @@ def main() -> None:
     if args.video:
         cfg.video_recorders = [
             VideoRecorderCfg(
-                source="viz:newton" if is_physx or offline_default else "viz",
+                source="viz:newton" if offline_default else "viz",
                 output_dir=str(args.output),
                 output_filename_prefix="sonic",
                 video_length=num_steps,
@@ -142,8 +138,6 @@ def main() -> None:
         if offline_default:
             viewer.headless = True
             viewer.backend = NewtonGLBackendCfg(initial_renderer="rtx")
-        elif use_default_visualizer and is_physx and not viewer.backend:
-            viewer.backend = NewtonGLBackendCfg()
     torch.set_num_threads(1)
     with launch_simulation(cfg, args):
         env = gym.make(task, cfg=cfg).unwrapped

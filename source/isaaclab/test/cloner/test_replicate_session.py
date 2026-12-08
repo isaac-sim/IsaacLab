@@ -285,6 +285,33 @@ def test_multi_spawner_creates_concrete_asset_prototypes(simulation, unused_vari
         assert all(1 not in ids for _, _, ids in simulation.calls)
 
 
+@pytest.mark.parametrize("env_template", ["/World/envs/env_{}", "/World/envs/env_{}_robot/Scene"])
+def test_usd_replicate_orders_environments_by_index(simulation, monkeypatch, env_template):
+    """Simulation views follow stage child order, which must match environment indices."""
+    monkeypatch.setattr(replicate_session, "has_kit", lambda: True)
+    for name in ("aux_a", "aux_b"):
+        UsdGeom.Xform.Define(simulation.stage, f"/World/envs/{name}")
+    parent = simulation.stage.GetPrimAtPath("/World/envs")
+    parent.SetChildrenReorder(
+        ["aux_b", env_template.format(6).split("/")[3], "aux_a", env_template.format(0).split("/")[3]]
+    )
+    object_cfg = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Object",
+        spawn=MultiAssetSpawnerCfg(assets_cfg=[CuboidCfg(size=(1, 1, 1)), SphereCfg(radius=1)]),
+    )
+    with ReplicateSession(
+        (object_cfg,), 12, 2.0, env_template=env_template, clone_strategy=lambda weights, n: np.repeat([0, 1], 6)
+    ):
+        with use_stage(simulation.stage):
+            object_cfg.spawn.func(object_cfg.prim_path, object_cfg.spawn)
+    children = [child.GetName() for child in parent.GetChildren()]
+    assert [name for name in children if name.startswith("aux_")] == ["aux_b", "aux_a"]
+    assert [name for name in children if name.startswith("env_")] == [
+        env_template.format(i).split("/")[3] for i in range(12)
+    ]
+    assert all(simulation.stage.GetPrimAtPath(env_template.format(i) + "/Object") for i in range(12))
+
+
 def test_replicate_session_clears_plan_when_asset_init_fails(simulation):
     """Failed construction releases the plan without dispatching any clone backend."""
     with pytest.raises(RuntimeError, match="asset boom"):

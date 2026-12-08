@@ -38,10 +38,9 @@ def _construct(monkeypatch, task, cfg, inspect=lambda cfg: None):
         "Isaac-Locomanipulation-G1-Abs-Mimic-v0",
     ],
 )
-@pytest.mark.parametrize("physics", [None, "isaacsim_physx", "ovphysx", "newton_mjwarp"])
+@pytest.mark.parametrize("physics", [None, "ovphysx", "newton_mjwarp"])
 def test_humanoid_mimic_construction_prepares_only_standalone_backends(monkeypatch, task, physics):
     """Mimic tasks offer the teleoperation task's physics selectors and prepare a standalone backend."""
-    from isaaclab_isaacsim.physics import PhysxCfg
     from isaaclab_newton.physics import NewtonCfg
     from isaaclab_ov.physics import OvPhysxCfg
 
@@ -52,7 +51,7 @@ def test_humanoid_mimic_construction_prepares_only_standalone_backends(monkeypat
 
     overrides = [] if physics is None else [f"physics={physics}"]
     cfg = parse_env_cfg(task, device="cpu", num_envs=1, overrides=overrides)
-    expected_type = {None: OvPhysxCfg, "isaacsim_physx": PhysxCfg, "ovphysx": OvPhysxCfg, "newton_mjwarp": NewtonCfg}
+    expected_type = {None: OvPhysxCfg, "ovphysx": OvPhysxCfg, "newton_mjwarp": NewtonCfg}
     assert type(cfg.sim.physics) is expected_type[physics]
     selected_physics = "ovphysx" if physics is None else physics
     prepared = selected_physics if selected_physics in ("ovphysx", "newton_mjwarp") else None

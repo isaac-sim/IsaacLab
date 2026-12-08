@@ -19,33 +19,34 @@ import warp as wp
 from isaaclab_visualizers.newton import NewtonGLBackendCfg, NewtonGLVisualizer
 
 from isaaclab.app.loading_screen import report_activity
-from isaaclab.visualizers import VisualizerCfg, WindowCfg
+from isaaclab.visualizers import ImageView, ImageViewCfg, PerspectiveCameraCfg, VisualizerCfg, WindowCfg
 
-pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.kitless]
+pytestmark = [pytest.mark.integration, pytest.mark.rendering]
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="EGL presentation test requires Linux.")
 @pytest.mark.parametrize("failure", [False, True])
 def test_window_session_reuses_native_context_and_releases_scene(monkeypatch, failure):
     """Switching releases the old scene and panels, preserving GL resources until normal or failed exit."""
-    from newton._src.viewer.gui.viewer_gui import ViewerGui
+    from newton._src.viewer.viewer_gl import RendererGL
 
     # Keep real GL resources and UI callbacks while avoiding a desktop dependency.
     monkeypatch.setenv("PYOPENGL_PLATFORM", "egl")
     monkeypatch.setenv("DISPLAY", ":unused")
     monkeypatch.setattr(newton_visualizer, "write_desktop_entry", lambda *_args: None)
-    initialize_gl = newton_visualizer.ViewerGL.__init__
+    initialize_gl = RendererGL.__init__
 
-    def initialize_egl(viewer, *args, **kwargs):
+    def initialize_egl(renderer, *args, **kwargs):
         kwargs["headless"] = True
-        initialize_gl(viewer, *args, **kwargs)
-        viewer.gui = ViewerGui(viewer, viewer.renderer.window, workspace_enabled=True)
+        initialize_gl(renderer, *args, **kwargs)
 
-    monkeypatch.setattr(newton_visualizer.ViewerGL, "__init__", initialize_egl)
+    monkeypatch.setattr(RendererGL, "__init__", initialize_egl)
     cfg = VisualizerCfg(window=WindowCfg(size=(480, 320)), backend=NewtonGLBackendCfg())
-    provider = SimpleNamespace(num_envs=1)
+    provider = SimpleNamespace(num_envs=1, get_interactive_scene=lambda: None)
     sim = SimpleNamespace(
         get_scene_data_provider=lambda: provider,
+        get_physics_step_count=lambda: 2,
+        get_physics_dt=lambda: 0.1,
         device="cpu",
         backend_manager=SimpleNamespace(backend_name="newton"),
         cfg=SimpleNamespace(gravity=(0.0, 0.0, -9.81)),
@@ -67,8 +68,8 @@ def test_window_session_reuses_native_context_and_releases_scene(monkeypatch, fa
             viewer.set_model(model)
             branding_callbacks = tuple(viewer.gui._ui_callbacks.get("free", []))
             assert viewer._render_training_controls in viewer.gui._ui_callbacks["side"]
-            if viewer._workspace_enabled:
-                assert viewer._render_branding in branding_callbacks
+            assert viewer._workspace_enabled
+            assert viewer._render_branding in branding_callbacks
             viewer.log_points("program/particles", points=model.particle_q, radii=0.1)
             program_panel = Mock()
             first.register_ui_callback(program_panel, position="panel")
@@ -110,7 +111,7 @@ def test_window_session_reuses_native_context_and_releases_scene(monkeypatch, fa
             assert viewer._view_controls is None
             assert window.context is context
 
-            second = NewtonGLVisualizer(cfg)
+            second = NewtonGLVisualizer(cfg.replace(backend=cfg.backend.replace(record_history=False)))
             try:
                 claimed = False
                 if hasattr(viewer.gui, "show_loading_splash"):
@@ -160,16 +161,23 @@ def test_window_session_reuses_native_context_and_releases_scene(monkeypatch, fa
                 second.reset()
                 second.reset()
                 assert viewer.gui._ui_callbacks["side"].count(viewer._render_training_controls) == 1
-                expected_panel_count = int(viewer._workspace_enabled)
-                assert (
-                    viewer.gui._ui_callbacks["side"].count(second._draw_streaming_view_controls) == expected_panel_count
-                )
+                assert viewer.gui._ui_callbacks["side"].count(second._draw_streaming_view_controls) == 1
                 assert viewer._view_controls == second._draw_streaming_view_controls
                 assert tuple(viewer.gui._ui_callbacks.get("free", [])) == branding_callbacks
                 viewer.gui.workspace.bind()
                 assert viewer.gui.workspace.history is not old_history
                 assert viewer.gui.workspace.bindings.control is second.backend.control
                 assert not viewer.gui.workspace.can_edit_control()
+                if not failure:
+                    history = viewer.gui.workspace.history
+                    assert history.recording  # The detached window retained the previous program's preference.
+                    second.current_image_view = ImageView(ImageViewCfg(source=PerspectiveCameraCfg()))
+                    viewer.set_rendering_paused(True)
+                    second._render_frame()
+                    assert not history.recording
+                    history.set_recording(True)
+                    second._render_frame()
+                    assert history.recording  # The user's current-program toggle persists after first bind.
             finally:
                 second.close()
             if failure:

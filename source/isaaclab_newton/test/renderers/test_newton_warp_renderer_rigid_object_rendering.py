@@ -9,9 +9,11 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+
 from isaaclab.test.utils import launch_test_simulation
 
-launch_test_simulation(enable_cameras=True)
+launch_test_simulation(cfg=NewtonCfg())
 
 import numpy as np
 import pytest
@@ -19,7 +21,7 @@ import warp as wp
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_newton.renderers.newton_warp_renderer import NewtonWarpRenderer
 
-from isaaclab.sim import build_simulation_context
+from isaaclab.sim import SimulationCfg, build_simulation_context
 from isaaclab.test.utils import DeviceScope, test_devices
 
 _CONTRACT_DIR = Path(__file__).resolve().parents[3] / "isaaclab" / "test" / "renderers"
@@ -35,11 +37,12 @@ pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.isaacs
 
 
 def test_kinematic_rigid_object_scale_and_pose_are_rendered() -> None:
-    """Kinematic PhysX transforms and root scale must reach two Newton Warp cameras sharing one renderer."""
+    """Kinematic Newton transforms and root scale must reach two Newton Warp cameras sharing one renderer."""
+    sim_cfg = SimulationCfg(device="cuda:0", gravity=(0.0, 0.0, 0.0), physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()))
     run_rigid_object_scale_and_pose_rendering_contract(
         RigidObjectRenderingBackend(
-            name="newton_warp (PhysX)",
-            simulation_context_factory=lambda: build_simulation_context(device="cuda:0", gravity_enabled=False),
+            name="newton_warp (Newton)",
+            simulation_context_factory=lambda: build_simulation_context(sim_cfg=sim_cfg),
             renderer_cfg=NewtonWarpRendererCfg(),
             with_second_camera=True,
         )

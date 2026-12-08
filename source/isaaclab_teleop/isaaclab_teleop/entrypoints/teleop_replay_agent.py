@@ -1216,8 +1216,8 @@ def _prepare_env_cfg(
             # Resolve the panels before launch preparation removes the other cameras, so that an
             # invalid selection or task layout fails before launch.
             selected_cameras = resolve_ovxr_camera_feeds(env_cfg, args_cli, OvxrRendererCfg())
-        env_cfg = prepare_ovxr_launch(env_cfg, task, num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
-    # A task without a physics selection keeps None: SimulationContext defaults it to PhysxCfg.
+        env_cfg = prepare_ovxr_launch(env_cfg, num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
+    # A task without a physics selection keeps None: SimulationContext defaults it to NewtonCfg.
     configs, kit_sources = validate_launch(env_cfg, vars(args_cli).copy())
     if args_cli.ovxr:
         reject_ovxr_runtime_conflicts(configs, kit_sources)

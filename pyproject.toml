@@ -208,7 +208,7 @@ mimic = [
 teleop = [
     "isaaclab-teleop",
     "isaaclab-mimic",
-    "isaaccapture[retargeters,ui,cloudxr]==1.7.118rc1 ; platform_system == 'Linux'",
+    "isaaccapture[retargeters,ui,cloudxr]==1.7.135 ; platform_system == 'Linux'",
     "dex-retargeting==0.5.0 ; platform_system == 'Linux' and platform_machine == 'x86_64'",
 ]
 # Standalone OVXR uses Capture's borrowed-renderer owner instead of the Kit runtime.
@@ -263,8 +263,9 @@ target-version = "py310"
 extend-exclude = [
     "logs",
     "_isaac_sim",
+    "_build",
+    "_repo",
     ".vscode",
-    "_*",
     ".git",
 ]
 
@@ -297,6 +298,10 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]  # Allow unused imports in __init__.py files
+# __init__.pyi stubs are export lists that lazy_export() parses at runtime: every
+# import is a re-export, wildcards are intentional, and import order decides which
+# definition wins, so the linter must not drop, merge or reorder them.
+"__init__.pyi" = ["F401", "F403", "F811", "I001"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 30
@@ -394,7 +399,6 @@ markers = [
     "benchmark: test covers the Isaac Lab benchmark framework and infrastructure",
     "rendering: test exercises the rendering / camera / visualizer pipeline",
     "smoke: tests for core installation, task, and RL functionality",
-    "kitless: test must pass inside the Kit-less container, which has no Isaac Sim runtime",
     "ov: test runs or imports the OV libraries (ovphysx, ovrtx, ovstage)",
 ]
 

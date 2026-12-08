@@ -12,9 +12,7 @@ import time
 from typing import Any
 
 
-def draw_isaaclab_logo(
-    imgui: Any, draw_list: Any, x: float, y: float, size: float, elapsed: float = 0.0
-) -> None:
+def draw_isaaclab_logo(imgui: Any, draw_list: Any, x: float, y: float, size: float, elapsed: float = 0.0) -> None:
     """Draw the CLI robot inside a square of *size* [px] at (*x*, *y*) [px].
 
     Antennas and eyes use the console greeting's NVIDIA green and cyan. The face follows the current
@@ -148,8 +146,15 @@ def draw_loading_splash(gui: Any, *, started: float | None = None) -> None:
         (gui._loading_splash_text or "Starting simulation", font, 15, 213, 72, foreground),
     ):
         _draw_centered_text(
-            imgui, draw_list, label_font, font_size * scale, center_x, top + offset * scale, width - padding * scale,
-            color, label,
+            imgui,
+            draw_list,
+            label_font,
+            font_size * scale,
+            center_x,
+            top + offset * scale,
+            width - padding * scale,
+            color,
+            label,
         )
 
     bar_left, bar_top = left + 44 * scale, top + 260 * scale

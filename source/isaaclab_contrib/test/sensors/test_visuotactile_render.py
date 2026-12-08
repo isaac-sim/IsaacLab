@@ -5,17 +5,14 @@
 
 """Tests for GelSight utility functions - primarily focused on GelsightRender."""
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation(enable_cameras=True)
-
 import os
 import tempfile
 
-import cv2
 import numpy as np
 import pytest
 import torch
+
+cv2 = pytest.importorskip("cv2")
 
 from isaaclab_contrib.sensors.tacsl_sensor.visuotactile_render import GelsightRender
 from isaaclab_contrib.sensors.tacsl_sensor.visuotactile_sensor_cfg import GelSightRenderCfg
