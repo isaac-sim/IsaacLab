@@ -235,6 +235,7 @@ def run(argv: list[str]) -> BenchmarkResult | None:
     from isaaclab.benchmark.distributed import DistributedContext
     from isaaclab.benchmark.metrics import RL_LIBRARY_DESCRIPTORS, parse_tf_logs
     from isaaclab.benchmark.schema import StartupTime
+    from isaaclab.utils.seed import configure_seed
 
     from isaaclab_rl.skrl import SkrlVecEnvWrapper, resolve_skrl_agent_cfg_entry_point, resolve_skrl_algorithm
 
@@ -381,6 +382,8 @@ def run(argv: list[str]) -> BenchmarkResult | None:
                     return BenchmarkTrainer(env=env, agents=agent, cfg=trainer_cfg)
 
             runner = _BenchmarkRunner(env, agent_cfg)
+            if args_cli.deterministic:
+                configure_seed(env_cfg.seed, torch_deterministic=True)
             bt = runner._trainer
 
             environment_step_timer = stepping.EnvironmentStepTimingRecorder(

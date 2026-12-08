@@ -5,6 +5,8 @@
 
 import os
 import random
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import numpy as np
 import torch
@@ -16,8 +18,8 @@ def configure_seed(seed: int | None, torch_deterministic: bool = False) -> int:
 
     Args:
         seed: The random seed value. If None, generates a random seed.
-        torch_deterministic: Whether torch operations should use deterministic mode. ``True`` enables PyTorch
-            deterministic algorithms; ``False`` actively disables them, including a mode enabled by an earlier call.
+        torch_deterministic: Whether to enable PyTorch deterministic algorithms. ``False`` leaves PyTorch's
+            settings as they are, so seeding an environment never undoes a mode its launcher enabled.
 
     Returns:
         The seed value that was set.
@@ -39,9 +41,17 @@ def configure_seed(seed: int | None, torch_deterministic: bool = False) -> int:
         torch.backends.cudnn.benchmark = False
         torch.backends.cudnn.deterministic = True
         torch.use_deterministic_algorithms(True)
-    else:
-        torch.backends.cudnn.benchmark = True
-        torch.backends.cudnn.deterministic = False
-        torch.use_deterministic_algorithms(False)
 
     return seed
+
+
+@contextmanager
+def preserve_torch_determinism() -> Iterator[None]:
+    """Restore the PyTorch settings that :func:`configure_seed` enables, for a run inside the caller's process."""
+    cudnn, warn_only = torch.backends.cudnn, torch.is_deterministic_algorithms_warn_only_enabled()
+    state = torch.are_deterministic_algorithms_enabled(), cudnn.benchmark, cudnn.deterministic
+    try:
+        yield
+    finally:
+        torch.use_deterministic_algorithms(state[0], warn_only=warn_only)
+        cudnn.benchmark, cudnn.deterministic = state[1:]
