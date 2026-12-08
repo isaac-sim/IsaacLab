@@ -12,7 +12,6 @@ import math
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import MISSING, mdp
-from isaaclab_isaacsim.sim.spawners.materials import PhysxRigidBodyMaterialCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
@@ -27,7 +26,7 @@ from isaaclab_tasks.utils import PresetCfg
 
 SIM_DT = 0.005
 DECIMATION = 4
-GROUND_MATERIAL = PhysxRigidBodyMaterialCfg(
+GROUND_MATERIAL = sim_utils.PhysxRigidBodyMaterialCfg(
     friction_combine_mode="multiply", restitution_combine_mode="multiply", static_friction=1.0, dynamic_friction=1.0
 )
 
