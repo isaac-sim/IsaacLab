@@ -93,3 +93,31 @@ def test_locomotion_world_configs_must_share_gear_ratios():
     with pytest.raises(ValueError, match="gear ratios"):
         gym.make(task_name, cfg=env_cfg)
     assert SimulationContext.instance() is None
+
+
+@pytest.mark.parametrize(
+    "physics", ["newton_mjwarp", pytest.param("ovphysx", marks=pytest.mark.ov)], ids=["newton_mjwarp", "ovphysx"]
+)
+def test_ended_episodes_start_from_the_reset_state(physics):
+    """A world whose Ant fell restarts at its reset pose, which the observations of the step that reset it see,
+    also where the asset reads its data from the simulation when it is read."""
+    task_name = "Isaac-Ant-MDP2"
+    env_cfg, _ = resolve_task_config(task_name, None, overrides=[f"physics={physics}"])
+    env_cfg.sim.device = "cuda:0"
+    env_cfg.scene.num_envs = 4
+    env = gym.make(task_name, cfg=env_cfg)
+    try:
+        env.reset(seed=0)
+        robot = env.unwrapped.scene["robot"]
+        actions = torch.zeros(env.action_space.shape, device=env.unwrapped.device)
+        env.step(actions)
+        pose = robot.data.root_link_pose_w.torch.clone()
+        pose[0, 2] = 0.1
+        robot.write_root_link_pose_to_sim_index(root_pose=pose[:1], env_ids=[0])
+        obs, _, terminated, _, _ = env.step(actions)
+        assert terminated.tolist() == [True, False, False, False]
+        height = robot.data.default_root_pose.torch[0, 2].item()
+        assert robot.data.root_link_pose_w.torch[0, 2].item() == pytest.approx(height)
+        assert obs["policy"][0, 0].item() == pytest.approx(height)
+    finally:
+        env.close()

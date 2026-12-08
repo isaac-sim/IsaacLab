@@ -83,17 +83,15 @@ class InteractiveSceneData:
         self._solver_state: dict[FieldSelector, Any] = {}  # The asset whose kinematics a write invalidates
         self._model_changes: dict[FieldSelector, int] = {}  # Model properties that a write changes
         newton = _newton_backend(sim)
+        # Assets whose data refreshes from the simulation when it is read, as on OvPhysX, rather than being the
+        # solver's own state: terms read their views in kernels, so :meth:`refresh` reads them.
+        self._read_assets = (
+            [] if newton is not None else [(asset, name in scene.articulations) for name, asset in assets.items()]
+        )
 
         # Articulations and rigid objects.
         for name, asset in assets.items():
-            data = asset.data
-            views = {
-                "root_link_pose_w": data.root_link_pose_w,
-                "root_com_vel_w": data.root_com_vel_w,
-                "default_root_pose": data.default_root_pose,
-                "default_root_vel": data.default_root_vel,
-                "body_link_pose_w": data.body_link_pose_w,
-            }
+            views = _asset_views(asset, name in scene.articulations)
             fields = {
                 "root_link_pose_w": FieldSchema((), wp.transformf, writable=True),
                 "root_com_vel_w": FieldSchema((), wp.spatial_vectorf, writable=True),
@@ -131,20 +129,6 @@ class InteractiveSceneData:
                         f"MDP2 replays actuators inside CUDA graphs, so it supports capturable actuators only"
                         f" (ActuatorBase.capturable), but '{name}' has the actuator groups {unsupported}."
                     )
-                views |= {
-                    "body_com_vel_w": data.body_com_vel_w,
-                    "joint_pos": data.joint_pos,
-                    "joint_vel": data.joint_vel,
-                    "default_joint_pos": data.default_joint_pos,
-                    "default_joint_vel": data.default_joint_vel,
-                    "joint_acc": data.joint_acc,
-                    "joint_pos_target": asset.actuators.target_command.position,
-                    "joint_effort_target": asset.actuators.target_command.effort,
-                    "applied_effort": asset.actuators.applied_effort,
-                    "soft_joint_pos_limits": data.soft_joint_pos_limits,
-                    "joint_vel_limits": data.joint_vel_limits,
-                    "soft_joint_vel_limits": data.soft_joint_vel_limits,
-                }
                 fields |= dict.fromkeys(
                     ("joint_acc", "applied_effort", "joint_vel_limits", "soft_joint_vel_limits"),
                     FieldSchema(("joints",)),
@@ -314,6 +298,13 @@ class InteractiveSceneData:
             if selector in self._writers:
                 self._writers[selector](mask)
         self.sim.forward()
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Refresh the views of assets that read their data from the simulation when it is read, after the simulation
+        steps or the state is written, so that terms see the current state and events write over it."""
+        for asset, articulation in self._read_assets:
+            _asset_views(asset, articulation)
 
 
 class _NewtonBackend:
@@ -347,6 +338,35 @@ class _NewtonBackend:
         if field == "root_link_pose_w" and not asset.root_view.is_floating_base:
             return self.joint_properties
         return None
+
+
+def _asset_views(asset: Any, articulation: bool) -> dict[str, ProxyArray]:
+    """Read the data fields of an articulation or rigid object, which refreshes them where the asset reads its data
+    from the simulation when it is read, as on OvPhysX."""
+    data = asset.data
+    views = {
+        "root_link_pose_w": data.root_link_pose_w,
+        "root_com_vel_w": data.root_com_vel_w,
+        "default_root_pose": data.default_root_pose,
+        "default_root_vel": data.default_root_vel,
+        "body_link_pose_w": data.body_link_pose_w,
+    }
+    if articulation:
+        views |= {
+            "body_com_vel_w": data.body_com_vel_w,
+            "joint_pos": data.joint_pos,
+            "joint_vel": data.joint_vel,
+            "default_joint_pos": data.default_joint_pos,
+            "default_joint_vel": data.default_joint_vel,
+            "joint_acc": data.joint_acc,
+            "joint_pos_target": asset.actuators.target_command.position,
+            "joint_effort_target": asset.actuators.target_command.effort,
+            "applied_effort": asset.actuators.applied_effort,
+            "soft_joint_pos_limits": data.soft_joint_pos_limits,
+            "joint_vel_limits": data.joint_vel_limits,
+            "soft_joint_vel_limits": data.soft_joint_vel_limits,
+        }
+    return views
 
 
 def _newton_backend(sim: SimulationContext) -> _NewtonBackend | None:

@@ -428,6 +428,7 @@ class MDP2Env:
             self.scene.write_data_to_sim()
             self.sim.step(render=False)
             self._update_scene(self.physics_dt * self._substeps)
+            self.scene_data.refresh()
 
     def _update_scene(self, dt: float) -> None:
         """Refresh the asset data and the sensors other than cameras after a physics step, as the scene would. The
