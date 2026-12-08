@@ -31,7 +31,7 @@ from isaaclab.actuators import (
 )
 from isaaclab.actuators.actuator_control import ArticulationActuatorControl
 from isaaclab.actuators.newton import read_group_parameter, write_group_parameter
-from isaaclab.test.utils import test_devices
+from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils.warp import ProxyArray
 
 
@@ -1021,6 +1021,56 @@ def test_masked_reset_leaves_unselected_envs_untouched(device, delay):
         wp.to_torch(delay_buffer.time_lags), torch.where(env_mask, delay or 0, initial_delay).to(torch.int)
     )
     torch.testing.assert_close(wp.to_torch(delay_buffer.num_pushes), torch.where(env_mask, 0, 3).to(torch.int))
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_delayed_actuator_step_replays_as_it_runs(device):
+    """A graph recording a delayed actuator's compute and mask reset, with Torch joining the recording on Warp's
+    stream from a memory pool of its own as the MDP2 environment records a step, replays as the calls run outside
+    any capture, step after step, with commands, joint state and mask changed in place."""
+    num_envs = 4
+    cfg = DelayedPDActuatorCfg(joint_names_expr=[".*"], stiffness=2.0, damping=0.5, min_delay=0, max_delay=2)
+    runs = []
+    for _ in range(2):
+        torch.manual_seed(0)
+        control = FakeActuatorControl(num_envs=num_envs, device=device)
+        runs.append(
+            (control, ActuatorCollection({"delayed": cfg}, control), wp.zeros(num_envs, wp.bool, device=device))
+        )
+
+    def write_inputs(step: int):
+        values = torch.arange(num_envs * 3, dtype=torch.float32, device=device).view(num_envs, 3) + 10.0 * step
+        for control, collection, env_mask in runs:
+            for offset, channel in enumerate(("position", "velocity", "effort")):
+                getattr(collection.target_command, channel).torch.copy_(values + offset)
+            control.joint_pos.torch.copy_(values * 0.1)
+            control.joint_vel.torch.copy_(values * 0.2)
+            wp.to_torch(env_mask).copy_(torch.arange(num_envs, device=device) % 3 == step % 3)
+
+    def run_step(collection: ActuatorCollection, env_mask: wp.array):
+        collection.compute()
+        collection.reset(env_mask=env_mask)
+
+    def state(collection: ActuatorCollection) -> list[torch.Tensor]:
+        delay_buffer = collection["delayed"]._delay_buffer
+        outputs = [getattr(collection.output_command, channel).torch for channel in ("position", "velocity", "effort")]
+        outputs += [collection.computed_effort.torch, wp.to_torch(delay_buffer.num_pushes)]
+        return [output.clone() for output in (*outputs, wp.to_torch(delay_buffer.time_lags))]
+
+    write_inputs(0)
+    for _, collection, env_mask in runs:
+        run_step(collection, env_mask)
+    (_, eager, eager_mask), (_, recorded, recorded_mask) = runs
+    pool = torch.cuda.MemPool()
+    with torch.cuda.stream(wp.stream_to_torch(wp.get_stream(device))), torch.cuda.use_mem_pool(pool):
+        with wp.ScopedCapture(device=device) as capture:
+            run_step(recorded, recorded_mask)
+    for step in range(1, 6):
+        write_inputs(step)
+        run_step(eager, eager_mask)
+        wp.capture_launch(capture.graph)
+        for expected, replayed in zip(state(eager), state(recorded)):
+            torch.testing.assert_close(replayed, expected, msg=f"step {step}")
 
 
 @pytest.mark.parametrize("name", ["positions_delay_buffer", "velocities_delay_buffer", "efforts_delay_buffer"])

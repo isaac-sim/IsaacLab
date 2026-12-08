@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import contextlib
+
 import pytest
 import torch
 import warp as wp
@@ -201,65 +203,96 @@ def test_delay_buffer_seed_follows_torch(device):
         torch.testing.assert_close(lags, again)
 
 
+def _circular(device: str) -> tuple[CircularBufferWarp, dict[str, wp.array]]:
+    """A circular buffer stacking along its first sample dimension, with its input, mask and outputs."""
+    buffer = CircularBufferWarp(3, BATCH_SIZE, device, stack_dim=1)
+    arrays = {
+        "data": wp.from_torch(_sample(0, device, (2, DIM)).clone()),
+        "mask": wp.zeros(BATCH_SIZE, dtype=wp.bool, device=device),
+        "history": wp.zeros((BATCH_SIZE, 3, 2, DIM), dtype=wp.float32, device=device),
+        "stacked": wp.zeros((BATCH_SIZE, 6, DIM), dtype=wp.float32, device=device),
+    }
+    return buffer, arrays
+
+
+def _delay(device: str) -> tuple[DelayBufferWarp, dict[str, wp.array]]:
+    """A delay buffer drawing its lags, with its input, mask and output."""
+    buffer = DelayBufferWarp(2, BATCH_SIZE, device, hold_prob=0.5)
+    arrays = {
+        "data": wp.from_torch(_sample(0, device).clone()),
+        "mask": wp.zeros(BATCH_SIZE, dtype=wp.bool, device=device),
+        "out": wp.zeros((BATCH_SIZE, DIM), dtype=wp.float32, device=device),
+    }
+    return buffer, arrays
+
+
+# name: (buffer, public call)
+CAPTURED_CALLS = {
+    "circular.append": (_circular, lambda buffer, arrays: buffer.append(arrays["data"])),
+    "circular.read": (_circular, lambda buffer, arrays: buffer.read(arrays["history"])),
+    "circular.read_stacked": (_circular, lambda buffer, arrays: buffer.read_stacked(arrays["stacked"])),
+    "circular.reset_mask": (_circular, lambda buffer, arrays: buffer.reset(batch_mask=arrays["mask"])),
+    "circular.reset_all": (_circular, lambda buffer, arrays: buffer.reset()),
+    "delay.compute": (_delay, lambda buffer, arrays: buffer.compute(arrays["data"], arrays["out"])),
+    "delay.compute_without_record": (
+        _delay,
+        lambda buffer, arrays: buffer.compute(arrays["data"], arrays["out"], update_history=False),
+    ),
+    "delay.reset_mask": (_delay, lambda buffer, arrays: buffer.reset(batch_mask=arrays["mask"])),
+    "delay.reset_all": (_delay, lambda buffer, arrays: buffer.reset()),
+}
+
+
+def _step(buffer, arrays: dict[str, wp.array], step: int):
+    """Write the step's input and mask in place and record the input outside any capture."""
+    wp.to_torch(arrays["data"]).copy_(_sample(step, buffer.device, tuple(arrays["data"].shape[1:])))
+    wp.to_torch(arrays["mask"]).copy_(torch.arange(BATCH_SIZE, device=buffer.device) % 3 == step % 3)
+    if isinstance(buffer, CircularBufferWarp):
+        buffer.append(arrays["data"])
+    else:
+        buffer.compute(arrays["data"], arrays["out"])
+
+
+def _state(buffer, arrays: dict[str, wp.array]) -> list[torch.Tensor]:
+    """The buffer's samples, counts and lags, and the call's outputs."""
+    if isinstance(buffer, CircularBufferWarp):
+        history = wp.zeros_like(arrays["history"])
+        buffer.read(history)
+        state = [history, buffer.current_length, arrays["history"], arrays["stacked"]]
+    else:
+        state = [buffer.num_pushes, buffer.time_lags, arrays["out"]]
+    return [wp.to_torch(array).clone() for array in state]
+
+
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-def test_buffers_run_outside_and_inside_a_capture(device):
-    """Outside any capture the calls step the buffers, and a call with another output writes that output; inside the
-    caller's capture the calls are recorded into its graph, whose replays step the buffers as the Torch buffers
-    step."""
-    history = CircularBufferWarp(3, BATCH_SIZE, device)
-    frames = CircularBufferWarp(2, BATCH_SIZE, device, stack_dim=1)
-    delay = DelayBufferWarp(2, BATCH_SIZE, device)
-    history_ref = CircularBuffer(3, BATCH_SIZE, device)
-    frames_ref = CircularBuffer(2, BATCH_SIZE, device, stack_dim=1)
-    delay_ref = DelayBuffer(2, BATCH_SIZE, device)
-    lags = torch.tensor([0, 1, 2, 2, 1, 0], dtype=torch.int32, device=device)
-    delay.set_time_lag(lags)
-    delay_ref.set_time_lag(lags)
-    data = wp.from_torch(_sample(0, device).clone())
-    image = _channels_first(0, device).clone()
-    rgb = wp.from_torch(image)
-    delay_out = wp.zeros((BATCH_SIZE, DIM), dtype=wp.float32, device=device)
-    other_out = wp.zeros_like(delay_out)
-    history_out = torch.zeros((BATCH_SIZE, 3, DIM), device=device)
-    frames_out = torch.zeros((BATCH_SIZE, 6, 4, 5), dtype=torch.uint8, device=device)
-
-    def check(step: int, message: str):
-        sample = _sample(step, device)
-        history_ref.append(sample)
-        frames_ref.append(_channels_first(step, device))
-        expected_delay = delay_ref.compute(sample)
-        history.read(wp.from_torch(history_out))
-        frames.read_stacked(wp.from_torch(frames_out))
-        torch.testing.assert_close(history_out, history_ref.buffer, msg=message)
-        torch.testing.assert_close(frames_out, frames_ref.stacked, msg=message)
-        return expected_delay
-
-    def write_inputs(step: int):
-        wp.to_torch(data).copy_(_sample(step, device))
-        image.copy_(_channels_first(step, device))
-
-    # outside any capture, the third call into another output
-    for step in range(3):
-        write_inputs(step)
-        out = delay_out if step < 2 else other_out
-        before = wp.to_torch(delay_out).clone()
-        history.append(data)
-        frames.append(rgb)
-        delay.compute(data, out)
-        expected_delay = check(step, f"step {step}")
-        torch.testing.assert_close(wp.to_torch(out), expected_delay, msg=f"step {step}")
-        if out is other_out:
-            torch.testing.assert_close(wp.to_torch(delay_out), before)
-    # inside the caller's capture
-    with wp.ScopedCapture(device=device) as capture:
-        history.append(data)
-        frames.append(rgb)
-        delay.compute(data, delay_out)
-    for step in range(3, 8):
-        write_inputs(step)
+@pytest.mark.parametrize("torch_joins", [False, True], ids=("warp", "torch-joins"))
+@pytest.mark.parametrize("call", CAPTURED_CALLS)
+def test_buffer_calls_replay_as_they_run(device, torch_joins, call):
+    """A graph recording a public call replays as the call runs outside any capture, step after step, with inputs
+    changed in place: recorded by Warp alone, and with Torch joining the recording on Warp's stream from a memory
+    pool of its own, as the MDP2 environment records a step."""
+    build, run = CAPTURED_CALLS[call]
+    torch.manual_seed(0)
+    eager = build(device)
+    torch.manual_seed(0)
+    recorded = build(device)
+    for buffer, arrays in (eager, recorded):
+        _step(buffer, arrays, 0)
+        run(buffer, arrays)
+    pool = torch.cuda.MemPool() if torch_joins else None
+    with contextlib.ExitStack() as recording:
+        if torch_joins:
+            recording.enter_context(torch.cuda.stream(wp.stream_to_torch(wp.get_stream(device))))
+            recording.enter_context(torch.cuda.use_mem_pool(pool))
+        capture = recording.enter_context(wp.ScopedCapture(device=device))
+        run(*recorded)
+    for step in range(1, 6):
+        for buffer, arrays in (eager, recorded):
+            _step(buffer, arrays, step)
+        run(*eager)
         wp.capture_launch(capture.graph)
-        expected_delay = check(step, f"replay {step}")
-        torch.testing.assert_close(wp.to_torch(delay_out), expected_delay, msg=f"replay {step}")
+        for expected, replayed in zip(_state(*eager), _state(*recorded)):
+            torch.testing.assert_close(replayed, expected, msg=f"step {step}")
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
