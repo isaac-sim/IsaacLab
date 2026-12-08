@@ -387,8 +387,8 @@ def test_newton_warp_supported_output_types_key_set():
     assert specs[RenderBufferKind.RGB_HDR] == RenderBufferSpec(3, wp.float32)
 
 
-def test_camera_cfg_rejects_outputs_unsupported_by_renderer():
-    """Camera config validation rejects output types absent from the renderer contract and accepts supported ones."""
+def test_camera_cfg_validates_render_settings_and_outputs():
+    """Camera config validation rejects malformed settings and unsupported outputs before startup."""
     pytest.importorskip("isaaclab_newton")
     from isaaclab_newton.renderers import NewtonWarpRendererCfg
 
@@ -419,6 +419,16 @@ def test_camera_cfg_rejects_outputs_unsupported_by_renderer():
     # A bare name is neither a class nor an import string, so it would fail only at the first capture.
     with pytest.raises(ValueError, match="import string"):
         validate(make_cfg("rgb_hdr", TensorProcessorCfg(func="ShadeDepth", inputs=["rgb_hdr"], outputs=["rgb"])))
+
+    cfg = make_cfg("rgb_hdr")
+    for setting in (("Int", 100), ["Int", 100]):
+        cfg.render_settings = {"omni:rtx:rtpt:spp": setting}
+        validate(cfg)
+    for setting in ("[Int,100]", ("Int",), (1, 100)):
+        cfg.render_settings = {"omni:rtx:rtpt:spp": setting}
+        with pytest.raises(ValueError, match="Camera render setting 'omni:rtx:rtpt:spp'") as error:
+            validate(cfg)
+        assert f"not {setting!r}." in str(error.value)
 
 
 def test_camera_processors_allow_async_rendering():
