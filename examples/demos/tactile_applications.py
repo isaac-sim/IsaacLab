@@ -110,11 +110,13 @@ import newton
 import newton.utils
 import torch
 import trimesh
+import warp as wp
 from isaaclab_newton.cloner import newton_builder_world_hook
 from isaaclab_newton.physics import HydroelasticSDFCfg, MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg
 from isaaclab_newton.sensors import TactileSensor, TactileSensorCfg
 from isaaclab_newton.sim.schemas import NewtonCollisionCfg, NewtonSDFCollisionCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
+from newton._src.geometry.sdf_texture import TextureSDFData
 from PIL import Image, ImageDraw, ImageFont
 from scipy.ndimage import gaussian_filter
 from scipy.optimize import least_squares
@@ -151,6 +153,8 @@ _TACTILE_GROUP, _ROBOT_GROUP = 10, 2
 
 PAD_KH = 2.0e7  # Compliant elastomer pad pressure gradient [Pa/m] (~2 N at 1 mm over 1 cm^2)
 DRUM_KH = 1.0e9  # Rigid drum rings [Pa/m]
+KH_RATIO_MIN, KH_RATIO_MAX = 1.0, 500.0
+SDF_RES_PRESETS: tuple[int, ...] = (32, 64, 128, 192)
 HYDRO_GAP = 0.001  # Contact gap [m]
 REFERENCE_SEARCH = 0.002  # SensorTactile undeformed surface search [m]
 
@@ -1297,6 +1301,156 @@ class TactileDrumController:
         _, self.reverse = imgui.checkbox("Reverse spin", self.reverse)
 
 
+class HydroelasticTuner:
+    """Live runtime controls for hydroelastic stiffness ratio (``drum_kh / pad_kh``) and drum SDF resolution.
+
+    Updates ``model.shape_material_kh`` and swaps lazily cached per-preset ``TextureSDFData`` descriptors
+    in-place across ``model``, ``HydroelasticSDF``, and ``SensorTactile`` without reallocating GPU buffers,
+    keeping CUDA graph replay intact.
+    """
+
+    def __init__(self, sim: sim_utils.SimulationContext, tactile: TactileSensor) -> None:
+        backend = sim.backend_manager.backend
+        self._model = backend.model
+        self._hydro = backend.collision_pipeline.hydroelastic_sdf
+        self._sensor = tactile.tactile_view
+        self.kh_ratio: float = DRUM_KH / PAD_KH
+        self.sdf_res: int = SDF_RES_PRESETS[-1]
+
+        specs: dict[str, tuple[int, Callable[[], trimesh.Trimesh], float, int]] = {
+            f"ring_{k}": (k, spec.mesh_fn, 0.005, SDF_RES_PRESETS[-1]) for k, spec in enumerate(RING_SPECS)
+        }
+        specs["ring_4_artery"] = (4, _build_radial_artery_mesh, 0.004, 96)
+        specs["ring_4_fingerprint"] = (4, _build_fingerprint_pad_mesh, 0.004, 176)
+
+        sdf_indices = self._model._shape_sdf_index.numpy()
+        self._parts: dict[str, tuple[int, int, int, Callable[[], trimesh.Trimesh], float, int]] = {}
+        self._meshes: dict[str, trimesh.Trimesh] = {}
+        self._sdf_cache: dict[tuple[str, int], tuple[wp.array, object, object, object, object, float]] = {}
+        self._applied_res: dict[str, int] = {}
+
+        for shape_idx, label in enumerate(self._model.shape_label):
+            if "/Drum/" not in label:
+                continue
+            part = label.split("/Drum/", 1)[1].split("/", 1)[0]
+            if part not in specs:
+                continue
+            ring_idx, mesh_fn, band, default_res = specs[part]
+            sdf_idx = int(sdf_indices[shape_idx])
+            self._parts[part] = (ring_idx, shape_idx, sdf_idx, mesh_fn, band, default_res)
+            self._applied_res[part] = SDF_RES_PRESETS[-1]
+            # Snapshot startup (highest-resolution) SDF entry so restoring 192 is instant and exact.
+            snap = wp.empty(1, dtype=TextureSDFData, device=self._model.device)
+            wp.copy(snap, self._model._texture_sdf_data, dest_offset=0, src_offset=sdf_idx, count=1)
+            voxel_mm = float(np.max(snap.numpy()[0]["voxel_size"]) * 1.0e3)
+            self._sdf_cache[(part, SDF_RES_PRESETS[-1])] = (
+                snap,
+                self._model._texture_sdf_coarse_textures[sdf_idx],
+                self._model._texture_sdf_subgrid_textures[sdf_idx],
+                self._model._texture_sdf_subgrid_start_slots[sdf_idx],
+                None,
+                voxel_mm,
+            )
+
+    def set_kh_ratio(self, ratio: float) -> None:
+        """Update drum hydroelastic stiffness ``drum_kh = PAD_KH * ratio`` in-place on GPU."""
+        self.kh_ratio = float(np.clip(ratio, KH_RATIO_MIN, KH_RATIO_MAX))
+        val = wp.array([PAD_KH * self.kh_ratio], dtype=wp.float32, device=self._model.device)
+        for _, shape_idx, *_ in self._parts.values():
+            wp.copy(self._model.shape_material_kh, val, dest_offset=shape_idx, src_offset=0, count=1)
+
+    def _get_or_build_sdf(self, part: str, preset: int) -> tuple[wp.array, object, object, object, object, float]:
+        key = (part, preset)
+        if key not in self._sdf_cache:
+            _, _, _, mesh_fn, band, default_res = self._parts[part]
+            mesh = self._meshes.setdefault(part, mesh_fn())
+            nmesh = newton.Mesh(mesh.vertices, mesh.faces)
+            nmesh.build_sdf(
+                max_resolution=min(preset, default_res),
+                narrow_band_range=(-band, band),
+                margin=band,
+                scale=(1.0, 1.0, 1.0),
+                paired_samples=bool(self._model._sdf_texture_paired_samples),
+                device=self._model.device,
+            )
+            td = nmesh.sdf.to_texture_kernel_data()
+            arr = wp.array([td], dtype=TextureSDFData, device=self._model.device)
+            voxel_mm = float(np.max(td.voxel_size) * 1.0e3)
+            self._sdf_cache[key] = (
+                arr,
+                nmesh.sdf._coarse_texture,
+                nmesh.sdf._subgrid_texture,
+                td.subgrid_start_slots,
+                nmesh.sdf,
+                voxel_mm,
+            )
+        return self._sdf_cache[key]
+
+    def sync_ring_sdf(self, ring_idx: int) -> None:
+        """Ensure all drum shapes belonging to ``ring_idx`` use the selected :attr:`sdf_res` preset."""
+        changed = False
+        for part, (r_idx, shape_idx, sdf_idx, *_) in self._parts.items():
+            if r_idx != ring_idx or self._applied_res[part] == self.sdf_res:
+                continue
+            arr, coarse_tex, subgrid_tex, slots, _, _ = self._get_or_build_sdf(part, self.sdf_res)
+            wp.copy(self._model._texture_sdf_data, arr, dest_offset=sdf_idx, src_offset=0, count=1)
+            wp.copy(self._hydro._shape_sdf_data, arr, dest_offset=shape_idx, src_offset=0, count=1)
+            wp.copy(self._sensor._shape_sdf, arr, dest_offset=shape_idx, src_offset=0, count=1)
+            self._model._texture_sdf_coarse_textures[sdf_idx] = coarse_tex
+            self._model._texture_sdf_subgrid_textures[sdf_idx] = subgrid_tex
+            self._model._texture_sdf_subgrid_start_slots[sdf_idx] = slots
+            self._applied_res[part] = self.sdf_res
+            changed = True
+        if changed:
+            wp.synchronize()
+
+    def set_sdf_resolution(self, preset: int, active_ring: int) -> None:
+        """Select a discrete SDF resolution preset and immediately swap the active ring's GPU texture SDF."""
+        if preset not in SDF_RES_PRESETS:
+            raise ValueError(f"Unsupported SDF resolution preset {preset}; choose from {SDF_RES_PRESETS}.")
+        self.sdf_res = preset
+        self.sync_ring_sdf(active_ring)
+
+    def active_voxel_mm(self, ring_idx: int) -> float:
+        """Return the current SDF voxel pitch [mm] of ``ring_idx``."""
+        part = f"ring_{ring_idx}"
+        entry = self._sdf_cache.get((part, self._applied_res.get(part, SDF_RES_PRESETS[-1])))
+        return entry[5] if entry is not None else 0.0
+
+    def draw_ui(self, imgui, active_ring: int) -> None:
+        """Render live ``k_h`` stiffness ratio and discrete SDF resolution sliders in the ImGui sidebar."""
+        imgui.separator()
+        imgui.text("Hydroelastic tuning (live)")
+
+        log_flag = getattr(getattr(imgui, "SliderFlags_", None), "logarithmic", 0)
+        changed_kh, new_ratio = imgui.slider_float(
+            "k_h ratio (drum/pad)", float(self.kh_ratio), KH_RATIO_MIN, KH_RATIO_MAX, "%.1f:1", log_flag
+        )
+        if changed_kh:
+            self.set_kh_ratio(new_ratio)
+        for i, preset_ratio in enumerate((1.0, 10.0, 50.0, 200.0)):
+            if i > 0:
+                imgui.same_line()
+            if imgui.button(f"{int(preset_ratio)}:1##kh_{int(preset_ratio)}"):
+                self.set_kh_ratio(preset_ratio)
+
+        res_idx = SDF_RES_PRESETS.index(self.sdf_res)
+        changed_res, new_idx = imgui.slider_int(
+            "Drum SDF res",
+            res_idx,
+            0,
+            len(SDF_RES_PRESETS) - 1,
+            f"{self.sdf_res} ({self.active_voxel_mm(active_ring):.2f} mm)",
+        )
+        if changed_res:
+            self.set_sdf_resolution(SDF_RES_PRESETS[new_idx], active_ring)
+        for i, res in enumerate(SDF_RES_PRESETS):
+            if i > 0:
+                imgui.same_line()
+            if imgui.button(f"{'> ' if res == self.sdf_res else ''}{res}##sdf_{res}"):
+                self.set_sdf_resolution(res, active_ring)
+
+
 def _apply_studio_lighting(gl_vis: NewtonGLVisualizer) -> None:
     """Tune Newton GL shadow frustum and hemispherical fill for dramatic dark-obsidian close-up lighting."""
     renderer = getattr(getattr(gl_vis, "_viewer", None), "renderer", None)
@@ -1419,13 +1573,17 @@ def main() -> None:
             return
 
         if gl_vis is not None:
+            tuner = HydroelasticTuner(sim, tactile)
 
             def _ui_callback(imgui) -> None:
                 controller.draw_ui(imgui, latest_peak_mm, full_scale_m)
+                tuner.draw_ui(imgui, controller.active_ring)
                 if latest_img is not None and getattr(gl_vis, "_viewer", None) is not None:
                     gl_vis._viewer.log_image("Index Fingertip Tactile Map", latest_img)
 
             gl_vis.register_ui_callback(_ui_callback, position="side")
+        else:
+            tuner = None
 
         step, cycle_steps = 0, max(1, int(round(args_cli.cycle_sec / SIM_DT)))
         next_wall = time.perf_counter() + SIM_DT
@@ -1436,6 +1594,8 @@ def main() -> None:
                 controller.poll_keyboard(gl_vis, SIM_DT)
 
             controller.step(SIM_DT)
+            if tuner is not None:
+                tuner.sync_ring_sdf(controller.active_ring)
             scene.write_data_to_sim()
             sim.step()
             step += 1
