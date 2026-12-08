@@ -3,8 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Isaac Sim PhysX configuration of the stack tasks with a surface gripper."""
-
 from isaaclab_isaacsim.physics import PhysxCfg
 
 SURFACE_GRIPPER_PHYSX_CFG = PhysxCfg(

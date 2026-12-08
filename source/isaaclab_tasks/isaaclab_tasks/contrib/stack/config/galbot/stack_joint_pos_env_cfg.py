@@ -420,7 +420,7 @@ class GalbotRightArmCubeStackEnvCfg(GalbotLeftArmCubeStackEnvCfg):
         # post init of parent
         super().__post_init__()
         # SurfaceGripper still uses Isaac Sim's GripperView.
-        from isaaclab_tasks.contrib.stack.surface_gripper_physics_cfg import SURFACE_GRIPPER_PHYSX_CFG
+        from ...surface_gripper_physics_cfg import SURFACE_GRIPPER_PHYSX_CFG
 
         physics = SURFACE_GRIPPER_PHYSX_CFG.copy()
         self.sim.physics = preset(default=physics, physx=physics)

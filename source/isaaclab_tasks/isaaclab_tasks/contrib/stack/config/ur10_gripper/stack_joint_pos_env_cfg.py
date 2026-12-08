@@ -23,8 +23,9 @@ from isaaclab_tasks.contrib.stack.stack_env_cfg import (
     raise_if_surface_gripper_on_gpu,
     raise_if_surface_gripper_on_newton,
 )
-from isaaclab_tasks.contrib.stack.surface_gripper_physics_cfg import SURFACE_GRIPPER_PHYSX_CFG
 from isaaclab_tasks.utils import preset
+
+from ...surface_gripper_physics_cfg import SURFACE_GRIPPER_PHYSX_CFG
 
 from isaaclab_assets.robots.universal_robots import (  # isort: skip
     UR10_LONG_SUCTION_CFG,
