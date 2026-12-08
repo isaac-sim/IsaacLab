@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import functools
+from dataclasses import MISSING
 from types import SimpleNamespace
 
 import numpy as np
@@ -17,7 +18,7 @@ from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg, Asset, AssetBaseCfg, RigidObjectCfg, RigidObjectCollectionCfg
 from isaaclab.cloner import CloneCfg
 from isaaclab.markers import SPHERE_MARKER_CFG, VisualizationMarkers
-from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
+from isaaclab.scene import CollisionGroupCfg, InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg
 from isaaclab.sim import SimulationCfg, build_simulation_context
 from isaaclab.utils import configclass, instantiate, replace
@@ -199,7 +200,7 @@ def test_scene_publishes_plan_before_replicate(monkeypatch: pytest.MonkeyPatch):
 
     captured: list = []
 
-    def fake_replicate(plan):
+    def fake_replicate(plan, **_):
         sim = sim_utils.SimulationContext.instance()
         captured.append((plan, sim.get_clone_plan()))
         root = sim.stage.GetPrimAtPath(plan.env_template.format(0))
@@ -367,3 +368,111 @@ def assert_state_different(s1: dict, s2: dict, path=""):
             if not torch.equal(v1, v2):
                 return  # found a difference → success
     pytest.fail(f"No differing tensor found in nested state at {path}")
+
+
+def _write_two_collider_body(path) -> str:
+    """Write a rigid body with a lower ``foot`` and an upper ``body`` collider, each a 0.2 m cube."""
+    from pxr import Usd, UsdGeom, UsdPhysics
+
+    stage = Usd.Stage.CreateNew(str(path))
+    root = UsdGeom.Xform.Define(stage, "/Tool").GetPrim()
+    stage.SetDefaultPrim(root)
+    UsdPhysics.RigidBodyAPI.Apply(root)
+    UsdPhysics.MassAPI.Apply(root).CreateMassAttr(1.0)
+    for name, height in (("foot", -0.2), ("body", 0.0)):
+        cube = UsdGeom.Cube.Define(stage, f"/Tool/{name}")
+        cube.CreateSizeAttr(0.2)
+        cube.AddTranslateOp().Set((0.0, 0.0, height))
+        UsdPhysics.CollisionAPI.Apply(cube.GetPrim())
+    stage.Save()
+    return str(path)
+
+
+def _falling_cube(name: str, x: float, z: float) -> RigidObjectCfg:
+    return RigidObjectCfg(
+        prim_path=f"{{ENV_REGEX_NS}}/{name}",
+        spawn=sim_utils.CuboidCfg(
+            size=(0.2, 0.2, 0.2),
+            rigid_props=sim_utils.RigidBodyPropertiesCfg(),
+            mass_props=sim_utils.MassPropertiesCfg(mass=1.0),
+            collision_props=sim_utils.CollisionPropertiesCfg(),
+        ),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(x, 0.0, z)),
+    )
+
+
+@configclass
+class CollisionFilterSceneCfg(InteractiveSceneCfg):
+    """A static support (top at z=0.1) under a stack of two cubes and a two-collider body."""
+
+    support = AssetBaseCfg(
+        prim_path="{ENV_REGEX_NS}/Support",
+        spawn=sim_utils.CuboidCfg(size=(2.0, 1.0, 0.2), collision_props=sim_utils.CollisionPropertiesCfg()),
+    )
+    lower = _falling_cube("Lower", -0.5, 0.4)
+    upper = _falling_cube("Upper", -0.5, 0.7)
+    tool = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Tool",
+        spawn=sim_utils.UsdFileCfg(usd_path=MISSING),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.5, 0.0, 0.7)),
+    )
+
+
+_CUBES = r"{ENV_REGEX_NS}/(Lower|Upper)/.*"
+_SUPPORT = r"{ENV_REGEX_NS}/Support/.*"
+
+
+@pytest.mark.parametrize("physics", ["ovphysx", "newton"])
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+@pytest.mark.parametrize(
+    "case, groups",
+    [
+        # no groups: the cubes stack on the support and the body rests on its foot
+        ("none", None),
+        # a group that filters itself: the upper cube falls into the lower one
+        ("self", {"cubes": CollisionGroupCfg(prim_path_exprs=(_CUBES,), filtered_groups=("cubes",))}),
+        # a group that filters another mesh: both cubes fall through the support
+        (
+            "other",
+            {
+                "cubes": CollisionGroupCfg(prim_path_exprs=(_CUBES,), filtered_groups=("support",)),
+                "support": CollisionGroupCfg(prim_path_exprs=(_SUPPORT,)),
+            },
+        ),
+        # one collider of a body filters the support: the body rests on its other collider
+        (
+            "collider",
+            {
+                "foot": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Tool/foot",), filtered_groups=("support",)),
+                "support": CollisionGroupCfg(prim_path_exprs=(_SUPPORT,)),
+            },
+        ),
+    ],
+)
+def test_collision_filter_changes_contacts(tmp_path, physics, device, case, groups):
+    """Scene collision groups remove exactly the filtered contacts on each physics backend."""
+    if physics == "newton":
+        physics_cfg = pytest.importorskip("isaaclab_newton.physics").NewtonCfg()
+    else:
+        physics_cfg = OvPhysxCfg()
+    sim_cfg = SimulationCfg(physics=physics_cfg, device=device, dt=1.0 / 120.0)
+    with build_simulation_context(device=device, sim_cfg=sim_cfg, add_ground_plane=False) as sim:
+        sim._app_control_on_stop_handle = None
+        cfg = CollisionFilterSceneCfg(num_envs=2, env_spacing=3.0, collision_filter=groups)
+        cfg.tool.spawn.usd_path = _write_two_collider_body(tmp_path / "tool.usda")
+        scene = InteractiveScene(cfg)
+        sim.reset()
+        for _ in range(180):
+            sim.step()
+            scene.update(sim.get_physics_dt())
+        lower, upper, tool = (scene[name].data.root_pos_w.torch[:, 2] for name in ("lower", "upper", "tool"))
+
+    def assert_height(actual, expected):
+        torch.testing.assert_close(actual, torch.full_like(actual, expected), atol=0.03, rtol=0.0)
+
+    if case == "other":
+        assert (lower < -0.5).all() and (upper < -0.5).all()
+    else:
+        assert_height(lower, 0.2)
+        assert_height(upper, 0.2 if case == "self" else 0.4)
+    assert_height(tool, 0.2 if case == "collider" else 0.4)
