@@ -204,6 +204,32 @@ def _triangulate_faces(prim) -> np.ndarray:
     return np.asarray(faces, dtype=np.int64)
 
 
+def create_primitive_mesh(prim) -> trimesh.Trimesh:
+    """Create a trimesh mesh from a USD primitive (Cube, Sphere, Cylinder, etc.)."""
+    import trimesh
+
+    from pxr import UsdGeom
+
+    prim_type = prim.GetTypeName()
+    if prim_type == "Cube":
+        size = UsdGeom.Cube(prim).GetSizeAttr().Get()
+        return trimesh.creation.box(extents=(size, size, size))
+    elif prim_type == "Sphere":
+        r = UsdGeom.Sphere(prim).GetRadiusAttr().Get()
+        return trimesh.creation.icosphere(subdivisions=3, radius=r)
+    elif prim_type == "Cylinder":
+        c = UsdGeom.Cylinder(prim)
+        return trimesh.creation.cylinder(radius=c.GetRadiusAttr().Get(), height=c.GetHeightAttr().Get())
+    elif prim_type == "Capsule":
+        c = UsdGeom.Capsule(prim)
+        return trimesh.creation.capsule(radius=c.GetRadiusAttr().Get(), height=c.GetHeightAttr().Get())
+    elif prim_type == "Cone":
+        c = UsdGeom.Cone(prim)
+        return trimesh.creation.cone(radius=c.GetRadiusAttr().Get(), height=c.GetHeightAttr().Get())
+    else:
+        raise KeyError(f"{prim_type} is not a valid primitive mesh type")
+
+
 def farthest_point_sampling(
     points: torch.Tensor,
     n_samples: int,
