@@ -417,9 +417,11 @@ def resolve_prim_path_mapping(
             continue
         source_path = source.GetPath().pathString
         target = destination_path_expr.replace(expression, source_path[len(prefix) :], 1)
-        # Keep source captures for suffix backreferences, but pin the source/descendant boundary.
-        pattern = re.compile(f"(?:{source_path_regex})(?<=\\A{re.escape(source_path)}){suffix_regex}")
-        prims = _iter_matching_prims_in_subtree(pattern, source) if suffix_regex else (source,)
+        prims = (source,)
+        if suffix_regex:
+            # Keep source captures for suffix backreferences, but pin the source/descendant boundary.
+            pattern = re.compile(f"(?:{source_path_regex})(?<=\\A{re.escape(source_path)}){suffix_regex}")
+            prims = _iter_matching_prims_in_subtree(pattern, source)
         for prim in prims:
             path = prim.GetPath().pathString
             matches.setdefault((path, target + path[len(source_path) :]), (prim, source_path, target))

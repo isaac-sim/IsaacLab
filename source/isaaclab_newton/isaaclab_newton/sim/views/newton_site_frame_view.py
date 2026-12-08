@@ -315,8 +315,10 @@ class NewtonSiteFrameView(BaseFrameView):
                         raise RuntimeError(f"FrameView '{path_expr}' could not resolve source prim '{root + suffix}'.")
                     ids = tuple(map(int, env_ids))
                     for prim, source_root, destination_root in prims:
-                        source_args = validate_xform_ops, source_root, destination_root, ids, stage
-                        specs.append((expression_index, self._resolve_source_prim(prim, *source_args)))
+                        spec = self._resolve_source_prim(
+                            prim, validate_xform_ops, source_root, destination_root, ids, stage
+                        )
+                        specs.append((expression_index, spec))
                 continue
 
             root_worlds = cloner.path.get_root_worlds(plan, path_expr) if plan is not None else None
