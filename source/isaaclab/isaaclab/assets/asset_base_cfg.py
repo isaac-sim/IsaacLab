@@ -82,7 +82,7 @@ class AssetBaseCfg:
     """Initial state of the rigid object. Defaults to identity pose."""
 
     collision_group: Literal[0, -1] = 0
-    """Deprecated compatibility field. Collision filtering is configured by the physics manager."""
+    """Deprecated; configure collision relationships in :attr:`isaaclab.scene.InteractiveSceneCfg.collision_filter`."""
 
     debug_vis: bool = False
     """Whether to enable debug visualization for the asset. Defaults to ``False``."""
