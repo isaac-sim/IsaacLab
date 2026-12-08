@@ -40,6 +40,7 @@ OVPHYSX_TASKS = [
     "Isaac-Cartpole-MDP2",
     "Isaac-Humanoid-MDP2",
     "Isaac-Reach-Franka-MDP2",
+    "Isaac-Reach-SO101-MDP2",
     "Isaac-Reach-UR10-MDP2",
 ]
 """Tasks without terms that write Newton's model, such as material or gravity events."""

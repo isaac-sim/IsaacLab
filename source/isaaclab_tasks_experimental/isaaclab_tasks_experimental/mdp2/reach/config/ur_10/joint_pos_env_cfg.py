@@ -10,13 +10,19 @@ import math
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.mdp2 import mdp
 
+import isaaclab.sim as sim_utils
 from isaaclab.utils import configclass, replace
-
-from isaaclab_tasks.core.reach.reach_env_cfg import ReachSceneCfg
 
 from isaaclab_assets import UR10_CFG
 
-from ...reach_env_cfg import REACH_TASK, ReachEnvCfg, joint_limits, joint_state, joints, pose_tracking, robot
+from ...reach_env_cfg import REACH_TASK, ReachEnvCfg, ReachSceneCfg, joints, robot
+
+UR10_ROBOT_CFG = replace(
+    UR10_CFG,
+    prim_path="{ENV_REGEX_NS}/Robot",
+    spawn=replace(UR10_CFG.spawn, collision_props=sim_utils.UsdPhysicsCollisionCfg(collision_enabled=False)),
+    actuators={"arm": replace(UR10_CFG.actuators["arm"], armature=0.1)},
+)
 
 TASK = replace(
     REACH_TASK,
@@ -26,7 +32,6 @@ TASK = replace(
         ),
     },
     commands={
-        # The UR10 end effector is along its x axis.
         "ee_pose": mdp2.Command(
             mdp.uniform_pose_command,
             resampling_time_range=(4.0, 4.0),
@@ -46,10 +51,24 @@ TASK = replace(
     quantities={
         **REACH_TASK.quantities,
         "position_error": mdp2.Quantity(
-            mdp.position_command_error, inputs={**pose_tracking, "body_ids": robot.bodies("ee_link")}, record=True
+            mdp.position_command_error,
+            inputs={
+                "command": mdp2.commands.ee_pose,
+                "root_link_pose_w": robot.root_link_pose_w,
+                "body_link_pose_w": robot.body_link_pose_w,
+                "body_ids": robot.bodies("ee_link"),
+            },
+            record=True,
         ),
         "orientation_error": mdp2.Quantity(
-            mdp.orientation_command_error, inputs={**pose_tracking, "body_ids": robot.bodies("ee_link")}, record=True
+            mdp.orientation_command_error,
+            inputs={
+                "command": mdp2.commands.ee_pose,
+                "root_link_pose_w": robot.root_link_pose_w,
+                "body_link_pose_w": robot.body_link_pose_w,
+                "body_ids": robot.bodies("ee_link"),
+            },
+            record=True,
         ),
     },
     rewards={
@@ -65,8 +84,14 @@ TASK = replace(
         **REACH_TASK.events,
         "reset_robot_joints": mdp2.Event(
             mdp.reset_joints,
-            inputs={**joint_limits, "joint_ids": joints},
-            outputs=joint_state,
+            inputs={
+                "default_joint_pos": robot.default_joint_pos,
+                "default_joint_vel": robot.default_joint_vel,
+                "soft_joint_pos_limits": robot.soft_joint_pos_limits,
+                "soft_joint_vel_limits": robot.soft_joint_vel_limits,
+                "joint_ids": joints,
+            },
+            outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
             params={"scale": ((0.75, 1.25), (0.0, 0.0))},
         ),
     },
@@ -75,9 +100,5 @@ TASK = replace(
 
 @configclass
 class UR10ReachEnvCfg(ReachEnvCfg):
-    """UR10 joint-position Reach on MJWarp."""
-
-    scene: ReachSceneCfg = ReachSceneCfg(
-        num_envs=4096, env_spacing=2.5, robot=replace(UR10_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-    )
+    scene: ReachSceneCfg = ReachSceneCfg(num_envs=4096, env_spacing=2.5, robot=UR10_ROBOT_CFG)
     task: mdp2.TaskCfg = TASK

@@ -5,51 +5,56 @@
 
 """Joint-position reaching: move an arm's end effector to commanded poses above a table.
 
-The arms share :data:`REACH_TASK` and :class:`ReachEnvCfg`, as the manager Reach tasks share their base config.
+The arms share :data:`REACH_TASK`, :class:`ReachSceneCfg`, and :class:`ReachEnvCfg`.
 """
-
-from dataclasses import MISSING
 
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
-from isaaclab_experimental.mdp2 import mdp
-from isaaclab_newton.physics import NewtonCfg
+from isaaclab_experimental.mdp2 import MISSING, mdp
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
+import isaaclab.sim as sim_utils
+from isaaclab.assets import ArticulationCfg, AssetBaseCfg
+from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass
 from isaaclab.visualizers import VisualizerCfg
 
-from isaaclab_tasks.core.reach import reach_env_cfg as core_reach
 from isaaclab_tasks.utils import PresetCfg
 
 robot = mdp2.Entity("robot")
 joints = robot.joints(".*")
 
-pose_tracking = {
-    "command": mdp2.commands.ee_pose,
-    "root_link_pose_w": robot.root_link_pose_w,
-    "body_link_pose_w": robot.body_link_pose_w,
-}
-joint_limits = {
-    "default_joint_pos": robot.default_joint_pos,
-    "default_joint_vel": robot.default_joint_vel,
-    "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-    "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-}
-joint_state = {"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel}
-
-# The manager Reach tasks raise the motion penalties 50 and 10 fold at the first reset after 4500 steps.
 schedule = mdp2.term_state("events.reward_schedule", "fraction")
 
 
 @configclass
+class ReachSceneCfg(InteractiveSceneCfg):
+    ground = AssetBaseCfg(
+        prim_path="/World/ground",
+        spawn=sim_utils.GroundPlaneCfg(),
+        init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, 0.0, -1.05)),
+    )
+    table = AssetBaseCfg(
+        prim_path="{ENV_REGEX_NS}/Table",
+        init_state=AssetBaseCfg.InitialStateCfg(pos=(0.5, 0.0, -0.5)),
+        spawn=sim_utils.CuboidCfg(size=(0.9, 1.3, 1.0), collision_props=sim_utils.UsdPhysicsCollisionCfg()),
+    )
+    robot: ArticulationCfg = MISSING
+    light = AssetBaseCfg(
+        prim_path="/World/light",
+        spawn=sim_utils.DomeLightCfg(color=(0.75, 0.75, 0.75), intensity=2500.0),
+    )
+
+
+@configclass
 class ReachPhysicsCfg(PresetCfg):
-    """Physics presets of the Reach tasks: the MJWarp preset of the manager Reach tasks."""
-
     ovphysx: OvPhysxCfg = OvPhysxCfg(bounce_threshold_velocity=0.2)
-
-    newton_mjwarp: NewtonCfg = core_reach.ReachPhysicsCfg().newton_mjwarp
+    newton_mjwarp: NewtonCfg = NewtonCfg(
+        solver_cfg=MJWarpSolverCfg(njmax=16, nconmax=0, integrator="implicitfast"),
+        num_substeps=2,
+    )
     default: NewtonCfg = newton_mjwarp
 
 
@@ -127,14 +132,10 @@ REACH_TASK = mdp2.TaskCfg(
         "reward_schedule": mdp2.Event(mdp.step_threshold, inputs={"steps": mdp2.steps}, params={"num_steps": 4500}),
     },
 )
-"""The MDP of the arms. Each arm's task sets the uses left ``MISSING``: its action, its end-effector pose command and
-errors, its joint velocity penalty, scaled by ``joint_vel_scale``, and its joint resets."""
 
 
 @configclass
 class ReachEnvCfg(MDP2RLEnvCfg):
-    """Joint-position reaching."""
-
     sim: SimulationCfg = SimulationCfg(
         dt=1 / 120,
         render_interval=4,
@@ -142,3 +143,7 @@ class ReachEnvCfg(MDP2RLEnvCfg):
         visualizer_cfgs=VisualizerCfg(eye=(3.5, 3.5, 3.5)),
     )
     decimation: int = 4
+
+    def play_mode(self) -> None:
+        super().play_mode()
+        self.scene.num_envs = 16

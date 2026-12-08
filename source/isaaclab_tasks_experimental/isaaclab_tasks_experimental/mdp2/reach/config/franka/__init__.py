@@ -7,15 +7,15 @@
 
 import gymnasium as gym
 
+from . import agents
+
 gym.register(
     id="Isaac-Reach-Franka-MDP2",
     entry_point="isaaclab_experimental.envs:MDP2RLEnv",
     disable_env_checker=True,
     kwargs={
         "env_cfg_entry_point": f"{__name__}.franka_reach_env_cfg:FrankaReachEnvCfg",
-        "rsl_rl_cfg_entry_point": (
-            "isaaclab_tasks.core.reach.config.franka.agents.rsl_rl_ppo_cfg:FrankaReachPPORunnerCfg"
-        ),
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:FrankaReachPPORunnerCfg",
         "default_agent": "rsl_rl",
     },
 )
