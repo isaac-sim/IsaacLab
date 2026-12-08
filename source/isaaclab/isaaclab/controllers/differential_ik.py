@@ -308,7 +308,7 @@ class DifferentialIKController:
         of a limit) into the null space of the position (linear) task rows, so it never perturbs
         the commanded end-effector position. Returns zeros when disabled (``joint_limit_avoidance_gain == 0``) or
         before joint limits are provided via :meth:`set_joint_pos_limits`. Joints with a non-finite lower or upper
-        limit get no bias.
+        limit get no direct centering term (they can still move through the projected corrections of other joints).
 
         Args:
             joint_pos: Current joint positions in shape (N, num_joints).
@@ -328,7 +328,7 @@ class DifferentialIKController:
         # a joint without a finite range, such as a continuous joint whose PhysX limits give infinite soft limits,
         # has no center to seek; its NaN midpoint would otherwise spread to every joint through the projector
         bounded = torch.isfinite(lower) & torch.isfinite(upper)
-        dq_center = torch.where(bounded, dq_center, torch.zeros_like(dq_center))
+        dq_center = torch.where(bounded, dq_center, 0.0)
         j_pos = task_jacobian[:, :3, :]
         j_pos_pinv = torch.linalg.pinv(j_pos)
         num_joints = task_jacobian.shape[2]

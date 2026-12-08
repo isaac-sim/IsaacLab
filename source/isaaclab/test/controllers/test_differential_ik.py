@@ -34,7 +34,7 @@ from isaaclab.utils.math import (  # isort:skip
 ##
 from isaaclab_assets import FRANKA_PANDA_HIGH_PD_CFG, UR10_CFG  # isort:skip
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 _IK_METHODS = ("pinv", "svd", "trans", "dls", "adaptive_dls")
 _NUM_ENVS = 4
@@ -349,7 +349,7 @@ def test_joint_limit_avoidance_stays_in_position_nullspace():
 
 
 def test_joint_limit_avoidance_ignores_unbounded_joints():
-    """A joint with infinite limits, such as a continuous joint on PhysX, gets no bias and does not turn the
+    """A joint with infinite limits, such as a continuous joint on PhysX, gets no centering term and does not turn the
     other joints' targets into NaN; the result matches limits wide enough to keep the joint inactive."""
     cfg = _make_cfg("adaptive_dls", joint_limit_avoidance_gain=2.0, joint_limit_avoidance_margin=0.3)
     ee_pos, ee_quat, command, joint_pos = _pose_inputs()
