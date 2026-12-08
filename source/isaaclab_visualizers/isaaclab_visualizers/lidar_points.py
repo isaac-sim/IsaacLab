@@ -3,24 +3,21 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""World-frame lidar hits drawn by Newton GL and Viser, and the default camera framing they share with Kit."""
+"""World-frame lidar hits drawn by Newton GL and Viser."""
 
 from __future__ import annotations
 
-import math
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
 
 from isaaclab.utils.math import quat_apply
-from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg
 
 if TYPE_CHECKING:
     from isaaclab_ov.renderers.ovrtx_lidar_sensor import OVRTXLidar
 
     from isaaclab.sim import SimulationContext
-    from isaaclab.visualizers.base_visualizer import BaseVisualizer
 
 
 LIDAR_POINT_RADIUS = 0.02
@@ -122,86 +119,6 @@ def lidar_env_hits(sensor: OVRTXLidar, env_ids: list[int] | None) -> list[tuple[
             hits.append((env_id, packed[offset : offset + count]))
         offset += count
     return hits
-
-
-def _as_vec3(values) -> tuple[float, float, float]:
-    """Return three floats from a camera vector."""
-    return (float(values[0]), float(values[1]), float(values[2]))
-
-
-def _origins_cpu(origins) -> torch.Tensor | None:
-    """Return environment origins as a CPU ``(num_envs, 3)`` tensor."""
-    if origins is None:
-        return None
-    origin = torch.as_tensor(origins, dtype=torch.float32).detach()
-    if origin.ndim != 2 or origin.shape[1] != 3 or origin.shape[0] == 0:
-        return None
-    return origin.to(device="cpu")
-
-
-def frame_environments(eye, lookat, origins) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
-    """Back the camera up until every environment origin fits in view.
-
-    The look target moves to the center of the origins and keeps its configured height. The eye
-    keeps the configured view direction. A close-up of a single environment stays put. The fit
-    uses a 30-degree half-angle, which covers a typical 3D view.
-
-    Args:
-        eye: Camera eye position, shape ``(3,)``.
-        lookat: Camera look target, shape ``(3,)``.
-        origins: Environment origins, shape ``(num_envs, 3)``.
-
-    Returns:
-        Eye and look target.
-    """
-    eye_t = torch.tensor(_as_vec3(eye), dtype=torch.float32)
-    look_t = torch.tensor(_as_vec3(lookat), dtype=torch.float32)
-    origin = _origins_cpu(origins)
-    if origin is None:
-        return _as_vec3(eye), _as_vec3(lookat)
-    look = origin.mean(dim=0)
-    look[2] = look_t[2]
-    direction = eye_t - look_t
-    span = torch.linalg.vector_norm(direction)
-    if float(span) < 1e-4:
-        direction = torch.tensor([1.0, -1.0, 0.5])
-        span = torch.linalg.vector_norm(direction)
-    direction = direction / span
-    radius = torch.linalg.vector_norm(origin - look, dim=-1).amax()
-    needed = float(radius) / math.tan(math.radians(30.0)) * 1.15
-    distance = max(float(span), needed)
-    return _as_vec3(look + direction * distance), _as_vec3(look)
-
-
-def frame_visualizer_closeup(visualizer: BaseVisualizer, cameras) -> None:
-    """Aim the default view so every environment origin fits in view.
-
-    The visualizer configuration is the default view. A perspective camera that still has that
-    pose was captured from it before initialization, so it receives the framed pose too. A camera
-    with its own eye and look target keeps that angle. A partial environment subset keeps the
-    configured camera.
-
-    Args:
-        visualizer: Visualizer whose configuration supplies the default camera.
-        cameras: Cameras passed to the visualizer's ``initialize``.
-    """
-    if visualizer._env_ids is not None:
-        return
-    scene = visualizer._sim.get_scene_data_provider().get_interactive_scene()
-    origins = None if scene is None else getattr(scene, "env_origins", None)
-    configured = (_as_vec3(visualizer.cfg.eye), _as_vec3(visualizer.cfg.lookat))
-    eye, lookat = frame_environments(*configured, origins)
-    visualizer.cfg.eye = eye
-    visualizer.cfg.lookat = lookat
-    sources = list(cameras)
-    for view in visualizer._image_views:
-        source = getattr(getattr(view, "cfg", None), "source", None)
-        if source is not None:
-            sources.append(source)
-    for camera in sources:
-        if isinstance(camera, PerspectiveCameraCfg) and (_as_vec3(camera.eye), _as_vec3(camera.lookat)) == configured:
-            camera.eye = eye
-            camera.lookat = lookat
 
 
 def _ovrtx_lidar_cls() -> type | None:
