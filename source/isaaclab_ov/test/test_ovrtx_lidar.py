@@ -346,9 +346,11 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
 @pytest.mark.skipif(not wp.is_cuda_available(), reason="Tiled lidar capture requires CUDA.")
 @pytest.mark.parametrize("lazy", [True, False], ids=["lazy", "eager"])
 def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monkeypatch, lazy):
-    """Reads of a camera and two lidars on one engine, in any order, step its clock once per physics step."""
+    """Reads of a camera and two lidars on one engine, in any order, step its clock once per physics step, after
+    every lidar wrote its pose."""
     import ovrtx
     from isaaclab_ov.physics import OvPhysxCfg
+    from isaaclab_ov.renderers.ovrtx_lidar_sensor import OVRTXLidar
 
     import isaaclab.sim as sim_utils
     from isaaclab.assets import RigidObjectCfg
@@ -362,9 +364,22 @@ def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monke
     # Every path submits through step_async.
     def record(self, render_products, delta_time, **kwargs):
         steps.append((delta_time, frozenset(render_products)))
+        if delta_time > 0.0:
+            # Every lidar must have written its pose in this physics step.
+            step = sim_utils.SimulationContext.instance().get_physics_step_count()
+            assert all(posed.get(lidar) == step for lidar in lidars), "a lidar scanned at an old pose"
         return native_step_async(self, render_products, delta_time, **kwargs)
 
+    posed = {}
+    native_push_pose = OVRTXLidar._push_renderer_pose
+
+    def push_pose(self):
+        posed[self] = self._sim.get_physics_step_count()
+        native_push_pose(self)
+
     monkeypatch.setattr(ovrtx.Renderer, "step_async", record)
+    monkeypatch.setattr(OVRTXLidar, "_push_renderer_pose", push_pose)
+    lidars = ()
 
     @configclass
     class SceneCfg(InteractiveSceneCfg):

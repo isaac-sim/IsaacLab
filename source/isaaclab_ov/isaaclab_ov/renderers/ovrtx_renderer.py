@@ -2199,8 +2199,8 @@ class OVRTXRenderer(BaseRenderer):
         The engine has one clock, so it steps by the simulated time since its last accepted step, whichever renderer
         took that step. A later step at the same simulated time steps by zero and still renders the cameras. A timed
         step scans every lidar on the engine and keeps each scan in its render data. Every lidar product is submitted on
-        every step, because a product left out of a timed step loses that time. Each lidar writes its own pose when it
-        updates, so a lidar that updates after another sensor took the timed step scans at its previous pose.
+        every step, because a product left out of a timed step loses that time. Each lidar writes its pose when the
+        scene advances it, before any sensor renders.
         """
         products = self.backend.render_products.copy()
         products.update(data.render_product_path for data in self.backend.lidars)

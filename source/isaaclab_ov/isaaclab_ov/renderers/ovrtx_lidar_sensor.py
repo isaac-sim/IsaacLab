@@ -16,7 +16,8 @@ A renderer that implements lidar capture reads those attributes.
 from __future__ import annotations
 
 import sys
-from typing import TYPE_CHECKING
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, cast
 
 import torch
 import warp as wp
@@ -232,13 +233,31 @@ class OVRTXLidar(SensorBase):
         """
         self._force_capture = force_recompute
         try:
-            if force_recompute and self._is_initialized:
-                # Another sensor may have stepped the engine and kept a newer scan. The base update only
-                # publishes when the buffers are dirty.
-                self._data_dirty = True
+            if self._is_initialized:
+                # Any sensor on the engine can take the timed step, so write the pose before any of them renders.
+                self._push_renderer_pose()
+                if force_recompute:
+                    # Another sensor may have stepped the engine and kept a newer scan. The base update only
+                    # publishes when the buffers are dirty.
+                    self._data_dirty = True
             super().update(dt, force_recompute=force_recompute)
         finally:
             self._force_capture = False
+
+    @property
+    def supports_batch_update(self) -> bool:
+        """Eager scene updates advance every sensor, and so write every lidar pose, before any lidar renders."""
+        return True
+
+    @staticmethod
+    def _update_buffers_batch_impl(sensors: Sequence[SensorBase]) -> None:
+        """Publish every lidar in an eager update, like a forced capture."""
+        for lidar in cast(Sequence[OVRTXLidar], sensors):
+            lidar._force_capture = True
+            try:
+                lidar._update_buffers_impl(lidar._is_outdated)
+            finally:
+                lidar._force_capture = False
 
     def reset(self, env_ids=None, env_mask=None) -> None:
         """Clear returns for the reset environments.
