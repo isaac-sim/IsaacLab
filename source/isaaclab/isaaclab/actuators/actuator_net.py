@@ -93,8 +93,7 @@ class ActuatorNetLSTM(ActuatorNetBase):
     Unlike the MLP implementation :cite:t:`hwangbo2019learning`, this class implements
     the learned model as a temporal neural network (LSTM) based on the work from
     :cite:t:`rudin2022learning`. This removes the need of storing a history as the
-    hidden states of the recurrent network captures the history. The model is loaded
-    from an ONNX file, or from a TorchScript file exported to ONNX, and runs with Warp-NN.
+    hidden states of the recurrent network capture the history.
 
     Note:
         Only the desired joint positions are used as inputs to the network.
@@ -202,8 +201,7 @@ class ActuatorNetMLP(ActuatorNetBase):
 
     This class implements the learned model as a neural network based on the work from
     :cite:t:`hwangbo2019learning`. The class stores the history of the joint positions errors
-    and velocities which are used to provide input to the neural network. The model is loaded
-    from an ONNX file, or from a TorchScript file exported to ONNX, and runs with Warp-NN.
+    and velocities which are used to provide input to the neural network.
 
     Note:
         Only the desired joint positions are used as inputs to the network.

@@ -25,8 +25,8 @@ class ActuatorNetLSTMCfg(DCMotorCfg):
     network_file: str | None = None
     """Network file; required unless a USD actuator provides one.
 
-    An ``.onnx`` file in Newton's LSTM layout runs with Warp-NN. Any other file is a TorchScript module that Torch runs,
-    which a CUDA graph cannot record. A USD actuator that Newton runs requires an ONNX file.
+    For Isaac Lab inference, an ``.onnx`` file in Newton's LSTM layout runs with Warp-NN. Any other file is a
+    TorchScript module that Torch runs, which a CUDA graph cannot record.
     """
 
 
@@ -43,8 +43,8 @@ class ActuatorNetMLPCfg(DCMotorCfg):
     network_file: str | None = None
     """Network file; required unless a USD actuator provides one.
 
-    An ``.onnx`` file runs with Warp-NN. Any other file is a TorchScript module that Torch runs, which a CUDA graph
-    cannot record. A USD actuator that Newton runs requires an ONNX file.
+    For Isaac Lab inference, an ``.onnx`` file runs with Warp-NN. Any other file is a TorchScript module that Torch
+    runs, which a CUDA graph cannot record.
     """
 
     pos_scale: float | None = None
