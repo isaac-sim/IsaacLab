@@ -335,7 +335,7 @@ jobs:
           result-file: multi-gpu-smoke-kitless-report.xml
           container-name: isaac-lab-mgpu-smoke-kitless-${{ github.run_id }}-${{ github.run_attempt }}
           image-tag: ${{ env.CI_KITLESS_IMAGE_TAG }}
-          pytest-options: -m kitless -n 4
+          pytest-options: -n 4
           volume-mount-source: ${{ github.workspace }}
 
       - name: Split physics and rendering GPUs (kitless renderer)

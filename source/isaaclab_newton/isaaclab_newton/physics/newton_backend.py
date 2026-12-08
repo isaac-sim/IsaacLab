@@ -106,8 +106,8 @@ class NewtonCloneRecord:
     """Per-source builders, keyed by clone-plan source path."""
     particle_ranges: dict[str, tuple[int, int]]
     """``(start, count)`` particle range per replicated deformable prim path."""
-    cable_bindings: dict[str, list[int]]
-    """Shape indices per replicated cable prim path."""
+    cable_bindings: dict[str, tuple[list[int], bool]]
+    """``(shape indices, closed)`` per replicated cable prim path."""
     cable_scales: dict[int, wp.vec3]
     """Authored cable capsule scales retained across hard resets."""
     geometry_batches: list
@@ -887,17 +887,9 @@ class NewtonBackend:
         else:
             args = collision_cfg.to_pipeline_args() if collision_cfg is not None else {"broad_phase": "explicit"}
             args["deterministic"] = self.deterministic_mode != wp.DeterministicMode.NOT_GUARANTEED
-            required = getattr(solver, "get_max_contact_count", lambda: 0)()
             if self.collision_pipeline is None:
                 self.collision_pipeline = ops.create_collision_pipeline(**args)
             self.contacts = self.collision_pipeline.contacts()
-            # MuJoCo Warp can require more contacts than the pipeline estimates; rebuild the
-            # pipeline so Contacts retains per-contact hydroelastic properties, matching, and
-            # any implicit deterministic sort buffers.
-            if required > self.contacts.rigid_contact_max:
-                args["rigid_contact_max"] = required
-                self.collision_pipeline = ops.create_collision_pipeline(**args)
-                self.contacts = self.collision_pipeline.contacts()
         if self.contacts is not None:
             ops.prepare_contacts(self.contacts, self.collision_pipeline)
 

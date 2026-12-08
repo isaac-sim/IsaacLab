@@ -50,7 +50,8 @@ if args_cli.grid_resolution <= 0:
 
 import torch
 import warp as wp
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
@@ -126,7 +127,7 @@ def main() -> None:
     """Run the benchmark and print latency statistics."""
     configure_seed(_ROUGH_TERRAIN_SEED)
     sim_dt = 1.0 / 120.0
-    sim_cfg = sim_utils.SimulationCfg(dt=sim_dt, device=args_cli.device, gravity=(0.0, 0.0, 0.0))
+    sim_cfg = sim_utils.SimulationCfg(dt=sim_dt, device=args_cli.device, gravity=(0.0, 0.0, 0.0), physics=PhysxCfg())
     with launch_simulation(sim_cfg, args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
 

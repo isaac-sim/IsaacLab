@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+1.1.1 (2026-12-08)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the task configurations to import PhysX schema configurations from :mod:`isaaclab_ov.sim.schemas`.
+
+
 1.1.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~
 

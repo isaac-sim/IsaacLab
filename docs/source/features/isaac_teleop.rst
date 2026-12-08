@@ -14,7 +14,7 @@ demonstrations feed :ref:`imitation learning <teleoperation-imitation-learning>`
 .. note::
 
    **Name transition.** Isaac Teleop was rebranded as **Isaac Capture**. Isaac Lab installs
-   ``isaaccapture==1.7.118rc1`` through the ``teleop`` extra. This release retains the ``isaacteleop``
+   ``isaaccapture==1.7.135`` through the ``teleop`` extra. This release retains the ``isaacteleop``
    compatibility import used in this documentation; new integrations should use ``isaaccapture``.
    See the `Isaac Capture migration guide
    <https://nvidia.github.io/IsaacCapture/main/references/migration.html>`_ for details.
@@ -361,7 +361,7 @@ for the run command and pipeline.
    * - Task ID
      - Device
      - Operator Interaction
-   * - ``IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0`` with ``physics=isaacsim_physx``
+   * - ``IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0``
      - SO-101 leader arm
      - **Arm + gripper:** the leader arm's six joint angles (five arm DOF + gripper) are mirrored
        onto the follower via ``JointStateRetargeter`` (``mode="joint"``).
@@ -589,7 +589,7 @@ Prerequisites
      sudo apt-get install -y build-essential cmake libx11-dev clang-format-14 ccache patchelf
 
   Then clone, check out the release branch matching the ``isaaccapture`` version Isaac Lab is
-  pinned to (``isaaccapture==1.7.118rc1`` in the ``teleop`` extra of the root ``pyproject.toml``, so the
+  pinned to (``isaaccapture==1.7.135`` in the ``teleop`` extra of the root ``pyproject.toml``, so the
   plugin's wire format matches the ``isaaccapture`` package Isaac Lab installs), configure, build,
   and install. To target a specific Python version, pass
   ``-DISAAC_TELEOP_PYTHON_VERSION=3.12`` (or ``3.11``, ``3.13``) on the configure line; each
@@ -686,14 +686,8 @@ Prerequisites
 Run the simulation
 ^^^^^^^^^^^^^^^^^^
 
-The SO-101 workflow supports two monitoring modes -- choose based on whether you have an XR
-headset available:
-
-**Without a headset (local viewport only)**
-
-Omit ``--xr``. The sim runs in standalone mode and the teleop state machine starts automatically
-on launch -- no headset connection is needed (see :ref:`isaac-teleop-standalone`). Pass
-``--visualizer kit`` to watch the follower in the local Kit viewport; headless is the default.
+The sim runs in standalone mode and the teleop state machine starts automatically on launch -- no
+headset connection is needed (see :ref:`isaac-teleop-standalone`).
 
 .. tab-set::
 
@@ -701,32 +695,9 @@ on launch -- no headset connection is needed (see :ref:`isaac-teleop-standalone`
 
       .. code-block:: bash
 
-         uv run --extra teleop,isaacsim isaaclab teleop run \
+         uv run --extra teleop,ov isaaclab teleop run \
              --task IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0 \
-             --num_envs 1 \
-             --visualizer kit \
-             physics=isaacsim_physx
-
-**With a headset (Kit XR, deprecated)**
-
-Add ``--xr`` to stream the simulation to a Quest, Pico, or Apple Vision Pro headset while the
-SO-101 leader arm still drives the follower joints. The retargeting pipeline is unchanged; ``--xr``
-only controls whether the scene is rendered to the headset. Follow the connection steps in
-:ref:`connect-xr-device` to pair the headset after launching. This task does not support OVXR;
-the controller-driven ``IsaacContrib-Stack-Cube-SO101-IK-Abs-v0`` task does (see
-:ref:`ovxr-teleoperation-live`).
-
-.. tab-set::
-
-   .. tab-item:: uv (Recommended)
-
-      .. code-block:: bash
-
-         uv run --extra teleop,isaacsim isaaclab teleop run \
-             --task IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0 \
-             --num_envs 1 \
-             --visualizer kit --xr \
-             physics=isaacsim_physx
+             --num_envs 1
 
 Start the plugin
 ^^^^^^^^^^^^^^^^
@@ -761,16 +732,11 @@ See the `SO-101 plugin README`_ and `Data Collection in Sim`_ for all configurat
 Start teleoperation
 ^^^^^^^^^^^^^^^^^^^
 
-**Without ``--xr``**: the script calls :meth:`~isaaclab_teleop.IsaacTeleopDevice.request_start`
+The script calls :meth:`~isaaclab_teleop.IsaacTeleopDevice.request_start`
 automatically on startup, so the follower begins mirroring the leader immediately with no
 additional input required.
 
-**With ``--xr``**: a **start** command can be sent from the connected headset UI (Quest / Pico:
-the CloudXR.js **Connect** button; Apple Vision Pro: the **Play** button in the Isaac XR Teleop
-Sample Client). The SO-101 then begins driving the follower as soon as the headset sends the
-start command.
-
-Regardless of mode, when the Kit viewport is open you can also control the session with keyboard
+When the Kit viewport is open you can also control the session with keyboard
 shortcuts:
 
 .. list-table::
@@ -1106,19 +1072,6 @@ Kit XR presentation (deprecated)
 
 Kit XR presents PiP through Kit Scene UI and adds placement, DLSS, and scene-partitioning options.
 
-To run fixed-base G1 upper-body teleoperation with its default head-locked PiP:
-
-.. code-block:: bash
-
-   uv run --extra teleop,isaacsim isaaclab teleop run \
-       --task IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs \
-       --xr --device cpu physics=isaacsim_physx
-
-This task uses motion controllers for the arms and TriHand fingers while the robot root remains
-fixed. The panel follows the headset, but its image comes from the robot's head camera, not the
-headset view. ``--device cpu`` selects CPU simulation; camera rendering and CloudXR encoding still
-use the GPU.
-
 ``teleop_se3_agent.py`` and ``record_demos.py`` show every enabled feed when an Isaac Capture-enabled
 environment runs with ``--xr``. PiP is absent unless the task explicitly selects an existing
 ``CameraCfg`` through ``xr_camera_feeds``. Except for fixed-base G1 without ``presets=rgb``, the
@@ -1141,12 +1094,6 @@ camera view follows robot motion:
 Scene-partition isolation through :attr:`~isaaclab_teleop.XrCameraFeedLayoutCfg.use_scene_partition`
 required the Isaac RTX camera renderer, which has been removed, so it is currently unavailable.
 ``use_scene_partition`` defaults to ``False``.
-
-.. code-block:: bash
-
-   uv run --extra teleop,isaacsim isaaclab teleop run \
-       --task IsaacContrib-PickPlace-GR1T2-Abs \
-       --xr --device cpu physics=isaacsim_physx
 
 The reference feeds request render-product-local DLSS Ray Reconstruction and ``quality`` execution
 mode through :class:`~isaaclab_teleop.XrCameraFeedCfg`. The Kit Scene UI presenter authors those two
@@ -1502,24 +1449,7 @@ Optimize XR Performance
 .. dropdown:: Run headless (skip the local viewport)
    :open:
 
-   OVXR opens no local window unless you pass ``--ovxr_desktop_mirror``. With Kit XR, passing
-   ``--visualizer kit`` opens the local Kit viewport, which renders a window on the host
-   in addition to the XR view. On a server or cloud instance -- or whenever you do not need the
-   local window -- run headless so only the XR view is rendered, freeing GPU for the headset:
-
-   .. code-block:: bash
-
-      uv run --extra teleop,isaacsim isaaclab teleop run \
-          --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
-          --xr physics=isaacsim_physx
-
-   In headless Kit XR the OpenXR/AR session **starts automatically** -- there is no local viewport to
-   click **Start XR**, so Isaac Lab begins streaming as soon as a CloudXR client connects.
-
-   .. note::
-
-      The ``--headless`` CLI flag was removed in Isaac Lab 3.0. Headless is now the **default**
-      (omit ``--visualizer``), or set ``HEADLESS=1`` in the environment.
+   OVXR opens no local window unless you pass ``--ovxr_desktop_mirror``.
 
 .. dropdown:: Configure retargeting execution
    :open:

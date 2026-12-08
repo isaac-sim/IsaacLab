@@ -3,6 +3,17 @@ Changelog
 
 .. towncrier release notes start
 
+2.0.1 (2026-12-08)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Removed the ``--ovxr`` check that rejected tasks leaving ``sim.physics`` unset. Those tasks now run
+  Newton, which OVXR supports.
+* Changed the ``teleop`` extra to install the ``isaaccapture==1.7.135`` release.
+
+
 2.0.0 (2026-12-05)
 ~~~~~~~~~~~~~~~~~~
 

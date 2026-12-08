@@ -44,9 +44,6 @@ pass each required extra to `uv run`:
 # Standalone OV PhysX
 uv run --extra ovphysx isaaclab random_agent --task <TASK_NAME> physics=ovphysx
 
-# Isaac Sim with PhysX and RTX rendering
-uv run --extra isaacsim isaaclab random_agent --task <TASK_NAME> physics=isaacsim_physx
-
 # Isaac Sim with the Rerun visualizer
 uv run --extra isaacsim --extra rerun isaaclab random_agent --task <TASK_NAME> --viz rerun
 ```

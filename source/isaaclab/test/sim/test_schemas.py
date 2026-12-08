@@ -8,7 +8,7 @@ import math
 import warnings
 
 import pytest
-from isaaclab_isaacsim.sim.schemas import (
+from isaaclab_ov.sim.schemas import (
     PhysxArticulationRootPropertiesCfg,
     PhysxCollisionCfg,
     PhysxCollisionPropertiesCfg,
@@ -16,7 +16,7 @@ from isaaclab_isaacsim.sim.schemas import (
     PhysxJointDrivePropertiesCfg,
     PhysxRigidBodyPropertiesCfg,
 )
-from isaaclab_isaacsim.sim.spawners.materials import (
+from isaaclab_ov.sim.spawners.materials import (
     PhysxRigidBodyMaterialCfg,
     PhysxSurfaceDeformableBodyMaterialCfg,
 )
@@ -552,7 +552,7 @@ def test_physx_convex_hull_writes_tuning_attrs(setup_simulation):
     """Setting tuning fields on ``PhysxConvexHullPropertiesCfg`` authors the
     ``physxConvexHullCollision:*`` namespaced attributes AND applies
     ``PhysxConvexHullCollisionAPI``."""
-    from isaaclab_isaacsim.sim.schemas import PhysxConvexHullPropertiesCfg
+    from isaaclab_ov.sim.schemas import PhysxConvexHullPropertiesCfg
 
     from pxr import UsdGeom
 
@@ -576,7 +576,7 @@ def test_physx_convex_hull_no_physx_schema_when_no_tuning_fields_set(setup_simul
     """Regression: ``PhysxConvexHullPropertiesCfg()`` with all tuning fields None must NOT
     apply ``PhysxConvexHullCollisionAPI``. The approximation token is still authored on the
     standard ``UsdPhysics.MeshCollisionAPI``."""
-    from isaaclab_isaacsim.sim.schemas import PhysxConvexHullPropertiesCfg
+    from isaaclab_ov.sim.schemas import PhysxConvexHullPropertiesCfg
 
     from pxr import UsdGeom
 
@@ -606,7 +606,7 @@ def test_bounding_cube_default_token(setup_simulation):
 def test_usd_api_physx_api_attrs_deprecated(setup_simulation):
     """Reading ``cfg.usd_api`` and ``cfg.physx_api`` on the new mesh cfgs emits a
     DeprecationWarning and returns the legacy-mapped string value."""
-    from isaaclab_isaacsim.sim.schemas import PhysxConvexHullPropertiesCfg
+    from isaaclab_ov.sim.schemas import PhysxConvexHullPropertiesCfg
 
     cfg = PhysxConvexHullPropertiesCfg()
 
