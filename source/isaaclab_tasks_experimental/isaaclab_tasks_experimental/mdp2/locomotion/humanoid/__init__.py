@@ -7,13 +7,15 @@
 
 import gymnasium as gym
 
+from . import agents
+
 gym.register(
     id="Isaac-Humanoid-MDP2",
     entry_point="isaaclab_experimental.envs:MDP2RLEnv",
     disable_env_checker=True,
     kwargs={
         "env_cfg_entry_point": f"{__name__}.humanoid_env_cfg:HumanoidEnvCfg",
-        "rsl_rl_cfg_entry_point": "isaaclab_tasks.core.locomotion.humanoid.agents.rsl_rl_ppo_cfg:HumanoidPPORunnerCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:HumanoidPPORunnerCfg",
         "default_agent": "rsl_rl",
     },
 )

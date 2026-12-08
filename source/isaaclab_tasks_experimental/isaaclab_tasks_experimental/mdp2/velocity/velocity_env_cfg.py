@@ -23,7 +23,6 @@ from isaaclab.sensors import ContactSensorCfg
 from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.utils import configclass, replace
 
-from isaaclab_tasks.core.velocity.velocity_env_cfg import MySceneCfg
 from isaaclab_tasks.utils import PresetCfg
 
 SIM_DT = 0.005
@@ -41,9 +40,6 @@ base = robot.bodies("base")
 feet = contact_forces.bodies(".*_foot")
 base_contact = contact_forces.bodies("base")
 
-root_state = {"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w}
-velocity_tracking = {**root_state, "command": mdp2.commands.base_velocity}
-
 
 @configclass
 class FlatVelocitySceneCfg(InteractiveSceneCfg):
@@ -57,15 +53,6 @@ class FlatVelocitySceneCfg(InteractiveSceneCfg):
         prim_path="{ENV_REGEX_NS}/Robot/[^/]*", history_length=3, track_air_time=True, update_period=SIM_DT
     )
     sky_light = AssetBaseCfg(prim_path="/World/skyLight", spawn=sim_utils.DomeLightCfg(intensity=750.0))
-
-
-_ROUGH_SCENE = MySceneCfg(num_envs=4096, env_spacing=2.5)
-FLAT_TERRAIN_SCENE = replace(
-    _ROUGH_SCENE,
-    terrain=replace(_ROUGH_SCENE.terrain, terrain_type="plane", terrain_generator=None),
-    height_scanner=None,
-    contact_forces=replace(_ROUGH_SCENE.contact_forces, update_period=SIM_DT),
-)
 
 
 @configclass
@@ -113,8 +100,16 @@ VELOCITY_TASK = mdp2.TaskCfg(
     },
     observations={
         "policy": {
-            "base_lin_vel": mdp2.Observation(mdp.base_lin_vel, inputs=root_state, noise=mdp2.UniformNoise(-0.1, 0.1)),
-            "base_ang_vel": mdp2.Observation(mdp.base_ang_vel, inputs=root_state, noise=mdp2.UniformNoise(-0.2, 0.2)),
+            "base_lin_vel": mdp2.Observation(
+                mdp.base_lin_vel,
+                inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
+                noise=mdp2.UniformNoise(-0.1, 0.1),
+            ),
+            "base_ang_vel": mdp2.Observation(
+                mdp.base_ang_vel,
+                inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
+                noise=mdp2.UniformNoise(-0.2, 0.2),
+            ),
             "projected_gravity": mdp2.Observation(
                 mdp.projected_gravity,
                 inputs={"root_link_pose_w": robot.root_link_pose_w, "gravity_w": scene.gravity_w},
@@ -146,13 +141,35 @@ VELOCITY_TASK = mdp2.TaskCfg(
     },
     rewards={
         "track_lin_vel_xy_exp": mdp2.Reward(
-            mdp.track_lin_vel_xy_exp, inputs=velocity_tracking, params={"std": math.sqrt(0.25)}, weight=1.5
+            mdp.track_lin_vel_xy_exp,
+            inputs={
+                "root_link_pose_w": robot.root_link_pose_w,
+                "root_com_vel_w": robot.root_com_vel_w,
+                "command": mdp2.commands.base_velocity,
+            },
+            params={"std": math.sqrt(0.25)},
+            weight=1.5,
         ),
         "track_ang_vel_z_exp": mdp2.Reward(
-            mdp.track_ang_vel_z_exp, inputs=velocity_tracking, params={"std": math.sqrt(0.25)}, weight=0.75
+            mdp.track_ang_vel_z_exp,
+            inputs={
+                "root_link_pose_w": robot.root_link_pose_w,
+                "root_com_vel_w": robot.root_com_vel_w,
+                "command": mdp2.commands.base_velocity,
+            },
+            params={"std": math.sqrt(0.25)},
+            weight=0.75,
         ),
-        "lin_vel_z_l2": mdp2.Reward(mdp.lin_vel_z_l2, inputs=root_state, weight=-2.0),
-        "ang_vel_xy_l2": mdp2.Reward(mdp.ang_vel_xy_l2, inputs=root_state, weight=-0.05),
+        "lin_vel_z_l2": mdp2.Reward(
+            mdp.lin_vel_z_l2,
+            inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
+            weight=-2.0,
+        ),
+        "ang_vel_xy_l2": mdp2.Reward(
+            mdp.ang_vel_xy_l2,
+            inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
+            weight=-0.05,
+        ),
         "dof_torques_l2": mdp2.Reward(
             mdp.joint_torques_l2, inputs={"applied_effort": robot.applied_effort, "joint_ids": joints}, weight=-2.0e-4
         ),
@@ -189,7 +206,6 @@ VELOCITY_TASK = mdp2.TaskCfg(
         ),
     },
     events={
-        # Newton has one friction coefficient, so MDP1's dynamic friction of 0.6 does not apply.
         "physics_material": mdp2.Event(
             mdp.randomize_rigid_body_material,
             mode=mdp2.EventMode.STARTUP,
@@ -219,7 +235,7 @@ VELOCITY_TASK = mdp2.TaskCfg(
                 "default_root_vel": robot.default_root_vel,
                 "env_origins": scene.env_origins,
             },
-            outputs=root_state,
+            outputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
             params={
                 "pose_range": ((-0.5, 0.5), (-0.5, 0.5), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (-3.14, 3.14)),
                 "velocity_range": ((-0.5, 0.5),) * 6,
@@ -259,6 +275,7 @@ class FlatVelocityEnvCfg(MDP2RLEnvCfg):
     scene: FlatVelocitySceneCfg = FlatVelocitySceneCfg(num_envs=4096, env_spacing=2.5)
     decimation: int = DECIMATION
 
-    def play_mode(self):
+    def play_mode(self) -> None:
         super().play_mode()
+        self.scene.num_envs = 16
         self.task = _without_pushes(self.task)

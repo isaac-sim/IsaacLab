@@ -11,21 +11,17 @@ from isaaclab_experimental.mdp2 import mdp
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
 
-from isaaclab_tasks.core.velocity.velocity_env_cfg import MySceneCfg
-
 from isaaclab_assets.robots.anymal import ANYMAL_B_CFG
 
 from ...velocity_env_cfg import (
-    FLAT_TERRAIN_SCENE,
     VELOCITY_TASK,
     FlatVelocityEnvCfg,
     FlatVelocityPhysicsCfg,
+    FlatVelocitySceneCfg,
     contact_forces,
     joints,
     robot,
-    root_state,
     scene,
-    velocity_tracking,
 )
 
 _FLAT_DEFAULTS = FlatVelocityEnvCfg()
@@ -40,12 +36,35 @@ TASK = replace(
         "joint_pos": mdp2.DirectAction(robot.joint_pos_target, scale=0.5, offset=robot.default_joint_pos, subset=joints)
     },
     rewards={
-        "track_lin_vel_xy_exp": mdp2.Reward(mdp.track_lin_vel_xy_exp, inputs=velocity_tracking, params={"std": 0.5}),
-        "track_ang_vel_z_exp": mdp2.Reward(
-            mdp.track_ang_vel_z_exp, inputs=velocity_tracking, params={"std": 0.5}, weight=0.5
+        "track_lin_vel_xy_exp": mdp2.Reward(
+            mdp.track_lin_vel_xy_exp,
+            inputs={
+                "root_link_pose_w": robot.root_link_pose_w,
+                "root_com_vel_w": robot.root_com_vel_w,
+                "command": mdp2.commands.base_velocity,
+            },
+            params={"std": 0.5},
         ),
-        "lin_vel_z_l2": mdp2.Reward(mdp.lin_vel_z_l2, inputs=root_state, weight=-2.0),
-        "ang_vel_xy_l2": mdp2.Reward(mdp.ang_vel_xy_l2, inputs=root_state, weight=-0.05),
+        "track_ang_vel_z_exp": mdp2.Reward(
+            mdp.track_ang_vel_z_exp,
+            inputs={
+                "root_link_pose_w": robot.root_link_pose_w,
+                "root_com_vel_w": robot.root_com_vel_w,
+                "command": mdp2.commands.base_velocity,
+            },
+            params={"std": 0.5},
+            weight=0.5,
+        ),
+        "lin_vel_z_l2": mdp2.Reward(
+            mdp.lin_vel_z_l2,
+            inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
+            weight=-2.0,
+        ),
+        "ang_vel_xy_l2": mdp2.Reward(
+            mdp.ang_vel_xy_l2,
+            inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
+            weight=-0.05,
+        ),
         "dof_torques_l2": mdp2.Reward(
             mdp.joint_torques_l2, inputs={"applied_effort": robot.applied_effort, "joint_ids": joints}, weight=-2.5e-5
         ),
@@ -87,5 +106,7 @@ class AnymalBFlatEnvCfg(FlatVelocityEnvCfg):
     sim: SimulationCfg = replace(
         _FLAT_DEFAULTS.sim, physics=FlatVelocityPhysicsCfg(newton_mjwarp=_ANYMAL_B_MJWARP, default=_ANYMAL_B_MJWARP)
     )
-    scene: MySceneCfg = replace(FLAT_TERRAIN_SCENE, robot=replace(ANYMAL_B_CFG, prim_path="{ENV_REGEX_NS}/Robot"))
+    scene: FlatVelocitySceneCfg = FlatVelocitySceneCfg(
+        num_envs=4096, env_spacing=2.5, robot=replace(ANYMAL_B_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+    )
     task: mdp2.TaskCfg = TASK

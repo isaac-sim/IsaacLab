@@ -42,6 +42,5 @@ class UnitreeGo2FlatPPORunnerCfg(RslRlOnPolicyRunnerCfg):
 
 @configclass
 class UnitreeGo2FlatWalkStandPPORunnerCfg(UnitreeGo2FlatPPORunnerCfg):
-    # With half of the worlds standing, standing still is a local optimum that walking leaves after 300 iterations.
     max_iterations = 1000
     experiment_name = "unitree_go2_flat_walk_stand"

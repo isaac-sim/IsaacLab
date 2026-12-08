@@ -10,15 +10,13 @@ from isaaclab_experimental import mdp2
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
 
-from isaaclab_tasks.core.velocity.velocity_env_cfg import MySceneCfg
-
 from isaaclab_assets.robots.unitree import UNITREE_GO1_CFG
 
 from ...velocity_env_cfg import (
-    FLAT_TERRAIN_SCENE,
     VELOCITY_TASK,
     FlatVelocityEnvCfg,
     FlatVelocityPhysicsCfg,
+    FlatVelocitySceneCfg,
     contact_forces,
     joints,
     robot,
@@ -61,5 +59,7 @@ class UnitreeGo1FlatEnvCfg(FlatVelocityEnvCfg):
     sim: SimulationCfg = replace(
         _FLAT_DEFAULTS.sim, physics=FlatVelocityPhysicsCfg(newton_mjwarp=_GO1_MJWARP, default=_GO1_MJWARP)
     )
-    scene: MySceneCfg = replace(FLAT_TERRAIN_SCENE, robot=replace(UNITREE_GO1_CFG, prim_path="{ENV_REGEX_NS}/Robot"))
+    scene: FlatVelocitySceneCfg = FlatVelocitySceneCfg(
+        num_envs=4096, env_spacing=2.5, robot=replace(UNITREE_GO1_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+    )
     task: mdp2.TaskCfg = TASK

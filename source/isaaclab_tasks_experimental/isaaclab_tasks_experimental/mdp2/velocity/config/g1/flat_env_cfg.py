@@ -11,21 +11,17 @@ from isaaclab_experimental.mdp2 import mdp
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
 
-from isaaclab_tasks.core.velocity.velocity_env_cfg import MySceneCfg
-
 from isaaclab_assets import G1_MINIMAL_CFG
 
 from ...velocity_env_cfg import (
-    FLAT_TERRAIN_SCENE,
     VELOCITY_TASK,
     FlatVelocityEnvCfg,
     FlatVelocityPhysicsCfg,
+    FlatVelocitySceneCfg,
     contact_forces,
     joints,
     robot,
-    root_state,
     scene,
-    velocity_tracking,
 )
 
 world_yaw_tracking = {"command": mdp2.commands.base_velocity, "root_com_vel_w": robot.root_com_vel_w}
@@ -51,13 +47,27 @@ TASK = replace(
     },
     rewards={
         "track_lin_vel_xy_exp": mdp2.Reward(
-            mdp.track_lin_vel_xy_yaw_frame_exp, inputs=velocity_tracking, params={"std": 0.5}
+            mdp.track_lin_vel_xy_yaw_frame_exp,
+            inputs={
+                "root_link_pose_w": robot.root_link_pose_w,
+                "root_com_vel_w": robot.root_com_vel_w,
+                "command": mdp2.commands.base_velocity,
+            },
+            params={"std": 0.5},
         ),
         "track_ang_vel_z_exp": mdp2.Reward(
             mdp.track_ang_vel_z_world_exp, inputs=world_yaw_tracking, params={"std": 0.5}
         ),
-        "lin_vel_z_l2": mdp2.Reward(mdp.lin_vel_z_l2, inputs=root_state, weight=-0.2),
-        "ang_vel_xy_l2": mdp2.Reward(mdp.ang_vel_xy_l2, inputs=root_state, weight=-0.05),
+        "lin_vel_z_l2": mdp2.Reward(
+            mdp.lin_vel_z_l2,
+            inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
+            weight=-0.2,
+        ),
+        "ang_vel_xy_l2": mdp2.Reward(
+            mdp.ang_vel_xy_l2,
+            inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
+            weight=-0.05,
+        ),
         "dof_torques_l2": mdp2.Reward(
             mdp.joint_torques_l2,
             inputs={"applied_effort": robot.applied_effort, "joint_ids": robot.joints(".*_hip_.*", ".*_knee_joint")},
@@ -85,7 +95,6 @@ TASK = replace(
             inputs={"root_link_pose_w": robot.root_link_pose_w, "gravity_w": scene.gravity_w},
             weight=-1.0,
         ),
-        # Penalize the ankle joint limits.
         "dof_pos_limits": mdp2.Reward(
             mdp.joint_pos_limits,
             inputs={
@@ -106,7 +115,6 @@ TASK = replace(
             },
             weight=-0.1,
         ),
-        # Penalize the deviation from default of the joints that are not essential for locomotion.
         "joint_deviation_hip": mdp2.Reward(
             mdp.joint_deviation_l1,
             inputs={
@@ -181,5 +189,7 @@ class G1FlatEnvCfg(FlatVelocityEnvCfg):
     sim: SimulationCfg = replace(
         _FLAT_DEFAULTS.sim, physics=FlatVelocityPhysicsCfg(newton_mjwarp=_G1_MJWARP, default=_G1_MJWARP)
     )
-    scene: MySceneCfg = replace(FLAT_TERRAIN_SCENE, robot=replace(G1_MINIMAL_CFG, prim_path="{ENV_REGEX_NS}/Robot"))
+    scene: FlatVelocitySceneCfg = FlatVelocitySceneCfg(
+        num_envs=4096, env_spacing=2.5, robot=replace(G1_MINIMAL_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+    )
     task: mdp2.TaskCfg = TASK

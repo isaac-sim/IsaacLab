@@ -18,29 +18,47 @@ joint_wrench = mdp2.Entity("joint_wrench")
 scene = mdp2.Entity("scene")
 joints = robot.joints(".*")
 
-root = {"root_link_pose_w": robot.root_link_pose_w}
-velocity = {**root, "root_com_vel_w": robot.root_com_vel_w}
-joint_pos = {"joint_pos": robot.joint_pos, "soft_joint_pos_limits": robot.soft_joint_pos_limits, "joint_ids": joints}
-to_target = {**root, "env_origins": scene.env_origins}
-target = {"target_x": 1000.0, "target_y": 0.0}  # Target position in each world [m]
-
 LOCOMOTION_TASK = mdp2.TaskCfg(
     actions={"joint_effort": MISSING},
     quantities={
-        "up": mdp2.Quantity(locomotion.base_up_proj, inputs={**root, "gravity_w": scene.gravity_w}),
-        "heading": mdp2.Quantity(locomotion.base_heading_proj, inputs=to_target, params=target),
+        "up": mdp2.Quantity(
+            locomotion.base_up_proj, inputs={"root_link_pose_w": robot.root_link_pose_w, "gravity_w": scene.gravity_w}
+        ),
+        "heading": mdp2.Quantity(
+            locomotion.base_heading_proj,
+            inputs={"root_link_pose_w": robot.root_link_pose_w, "env_origins": scene.env_origins},
+            params={"target_x": 1000.0, "target_y": 0.0},
+        ),
         "success_rate": mdp2.Quantity(locomotion.survival, inputs={"time_out": mdp2.time_out}, record=True),
     },
     observations={
         "policy": {
-            "base_height": mdp2.Observation(locomotion.base_height, inputs=root),
-            "base_lin_vel": mdp2.Observation(mdp.base_lin_vel, inputs=velocity),
+            "base_height": mdp2.Observation(
+                locomotion.base_height, inputs={"root_link_pose_w": robot.root_link_pose_w}
+            ),
+            "base_lin_vel": mdp2.Observation(
+                mdp.base_lin_vel,
+                inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
+            ),
             "base_ang_vel": MISSING,
-            "base_yaw_roll": mdp2.Observation(locomotion.base_yaw_roll, inputs=root),
-            "base_angle_to_target": mdp2.Observation(locomotion.base_angle_to_target, inputs=to_target, params=target),
+            "base_yaw_roll": mdp2.Observation(
+                locomotion.base_yaw_roll, inputs={"root_link_pose_w": robot.root_link_pose_w}
+            ),
+            "base_angle_to_target": mdp2.Observation(
+                locomotion.base_angle_to_target,
+                inputs={"root_link_pose_w": robot.root_link_pose_w, "env_origins": scene.env_origins},
+                params={"target_x": 1000.0, "target_y": 0.0},
+            ),
             "base_up_proj": mdp2.Observation(mdp.value, inputs={"value": mdp2.quantities.up}),
             "base_heading_proj": mdp2.Observation(mdp.value, inputs={"value": mdp2.quantities.heading}),
-            "joint_pos_norm": mdp2.Observation(mdp.joint_pos_limit_normalized, inputs=joint_pos),
+            "joint_pos_norm": mdp2.Observation(
+                mdp.joint_pos_limit_normalized,
+                inputs={
+                    "joint_pos": robot.joint_pos,
+                    "soft_joint_pos_limits": robot.soft_joint_pos_limits,
+                    "joint_ids": joints,
+                },
+            ),
             "joint_vel_rel": MISSING,
             "feet_body_forces": MISSING,
             "actions": mdp2.Observation(mdp.last_action, inputs={"actions": mdp2.last_action}),
@@ -48,7 +66,9 @@ LOCOMOTION_TASK = mdp2.TaskCfg(
     },
     rewards={
         "progress": mdp2.Reward(
-            locomotion.progress_reward, inputs=to_target, params={**target, "step_dt": mdp2.step_dt}
+            locomotion.progress_reward,
+            inputs={"root_link_pose_w": robot.root_link_pose_w, "env_origins": scene.env_origins},
+            params={"target_x": 1000.0, "target_y": 0.0, "step_dt": mdp2.step_dt},
         ),
         "alive": MISSING,
         "upright": mdp2.Reward(
@@ -74,7 +94,7 @@ LOCOMOTION_TASK = mdp2.TaskCfg(
                 "default_root_vel": robot.default_root_vel,
                 "env_origins": scene.env_origins,
             },
-            outputs=velocity,
+            outputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
             params={"pose_range": ((0.0, 0.0),) * 6, "velocity_range": ((0.0, 0.0),) * 6},
         ),
         "reset_robot_joints": mdp2.Event(

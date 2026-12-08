@@ -21,7 +21,6 @@ TASK = replace(
     },
     rewards={
         **VELOCITY_TASK.rewards,
-        # Go2 has colliders on its legs, so without this term it can crouch on them, its base level.
         "base_height_l2": mdp2.Reward(
             mdp.base_height_l2,
             inputs={"root_link_pose_w": robot.root_link_pose_w},
@@ -49,7 +48,6 @@ STAND_TASK = replace(
     },
     rewards={
         **TASK.rewards,
-        # A stronger action rate penalty would shrink the exploration noise that the policy shares with walking.
         "flat_orientation_l2": replace(TASK.rewards["flat_orientation_l2"], weight=-5.0),
         "feet_air_time": None,
         "joint_deviation_l1": mdp2.Reward(
