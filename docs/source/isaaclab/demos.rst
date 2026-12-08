@@ -46,8 +46,8 @@ No source checkout is required.
        <button type="button" class="demo-card is-selected" aria-pressed="true"
                data-demo-name="Zoo" data-demo-id="zoo"
                data-demo-physics="newton_mjwarp"
-               data-demo-visualizers="kit,newton,rerun,viser"
-               data-demo-visualizers-newton-mjwarp="kit,newton,rerun,viser"
+               data-demo-visualizers="newton,rerun,viser"
+               data-demo-visualizers-newton-mjwarp="newton,rerun,viser"
                data-demo-description="Animate an arm, biped, quadruped, dexterous hand, quadcopter, and rigid props in one deterministic scene.">
          <img src="../../_static/demos/zoo.jpg" alt="Robots in the Isaac Lab Zoo demo" loading="lazy">
          <span>Zoo</span>
@@ -55,7 +55,7 @@ No source checkout is required.
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="MicroDuck Warehouse" data-demo-id="microduck-warehouse"
                data-demo-physics="newton_xpbd" data-demo-fixed-physics="true"
-               data-demo-visualizers="kit,newton,rerun,viser"
+               data-demo-visualizers="newton,rerun,viser"
                data-demo-description="View the static MicroDuck Warehouse through selectable renderers and saved cameras.">
          <img src="../../_static/browser_demos/previews/microduck.jpg"
               alt="MicroDuck warehouse scene" loading="lazy">
@@ -64,8 +64,8 @@ No source checkout is required.
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="H1 Locomotion" data-demo-id="h1-locomotion"
                data-demo-physics="newton_mjwarp"
-               data-demo-visualizers="kit,newton,rerun,viser"
-               data-demo-visualizers-newton-mjwarp="newton_rtx,newton,kit,rerun,viser"
+               data-demo-visualizers="newton,rerun,viser"
+               data-demo-visualizers-newton-mjwarp="newton_rtx,newton,rerun,viser"
                data-demo-extras="ovrtx"
                data-demo-description="Select H1 robots and control a trained rough-terrain policy with the keyboard and follow camera.">
          <img src="../../_static/demos/h1_locomotion.jpg" alt="H1 locomotion in Isaac Lab" loading="lazy">
@@ -74,8 +74,8 @@ No source checkout is required.
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="SONIC" data-demo-id="sonic"
                data-demo-physics="newton_mjwarp"
-               data-demo-visualizers="newton,kit,rerun,viser"
-               data-demo-visualizers-newton-mjwarp="newton_rtx,newton,kit,rerun,viser"
+               data-demo-visualizers="newton,rerun,viser"
+               data-demo-visualizers-newton-mjwarp="newton_rtx,newton,rerun,viser"
                data-demo-extras="ovrtx"
                data-demo-description="Record G1 traversing deformable gravel and sand with released SONIC policies.">
          <img src="../../_static/browser_demos/previews/g1.jpg" alt="G1 humanoid robot in Isaac Lab" loading="lazy">
@@ -109,7 +109,7 @@ No source checkout is required.
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="Snowball Smash" data-demo-id="snowball-smash"
                data-demo-physics="newton_mpm" data-demo-fixed-physics="true"
-               data-demo-visualizers="kit,newton,rerun,viser"
+               data-demo-visualizers="newton,rerun,viser"
                data-demo-args="--device cuda:0"
                data-demo-description="Smash rigid crates with coupled MPM snowballs.">
          <img src="../../_static/demos/snowball_smash.jpg" alt="Snowballs striking a stack of colored crates" loading="lazy">
@@ -127,8 +127,8 @@ No source checkout is required.
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="Rizon–Sharpa Coffee" data-demo-id="rizon-sharpa-coffee"
                data-demo-physics="newton_coupler" data-demo-fixed-physics="true"
-               data-demo-visualizers="newton,kit"
-               data-demo-visualizers-newton-coupler="newton_rtx,newton,kit"
+               data-demo-visualizers="newton"
+               data-demo-visualizers-newton-coupler="newton_rtx,newton"
                data-demo-extras="ovrtx"
                data-demo-args="--device cuda:0 --water"
                data-demo-description="Scoop coffee with scripted IK, dissolve it into water and stir.">

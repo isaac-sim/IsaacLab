@@ -229,6 +229,7 @@ Guidelines for modifications:
 * Stephan Pleines
 * Sujal
 * Sylvester Kaczmarek
+* Tianqi Tang
 * Tiffany Chen
 * Trushant Adeshara
 * Tsz Ki GAO

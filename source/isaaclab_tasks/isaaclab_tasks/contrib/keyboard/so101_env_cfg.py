@@ -3,6 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import (
     MJWarpSolverCfg,
     NewtonCfg,
@@ -72,6 +73,7 @@ class KeyboardAssetCfg(PresetCfg):
         spawn=MultiAssetSpawnerCfg(assets_cfg=list(TYPING_KEYBOARD_POOL.spawners_single), random_choice=False),
     )
     newton_steel = newton_mjwarp  # Both solvers consume the Newton-compatible keyboard assets.
+    physx = default
     default = newton_mjwarp
 
 
@@ -100,7 +102,7 @@ class SO101SceneCfg(InteractiveSceneCfg):
             variants={
                 "Robot": "robot",
                 "Sensor": "sensors",
-                "Physics": preset(default="physics", newton_mjwarp="physics"),
+                "Physics": preset(default="physics", physx="physx", newton_mjwarp="physics"),
             },
         ),
     )
@@ -283,6 +285,15 @@ class TerminationsCfg:
 
 @configclass
 class PhysicsCfg(PresetCfg):
+    # Octi: note
+    # physx is usable but extremely slow for this task and is only for evaluation purposes
+    # for training please only use newton_mjwarp.
+    physx = PhysxCfg(
+        bounce_threshold_velocity=0.01,
+        gpu_max_rigid_patch_count=16 * 5 * 2**15,
+        gpu_found_lost_pairs_capacity=2**27,
+        gpu_total_aggregate_pairs_capacity=2**27,
+    )
     newton_mjwarp = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             solver="newton",

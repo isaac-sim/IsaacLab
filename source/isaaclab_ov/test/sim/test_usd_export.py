@@ -17,7 +17,7 @@ from isaaclab_ov.physics import OvPhysxManager
 
 from pxr import Sdf, Usd, UsdPhysics
 
-pytestmark = [pytest.mark.kitless, pytest.mark.ov]
+pytestmark = pytest.mark.ov
 
 # The file loader runs in a spawned process and must import by module name.
 sys.path.insert(0, str(Path(__file__).parent))

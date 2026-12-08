@@ -32,7 +32,7 @@ _stub_getattr, _stub_dir, __all__ = lazy_export()
 
 # Names that moved out of this package into ``isaaclab_ov.sim.schemas``.
 # Resolved lazily on first access so importing ``isaaclab.sim`` does not
-# require ``isaaclab_isaacsim`` to be installed.
+# require ``isaaclab_ov`` to be installed.
 _PHYSX_FORWARDS_SCHEMAS = frozenset(
     {
         "RigidBodyPropertiesCfg",
@@ -102,7 +102,7 @@ def __getattr__(name):
         except ImportError as e:
             raise ImportError(
                 f"'isaaclab.sim.{name}' has moved to 'isaaclab_ov.sim.schemas'."
-                " Install the isaaclab_isaacsim extension or update your import. This forwarding"
+                " Install the isaaclab_ov extension or update your import. This forwarding"
                 " shim is scheduled for removal in 4.0."
             ) from e
         return getattr(_physx_cfg, name)
@@ -112,7 +112,7 @@ def __getattr__(name):
         except ImportError as e:
             raise ImportError(
                 f"'isaaclab.sim.{name}' has moved to 'isaaclab_ov.sim.spawners.materials'."
-                " Install the isaaclab_isaacsim extension or update your import. This forwarding"
+                " Install the isaaclab_ov extension or update your import. This forwarding"
                 " shim is scheduled for removal in 4.0."
             ) from e
         return getattr(_physx_mat_cfg, name)

@@ -344,7 +344,6 @@ class DirectRLEnv(gym.Env):
         self._reset_idx(indices)
 
         # update articulation kinematics
-        self.scene.write_data_to_sim()
         self.sim.forward()
 
         # if sensors are added to the scene, make sure we render to reflect changes in reset
@@ -434,8 +433,15 @@ class DirectRLEnv(gym.Env):
         self.reset_buf = self.reset_terminated | self.reset_time_outs
         self.reward_buf = self._get_rewards()
 
-        # -- reset envs that terminated/timed-out and log the episode information
-        reset_env_ids = self._reset_envs_from_buffer()
+        # Resolve automatic and visualizer-requested resets before capturing or changing state.
+        if self.sim.consume_reset_request():
+            self.reset_terminated |= ~self.reset_buf
+            reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
+            if self.cfg.compute_final_obs:
+                self.extras["final_obs"] = tree_map(torch.clone, self._compute_observations())
+            self._reset_idx(reset_env_ids)
+        else:
+            reset_env_ids = self._reset_envs_from_buffer()
         if reset_env_ids is None:
             if self.cfg.compute_final_obs:
                 raise RuntimeError(
@@ -446,25 +452,10 @@ class DirectRLEnv(gym.Env):
                     "Mask-native reset overrides must return reset indices when RTX reset rerenders are enabled."
                 )
         elif len(reset_env_ids) > 0:
-            # if sensors are added to the scene, make sure we render to reflect changes in reset
-            if self.render_enabled and is_rendering and self.has_rtx_sensors and self.cfg.num_rerenders_on_reset > 0:
+            self.sim.forward()
+            if self.render_enabled and is_rendering and self.has_rtx_sensors:
                 for _ in range(self.cfg.num_rerenders_on_reset):
                     self.sim.render()
-
-        # -- handle episode reset requested from visualizer UI controls
-        if self.sim.consume_reset_request():
-            if reset_env_ids is None:
-                manual_reset_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
-            else:
-                not_yet_reset = torch.ones(self.num_envs, dtype=torch.bool, device=self.device)
-                if len(reset_env_ids) > 0:
-                    index_fill_(not_yet_reset, reset_env_ids, False)
-                manual_reset_ids = not_yet_reset.nonzero(as_tuple=False).squeeze(-1).int()
-            if len(manual_reset_ids) > 0:
-                if self.cfg.compute_final_obs and len(reset_env_ids) == 0:
-                    self.extras["final_obs"] = tree_map(torch.clone, self._compute_observations())
-                index_fill_(self.reset_terminated, manual_reset_ids, True)
-                self._reset_idx(manual_reset_ids)
 
         # post-step: step interval event
         if self.cfg.events:
