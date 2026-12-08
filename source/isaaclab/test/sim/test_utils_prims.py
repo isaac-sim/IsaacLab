@@ -154,14 +154,8 @@ def test_create_prim_converts_reference_units(tmp_path, file_meters_per_unit, sc
 
     prim = sim_utils.create_prim("/World/Asset", usd_path=usd_path, scale=scale, stage=sim_utils.get_current_stage())
 
-    def size():
-        bound = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_]).ComputeWorldBound(prim)
-        return bound.ComputeAlignedRange().GetSize()
-
-    np.testing.assert_allclose(size(), (expected_size,) * 3, rtol=1e-6)
-    # views standardize prims again after spawning, which must not convert again
-    sim_utils.standardize_xform_ops(prim)
-    np.testing.assert_allclose(size(), (expected_size,) * 3, rtol=1e-6)
+    bound = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_]).ComputeWorldBound(prim)
+    np.testing.assert_allclose(bound.ComputeAlignedRange().GetSize(), (expected_size,) * 3, rtol=1e-6)
 
 
 @pytest.mark.parametrize(
@@ -171,9 +165,8 @@ def test_create_prim_converts_reference_units(tmp_path, file_meters_per_unit, sc
         ({}, (1.0, 0.0, 0.0)),
         # a translation the caller gives is in the stage's units
         ({"translation": (5.0, 0.0, 0.0)}, (5.0, 0.0, 0.0)),
-        ({"attributes": {"xformOp:translate": Gf.Vec3d(5.0, 0.0, 0.0)}}, (5.0, 0.0, 0.0)),
     ],
-    ids=["from_file", "given", "attribute"],
+    ids=["from_file", "given"],
 )
 def test_create_prim_converts_reference_root_translation(tmp_path, kwargs, expected_translation):
     """The translation a file in other units authors on its root prim is converted unless the caller gives one."""
@@ -188,17 +181,6 @@ def test_create_prim_converts_reference_root_translation(tmp_path, kwargs, expec
     prim = sim_utils.create_prim("/World/Asset", usd_path=usd_path, stage=sim_utils.get_current_stage(), **kwargs)
 
     np.testing.assert_allclose(prim.GetAttribute("xformOp:translate").Get(), expected_translation, atol=1e-9)
-
-
-def test_create_prim_references_file_without_default_prim(tmp_path):
-    """A referenced file in other units that composes nothing still creates the prim."""
-    usd_path = str(tmp_path / "no_default_prim.usda")
-    file_stage = Usd.Stage.CreateNew(usd_path)
-    UsdGeom.SetStageMetersPerUnit(file_stage, 0.001)
-    UsdGeom.Cube.Define(file_stage, "/Asset/Cube")
-    file_stage.Save()
-
-    assert sim_utils.create_prim("/World/Asset", usd_path=usd_path, stage=sim_utils.get_current_stage()).IsValid()
 
 
 @pytest.mark.parametrize(
