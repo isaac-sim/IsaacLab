@@ -126,8 +126,8 @@ def test_standardize_xform_ops_with_transform_matrix():
 
     # Add transform matrix operation
     transform_op = xformable.AddTransformOp(UsdGeom.XformOp.PrecisionDouble)
-    # Create a simple translation matrix
-    matrix = Gf.Matrix4d().SetTranslate(Gf.Vec3d(5.0, 10.0, 15.0))
+    # a translation and a scale, which the prim keeps without a scale op
+    matrix = Gf.Matrix4d().SetScale(Gf.Vec3d(3.0)).SetTranslateOnly(Gf.Vec3d(5.0, 10.0, 15.0))
     transform_op.Set(matrix)
 
     # Verify the transform operation exists
@@ -152,6 +152,7 @@ def test_standardize_xform_ops_with_transform_matrix():
     assert "xformOp:translate" in prim.GetPropertyNames()
     assert "xformOp:orient" in prim.GetPropertyNames()
     assert "xformOp:scale" in prim.GetPropertyNames()
+    assert_vec3_close(prim.GetAttribute("xformOp:scale").Get(), (3.0, 3.0, 3.0))
 
 
 @pytest.mark.parametrize(
@@ -194,16 +195,6 @@ def test_standardize_xform_ops_with_referenced_units_resolve():
     for _ in range(2):
         assert sim_utils.standardize_xform_ops(prim) is True
         assert_vec3_close(prim.GetAttribute("xformOp:scale").Get(), (0.01, 0.01, 0.01))
-
-
-def test_standardize_xform_ops_keeps_transform_op_scale():
-    """Test the scale of a transform matrix is kept when the prim has no scale op."""
-    prim = sim_utils.get_current_stage().DefinePrim("/World/TestScale", "Xform")
-    UsdGeom.Xformable(prim).AddTransformOp().Set(Gf.Matrix4d().SetScale(Gf.Vec3d(3.0)))
-
-    assert sim_utils.standardize_xform_ops(prim) is True
-
-    assert_vec3_close(prim.GetAttribute("xformOp:scale").Get(), (3.0, 3.0, 3.0))
 
 
 def test_standardize_xform_ops_with_hierarchy():
