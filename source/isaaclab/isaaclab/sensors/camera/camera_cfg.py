@@ -133,7 +133,9 @@ class CameraCfg(SensorBaseCfg):
 
     If True, the latest camera pose is updated in the camera's data which will slow down performance
     due to the use of :class:`FrameView`.
-    If False, the pose of the camera during initialization is returned.
+    If False, the pose is read at initialization and the first capture after a reset, including
+    changes made by reset events. Explicit pose setters take effect immediately and are preserved
+    at that capture. Parent motion between resets is not tracked in the camera data.
     """
 
     semantic_filter: str | list[str] = "*:*"
@@ -302,7 +304,7 @@ class CameraCfg(SensorBaseCfg):
                     " producer comes first, or select a renderer that supports the input."
                 )
             produced.update(processor_cfg.outputs)
-        unsupported = sorted(set(_render_data_types(self)) - supported)
+        unsupported = sorted(set(render_data_types(self)) - supported)
         if unsupported:
             raise ValueError(
                 f"Renderer {type(self.renderer_cfg).__name__} only supports data types {sorted(supported)}, "
@@ -311,7 +313,7 @@ class CameraCfg(SensorBaseCfg):
             )
 
 
-def _render_data_types(cfg: CameraCfg) -> list[str]:
+def render_data_types(cfg: CameraCfg) -> list[str]:
     """Return the data types that no processor produces and the inputs that no earlier processor produces."""
     produced, inputs = set(), []
     for processor_cfg in cfg.tensor_processors:

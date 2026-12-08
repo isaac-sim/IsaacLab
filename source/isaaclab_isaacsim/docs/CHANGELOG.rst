@@ -3,6 +3,22 @@ Changelog
 
 .. towncrier release notes start
 
+18.0.0 (2026-12-08)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Set Isaac Sim PhysX explicitly in the contact sensor, frame transformer, IMU/PVA and ray caster benchmarks,
+  which relied on the previous default physics.
+
+Removed
+^^^^^^^
+
+* Removed ``isaaclab_isaacsim.sim.schemas`` and ``isaaclab_isaacsim.sim.spawners``. Import the PhysX schema and
+  material configurations from :mod:`isaaclab_ov.sim.schemas` and :mod:`isaaclab_ov.sim.spawners.materials`.
+
+
 17.0.0 (2026-12-06)
 ~~~~~~~~~~~~~~~~~~~
 

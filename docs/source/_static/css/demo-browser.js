@@ -55,7 +55,7 @@
             const extraOrder = ["isaacsim", "ovphysx", "ovrtx", "tetrahedralization", "teleop", "rerun", "viser"];
             const extras = extraOrder.filter((extra) => requiredExtras.has(extra));
 
-            const parts = ["uvx"];
+            const parts = ["uvx", "--torch-backend", "cu130"];
             if (extras.length) {
                 parts.push("--from", `'isaaclab[${extras.join(",")}]'`);
             }

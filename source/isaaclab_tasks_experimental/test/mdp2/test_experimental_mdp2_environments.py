@@ -26,11 +26,11 @@ MDP2_TASKS = sorted(
 
 NUM_GRAPHS = {
     "IsaacContrib-Velocity-Flat-UnitreeA1-MDP2": 1,
-    "Isaac-Velocity-Flat-AnymalD-MDP2": 2,
-    "IsaacContrib-Velocity-Flat-UnitreeGo1-MDP2": 2,
+    "Isaac-Velocity-Flat-AnymalD-MDP2": 1,
+    "IsaacContrib-Velocity-Flat-UnitreeGo1-MDP2": 1,
 }
-"""Graphs that a captured step replays: one for PD actuators, and two for actuator networks from Torch checkpoints,
-which Newton cannot capture, so the physics and the scene reset run between the graphs."""
+"""Graphs that a captured step replays: one, for PD actuators and for the ONNX actuator networks of AnymalD and Go1,
+which Newton runs inside the graph."""
 
 
 @pytest.mark.parametrize("task_name", MDP2_TASKS)
@@ -49,10 +49,10 @@ def test_mdp2_environment_resets_and_steps(task_name):
             counts.append(sim.get_physics_step_count())
             times.append(sim.backend_manager.get_simulation_time())
         assert all(torch.isfinite(value).all() for value in [*obs.values(), reward])
-        # The eager, capturing, and replayed steps count their physics steps and advance the time once each, also
-        # where the physics runs between the graphs.
+        # The eager, capturing, and replayed steps count every physics step, also where one call runs the decimation
+        # loop, and advance the time once each.
         steps = [after - before for before, after in zip(counts, counts[1:])]
-        assert steps[0] > 0 and steps == [steps[0]] * 3, steps
+        assert steps == [env.unwrapped.cfg.decimation] * 3, steps
         for before, after in zip(times, times[1:]):
             assert after - before == pytest.approx(env.unwrapped.step_dt)
         # The second step captured the step's graphs.

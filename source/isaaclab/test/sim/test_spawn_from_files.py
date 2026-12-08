@@ -7,7 +7,7 @@ import os
 from types import SimpleNamespace
 
 import pytest
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 from pxr import Usd, UsdGeom, UsdPhysics, UsdShade
 
