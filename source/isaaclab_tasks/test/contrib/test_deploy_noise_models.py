@@ -60,5 +60,19 @@ def test_scale_noise_scales_data() -> None:
     assert ((noisy >= 1.8) & (noisy <= 2.2)).all()
 
 
+def test_noise_follows_observation_shape_changes() -> None:
+    """A later observation with a different shape gets noise of its own shape instead of broadcasting."""
+    model = _make_model(UniformNoiseCfg(n_min=-0.01, n_max=0.01, operation="add"), num_envs=8)
+    model.reset()
+    assert model(torch.zeros(8, 2, 3)).shape == (8, 2, 3)
+    data = torch.zeros(8, 3)
+    noise = model(data)
+    assert noise.shape == (8, 3)
+    assert noise.abs().max() <= 0.01
+    torch.testing.assert_close(model(data), noise)
+    model.reset([4])
+    assert model(data).shape == (8, 3)
+
+
 def _make_model(noise_cfg: UniformNoiseCfg, num_envs: int) -> ResetSampledConstantNoiseModel:
     return instantiate(ResetSampledConstantNoiseModelCfg(noise_cfg=noise_cfg), num_envs=num_envs, device="cpu")
