@@ -279,13 +279,36 @@ def test_the_xr_environment_variable_launches_kit_without_the_deprecation_warnin
     assert kit_branch_taken == [True]
 
 
-def test_the_launcher_physics_selector_warns_for_isaac_sim_and_still_selects_it():
-    from isaaclab_isaacsim.physics import PhysxCfg
+@pytest.mark.kitless
+def test_physics_selector_preserves_matching_configs_and_replaces_other_selections():
+    """Explicit backend and solver selections retain tuning; automatic PhysX keeps its release meaning."""
+    from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
+    from isaaclab_ov.physics import OvPhysxCfg
 
-    cfg = SimulationCfg(device="cpu")
+    from isaaclab.physics import PhysxAutoCfg
+
+    kit_physics = sim_launcher.PhysxCfg(gpu_max_rigid_contact_count=123456)
+    cfg = SimulationCfg(physics=kit_physics, device="cpu")
     with pytest.warns(FutureWarning, match="'isaacsim_physx' runs on Isaac Sim"):
         sim_launcher.validate_launch(cfg, {"physics": "isaacsim_physx"})
-    assert isinstance(cfg.physics, PhysxCfg)
+    assert cfg.physics.to_dict() == kit_physics.to_dict()
+
+    tuned_ovphysx = OvPhysxCfg(enable_enhanced_determinism=True, gpu_max_rigid_contact_count=123456)
+    for physics, selector, expected in (
+        (tuned_ovphysx, "ovphysx", tuned_ovphysx),
+        (NewtonCfg(num_substeps=4), "newton_mjwarp", NewtonCfg(num_substeps=4)),
+        (
+            NewtonCfg(solver_cfg=VBDSolverCfg(), num_substeps=4),
+            "newton_vbd",
+            NewtonCfg(solver_cfg=VBDSolverCfg(), num_substeps=4),
+        ),
+        (NewtonCfg(), "ovphysx", OvPhysxCfg()),
+        (NewtonCfg(num_substeps=4), "newton_vbd", NewtonCfg(solver_cfg=VBDSolverCfg())),
+        (PhysxAutoCfg(isaacsim_physx=kit_physics, ovphysx=tuned_ovphysx), "physx", tuned_ovphysx),
+    ):
+        cfg = SimulationCfg(physics=physics, device="cpu")
+        sim_launcher.validate_launch(cfg, {"physics": selector, "visualizer": []})
+        assert cfg.physics.to_dict() == expected.to_dict()
 
 
 @pytest.mark.kitless

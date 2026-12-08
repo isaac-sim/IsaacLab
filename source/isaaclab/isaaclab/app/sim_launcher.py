@@ -368,7 +368,15 @@ def validate_launch(  # noqa: C901
         if scene_cfg is not None and _wants_rtx_viewer_camera(visualizer):
             implicit_viewer_cameras.append(_declare_viewer_camera(scene_cfg, viewer_index, visualizer))
     configs = _walk_runtime_configs(cfg)
-    replacements = {id(node): physics for node in configs if isinstance(node, PhysicsCfg) and physics is not None}
+    # A config already of the selected backend and solver keeps the caller's settings.
+    selected = physics and (type(physics), type(getattr(physics, "solver_cfg", None)))
+    replacements = {
+        id(node): physics
+        for node in configs
+        if isinstance(node, PhysicsCfg)
+        and selected
+        and (type(node), type(getattr(node, "solver_cfg", None))) != selected
+    }
     configs = tuple(replacements.get(id(node), node) for node in configs)
     # Decide the process runtime before resolving automatic physics and renderer backends.
     kit_sources = []
@@ -471,7 +479,9 @@ def launch_simulation(
             arguments added by :func:`add_launcher_args`, the following keys are read when a script
             contributes them:
 
-            * ``physics``: Backend selector applied to every physics config in *cfg*.
+            * ``physics``: Backend selector applied to every physics config in *cfg*. A config
+              already of that backend (and, for Newton, that solver) keeps the values the caller
+              set. A different backend is replaced.
             * ``require_kit``: Whether the caller needs Kit for a reason *cfg* cannot express, e.g.
               a tool that reaches a Kit-only extension API. This is additive -- it can only turn a
               kitless launch into a Kit one, never the reverse, so a config that already needs Kit
