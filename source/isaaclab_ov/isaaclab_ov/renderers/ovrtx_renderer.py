@@ -386,6 +386,12 @@ class OVRTXBackend:
 
         A rejected submission leaves the interval for a retry. A failure while waiting or reading results has already
         spent it.
+
+        Args:
+            products: Render product paths to step.
+            step: Physics step count the submission renders.
+            dt: Simulated time [s] since the last accepted step.
+            ordinal: Stage ordinal to render, for the ovstage path.
         """
         kwargs = {} if ordinal is None else {"ordinal": ordinal}
         operation = self.renderer.step_async(render_products=products, delta_time=dt, **kwargs)
@@ -2218,13 +2224,12 @@ class OVRTXRenderer(BaseRenderer):
             elif self.cfg.async_rendering:
                 unread = {data.ready[0] for data in render_data if data.ready is not None}
                 operation = self.backend.submit(products, step, delta_time)
-                if self.backend.unrendered:
+                if self.backend.unrendered or lidars:
                     # While a sensor has no rendered frame, the step waits for its frame, so a failed frame raises
-                    # where the search can act.
-                    operation.wait()
-                if lidars:
-                    # The next step replaces the lidar outputs, so keep the scans now. Fetching twice is allowed.
-                    self._keep_lidar_scans(operation.wait().fetch(), lidars)
+                    # where the search can act. The next step replaces the lidar outputs, so keep the scans now.
+                    completed = operation.wait()
+                    if lidars:
+                        self._keep_lidar_scans(completed.fetch(), lidars)
                 for data in render_data:
                     previous = data.pending
                     data.pending = (operation, data.capture)

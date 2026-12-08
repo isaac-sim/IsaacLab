@@ -22,7 +22,7 @@ pytestmark = [
 ]
 
 if not _MISSING_MODULES:
-    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXRenderer
+    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXBackend, OVRTXRenderer
     from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXRendererCfg
     from ovrtx import DataAccess
 
@@ -125,13 +125,14 @@ class _PathRecorder:
 
 def _renderer(*, use_ovstage: bool = False):
     events: list[str] = []
-    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXBackend
 
     renderer = OVRTXRenderer.__new__(OVRTXRenderer)
     renderer.backend = OVRTXBackend.__new__(OVRTXBackend)
-    vars(renderer.backend).update(
-        render_products=set(), unrendered={}, rendered_step=0, lidars={}, cfg=SimpleNamespace(use_ovstage=use_ovstage)
-    )
+    renderer.backend.cfg = SimpleNamespace(use_ovstage=use_ovstage)
+    renderer.backend.render_products = set()
+    renderer.backend.unrendered = {}
+    renderer.backend.rendered_step = 0
+    renderer.backend.lidars = {}
     renderer.scene = renderer.backend
     renderer._initialized_scene = True
     renderer._needs_transform_initialization = False

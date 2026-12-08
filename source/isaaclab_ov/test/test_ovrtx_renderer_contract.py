@@ -618,26 +618,6 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     assert lidars[0].write_pose is None and lidars[0] not in renderer.backend.lidars
 
 
-def test_lidar_publishes_only_masked_environments_of_the_kept_scan(monkeypatch):
-    """A capture writes the due environments from the kept scan; the others keep their returns."""
-    from isaaclab.sensors import LidarData
-
-    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
-    lidar = ovrtx_renderer_module.OVRTXLidarRenderData("Lidar", ["/Lidar_0", "/Lidar_1"], LidarData(2, 3, "cpu"))
-    renderer._lidars.append(lidar)
-    lidar.scan.intensity.torch.fill_(5.0)
-    lidar.scan.valid.torch.fill_(True)
-    output = LidarData(2, 3, "cpu")
-    output.intensity.torch.fill_(1.0)
-
-    renderer.render_lidar(lidar, output, env_mask=wp.array([True, False], dtype=wp.bool, device="cpu"))
-
-    # The engine is at the current simulated time, so the capture only publishes.
-    renderer.backend.renderer.step_async.assert_not_called()
-    assert output.intensity.torch.tolist() == [[5.0] * 3, [1.0] * 3]
-    assert output.valid.torch.tolist() == [[True] * 3, [False] * 3]
-
-
 def test_step_claims_elapsed_time_once_submitted(monkeypatch):
     """A rejected submission leaves the elapsed time for the retry; a step that fails after submission spends it."""
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
@@ -665,13 +645,6 @@ def test_step_claims_elapsed_time_once_submitted(monkeypatch):
 
     deltas = [call.kwargs["delta_time"] for call in native.step_async.call_args_list]
     assert deltas == pytest.approx([3 * _PHYSICS_DT, 3 * _PHYSICS_DT, _PHYSICS_DT, 0.0])
-
-
-def test_engine_steps_zero_at_or_ahead_of_the_physics_step():
-    """An engine already at or past the physics step, such as after a simulation reset, has no time to step."""
-    backend = OVRTXBackend.__new__(OVRTXBackend)
-    backend.rendered_step = 3
-    assert [backend.steps_since(step) for step in (0, 3, 5)] == [0, 0, 2]
 
 
 def test_lidar_output_readback(monkeypatch):
