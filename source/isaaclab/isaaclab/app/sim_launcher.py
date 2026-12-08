@@ -363,15 +363,14 @@ def validate_launch(  # noqa: C901
         if scene_cfg is not None and _wants_rtx_viewer_camera(visualizer):
             implicit_viewer_cameras.append(_declare_viewer_camera(scene_cfg, viewer_index, visualizer))
     configs = _walk_runtime_configs(cfg)
+    # A config already of the selected backend and solver keeps the caller's settings.
+    selected = physics and (type(physics), type(getattr(physics, "solver_cfg", None)))
     replacements = {
         id(node): physics
         for node in configs
         if isinstance(node, PhysicsCfg)
-        and physics is not None
-        and (
-            not isinstance(node, type(physics))
-            or (isinstance(node, NewtonCfg) and not isinstance(node.solver_cfg, type(physics.solver_cfg)))
-        )
+        and selected
+        and (type(node), type(getattr(node, "solver_cfg", None))) != selected
     }
     configs = tuple(replacements.get(id(node), node) for node in configs)
     # Decide whether the process needs Isaac Sim / Kit.
