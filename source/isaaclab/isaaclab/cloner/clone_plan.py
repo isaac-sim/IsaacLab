@@ -12,16 +12,13 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import Any, NamedTuple
 
 import numpy as np
 import warp as wp
 
 from .cloner_cfg import DEFAULT_ENV_TEMPLATE
 from .cloner_strategies import sequential
-
-if TYPE_CHECKING:
-    from ..scene import CollisionGroupCfg
 
 
 @dataclass(frozen=True, eq=False)
@@ -67,12 +64,6 @@ class ClonePlan:
     positions: np.ndarray | None = None
     """Destination-world origins [m], shape [num_worlds, 3]; None preserves authored placement."""
 
-    isolate_environments: bool = True
-    """Whether to prevent collisions between different cloned worlds."""
-
-    collision_filter: dict[str, CollisionGroupCfg] | None = None
-    """Scene collision relationships, retained by reference for backend compilation."""
-
 
 def to_warp(topology: PrototypeWorldTopology, device: str) -> PrototypeWorldTopology:
     """Materialize numeric topology on an explicitly selected device.
@@ -104,8 +95,6 @@ def make_clone_plan(
     clone_strategy: Callable[[np.ndarray, int], np.ndarray] = sequential,
     env_template: str = DEFAULT_ENV_TEMPLATE,
     positions: np.ndarray | None = None,
-    isolate_environments: bool = True,
-    collision_filter: dict[str, CollisionGroupCfg] | None = None,
 ) -> ClonePlan:
     """Select world compositions and retain their optional placement without creating native resources.
 
@@ -123,8 +112,6 @@ def make_clone_plan(
             groups, also selects each slot's concrete candidates with uniform candidate weights.
             The same strategy owns both decisions and any randomness they require.
         env_template: Destination-world path template with one ``{}`` slot for the world ID.
-        collision_filter: Validated scene collision relationships.
-        isolate_environments: Whether to prevent collisions between different worlds.
         positions: Destination-world origins [m], shape [num_worlds, 3]; None preserves authored placement.
 
     Returns:
@@ -199,8 +186,6 @@ def make_clone_plan(
         asset_cfgs=asset_cfgs,
         env_template=env_template,
         positions=positions,
-        isolate_environments=isolate_environments,
-        collision_filter=collision_filter,
     )
 
 

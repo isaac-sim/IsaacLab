@@ -514,11 +514,11 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         """
         pass
 
-    def apply_collision_filter(self, plan: ClonePlan) -> None:
+    def apply_collision_filter(self, plan: ClonePlan, groups: dict[str, CollisionGroupCfg] | None = None) -> None:
         """Realize collision policy after USD assembly and before native physics construction."""
         if self._collision_filter_applied:
             raise RuntimeError("Collision filtering has already been applied for this simulation.")
-        self._apply_collision_filter_impl(plan, plan.collision_filter)
+        self._apply_collision_filter_impl(plan, groups)
         self._collision_filter_applied = True
 
     def _apply_collision_filter_impl(self, plan: ClonePlan, groups: dict[str, CollisionGroupCfg] | None) -> None:

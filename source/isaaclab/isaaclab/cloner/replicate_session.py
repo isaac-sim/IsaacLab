@@ -41,7 +41,12 @@ def num_spawn_variants(spawn_cfg: Any) -> int:
     return 1
 
 
-def replicate(plan: ClonePlan, *, replicate_physics: bool | None = None) -> None:
+def replicate(
+    plan: ClonePlan,
+    *,
+    collision_filter: dict[str, CollisionGroupCfg] | None = None,
+    replicate_physics: bool | None = None,
+) -> None:
     """Execute one topology through its declared clone contexts.
 
     Each context implements ``prepare(sim, routing)`` to resolve shared representations and
@@ -49,6 +54,7 @@ def replicate(plan: ClonePlan, *, replicate_physics: bool | None = None) -> None
 
     Args:
         plan: The active simulation's topology.
+        collision_filter: Validated scene collision relationships to apply during assembly.
         replicate_physics: Deprecated and ignored; clone contexts are selected per asset.
     """
     if replicate_physics is not None:
@@ -102,7 +108,7 @@ def replicate(plan: ClonePlan, *, replicate_physics: bool | None = None) -> None
     for context in contexts:
         if context.replicate_priority < 0:
             sim.clone_contexts[context].replicate(plan, tuple(sorted(routing[context])))
-    sim.backend_manager.apply_collision_filter(plan)
+    sim.backend_manager.apply_collision_filter(plan, collision_filter)
     for context in contexts:
         if context.replicate_priority >= 0:
             sim.clone_contexts[context].replicate(plan, tuple(sorted(routing[context])))
@@ -120,7 +126,6 @@ def clone_plan_from_env_0(
     env_spacing: float,
     *,
     positions: np.ndarray | None = None,
-    collision_filter: dict[str, CollisionGroupCfg] | None = None,
 ) -> ClonePlan:
     """Prepare one homogeneous topology, placement, and its USD authoring inputs.
 
@@ -132,7 +137,6 @@ def clone_plan_from_env_0(
         asset_cfgs: Flat asset and sensor declarations, including shared assets.
         num_envs: Number of destination worlds.
         env_spacing: Grid spacing between world origins [m].
-        collision_filter: Validated scene collision relationships.
         positions: Optional world origins [m], shape [num_envs, 3].
 
     Returns:
@@ -147,8 +151,6 @@ def clone_plan_from_env_0(
         env_spacing,
         env_template=clone_cfg.clone_template,
         positions=positions,
-        isolate_environments=clone_cfg.isolate_environments,
-        collision_filter=collision_filter,
     )
 
 
@@ -166,20 +168,16 @@ class ReplicateSession:
         weights: Sequence[float] | None = None,
         replicate_physics: bool | None = None,
         env_template: str = DEFAULT_ENV_TEMPLATE,
-        isolate_environments: bool = True,
         collision_filter: dict[str, CollisionGroupCfg] | None = None,
     ):
         """Capture prototype declarations, composition choices, and USD authoring inputs."""
         if replicate_physics is not None:
             warnings.warn("replicate_physics is deprecated and ignored.", DeprecationWarning, stacklevel=2)
+        self._collision_filter = collision_filter
         self._args = cfgs, num_clones, env_spacing
         self._kwargs = dict(
-            env_template=env_template,
-            clone_strategy=clone_strategy,
-            isolate_environments=isolate_environments,
-            collision_filter=collision_filter,
+            env_template=env_template, clone_strategy=clone_strategy, world_prototypes=world_prototypes, weights=weights
         )
-        self._kwargs.update(world_prototypes=world_prototypes, weights=weights)
         self.plan: ClonePlan | None = None
 
     def __enter__(self) -> ReplicateSession:
@@ -188,7 +186,7 @@ class ReplicateSession:
 
     def __exit__(self, exc_type, exc_value, traceback) -> None:
         if exc_type is None:
-            replicate(self.plan)
+            replicate(self.plan, collision_filter=self._collision_filter)
         else:
             sim_utils.SimulationContext.instance().set_clone_plan(None)
 
@@ -203,8 +201,6 @@ def _prepare_cloning(
     weights: Sequence[float] | None = None,
     env_template: str = DEFAULT_ENV_TEMPLATE,
     positions: np.ndarray | None = None,
-    isolate_environments: bool = True,
-    collision_filter: dict[str, CollisionGroupCfg] | None = None,
 ) -> ClonePlan:
     """Resolve concrete source definitions and prepare their USD authoring context."""
     sim = sim_utils.SimulationContext.instance()
@@ -257,8 +253,6 @@ def _prepare_cloning(
         worlds,
         num_clones,
         positions=positions,
-        isolate_environments=isolate_environments,
-        collision_filter=collision_filter,
         **options,
     )
     source_paths = cloner_path.get_asset_prototype_paths(plan)

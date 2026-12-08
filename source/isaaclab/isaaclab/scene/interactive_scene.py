@@ -144,9 +144,9 @@ class InteractiveScene:
                 env_template=self._env_fmt,
                 world_prototypes=world_prototypes,
                 weights=weights,
+                clone_strategy=clone_cfg.clone_strategy,
                 collision_filter=self.cfg.collision_filter,
             )
-            options.update(clone_strategy=clone_cfg.clone_strategy, isolate_environments=clone_cfg.isolate_environments)
             with cloner.ReplicateSession(asset_cfgs, self.num_envs, self.cfg.env_spacing, **options) as session:
                 positions = session.plan.positions
                 self._add_entities_from_cfg()

@@ -46,7 +46,7 @@ class _RenderContext(_Context):
 def simulation(monkeypatch):
     registry = []
     sim = SimpleNamespace(
-        backend_manager=SimpleNamespace(clone_context_type=_Context, apply_collision_filter=lambda plan: None),
+        backend_manager=SimpleNamespace(clone_context_type=_Context, apply_collision_filter=lambda plan, groups: None),
         cfg=SimpleNamespace(physics=SimpleNamespace(mesh_variant_source_root=None)),
         clone_contexts={},
         _backend_registry=registry,

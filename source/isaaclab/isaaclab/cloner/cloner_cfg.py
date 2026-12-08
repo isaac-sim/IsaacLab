@@ -103,9 +103,6 @@ class CloneCfg:
     ``clone_template.format("[^/]+")``, which confines the slot to one path segment.
     """
 
-    isolate_environments: bool = True
-    """Isolate colliders in different cloned worlds; shared assets remain global."""
-
     replicate_physics: bool | None = None
     """Deprecated and ignored. Clone contexts are selected per asset."""
 

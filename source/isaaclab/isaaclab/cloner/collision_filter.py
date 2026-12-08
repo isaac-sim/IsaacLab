@@ -24,8 +24,7 @@ def filter_collisions(
 ) -> None:
     """Author compact PhysX isolation groups for standalone clone workflows.
 
-    Managed clone workflows should set :attr:`isaaclab.cloner.CloneCfg.isolate_environments`
-    and let :class:`isaaclab.physics.PhysicsManager` realize the policy at the assembly barrier.
+    Managed clone workflows isolate worlds automatically at the physics assembly boundary.
 
     Args:
         stage: USD stage.
@@ -46,8 +45,7 @@ def filter_collisions(
             "cloner.filter_collisions() cannot run after PhysicsManager.apply_collision_filter() for this simulation."
         )
     warnings.warn(
-        "isaaclab.cloner.filter_collisions() is deprecated; use CloneCfg(isolate_environments=True) "
-        "and cloner.replicate() for manager-owned collision filtering.",
+        "isaaclab.cloner.filter_collisions() is deprecated; cloner.replicate() isolates worlds automatically.",
         DeprecationWarning,
         stacklevel=2,
     )

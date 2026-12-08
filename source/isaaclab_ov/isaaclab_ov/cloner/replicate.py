@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     import ovrtx
 
     from isaaclab.cloner import ClonePlan
+    from isaaclab.scene import CollisionGroupCfg
     from isaaclab.sim import SimulationContext
 
     from isaaclab_ov.renderers.ovrtx_renderer import OVRTXBackend
@@ -485,6 +486,7 @@ def _serialize_stage(
     filter_render_only: bool = False,
     preserve_physics_ancestors: bool = False,
     physics_scene_path: str | None = None,
+    collision_filter: dict[str, CollisionGroupCfg] | None = None,
 ) -> tuple[str, list[CloneRecipe]]:
     """Export complete original worlds once and compile copies from those originals.
 
@@ -619,5 +621,5 @@ def _serialize_stage(
     if full_stage and plan is not None and physics_scene_path is not None:
         from isaaclab.physics._physx_collision_filter import apply_collision_filter  # noqa: PLC0415
 
-        apply_collision_filter(exported, physics_scene_path, plan, plan.collision_filter)
+        apply_collision_filter(exported, physics_scene_path, plan, collision_filter)
     return layer.ExportToString(), list(native.values())

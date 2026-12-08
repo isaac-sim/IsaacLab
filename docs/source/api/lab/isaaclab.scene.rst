@@ -49,12 +49,11 @@ support cannot. Filtering is symmetric: either group's denial disables the pair.
 ``invert_filtered_groups=True`` to interpret its named groups as an allow-list instead. Membership
 in multiple groups still follows deny-wins semantics.
 
-The scene passes these declarations to its ``ClonePlan``. Each physics backend applies them during
-assembly, before the native simulation is constructed. Standalone workflows can pass the same
-validated dictionary to ``ReplicateSession``, ``clone_plan_from_env_0``, or ``make_clone_plan``.
+The scene passes these declarations directly to the physics backend during assembly, before the
+native simulation is constructed. Standalone workflows can pass the same validated dictionary to
+``ReplicateSession`` or ``replicate``. The ``ClonePlan`` describes topology and placement only.
 
-World isolation is separate: ``scene_cfg.clone_cfg.isolate_environments`` defaults to ``True``.
-Shared assets remain available to all worlds. Newton requires world isolation; put interacting
-assets in one world. OVPhysX keeps native clone IDs for isolation-only scenes, including
+Different worlds are isolated. Put interacting assets in one world; shared assets remain available
+to all worlds. OVPhysX keeps native clone IDs for isolation-only scenes, including
 heterogeneous scenes. Explicit groups and existing authored USD groups require full-stage import;
 this path does not support shared OVStage rendering and can cost more than native cloning.

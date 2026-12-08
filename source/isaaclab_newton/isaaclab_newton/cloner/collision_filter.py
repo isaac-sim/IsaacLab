@@ -129,8 +129,10 @@ class NewtonCollisionFilter:
     and environment-specific pairs are added after builder assembly.
     """
 
-    def __init__(self, plan: ClonePlan, builder: ModelBuilder, source_builders, source_shapes):
-        self._policy = CompiledCollisionFilter(plan.collision_filter, plan.env_template)
+    def __init__(
+        self, policy: CompiledCollisionFilter, plan: ClonePlan, builder: ModelBuilder, source_builders, source_shapes
+    ):
+        self._policy = policy
         self._source_shapes = source_shapes
         self._source_builders = source_builders
         self._preapplied_sources = set()

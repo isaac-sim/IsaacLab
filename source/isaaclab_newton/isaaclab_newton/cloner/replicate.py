@@ -318,12 +318,14 @@ def _replicate_newton(  # noqa: C901 -- Resolve source ownership and native geom
         global_sites, source_sites = {}, {}
 
     collision_filter = None
-    if newton_physics and plan.collision_filter:
+    if newton_physics and sim.backend_manager.collision_filter is not None:
         source_shapes = {
             source: collider_shape_map(imported, import_results[source]["path_shape_map"])
             for source, imported in source_builders.items()
         }
-        collision_filter = NewtonCollisionFilter(plan, builder, source_builders, source_shapes)
+        collision_filter = NewtonCollisionFilter(
+            sim.backend_manager.collision_filter, plan, builder, source_builders, source_shapes
+        )
 
     particle_ranges, visual_ranges, cable_bindings = {}, {}, {}
     # The USD importer owns simulation ranges; MPM's spawner authors a separate visible point prim.

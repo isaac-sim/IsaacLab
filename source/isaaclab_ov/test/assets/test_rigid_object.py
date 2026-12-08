@@ -40,7 +40,6 @@ from isaaclab_ov.sim.spawners.materials import PhysxRigidBodyMaterialCfg  # noqa
 import isaaclab.sim as sim_utils  # noqa: E402
 from isaaclab import cloner  # noqa: E402
 from isaaclab.assets import AssetBaseCfg, RigidObjectCfg, RigidObjectCollectionCfg  # noqa: E402
-from isaaclab.cloner import CloneCfg
 from isaaclab.scene import CollisionGroupCfg, InteractiveScene, InteractiveSceneCfg  # noqa: E402
 from isaaclab.sim import SimulationCfg, SimulationContext, build_simulation_context  # noqa: E402
 from isaaclab.test.utils import DeviceScope, test_devices  # noqa: E402
@@ -143,32 +142,24 @@ _CUDA_SCENES = [
 
 
 @pytest.mark.parametrize(
-    ("device", "scene_variant", "filter_collisions"),
+    ("device", "scene_variant"),
     # CUDA replays native clones, so it covers every cloning path. CPU serializes the full stage, one path.
-    [(device, "native", False) for device in _CPU]
+    [(device, "native") for device in _CPU]
     + [
-        (device, *row)
+        (device, variant)
         for device in _CUDA
-        for row in (
-            ("native", False),
-            ("compliant", False),
-            ("usd_and_native", True),
-            ("usd", False),
-            ("usd_nested", True),
-        )
+        for variant in ("native", "compliant", "usd_and_native", "usd", "usd_nested")
     ],
 )
-def test_heterogeneous_clone_contacts_and_indexed_state(device, scene_variant, filter_collisions):
+def test_heterogeneous_clone_contacts_and_indexed_state(device, scene_variant):
     """Variants contact their own support, and indexed writes reach the environment-ordered bodies.
 
-    Scene variants cover cloning paths and compliant contacts; collision filtering varies independently.
+    Scene variants cover cloning paths and compliant contacts.
     """
     with build_simulation_context(
         device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device, dt=1.0 / 120.0)
     ) as sim:
-        cfg = HeterogeneousRigidSceneCfg(
-            num_envs=6, env_spacing=2.0, clone_cfg=CloneCfg(isolate_environments=filter_collisions)
-        )
+        cfg = HeterogeneousRigidSceneCfg(num_envs=6, env_spacing=2.0)
         compliant = scene_variant == "compliant"
         if compliant:
             material = PhysxRigidBodyMaterialCfg(

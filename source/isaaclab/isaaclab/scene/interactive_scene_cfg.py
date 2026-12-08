@@ -163,8 +163,8 @@ class InteractiveSceneCfg:
     """Declarative collision groups keyed by stable policy names. Defaults to ``None``.
 
     Selectors identify collider prims, not their containing assets. The scene passes these
-    relationships to its clone plan; the active physics backend realizes them during assembly.
-    Cross-environment isolation is configured separately by :attr:`CloneCfg.isolate_environments`.
+    relationships directly to the active physics backend during assembly. Different cloned worlds
+    are isolated; shared assets can interact with every world.
     """
 
     def validate_config(self) -> None:

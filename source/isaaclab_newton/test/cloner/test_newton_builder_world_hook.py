@@ -20,6 +20,7 @@ from pxr import Sdf, Usd, UsdGeom, UsdLux, UsdPhysics, UsdShade
 
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.cloner import make_clone_plan
+from isaaclab.physics._collision_filter import CompiledCollisionFilter
 from isaaclab.sim import SimulationCfg, SimulationContext, SpawnerCfg, build_simulation_context
 
 replicate_module = importlib.import_module("isaaclab_newton.cloner.replicate")
@@ -27,7 +28,6 @@ replicate_module = importlib.import_module("isaaclab_newton.cloner.replicate")
 
 from isaaclab_newton.cloner.collision_filter import NewtonCollisionFilter, collider_shape_map
 from isaaclab_newton.cloner.newton_clone_utils import replicate_builder_mapping
-from isaaclab_newton.physics import NewtonManager
 
 from isaaclab.scene import CollisionGroupCfg
 
@@ -121,7 +121,9 @@ def test_explicit_global_import_uses_global_world(
     monkeypatch.setattr(newton.ModelBuilder, "add_usd", import_usd)
     terrain_import = mock.Mock(return_value=[])
     monkeypatch.setattr(replicate_module, "inject_terrain_heightfields", terrain_import)
-    manager = SimpleNamespace(inject_sites=mock.Mock(return_value=({}, {})), record_clone=mock.Mock())
+    manager = SimpleNamespace(
+        collision_filter=None, inject_sites=mock.Mock(return_value=({}, {})), record_clone=mock.Mock()
+    )
     sim = SimpleNamespace(
         backend_manager=manager,
         device="cpu",
@@ -281,7 +283,6 @@ def _replicate(
         ),
         worlds,
         num_worlds,
-        collision_filter=groups,
     )
     source_shapes = {
         source: collider_shape_map(
@@ -294,7 +295,9 @@ def _replicate(
         )
         for source, source_builder in source_builders.items()
     }
-    collision_filter = NewtonCollisionFilter(plan, builder, source_builders, source_shapes)
+    collision_filter = NewtonCollisionFilter(
+        CompiledCollisionFilter(groups, plan.env_template), plan, builder, source_builders, source_shapes
+    )
     offsets = {}
 
     def record(source, destination, shape_offset, particle_offset):
@@ -456,10 +459,11 @@ def test_importer_filtered_pairs_remain_replicated_alongside_declarative_policy(
         "b": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/B/collider",), filtered_groups=("c",)),
         "c": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/C/collider",)),
     }
-    plan = make_clone_plan((AssetBaseCfg(prim_path="/World/envs/env_.*"),), ((0,),), 2, collision_filter=groups)
+    plan = make_clone_plan((AssetBaseCfg(prim_path="/World/envs/env_.*"),), ((0,),), 2)
     with build_simulation_context(
         device="cpu", sim_cfg=SimulationCfg(physics=NewtonCfg(load_visual_shapes=False))
     ) as sim:
+        sim.backend_manager.apply_collision_filter(plan, groups)
         builder, *_ = replicate_module._replicate_newton(stage, np.arange(2), sim, plan=plan, asset_prototype_ids=(0,))
 
     assert _denied_labels(builder) == {
@@ -467,9 +471,3 @@ def test_importer_filtered_pairs_remain_replicated_alongside_declarative_policy(
         for env in range(2)
         for first, second in (("A", "B"), ("B", "C"))
     }
-
-
-def test_newton_manager_enforces_native_collision_filter_boundaries():
-    plan = make_clone_plan((), ((),), 2, isolate_environments=False)
-    with pytest.raises(NotImplementedError, match="worlds require isolation"):
-        NewtonManager(NewtonCfg()).apply_collision_filter(plan)

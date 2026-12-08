@@ -12,7 +12,6 @@ from pxr import Sdf, UsdShade
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, VisualMaterial, VisualMaterialCfg
-from isaaclab.cloner import CloneCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, build_simulation_context
 from isaaclab.utils import configclass
@@ -88,7 +87,7 @@ def Xform "Robot"
     with build_simulation_context(
         device="cuda:0", sim_cfg=sim_cfg, add_ground_plane=False, auto_add_lighting=False
     ) as sim:
-        cfg = _VisualMaterialSceneCfg(num_envs=12, env_spacing=1.0, clone_cfg=CloneCfg(isolate_environments=False))
+        cfg = _VisualMaterialSceneCfg(num_envs=12, env_spacing=1.0)
         for variant in cfg.robot.spawn.assets_cfg:
             variant.usd_path = str(asset_path)
 

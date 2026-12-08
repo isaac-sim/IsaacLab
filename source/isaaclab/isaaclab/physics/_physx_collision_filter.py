@@ -84,11 +84,6 @@ def apply_collision_filter(
         RuntimeError: If required scene/destination topology is missing or the generated namespace
             is already occupied.
     """
-    isolate_environments = plan.isolate_environments
-    has_policy = bool(groups)
-    if not isolate_environments and not has_policy:
-        return
-
     # Deferred imports avoid binding usd-core before Kit has initialized its own USD runtime.
     from pxr import Sdf, Usd, UsdGeom, UsdPhysics  # noqa: PLC0415
 
@@ -98,7 +93,7 @@ def apply_collision_filter(
     if stage.GetPrimAtPath(GENERATED_COLLISION_ROOT).IsValid():
         raise RuntimeError(f"PhysX collision-filter namespace already exists at {GENERATED_COLLISION_ROOT!r}.")
 
-    if isolate_environments and not has_policy:
+    if not groups:
         if len(plan.topology.world_prototype_layout) < 2:
             return
         env_paths = [
@@ -243,12 +238,12 @@ def _discover_topology(stage: Usd.Stage, plan: ClonePlan) -> dict[str, int | Non
         world = int(matched.instance) if matched is not None and matched.instance.isdigit() else None
         if any(_is_at_or_below(collider, root) for root in shared):
             world = None
-        elif plan.isolate_environments and len(plan.topology.world_prototype_layout) > 1:
+        elif len(plan.topology.world_prototype_layout) > 1:
             if world is None or world >= len(plan.topology.world_prototype_layout):
                 raise RuntimeError(
                     f"Collider {collider!r} is outside the planned worlds; declare it as a shared asset."
                 )
-        worlds[collider] = world if plan.isolate_environments else None
+        worlds[collider] = world
 
     for group in range(1, len(starts) - 1):
         for index in range(starts[group], starts[group + 1]):

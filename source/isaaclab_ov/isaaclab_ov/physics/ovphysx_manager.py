@@ -430,6 +430,7 @@ class OvPhysxManager(PhysicsManager):
         self._stage_usda: str | None = None
         self._warmup_done: bool = False
         self._requires_full_stage: bool = False
+        self._collision_filter = None
         self._clone_recipes: list[CloneRecipe] = []
         self._atexit_registered: bool = False
         self._scene_data_backend: OvPhysxSceneDataBackend | None = None
@@ -521,12 +522,10 @@ class OvPhysxManager(PhysicsManager):
 
         from isaaclab.physics._physx_collision_filter import apply_collision_filter  # noqa: PLC0415
 
-        if groups or (
-            plan.isolate_environments
-            and any(prim.IsA(UsdPhysics.CollisionGroup) for prim in self._sim.stage.Traverse())
-        ):
+        self._collision_filter = groups
+        if groups or any(prim.IsA(UsdPhysics.CollisionGroup) for prim in self._sim.stage.Traverse()):
             self.require_full_stage()
-        elif plan.isolate_environments:
+        else:
             # USD groups separate original worlds (all native ID zero). Native IDs isolate
             # their copies without quadratic broadphase work for overlapping environments.
             apply_collision_filter(self._sim.stage, self._sim.cfg.physics_prim_path, plan, None)
@@ -783,13 +782,14 @@ class OvPhysxManager(PhysicsManager):
             filter_render_only=shared_scene is not None,
             preserve_physics_ancestors=shared_scene is not None,
             physics_scene_path=sim.cfg.physics_prim_path,
+            collision_filter=self._collision_filter,
         )
         self._stage_usda = stage_usda
 
         self.backend = sim.get_or_create_backend(
             OvPhysxBackendCfg(
                 device=self._device,
-                use_environment_ids=not full_stage and (plan is None or plan.isolate_environments),
+                use_environment_ids=not full_stage,
                 cooked_collider_cache_dir=self._cfg.cooked_collider_cache_dir,
             ),
             scene=shared_scene,
@@ -801,8 +801,6 @@ class OvPhysxManager(PhysicsManager):
         logger.info("OvPhysxManager: attached OVStage to ovphysx (device=%s)", ovphysx_device)
 
         for source, targets, transforms, env_ids, _ in native_clones:
-            if plan is not None and not plan.isolate_environments:
-                env_ids = None
             self.backend.physx.wait_task(self.backend.physx.clone(source, targets, transforms or None, env_ids=env_ids))
 
         # Pinned runtimes need explicit warmup before metadata and binding access, including on CPU.

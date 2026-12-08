@@ -5,7 +5,6 @@
 
 """Clone topology, scene collision policy, and USD compilation contracts."""
 
-from dataclasses import replace
 from types import SimpleNamespace
 from unittest import mock
 from unittest.mock import patch
@@ -314,7 +313,9 @@ def test_resolve_matching_prims_from_source(sim, with_clone_plan):
 def test_collision_policy_has_one_configuration_owner():
     assert "collision_filter" in InteractiveSceneCfg.__dataclass_fields__
     assert "collision_filter" not in PhysicsCfg.__dataclass_fields__
-    assert "isolate_environments" in CloneCfg.__dataclass_fields__
+    assert "collision_filter" not in ClonePlan.__dataclass_fields__
+    assert "isolate_environments" not in CloneCfg.__dataclass_fields__
+    assert "isolate_environments" not in ClonePlan.__dataclass_fields__
     assert "filter_collisions" not in InteractiveSceneCfg.__dataclass_fields__
 
 
@@ -518,7 +519,7 @@ def test_inverted_groups_select_the_sdf_path_without_disabling_convex_contacts()
         "nut_convex": CollisionGroupCfg(prim_path_exprs=(paths["nut_convex"],), filtered_groups=("bolt_convex",)),
         "bolt_convex": CollisionGroupCfg(prim_path_exprs=(paths["bolt_convex"],)),
     }
-    plan = make_clone_plan((), ((),), 0, isolate_environments=False)
+    plan = make_clone_plan((), ((),), 0)
 
     apply_collision_filter(stage, "/physicsScene", plan, groups)
 
@@ -527,16 +528,6 @@ def test_inverted_groups_select_the_sdf_path_without_disabling_convex_contacts()
     assert not _collides(stage, paths["nut_convex"], paths["bolt_convex"])
     assert _collides(stage, paths["nut_convex"], paths["other"])
     assert _collides(stage, paths["bolt_convex"], paths["other"])
-
-
-def test_isolation_false_keeps_cross_environment_policy_edges() -> None:
-    stage, plan = _two_env_stage()
-    plan = replace(plan, isolate_environments=False)
-    groups = {"robot": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Robot/shape",))}
-
-    apply_collision_filter(stage, "/physicsScene", plan, groups)
-
-    assert _collides(stage, "/World/cells/cell_0/Robot/shape", "/World/cells/cell_1/Robot/shape")
 
 
 def test_missing_usd_destination_collider_fails_before_semantic_compilation() -> None:
@@ -573,7 +564,7 @@ def test_deinstances_only_relevant_group_roots_in_the_stage_root_layer() -> None
     unrelated.SetInstanceable(True)
     assert stage.GetPrimAtPath("/World/Relevant/group").IsInstanceProxy()
 
-    plan = make_clone_plan((), ((),), 0, isolate_environments=False)
+    plan = make_clone_plan((), ((),), 0)
     groups = {"selected": CollisionGroupCfg(prim_path_exprs=(r"/World/Relevant/shape",))}
     apply_collision_filter(stage, "/physicsScene", plan, groups)
 
