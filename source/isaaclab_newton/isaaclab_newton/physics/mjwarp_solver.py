@@ -100,11 +100,9 @@ class MJWarpSolver(NewtonSolver):
         return not self.cfg.use_mujoco_contacts
 
     def create_collision_pipeline(self, **kwargs) -> CollisionPipeline:
-        """Size the pipeline once for MuJoCo's contacts, preserving a larger explicit capacity."""
-        capacity = kwargs.get("rigid_contact_max")
-        if capacity is None:
-            capacity = self.native.model.rigid_contact_max
-        kwargs["rigid_contact_max"] = max(capacity or 0, self.native.get_max_contact_count())
+        """Size the pipeline once for MuJoCo's contacts, preserving a larger model capacity."""
+        # The backend writes an explicit collision_cfg.rigid_contact_max to the model before building the solver.
+        kwargs["rigid_contact_max"] = max(self.native.model.rigid_contact_max or 0, self.native.get_max_contact_count())
         return super().create_collision_pipeline(**kwargs)
 
     def create_contacts(self) -> Contacts:

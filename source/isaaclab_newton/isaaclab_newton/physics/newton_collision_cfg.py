@@ -227,7 +227,7 @@ class NewtonCollisionPipelineCfg:
     If ``None``, Newton estimates it from the model, so it grows with the number of worlds.
     Set it explicitly to choose the memory budget, or when overflow warnings appear.
 
-    Defaults to ``None`` (solver capacity for MuJoCo Warp, otherwise Newton's default).
+    Defaults to ``None`` (auto-estimate, same as Newton's default).
     """
 
     soft_contact_max: int | None = None
