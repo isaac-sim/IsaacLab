@@ -123,15 +123,18 @@ def test_capture_env_sensors_accepts_proxyarray_and_skips_missing_outputs(tmp_pa
 
 
 def test_capture_env_sensors_logger_format_attaches_images_to_step_info(tmp_path: Path) -> None:
-    """The logger format hands each captured grid to the RL library once, through the step info."""
+    """The logger format hands each captured grid to the RL library once, next to the environment's own images."""
     rgb = torch.full((1, 2, 2, 3), 7, dtype=torch.uint8)
+    env_image = torch.zeros(1, 1, 3, dtype=torch.uint8)
     env = _FakeEnv({"front": _make_sensor({"rgb": rgb})})
+    env.step = lambda action: ({}, 0.0, False, False, {"images": {"env/heatmap": env_image}})
     wrapper = _make_capture_wrapper(tmp_path, env=env, frame_count=1, interval=2, output_format="logger")
 
-    assert "images" not in wrapper.step(None)[-1]
-    info = wrapper.step(None)[-1]
-    assert info["images"]["front/rgb"].dtype == torch.uint8
-    torch.testing.assert_close(info["images"]["front/rgb"], rgb[0])
+    assert set(wrapper.step(None)[-1]["images"]) == {"env/heatmap"}
+    images = wrapper.step(None)[-1]["images"]
+    assert images["env/heatmap"] is env_image
+    assert images["front/rgb"].dtype == torch.uint8
+    torch.testing.assert_close(images["front/rgb"], rgb[0])
     assert list(tmp_path.iterdir()) == []
 
 
