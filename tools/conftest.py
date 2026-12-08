@@ -291,6 +291,9 @@ class _CaptureOptions:
     on_started: Callable[[], None] | None = None
     """Called once the process has finished starting up, i.e. reached pytest collection."""
 
+    progress_timeout: float = 0
+    """If > 0, seconds the process's crash journal may go without a record before it times out."""
+
 
 def _test_jobs() -> int:
     """Return the number of test-file slots :data:`TEST_JOBS_ENV_VAR` allows, at least 1."""
@@ -508,7 +511,12 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
                 kill_reason = "startup_hang"
             elif shutdown_deadline and time.time() > shutdown_deadline:
                 kill_reason = "shutdown_hang"
-            elif elapsed > timeout:
+            # Progress is timed from collection, the journal's first record; startup has its own deadline.
+            elif elapsed > timeout or (
+                options.progress_timeout
+                and os.path.exists(env[JOURNAL_ENV_VAR])
+                and time.time() - os.path.getmtime(env[JOURNAL_ENV_VAR]) > options.progress_timeout
+            ):
                 kill_reason = "timeout"
 
             if kill_reason:
@@ -1230,11 +1238,11 @@ def _run_one_pass(
 
     if kill_reason == "timeout" and not has_report:
         diag = _get_diagnostics(pre_kill_diag)
-        logger.warning(f"Test {ctx.test_file}{suffix} timed out after {ctx.timeout} seconds...")
+        logger.warning(f"Test {ctx.test_file}{suffix} timed out after {wall_time:.1f} seconds...")
         logger.info(diag)
         ovrtx_log_section = ovrtx_log.format_log_section(ovrtx_log.LOG_PATH, pass_file_label)
 
-        msg = f"Timeout after {ctx.timeout} seconds (retried {timeout_attempts} time(s))"
+        msg = f"Timeout after {wall_time:.1f} seconds (file budget {ctx.timeout}s; retried {timeout_attempts} time(s))"
         details = f"{msg}\n\n=== SYSTEM DIAGNOSTICS ===\n{diag}\n\n"
         if stdout_data:
             details += "=== STDOUT (last 5000 chars) ===\n"
@@ -1538,7 +1546,12 @@ def _run_test_file(
         env=env,
         inject_shard_select=_inject_shard_select,
         pytest_targets=pytest_targets,
-        capture=_CaptureOptions(echo=echo, workers=workers, on_started=context.mark_started),
+        capture=_CaptureOptions(
+            echo=echo,
+            workers=workers,
+            on_started=context.mark_started,
+            progress_timeout=test_settings.PER_TEST_PROGRESS_TIMEOUTS.get(file_name, 0),
+        ),
     )
 
     passes = [("", None)]
