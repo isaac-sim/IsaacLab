@@ -90,6 +90,7 @@ def _simulation_registry(monkeypatch):
     )
     sim.render_context = sim._render_context
     sim.get_clone_plan = lambda: sim.plan
+    sim.get_physics_step_count = lambda: 0
     sim.get_scene_data_provider = lambda: types.SimpleNamespace(
         backend=types.SimpleNamespace(transform_paths=[]), get_geometry_points=lambda: {}
     )
