@@ -51,9 +51,11 @@ import time
 import uuid
 from pathlib import Path
 
-_DIM = "\033[2m"
-_MAGENTA = "\033[95m"
-_RESET = "\033[0m"
+# color only on a terminal, so that files and pipes get no escape codes
+_COLORED = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+_DIM = "\033[2m" if _COLORED else ""
+_MAGENTA = "\033[95m" if _COLORED else ""
+_RESET = "\033[0m" if _COLORED else ""
 
 # Controls whether run_cmd() streams output by default.
 stream_output: bool = False

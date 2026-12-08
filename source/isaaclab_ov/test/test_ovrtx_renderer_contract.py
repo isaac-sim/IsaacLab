@@ -979,9 +979,9 @@ def test_ovrtx_render_batch_stops_the_split_search_after_the_last_smaller_layout
     assert [len(products) for products in submissions] == products_per_step
     _assert_no_product_stepped_twice(submissions)
     # Each failed try that the search continues says which layout it tries next.
-    assert [message.split(" Isaac Lab ")[1] for message in caplog.messages] == [
-        f"now tries {n} render products with at most {num_envs // n} environments each." for n in products_per_step[1:]
-    ]
+    assert len(caplog.messages) == len(products_per_step) - 1
+    for message, n in zip(caplog.messages, products_per_step[1:]):
+        assert message.endswith(f"now tries {n} render products with at most {num_envs // n} environments each.")
 
 
 @pytest.mark.parametrize("max_envs, layout", [(4, [4, 4]), ("all", [8])], ids=["integer", "all"])

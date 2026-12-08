@@ -14,6 +14,8 @@ import pytest
 
 from isaaclab.app import logging_utils
 
+pytestmark = [pytest.mark.unit, pytest.mark.windows_ci]
+
 
 @contextlib.contextmanager
 def _isolated_root(monkeypatch: pytest.MonkeyPatch):
@@ -25,6 +27,8 @@ def _isolated_root(monkeypatch: pytest.MonkeyPatch):
     root = logging.getLogger()
     saved_handlers, saved_level = root.handlers[:], root.level
     monkeypatch.setattr(sys, "argv", ["prog"])
+    # output that is not a terminal stays plain, unless the environment forces colors
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
     root.handlers.clear()
     root.setLevel(logging.WARNING)
     try:

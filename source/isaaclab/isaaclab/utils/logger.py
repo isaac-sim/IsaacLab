@@ -29,9 +29,7 @@ import sys
 import tempfile
 import time
 from datetime import datetime
-from typing import Literal
-
-from ..terminal import supports_color
+from typing import IO, Literal
 
 
 def configure_logging(
@@ -42,7 +40,7 @@ def configure_logging(
     """Setup the logger with a colored formatter and a rate limit filter.
 
     This function defines the default logger for IsaacLab. It adds a stream handler with a rate limit filter,
-    which prints in color only on a terminal (see :func:`~isaaclab.terminal.supports_color`).
+    which prints in color only on a terminal (see :func:`supports_color`).
     If :attr:`save_logs_to_file` is True, it also adds a file handler to save the logs to a file.
     The log directory can be specified using :attr:`log_dir`. If not provided, the logs will be saved
     to the temp directory with the sub-directory "isaaclab/logs".
@@ -106,9 +104,10 @@ def configure_logging(
         root_logger.addHandler(file_handler)
 
         # print the log file path once at startup with nice formatting
-        cyan = "\033[36m"  # cyan color
-        bold = "\033[1m"  # bold text
-        reset = "\033[0m"  # reset formatting
+        colored = supports_color(sys.stdout)
+        cyan = "\033[36m" if colored else ""
+        bold = "\033[1m" if colored else ""
+        reset = "\033[0m" if colored else ""
         message = f"[INFO][IsaacLab]: Logging to file: {log_file_path}"
         border = "=" * len(message)
         print(f"\n{cyan}{border}{reset}")
@@ -117,6 +116,26 @@ def configure_logging(
 
     # return the root logger
     return root_logger
+
+
+def supports_color(stream: IO[str]) -> bool:
+    """Return whether text written to a stream can use ANSI colors.
+
+    Files and pipes get no escape codes, because the codes make the text hard to read there. The ``NO_COLOR``
+    environment variable and ``TERM=dumb`` also turn the colors off. ``FORCE_COLOR`` turns them on for output that
+    is not a terminal but shows colors, such as CI logs. ``NO_COLOR`` wins over ``FORCE_COLOR``.
+
+    Args:
+        stream: The output stream.
+
+    Returns:
+        True if the stream can show colors.
+    """
+    if os.environ.get("NO_COLOR"):
+        return False
+    if os.environ.get("FORCE_COLOR"):
+        return True
+    return os.environ.get("TERM") != "dumb" and hasattr(stream, "isatty") and stream.isatty()
 
 
 class ColoredFormatter(logging.Formatter):

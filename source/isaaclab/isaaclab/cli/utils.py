@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import IO, Any
 
 from ..paths import ISAACLAB_ROOT
-from ..terminal import supports_color
 
 # Default path to look for Isaac Sim is _isaac_sim symlink.
 DEFAULT_ISAAC_SIM_PATH = ISAACLAB_ROOT / "_isaac_sim"
@@ -31,8 +30,8 @@ _PYTHON_SCRIPT_ALIASES = {
 # ANSI colors.
 _ANSI_COLOR_RESET = "\033[0m"
 _ANSI_COLOR_INFO = "\033[36m"  # cyan
-_ANSI_COLOR_WARNING = "\033[33m"  # yellow
-_ANSI_COLOR_ERROR = "\033[31m"  # red
+_ANSI_COLOR_WARNING = "\033[1;93m"  # bold bright yellow, as in ColoredFormatter
+_ANSI_COLOR_ERROR = "\033[1;91m"  # bold bright red, as in ColoredFormatter
 _ANSI_COLOR_DEBUG = "\033[1;32m"  # bold green
 
 
@@ -133,7 +132,13 @@ def _colorize(text: str, color: str, stream: IO[str]) -> str:
     Returns:
         Colorized text when supported; otherwise the original text.
     """
-    if not supports_color(stream):
+    # The same rule as isaaclab.utils.logger.supports_color. The CLI keeps its own copy, because it must load
+    # before the runtime dependencies of isaaclab.utils are installed.
+    if os.environ.get("NO_COLOR"):
+        return text
+    if not os.environ.get("FORCE_COLOR") and (
+        os.environ.get("TERM") == "dumb" or not (hasattr(stream, "isatty") and stream.isatty())
+    ):
         return text
     return f"{color}{text}{_ANSI_COLOR_RESET}"
 

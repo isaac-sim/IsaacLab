@@ -18,8 +18,7 @@ import sys
 from contextlib import contextmanager
 from typing import Literal, TextIO
 
-from ..terminal import supports_color
-from ..utils.logger import ColoredFormatter
+from ..utils.logger import ColoredFormatter, supports_color
 
 _INFO_HANDLER_NAME = "isaaclab_info_stream"
 _FALLBACK_HANDLER_NAME = "isaaclab_fallback_stream"

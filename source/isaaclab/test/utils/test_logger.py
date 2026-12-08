@@ -19,7 +19,7 @@ import pytest
 import isaaclab.utils.logger as logger_module
 from isaaclab.utils.logger import ColoredFormatter, RateLimitFilter, configure_logging
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.windows_ci]
 
 
 # Fixtures
@@ -208,8 +208,9 @@ Tests for the configure_logging function.
 
 def test_configure_logging_basic(monkeypatch):
     """Test basic configure_logging functionality without file logging."""
-    # stdout is not a terminal, as in a pipe or a redirected log
+    # stdout is not a terminal, as in a pipe or a redirected log, and the environment does not force colors
     monkeypatch.setattr(sys, "stdout", io.StringIO())
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
     # Setup logger without file logging
     logger = configure_logging(logging_level="INFO", save_logs_to_file=False)
 
