@@ -130,6 +130,79 @@ def test_create_prim_retries_after_missing_usd(tmp_path):
 
 
 @pytest.mark.parametrize(
+    "file_meters_per_unit, carried_units, scale, expected_size",
+    [
+        # a 1000 mm cube is 1 m
+        (0.001, None, None, 1.0),
+        # an explicit scale composes with the unit conversion
+        (0.001, None, (2.0, 2.0, 2.0), 2.0),
+        # a conversion the file already carries on its root prim composes with the file's units
+        (0.001, 0.5, None, 0.5),
+        # a file without authored units is in the stage's units, not USD's centimeter fallback
+        (None, None, None, 1000.0),
+    ],
+    ids=["millimeters", "millimeters_scaled", "millimeters_carried_units", "unauthored"],
+)
+def test_create_prim_converts_reference_units(tmp_path, file_meters_per_unit, carried_units, scale, expected_size):
+    """A referenced file keeps its size when its metersPerUnit differs from the stage's."""
+    usd_path = str(tmp_path / "cube.usda")
+    file_stage = Usd.Stage.CreateNew(usd_path)
+    if file_meters_per_unit is not None:
+        UsdGeom.SetStageMetersPerUnit(file_stage, file_meters_per_unit)
+    root = UsdGeom.Xform.Define(file_stage, "/Asset")
+    if carried_units is not None:
+        root.AddScaleOp(UsdGeom.XformOp.PrecisionDouble, "unitsResolve").Set(Gf.Vec3d(carried_units))
+    file_stage.SetDefaultPrim(root.GetPrim())
+    UsdGeom.Cube.Define(file_stage, "/Asset/Cube").GetSizeAttr().Set(1000.0)
+    file_stage.Save()
+
+    prim = sim_utils.create_prim("/World/Asset", usd_path=usd_path, scale=scale, stage=sim_utils.get_current_stage())
+
+    # views standardize prims again after spawning, which must not convert again
+    for _ in range(2):
+        bound = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_]).ComputeWorldBound(prim)
+        np.testing.assert_allclose(bound.ComputeAlignedRange().GetSize(), (expected_size,) * 3, rtol=1e-6)
+        sim_utils.standardize_xform_ops(prim)
+
+
+@pytest.mark.parametrize(
+    "kwargs, expected_translation",
+    [
+        # the root prim's translation is in the file's units
+        ({}, (1.0, 0.0, 0.0)),
+        # a translation the caller gives is in the stage's units
+        ({"translation": (5.0, 0.0, 0.0)}, (5.0, 0.0, 0.0)),
+        ({"attributes": {"xformOp:translate": Gf.Vec3d(5.0, 0.0, 0.0)}}, (5.0, 0.0, 0.0)),
+    ],
+    ids=["from_file", "given", "attribute"],
+)
+def test_create_prim_converts_reference_root_translation(tmp_path, kwargs, expected_translation):
+    """The translation a file in other units authors on its root prim is converted unless the caller gives one."""
+    usd_path = str(tmp_path / "translated.usda")
+    file_stage = Usd.Stage.CreateNew(usd_path)
+    UsdGeom.SetStageMetersPerUnit(file_stage, 0.001)
+    root = UsdGeom.Xform.Define(file_stage, "/Asset")
+    root.AddTranslateOp().Set(Gf.Vec3d(1000.0, 0.0, 0.0))
+    file_stage.SetDefaultPrim(root.GetPrim())
+    file_stage.Save()
+
+    prim = sim_utils.create_prim("/World/Asset", usd_path=usd_path, stage=sim_utils.get_current_stage(), **kwargs)
+
+    np.testing.assert_allclose(prim.GetAttribute("xformOp:translate").Get(), expected_translation, atol=1e-9)
+
+
+def test_create_prim_references_file_without_default_prim(tmp_path):
+    """A referenced file in other units that composes nothing still creates the prim."""
+    usd_path = str(tmp_path / "no_default_prim.usda")
+    file_stage = Usd.Stage.CreateNew(usd_path)
+    UsdGeom.SetStageMetersPerUnit(file_stage, 0.001)
+    UsdGeom.Cube.Define(file_stage, "/Asset/Cube")
+    file_stage.Save()
+
+    assert sim_utils.create_prim("/World/Asset", usd_path=usd_path, stage=sim_utils.get_current_stage()).IsValid()
+
+
+@pytest.mark.parametrize(
     "input_type",
     ["list", "tuple", "numpy", "torch_cpu", "torch_cuda"],
     ids=["list", "tuple", "numpy", "torch_cpu", "torch_cuda"],
