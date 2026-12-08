@@ -402,7 +402,6 @@ def test_population_dispatch_preserves_requested_data_and_write_ordinal(monkeypa
         assert calls == [(native_stage, "#usda 1.0", 7, 1)]
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize(
     "populate_physics, defer_render_copies",
     [(True, False), (True, True), (False, True)],
