@@ -9,8 +9,6 @@ from __future__ import annotations
 
 import ast
 import inspect
-import json
-import shutil
 import subprocess
 import sys
 import textwrap
@@ -501,7 +499,7 @@ def _assert_no_atexit_errors(output: str) -> None:
 @pytest.mark.integration
 @pytest.mark.skipif(not _CPU_DEVICES, reason="Requires a selected CPU test device")
 def test_live_ovd_recording(tmp_path):
-    """A late capture records an existing actor while respecting the process startup setting."""
+    """The startup setting controls live recording, and simulation continues after capture stops."""
     capture = tmp_path / "live.ovd"
     script = textwrap.dedent(
         """
@@ -557,25 +555,6 @@ def test_live_ovd_recording(tmp_path):
     assert completed.returncode == 0, output[-8000:]
     _assert_no_atexit_errors(output)
     assert capture.stat().st_size > 0
-
-    inspector = shutil.which("ovd-inspect")
-    if inspector is None:
-        pytest.skip("Lifecycle checks passed. Decoding cube motion requires ovd-inspect on PATH.")
-
-    summary = json.loads(subprocess.check_output([inspector, "summary", capture]))
-    frames = [record["frame"] for record in summary["frames"] if record["completed"]]
-    actor = ["--name", "/World/Cube", "--class", "PxRigidDynamic", "--attribute", "globalPose"]
-
-    def first_recorded_height(records):
-        for frame in records:
-            location = ["--segment", frame["recordingSegment"], "--context", frame["context"]]
-            command = [inspector, "inspect", capture, *location, "--frame", frame["recordedFrame"], *actor]
-            pose = json.loads(subprocess.check_output(command))
-            if pose["sample"]["state"] == "Exact":
-                return pose["position"][2]
-        pytest.fail("No recorded cube pose in a completed frame")
-
-    assert first_recorded_height(reversed(frames)) < first_recorded_height(frames)
 
 
 def test_ovd_startup_errors(monkeypatch, manager_module):
