@@ -40,6 +40,7 @@ except ImportError:
     hierarchy = None
 
 import isaaclab.sim as sim_utils
+from isaaclab import cloner
 from isaaclab.physics import CallbackHandle, PhysicsEvent, PhysicsManager
 from isaaclab.scene_data import SceneDataBackend, SceneDataFormat
 from isaaclab.scene_data.deformable_discovery import (
@@ -419,9 +420,20 @@ class PhysxManager(PhysicsManager):
             return lambda *a, **kw: None
 
     def _apply_collision_filter_impl(self, plan, groups) -> None:
-        from isaaclab.physics.physx_collision_filter import apply_collision_filter  # noqa: PLC0415
+        from isaaclab.physics.physx_collision_filter import (  # noqa: PLC0415
+            apply_collision_filter,
+            assets_missing_usd_destinations,
+            requires_collider_topology,
+        )
 
-        apply_collision_filter(self._sim.stage, self._sim.cfg.physics_prim_path, plan, groups)
+        stage = self._sim.stage
+        if requires_collider_topology(stage, plan, groups):
+            # The compiled groups name each destination collider, and PhysX then parses them from USD instead of
+            # replicating natively, so copy the assets that only the native replicator would have created.
+            missing = assets_missing_usd_destinations(stage, plan)
+            if missing:
+                cloner.UsdReplicateContext(self._sim).replicate(plan, missing)
+        apply_collision_filter(stage, self._sim.cfg.physics_prim_path, plan, groups)
 
     def initialize(self, sim_context: SimulationContext) -> None:
         """Initialize the physics manager."""

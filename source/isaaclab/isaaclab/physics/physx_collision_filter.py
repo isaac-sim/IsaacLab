@@ -93,17 +93,15 @@ def apply_collision_filter(
     if stage.GetPrimAtPath(GENERATED_COLLISION_ROOT).IsValid():
         raise RuntimeError(f"PhysX collision-filter namespace already exists at {GENERATED_COLLISION_ROOT!r}.")
 
-    if not groups:
-        if len(plan.topology.world_prototype_layout) < 2:
-            return
-        env_paths = [
-            plan.env_template.format(int(env_id)) for env_id in range(len(plan.topology.world_prototype_layout))
-        ]
-        templates, starts = clone_path.get_world_prototype_asset_templates(plan)
-        global_paths = list(templates[: starts[1]])
-        if not _authored_groups(stage) and not stage.GetPrimAtPath("/World/collisions").IsValid():
-            author_environment_isolation(stage, physics_scene_path, "/World/collisions", env_paths, global_paths)
-            return
+    if not requires_collider_topology(stage, plan, groups):
+        num_worlds = len(plan.topology.world_prototype_layout)
+        if num_worlds > 1:
+            env_paths = [plan.env_template.format(env_id) for env_id in range(num_worlds)]
+            templates, starts = clone_path.get_world_prototype_asset_templates(plan)
+            author_environment_isolation(
+                stage, physics_scene_path, "/World/collisions", env_paths, list(templates[: starts[1]])
+            )
+        return
 
     colliders = _discover_topology(stage, plan)
     if not colliders:
@@ -172,6 +170,37 @@ def apply_collision_filter(
         scene_prim.CreateAttribute("physxScene:invertCollisionGroupFilter", Sdf.ValueTypeNames.Bool, custom=True).Set(
             True
         )
+
+
+def requires_collider_topology(stage: Usd.Stage, plan: ClonePlan, groups: dict[str, CollisionGroupCfg] | None) -> bool:
+    """Return whether filtering names every destination collider instead of isolating environment roots.
+
+    Scene groups always do. Without them, isolating several worlds does too when the stage already has collision
+    groups, whose meaning the environment-root groups would change.
+    """
+    if groups:
+        return True
+    if len(plan.topology.world_prototype_layout) < 2:
+        return False
+    return bool(_authored_groups(stage)) or stage.GetPrimAtPath("/World/collisions").IsValid()
+
+
+def assets_missing_usd_destinations(stage: Usd.Stage, plan: ClonePlan) -> tuple[int, ...]:
+    """Return the per-world asset prototypes with a destination prim missing from the stage."""
+    sources = clone_path.get_asset_prototype_paths(plan)
+    templates, starts, world_ids, world_starts = clone_path.get_world_prototype_asset_templates(
+        plan, include_world_indices=True
+    )
+    missing = set()
+    for group in range(1, len(starts) - 1):
+        worlds = world_ids[world_starts[group] : world_starts[group + 1]]
+        for index in range(starts[group], starts[group + 1]):
+            asset = int(plan.topology.world_prototypes[index])
+            if sources[asset] is not None and any(
+                not stage.GetPrimAtPath(templates[index].format(int(world))) for world in worlds
+            ):
+                missing.add(asset)
+    return tuple(sorted(missing))
 
 
 def author_environment_isolation(
@@ -361,4 +390,10 @@ def _is_at_or_below(path: str, root: str) -> bool:
     return path == root or path.startswith(root + "/")
 
 
-__all__ = ["GENERATED_COLLISION_ROOT", "apply_collision_filter", "author_environment_isolation"]
+__all__ = [
+    "GENERATED_COLLISION_ROOT",
+    "apply_collision_filter",
+    "assets_missing_usd_destinations",
+    "author_environment_isolation",
+    "requires_collider_topology",
+]

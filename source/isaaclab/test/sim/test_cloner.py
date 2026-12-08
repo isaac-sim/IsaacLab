@@ -29,7 +29,12 @@ from isaaclab.cloner import (
 )
 from isaaclab.physics import PhysicsCfg, collision_filter
 from isaaclab.physics.collision_filter import collision_memberships, compile_collision_filter, filters_collision
-from isaaclab.physics.physx_collision_filter import GENERATED_COLLISION_ROOT, apply_collision_filter
+from isaaclab.physics.physx_collision_filter import (
+    GENERATED_COLLISION_ROOT,
+    apply_collision_filter,
+    assets_missing_usd_destinations,
+    requires_collider_topology,
+)
 from isaaclab.scene import CollisionGroupCfg, InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, SpawnerCfg, build_simulation_context
 from isaaclab.sim.utils import queries
@@ -439,6 +444,18 @@ def _two_env_stage() -> tuple[Usd.Stage, ClonePlan]:
         shared_assets=(3,),
         env_template="/World/cells/cell_{}",
     )
+
+
+def test_only_scene_or_authored_groups_require_usd_destination_colliders() -> None:
+    stage, plan = _two_env_stage()
+    assert not requires_collider_topology(stage, plan, None)
+    assert requires_collider_topology(stage, plan, {"robot": CollisionGroupCfg(prim_path_exprs=(".*",))})
+    UsdPhysics.CollisionGroup.Define(stage, "/World/Authored")
+    assert requires_collider_topology(stage, plan, None)
+
+    assert assets_missing_usd_destinations(stage, plan) == ()
+    stage.RemovePrim("/World/cells/cell_1/Object")
+    assert assets_missing_usd_destinations(stage, plan) == (1,)
 
 
 def test_isolation_only_reuses_compact_environment_groups() -> None:

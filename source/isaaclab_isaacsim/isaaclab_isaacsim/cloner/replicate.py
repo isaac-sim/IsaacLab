@@ -24,11 +24,6 @@ if TYPE_CHECKING:
 class PhysxReplicateContext(cloner.ReplicateContext):
     """Apply one clone plan through the PhysX replicator."""
 
-    @staticmethod
-    def prepare(sim, routing) -> None:
-        """Declare the USD copies required by PhysX, including spawnless asset declarations."""
-        routing.setdefault(cloner.UsdReplicateContext, set()).update(routing[PhysxReplicateContext])
-
     def replicate(self, plan: ClonePlan, asset_prototype_ids: tuple[int, ...]) -> None:
         """Register the PhysX replicator for this context's source declarations.
 
