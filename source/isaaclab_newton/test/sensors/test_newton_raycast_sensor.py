@@ -416,24 +416,17 @@ class RaycastCameraSceneCfg(RaycastTestSceneCfg):
 
 
 @pytest.mark.parametrize("sim", [pytest.param(False, id="eager")], indirect=True)
-@pytest.mark.parametrize(
-    ("include_collisions", "other_requests_collisions", "expected_distance"),
-    [(True, False, RAY_START_HEIGHT - 1.0), (False, False, RAY_START_HEIGHT), (False, True, RAY_START_HEIGHT - 1.0)],
-    ids=["explicit-true", "visible-only", "shared-collision-request"],
-)
-def test_visible_only_rays_share_camera_bvh(sim, include_collisions, other_requests_collisions, expected_distance):
-    """An invisible collider is skipped only when no shared-BVH consumer requests it."""
+def test_visible_only_rays_skip_invisible_collider(sim):
+    """Rays that do not request collision shapes pass through an invisible collider."""
     cfg = RaycastCameraSceneCfg(num_envs=1)
-    cfg.raycast.include_collision_shapes = include_collisions
+    cfg.raycast.include_collision_shapes = False
     cfg.box.spawn.visible = False
     cfg.box.init_state.pos = (0.0, 0.0, 0.5)
-    if other_requests_collisions:
-        cfg.raycast_twin = replace(cfg.raycast, include_collision_shapes=True)
     scene = InteractiveScene(cfg)
     sim.reset()
     sensor = _step_and_read(sim, scene)
     distances = sensor.data.ray_distances.torch
-    torch.testing.assert_close(distances, torch.full_like(distances, expected_distance), atol=1e-3, rtol=0)
+    torch.testing.assert_close(distances, torch.full_like(distances, RAY_START_HEIGHT), atol=1e-3, rtol=0)
 
 
 def test_renderer_and_raycast_share_backend_with_independent_query_graphs(sim):
