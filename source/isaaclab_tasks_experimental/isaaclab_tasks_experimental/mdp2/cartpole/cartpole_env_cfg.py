@@ -127,3 +127,7 @@ class CartpoleEnvCfg(MDP2RLEnvCfg):
     scene: CartpoleSceneCfg = CartpoleSceneCfg(num_envs=4096, env_spacing=4.0)
     task: mdp2.TaskCfg = TASK
     decimation: int = 2
+
+    def play_mode(self) -> None:
+        super().play_mode()
+        self.scene.num_envs = 16
