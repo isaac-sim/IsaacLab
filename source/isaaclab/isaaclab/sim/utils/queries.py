@@ -378,37 +378,52 @@ def find_matching_prims(prim_path_regex: str, stage: Usd.Stage | None = None) ->
     return list(_iter_matching_prims_in_subtree(prim_path_regex, stage.GetPseudoRoot()))
 
 
-def iter_source_prim_paths(
-    source_expr: str, destination: str, stage: Usd.Stage, suffix: str = ""
-) -> Iterator[tuple[Usd.Prim, str, str]]:
-    """Resolve a clone source hierarchy while preserving its destination's instance naming.
+def resolve_prim_path_mapping(
+    source_path_regex: str,
+    destination_path_expr: str,
+    stage: Usd.Stage | None = None,
+    *,
+    suffix_regex: str = "",
+) -> list[tuple[Usd.Prim, str, str]]:
+    """Resolve matching prims and their source-to-destination root mapping.
 
     Source and destination share the relative hierarchy expression; the destination can
-    additionally carry a world slot or occurrence suffix. Matching uses the same whole-path
-    regex semantics as :func:`find_matching_prims`; literal sources use an exact lookup.
-    Yield each matching prim with its concrete source root and corresponding destination root.
-    ``suffix`` selects descendants without discarding captures in the source expression.
+    additionally carry an environment selector or occurrence suffix. This is not an arbitrary
+    regex-replacement API. Matching uses the whole-path Python regex semantics of
+    :func:`find_matching_prims`; literal sources use an exact lookup. No clone plan is selected.
+
+    Args:
+        source_path_regex: Absolute source-root expression to match against the stage.
+        destination_path_expr: Destination-root expression containing the same hierarchy expression.
+        stage: Stage containing the source prims. Defaults to the current stage.
+        suffix_regex: Descendant expression appended to the source expression, including its leading
+            slash. May reference captures in ``source_path_regex``. Empty selects the source roots.
+
+    Returns:
+        A list of ``(matched_prim, concrete_source_root, resolved_destination_root)`` triples.
+        Destination roots preserve their environment selector or ``{}`` slot. Duplicate
+        source-prim/destination-path pairs are returned once, in first-match order.
+        Returns an empty list when no prims match.
     """
-    prefix = source_expr
+    stage = get_current_stage() if stage is None else stage
+    prefix = source_path_regex
     while re.escape(prefix) != prefix:
         prefix = prefix.rpartition("/")[0] or "/"
-    expression = source_expr[len(prefix) :]
-    sources = find_matching_prims(source_expr, stage) if expression else [stage.GetPrimAtPath(prefix)]
-    seen = set()
+    expression = source_path_regex[len(prefix) :]
+    sources = find_matching_prims(source_path_regex, stage) if expression else [stage.GetPrimAtPath(prefix)]
+    matches = {}
     for source in sources:
         if not source.IsValid():
             continue
         source_path = source.GetPath().pathString
-        target = destination.replace(expression, source_path[len(prefix) :], 1)
+        target = destination_path_expr.replace(expression, source_path[len(prefix) :], 1)
         # Keep source captures for suffix backreferences, but pin the source/descendant boundary.
-        pattern = re.compile(f"(?:{source_expr})(?<=\\A{re.escape(source_path)}){suffix}")
-        prims = _iter_matching_prims_in_subtree(pattern, source) if suffix else (source,)
+        pattern = re.compile(f"(?:{source_path_regex})(?<=\\A{re.escape(source_path)}){suffix_regex}")
+        prims = _iter_matching_prims_in_subtree(pattern, source) if suffix_regex else (source,)
         for prim in prims:
             path = prim.GetPath().pathString
-            key = path, target + path[len(source_path) :]
-            if key not in seen:
-                seen.add(key)
-                yield prim, source_path, target
+            matches.setdefault((path, target + path[len(source_path) :]), (prim, source_path, target))
+    return list(matches.values())
 
 
 def resolve_matching_prims_from_source(
@@ -463,7 +478,9 @@ def resolve_matching_prims_from_source(
         dest_expr = destination.format(matched.instance if literal else "[^/]+")
         results = [
             (prim, destination + prim.GetPath().pathString[len(root) :])
-            for prim, root, destination in iter_source_prim_paths(source_path, dest_expr, stage, matched.suffix)
+            for prim, root, destination in resolve_prim_path_mapping(
+                source_path, dest_expr, stage, suffix_regex=matched.suffix
+            )
         ]
     else:
         # No clone plan, or ``path_expr`` is not owned by any plan row. Resolve from the stage

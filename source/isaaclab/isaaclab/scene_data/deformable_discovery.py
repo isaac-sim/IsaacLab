@@ -20,7 +20,7 @@ from pxr import Sdf, Usd, UsdGeom
 from .. import sim as sim_utils
 from ..cloner import ClonePlan
 from ..cloner import path as cloner_path
-from ..sim.utils.queries import has_deformable_body_api, iter_source_prim_paths
+from ..sim.utils.queries import has_deformable_body_api
 from .deformable_vis_remap import build_volume_vis_barycentric_remap
 from .scene_data_backend import SceneDataFormat
 
@@ -238,7 +238,7 @@ def deformable_prototypes(
         source
         for i in prototype_ids
         if authored[i] is not None and authored[i] not in exclude_paths
-        for _, source, _ in iter_source_prim_paths(authored[i], authored[i], stage)
+        for source in sim_utils.find_matching_prim_paths(authored[i], stage)
     ]
     destination_paths = templates[starts[1] :]
     selected_sources = {Sdf.Path(source) for source in source_paths}

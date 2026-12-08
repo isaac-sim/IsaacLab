@@ -21,7 +21,7 @@ import isaaclab.sim as sim_utils
 from isaaclab import cloner
 from isaaclab.physics import PhysicsEvent
 from isaaclab.scene_data import SceneDataFormat
-from isaaclab.sim.utils.queries import iter_source_prim_paths
+from isaaclab.sim.utils.queries import resolve_prim_path_mapping
 from isaaclab.sim.views.base_frame_view import BaseFrameView
 from isaaclab.sim.views.fabric_xform_selection import FabricXformSelection
 from isaaclab.sim.views.xform_space_writer import FrameViewLocalSpaceWriter, FrameViewWorldSpaceWriter
@@ -310,7 +310,7 @@ class NewtonSiteFrameView(BaseFrameView):
                     if not len(env_ids):
                         continue
                     root, template = sources[plan.topology.world_prototypes[index]], templates[index]
-                    prims = list(iter_source_prim_paths(root, template, stage, suffix))
+                    prims = resolve_prim_path_mapping(root, template, stage, suffix_regex=suffix)
                     if not prims:
                         raise RuntimeError(f"FrameView '{path_expr}' could not resolve source prim '{root + suffix}'.")
                     ids = tuple(map(int, env_ids))

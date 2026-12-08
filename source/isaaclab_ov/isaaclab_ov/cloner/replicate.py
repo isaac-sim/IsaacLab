@@ -19,7 +19,7 @@ import numpy as np
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
 from isaaclab import cloner
-from isaaclab.sim.utils.queries import iter_source_prim_paths
+from isaaclab.sim.utils.queries import resolve_prim_path_mapping
 
 from isaaclab_ov._clone import CloneRecipe
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg
@@ -256,7 +256,7 @@ def _prepare_scene_copies(
                 suffix = cloner.path.relative_to(template, templates[ancestor])
                 if source == sources[assets[ancestor]] + suffix:
                     continue
-            for _, source_path, destination in iter_source_prim_paths(source, template, stage):
+            for _, source_path, destination in resolve_prim_path_mapping(source, template, stage):
                 copies.setdefault((source_path, destination), []).extend(
                     destination.format(int(world)) for world in targets
                 )
