@@ -162,7 +162,7 @@ def _make_mocked_scene_renderer(monkeypatch, use_ovstage: bool, clone_env_paths:
     renderer._initialized_scene = True
     renderer._device = "cpu"
     renderer.scene.clone_env_paths = clone_env_paths
-    renderer._use_ovstage = use_ovstage
+    renderer.backend.cfg.use_ovstage = use_ovstage
     renderer.scene.ordinal = 1
     renderer.backend.renderer = MagicMock()
     renderer.scene.stage = MagicMock()
@@ -445,7 +445,7 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
 ):
     """A submission covers every registered product, fills each requested camera, and rejects gaps."""
     renderer = _make_ovrtx_renderer_without_backend()
-    renderer._use_ovstage = use_ovstage
+    renderer.backend.cfg.use_ovstage = use_ovstage
     renderer._initialized_scene = True
     renderer._visual_material_writer_ref = None
     renderer.scene.ordinal = 7
@@ -697,7 +697,7 @@ def test_ovrtx_failed_frame_error_names_the_render_product_split(mode, failed_fr
     renderer = _make_ovrtx_renderer_without_backend()
     renderer._initialized_scene = True
     renderer._visual_material_writer_ref = None
-    renderer._use_ovstage = mode == "ovstage"
+    renderer.backend.cfg.use_ovstage = mode == "ovstage"
     renderer.cfg.async_rendering = mode == "async"
     renderer.scene.ordinal = 1
     renderer.scene.stage = types.SimpleNamespace(advance_write_floor=lambda *, ordinal: MagicMock())
@@ -1251,7 +1251,7 @@ def _add_renderer_on_shared_engine(renderer: OVRTXRenderer, cfg: "OVRTXRendererC
     other = OVRTXRenderer(cfg or OVRTXRendererCfg(), sim=SimulationContext.instance())
     other.backend = other.scene = renderer.backend
     other._device = "cpu"
-    other._use_ovstage = other._initialized_scene = True
+    other._initialized_scene = True
     return other
 
 
@@ -2905,7 +2905,7 @@ def _make_renderer_with_backend(events: list[str], use_ovstage: bool) -> OVRTXRe
 
     renderer = _make_ovrtx_renderer_without_backend()
     renderer._device = "cpu"
-    renderer._use_ovstage = use_ovstage
+    renderer.backend.cfg.use_ovstage = use_ovstage
     renderer._sdp = types.SimpleNamespace(
         backend=types.SimpleNamespace(transform_paths=["object"]),
         get_geometry_points=lambda: {"geometry": wp.zeros(1, dtype=wp.vec3f, device="cpu")},
@@ -3011,7 +3011,7 @@ def test_scene_preparation_respects_physics_population_and_camera_transform_mode
     populate_physics = shared or stage_mode == "independent-physics"
     events = []
     renderer = _make_ovrtx_renderer_without_backend()
-    renderer._use_ovstage = stage_mode != "legacy"
+    renderer.backend.cfg.use_ovstage = stage_mode != "legacy"
     if stage_mode == "shared-debug":
         renderer.cfg.temp_usd_dir = str(tmp_path / "debug")
     monkeypatch.setattr(ovrtx_renderer_module.ovstage, "PopulationDomain", types.SimpleNamespace(NONE=0, RENDERING=1))
@@ -3065,7 +3065,7 @@ def test_scene_preparation_respects_physics_population_and_camera_transform_mode
         commit=lambda: events.append("commit"),
         resources=contextlib.ExitStack(),
     )
-    if renderer._use_ovstage:
+    if renderer.backend.cfg.use_ovstage:
         renderer.scene.render_copies_pending = False
     renderer.prepare_stage(stage, 0)
     assert renderer.backend.cfg.read_gpu_transforms is True

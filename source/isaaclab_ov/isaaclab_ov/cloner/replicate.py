@@ -175,7 +175,7 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
             return
         initialized = next((renderer for renderer in renderers if renderer.backend is not None), None)
         if initialized is not None:
-            use_ovstage = initialized._use_ovstage
+            use_ovstage = initialized.backend.cfg.use_ovstage
             share_ovstage = initialized.backend.cfg.scene_key is None
         else:
             # Default to native OVRTX cloning to preserve camera-task throughput on both physics backends.
