@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Warp kernels used by the Warp circular and delay buffers."""
+"""Warp kernels used by the Warp circular and delay buffers, and the view they read strided inputs through."""
 
 from __future__ import annotations
 
