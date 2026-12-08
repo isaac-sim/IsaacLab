@@ -27,8 +27,8 @@ This feature can be enabled using the following command line arguments with
 * ``--capture_env_sensors_interval``: interval between captured sensor frame windows in **per-episode**
   steps (default: ``2000``)
 * ``--capture_env_sensors_format``: output format, either ``tensorboard`` (default), ``file``, or
-  ``logger``. ``logger`` is RSL-RL only: it sends the frames to the run's own logger (TensorBoard,
-  W&B, or Neptune), which records the latest frame of each sensor output once per training iteration
+  ``logger``. ``logger`` is RSL-RL only: it sends the frames to the run's own logger (TensorBoard
+  or W&B), which records the latest frame of each sensor output once per training iteration
 
 Enabling sensor capture automatically enables camera rendering during training, the same as
 ``--video``, which slows down both startup and runtime performance. Sensor capture can also be used

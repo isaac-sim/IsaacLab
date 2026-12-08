@@ -852,7 +852,7 @@ class CaptureEnvSensors(gym.Wrapper):
         self._save_frame()
         if self._images:
             *rest, info = result
-            result = (*rest, {**info, "images": self._images})
+            result = (*rest, {**info, "images": {**info.get("images", {}), **self._images}})
             self._images = {}
         return result
 
