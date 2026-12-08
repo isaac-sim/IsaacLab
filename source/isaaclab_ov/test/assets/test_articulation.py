@@ -789,6 +789,17 @@ def test_heterogeneous_articulation_clone_indexed_state(device, variant, tmp_pat
                 binding.destroy()
 
 
+def _add_body(stage: Usd.Stage, path: str, z: float) -> None:
+    """Define a 1 kg rigid body at height ``z`` [m] with a cube collider."""
+    body = UsdGeom.Xform.Define(stage, path)
+    body.AddTranslateOp().Set((0.0, 0.0, z))
+    UsdPhysics.RigidBodyAPI.Apply(body.GetPrim())
+    UsdPhysics.MassAPI.Apply(body.GetPrim()).CreateMassAttr(1.0)
+    geometry = UsdGeom.Cube.Define(stage, f"{path}/Geometry")
+    geometry.AddScaleOp().Set((0.1, 0.1, 0.1))
+    UsdPhysics.CollisionAPI.Apply(geometry.GetPrim())
+
+
 def _chain_usd(path: Path, links: int) -> str:
     """Write a fixed-base chain of ``links`` bodies joined by revolute joints; returns its USD path."""
     stage = Usd.Stage.CreateInMemory()
@@ -796,13 +807,7 @@ def _chain_usd(path: Path, links: int) -> str:
     stage.SetDefaultPrim(robot)
     UsdPhysics.ArticulationRootAPI.Apply(robot)
     for link in range(links):
-        body = UsdGeom.Xform.Define(stage, f"/Robot/Link{link}")
-        body.AddTranslateOp().Set((0.0, 0.0, 0.4 * link))
-        UsdPhysics.RigidBodyAPI.Apply(body.GetPrim())
-        UsdPhysics.MassAPI.Apply(body.GetPrim()).CreateMassAttr(1.0)
-        geometry = UsdGeom.Cube.Define(stage, f"/Robot/Link{link}/Geometry")
-        geometry.AddScaleOp().Set((0.1, 0.1, 0.1))
-        UsdPhysics.CollisionAPI.Apply(geometry.GetPrim())
+        _add_body(stage, f"/Robot/Link{link}", 0.4 * link)
     UsdPhysics.FixedJoint.Define(stage, "/Robot/Fixed").CreateBody1Rel().SetTargets(["/Robot/Link0"])
     for link in range(1, links):
         joint = UsdPhysics.RevoluteJoint.Define(stage, f"/Robot/Joint{link}")
@@ -822,13 +827,7 @@ def _ball_slider_usd(path: Path) -> str:
     stage.SetDefaultPrim(robot)
     UsdPhysics.ArticulationRootAPI.Apply(robot)
     for link, name in enumerate(("Base", "Tip", "Carriage")):
-        body = UsdGeom.Xform.Define(stage, f"/Robot/{name}")
-        body.AddTranslateOp().Set((0.0, 0.0, 0.4 * link))
-        UsdPhysics.RigidBodyAPI.Apply(body.GetPrim())
-        UsdPhysics.MassAPI.Apply(body.GetPrim()).CreateMassAttr(1.0)
-        geometry = UsdGeom.Cube.Define(stage, f"/Robot/{name}/Geometry")
-        geometry.AddScaleOp().Set((0.1, 0.1, 0.1))
-        UsdPhysics.CollisionAPI.Apply(geometry.GetPrim())
+        _add_body(stage, f"/Robot/{name}", 0.4 * link)
     UsdPhysics.FixedJoint.Define(stage, "/Robot/Fixed").CreateBody1Rel().SetTargets(["/Robot/Base"])
     ball = UsdPhysics.Joint.Define(stage, "/Robot/Ball")
     for axis in ("transX", "transY", "transZ", "rotX"):  # a low limit above the high one locks the axis

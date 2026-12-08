@@ -11,10 +11,10 @@ import contextlib
 from collections.abc import Iterator
 from unittest.mock import patch
 
+import ovphysx
 import torch
 import warp as wp
 
-from isaaclab_ov.sim.views.ovphysx_captured_sessions import OvPhysxCapturedSessions
 from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView
 
 REPLAY_ONLY = "read_into did not replay its captured session read"
@@ -37,13 +37,14 @@ def binding_values(view: OvPhysxView, tensor_type: int) -> wp.array:
 
 @contextlib.contextmanager
 def replays_only(view: OvPhysxView, tensor_type: int) -> Iterator[None]:
-    """Fail unless the one ``read_into`` inside replays a read captured earlier: no binding read, no new capture.
+    """Fail unless the one ``read_into`` inside replays a read captured earlier: no binding read, no new ovphysx
+    query, one graph launch.
 
     Without it, a read that fell back to the binding would match the binding reference trivially.
     """
     with (
         patch.object(type(view.binding_for(tensor_type)), "read", side_effect=AssertionError(REPLAY_ONLY)),
-        patch.object(OvPhysxCapturedSessions, "_capture_read", side_effect=AssertionError(REPLAY_ONLY)),
+        patch.object(ovphysx.PhysX, "query", side_effect=AssertionError(REPLAY_ONLY)),
         patch.object(wp, "capture_launch", wraps=wp.capture_launch) as launch,
     ):
         yield
@@ -65,10 +66,11 @@ def binding_write(
 
 @contextlib.contextmanager
 def writes_replay_only(view: OvPhysxView, tensor_type: int) -> Iterator[None]:
-    """Fail unless the one ``set_attribute`` inside replays a write captured earlier: no binding write, no capture."""
+    """Fail unless the one ``set_attribute`` inside replays a write captured earlier: no binding write, no new ovphysx
+    query, one graph launch."""
     with (
         patch.object(type(view.binding_for(tensor_type)), "write", side_effect=AssertionError(WRITE_REPLAY_ONLY)),
-        patch.object(OvPhysxCapturedSessions, "_capture_write", side_effect=AssertionError(WRITE_REPLAY_ONLY)),
+        patch.object(ovphysx.PhysX, "query", side_effect=AssertionError(WRITE_REPLAY_ONLY)),
         patch.object(wp, "capture_launch", wraps=wp.capture_launch) as launch,
     ):
         yield
