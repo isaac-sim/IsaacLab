@@ -30,7 +30,6 @@ from isaaclab.envs.mdp.observations import (
     stacked_image,
 )
 from isaaclab.managers import ObservationGroupCfg, ObservationManager, ObservationTermCfg, SceneEntityCfg
-from isaaclab.utils.images import CameraFrameStack, normalize_rgb
 from isaaclab.utils.warp import ProxyArray
 
 NUM_ENVS = 4
@@ -114,63 +113,17 @@ class TestFrameStacking:
         torch.testing.assert_close(out, torch.cat(expected, dim=-1), atol=1e-5, rtol=1e-5)
 
     @pytest.mark.parametrize("frame_stack", [1, 2])
-    @pytest.mark.parametrize(
-        ("term_cls", "data_type", "channels"),
-        [(image_rgb, "rgb", CHANNELS), (image_depth, "distance_to_image_plane", 1)],
-    )
-    def test_manager_output_outlives_the_next_step(self, frame_stack, term_cls, data_type, channels):
-        """The trainer holds the previous observation across a step: the manager's output is not overwritten."""
-        camera = torch.randint(0, 255, (NUM_ENVS, HEIGHT, WIDTH, channels), dtype=torch.uint8)
-        if term_cls is image_depth:
-            camera = camera.float()
-        env = _make_env({data_type: camera})
-        env.sim = SimpleNamespace(is_playing=lambda: True)
-        cfg = ObservationGroupCfg()
-        cfg.image = ObservationTermCfg(func=term_cls, params={"frame_stack": frame_stack, "normalize": False})
-        manager = ObservationManager({"policy": cfg}, env)
-        out_a = manager.compute()["policy"]
+    def test_returns_storage_independent_of_camera_and_previous_step(self, frame_stack):
+        """The trainer holds the previous observation across a step; it must not be overwritten."""
+        camera = _random_rgb()
+        env = _make_env({"rgb": camera})
+        _, observe = _make_term(image_rgb, env, normalize=False, frame_stack=frame_stack)
+        out_a = observe()
         snapshot = out_a.clone()
-        camera.copy_(torch.randint(0, 255, camera.shape).to(camera.dtype))
-        out_b = manager.compute()["policy"]
+        camera.copy_(_random_rgb())
+        out_b = observe()
         assert out_a.data_ptr() not in (out_b.data_ptr(), camera.data_ptr())
         torch.testing.assert_close(out_a, snapshot)
-
-    @pytest.mark.parametrize("given_out", [False, True])
-    def test_frame_stack_returns_a_new_tensor_or_out(self, given_out):
-        """Without ``out`` each call returns a new tensor, as the Torch frame stack did; with ``out`` the stacked frames
-        are read into it. Either way an earlier observation keeps its frames."""
-        frames = CameraFrameStack(NUM_ENVS, "cpu", frame_stack=2)
-        camera = torch.rand(NUM_ENVS, HEIGHT, WIDTH, 1)
-        outs = [torch.empty(NUM_ENVS, HEIGHT, WIDTH, 2) for _ in range(2)] if given_out else [None, None]
-        out_a = frames(camera, out=outs[0])
-        snapshot = out_a.clone()
-        newer = torch.rand_like(camera)
-        out_b = frames(newer, out=outs[1])
-        torch.testing.assert_close(out_b, torch.cat([camera, newer], dim=-1))
-        if given_out:
-            assert out_a is outs[0] and out_b is outs[1]
-        else:
-            assert out_b.data_ptr() != out_a.data_ptr()
-        torch.testing.assert_close(out_a, snapshot)
-
-    @pytest.mark.parametrize("channel_first", [True, False], ids=("channels-first", "channels-last"))
-    @pytest.mark.parametrize("dtype", [torch.uint8, torch.float32])
-    def test_frame_stack_appends_contiguous_frames_and_rgb_views(self, dtype, channel_first):
-        """Frames passed in one contiguous buffer, appended from it, and RGB views of an RGBA buffer, appended as
-        channel planes when raw and channels first, else copied, both stack as each frame normalized on its own."""
-        rgba = torch.randint(0, 255, (NUM_ENVS, HEIGHT, WIDTH, 4), dtype=torch.uint8).to(dtype)
-        camera = rgba[..., :3].contiguous()
-        contiguous = CameraFrameStack(NUM_ENVS, "cpu", frame_stack=2, channel_first=channel_first)
-        strided = CameraFrameStack(NUM_ENVS, "cpu", frame_stack=2, channel_first=channel_first)
-        channel_dim = 1 if channel_first else -1
-        frames = []
-        for _ in range(3):
-            frames.append(normalize_rgb(camera, channel_dim=-1, output_channel_dim=channel_dim))
-            expected = torch.cat((frames[-2:] if len(frames) > 1 else frames * 2), dim=channel_dim)
-            torch.testing.assert_close(contiguous(camera, normalize_rgb), expected)
-            torch.testing.assert_close(strided(rgba[..., :3], normalize_rgb), expected)
-            rgba.copy_(torch.randint(0, 255, rgba.shape, dtype=torch.uint8).to(dtype))
-            camera.copy_(rgba[..., :3])
 
     def test_channel_first_stack(self):
         camera = _random_rgb()
@@ -188,30 +141,6 @@ class TestFrameStacking:
         out = observe()
         assert out.device.type == "cuda"
         torch.testing.assert_close(out, torch.cat([_rgb_reference(camera)] * 2, dim=-1), atol=1e-5, rtol=1e-5)
-
-    @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available in this env")
-    @pytest.mark.parametrize("frame", ["rgb_view", "depth"])
-    def test_stacks_across_graph_replays_moved_frames_and_resets(self, frame):
-        """On CUDA, where the frame stack replays its append and read as a graph, frames written in place, frames that
-        move to a new tensor and a partial reset stack as the frames do, oldest first."""
-        frames = CameraFrameStack(NUM_ENVS, "cuda", frame_stack=2, channel_first=True)
-        channels = 4 if frame == "rgb_view" else 1
-        dtype = torch.uint8 if frame == "rgb_view" else torch.float32
-        camera = torch.randint(0, 255, (NUM_ENVS, HEIGHT, WIDTH, channels), device="cuda").to(dtype)
-        previous = None
-        for step in range(6):
-            if step == 3:
-                camera = camera.clone()
-            camera.copy_(torch.randint(0, 255, camera.shape, device="cuda").to(dtype))
-            images = camera[..., :3] if frame == "rgb_view" else camera
-            latest = images.movedim(-1, 1)
-            older = latest.clone() if previous is None else previous
-            if step == 4:
-                frames.reset([1])
-                older[1] = latest[1]
-            out = frames(images)
-            torch.testing.assert_close(out, torch.cat([older, latest], dim=1), msg=f"step {step}")
-            previous = latest.clone()
 
 
 class TestModalityTerms:

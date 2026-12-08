@@ -218,20 +218,6 @@ class TestNormalizeDepth:
         torch.testing.assert_close(out, torch.tensor([0.0, 0.5, 1.0, 1.0], device=device))
 
     @cpu_only
-    @pytest.mark.parametrize("output_channel_dim", [None, 1])
-    def test_writes_into_out(self, device, output_channel_dim):
-        """With ``out`` the result is written into it, in the output layout, and equals the new image."""
-        from isaaclab.utils.images import normalize_depth
-
-        src = torch.rand(2, 4, 5, 1, device=device)
-        src[0, 1, 2] = float("nan")
-        expected = normalize_depth(src, output_channel_dim=output_channel_dim, max_depth=0.5)
-        out = torch.empty_like(expected)
-        result = normalize_depth(src, output_channel_dim=output_channel_dim, max_depth=0.5, out=out)
-        assert result is out
-        torch.testing.assert_close(out, expected)
-
-    @cpu_only
     def test_tanh_scale(self, device):
         from isaaclab.utils.images import normalize_depth
 

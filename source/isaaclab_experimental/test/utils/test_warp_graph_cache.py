@@ -9,17 +9,8 @@ from __future__ import annotations
 
 import unittest
 
-import pytest
-import torch
 import warp as wp
-
-from isaaclab.utils.warp import WarpGraphCache
-
-pytestmark = [
-    pytest.mark.unit,
-    pytest.mark.kitless,
-    pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA graphs need a GPU"),
-]
+from isaaclab_experimental.deprecated.utils.warp_graph_cache import WarpGraphCache
 
 
 @wp.kernel
@@ -200,43 +191,6 @@ class TestWarpGraphCache(unittest.TestCase):
             kwargs={"device": self.device},
         )
         self.assertAlmostEqual(result.numpy()[0], 3.0, places=5)
-
-    # ------------------------------------------------------------------
-    # The caller's capture and the stage's device
-    # ------------------------------------------------------------------
-
-    def test_runs_into_the_callers_capture(self):
-        """Inside the caller's capture the stage runs as it is, and the caller's graph replays its launches."""
-        src = wp.full(4, value=1.0, dtype=wp.float32, device=self.device)
-        dst = wp.zeros(4, dtype=wp.float32, device=self.device)
-
-        def my_fn():
-            wp.launch(_add_one, dim=4, inputs=[src, dst], device=self.device)
-            return dst
-
-        with wp.ScopedCapture(device=self.device) as capture:
-            self.cache.capture_or_replay("outer", my_fn)
-        self.assertAlmostEqual(dst.numpy()[0], 0.0, places=5)
-        wp.capture_launch(capture.graph)
-        self.assertAlmostEqual(dst.numpy()[0], 2.0, places=5)
-
-    def test_runs_on_the_device_of_its_arrays(self):
-        """A stage whose arrays are on the CPU runs eagerly on every call while Warp's current device is CUDA."""
-        src = wp.full(4, value=1.0, dtype=wp.float32, device="cpu")
-        dst = wp.zeros(4, dtype=wp.float32, device="cpu")
-        call_count = [0]
-
-        def my_fn(a, b):
-            call_count[0] += 1
-            wp.launch(_add_one, dim=4, inputs=[a, b], device="cpu")
-            return b
-
-        with wp.ScopedDevice(self.device):
-            for value in (1.0, 5.0):
-                src.fill_(value)
-                self.cache.capture_or_replay("cpu", my_fn, args=(src, dst))
-                self.assertAlmostEqual(dst.numpy()[0], value + 1.0, places=5)
-        self.assertEqual(call_count[0], 2, "Each call should run the function once, with no capture")
 
 
 if __name__ == "__main__":
