@@ -123,7 +123,6 @@ class CameraCfg(SensorBaseCfg):
     render_settings: dict[str, tuple[str, Any]] = dict()
     """Per-camera settings consumed by the renderer engine, as ``{name: (type_name, value)}``.
 
-    The pair can also be a list ``[type_name, value]``, which is the form that a command-line override gives.
     The selected renderer defines the supported setting names, type names, and values.
     These settings apply to this camera without changing the shared renderer configuration.
     See the renderer's documentation for supported settings and configuration helpers.

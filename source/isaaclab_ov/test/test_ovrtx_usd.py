@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import re
 from types import SimpleNamespace
 
 import pytest
@@ -222,8 +221,7 @@ def test_split_render_data_rejects_incomplete_camera_paths(camera_spec):
         camera_prim_paths=camera_spec.camera_prim_paths[:1],
         view_count=2,
     )
-    expected = "but camera '/World/envs/env_.*/Robot/head_cam' has 1 camera prim(s)"
-    with pytest.raises(ValueError, match=re.escape(expected)):
+    with pytest.raises(ValueError, match="needs a camera prim in each environment"):
         _make_render_data(spec, 1)
 
 

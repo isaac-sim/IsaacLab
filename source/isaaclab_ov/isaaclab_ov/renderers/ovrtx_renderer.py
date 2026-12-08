@@ -474,7 +474,7 @@ class OVRTXCameraRenderData:
         if max_envs == "auto" and not self.searches_split:
             # create_render_data completes the camera paths below an environment root, so this is unexpected.
             logger.warning(
-                "Camera %r has %d camera prim(s) for %d environments."
+                "Camera %s has %d camera prim(s) for %d environments."
                 " If its first frame fails, the renderer cannot render its environments in smaller groups."
                 " To turn off this warning, set ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT=all."
                 " This also turns off the automatic search for the other cameras.",
@@ -534,7 +534,7 @@ class OVRTXCameraRenderData:
         if count > 1 and len(self.camera_paths) != self.num_envs:
             raise ValueError(
                 f"ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT={max_envs} needs a camera prim in each environment,"
-                f" but camera {self.spec.cfg.prim_path!r} has {len(self.camera_paths)} camera prim(s)"
+                f" but camera {self.spec.cfg.prim_path} has {len(self.camera_paths)} camera prim(s)"
                 f" for {self.num_envs} environments."
                 " Set ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT=all."
             )
@@ -1538,7 +1538,7 @@ class OVRTXRenderer(BaseRenderer):
                     )
                 if not same:
                     raise RuntimeError(
-                        f"Camera {render_data.spec.cfg.prim_path!r}: the environments from {product.env_offset} on"
+                        f"Camera {render_data.spec.cfg.prim_path}: the environments from {product.env_offset} on"
                         f" returned a different map of segmentation labels ({key}) than the first environments."
                         " The camera has one map of labels for all environments, so some labels would be wrong."
                         " Set ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT=all."
@@ -1739,8 +1739,6 @@ class OVRTXRenderer(BaseRenderer):
                 " Set ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT to an integer below the group of the sensor"
                 " with the largest image, for example half of it."
                 " The integer needs a camera prim in each environment."
-                " When the preceding errors report out of GPU memory, a smaller group helps only a little,"
-                " because one step renders all groups and a split lowers the total GPU memory only in part."
             )
         paragraphs.append(_OTHER_FIXES)
         error.add_note("\n".join(paragraphs))
@@ -2038,7 +2036,7 @@ class OVRTXRenderer(BaseRenderer):
         failed = next((data for data in cameras if data.first_frame_error is not None), None)
         if failed is not None:
             raise RuntimeError(
-                f"Camera {failed.spec.cfg.prim_path!r} renders no frames,"
+                f"Camera {failed.spec.cfg.prim_path} renders no frames,"
                 " because its first frame failed and no smaller group of environments rendered."
                 " The error above gives the cause."
             ) from failed.first_frame_error
@@ -2064,13 +2062,13 @@ class OVRTXRenderer(BaseRenderer):
         for data in self.backend.unrendered:
             if data.searches_split and len(data.products) > 1:
                 logger.warning(
-                    "The first frame failed while camera %r rendered all %d environments in one render product."
+                    "The first frame failed while camera %s rendered all %d environments in one render product."
                     " A render product renders the images of a group of environments."
                     " The camera now uses %d render products with at most %d environments each."
                     " Set ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT=%d to skip this search."
                     " This saves startup time and gives the same groups on every GPU."
-                    " It also lowers the peak GPU memory at startup,"
-                    " because the renderer frees the memory of the failed render products only a few frames later."
+                    " It can also save GPU memory,"
+                    " because the failed tries stay in the scene until the camera is removed."
                     " If several camera sensors warn, set the smallest value.",
                     data.spec.cfg.prim_path,
                     data.num_envs,
@@ -2258,7 +2256,7 @@ class OVRTXRenderer(BaseRenderer):
         errors = self.drain_pending_renders()
         if errors:
             raise ExceptionGroup(
-                f"OVRTX renders failed before the renderer added the render products of camera {spec.cfg.prim_path!r}",
+                f"OVRTX renders failed before the renderer added the render products of camera {spec.cfg.prim_path}",
                 errors,
             )
         if self.cfg.temp_usd_dir is not None:
