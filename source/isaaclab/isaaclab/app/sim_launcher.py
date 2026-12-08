@@ -30,10 +30,10 @@ from isaaclab_visualizers.viser import ViserBackendCfg
 
 from ..envs.utils.video_recorder_cfg import CAPTURE_VISUALIZER_TYPES, VideoRecorderCfg, parse_video_source
 from ..physics.physics_manager_cfg import PhysicsCfg
-from ..renderers._rtx_renderer_cfg import _resolve_rtx_render_mode, _RtxRenderMode
 from ..renderers.renderer_cfg import RendererCfg
+from ..renderers.rtx_renderer_cfg import RtxRenderMode, resolve_rtx_render_mode
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
-from ..sensors.camera.camera_cfg import CameraCfg, _render_data_types
+from ..sensors.camera.camera_cfg import CameraCfg, render_data_types
 from ..sensors.sensor_base_cfg import SensorBaseCfg
 from ..sim.simulation_cfg import SimulationCfg
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
@@ -429,12 +429,12 @@ def validate_launch(  # noqa: C901
         cfg for cfg in configs if isinstance(cfg, RendererCfg) and cfg.launcher_type == OVRTXRendererCfg.launcher_type
     ]
     camera_modes = {
-        _resolve_rtx_render_mode(sensor.render_settings, _render_data_types(sensor))[0]
+        resolve_rtx_render_mode(sensor.render_settings, render_data_types(sensor))[0]
         for sensor in ovrtx_sensors
         if isinstance(sensor, CameraCfg)
     }
     minimal_only = (
-        camera_modes == {_RtxRenderMode.MINIMAL}
+        camera_modes == {RtxRenderMode.MINIMAL}
         and all(isinstance(sensor, CameraCfg) for sensor in ovrtx_sensors)
         and all(any(sensor.renderer_cfg == renderer for sensor in ovrtx_sensors) for renderer in ovrtx_renderers)
     )
