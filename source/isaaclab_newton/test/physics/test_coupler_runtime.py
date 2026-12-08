@@ -33,8 +33,6 @@ from newton.solvers.experimental.coupled import SolverCoupledADMM, SolverCoupled
 
 from isaaclab.sim import SimulationContext
 
-pytestmark = pytest.mark.kitless
-
 
 def _bind_coupler(builder: ModelBuilder, solver_cfg: CouplerProxyCfg | CouplerAdmmCfg) -> NewtonManager:
     """Build a manager over a backend finalized from ``builder`` whose coupler solver and contacts are constructed."""

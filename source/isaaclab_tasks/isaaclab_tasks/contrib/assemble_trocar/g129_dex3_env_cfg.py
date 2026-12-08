@@ -3,11 +3,10 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_isaacsim.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg
 from isaaclab_newton.sim.schemas import MujocoCollisionCfg
 from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
 
 import isaaclab.envs.mdp as base_mdp
 import isaaclab.sim as sim_utils
@@ -18,7 +17,6 @@ from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim.spawners.from_files.from_files_cfg import UsdFileCfg
 from isaaclab.utils import configclass
@@ -34,7 +32,6 @@ from isaaclab_tasks.contrib.assemble_trocar.config.assemble_trocar_assets import
     spawn_usd_with_newton_compatible_colliders,
 )
 from isaaclab_tasks.utils import PresetCfg, preset
-from isaaclab_tasks.utils.presets import set_isaac_rtx_global_settings
 
 joint_names = [
     "left_hip_pitch_joint",
@@ -470,11 +467,10 @@ class EventCfg:
 class PhysicsCfg(PresetCfg):
     """Physics backend presets for the assemble_trocar task."""
 
-    isaacsim_physx = PhysxCfg(bounce_threshold_velocity=0.01)
     ovphysx = OvPhysxCfg(
         friction_correlation_distance=0.025, friction_offset_threshold=0.04, bounce_threshold_velocity=0.01
     )
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+    physx = ovphysx
     newton_mjwarp = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             integrator="implicitfast",
@@ -522,17 +518,6 @@ class G1AssembleTrocarEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.render_interval = self.decimation
         self.sim.physics = PhysicsCfg()
         self.sim.visualizer_cfgs = VisualizerCfg(eye=(-0.5, 2.4, 1.6), lookat=(-5.4, 0.2, -1.2))
-        for camera_cfg in (
-            self.scene.front_camera,
-            self.scene.left_wrist_camera,
-            self.scene.right_wrist_camera,
-        ):
-            set_isaac_rtx_global_settings(
-                camera_cfg.renderer_cfg,
-                enable_translucency=True,
-                carb_settings={"rtx.raytracing.fractionalCutoutOpacity": True},
-                antialiasing_mode="DLAA",
-            )
 
 
 @configclass

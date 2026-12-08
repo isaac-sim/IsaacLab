@@ -8,10 +8,10 @@
 import math
 from dataclasses import MISSING
 
-from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, SteelSolverCfg
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_newton.sim.schemas import MujocoCollisionCfg, NewtonArticulationCfg, NewtonSDFCollisionCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, RigidObjectCfg, RigidObjectCollectionCfg

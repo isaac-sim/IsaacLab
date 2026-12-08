@@ -206,9 +206,7 @@ the simulator instead of rebuilding it. Instructions are logged because no Kit w
 
 The OVXR session removes camera observations, so the recorded demonstrations are state-only.
 Add ``--mcap_record_path`` to also capture the session's tracker and control input for MCAP replay.
-Replay the HDF5 file with ``isaaclab teleop replay`` and the same ``physics=`` selector. A task that
-keeps an Isaac Sim RTX camera, such as GR1T2 with its ``robot_pov_cam``, also needs
-``renderer=ovrtx``.
+Replay the HDF5 file with ``isaaclab teleop replay`` and the same ``physics=`` selector.
 
 To generate more demonstrations and train a policy from them, see
 :ref:`teleoperation-imitation-learning`.
@@ -354,18 +352,16 @@ imitation-learning workflow has an OVXR equivalent. Install the ``ovxr`` extra i
      - ``train.py``, ``play.py``
      - Same commands; ``play.py`` takes ``physics=...``.
 
-``--ovxr`` and ``--xr`` select separate XR runtimes and are mutually exclusive. Isaac Sim PhysX
-(``physics=isaacsim_physx``) requires Kit and therefore ``--xr``.
+``--ovxr`` and ``--xr`` select separate XR runtimes and are mutually exclusive.
 
-These tasks do not support OVXR yet and still need Kit XR: ``IsaacContrib-Stack-Cube-Franka-IK-Abs``,
+These tasks do not support OVXR yet: ``IsaacContrib-Stack-Cube-Franka-IK-Abs``,
 ``IsaacContrib-NutPour-GR1T2-Pink-IK-Abs``, ``IsaacContrib-ExhaustPipe-GR1T2-Pink-IK-Abs``,
 ``IsaacContrib-PickPlace-G1-InspireFTP-Abs``, ``IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0`` with a
 headset, and the G1 locomanipulation SDG task.
 
 Differences to plan for:
 
-* OVXR removes camera observations, so recorded demonstrations are state-only. Task cameras that
-  render through Isaac Sim RTX need ``renderer=ovrtx`` when a script keeps them.
+* OVXR removes camera observations, so recorded demonstrations are state-only.
 * OVXR camera panels are head-locked and unlabelled; Kit Scene UI panel options, such as DLSS
   settings and scene partitioning, do not apply.
 * There is no local window by default; add ``--ovxr_desktop_mirror`` for one.

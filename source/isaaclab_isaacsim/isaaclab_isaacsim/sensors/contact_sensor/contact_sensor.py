@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -22,7 +21,6 @@ from isaaclab.app.settings_manager import get_settings_manager
 from isaaclab.markers import VisualizationMarkers
 from isaaclab.sensors.contact_sensor import BaseContactSensor
 from isaaclab.sensors.contact_sensor.contact_force_marker import ContactForceVisualizer
-from isaaclab.sim.utils.queries import path_expr_to_glob, resolve_matching_prims_from_source, split_path_expr
 from isaaclab.utils.warp import ProxyArray
 
 from .contact_sensor_data import ContactSensorData
@@ -57,17 +55,6 @@ class ContactSensor(BaseContactSensor):
     when you want to report the contact forces between the sensor bodies and a specific set of
     bodies in the scene. The data can be accessed using the :attr:`ContactSensorData.normal_force_matrix_w`.
     Please check the documentation on `RigidContact`_ for more details.
-
-    The reporting of the filtered contact forces is only possible as one-to-many. This means that only one
-    sensor body in an environment can be filtered against multiple bodies in that environment. If you need to
-    filter multiple sensor bodies against multiple bodies, you need to create separate sensors for each sensor
-    body.
-
-    As an example, suppose you want to report the contact forces for all the feet of a robot against an object
-    exclusively. In that case, setting the :attr:`ContactSensorCfg.prim_path` and
-    :attr:`ContactSensorCfg.filter_prim_paths_expr` with ``{ENV_REGEX_NS}/Robot/.*_FOOT`` and ``{ENV_REGEX_NS}/Object``
-    respectively will not work. Instead, you need to create a separate sensor for each foot and filter
-    it against the object.
 
     .. _PhysX ContactReporter: https://docs.omniverse.nvidia.com/kit/docs/omni_usd_schema_physics/104.2/class_physx_schema_physx_contact_report_a_p_i.html
     .. _RigidContact: https://docs.isaacsim.omniverse.nvidia.com/latest/py/source/extensions/isaacsim.core.experimental.prims/docs/index.html
@@ -361,43 +348,12 @@ class ContactSensor(BaseContactSensor):
         # obtain global simulation view
         self._physics_sim_view = self._backend_manager.get_physics_sim_view()
 
-        # Split the configured prim path into a parent expression and a leaf-name regex.
-        # split on separators only: a trailing ``[^/]`` class holds a ``/`` that is not one
-        *parent_segments, leaf_pattern = split_path_expr(self.cfg.prim_path)
-        parent_expr = "/".join(parent_segments)
-        name_pattern = re.compile(leaf_pattern)
-
-        def has_contact_report(prim) -> bool:
-            return bool(name_pattern.fullmatch(prim.GetName())) and (
-                "PhysxContactReportAPI" in prim.GetAppliedSchemas()
-            )
-
-        # Resolve the asset subtree (clone-plan aware) and collect contact-reporting descendants.
-        resolve_kwargs = {"raise_if_no_matches": False, "traverse_instance_prims": False}
-        body_matches = resolve_matching_prims_from_source(parent_expr, has_contact_report, **resolve_kwargs)
-        body_names = [prim.GetPath().pathString.rsplit("/", 1)[-1] for prim, _ in body_matches]
-        if not body_names:
-            raise RuntimeError(
-                f"Sensor at path '{self.cfg.prim_path}' could not find any bodies with contact reporter API."
-                "\nHINT: Make sure to enable 'activate_contact_sensors' in the corresponding asset spawn configuration."
-            )
-
-        # convert each resolved body expression to PhysX glob form. A list with one pattern per
-        # body is required for nested rigid-body hierarchies (child links authored under their
-        # parent link prim), where the bodies do not share a common parent and a single
-        # parent-level name alternation cannot address them.
-        # note: with a list of patterns, the views order bodies pattern-major:
-        #   view_id = body_id * num_envs + env_id
-        body_path_globs = [path_expr_to_glob(expr) for _, expr in body_matches]
-        filter_prim_paths_glob = [path_expr_to_glob(expr) for expr in self.cfg.filter_prim_paths_expr]
+        body_names, body_path_globs, filter_patterns = self._resolve_prim_paths(stage_order=True)
 
         # create a rigid prim view for the sensor
         self._body_physx_view = self._physics_sim_view.create_rigid_body_view(body_path_globs)
         self._num_sensors = len(body_names)
         self._check_env_count(self.body_physx_view.count, " or ".join(body_path_globs), self._num_sensors)
-        # with a list of sensor patterns, the contact view expects one filter list per pattern;
-        # keep the no-filter case as a flat empty list, matching the API default
-        filter_patterns = [filter_prim_paths_glob] * len(body_path_globs) if filter_prim_paths_glob else []
         self._contact_view = self._physics_sim_view.create_rigid_contact_view(
             body_path_globs,
             filter_patterns=filter_patterns,

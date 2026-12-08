@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import warp as wp
-from newton import Contacts, Model, State
+from newton import CollisionPipeline, Contacts, Model, State
 from newton.solvers import SolverMuJoCo
 
 from .newton_solver import NewtonSolver, solver_kwargs
@@ -98,6 +98,12 @@ class MJWarpSolver(NewtonSolver):
 
     def uses_collision_pipeline(self) -> bool:
         return not self.cfg.use_mujoco_contacts
+
+    def create_collision_pipeline(self, **kwargs) -> CollisionPipeline:
+        """Size the pipeline once for MuJoCo's contacts, preserving a larger model capacity."""
+        # The backend writes an explicit collision_cfg.rigid_contact_max to the model before building the solver.
+        kwargs["rigid_contact_max"] = max(self.native.model.rigid_contact_max or 0, self.native.get_max_contact_count())
+        return super().create_collision_pipeline(**kwargs)
 
     def create_contacts(self) -> Contacts:
         """Allocate contacts sized to MuJoCo's contact buffer for sensor contact indexing."""

@@ -12,6 +12,7 @@ to mp4 files via moviepy.
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import os
 import re
@@ -20,9 +21,52 @@ import gymnasium as gym
 import numpy as np
 
 from ...visualizers.visualizer_cfg import ImageViewCfg
-from .video_recorder_cfg import CAPTURE_VISUALIZER_TYPES, VideoRecorderCfg, parse_video_source
+from .video_recorder_cfg import (
+    CAPTURE_VISUALIZER_TYPES,
+    VideoRecorderCfg,
+    parse_video_source,
+)
 
 logger = logging.getLogger(__name__)
+
+VIDEO_EXTRA_MESSAGE = (
+    "Video recording needs the optional 'moviepy' package, which ships in the 'video' extra. "
+    "Install it with `uv run --extra video isaaclab ...`, `pip install 'isaaclab[video]'` or `pip install moviepy`, "
+    "or drop --video."
+)
+"""Error raised when a video is requested but ``moviepy`` is not installed."""
+
+
+def check_video_extra_installed() -> None:
+    """Raise if ``moviepy`` is missing, without importing it.
+
+    Importing ``moviepy`` pulls in SciPy, which must stay out until after the simulation launches (it crashes
+    Isaac Sim in OpenBLAS otherwise), so this only looks the package up.
+
+    Raises:
+        ModuleNotFoundError: If ``moviepy`` is not installed. The message names the ``video`` extra.
+    """
+    if importlib.util.find_spec("moviepy") is None:
+        raise ModuleNotFoundError(VIDEO_EXTRA_MESSAGE, name="moviepy")
+
+
+def import_image_sequence_clip() -> type:
+    """Import the ``moviepy`` clip class the recorder writes with.
+
+    Returns:
+        The ``ImageSequenceClip`` class.
+
+    Raises:
+        ModuleNotFoundError: If ``moviepy`` is not installed. The message names the ``video`` extra. A missing
+            dependency of ``moviepy`` propagates unchanged.
+    """
+    try:
+        from moviepy.video.io.ImageSequenceClip import ImageSequenceClip
+    except ModuleNotFoundError as exc:
+        if (exc.name or "").split(".")[0] != "moviepy":
+            raise
+        raise ModuleNotFoundError(VIDEO_EXTRA_MESSAGE, name="moviepy") from exc
+    return ImageSequenceClip
 
 
 class VideoRecorder:
@@ -38,7 +82,7 @@ class VideoRecorder:
     """
 
     def __init__(self, cfg: VideoRecorderCfg, env: object):
-        from moviepy.video.io.ImageSequenceClip import ImageSequenceClip
+        ImageSequenceClip = import_image_sequence_clip()
 
         self._clip_class = ImageSequenceClip
         source = cfg.source
@@ -70,7 +114,15 @@ class VideoRecorder:
                     f"Enable streaming_view on {viz.cfg.backend.visualizer_type!r} to record its sensor view."
                 )
             # Legacy recording follows camera selection in the window.
-            self._capture = viz.render_tiled_rgb_array if channel == "streaming_view" else viz.render_rgb_array
+            if channel == "tracking":
+                if not viz.has_tracking_view:
+                    raise RuntimeError(
+                        f"The {viz.cfg.backend.visualizer_type!r} visualizer has no tracking camera to record. Add a "
+                        "TrackingCameraCfg to its cameras, on a visualizer that supports tracking cameras."
+                    )
+                self._capture = viz.render_tracking_rgb_array
+            else:
+                self._capture = viz.render_tiled_rgb_array if channel == "streaming_view" else viz.render_rgb_array
 
         self.cfg = cfg
         self._env = env

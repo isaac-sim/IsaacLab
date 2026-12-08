@@ -19,8 +19,6 @@ from isaaclab.utils.warp import ProxyArray
 
 DEVICE = "cuda:0" if torch.cuda.is_available() else "cpu"
 
-pytestmark = pytest.mark.kitless
-
 robot, target, scene_entity = mdp2.Entity("robot"), mdp2.Entity("object"), mdp2.Entity("scene")
 outputs = {"joint_pos": robot.joint_pos, "object_pose_w": target.root_link_pose_w}
 

@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import tempfile
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -230,8 +231,10 @@ def test_configure_logging_basic():
     assert rate_filter.interval == 5
 
 
-def test_configure_logging_with_file():
+def test_configure_logging_with_file(monkeypatch):
     """Test configure_logging with file logging in a custom (nested) directory and that reconfiguring releases it."""
+    fixed_time = datetime(2026, 1, 1, 12, 0, 0)
+    monkeypatch.setattr(logger_module, "datetime", SimpleNamespace(now=lambda: fixed_time))
     with tempfile.TemporaryDirectory() as temp_dir:
         custom_log_dir = os.path.join(temp_dir, "custom_logs")
         logger = configure_logging(logging_level="DEBUG", save_logs_to_file=True, log_dir=custom_log_dir)
@@ -270,6 +273,14 @@ def test_configure_logging_with_file():
             # Check filename format: isaaclab_YYYY-MM-DD_HH-MM-SS.log
             pattern = r"isaaclab_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.log"
             assert re.match(pattern, log_files[0]), f"Log filename {log_files[0]} doesn't match expected pattern"
+            logger.info("before reconfigure")
+            logger = configure_logging(logging_level="DEBUG", log_dir=custom_log_dir)
+            assert file_handler.stream is None
+            file_handler = logger.handlers[1]
+            logger.debug("after reconfigure")
+            with open(file_handler.baseFilename, encoding="utf-8") as log_file:
+                log = log_file.read()
+            assert "before reconfigure" in log and "after reconfigure" in log
         finally:
             # Reconfiguring closes the replaced file handler, so the temporary directory can be removed
             # (an open file cannot be deleted on Windows). Running it in `finally` keeps a failed assertion
