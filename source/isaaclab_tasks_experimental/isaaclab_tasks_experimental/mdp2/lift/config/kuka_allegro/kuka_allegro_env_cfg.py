@@ -27,13 +27,9 @@ from ...lift_env_cfg import (
     LiftPhysicsCfg,
     LiftSceneCfg,
     fingertip_contacts,
-    grasp,
-    joint_limits,
     joints,
     noise,
-    object_state,
     robot,
-    robot_state,
     scene,
     target,
     with_reset_states,
@@ -86,7 +82,6 @@ GENERATOR = replace(
                 "robot": robot,
                 "target": target,
                 "body_link_pose_w": robot.body_link_pose_w,
-                # Everything but the arm's base, which stands on the ground; finger links are also *_link_N.
                 "body_ids": robot.bodies("(?!iiwa7_link_0$).*"),
                 "object_pose_w": target.root_link_pose_w,
                 "env_origins": scene.env_origins,
@@ -101,22 +96,32 @@ GENERATOR = replace(
         **RESET_STATE_GENERATOR.events,
         "reset_robot_joints": mdp2.Event(
             mdp.reset_joints,
-            inputs={**joint_limits, "joint_ids": joints},
-            outputs=robot_state,
+            inputs={
+                "default_joint_pos": robot.default_joint_pos,
+                "default_joint_vel": robot.default_joint_vel,
+                "soft_joint_pos_limits": robot.soft_joint_pos_limits,
+                "soft_joint_vel_limits": robot.soft_joint_vel_limits,
+                "joint_ids": joints,
+            },
+            outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
             params={"offset": ((-0.5, 0.5), (0.0, 0.0))},
         ),
         "reset_robot_wrist_joint": mdp2.Event(
             mdp.reset_joints,
-            inputs={**joint_limits, "joint_ids": robot.joints("iiwa7_joint_7")},
-            outputs=robot_state,
+            inputs={
+                "default_joint_pos": robot.default_joint_pos,
+                "default_joint_vel": robot.default_joint_vel,
+                "soft_joint_pos_limits": robot.soft_joint_pos_limits,
+                "soft_joint_vel_limits": robot.soft_joint_vel_limits,
+                "joint_ids": robot.joints("iiwa7_joint_7"),
+            },
+            outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
             params={"offset": ((-3.0, 3.0), (0.0, 0.0))},
         ),
-        # A quarter of the generated states start with the object at the palm, whose pose the joint resets changed: the
-        # scene commits them first, since the palm pose is derived from the joint state.
         "reset_object_to_target": mdp2.Event(
             lift.reset_to_target,
             inputs={"body_link_pose_w": robot.body_link_pose_w, "body_ids": robot.bodies("palm_link")},
-            outputs=object_state,
+            outputs={"object_pose_w": target.root_link_pose_w, "object_vel_w": target.root_com_vel_w},
             params={"position_range": ((0.03, 0.07), (-0.04, 0.04), (0.02, 0.08)), "probability": 0.25},
         ),
     },
@@ -174,7 +179,8 @@ TASK = replace(
                 "body_link_pose_w": robot.body_link_pose_w,
                 "body_ids": hand,
                 "object_pose_w": target.root_link_pose_w,
-                **grasp,
+                "thumb_force": mdp2.quantities.thumb_force,
+                "finger_force": mdp2.quantities.finger_force,
             },
             params={"std": 0.4, "contact_threshold": 1.0},
             weight=0.05,
@@ -182,7 +188,6 @@ TASK = replace(
     },
     events={
         **with_reset_states(LIFT_TASK, GENERATOR),
-        # The armature sets the effort-to-inertia ratio, so this randomizes how fast the fingers close.
         "finger_closing_speed": mdp2.Event(
             mdp.randomize_joint_parameters,
             mode=mdp2.EventMode.STARTUP,

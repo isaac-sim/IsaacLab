@@ -12,7 +12,7 @@ tasks share their base config.
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import MISSING, mdp
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_physx.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
 
@@ -30,7 +30,7 @@ from . import mdp as lift
 from .clearance import mesh_clearance
 
 SIM_DT = 1 / 120
-DECIMATION = 4  # 30 Hz control
+DECIMATION = 4
 OBJECT_PHYSICS = {
     "physics_material": RigidBodyMaterialBaseCfg(),
     "collision_props": [PhysxCollisionCfg(contact_offset=0.002)],
@@ -43,20 +43,6 @@ scene = mdp2.Entity("scene")
 joints = robot.joints(".*")
 fingertips = fingertip_contacts.bodies(".*")
 
-
-# The object is grasped when the thumb and another finger press it.
-grasp = {"thumb_force": mdp2.quantities.thumb_force, "finger_force": mdp2.quantities.finger_force}
-goal = {"goal_error": mdp2.quantities.goal_error, **grasp}
-robot_state = {"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel}
-object_state = {"object_pose_w": target.root_link_pose_w, "object_vel_w": target.root_com_vel_w}
-joint_limits = {
-    "default_joint_pos": robot.default_joint_pos,
-    "default_joint_vel": robot.default_joint_vel,
-    "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-    "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-}
-
-# The curriculum's progress in [0, 1]: observation noise grows from zero with it, and bounds and gravity move with it.
 progress = mdp2.term_state("events.adr", "progress")
 
 
@@ -108,7 +94,6 @@ class LiftSceneCfg(InteractiveSceneCfg):
     plane = AssetBaseCfg(
         prim_path="/World/GroundPlane", spawn=sim_utils.GroundPlaneCfg(color=(1.0, 1.0, 1.0)), collision_group=-1
     )
-    # One sensor for the fingertips, where MDP1 has one per fingertip.
     fingertip_contacts: ContactSensorCfg = MISSING
     sky_light = AssetBaseCfg(prim_path="/World/skyLight", spawn=sim_utils.DomeLightCfg(intensity=750.0))
 
@@ -124,7 +109,6 @@ class LiftPhysicsCfg(PresetCfg):
             use_mujoco_contacts=False,
         ),
         collision_cfg=NewtonCollisionPipelineCfg(rigid_contact_max=4000000),
-        default_shape_cfg=NewtonShapeCfg(),
         num_substeps=2,
     )
     default: NewtonCfg = newton_mjwarp
@@ -171,7 +155,6 @@ RESET_STATE_GENERATOR = mdp2.TaskCfg(
 
 LIFT_TASK = mdp2.TaskCfg(
     actions={
-        # Targets relative to the current joint positions, re-based before every physics step as in MDP1.
         "action": mdp2.DirectAction(robot.joint_pos_target, scale=0.1, offset=robot.joint_pos),
     },
     commands={"object_pose": MISSING},
@@ -187,7 +170,14 @@ LIFT_TASK = mdp2.TaskCfg(
             },
         ),
         "success": mdp2.Quantity(
-            lift.succeeded, inputs=goal, params={"distance": 0.05, "contact_threshold": 0.01}, record=True
+            lift.succeeded,
+            inputs={
+                "goal_error": mdp2.quantities.goal_error,
+                "thumb_force": mdp2.quantities.thumb_force,
+                "finger_force": mdp2.quantities.finger_force,
+            },
+            params={"distance": 0.05, "contact_threshold": 0.01},
+            record=True,
         ),
         "abnormal_robot": MISSING,
         "adr_progress": mdp2.Quantity(mdp.value, inputs={"value": progress}, record=True),
@@ -226,7 +216,7 @@ LIFT_TASK = mdp2.TaskCfg(
                     "root_link_pose_w": robot.root_link_pose_w,
                     "body_ids": fingertips,
                 },
-                clip=(-20.0, 20.0),  # Fingertip contact forces stay under 20 N normally.
+                clip=(-20.0, 20.0),
                 history_length=5,
             ),
         },
@@ -246,15 +236,31 @@ LIFT_TASK = mdp2.TaskCfg(
         "fingers_to_object": MISSING,
         "position_tracking": mdp2.Reward(
             lift.position_command_progress,
-            inputs={"command": mdp2.commands.object_pose, **goal},
+            inputs={
+                "command": mdp2.commands.object_pose,
+                "goal_error": mdp2.quantities.goal_error,
+                "thumb_force": mdp2.quantities.thumb_force,
+                "finger_force": mdp2.quantities.finger_force,
+            },
             params={"min_improvement": 0.0025, "contact_threshold": 0.1},
             weight=5.0,
         ),
         "success": mdp2.Reward(
-            lift.success_reward, inputs=goal, params={"pos_std": 0.05, "contact_threshold": 0.01}, weight=10.0
+            lift.success_reward,
+            inputs={
+                "goal_error": mdp2.quantities.goal_error,
+                "thumb_force": mdp2.quantities.thumb_force,
+                "finger_force": mdp2.quantities.finger_force,
+            },
+            params={"pos_std": 0.05, "contact_threshold": 0.01},
+            weight=10.0,
         ),
         "early_termination": mdp2.Reward(mdp.value, inputs={"value": mdp2.quantities.abnormal_robot}, weight=-50.0),
-        "good_finger_contact": mdp2.Reward(lift.contacts, inputs=grasp, params={"threshold": 0.01}),
+        "good_finger_contact": mdp2.Reward(
+            lift.contacts,
+            inputs={"thumb_force": mdp2.quantities.thumb_force, "finger_force": mdp2.quantities.finger_force},
+            params={"threshold": 0.01},
+        ),
         "contact_count": mdp2.Reward(
             lift.contact_count,
             inputs={"normal_force_matrix_w": fingertip_contacts.normal_force_matrix_w, "body_ids": fingertips},
@@ -272,7 +278,6 @@ LIFT_TASK = mdp2.TaskCfg(
                 "env_origins": scene.env_origins,
                 "progress": progress,
             },
-            # The curriculum lowers the floor from above the table to the ground.
             params={
                 "in_bound_range": ((-1.5, 0.5), (-2.0, 2.0), (0.3, 2.0)),
                 "final_in_bound_range": ((-1.5, 0.5), (-2.0, 2.0), (0.0, 2.0)),
@@ -281,7 +286,6 @@ LIFT_TASK = mdp2.TaskCfg(
         "abnormal_robot": mdp2.Termination(mdp.is_positive, inputs={"value": mdp2.quantities.abnormal_robot}),
     },
     events={
-        # Newton has one friction coefficient, so the dynamic friction and MDP1's buckets do not apply.
         "robot_physics_material": mdp2.Event(
             mdp.randomize_rigid_body_material,
             mode=mdp2.EventMode.STARTUP,
@@ -323,21 +327,17 @@ LIFT_TASK = mdp2.TaskCfg(
             params={"mass_distribution_params": (0.2, 2.5), "operation": "scale"},
         ),
         "finger_closing_speed": MISSING,
-        # Promoted on success: observation noise, the object's floor, and gravity move with the progress.
         "adr": mdp2.Event(
             mdp.difficulty_scheduler,
             inputs={"succeeded": mdp2.quantities.success},
             params={"min_difficulty": 0, "max_difficulty": 10},
         ),
-        # Starting without gravity makes learning smoother and removes the need for a lifting reward.
         "variable_gravity": mdp2.Event(
             lift.curriculum_gravity,
             inputs={"progress": progress},
             outputs={"gravity_w": scene.gravity_w},
             params={"initial_gravity": (0.0, 0.0, 0.0), "final_gravity": (0.0, 0.0, -9.81)},
         ),
-        # Reset to the valid reset states that the policy solves about half the time. As in MDP1, the worlds that
-        # spawned the same object share 1024 reset states, harvested twice over, and share their success statistics.
         "reset": mdp2.Event(
             mdp.reset_to_states,
             inputs={
@@ -346,9 +346,13 @@ LIFT_TASK = mdp2.TaskCfg(
                 "time_out": mdp2.time_out,
                 "env_origins": scene.env_origins,
             },
-            outputs={**robot_state, **object_state},
+            outputs={
+                "joint_pos": robot.joint_pos,
+                "joint_vel": robot.joint_vel,
+                "object_pose_w": target.root_link_pose_w,
+                "object_vel_w": target.root_com_vel_w,
+            },
             params={
-                # A world per object, as in small test runs, needs a roll per state.
                 "source": mdp.FromTask(RESET_STATE_GENERATOR, num_states=1024, max_rolls=20000),
                 "groups": mdp.prototype_groups,
                 "sampler": ResetStateSamplerCfg(
@@ -375,14 +379,14 @@ class LiftEnvCfg(MDP2RLEnvCfg):
     )
     decimation: int = DECIMATION
 
-    def play_mode(self):
+    def play_mode(self) -> None:
         super().play_mode()
+        self.scene.num_envs = 16
         adr = self.task.events["adr"]
         params = {**adr.params, "init_difficulty": adr.params["max_difficulty"], "promotion_only": True}
         events = {"adr": replace(adr, params=params)}
         reset = self.task.events["reset"]
         if isinstance(reset.params["source"], mdp.FromTask):
-            # As MDP1, a few generated reset states taken as harvested: they only supply the few worlds that play.
             source = replace(reset.params["source"], num_states=32, oversample_factor=1.0)
             events["reset"] = replace(reset, params={**reset.params, "source": source})
         self.task = replace(self.task, events={**self.task.events, **events})
