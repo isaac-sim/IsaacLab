@@ -6,7 +6,7 @@
 
 from isaaclab_ov.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
 
-from isaaclab.assets import RigidObjectCfg, SurfaceGripperCfg
+from isaaclab.assets import RigidObjectCfg
 from isaaclab.envs.mdp.actions.actions_cfg import SurfaceGripperBinaryActionCfg
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
@@ -420,6 +420,8 @@ class GalbotRightArmCubeStackEnvCfg(GalbotLeftArmCubeStackEnvCfg):
         # post init of parent
         super().__post_init__()
         # SurfaceGripper still uses Isaac Sim's GripperView.
+        from isaaclab_isaacsim.assets import SurfaceGripperCfg
+
         from ...surface_gripper_physics_cfg import SURFACE_GRIPPER_PHYSX_CFG
 
         physics = SURFACE_GRIPPER_PHYSX_CFG.copy()
