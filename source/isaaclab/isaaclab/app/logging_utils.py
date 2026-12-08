@@ -16,9 +16,31 @@ from __future__ import annotations
 import logging
 import sys
 from contextlib import contextmanager
+from typing import Literal
 
 _INFO_HANDLER_NAME = "isaaclab_info_stream"
 _FALLBACK_HANDLER_NAME = "isaaclab_fallback_stream"
+
+
+class StdStreamHandler(logging.StreamHandler):
+    """Stream handler that writes to whatever ``sys.stdout`` or ``sys.stderr`` is when each record is emitted.
+
+    A handler that bound the stream when installed under a temporary redirection, such as a notebook hiding
+    simulation output in a temporary file, would keep writing to that file after it is closed.
+
+    Args:
+        stream_name: The :mod:`sys` attribute to write to.
+    """
+
+    def __init__(self, stream_name: Literal["stdout", "stderr"]):
+        # skip StreamHandler.__init__, which binds a fixed stream
+        logging.Handler.__init__(self)
+        self.stream_name = stream_name
+
+    @property
+    def stream(self):
+        """The stream currently installed as ``sys.<stream_name>``."""
+        return getattr(sys, self.stream_name)
 
 
 @contextmanager
@@ -92,7 +114,7 @@ def ensure_console_handlers(level: int, fallback: bool = True) -> None:
         return
     info_handler = handlers.get(_INFO_HANDLER_NAME)
     if info_handler is None:
-        info_handler = logging.StreamHandler(sys.stdout)
+        info_handler = StdStreamHandler("stdout")
         info_handler.name = _INFO_HANDLER_NAME
         info_handler.addFilter(_is_isaaclab_info)
         info_handler.setFormatter(logging.Formatter("[INFO]: %(message)s"))
@@ -103,7 +125,7 @@ def ensure_console_handlers(level: int, fallback: bool = True) -> None:
     if fallback and not has_other_handlers:
         fallback_handler = handlers.get(_FALLBACK_HANDLER_NAME)
         if fallback_handler is None:
-            fallback_handler = logging.StreamHandler(sys.stderr)
+            fallback_handler = StdStreamHandler("stderr")
             fallback_handler.name = _FALLBACK_HANDLER_NAME
             fallback_handler.addFilter(lambda record: not _is_isaaclab_info(record))
             fallback_handler.setFormatter(logging.Formatter("[%(levelname)s]: %(message)s"))
