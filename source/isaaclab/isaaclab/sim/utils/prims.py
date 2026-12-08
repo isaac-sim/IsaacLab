@@ -74,8 +74,8 @@ def create_prim(
 
     * Its root prim is scaled by the ratio of the units, and so is its translation unless the caller gives one.
     * A file without authored units counts as the stage's units, and a stage without them as meters.
-    * Lengths authored as attribute values, such as joint limits, and prims that reset the transform stack
-      are not converted.
+    * Physics values authored in the file (inertia, prismatic joint limits, drive gains), files it references
+      in turn, its up axis, and prims that reset the transform stack are not converted.
 
     The function handles various sequence types (list, tuple, numpy array, torch tensor)
     and converts them to properly-typed tuples for operations on the prim.

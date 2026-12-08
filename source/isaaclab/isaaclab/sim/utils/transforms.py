@@ -79,7 +79,7 @@ def standardize_xform_ops(
 
     .. warning::
         **Unit Scale Resolution:** A ``xformOp:scale:unitsResolve`` op in ``xformOpOrder`` is kept in the
-        scale exactly once and then removed. One outside ``xformOpOrder`` has no effect and is removed.
+        scale exactly once and then dropped from the order. One outside ``xformOpOrder`` has no effect.
 
     Args:
         prim: The USD prim to standardize. Must be a valid prim that supports the
