@@ -442,7 +442,7 @@ def validate_launch(  # noqa: C901
                 continue
             raise ValueError(
                 f"Invalid backend combination: {conflict} cannot be used together with Isaac Sim / Kit "
-                f"({', '.join(kit_sources)}). Use Kit-compatible physics with IsaacRtxRendererCfg, "
+                f"({', '.join(kit_sources)}). Select physics=isaacsim_physx with a Kit-compatible renderer, "
                 "or remove the Kit requirements and use a kitless renderer/visualizer."
             )
     launcher_args["livestream"] = livestream
