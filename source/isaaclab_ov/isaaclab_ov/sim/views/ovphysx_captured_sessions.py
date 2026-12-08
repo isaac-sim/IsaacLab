@@ -209,14 +209,14 @@ class OvPhysxCapturedSessions:
         return not holds_links
 
     def before_binding_write(self, tensor_type: TensorType) -> None:
-        """Release every view's wrench writes before a centre-of-mass binding write; other types need nothing.
+        """Wait for the queued replays before a binding write.
 
-        A wrench graph must capture again once the centre of mass of a body it writes changes, which no replay may
-        overlap (ovphysx ``read_write/device.md``); another view may write the same body's wrench, so the release waits
-        for the replays and covers every view.
+        A centre-of-mass write also releases every view's wrench writes, which ovphysx requires to capture again.
         """
         if tensor_type in COM_WRITES:
             self.release(None, WRENCH_WRITES)
+        else:
+            self.wait()
 
     def read_into(self, view: Any, tensor_type: TensorType, binding: Any, dst: wp.array) -> None:
         """Replay the captured read of ``tensor_type``, a type in :data:`READS`, into the flat binding-layout ``dst``.

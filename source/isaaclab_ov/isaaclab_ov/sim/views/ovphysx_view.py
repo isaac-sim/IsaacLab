@@ -519,16 +519,17 @@ class OvPhysxView:
         device = self._native_device(tt)
         src = self._as_wp(values, device)
         self._check_device(src, device, attr, "source")
-        view = self._binding_view(src, binding, "source")
         # As for reads, a collection key writes the type its binding was created as, in that binding's layout.
         key = self._key_aliases.get(tt, tt)
         sessions = OvPhysxCapturedSessions.for_physx(self._physx)
         if sessions is not None and sessions.takes_write(self, key, binding, values, indices=indices, mask=mask):
-            sessions.write_from(self, key, binding, view, mask=mask)
+            # A session write takes the caller's kept buffer, so its view is cached; a binding write's source may be a
+            # temporary, as in get_attribute.
+            sessions.write_from(self, key, binding, self._binding_view(src, binding, "source"), mask=mask)
             return
         if sessions is not None:
-            sessions.before_binding_write(key)  # a centre-of-mass write releases the captured wrench writes
-        binding.write(view, indices=indices, mask=mask)
+            sessions.before_binding_write(key)
+        binding.write(self._as_binding_view(src, binding, "source"), indices=indices, mask=mask)
 
     def get_material_properties(self) -> wp.array:
         """Read per-shape static friction, dynamic friction and restitution on the CPU.
