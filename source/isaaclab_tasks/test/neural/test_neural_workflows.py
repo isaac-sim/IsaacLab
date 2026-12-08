@@ -19,7 +19,7 @@ from isaaclab_tasks.utils import load_cfg_from_registry, resolve_task_config
 from isaaclab_tasks.utils.hydra import PresetTarget, enumerate_task_presets
 
 TASKS = ("Isaac-Reach-Franka", "IsaacContrib-Velocity-Flat-AnymalC", "Isaac-Reorient-Cube-Allegro")
-pytestmark = [pytest.mark.unit, pytest.mark.kitless]
+pytestmark = pytest.mark.unit
 
 
 @pytest.mark.parametrize("task", TASKS)

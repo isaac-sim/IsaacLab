@@ -26,8 +26,6 @@ from isaaclab_tasks.contrib.cartpole_lidar.cartpole_lidar_env_cfg import (
 )
 from isaaclab_tasks.utils.hydra import resolve_presets, resolve_task_config
 
-pytestmark = pytest.mark.kitless
-
 _ENV_CFGS = [
     pytest.param(CartpoleLidarManagerEnvCfg, id="manager"),
     pytest.param(CartpoleLidarDirectEnvCfg, id="direct"),
