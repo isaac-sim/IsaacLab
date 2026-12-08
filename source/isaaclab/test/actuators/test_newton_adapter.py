@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
+import onnx
 import pytest
 import torch
 import warp as wp
@@ -20,7 +21,8 @@ from newton.actuators import (
     ClampingDCMotor,
     ClampingMaxEffort,
     ClampingPositionBased,
-    Delay,
+    CommandInterfaceDelay,
+    DriveNeuralMLP,
     DrivePD,
     parse_actuator_prim,
 )
@@ -39,13 +41,18 @@ from isaaclab.actuators import (
 from isaaclab.actuators.newton import NewtonActuatorAdapter
 from isaaclab.actuators.newton.physx_runtime import PhysxActuatorRuntime
 from isaaclab.sim import SimulationCfg, SimulationContext
+from isaaclab.sim.schemas import schemas_actuators
 from isaaclab.sim.schemas.schemas_actuators import (
     author_actuator_prims,
     define_actuator_properties,
     resave_checkpoint_with_metadata,
 )
 from isaaclab.test.utils import DeviceScope, test_devices
-from isaaclab.test.utils.actuator_equivalence import make_dummy_lstm_checkpoint, make_dummy_mlp_checkpoint
+from isaaclab.test.utils.actuator_equivalence import (
+    make_dummy_lstm_checkpoint,
+    make_dummy_mlp_checkpoint,
+    make_newton_lstm_checkpoint,
+)
 
 _JOINT_NAMES = ["pd_a", "pd_b", "dc_a", "dc_b", "remote_a", "remote_b"]
 
@@ -229,6 +236,73 @@ def test_checkpoint_export_preserves_metadata_and_variable_batches(kind, device)
             Path(converted_path).unlink()
 
 
+def test_onnx_checkpoint_reaches_newton_as_is_with_the_configured_metadata(tmp_path):
+    """Newton gets an ONNX checkpoint as it is, with the configured metadata over the file's and its other properties
+    kept, or the file itself when the file already holds the configured metadata."""
+    onnx_path = make_newton_lstm_checkpoint(str(tmp_path))
+    source = onnx.load(onnx_path)
+    source.metadata_props.add(key="license", value="BSD-3-Clause")
+    onnx.save(source, onnx_path)
+    configured = resave_checkpoint_with_metadata(onnx_path, {"model_type": "lstm", "vel_scale": 0.5})
+    model = onnx.load(configured)
+    Path(configured).unlink()
+    assert model.graph == source.graph
+    assert {prop.key: prop.value for prop in model.metadata_props}["license"] == "BSD-3-Clause"
+    assert {k: schemas_actuators._read_onnx_metadata(model)[k] for k in ("hidden_size", "vel_scale")} == {
+        "hidden_size": 4,
+        "vel_scale": 0.5,
+    }
+    assert resave_checkpoint_with_metadata(onnx_path, {"model_type": "lstm"}) == onnx_path
+
+
+def test_mlp_config_torque_scale_overrides_the_onnx_effort_scale(tmp_path):
+    """The configured MLP torque scale is written as the key Newton reads first, so the file's cannot shadow it."""
+    path = tmp_path / "mlp.onnx"
+    torch.onnx.export(torch.nn.Linear(6, 1), (torch.zeros(1, 6),), str(path), dynamo=False)
+    model = onnx.load(str(path))
+    model.metadata_props.add(key="metadata", value='{"model_type": "mlp", "effort_scale": 5.0}')
+    onnx.save(model, str(path))
+    cfg = ActuatorNetMLPCfg(
+        joint_names_expr=["mlp"],
+        network_file=str(path),
+        input_order="pos_vel",
+        input_idx=[0, 1, 2],
+        pos_scale=1.0,
+        vel_scale=1.0,
+        torque_scale=2.0,
+        saturation_effort=10.0,
+    )
+    exported = schemas_actuators._exported_model_path(cfg, ["mlp"])["mlp"].path
+    assert DriveNeuralMLP(exported).effort_scale == 2.0
+    Path(exported).unlink()
+
+
+def test_mlp_history_indices_reach_newton_as_isaac_lab_reads_them(tmp_path):
+    """A negative MLP history index counts back from the oldest sample on both actuator paths: Newton, which takes only
+    non-negative indices, gets the index Isaac Lab's actuator reads, and an index before the oldest sample is rejected
+    as Isaac Lab's actuator rejects it."""
+    path = tmp_path / "mlp.onnx"
+    input_idx = [3, 0, -2, 3]
+    num_inputs = 2 * len(input_idx)
+    torch.onnx.export(torch.nn.Linear(num_inputs, 1), (torch.zeros(1, num_inputs),), str(path), dynamo=False)
+    cfg = ActuatorNetMLPCfg(
+        joint_names_expr=["mlp"],
+        network_file=str(path),
+        input_order="pos_vel",
+        input_idx=iter(input_idx),  # any iterable: the hand-off reads it once
+        pos_scale=1.0,
+        vel_scale=1.0,
+        torque_scale=1.0,
+        saturation_effort=10.0,
+    )
+    exported = schemas_actuators._exported_model_path(cfg, ["mlp"])["mlp"].path
+    assert DriveNeuralMLP(exported).input_idx == [3, 0, 2, 3]
+    Path(exported).unlink()
+    cfg.input_idx = [max(input_idx), -max(input_idx) - 2]
+    with pytest.raises(IndexError, match="must be at least"):
+        schemas_actuators._exported_model_path(cfg, ["mlp"])
+
+
 def test_from_usd_groups_by_structure_and_preserves_per_dof_values():
     """Aggregate scalar variants while keeping incompatible shared lookup tables separate."""
     actuators = NewtonActuatorAdapter.from_usd(
@@ -248,12 +322,12 @@ def test_from_usd_groups_by_structure_and_preserves_per_dof_values():
     np.testing.assert_allclose(pd.drive.kp.numpy(), [11.0, 22.0, 11.0, 22.0])
     np.testing.assert_allclose(pd.drive.kd.numpy(), [1.5, 2.5, 1.5, 2.5])
     np.testing.assert_allclose(pd.clamping[0].max_effort.numpy(), [21.0, 32.0, 21.0, 32.0])
-    np.testing.assert_array_equal(pd.delay.delay_steps.numpy(), [2, 4, 2, 4])
-    assert pd.delay.buf_depth == 4
+    np.testing.assert_array_equal(pd.command_interface.delay_steps.numpy(), [2, 4, 2, 4])
+    assert pd.command_interface.buf_depth == 4
 
     dc = next(actuator for actuator in actuators if [type(c) for c in actuator.clamping] == [ClampingDCMotor])
     assert type(dc.drive) is DrivePD
-    assert dc.delay is None
+    assert dc.command_interface is None
     np.testing.assert_array_equal(dc.indices.numpy(), [2, 3, 8, 9])
     np.testing.assert_allclose(dc.drive.kp.numpy(), [33.0, 44.0, 33.0, 44.0])
     np.testing.assert_allclose(dc.drive.kd.numpy(), [3.5, 4.5, 3.5, 4.5])
@@ -388,8 +462,14 @@ def test_configuration_overrides_only_the_values_it_sets(tmp_path, caplog):
 
     dc_b_curve = {"saturation_effort": 64.0, "velocity_limit": 8.0, "max_motor_effort": 54.0}
     expected = {
-        "pd_a": ({"kp": 99.0, "kd": 1.5}, {ClampingMaxEffort: {"max_effort": 5.0}, Delay: {"delay_steps": 2}}),
-        "pd_b": ({"kp": 22.0, "kd": 2.5}, {ClampingMaxEffort: {"max_effort": 81.0}, Delay: {"delay_steps": 4}}),
+        "pd_a": (
+            {"kp": 99.0, "kd": 1.5},
+            {ClampingMaxEffort: {"max_effort": 5.0}, CommandInterfaceDelay: {"delay_steps": 2}},
+        ),
+        "pd_b": (
+            {"kp": 22.0, "kd": 2.5},
+            {ClampingMaxEffort: {"max_effort": 81.0}, CommandInterfaceDelay: {"delay_steps": 4}},
+        ),
         "dc_a": ({"kp": 33.0, "kd": 3.5}, {ClampingMaxEffort: {"max_effort": 82.0}}),
         "dc_b": ({"kp": 1.0, "kd": 4.5}, {ClampingDCMotor: dc_b_curve}),
         "remote_a": ({"kp": 55.0, "kd": 5.5}, {ClampingDCMotor: {"saturation_effort": 5.0, "max_motor_effort": 84.0}}),
@@ -398,7 +478,7 @@ def test_configuration_overrides_only_the_values_it_sets(tmp_path, caplog):
             {"kp": 99.0, "kd": 5.5},
             {
                 ClampingPositionBased: {"lookup_positions": [-1.0, 1.0], "lookup_efforts": [11.0, 21.0]},
-                Delay: {"delay_steps": 1},
+                CommandInterfaceDelay: {"delay_steps": 1},
             },
         ),
         "mlp": (
@@ -644,10 +724,14 @@ def test_masked_reset_resets_only_selected_env_states(device):
         device=device,
         articulation_prim_path="/World/Robot",
     )
-    states = [s for s in (*adapter._states_a, *adapter._states_b) if s is not None and s.delay_state is not None]
+    states = [
+        state.command_interface_state
+        for state in (*adapter._states_a, *adapter._states_b)
+        if state is not None and isinstance(state.command_interface_state, CommandInterfaceDelay.State)
+    ]
     assert states
     for state in states:
-        state.delay_state.num_pushes.fill_(5)
+        state.num_pushes.fill_(5)
     env_mask = torch.tensor([True, False, True], device=device)
 
     adapter.reset(env_mask=wp.from_torch(env_mask, dtype=wp.bool))
@@ -656,5 +740,5 @@ def test_masked_reset_resets_only_selected_env_states(device):
         envs = torch.as_tensor(actuator.indices.numpy().astype(np.int64), device=device) // len(_JOINT_NAMES)
         expected = torch.where(env_mask[envs], 0, 5).to(torch.int32)
         for state in pair:
-            if state is not None and state.delay_state is not None:
-                torch.testing.assert_close(wp.to_torch(state.delay_state.num_pushes), expected)
+            if state is not None and isinstance(state.command_interface_state, CommandInterfaceDelay.State):
+                torch.testing.assert_close(wp.to_torch(state.command_interface_state.num_pushes), expected)

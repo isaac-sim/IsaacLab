@@ -3,6 +3,101 @@ Changelog
 
 .. towncrier release notes start
 
+5.5.3 (2026-12-08)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed PBT checkpoint exchange by storing tensor and NumPy scalar objectives as Python numbers and retrying
+  complete metadata reads through the shared YAML I/O. Existing Python integer scores retain their exact values.
+
+
+5.5.2 (2026-12-06)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed ``--video`` in the ``train`` and ``play`` entrypoints failing deep into startup when ``moviepy`` is missing. The check now runs before the simulation launches and tells the user to install the ``video`` extra.
+* Improved RLinf checkpoint directory errors to report the directory, required ``full_weights.pt`` filename,
+  and number of matching files when no unique weights file was found.
+* Fixed RLinf PPO resume from post-warmup checkpoints by restoring the actor and critic optimizer layout
+  before DCP loading, and rejected warmup checkpoints whose progress could not be restored safely.
+
+
+5.5.1 (2026-12-05)
+~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* Removed the ``isaac_rtx`` and ``auto_rtx`` renderer types from pretrained checkpoint backend discovery.
+
+
+5.5.0 (2026-12-03)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added RSL-RL SuperMimic configuration, physical successor observations, and shared single- and multi-GPU training. Learning, networks and replay use ``rsl-rl-lib-extras``.
+* Added playback of published motion checkpoints and LEAPP export with observation history and reference-motion inputs.
+* Added LEAPP export for proprioceptive model-based motion actors, including observation history, motion transitions and physical joint outputs.
+* Added ``play --rl_library rsl_rl --evaluate`` for bounded episode reward, duration and termination reporting on manager-based tasks, using the existing playback configuration and checkpoint lifecycle.
+* Added an optional ``runner.isaaclab_context`` training recipe setting with merged training environment overrides around RLinf worker initialization and training, without adding environment constructor parameters.
+* Added shared runner construction for training, playback, export, and benchmarks, including qualified
+  runner callables and terminal-observation configuration before environment creation.
+* Exposed compilation settings on the base runner configuration, including distillation.
+* Added typed SAC model, distribution, network, and algorithm configurations with native RSL-RL defaults.
+* Forwarded terminal observations through the vector wrapper without changing the environment's extras.
+* Defaulted the SAC cosine learning-rate schedule length to the run's ``max_iterations`` times ``num_updates``.
+
+Changed
+^^^^^^^
+
+* Preserved the ``newtonkaminodvi`` checkpoint identifier for the renamed ``KaminoSCCSolverCfg``.
+* Changed the SuperMimic runner configuration to enable ``compute_final_obs`` instead of the removed every-step final
+  observations, and the RSL-RL dependency to ``rsl-rl-lib-extras`` 6.0.0.2.
+* Updated the ``--video`` help text for the renamed ``newton`` visualizer type.
+* Mapped playback and export checkpoints to the selected agent device.
+* Delegated optional optimizer restoration to native RSL-RL checkpoint loading.
+* Rejected published PPO checkpoints for ``OffPolicyRunner`` agents in playback and export.
+* Updated LEAPP export sessions to version 0.8.1 with session-scoped RGB normalization and
+  tensor-broadcasting function patches. Retained explicit recurrent-state capture and
+  numerical validation across changing inputs and inference resets.
+* Included simulator-free LEAPP export tests in kitless CI selection.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated ``--frontend warp``: MDP2 replaces it, with its ``-MDP2`` tasks.
+
+Fixed
+^^^^^
+
+* Unified RSL-RL training and benchmark checkpoint selection, including configured student resume.
+* Kept explicit checkpoint references separate from configured filename patterns and resolved run directories directly,
+  including relative paths and names containing regular-expression characters.
+* Preserved the published dance checkpoint sensor, history and motion-window interfaces on the shared physical task for playback and LEAPP export.
+* Exported newly trained SuperMimic actors with explicit reference inputs and the shared task observation functions.
+* Reused the RSL-RL playback and LEAPP export flows, standard observation history and action annotations for motion policies; retained explicit checkpoint paths or URLs.
+* Supported direct single-agent and multi-agent environments when configuring every-step pre-reset observations.
+* Fixed RLinf training and playback to pass the CLI task override to worker registration.
+* Preserved split-specific environment overrides from RLinf recipes when merging command-line overrides, replacing conflicting recipe keys including backend preset selectors.
+* Resolved ``--checkpoint latest`` and ``best`` in RLinf playback against the training task id recorded in
+  run manifests, so recipes with a separate evaluation task id find their checkpoints.
+* Resolved a relative RLinf ``--config_path`` to an absolute directory, which Hydra requires.
+* Selected LEAPP observation groups from the runner's resolved actor or distillation-student observation
+  set, including groups consumed by custom encoders, and rejected policies outside the supported MLP/CNN/RNN family.
+* Captured RSL-RL policies on CPU during LEAPP export to avoid unsupported device-specific fused inference operators.
+* Aligned the RSL-RL dependency with the validated SAC implementation and checkpoint-selection API.
+* Made RSL-RL timeouts exclusive of true terminations, so PPO and replay algorithms did not
+  bootstrap episodes that reached a failure and a time limit on the same step.
+* Selected the registered default RL library of experimental tasks, such as ``Isaac-Cartpole-MDP2``, when
+  ``--rl_library`` is not given.
+
+
 5.4.1 (2026-11-19)
 ~~~~~~~~~~~~~~~~~~
 

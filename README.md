@@ -2,7 +2,7 @@
 
 ---
 
-# Isaac Lab 3.0.0
+# Isaac Lab 3.1.0
 
 [![IsaacSim](https://img.shields.io/badge/IsaacSim-6.2.0-silver.svg)](https://docs.isaacsim.omniverse.nvidia.com/latest/index.html)
 [![Python](https://img.shields.io/badge/python-3.12-blue.svg)](https://docs.python.org/3/whatsnew/3.12.html)
@@ -52,6 +52,13 @@ detailed tutorials and step-by-step guides. Follow these links to learn more abo
 - [Getting started tutorial](https://isaac-sim.github.io/IsaacLab/main/source/setup/tutorial.html)
 - [How-to guides](https://isaac-sim.github.io/IsaacLab/main/source/how-to/index.html)
 - [Available environments](https://isaac-sim.github.io/IsaacLab/main/source/setup/environments.html)
+
+### Notebooks
+
+Prefer to learn interactively? Run the Jupyter notebooks in [`notebooks/`](notebooks):
+
+- [Explore Isaac Lab](notebooks/explore.ipynb): build scenes, switch backends, and simulate robots and deformables.
+- [Train a walking policy](notebooks/training.ipynb): customize a locomotion task, train it with PPO, and compare checkpoints.
 
 
 ## Isaac Sim Compatibility

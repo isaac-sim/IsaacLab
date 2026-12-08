@@ -3,6 +3,137 @@ Changelog
 
 .. towncrier release notes start
 
+18.0.0 (2026-12-08)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Set Isaac Sim PhysX explicitly in the contact sensor, frame transformer, IMU/PVA and ray caster benchmarks,
+  which relied on the previous default physics.
+
+Removed
+^^^^^^^
+
+* Removed ``isaaclab_isaacsim.sim.schemas`` and ``isaaclab_isaacsim.sim.spawners``. Import the PhysX schema and
+  material configurations from :mod:`isaaclab_ov.sim.schemas` and :mod:`isaaclab_ov.sim.spawners.materials`.
+
+
+17.0.0 (2026-12-06)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* **Breaking:** Resolved contact filter regexes to rigid bodies and static colliders before native
+  view creation. Multi-body expressions now create one column per body; use explicit descendant
+  regexes for containers and ``{ENV_REGEX_NS}`` for environments. Invalid targets fail initialization.
+* Reduced cloned contact sensor initialization work by expanding sensor paths from the clone plan
+  before native view creation, including filtered sensors, while preserving USD environment order.
+
+
+16.0.0 (2026-12-05)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Register Isaac RTX camera captures with ``create_render_data(spec, data_path=path)``.
+  The caller supplies the absolute path, uses it for subsequent operations, and receives no return value.
+
+Removed
+^^^^^^^
+
+* Removed the Isaac RTX camera renderer: ``IsaacRtxRendererCfg``, ``IsaacRtxRenderer`` and the
+  ``RtxRenderMode`` and ``RtxMinimalShadingMode`` exports of :mod:`isaaclab_isaacsim.renderers`. Use
+  :class:`~isaaclab_ov.renderers.OVRTXRendererCfg`, or :class:`~isaaclab_newton.renderers.NewtonWarpRendererCfg`
+  in runs that start Kit. :class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererGlobalSettingsCfg` remains for the
+  Kit visualizer, recording, livestreaming and XR.
+
+Fixed
+^^^^^
+
+* Fixed gravity randomization using the ambient device instead of the CPU required by the PhysX view.
+* Fixed :meth:`~isaaclab_isaacsim.assets.Articulation.set_inertias_index`,
+  :meth:`~isaaclab_isaacsim.assets.Articulation.set_inertias_mask`,
+  :meth:`~isaaclab_isaacsim.assets.RigidObject.set_inertias_index` and
+  :meth:`~isaaclab_isaacsim.assets.RigidObject.set_inertias_mask` leaving the cached center-of-mass pose stale.
+  PhysX recomputes the principal-axis rotation when inertia is set, so
+  :attr:`~isaaclab_isaacsim.assets.ArticulationData.body_com_quat_b`, :attr:`~isaaclab_isaacsim.assets.RigidObjectData.body_com_quat_b`
+  and the world-frame center-of-mass quantities derived from them kept the old principal axes after writing a
+  rotated, non-diagonal inertia. The writes now invalidate the cache, as
+  :class:`~isaaclab_isaacsim.assets.RigidObjectCollection` already did.
+* Fixed articulation-root relocation leaving authored properties on the former root by using the shared relocation operation.
+* Fixed heap corruption when lxml was first imported after Kit started, which crashed Kit XR teleoperation
+  of GR1T2 hand retargeting on Isaac Sim 6.3. ``KitLauncher`` now imports ``lxml.etree`` before Kit
+  starts, so lxml keeps its own libxml2 instead of binding to the copy ``omni.kit.asset_converter`` loads
+  globally.
+
+
+15.0.0 (2026-12-04)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed Isaac RTX camera registration to return the Replicator render product path.
+  Pass it to subsequent renderer calls.
+
+Fixed
+^^^^^
+
+* Fixed Newton-native actuators on PhysX using stale joint positions when joint ordering was identity
+  and callers did not read the joint state between physics steps.
+* Fixed unbounded Fabric calibration attribute names during repeated camera reinitialization by reusing
+  tags after they have been removed from every camera prim, preventing Fabric bucket growth across resets.
+
+
+14.0.0 (2026-12-03)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added explicit per-camera RTX render modes and Minimal shading levels, with validated output compatibility.
+  Simple-shading output shortcuts overrode the configured render mode and shading level.
+* Exposed ``RtxRenderMode`` and ``RtxMinimalShadingMode`` aliases through the renderer configuration module
+  and package, keeping their shared definitions private.
+* Added ``apply_render_mode`` and ``apply_minimal_shading_mode`` methods on ``IsaacRtxRendererCfg`` for per-camera render-product
+  attributes, allowing different modes to share one renderer without RTX fields on its configuration.
+* Applied camera ``render_settings`` attributes to Isaac RTX render products.
+
+Changed
+^^^^^^^
+
+* Removed PPISP from the Isaac RTX renderer; cameras apply it through ``CameraCfg.tensor_processors``.
+* Changed Kit RTX rendering of particle clouds and cables, such as Newton MPM particles and cable objects,
+  in a GPU simulation. Kit RTX now reads their positions directly from GPU Fabric. Before, Isaac Lab copied
+  the positions to the CPU at each update, and the CPU waited for the GPU each time.
+* Updated the Kit launcher's ``--visualizer`` help to list ``newton`` (``newton_gl`` is an alias) and to drop
+  ``newton_rtx``.
+* Renamed the ``isaaclab_physx`` package to ``isaaclab_isaacsim``, since it holds the Isaac Sim integration (PhysX
+  physics, Isaac RTX rendering and app launch) rather than only PhysX. The ``isaacsim_physx`` and ``isaacsim_rtx``
+  selectors keep their names. The package directory moved to ``source/isaaclab_isaacsim``.
+* Preserved existing surface-gripper imports and implemented the common Isaac Lab command,
+  selector, and teardown interfaces. Selected resets open only the selected grippers and
+  preserve pending commands in other environments. Rejected unsupported nondefault Newton
+  tool settings instead of silently ignoring them.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated the ``isaaclab_physx`` package name. Import from :mod:`isaaclab_isaacsim` instead. The old name still
+  imports, emits a :class:`DeprecationWarning`, and is removed in 3.2.
+* Deprecated the whole package, which is the Isaac Sim (Kit) path, in 3.1 for removal in 3.2 together with the Kit
+  visualizer and the ``isaacsim_physx`` and ``isaacsim_rtx`` selectors. Use :mod:`isaaclab_newton` or
+  :mod:`isaaclab_ov` for Kit-free runs.
+
+Fixed
+^^^^^
+
+* Preserved resolved contact body names in sensor data for LEAPP pose input labels.
+
+
 13.2.0 (2026-11-19)
 ~~~~~~~~~~~~~~~~~~~
 

@@ -88,6 +88,8 @@ def _simulation(monkeypatch):
 
 
 def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
+    from isaaclab_ov.renderers import OVRTXBackendCfg
+
     renderer = OVRTXRenderer(OVRTXRendererCfg(), sim=SimulationContext.instance())
     renderer.backend = SimpleNamespace(
         clone_copies=[],
@@ -95,7 +97,8 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
         population_env_paths=[],
         clone_positions=None,
         render_products=set(),
-        cfg=SimpleNamespace(read_gpu_transforms=False),
+        unrendered={},
+        cfg=OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=False, device="cpu"),
     )
     renderer.scene = renderer.backend
     renderer.backend.renderer = SimpleNamespace(
@@ -357,8 +360,15 @@ def test_create_render_data_writes_combined_stage_on_the_simulation_device(tmp_p
     renderer._device = "cuda:1"
     renderer.prepare_stage(scene, 1)
     spec = _make_camera_render_spec(num_envs=1, device="cuda:1")
-    render_data = renderer.create_render_data(spec)
-    second_camera = renderer.create_render_data(spec)
+    assert renderer.create_render_data(spec, data_path="/Render/Camera") is None
+    with pytest.raises(FileExistsError, match="/Render/Camera"):
+        renderer.create_render_data(spec, data_path="/Render/Camera")
+    assert len(reference_calls) == 1
+    render_data = renderer._camera_render_data["/Render/Camera"]
+    renderer.create_render_data(spec, data_path="/Render/Camera2")
+    second_camera = renderer._camera_render_data["/Render/Camera2"]
+    (product,) = render_data.products
+    (second_product,) = second_camera.products
 
     combined_path = tmp_path / _OVRTX_STAGE_FILE
     combined_text = combined_path.read_text(encoding="utf-8")
@@ -367,18 +377,20 @@ def test_create_render_data_writes_combined_stage_on_the_simulation_device(tmp_p
     assert combined_layer.defaultPrim == "World"
     assert combined_layer.pseudoRoot.GetInfo("metersPerUnit") == 1.0
     assert combined_layer.GetPrimAtPath(spec.camera_prim_paths[0])
-    assert combined_layer.GetPrimAtPath(render_data.render_product_path).typeName == "RenderProduct"
-    assert combined_layer.GetPrimAtPath(second_camera.render_product_path).typeName == "RenderProduct"
-    assert combined_layer.GetAttributeAtPath(render_data.render_product_path + ".deviceIds").default == [1]
+    assert combined_layer.GetPrimAtPath(product.path).typeName == "RenderProduct"
+    assert combined_layer.GetPrimAtPath(second_product.path).typeName == "RenderProduct"
+    assert combined_layer.GetAttributeAtPath(product.path + ".deviceIds").default == [1]
     assert len(open_calls) == 1
     reference_text, reference_path = reference_calls[0]
     assert reference_path == "/RenderCamera_0"
     reference_layer = Sdf.Layer.CreateAnonymous("reference.usda")
     assert reference_layer.ImportFromString(reference_text)
     assert reference_layer.defaultPrim == render_data.render_scope_name
-    assert reference_layer.GetPrimAtPath(render_data.render_product_path).typeName == "RenderProduct"
+    assert reference_layer.GetPrimAtPath(product.path).typeName == "RenderProduct"
     with pytest.raises(ValueError, match="simulation device"):
-        renderer.create_render_data(replace(spec, device="cpu"))
+        renderer.create_render_data(replace(spec, device="cpu"), data_path="/Render/CpuCamera")
+    renderer.cleanup("/Render/Camera")
+    renderer.create_render_data(spec, data_path="/Render/Camera")
 
 
 @pytest.mark.parametrize("global_camera", [False, True])
@@ -415,12 +427,14 @@ def test_create_render_data_binds_camera_after_cloning(monkeypatch, global_camer
     spec = _make_camera_render_spec(num_envs=1 if global_camera else num_envs)
     if global_camera:
         spec = replace(spec, camera_prim_paths=("/World/Camera",))
-    render_data = renderer.create_render_data(spec)
+    renderer.create_render_data(spec, data_path="/Render/Camera")
+    render_data = renderer._camera_render_data["/Render/Camera"]
+    (product,) = render_data.products
 
     assert call_order == ["open", "clone", "partitions", "rewrite_cameras"]
     assert write_array_calls == [
         (
-            [render_data.render_product_path],
+            [product.path],
             "camera",
             [["/World/Camera"] if global_camera else [f"/World/envs/env_{i}/Camera" for i in range(num_envs)]],
         )

@@ -15,7 +15,7 @@ teleop script remains ``teleop_se3_agent.py``.
 OVXR viewer:
     ``--ovxr`` presents replay through an independently owned OVXR session while
     tracker and control input remain sourced from MCAP. See
-    ``source/isaaclab_teleop/docs/kitless_xr.md`` for installation and launch
+    ``docs/source/how-to/ovxr_teleoperation.rst`` for installation and launch
     instructions.
 
     Optional camera quads use ``--ovxr_camera_feed NAME`` with the same rate option
@@ -1216,8 +1216,8 @@ def _prepare_env_cfg(
             # Resolve the panels before launch preparation removes the other cameras, so that an
             # invalid selection or task layout fails before launch.
             selected_cameras = resolve_ovxr_camera_feeds(env_cfg, args_cli, OvxrRendererCfg())
-        env_cfg = prepare_ovxr_launch(env_cfg, task, num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
-    # A task without a physics selection keeps None: SimulationContext defaults it to PhysxCfg.
+        env_cfg = prepare_ovxr_launch(env_cfg, num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
+    # A task without a physics selection keeps None: SimulationContext defaults it to NewtonCfg.
     configs, kit_sources = validate_launch(env_cfg, vars(args_cli).copy())
     if args_cli.ovxr:
         reject_ovxr_runtime_conflicts(configs, kit_sources)

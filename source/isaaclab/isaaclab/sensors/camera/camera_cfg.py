@@ -20,8 +20,7 @@ if TYPE_CHECKING:
     from .camera import Camera
 
 # Default values for the RTX-flavored fields kept on :class:`CameraCfg` for
-# backward compatibility. These mirror the defaults on
-# :class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg`.
+# backward compatibility.
 _DEPRECATED_RENDERER_FIELD_DEFAULTS: dict = {
     "semantic_filter": "*:*",
     "colorize_semantic_segmentation": True,
@@ -36,7 +35,7 @@ _DEPRECATED_RENDERER_FIELD_DEFAULTS: dict = {
 class ExposureCfg:
     """Camera exposure.
 
-    Isaac RTX and OVRTX apply the exposure authored on the camera prim to every color output of the camera.
+    OVRTX applies the exposure authored on the camera prim to every color output of the camera.
     The Newton Warp renderer applies no exposure, so it ignores this setting.
     """
 
@@ -46,7 +45,7 @@ class ExposureCfg:
     - ``"default"``: keep the exposure authored on the camera prim, or the renderer's own default.
     - ``"neutral"``: disable automatic exposure and author unit exposure on the camera prims, so color outputs keep
       the scene's linear radiance. Image processors that apply their own exposure, such as PPISP, require it on
-      Isaac RTX and OVRTX.
+      OVRTX.
     """
 
 
@@ -99,9 +98,8 @@ class CameraCfg(SensorBaseCfg):
     - ``"none``: No clipping is applied. Values will be returned as ``inf``.
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.depth_clipping_behavior`
-        on :attr:`renderer_cfg` instead.
+        This field is RTX-specific. Set it on
+        :attr:`renderer_cfg` instead.
     """
 
     render_on_demand: bool = False
@@ -123,10 +121,11 @@ class CameraCfg(SensorBaseCfg):
     """Height of the image in pixels."""
 
     render_settings: dict[str, tuple[str, Any]] = dict()
-    """Per-camera OVRTX render-product attributes, as ``{name: (USD type name, value)}``.
+    """Per-camera settings consumed by the renderer engine, as ``{name: (type_name, value)}``.
 
-    For example, ``{"omni:rtx:quality": ("Int", 0)}`` disables the path tracer convergence loop
-    for an interactive camera. These settings do not change the shared renderer configuration.
+    The selected renderer defines the supported setting names, type names, and values.
+    These settings apply to this camera without changing the shared renderer configuration.
+    See the renderer's documentation for supported settings and configuration helpers.
     """
 
     update_latest_camera_pose: bool = False
@@ -134,7 +133,9 @@ class CameraCfg(SensorBaseCfg):
 
     If True, the latest camera pose is updated in the camera's data which will slow down performance
     due to the use of :class:`FrameView`.
-    If False, the pose of the camera during initialization is returned.
+    If False, the pose is read at initialization and the first capture after a reset, including
+    changes made by reset events. Explicit pose setters take effect immediately and are preserved
+    at that capture. Parent motion between resets is not tracked in the camera data.
     """
 
     semantic_filter: str | list[str] = "*:*"
@@ -158,8 +159,7 @@ class CameraCfg(SensorBaseCfg):
     .. _Replicator Semantics Schema Editor: https://docs.omniverse.nvidia.com/extensions/latest/ext_replicator/semantics_schema_editor.html#semantics-filtering
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.semantic_filter` on
+        This field is RTX-specific. Set it on
         :attr:`renderer_cfg` instead.
     """
 
@@ -170,9 +170,8 @@ class CameraCfg(SensorBaseCfg):
     and returned as a ``uint8`` 4-channel array. If False, the output is returned as a ``int32`` array.
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.colorize_semantic_segmentation`
-        on :attr:`renderer_cfg` instead.
+        This field is RTX-specific. Set it on
+        :attr:`renderer_cfg` instead.
     """
 
     colorize_instance_id_segmentation: bool = True
@@ -182,9 +181,8 @@ class CameraCfg(SensorBaseCfg):
     and returned as a ``uint8`` 4-channel array. If False, the output is returned as a ``int32`` array.
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.colorize_instance_id_segmentation`
-        on :attr:`renderer_cfg` instead.
+        This field is RTX-specific. Set it on
+        :attr:`renderer_cfg` instead.
     """
 
     colorize_instance_segmentation: bool = True
@@ -194,9 +192,8 @@ class CameraCfg(SensorBaseCfg):
     and returned as a ``uint8`` 4-channel array. If False, the output is returned as a ``int32`` array.
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.colorize_instance_segmentation`
-        on :attr:`renderer_cfg` instead.
+        This field is RTX-specific. Set it on
+        :attr:`renderer_cfg` instead.
     """
 
     semantic_segmentation_mapping: dict = {}
@@ -216,9 +213,8 @@ class CameraCfg(SensorBaseCfg):
         }
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.semantic_segmentation_mapping`
-        on :attr:`renderer_cfg` instead.
+        This field is RTX-specific. Set it on
+        :attr:`renderer_cfg` instead.
     """
 
     background_color: tuple[float, float, float] | None = None
@@ -252,14 +248,16 @@ class CameraCfg(SensorBaseCfg):
     exposure."""
 
     def __post_init__(self):
+        self._forward_deprecated_renderer_fields()
+
+    def _forward_deprecated_renderer_fields(self) -> None:
         """Forward deprecated RTX-flavored fields onto :attr:`renderer_cfg`.
 
         Each deprecated field set to a non-default value emits a
         :class:`DeprecationWarning` and is copied onto ``self.renderer_cfg``
         when that cfg defines the same-named field.
         """
-        renderer_type = getattr(self.renderer_cfg, "renderer_type", None)
-        if renderer_type == "default":
+        if getattr(self.renderer_cfg, "renderer_type", None) == "default":
             from ...utils.backend_utils import get_default_renderer_cfg
 
             self.renderer_cfg = get_default_renderer_cfg()

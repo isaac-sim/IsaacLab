@@ -3,24 +3,17 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Run the converter from the standalone importer wheel when installed; otherwise launch the default runtime."""
+"""Run the URDF converter from the standalone importer wheel."""
 
-from isaaclab.test.utils import launch_test_simulation
+import pytest
+
 from isaaclab.utils.version import standalone_importers_available
 
-# The standalone importers need no runtime; without them the default runtime provides the importer.
-_USE_RUNTIME = not standalone_importers_available()
-if _USE_RUNTIME:
-    try:
-        launch_test_simulation()
-    except SystemExit:
-        # the launcher exits when its runtime is not installed; without either importer there is nothing to test
-        import pytest
-
-        pytest.skip(
-            "Needs the URDF importer: install isaacsim-asset-isolated or the Isaac Sim runtime.",
-            allow_module_level=True,
-        )
+if not standalone_importers_available():
+    pytest.skip(
+        "Needs the standalone URDF importer (isaacsim-asset-isolated without Isaac Sim).",
+        allow_module_level=True,
+    )
 
 import json
 import math
@@ -29,15 +22,12 @@ import shutil
 import warnings
 from types import SimpleNamespace
 
-import pytest
-
 import isaaclab
 import isaaclab.sim as sim_utils
-from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.sim.converters import UrdfConverter, UrdfConverterCfg
 
 # The Kit-less container mounts the checkout read-only, so ``usd_dir`` goes under ``tmp_path``.
-pytestmark = [pytest.mark.integration, pytest.mark.kitless]
+pytestmark = pytest.mark.integration
 
 
 # Portable Franka URDF with 7 revolute + 2 prismatic joints, readable by either importer.
@@ -58,12 +48,9 @@ _FIXED_ONLY_URDF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "urd
 @pytest.fixture
 def sim_config():
     stage = sim_utils.create_new_stage()
-    if _USE_RUNTIME:
-        sim = SimulationContext(SimulationCfg(dt=0.01))
-    else:
-        # Spawning and inspecting prims needs a USD stage but no physics, so the plain stage
-        # stands in for the simulation context.
-        sim = SimpleNamespace(stage=stage)
+    # Spawning and inspecting prims needs a USD stage but no physics, so the plain stage
+    # stands in for the simulation context.
+    sim = SimpleNamespace(stage=stage)
     # default configuration
     config = UrdfConverterCfg(
         asset_path=_REPO_FRANKA_URDF,
@@ -73,11 +60,6 @@ def sim_config():
         ),
     )
     yield sim, config
-    # Teardown
-    if _USE_RUNTIME:
-        sim._disable_app_control_on_stop_handle = True  # prevent timeout
-        sim.stop()
-        sim.clear_instance()
 
 
 @pytest.mark.isaacsim_ci

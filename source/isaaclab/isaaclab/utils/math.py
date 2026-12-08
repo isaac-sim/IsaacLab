@@ -469,6 +469,18 @@ def euler_xyz_from_quat(
 
 
 @torch.jit.script
+def _sin_half_angle_over_angle(angle: torch.Tensor, eps: float) -> torch.Tensor:
+    """Evaluate ``sin(angle / 2) / angle``, the scale between a rotation vector and its quaternion vector part.
+
+    At or below ``eps`` it uses the Taylor expansion ``1/2 - angle^2 / 48``. The exact branch never divides by
+    zero, so gradients stay finite at the identity rotation.
+    """
+    small = angle.abs() <= eps
+    safe_angle = torch.where(small, 1.0, angle)
+    return torch.where(small, 0.5 - angle * angle / 48.0, torch.sin(0.5 * safe_angle) / safe_angle)
+
+
+@torch.jit.script
 def axis_angle_from_quat(quat: torch.Tensor, eps: float = 1.0e-6) -> torch.Tensor:
     """Convert rotations given as quaternions to axis/angle.
 
@@ -487,17 +499,10 @@ def axis_angle_from_quat(quat: torch.Tensor, eps: float = 1.0e-6) -> torch.Tenso
     # Quaternion is [q_x, q_y, q_z, q_w] = [n_x * sin(theta/2), n_y * sin(theta/2), n_z * sin(theta/2), cos(theta/2)]
     # Axis-angle is [a_x, a_y, a_z] = [theta * n_x, theta * n_y, theta * n_z]
     # Thus, axis-angle is [q_x, q_y, q_z] / (sin(theta/2) / theta)
-    # When theta = 0, (sin(theta/2) / theta) is undefined
-    # However, as theta --> 0, we can use the Taylor approximation 1/2 - theta^2 / 48
     quat = quat * (1.0 - 2.0 * (quat[..., 3:4] < 0.0))
     mag = torch.linalg.norm(quat[..., :3], dim=-1)
-    half_angle = torch.atan2(mag, quat[..., 3])
-    angle = 2.0 * half_angle
-    # check whether to apply Taylor approximation
-    sin_half_angles_over_angles = torch.where(
-        angle.abs() > eps, torch.sin(half_angle) / angle, 0.5 - angle * angle / 48
-    )
-    return quat[..., :3] / sin_half_angles_over_angles.unsqueeze(-1)
+    angle = 2.0 * torch.atan2(mag, quat[..., 3])
+    return quat[..., :3] / _sin_half_angle_over_angle(angle, eps).unsqueeze(-1)
 
 
 @torch.jit.script
@@ -542,16 +547,11 @@ def quat_mul(q1: torch.Tensor, q2: torch.Tensor) -> torch.Tensor:
     # extract components from quaternions (xyzw format)
     x1, y1, z1, w1 = q1[:, 0], q1[:, 1], q1[:, 2], q1[:, 3]
     x2, y2, z2, w2 = q2[:, 0], q2[:, 1], q2[:, 2], q2[:, 3]
-    # perform multiplication
-    ww = (z1 + x1) * (x2 + y2)
-    yy = (w1 - y1) * (w2 + z2)
-    zz = (w1 + y1) * (w2 - z2)
-    xx = ww + yy + zz
-    qq = 0.5 * (xx + (z1 - x1) * (x2 - y2))
-    w = qq - ww + (z1 - y1) * (y2 - z2)
-    x = qq - xx + (x1 + w1) * (x2 + w2)
-    y = qq - yy + (w1 - x1) * (y2 + z2)
-    z = qq - zz + (z1 + y1) * (w2 - x2)
+    # direct Hamilton product; factored forms cancel small components near the identity
+    x = w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2
+    y = w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2
+    z = w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2
+    w = w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2
 
     return torch.stack([x, y, z, w], dim=-1).view(shape)
 
@@ -605,7 +605,7 @@ def quat_box_plus(q: torch.Tensor, delta: torch.Tensor, eps: float = 1.0e-6) -> 
     Args:
         q: The initial quaternion in (x, y, z, w). Shape is (N, 4).
         delta: The axis-angle perturbation. Shape is (N, 3).
-        eps: A small value to avoid division by zero. Defaults to 1e-6.
+        eps: Angle in radians at or below which the exponential map uses its Taylor expansion. Defaults to 1e-6.
 
     Returns:
         The updated quaternion after applying the perturbation. Shape is (N, 4).
@@ -613,8 +613,8 @@ def quat_box_plus(q: torch.Tensor, delta: torch.Tensor, eps: float = 1.0e-6) -> 
     Reference:
         https://github.com/ANYbotics/kindr/blob/master/doc/cheatsheet/cheatsheet_latest.pdf
     """
-    delta_norm = torch.clamp_min(torch.linalg.norm(delta, dim=-1, keepdim=True), min=eps)
-    delta_quat = quat_from_angle_axis(delta_norm.squeeze(-1), delta / delta_norm)  # exp(dq)
+    angle = torch.linalg.norm(delta, dim=-1, keepdim=True)
+    delta_quat = torch.cat((delta * _sin_half_angle_over_angle(angle, eps), torch.cos(0.5 * angle)), dim=-1)  # exp(dq)
     new_quat = quat_mul(delta_quat, q)  # Apply perturbation
     return quat_unique(new_quat)
 
@@ -766,8 +766,8 @@ Transformations
 def is_identity_pose(pos: torch.tensor, rot: torch.tensor) -> bool:
     """Checks if input poses are identity transforms.
 
-    The function checks if the input position and orientation are close to zero and
-    identity respectively using L2-norm. It does NOT check the error in the orientation.
+    The function checks whether positions are close to zero and orientations are close to
+    either unit quaternion representing the identity rotation.
 
     Args:
         pos: The cartesian position. Shape is (N, 3).
@@ -781,7 +781,7 @@ def is_identity_pose(pos: torch.tensor, rot: torch.tensor) -> bool:
     rot_identity = torch.zeros_like(rot)
     rot_identity[..., 3] = 1  # w component is 1 for identity quaternion
     # compare input to identity
-    return torch.allclose(pos, pos_identity) and torch.allclose(rot, rot_identity)
+    return torch.allclose(pos, pos_identity) and torch.allclose(quat_unique(rot), rot_identity)
 
 
 @torch.jit.script
@@ -956,26 +956,18 @@ def apply_delta_pose(
         source_pos: Position of source frame. Shape is (N, 3).
         source_rot: Quaternion orientation of source frame in (x, y, z, w). Shape is (N, 4)..
         delta_pose: Position and orientation displacements. Shape is (N, 6).
-        eps: The tolerance to consider orientation displacement as zero. Defaults to 1.0e-6.
+        eps: Rotation angle at or below which a series expansion keeps the conversion stable. Defaults to 1.0e-6.
 
     Returns:
         A tuple containing the displaced position and orientation frames.
         Shape of the tensors are (N, 3) and (N, 4) respectively.
     """
-    # number of poses given
-    num_poses = source_pos.shape[0]
-    device = source_pos.device
-
     # interpret delta_pose[:, 0:3] as target position displacements
     target_pos = source_pos + delta_pose[:, 0:3]
-    # interpret delta_pose[:, 3:6] as target rotation displacements
+    # interpret delta_pose[:, 3:6] as target rotation displacements (axis-angle to xyzw quaternion)
     rot_actions = delta_pose[:, 3:6]
-    angle = torch.linalg.vector_norm(rot_actions, dim=1)
-    # Keep the unselected branch finite for autograd at zero rotation.
-    axis = rot_actions / angle.clamp_min(eps).unsqueeze(-1)
-    # change from axis-angle to quat convention (xyzw format: identity is [0, 0, 0, 1])
-    identity_quat = torch.tensor([0.0, 0.0, 0.0, 1.0], device=device).repeat(num_poses, 1)
-    rot_delta_quat = torch.where(angle.unsqueeze(-1) > eps, quat_from_angle_axis(angle, axis), identity_quat)
+    angle = torch.linalg.vector_norm(rot_actions, dim=1, keepdim=True)
+    rot_delta_quat = torch.cat((rot_actions * _sin_half_angle_over_angle(angle, eps), torch.cos(0.5 * angle)), dim=-1)
     # TODO: Check if this is the correct order for this multiplication.
     target_rot = quat_mul(rot_delta_quat, source_rot)
 
@@ -1123,6 +1115,7 @@ def orthogonalize_perspective_depth(depth: torch.Tensor, intrinsics: torch.Tenso
     fy = intrinsics_batch[:, 1, 1].view(-1, 1, 1)
     cx = intrinsics_batch[:, 0, 2].view(-1, 1, 1)
     cy = intrinsics_batch[:, 1, 2].view(-1, 1, 1)
+    skew = intrinsics_batch[:, 0, 1].view(-1, 1, 1)
 
     # Create meshgrid of pixel coordinates
     u_grid = torch.arange(im_width, device=depth.device, dtype=depth.dtype)
@@ -1133,9 +1126,11 @@ def orthogonalize_perspective_depth(depth: torch.Tensor, intrinsics: torch.Tenso
     u_grid = u_grid.unsqueeze(0).expand(perspective_depth_batch.shape[0], -1, -1)
     v_grid = v_grid.unsqueeze(0).expand(perspective_depth_batch.shape[0], -1, -1)
 
-    # Compute the squared terms for efficiency
-    x_term = ((u_grid - cx) / fx) ** 2
-    y_term = ((v_grid - cy) / fy) ** 2
+    # Recover the normalized camera ray from the upper-triangular intrinsics.
+    y = (v_grid - cy) / fy
+    x = (u_grid - cx - skew * y) / fx
+    x_term = x**2
+    y_term = y**2
 
     # Calculate the orthogonal (normal) depth
     orthogonal_depth = perspective_depth_batch / torch.sqrt(1 + x_term + y_term)
@@ -1375,7 +1370,7 @@ def sample_triangle(lower: float, upper: float, size: int | tuple[int, ...], dev
     if isinstance(size, int):
         size = (size,)
     # create random tensor in the range [-1, 1]
-    r = 2 * torch.rand(*size, device=device) - 1
+    r = 2 * torch.rand(size, device=device) - 1
     # convert to a symmetric triangular distribution in [-1, 1] with the inverse CDF
     r = torch.where(r < 0.0, torch.sqrt(1.0 + r) - 1.0, 1.0 - torch.sqrt(1.0 - r))
     # rescale back to [0, 1]
@@ -1402,7 +1397,7 @@ def sample_uniform(
     if isinstance(size, int):
         size = (size,)
     # return tensor
-    return torch.rand(*size, device=device) * (upper - lower) + lower
+    return torch.rand(size, device=device) * (upper - lower) + lower
 
 
 def sample_uniform_from_ranges(
@@ -1482,16 +1477,20 @@ def sample_gaussian(
         device: Device on which to generate the samples.
 
     Returns:
-        Independently sampled tensor with shape :attr:`size`.
+        Independently sampled tensor with shape :attr:`size` in the dtype of :attr:`mean`. An integer mean takes
+        the dtype of :attr:`std`, or the default floating-point dtype when both are integers.
 
     Raises:
         RuntimeError: If either parameter cannot expand to :attr:`size`, or a standard deviation is negative.
     """
     if isinstance(size, int):
         size = (size,)
-    mean = torch.as_tensor(mean, device=device).expand(size)
-    std = torch.as_tensor(std, device=device).expand(size)
-    return torch.normal(mean=mean, std=std)
+    mean = torch.as_tensor(mean, device=device)
+    std = torch.as_tensor(std, device=device)
+    # torch.normal samples in the mean's dtype and rejects integer parameters
+    if not mean.is_floating_point():
+        mean = mean.to(std.dtype if std.is_floating_point() else torch.get_default_dtype())
+    return torch.normal(mean=mean.expand(size), std=std.to(mean.dtype).expand(size))
 
 
 def sample_cylinder(
@@ -1663,9 +1662,10 @@ def create_rotation_matrix_from_view(
     if up_axis not in ("Y", "Z"):
         raise ValueError(f"Invalid up axis: {up_axis}. Valid options are 'Y' and 'Z'.")
     up = (0.0, 1.0, 0.0) if up_axis == "Y" else (0.0, 0.0, 1.0)
-    up_axis_vec = torch.tensor(up, device=device, dtype=torch.float32).repeat(eyes.shape[0], 1)
-
     forward = targets - eyes
+    # reference axes take the input precision; torch.cross does not promote mixed dtypes
+    up_axis_vec = torch.tensor(up, device=device, dtype=forward.dtype).repeat(eyes.shape[0], 1)
+
     # 1e-5 matches the torch.nn.functional.normalize eps below: smaller magnitudes produce a sub-unit z_axis
     undefined_forward = (torch.linalg.norm(forward, dim=1, keepdim=True) < 1e-5) | ~torch.isfinite(forward).all(
         dim=1, keepdim=True
@@ -1675,11 +1675,11 @@ def create_rotation_matrix_from_view(
     z_axis = -torch.nn.functional.normalize(forward, eps=1e-5)
     x_axis = torch.nn.functional.normalize(torch.cross(up_axis_vec, z_axis, dim=1), eps=1e-5)
     y_axis = torch.nn.functional.normalize(torch.cross(z_axis, x_axis, dim=1), eps=1e-5)
-    is_close = torch.isclose(x_axis, torch.tensor(0.0), atol=5e-3).all(dim=1, keepdim=True)
+    is_close = (x_axis.abs() <= 5e-3).all(dim=1, keepdim=True)
     if is_close.any():
         # alt-up substitution when up_axis_vec is parallel to z_axis; both x and y must be recomputed.
         # World X is non-parallel to z whenever the symptom fires for the supported up_axis values.
-        alt_up = torch.tensor((1.0, 0.0, 0.0), device=device, dtype=torch.float32).repeat(eyes.shape[0], 1)
+        alt_up = torch.tensor((1.0, 0.0, 0.0), device=device, dtype=forward.dtype).repeat(eyes.shape[0], 1)
         replacement_x = torch.nn.functional.normalize(torch.cross(alt_up, z_axis, dim=1), eps=1e-5)
         replacement_y = torch.nn.functional.normalize(torch.cross(z_axis, replacement_x, dim=1), eps=1e-5)
         x_axis = torch.where(is_close, replacement_x, x_axis)
@@ -1904,12 +1904,11 @@ def interpolate_poses(
 
     # Linear interpolation of positions
     pos_step_size = delta_pos / num_steps
-    grid = torch.arange(num_steps, dtype=torch.float32)
+    grid = torch.arange(num_steps, dtype=pos1.dtype, device=pos1.device)
     if perturb:
-        # Move interpolation grid points by up to half-size forward or backward
-        perturbations = torch.rand(num_steps - 2) - 0.5
-        grid[1:-1] += perturbations
-    pos_steps = torch.stack([pos1 + grid[i] * pos_step_size for i in range(num_steps)])
+        # move every interior grid point by up to half a step; the start stays fixed and the end is appended below
+        grid[1:] += torch.rand(num_steps - 1, dtype=pos1.dtype, device=pos1.device) - 0.5
+    pos_steps = pos1 + grid.unsqueeze(-1) * pos_step_size
 
     # Add in endpoint
     pos_steps = torch.cat([pos_steps, pos2[None]], dim=0)

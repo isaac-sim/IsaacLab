@@ -25,7 +25,7 @@ from isaaclab.sim import build_simulation_context
 from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils.configclass import configclass
 
-pytestmark = [pytest.mark.integration, pytest.mark.kitless]
+pytestmark = pytest.mark.integration
 
 
 def _spawn_named_cone(prim_path, cfg, **kwargs):

@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from isaaclab.programs import DEMOS, EXAMPLES
+from isaaclab.utils.version import standalone_importers_available
 
 ROOT = Path(__file__).resolve().parents[4]
 EXAMPLE_ROOT = ROOT / "examples"
@@ -193,9 +194,38 @@ class SmokeResult:
 
 # newton ships the same NVIDIA Ant model the Kit importer bundles, as in test_mjcf_converter.py.
 _NEWTON_MJCF = str(Path(importlib.util.find_spec("newton").origin).parent / "examples" / "assets" / "nv_ant.xml")
+# The converters fall back to Isaac Sim PhysX (Kit) when the standalone importers are unreachable.
+_CONVERTER_SKIP_REASON = None if standalone_importers_available() else "requires the standalone URDF/MJCF importers"
 
 OVERRIDES = {
+    "scripts/tutorials/05_controllers/run_osc.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/05_controllers/run_diff_ik.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/04_sensors/run_frame_transformer.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/02_scene/create_scene.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/01_assets/run_rigid_object.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/01_assets/run_deformable_object.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/01_assets/run_articulation.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/01_assets/add_new_robot.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    # Cold Newton/MJWarp compilation can consume most of the default five-minute budget.
+    "examples/demos/h1_locomotion.py": ScriptOverride(startup_timeout=600.0),
     "examples/demos/nist.py": ScriptOverride(
+        startup_timeout=600.0,
         fixed_physics_backend="newton_mjwarp",
         visualizers=(None, "newton"),
     ),
@@ -209,18 +239,9 @@ OVERRIDES = {
     "examples/haply_teleoperation.py": ScriptOverride(
         skip_reason="requires a physical Haply device and its WebSocket service"
     ),
+    # Cold Warp kernel and OVRTX shader caches take this demo past the default five-minute budget.
+    "examples/bin_packing.py": ScriptOverride(startup_timeout=600.0),
     "examples/heterogeneous_scene.py": ScriptOverride(args=("--num_task", "2")),
-    "examples/deformables.py": ScriptOverride(
-        case_skip_reasons={
-            (
-                "isaacsim_physx",
-                "default",
-                "newton",
-            ): "Newton visualizer requires the Newton VBD physics backend",
-            ("isaacsim_physx", "default", "rerun"): "Rerun cannot import PhysX deformable attributes",
-            ("isaacsim_physx", "default", "viser"): "Viser cannot import PhysX deformable attributes",
-        }
-    ),
     "examples/mpm/newton_mpm_granular.py": ScriptOverride(fixed_physics_backend="newton_mpm"),
     "examples/mpm/newton_mpm_twoway_coupling.py": ScriptOverride(
         args=("--max_steps", "2", "--voxel_size", "0.2"),
@@ -316,7 +337,7 @@ OVERRIDES = {
     "examples/sensors/foveated_camera.py": ScriptOverride(
         fixed_physics_backend="newton_xpbd", visualizers=(None, "newton")
     ),
-    "examples/demos/pick_and_place.py": ScriptOverride(visualizers=("kit",)),
+    "examples/demos/pick_and_place.py": ScriptOverride(visualizers=("newton",)),
     "examples/sensors/ppisp_camera.py": ScriptOverride(
         args=("--max_steps", "3", "--warmup_steps", "1", "--image_width", "64", "--image_height", "64"),
         startup_timeout=600.0,
@@ -330,31 +351,52 @@ OVERRIDES = {
             "--merge_joints",
         ),
         readiness_pattern=r"Generated USD file:",
+        skip_reason=_CONVERTER_SKIP_REASON,
+        fixed_physics_backend="newton_mjwarp",
     ),
     "scripts/tools/convert_mjcf.py": ScriptOverride(
         args=(_NEWTON_MJCF, str(Path(tempfile.gettempdir()) / "isaaclab_converter_smoke" / "mjcf")),
         readiness_pattern=r"Generated USD file:",
+        skip_reason=_CONVERTER_SKIP_REASON,
+        fixed_physics_backend="newton_mjwarp",
     ),
-    "scripts/tutorials/00_sim/create_empty.py": ScriptOverride(visualizers=(None, "kit")),
-    "scripts/tutorials/00_sim/launch_app.py": ScriptOverride(visualizers=(None, "kit")),
-    "scripts/tutorials/00_sim/log_time.py": ScriptOverride(visualizers=(None, "kit")),
-    "scripts/tutorials/00_sim/spawn_prims.py": ScriptOverride(visualizers=(None, "kit")),
+    "scripts/tutorials/00_sim/create_empty.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/00_sim/log_time.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/00_sim/spawn_prims.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
     "scripts/tutorials/01_assets/run_surface_gripper.py": ScriptOverride(
-        args=("--device", "cpu"), visualizers=(None, "kit")
+        args=("--device", "cpu"), visualizers=(None, "newton")
     ),
-    "scripts/tutorials/03_envs/create_cartpole_base_env.py": ScriptOverride(readiness_pattern=r"Resetting environment"),
-    "scripts/tutorials/03_envs/create_cube_base_env.py": ScriptOverride(readiness_pattern=r"Mean position error"),
+    "scripts/tutorials/03_envs/create_cartpole_base_env.py": ScriptOverride(
+        readiness_pattern=r"Resetting environment", fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/03_envs/create_cube_base_env.py": ScriptOverride(
+        readiness_pattern=r"Mean position error", fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
     "scripts/tutorials/03_envs/create_quadruped_base_env.py": ScriptOverride(
-        readiness_pattern=r"Resetting environment"
+        readiness_pattern=r"Resetting environment", fixed_physics_backend="ovphysx", visualizers=(None, "newton")
     ),
     "scripts/tutorials/03_envs/policy_inference_in_usd.py": ScriptOverride(
         skip_reason="requires a user-supplied TorchScript checkpoint"
     ),
     "scripts/tutorials/03_envs/run_cartpole_rl_env.py": ScriptOverride(readiness_pattern=r"Resetting environment"),
-    "scripts/tutorials/04_sensors/add_sensors_on_robot.py": ScriptOverride(args=("--enable_cameras",)),
-    "scripts/tutorials/04_sensors/run_ray_caster.py": ScriptOverride(visualizers=(None, "kit")),
-    "scripts/tutorials/04_sensors/run_ray_caster_camera.py": ScriptOverride(visualizers=(None, "kit")),
-    "scripts/tutorials/04_sensors/run_usd_camera.py": ScriptOverride(visualizers=(None, "kit")),
+    "scripts/tutorials/04_sensors/add_sensors_on_robot.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/04_sensors/run_ray_caster.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/04_sensors/run_ray_caster_camera.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
+    "scripts/tutorials/04_sensors/run_usd_camera.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
     "scripts/tutorials/07_visualizers/run_tiled_camera_visualizer.py": ScriptOverride(
         readiness_pattern=r"Gym action space",
         visualizers=("kit", "newton"),
@@ -405,7 +447,7 @@ def discover_specs() -> list[ScriptSpec]:
 
 
 def build_cases(specs: list[ScriptSpec]) -> list[LaunchCase]:
-    """Expand specs across declared physics, renderer, and visualizer choices."""
+    """Expand specs across declared standalone physics, renderer, and visualizer choices."""
     return [
         LaunchCase(
             spec=spec,
@@ -417,8 +459,10 @@ def build_cases(specs: list[ScriptSpec]) -> list[LaunchCase]:
         )
         for spec in specs
         for physics_option, physics_backend in spec.physics_backends
+        if physics_backend != "isaacsim_physx"
         for renderer_option, renderer_backend in spec.rendering_backends
         for visualizer in spec.visualizers
+        if visualizer != "kit"
     ]
 
 
@@ -453,33 +497,14 @@ def select_script_scope(specs: list[ScriptSpec], scope: str) -> list[ScriptSpec]
     return selected_specs
 
 
-def select_runtime_group(cases: list[LaunchCase], runtime_group: str) -> list[LaunchCase]:
-    """Select launch cases by whether they require the Isaac Sim Kit runtime."""
-    if runtime_group not in {"kit", "non-kit"}:
-        raise ValueError(f"unsupported runtime group: {runtime_group!r}")
-    return [
-        case
-        for case in cases
-        if (
-            case.physics_backend == "isaacsim_physx" or case.renderer_backend == "isaac_rtx" or case.visualizer == "kit"
-        )
-        == (runtime_group == "kit")
-    ]
-
-
 def backend_is_available(backend: str) -> bool:
     """Return whether the package implementing a selected backend is importable."""
     if backend == "default":
         return True
-    if backend == "isaac_rtx":
-        return importlib.util.find_spec("isaacsim") is not None or (ROOT / "_isaac_sim").exists()
-    if backend in {"physx", "isaacsim_physx"}:
-        package = "isaaclab_isaacsim"
-    elif backend == "ovphysx":
+    if backend == "ovphysx":
         # The Isaac Lab wrapper is installed without its OVPhysX runtime unless the ov extra is requested.
         return importlib.util.find_spec("isaaclab_ov") is not None and importlib.util.find_spec("ovphysx") is not None
-    else:
-        package = "isaaclab_newton" if backend.startswith("newton") else f"isaaclab_{backend}"
+    package = "isaaclab_newton" if backend.startswith("newton") else f"isaaclab_{backend}"
     return importlib.util.find_spec(package) is not None
 
 
@@ -492,8 +517,6 @@ def visualizer_is_available(visualizer: str | None) -> bool:
     """Return whether the package implementing a visualizer is importable."""
     if visualizer is None:
         return True
-    if visualizer == "kit":
-        return importlib.util.find_spec("isaacsim") is not None or (ROOT / "_isaac_sim").exists()
     if importlib.util.find_spec("isaaclab_visualizers") is None:
         return False
     if visualizer == "newton":

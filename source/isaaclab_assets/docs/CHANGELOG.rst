@@ -3,6 +3,49 @@ Changelog
 
 .. towncrier release notes start
 
+3.0.1 (2026-12-08)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :data:`~isaaclab_assets.robots.anymal.ANYDRIVE_3_LSTM_ACTUATOR_CFG` and
+  :data:`~isaaclab_assets.robots.unitree.GO1_ACTUATOR_CFG` to ONNX network files, which Newton runs inside its CUDA graph.
+* Changed the asset configurations to import PhysX schema configurations from :mod:`isaaclab_ov.sim.schemas`.
+  The package now depends on ``isaaclab_ov`` instead of ``isaaclab_isaacsim``.
+
+
+3.0.0 (2026-12-03)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added recorded Isaac Sim PhysX joint and body orders for OpenArm and Digit assets to preserve legacy checkpoint axes when migrating task defaults to OvPhysX.
+* Added ``H2_SHARPA_CFG``, the Unitree H2 humanoid with Sharpa Wave hands, to
+  ``isaaclab_assets.robots.unitree``. It backs the two RLinf GR00T post-training tasks.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed :obj:`~isaaclab_assets.robots.franka.FRANKA_ROBOTIQ_GRIPPER_CFG` to spawn a corrected Franka
+  asset and select its ``Robotiq_2F_85`` gripper variant, because the arm links of the Isaac Sim asset carry
+  placeholder inertias (centers of mass at the link origins, inertias near zero). The asset is hosted under
+  ``IsaacLab/Robots/FrankaEmika/Robotiq/franka_robotiq_2F_85.usd`` on the Isaac Lab Nucleus. The arm
+  links take the inertial properties of the Isaac Lab Franka asset, the Franka hand body ``panda_hand`` is replaced by
+  the flange body ``panda_link8`` that carries the gripper, the finger pads have convex-decomposition colliders with a
+  friction material, and the arm effort limits are the Franka torque limits (87 and 12 N·m instead of 5200 and
+  720 N·m). Rename ``panda_hand`` to ``panda_link8`` in body selectors and requalify policies trained with the
+  previous configuration.
+
+Fixed
+^^^^^
+
+* Fixed :obj:`~isaaclab_assets.robots.franka.FRANKA_ROBOTIQ_GRIPPER_CFG` sagging under gravity on Newton, which reads
+  the disabled gravity of rigid bodies only on the physics scene: MuJoCo Warp now compensates gravity on the bodies,
+  matching the weightless arm on PhysX.
+
+
 2.3.0 (2026-11-17)
 ~~~~~~~~~~~~~~~~~~
 

@@ -34,8 +34,8 @@ install time. Most packages cannot be deselected at all.
    * - Missing module
      - What it means
    * - ``isaaclab``, ``isaaclab_assets``, ``isaaclab_tasks``, ``isaaclab_isaacsim``,
-       ``isaaclab_ov``, ``isaaclab_newton``, ``isaaclab_rl``, ``isaaclab_visualizers``,
-       ``isaaclab_contrib``, ``isaaclab_experimental``, ``isaaclab_ppisp``,
+       ``isaaclab_ov``, ``isaaclab_newton``, ``isaaclab_neural``, ``isaaclab_rl``,
+       ``isaaclab_visualizers``, ``isaaclab_contrib``, ``isaaclab_experimental``, ``isaaclab_ppisp``,
        ``isaaclab_tasks_experimental``
      - Core packages installed by ``uv sync``. Check that your command uses the
        checkout's uv environment.
@@ -48,6 +48,11 @@ install time. Most packages cannot be deselected at all.
    * - ``rsl_rl``, ``rl_games``, ``skrl``, ``stable_baselines3``
      - ``rsl_rl`` is installed by default. Select ``rl-games``, ``skrl``, or ``sb3``
        for the other frameworks, for example ``uv run --extra skrl isaaclab train ...``.
+   * - ``newton_neural``
+     - Optional library of neural robot dynamics models, which the ``newton_nerd`` and
+       ``newton_mjwarp_nerd`` physics presets and the scripts under ``scripts/neural`` run.
+       Select the ``newton-neural`` extra, for example
+       ``uv run --extra newton-neural isaaclab train ...``. See :ref:`newton-neural-robot-dynamics`.
    * - ``isaacsim``
      - Isaac Sim itself, which is never installed implicitly. See
        :ref:`troubleshooting-isaacsim-missing`.
@@ -71,8 +76,14 @@ environment for your workflow.
 
 .. note::
 
-   Optional dependencies such as ``ovrtx``, ``rlinf``, and ``tetrahedralization`` require
+   Optional dependencies such as ``ovrtx`` and ``tetrahedralization`` require
    an explicit extra, for example ``uv run --extra ovrtx isaaclab train ...``.
+
+   RLinf also requires model-specific dependency pins. Follow :ref:`rlinf-post-training`
+   to install them, then launch with ``uv run --no-sync isaaclab train --rl_library rlinf ...``.
+   Using plain ``uv run`` or ``uv run --extra rlinf`` synchronizes against ``uv.lock``
+   and can replace the GR00T-compatible versions. Use ``uv run --no-sync hf download ...``
+   for model downloads in that environment as well.
 
 .. _troubleshooting-isaacsim-missing:
 
@@ -124,7 +135,7 @@ method for Isaac Sim instead.
 PhysX backends
 --------------
 
-These entries apply to the ``physics=isaacsim_physx`` and ``physics=ovphysx`` backends.
+These entries apply to the Isaac Sim PhysX and ``physics=ovphysx`` backends.
 
 Simulation instability with newly imported robots
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -154,7 +165,7 @@ prompt when launching an Isaac Lab process:
 
       .. code:: bash
 
-          uv run --extra isaacsim isaaclab demo zoo --physics isaacsim_physx --viz kit --kit_args "--/persistent/physics/omniPvdOvdRecordingDirectory=/tmp/ --/physics/omniPvdOutputEnabled=true"
+          uv run --extra isaacsim isaaclab demo pick-and-place --kit_args "--/persistent/physics/omniPvdOvdRecordingDirectory=/tmp/ --/physics/omniPvdOutputEnabled=true"
 
 
 GPU buffer capacity errors
@@ -189,7 +200,6 @@ sync:
 
 .. code:: python
 
-    from isaaclab.physics import PhysxAutoCfg
     from isaaclab.utils import configclass
     from isaaclab_ov.physics import OvPhysxCfg
     from isaaclab_isaacsim.physics import PhysxCfg
@@ -197,9 +207,9 @@ sync:
 
     @configclass
     class MyPhysicsCfg(PresetCfg):
-        isaacsim_physx = PhysxCfg(gpu_found_lost_pairs_capacity=2**22)
         ovphysx = OvPhysxCfg(gpu_found_lost_pairs_capacity=2**22)
-        physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+        physx = ovphysx
+        default = PhysxCfg(gpu_found_lost_pairs_capacity=2**22)
 
 The defaults are already large, so only raise a capacity when PhysX explicitly asks for it.
 Please see :class:`~isaaclab.sim.SimulationCfg` for the other parameters that configure the

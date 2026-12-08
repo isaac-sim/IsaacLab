@@ -8,7 +8,7 @@
 .. code-block:: bash
 
     # Usage
-    uvx isaaclab demo h1-locomotion
+    uvx --from 'isaaclab[ovrtx]' isaaclab demo h1-locomotion
 
 """
 
@@ -26,13 +26,9 @@ parser = argparse.ArgumentParser(
 cli_args.add_rsl_rl_args(parser)
 parser.add_argument("--num_envs", type=int, default=9, help="Number of H1 robots to spawn.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
-parser.add_argument(
-    "--physics", default="newton_mjwarp", choices=["isaacsim_physx", "newton_mjwarp"], help="Physics backend."
-)
+parser.add_argument("--physics", default="newton_mjwarp", choices=["newton_mjwarp"], help="Physics backend.")
 add_launcher_args(parser)
-# a Newton viewer cannot build its model from this PhysX scene, so PhysX defaults to the Kit viewer
-physics_args, _ = parser.parse_known_args()
-parser.set_defaults(visualizer=["kit"] if physics_args.physics == "isaacsim_physx" else ["newton"])
+parser.set_defaults(visualizer=["newton_rtx"])
 args_cli = parser.parse_args()
 if args_cli.num_envs < 1:
     parser.error("--num_envs must be at least 1.")

@@ -3,13 +3,13 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Package containing the Isaac Sim (Kit) integration for Isaac Lab: PhysX physics, Isaac RTX rendering and app launch.
+"""Package containing the Isaac Sim (Kit) integration for Isaac Lab: PhysX physics, Kit RTX settings and app launch.
 
 .. deprecated:: 3.1
-    This package is the Kit path, which is deprecated in 3.1 and removed in 3.2 along with the Kit visualizer and the
-    ``isaacsim_physx`` and ``isaacsim_rtx`` selectors. Use :mod:`isaaclab_newton` or :mod:`isaaclab_ov` (OvPhysX and
-    OVRTX) for Kit-free runs. Launching Kit through Isaac Lab emits a :class:`FutureWarning`. This package was renamed
-    from ``isaaclab_physx``.
+    This package is the Kit path, which is deprecated in 3.1 and removed in 3.2 along with the Kit visualizer. The
+    Isaac RTX camera renderer and the ``isaacsim_rtx`` and ``isaacsim_physx`` selectors are removed.
+    Use :mod:`isaaclab_newton` or :mod:`isaaclab_ov` (OvPhysX and OVRTX) for Kit-free runs. Launching Kit through
+    Isaac Lab emits a :class:`FutureWarning`. This package was renamed from ``isaaclab_physx``.
 """
 
 import importlib.metadata
@@ -116,9 +116,7 @@ def _patch_isaacsim_simulation_manager(manager: Any | None = None) -> None:
 def _default_callbacks_disabled_at_startup(original_class: type) -> bool:
     """Return whether Isaac Sim supports and honored its startup callback setting."""
     implementation_module = sys.modules.get("isaacsim.core.simulation_manager.impl.simulation_manager")
-    if implementation_module is None or not hasattr(
-        implementation_module, "_SETTING_ENABLE_DEFAULT_CALLBACKS"
-    ):
+    if implementation_module is None or not hasattr(implementation_module, "_SETTING_ENABLE_DEFAULT_CALLBACKS"):
         return False
 
     try:

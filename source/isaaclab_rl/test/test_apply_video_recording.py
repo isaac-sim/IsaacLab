@@ -20,9 +20,11 @@ from isaaclab_visualizers.viser import ViserBackendCfg
 import isaaclab.app.sim_launcher as sim_launcher
 from isaaclab.app import SimulationLauncher, add_launcher_args
 from isaaclab.envs import ManagerBasedRLEnvCfg
+from isaaclab.envs.utils.video_recorder import VIDEO_EXTRA_MESSAGE
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
 from isaaclab.visualizers import VisualizerCfg
 
+import isaaclab_rl.entrypoints.common as common
 from isaaclab_rl.entrypoints.common import (
     add_common_train_args,
     apply_video_recording,
@@ -34,6 +36,12 @@ from isaaclab_rl.entrypoints.common import (
 from isaaclab_tasks.utils import setup_preset_cli
 
 _KIT_LAUNCHER = "isaaclab_isaacsim.app:KitLauncher"
+
+
+@pytest.fixture(autouse=True)
+def _moviepy_available(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Resolving a ``--video`` source must not depend on the optional recording package being installed."""
+    monkeypatch.setattr(common, "check_video_extra_installed", lambda: None)
 
 
 def _args(**kwargs: object) -> argparse.Namespace:
@@ -284,3 +292,18 @@ def test_video_playback_steps(recorders: list[tuple[int, int]], cli_args: dict, 
     apply_video_recording(env_cfg, "/tmp/logs", args)
 
     assert video_playback_steps(args, env_cfg) == expected_steps
+
+
+def test_missing_moviepy_stops_a_video_run_before_launch(monkeypatch: pytest.MonkeyPatch):
+    """Without the ``video`` extra the run stops up front with a message that names it, after the frontend check."""
+
+    def missing():
+        raise ModuleNotFoundError(VIDEO_EXTRA_MESSAGE, name="moviepy")
+
+    monkeypatch.setattr(common, "check_video_extra_installed", missing)
+
+    with pytest.raises(ModuleNotFoundError, match="'video' extra"):
+        pre_launch_video_config(ManagerBasedRLEnvCfg(), _args())
+    with pytest.raises(ValueError, match="--frontend 'warp'"):  # installing the extra cannot fix this one
+        pre_launch_video_config(ManagerBasedRLEnvCfg(), _args(frontend="warp"))
+    pre_launch_video_config(ManagerBasedRLEnvCfg(), _args(video=None))  # no --video, nothing to install

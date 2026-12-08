@@ -320,6 +320,13 @@ class NewtonSiteFrameView(BaseFrameView):
                     specs.extend((expression_index, self._resolve_source_prim(prim, *source_args)) for prim in prims)
                 continue
 
+            root_worlds = cloner.path.get_root_worlds(plan, path_expr) if plan is not None else None
+            if root_worlds is not None:
+                env_ids = tuple(map(int, root_worlds))
+                paths = tuple(plan.env_template.format(i) for i in env_ids)
+                specs.append((expression_index, (None, wp.transform(), (1.0, 1.0, 1.0), True, env_ids, paths)))
+                continue
+
             prims = sim_utils.find_matching_prims(path_expr, stage)
             if not prims:
                 raise RuntimeError(f"FrameView '{path_expr}' could not resolve a source prim.")
@@ -489,8 +496,7 @@ class NewtonSiteFrameView(BaseFrameView):
         self._site_local = wp.array([wp.transform(*x) for x in site_locals], dtype=wp.transformf, device=device)
         self._site_xform_scale = wp.array([wp.vec3f(*scale) for scale in site_scales], dtype=wp.vec3f, device=device)
         self._site_indices = wp.array(list(range(self._count)), dtype=wp.int32, device=device)
-        self._pos_buf = wp.zeros(self._count, dtype=wp.vec3f, device=device)
-        self._quat_buf = wp.zeros(self._count, dtype=wp.vec4f, device=device)
+        self._pos_buf, self._quat_buf = self._allocate_world_pose_buffers(self._count, device)
         self._local_pos_buf = wp.zeros(self._count, dtype=wp.vec3f, device=device)
         self._local_quat_buf = wp.zeros(self._count, dtype=wp.vec4f, device=device)
         self._scale_buf = wp.zeros(self._count, dtype=wp.vec3f, device=device)

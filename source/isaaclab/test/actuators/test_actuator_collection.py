@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 import warp as wp
+from newton.actuators import Actuator, DrivePD
 
 import isaaclab.actuators as actuator_api
 from isaaclab.actuators import (
@@ -32,8 +33,6 @@ from isaaclab.actuators.actuator_control import ArticulationActuatorControl
 from isaaclab.actuators.newton import read_group_parameter, write_group_parameter
 from isaaclab.test.utils import test_devices
 from isaaclab.utils.warp import ProxyArray
-
-pytestmark = pytest.mark.kitless
 
 
 def _implicit_cfg(**kwargs) -> ImplicitActuatorCfg:
@@ -277,24 +276,14 @@ class FakeActuatorControl(ActuatorControl):
         self.submitted = True
 
 
-class _FakeNewtonActuator:
-    """Newton-actuator stand-in; a plain class so the view's mapping cache can hash it."""
-
-    def __init__(self, drive, indices):
-        self.drive = drive
-        self.delay = None
-        self.clamping = []
-        self.indices = indices
-
-
 class NativeFakeActuatorControl(FakeActuatorControl):
     """Control object that handles actuator execution natively."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         size = self.num_instances * self.num_joints
-        self.newton_actuator = _FakeNewtonActuator(
-            drive=SimpleNamespace(),
+        self.newton_actuator = Actuator(
+            drive=DrivePD(kp=wp.zeros(size, device=self.device), kd=wp.zeros(size, device=self.device)),
             indices=wp.array(list(range(size)), dtype=wp.uint32, device=self.device),
         )
 
@@ -316,24 +305,12 @@ class NativeFakeActuatorControl(FakeActuatorControl):
             actuators=[self.newton_actuator],
         )
 
-
-class NativeGainFakeActuatorControl(NativeFakeActuatorControl):
-    """Native control backed by one Newton-shaped actuator with drive-owned storage."""
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        size = self.num_instances * self.num_joints
-        self.newton_actuator.drive = SimpleNamespace(
-            kp=wp.zeros(size, dtype=wp.float32, device=self.device),
-            kd=wp.zeros(size, dtype=wp.float32, device=self.device),
-        )
-
     @property
     def native_gains(self) -> dict[str, torch.Tensor]:
         """Live torch views over the drive-owned gain storage."""
         shape = (self.num_instances, self.num_joints)
         drive = self.newton_actuator.drive
-        return {attr: wp.to_torch(getattr(drive, attr)).view(shape) for attr in ("kp", "kd") if hasattr(drive, attr)}
+        return {"kp": wp.to_torch(drive.kp).view(shape), "kd": wp.to_torch(drive.kd).view(shape)}
 
 
 def test_implicit_actuator_separate_rated_effort_limit_is_honored():
@@ -526,10 +503,11 @@ def test_native_explicit_groups_zero_solver_drives_and_build_no_lab_model(monkey
     articulation.data.joint_stiffness.torch.fill_(17.0)
     articulation.data.joint_damping.torch.fill_(3.0)
     control = FakeArticulationActuatorControl(articulation)
-    newton_actuator = _FakeNewtonActuator(
-        drive=SimpleNamespace(),
+    size = articulation.num_instances * articulation.num_joints
+    newton_actuator = Actuator(
+        drive=DrivePD(kp=wp.zeros(size, device=articulation.device), kd=wp.zeros(size, device=articulation.device)),
         indices=wp.array(
-            list(range(articulation.num_instances * articulation.num_joints)),
+            list(range(size)),
             dtype=wp.uint32,
             device=articulation.device,
         ),
@@ -569,7 +547,7 @@ def test_native_explicit_groups_zero_solver_drives_and_build_no_lab_model(monkey
 @pytest.mark.parametrize("env_ids", [torch.tensor([0]), slice(0, 1)])
 def test_native_group_parameters_route_through_the_collection_door(env_ids):
     """Read and write native group parameters through the collection's single parameter door."""
-    control = NativeGainFakeActuatorControl()
+    control = NativeFakeActuatorControl()
     control.native_gains["kp"].copy_(torch.tensor([[2.0, 3.0, 4.0], [5.0, 6.0, 7.0]]))
     control.native_gains["kd"].copy_(torch.tensor([[0.2, 0.3, 0.4], [0.5, 0.6, 0.7]]))
 
@@ -609,14 +587,12 @@ def test_native_group_parameters_route_through_the_collection_door(env_ids):
     with pytest.raises(ValueError, match=r"Unknown actuator component 'gains'"):
         read_group_parameter(collection, "native", "gains", "kp")
 
-    # The pre-Newton-1.6 "controller" component still resolves to the drive, with a warning at the caller.
-    with pytest.warns(DeprecationWarning, match="'controller' actuator component is deprecated") as record:
+    with pytest.raises(ValueError, match=r"Unknown actuator component 'controller'"):
         write_group_parameter(collection, "native", "controller", "kd", values=torch.full((2, 3), 0.8))
-    assert record[0].filename == __file__
-    torch.testing.assert_close(control.native_gains["kd"], torch.full((2, 3), 0.8))
+    torch.testing.assert_close(control.native_gains["kd"], torch.full((2, 3), 0.9))
 
     # A parameter the drives do not expose raises instead of falling back to stale values.
-    unsupported_control = NativeGainFakeActuatorControl()
+    unsupported_control = NativeFakeActuatorControl()
     del unsupported_control.newton_actuator.drive.kd
     unsupported = ActuatorCollection(
         {"native": _ideal_cfg([".*"], stiffness=11.0, damping=1.1, effort_limit=100.0)}, unsupported_control

@@ -13,17 +13,13 @@ from typing import Any
 
 import warp as wp
 
-from isaaclab.actuators import DCMotorCfg, IdealPDActuatorCfg, ImplicitActuatorCfg
+from isaaclab.actuators import ActuatorBase
 from isaaclab.scene import InteractiveScene
-from isaaclab.sensors import BaseContactSensor
+from isaaclab.sensors import BaseContactSensor, BaseJointWrenchSensor, Camera
 from isaaclab.sim import SimulationContext
 from isaaclab.utils.warp import ProxyArray
 
 from isaaclab_experimental.mdp2 import EntitySchema, FieldSchema, FieldSelector, SceneSchema
-
-CAPTURED_ACTUATORS = (ImplicitActuatorCfg, IdealPDActuatorCfg, DCMotorCfg)
-"""Actuator configs whose actuators MDP2 can step and reset inside CUDA graphs. Matched exactly: subclasses, such as
-delayed actuators, may draw from Torch's random generators on reset, which a replayed graph repeats."""
 
 
 class InteractiveSceneData:
@@ -39,16 +35,25 @@ class InteractiveSceneData:
       [rad/s], in the world frame;
     - ``body_link_pose_w``: ``wp.transformf`` per world and body, in the world frame.
 
-    Articulations also provide ``joint_pos``, ``joint_vel``, ``joint_acc`` [rad/s^2 or m/s^2], ``default_joint_pos``,
-    ``default_joint_vel``, ``joint_pos_target``, ``joint_effort_target`` and ``applied_effort`` [N·m or N],
-    ``soft_joint_vel_limits``, and ``soft_joint_pos_limits`` (``wp.vec2f``), per world and joint. The ``scene``
-    entity provides ``env_origins`` [m] and ``gravity_w`` (``wp.vec3f``, with magnitude) [m/s^2] per world.
+    Articulations provide ``body_com_vel_w`` (a world-frame ``wp.spatial_vectorf`` per world and body, linear [m/s]
+    then angular [rad/s]). They also provide ``joint_pos``, ``joint_vel``, ``joint_acc`` [rad/s^2 or m/s^2],
+    ``default_joint_pos``, ``default_joint_vel``, ``joint_pos_target``, ``joint_effort_target``,
+    ``applied_effort`` [N·m or N], ``soft_joint_vel_limits``, and ``soft_joint_pos_limits`` (``wp.vec2f``), per world
+    and joint. The ``scene`` entity provides ``env_origins`` [m] and ``gravity_w`` (``wp.vec3f``, with magnitude)
+    [m/s^2] per world.
 
     Contact sensors provide ``net_forces_w`` [N] and their histories ``net_forces_w_history`` and
     ``net_normal_forces_w_history`` (``wp.vec3f``, most recent first), and the air and contact times
     ``current_air_time``, ``last_air_time``, ``current_contact_time``, and ``last_contact_time``, per world and body.
     Sensors with filter objects also provide ``normal_force_matrix_w`` (``wp.vec3f``) [N] per world, body, and
     filter.
+
+    Joint wrench sensors provide ``force`` [N] and ``torque`` [N·m] as ``wp.vec3f`` per world and body, in the
+    incoming joint frame.
+
+    Cameras provide each of their data types, such as ``rgb`` (``uint8``) or ``depth`` [m], per world, pixel row,
+    pixel column, and channel, with the dimensions ``height``, ``width``, and ``<data type>_channels``. The
+    environment renders them once per control step, after the physics. Their fields are read-only.
 
     Events and actions write fields in place, and :meth:`commit` makes the simulation see the writes to the joint and
     root state. Where the asset's data is the solver's own state, as Newton's joint positions and root state usually
@@ -113,18 +118,15 @@ class InteractiveSceneData:
                     raise ValueError(
                         f"MDP2 needs the solver's joint and body order, but '{name}' sets a joint or body ordering."
                     )
-                # Captured steps replay the actuators' masked resets, so they must not draw from Torch's random
-                # generators, as delayed actuators do for their delays: a graph would repeat the same draws.
-                unsupported = sorted(
-                    group for group, cfg in asset.cfg.actuators.items() if type(cfg) not in CAPTURED_ACTUATORS
-                )
+                # Captured steps replay the actuators' computes and masked resets.
+                unsupported = sorted(group for group, actuator in asset.actuators.items() if not _capturable(actuator))
                 if unsupported:
                     raise ValueError(
-                        f"MDP2 replays actuator resets inside CUDA graphs, so it supports"
-                        f" {', '.join(cfg.__name__ for cfg in CAPTURED_ACTUATORS)} only, but '{name}' has the"
-                        f" actuator groups {unsupported}."
+                        f"MDP2 replays actuators inside CUDA graphs, so it supports capturable actuators only"
+                        f" (ActuatorBase.capturable), but '{name}' has the actuator groups {unsupported}."
                     )
                 views |= {
+                    "body_com_vel_w": data.body_com_vel_w,
                     "joint_pos": data.joint_pos,
                     "joint_vel": data.joint_vel,
                     "default_joint_pos": data.default_joint_pos,
@@ -151,6 +153,7 @@ class InteractiveSceneData:
                     FieldSchema(("joints",), writable=True),
                 )
                 fields["soft_joint_pos_limits"] = FieldSchema(("joints",), wp.vec2f)
+                fields["body_com_vel_w"] = FieldSchema(("bodies",), wp.spatial_vectorf)
                 names["joints"] = tuple(asset.joint_names)
                 state |= {
                     "joint_pos": lambda mask, a=asset, v=views["joint_pos"]: a.write_joint_position_to_sim_mask(
@@ -177,8 +180,16 @@ class InteractiveSceneData:
             entities[name] = EntitySchema(names=names, fields=fields)
             self._views[name] = views
 
-        # Contact sensors.
         for name, sensor in scene.sensors.items():
+            if isinstance(sensor, BaseJointWrenchSensor):
+                data = sensor.data
+                views = {"force": data.force, "torque": data.torque}
+                self._views[name] = {field: view for field, view in views.items() if view is not None}
+                entities[name] = EntitySchema(
+                    names={"bodies": tuple(sensor.body_names)},
+                    fields=dict.fromkeys(self._views[name], FieldSchema(("bodies",), wp.vec3f)),
+                )
+                continue
             if not isinstance(sensor, BaseContactSensor):
                 continue
 
@@ -212,6 +223,28 @@ class InteractiveSceneData:
             entities[name] = EntitySchema(
                 names={"bodies": tuple(sensor.body_names), "history": history, "filters": filters},
                 fields={field: fields[field] for field in views},
+            )
+            self._views[name] = views
+
+        # Cameras.
+        for name, sensor in scene.sensors.items():
+            if not isinstance(sensor, Camera):
+                continue
+            if sensor.cfg.update_period > 0.0:
+                raise ValueError(
+                    f"MDP2 renders cameras once per control step, so camera '{name}' must have an update_period of 0."
+                )
+            # Data types have their own number of channels, such as rgb_channels.
+            views = dict(sensor.data.output)
+            _, height, width, _ = next(iter(views.values())).shape
+            names = {"height": tuple(map(str, range(height))), "width": tuple(map(str, range(width)))}
+            names |= {f"{field}_channels": tuple(map(str, range(view.shape[3]))) for field, view in views.items()}
+            entities[name] = EntitySchema(
+                names=names,
+                fields={
+                    field: FieldSchema(("height", "width", f"{field}_channels"), view.warp.dtype)
+                    for field, view in views.items()
+                },
             )
             self._views[name] = views
 
@@ -295,3 +328,12 @@ def _newton_backend(sim: SimulationContext) -> _NewtonBackend | None:
     if type(sim.backend_manager).__module__.split(".")[0] != "isaaclab_newton":
         return None
     return _NewtonBackend()
+
+
+def _capturable(actuator: Any) -> bool:
+    """Return whether a CUDA graph can replay an actuator: an Isaac Lab model that is capturable, or a backend-native
+    actuator that is graphable, such as a delayed one that Newton runs."""
+    if isinstance(actuator, ActuatorBase):
+        return actuator.capturable
+    # Newton runs and resets its own actuators; where it cannot capture them, the physics runs between the graphs.
+    return True

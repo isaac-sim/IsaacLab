@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 import torch
 import warp as wp
@@ -28,6 +28,8 @@ from .native_grid import (
 from .pooling import build_pooler
 
 if TYPE_CHECKING:
+    from isaaclab_newton.renderers import NewtonWarpRenderer
+
     from .foveated_camera_cfg import FoveatedCameraCfg
 
 logger = logging.getLogger(__name__)
@@ -65,9 +67,20 @@ class FoveatedNewtonCamera(FoveatedCamera):
     """
 
     cfg: FoveatedCameraCfg
+    _renderer: NewtonWarpRenderer
+
+    _renders_switchable_rays: ClassVar[bool] = True
 
     def __init__(self, cfg: FoveatedCameraCfg):
         super().__init__(cfg, turns_pose_by_gaze=True)
+
+    def _render_rays(self, rays: torch.Tensor) -> wp.array:
+        return explicit_rays(rays * rays.new_tensor(OPENGL_TO_ROS_AXES), self.cfg.height, self.cfg.width)
+
+    def _write_render_rays(self, render_rays: wp.array) -> None:
+        # TODO: Migrate this Newton-specific ray update to a path-based attribute write
+        # once the renderer supports writing the camera ray field.
+        self._renderer.set_camera_rays(self._render_data, render_rays)
 
     def _initialize_impl(self):
         # The pooler's KNN tensors are plain attributes that nn.Module.to() does not move, so the coordinates start on
@@ -108,8 +121,7 @@ class FoveatedNewtonCamera(FoveatedCamera):
 
         # The gaze geometry's rendered rays, in canonical sample order and rolled by image_rotation_deg, back in the
         # OpenGL frame Newton traces.
-        ray_directions = self._gaze_rays * self._gaze_rays.new_tensor(OPENGL_TO_ROS_AXES)
-        self._render_data.camera_rays = explicit_rays(ray_directions, self.cfg.height, self.cfg.width)
+        self._write_render_rays(self._render_rays(self._gaze_rays))
         render_samples = self.cfg.height * self.cfg.width
         # Renderer buffers remain whole tiles; zero-copy canonical views hide
         # trailing padding and preserve every output's dtype and sample order.

@@ -60,7 +60,9 @@ def test_require_kit_is_additive(kit_branch_taken, launcher_args):
 
 
 def test_kit_rejects_ovrtx_before_loading_runtime(monkeypatch: pytest.MonkeyPatch):
-    class CustomPhysxCfg(sim_launcher.PhysxCfg):
+    from isaaclab_isaacsim.physics import PhysxCfg
+
+    class CustomPhysxCfg(PhysxCfg):
         pass
 
     calls = []
@@ -115,11 +117,15 @@ def test_newton_rtx_selection_launches_newton_in_rtx_without_a_warning():
 
 
 def test_newton_gl_alias_selects_newton_without_a_warning():
-    cfg = SimulationCfg(physics=sim_launcher.NewtonCfg())
+    cfg = SimulationCfg(
+        physics=sim_launcher.NewtonCfg(),
+        visualizer_cfgs=VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx")),
+    )
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         sim_launcher.validate_launch(cfg, {"visualizer": ["newton_gl"]})
     assert [viewer.backend.visualizer_type for viewer in cfg.visualizer_cfgs] == ["newton"]
+    assert [viewer.backend.initial_renderer for viewer in cfg.visualizer_cfgs] == ["opengl"]
 
 
 def test_initial_renderer_opens_in_opengl_and_rtx_needs_the_viewer_camera():
@@ -273,12 +279,3 @@ def test_the_xr_environment_variable_launches_kit_without_the_deprecation_warnin
             pass
 
     assert kit_branch_taken == [True]
-
-
-def test_the_launcher_physics_selector_warns_for_isaac_sim_and_still_selects_it():
-    from isaaclab_isaacsim.physics import PhysxCfg
-
-    cfg = SimulationCfg(device="cpu")
-    with pytest.warns(FutureWarning, match="'isaacsim_physx' runs on Isaac Sim"):
-        sim_launcher.validate_launch(cfg, {"physics": "isaacsim_physx"})
-    assert isinstance(cfg.physics, PhysxCfg)

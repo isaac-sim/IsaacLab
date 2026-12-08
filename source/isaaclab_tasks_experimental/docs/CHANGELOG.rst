@@ -3,6 +3,54 @@ Changelog
 
 .. towncrier release notes start
 
+1.1.1 (2026-12-08)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the task configurations to import PhysX schema configurations from :mod:`isaaclab_ov.sim.schemas`.
+
+
+1.1.0 (2026-12-03)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Registered the experimental MDP2 tasks ``Isaac-Cartpole-Direct-MDP2``, ``Isaac-Reach-UR10-MDP2``,
+  ``Isaac-Reach-Franka-MDP2``, ``IsaacContrib-Velocity-Flat-UnitreeA1-MDP2``, ``Isaac-Velocity-Flat-Cassie-MDP2``,
+  ``Isaac-Velocity-Flat-G1-MDP2``, ``Isaac-Velocity-Flat-H1-MDP2``, ``Isaac-Velocity-Flat-AnymalD-MDP2``,
+  ``IsaacContrib-Velocity-Flat-AnymalB-MDP2``, ``IsaacContrib-Velocity-Flat-AnymalC-MDP2``,
+  ``IsaacContrib-Velocity-Flat-UnitreeGo1-MDP2``, ``Isaac-Ant-MDP2`` and ``Isaac-Humanoid-MDP2``.
+
+Changed
+^^^^^^^
+
+* Updated the experimental Kuka Allegro task to use Newton's synchronization on every solver step.
+* Moved the MDP2 tasks of ``isaaclab_tasks.mdp2`` into :mod:`isaaclab_tasks_experimental.mdp2`, with their IDs
+  unchanged.
+* Moved the Warp tasks that ``--frontend warp`` runs from ``isaaclab_tasks_experimental.core`` to
+  ``isaaclab_tasks_experimental.deprecated.core``. MDP2 replaces them.
+* Changed ``Isaac-Velocity-Flat-WalkStand-UnitreeGo2-MDP2`` to give its walking and standing tasks their worlds with
+  :func:`~isaaclab_experimental.mdp2.split`.
+* Changed ``Isaac-Lift-KukaAllegro-MDP2`` to record its success and curriculum progress with ``Quantity(record=True)``.
+* Changed the locomotion and Reach MDP2 tasks to record their metrics with ``Quantity(record=True)``.
+* Changed ``Isaac-Lift-KukaAllegro-MDP2`` to reset through ``isaaclab_experimental.mdp2.mdp.reset_to_states`` with the
+  MDP1 lift sampler settings and, as MDP1, 1024 reset states per object shared by the worlds that spawned it,
+  replacing its task-local reset state bank.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the task-local ``reset_bank.py`` of ``Isaac-Lift-KukaAllegro-MDP2``, its ``reset_from_bank``
+  term, and its ``bank_size``, ``history_length``, ``target_success_rate`` and ``kappa`` parameters. Use
+  :func:`~isaaclab_experimental.mdp2.mdp.reset_to_states` with ``source=FromTask(..., num_states=...)`` and a
+  :class:`~isaaclab.envs.reset.ResetStateSamplerCfg` with a
+  :class:`~isaaclab.envs.reset.BetaSamplingScoreCfg`, and read the reset states with
+  :func:`~isaaclab_experimental.mdp2.mdp.get_reset_states`.
+
+
 1.0.2 (2026-10-27)
 ~~~~~~~~~~~~~~~~~~
 

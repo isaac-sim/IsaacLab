@@ -3,6 +3,329 @@ Changelog
 
 .. towncrier release notes start
 
+34.0.0 (2026-12-08)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the task configurations to import PhysX schema and material configurations from :mod:`isaaclab_ov`.
+* Set Isaac Sim PhysX explicitly on the GR1T2 exhaust pipe and nut pouring tasks, which relied on the
+  previous default physics.
+* Changed the ``physx`` physics preset to always select the task's :class:`~isaaclab_ov.physics.OvPhysxCfg` when the
+  task has one. It selected Isaac Sim PhysX when Kit was running. The DR legs, G1 terrain, SO101 keyboard, NIST and
+  surface-gripper stack tasks have no OvPhysX configuration and keep Isaac Sim PhysX under ``physx``.
+
+Removed
+^^^^^^^
+
+* Removed the ``isaacsim_physx`` physics preset from every task. Use ``physx`` or ``ovphysx``.
+
+Fixed
+^^^^^
+
+* Fixed the dual-Franka shoelace task installing both laces displaced by the first environment's origin when the
+  stage is not replicated (Kit-less Newton runs with more than one environment): the settled lace poses are now
+  read in the frame of the source environment prim.
+* Fixed :func:`~isaaclab_tasks.contrib.teleop_physics_cfg.prepare_humanoid_teleop_environment` failing on a
+  configuration whose ``sim.physics`` is unset. It now prepares the default Newton physics.
+
+
+33.0.1 (2026-12-06)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed FORGE policy linear and angular velocity observations to use consecutive noisy poses
+  without overwriting Factory's true-pose history, and corrected the XYZW
+  quaternion projection to retain yaw motion with unit rotations. Existing policy checkpoints may need retraining
+  because the velocity inputs changed.
+
+
+33.0.0 (2026-12-05)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added tracking cameras to the core tasks: a fixed view of the environment, or a view that follows the robot for
+  locomotion tasks. Record them with ``--video viz:newton_gl:tracking``.
+
+Changed
+^^^^^^^
+
+* Changed the ``rtx`` renderer preset to always select :class:`~isaaclab_ov.renderers.OVRTXRendererCfg`. It
+  selected the Isaac RTX renderer when Kit was running.
+* Changed the G1 locomanipulation XR head panels to stop isolating the camera from SceneUI, since that required the
+  removed Isaac RTX camera renderer.
+
+Removed
+^^^^^^^
+
+* Removed the ``isaacsim_rtx`` renderer preset, its ``isaacsim_rtx_renderer`` alias and
+  ``isaaclab_tasks.utils.presets.set_isaac_rtx_global_settings``.
+
+Fixed
+^^^^^
+
+* Fixed the Asimov ``JointZeroOffsetPositionAction`` to keep its calibration zero offset when the default joint
+  offset reloads on reset.
+
+
+32.0.1 (2026-12-04)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the default reference for ``Isaac-Motion-Tracking-G1`` to ``jump_and_turn`` to match the pretrained
+  example. Set ``env.commands.motion.motion_file`` to ``g1_spinkick.npz`` under the motion asset
+  directory to continue training or playing spin-kick policies.
+* Updated the default motion filename to ``g1_jump_and_turn.npz``.
+
+
+32.0.0 (2026-12-03)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added the ``IsaacContrib-Cartpole-Camera-Fovi`` task in :mod:`isaaclab_tasks.contrib.active_gaze`: the Cartpole
+  camera task with a foveated camera whose gaze the policy moves, trained with gaze-supervised PPO and a fixed gaze
+  action noise. It is registered when the ``fovi`` extra is installed.
+* Added the ``newton_optix`` renderer preset to the render benchmark camera.
+* Added ``IsaacContrib-TableTop-PickPlace-Franka``: a shared tabletop scene for vision-language-action policies
+  on Newton, with bounded combinations from a tagged object catalog instead of fixed per-benchmark layouts.
+  Sampling chooses categories uniformly before assets uniformly within each category, without enumerating combinations.
+  Every slot offers the complete catalog and a non-colliding placeholder. Every reset resamples the object count,
+  category composition and concrete assets, including a size-compatible pair for an evaluable task. Slot roles
+  are interchangeable, and any environment can request any globally indexed task family.
+  Geometry uses SAH BVHs to keep dense reset-time mesh-overlap queries stable.
+  Reset places objects collision-free inside the polygon intersection of the declared, measured tabletop outline and a
+  hand-defined robot workspace, preserving outlines and holes. Batched footprint/boundary checks use
+  tensor operations without a task dependency on Shapely. Placement samples COM poses using
+  collision geometry relative to the simulator COM, accounting for mesh and COM offsets from the asset origin.
+  Nine explicit NVIDIA-hosted SimReady table assets retain
+  their actual geometry and triangle collisions, without a box proxy. Articulated table equipment is frozen
+  at its authored assembly pose into a single kinematic table body. Measured usable panels exclude mounting
+  holes, grommets and elevated shelves. Reset jointly samples a different table and feasible object placement, retrying smaller tables
+  that cannot fit the sampled objects. Table variants switch on reset with their matching
+  poses and measured surfaces; category and size requirements expose tray- and container-placement
+  instructions only where evaluable: the object fits its target and the gripper. Instructions name objects in
+  plain words without asset codes, the bowls by their color, and stand for every object and target of the names
+  they use. A placement counts when the target carries the released object at rest.
+  Scene-authored dome and distant lights supply Newton camera illumination through builder translation.
+  Camera and object collection constants compose directly through config copies and replacements, without
+  config factories or post-init scene generation. The robot preserves its original home pose, arm impedance and
+  disabled self-collisions, preventing internal collision hulls from deforming the open Robotiq linkage.
+  The flat catalog references 100 NVIDIA-hosted SimReady props. Infeasible placements retry concrete compositions
+  while preserving the sampled cardinality. Ordinary USD configs and collision fragments declare the catalog; backend-owned
+  ``sdf_mesh_reduction=0.75`` targets 75% fewer collision triangles and generates native SDFs while preserving the
+  original visual meshes and receiver cavities. The known failing large plastic plate is excluded.
+  Four solver substeps with refreshed contacts and a shared gripper/object contact response reduce finger penetration
+  during closing, without changing actuator gains or the robot's initial pose.
+  The robot support reuses the stainless SimReady table. Tables, support and movable objects need no
+  Hugging Face dataset, custom uploads or ``VLA_BENCHMARKS_ASSETS_DIR`` resolver.
+* Restored the OvPhysX presets for Franka cloth and soft-beam lifting, including camera variants.
+  These presets explicitly bypass the compiled-stage cache to reduce startup time.
+* Added the ``simready`` object preset to the lift and reorient environments, which spawns 100 graspable
+  SimReady props in place of the primitive shapes (``presets=simready``). The props come from a SimReady search
+  in the environment configuration, whose result is cached in ``simready_objects.json``. ``Isaac-Lift-Franka``
+  rejects the preset, since its pre-grasp reset covers only the primitive shapes.
+* Added G1 and GR1T2 teleoperation setup for OvPhysX and Newton, including portable GR1T2 kinematics,
+  backend-specific actuators, collision preparation, and bounded action targets. OvPhysX and Newton preparation
+  replaces the GR1T2 Pink action term with
+  :class:`~isaaclab_tasks.contrib.pick_place.gr1t2_bounded_pink_action_cfg.GR1T2BoundedPinkIKActionCfg`;
+  Isaac Sim PhysX keeps the Pink term. GR1T2 on Newton uses Newton's collision pipeline with implicit
+  integration over two substeps, so the resting steering wheel settles and replays repeat.
+* Added public OvPhysX and Newton selection while retaining Kit defaults and supporting
+  standalone backend preparation without optional teleoperation configuration.
+  Registered construction prepares the selected backend and preserves prepared configuration copies
+  and serialized spawn callbacks. Newton preparation keeps the PhysX joint and body order, so
+  observations and actions match Kit-recorded data.
+* Prepared packing-table mesh collisions for standalone physics.
+* Added the ``ovphysx`` physics preset to SO101 teleoperation.
+* Added an RSL-RL SuperMimic agent and opt-in state observations to the shared G1 motion-tracking task, with differentiable manager-derived objectives and joint-space velocity integration.
+* Added the ``newton_nerd`` physics preset to ``Isaac-Reach-Franka`` and ``IsaacContrib-Velocity-Flat-AnymalC``, and
+  the ``newton_mjwarp_nerd`` physics preset to ``Isaac-Reorient-Cube-Allegro``. They run the tasks on neural robot
+  dynamics models through :mod:`isaaclab_neural` and log their RSL-RL policies to the experiments
+  ``reach_franka_nerd``, ``anymal_c_flat_nerd`` and ``allegro_hand_mjwarp_nerd``.
+* Added the model definitions, fitting settings and recording environments of these models in the ``dynamics`` and
+  ``record`` folders of the three tasks, registered as ``nerd_cfg_entry_point``, ``nerd_training_cfg_entry_point``
+  and ``nerd_recording_cfg_entry_point`` for the scripts under ``scripts/neural``.
+* Added the ``env_cfg_entry_point`` argument to :func:`~isaaclab_tasks.utils.hydra.resolve_task_config` and
+  :func:`~isaaclab_tasks.utils.hydra.register_task`, which selects the registered environment configuration that
+  a workflow composes.
+* Added ``IsaacContrib-Factory-Variant-Franka`` with twenty reset-selectable assembly pairs,
+  a shared validated reset-state bank, beta sampling, and point-cloud observations for a SimBa policy.
+  The task used the public Newton/MuJoCo Warp backend without a custom Newton dependency.
+  Explicit sampling seed, assembly order, and observation-only robot USD settings allowed compatible
+  checkpoints to regenerate their input points without loading saved point clouds.
+* Added fixed-base G1 wrist cameras, and hid the robot's head mesh from the OVXR render.
+* Added an ``rgb`` preset to ``IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs`` that adds the
+  wrist cameras, their XR camera panels (Kit ``--xr`` uploads capped at 10 Hz) and the head and wrist
+  RGB images to its policy observations (``presets=rgb``). It re-renders three times after each reset
+  (``num_rerenders_on_reset = 3``), so the images are not stale after a reset. The default renders
+  only the head camera and keeps the policy observations state-only.
+* Added the H2 + Sharpa tasks ``IsaacContrib-Pick-And-Place-Apple-H2-Sharpa`` and
+  ``IsaacContrib-Pack-AGX-Orin-H2-Sharpa``, their ``-Eval`` registrations, and task-local GR00T N1.7 PPO agent configurations
+  ``rlinf_gr00t_pick_and_place_apple_ppo_cfg`` and ``rlinf_gr00t_pack_agx_ppo_cfg``.
+* Added shared H2 joint ordering and calibrated wrist cameras in the shared ``isaaclab_tasks.contrib.h2_sharpa.tabletop_env_cfg`` module.
+  Newton's joint impedance controller tracks the 14 arm position targets with gravity compensation,
+  and the joint-position action controls the 44 hand joints.
+  Camera observations use the core RGB term with a fitted task-specific color response.
+* Added task-owned phase tracking through stateful termination terms, with sparse rewards reading
+  phase transitions independently of reward weights.
+* Added attribution and license documentation for the Lightwheel CC BY-NC 4.0 scene assets.
+* Added a FlashSAC configuration for the existing flat G1 velocity task.
+* Reused the core Lift task's existing ``conditional_reset`` event as the reset-bank reference.
+  It kept initialization-time validation, diversity selection, and the 10-episode success history.
+  It used shared native storage, sampling, and public mask writers for replay and controller targets.
+  Captured replay was validated on Newton/MJWarp.
+* Added a selectable ``physics=newton_steel`` preset for ``IsaacContrib-TableTop-PickPlace-Franka``,
+  sharing the tabletop collision and mesh-swapping configuration.
+* Added manager-based ``IsaacContrib-Cartpole-Lidar`` and direct ``IsaacContrib-Cartpole-Lidar-Direct``
+  tasks in :mod:`isaaclab_tasks.contrib.cartpole_lidar`. The policy reads two stacked lidar range
+  images through the camera CNN. The critic still reads the joint state. Tiled capture requires the
+  ``ovrtx`` extra.
+* Added FlashSAC agent configurations for ``Isaac-Cartpole``, ``Isaac-Ant``, ``Isaac-Humanoid``,
+  ``Isaac-Open-Drawer-Franka``, ``Isaac-Reorient-Cube-Allegro``, ``Isaac-Velocity-Flat-AnymalD``,
+  ``Isaac-Velocity-Rough-AnymalD`` and ``Isaac-Velocity-Rough-G1``, available through ``rsl_rl_sac_cfg_entry_point``.
+
+Changed
+^^^^^^^
+
+* Changed the contact response of the gripper and props in ``IsaacContrib-TableTop-PickPlace-Franka`` from 5 ms to
+  MuJoCo's default 20 ms. The stiffer contact gave finger forces of several hundred newtons on some grasps.
+* Changed the Kuka-Allegro Lift and Reorient ray-caster depth observations to clip missed rays at the
+  2.5 m maximum depth instead of reporting non-finite values, matching the rendered cameras. Policies trained
+  on the previous observations see different inputs for missed rays.
+* Changed the gym entry point of ``IsaacContrib-PickPlace-GR1T2-Abs``,
+  ``IsaacContrib-PickPlace-GR1T2-WaistEnabled-Abs``, ``IsaacContrib-PickPlace-Locomanipulation-G1-Abs``
+  and ``IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs`` to
+  :func:`~isaaclab_tasks.contrib.teleop_env.make_humanoid_teleop_env`, which prepares the selected physics
+  backend and returns the standard :class:`~isaaclab.envs.ManagerBasedRLEnv`. Code that constructs the environment without that entry point should
+  first call :func:`~isaaclab_tasks.contrib.teleop_physics_cfg.prepare_humanoid_teleop_environment`,
+  which also applies the preset defaults to a configuration built without task resolution.
+* Changed the G1 hand contact-sensor paths to name the ``left_hand``/``right_hand`` parent of the hand
+  links in the Isaac 6.2 ``g1.usd``. Newton matches whole body paths, so it needs that parent; Isaac Sim
+  PhysX and OvPhysX resolve the same links by name as before.
+* Changed the SO101 IK-Abs teleoperation pipeline to use a full-pose clutch home. Its
+  ``prepare_environment`` hook disables the reset joint noise for live teleoperation and HDF5
+  recording; ordinary task construction keeps the joint-noise standard deviation of ``0.02``.
+* **Breaking:** Switched supported contributed task defaults from Isaac Sim PhysX and RTX to OvPhysX and OVRTX.
+  Install the ``ov`` extra (``uv run --extra ov`` or ``isaaclab[ov]``) for these defaults. Select
+  ``physics=isaacsim_physx`` to retain the supported legacy physics path; cameras automatically select its
+  compatible RTX runtime. Existing controls, timing, scene tuning and policy-facing articulation axes are preserved.
+* Updated the coffee demo to open its Newton RTX kitchen view by default; ``--visualizer newton_gl`` selects
+  the lightweight OpenGL tabletop view. RTX requires the ``ovrtx`` installation extra.
+* Retained the three-argument Factory friction helper for legacy backend selections.
+* Reused the existing G1 motion-tracking commands, events, rewards, terminations and no-hand USD asset for SuperMimic.
+* Consolidated state integration and differentiable articulation kinematics in the shared task, removing the separate GenCoord/MaxCoord environments.
+* Changed the ``newton_gl`` visualizer name to select ``newton`` without a deprecation warning, as it is an
+  alternative spelling.
+* Updated Newton tasks to synchronize state every solver step and removed obsolete parallel line-search settings.
+* Removed the obsolete Kamino complementarity tolerance from the DR Legs solver preset.
+* Changed the shared Reach, locomotion velocity and Allegro physics configurations to declare the neural presets
+  next to the numerical solvers. Only tasks that set a model checkpoint can run them; the others reject the preset
+  with a message that the task declares no model.
+* Changed ``ReachEnvCfg`` and ``AnymalCFlatEnvCfg`` to hold ``sim.dt``, ``sim.render_interval`` and ``decimation``
+  as preset alternatives for ``newton_nerd``. ``AnymalCFlatEnvCfg`` also holds its leg actuators, joint-target
+  clipping and startup randomization events as alternatives. Resolve the configuration with
+  :func:`~isaaclab_tasks.utils.hydra.resolve_task_config` or :func:`~isaaclab_tasks.utils.hydra.resolve_presets`
+  before reading these fields. The ANYmal C navigation task takes its low-level configuration with the default
+  presets resolved.
+* Replaced NIST's task-local solver fault detector and reward clearing function with shared Newton MDP terms.
+* Configured a first NIST reset event to zero complete solver-faulted terminal observation rows.
+* Disabled static/kinematic-vs-kinematic SDF collision pairs (``include_static_kinematic_pairs=False``) and
+  reduced MJWarp solver capacities (``njmax=1024``, ``nconmax=256``) in
+  :class:`~isaaclab_tasks.contrib.nist.nist_env_cfg.NISTEnvCfg`, improving 4,096-env training throughput by ~31%
+  with zero solver overflows.
+* Updated the shared NIST task geometry, assembly profiles, contact screening, and reset-state restoration.
+  Distinguished single-entry objects from multi-asset spawners during collision screening and state restoration.
+  Kept the existing ``IsaacContrib-Factory-Franka`` registration and ``FactoryEnvCfg`` entry point.
+  Training used full gravity and four physics steps per action; playback sampled uniformly from random starts.
+  Robot, action, observation, and reset defaults changed; existing checkpoints are not guaranteed to work with
+  these defaults. To replay an existing checkpoint, restore its saved environment and agent configuration,
+  including the robot asset and observation ordering, rather than using the new defaults directly.
+* Randomized fixed and held assembly materials after reset-time native variant selection so each selected
+  variant retains the sampled contact properties during the episode.
+* Used the shared reset-state sampler for NIST assembly variants while preserving the task's balanced reset-label and asset-variant sampling weights.
+* **Breaking:** Renamed the reset-selectable assembly task to ``IsaacContrib-NIST-Franka`` and removed the old static Factory task. The ``IsaacContrib-Factory-Franka`` and ``IsaacContrib-Factory-Variant-Franka`` IDs and their Factory configuration entry points are no longer registered. Use ``IsaacContrib-NIST-Franka`` for training and playback.
+* Changed Kit ``--xr`` head-panel uploads for the fixed-base G1 task to a 20 Hz cap.
+* Changed the fixed-base G1 policy observation selection and XR camera feeds to presets. Programmatic
+  callers should use ``resolve_task_config`` (or ``resolve_presets(cfg)`` after direct construction)
+  before reading or modifying them. The resolved default keeps the state-only schema. Camera-panel
+  upload caps do not change the camera sensor's sampling period.
+* Changed the H2 tasks to refresh camera observations after resets with ``num_rerenders_on_reset = 2``.
+* Configured the AGX and protective box surface appearance with OmniPBR material settings.
+* Changed ``assemble_trocar`` to use the relative default checkpoint path
+  ``.pretrained_checkpoints/rlinf/Assemble_Trocar``. Use ``--model_path`` for another checkpoint.
+* **Breaking:** Replaced Lift's ``conditional_reset`` parameter ``success_monitor`` with
+  ``reset_sampler``. Configure the shared ``isaaclab.envs.reset.ResetStateSamplerCfg``;
+  use ``history_length`` for outcome history and ``scores`` for the selection policy.
+* **Breaking:** Migrated NIST to ``ResetStateSamplerCfg`` and removed its legacy sampling
+  classes and import aliases. Replace ``SamplerCfg(strategies=...)`` with
+  ``ResetStateSamplerCfg(scores=...)`` using core ``BetaSamplingScoreCfg``.
+  Use ``scores=[]`` for uniform sampling. The separate ``success_monitor_cfg`` configured
+  the outcome history used for both reporting and scoring.
+* Reduced the heterogeneous tabletop MJWarp constraint and contact buffers to 2048 and 512 per world, respectively.
+* Switched the heterogeneous tabletop MJWarp default to pyramidal friction cones.
+* Changed the ``newton_kamino`` preset of the velocity tasks to Kamino's SCC solver with sparse
+  Jacobian and dynamics and the ``LLTBRCM`` bilateral solver, in place of the dense P-ADMM
+  solver. ``Isaac-Velocity-Rough-G1`` with 4096 environments steps about 50x faster.
+* Changed the default reference for ``Isaac-Motion-Tracking-G1`` to CR7 to match the pretrained
+  example. Set ``env.commands.motion.motion_file`` to ``g1_spinkick.npz`` under the motion asset
+  directory to continue training or playing spin-kick policies.
+* Changed the flat G1 FlashSAC configuration to the tuned settings: a discount of 0.99, 64 updates per iteration,
+  learning rates of 3e-4 with a cosine schedule, a short warm-up, an action range of 1 and left/right symmetry
+  augmentation. It now reads the ``policy`` observation group, which the flat G1 environment provides.
+* Moved the G1 symmetry augmentation settings into ``G1_SYMMETRY_CFG``, shared by the G1 PPO teacher and SAC agents.
+* Updated lift, reorientation, handover, and selection-aware pose commands to supply plain
+  component labels, converted to LEAPP dimension axes during export.
+* Replaced the lift command's custom pose kind with the built-in quantity.
+* Moved the MDP2 tasks ``Isaac-Cartpole-MDP2``, ``Isaac-Velocity-Flat-UnitreeGo2-MDP2``,
+  ``Isaac-Velocity-Flat-WalkStand-UnitreeGo2-MDP2`` and ``Isaac-Lift-KukaAllegro-MDP2`` from ``isaaclab_tasks.mdp2``
+  to :mod:`isaaclab_tasks_experimental.mdp2`. Their IDs are unchanged.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated the ``isaacsim_physx`` and ``isaacsim_rtx`` selectors, which run on Isaac Sim (Kit). Selecting them on
+  the command line still works but emits a :class:`FutureWarning`.
+
+Fixed
+^^^^^
+
+* Fixed the deformable and cloth Franka lift camera tasks accepting ``renderer=newton_optix``, which does not
+  render deformable objects. They now reject it at config validation.
+* Fixed the Humanoid AMP environment replacing the whole ``extras`` dict when computing observations, which dropped
+  time-outs, episode logs and terminal observations set earlier in the step.
+* Fixed the AutoMate assembly and disassembly ``curr_yaw`` attribute to request Euler angles in ``[0, 2*pi)``, which
+  its yaw joint-limit mapping expects. With the signed default range, yaws between 180 and 235 degrees were mapped to
+  negative values.
+* Fixed the Factory nut-thread rotation success check to request Euler angles in ``[0, 2*pi)``, which
+  ``factory_utils.wrap_yaw`` expects. With the signed default range, yaws between 180 and 235 degrees were counted as
+  rotated.
+* Fixed Kuka-Allegro Lift and Reorient ray-caster camera presets to mount on existing environment
+  and palm frames and clip missed rays at the configured maximum depth.
+* Fixed the SO101 teleoperation ``physx`` preset without Kit: it selects OvPhysX, with the grasp
+  contact tuning of the task's Isaac Sim PhysX settings, instead of Isaac Sim PhysX.
+* Fixed multitask manipulation PPO updates to preserve RSL-RL's separate loss and statistics dictionaries
+  and report per-task rollout diagnostics as statistics.
+* Reset NIST variant environments when MJWarp solver state becomes nonfinite, and zero their reward for that step.
+* Fixed SimBa policy initialization for shaped action distributions.
+* Recover NIST variant worlds with nonfinite actions, rewards, or returned observations before they reach the policy.
+* Fixed the G1 depth-student distillation algorithm to follow the RSL-RL API pinned for SAC support: ``process_env_step``
+  now returns the per-step logging values and ``update`` returns ``(loss_dict, stats_dict)``, so
+  ``Isaac-Velocity-Rough-G1-Depth-Student`` trains instead of crashing in the runner.
+* Fixed G1 symmetry augmentation on the velocity tasks: the waist yaw ``torso_joint`` and the Dex3 thumb rotation
+  ``*_zero_joint`` now have explicit mirror signs, and the vector mirror factors are cached so the augmentation can run
+  inside captured CUDA graphs, as SAC's updates do. The Dex3 hands are not mirror images, so finger mirroring is
+  approximate.
+
+
 31.0.0 (2026-11-19)
 ~~~~~~~~~~~~~~~~~~~
 
