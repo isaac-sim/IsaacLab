@@ -15,7 +15,7 @@ from isaaclab.renderers.rtx_renderer_cfg import RtxRenderMode, resolve_rtx_rende
 from isaaclab.sensors.camera.camera_cfg import CameraCfg, render_data_types
 from isaaclab.sensors.sensor_base_cfg import SensorBaseCfg
 
-from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXRendererCfg
+from ..renderers.ovrtx_renderer_cfg import OVRTXRendererCfg
 
 
 class OvrtxLauncher(SimulationLauncher):

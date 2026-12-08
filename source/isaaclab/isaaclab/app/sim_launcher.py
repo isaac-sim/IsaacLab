@@ -58,9 +58,9 @@ class SimulationLauncher:
     """Starts the process runtime a resolved simulation config requires, and stops it.
 
     A backend package subclasses this and names the subclass in its config's ``launcher_type``.
-    :func:`validate_launch` calls :meth:`resolve_configs` before any runtime starts.
-    :func:`launch_simulation` then constructs the launcher, which starts the runtime, and calls :meth:`close`
-    when the simulation ends.
+    :func:`launch_simulation` calls :meth:`resolve_configs` on every required launcher, then constructs each
+    one, which starts its runtime, and calls :meth:`close` when the simulation ends. Validation alone, such as
+    :func:`validate_launch`, does not import launchers.
     """
 
     device: str | None = None
@@ -84,8 +84,9 @@ class SimulationLauncher:
     def resolve_configs(configs: tuple[Any, ...]) -> None:
         """Derive this runtime's settings from every consumer the launch declares.
 
-        :func:`validate_launch` calls this once per required runtime other than Kit, after all consumers,
-        including implicit viewer cameras, are declared. The default leaves the configurations unchanged.
+        :func:`launch_simulation` calls this once per required runtime, after :func:`validate_launch` declares
+        every consumer, including implicit viewer cameras, and before any runtime starts. The default leaves the
+        configurations unchanged.
 
         Args:
             configs: Configurations collected from the launch, such as physics, renderer, visualizer, and
@@ -172,17 +173,6 @@ def _walk_runtime_configs(cfg: Any, replacements: dict[int, Any] | None = None) 
     return tuple(configs)
 
 
-def _launcher_types(configs: tuple[Any, ...], kit_sources: tuple[str, ...]) -> tuple[str, ...]:
-    """Return the launchers of the runtimes a resolved launch requires, in start order; Kit starts first."""
-    launcher_types = [_KIT_LAUNCHER] if kit_sources else []
-    launcher_types += [
-        node.launcher_type
-        for node in configs
-        if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)) and node.launcher_type
-    ]
-    return tuple(dict.fromkeys(launcher_types))
-
-
 def _wants_rtx_viewer_camera(visualizer: VisualizerCfg) -> bool:
     """Return whether a Newton GL window should get an OVRTX viewer camera in its scene."""
     backend = visualizer.backend
@@ -236,8 +226,7 @@ def validate_launch(  # noqa: C901
 ) -> tuple[tuple[Any, ...], tuple[str, ...]]:
     """Prepare configured consumers and reject incompatible runtimes without starting them.
 
-    Applies launcher selections to the configurations in place, then lets each required runtime derive its
-    settings through :meth:`SimulationLauncher.resolve_configs`.
+    Applies launcher selections to the configurations in place.
     Task-run enumeration and :func:`launch_simulation` use this same preparation step.
 
     Args:
@@ -248,8 +237,7 @@ def validate_launch(  # noqa: C901
         Resolved runtime configurations and the components requiring Isaac Sim / Kit.
 
     Raises:
-        ValueError: If selections are invalid, configured runtimes cannot share one process, or a runtime
-            rejects a declared consumer's settings.
+        ValueError: If selections are invalid or configured runtimes cannot share one process.
     """
     launcher_args = {} if launcher_args is None else launcher_args
     launcher_args = vars(launcher_args) if isinstance(launcher_args, argparse.Namespace) else launcher_args
@@ -444,10 +432,6 @@ def validate_launch(  # noqa: C901
                 f"Invalid backend combination: {conflict} cannot be used together with Isaac Sim / Kit "
                 f"({', '.join(kit_sources)}). Remove the Kit requirements and use a kitless renderer/visualizer."
             )
-    for launcher_type in _launcher_types(configs, kit_sources):
-        # Kit has no launch-time settings, and importing its launcher bootstraps the Kit kernel.
-        if launcher_type != _KIT_LAUNCHER:
-            string_to_callable(launcher_type).resolve_configs(configs)
     launcher_args["livestream"] = livestream
 
     return configs, kit_sources
@@ -526,9 +510,17 @@ def launch_simulation(
             FutureWarning,
             stacklevel=3,
         )
-    launchers = [
-        string_to_callable(launcher_type)(launcher_args) for launcher_type in _launcher_types(configs, kit_sources)
+    launcher_types = [_KIT_LAUNCHER] if kit_sources else []
+    launcher_types += [
+        node.launcher_type
+        for node in configs
+        if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)) and node.launcher_type
     ]
+    launcher_classes = [string_to_callable(launcher_type) for launcher_type in dict.fromkeys(launcher_types)]
+    # Every runtime resolves its settings before the first one starts.
+    for launcher_class in launcher_classes:
+        launcher_class.resolve_configs(configs)
+    launchers = [launcher_class(launcher_args) for launcher_class in launcher_classes]
     # after the launchers, so a started Kit already backs the settings
     device = launcher_args.get("device")
     for launcher in launchers:
