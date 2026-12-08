@@ -6,12 +6,9 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
 
-import torch
 import warp as wp
 
-from ..array import index_fill_
 from . import kernels
 
 
@@ -25,9 +22,8 @@ class CircularBufferWarp:
     caller owns: :meth:`read` in time order, as :attr:`~isaaclab.utils.buffers.CircularBuffer.buffer` holds them, and
     :meth:`read_stacked` merged along ``stack_dim``, as :attr:`~isaaclab.utils.buffers.CircularBuffer.stacked` does.
 
-    Every operation but a reset by ids launches Warp kernels and, after the first append, neither allocates nor
-    synchronizes with the host, so a caller may capture its calls into a CUDA graph. A reset by ids runs the Torch
-    buffer's index fill on the device.
+    Every operation launches Warp kernels and, after the first append, neither allocates nor synchronizes with the
+    host, so a caller may capture its calls into a CUDA graph. A reset selects batches by a boolean mask.
     """
 
     def __init__(self, max_len: int, batch_size: int, device: str, stack_dim: int | None = None):
@@ -61,8 +57,6 @@ class CircularBufferWarp:
         # slot of the newest sample, shared by every batch: the first append writes slot 0
         self._head = wp.array([-1], dtype=wp.int32, device=device)
         self._num_pushes = wp.zeros(batch_size, dtype=wp.int32, device=device)
-        # Torch view of the counts for resets by ids, taken once: each view costs host time
-        self._num_pushes_torch = wp.to_torch(self._num_pushes)
         # views of the storage by word type and block shape, built once
         self._views: dict[tuple, wp.array] = {}
 
@@ -98,20 +92,15 @@ class CircularBufferWarp:
     Operations.
     """
 
-    def reset(self, batch_ids: Sequence[int] | slice | torch.Tensor | None = None, batch_mask: wp.array | None = None):
+    def reset(self, batch_mask: wp.array | None = None):
         """Clear the samples of the selected batches: reads write zeros for them until their next append.
 
         Args:
-            batch_ids: Batches to reset, as indices, a slice or a boolean Torch tensor, reset with the Torch buffer's
-                index fill. Defaults to None, which resets every batch unless ``batch_mask`` is given.
-            batch_mask: Boolean mask of the batches to reset, used as given. Shape is (batch_size,). Takes precedence
-                over ``batch_ids``. Defaults to None.
+            batch_mask: Boolean mask of the batches to reset, used as given. Shape is (batch_size,). Defaults to None,
+                which resets every batch.
         """
         if self._storage is None:
             # nothing appended yet: every batch is clear
-            return
-        if batch_mask is None and batch_ids is not None:
-            index_fill_(self._num_pushes_torch, batch_ids, 0)
             return
         # without a mask, the kernel resets every batch
         wp.launch(
@@ -179,6 +168,19 @@ class CircularBufferWarp:
     Internal helpers.
     """
 
+    def _allocate(self, data: wp.array):
+        """Allocate the storage for samples of ``data``'s shape and type."""
+        if data.shape[0] != self._batch_size:
+            raise ValueError(f"Expected data of shape ({self._batch_size}, ...), received {data.shape}.")
+        sample = tuple(data.shape[1:])
+        if self._stack_dim is not None:
+            self._position = _stack_position(self._stack_dim, len(sample) + 1)
+        self._storage = wp.zeros(
+            (self._batch_size, self._max_len * math.prod(sample)), dtype=data.dtype, device=self._device
+        )
+        self._sample_shape = sample
+        self._itemsize = wp.types.type_size_in_bytes(data.dtype)
+
     def _write_sample(self, data: wp.array):
         """Write a sample into the slot after the newest one, or into every slot of a batch reset since its last
         sample, and count it."""
@@ -193,18 +195,17 @@ class CircularBufferWarp:
         count_inputs = [self._num_pushes, self._head, self._max_len, self._max_len]
         wp.launch(kernels.count_sample, dim=self._batch_size, inputs=count_inputs, device=self._device)
 
-    def _allocate(self, data: wp.array):
-        """Allocate the storage for samples of ``data``'s shape and type."""
-        if data.shape[0] != self._batch_size:
-            raise ValueError(f"Expected data of shape ({self._batch_size}, ...), received {data.shape}.")
-        sample = tuple(data.shape[1:])
-        if self._stack_dim is not None:
-            self._position = _stack_position(self._stack_dim, len(sample) + 1)
-        self._storage = wp.zeros(
-            (self._batch_size, self._max_len * math.prod(sample)), dtype=data.dtype, device=self._device
-        )
-        self._sample_shape = sample
-        self._itemsize = wp.types.type_size_in_bytes(data.dtype)
+    def _storage_view(self, dtype: type, shape: tuple[int, ...]) -> wp.array:
+        """The storage as (batch, *shape) of ``dtype``, each batch's elements contiguous, built once per type and
+        shape."""
+        view = self._views.get((dtype, shape))
+        if view is None:
+            strides = [_size(dtype)]
+            for extent in reversed(shape[1:]):
+                strides.insert(0, strides[0] * extent)
+            view = _view(self._storage, dtype, (self._batch_size, *shape), (self._storage.strides[0], *strides[:-1]))
+            self._views[(dtype, shape)] = view
+        return view
 
     def _require_storage(self):
         if self._storage is None:
@@ -219,18 +220,6 @@ class CircularBufferWarp:
             )
         if not _is_contiguous_after(out, 1):
             raise ValueError("The output must hold each batch's samples contiguously.")
-
-    def _storage_view(self, dtype: type, shape: tuple[int, ...]) -> wp.array:
-        """The storage as (batch, *shape) of ``dtype``, each batch's elements contiguous, built once per type and
-        shape."""
-        view = self._views.get((dtype, shape))
-        if view is None:
-            strides = [_size(dtype)]
-            for extent in reversed(shape[1:]):
-                strides.insert(0, strides[0] * extent)
-            view = _view(self._storage, dtype, (self._batch_size, *shape), (self._storage.strides[0], *strides[:-1]))
-            self._views[(dtype, shape)] = view
-        return view
 
     def _write_ordered(self, out: wp.array, split: int):
         """Write the samples in time order into ``out``, each batch's history as (outer, sample, inner): each sample is

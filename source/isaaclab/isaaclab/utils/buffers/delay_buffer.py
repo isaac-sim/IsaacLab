@@ -148,7 +148,24 @@ class DelayBuffer:
             batch_ids = slice(None)
 
         # Validate the requested values before changing the live configuration.
-        _check_time_lag(time_lag, self._time_lags[batch_ids].shape, self._history_length)
+        if isinstance(time_lag, int):
+            min_time_lag = max_time_lag = time_lag
+        elif isinstance(time_lag, torch.Tensor):
+            # check valid dtype for time_lag: must be int or long
+            if time_lag.dtype not in [torch.int, torch.long]:
+                raise TypeError(f"Invalid dtype for time_lag: {time_lag.dtype}. Expected torch.int or torch.long.")
+            expected_shape = self._time_lags[batch_ids].shape
+            if time_lag.shape != expected_shape:
+                raise ValueError(f"Expected time_lag shape {expected_shape}, received {time_lag.shape}.")
+            min_time_lag = int(time_lag.min().item()) if time_lag.numel() else 0
+            max_time_lag = int(time_lag.max().item()) if time_lag.numel() else 0
+        else:
+            raise TypeError(f"Invalid type for time_lag: {type(time_lag)}. Expected int or integer tensor.")
+
+        if min_time_lag < 0:
+            raise ValueError(f"The minimum time lag cannot be negative. Received: {min_time_lag}")
+        if max_time_lag > self._history_length:
+            raise ValueError(f"The maximum time lag cannot be larger than the history length. Received: {max_time_lag}")
 
         if isinstance(time_lag, torch.Tensor):
             self._time_lags[batch_ids] = time_lag.to(device=self.device, dtype=self._time_lags.dtype)
@@ -165,8 +182,22 @@ class DelayBuffer:
             batch_ids: Elements to reset in the batch dimension, as indices or a boolean mask. Default is None,
                 which resets all the batch indices.
         """
-        lag_range = None if self._hold_prob is None else (self._min_lag, self.history_length)
-        _reset_batches(self._num_pushes, self._time_lags, batch_ids, lag_range)
+        indices = slice(None) if batch_ids is None else batch_ids
+        index_fill_(self._num_pushes, indices, 0)
+        if self._hold_prob is None:
+            return
+        if isinstance(indices, torch.Tensor) and indices.dtype == torch.bool:
+            # redraw every lag and keep the selected ones, so the mask is never compacted on the host
+            lags = torch.randint_like(self._time_lags, self._min_lag, self.history_length + 1)
+            torch.where(indices, lags, self._time_lags, out=self._time_lags)
+        else:
+            self._time_lags[indices] = torch.randint(
+                self._min_lag,
+                self.history_length + 1,
+                self._time_lags[indices].shape,
+                dtype=self._time_lags.dtype,
+                device=self.device,
+            )
 
     def compute(self, data: torch.Tensor, *, update_history: bool = True) -> torch.Tensor:
         """Return delayed data, optionally recording the input as a new sample.
@@ -219,65 +250,3 @@ class DelayBuffer:
         self._num_pushes.add_(1)
         self._write_index.add_(1).remainder_(self.history_length + 1)
         return result
-
-
-def _reset_batches(
-    num_pushes: torch.Tensor,
-    time_lags: torch.Tensor,
-    batch_ids: Sequence[int] | torch.Tensor | None,
-    lag_range: tuple[int, int] | None,
-):
-    """Clear the sample counts of the selected batches, as :meth:`DelayBuffer.reset` does, and draw their lags again
-    from ``lag_range``, both bounds included, when it is given.
-
-    Args:
-        num_pushes: Sample count of each batch.
-        time_lags: Lag of each batch.
-        batch_ids: Batches to reset, as indices or a boolean mask. None resets every batch.
-        lag_range: Smallest and largest lag drawn. None keeps the lags.
-    """
-    indices = slice(None) if batch_ids is None else batch_ids
-    index_fill_(num_pushes, indices, 0)
-    if lag_range is None:
-        return
-    low, high = lag_range
-    if isinstance(indices, torch.Tensor) and indices.dtype == torch.bool:
-        # redraw every lag and keep the selected ones, so the mask is never compacted on the host
-        lags = torch.randint_like(time_lags, low, high + 1)
-        torch.where(indices, lags, time_lags, out=time_lags)
-    else:
-        time_lags[indices] = torch.randint(
-            low, high + 1, time_lags[indices].shape, dtype=time_lags.dtype, device=time_lags.device
-        )
-
-
-def _check_time_lag(time_lag: int | torch.Tensor, selected_shape: torch.Size, history_length: int):
-    """Check a time lag that :meth:`DelayBuffer.set_time_lag` sets for the selected batches.
-
-    Args:
-        time_lag: The lag: an integer, or an integer tensor with one lag per selected batch.
-        selected_shape: Shape of the selected batches' lags.
-        history_length: The largest lag allowed.
-
-    Raises:
-        TypeError: If ``time_lag`` is not an integer or an integer tensor.
-        ValueError: If the tensor's shape is not ``selected_shape``, or a lag is negative or larger than
-            ``history_length``.
-    """
-    if isinstance(time_lag, int):
-        min_time_lag = max_time_lag = time_lag
-    elif isinstance(time_lag, torch.Tensor):
-        # check valid dtype for time_lag: must be int or long
-        if time_lag.dtype not in [torch.int, torch.long]:
-            raise TypeError(f"Invalid dtype for time_lag: {time_lag.dtype}. Expected torch.int or torch.long.")
-        if time_lag.shape != selected_shape:
-            raise ValueError(f"Expected time_lag shape {selected_shape}, received {time_lag.shape}.")
-        min_time_lag = int(time_lag.min().item()) if time_lag.numel() else 0
-        max_time_lag = int(time_lag.max().item()) if time_lag.numel() else 0
-    else:
-        raise TypeError(f"Invalid type for time_lag: {type(time_lag)}. Expected int or integer tensor.")
-
-    if min_time_lag < 0:
-        raise ValueError(f"The minimum time lag cannot be negative. Received: {min_time_lag}")
-    if max_time_lag > history_length:
-        raise ValueError(f"The maximum time lag cannot be larger than the history length. Received: {max_time_lag}")

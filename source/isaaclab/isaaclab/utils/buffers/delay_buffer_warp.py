@@ -5,15 +5,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-
 import torch
 import warp as wp
 
-from ..array import index_fill_
 from ..warp.kernels import initialize_rng_state
 from . import kernels
-from .delay_buffer import _check_time_lag, _reset_batches
 
 
 class DelayBufferWarp:
@@ -25,13 +21,13 @@ class DelayBufferWarp:
     storage is a ring of ``history_length + 1`` samples over a write index kept on the device, allocated on the first
     recording call. Samples are contiguous arrays of shape (batch_size, ...).
 
-    Lags are set with :meth:`set_time_lag`, or, with ``hold_prob`` set, drawn by the buffer from
+    Lags are written into :attr:`time_lags` by the caller, or, with ``hold_prob`` set, drawn by the buffer from
     ``[min_lag, history_length]``. The buffer draws on the device from one Warp random state per batch, seeded at
     construction from Torch's global generator.
 
-    Recording, reading and resetting by mask or every batch launch Warp kernels and, after the first recording call,
-    neither allocate nor synchronize with the host, so a caller may capture these calls into a CUDA graph. Resetting by
-    ids and :meth:`set_time_lag` run Torch operations, as the Torch buffer does.
+    Recording, reading and resetting launch Warp kernels and, after the first recording call, neither allocate nor
+    synchronize with the host, so a caller may capture these calls into a CUDA graph. A reset selects batches by a
+    boolean mask.
     """
 
     def __init__(
@@ -47,8 +43,9 @@ class DelayBufferWarp:
             min_lag: Smallest lag drawn when ``hold_prob`` is set, with ``history_length`` the inclusive largest.
                 Defaults to zero.
             hold_prob: Probability of keeping a batch's lag on each recorded sample. Defaults to None, which keeps the
-                lags set through :meth:`set_time_lag`. Setting a probability draws every lag at initialization and on
-                reset: 1.0 keeps that lag until reset, and 0.0 draws it again on every recorded sample.
+                lags written into :attr:`time_lags`, zero at initialization. Setting a probability draws every lag at
+                initialization and on reset: 1.0 keeps that lag until reset, and 0.0 draws it again on every recorded
+                sample.
 
         Raises:
             ValueError: If ``min_lag`` is not an integer in ``[0, history_length]``, or ``hold_prob`` is not in
@@ -72,10 +69,6 @@ class DelayBufferWarp:
         self._time_lags = wp.zeros(batch_size, dtype=wp.int32, device=device)
         # one random state per batch, built below when the buffer draws the lags
         self._rng_state: wp.array | None = None
-
-        # Torch views of the counts and lags for resets by ids and set_time_lag, taken once: each view costs host time
-        self._num_pushes_torch = wp.to_torch(self._num_pushes)
-        self._time_lags_torch = wp.to_torch(self._time_lags)
         if hold_prob is not None:
             seed = int(torch.randint(0, 2**31 - 1, (1,)).item())
             self._rng_state = wp.empty(batch_size, dtype=wp.uint32, device=device)
@@ -113,63 +106,25 @@ class DelayBufferWarp:
     def time_lags(self) -> wp.array:
         """The lag of each batch, in samples. Shape is (batch_size,).
 
-        Call :meth:`set_time_lag` to validate external inputs. Callers generating bounded lags on the device may
-        update this array in place, keeping every value in ``[0, history_length]``.
+        Callers may write lags into this device array in place, keeping every value in ``[0, history_length]``; the
+        buffer does not check them.
         """
         return self._time_lags
-
-    @property
-    def min_time_lag(self) -> int:
-        """Smallest lag over the batches. Reading it synchronizes the host with the device."""
-        return int(self._time_lags_torch.min())
-
-    @property
-    def max_time_lag(self) -> int:
-        """Largest lag over the batches. Reading it synchronizes the host with the device."""
-        return int(self._time_lags_torch.max())
 
     """
     Operations.
     """
 
-    def set_time_lag(self, time_lag: int | torch.Tensor, batch_ids: Sequence[int] | slice | torch.Tensor | None = None):
-        """Set the lag of the selected batches, as :meth:`~isaaclab.utils.buffers.DelayBuffer.set_time_lag` does.
-
-        Args:
-            time_lag: The lag. An integer sets one lag for the selected batches; an integer tensor sets one per
-                selected batch, and is validated on the host, which synchronizes it with the device.
-            batch_ids: Batches to set, as indices, a slice or a boolean Torch tensor. Defaults to None, which sets
-                every batch.
-
-        Raises:
-            TypeError: If ``time_lag`` is neither an integer nor an integer tensor.
-            ValueError: If the tensor does not have one lag per selected batch, or a lag is negative or larger than
-                the history length.
-        """
-        lags = self._time_lags_torch
-        selected = slice(None) if batch_ids is None else batch_ids
-        _check_time_lag(time_lag, lags[selected].shape, self._history_length)
-        if isinstance(time_lag, int):
-            index_fill_(lags, selected, time_lag)
-        else:
-            lags[selected] = time_lag.to(device=lags.device, dtype=lags.dtype)
-
-    def reset(self, batch_ids: Sequence[int] | slice | torch.Tensor | None = None, batch_mask: wp.array | None = None):
+    def reset(self, batch_mask: wp.array | None = None):
         """Clear the samples of the selected batches.
 
-        Lags drawn by the buffer (``hold_prob`` set) are drawn again for these batches, on the device; lags set
-        through :meth:`set_time_lag` are kept.
+        Lags drawn by the buffer (``hold_prob`` set) are drawn again for these batches, on the device; lags written
+        into :attr:`time_lags` are kept.
 
         Args:
-            batch_ids: Batches to reset, as indices, a slice or a boolean Torch tensor, reset with the Torch buffer's
-                operations. Defaults to None, which resets every batch unless ``batch_mask`` is given.
-            batch_mask: Boolean mask of the batches to reset, used as given. Shape is (batch_size,). Takes precedence
-                over ``batch_ids``. Defaults to None.
+            batch_mask: Boolean mask of the batches to reset, used as given. Shape is (batch_size,). Defaults to None,
+                which resets every batch.
         """
-        if batch_mask is None and batch_ids is not None:
-            lag_range = None if self._hold_prob is None else (self._min_lag, self._history_length)
-            _reset_batches(self._num_pushes_torch, self._time_lags_torch, batch_ids, lag_range)
-            return
         # without a mask, the kernel resets every batch
         inputs = [batch_mask, self._rng_state, self._min_lag, self._history_length, self._num_pushes, self._time_lags]
         wp.launch(kernels.reset_delay_mask, dim=self._batch_size, inputs=inputs, device=self._device)
@@ -215,11 +170,6 @@ class DelayBufferWarp:
     Internal helpers.
     """
 
-    def _write_delayed(self, data: wp.array, out: wp.array):
-        """Write the delayed sample relative to the latest recorded one into ``out``, without recording."""
-        dim, inputs = self._delay_inputs(data, out)
-        wp.launch(kernels.write_delayed, dim=dim, inputs=[*inputs, 0], device=self._device)
-
     def _record_sample(self, data: wp.array, out: wp.array):
         """Record ``data`` as a new sample and write the delayed one into ``out``, drawing lags again first when the
         buffer draws them on every sample."""
@@ -231,6 +181,11 @@ class DelayBufferWarp:
         # counted as far as an int32 holds, as the Torch buffer's num_pushes counts every sample
         count_inputs = [self._num_pushes, self._write_index, self._history_length + 1, 2147483647]
         wp.launch(kernels.count_sample, dim=self._batch_size, inputs=count_inputs, device=self._device)
+
+    def _write_delayed(self, data: wp.array, out: wp.array):
+        """Write the delayed sample relative to the latest recorded one into ``out``, without recording."""
+        dim, inputs = self._delay_inputs(data, out)
+        wp.launch(kernels.write_delayed, dim=dim, inputs=[*inputs, 0], device=self._device)
 
     def _delay_inputs(self, data: wp.array, out: wp.array) -> tuple[tuple[int, int], list]:
         """Launch dimension and inputs of the kernels that write the delayed sample, over (batch, elements) views."""

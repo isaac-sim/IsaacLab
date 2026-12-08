@@ -64,28 +64,14 @@ LAYOUTS = {
     "rgba_channels_first_stacked": (lambda step, device: _channels_first(step, device, 4), 1, 3),
 }
 
-# step: how the step's batches 0 and 3, or 1 and 3, are reset after its append
-RESETS = {
-    2: lambda device: {"batch_mask": _mask([0, 3], device)},
-    4: lambda device: {"batch_ids": [1, 3]},
-    5: lambda device: {"batch_ids": slice(0, 4, 3)},
-    7: lambda device: {"batch_ids": torch.tensor([1, 3], device=device)},
-    8: lambda device: {"batch_ids": torch.tensor([True, False, False, True, False, False], device=device)},
-    11: lambda device: {},
-}
-
-
-def _torch_selection(selection: dict, device: str):
-    """The selection as CircularBuffer.reset takes it."""
-    if "batch_mask" in selection:
-        return wp.to_torch(selection["batch_mask"])
-    return selection.get("batch_ids")
+# step: the batches reset after its append, None for every batch
+RESETS = {2: [0, 3], 4: [1, 3], 7: [1, 4], 11: None}
 
 
 @pytest.mark.parametrize("device", test_devices())
 @pytest.mark.parametrize("layout", LAYOUTS)
 def test_circular_buffer_matches_torch(device, layout):
-    """After each append and each reset, by mask and by every form of ids, the history reads as CircularBuffer's:
+    """After each append and each reset, by mask and of every batch, the history reads as CircularBuffer's:
     in time order (for samples of up to two dimensions, as a Warp array has at most four), and stacked along
     stack_dim; the current length is CircularBuffer's."""
     sample, stack_dim, max_len = LAYOUTS[layout]
@@ -103,9 +89,9 @@ def test_circular_buffer_matches_torch(device, layout):
         reference.append(data)
         buffer.append(wp.from_torch(data))
         if step in RESETS:
-            selection = RESETS[step](device)
-            reference.reset(_torch_selection(selection, device))
-            buffer.reset(**selection)
+            mask = None if RESETS[step] is None else _mask(RESETS[step], device)
+            reference.reset(None if mask is None else wp.to_torch(mask))
+            buffer.reset(mask)
         message = f"step {step}"
         torch.testing.assert_close(wp.to_torch(buffer.current_length).long(), reference.current_length, msg=message)
         if data.ndim <= 3:
@@ -121,27 +107,31 @@ def test_circular_buffer_matches_torch(device, layout):
 @pytest.mark.parametrize("shape", [(DIM,), (2, DIM)])
 @pytest.mark.parametrize("in_place", [False, True], ids=("out", "in-place"))
 def test_delay_buffer_matches_torch(device, shape, in_place):
-    """With lags set through set_time_lag, the delayed data matches DelayBuffer, written to another array or in
-    place: reads without recording, lags longer than the history since a reset, and resets by mask and by ids."""
+    """With lags written into time_lags, the delayed data matches DelayBuffer, written to another array or in
+    place: reads without recording, lags longer than the history since a reset, and resets by mask and of every
+    batch."""
     history_length = 3
     reference = DelayBuffer(history_length, BATCH_SIZE, device)
     buffer = DelayBufferWarp(history_length, BATCH_SIZE, device)
     lags = torch.tensor([0, 1, 2, 3, 1, 2], dtype=torch.int32, device=device)
     reference.set_time_lag(lags)
-    buffer.set_time_lag(lags)
+    wp.to_torch(buffer.time_lags).copy_(lags)
     out = wp.zeros((BATCH_SIZE, *shape), dtype=wp.float32, device=device)
     for step in range(14):
         data = _sample(step, device, shape)
         update_history = step % 3 != 2
         if step == 4:
             reference.reset(torch.tensor([0, 3], device=device))
-            buffer.reset(batch_mask=_mask([0, 3], device))
+            buffer.reset(_mask([0, 3], device))
         elif step == 6:
             reference.set_time_lag(2, [2, 5])
-            buffer.set_time_lag(2, batch_ids=[2, 5])
+            wp.to_torch(buffer.time_lags)[[2, 5]] = 2
         elif step == 9:
             reference.reset([1, 3])
-            buffer.reset(batch_ids=torch.tensor([1, 3], device=device))
+            buffer.reset(_mask([1, 3], device))
+        elif step == 12:
+            reference.reset()
+            buffer.reset()
         expected = reference.compute(data, update_history=update_history)
         if in_place:
             wp.to_torch(out).copy_(data)
@@ -156,7 +146,7 @@ def test_delay_buffer_matches_torch(device, shape, in_place):
 @pytest.mark.parametrize("hold_prob", [0.0, 0.5, 1.0])
 def test_delay_buffer_draws_lags(device, hold_prob):
     """Lags drawn by the buffer stay in [min_lag, history_length], are kept until a reset at hold_prob 1, change at
-    hold_prob 0, and are drawn again on reset, by mask or by ids, only for the reset batches; each output is
+    hold_prob 0, and are drawn again on reset only for the masked batches; each output is
     DelayBuffer's at those lags."""
     history_length, min_lag = 4, 1
     torch.manual_seed(0)
@@ -164,13 +154,13 @@ def test_delay_buffer_draws_lags(device, hold_prob):
     reference = DelayBuffer(history_length, BATCH_SIZE, device)
     out = wp.zeros((BATCH_SIZE, DIM), dtype=wp.float32, device=device)
     history = []
-    resets = {6: ([0, 3], {"batch_mask": _mask([0, 3], device)}), 9: ([1, 4], {"batch_ids": [1, 4]})}
+    resets = {6: [0, 3], 9: [1, 4]}
     for step in range(12):
         previous = wp.to_torch(buffer.time_lags).clone()
         if step in resets:
-            reset_ids, selection = resets[step]
+            reset_ids = resets[step]
             reference.reset(reset_ids)
-            buffer.reset(**selection)
+            buffer.reset(_mask(reset_ids, device))
             if hold_prob == 1.0:
                 kept = [i for i in range(BATCH_SIZE) if i not in reset_ids]
                 torch.testing.assert_close(wp.to_torch(buffer.time_lags)[kept], previous[kept])
@@ -324,12 +314,6 @@ def test_buffers_reject_invalid_inputs(device):
     with pytest.raises(ValueError, match="shape"):
         history.read(sample_out)
     delay = DelayBufferWarp(2, BATCH_SIZE, device)
-    with pytest.raises(ValueError, match="larger than the history length"):
-        delay.set_time_lag(3)
-    with pytest.raises(ValueError, match="negative"):
-        delay.set_time_lag(torch.full((BATCH_SIZE,), -1, dtype=torch.int, device=device))
-    with pytest.raises(TypeError, match="dtype"):
-        delay.set_time_lag(torch.zeros(BATCH_SIZE, dtype=torch.float32, device=device))
     strided = wp.from_torch(torch.zeros(BATCH_SIZE, 2 * DIM, device=device)[:, ::2])
     with pytest.raises(ValueError, match="contiguous"):
         delay.compute(strided, wp.zeros((BATCH_SIZE, DIM), dtype=wp.float32, device=device))
