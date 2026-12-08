@@ -323,7 +323,7 @@ def test_all_shapes_sdf_provisions_analytic_colliders(device):
     )
     assert (backend.model._shape_sdf_index.numpy() >= 0).all()
     scene_data = NewtonSceneDataBackend(SimpleNamespace(backend=backend))
-    scene_data.initialize_geometry([], {"cable": [cable]}, {cable: cable_scale})
+    scene_data.initialize_geometry([], {"cable": ([cable], False)}, {cable: cable_scale})
     source, _ = scene_data.get_geometry_batches()[0]
     assert backend.model.shape_scale.numpy()[cable, 1] == 1.0
     assert source.shape_scale.numpy()[cable, 1] == pytest.approx(0.13)

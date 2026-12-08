@@ -239,7 +239,7 @@ class TestVisualizationClonePlan(unittest.TestCase):
         # Physics replication must retain periodic topology and offset native shape ids for each clone.
         self.sim.cfg.physics = NewtonCfg(load_visual_shapes=True)
         self.sim.cfg.physics_prim_path = "/physicsScene"
-        self.sim.backend_manager.inject_sites = mock.Mock(return_value=({}, {}, {}))
+        self.sim.backend_manager.inject_sites = mock.Mock(return_value=({}, {}))
         self.sim.backend_manager.record_clone = mock.Mock()
         builder, _, _ = NewtonReplicateContext(self.sim).replicate(plan, (0, *range(2, len(shared) + 2)))
         record = self.sim.backend_manager.record_clone.call_args.args[0]
