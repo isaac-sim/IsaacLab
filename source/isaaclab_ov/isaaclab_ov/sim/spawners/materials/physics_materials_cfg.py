@@ -145,7 +145,7 @@ class DeformableBodyMaterialCfg(PhysxDeformableBodyMaterialCfg):
     def __post_init__(self):
         warnings.warn(
             "'DeformableBodyMaterialCfg' is deprecated and will be removed in 3.2. Use"
-            " 'isaaclab_isaacsim.sim.spawners.materials.PhysxDeformableBodyMaterialCfg' instead.",
+            " 'isaaclab_ov.sim.spawners.materials.PhysxDeformableBodyMaterialCfg' instead.",
             DeprecationWarning,
             stacklevel=2,
         )
@@ -165,7 +165,7 @@ class SurfaceDeformableBodyMaterialCfg(PhysxSurfaceDeformableBodyMaterialCfg):
     def __post_init__(self):
         warnings.warn(
             "'SurfaceDeformableBodyMaterialCfg' is deprecated and will be removed in 3.2. Use"
-            " 'isaaclab_isaacsim.sim.spawners.materials.PhysxSurfaceDeformableBodyMaterialCfg' instead.",
+            " 'isaaclab_ov.sim.spawners.materials.PhysxSurfaceDeformableBodyMaterialCfg' instead.",
             DeprecationWarning,
             stacklevel=2,
         )
@@ -313,14 +313,14 @@ class RigidBodyMaterialCfg(PhysxRigidBodyMaterialCfg):
         ``RigidBodyMaterialCfg`` has been split into
         :class:`~isaaclab.sim.spawners.materials.RigidBodyMaterialBaseCfg` (solver-common) and
         :class:`PhysxRigidBodyMaterialCfg` (PhysX-specific) and relocated to
-        :mod:`isaaclab_isaacsim.sim.spawners.materials`. This alias preserves backwards compatibility
+        :mod:`isaaclab_ov.sim.spawners.materials`. This alias preserves backwards compatibility
         and is scheduled for removal in 3.2.
     """
 
     def __post_init__(self):
         warnings.warn(
             "'RigidBodyMaterialCfg' is deprecated and will be removed in 3.2. Use"
-            " 'isaaclab_isaacsim.sim.spawners.materials.PhysxRigidBodyMaterialCfg' for PhysX"
+            " 'isaaclab_ov.sim.spawners.materials.PhysxRigidBodyMaterialCfg' for PhysX"
             " properties, or 'isaaclab.sim.spawners.materials.RigidBodyMaterialBaseCfg' for"
             " solver-common properties only.",
             DeprecationWarning,

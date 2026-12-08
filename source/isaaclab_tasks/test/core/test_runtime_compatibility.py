@@ -21,7 +21,6 @@ from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
 
 from isaaclab.app import validate_launch
-from isaaclab.physics import PhysxAutoCfg
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import resolve_task_config
@@ -35,8 +34,9 @@ _CAMERA_PRESETS_TASK = "Isaac-Cartpole-Camera-Direct"
 
 
 def test_isaacsim_physx_plus_ovrtx_raises():
-    """Concrete Isaac Sim PhysX plus OVRTX is the canonical invalid combination."""
-    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=isaacsim_physx,ovrtx"])
+    """Isaac Sim PhysX plus OVRTX is the canonical invalid combination."""
+    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=ovrtx"])
+    env_cfg.sim.physics = PhysxCfg()
     with pytest.raises(ValueError) as excinfo:
         validate_launch(env_cfg)
     msg = str(excinfo.value)
@@ -76,18 +76,19 @@ def test_launcher_kit_source_plus_ovrtx_raises(launcher_args, source):
         validate_launch(env_cfg, launcher_args)
 
 
-def test_default_kit_runtime_plus_ovrtx_raises(monkeypatch: pytest.MonkeyPatch):
-    """A config without physics defaults to Kit, which cannot share OVRTX."""
-    monkeypatch.delenv("LIVESTREAM", raising=False)
-    renderer_only_cfg = argparse.Namespace(renderer=OVRTXRendererCfg())
-
-    with pytest.raises(ValueError, match="default Isaac Sim / Kit runtime"):
-        validate_launch(renderer_only_cfg)
-
-
 # ---------------------------------------------------------------------------
 # Invalid: OvPhysX physics + Isaac Sim / Kit
 # ---------------------------------------------------------------------------
+
+
+def test_ovphysx_plus_kit_visualizer_raises():
+    """OvPhysX cannot share a process with the Kit visualizer."""
+    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["physics=ovphysx", "visualizer=kit"])
+    with pytest.raises(ValueError) as excinfo:
+        validate_launch(env_cfg)
+    msg = str(excinfo.value)
+    assert "OvPhysX" in msg
+    assert "Kit visualizer" in msg
 
 
 def test_ovphysx_plus_kit_physics_raises():
@@ -125,16 +126,22 @@ def test_default_newton_plus_ovrtx_is_valid():
     assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, OVRTXRendererCfg)
 
 
-def test_explicit_auto_physx_plus_ovrtx_resolves_to_ovphysx():
-    """The ``physx`` preset remains automatic when paired with OVRTX."""
+def test_explicit_physx_plus_ovrtx_resolves_to_ovphysx():
+    """The ``physx`` preset selects OvPhysX when paired with OVRTX."""
     env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=physx,ovrtx"])
-
-    assert isinstance(env_cfg.sim.physics, PhysxAutoCfg)
-
     validate_launch(env_cfg)
 
     assert isinstance(env_cfg.sim.physics, OvPhysxCfg)
     assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, OVRTXRendererCfg)
+
+
+def test_unset_physics_needs_no_kit_and_can_share_ovrtx(monkeypatch: pytest.MonkeyPatch):
+    """Launch validation counts no Kit requirement for a config without physics, so OVRTX can run with it."""
+    monkeypatch.delenv("LIVESTREAM", raising=False)
+
+    _, kit_sources = validate_launch(argparse.Namespace(renderer=OVRTXRendererCfg()))
+
+    assert not kit_sources
 
 
 def test_default_preset_is_valid():
@@ -153,11 +160,8 @@ def test_rtx_with_default_newton_is_valid_and_resolves_to_ovrtx():
 
 
 def test_renderer_selector_physx_rtx_is_valid_and_resolves_to_ovphysx_and_ovrtx():
-    """The automatic PhysX and RTX selectors choose kitless backends without Kit signals."""
+    """The PhysX and RTX selectors choose OvPhysX and OVRTX."""
     env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["physics=physx", "renderer=rtx"])
-
-    assert isinstance(env_cfg.sim.physics, PhysxAutoCfg)
-
     validate_launch(env_cfg)
 
     assert isinstance(env_cfg.sim.physics, OvPhysxCfg)

@@ -31,7 +31,7 @@ UV_EXTRAS="ovrtx,ovphysx,video"
 TASK="Isaac-Velocity-Flat-AnymalD"
 CAPTURE_STEPS=300
 CHECKPOINT_DIR="${RL_PROGRESS_CHECKPOINT_DIR:-}"
-# The "physx" selector automatically chooses the compatible PhysX-family integration for OVRTX.
+# The "physx" selector selects OvPhysX, which runs with OVRTX.
 PHYSICS_SELECTOR="physx"
 
 if [[ -z "${CHECKPOINT_DIR}" ]]; then

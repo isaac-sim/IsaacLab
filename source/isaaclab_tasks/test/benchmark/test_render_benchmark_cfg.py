@@ -16,16 +16,14 @@ from unittest.mock import Mock, PropertyMock
 import gymnasium as gym
 import pytest
 import torch
-from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
 from isaaclab_newton.physics import NewtonCfg
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 from isaaclab.app import validate_launch
 from isaaclab.envs import DirectRLEnv
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.sim.schemas import MassCfg, UsdPhysicsCollisionCfg, UsdPhysicsRigidBodyCfg
 from isaaclab.utils import replace
 
@@ -145,8 +143,7 @@ def test_benchmark_mode_orders_joint_updates_and_rendering(mode):
     ("presets", "expected_type", "expected_asset_physics"),
     [
         ((), NewtonCfg, "mujoco"),
-        (("physx",), PhysxAutoCfg, "physx"),
-        (("isaacsim_physx",), PhysxCfg, "physx"),
+        (("physx",), OvPhysxCfg, "physx"),
         (("ovphysx",), OvPhysxCfg, "physx"),
     ],
 )
@@ -159,7 +156,7 @@ def test_physics_presets_resolve_to_expected_backend(presets, expected_type, exp
 
 @pytest.mark.parametrize("physics_preset", ["ovphysx", "physx"])
 def test_ovphysx_presets_resolve_with_ovrtx(physics_preset):
-    """Explicit and automatic PhysX presets support rendering without Kit."""
+    """Both PhysX presets select OvPhysX and support rendering without Kit."""
     cfg = resolve_presets(_load_cfg(), selected=(physics_preset, "ovrtx"))
     _, kit_sources = validate_launch(cfg)
 

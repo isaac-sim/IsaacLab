@@ -40,9 +40,7 @@ when ``--device cpu`` is explicitly selected.
 The height scanner starts below the warehouse roof so its downward rays measure the floor.
 
 Keep the same physics preset for training, export, and inference. The commands below use
-Newton MJWarp with the ``newton`` visualizer and do not require Isaac Sim. For a PhysX
-checkpoint trained with Isaac Sim, use ``physics=isaacsim_physx`` throughout and install Isaac Sim;
-the Newton viewer can still be used.
+Newton MJWarp with the ``newton`` visualizer and do not require Isaac Sim.
 Cross-backend policy transfer needs additional validation; see
 :doc:`transfer_policies_between_physx_and_newton`.
 

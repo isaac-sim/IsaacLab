@@ -60,7 +60,9 @@ def test_require_kit_is_additive(kit_branch_taken, launcher_args):
 
 
 def test_kit_rejects_ovrtx_before_loading_runtime(monkeypatch: pytest.MonkeyPatch):
-    class CustomPhysxCfg(sim_launcher.PhysxCfg):
+    from isaaclab_isaacsim.physics import PhysxCfg
+
+    class CustomPhysxCfg(PhysxCfg):
         pass
 
     calls = []
@@ -277,12 +279,3 @@ def test_the_xr_environment_variable_launches_kit_without_the_deprecation_warnin
             pass
 
     assert kit_branch_taken == [True]
-
-
-def test_the_launcher_physics_selector_warns_for_isaac_sim_and_still_selects_it():
-    from isaaclab_isaacsim.physics import PhysxCfg
-
-    cfg = SimulationCfg(device="cpu")
-    with pytest.warns(FutureWarning, match="'isaacsim_physx' runs on Isaac Sim"):
-        sim_launcher.validate_launch(cfg, {"physics": "isaacsim_physx"})
-    assert isinstance(cfg.physics, PhysxCfg)

@@ -26,7 +26,7 @@ Task readiness and checkpoint compatibility
 -------------------------------------------
 
 The same registered task should describe the same Markov decision process (MDP) in both physics
-engines. Selecting ``physics=isaacsim_physx`` or ``physics=newton_mjwarp`` resolves a backend alternative
+engines. Selecting ``physics=ovphysx`` or ``physics=newton_mjwarp`` resolves a backend alternative
 through :class:`~isaaclab_tasks.utils.PresetCfg`. Use that mechanism for intentional
 backend-specific physics, asset, and control configuration. A physics preset should not silently
 change policy-facing action, observation, reward, termination, command, or reset terms. If a
@@ -218,7 +218,7 @@ The exact entry point can vary by RL library. With the unified Isaac Lab entry p
 
 .. code-block:: bash
 
-   uv run isaaclab train --rl_library rsl_rl --task TRAIN_TASK physics=isaacsim_physx \
+   uv run isaaclab train --rl_library rsl_rl --task TRAIN_TASK physics=ovphysx \
        env.scene.robot.joint_ordering=physx env.scene.robot.body_ordering=physx
 
 **PP: reproduce source baseline in PhysX**
@@ -226,7 +226,7 @@ The exact entry point can vary by RL library. With the unified Isaac Lab entry p
 .. code-block:: bash
 
    uv run isaaclab play --rl_library rsl_rl --task PLAY_TASK \
-       --checkpoint logs/rsl_rl/EXPERIMENT_DIRECTORY/RUN_DIRECTORY/model_ITERATION.pt physics=isaacsim_physx \
+       --checkpoint logs/rsl_rl/EXPERIMENT_DIRECTORY/RUN_DIRECTORY/model_ITERATION.pt physics=ovphysx \
        env.scene.robot.joint_ordering=physx env.scene.robot.body_ordering=physx
 
 **PN: deploy PhysX checkpoint in Newton**
@@ -255,7 +255,7 @@ The exact entry point can vary by RL library. With the unified Isaac Lab entry p
 .. code-block:: bash
 
    uv run isaaclab play --rl_library rsl_rl --task PLAY_TASK \
-       --checkpoint logs/rsl_rl/EXPERIMENT_DIRECTORY/RUN_DIRECTORY/model_ITERATION.pt physics=isaacsim_physx \
+       --checkpoint logs/rsl_rl/EXPERIMENT_DIRECTORY/RUN_DIRECTORY/model_ITERATION.pt physics=ovphysx \
        env.scene.robot.joint_ordering=mjwarp env.scene.robot.body_ordering=mjwarp
 
 Drop the two ordering overrides when the task's joint and body order already agrees across

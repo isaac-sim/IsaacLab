@@ -195,7 +195,7 @@ class randomize_rigid_body_material(ManagerTermBase):
     on the material of the other shape, such as the terrain, and on how the solver combines the two:
 
     - **PhysX** and **OVPhysX**: Combined according to the materials' friction combine mode, see
-      :attr:`~isaaclab_isaacsim.sim.spawners.materials.PhysxRigidBodyMaterialCfg.friction_combine_mode`.
+      :attr:`~isaaclab_ov.sim.spawners.materials.PhysxRigidBodyMaterialCfg.friction_combine_mode`.
     - **Newton with the MuJoCo Warp solver**: When both shapes have the same MuJoCo contact priority
       (``mjc:priority``, which defaults to 0), the solver uses the larger of the two friction coefficients.
       If the terrain friction is at or above the upper end of ``static_friction_range``, every contact

@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from operator import attrgetter
 from typing import Any
 
+import onnx
 import torch
 
 from pxr import Sdf, Usd, UsdPhysics
@@ -478,12 +479,19 @@ def _exported_model_path(cfg: ActuatorNetMLPCfg | ActuatorNetLSTMCfg, joint_name
         return {}
     meta: dict[str, Any] = {}
     if isinstance(cfg, ActuatorNetMLPCfg):
+        indices = list(cfg.input_idx)
+        # Newton takes non-negative history indices; a negative one counts back from the oldest sample, as Isaac Lab's
+        # actuator reads it
+        history_length = max(indices) + 1
+        if min(indices) < -history_length:
+            raise IndexError(f"MLP actuator history indices must be at least {-history_length}.")
         meta["model_type"] = "mlp"
         meta["input_order"] = cfg.input_order
-        meta["input_idx"] = list(cfg.input_idx)
+        meta["input_idx"] = [index % history_length for index in indices]
         meta["pos_scale"] = cfg.pos_scale
         meta["vel_scale"] = cfg.vel_scale
-        meta["torque_scale"] = cfg.torque_scale
+        # Newton reads effort_scale before its torque_scale alias, so a file's effort_scale cannot shadow the config
+        meta["effort_scale"] = cfg.torque_scale
     else:
         meta["model_type"] = "lstm"
     return dict.fromkeys(joint_names, Sdf.AssetPath(resave_checkpoint_with_metadata(cfg.network_file, meta)))
@@ -608,24 +616,36 @@ def _actuator_layout(cfg: ActuatorBaseCfg) -> ActuatorLayout | None:
 def resave_checkpoint_with_metadata(original_path: str, metadata: dict[str, Any]) -> str:
     """Re-save a neural-network checkpoint with updated metadata.
 
-    Resolves the configured path through the shared asset cache, loads the
-    original TorchScript checkpoint, merges *metadata* into any existing
-    metadata (Lab config values take precedence), and exports Newton's ``.pt2``
-    format with a dynamic batch dimension. The temporary file persists for the
-    lifetime of the process.
+    Newton's neural drives take their settings only from the checkpoint's metadata (the USD actuator gives the path),
+    so this writes the config's settings there. Resolves the configured path through the shared asset cache and merges
+    *metadata* into the checkpoint's metadata (Lab config values take precedence). An ONNX model keeps its network:
+    Newton runs it with Warp-NN inside its CUDA graph, so it must follow Newton's neural-drive ONNX layout; when it
+    already holds the merged metadata, Newton reads the cached file itself. A TorchScript checkpoint is exported in
+    Newton's ``.pt2`` format with a dynamic batch dimension, which Newton runs outside its graph. A temporary file
+    persists for the lifetime of the process.
 
     Args:
-        original_path: Path or URL of a TorchScript actuator checkpoint.
+        original_path: Path or URL of an ONNX model or a TorchScript actuator checkpoint.
         metadata: Overrides for the checkpoint's metadata. The merged metadata must include
             ``model_type`` (``"mlp"`` or ``"lstm"``) and, for MLP models, ``input_idx``.
 
     Returns:
-        Path to the temporary ``.pt2`` checkpoint.
+        Path to the temporary ``.onnx`` or ``.pt2`` checkpoint, or to the cached ONNX model when its metadata is
+        unchanged.
     """
+    local_path = retrieve_file_path(original_path)
+    if local_path.endswith(".onnx"):
+        model = onnx.load(local_path)
+        properties = [(prop.key, prop.value) for prop in model.metadata_props]
+        _write_onnx_metadata(model, {**_read_onnx_metadata(model), **metadata})
+        if [(prop.key, prop.value) for prop in model.metadata_props] == properties:
+            return local_path
+        with tempfile.NamedTemporaryFile(suffix=".onnx", delete=False) as tmp:
+            onnx.save(model, tmp.name)
+        return tmp.name
+
     # Deferred: importing the converter loads torch._dynamo, which adds seconds to every articulation spawn.
     from torch._export.converter import TS2EPConverter  # noqa: PLC0415
-
-    local_path = retrieve_file_path(original_path)
 
     extra_files: dict[str, str] = {"metadata.json": ""}
     try:
@@ -633,8 +653,8 @@ def resave_checkpoint_with_metadata(original_path: str, metadata: dict[str, Any]
         existing_meta = json.loads(extra_files["metadata.json"]) if extra_files["metadata.json"] else {}
     except Exception as exc:
         raise ValueError(
-            f"Cannot load checkpoint at '{original_path}'; expected a TorchScript archive. An ONNX network file needs"
-            " SimulationCfg.use_newton_actuators=False."
+            f"Cannot load checkpoint at '{original_path}'; expected a TorchScript archive, or an ONNX model named"
+            " .onnx."
         ) from exc
 
     merged = {**existing_meta, **metadata}
@@ -670,3 +690,33 @@ def resave_checkpoint_with_metadata(original_path: str, metadata: dict[str, Any]
     torch.export.save(program, tmp_path, extra_files=extra_out)
 
     return tmp_path
+
+
+def _read_onnx_metadata(model: onnx.ModelProto) -> dict[str, Any]:
+    """Read an ONNX model's metadata as Newton does: one JSON ``metadata`` property, else one entry per property.
+
+    Raises:
+        ValueError: If the ``metadata`` property is not a JSON object.
+    """
+    properties = {prop.key: prop.value for prop in model.metadata_props}
+    if "metadata" in properties:
+        try:
+            metadata = json.loads(properties["metadata"])
+        except json.JSONDecodeError as error:
+            raise ValueError("The ONNX metadata property 'metadata' is not valid JSON.") from error
+        if not isinstance(metadata, dict):
+            raise ValueError(f"The ONNX metadata property 'metadata' holds a {type(metadata).__name__}, not an object.")
+        return metadata
+    metadata = {}
+    for key, value in properties.items():
+        try:
+            metadata[key] = json.loads(value)
+        except json.JSONDecodeError:
+            metadata[key] = value
+    return metadata
+
+
+def _write_onnx_metadata(model: onnx.ModelProto, metadata: dict[str, Any]) -> None:
+    """Store metadata as one JSON object in the model's ``metadata`` property, keeping its other properties."""
+    prop = next((prop for prop in model.metadata_props if prop.key == "metadata"), None)
+    (prop or model.metadata_props.add(key="metadata")).value = json.dumps(metadata)
