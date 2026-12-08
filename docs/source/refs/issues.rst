@@ -36,7 +36,7 @@ PhysX backends
 Surface grippers require CPU simulation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** ``physics=isaacsim_physx`` surface-gripper tasks.
+**Affects:** Isaac Sim PhysX surface-gripper tasks.
 
 Surface grippers require CPU simulation. This includes the UR10 Long/Short Suction stacking tasks,
 the Galbot Right Arm Suction stacking task, and its relative and absolute Mimic variants.
@@ -46,7 +46,7 @@ CPU defaults when ``--device`` is omitted; an explicit GPU override is unsupport
 GPU articulation solver partition aliasing
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** ``physics=isaacsim_physx`` on CUDA when
+**Affects:** Isaac Sim PhysX on CUDA when
 ``PhysxCfg.gpu_max_num_partitions > 1``.
 
 The PhysX GPU articulation solver can corrupt articulation state when a scene contains
@@ -61,7 +61,7 @@ issue is fixed. Isaac Lab logs a warning for managed PhysX
 Sensor readings are stale immediately after a reset
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** ``physics=isaacsim_physx``, ``physics=ovphysx``, and any RTX-based renderer.
+**Affects:** Isaac Sim PhysX, ``physics=ovphysx``, and any RTX-based renderer.
 
 Many physics engines do a simulation step as a two-level call: ``forward()`` and ``simulate()``,
 where the kinematic and dynamic states are updated respectively. PhysX has only a single
@@ -87,7 +87,7 @@ agent learns successfully, the termination rate drops and the effect becomes les
 Exiting the process
 ~~~~~~~~~~~~~~~~~~~
 
-**Affects:** ``physics=isaacsim_physx``.
+**Affects:** Isaac Sim PhysX.
 
 When exiting a process with ``Ctrl+C``, occasionally the below error may appear:
 
