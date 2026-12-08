@@ -359,9 +359,7 @@ class SimulationContext:
         Without visualizers it keeps running until the caller stops. Once visualizers were started, it keeps
         running while one of them is still open, so closing the last one ends the loop.
         """
-        return not self._is_stopped and (
-            not self._visualizers_started or any(viz.is_running() and not viz.is_closed for viz in self._visualizers)
-        )
+        return not self._visualizers_started or any(viz.is_running() and not viz.is_closed for viz in self._visualizers)
 
     def require_visual_shapes(self) -> None:
         """Record that something in this simulation draws the physics model's visual-only shapes.

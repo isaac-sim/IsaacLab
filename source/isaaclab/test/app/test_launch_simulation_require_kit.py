@@ -20,7 +20,6 @@ import signal
 import sys
 import types
 import warnings
-from contextlib import nullcontext
 
 import isaaclab_isaacsim.app as physx_app
 import pytest
@@ -47,7 +46,7 @@ def kit_branch_taken(monkeypatch: pytest.MonkeyPatch):
         def __init__(self, launcher_args):
             taken.append(True)
 
-    monkeypatch.setitem(vars(physx_app), "KitLauncher", FakeKitLauncher)
+    monkeypatch.setattr(physx_app, "KitLauncher", FakeKitLauncher)
     return taken
 
 
@@ -73,7 +72,7 @@ def test_kit_rejects_ovrtx_before_loading_runtime(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setitem(
         sys.modules, "ovrtx", types.SimpleNamespace(register_schema_paths=lambda: calls.append("register"))
     )
-    monkeypatch.setitem(vars(physx_app), "KitLauncher", lambda _: pytest.fail("Invalid runtime reached Kit launch"))
+    monkeypatch.setattr(physx_app, "KitLauncher", lambda _: pytest.fail("Invalid runtime reached Kit launch"))
 
     for cfg, launcher_args in (
         (types.SimpleNamespace(physics=PhysicsCfg(), renderer=sim_launcher.OVRTXRendererCfg()), {"require_kit": True}),
@@ -223,16 +222,14 @@ def test_kit_run_drops_the_implicit_ovrtx_viewer_camera(monkeypatch: pytest.Monk
     assert not [node for node in configs if isinstance(node, sim_launcher.OVRTXRendererCfg)]
 
 
-@pytest.fixture
-def config_named_launcher(monkeypatch: pytest.MonkeyPatch):
-    """Provide a config-selected process runtime and its startup/close events."""
+@pytest.mark.parametrize(("outcome", "exit_code"), [("ok", 0), ("interrupt", 130), ("error", 1)])
+def test_config_named_launcher_starts_and_closes(monkeypatch: pytest.MonkeyPatch, outcome, exit_code):
+    """A config-selected launcher closes on success, interruption or failure with the matching exit status."""
     events = []
-    startup_args = []
 
     class FakeLauncher(SimulationLauncher):
         def __init__(self, launcher_args):
             events.append("start")
-            startup_args.append(dict(launcher_args))
 
         def close(self, exit_code=0):
             events.append(exit_code)
@@ -242,13 +239,6 @@ def config_named_launcher(monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setitem(sys.modules, "fake_runtime", types.SimpleNamespace(FakeLauncher=FakeLauncher))
     cfg = argparse.Namespace(physics=sim_launcher.NewtonCfg(), renderer=CustomRendererCfg())
-    return cfg, events, startup_args
-
-
-@pytest.mark.parametrize(("outcome", "exit_code"), [("ok", 0), ("interrupt", 130), ("error", 1)])
-def test_config_named_launcher_starts_and_closes(config_named_launcher, outcome, exit_code):
-    """A config-selected launcher closes on success or interruption with the correct exit status."""
-    cfg, events, _ = config_named_launcher
 
     with contextlib.suppress(KeyboardInterrupt, RuntimeError), launch_simulation(cfg):
         events.append("user")
@@ -258,26 +248,6 @@ def test_config_named_launcher_starts_and_closes(config_named_launcher, outcome,
             raise RuntimeError("user failure")
 
     assert events == ["start", "user", exit_code]
-
-
-@pytest.mark.parametrize("exit_code", [0, 7])
-def test_launcher_session_retains_started_runtime_until_last_program(config_named_launcher, exit_code):
-    """Reuse a Kitless runtime across nested sessions and close it with the final status."""
-    cfg, events, startup_args = config_named_launcher
-    expected_exit = pytest.raises(SystemExit, match="7") if exit_code else nullcontext()
-    with expected_exit, SimulationLauncher.session():
-        with launch_simulation(cfg):
-            events.append("first")
-        assert events == ["start", "first"]
-
-        with SimulationLauncher.session(), launch_simulation(cfg):
-            events.append("second")
-            if exit_code:
-                raise SystemExit(exit_code)
-        assert events == ["start", "first", "second"]
-
-    assert events == ["start", "first", "second", exit_code]
-    assert len(startup_args) == 1
 
 
 @pytest.mark.parametrize("producer_count", [0, 1, 2])
@@ -329,12 +299,10 @@ def test_legacy_recording_reuses_the_display_producer(kit_branch_taken, visualiz
         sim=SimulationCfg(device="cpu", physics=sim_launcher.NewtonCfg()),
         video_recorders=[VideoRecorderCfg(source=f"viz:{source}"), VideoRecorderCfg(source=f"viz:{source}")],
     )
-    args = {"visualizer": visualizers, "record_history": False}
+    args = {"visualizer": visualizers}
     with launch_simulation(cfg, args):
         assert len(cfg.sim.visualizer_cfgs) == 1
         assert cfg.sim.visualizer_cfgs[0].headless == (not visualizers)
-        if source == "newton_gl":
-            assert cfg.sim.visualizer_cfgs[0].backend.record_history is False
         assert args.get("enable_cameras", False) == (source == "kit")
     assert kit_branch_taken == [True] * (source == "kit")
 

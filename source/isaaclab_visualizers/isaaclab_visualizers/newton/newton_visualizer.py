@@ -13,9 +13,8 @@ import logging
 import math
 import os
 import sys
-import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -45,7 +44,6 @@ from isaaclab_newton.physics import NewtonBackendCfg
 from newton.viewer import ViewerGL
 from pyglet.math import Vec3 as PygletVec3
 
-from isaaclab.app.loading_screen import activity_callback
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sensors.camera import Camera
 from isaaclab.sim import SimulationContext
@@ -61,8 +59,6 @@ from isaaclab_visualizers.lidar_points import scene_has_lidar, sync_lidar_hits
 from isaaclab_visualizers.newton.newton_overlay_meshes import OverlayMeshPublisher
 from isaaclab_visualizers.newton.newton_visualization_markers import render_newton_visualization_markers
 
-from ._isaaclab_loading import draw_isaaclab_logo, draw_loading_splash
-from ._isaaclab_theme import bind_timeline_compatibility, install_isaaclab_theme
 from .newton_key_event_source import NewtonKeyEventSource
 from .newton_rtx_appearance import SKY_TEXTURES, RtxAppearance
 
@@ -177,11 +173,38 @@ def _imgui_optional_checkbox(imgui, label: str, value: bool, available: bool, ti
 # ---------------------------------------------------------------------------
 
 
+class _TimelineImGui:
+    """Adapt the timeline's positional rectangle thickness to the locked ImGui binding."""
+
+    def __init__(self, wrapped) -> None:
+        self._wrapped = wrapped
+
+    def __getattr__(self, name):
+        return getattr(self._wrapped, name)
+
+    def get_window_draw_list(self):
+        return _TimelineImGui(self._wrapped.get_window_draw_list())
+
+    def add_rect(self, p_min, p_max, col, rounding, thickness):
+        return self._wrapped.add_rect(p_min, p_max, col, rounding=rounding, thickness=thickness)
+
+
+def _bind_timeline_imgui(workspace) -> None:
+    timeline = workspace._active_timeline
+    if timeline is None or "_draw_activity_track" in vars(timeline):
+        return
+    # ImGui 1.92.8 reordered the arguments. Remove once Newton uses keywords.
+    draw = type(timeline)._draw_activity_track
+    timeline._draw_activity_track = lambda imgui, viewer: draw(
+        viewer.gui.workspace._active_timeline, _TimelineImGui(imgui), viewer
+    )
+
+
 class NewtonViewerGL(ViewerGL):
     """Newton GL window with Isaac Lab controls and device-image presentation."""
 
-    _contacts_available = True
     _workspace_enabled = False
+    _contacts_available = True
     _lidar_available = False
     show_lidar_hits = False
     """Whether lidar hits are copied onto the host and drawn in the OpenGL view."""
@@ -244,14 +267,11 @@ class NewtonViewerGL(ViewerGL):
 
     def __init__(self, *args, window_cfg: WindowCfg, metadata: dict | None = None, **kwargs):
         super().__init__(*args, **kwargs)
-        # Newton also checks its renderer during frame submission. Pyglet's event-loop exit
-        # flag is shared across windows, so a previously closed window must not stop this one.
-        window = self.renderer.window
-        self.renderer.has_exit = lambda: window.context is None
+        if hasattr(self.renderer, "set_title"):
+            self.renderer.set_title("Newton Visualizer")  # Newton's default caption is "Newton Viewer".
         self._enlarge_picking_arrow()
         self._paused_training = False
         self._reset_requested = False
-        self._program_restart: Callable[[], None] | None = None
         self._metadata = metadata or {}
         self.window_cfg = window_cfg
         self._live_plots_callback = None
@@ -277,12 +297,13 @@ class NewtonViewerGL(ViewerGL):
             self.renderer.render_texture = render_texture
         self._implot = self._implot_ctx = None
         if self.gui is not None:
-            self._workspace_enabled = getattr(self.gui, "workspace_enabled", False)
+            self.gui.is_capturing = self.gui.should_ignore_keyboard_input
+            self._workspace_enabled = self.gui.workspace_enabled
             if self._workspace_enabled:
                 from newton._src.viewer.gui.workspace import ViewerWorkspace
 
                 self.gui.workspace = ViewerWorkspace(self.gui)
-                # Isaac Lab owns graph inputs and exposes its own command and reset paths.
+                # Policy and solver inputs belong to Isaac Lab.
                 self.gui.workspace.can_edit_control = lambda: False
                 self.set_reset_callback(self._request_reset)
             else:
@@ -292,96 +313,13 @@ class NewtonViewerGL(ViewerGL):
                 self._implot = implot
                 self._implot_ctx = implot.create_context()
                 implot.set_imgui_context(self.gui.ui.imgui.get_current_context())
-                # The legacy viewer draws Isaac Lab plots in the sidebar.
+                # Live plots are drawn in the sidebar, not Newton's floating window.
                 self.gui._render_scalar_plots = lambda: None
-            # Keep camera keys active while ImGui captures mouse input for its controls.
-            self.gui.is_capturing = self.gui.should_ignore_keyboard_input
-            if self.gui.is_available:
-                install_isaaclab_theme(self.gui, workspace_enabled=self._workspace_enabled)
-                if hasattr(self.gui, "show_loading_splash"):
-                    self.gui._render_loading_splash = lambda: draw_loading_splash(
-                        self.gui, started=self._loading_started
-                    )
-                if self._workspace_enabled:
-                    self.register_ui_callback(self._render_branding, position="free")
-        self._loading_started: float | None = None
-        self.renderer.set_title("Isaac Lab")
-        self.register_ui_callback(self._render_training_controls, position="side")
-        self._window_ui_callbacks = (
-            {position: tuple(callbacks) for position, callbacks in self.gui._ui_callbacks.items()}
-            if self.gui is not None
-            else {}
-        )
-
-    def set_model(self, model: newton.Model | None) -> None:
-        """Bind a scene and restore window controls cleared by Newton's model lifecycle."""
-        super().set_model(model)
-        if self.gui is not None:
-            for position, callbacks in self._window_ui_callbacks.items():
-                for callback in callbacks:
-                    if callback not in self.gui._ui_callbacks[position]:
-                        self.register_ui_callback(callback, position=position)
-
-    def _render_branding(self, imgui) -> None:
-        """Draw the CLI's robot mark beside the native Newton attribution in the header."""
-        viewport = imgui.get_main_viewport()
-        scale = self.gui.ui.dpi_scale
-        text = "Isaac Lab"
-        version_width = imgui.calc_text_size(f"Newton {newton.__version__}").x
-        size = 22 * scale
-        width = size + 8 * scale + imgui.calc_text_size(text).x
-        right = viewport.pos.x + viewport.size.x - version_width - 32 * scale
-        left = right - width
-        if left < viewport.pos.x + 450 * scale:
-            return
-        draw = imgui.get_foreground_draw_list(viewport)
-        draw_isaaclab_logo(imgui, draw, left, viewport.pos.y + 5 * scale, size)
-        green = imgui.color_convert_float4_to_u32(imgui.ImVec4(118 / 255, 185 / 255, 0, 1))
-        draw.add_text(
-            imgui.ImVec2(left + size + 8 * scale, viewport.pos.y + (34 * scale - imgui.get_font_size()) / 2),
-            green,
-            text,
-        )
-
-    def _clear_simulation(self) -> None:
-        """Release scene resources while retaining the window and its workspace layout."""
-        self.renderer.window.switch_to()
-        self.clear_all_layers()
-        self.marker_groups = ()
-        self._owner = None
-        self._program_restart = None
-        self._view_controls = None
-        self._live_plots_callback = None
-        self._particle_color_buffer = None
-        self._particle_color_buffer_value = None
-        self._mpm_particle_flags_cache_key = None
-        self._mpm_particles_all_active = False
-        self._fullscreen_image_active = False
-        if self.gui is not None:
-            self.gui.configure_example_browser({}, None)
-            # Application panels capture the old simulation, so retain only window-owned
-            # callbacks. Newton preserves panel/stats/rendering callbacks across model changes.
-            for position, callbacks in self._window_ui_callbacks.items():
-                self.gui._ui_callbacks[position] = list(callbacks)
-
-    def _bind_simulation(self, window_cfg: WindowCfg, metadata: dict) -> None:
-        """Bind presentation settings for the next simulation without resizing its window."""
-        self.window_cfg = window_cfg
-        self._metadata = metadata
-        backend = metadata["physics_backend"]
-        self._backend_display = _BACKEND_DISPLAY_NAMES.get(backend, backend)
-        self._paused_training = self._reset_requested = self._close_requested = False
-        self._paused = self._step_requested = False
-        if self._workspace_enabled:
-            self.set_rendering_paused(False)
-        self.renderer.set_title("Isaac Lab")
 
     def _request_reset(self) -> None:
-        """Restart packaged programs or reset the episode at the environment boundary."""
-        if self._program_restart is not None:
-            self._program_restart()
-        else:
-            self._reset_requested = True
+        self._reset_requested = True
+        if self._history is not None:
+            self._history.clear()
 
     @property
     def camera_speed(self) -> float:
@@ -449,15 +387,10 @@ class NewtonViewerGL(ViewerGL):
                 imgui.ImVec2(io.display_size[0], panel_h),
             )
 
-            if not imgui.begin(f"Isaac Lab · Newton v{nt.__version__}"):
+            if not imgui.begin(f"Newton Viewer v{nt.__version__}"):
                 imgui.end()
                 return
 
-            origin = imgui.get_cursor_screen_pos()
-            draw_isaaclab_logo(imgui, imgui.get_window_draw_list(), origin.x, origin.y, 26 * s)
-            imgui.dummy(imgui.ImVec2(34 * s, 26 * s))
-            imgui.same_line()
-            imgui.text("Isaac Lab")
             imgui.separator()
 
             # Layers panel callback (ViewerGL built-in, only shown with >1 layer).
@@ -728,59 +661,37 @@ class NewtonViewerGL(ViewerGL):
         tip("Draw each body's inertia as a box")
 
     def _render_training_controls(self, imgui):
-        """Render Isaac Lab training control widgets inside the Isaac Lab panel section."""
-        if not self._workspace_enabled:
-            pause_label = "Resume Simulation" if self._paused_training else "Pause Simulation"
-            if imgui.button(pause_label):
-                self._paused_training = not self._paused_training
-            hover_tooltip(imgui, "Stop or resume stepping the simulation. The window keeps updating")
+        """Render the Isaac Lab playback controls inside the Simulation section."""
+        pause_label = "Resume Simulation" if self._paused_training else "Pause Simulation"
+        if imgui.button(pause_label):
+            self._paused_training = not self._paused_training
+        hover_tooltip(
+            imgui,
+            "Stop or resume stepping the simulation. The window keeps updating",
+        )
 
-        rendering_label = "Resume Rendering" if self.is_rendering_paused() else "Pause Rendering"
+        rendering_label = "Resume Rendering" if self._paused else "Pause Rendering"
         if imgui.button(rendering_label):
-            if self._workspace_enabled:
-                self.set_rendering_paused(not self.is_rendering_paused())
-            else:
-                self._paused = not self._paused
+            self._paused = not self._paused
+        hover_tooltip(imgui, "Freeze or resume the window image (Space). The simulation keeps running")
 
-        hover_tooltip(imgui, "Freeze or resume the window image. The simulation can keep running")
-
-        if not self._workspace_enabled:
-            if imgui.button("Reset Episode"):
-                self._request_reset()
-            hover_tooltip(imgui, "Reset every environment on the next step")
-        elif self.model is not None:
-            if self._has_environment_controls():
-                self._render_environment_controls(imgui)
-            if self._lidar_available:
-                _, self.show_lidar_hits = imgui.checkbox("Show Lidar Hits", self.show_lidar_hits)
-            if self.marker_groups and imgui.collapsing_header("Visualization Markers"):
-                self._draw_marker_controls(imgui)
-
-        _, self.window_cfg.fps = imgui.slider_float("Window FPS", self.window_cfg.fps, 1.0, 120.0, "%.0f FPS")
-        if imgui.is_item_hovered():
-            imgui.set_tooltip("Maximum window updates per second; independent of simulation speed.")
+        if imgui.button("Reset Episode"):
+            self._reset_requested = True
+        hover_tooltip(imgui, "Reset every environment on the next step")
 
     def is_training_paused(self) -> bool:
-        """Return whether simulation is paused by viewer controls."""
+        """Return whether the simulation is paused or the timeline is showing a recorded frame."""
         if self._workspace_enabled:
-            workspace = self.gui.workspace
-            history = workspace.history if workspace is not None else None
-            return self._paused or (history is not None and history.replaying)
+            return self.is_paused() or (self._history is not None and self._history.replaying)
         return self._paused_training
 
     def consume_step_request(self) -> bool:
-        """Consume one physics-frame request, advancing display history independently."""
+        """Consume the native single-step request for live physics or history playback."""
         return self._workspace_enabled and self._step_requested and self.should_step()
 
     def is_rendering_paused(self) -> bool:
-        """Return whether rendering is paused by viewer controls.
-
-        Native workspace transport pauses simulation independently of rendering. Legacy viewers
-        use ``self._paused`` for both Space and the Isaac Lab rendering button.
-        """
-        if self._workspace_enabled:
-            return super().is_rendering_paused()
-        return self._paused
+        """Return whether the viewer is holding the displayed frame."""
+        return super().is_rendering_paused() if self._workspace_enabled else self._paused
 
     def request_close(self) -> None:
         """Close the window once the current frame ends."""
@@ -789,6 +700,12 @@ class NewtonViewerGL(ViewerGL):
     def begin_frame(self, time: float) -> None:
         """Update mesh VAOs in their owning context because VAOs are not shared between viewers."""
         self.renderer.window.switch_to()
+        if self._workspace_enabled:
+            workspace = self.gui.workspace
+            workspace.bind()
+            _bind_timeline_imgui(workspace)
+            if self._history is not None and self._history.replaying and not self.is_paused():
+                self.should_step()
         super().begin_frame(time)
 
     def is_running(self) -> bool:
@@ -1002,24 +919,18 @@ class NewtonVisualizerBase(BaseVisualizer):
         )
         if not self._runtime_headless:
             # pyglet sets WM_CLASS from the window caption, which ViewerGL defaults to "Newton".
-            write_desktop_entry("isaaclab-newton-gl-viewer", "Isaac Lab", "Newton", _NEWTON_ICON_DIR / "icon_64.png")
-        metadata = {
-            "num_envs": sim.get_scene_data_provider().num_envs,
-            "physics_backend": self.physics_backend,
-            "visualizer_type": self.cfg.backend.visualizer_type,
-            "gravity": sim.cfg.gravity,
-        }
-        session = NewtonGLVisualizer._active_window_session
-        if session is not None and not self._runtime_headless and isinstance(self, NewtonGLVisualizer):
-            self._viewer = session.take()
+            write_desktop_entry("isaaclab-newton-gl-viewer", "Newton", "Newton", _NEWTON_ICON_DIR / "icon_64.png")
         with wp.ScopedDevice(sim.device):
-            if self._viewer is None:
-                self._viewer = NewtonViewerGL(
-                    width=self.cfg.window.size[0], height=self.cfg.window.size[1], headless=self._runtime_headless,
-                    metadata=metadata, window_cfg=self.cfg.window, capture_logs=True,
-                )  # fmt: skip
-            else:
-                self._viewer._bind_simulation(self.cfg.window, metadata)
+            self._viewer = NewtonViewerGL(
+                width=self.cfg.window.size[0], height=self.cfg.window.size[1], headless=self._runtime_headless,
+                metadata={
+                    "num_envs": sim.get_scene_data_provider().num_envs,
+                    "physics_backend": self.physics_backend,
+                    "gravity": sim.cfg.gravity,
+                },
+                window_cfg=self.cfg.window,
+                capture_logs=True,
+            )  # fmt: skip
         self._viewer.marker_groups = sim.vis_marker_registry.get_groups().values()
         self._viewer._view_controls = self._draw_streaming_view_controls
         self._viewer.camera_keys_suspended = not self._camera_keys_enabled
@@ -1995,7 +1906,7 @@ class NewtonVisualizerBase(BaseVisualizer):
         return self._viewer is not None and self._viewer.is_training_paused()
 
     def consume_step_request(self) -> bool:
-        """Consume one physics-frame request from the native workspace transport."""
+        """Consume a single physics step request from the viewer."""
         return self._viewer is not None and self._viewer.consume_step_request()
 
     def is_rendering_paused(self) -> bool:
@@ -2064,7 +1975,7 @@ class NewtonVisualizerBase(BaseVisualizer):
         # while rendering is paused the tracking view keeps its last frame, instead of picking up the window's view
         frame_id = (
             frame.timestamp
-            if self.is_rendering_paused() and frame.data is not None
+            if self._viewer is not None and self._viewer.is_rendering_paused() and frame.data is not None
             else self._sim.get_physics_step_count()
         )
         return view.read_rgb(frame_id)
@@ -2072,126 +1983,6 @@ class NewtonVisualizerBase(BaseVisualizer):
 
 class NewtonGLVisualizer(NewtonVisualizerBase):
     """Newton model rendering, picking, and contact overlays used by the GL visualizer."""
-
-    class _WindowSession:
-        """Own native windows between successive, independently owned simulations."""
-
-        def __init__(self) -> None:
-            self.viewers: list[NewtonViewerGL] = []
-            self._loading_viewers: list[tuple[NewtonViewerGL, bool]] = []
-            self._last_loading_frame = -math.inf
-
-        @contextlib.contextmanager
-        def loading(self, text: str) -> Iterator[None]:
-            """Animate retained windows on their owning thread while the next program loads.
-
-            Startup activity reports repaint the splash on the owning thread. Rendering stops
-            when the next simulation claims a window; blocking work can delay an animation frame.
-            """
-            if self._loading_viewers:
-                yield
-                return
-            for viewer in self.viewers:
-                if viewer.gui is not None and hasattr(viewer.gui, "show_loading_splash") and viewer.is_running():
-                    self._loading_viewers.append((viewer, viewer.gui.show_ui))
-                    viewer._loading_started = time.monotonic()
-                    # Scene construction can replace model references between calls. Draw only
-                    # the splash until the new visualizer owns the window again.
-                    viewer.gui.show_ui = False
-                    viewer.show_loading_splash(text)
-            if not self._loading_viewers:
-                yield
-                return
-            try:
-                self._last_loading_frame = -math.inf
-                self._pump_loading()
-                owner_thread = threading.get_ident()
-
-                def refresh(_activity: str | None) -> None:
-                    if threading.get_ident() == owner_thread:
-                        self._pump_loading()
-
-                with activity_callback(refresh):
-                    yield
-            finally:
-                self._finish_loading()
-
-        def _pump_loading(self) -> None:
-            """Refresh at most fifteen times a second, without touching physics state."""
-            if not self._loading_viewers:
-                return
-            now = time.monotonic()
-            if now - self._last_loading_frame < 1 / 15:
-                return
-            self._last_loading_frame = now
-            if any(device.is_capturing for device in wp.get_devices()):
-                return
-            for viewer, _ in self._loading_viewers:
-                if not viewer.is_running():
-                    raise SystemExit(0)
-                viewer.renderer.window.switch_to()
-                viewer.begin_frame(0.0)
-                viewer.end_frame()
-                if not viewer.is_running():
-                    raise SystemExit(0)
-
-        def _finish_loading(self) -> None:
-            """Restore presentation when the next simulation claims the window or loading ends."""
-            for viewer, show_ui in self._loading_viewers:
-                viewer.hide_loading_splash()
-                viewer.gui.show_ui = show_ui
-                viewer._loading_started = None
-            self._loading_viewers.clear()
-
-        def take(self) -> NewtonViewerGL | None:
-            self._finish_loading()
-            while self.viewers:
-                viewer = self.viewers.pop(0)
-                if viewer.is_running():
-                    return viewer
-            return None
-
-        def retain(self, viewer: NewtonViewerGL) -> None:
-            self.viewers.append(viewer)
-            viewer._clear_simulation()
-
-        def close(self) -> None:
-            self._finish_loading()
-            while self.viewers:
-                viewer = self.viewers.pop()
-                if viewer.is_running():
-                    NewtonGLVisualizer._release_windows_focus(viewer)
-                    viewer.close()
-
-    @staticmethod
-    def _release_windows_focus(viewer: NewtonViewerGL) -> None:
-        if sys.platform == "win32":
-            window = viewer.renderer.window
-            if window.context is not None:
-                # Release focus while pyglet's weak event handlers still have live targets.
-                window.set_visible(False)
-
-    _active_window_session: _WindowSession | None = None
-
-    @classmethod
-    @contextlib.contextmanager
-    def window_session(cls) -> Iterator[_WindowSession]:
-        """Keep interactive GL windows open across successive simulations in this scope.
-
-        Each simulation releases its scene, callbacks, and history on close. The next visualizer
-        reuses its native window and workspace layout. Unclaimed windows close when the scope exits,
-        including when the next program fails to load. Headless visualizers retain their normal lifetime.
-        """
-        if NewtonGLVisualizer._active_window_session is not None:
-            yield NewtonGLVisualizer._active_window_session
-            return
-        session = NewtonGLVisualizer._WindowSession()
-        NewtonGLVisualizer._active_window_session = session
-        try:
-            yield session
-        finally:
-            NewtonGLVisualizer._active_window_session = None
-            session.close()
 
     @property
     def visual_material_writer(self):
@@ -2246,7 +2037,6 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         super().__init__(cfg)
         self._viewer_picking_binding = self._ViewerPickingBinding()
         self._picking_enabled = False
-        self._history_recording_initialized = False
         self._cfg_visible_env_ids: list[int] | None = None
         self._visible_env_count: int | None = None
         self._num_envs = 0
@@ -2293,9 +2083,6 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
 
         self._picking_enabled = self.cfg.backend.enable_picking and picking_supported and not self._runtime_headless
         self._bind_viewer_model()
-        if self._viewer._workspace_enabled:
-            # The workspace draws registered inspection callbacks instead of the legacy sidebar.
-            self._viewer.register_ui_callback(self._draw_streaming_view_controls, position="side")
         if self._picking_enabled:
             # Keep Newton's public force path scoped to picking for this integration.
             self._viewer.wind = None
@@ -2363,31 +2150,39 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         self._viewer._lidar_available = scene_has_lidar(sim)
 
     def _bind_viewer_model(self) -> None:
-        """Bind the display scene and the Newton backend's inspection components."""
+        """Bind the scene and the active Newton solver's inspection data."""
         viewer = self._viewer
         viewer.set_model(self.backend.model)
         self._geometry_change_version = self.backend.geometry_change_version
-        if viewer._workspace_enabled and self.physics_backend == "newton":
-            viewer.set_solver(self.backend.solver)
-            viewer.set_control(self.backend.control)
-            viewer.set_collision_pipeline(self.backend.collision_pipeline)
+        if viewer._workspace_enabled:
+            if self.physics_backend == "newton":
+                viewer.set_solver(self.backend.solver)
+                viewer.set_collision_pipeline(self.backend.collision_pipeline)
+                viewer.set_control(self.backend.control)
+            viewer.register_ui_callback(self._draw_workspace_controls, position="side")
+        else:
+            viewer.register_ui_callback(viewer._render_training_controls, position="side")
+
+    def _draw_workspace_controls(self, imgui) -> None:
+        """Expose Isaac Lab camera and marker controls in Newton's Controls tab."""
+        viewer = self._viewer
+        self._draw_streaming_view_controls(imgui)
+        if viewer._has_environment_controls():
+            viewer._render_environment_controls(imgui)
+        if viewer.marker_groups and imgui.collapsing_header("Visualization Markers"):
+            viewer._draw_marker_controls(imgui)
+        if viewer._lidar_available and not self.rtx_rendering:
+            _, viewer.show_lidar_hits = imgui.checkbox("Show Lidar Hits", viewer.show_lidar_hits)
+
+    def _log_lidar_hits(self, viewer: Any) -> None:
+        """Log every visualized environment's lidar hits into the Newton GL scene."""
+        self._logged_lidar_names = sync_lidar_hits(
+            self._sim, self._env_ids, viewer, viewer.show_lidar_hits, self._logged_lidar_names
+        )
 
     def _render_frame(self) -> None:
         """Render one GL frame for the window or an on-demand capture."""
         viewer = self._viewer
-        workspace_enabled = getattr(viewer, "_workspace_enabled", False)
-        if workspace_enabled:
-            workspace = viewer.gui.workspace
-            workspace.bind()
-            if not self._history_recording_initialized and workspace.history is not None:
-                if self.cfg.backend.record_history is not None:
-                    workspace.history.set_recording(self.cfg.backend.record_history)
-                self._history_recording_initialized = True
-            bind_timeline_compatibility(workspace)
-            # Paused single-steps advance physics while UI-only redraws pass dt=0.
-            self._sim_time = self._sim.get_physics_step_count() * self._sim.get_physics_dt()
-            if workspace.history is not None and workspace.history.replaying and not viewer.is_paused():
-                viewer.should_step()
         appearance = self._rtx_appearance
         # the previous window frame showed the message; a capture borrowing the view must not start the switch
         if self._rtx_switch == "requested" and not self._borrowing_view:
@@ -2400,33 +2195,52 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         try:
             if appearance is not None and self.rtx_rendering and appearance.available and appearance.poll():
                 self.current_image_view.invalidate()  # a sky finished downloading, whether or not its panel is open
+            if viewer._workspace_enabled:
+                # Single-step and paused redraws must report actual physics time.
+                self._sim_time = self._sim.get_physics_step_count() * self._sim.get_physics_dt()
             viewer.begin_frame(self._sim_time)
         except BaseException:
             if self._rtx_switch == "loading":  # the switch failed before the first RTX frame
                 self._rtx_switch = None
             raise
-        rendering_paused = viewer.is_rendering_paused() if workspace_enabled else viewer.is_paused()
         try:
             viewer.image_matches_camera = self.rtx_rendering
             pose_view = self._pose_source_view()
-            # Keep the tracking camera with the displayed scene, including during a workspace single-step.
-            if self._is_tracking_view(pose_view) and not rendering_paused:
+            # a paused scene is frozen, and so is its camera
+            if self._is_tracking_view(pose_view) and not viewer.is_rendering_paused():
                 self._apply_view_pose(pose_view)
             if self.current_image_view.camera is not None:
                 self._navigate_scene_camera()
                 self._refresh_rtx_markers()
                 self._refresh_paused_rtx_view(self._log_rtx_overlays())
                 self._log_streaming_image()
-            elif not rendering_paused:
+            elif not viewer.is_rendering_paused():
                 state = self._update_state()
-                self._log_scene_state(state)
-                self._logged_lidar_names = sync_lidar_hits(
-                    self._sim, self._env_ids, viewer, viewer.show_lidar_hits, self._logged_lidar_names
-                )
+                if state.body_q is None or len(state.body_q):
+                    if self._geometry_change_version != self.backend.geometry_change_version:
+                        viewer.notify_model_changed(newton.ModelFlags.SHAPE_TYPE_AND_SOURCE)
+                        self._geometry_change_version = self.backend.geometry_change_version
+                    viewer.log_state(state)
+                    if self.physics_backend == "newton":
+                        contacts = self.backend.contacts
+                        if contacts is not None:
+                            if viewer._workspace_enabled:
+                                viewer.log_contacts(contacts, state, observables=self.backend.contact_observables)
+                            else:
+                                viewer.log_contacts(contacts, state)
+                        else:
+                            self._log_scene_contact_sensor_arrows()
+                        if viewer._workspace_enabled and self.backend.solver_observables is not None:
+                            viewer.log_observables(self.backend.solver_observables)
+                    else:
+                        self._log_scene_contact_sensor_arrows()
+                    if self.cfg.enable_markers:
+                        render_newton_visualization_markers(viewer, self._env_ids, num_envs=self.backend.model.num_envs)
+                self._log_lidar_hits(viewer)
             for name, arguments in self._pending_mesh_submissions.items():
                 viewer.log_mesh(name, **arguments)
             self._pending_mesh_submissions.clear()
-            if not rendering_paused and not self._borrowing_view:  # a capture must not add plot samples
+            if not viewer.is_rendering_paused() and not self._borrowing_view:  # a capture must not add plot samples
                 self._render_live_plots()
         finally:
             viewer.end_frame()
@@ -2437,26 +2251,6 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         self._last_render_step = self._sim.get_physics_step_count()
         if self.current_image_view.camera is None:
             self.current_image_view.invalidate()
-
-    def _log_scene_state(self, state: newton.State) -> None:
-        """Submit live scene data for Newton to display, record, or substitute on replay."""
-        if state.body_q is None or len(state.body_q):
-            if self._geometry_change_version != self.backend.geometry_change_version:
-                self._viewer.notify_model_changed(newton.ModelFlags.SHAPE_TYPE_AND_SOURCE)
-                self._geometry_change_version = self.backend.geometry_change_version
-            self._viewer.log_state(state)
-            newton_backend = self.physics_backend == "newton"
-            contacts = self.backend.contacts if newton_backend else None
-            if contacts is None:
-                self._log_scene_contact_sensor_arrows()
-            elif self._viewer._workspace_enabled and self.backend.contact_observables is not None:
-                self._viewer.log_contacts(contacts, state, observables=self.backend.contact_observables)
-            else:
-                self._viewer.log_contacts(contacts, state)
-            if newton_backend and self._viewer._workspace_enabled and self.backend.solver_observables is not None:
-                self._viewer.log_observables(self.backend.solver_observables)
-            if self.cfg.enable_markers:
-                render_newton_visualization_markers(self._viewer, self._env_ids, num_envs=self.backend.model.num_envs)
 
     def _log_rtx_overlays(self) -> bool:
         """Draw the line and arrow overlays the HUD enables, and the drag arrow, as meshes in OVRTX.
@@ -2548,24 +2342,6 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         if self.backend.geometry_offsets:
             provider.get_geometry_points(output=state.particle_q, offsets=self.backend.geometry_offsets)
         return state
-
-    def _select_camera(self, index: int, *, keep_pose: bool = False) -> None:
-        """Start a fresh display history when switching between scene and sensor views."""
-        self._detach_workspace()
-        super()._select_camera(index, keep_pose=keep_pose)
-
-    def _detach_workspace(self) -> None:
-        """Release history snapshots and borrowed scene references together."""
-        if self._viewer is not None and self._viewer._workspace_enabled:
-            self._viewer.gui.workspace.detach()
-
-    def consume_reset_request(self) -> bool:
-        """Discard display history when the environment accepts a requested episode restart."""
-        requested = super().consume_reset_request()
-        if requested:
-            self._detach_workspace()
-            self._last_render_step = -1
-        return requested
 
     def _rtx_view(self):
         """The OVRTX viewer camera's image view, or None when the scene has none."""
@@ -2724,7 +2500,6 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
     def reset(self, soft: bool = False) -> None:
         """Restore GL overlays and picking after the shared model binding changes."""
         super().reset(soft)
-        self._detach_workspace()
         if soft or not self._is_initialized or self._is_closed:
             return
         backend = self._sim.get_or_create_backend(self.newton_cfg)
@@ -2733,8 +2508,6 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         self.backend = backend
         self._transform_mapping = self._sim.get_scene_data_provider().create_mapping(list(backend.model.body_label))
         self._bind_viewer_model()
-        if self._viewer._workspace_enabled:
-            self._viewer.register_ui_callback(self._draw_streaming_view_controls, position="side")
         self._viewer._view_controls = self._draw_streaming_view_controls
         if self._picking_enabled:
             self._viewer.wind = None
@@ -2765,16 +2538,11 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
             if self._picking_enabled:
                 # Captured graphs retain neutral picking inputs until their last replay.
                 self._viewer_picking_binding.deactivate()
-            self._detach_workspace()
-            if self._viewer is not None:
-                session = NewtonGLVisualizer._active_window_session
-                if session is not None and not self._runtime_headless and self._viewer.is_running():
-                    session.retain(self._viewer)
-                else:
-                    if not self._runtime_headless:
-                        NewtonGLVisualizer._release_windows_focus(self._viewer)
-                    if getattr(self._viewer, "_workspace_enabled", False):
-                        self._viewer.gui.close_console()
+            if sys.platform == "win32" and self._viewer is not None and not self._runtime_headless:
+                window = self._viewer.renderer.window
+                if window.context is not None:
+                    # Release focus while pyglet's weak event handlers still have live targets.
+                    window.set_visible(False)
         finally:
             self._viewer = self.backend = self._transform_mapping = None
             super().close()
@@ -2838,11 +2606,12 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         restart: Callable[[], None],
         current: str | None,
     ) -> None:
-        """Show the Isaac Lab catalog in Newton's Examples explorer."""
-        if self._viewer is not None and self._viewer.gui is not None:
-            self._viewer.gui.configure_example_browser(catalog, select)
-            self._viewer.gui._example_current = current
-            self._viewer._program_restart = restart
+        """Use Newton's native browser and restart button for packaged programs."""
+        viewer = self._viewer
+        if viewer is not None and viewer.gui is not None:
+            viewer.gui.configure_example_browser(catalog, select)
+            viewer.gui._example_current = current
+            viewer.set_reset_callback(restart)
 
     def register_ui_callback(self, callback: Callable[[Any], None], position: str = "side") -> None:
         """Add a panel to the viewer's ImGui interface.

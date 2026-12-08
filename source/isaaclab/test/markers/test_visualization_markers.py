@@ -440,6 +440,9 @@ def test_visualizer_step_renders_markers_and_closes_frame(monkeypatch, caplog, m
         def is_paused(self):
             return False
 
+        def is_rendering_paused(self):
+            return False
+
         def is_running(self):
             return True
 

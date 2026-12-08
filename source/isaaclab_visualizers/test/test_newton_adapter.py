@@ -14,7 +14,7 @@ import textwrap
 from contextlib import nullcontext
 from functools import partial
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import numpy as np
 import pytest
@@ -361,11 +361,10 @@ def test_newton_viewer_camera_keys_ignore_mouse_capture(monkeypatch):
     viewer._camera_speed = 1.0
     viewer._paused = False
     viewer._rendering_paused = False
-    viewer.renderer = SimpleNamespace(
-        window=SimpleNamespace(context=object()), is_key_down=lambda symbol: symbol == key.W, set_title=Mock()
-    )
+    viewer.renderer = SimpleNamespace(is_key_down=lambda symbol: symbol == key.W)
 
     gui = ViewerGui.__new__(ViewerGui)
+    gui.workspace_enabled = False
     gui.ui = SimpleNamespace(
         is_available=True,
         is_capturing=lambda: True,
@@ -450,25 +449,6 @@ def test_newton_gl_viewer_rendering_pause_state_stays_in_sync_with_space_key():
     resume_click = _FakeTrainingControlsImgui(clicked_label="Resume Rendering")
     viewer._render_training_controls(resume_click)
     assert viewer.is_rendering_paused() is False
-
-
-def test_workspace_visibility_control_updates_the_isaaclab_viewer():
-    """Changing Visible Envs in the workspace reaches the visualizer that owns tracking and RTX visibility."""
-    viewer = NewtonViewerGL.__new__(NewtonViewerGL)
-    viewer._workspace_enabled = True
-    viewer.is_rendering_paused = lambda: False
-    viewer.window_cfg = WindowCfg()
-    viewer.model = object()
-    viewer.marker_groups = []
-    viewer._owner = SimpleNamespace(
-        tracking_env_only=False, visible_env_count=8, visible_env_limit=8, set_visible_env_count=Mock()
-    )
-    imgui = _FakeTrainingControlsImgui()
-    imgui.slider_int = lambda _label, _value, _minimum, _maximum: (True, 3)
-
-    viewer._render_training_controls(imgui)
-
-    viewer._owner.set_visible_env_count.assert_called_once_with(3)
 
 
 def test_newton_gl_viewer_skips_picking_only_while_a_fullscreen_image_is_shown(monkeypatch):
@@ -703,7 +683,6 @@ def _make_newton_visualizer(viewer, scene_data_provider=None, state=None, *, cfg
         state_0=state,
         geometry_offsets={},
         contacts=None,
-        solver=None,
         geometry_change_version=0,
     )
     visualizer._geometry_change_version = 0
@@ -714,7 +693,6 @@ def _make_newton_visualizer(viewer, scene_data_provider=None, state=None, *, cfg
     visualizer._sim = SimpleNamespace(
         get_scene_data_provider=lambda: provider,
         get_physics_step_count=lambda: visualizer._sim_time,
-        get_physics_dt=lambda: 1.0,
         is_rendering=True,
         backend_manager=NewtonManager(NewtonCfg()),
     )
@@ -794,7 +772,9 @@ def test_newton_visualizer_hard_reset_rebinds_viewer_model(monkeypatch, picking)
     viewer.set_model.assert_called_once_with(new_model)
     assert visualizer._geometry_change_version == 3
     assert viewer._view_controls == visualizer._draw_streaming_view_controls
-    viewer.register_ui_callback.assert_not_called()
+    assert viewer.register_ui_callback.call_args_list == [
+        call(viewer._render_training_controls, position="side"),
+    ]
     viewer.set_visible_worlds.assert_called_once_with([1, 3])
     viewer.set_world_offsets.assert_called_once_with((2.0, 0.0, 0.0))
     assert viewer.show_contacts is True
@@ -1182,7 +1162,7 @@ def test_headless_streaming_recording_advances_with_physics(monkeypatch, tmp_pat
     sim = object.__new__(SimulationContext)
     sim.cfg = SimpleNamespace(visualizer_cfgs=[cfg], dt=0.01)
     sim._has_gui = sim._xr_enabled = False
-    sim._is_stopped = sim._visualizers_started = sim._reset_requested = False
+    sim._visualizers_started = False
     sim.get_setting = lambda name: False
     sim._physics_step_count, sim._backend_registry = 0, []
     sim.backend_manager = Mock(step=Mock(return_value=1))

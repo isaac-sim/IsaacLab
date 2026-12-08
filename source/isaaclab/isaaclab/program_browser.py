@@ -13,14 +13,11 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .programs import ProgramSpec
     from .sim import SimulationContext
+    from .visualizers import BaseVisualizer
 
 
 class ProgramBrowser:
-    """List packaged programs in Newton GL windows and remember the one the user picks.
-
-    Picking a program or requesting a reset stops the current simulation. After the program
-    cleans up, the launcher retains the window between Kitless programs or starts a fresh process for Kit.
-    """
+    """List packaged programs in Newton GL and request the next CLI launch."""
 
     def __init__(
         self, catalogs: dict[str, tuple[ProgramSpec, ...]], current: tuple[str, ProgramSpec] | None = None
@@ -59,21 +56,21 @@ class ProgramBrowser:
             if visualizer.cfg.backend.visualizer_type == "newton" and id(visualizer) not in self._attached:
                 self._attached.add(id(visualizer))
                 visualizer._configure_program_browser(
-                    self._tree, self._select_callback(sim), self._restart_callback(sim), self._current
+                    self._tree, self._select_callback(visualizer), self._restart_callback(visualizer), self._current
                 )
 
-    def _select_callback(self, sim: SimulationContext) -> Callable[[str], None]:
+    def _select_callback(self, visualizer: BaseVisualizer) -> Callable[[str], None]:
         def select(key: str) -> None:
             if key in self._programs and self.selected is None and not self.restart_requested:
                 self.selected = self._programs[key]
-                sim.stop()
+                visualizer.request_close()
 
         return select
 
-    def _restart_callback(self, sim: SimulationContext) -> Callable[[], None]:
+    def _restart_callback(self, visualizer: BaseVisualizer) -> Callable[[], None]:
         def restart() -> None:
             if self.selected is None and not self.restart_requested:
                 self.restart_requested = True
-                sim.stop()
+                visualizer.request_close()
 
         return restart

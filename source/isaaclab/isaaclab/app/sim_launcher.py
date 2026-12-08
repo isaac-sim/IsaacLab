@@ -17,7 +17,7 @@ from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import is_dataclass
 from types import SimpleNamespace
-from typing import Any, ClassVar
+from typing import Any
 
 import torch
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
@@ -55,20 +55,13 @@ _KIT_LAUNCHER = "isaaclab_isaacsim.app:KitLauncher"
 """Launcher for Kit needs that no config names, e.g. ``require_kit``."""
 
 
-class _ProgramRequiresFreshProcess(RuntimeError):
-    """Signal a packaged program switch that cannot reuse its process runtime."""
-
-
 class SimulationLauncher:
     """Starts the process runtime a resolved simulation config requires, and stops it.
 
     A backend package subclasses this and names the subclass in its config's ``launcher_type``.
     :func:`launch_simulation` constructs it, which starts the runtime, and calls :meth:`close` when the
-    simulation ends. A :meth:`session` can retain those runtimes across successive simulations.
+    simulation ends.
     """
-
-    _session_launchers: ClassVar[dict[str, SimulationLauncher] | None] = None
-    _session_uses_kit: ClassVar[bool | None] = None
 
     device: str | None = None
     """Simulation device chosen by the runtime, or None to keep the config's device."""
@@ -86,40 +79,6 @@ class SimulationLauncher:
         Args:
             exit_code: Exit status of the simulation, for runtimes that end the process.
         """
-
-    @classmethod
-    @contextmanager
-    def session(cls) -> Generator[None, None, None]:
-        """Reuse process runtimes across simulations until the surrounding scope exits.
-
-        Kitless simulations can share their launchers. A Kit simulation keeps its startup settings
-        for the initial program only and must switch through a fresh process. Nested sessions join
-        the surrounding scope. Runtimes close in reverse startup order with the scope's exit status
-        after all simulation consumers have been released.
-        """
-        if SimulationLauncher._session_launchers is not None:
-            yield
-            return
-
-        SimulationLauncher._session_launchers = {}
-        exit_code = 0
-        try:
-            yield
-        except KeyboardInterrupt:
-            exit_code = 130
-            raise
-        except SystemExit as exc:
-            exit_code = exc.code if isinstance(exc.code, int) else int(exc.code is not None)
-            raise
-        except BaseException:
-            exit_code = 1
-            raise
-        finally:
-            launchers = SimulationLauncher._session_launchers
-            SimulationLauncher._session_launchers = None
-            SimulationLauncher._session_uses_kit = None
-            for launcher in reversed(launchers.values()):
-                launcher.close(exit_code)
 
 
 def add_launcher_args(parser: argparse.ArgumentParser) -> None:
@@ -398,10 +357,6 @@ def validate_launch(  # noqa: C901
             simulations[0].visualizer_cfgs.append(producer)
             viewers.append(producer)
 
-    for viewer in viewers:
-        if isinstance(viewer.backend, NewtonGLBackendCfg) and viewer.backend.record_history is None:
-            viewer.backend.record_history = launcher_args.get("record_history", True)
-
     # Declare RTX perspective cameras before scene construction; runtime viewers only borrow their output.
     scene_cfg = next((node for node in configs if isinstance(node, InteractiveSceneCfg)), None)
     # A Newton window can switch its main view to an OVRTX camera, which must already exist in the scene.
@@ -499,7 +454,7 @@ def launch_simulation(
     """Context manager that launches the appropriate simulation runtime for *cfg*.
 
     Resolves configured consumers before starting their required runtimes. Each runtime starts
-    once and closes on exit, or at the end of an active :meth:`SimulationLauncher.session`.
+    once and closes on exit.
 
     Resolve viewer and physics choices on the same config used to construct the simulation::
 
@@ -522,20 +477,10 @@ def launch_simulation(
               a tool that reaches a Kit-only extension API. This is additive -- it can only turn a
               kitless launch into a Kit one, never the reverse, so a config that already needs Kit
               still launches it when the key is absent or ``False``.
-            * ``record_history``: Default for Newton workspace history when its backend config
-              leaves the choice unset. Training entrypoints supply ``False`` to avoid automatic
-              host snapshots; other workflows default to ``True``.
     """
     launcher_args = {} if launcher_args is None else launcher_args
     launcher_args = vars(launcher_args) if isinstance(launcher_args, argparse.Namespace) else launcher_args
     configs, kit_sources = validate_launch(cfg, launcher_args)
-    retained_launchers = SimulationLauncher._session_launchers
-    if retained_launchers is not None:
-        # Even a launcherless Newton simulation occupies the retained program session.
-        uses_kit = SimulationLauncher._session_uses_kit
-        if uses_kit is not None and (uses_kit or kit_sources):
-            raise _ProgramRequiresFreshProcess("Switching a Kit simulation requires a fresh process.")
-        SimulationLauncher._session_uses_kit = bool(kit_sources)
     sim_cfg = next((node for node in configs if isinstance(node, SimulationCfg)), None)
     physics_cfg = next((node for node in configs if isinstance(node, PhysicsCfg)), None)
 
@@ -580,16 +525,7 @@ def launch_simulation(
         for node in configs
         if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)) and node.launcher_type
     ]
-    launcher_types = list(dict.fromkeys(launcher_types))
-    launchers = []
-    for launcher_type in launcher_types:
-        if retained_launchers is not None and launcher_type in retained_launchers:
-            launcher = retained_launchers[launcher_type]
-        else:
-            launcher = string_to_callable(launcher_type)(launcher_args)
-            if retained_launchers is not None:
-                retained_launchers[launcher_type] = launcher
-        launchers.append(launcher)
+    launchers = [string_to_callable(launcher_type)(launcher_args) for launcher_type in dict.fromkeys(launcher_types)]
     # after the launchers, so a started Kit already backs the settings
     device = launcher_args.get("device")
     for launcher in launchers:
@@ -626,6 +562,5 @@ def launch_simulation(
         context = SimulationContext.instance()
         if context is not None and context is not previous_context:
             SimulationContext.clear_instance()
-        if retained_launchers is None:
-            for launcher in reversed(launchers):
-                launcher.close(exit_code)
+        for launcher in reversed(launchers):
+            launcher.close(exit_code)
