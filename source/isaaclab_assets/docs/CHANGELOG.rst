@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+3.0.1 (2026-12-08)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :data:`~isaaclab_assets.robots.anymal.ANYDRIVE_3_LSTM_ACTUATOR_CFG` and
+  :data:`~isaaclab_assets.robots.unitree.GO1_ACTUATOR_CFG` to ONNX network files, which Newton runs inside its CUDA graph.
+
+
 3.0.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~
 

@@ -3,6 +3,47 @@ Changelog
 
 .. towncrier release notes start
 
+50.1.0 (2026-12-08)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``DirectMARLEnvCfg.num_rerenders_on_reset`` so multi-agent environments can refresh RTX images after resets.
+
+Changed
+^^^^^^^
+
+* Changed the network actuators to accept an ONNX network file whichever actuator runs it (``use_newton_actuators``):
+  Newton runs it with Warp-NN inside its CUDA graph, and :class:`~isaaclab.actuators.ActuatorNetLSTM` runs an LSTM
+  file in Newton's neural-drive layout, so one file serves both. An LSTM ONNX file must now take that layout's
+  time-major input, keep its scales inside its graph and use the graph names ``input``, ``h0``, ``c0`` and
+  ``torque``, ``h1``, ``c1``, which its metadata gives Newton with the state size.
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab.utils.buffers.DelayBuffer` returning older samples when its lag rose within an episode,
+  including :attr:`~isaaclab.managers.ObservationTermCfg.delay_hold_prob` below 1.0; reads now rise by at most one
+  lag per sample, so no read is older than the previous one.
+* Fixed :func:`~isaaclab.terrains.trimesh.mesh_terrains.star_terrain` sizing its bars from the x side only, which made
+  the bars cross the sub-terrain edge or stop short of the border when the sub-terrain is not square.
+* Fixed :func:`~isaaclab.utils.io.dump_yaml` writing slices, such as the default index selections of
+  :class:`~isaaclab.managers.SceneEntityCfg`, with the Python-specific ``!!python/object/apply:builtins.slice`` tag
+  that :func:`~isaaclab.utils.io.load_yaml` could not read back, so the ``params/env.yaml`` written by the training
+  scripts failed to load. Slices are now written as ``"slice(start,stop,step)"`` strings.
+* Fixed the computed and applied efforts of implicit actuators reading the joint state of an earlier physics step on
+  PhysX when the articulation keeps the backend joint order: :class:`~isaaclab.actuators.ActuatorCollection` now
+  refreshes the joint state before computing them.
+* Fixed ``launch_simulation`` dropping caller-set solver and GPU buffer values when ``--physics``
+  named the backend the config already used.
+* Fixed automatic and visualizer resets publishing stale poses to cameras, observations, and post-reset recorders.
+  Both reset sources now share one reset, forward, and render sequence without advancing actuator commands.
+  Viewer resets preserve natural episode-completion accounting.
+* Fixed frozen camera poses being read before reset events move their parents. The first capture refreshes only
+  reset cameras, while preserving explicit pose writes and the cached poses of cameras that were not reset.
+
+
 50.0.0 (2026-12-06)
 ~~~~~~~~~~~~~~~~~~~
 

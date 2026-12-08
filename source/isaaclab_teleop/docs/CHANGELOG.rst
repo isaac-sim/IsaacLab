@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+0.12.1 (2026-12-08)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the ``teleop`` extra to install the ``isaaccapture==1.7.135`` release.
+
+
 0.12.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~~
 
