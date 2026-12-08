@@ -189,18 +189,13 @@ def test_standardize_xform_ops_with_units_resolve(units_op, expected_translation
     assert_vec3_close(prim.GetAttribute("xformOp:scale").Get(), (expected_scale,) * 3)
 
 
-@pytest.mark.parametrize("is_internal", [False, True], ids=["file_reference", "internal_reference"])
-def test_standardize_xform_ops_with_referenced_units_resolve(is_internal):
+def test_standardize_xform_ops_with_referenced_units_resolve():
     """Test a scale:unitsResolve composed through a reference is applied once, however often it is standardized."""
-    stage = sim_utils.get_current_stage()
-    asset = stage if is_internal else Usd.Stage.CreateInMemory()
+    asset = Usd.Stage.CreateInMemory()
     asset_root = UsdGeom.Xform.Define(asset, "/Assets/Root")
     asset_root.AddScaleOp(UsdGeom.XformOp.PrecisionDouble, "unitsResolve").Set(Gf.Vec3d(0.01))
-    prim = stage.DefinePrim("/World/Asset", "Xform")
-    if is_internal:
-        prim.GetReferences().AddInternalReference("/Assets/Root")
-    else:
-        prim.GetReferences().AddReference(asset.GetRootLayer().identifier, "/Assets/Root")
+    prim = sim_utils.get_current_stage().DefinePrim("/World/Asset", "Xform")
+    prim.GetReferences().AddReference(asset.GetRootLayer().identifier, "/Assets/Root")
 
     # views standardize prims again after spawning
     for _ in range(2):

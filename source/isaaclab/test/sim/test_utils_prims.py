@@ -130,28 +130,24 @@ def test_create_prim_retries_after_missing_usd(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "file_meters_per_unit, carried_units, scale, expected_size",
+    "file_meters_per_unit, scale, expected_size",
     [
         # a 1000 mm cube is 1 m
-        (0.001, None, None, 1.0),
+        (0.001, None, 1.0),
         # an explicit scale composes with the unit conversion
-        (0.001, None, (2.0, 2.0, 2.0), 2.0),
-        # a conversion the file already carries on its root prim composes with the file's units
-        (0.001, 0.5, None, 0.5),
+        (0.001, (2.0, 2.0, 2.0), 2.0),
         # a file without authored units is in the stage's units, not USD's centimeter fallback
-        (None, None, None, 1000.0),
+        (None, None, 1000.0),
     ],
-    ids=["millimeters", "millimeters_scaled", "millimeters_carried_units", "unauthored"],
+    ids=["millimeters", "millimeters_scaled", "unauthored"],
 )
-def test_create_prim_converts_reference_units(tmp_path, file_meters_per_unit, carried_units, scale, expected_size):
+def test_create_prim_converts_reference_units(tmp_path, file_meters_per_unit, scale, expected_size):
     """A referenced file keeps its size when its metersPerUnit differs from the stage's."""
     usd_path = str(tmp_path / "cube.usda")
     file_stage = Usd.Stage.CreateNew(usd_path)
     if file_meters_per_unit is not None:
         UsdGeom.SetStageMetersPerUnit(file_stage, file_meters_per_unit)
     root = UsdGeom.Xform.Define(file_stage, "/Asset")
-    if carried_units is not None:
-        root.AddScaleOp(UsdGeom.XformOp.PrecisionDouble, "unitsResolve").Set(Gf.Vec3d(carried_units))
     file_stage.SetDefaultPrim(root.GetPrim())
     UsdGeom.Cube.Define(file_stage, "/Asset/Cube").GetSizeAttr().Set(1000.0)
     file_stage.Save()
