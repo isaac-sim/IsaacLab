@@ -15,7 +15,7 @@ Terms and task configuration
 
    Term
    AsyncTerm
-   Missing
+   OnMissing
    Executor
    Implementation
    State
@@ -86,7 +86,7 @@ Scene data
 
 .. autoclass:: Term
 .. autoclass:: AsyncTerm
-.. autoclass:: Missing
+.. autoclass:: OnMissing
    :members:
 .. autoclass:: Executor
    :members:

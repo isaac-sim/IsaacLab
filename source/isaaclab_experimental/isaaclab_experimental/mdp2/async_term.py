@@ -28,7 +28,7 @@ from .plan import TermOp
 from .terms import Implementation, Term, hook_arguments
 
 
-class Missing(enum.Enum):
+class OnMissing(enum.Enum):
     """What a step does while an :class:`AsyncTerm` has no new result."""
 
     WAIT = enum.auto()  # Wait for it: the step blocks, the physics does not advance, and the viewer keeps rendering
@@ -62,7 +62,7 @@ class AsyncTerm(Term):
     """
 
     compute: Callable[..., Any] | None = None
-    on_missing: Missing = Missing.WAIT
+    on_missing: OnMissing = OnMissing.WAIT
     executor: Executor = Executor.THREAD
     timeout: float | None = None  # Seconds that a wait may take before it raises, None for no limit
     start: Callable[[], None] | None = None  # Run once in the worker before the first ``compute``, such as to load
@@ -71,9 +71,11 @@ class AsyncTerm(Term):
     def __post_init__(self) -> None:
         if self.compute is None:
             raise ValueError("An AsyncTerm needs 'compute', the function that its worker runs.")
-        if self.torch is not None or self.warp is not None:
+        # A copy, such as of ``dataclasses.replace``, comes with the hooks of the term it copies.
+        own = self.torch is None or getattr(self.torch.compute, "__func__", None) is AsyncTerm._read
+        if not own or self.warp is not None:
             raise ValueError("An AsyncTerm runs 'compute' in its worker: it takes no 'torch' or 'warp' hooks.")
-        holds = self.on_missing is Missing.HOLD
+        holds = self.on_missing is OnMissing.HOLD
         # A holding term only reads its buffer, inside the graphs. A waiting one blocks on the host between them.
         hooks = Implementation(compute=self._read, reset=_clear if holds else None)
         object.__setattr__(self, "torch", hooks)
@@ -91,7 +93,7 @@ class AsyncTerm(Term):
 def _read(cache: dict, mask: torch.Tensor | None = None, **arguments: Any) -> Any:
     worker: AsyncWorker = cache["async"]
     if worker.output is None:
-        if worker.term.on_missing is Missing.WAIT:
+        if worker.term.on_missing is OnMissing.WAIT:
             worker.wait()
         return worker.value
     target = arguments[worker.output]
@@ -155,7 +157,7 @@ class AsyncWorker:
     def sync(self) -> None:
         """Exchange with the worker where a step starts: take a new result, and request the next. An action that
         waits does so here, before the physics steps."""
-        if self.term.on_missing is Missing.WAIT:
+        if self.term.on_missing is OnMissing.WAIT:
             if self.output is not None:
                 self.wait()
             return

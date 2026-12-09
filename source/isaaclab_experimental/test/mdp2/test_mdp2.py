@@ -3232,17 +3232,24 @@ def async_mdp(backend: str, **uses) -> tuple:
 
 @pytest.mark.parametrize("backend", ["torch", "warp"])
 def test_async_observation_waits_for_the_result_of_its_step(backend):
-    """A waiting observation is computed off the step, from the state its step reached."""
-    term = mdp2.AsyncTerm(compute=lambda joint_pos: 2.0 * joint_pos, shape=("worlds", "joints"))
-    observations = {"policy": {"model": mdp2.Observation(term, inputs={"joint_pos": robot.joint_pos})}}
+    """A waiting observation is computed off the step, from the action, the state its step reached, and the episode
+    length, which tells a model such as a world model the worlds that start an episode."""
+
+    def frames(action, joint_pos, episode_length):
+        return torch.stack([2.0 * joint_pos, action + episode_length[:, None]], dim=1)
+
+    term = dataclasses.replace(mdp2.AsyncTerm(compute=frames), shape=("worlds", 2, "joints"))
+    inputs = {"action": mdp2.last_action, "joint_pos": robot.joint_pos, "episode_length": mdp2.episode_length}
+    observations = {"policy": {"model": mdp2.Observation(term, inputs=inputs)}}
     mdp, scene, state, transition, workers, _ = async_mdp(backend, observations=observations)
     try:
-        for _ in range(3):
+        for step in range(1, 4):
             for worker in workers:
                 worker.sync()
             env_step(mdp, state, scene, torch.ones(2, 1), transition)
-            expected = 2.0 * scene.data("robot", "joint_pos").torch
-            assert expected.abs().min() > 0 and torch.equal(transition.observations["policy"].torch, expected)
+            joint_pos = scene.data("robot", "joint_pos").torch
+            expected = torch.cat([2.0 * joint_pos, torch.full((2, 1), 1.0 + step)], dim=1)
+            assert joint_pos.abs().min() > 0 and torch.equal(transition.observations["policy"].torch, expected)
     finally:
         for worker in workers:
             worker.shutdown()
@@ -3258,7 +3265,7 @@ def test_async_observation_holds_and_drops_results_of_ended_episodes():
         release.wait()
         return joint_pos + 1.0
 
-    term = mdp2.AsyncTerm(compute=compute, shape=("worlds", "joints"), on_missing=mdp2.Missing.HOLD)
+    term = mdp2.AsyncTerm(compute=compute, shape=("worlds", "joints"), on_missing=mdp2.OnMissing.HOLD)
     observations = {"policy": {"model": mdp2.Observation(term, inputs={"joint_pos": robot.joint_pos})}}
     mdp, scene, state, transition, workers, _ = async_mdp("torch", observations=observations)
     (worker,) = workers

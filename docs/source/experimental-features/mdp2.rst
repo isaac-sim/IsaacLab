@@ -334,16 +334,33 @@ worker and stops the worker when it closes.
    }
 
    # A device drives the joint targets; the step waits, without stepping the physics, until it has a valid frame.
-   device = mdp2.AsyncTerm(compute=teleop.advance, shape=("worlds", 0), executor=mdp2.Executor.INLINE)
-   actions = {"teleop": mdp2.Action(device, outputs={"target": robot.joint_pos_target}, rate=mdp2.ActionRate.CONTROL)}
+   def teleop_targets(joint_pos, episode_length):
+       if (episode_length == 0).any():  # A world started an episode
+           device.notify_reset()
+       frame = device.advance()  # None until the device tracks
+       return None if frame is None else retarget(frame, joint_pos)  # A row of joint targets per world
 
-- **Waiting or holding.** With ``on_missing=Missing.WAIT``, the default, the step blocks until the result of its own
+   teleop = mdp2.AsyncTerm(compute=teleop_targets, shape=("worlds", 0), executor=mdp2.Executor.INLINE)
+   actions = {
+       "teleop": mdp2.Action(
+           teleop,
+           inputs={"joint_pos": robot.joint_pos, "episode_length": mdp2.episode_length},
+           outputs={"target": robot.joint_pos_target},
+           rate=mdp2.ActionRate.CONTROL,
+       )
+   }
+
+- **Waiting or holding.** With ``on_missing=OnMissing.WAIT``, the default, the step blocks until the result of its own
   request arrives: the physics does not advance and the viewer keeps rendering. ``timeout`` bounds the wait. With
-  ``Missing.HOLD``, the step goes on with the last result and takes a new one at the step after it arrives, so input
+  ``OnMissing.HOLD``, the step goes on with the last result and takes a new one at the step after it arrives, so input
   may come at any time.
 - **Where it waits.** An action waits where the step starts, before the physics. An observation or a quantity waits
   where it is computed, such as after the cameras rendered, which splits the step's CUDA graph in two there. A holding
-  term only reads its buffer, inside the graph: it adds no graph and no host work but a check where the step starts.
+  term only reads its buffer, inside the graph, so it adds no graph; where the step starts, the environment takes a
+  result that arrived and copies the inputs of the next request.
+- **Actions.** An async action takes no columns of the policy's action, ``shape=("worlds", 0)``, and writes its result
+  to its one output field, in every world: it replaces the task's action terms for that field rather than feeding
+  them, so a device that gives a pose retargets it in ``compute``.
 - **Resets.** A reset clears the output of a holding term in its worlds, and these worlds drop the result of a request
   from their last episode.
 - **Executors.** ``Executor.THREAD`` runs ``compute`` in a thread of its own, for calls that wait on a device or a
@@ -352,9 +369,18 @@ worker and stops the worker when it closes.
   step starts, such as ``post(lambda env: env.tune("rewards.track.weight", 3.0))``.
   :meth:`~isaaclab_experimental.envs.MDP2Env.post` does the same from any thread.
 
+Measured on Cartpole at 4096 worlds: 364 µs per step without async terms, 372 µs with a holding observation, and
+385 µs with a waiting one whose ``compute`` doubles the joint positions.
+
+A world model that also stands in for the physics is an observation that takes ``mdp2.last_action``: it generates
+each step's frames from the action, and a second async term as a quantity gives the rewards and terminations its
+state. The simulation still steps, as ``Step.PHYSICS`` is not optional, and an async term cannot write the scene's
+state.
+
 A waiting quantity that observations read is computed again after resets, so it waits twice per step, as does a waiting
 observation with ``compute_final_obs``: wait in an observation, without final observations. ``verify_capture`` starts
-the workers in its two runs, and compares equal only if ``compute`` gives the same results in both.
+the workers in its two runs, and compares equal only if ``compute`` gives the same results in both. ``compute`` runs in
+the environment's process: one that runs much Python between its calls delays the steps of a thread executor.
 
 
 Changing a task while it trains

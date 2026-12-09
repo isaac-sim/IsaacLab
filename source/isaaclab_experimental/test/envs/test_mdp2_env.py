@@ -1158,7 +1158,7 @@ def test_async_terms_hold_inside_the_graph_wait_between_graphs_and_post_to_the_s
         return 2.0 * joint_pos
 
     graphs = {}
-    for missing in (mdp2.Missing.HOLD, mdp2.Missing.WAIT):
+    for missing in (mdp2.OnMissing.HOLD, mdp2.OnMissing.WAIT):
         cfg = cartpole_cfg()
         term = mdp2.AsyncTerm(compute=double, shape=("worlds", "joints"), on_missing=missing)
         cfg.task.observations["model"] = {"double": mdp2.Observation(term, inputs={"joint_pos": robot.joint_pos})}
@@ -1168,7 +1168,7 @@ def test_async_terms_hold_inside_the_graph_wait_between_graphs_and_post_to_the_s
             joint_pos = env.scene["robot"].data.joint_pos.torch
             for _ in range(4):
                 observations, *_ = env.step(torch.ones(NUM_ENVS, 1, device=env.device))
-                if missing is mdp2.Missing.WAIT:
+                if missing is mdp2.OnMissing.WAIT:
                     # The observation is of the state that the replayed step reached.
                     assert torch.equal(observations["model"], 2.0 * joint_pos)
             assert env.is_captured
@@ -1177,5 +1177,38 @@ def test_async_terms_hold_inside_the_graph_wait_between_graphs_and_post_to_the_s
         finally:
             env.close()
         assert not worker._thread.is_alive()
-    assert graphs == {mdp2.Missing.HOLD: 1, mdp2.Missing.WAIT: 2}
+    assert graphs == {mdp2.OnMissing.HOLD: 1, mdp2.OnMissing.WAIT: 2}
     assert posted  # Each ran in the stepping thread, with the environment
+
+
+def test_async_action_waits_before_the_captured_physics():
+    """An async action that waits does so where the step starts, so the step stays one graph, and its result drives
+    the physics of that step."""
+    frames = {"count": 0}
+
+    def device(joint_pos):
+        frames["count"] += 1
+        if frames["count"] % 2:  # Every other poll has no valid frame
+            return None
+        return torch.full((NUM_ENVS, joint_pos.shape[1]), 50.0, device=joint_pos.device)
+
+    cfg = cartpole_cfg()
+    term = mdp2.AsyncTerm(compute=device, shape=("worlds", 0), executor=mdp2.Executor.INLINE)
+    cfg.task.actions = {
+        "teleop": mdp2.Action(
+            term,
+            inputs={"joint_pos": robot.joint_pos},
+            outputs={"target": robot.joint_effort_target},
+            rate=mdp2.ActionRate.CONTROL,
+        )
+    }
+    env = MDP2RLEnv(cfg)
+    try:
+        env.reset()
+        for _ in range(4):
+            env.step(torch.zeros(NUM_ENVS, 0, device=env.device))
+        assert env.is_captured and env.num_graphs == 1 and frames["count"] == 8
+        assert (env.scene["robot"].data.joint_effort_target.torch == 50.0).all()
+        assert (env.scene["robot"].data.joint_vel.torch[:, 0] > 0.0).all()  # The carts are pushed
+    finally:
+        env.close()
