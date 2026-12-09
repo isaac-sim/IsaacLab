@@ -18,30 +18,7 @@ HANDLE_OFFSET_QUAT = (0.5, -0.5, -0.5, 0.5)
 """Drawer handle offset rotation in ``(x, y, z, w)``, as authored in the cabinet task terms."""
 
 
-def _asset(body_poses: torch.Tensor) -> SimpleNamespace:
-    """Articulation stub exposing body link poses of shape ``(num_envs, num_bodies, 7)``."""
-    return SimpleNamespace(data=SimpleNamespace(body_link_pose_w=SimpleNamespace(torch=body_poses)))
-
-
-def _selection(name: str, num_bodies: int) -> SimpleNamespace:
-    """Single-environment selection stub that selects every body of the asset."""
-    return SimpleNamespace(
-        name=name,
-        body_ids=list(range(num_bodies)),
-        joint_ids=[],
-        env_ids=torch.tensor([0]),
-        instance_ids=torch.tensor([0]),
-        scatter_to_envs=lambda values: values,
-    )
-
-
-def _pose(quat: torch.Tensor) -> torch.Tensor:
-    """Pose ``(x, y, z, qx, qy, qz, qw)`` at the origin with the given ``(x, y, z, w)`` orientation."""
-    return torch.cat((torch.zeros(3), quat))
-
-
 def test_offset_body_pose_treats_offset_quat_as_xyzw() -> None:
-    """The offset rotation is composed in ``(x, y, z, w)``; an identity offset keeps the body orientation."""
     body_quat = math_utils.quat_from_euler_xyz(torch.tensor([0.3]), torch.tensor([-0.2]), torch.tensor([1.1]))[0]
     env = SimpleNamespace(scene={"robot": _asset(_pose(body_quat).view(1, 1, 7))})
     robot_cfg = _selection("robot", 1)
@@ -69,3 +46,25 @@ def test_cabinet_align_ee_handle_rewards_aligned_grasp() -> None:
 
     reward = mdp.cabinet_align_ee_handle(env, _selection("robot", 3), _selection("cabinet", 1))
     torch.testing.assert_close(reward, torch.ones(1))
+
+
+def _asset(body_poses: torch.Tensor) -> SimpleNamespace:
+    """Articulation stub exposing body link poses of shape ``(num_envs, num_bodies, 7)``."""
+    return SimpleNamespace(data=SimpleNamespace(body_link_pose_w=SimpleNamespace(torch=body_poses)))
+
+
+def _selection(name: str, num_bodies: int) -> SimpleNamespace:
+    """Single-environment selection stub that selects every body of the asset."""
+    return SimpleNamespace(
+        name=name,
+        body_ids=list(range(num_bodies)),
+        joint_ids=[],
+        env_ids=torch.tensor([0]),
+        instance_ids=torch.tensor([0]),
+        scatter_to_envs=lambda values: values,
+    )
+
+
+def _pose(quat: torch.Tensor) -> torch.Tensor:
+    """Pose ``(x, y, z, qx, qy, qz, qw)`` at the origin with the given ``(x, y, z, w)`` orientation."""
+    return torch.cat((torch.zeros(3), quat))
