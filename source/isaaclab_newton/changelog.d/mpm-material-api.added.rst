@@ -1,3 +1,4 @@
-* Added backend-scoped MPM particle material getters and setters with validated parameter updates and density-consistent particle masses.
-  Preserved zero-density kinematic particles on write-back, avoided host index allocation for
-  regular selections, and rejected repeated writes while snapshotting aliased material inputs.
+* Added :meth:`~isaaclab_newton.assets.MPMObject.set_material_index` and
+  :meth:`~isaaclab_newton.assets.MPMObject.set_material_mask` to change the material parameters of an MPM object's
+  particles at runtime, and :meth:`~isaaclab_newton.assets.MPMObjectData.particle_material` to read them. A density
+  sets the particle masses and leaves kinematic particles as they are.
