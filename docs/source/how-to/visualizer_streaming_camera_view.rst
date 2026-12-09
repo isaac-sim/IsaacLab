@@ -326,8 +326,16 @@ The script adds a ``CameraCfg`` beneath each robot's base before constructing th
 Its offset defines the view relative to the base, so the camera follows the robot through the
 normal sensor lifecycle. Of the 256 environments, 12 are sampled for display.
 
-In the Newton sidebar, use **Camera Source** to switch between the tiled camera feed and
-the interactive perspective view.
+In the Newton sidebar, use **Camera Source** to switch between **Perspective** and
+**StreamingCamera (RGB sensor)**, which shows the tiled camera feed.
+
+.. raw:: html
+
+   <video autoplay loop muted playsinline controls preload="auto" style="width:100%; display:block;"
+          aria-label="Newton RTX viewer switching from the AnymalD perspective view to 12 robot-mounted camera feeds">
+     <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/streaming_newton_anymal.mp4" type="video/mp4">
+   </video>
+   <p class="viz-cap">Newton visualizer: switching from the perspective view to the tiled camera feed</p>
 
 
 Example 2: Streaming from Robot-Mounted Cameras
