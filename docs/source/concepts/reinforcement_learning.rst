@@ -263,7 +263,9 @@ combinations. Contributed tasks are not included.
 
 Use ``--checkpoint pretrained`` to load a published policy for the resolved task
 configuration. If none is available, the command exits with a message. Train the
-task locally and use ``latest`` or an explicit checkpoint path instead.
+task locally and use ``latest`` or an explicit checkpoint path instead. skrl
+checkpoints are published per algorithm, so an ``--algorithm`` other than the
+published one (MAPPO for multi-agent tasks, PPO otherwise) has its own checkpoint.
 
 Maintainers can generate the preferred core-task checkpoint matrix with
 ``scripts/tools/train_and_publish_checkpoints.py``. Use ``--list --all --core``

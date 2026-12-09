@@ -82,7 +82,7 @@ def _resolve_checkpoint(
 ) -> str | None:
     """Resolve the checkpoint to play, or None when no published checkpoint exists."""
     if args_cli.checkpoint == "pretrained":
-        return resolve_published_checkpoint("skrl", args_cli.task, env_cfg)
+        return resolve_published_checkpoint("skrl", args_cli.task, env_cfg, algorithm)
     if args_cli.checkpoint in CHECKPOINT_SELECTORS:
         return resolve_checkpoint_selector(
             log_root_path,

@@ -574,25 +574,32 @@ Checkpoints.
 """
 
 
-def resolve_published_checkpoint(library: str, task: str, env_cfg: Any) -> str | None:
-    """Fetch the published pre-trained checkpoint of a task for the configured backends.
+def resolve_published_checkpoint(library: str, task: str, env_cfg: Any, algorithm: str | None = None) -> str | None:
+    """Fetch the published pre-trained checkpoint of a task for the configured backends and algorithm.
 
     Args:
         library: RL library name.
         task: Gym task id; namespaces are ignored.
         env_cfg: Resolved environment config used to identify the active backends.
+        algorithm: RL algorithm of the policy. A non-default algorithm resolves to its own checkpoint.
 
     Returns:
         Local checkpoint path, or None when no checkpoint is published for this combination.
     """
     # importing the checkpoint utilities registers every task, so defer it to first use
     from ..utils.pretrained_checkpoint import (
+        get_pretrained_checkpoint_algorithm,
         get_pretrained_checkpoint_backend_names,
         get_published_pretrained_checkpoint,
     )
 
     backend_names = get_pretrained_checkpoint_backend_names(env_cfg)
-    return get_published_pretrained_checkpoint(library, normalize_task_name(task), *backend_names)
+    return get_published_pretrained_checkpoint(
+        library,
+        normalize_task_name(task),
+        *backend_names,
+        algorithm=get_pretrained_checkpoint_algorithm(library, algorithm, env_cfg),
+    )
 
 
 def resolve_play_checkpoint(

@@ -20,6 +20,7 @@ from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
+from isaaclab.envs import DirectMARLEnvCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass
 from isaaclab.visualizers import VisualizerCfg
@@ -52,6 +53,80 @@ def test_get_pretrained_checkpoint_filename_includes_backends():
     )
 
     assert filename == "Isaac-Cartpole_newtonmjwarp_rtx_rsl_rl.pt"
+
+
+@pytest.mark.parametrize(
+    ("workflow", "algorithm", "env_cfg", "expected"),
+    [
+        ("skrl", "MAPPO", DirectMARLEnvCfg(), None),
+        ("skrl", "ppo", _EnvCfg(), None),
+        ("skrl", None, DirectMARLEnvCfg(), None),
+        ("skrl", "IPPO", DirectMARLEnvCfg(), "ippo"),
+        ("skrl", "PPO", DirectMARLEnvCfg(), "ppo"),
+        ("rsl_rl", "ppo", DirectMARLEnvCfg(), None),
+    ],
+)
+def test_get_pretrained_checkpoint_algorithm_qualifies_only_non_default_algorithms(
+    workflow, algorithm, env_cfg, expected
+):
+    """Test that the algorithm the published checkpoints were trained with keeps the unqualified name."""
+    assert pretrained_checkpoint.get_pretrained_checkpoint_algorithm(workflow, algorithm, env_cfg) == expected
+
+
+@pytest.mark.parametrize(
+    ("algorithm", "filename"),
+    [
+        (None, "Isaac-Shadow-Handover-Direct_physx_none_skrl.pt"),
+        ("ippo", "Isaac-Shadow-Handover-Direct_physx_none_ippo_skrl.pt"),
+    ],
+)
+def test_pretrained_checkpoint_publish_and_play_paths_agree_on_algorithm(
+    monkeypatch: pytest.MonkeyPatch, algorithm: str | None, filename: str
+):
+    """Test that a checkpoint is published under the name playback fetches for the same algorithm."""
+    monkeypatch.setattr(pretrained_checkpoint, "ISAACLAB_NUCLEUS_DIR", "omniverse://IsaacLab")
+    monkeypatch.setattr(
+        pretrained_checkpoint, "PRETRAINED_CHECKPOINT_PATH", "omniverse://IsaacLab/PretrainedCheckpoints"
+    )
+    args = ("skrl", "Isaac-Shadow-Handover-Direct", "physx", "none")
+
+    publish_path = pretrained_checkpoint.get_pretrained_checkpoint_publish_path(*args, algorithm=algorithm)
+    published_path = pretrained_checkpoint.get_published_pretrained_checkpoint_path(*args, algorithm=algorithm)
+
+    assert publish_path == published_path == f"omniverse://IsaacLab/PretrainedCheckpoints/skrl/{filename}"
+
+
+def test_get_pretrained_checkpoint_filename_rejects_algorithm_for_legacy_layout():
+    """Test that legacy checkpoints cannot be qualified by algorithm."""
+    with pytest.raises(ValueError, match="backend-aware"):
+        pretrained_checkpoint.get_pretrained_checkpoint_filename("skrl", "Isaac-Cartpole", algorithm="ippo")
+
+
+def test_resolve_published_checkpoint_reports_unpublished_algorithm(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+):
+    """Test that playing a non-default algorithm never falls back to the default algorithm's checkpoint."""
+    from isaaclab_rl.entrypoints.common import resolve_published_checkpoint
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(pretrained_checkpoint, "ISAACLAB_NUCLEUS_DIR", "omniverse://IsaacLab")
+    requested = []
+
+    def _retrieve_file_path(remote_path: str, download_dir: str) -> str:
+        requested.append(remote_path)
+        raise FileNotFoundError(f"Unable to find the file: {remote_path}")
+
+    monkeypatch.setattr(pretrained_checkpoint, "retrieve_file_path", _retrieve_file_path)
+
+    path = resolve_published_checkpoint("skrl", "Isaac-Shadow-Handover-Direct", DirectMARLEnvCfg(), "ippo")
+
+    assert path is None
+    assert requested == [
+        "omniverse://IsaacLab/PretrainedCheckpoints/skrl/Isaac-Shadow-Handover-Direct_physx_none_ippo_skrl.pt"
+    ]
+    assert "A pre-trained checkpoint is currently unavailable for this task." in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
