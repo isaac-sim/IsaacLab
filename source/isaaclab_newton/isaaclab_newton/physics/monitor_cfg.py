@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 @configclass
 class NewtonMonitorCfg:
-    """Construct a monitor with ``(cfg, solver, observables)`` before graph capture.
+    """Construct a monitor with ``(cfg, solver, observables, step)`` before graph capture.
 
     ``sample(contacts, observables, state, dt)`` runs through the existing post-solve callback and must
     issue graph-safe device work. ``report(step)`` runs on the host after completed work. A monitor owns

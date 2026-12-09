@@ -241,16 +241,16 @@ Observable monitoring
 ---------------------
 
 .. autoclass:: isaaclab_newton.physics.monitors.NewtonMonitor
-    :members:
+  :members:
 
 .. autoclass:: isaaclab_newton.physics.NewtonMonitorCfg
-    :members:
+  :members:
 
 .. autoclass:: isaaclab_newton.physics.MJWarpOverflowMonitorCfg
-    :members:
+  :members:
 
 .. autoclass:: isaaclab_newton.physics.SolverResidualMonitorCfg
-    :members:
+  :members:
 
 .. autoclass:: isaaclab_newton.physics.MJWarpConvergenceMonitorCfg
-    :members:
+  :members:

@@ -44,19 +44,19 @@ checked-in values as universal.
 .. code-block:: python
 
     from isaaclab.sim import SimulationCfg
-    from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+    from isaaclab_newton.physics import MJWarpConvergenceMonitorCfg, MJWarpOverflowMonitorCfg, MJWarpSolverCfg, NewtonCfg
 
     solver_cfg = MJWarpSolverCfg(solver="newton", integrator="implicitfast")
     newton_cfg = NewtonCfg(
         solver_cfg=solver_cfg,
         num_substeps=1,
-        debug_mode=True,
+        monitors=[MJWarpOverflowMonitorCfg(), MJWarpConvergenceMonitorCfg()],
     )
     sim_cfg = SimulationCfg(dt=1 / 120, physics=newton_cfg)
 
 Record the fixed-state behavior, warnings, contact count, penetration, slip,
-task metric, and runtime before changing one variable at a time. Turn off
-``debug_mode`` only after the solver budget has been validated for the
+task metric, and runtime before changing one variable at a time. Disable
+monitoring only after the solver budget has been validated for the
 full reset, command, and randomization distribution.
 
 Size contact and constraint capacity
@@ -75,7 +75,7 @@ Declare monitoring separately from solver parameters:
 
     physics = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(nconmax=64, njmax=128),
-        monitors={"capacity": MJWarpOverflowMonitorCfg(action="raise")},
+        monitors=[MJWarpOverflowMonitorCfg(action="raise")],
     )
 
 Monitors are consumers of Newton's existing solver observables, sharing output arrays with
@@ -104,11 +104,11 @@ standard per-world residual:
 
 .. code-block:: python
 
-    from isaaclab_newton.physics import KaminoPADMMSolverCfg, SolverResidualMonitorCfg
+    from isaaclab_newton.physics import KaminoPADMMSolverCfg, NewtonCfg, SolverResidualMonitorCfg
 
     physics = NewtonCfg(
         solver_cfg=KaminoPADMMSolverCfg(),
-        monitors={"convergence": SolverResidualMonitorCfg(tolerance=1.0e-3, interval=100)},
+        monitors=[SolverResidualMonitorCfg(tolerance=1.0e-3, interval=100)],
     )
 
 The residual monitor retains each world's maximum across substeps and treats nonfinite values

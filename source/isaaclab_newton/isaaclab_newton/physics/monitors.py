@@ -13,6 +13,7 @@ from typing import Any, ClassVar
 
 import numpy as np
 import warp as wp
+from newton import Contacts, State
 from newton.solvers import SolverBase, SolverMuJoCo
 
 from .monitor_cfg import (
@@ -31,39 +32,26 @@ _OVERFLOW_LABELS = {
 }
 
 
-@wp.kernel(enable_backward=False)
-def _accumulate_overflow(current: wp.array(dtype=wp.int32), accumulated: wp.array(dtype=wp.int32)):
-    world = wp.tid()
-    accumulated[world] = accumulated[world] | current[world]
-
-
-@wp.kernel(enable_backward=False)
-def _accumulate_max(current: wp.array(dtype=Any), accumulated: wp.array(dtype=wp.float32)):
-    world = wp.tid()
-    value = wp.float32(current[world])
-    if not wp.isfinite(value):
-        value = wp.inf
-    accumulated[world] = wp.max(accumulated[world], value)
-
-
 class NewtonMonitor(ABC):
     """One device measurement and its reporting policy, owned by the backend producing its data.
 
     Subclasses bind their source array on construction and interpret completed batches in :meth:`message`.
-    The backend constructs them with ``(cfg, solver, observables)`` before capture. Required observable
+    The backend constructs them with ``(cfg, solver, observables, step)`` before capture. Required observable
     kinds share allocation with other consumers; native diagnostic arrays can be bound directly.
     """
 
     observable_kinds: ClassVar[frozenset[str]] = frozenset()
 
-    def __init__(self, cfg: NewtonMonitorCfg, source: wp.array, kernel: wp.Kernel, dtype: type):
+    def __init__(self, cfg: NewtonMonitorCfg, source: wp.array, kernel: wp.Kernel, dtype: type, step: int) -> None:
         self.cfg = cfg
         self._current = source
         self._kernel = kernel
         self.accumulated = wp.zeros(source.size, dtype=dtype, device=source.device)
-        self.next_report_step = cfg.interval
+        self.next_report_step = step + cfg.interval
 
-    def sample(self, contacts, observables, state, dt) -> None:
+    def sample(
+        self, contacts: Contacts | None, observables: SolverBase.Observables | None, state: State, dt: float
+    ) -> None:
         """Retain every native solve using graph-safe device work."""
         wp.launch(self._kernel, self._current.size, [self._current, self.accumulated], device=self._current.device)
 
@@ -88,10 +76,12 @@ class NewtonMonitor(ABC):
 class MJWarpOverflowMonitor(NewtonMonitor):
     """Keep capacity failures until host completion, including failures before a clean final substep."""
 
-    observable_kinds = frozenset({SolverMuJoCo.ObservableKind.OVERFLOW})
+    observable_kinds: ClassVar[frozenset[str]] = frozenset({SolverMuJoCo.ObservableKind.OVERFLOW})
 
-    def __init__(self, cfg: MJWarpOverflowMonitorCfg, solver: SolverMuJoCo, observables: SolverBase.Observables):
-        super().__init__(cfg, observables.overflow, _accumulate_overflow, wp.int32)
+    def __init__(
+        self, cfg: MJWarpOverflowMonitorCfg, solver: SolverMuJoCo, observables: SolverBase.Observables, step: int
+    ) -> None:
+        super().__init__(cfg, observables.overflow, _accumulate_overflow, wp.int32, step)
         self._warned_bits = 0
         _, mujoco_warp = solver.import_mujoco()
         self._ignored_bits = int(mujoco_warp.OverflowType.ITERATIONS | mujoco_warp.OverflowType.LS_ITERATIONS)
@@ -116,10 +106,12 @@ class MJWarpOverflowMonitor(NewtonMonitor):
 class SolverResidualMonitor(NewtonMonitor):
     """Retain each world's worst residual, independently of the solver producing the observable."""
 
-    observable_kinds = frozenset({SolverBase.ObservableKind.SOLVER_RESIDUAL})
+    observable_kinds: ClassVar[frozenset[str]] = frozenset({SolverBase.ObservableKind.SOLVER_RESIDUAL})
 
-    def __init__(self, cfg: SolverResidualMonitorCfg, solver: SolverBase, observables: SolverBase.Observables):
-        super().__init__(cfg, observables.solver_residual, _accumulate_max, wp.float32)
+    def __init__(
+        self, cfg: SolverResidualMonitorCfg, solver: SolverBase, observables: SolverBase.Observables, step: int
+    ) -> None:
+        super().__init__(cfg, observables.solver_residual, _accumulate_max, wp.float32, step)
 
     def message(self, peaks: np.ndarray) -> str | None:
         """Report worlds exceeding the configured tolerance."""
@@ -135,7 +127,13 @@ class SolverResidualMonitor(NewtonMonitor):
 class MJWarpConvergenceMonitor(NewtonMonitor):
     """Retain peak iteration counts from MuJoCo's native diagnostics, including coupled entries."""
 
-    def __init__(self, cfg: MJWarpConvergenceMonitorCfg, solver: SolverBase, observables):
+    def __init__(
+        self,
+        cfg: MJWarpConvergenceMonitorCfg,
+        solver: SolverBase,
+        observables: SolverBase.Observables | None,
+        step: int,
+    ) -> None:
         solver = solver if cfg.entry is None else solver.solver(cfg.entry)
         if solver.use_mujoco_cpu:
             source = wp.array(solver.mj_data.solver_niter, copy=False, device="cpu")
@@ -143,7 +141,7 @@ class MJWarpConvergenceMonitor(NewtonMonitor):
         else:
             source = solver.mjw_data.solver_niter.flatten()
             self._limit = solver.mjw_model.opt.iterations
-        super().__init__(cfg, source, _accumulate_max, wp.float32)
+        super().__init__(cfg, source, _accumulate_max, wp.float32, step)
 
     def message(self, peaks: np.ndarray) -> str | None:
         """Log convergence statistics and report iteration exhaustion."""
@@ -151,3 +149,18 @@ class MJWarpConvergenceMonitor(NewtonMonitor):
         logger.info("Solver convergence data%s: %s", "" if self.cfg.entry is None else f" ({self.cfg.entry})", data)
         label = "MuJoCo" if self.cfg.entry is None else f"MuJoCo entry {self.cfg.entry!r}"
         return f"{label} iteration limit reached: max_iter={peaks.max()}" if peaks.max() >= self._limit else None
+
+
+@wp.kernel(enable_backward=False)
+def _accumulate_overflow(current: wp.array(dtype=wp.int32), accumulated: wp.array(dtype=wp.int32)):
+    world = wp.tid()
+    accumulated[world] = accumulated[world] | current[world]
+
+
+@wp.kernel(enable_backward=False)
+def _accumulate_max(current: wp.array(dtype=Any), accumulated: wp.array(dtype=wp.float32)):
+    world = wp.tid()
+    value = wp.float32(current[world])
+    if not wp.isfinite(value):
+        value = wp.inf
+    accumulated[world] = wp.max(accumulated[world], value)

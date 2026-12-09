@@ -1,1 +1,1 @@
-* **Breaking:** Changed ``NewtonSolver.check_step(debug)`` to ``check_step()`` for mandatory completion checks. Custom solver integrations must move optional diagnostics to configured monitors and remove the ``debug`` parameter from their completion hook.
+* **Breaking:** Replaced optional ``NewtonSolver.diagnostic_kinds``, ``init_diagnostics`` and ``check_step(debug)`` reporting with configured monitors. Custom solver integrations must move optional diagnostics to ``NewtonCfg.monitors`` and implement ``check_step()`` only for mandatory completion checks.

@@ -214,7 +214,7 @@ def test_real_coupler_constructs_resets_and_steps(algorithm: str, expected_solve
     state_1 = backend.state_0
     if algorithm == "proxy_mjwarp":
         with caplog.at_level("INFO", logger="isaaclab_newton.physics.monitors"):
-            for monitor in backend.monitors.values():
+            for monitor in backend.monitors:
                 monitor.report(1)
         assert any("Solver convergence data (source)" in record.getMessage() for record in caplog.records)
 

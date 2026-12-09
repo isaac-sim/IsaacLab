@@ -227,9 +227,6 @@ differs:
      - Construct Newton's solver for a model, given the determinism mode and the clone plan's environment template.
    * - ``init_state``
      - Initialize the output state of double-buffered solvers before capture.
-   * - ``diagnostic_kinds``, ``init_diagnostics``
-     - Declare debug-mode outputs and initialize private diagnostic buffers before capture. The backend supplies
-       supported diagnostic outputs on every substep, separately from consumer-requested outputs.
    * - ``applies_body_forces``, ``supports_capture``
      - Configuration-dependent capabilities: consuming applied body forces, and CUDA graph capture.
    * - ``uses_collision_pipeline``, ``create_collision_pipeline``, ``create_contacts``, ``prepare_contacts``
@@ -244,7 +241,7 @@ differs:
      - Clear solver-owned history for masked worlds without touching authored joint state; solver-specific forward
        kinematics.
    * - ``check_step``
-     - Raise asynchronous failures and log diagnostics after completed work, once state and simulation time are
+     - Raise mandatory asynchronous failures after completed work, once state and simulation time are
        published. Called after eager steps and outer graph replays, never during graph recording.
    * - ``fixed_tendon_control``
      - Build a fixed-tendon command adapter (MJWarp only).
@@ -255,11 +252,19 @@ overrides ``build`` around ``isaaclab_newton.physics.mpm_solver.mpm_solver_confi
 configuration resolution. Subclass a Newton solver only to change the physics; integration behavior belongs in the
 Isaac Lab solver. Raise from a method on an unsupported configuration rather than silently degrading.
 
-Custom solvers should implement ``check_step(self, debug)`` rather than ``check_step(self, captured, debug)``;
-the manager now handles capture guards. ``NewtonBackend.step()`` returns ``None`` instead of a capture flag.
-Graph recording returns zero completed steps from ``NewtonManager.step()`` and does not advance simulation time.
-Outer graph callers must invoke ``SimulationContext.after_replay(num_steps)`` after every replay, including the
-first, to publish completed steps and check diagnostics immediately.
+Use ``check_step(self)`` for mandatory completion checks, such as an unusable MPM sparse grid.
+Optional diagnostics belong in :attr:`~isaaclab_newton.physics.NewtonCfg.monitors`. A
+:class:`~isaaclab_newton.physics.monitors.NewtonMonitor` declares its ``observable_kinds``, binds the source
+array before capture, and interprets accumulated values in ``message(values)``. The shared monitor owns
+sampling, report deadlines, and warning/exception policy. See :doc:`/source/how-to/solver_tuning_mjwarp`
+for capacity, convergence, and residual examples. Existing extensions using ``diagnostic_kinds``,
+``init_diagnostics``, or ``check_step(self, debug)`` must move optional reporting to monitors.
+
+``NewtonBackend.step()`` advances physics without host reporting. Graph recording returns zero completed
+steps from ``NewtonManager.step()`` and does not advance simulation time. Outer graph callers invoke
+``SimulationContext.after_replay(num_steps)`` after every replay, including the first, to publish completed
+steps and run mandatory completion checks and due monitor reports. Caller-requested outputs returned by
+``NewtonManager.get_solver_observables()`` share arrays with monitors without exposing monitor-only outputs.
 
 
 Coupling Paths

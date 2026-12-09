@@ -255,13 +255,24 @@ def test_mujoco_cpu_reports_an_explicit_mode_instead_of_applying_it(caplog):
 
 def test_mjwarp_reports_only_new_capacity_overflows(caplog) -> None:
     """Name exhausted buffers once, count only newly affected worlds, and exclude iteration limits."""
+    for invalid in (
+        SolverResidualMonitorCfg(tolerance=-1),
+        SolverResidualMonitorCfg(tolerance=float("nan")),
+        MJWarpOverflowMonitorCfg(interval=0),
+        MJWarpOverflowMonitorCfg(action="ignore"),
+        NewtonCfg(monitors=[MJWarpConvergenceMonitorCfg(entry="missing")]),
+        NewtonCfg(solver_cfg=XPBDSolverCfg(), monitors=[MJWarpConvergenceMonitorCfg()]),
+    ):
+        with pytest.raises(ValueError):
+            invalid.validate()
+
     _, mujoco_warp = SolverMuJoCo.import_mujoco()
     limits = int(mujoco_warp.OverflowType.ITERATIONS | mujoco_warp.OverflowType.LS_ITERATIONS)
     nconmax = int(SolverMuJoCo.OverflowBits.SOLVER_NCONMAX)
     pipeline = int(SolverMuJoCo.OverflowBits.CONTACT_PIPELINE)
     constraints = int(mujoco_warp.OverflowType.NEFC | mujoco_warp.OverflowType.NJMAX_NNZ)
     inputs = SimpleNamespace(overflow=wp.zeros(3, dtype=wp.int32, device="cpu"))
-    monitor = MJWarpOverflowMonitor(MJWarpOverflowMonitorCfg(), SolverMuJoCo, inputs)
+    monitor = MJWarpOverflowMonitor(MJWarpOverflowMonitorCfg(), SolverMuJoCo, inputs, 0)
     masks = inputs.overflow
     masks.assign(np.array([limits, 0, 0], dtype=np.int32))
     with caplog.at_level(logging.WARNING, logger=monitors_module.__name__):
@@ -293,7 +304,7 @@ def test_solver_monitor_keeps_early_failures(measurement, caplog):
     if measurement == "residual":
         cfg = SolverResidualMonitorCfg(tolerance=0.1)
         current = wp.array([0.3, float("nan"), 0.0], dtype=wp.float32, device="cpu")
-        monitor = SolverResidualMonitor(cfg, None, SimpleNamespace(solver_residual=current))
+        monitor = SolverResidualMonitor(cfg, None, SimpleNamespace(solver_residual=current), 17)
         expected = [0.3, float("inf"), 0.0]
     else:
         cfg = MJWarpConvergenceMonitorCfg()
@@ -303,15 +314,17 @@ def test_solver_monitor_keeps_early_failures(measurement, caplog):
             mjw_data=SimpleNamespace(solver_niter=current),
             mjw_model=SimpleNamespace(opt=SimpleNamespace(iterations=2)),
         )
-        monitor = MJWarpConvergenceMonitor(cfg, solver, None)
+        monitor = MJWarpConvergenceMonitor(cfg, solver, None, 17)
         expected = [3, 4, 0]
     monitor.sample(None, None, None, 0.01)
     current.zero_()
     monitor.sample(None, None, None, 0.01)
     np.testing.assert_allclose(monitor.accumulated.numpy(), expected)
     with caplog.at_level(logging.WARNING, logger=monitors_module.__name__):
-        monitor.report(1)
-        monitor.report(1)
+        monitor.report(17)
+        assert not caplog.records
+        monitor.report(18)
+        monitor.report(18)
     assert len(caplog.records) == 1
     message = "2 local worlds; global world: False" if measurement == "residual" else "max_iter=4"
     assert message in caplog.records[0].getMessage()
@@ -319,18 +332,8 @@ def test_solver_monitor_keeps_early_failures(measurement, caplog):
     current.fill_(5)
     monitor.sample(None, None, None, 0.01)
     with pytest.raises(RuntimeError):
-        monitor.report(2)
-    monitor.report(3)
-    for invalid in (
-        SolverResidualMonitorCfg(tolerance=-1),
-        SolverResidualMonitorCfg(tolerance=float("nan")),
-        cfg.replace(interval=0),
-        cfg.replace(action="ignore"),
-        NewtonCfg(monitors={"iterations": MJWarpConvergenceMonitorCfg(entry="missing")}),
-        NewtonCfg(solver_cfg=XPBDSolverCfg(), monitors={"iterations": MJWarpConvergenceMonitorCfg()}),
-    ):
-        with pytest.raises(ValueError):
-            invalid.validate()
+        monitor.report(19)
+    monitor.report(20)
 
 
 # ----- Kamino ------------------------------------------------------------------------------

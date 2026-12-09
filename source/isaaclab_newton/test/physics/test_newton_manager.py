@@ -406,9 +406,7 @@ def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver
             solver_cfg=solver_cfg,
             use_cuda_graph=False,
             debug_mode=isinstance(solver_cfg, MJWarpSolverCfg),
-            monitors={"residual": SolverResidualMonitorCfg(tolerance=1.0e6, interval=2)}
-            if solver_cls is SolverKamino
-            else {},
+            monitors=[SolverResidualMonitorCfg(tolerance=1.0e6, interval=2)] if solver_cls is SolverKamino else [],
         ),
     )
 
@@ -458,9 +456,9 @@ def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver
         if solver_cls is SolverMuJoCo:
             assert any("Solver convergence data" in record.getMessage() for record in caplog.records)
         if solver_cls is SolverKamino:
-            residual = backend.solver_observables.solver_residual.numpy()
+            residual = backend.step_observables.solver_residual.numpy()
             assert np.isfinite(residual).all() and (residual >= 0).all()
-            np.testing.assert_allclose(backend.monitors["residual"].accumulated.numpy(), residual)
+            np.testing.assert_allclose(backend.monitors[0].accumulated.numpy(), residual)
 
 
 def test_step_after_a_hard_reset_never_reads_the_old_model():
@@ -577,7 +575,7 @@ def _recording_backend(
         post_actuator_callbacks=[],
         state_force_callbacks=[],
         post_solver_substep_callbacks=[],
-        solver_observables=None,
+        step_observables=None,
         post_step_callbacks=[],
         solver_init_callbacks=[],
         decimation=1,
@@ -801,7 +799,7 @@ def test_collision_pipeline_sizes_contacts_once_for_the_solver(configured, model
 
     assert len(pipelines) == 1
     assert backend.contacts.rigid_contact_max == expected
-    assert backend.solver_observables is None
+    assert backend.step_observables is None
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
@@ -856,7 +854,7 @@ def test_mjwarp_reports_nconmax_overflow(device: str, action: str, replay: bool,
         solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False, nconmax=1, iterations=1, ls_iterations=1),
         collision_cfg=NewtonCollisionPipelineCfg(rigid_contact_max=64),
         num_substeps=2,
-        monitors={} if action == "debug" else {"capacity": MJWarpOverflowMonitorCfg(action=action, interval=interval)},
+        monitors=[] if action == "debug" else [MJWarpOverflowMonitorCfg(action=action, interval=interval)],
     )
     cfg.debug_mode = action != "raise"  # Explicit monitors take precedence over legacy debug reporting.
     with build_simulation_context(sim_cfg=SimulationCfg(dt=1.0 / 60.0, device=device, physics=cfg)) as sim:
@@ -874,11 +872,11 @@ def test_mjwarp_reports_nconmax_overflow(device: str, action: str, replay: bool,
         backend = manager.backend
         manager.register_post_solver_substep_callback(lambda contacts, *_: contacts.rigid_contact_count.zero_())
         outputs = manager.get_solver_observables()
-        assert outputs.kinds == {SolverBase.ObservableKind.BODY_QDD, SolverMuJoCo.ObservableKind.OVERFLOW}
-        assert manager.get_solver_observables() is outputs
+        assert outputs.kinds == {SolverBase.ObservableKind.BODY_QDD}
+        assert manager.get_solver_observables().body_qdd is outputs.body_qdd
         backend.add_contact_sensor(body_names_expr="ball_.*")
         manager.release_solver_observables(owner)
-        assert manager.get_solver_observables().kinds == {SolverMuJoCo.ObservableKind.OVERFLOW}
+        assert manager.get_solver_observables() is None
 
         with caplog.at_level(logging.WARNING, logger="isaaclab_newton.physics.monitors"):
             if replay:
@@ -899,7 +897,7 @@ def test_mjwarp_reports_nconmax_overflow(device: str, action: str, replay: bool,
                 assert any("nconmax" in record.getMessage() for record in caplog.records)
 
         # Newton correctly publishes the final native substep; Isaac Lab must retain the earlier failure.
-        assert not int(backend.solver_observables.overflow.numpy()[-1]) & int(SolverMuJoCo.OverflowBits.SOLVER_NCONMAX)
+        assert not int(backend.step_observables.overflow.numpy()[-1]) & int(SolverMuJoCo.OverflowBits.SOLVER_NCONMAX)
         assert sim.get_physics_step_count() == interval
 
         backend.pre_actuator_callbacks.append(backend.contacts.rigid_contact_count.zero_)
@@ -953,7 +951,7 @@ def test_late_contact_sensor_registration_allocates_observables_and_invalidates_
         model=builder.finalize(device="cpu"),
         solver=solver,
         contacts=contacts,
-        solver_observables=existing,
+        step_observables=existing,
         graphs={"simulate": object()},
     )
     backend.add_contact_sensor(body_names_expr="foot")
@@ -961,7 +959,7 @@ def test_late_contact_sensor_registration_allocates_observables_and_invalidates_
     expected_kinds = SensorContact.solver_observable_kinds | (existing.kinds if existing is not None else set())
     assert allocated == ([] if substep_consumer == "contact_f" else [(expected_kinds, contacts)])
     assert backend.contact_observables is not None
-    assert backend.solver_observables is existing
+    assert backend.step_observables is existing
     if substep_consumer == "contact_f":
         assert backend.contact_observables is existing
     elif substep_consumer == "body_qdd":
@@ -998,7 +996,7 @@ def test_solver_observables_reach_contact_sensors_once_per_step(decimation, grap
         update=lambda state, contacts, *, observables: events.append(("sensor", contacts, observables))
     )
     if substep_consumer:
-        backend.solver_observables = backend.contact_observables
+        backend.step_observables = backend.contact_observables
         backend.post_solver_substep_callbacks.append(
             lambda contacts, outputs, state, dt: events.append(("substep", outputs, state.name))
         )
