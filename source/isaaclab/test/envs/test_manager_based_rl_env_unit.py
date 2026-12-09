@@ -110,7 +110,8 @@ def test_obs_space_follows_clip_constraint():
     "env_kind,rendering", [("manager", False), ("manager", True), ("direct", True), ("marl", True)]
 )
 def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind: str, rendering: bool) -> None:
-    """Reset sources share one forward/render boundary and preserve only the current terminal sample."""
+    """Reset sources share one forward/render boundary and preserve only the current terminal sample; a manager-based
+    step passes its reset mask to a ``_reset_idx`` that takes one and the indices alone to one that does not."""
     cls = {"manager": ManagerBasedRLEnv, "direct": DirectRLEnv, "marl": DirectMARLEnv}[env_kind]
     env = object.__new__(cls)
     env._is_closed = True
@@ -133,8 +134,11 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     def extras_of(agent):
         return env.extras[agent] if agent else env.extras
 
-    def reset(ids) -> None:
+    masks = []
+
+    def reset(ids, env_mask=None) -> None:
         calls.append("reset")
+        masks.append(env_mask)
         state[ids] = -1
         for agent in agents:
             extras_of(agent)["log"] = {"episode": 1}
@@ -203,6 +207,8 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         env.termination_manager = SimpleNamespace(compute=lambda: done | timeout, terminated=done, time_outs=timeout)
         env.reward_manager = SimpleNamespace(compute=lambda **kwargs: reward)
         env.command_manager = SimpleNamespace(compute=lambda **kwargs: None)
+        env._reset_idx_takes_mask = rendering
+        env._termination_mask, env._ALL_ENV_MASK = object(), object()
     else:
         env._pre_physics_step = lambda actions: None
         env._apply_action = lambda: None
@@ -233,6 +239,8 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     assert calls.count("write") == 1
     assert calls.count("reset") == calls.count("forward") == 1
     assert calls.count("render") == (3 if rendering else 0)  # one physics render, two configured reset renders
+    takes_mask = getattr(env, "_reset_idx_takes_mask", False)
+    assert masks[-1] is (env._termination_mask if takes_mask else None)
     # step 2 has no reset, so no terminal observation or image remains from step 1
     done[0] = False
     if env_kind != "marl":
@@ -272,6 +280,7 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         assert calls.count("write") == 1
         assert calls.count("reset") == calls.count("forward") == 1
         assert calls.count("render") == (3 if rendering else 0)
+        assert masks[-1] is (env._ALL_ENV_MASK if takes_mask else None)
     # reset_to does the same for manager-based environments
     if env_kind == "manager":
         env.step(actions)

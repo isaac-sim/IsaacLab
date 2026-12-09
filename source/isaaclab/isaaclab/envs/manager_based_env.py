@@ -13,6 +13,7 @@ import warnings
 from typing import Any
 
 import torch
+import warp as wp
 
 from ..app.loading_screen import report_activity
 from ..managers import ActionManager, EventManager, ObservationManager, RecorderManager
@@ -22,6 +23,7 @@ from ..sim.utils.stage import use_stage
 from ..utils import validate
 from ..utils.seed import configure_seed
 from ..utils.timer import Timer
+from ..utils.warp.memory import resolve_1d_mask
 from .common import VecEnvObs, _apply_deprecated_viewer_cfg
 from .manager_based_env_cfg import ManagerBasedEnvCfg
 from .utils.io_descriptors import (
@@ -205,6 +207,9 @@ class ManagerBasedEnv:
                 self.scene = InteractiveScene(self.cfg.scene)
             self.sim.register_interactive_scene(self.scene)
         logger.info(f"Scene manager: {self.scene}")
+        # the environments a reset selects, as the mask the scene resets by: every one, or one built from indices
+        self._ALL_ENV_MASK = wp.ones(self.scene.num_envs, dtype=wp.bool, device=self.device)
+        self._reset_env_mask = wp.zeros(self.scene.num_envs, dtype=wp.bool, device=self.device)
 
         # create event manager
         # note: this is needed here (rather than after simulation play) to allow USD-related randomization events
@@ -676,8 +681,9 @@ class ManagerBasedEnv:
         Args:
             env_ids: A slice or environment indices on the environment device.
         """
-        # reset the internal buffers of the scene elements
-        self.scene.reset(env_ids)
+        # reset the internal buffers of the scene elements, by a mask built once from the indices
+        env_mask = resolve_1d_mask(ids=env_ids, all_mask=self._ALL_ENV_MASK, scratch_mask=self._reset_env_mask)
+        self.scene.reset(env_ids, env_mask)
 
         # apply events such as randomization for environments that need a reset
         if "reset" in self.event_manager.active_terms:

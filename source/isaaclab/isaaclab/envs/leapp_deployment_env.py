@@ -358,7 +358,8 @@ class LeappDeploymentEnv:
         """
         env_ids = torch.arange(self.num_envs, dtype=torch.int32, device=self.device)
 
-        self.scene.reset(env_ids)
+        # every environment, so the scene gets no selection to convert
+        self.scene.reset()
 
         if self.event_manager is not None and "reset" in self.event_manager.available_modes:
             self.event_manager.apply(mode="reset", env_ids=env_ids, global_env_step_count=self._step_count)

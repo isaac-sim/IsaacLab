@@ -120,3 +120,8 @@ def test_time_out_vs_terminated_split(env):
     out = tm.compute()
     assert torch.all(out)
     assert torch.all(tm.terminated) and torch.all(tm.time_outs)
+
+    # Every compute writes the net signal in place into the tensor dones returns, which a consumer may view once
+    env.counter = 11
+    assert tm.compute() is out and out is tm.dones
+    assert torch.all(~out)

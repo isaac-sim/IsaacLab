@@ -69,6 +69,8 @@ class TerminationManager(ManagerBase):
         # create buffer for managing termination per environment
         self._truncated_buf = torch.zeros(self.num_envs, device=self.device, dtype=torch.bool)
         self._terminated_buf = torch.zeros_like(self._truncated_buf)
+        # the net signal, written in place by each compute so its consumers may keep one view of it
+        self._dones_buf = torch.zeros_like(self._truncated_buf)
 
     def __str__(self) -> str:
         """Returns: A string representation for termination manager."""
@@ -100,8 +102,11 @@ class TerminationManager(ManagerBase):
 
     @property
     def dones(self) -> torch.Tensor:
-        """The net termination signal. Shape is (num_envs,)."""
-        return self._truncated_buf | self._terminated_buf
+        """The net termination signal of the last :meth:`compute`. Shape is (num_envs,).
+
+        The same tensor is returned on every call and written in place by :meth:`compute`.
+        """
+        return self._dones_buf
 
     @property
     def time_outs(self) -> torch.Tensor:
@@ -176,7 +181,8 @@ class TerminationManager(ManagerBase):
         fired = self._term_dones.any(dim=1, keepdim=True)
         torch.where(fired, self._term_dones, self._last_episode_dones, out=self._last_episode_dones)
         # return combined termination signal
-        return self._truncated_buf | self._terminated_buf
+        torch.logical_or(self._truncated_buf, self._terminated_buf, out=self._dones_buf)
+        return self._dones_buf
 
     def get_term(self, name: str) -> torch.Tensor:
         """Returns the termination term value at current step with the specified name.

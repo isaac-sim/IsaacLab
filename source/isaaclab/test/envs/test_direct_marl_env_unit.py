@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import gymnasium as gym
 import pytest
 import torch
+import warp as wp
 
 from isaaclab.envs import DirectMARLEnv, DirectMARLEnvCfg
 from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
@@ -33,6 +34,8 @@ class _StubMARLEnv(DirectMARLEnv):
         self.cfg = cfg
         self.scene = SimpleNamespace(num_envs=cfg.scene.num_envs)
         self.sim = SimpleNamespace(device=cfg.sim.device)
+        self._ALL_ENV_MASK = wp.ones(cfg.scene.num_envs, dtype=wp.bool, device=cfg.sim.device)
+        self._reset_env_mask = wp.zeros(cfg.scene.num_envs, dtype=wp.bool, device=cfg.sim.device)
 
 
 def test_agent_and_space_configuration():
@@ -80,7 +83,7 @@ def test_reset_observations(enable_noise):
     cfg.observation_noise_model = {"agent_0": noise_cfg} if enable_noise else None
     env = _StubMARLEnv(cfg)
     env._configure_env_spaces()
-    env.scene.reset = lambda ids: None
+    env.scene.reset = lambda ids, env_mask=None: None
     env.scene.write_data_to_sim = lambda: None
     env.sim.forward = lambda: None
     env.has_rtx_sensors = False

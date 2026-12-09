@@ -17,6 +17,7 @@ from typing import Any, ClassVar
 import gymnasium as gym
 import numpy as np
 import torch
+import warp as wp
 from torch.utils._pytree import tree_map
 
 from ..managers import EventManager
@@ -26,6 +27,7 @@ from ..utils import index_fill_, instantiate, validate
 from ..utils.noise import NoiseModel
 from ..utils.seed import configure_seed
 from ..utils.timer import Timer
+from ..utils.warp.memory import resolve_1d_mask
 from .common import ActionType, AgentID, EnvStepReturn, ObsType, StateType, _apply_deprecated_viewer_cfg
 from .direct_marl_env_cfg import DirectMARLEnvCfg
 from .utils.spaces import sample_space, spec_to_gym_space
@@ -147,6 +149,9 @@ class DirectMARLEnv(gym.Env):
                 self._setup_scene()
             self.sim.register_interactive_scene(self.scene)
         logger.info(f"Scene manager: {self.scene}")
+        # the environments a reset selects, as the mask the scene resets by: every one, or one built from indices
+        self._ALL_ENV_MASK = wp.ones(self.scene.num_envs, dtype=wp.bool, device=self.device)
+        self._reset_env_mask = wp.zeros(self.scene.num_envs, dtype=wp.bool, device=self.device)
 
         # create event manager
         # note: this is needed here (rather than after simulation play) to allow USD-related randomization events
@@ -684,7 +689,9 @@ class DirectMARLEnv(gym.Env):
         Args:
             env_ids: List of environment ids which must be reset
         """
-        self.scene.reset(env_ids)
+        # the scene resets by a mask built once from the indices
+        env_mask = resolve_1d_mask(ids=env_ids, all_mask=self._ALL_ENV_MASK, scratch_mask=self._reset_env_mask)
+        self.scene.reset(env_ids, env_mask)
 
         # apply events such as randomization for environments that need a reset
         if self.cfg.events:

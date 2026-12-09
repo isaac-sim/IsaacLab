@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+import warp as wp
 
 from isaaclab.envs import DirectRLEnv, DirectRLEnvCfg
 from isaaclab.utils.noise import (
@@ -44,7 +45,9 @@ def test_reset_observations(enable_noise: bool, policy_shape: tuple[int, ...], s
     env = object.__new__(DirectRLEnv)
     env._is_closed = True
     env.cfg = DirectRLEnvCfg(observation_noise_model=noise_cfg if enable_noise else None)
-    env.scene = SimpleNamespace(num_envs=2, reset=lambda ids: None, write_data_to_sim=lambda: None)
+    env.scene = SimpleNamespace(num_envs=2, reset=lambda ids, env_mask=None: None, write_data_to_sim=lambda: None)
+    env._ALL_ENV_MASK = wp.ones(2, dtype=wp.bool, device="cpu")
+    env._reset_env_mask = wp.zeros(2, dtype=wp.bool, device="cpu")
     env.sim = SimpleNamespace(
         device="cpu", forward=lambda: None, render_context=SimpleNamespace(reset_scene_state_cadence=lambda: None)
     )

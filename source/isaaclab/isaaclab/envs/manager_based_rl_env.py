@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 import math
 from typing import Any, ClassVar
@@ -12,9 +13,11 @@ from typing import Any, ClassVar
 import gymnasium as gym
 import numpy as np
 import torch
+import warp as wp
 
 from ..managers import CommandManager, CurriculumManager, RewardManager, TerminationManager
 from ..utils import index_fill_
+from ..utils.warp.memory import resolve_1d_mask
 from .common import VecEnvStepReturn
 from .manager_based_env import ManagerBasedEnv
 from .manager_based_rl_env_cfg import ManagerBasedRLEnvCfg
@@ -122,6 +125,10 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # -- termination manager
         self.termination_manager = TerminationManager(self.cfg.terminations, self)
         logger.info(f"Termination Manager: {self.termination_manager}")
+        # the termination signal as a Warp mask, viewed once, which the step resets the terminated environments by;
+        # an override of _reset_idx without an env_mask parameter is called with the indices alone
+        self._termination_mask = wp.from_torch(self.termination_manager.dones, dtype=wp.bool)
+        self._reset_idx_takes_mask = "env_mask" in inspect.signature(self._reset_idx).parameters
         # -- reward manager
         self.reward_manager = RewardManager(self.cfg.rewards, self)
         logger.info(f"Reward Manager: {self.reward_manager}")
@@ -248,13 +255,18 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         if self.sim.consume_reset_request():
             self.reset_terminated |= ~self.reset_buf
             reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
+            reset_env_mask = self._ALL_ENV_MASK
         else:
             reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
+            reset_env_mask = self._termination_mask
         if len(reset_env_ids) > 0:
             if self.cfg.compute_final_obs:
                 self.extras["final_obs"] = self.observation_manager.compute()
             self.recorder_manager.record_pre_reset(reset_env_ids)
-            self._reset_idx(reset_env_ids)
+            if self._reset_idx_takes_mask:
+                self._reset_idx(reset_env_ids, reset_env_mask)
+            else:
+                self._reset_idx(reset_env_ids)
             self.sim.forward()
             if self.render_enabled and is_rendering and self.has_rtx_sensors:
                 for _ in range(self.cfg.num_rerenders_on_reset):
@@ -366,16 +378,22 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         self.observation_space = gym.vector.utils.batch_space(self.single_observation_space, self.num_envs)
         self.action_space = gym.vector.utils.batch_space(self.single_action_space, self.num_envs)
 
-    def _reset_idx(self, env_ids: torch.Tensor | slice):
+    def _reset_idx(self, env_ids: torch.Tensor | slice, env_mask: wp.array | None = None):
         """Reset environments based on specified indices.
 
         Args:
             env_ids: A slice or environment indices on the environment device.
+            env_mask: Boolean mask of the same environments, which the scene resets by. Shape is (num_envs,).
+                Defaults to None, which builds it from ``env_ids``. The step passes the termination mask to an
+                override that takes this parameter, and the indices alone to one that does not.
         """
         # update the curriculum for environments that need a reset
         self.curriculum_manager.compute(env_ids=env_ids)
-        # reset the internal buffers of the scene elements
-        self.scene.reset(env_ids)
+        # reset the internal buffers of the scene elements, by the given mask or one built once from the indices
+        env_mask = resolve_1d_mask(
+            ids=env_ids, mask=env_mask, all_mask=self._ALL_ENV_MASK, scratch_mask=self._reset_env_mask
+        )
+        self.scene.reset(env_ids, env_mask)
         # apply events such as randomizations for environments that need a reset
         if "reset" in self.event_manager.active_terms:
             env_step_count = self._sim_step_counter // self.cfg.decimation
