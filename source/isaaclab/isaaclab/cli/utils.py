@@ -253,7 +253,7 @@ def _escape_for_cmd_exe(cmd: list[str] | tuple[str, ...]) -> str | list[str]:
             parts.append('"' + s.replace('"', '""') + '"')
         else:
             parts.append("".join(f"^{c}" if c in _CMD_METACHARACTERS else c for c in s))
-    return f'cmd.exe /d /s /c "{" ".join(parts)}"'
+    return f'cmd.exe /s /c "{" ".join(parts)}"'
 
 
 def run_command(
@@ -291,7 +291,7 @@ def run_command(
     print_debug(f'run_command(): CMD: "{command_str}"')
     _print_debug_env("run_command()", env)
 
-    # On Windows, escape cmd.exe metacharacters when invoking .bat/.cmd files.
+    # On Windows, .bat/.cmd files run through one prebuilt cmd.exe command line.
     if isinstance(cmd, (list, tuple)) and is_windows():
         cmd = _escape_for_cmd_exe(cmd)
 

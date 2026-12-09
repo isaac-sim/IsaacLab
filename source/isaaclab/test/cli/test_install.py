@@ -15,7 +15,6 @@ from unittest import mock
 import pytest
 
 from isaaclab.cli.utils import (
-    _escape_for_cmd_exe,
     extract_isaacsim_path,
     run_command,
     run_python_command,
@@ -154,37 +153,27 @@ def test_run_python_command_does_not_wrap_an_active_isaac_sim_environment(tmp_pa
 @pytest.mark.parametrize(
     ("cmd", "expected"),
     [
-        (["build.bat", "--release"], 'cmd.exe /d /s /c "build.bat --release"'),
+        (["build.bat", "--release"], 'cmd.exe /s /c "build.bat --release"'),
         (
             ["C:\\Isaac Sim\\python.bat", "-c", "import sys; print(sys.version_info.major)"],
-            'cmd.exe /d /s /c ""C:\\Isaac Sim\\python.bat" -c "import sys; print(sys.version_info.major)""',
+            'cmd.exe /s /c ""C:\\Isaac Sim\\python.bat" -c "import sys; print(sys.version_info.major)""',
         ),
         (
             ["python.bat", "-m", "pip", "install", "setuptools<82.0.0"],
-            'cmd.exe /d /s /c "python.bat -m pip install setuptools^<82.0.0"',
+            'cmd.exe /s /c "python.bat -m pip install setuptools^<82.0.0"',
         ),
-        (["python.bat", "-c", 'print("a|b")'], 'cmd.exe /d /s /c "python.bat -c "print(""a|b"")""'),
+        (["python.bat", "-c", 'print("a|b")'], 'cmd.exe /s /c "python.bat -c "print(""a|b"")""'),
     ],
 )
-def test_escape_for_cmd_exe_builds_batch_command_line(cmd, expected):
-    """Batch calls become one cmd.exe line that keeps each argument whole and literal."""
-    assert _escape_for_cmd_exe(cmd) == expected
-
-
-def test_escape_for_cmd_exe_leaves_executables_unchanged():
-    """Only batch files need cmd.exe."""
-    assert _escape_for_cmd_exe(("python.exe", "-c", "pass")) == ["python.exe", "-c", "pass"]
-
-
-def test_run_command_passes_batch_command_line_as_string_on_windows():
-    """subprocess must not re-quote the cmd.exe line, which cmd.exe would split at the inner quotes."""
+def test_run_command_passes_batch_command_line_unchanged_on_windows(cmd, expected):
+    """Batch calls reach subprocess as one cmd.exe line, so arguments are not re-quoted and split."""
     with (
         mock.patch("isaaclab.cli.utils.is_windows", return_value=True),
         mock.patch("isaaclab.cli.utils.subprocess.run") as run,
     ):
-        run_command(["python.bat", "-c", "import sys"])
+        run_command(cmd)
 
-    assert run.call_args.args[0] == 'cmd.exe /d /s /c "python.bat -c "import sys""'
+    assert run.call_args.args[0] == expected
 
 
 class TestExtractIsaacsimPath:
