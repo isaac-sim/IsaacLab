@@ -25,7 +25,7 @@ from isaaclab.app import add_launcher_args, launch_simulation
 
 from isaaclab_tasks.utils import get_checkpoint_path, resolve_task_config, setup_preset_cli
 
-from ..common import normalize_task_name
+from ..common import agent_arg_type, normalize_task_name
 
 if TYPE_CHECKING:
     from leapp import GraphConfigs
@@ -61,7 +61,10 @@ def add_common_export_args(parser: argparse.ArgumentParser, *, agent_default: st
     """
     parser.add_argument("--task", type=str, default=None, help="Name of the task.")
     parser.add_argument(
-        "--agent", type=str, default=agent_default, help="Name of the RL agent configuration entry point."
+        "--agent",
+        type=agent_arg_type(agent_default),
+        default=agent_default,
+        help="Name of the RL agent configuration entry point.",
     )
     parser.add_argument(
         "--checkpoint",

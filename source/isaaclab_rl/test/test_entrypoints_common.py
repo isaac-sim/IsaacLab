@@ -32,6 +32,7 @@ from isaaclab_rl.entrypoints.common import (
     normalize_task_name,
     wrap_sensor_capture,
 )
+from isaaclab_rl.skrl import resolve_skrl_agent_cfg_entry_point
 
 
 class _FakeEnv(gym.Env):
@@ -174,6 +175,18 @@ def test_enable_cameras_for_video_enables_cameras_for_sensor_capture() -> None:
     enable_cameras_for_video(args_cli)
 
     assert args_cli.enable_cameras
+
+
+@pytest.mark.parametrize(
+    ("agent", "expected"),
+    [(None, "{lib}_cfg_entry_point"), ("SAC", "{lib}_sac_cfg_entry_point"), ("x_cfg_entry_point", "x_cfg_entry_point")],
+)
+def test_agent_accepts_short_names(agent: str | None, expected: str) -> None:
+    """``--agent`` expands a short name to the library's entry point key; full keys and the default pass through."""
+    parser = argparse.ArgumentParser()
+    add_common_train_args(parser, agent_default="rsl_rl_cfg_entry_point", agent_help="")
+    assert parser.parse_args([] if agent is None else ["--agent", agent]).agent == expected.format(lib="rsl_rl")
+    assert resolve_skrl_agent_cfg_entry_point(agent, None) == expected.format(lib="skrl")
 
 
 def test_common_train_args_register_frontend_with_torch_default() -> None:
