@@ -12,12 +12,16 @@ import inspect
 import logging
 import math
 import re
+import tempfile
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ParamSpec, overload
 
+import numpy as np
 import torch
 
 from ...utils import to_dict
+from ...utils.assets import retrieve_file_path
 from ...utils.string import to_camel_case
 from .queries import (
     find_matching_prim_paths,
@@ -967,7 +971,13 @@ def add_usd_reference(
     This function adds a reference to an external USD file at the specified prim path on the provided stage.
     If the prim does not exist, it will be created with the specified type.
 
-    The selected asset is resolved and prepared in the stage's units before any prim is authored.
+    Assets with matching units keep their original reference and live variants. Otherwise, the selected
+    composition is flattened into a separate file and its geometry and standard USD physics quantities are
+    converted before referencing. Source files are unchanged. Converted files are temporary; durable scene
+    export requires an asset prepared persistently in matching units.
+    Unauthored unit metadata retains destination units. Nested references follow the composed source stage's units.
+    Custom scalar attributes are preserved; point-valued attributes use length units. Up-axis differences warn
+    without conversion. Skeletal and backend-specific physics schemas require conversion by the asset author.
 
     Args:
         prim_path: The prim path where the reference will be attached.
@@ -981,12 +991,131 @@ def add_usd_reference(
 
     Raises:
         FileNotFoundError: When the input USD file is not found at the specified path.
+        ValueError: When unit conversion encounters an unsupported schema.
         RuntimeError: When retrieving the file or adding the USD reference fails.
     """
-    from ..converters.usd_converter import prepare_usd_asset  # noqa: PLC0415
+    from pxr import Ar, Sdf, Usd, UsdGeom, UsdLux, UsdPhysics  # noqa: PLC0415
 
     stage = get_current_stage() if stage is None else stage
-    usd_path = prepare_usd_asset(usd_path, stage, variants)
+    with Ar.ResolverContextBinder(stage.GetPathResolverContext()):
+        usd_path = retrieve_file_path(usd_path)
+        source = Usd.Stage.Open(Sdf.Layer.FindOrOpen(usd_path), Sdf.Layer.CreateAnonymous())
+    length = UsdGeom.GetStageMetersPerUnit(stage)
+    mass = UsdPhysics.GetStageKilogramsPerUnit(stage)
+    source_length = UsdGeom.GetStageMetersPerUnit(source) if source.HasAuthoredMetadata("metersPerUnit") else length
+    source_mass = (
+        UsdPhysics.GetStageKilogramsPerUnit(source) if source.HasAuthoredMetadata("kilogramsPerUnit") else mass
+    )
+    length_ratio, mass_ratio = source_length / length, source_mass / mass
+    if source.HasAuthoredMetadata("upAxis") and UsdGeom.GetStageUpAxis(source) != UsdGeom.GetStageUpAxis(stage):
+        logger.warning("Asset %r has a different up axis; only length and mass units are converted.", usd_path)
+    convert_units = length_ratio != 1.0 or mass_ratio != 1.0
+    if convert_units:
+        source.SetEditTarget(source.GetSessionLayer())
+        if variants:
+            select_usd_variants(str(source.GetDefaultPrim().GetPath()), variants, stage=source)
+        # USD retains shared instance geometry as internal references in the flattened composition.
+        prepared = Usd.Stage.Open(source.Flatten())
+        factors = dict.fromkeys(
+            [
+                "size",
+                "radius",
+                "height",
+                "width",
+                "length",
+                "radius0",
+                "radius1",
+                "widths",
+                "extent",
+                "velocities",
+                "accelerations",
+                "physics:velocity",
+                "physics:minDistance",
+                "physics:maxDistance",
+                "physics:gravityMagnitude",
+                "focalLength",
+                "focusDistance",
+                "clippingRange",
+                "horizontalAperture",
+                "verticalAperture",
+                "horizontalApertureOffset",
+                "verticalApertureOffset",
+                "stereoBaseline",
+            ],
+            length_ratio,
+        ) | {
+            "physics:mass": mass_ratio,
+            "physics:density": mass_ratio / length_ratio**3,
+            "physics:diagonalInertia": mass_ratio * length_ratio**2,
+            "physics:breakForce": mass_ratio * length_ratio,
+            "physics:breakTorque": mass_ratio * length_ratio**2,
+        }
+        with Sdf.ChangeBlock():
+            for prim in prepared.TraverseAll():
+                unsupported = [
+                    schema
+                    for schema in (prim.GetTypeName(), *prim.GetPrimTypeInfo().GetAppliedAPISchemas())
+                    if schema.startswith(("Physx", "Newton", "Mjc", "OmniPhysics", "Skel", "Skeleton", "BlendShape"))
+                ]
+                if unsupported:
+                    raise ValueError(
+                        f"Convert '{usd_path}' before spawning: unit conversion does not support {unsupported}."
+                    )
+                for attr in prim.GetAttributes():
+                    name = attr.GetName()
+                    if name == "extent" and not attr.HasAuthoredValue():
+                        continue  # The extent plugin derives bounds from the converted geometry.
+                    factor = factors.get(name, 1.0) if not attr.IsCustom() else 1.0
+                    if (
+                        prim.HasAPI(UsdLux.LightAPI)
+                        and name in ("inputs:radius", "inputs:width", "inputs:height", "inputs:length")
+                        or (
+                            attr.GetTypeName().role == Sdf.ValueRoleNames.Point
+                            or name.startswith("xformOp:translate")
+                            or name in ("physics:lowerLimit", "physics:upperLimit")
+                            and prim.IsA(UsdPhysics.PrismaticJoint)
+                            or name.startswith("limit:")
+                            and name.split(":")[1] in ("transX", "transY", "transZ")
+                        )
+                    ):
+                        factor = length_ratio
+                    elif not attr.IsCustom() and name.startswith("drive:"):
+                        _, axis, _, field = name.split(":")
+                        linear = axis in ("linear", "transX", "transY", "transZ")
+                        if field in ("targetPosition", "targetVelocity"):
+                            factor = length_ratio if linear else 1.0
+                        elif field in ("stiffness", "damping"):
+                            acceleration = UsdPhysics.DriveAPI(prim, axis).GetTypeAttr().Get() == "acceleration"
+                            factor = 1.0 if acceleration else mass_ratio * length_ratio ** (0 if linear else 2)
+                        elif field == "maxForce":
+                            factor = mass_ratio * length_ratio ** (1 if linear else 2)
+                    matrix = name.startswith("xformOp:transform")
+                    planes = prim.IsA(UsdGeom.Camera) and name == "clippingPlanes"
+                    if factor == 1.0 and not matrix and not planes:
+                        continue
+                    for time in (Usd.TimeCode.Default(), *attr.GetTimeSamples()):
+                        value = attr.Get(time)
+                        if value is None:
+                            continue
+                        if matrix:
+                            value.SetTranslateOnly(value.ExtractTranslation() * length_ratio)
+                        elif planes:
+                            array = np.array(value)
+                            if len(array):
+                                array[:, 3] *= length_ratio
+                            value = type(value).FromNumpy(array)
+                        elif attr.GetTypeName().isArray:
+                            value = type(value).FromNumpy(np.asarray(value) * factor)
+                        else:
+                            value *= factor
+                        attr.Set(value, time)
+        UsdGeom.SetStageMetersPerUnit(prepared, length)
+        UsdPhysics.SetStageKilogramsPerUnit(prepared, mass)
+        # A scene may be exported and reopened in another process: references must never target anonymous layers.
+        output = str(Path(tempfile.mkdtemp(prefix="isaaclab_usd_")) / "asset.usd")
+        if not prepared.GetRootLayer().Export(output):
+            raise RuntimeError(f"Could not save the prepared asset: {usd_path}")
+        usd_path = output
     prim = stage.GetPrimAtPath(prim_path)
     if not prim.IsValid():
         prim = stage.DefinePrim(prim_path, prim_type)
@@ -995,6 +1124,8 @@ def add_usd_reference(
         raise RuntimeError(
             f"Unable to add USD reference to the prim at path: {prim_path} from the USD file at path: {usd_path}"
         )
+    if variants and not convert_units:
+        select_usd_variants(prim_path, variants, stage=stage)
     return prim
 
 
