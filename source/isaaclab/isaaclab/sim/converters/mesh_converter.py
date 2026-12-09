@@ -7,12 +7,14 @@ import asyncio
 import logging
 import os
 
-from pxr import Tf, Usd, UsdGeom, UsdPhysics, UsdUtils
+import omni
+import omni.kit.commands
+from pxr import Gf, Tf, Usd, UsdGeom, UsdPhysics, UsdUtils
 
 from ..schemas import schemas
 from ..schemas.schemas_cfg import SchemaFragment
 from ..spawners.utils import apply_schema_props
-from ..utils import add_usd_reference, delete_prim, enable_extension, export_prim_to_file, standardize_xform_ops
+from ..utils import delete_prim, enable_extension, export_prim_to_file
 from .asset_converter_base import AssetConverterBase
 from .mesh_converter_cfg import MeshConverterCfg
 
@@ -103,7 +105,8 @@ class MeshConverter(AssetConverterBase):
         UsdPhysics.SetStageKilogramsPerUnit(temp_stage, 1.0)
         # Add mesh to stage
         base_prim = temp_stage.DefinePrim(f"/{mesh_file_basename}", "Xform")
-        add_usd_reference(f"/{mesh_file_basename}/geometry", self.usd_path, stage=temp_stage)
+        prim = temp_stage.DefinePrim(f"/{mesh_file_basename}/geometry", "Xform")
+        prim.GetReferences().AddReference(self.usd_path)
         temp_stage.SetDefaultPrim(base_prim)
         temp_stage.Export(self.usd_path)
 
@@ -146,8 +149,33 @@ class MeshConverter(AssetConverterBase):
                         schemas.define_mesh_collision_properties(
                             prim_path=mesh_prim.GetPath(), cfg=cfg.mesh_collision_props, stage=stage
                         )
-        standardize_xform_ops(xform_prim)
-        standardize_xform_ops(geom_prim, cfg.translation, cfg.rotation, cfg.scale)
+        # Delete the old Xform and make the new Xform the default prim
+        stage.SetDefaultPrim(xform_prim)
+        # Apply default Xform rotation to mesh -> enable to set rotation and scale
+        omni.kit.commands.execute(
+            "CreateDefaultXformOnPrimCommand",
+            prim_path=xform_prim.GetPath(),
+            **{"stage": stage},
+        )
+
+        # Apply translation, rotation, and scale to the Xform
+        geom_xform = UsdGeom.Xform(geom_prim)
+        geom_xform.ClearXformOpOrder()
+
+        # Remove any existing rotation attributes
+        rotate_attr = geom_prim.GetAttribute("xformOp:rotateXYZ")
+        if rotate_attr:
+            geom_prim.RemoveProperty(rotate_attr.GetName())
+
+        # translation
+        translate_op = geom_xform.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble)
+        translate_op.Set(Gf.Vec3d(*cfg.translation))
+        # rotation
+        orient_op = geom_xform.AddOrientOp(UsdGeom.XformOp.PrecisionDouble)
+        orient_op.Set(Gf.Quatd(cfg.rotation[3], cfg.rotation[0], cfg.rotation[1], cfg.rotation[2]))
+        # scale
+        scale_op = geom_xform.AddScaleOp(UsdGeom.XformOp.PrecisionDouble)
+        scale_op.Set(Gf.Vec3d(*cfg.scale))
 
         # Handle instanceable
         # Create a new Xform prim that will be the prototype prim

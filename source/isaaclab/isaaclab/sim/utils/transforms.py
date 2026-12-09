@@ -64,8 +64,10 @@ def standardize_xform_ops(
         will be lost. Use this function during asset import or preparation, not on animated prims.
 
     .. warning::
-        **Unit Scale Resolution:** A ``xformOp:scale:unitsResolve`` op in ``xformOpOrder`` is kept in the
-        scale exactly once and then dropped from the order. One outside ``xformOpOrder`` has no effect.
+        **Unit Scale Resolution:** A ``xformOp:scale:unitsResolve`` op in ``xformOpOrder``, such as the one
+        :func:`~isaaclab.sim.utils.prims.add_usd_reference` authors for a file in other units, is kept in the
+        scale exactly once, also under a requested ``scale``, and then dropped from the order. One outside
+        ``xformOpOrder`` has no effect.
 
     Args:
         prim: The USD prim to standardize. Must be a valid prim that supports the
@@ -77,9 +79,9 @@ def standardize_xform_ops(
         orientation: Optional orientation quaternion (x, y, z, w) in local space. If provided,
             overrides the prim's current orientation. If None, preserves the current
             local orientation. Defaults to None.
-        scale: Optional scale vector (x, y, z). If provided, overrides the prim's current scale.
-            If None, preserves the current scale or uses (1, 1, 1) if no transform operation
-            scales the prim. Defaults to None.
+        scale: Optional scale vector (x, y, z). If provided, overrides the prim's current scale, while a unit
+            correction still applies on top of it. If None, preserves the current scale or uses (1, 1, 1)
+            if no transform operation scales the prim. Defaults to None.
 
     Returns:
         bool: True if the transform operations were successfully standardized. False if the
@@ -140,7 +142,9 @@ def standardize_xform_ops(
         xform_quat = Gf.Quatd(orientation[3], orientation[0], orientation[1], orientation[2])
 
     if scale is not None:
-        xform_scale = Gf.Vec3d(scale)
+        # a unit correction converts the prim's contents, so it applies under any requested scale
+        units = {op.GetOpName(): op.Get() for op in xformable.GetOrderedXformOps()}.get("xformOp:scale:unitsResolve")
+        xform_scale = Gf.CompMult(Gf.Vec3d(scale), Gf.Vec3d(units)) if units is not None else Gf.Vec3d(scale)
 
     has_reset = xformable.GetResetXformStack()
 
