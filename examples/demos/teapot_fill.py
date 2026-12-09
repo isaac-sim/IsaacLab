@@ -48,7 +48,10 @@ DEFAULT_ISLAND_USD = (
     f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/"
     "Counters/Fixture_Island_A01/2026.10.09/sm_fixture_island_a01_01.usd"
 )
-DEFAULT_BOWL_USD = f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Dishware/Bowl_G01/sm_kitchenware_bowl_g01_01.usd"
+DEFAULT_BOWL_USD = (
+    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Dishware/Kitchenware_Bowl_G01/2026.10.09/"
+    "sm_kitchenware_bowl_g01_01.usd"
+)
 
 
 def _positive_finite_float(value: str) -> float:
