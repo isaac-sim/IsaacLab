@@ -31,7 +31,7 @@ from ...utils.math import (
 from ...utils.warp import ProxyArray
 from ...utils.warp.memory import resolve_1d_indices, resolve_ids
 from ..sensor_base import SensorBase
-from .camera_cfg import ExposureCfg, _render_data_types
+from .camera_cfg import ExposureCfg, render_data_types
 from .camera_data import CameraData, RenderBufferKind
 from .camera_exposure import apply_neutral_exposure
 
@@ -302,7 +302,7 @@ class Camera(SensorBase):
                 for cfg in self.cfg.tensor_processors
             ]
             self.cfg.tensor_processors = [cfg for cfg in prepared if cfg is not None]
-        self._render_data_types = _render_data_types(self.cfg)
+        self._render_data_types = render_data_types(self.cfg)
 
         # Every renderer backend draws the visual-only geometry, so it must survive cloning even
         # when the run is otherwise headless. This must happen before plan dispatch, which is why
@@ -869,7 +869,7 @@ class Camera(SensorBase):
             )
         # check if there is any intersection in unsupported types requested from the renderer
         # reason: these use np structured data types which are not compatible with the camera buffer contract
-        common_elements = set(_render_data_types(cfg)) & Camera.UNSUPPORTED_TYPES
+        common_elements = set(render_data_types(cfg)) & Camera.UNSUPPORTED_TYPES
         if common_elements:
             # provide alternative fast counterparts
             fast_common_elements = []
