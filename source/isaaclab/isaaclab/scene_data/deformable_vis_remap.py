@@ -166,8 +166,8 @@ def build_volume_vis_barycentric_remap(
 ) -> VolumeVisRemap | None:
     """Embed each visual vertex in the closest sim tet and upload remap tables to *device*.
 
-    Visual vertices slightly outside the tet hull are projected onto the nearest tet
-    (barycentric extrapolation) instead of failing the whole remap.
+    A visual vertex outside the tet hull is embedded, with extrapolated weights, in the tet it lies
+    least outside of. A warning reports vertices beyond a quarter of their tet.
 
     Args:
         sim_vertices: Sim tet node positions [m], shape ``[sim_count, 3]``, float32.
@@ -194,25 +194,15 @@ def build_volume_vis_barycentric_remap(
     assigned = wp.zeros(vis_count, dtype=wp.int32, device=device)
     extrapolated = wp.zeros(vis_count, dtype=wp.int32, device=device)
 
-    wp.launch(
-        _build_volume_vis_barycentric_remap_kernel,
-        dim=vis_count,
-        inputs=[
-            sim_wp,
-            tet_wp,
-            vis_wp,
-            tet_count,
-            use_spatial_filter,
-            tet_vertex_indices,
-            bary_weights,
-            assigned,
-            extrapolated,
-        ],
-        device=device,
-    )
+    inputs = [sim_wp, tet_wp, vis_wp, tet_count, use_spatial_filter]
+    outputs = [tet_vertex_indices, bary_weights, assigned, extrapolated]
+    wp.launch(_build_volume_vis_barycentric_remap_kernel, dim=vis_count, inputs=inputs + outputs, device=device)
+    if use_spatial_filter and not bool(np.all(assigned.numpy())):
+        # The spatial filter's fixed margin can miss vertices far outside the hull; search every tet.
+        inputs[-1] = 0
+        wp.launch(_build_volume_vis_barycentric_remap_kernel, dim=vis_count, inputs=inputs + outputs, device=device)
 
-    assigned_host = assigned.numpy()
-    if not bool(np.all(assigned_host)):
+    if not bool(np.all(assigned.numpy())):
         return None
 
     extrapolated_count = int(np.sum(extrapolated.numpy()))

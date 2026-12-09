@@ -1,3 +1,4 @@
-* Fixed legacy Newton volume deformable setup overwriting authored visual topology and invalidating texture coordinates.
-* Fixed volume deformable visual embedding rejecting every tetrahedron of sub-millimeter bodies, and warning for
-  visual vertices only marginally outside the simulation hull.
+* Fixed :func:`~isaaclab.sim.schemas.define_deformable_body_properties` overwriting the authored visual topology
+  of Newton volume deformables and invalidating their texture coordinates.
+* Fixed volume deformable visual embedding rejecting every tetrahedron of sub-millimeter bodies, failing for
+  large meshes with vertices far outside the simulation hull, and warning for vertices only marginally outside it.
