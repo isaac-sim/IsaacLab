@@ -8,12 +8,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+
+import pytest
 
 from isaaclab.renderers.output_contract import RenderBufferKind
-
-if TYPE_CHECKING:
-    import pytest
 
 SIMPLE_SHADING_AOVS = (
     RenderBufferKind.SIMPLE_SHADING_CONSTANT_DIFFUSE,
