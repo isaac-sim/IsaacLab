@@ -117,9 +117,7 @@ video = ["moviepy>=1.0.3,<2.0.0.dev0"]
 optix = ["newton[optix]"]
 
 # Learned robot dynamics models and solvers backing the ``newton_nerd`` and ``newton_mjwarp_nerd`` physics presets.
-newton-neural = [
-    "newton-neural @ git+https://github.com/newton-physics/newton-neural.git@06da4d2a604f3dbb48127a9010c41511cdd37a32",
-]
+newton-neural = ["newton-neural==0.1.0rc1"]
 
 importers = [
     "isaacsim-asset-isolated==6.2.0.1",
@@ -475,6 +473,7 @@ package = false
 egl-probe = { CMAKE_POLICY_VERSION_MINIMUM = "3.5" }
 
 [tool.uv.sources]
+newton-neural = { index = "pypi-public" }
 ovstorage = { index = "pypi-public" }
 ovphysx = { index = "pypi-public" }
 ovrtx = { index = "pypi-public" }
