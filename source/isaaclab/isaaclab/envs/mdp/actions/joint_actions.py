@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 import torch
 
@@ -61,7 +61,21 @@ class JointAction(ActionTerm):
     _chunk: torch.Tensor | None = None
     """The commands of a chunk, viewed one row per command; None when one command holds for the environment step."""
 
+    supports_chunks: ClassVar[bool] = False
+    """Whether :meth:`apply_actions` applies chunks, so :attr:`~JointActionCfg.chunk_length` may exceed one."""
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        # A subclass that overrides how actions are processed or applied declares its own flag; it does not inherit it.
+        if "apply_actions" in cls.__dict__ or "process_actions" in cls.__dict__:
+            cls.supports_chunks = cls.__dict__.get("supports_chunks", False)
+
     def __init__(self, cfg: actions_cfg.JointActionCfg, env: ManagerBasedEnv) -> None:
+        if cfg.chunk_length != 1 and not self.supports_chunks:
+            raise ValueError(
+                f"{type(self).__name__} applies one command per environment step, so chunk_length must be 1; got"
+                f" {cfg.chunk_length}."
+            )
         if cfg.chunk_length != 1 and (
             not isinstance(cfg.chunk_length, int) or cfg.chunk_length < 1 or env.cfg.decimation % cfg.chunk_length
         ):
@@ -151,6 +165,7 @@ class JointAction(ActionTerm):
         - scale: The scale of the action term.
         - offset: The offset of the action term.
         - clip: The clip of the action term.
+        - commands_per_joint: The commands per joint in one action, ordered by command, then by joint.
 
         Returns:
             The IO descriptor of the action term.
@@ -160,6 +175,7 @@ class JointAction(ActionTerm):
         self._IO_descriptor.dtype = str(self.raw_actions.dtype)
         self._IO_descriptor.action_type = "JointAction"
         self._IO_descriptor.joint_names = self._joint_names
+        self._IO_descriptor.commands_per_joint = self._commands_per_action()
         self._IO_descriptor.scale = self._scale
         # This seems to be always [4xNum_joints] IDK why. Need to check.
         if isinstance(self._offset, torch.Tensor):
@@ -234,7 +250,7 @@ class JointAction(ActionTerm):
 
     def _next_command(self) -> torch.Tensor:
         """Return the command of this physics step and advance to the next one, on the device."""
-        if getattr(self._env, "_physics_handles_decimation", False) and not self._env._physics_handles_actions:
+        if self._env._physics_handles_decimation and not self._env._physics_handles_actions:
             raise RuntimeError(
                 "A chunk changes the joint commands between physics steps, but the physics backend runs the decimation"
                 " loop without running the actions, so only the chunk's first command would apply. Make every action"
@@ -272,6 +288,7 @@ class JointPositionAction(JointAction):
     """
 
     is_graphable = True
+    supports_chunks = True
 
     cfg: actions_cfg.JointPositionActionCfg
     """The configuration of the action term."""
@@ -349,11 +366,6 @@ class RelativeJointPositionAction(JointAction):
     """The configuration of the action term."""
 
     def __init__(self, cfg: actions_cfg.RelativeJointPositionActionCfg, env: ManagerBasedEnv):
-        if cfg.chunk_length != 1:
-            raise ValueError(
-                "RelativeJointPositionAction adds its action to the joint positions on every physics step, so it has"
-                f" no chunk of targets; chunk_length must be 1, got {cfg.chunk_length}."
-            )
         # initialize the action term
         super().__init__(cfg, env)
         # use zero offset for relative position
@@ -371,6 +383,7 @@ class JointVelocityAction(JointAction):
     """Joint action term that applies the processed actions to the articulation's joints as velocity commands."""
 
     is_graphable = True
+    supports_chunks = True
 
     cfg: actions_cfg.JointVelocityActionCfg
     """The configuration of the action term."""
@@ -397,6 +410,7 @@ class JointEffortAction(JointAction):
     """Joint action term that applies the processed actions to the articulation's joints as effort commands."""
 
     is_graphable = True
+    supports_chunks = True
 
     cfg: actions_cfg.JointEffortActionCfg
     """The configuration of the action term."""

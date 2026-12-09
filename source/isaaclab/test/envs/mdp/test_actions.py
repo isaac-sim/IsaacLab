@@ -75,7 +75,15 @@ def _make_env(joint_names: list[str] | None = None, num_envs: int = NUM_ENVS, de
     )
     sim = SimpleNamespace(get_physics_dt=lambda: 0.01)
     cfg = SimpleNamespace(decimation=decimation)
-    return SimpleNamespace(num_envs=num_envs, device="cpu", scene={"robot": robot}, sim=sim, cfg=cfg)
+    return SimpleNamespace(
+        num_envs=num_envs,
+        device="cpu",
+        scene={"robot": robot},
+        sim=sim,
+        cfg=cfg,
+        _physics_handles_decimation=False,
+        _physics_handles_actions=False,
+    )
 
 
 def _diff_ik_cfg(
@@ -361,12 +369,16 @@ _STEPS = {
     "held": ("position", 1, False, [([2.0, 2.0], [2.0] * 4), ([4.0, 4.0], [4.0] * 4)]),
     "chunk": ("position", 2, False, _CHUNK),
     # From the joints at 1.0, then from the last target 3.0 rather than the joints, which a physics step may lag; the
-    # third action follows a reset, so it starts from the joints again.
+    # third action follows a reset of the second environment only, so only it starts from the joints again.
     "interpolate": (
         "position",
         2,
         True,
-        [([3.0, 3.0], [2.0, 2.0, 3.0, 3.0]), ([5.0, 5.0], [4.0, 4.0, 5.0, 5.0]), ([3.0, 3.0], [2.0, 2.0, 3.0, 3.0])],
+        [
+            ([3.0, 3.0], [2.0, 2.0, 3.0, 3.0]),
+            ([5.0, 5.0], [4.0, 4.0, 5.0, 5.0]),
+            ([3.0, 3.0], [[4.0, 4.0, 3.0, 3.0], [2.0, 2.0, 3.0, 3.0]]),
+        ],
     ),
     # Velocity and effort commands chunk the same way.
     "velocity chunk": ("velocity", 2, False, _CHUNK),
@@ -382,12 +394,13 @@ def test_joint_actions_apply_their_commands_in_order_over_the_physics_steps(mode
     assert action.action_dim == len(steps[0][0])
     for i, (actions, expected) in enumerate(steps):
         if i == 2:
-            action.reset()
+            action.reset([1])
         applied.clear()
         action.process_actions(torch.tensor([actions] * NUM_ENVS))
         for _ in range(4):
             action.apply_actions()
-        torch.testing.assert_close(torch.stack(applied)[:, 0, 0], torch.tensor(expected))
+        # the first joint's command per environment; one list holds for every environment
+        torch.testing.assert_close(torch.stack(applied)[:, :, 0].T, torch.tensor(expected).expand(NUM_ENVS, -1))
     # Flat like every term's processed actions, so recorders can concatenate the terms.
     assert action.processed_actions.shape == (NUM_ENVS, chunk_length * 2)
 
@@ -422,6 +435,18 @@ def test_joint_actions_reject_chunks_they_cannot_apply() -> None:
         RelativeJointPositionAction(relative, action._env)
 
 
+def test_action_chunks_guide_example_builds() -> None:
+    """The terms of the "Applying action chunks" guide take 16 commands per joint over 64 physics steps."""
+    env = _make_env(["a", "b"], decimation=16 * 4)
+    arm = JointPositionActionCfg(asset_name="robot", joint_names=[".*"], chunk_length=16)
+    feedforward = JointEffortActionCfg(asset_name="robot", joint_names=[".*"], chunk_length=16)
+    env.scene["robot"].data = SimpleNamespace(default_joint_pos=SimpleNamespace(torch=torch.zeros(NUM_ENVS, 2)))
+    for cfg in (arm, feedforward):
+        term = cfg.class_type(cfg, env)
+        assert term.action_dim == 16 * 2
+        assert term.IO_descriptor.commands_per_joint == 16
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
 def test_joint_position_chunk_advances_when_replayed_from_a_cuda_graph() -> None:
     """A backend records ``apply_actions`` once and replays it on every physics step."""
@@ -444,8 +469,9 @@ def test_joint_position_chunk_advances_when_replayed_from_a_cuda_graph() -> None
         assert seen == expected
 
 
-def test_subclass_overriding_action_methods_does_not_inherit_is_graphable() -> None:
-    """A subclass with its own ``process_actions`` or ``apply_actions`` is not recorded unless it says so."""
+def test_subclass_overriding_action_methods_does_not_inherit_its_flags() -> None:
+    """A subclass with its own ``process_actions`` or ``apply_actions`` is not recorded, nor applies chunks, unless it
+    says so."""
 
     class Processes(JointEffortAction):
         def process_actions(self, actions):
@@ -463,21 +489,31 @@ def test_subclass_overriding_action_methods_does_not_inherit_is_graphable() -> N
     assert not Processes.is_graphable
     assert Declares.is_graphable
     assert Inherits.is_graphable
+    assert not Processes.supports_chunks
+    assert not Declares.supports_chunks
+    assert Inherits.supports_chunks
 
 
+@pytest.mark.parametrize("chunk_length", [1, 2])
 @pytest.mark.parametrize(
     ("cfg_type", "default_name", "sign"),
     [(JointPositionActionCfg, "default_joint_pos", 1.0), (JointVelocityActionCfg, "default_joint_vel", -1.0)],
 )
-def test_reset_refreshes_default_offset(cfg_type, default_name, sign):
+def test_reset_refreshes_default_offset(cfg_type, default_name, sign, chunk_length):
     """Reset reads current asset defaults for selected environments; explicit offsets stay fixed."""
-    env = _make_env(["a", "b"])
+    env = _make_env(["a", "b"], decimation=chunk_length)
     env.scene["robot"].num_joints = 3
     defaults = torch.empty(2, 3)
     env.scene["robot"].data = SimpleNamespace(**{default_name: SimpleNamespace(torch=defaults)})
     for use_default in (True, False):
         defaults.fill_(-1.0)
-        cfg = cfg_type(asset_name="robot", joint_names=["a", "b"], offset=-1.0, use_default_offset=use_default)
+        cfg = cfg_type(
+            asset_name="robot",
+            joint_names=["a", "b"],
+            offset=-1.0,
+            use_default_offset=use_default,
+            chunk_length=chunk_length,
+        )
         action = cfg.class_type(cfg, env)
         defaults.copy_(sign * torch.arange(6.0).reshape(2, 3))
         expected = torch.full((2, 2), -1.0)
@@ -486,5 +522,6 @@ def test_reset_refreshes_default_offset(cfg_type, default_name, sign):
             if use_default:
                 selected = slice(None) if rows is None else torch.as_tensor(rows)
                 expected[selected] = defaults[selected, :2]
-            action.process_actions(torch.zeros(2, 2))
-            torch.testing.assert_close(action.processed_actions, expected)
+            action.process_actions(torch.zeros(2, 2 * chunk_length))
+            # every command of a chunk carries the offset
+            torch.testing.assert_close(action.processed_actions, expected.repeat(1, chunk_length))

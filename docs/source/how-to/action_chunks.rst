@@ -49,7 +49,9 @@ Limits
 
 - Observations and rewards are computed once per environment step, that is once per chunk. A task that
   needs them after every command should keep one command per environment step.
-- :class:`~isaaclab.envs.mdp.actions.RelativeJointPositionActionCfg` adds its action to the joint
-  positions on every physics step, so it does not support ``chunk_length`` above one.
 - Chunks apply to joint position, velocity and effort actions. Task-space actions such as differential
-  inverse kinematics are not supported.
+  inverse kinematics are not supported, and neither is
+  :class:`~isaaclab.envs.mdp.actions.RelativeJointPositionActionCfg`, which adds its action to the joint
+  positions on every physics step.
+- A subclass of these terms that overrides ``process_actions`` or ``apply_actions`` applies one command
+  per environment step, unless it sets ``supports_chunks = True`` and applies the chunk itself.
