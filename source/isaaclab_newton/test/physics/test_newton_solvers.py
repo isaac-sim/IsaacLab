@@ -260,22 +260,22 @@ def test_mjwarp_reports_only_new_capacity_overflows(caplog) -> None:
     )
     driver = solver_driver(MJWarpSolver, MJWarpSolverCfg(), native)
     driver.diagnostic_observables = SimpleNamespace(overflow=None)
-    driver.check_step(False, False)  # Must not read diagnostics outside debug mode.
+    driver.check_step(False)  # Must not read diagnostics outside debug mode.
     masks = wp.array([limits, 0, 0], dtype=wp.int32, device="cpu")
     driver.diagnostic_observables = SimpleNamespace(overflow=masks)
     with caplog.at_level(logging.WARNING, logger=mjwarp_solver_module.__name__):
-        driver.check_step(False, True)
+        driver.check_step(True)
         assert not caplog.records
         masks.assign(np.array([nconmax | limits, constraints, 0], dtype=np.int32))
-        driver.check_step(False, True)
-        driver.check_step(True, True)
+        driver.check_step(True)
+        driver.check_step(True)
         assert len(caplog.records) == 1
         first = caplog.records[0].getMessage()
         assert "nconmax" in first and "constraint rows (njmax)" in first and "njmax_nnz" in first
         assert "2 local worlds; global world: False" in first
         assert "iterations" not in first
         masks.assign(np.array([nconmax, pipeline, pipeline], dtype=np.int32))
-        driver.check_step(True, True)
+        driver.check_step(True)
     assert len(caplog.records) == 2
     second = caplog.records[1].getMessage()
     assert "rigid_contact_max" in second and "nconmax" not in second
@@ -546,16 +546,15 @@ def test_mpm_capture_supports_only_static_topology(overrides, expected):
     assert mpm_supports_graph_capture(SimpleNamespace(**(values | overrides))) is expected
 
 
-def test_mpm_checks_sparse_grid_status_after_eager_and_replayed_steps():
+def test_mpm_checks_sparse_grid_status():
     calls = []
     solver = object.__new__(SolverImplicitMPM)
     solver.check_sparse_grid_rebuild_status = lambda: calls.append("check")
 
     driver = solver_driver(MPMSolver, MPMSolverCfg(), solver)
-    driver.check_step(False, False)
-    driver.check_step(True, False)
+    driver.check_step(False)
 
-    assert calls == ["check", "check"]
+    assert calls == ["check"]
 
 
 def test_implicit_mpm_solvers_finds_mpm_entries_of_a_coupled_solver():

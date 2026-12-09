@@ -207,7 +207,7 @@ class NewtonManager(PhysicsManager):
 
     def check_step(self) -> None:
         """Check completed device work, including outer graph replays, after publishing state and time."""
-        self.backend.solver_ops.check_step(bool(self.backend.graphs), self._cfg.debug_mode)
+        self.backend.solver_ops.check_step(self._cfg.debug_mode)
 
     def close(self) -> None:
         """Clean up Newton physics resources."""

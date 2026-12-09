@@ -181,7 +181,7 @@ class MJWarpSolver(NewtonSolver):
                 _accumulate_overflow, dim=overflow.size, inputs=[observables.overflow, overflow], device=overflow.device
             )
 
-    def check_step(self, captured: bool, debug: bool) -> None:
+    def check_step(self, debug: bool) -> None:
         """Report newly exhausted buffers and MuJoCo convergence statistics in debug mode."""
         if not debug:
             return

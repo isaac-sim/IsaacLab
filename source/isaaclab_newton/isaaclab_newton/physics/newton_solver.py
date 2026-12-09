@@ -261,9 +261,8 @@ class NewtonSolver:
         """Update body state from the joint coordinates of the masked articulations; ``None`` selects everything."""
         eval_fk(self.native.model, state.joint_q, state.joint_qd, state, fk_mask)
 
-    def check_step(self, captured: bool, debug: bool) -> None:
-        """Raise asynchronous solver failures after a step launch (``captured``: a CUDA graph replay), and log
-        diagnostics when ``debug`` is set."""
+    def check_step(self, debug: bool) -> None:
+        """Raise asynchronous solver failures after completed work, and log diagnostics when ``debug`` is set."""
 
     # ----- Consumers -----
 

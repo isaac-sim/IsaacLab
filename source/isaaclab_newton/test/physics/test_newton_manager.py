@@ -517,9 +517,6 @@ def _recording_backend(
         def eval_fk(self, state, worlds, articulations):
             events.append(("fk",))
 
-        def check_step(self, captured, debug):
-            events.append(("check", captured))
-
     RecordingSolver.single_state = single_state
     RecordingSolver.ignored_model_changes = ignored_model_changes or {}
     physics_cfg = NewtonCfg(num_substeps=num_substeps, solver_cfg=NewtonSolverCfg(class_type=RecordingSolver), **cfg)
@@ -917,9 +914,9 @@ def test_step_runs_eagerly_once_then_replays_a_graph_only_when_the_solver_suppor
     monkeypatch.setattr(wp, "capture_launch", lambda segment: (replays.append(segment), segment()))
     backend = _recording_backend(events, device="cuda:0", captures=supported)
 
-    captured = [backend.step() for _ in range(2)]
+    for _ in range(2):
+        backend.step()
 
-    assert captured == [supported, supported]
     assert len(replays) == int(supported)
     assert events.count(("step", "state_0", "state_0")) == 2
 

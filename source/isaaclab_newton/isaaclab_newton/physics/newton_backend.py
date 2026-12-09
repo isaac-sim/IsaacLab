@@ -767,7 +767,7 @@ class NewtonBackend:
         """Drop the captured step; with capture enabled, the next step runs eagerly and is captured again."""
         self.graphs = {}
 
-    def step(self) -> bool:
+    def step(self) -> None:
         """Advance one physics step, or the whole decimation loop when :meth:`handles_decimation`.
 
         Each physics step runs :meth:`_before_actuators`, the Newton actuators, then :meth:`_after_actuators`, and
@@ -777,8 +777,6 @@ class NewtonBackend:
         enclosing capture the step records into it instead. The simulation context checks asynchronous failures
         after publishing the completed work, outside capture.
 
-        Returns:
-            Whether the step replays captured graphs.
         """
         steps = self.decimation if self.handles_decimation() else 1
         actuators = self.actuators
@@ -801,7 +799,6 @@ class NewtonBackend:
                 self._launch("finish_step", self._finish_step)
         # Graph replays skip the per-substep increments.
         self.timestamp += 1
-        return bool(self.graphs)
 
     def get_non_finite_worlds(self) -> wp.array:
         """Return a borrowed per-world mask of nonfinite Newton state and persistent solver buffers.
