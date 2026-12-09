@@ -71,11 +71,13 @@ class BrightnessModel(WorldModel):
     def write(self, name, value):
         pass
 
-    def step(self):
+    def update(self):
         BrightnessModel.chunks += 1
+
+    def read(self, view, output):
         ramp = torch.linspace(0, 1, CHUNK, dtype=torch.float64, device=self.device)[None, :, None, None, None]
         frames = (60 * BrightnessModel.chunks + 10 * ramp).to(torch.uint8)
-        return {"camera": {"rgb": frames.expand(self.num_envs, CHUNK, H, W, 3).contiguous()}}
+        return frames.expand(self.num_envs, CHUNK, H, W, 3).contiguous()
 
     def close(self):
         pass

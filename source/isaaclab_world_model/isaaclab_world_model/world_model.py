@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 
 class WorldModelAttribute(StrEnum):
-    """Inputs the neural backend can write to a world model before each :meth:`WorldModel.step`."""
+    """Inputs the neural backend can write to a world model before each :meth:`WorldModel.update`."""
 
     JOINT_TARGETS = "joint_targets"
     """Joint position targets of the chunk [m or rad], shape ``(N, chunk_length, num_joints)``."""
@@ -33,7 +33,7 @@ class WorldModelSpec:
     """Static properties a model declares to the manager."""
 
     chunk_length: int
-    """Frames predicted by one :meth:`WorldModel.step`, and joint targets it consumes."""
+    """Frames predicted by one :meth:`WorldModel.update`, and joint targets it consumes."""
 
     fps: int
     """Frame rate of the predicted frames [Hz]."""
@@ -50,7 +50,8 @@ class WorldModelSpec:
 
     inputs: tuple[str, ...] = (WorldModelAttribute.JOINT_TARGETS, WorldModelAttribute.START_JOINT_STATE)
     """Inputs the model needs, from :class:`WorldModelAttribute`. The manager writes each with
-    :meth:`WorldModel.write` before every step, and rejects a model that needs an input the backend does not provide."""
+    :meth:`WorldModel.write` before every update, and rejects a model that needs an input the backend does not
+    provide."""
 
     outputs: tuple[str, ...] = ("rgb",)
     """Camera outputs the model predicts for each view, named as camera data types
@@ -94,7 +95,7 @@ class WorldModel(ABC):
     ) -> None:
         """Restart the selected environments from their start images.
 
-        The manager calls it right before :meth:`step`, for the environments that reset since the last chunk. The
+        The manager calls it right before :meth:`update`, for the environments that reset since the last chunk. The
         start images are the environment's frames until that chunk's frames arrive.
 
         Args:
@@ -107,21 +108,29 @@ class WorldModel(ABC):
 
     @abstractmethod
     def write(self, name: str, value: torch.Tensor) -> None:
-        """Set one of the model's :attr:`~WorldModelSpec.inputs` for the next :meth:`step`.
+        """Set one of the model's :attr:`~WorldModelSpec.inputs` for the next :meth:`update`.
 
         Args:
             name: A :class:`WorldModelAttribute` the model lists in its spec.
             value: The input of every environment, on the simulation device. It is the manager's buffer, valid until
-                the step returns.
+                the update returns.
         """
 
     @abstractmethod
-    def step(self) -> dict[str, dict[str, torch.Tensor]]:
-        """Predict the next chunk of frames for all environments from the inputs written since the last step.
+    def update(self) -> None:
+        """Predict the next chunk for all environments from the inputs written since the last update."""
+
+    @abstractmethod
+    def read(self, view: str, output: str) -> torch.Tensor:
+        """Return one output of one view from the last :meth:`update`.
+
+        Args:
+            view: One of the model's :attr:`~WorldModelSpec.views`.
+            output: One of the model's :attr:`~WorldModelSpec.outputs`.
 
         Returns:
-            For each of the model's views and outputs, frames of shape ``(N, chunk_length, H, W, C)`` with the layout
-            of the start frames, on the simulation device.
+            Frames of shape ``(N, chunk_length, H, W, C)`` with the layout of the start frames, on the simulation
+            device, valid until the next update.
         """
 
     @abstractmethod

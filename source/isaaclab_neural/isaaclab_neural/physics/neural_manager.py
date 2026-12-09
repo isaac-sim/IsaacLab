@@ -164,7 +164,7 @@ class NeuralManager(PhysicsManager):
         }
         self._targets = torch.zeros((num_envs, self.spec.chunk_length, num_joints), device=device)
         self._chunk_start = torch.zeros_like(self.joint_state)
-        # The buffers behind the model's inputs, written before every step.
+        # The buffers behind the model's inputs, written before every update.
         buffers = {
             WorldModelAttribute.JOINT_TARGETS: self._targets,
             WorldModelAttribute.START_JOINT_STATE: self._chunk_start,
@@ -323,7 +323,8 @@ class NeuralManager(PhysicsManager):
             if self._model_data is None:
                 for name, value in self._inputs.items():
                     self.model.write(name, value)
-                frames = _flatten(self.model.step())
+                self.model.update()
+                frames = {key: self.model.read(*key) for key in self._frames}
             else:
                 ordinal = self._model_data.write_inputs(self._inputs)
                 # Derive timestamps from integer frame indices, avoiding accumulated float-clock drift.
@@ -410,11 +411,6 @@ class NeuralManager(PhysicsManager):
             draws = (self._cursor + torch.cumsum(groups, 0) - 1) % count
             self._cursor += groups.sum()
         return draws.repeat_interleave(group_size)
-
-
-def _flatten(frames: dict[str, dict[str, torch.Tensor]]) -> dict[tuple[str, str], torch.Tensor]:
-    """``{view: {output: tensor}}`` as ``{(view, output): tensor}``."""
-    return {(view, output): tensor for view, outputs in frames.items() for output, tensor in outputs.items()}
 
 
 def _nest(frames: dict[tuple[str, str], torch.Tensor]) -> dict[str, dict[str, torch.Tensor]]:
