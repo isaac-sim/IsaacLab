@@ -61,6 +61,9 @@ jobs:
     steps:
     - name: Checkout code
       uses: actions/checkout@v6
+      with:
+        # On a pull request this checks out the merge commit; its first parent is the base, to diff against.
+        fetch-depth: 2
 
     - name: Set up uv
       uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
@@ -77,10 +80,20 @@ jobs:
       working-directory: ./docs
       run: make current-docs
 
-    - name: Test docs dropdowns in a browser
+    - name: Check for task picker changes
+      id: task-picker
       run: |
-        uv run --no-project --with playwright playwright install --with-deps chromium
-        uv run --no-project --with playwright --with pytest python -m pytest --noconftest tools/test/test_docs_select_picker.py -v
+        if [ "${{ github.event_name }}" != pull_request ] || git diff --name-only HEAD^1 HEAD | grep -qE \
+          '^(docs/conf\.py|docs/source/_static/(css/(select-picker|environment-browser)|vendor/)|docs/source/isaaclab/environments\.rst|tools/test/test_docs_select_picker\.py)'; then
+          echo "run=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Test the docs task picker in a browser
+      if: steps.task-picker.outputs.run == 'true'
+      run: |
+        uv run --no-project --with playwright==1.65.3 playwright install --with-deps chromium
+        uv run --no-project --with playwright==1.65.3 --with pytest==9.1.1 \
+          python -m pytest --noconftest tools/test/test_docs_select_picker.py -v
 
     - name: Write browser demo redirects
       run: bash .github/actions/_lib/write-browser-demo-redirects.sh
