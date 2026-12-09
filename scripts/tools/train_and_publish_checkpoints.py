@@ -244,9 +244,10 @@ def _is_core_task(task_spec: gym.EnvSpec) -> bool:
 def _select_workflow(task_spec: gym.EnvSpec, env_cfg) -> tuple[str, str | None, str | None]:
     """Select the preferred RL workflow and optional agent arguments."""
     if isinstance(env_cfg, DirectMARLEnvCfg):
+        # Multi-agent tasks publish SKRL MAPPO policies (skrl_mappo_cfg_entry_point).
         agent = get_pretrained_checkpoint_agent_entry_point("skrl", env_cfg)
         if agent not in task_spec.kwargs:
-            raise ValueError(f"Multi-agent task {task_spec.id!r} does not register {agent!r}")
+            raise ValueError(f"Multi-agent task {task_spec.id!r} does not register an SKRL MAPPO config ({agent!r})")
         return "skrl", agent, None
     if "rsl_rl_cfg_entry_point" in task_spec.kwargs:
         return "rsl_rl", None, None
