@@ -117,15 +117,23 @@ def _import_implot() -> Any:
     try:
         from imgui_bundle import implot
     except ImportError as exc:
-        if "glfw" not in str(exc).lower():
+        if "undefined symbol: glfw" not in str(exc):
             raise
         spec = importlib.util.find_spec("imgui_bundle")
-        bundled_glfw = Path(next(iter(spec.submodule_search_locations or []), "")) / "libglfw.so.3" if spec else None
-        if bundled_glfw is None or not bundled_glfw.is_file():
+        roots = [Path(p) for p in (spec.submodule_search_locations or [])] if spec else []
+        candidates = [
+            lib
+            for root in roots
+            for lib in sorted(root.glob("libglfw.so.3")) + sorted(root.parent.glob("imgui_bundle.libs/libglfw*.so*"))
+        ]
+        if not candidates:
             raise
-        logger.warning("Loading the GLFW bundled with imgui_bundle to resolve: %s", exc)
-        ctypes.CDLL(str(bundled_glfw), mode=ctypes.RTLD_GLOBAL)
-        from imgui_bundle import implot
+        try:
+            ctypes.CDLL(str(candidates[0]), mode=ctypes.RTLD_GLOBAL)
+            from imgui_bundle import implot
+        except (OSError, ImportError):
+            raise exc from None
+        logger.warning("Loaded the GLFW bundled with imgui_bundle to resolve: %s", exc)
     return implot
 
 
