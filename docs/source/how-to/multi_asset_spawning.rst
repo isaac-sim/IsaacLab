@@ -208,3 +208,52 @@ See the
 the kitless command.
 
 To stop the simulation, you can close the window, or press ``Ctrl+C`` in the terminal.
+
+Evaluating a policy on saved tabletop tasks
+-------------------------------------------
+
+``IsaacContrib-TableTop-PickPlace-Franka`` uses reset-time selection to give every world its own objects, table and
+instruction on each reset. To evaluate a policy on a fixed set of tasks, save some of these resets first and assign
+them to worlds afterwards.
+
+``scripts/tools/generate_tabletop_tasks.py`` resets the environment until it has ``--num_tasks`` resets and saves
+them. No policy runs and the simulation is not stepped:
+
+.. code-block:: bash
+
+   uv run python scripts/tools/generate_tabletop_tasks.py --num_tasks 16 --viz none
+
+The default output is ``datasets/heterogeneous_tasks/tasks.json``, which Git ignores. The file holds one record per
+task under ``"tasks"``: the task family, the instruction, the catalog label of each object slot, the table variant
+and the start pose of each slot relative to the environment origin. A task's ID is its position in that list.
+``--tasks`` restricts the families and ``--seed`` changes the sampled scenes.
+
+``scripts/large_models/pi05_evaluate.py`` runs ``--trials`` trials of every saved task with the pi0.5
+vision-language-action policy. It requires Linux with an NVIDIA GPU, and its first run downloads OpenPI and a
+12.4 GB checkpoint:
+
+.. code-block:: bash
+
+   uv run --with msgpack python scripts/large_models/pi05_evaluate.py \
+       --task_file datasets/heterogeneous_tasks/tasks.json \
+       --num_envs 32 --trials 10 --output logs/pi05/tabletop --viz none
+
+The trials of all tasks share one queue. Whenever a world finishes a trial, it takes the next one from the queue
+and resets to that task's objects, table and start poses, so the number of worlds is independent of the number of
+tasks. ``--output`` receives ``episodes.jsonl``, with one line per finished trial, and ``result.json``, whose
+``task_results`` lists the trials, successes and success rate of each saved task. Without ``--task_file`` the script
+samples a new scene for every trial and reports per task family only.
+
+Your own evaluation loop can assign saved tasks in the same way on the unwrapped environment.
+``env.tabletop.recorded_tasks(env_ids)`` returns
+the last reset of the given worlds as records, and ``env.tabletop.set_task(env_ids, records)`` makes each world
+replay its record on every following reset:
+
+.. code-block:: python
+
+   tasks = json.loads(Path("datasets/heterogeneous_tasks/tasks.json").read_text())["tasks"]
+   env.tabletop.set_task([0, 1], [tasks[3], tasks[7]])
+   env.reset()
+
+A record names objects by their catalog labels, so a file is valid only for the catalog and table variants it was
+generated with.
