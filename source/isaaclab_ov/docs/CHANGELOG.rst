@@ -3,6 +3,34 @@ Changelog
 
 .. towncrier release notes start
 
+13.1.0 (2026-12-08)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added Minimal-only OVRTX startup: when every OVRTX consumer is a Minimal camera of the scene, clone preparation
+  starts the native engine without real-time path tracing and path tracing, so it does not reserve their memory.
+  A later simulation that needs other modes first releases the resources OVRTX retained.
+* Added :mod:`isaaclab_ov.sim.schemas` and :mod:`isaaclab_ov.sim.spawners.materials` with the PhysX USD schema
+  and physics material configurations, moved from ``isaaclab_isaacsim``. They only author USD and do not need Kit.
+
+Changed
+^^^^^^^
+
+* Demoted OVRTX cameras that request real-time path tracing to Minimal mode, with a logged warning, when they are
+  created after OVRTX started with only Minimal available. Declare them in the scene to keep their mode.
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab_ov.renderers.ovrtx_lidar_sensor.OVRTXLidar` overwriting the returns of
+  every environment when only some were due. A capture still traces all tiles, but with
+  ``update_period > 0`` it writes only the due environments, so each environment keeps its own
+  sampling period after partial resets.
+* Fixed :class:`~isaaclab_ov.renderers.OVRTXLidarCfg` schema authoring, point-cloud readback, and complete-scan selection for upcoming ``ovrtx`` 1.0 (``0.8.0.dev``) builds while preserving ``ovrtx`` 0.7 compatibility.
+
+
 13.0.0 (2026-12-06)
 ~~~~~~~~~~~~~~~~~~~
 
