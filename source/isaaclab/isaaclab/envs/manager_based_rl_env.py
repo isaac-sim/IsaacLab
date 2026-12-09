@@ -129,6 +129,9 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # an override of _reset_idx without an env_mask parameter is called with the indices alone
         self._termination_mask = wp.from_torch(self.termination_manager.dones, dtype=wp.bool)
         self._reset_idx_takes_mask = "env_mask" in inspect.signature(self._reset_idx).parameters
+        # every environment as a mask, and the scratch mask that indices given alone are converted into, once
+        self._ALL_ENV_MASK = wp.ones(self.num_envs, dtype=wp.bool, device=self.device)
+        self._reset_env_mask = wp.zeros(self.num_envs, dtype=wp.bool, device=self.device)
         # -- reward manager
         self.reward_manager = RewardManager(self.cfg.rewards, self)
         logger.info(f"Reward Manager: {self.reward_manager}")

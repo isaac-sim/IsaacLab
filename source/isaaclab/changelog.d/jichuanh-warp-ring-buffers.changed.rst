@@ -4,6 +4,6 @@
   :attr:`~isaaclab.actuators.ActuatorBase.capturable`.
 * Changed :attr:`~isaaclab.managers.TerminationManager.dones` to return one tensor that each
   :meth:`~isaaclab.managers.TerminationManager.compute` writes in place.
-* Changed the environments' ``_reset_idx`` to reset the scene by an environment mask built once from the indices.
-  :class:`~isaaclab.envs.ManagerBasedRLEnv` passes the termination mask to an override that takes ``env_mask`` and
-  calls an override without it with the indices alone, as before.
+* Changed :class:`~isaaclab.envs.ManagerBasedRLEnv` to reset the scene by the termination mask. Its step passes the
+  mask to an override of ``_reset_idx`` that takes ``env_mask`` and calls an override without it with the indices
+  alone, as before; indices given alone are converted to a mask once.
