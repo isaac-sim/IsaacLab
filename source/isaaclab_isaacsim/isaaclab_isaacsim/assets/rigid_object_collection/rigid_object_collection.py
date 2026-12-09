@@ -1429,7 +1429,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         Args:
             event: The prim deletion event containing the prim path in its payload.
         """
-        payload = getattr(event, "payload", event) if not isinstance(event, dict) else event
+        payload = event if isinstance(event, dict) else event.payload
         prim_path = payload.get("prim_path", "") if isinstance(payload, dict) else ""
         if not prim_path:
             return
