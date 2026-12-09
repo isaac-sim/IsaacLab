@@ -142,6 +142,15 @@ class SceneDataBackend:
     """
 
     @property
+    def geometry_publication_available(self) -> bool:
+        """Whether :meth:`get_geometry_batches` can publish geometry for this backend.
+
+        Backends that publish only producer-declared geometry, such as clone-plan bindings, return
+        ``False`` until that declaration exists. Consumers then keep their native path.
+        """
+        return True
+
+    @property
     def native_geometry_formats(self) -> tuple[Any, ...]:
         """Geometry formats the producer can publish without conversion."""
         return (SceneDataFormat.Points,)

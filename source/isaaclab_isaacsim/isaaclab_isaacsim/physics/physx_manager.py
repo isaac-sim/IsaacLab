@@ -248,6 +248,11 @@ class PhysxSceneDataBackend(SceneDataBackend):
         self._geometry = TimestampedBuffer([batch for _, batches in bindings for batch in batches])
 
     @property
+    def geometry_publication_available(self) -> bool:
+        """Whether the clone plan declared geometry that this backend can republish."""
+        return self._geometry.data is not None
+
+    @property
     def native_geometry_formats(self) -> tuple[Any, ...]:
         """Expose initialized geometry formats, including native Fabric points when available.
 

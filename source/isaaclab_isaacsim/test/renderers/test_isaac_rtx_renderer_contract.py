@@ -75,35 +75,121 @@ def test_native_fabric_geometry_needs_no_separate_publication(monkeypatch):
 
     provider = SimpleNamespace(
         backend=SimpleNamespace(
-            native_transform_formats=(SceneDataFormat.FabricMatrix44,), geometry_publication_pending=False
+            native_transform_formats=(SceneDataFormat.FabricMatrix44,),
+            geometry_publication_pending=False,
+            get_geometry_batches=MagicMock(),
         ),
-        get_geometry_batches=MagicMock(),
         get_geometry_points=MagicMock(),
     )
     FabricBackend.__new__(FabricBackend).update_geometries(provider, 0)
-    provider.get_geometry_batches.assert_not_called()
+    provider.backend.get_geometry_batches.assert_not_called()
     provider.get_geometry_points.assert_not_called()
 
 
 @pytest.mark.kitless
-def test_pending_native_geometry_is_published_through_sdp(monkeypatch):
-    """A direct producer write overrides the native Fabric fast path until it is published."""
+def test_pending_native_geometry_publishes_localized_points(monkeypatch):
+    """A pending direct write publishes destination points in each prim's live Fabric local frame."""
     _install_omni_stubs(monkeypatch)
-    from isaaclab_isaacsim.renderers.fabric import FabricBackend
+    from isaaclab_isaacsim.renderers import fabric as fabric_module
+
+    from pxr import Gf
+
+    # The destination rotates 90 degrees about Z and translates by (10, 0, 5).
+    world_matrix = Gf.Matrix4d(0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 10.0, 0.0, 5.0, 1.0)
+    prim = MagicMock()
+    prim.HasAttribute.return_value = True
+    prim.GetAttribute.return_value.Get.return_value = world_matrix
+    stage = MagicMock()
+    stage.GetPrimAtPath.return_value = prim
+
+    class _FakeDestination:
+        def __init__(self):
+            self.rows = [[(0.0, 0.0, 0.0)]]
+
+        def __getitem__(self, group):
+            return self.rows[group]
+
+    points = _FakeDestination()
+    output = SimpleNamespace(points=points)
+    writes = iter(((10.0, 1.0, 5.0), (10.0, 2.0, 5.0)))
+
+    def _write_geometry(output, offsets):
+        output.points[0][0] = next(writes)
 
     provider = SimpleNamespace(
         backend=SimpleNamespace(
             native_transform_formats=(SceneDataFormat.FabricMatrix44,),
             geometry_publication_pending=True,
+            geometry_publication_available=True,
             geometry_timestamp=1,
-            get_geometry_batches=MagicMock(return_value=[]),
+            get_geometry_batches=MagicMock(return_value=[(object(), {"/World/soft/mesh": (0, 1)})]),
+        ),
+        get_geometry_points=MagicMock(side_effect=_write_geometry),
+    )
+    selection = MagicMock()
+    selection.PrepareForReuse.return_value = False
+    fabric = fabric_module.FabricBackend.__new__(fabric_module.FabricBackend)
+    fabric.device = "cpu"
+    fabric.stage = stage
+    fabric.usd_stage = MagicMock()
+    fabric.hierarchy = MagicMock()
+    fabric._geometry_bindings = [
+        ((selection, MagicMock()), 1, SimpleNamespace(data=output, timestamp=0), {"/World/soft/mesh": 0}, 0)
+    ]
+
+    def _launch(kernel, dim, inputs, device):
+        points, counts, linear, translation, stride = inputs
+        counts, linear, translation = counts.numpy(), linear.numpy(), translation.numpy()
+        for thread in range(dim):
+            group, index = divmod(thread, int(stride))
+            if index < counts[group]:
+                position = np.array(points[group][index], dtype=np.float64)
+                matrix = linear[group * 9 : group * 9 + 9].reshape(3, 3)
+                points[group][index] = tuple(matrix @ position + translation[group])
+
+    launch = MagicMock(side_effect=_launch)
+    monkeypatch.setattr(fabric_module.wp, "launch", launch)
+
+    fabric.update_geometries(provider, 0)
+
+    np.testing.assert_allclose(points.rows[0][0], (1.0, 0.0, 0.0), atol=1e-6)
+    assert launch.call_count == 1
+    provider.backend.get_geometry_batches.assert_called_once_with()
+    provider.get_geometry_points.assert_called_once()
+    fabric.usd_stage.GetPrimAtPath.assert_not_called()
+    assert provider.backend.geometry_publication_pending is False
+
+    # A second direct write between steps is republished on the following frame.
+    provider.backend.geometry_timestamp = 2
+    provider.backend.geometry_publication_pending = True
+    fabric.update_geometries(provider, 1)
+
+    np.testing.assert_allclose(points.rows[0][0], (2.0, 0.0, 0.0), atol=1e-6)
+    assert launch.call_count == 2
+    assert provider.backend.get_geometry_batches.call_count == 2
+    assert provider.get_geometry_points.call_count == 2
+    assert provider.backend.geometry_publication_pending is False
+
+
+@pytest.mark.kitless
+def test_pending_native_geometry_without_declared_geometry_keeps_native_path(monkeypatch):
+    """Standalone scenes without clone-plan geometry drop the request instead of publishing."""
+    _install_omni_stubs(monkeypatch)
+    from isaaclab_isaacsim.renderers import fabric as fabric_module
+
+    provider = SimpleNamespace(
+        backend=SimpleNamespace(
+            native_transform_formats=(SceneDataFormat.FabricMatrix44,),
+            geometry_publication_pending=True,
+            geometry_publication_available=False,
+            get_geometry_batches=MagicMock(),
         ),
         get_geometry_points=MagicMock(),
     )
-    fabric = FabricBackend.__new__(FabricBackend)
-    fabric._geometry_bindings = None
-    fabric.update_geometries(provider, 0)
-    provider.backend.get_geometry_batches.assert_called_once_with()
+    fabric_module.FabricBackend.__new__(fabric_module.FabricBackend).update_geometries(provider, 0)
+
+    provider.backend.get_geometry_batches.assert_not_called()
+    provider.get_geometry_points.assert_not_called()
     assert provider.backend.geometry_publication_pending is False
 
 

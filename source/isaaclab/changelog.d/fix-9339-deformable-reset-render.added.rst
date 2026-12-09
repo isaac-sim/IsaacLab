@@ -1,1 +1,1 @@
-* Added a ``geometry_publication_pending`` flag to ``SceneDataBackend`` so producers can flag geometry written outside the physics step for republication before the next frame.
+* Added ``geometry_publication_pending`` and ``geometry_publication_available`` to ``SceneDataBackend`` so producers can flag geometry written outside the physics step and consumers can fall back when a backend has no declared geometry to republish.

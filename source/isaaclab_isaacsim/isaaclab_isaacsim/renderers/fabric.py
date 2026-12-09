@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import field
 
+import numpy as np
 import warp as wp
 
 import usdrt
@@ -39,14 +40,23 @@ def _capture_scales(
 @wp.kernel(enable_backward=False)
 def _localize_points_kernel(
     points: wp.fabricarrayarray(dtype=wp.vec3f),
-    group: int,
-    count: int,
-    linear: wp.mat33d,
-    translation: wp.vec3d,
+    counts: wp.array(dtype=wp.int32),
+    linear: wp.array(dtype=wp.float32),
+    translation: wp.array(dtype=wp.vec3f),
+    stride: int,
 ):
-    index = wp.tid()
-    if index < count:
-        points[group][index] = wp.vec3f(linear * wp.vec3d(points[group][index]) + translation)
+    thread = wp.tid()
+    group = thread // stride
+    index = thread % stride
+    if index < counts[group]:
+        position = points[group][index]
+        base = group * 9
+        x = linear[base] * position[0] + linear[base + 1] * position[1] + linear[base + 2] * position[2]
+        y = linear[base + 3] * position[0] + linear[base + 4] * position[1] + linear[base + 5] * position[2]
+        z = linear[base + 6] * position[0] + linear[base + 7] * position[1] + linear[base + 8] * position[2]
+        points[group][index] = wp.vec3f(
+            x + translation[group][0], y + translation[group][1], z + translation[group][2]
+        )
 
 
 class FabricBackend:
@@ -138,13 +148,19 @@ class FabricBackend:
         # The native transform request refreshes the whole Fabric stage, including geometry, unless
         # a producer wrote geometry directly and its publication has not been covered by a step yet.
         native = SceneDataFormat.FabricMatrix44 in provider.backend.native_transform_formats
-        if native and not provider.backend.geometry_publication_pending:
-            return
+        if native:
+            if not provider.backend.geometry_publication_pending:
+                return
+            if not provider.backend.geometry_publication_available:
+                # Standalone scenes declare no clone-plan geometry, so native Fabric points are their
+                # only publication path. Drop the request instead of failing on missing bindings.
+                provider.backend.geometry_publication_pending = False
+                return
         batches = provider.backend.get_geometry_batches()
-        counts = {path: count for _, ranges in batches for path, (_, count) in ranges.items()}
+        counts = {path: count for _, ranges in batches for path, (_, count) in ranges.items()} if native else {}
         if self._geometry_bindings is None:
             # Foreign physics publishes world points and agrees with an authored world transform.
-            # A native backend publishes local points, so its destinations keep their transforms.
+            # Native Fabric destinations store local points, so keep their transforms and localize below.
             self._bind_geometries(
                 provider,
                 tuple(path for _, ranges in batches for path in ranges),
@@ -180,23 +196,41 @@ class FabricBackend:
     def _localize_geometry(
         self, points: wp.fabricarrayarray, offsets: dict[str, int], counts: dict[str, int]
     ) -> None:
-        """Rewrite published world points [m] in each destination prim's local frame."""
-        cache = UsdGeom.XformCache()
+        """Rewrite published world points [m] in each destination prim's live Fabric local frame."""
+        group_count = len(offsets)
+        group_counts = [0] * group_count
+        linear = [0.0] * (9 * group_count)
+        translation = [(0.0, 0.0, 0.0)] * group_count
+        stride = 0
         for path, group in offsets.items():
-            inverse = cache.GetLocalToWorldTransform(self.usd_stage.GetPrimAtPath(path)).GetInverse()
-            linear = [inverse[row][column] for column in range(3) for row in range(3)]
-            wp.launch(
-                _localize_points_kernel,
-                dim=counts[path],
-                inputs=[
-                    points,
-                    group,
-                    counts[path],
-                    wp.mat33d(*linear),
-                    wp.vec3d(inverse[3][0], inverse[3][1], inverse[3][2]),
-                ],
-                device=self.device,
-            )
+            prim = self.stage.GetPrimAtPath(path)
+            if not prim.HasAttribute("omni:fabric:worldMatrix"):
+                # The renderer consumes this cached matrix, so compute it from the live Fabric hierarchy.
+                usdrt.Rt.Xformable(prim).CreateFabricHierarchyWorldMatrixAttr()
+                self.hierarchy.update_world_xforms()
+            inverse = prim.GetAttribute("omni:fabric:worldMatrix").Get().GetInverse()
+            # The destination applies this matrix to local points, so invert it for row vectors:
+            # its upper-left 3x3 is transposed for column vectors and its fourth row is translation.
+            for row in range(3):
+                for column in range(3):
+                    linear[9 * group + 3 * row + column] = inverse[column][row]
+            translation[group] = (inverse[3][0], inverse[3][1], inverse[3][2])
+            group_counts[group] = counts[path]
+            stride = max(stride, counts[path])
+        if stride == 0:
+            return
+        wp.launch(
+            _localize_points_kernel,
+            dim=group_count * stride,
+            inputs=[
+                points,
+                wp.array(np.array(group_counts, dtype=np.int32), dtype=wp.int32, device=self.device),
+                wp.array(np.array(linear, dtype=np.float32), dtype=wp.float32, device=self.device),
+                wp.array(np.array(translation, dtype=np.float32), dtype=wp.vec3f, device=self.device),
+                stride,
+            ],
+            device=self.device,
+        )
 
     def _bind_geometries(
         self, provider: SceneDataProvider, paths: tuple[str, ...], *, reset_transforms: bool

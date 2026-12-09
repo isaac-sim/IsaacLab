@@ -159,9 +159,11 @@ def test_geometry_publication_distinguishes_undeclared_and_empty_scenes(monkeypa
     backend = physx_manager.PhysxSceneDataBackend(manager)
     if declared:
         backend._setup_deformable_geometry(())
+        assert backend.geometry_publication_available is True
         assert backend.get_geometry_batches() == []
         assert backend.native_geometry_formats == ()
     else:
+        assert backend.geometry_publication_available is False
         with pytest.raises(RuntimeError, match="ClonePlan"):
             backend.get_geometry_batches()
         with pytest.raises(RuntimeError, match="ClonePlan"):
