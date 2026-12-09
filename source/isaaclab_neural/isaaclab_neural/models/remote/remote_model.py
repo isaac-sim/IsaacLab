@@ -205,11 +205,12 @@ class RemoteWorldModel(WorldModel):
         else:
             from isaaclab_world_model_server import ipc
 
+            device = ipc.cuda_device(device)
             if not ipc.available():
                 reason = "CUDA IPC is not available on this platform"
             elif "cuda_ipc" not in capabilities.get("transports", ()):
                 reason = "the service does not offer CUDA IPC"
-            elif ipc.gpu_uuid(device.index or 0) not in capabilities.get("visible_gpus", ()):
+            elif ipc.gpu_uuid(device.index) not in capabilities.get("visible_gpus", ()):
                 # GPU UUIDs are unique across machines, so a service that sees this GPU runs on this machine; a local
                 # endpoint can be a tunnel to another one.
                 reason = "the service runs on another machine or cannot see this simulation's GPU"
@@ -217,7 +218,7 @@ class RemoteWorldModel(WorldModel):
                 index = ipc.device_by_uuid(capabilities.get("gpu_uuid"))
                 if index is None:
                     reason = "this process cannot see the service's GPU"
-                elif not ipc.can_access_peer(device.index or 0, index):
+                elif not ipc.can_access_peer(device.index, index):
                     reason = "this GPU and the service's GPU cannot access each other's memory directly"
                 else:
                     service_gpu = torch.device("cuda", index)
