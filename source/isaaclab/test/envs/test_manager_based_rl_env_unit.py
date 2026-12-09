@@ -259,6 +259,7 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     # Visualizer-only and simultaneous timeout/visualizer requests each complete one reset.
     for automatic in (False, True):
         done.zero_()
+        timeout.zero_()
         timeout[0] = automatic
         manual_reset_requested.append(True)
         state[:] = torch.tensor([[30.0], [40.0]])
@@ -266,8 +267,9 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         _, _, terminated, truncated, _ = env.step(actions)
         for agent in agents:
             torch.testing.assert_close(terminal(agent), torch.tensor([[31.0], [41.0]]))
-            torch.testing.assert_close(terminated[agent] if agent else terminated, torch.tensor([not automatic, True]))
-            torch.testing.assert_close(truncated[agent] if agent else truncated, torch.tensor([automatic, False]))
+            # a requested reset cuts episodes short, so it is a truncation the learner can bootstrap
+            torch.testing.assert_close(terminated[agent] if agent else terminated, torch.tensor([False, False]))
+            torch.testing.assert_close(truncated[agent] if agent else truncated, torch.tensor([True, True]))
         assert env.reset_buf.tolist() == [automatic, False]
         assert calls.count("write") == 1
         assert calls.count("reset") == calls.count("forward") == 1

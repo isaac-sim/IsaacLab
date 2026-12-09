@@ -246,7 +246,7 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
 
         # Resolve automatic and visualizer-requested resets before capturing or changing state.
         if self.sim.consume_reset_request():
-            self.reset_terminated |= ~self.reset_buf
+            self.reset_time_outs |= ~self.reset_buf
             reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
         else:
             reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()

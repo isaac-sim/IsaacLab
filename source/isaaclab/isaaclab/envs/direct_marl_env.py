@@ -448,8 +448,8 @@ class DirectMARLEnv(gym.Env):
         # Resolve automatic and visualizer-requested resets before capturing or changing state.
         if self.sim.consume_reset_request():
             manual_reset_mask = ~self.reset_buf
-            for terminated in self.terminated_dict.values():
-                terminated |= manual_reset_mask
+            for time_out in self.time_out_dict.values():
+                time_out |= manual_reset_mask
             reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int64)
         else:
             reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1)

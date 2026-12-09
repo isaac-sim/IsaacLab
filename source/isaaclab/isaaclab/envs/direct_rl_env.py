@@ -437,7 +437,7 @@ class DirectRLEnv(gym.Env):
 
         # Resolve automatic and visualizer-requested resets before capturing or changing state.
         if self.sim.consume_reset_request():
-            self.reset_terminated |= ~self.reset_buf
+            self.reset_time_outs |= ~self.reset_buf
             reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
             if self.cfg.compute_final_obs:
                 self.extras["final_obs"] = tree_map(torch.clone, self._compute_observations())

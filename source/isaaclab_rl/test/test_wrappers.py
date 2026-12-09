@@ -60,7 +60,7 @@ def raw_env(library: str, task: str, finite_horizon: bool, compute_final_obs: bo
     cfg.seed = 42
     cfg.is_finite_horizon = finite_horizon
     cfg.compute_final_obs = compute_final_obs
-    if library == "rsl_rl" and task == "Isaac-Cartpole" and not finite_horizon:
+    if task == "Isaac-Cartpole" and not finite_horizon:
         from isaaclab.managers import TerminationTermCfg
 
         def simultaneous_failure(env: Any) -> torch.Tensor:
@@ -84,6 +84,7 @@ def raw_env(library: str, task: str, finite_horizon: bool, compute_final_obs: bo
         ("rsl_rl", True, "Isaac-Cartpole-Direct", None, True),
         ("rl_games", False, "Isaac-Cartpole", None, False),
         ("sb3", False, "Isaac-Cartpole", None, False),
+        ("sb3", True, "Isaac-Cartpole-Direct", None, False),
         ("skrl", False, "Isaac-Cartpole-Direct", None, False),
         ("torchrl", False, "Isaac-Cartpole", None, True),
         ("torchrl", True, "Isaac-Cartpole-Direct", "cpu", True),
@@ -142,16 +143,18 @@ def test_wrapper_reset_step_and_timeout(
                 if compute_final_obs and bool(dones.any()):
                     assert isinstance(extras[0]["final_obs"], TensorDict)
                     assert extras[0]["final_obs"].batch_size == torch.Size([_NUM_ENVS])
+            # only infinite-horizon time-outs that did not also terminate are bootstrapped
+            time_outs = (raw_env.unwrapped.reset_time_outs & ~raw_env.unwrapped.reset_terminated) & (not finite_horizon)
+            if library in ("rsl_rl", "rl_games"):
                 assert ("time_outs" in extras[0]) is not finite_horizon
                 if not finite_horizon:
-                    torch.testing.assert_close(
-                        extras[0]["time_outs"], raw_env.unwrapped.reset_time_outs & ~raw_env.unwrapped.reset_terminated
-                    )
+                    torch.testing.assert_close(extras[0]["time_outs"], time_outs)
                     if bool(dones.any()) and task == "Isaac-Cartpole":
                         assert not extras[0]["time_outs"][0] and extras[0]["time_outs"][1]
             elif library == "sb3" and bool(dones.any()):
                 for index in np.flatnonzero(dones):
                     assert extras[0][index]["terminal_observation"] is not None
+                    assert extras[0][index]["TimeLimit.truncated"] == time_outs[index]
     assert saw_done, "The short episode must exercise automatic reset"
 
 
