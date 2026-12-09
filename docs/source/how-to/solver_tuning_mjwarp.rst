@@ -72,9 +72,10 @@ With ``NewtonCfg.debug_mode=True`` and the GPU MJWarp backend
 overflow and names the exhausted buffer: ``nconmax``, ``njmax`` / ``njmax_nnz``,
 the collision pipeline's ``rigid_contact_max``, and MuJoCo Warp's broadphase,
 narrowphase, CCD, height-field, and related buffers. Each buffer is reported
-once per solver instance. This checks the final solver substep of each backend step;
-transient overflows in earlier substeps and MJWarp entries inside coupled solvers
-are not covered.
+once per solver instance. Overflow flags accumulate across all solver substeps on
+the device and are checked on the host after a completed step or outer CUDA graph
+replay. This adds a device-to-host synchronization in debug mode. MJWarp entries
+inside coupled solvers are not covered.
 
 Increase the relevant capacity when diagnostics show an overflow, contacts
 disappear in dense states, or behavior changes with object count. Measure the

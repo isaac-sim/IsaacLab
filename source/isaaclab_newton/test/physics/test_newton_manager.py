@@ -669,10 +669,9 @@ def test_hydroelastic_contacts_keep_per_contact_stiffness_when_nconmax_grows(dev
     assert np.any(backend.contacts.rigid_contact_stiffness.numpy()[:contact_count] > 0.0)
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_mjwarp_reports_nconmax_overflow_in_debug(device: str, caplog) -> None:
-    """Debug mode allocates the overflow observable and reports a solver contact-buffer overflow."""
+    """An early overflow survives a clean final substep, including eager stepping and graph replay."""
     builder = newton.ModelBuilder()
     builder.add_ground_plane()
     for i in range(4):
@@ -682,23 +681,36 @@ def test_mjwarp_reports_nconmax_overflow_in_debug(device: str, caplog) -> None:
     cfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False, nconmax=1, iterations=1, ls_iterations=1),
         collision_cfg=NewtonCollisionPipelineCfg(rigid_contact_max=64),
-        num_substeps=1,
+        num_substeps=2,
         debug_mode=True,
     )
     cfg.solver_cfg.class_type.prepare_builder(cfg.solver_cfg, builder)
     backend = NewtonBackend(NewtonBackendCfg(physics_cfg=cfg, device=device), builder, dt=1.0 / 60.0)
     backend.init_solver()
     backend.actuators_active = True
+    backend.post_solver_substep_callbacks.append(lambda contacts, *_: contacts.rigid_contact_count.zero_())
+    manager = NewtonManager(cfg)
+    manager.backend = backend
+    sim = object.__new__(SimulationContext)
+    sim.backend_manager, manager._sim = manager, sim
+    sim._visualizers, sim._physics_step_count, sim._is_playing = [], 0, True
 
     with caplog.at_level(logging.WARNING, logger="isaaclab_newton.physics.mjwarp_solver"):
-        backend.step()
-        backend.step()  # Replay the captured step; the diagnostic remains bound to the same outputs.
+        for replay in (False, True):
+            backend.solver_ops._warned_overflow_bits = 0
+            caplog.clear()
+            if replay:
+                graph = manager.capture(lambda: sim.step(render=False))
+                assert sim.get_physics_step_count() == 1  # Recording does not advance time or inspect device data.
+                wp.capture_launch(graph)
+                sim.after_replay(1)
+            else:
+                sim.step(render=False)
+            assert any("nconmax" in record.getMessage() for record in caplog.records)
 
-    overflow = backend.solver_ops.diagnostic_observables.overflow
-    assert overflow is not None, "debug mode did not allocate the overflow observable"
-    assert int(overflow.numpy()[-1]) & int(SolverMuJoCo.OverflowBits.SOLVER_NCONMAX)
-    warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
-    assert any("nconmax" in message for message in warnings)
+    # Newton correctly publishes the final native substep; Isaac Lab must retain the earlier failure.
+    assert not int(backend.solver_observables.overflow.numpy()[-1]) & int(SolverMuJoCo.OverflowBits.SOLVER_NCONMAX)
+    assert sim.get_physics_step_count() == 2
 
 
 def test_collision_cfg_is_rejected_when_the_solver_does_not_use_the_collision_pipeline():
@@ -822,7 +834,7 @@ def test_state_forces_apply_before_every_substep_and_the_step_ends_in_state_0(si
             ("step", "state_1", "state_0"),
             ("clear", "state_0"),
         ]
-    assert events == [("pre_step", "state_0"), *substeps, ("post_step", "state_0"), ("check", False)]
+    assert events == [("pre_step", "state_0"), *substeps, ("post_step", "state_0")]
 
 
 @pytest.mark.parametrize("graphable", [True, False], ids=["captured_actuators", "eager_actuators"])
@@ -851,7 +863,7 @@ def test_decimation_loop_runs_actuator_callbacks_per_physics_step_and_post_step_
         ("clear", "state_0"),
         ("post_step", "state_0"),
     ]
-    assert events == physics_step * 2 + [("post_physics_step",), ("check", False)]
+    assert events == physics_step * 2 + [("post_physics_step",)]
 
 
 @pytest.mark.parametrize(
@@ -910,7 +922,6 @@ def test_step_runs_eagerly_once_then_replays_a_graph_only_when_the_solver_suppor
     assert captured == [supported, supported]
     assert len(replays) == int(supported)
     assert events.count(("step", "state_0", "state_0")) == 2
-    assert [event for event in events if event[0] == "check"] == [("check", supported)] * 2
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))

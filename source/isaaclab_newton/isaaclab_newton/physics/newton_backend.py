@@ -553,7 +553,7 @@ class NewtonBackend:
             requested.update(SensorContact.solver_observable_kinds)
         outputs = solver.observables(requested, contacts=self.contacts) if requested else None
         self.solver_observables = outputs.select(step_kinds) if step_kinds else None
-        ops.diagnostic_observables = outputs.select(diagnostic) if diagnostic else None
+        ops.diagnostic_observables = solver.observables(diagnostic) if diagnostic else None
         self.contact_observables = outputs if self.contact_sensors else None
         state_0 = self.state_0
         self.staged_body_f = wp.zeros_like(state_0.body_f) if state_0.body_count else None
@@ -774,8 +774,8 @@ class NewtonBackend:
         the step ends with :meth:`_finish_step`. With capture-safe actuators the whole loop replays from one CUDA
         graph; otherwise the actuators run eagerly between the captured :meth:`_before_actuators` and
         :meth:`_after_actuators` graphs. Each part runs eagerly the first time and is then captured. Inside an
-        enclosing capture the step records into it instead. The solver then checks the step for asynchronous failures
-        (:meth:`NewtonSolver.check_step`).
+        enclosing capture the step records into it instead. The simulation context checks asynchronous failures
+        after publishing the completed work, outside capture.
 
         Returns:
             Whether the step replays captured graphs.
@@ -801,10 +801,7 @@ class NewtonBackend:
                 self._launch("finish_step", self._finish_step)
         # Graph replays skip the per-substep increments.
         self.timestamp += 1
-        captured = bool(self.graphs)
-        if not self.device.is_capturing:
-            self.solver_ops.check_step(captured, self.cfg.debug_mode)
-        return captured
+        return bool(self.graphs)
 
     def get_non_finite_worlds(self) -> wp.array:
         """Return a borrowed per-world mask of nonfinite Newton state and persistent solver buffers.

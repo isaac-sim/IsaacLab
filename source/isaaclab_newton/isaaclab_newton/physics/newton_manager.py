@@ -197,12 +197,17 @@ class NewtonManager(PhysicsManager):
         if sim is None or not sim.is_playing():
             return 0
         self.backend.step()
-        return self.after_replay(1)
+        steps = self.after_replay(1)
+        return 0 if self.backend.device.is_capturing else steps
 
     def after_replay(self, num_steps: int) -> int:
         """Publish that the bodies moved, and return the physics steps of the decimation loops the calls ran."""
         self._mark_transforms_changed()
         return num_steps * (self.backend.decimation if self.backend.handles_decimation() else 1)
+
+    def check_step(self) -> None:
+        """Check completed device work, including outer graph replays, after publishing state and time."""
+        self.backend.solver_ops.check_step(bool(self.backend.graphs), self._cfg.debug_mode)
 
     def close(self) -> None:
         """Clean up Newton physics resources."""

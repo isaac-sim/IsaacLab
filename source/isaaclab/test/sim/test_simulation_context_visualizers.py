@@ -61,6 +61,9 @@ class _FakePhysicsManager:
         self.step_calls += 1
         return 1
 
+    def check_step(self):
+        pass
+
     def wait_for_playing(self):
         self.wait_for_playing_calls += 1
 

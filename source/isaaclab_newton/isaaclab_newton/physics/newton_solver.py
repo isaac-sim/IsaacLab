@@ -118,7 +118,7 @@ class NewtonSolver:
     """Solver outputs needed by :meth:`check_step` in debug mode, filtered by native support."""
 
     diagnostic_observables: SolverBase.Observables | None = None
-    """Borrowed diagnostic outputs allocated before stepping; ``None`` outside debug mode."""
+    """Accumulated diagnostic outputs, independent of per-substep consumer outputs; ``None`` outside debug mode."""
 
     # ----- Before the model exists -----
 

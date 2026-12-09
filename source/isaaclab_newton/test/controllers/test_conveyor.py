@@ -154,10 +154,7 @@ def test_transport_reset_rebind_and_close(device):
             manager.release_solver_observables(observer)
             assert manager.get_solver_observables() is None
             if cfg.physics.debug_mode:
-                assert (
-                    manager.backend.solver_observables.overflow
-                    is manager.backend.solver_ops.diagnostic_observables.overflow
-                )
+                assert manager.backend.solver_observables.kinds == {"overflow"}
             sim.reset()
             assert manager.get_solver_observables() is None
             np.testing.assert_allclose(transport()[:, :2], 0.0, atol=0.002)

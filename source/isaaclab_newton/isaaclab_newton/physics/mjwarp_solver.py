@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import warp as wp
-from newton import CollisionPipeline, Contacts, Model, State
-from newton.solvers import SolverMuJoCo
+from newton import CollisionPipeline, Contacts, Control, Model, State
+from newton.solvers import SolverBase, SolverMuJoCo
 
 from .newton_solver import NewtonSolver, solver_kwargs
 
@@ -55,6 +55,12 @@ def _find_nonfinite_solver_worlds(
         or _nonfinite(xfrc_applied, world, column)
     ):
         invalid_worlds[world] = True
+
+
+@wp.kernel(enable_backward=False)
+def _accumulate_overflow(current: wp.array(dtype=wp.int32), accumulated: wp.array(dtype=wp.int32)):
+    world = wp.tid()
+    accumulated[world] = accumulated[world] | current[world]
 
 
 class MJWarpSolver(NewtonSolver):
@@ -157,13 +163,32 @@ class MJWarpSolver(NewtonSolver):
         """
         self.native.reset(state, world_mask=world_mask, flags=0)
 
+    def step(
+        self,
+        state_in: State,
+        state_out: State,
+        control: Control,
+        contacts: Contacts | None,
+        dt: float,
+        *,
+        observables: SolverBase.Observables | None = None,
+    ) -> None:
+        """Retain every substep's overflow until the host checks the completed work."""
+        super().step(state_in, state_out, control, contacts, dt, observables=observables)
+        if self.diagnostic_observables is not None:
+            overflow = self.diagnostic_observables.overflow
+            wp.launch(
+                _accumulate_overflow, dim=overflow.size, inputs=[observables.overflow, overflow], device=overflow.device
+            )
+
     def check_step(self, captured: bool, debug: bool) -> None:
         """Report newly exhausted buffers and MuJoCo convergence statistics in debug mode."""
         if not debug:
             return
         if self.diagnostic_observables is not None:
             _, mujoco_warp = SolverMuJoCo.import_mujoco()
-            masks = self.diagnostic_observables.overflow.numpy()
+            masks = self.diagnostic_observables.overflow.numpy().copy()
+            self.diagnostic_observables.overflow.zero_()
             ignored = int(mujoco_warp.OverflowType.ITERATIONS | mujoco_warp.OverflowType.LS_ITERATIONS)
             new_bits = int(np.bitwise_or.reduce(masks)) & ~ignored & ~self._warned_overflow_bits
             if new_bits:
