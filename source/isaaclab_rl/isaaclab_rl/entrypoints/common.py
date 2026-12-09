@@ -574,25 +574,33 @@ Checkpoints.
 """
 
 
-def resolve_published_checkpoint(library: str, task: str, env_cfg: Any) -> str | None:
-    """Fetch the published pre-trained checkpoint of a task for the configured backends.
+def resolve_published_checkpoint(library: str, task: str, env_cfg: Any, agent: str) -> str | None:
+    """Fetch the published pre-trained checkpoint of a task for the configured backends and agent.
 
     Args:
         library: RL library name.
         task: Gym task id; namespaces are ignored.
         env_cfg: Resolved environment config used to identify the active backends.
+        agent: Resolved agent configuration entry point. One other than the published configuration
+            resolves to its own checkpoint.
 
     Returns:
         Local checkpoint path, or None when no checkpoint is published for this combination.
     """
     # importing the checkpoint utilities registers every task, so defer it to first use
     from ..utils.pretrained_checkpoint import (
+        get_pretrained_checkpoint_agent_variant,
         get_pretrained_checkpoint_backend_names,
         get_published_pretrained_checkpoint,
     )
 
     backend_names = get_pretrained_checkpoint_backend_names(env_cfg)
-    return get_published_pretrained_checkpoint(library, normalize_task_name(task), *backend_names)
+    return get_published_pretrained_checkpoint(
+        library,
+        normalize_task_name(task),
+        *backend_names,
+        agent_variant=get_pretrained_checkpoint_agent_variant(library, agent, env_cfg),
+    )
 
 
 def resolve_play_checkpoint(
@@ -600,6 +608,7 @@ def resolve_play_checkpoint(
     framework: str,
     task: str,
     env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg | None = None,
+    agent: str | None = None,
 ) -> str:
     """Resolve an explicit or published checkpoint for a play workflow.
 
@@ -608,6 +617,8 @@ def resolve_play_checkpoint(
         framework: RL library name.
         task: Gym task id; namespaces are ignored for published lookups.
         env_cfg: Resolved environment config used to identify the active backends.
+        agent: Resolved agent configuration entry point. One other than the published configuration
+            resolves to its own checkpoint. Requires :paramref:`env_cfg`.
 
     Returns:
         Local checkpoint path.
@@ -619,15 +630,21 @@ def resolve_play_checkpoint(
         return retrieve_file_path(checkpoint)
     # importing the checkpoint utilities registers every task, so defer it to first use
     from ..utils.pretrained_checkpoint import (
+        get_pretrained_checkpoint_agent_variant,
         get_pretrained_checkpoint_backend_names,
         get_published_pretrained_checkpoint,
     )
 
     logger.warning("No --checkpoint given; using the published checkpoint for %s / %s.", framework, task)
     backend_names = ()
+    agent_variant = None
     if env_cfg is not None:
         backend_names = get_pretrained_checkpoint_backend_names(env_cfg)
-    path = get_published_pretrained_checkpoint(framework, normalize_task_name(task), *backend_names)
+        if agent is not None:
+            agent_variant = get_pretrained_checkpoint_agent_variant(framework, agent, env_cfg)
+    path = get_published_pretrained_checkpoint(
+        framework, normalize_task_name(task), *backend_names, agent_variant=agent_variant
+    )
     if path is None:
         raise FileNotFoundError(
             f"No checkpoint available for framework {framework!r} and task {task!r}; pass --checkpoint"

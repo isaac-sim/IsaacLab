@@ -279,7 +279,19 @@ class CameraCfg(SensorBaseCfg):
             setattr(self, field_name, default)
 
     def validate_config(self) -> None:
-        """Validate the processors and the requested data types against the selected renderer contract."""
+        """Validate the form of the render settings, and the processors and data types against the renderer contract."""
+        for name, setting in self.render_settings.items():
+            if not (isinstance(setting, (tuple, list)) and len(setting) == 2 and isinstance(setting[0], str)):
+                # a shell that strips the inner quotes of a command-line override leaves the pair as a string
+                hint = (
+                    " In a command-line override, quote the type name: \"...=['Int',100]\"."
+                    if isinstance(setting, str)
+                    else ""
+                )
+                raise ValueError(
+                    f"Camera render setting {name!r} must be a pair of a USD type name and a value, such as"
+                    f" ('Int', 100), not {setting!r}.{hint}"
+                )
         for processor_cfg in self.tensor_processors:
             # Import strings become callable lazily; any other string fails only at the first capture.
             if not callable(processor_cfg.func):

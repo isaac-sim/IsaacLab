@@ -50,7 +50,7 @@ is_true = Term(torch=_is_true_torch, warp=_is_true)
 
 
 @wp.func
-def _joint_pos_out_of_manual_limit(
+def _joint_pos_out_of_bounds(
     world: int, joint_pos: wp.array2d(dtype=float), joint_ids: wp.array(dtype=wp.int32), bounds: wp.vec2f
 ) -> bool:
     outside = bool(False)
@@ -60,14 +60,14 @@ def _joint_pos_out_of_manual_limit(
     return outside
 
 
-def _joint_pos_out_of_manual_limit_torch(
+def _joint_pos_out_of_bounds_torch(
     joint_pos: torch.Tensor, joint_ids: torch.Tensor, *, bounds: tuple[float, float]
 ) -> torch.Tensor:
     position = joint_pos[:, joint_ids]
     return ((position < bounds[0]) | (position > bounds[1])).any(-1)
 
 
-joint_pos_out_of_manual_limit = Term(torch=_joint_pos_out_of_manual_limit_torch, warp=_joint_pos_out_of_manual_limit)
+joint_pos_out_of_bounds = Term(torch=_joint_pos_out_of_bounds_torch, warp=_joint_pos_out_of_bounds)
 """Whether a joint position is outside ``bounds``, a ``(lower, upper)`` pair."""
 
 
