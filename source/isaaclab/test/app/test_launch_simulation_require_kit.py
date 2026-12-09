@@ -315,6 +315,26 @@ def test_launching_kit_warns_with_the_reason_it_is_needed(kit_branch_taken):
     assert kit_branch_taken == [True]
 
 
+def test_close_removes_temporary_usd_layers_before_kit_exits(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    """Kit's close terminates the process without atexit handlers, so temporary layers go first."""
+    from pathlib import Path
+
+    import isaaclab.utils.assets as assets_utils
+
+    monkeypatch.setattr(assets_utils.tempfile, "gettempdir", lambda: str(tmp_path))
+    temporary = Path(assets_utils._temporary_usd_dir())
+    (temporary / "isaaclab_usd_layer").mkdir(parents=True)
+    existed_at_kit_close = []
+    launcher = physx_app.KitLauncher.__new__(physx_app.KitLauncher)
+    launcher._app = types.SimpleNamespace(
+        update=lambda: None, close=lambda exit_code: existed_at_kit_close.append(temporary.exists())
+    )
+
+    launcher.close()
+
+    assert existed_at_kit_close == [False]
+
+
 @pytest.mark.parametrize("launcher_args", [{"livestream": 1}, {"xr": True}], ids=["livestream", "xr"])
 def test_livestream_and_xr_launch_kit_without_the_deprecation_warning(kit_branch_taken, launcher_args):
     with warnings.catch_warnings():
