@@ -58,8 +58,8 @@ def _parse_args(argv: list[str]):
         default=None,
         help="Local or Nucleus checkpoint path to roll out; falls back to the published checkpoint when omitted.",
     )
-    parser.add_argument(
-        "--agent", type=str, default="sb3_cfg_entry_point", help="Name of the RL agent configuration entry point."
+    common.add_agent_arg(
+        parser, agent_default="sb3_cfg_entry_point", help="Name of the RL agent configuration entry point."
     )
     parser.add_argument(
         "--keep_all_info",

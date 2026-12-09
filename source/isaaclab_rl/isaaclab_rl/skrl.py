@@ -82,10 +82,11 @@ def import_skrl_runner(ml_framework: Literal["torch", "jax", "warp"]) -> type:
 
 def resolve_skrl_agent_cfg_entry_point(agent: str | None, algorithm: str | None) -> str:
     """Return the ``--agent`` recipe (full key or short name), an ``--algorithm`` recipe, or the canonical one."""
-    if agent is None and (algorithm is None or algorithm.lower() == "ppo"):
+    if agent is not None:
+        return agent if agent.endswith("_cfg_entry_point") else f"skrl_{agent}_cfg_entry_point"
+    if algorithm is None or algorithm.lower() == "ppo":
         return "skrl_cfg_entry_point"
-    name = agent or algorithm
-    return name if name.endswith("_cfg_entry_point") else f"skrl_{name.lower()}_cfg_entry_point"
+    return f"skrl_{algorithm.lower()}_cfg_entry_point"
 
 
 def resolve_skrl_algorithm(agent_cfg: Mapping[str, object], requested_algorithm: str | None = None) -> str:

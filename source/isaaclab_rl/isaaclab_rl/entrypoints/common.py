@@ -132,19 +132,30 @@ def add_frontend_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def agent_arg_type(agent_default: str | None) -> Callable[[str], str]:
-    """Return the ``--agent`` converter that expands a short name such as ``sac`` to its entry point key.
+def add_agent_arg(parser: argparse.ArgumentParser, *, agent_default: str | None, help: str) -> None:
+    """Add ``--agent``, which takes a full entry point key or a short name such as ``sac``.
 
-    The library is taken from ``agent_default`` (``<library>_cfg_entry_point``); full keys pass through.
+    A short name expands to ``<library>_<name>_cfg_entry_point``, with the library taken from
+    ``agent_default`` (``<library>_cfg_entry_point``). Without a default, the value passes through unchanged.
+
+    Args:
+        parser: The parser to add the argument to.
+        agent_default: Default agent config entry point.
+        help: Help text for the argument.
     """
     library = agent_default.removesuffix("_cfg_entry_point") if agent_default else None
 
     def convert(agent: str) -> str:
         if library is None or agent.endswith("_cfg_entry_point"):
             return agent
-        return f"{library}_{agent.lower()}_cfg_entry_point"
+        return f"{library}_{agent}_cfg_entry_point"
 
-    return convert
+    parser.add_argument(
+        "--agent",
+        type=convert,
+        default=agent_default,
+        help=f"{help} Accepts a full entry point key or a short name, e.g. 'sac' for '<library>_sac_cfg_entry_point'.",
+    )
 
 
 def add_video_args(parser: argparse.ArgumentParser, *, action: str) -> None:
@@ -226,7 +237,7 @@ def add_common_train_args(
     parser.add_argument("--task", type=str, default=None, help="Name of the task.")
     add_frontend_args(parser)
     if include_agent:
-        parser.add_argument("--agent", type=agent_arg_type(agent_default), default=agent_default, help=agent_help)
+        add_agent_arg(parser, agent_default=agent_default, help=agent_help)
     parser.add_argument("--seed", type=int, default=None, help="Seed used for the environment.")
     if include_distributed:
         parser.add_argument(
@@ -303,7 +314,7 @@ def add_common_play_args(parser: argparse.ArgumentParser, *, agent_default: str 
     parser.add_argument("--num_envs", type=int, default=None, help="Number of environments to simulate.")
     parser.add_argument("--task", type=str, default=None, help="Name of the task.")
     add_frontend_args(parser)
-    parser.add_argument("--agent", type=agent_arg_type(agent_default), default=agent_default, help=agent_help)
+    add_agent_arg(parser, agent_default=agent_default, help=agent_help)
     parser.add_argument("--seed", type=int, default=None, help="Seed used for the environment.")
     parser.add_argument("--real-time", action="store_true", default=False, help="Run in real-time, if possible.")
     parser.add_argument(
