@@ -7,13 +7,14 @@
 
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.mdp2 import mdp
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg
 from isaaclab.sensors import ContactSensorCfg
 from isaaclab.utils import configclass, replace
 
-from isaaclab_assets.robots.kuka_allegro import KUKA_ALLEGRO_CFG
+from isaaclab_assets.robots.kuka_allegro import KUKA_ALLEGRO_CFG, KUKA_ALLEGRO_FRICTION_REPLACEMENTS
 
 from ... import mdp as lift
 from ...clearance import slab_clearance
@@ -47,6 +48,13 @@ class KukaAllegroLiftSceneCfg(LiftSceneCfg):
     fingertip_contacts = ContactSensorCfg(
         prim_path="{ENV_REGEX_NS}/Robot/ee_link/(index|middle|ring|thumb)_link_3",
         filter_prim_paths_expr=["{ENV_REGEX_NS}/Object"],
+    )
+
+
+@configclass
+class KukaAllegroLiftPhysicsCfg(LiftPhysicsCfg):
+    ovphysx: OvPhysxCfg = replace(
+        LiftPhysicsCfg().ovphysx, legacy_joint_friction_replacements=KUKA_ALLEGRO_FRICTION_REPLACEMENTS
     )
 
 
@@ -197,7 +205,7 @@ TASK = replace(
 @configclass
 class KukaAllegroLiftEnvCfg(LiftEnvCfg):
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
-        dt=SIM_DT, render_interval=DECIMATION, physics=LiftPhysicsCfg()
+        dt=SIM_DT, render_interval=DECIMATION, physics=KukaAllegroLiftPhysicsCfg()
     )
     scene: KukaAllegroLiftSceneCfg = KukaAllegroLiftSceneCfg(num_envs=4096, env_spacing=3)
     task: mdp2.TaskCfg = TASK

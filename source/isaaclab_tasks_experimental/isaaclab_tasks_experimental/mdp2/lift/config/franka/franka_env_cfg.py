@@ -13,6 +13,8 @@ from isaaclab.sensors import ContactSensorCfg
 from isaaclab.sim import MeshCapsuleCfg, MeshCuboidCfg, MeshSphereCfg
 from isaaclab.utils import configclass, replace
 
+from isaaclab_tasks.utils import preset
+
 from isaaclab_assets.robots import FRANKA_PANDA_CFG
 
 from ... import mdp as lift
@@ -37,7 +39,7 @@ FRANKA_ROBOT_CFG = replace(
     prim_path="{ENV_REGEX_NS}/Robot",
     spawn=replace(
         FRANKA_PANDA_CFG.spawn,
-        variants={**FRANKA_PANDA_CFG.spawn.variants, "Physics": "mujoco"},
+        variants={**FRANKA_PANDA_CFG.spawn.variants, "Physics": preset(default="mujoco", ovphysx="physx")},
         activate_contact_sensors=True,
     ),
     init_state=replace(FRANKA_PANDA_CFG.init_state, rot=(0.0, 0.0, 1.0, 0.0)),

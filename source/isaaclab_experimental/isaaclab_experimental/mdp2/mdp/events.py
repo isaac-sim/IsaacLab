@@ -450,9 +450,9 @@ event. MDP1's joint position limit randomization is not supported.
 
 
 def _init_rigid_body_com(ctx: TermContext, **params) -> None:
-    """Store the startup centers of mass of the ``body_ids`` bodies."""
+    """Store the startup center of mass poses of the ``body_ids`` bodies."""
     asset = ctx.entity("body_ids")
-    ctx.state["com"].copy_(asset.data.body_com_pos_b.torch[:, ctx.inputs["body_ids"].long()])
+    ctx.state["com"].copy_(asset.data.body_com_pose_b.torch[:, ctx.inputs["body_ids"].long()])
 
 
 def _randomize_rigid_body_com(
@@ -468,14 +468,15 @@ def _randomize_rigid_body_com(
     env_ids = mask.nonzero().squeeze(-1)
 
     offset = torch.stack([uniform(rng, low, high, offset=axis) for axis, (low, high) in enumerate(com_range)], -1)
-    coms = com[env_ids] + offset[env_ids, None]
+    coms = com[env_ids]
+    coms[..., :3] += offset[env_ids, None]
     asset.set_coms_index(coms=coms, body_ids=body_ids, env_ids=env_ids)
 
 
 randomize_rigid_body_com = Term(
     torch=_randomize_rigid_body_com,
     init=_init_rigid_body_com,
-    state={"com": State(shape=("worlds", "body_ids", 3), persistent=True)},
+    state={"com": State(shape=("worlds", "body_ids", 7), persistent=True)},
     random=True,
     capturable=False,
 )
@@ -493,16 +494,43 @@ def _randomize_rigid_body_material(
     *,
     friction_range: tuple[float, float],
     restitution_range: tuple[float, float],
+    num_buckets: int,
+) -> None:
+    manager = asset._backend_manager
+    env_ids = mask.nonzero().squeeze(-1)
+    ranges = (friction_range, restitution_range, num_buckets)
+    if type(manager).__module__.split(".")[0] == "isaaclab_ov":
+        _randomize_ovphysx_material(rng, asset, body_ids, env_ids, *ranges)
+    else:
+        _randomize_newton_material(manager, rng, asset, body_ids, env_ids, *ranges)
+
+
+def _material_samples(
+    rng: torch.Tensor, value_range: tuple[float, float], num_buckets: int, num_shapes: int, offset: int
+) -> torch.Tensor:
+    """Draw one value per world and shape from ``num_buckets`` evenly spaced values over ``value_range``, the middles
+    of its equal parts."""
+    low, high = value_range
+    bucket = (uniform(rng, 0.0, 1.0, (num_shapes,), offset=offset) * num_buckets).floor().clamp(max=num_buckets - 1)
+    return low + (high - low) * (bucket + 0.5) / num_buckets
+
+
+def _randomize_newton_material(
+    manager: Any,
+    rng: torch.Tensor,
+    asset: Any,
+    body_ids: torch.Tensor,
+    env_ids: torch.Tensor,
+    friction_range: tuple[float, float],
+    restitution_range: tuple[float, float],
+    num_buckets: int,
 ) -> None:
     from newton import ModelFlags  # noqa: PLC0415
 
     from isaaclab.assets import Articulation  # noqa: PLC0415
 
-    manager = asset._backend_manager
     if manager.shares_materials:
         raise ValueError("randomize_rigid_body_material does not support solvers that share materials across worlds.")
-    env_ids = mask.nonzero().squeeze(-1)
-
     model = manager.backend.model
     friction = wp.to_torch(asset._root_view.get_attribute("shape_material_mu", model)[:, 0])
     restitution = wp.to_torch(asset._root_view.get_attribute("shape_material_restitution", model)[:, 0])
@@ -513,19 +541,48 @@ def _randomize_rigid_body_material(
         body_shapes = asset._root_view.body_shapes
         backend_ids = asset.map_body_ids_to_backend(body_ids.tolist())
         shapes = [shape for body in backend_ids for shape in body_shapes[body]]
-        shape_ids = torch.tensor(shapes, device=mask.device)
+        shape_ids = torch.tensor(shapes, device=env_ids.device)
     else:
-        shape_ids = torch.arange(friction.shape[1], device=mask.device)
+        shape_ids = torch.arange(friction.shape[1], device=env_ids.device)
     num_shapes = len(shape_ids)
-    friction[env_ids[:, None], shape_ids] = uniform(rng, *friction_range, (num_shapes,))[env_ids]
-    restitution_samples = uniform(rng, *restitution_range, (num_shapes,), offset=num_shapes)
+    friction_samples = _material_samples(rng, friction_range, num_buckets, num_shapes, 0)
+    restitution_samples = _material_samples(rng, restitution_range, num_buckets, num_shapes, num_shapes)
+    friction[env_ids[:, None], shape_ids] = friction_samples[env_ids]
     restitution[env_ids[:, None], shape_ids] = restitution_samples[env_ids]
     manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
 
 
-randomize_rigid_body_material = Term(torch=_randomize_rigid_body_material, random=True, capturable=False)
-"""Draw the friction and restitution of the shapes of the ``body_ids`` bodies uniformly, per world and shape.
+def _randomize_ovphysx_material(
+    rng: torch.Tensor,
+    asset: Any,
+    body_ids: torch.Tensor,
+    env_ids: torch.Tensor,
+    friction_range: tuple[float, float],
+    restitution_range: tuple[float, float],
+    num_buckets: int,
+) -> None:
+    if len(body_ids) != asset.num_bodies:
+        raise ValueError("randomize_rigid_body_material on OvPhysX randomizes all the bodies of an asset only.")
+    # One CPU tensor of (static friction, dynamic friction, restitution) per world and shape, written whole.
+    view = asset.root_view
+    materials = wp.to_torch(view.get_material_properties())
+    num_shapes = materials.shape[1]
+    friction = _material_samples(rng, friction_range, num_buckets, num_shapes, 0)[env_ids].cpu()
+    restitution = _material_samples(rng, restitution_range, num_buckets, num_shapes, num_shapes)[env_ids].cpu()
+    rows = env_ids.cpu()
+    materials[rows, :, 0] = friction
+    materials[rows, :, 1] = friction
+    # A negative restitution is a compliant contact's stiffness, which the event keeps.
+    materials[rows, :, 2] = torch.where(materials[rows, :, 2] < 0.0, materials[rows, :, 2], restitution)
+    view.set_material_properties(wp.from_torch(materials), indices=wp.from_torch(rows.int()))
 
-Articulations and rigid objects on Newton only. Newton has one friction coefficient, so there is no separate dynamic
-friction. Solvers that share materials across worlds, like Kamino's own collision detection, are not supported.
+
+randomize_rigid_body_material = Term(torch=_randomize_rigid_body_material, random=True, capturable=False)
+"""Draw the friction and restitution of the shapes of the ``body_ids`` bodies uniformly, per world and shape, from
+``num_buckets`` evenly spaced values of each range, so that PhysX, which holds at most 64000 materials, creates at
+most ``num_buckets`` squared.
+
+Articulations and rigid objects. The friction is both the static and the dynamic friction, as Newton has one
+coefficient. On OvPhysX, it randomizes all the bodies of an asset only. Solvers that share materials across worlds,
+like Kamino's own collision detection, are not supported.
 """

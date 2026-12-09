@@ -13,6 +13,7 @@ from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import MISSING, mdp
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg
+from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
@@ -97,6 +98,8 @@ class LiftSceneCfg(InteractiveSceneCfg):
 
 @configclass
 class LiftPhysicsCfg(PresetCfg):
+    ovphysx: OvPhysxCfg = OvPhysxCfg(gpu_max_rigid_patch_count=4 * 5 * 2**15, gpu_found_lost_pairs_capacity=2**26)
+
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             integrator="implicitfast",
@@ -285,13 +288,13 @@ LIFT_TASK = mdp2.TaskCfg(
             mdp.randomize_rigid_body_material,
             mode=mdp2.EventMode.STARTUP,
             inputs={"asset": robot, "body_ids": robot.bodies(".*")},
-            params={"friction_range": (0.5, 1.0), "restitution_range": (0.0, 0.0)},
+            params={"friction_range": (0.5, 1.0), "restitution_range": (0.0, 0.0), "num_buckets": 250},
         ),
         "object_physics_material": mdp2.Event(
             mdp.randomize_rigid_body_material,
             mode=mdp2.EventMode.STARTUP,
             inputs={"asset": target, "body_ids": target.bodies(".*")},
-            params={"friction_range": (0.5, 1.0), "restitution_range": (0.0, 0.0)},
+            params={"friction_range": (0.5, 1.0), "restitution_range": (0.0, 0.0), "num_buckets": 250},
         ),
         "object_physics_inertia": mdp2.Event(
             mdp.randomize_rigid_body_inertia,

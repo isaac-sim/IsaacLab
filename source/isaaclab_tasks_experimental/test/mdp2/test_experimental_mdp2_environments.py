@@ -3,13 +3,13 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Smoke tests that build and step every registered experimental MDP2 task on Newton MJWarp, and on OvPhysX those
-that support it."""
+"""Smoke tests that build and step every registered experimental MDP2 task on Newton MJWarp and on OvPhysX."""
 
 import gymnasium as gym
 import isaaclab_tasks_experimental  # noqa: F401
 import pytest
 import torch
+import warp as wp
 from isaaclab_experimental import mdp2
 
 from isaaclab.sim import SimulationContext
@@ -34,22 +34,10 @@ NUM_GRAPHS = {
 which Newton runs inside the graph."""
 
 
-OVPHYSX_TASKS = [
-    "Isaac-Ant-MDP2",
-    "Isaac-Cartpole-Camera-MDP2",
-    "Isaac-Cartpole-MDP2",
-    "Isaac-Humanoid-MDP2",
-    "Isaac-Reach-Franka-MDP2",
-    "Isaac-Reach-SO101-MDP2",
-    "Isaac-Reach-UR10-MDP2",
-]
-"""Tasks without terms that write Newton's model, such as material or gravity events."""
-
-
 @pytest.mark.parametrize(
     ("task_name", "physics"),
     [pytest.param(task, "newton_mjwarp", id=task) for task in MDP2_TASKS]
-    + [pytest.param(task, "ovphysx", id=f"{task}-ovphysx", marks=pytest.mark.ov) for task in OVPHYSX_TASKS],
+    + [pytest.param(task, "ovphysx", id=f"{task}-ovphysx", marks=pytest.mark.ov) for task in MDP2_TASKS],
 )
 def test_mdp2_environment_resets_and_steps(task_name, physics):
     env_cfg, _ = resolve_task_config(task_name, None, overrides=[f"physics={physics}"])
@@ -119,5 +107,42 @@ def test_ended_episodes_start_from_the_reset_state(physics):
         height = robot.data.default_root_pose.torch[0, 2].item()
         assert robot.data.root_link_pose_w.torch[0, 2].item() == pytest.approx(height)
         assert obs["policy"][0, 0].item() == pytest.approx(height)
+    finally:
+        env.close()
+
+
+@pytest.mark.ov
+def test_lift_randomizes_materials_and_gravity_on_ovphysx():
+    """On OvPhysX, Lift draws its materials from the event's buckets, and its gravity curriculum sets the scene's
+    gravity and that of every world from the worlds it resets."""
+    task_name = "Isaac-Lift-Franka-MDP2"
+    env_cfg, _ = resolve_task_config(task_name, None, overrides=["physics=ovphysx"])
+    env_cfg.sim.device = "cuda:0"
+    env_cfg.scene.num_envs = 4
+    env = gym.make(task_name, cfg=env_cfg)
+    try:
+        env.reset(seed=0)
+        materials = wp.to_torch(env.unwrapped.scene["robot"].root_view.get_material_properties())
+        torch.testing.assert_close(materials[..., 0], materials[..., 1])
+        buckets = (materials[..., 0] - 0.5) / 0.5 * 250 - 0.5
+        torch.testing.assert_close(buckets, buckets.round(), atol=1e-3, rtol=0.0)
+        assert len(materials[..., 0].unique()) > 1
+
+        unwrapped = env.unwrapped
+        gravity = unwrapped.scene_data.data("scene", "gravity_w").torch
+        assert unwrapped.sim.backend_manager.get_gravity() == (0.0, 0.0, 0.0)
+        torch.testing.assert_close(gravity, torch.zeros_like(gravity))
+
+        # Halfway through the curriculum, the world whose object left its bounds resets to half the gravity, which
+        # becomes the scene's and every world's.
+        unwrapped.state.arrays[mdp2.term_state("events.adr", "progress")].torch.fill_(0.5)
+        target = unwrapped.scene["object"]
+        pose = target.data.root_link_pose_w.torch.clone()
+        pose[0, 0] = unwrapped.scene.env_origins[0, 0] + 1.0
+        target.write_root_link_pose_to_sim_index(root_pose=pose[:1], env_ids=[0])
+        _, _, terminated, _, _ = env.step(torch.zeros(env.action_space.shape, device=unwrapped.device))
+        assert terminated.tolist() == [True, False, False, False]
+        assert unwrapped.sim.backend_manager.get_gravity() == pytest.approx((0.0, 0.0, -4.905))
+        torch.testing.assert_close(gravity, gravity.new_tensor([0.0, 0.0, -4.905]).expand_as(gravity))
     finally:
         env.close()

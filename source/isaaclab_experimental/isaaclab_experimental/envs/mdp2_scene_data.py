@@ -67,8 +67,8 @@ class InteractiveSceneData:
     articulations with ball joints or on other physics backends, it passes the written worlds through the asset's
     ``write_*_to_sim_mask`` methods; joint velocities always go through them, since the asset keeps the previous ones
     for joint accelerations. The default state, the joint targets, and ``env_origins`` are plain buffers that need no
-    commit. ``gravity_w`` is writable where it is the physics model's own (Newton). Derived and sensor fields are
-    read-only.
+    commit. A commit of ``gravity_w`` sets the gravity of the masked worlds on Newton; on OvPhysX, whose gravity is
+    scene-wide, it sets every world's to that of the first masked world. Derived and sensor fields are read-only.
     """
 
     def __init__(self, scene: InteractiveScene, sim: SimulationContext, step_dt: float) -> None:
@@ -107,12 +107,14 @@ class InteractiveSceneData:
                 ),
             }
             names = {"bodies": tuple(asset.body_names)}
+            # The root writers write into the asset's data, the view itself, which OvPhysX first refreshes from the
+            # simulation if it is stale, so they write a copy.
             state = {
-                "root_link_pose_w": lambda mask,
-                a=asset,
-                v=views["root_link_pose_w"]: a.write_root_link_pose_to_sim_mask(root_pose=v.warp, env_mask=mask),
+                "root_link_pose_w": lambda mask, a=asset, v=views["root_link_pose_w"]: (
+                    a.write_root_link_pose_to_sim_mask(root_pose=wp.clone(v.warp), env_mask=mask)
+                ),
                 "root_com_vel_w": lambda mask, a=asset, v=views["root_com_vel_w"]: (
-                    a.write_root_com_velocity_to_sim_mask(root_velocity=v.warp, env_mask=mask)
+                    a.write_root_com_velocity_to_sim_mask(root_velocity=wp.clone(v.warp), env_mask=mask)
                 ),
             }
 
@@ -264,11 +266,15 @@ class InteractiveSceneData:
             scene_fields["level_origins"] = FieldSchema(("terrain_levels",), wp.vec3f)
             scene_names["terrain_levels"] = tuple(map(str, range(levels.shape[1])))
         if assets:
-            # The data of every asset holds the gravity of every world, which is the model's own on Newton.
-            self._views["scene"]["gravity_w"] = next(iter(assets.values())).data.GRAVITY_VEC_W
-            scene_fields["gravity_w"] = FieldSchema((), wp.vec3f, writable=newton is not None)
+            scene_fields["gravity_w"] = FieldSchema((), wp.vec3f, writable=True)
             if newton is not None:
+                # The data of every asset holds the gravity of every world, which is the model's own on Newton.
+                self._views["scene"]["gravity_w"] = next(iter(assets.values())).data.GRAVITY_VEC_W
                 self._model_changes[FieldSelector("scene", "gravity_w")] = newton.model_properties
+            else:
+                gravity = wp.array([sim.cfg.gravity] * scene.num_envs, dtype=wp.vec3f, device=scene.device)
+                self._views["scene"]["gravity_w"] = ProxyArray(gravity)
+                self._writers[FieldSelector("scene", "gravity_w")] = self._write_scene_gravity
         entities["scene"] = EntitySchema(names=scene_names, fields=scene_fields)
 
         # OvPhysX synchronizes on scene writes, so its commits run between the graphs.
@@ -302,6 +308,15 @@ class InteractiveSceneData:
                 self._writers[selector](mask)
         self.sim.forward()
         self.refresh()
+
+    def _write_scene_gravity(self, mask: wp.array) -> None:
+        """Set the scene-wide gravity of backends without one per world, as OvPhysX, to that of the first committed
+        world, and every world's to it."""
+        worlds = wp.to_torch(mask).nonzero()
+        if len(worlds):
+            gravity = self._views["scene"]["gravity_w"].torch
+            gravity[:] = gravity[worlds[0, 0]].clone()
+            self.sim.backend_manager.set_gravity(tuple(gravity[0].tolist()))
 
     def refresh(self) -> None:
         """Refresh the views of assets that read their data from the simulation when it is read, after the simulation

@@ -13,6 +13,7 @@ from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import MISSING, mdp
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
@@ -55,6 +56,8 @@ class FlatVelocitySceneCfg(InteractiveSceneCfg):
 
 @configclass
 class FlatVelocityPhysicsCfg(PresetCfg):
+    ovphysx: OvPhysxCfg = OvPhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
+
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             njmax=65,
@@ -206,7 +209,7 @@ VELOCITY_TASK = mdp2.TaskCfg(
             mdp.randomize_rigid_body_material,
             mode=mdp2.EventMode.STARTUP,
             inputs={"asset": robot, "body_ids": bodies},
-            params={"friction_range": (0.8, 0.8), "restitution_range": (0.0, 0.0)},
+            params={"friction_range": (0.8, 0.8), "restitution_range": (0.0, 0.0), "num_buckets": 64},
         ),
         "add_base_mass": mdp2.Event(
             mdp.randomize_rigid_body_mass,
