@@ -70,6 +70,7 @@ class DirectMARLEnvCfg:
 
     num_rerenders_on_reset: int = 0
     """Number of RTX renders after reset state is forwarded, before observations. Defaults to zero."""
+
     episode_length_s: float = MISSING
     """Duration of an episode (in seconds).
 

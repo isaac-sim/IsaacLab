@@ -458,7 +458,6 @@ class DirectRLEnv(gym.Env):
                 for _ in range(self.cfg.num_rerenders_on_reset):
                     self.sim.step_visualization()
 
-
         # post-step: step interval event
         if self.cfg.events:
             if "interval" in self.event_manager.available_modes:
