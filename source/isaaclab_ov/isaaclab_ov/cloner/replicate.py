@@ -19,6 +19,7 @@ import numpy as np
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
 from isaaclab import cloner
+from isaaclab.sim.utils.queries import resolve_prim_path_mapping
 
 from isaaclab_ov._clone import CloneRecipe
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg
@@ -211,7 +212,7 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
             asset_prototype_ids: Asset definitions routed to native OVRTX scenes.
         """
         backends = [backend for backend in self._sim.get_backends(OVRTXBackendCfg) if not backend.cfg.use_ovstage]
-        _prepare_scene_copies(plan, asset_prototype_ids, backends)
+        _prepare_scene_copies(self._sim.stage, plan, asset_prototype_ids, backends)
 
 
 class OvstageReplicateContext(cloner.ReplicateContext):
@@ -226,11 +227,14 @@ class OvstageReplicateContext(cloner.ReplicateContext):
             plan: Replication layout shared by every clone backend.
             asset_prototype_ids: Asset definitions routed to OVStage resources.
         """
-        _prepare_scene_copies(plan, asset_prototype_ids, self._sim.get_backends(OvstageBackendCfg))
+        _prepare_scene_copies(self._sim.stage, plan, asset_prototype_ids, self._sim.get_backends(OvstageBackendCfg))
 
 
 def _prepare_scene_copies(
-    plan: ClonePlan, asset_prototype_ids: tuple[int, ...], backends: Sequence[OVRTXBackend | OvstageBackend]
+    stage: Usd.Stage,
+    plan: ClonePlan,
+    asset_prototype_ids: tuple[int, ...],
+    backends: Sequence[OVRTXBackend | OvstageBackend],
 ) -> None:
     """Store prepared subtree copies on their owners; consumers never reinterpret the clone plan."""
     if not backends:
@@ -252,7 +256,10 @@ def _prepare_scene_copies(
                 suffix = cloner.path.relative_to(template, templates[ancestor])
                 if source == sources[assets[ancestor]] + suffix:
                     continue
-            copies.setdefault((source, template), []).extend(template.format(int(world)) for world in targets)
+            for _, source_path, destination in resolve_prim_path_mapping(source, template, stage):
+                copies.setdefault((source_path, destination), []).extend(
+                    destination.format(int(world)) for world in targets
+                )
     # Native clones cannot overwrite existing prims. Keep self-only sources for export,
     # but omit self-copies and children already carried by the same parent copy.
     native_copies = [
