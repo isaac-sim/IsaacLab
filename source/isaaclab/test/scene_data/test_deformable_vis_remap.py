@@ -41,7 +41,7 @@ def test_build_volume_vis_barycentric_remap_embeds_vis_vertex_in_tet():
     np.testing.assert_allclose(remap.bary_weights.numpy()[0], [0.25, 0.25, 0.25, 0.25], atol=1e-4)
 
 
-def test_build_volume_vis_barycentric_remap_clamps_outside_hull_vertex(caplog):
+def test_build_volume_vis_barycentric_remap_warns_far_outside_hull_vertex(caplog):
     sim_vertices = np.array(
         [
             [0.0, 0.0, 0.0],
@@ -58,4 +58,19 @@ def test_build_volume_vis_barycentric_remap_clamps_outside_hull_vertex(caplog):
         remap = build_volume_vis_barycentric_remap(sim_vertices, tet_indices, vis_vertices)
 
     assert remap is not None
-    assert any("clamped" in record.message for record in caplog.records)
+    assert any("extrapolated" in record.message for record in caplog.records)
+
+
+def test_build_volume_vis_barycentric_remap_embeds_submillimeter_tet():
+    """A 0.1 mm tet is not rejected as degenerate."""
+    scale = 1.0e-4
+    sim_vertices = scale * np.array(
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], dtype=np.float32
+    )
+    tet_indices = np.array([0, 1, 2, 3], dtype=np.int32)
+    vis_vertices = np.array([[0.25 * scale] * 3], dtype=np.float32)
+
+    remap = build_volume_vis_barycentric_remap(sim_vertices, tet_indices, vis_vertices)
+
+    assert remap is not None
+    np.testing.assert_allclose(remap.bary_weights.numpy()[0], [0.25, 0.25, 0.25, 0.25], atol=1e-4)

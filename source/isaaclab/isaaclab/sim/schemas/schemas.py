@@ -2362,27 +2362,9 @@ def define_deformable_body_properties(
         sim_api = "PhysicsSurfaceDeformableSimAPI" if deformable_type == "surface" else "PhysicsVolumeDeformableSimAPI"
         if not sim_mesh_prim.AddAppliedSchema(sim_api):
             raise RuntimeError(f"Failed to set {deformable_type} deformable body API on prim '{sim_mesh_prim_path}'.")
-        vis_mesh = UsdGeom.Mesh(vis_mesh_prim)
-        if deformable_type == "volume":
-            tet_mesh_prim = UsdGeom.TetMesh(sim_mesh_prim)
-            surface_indices = tet_mesh_prim.GetSurfaceFaceVertexIndicesAttr().Get()
-            if surface_indices is None or len(surface_indices) == 0:
-                raise ValueError(
-                    f"Deformable body at '{prim_path}' has no surface indices on its TetMesh prim; "
-                    "cannot sync to visual mesh."
-                )
-            # Volume scene data embeds the authored render vertices in the simulation tetrahedra.
-            # Copy the simulation surface only when there is no visual topology to deform.
-            visual_topology = (
-                vis_mesh.GetPointsAttr().Get(),
-                vis_mesh.GetFaceVertexIndicesAttr().Get(),
-                vis_mesh.GetFaceVertexCountsAttr().Get(),
-            )
-            if not all(values is not None and len(values) > 0 for values in visual_topology):
-                vis_mesh.GetPointsAttr().Set(tet_mesh_prim.GetPointsAttr().Get())
-                vis_mesh.GetFaceVertexIndicesAttr().Set(np.asarray(surface_indices).flatten())
-                vis_mesh.GetFaceVertexCountsAttr().Set([3] * len(surface_indices))
-        else:
+        # Volume visual meshes keep their authored topology; scene data embeds them in the tetrahedra.
+        if deformable_type == "surface":
+            vis_mesh = UsdGeom.Mesh(vis_mesh_prim)
             sim_mesh = UsdGeom.Mesh(sim_mesh_prim)
             vis_mesh.GetFaceVertexIndicesAttr().Set(sim_mesh.GetFaceVertexIndicesAttr().Get())
             vis_mesh.GetFaceVertexCountsAttr().Set(sim_mesh.GetFaceVertexCountsAttr().Get())
