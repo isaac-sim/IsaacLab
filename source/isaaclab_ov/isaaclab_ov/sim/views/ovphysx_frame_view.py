@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 
-import numpy as np
 import warp as wp
 
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
@@ -311,15 +310,14 @@ class OvPhysxFrameView(BaseFrameView):
         self._clone_plan = plan
         matches = []
         if plan is not None:
-            sources = cloner.path.get_asset_prototype_paths(plan)
-            templates, starts, worlds, world_starts = cloner.path.get_world_prototype_asset_templates(
-                plan, include_world_indices=True
-            )
             # Resolve frame expressions through the closest declared asset, then inspect only its prototype subtree.
-            for group in np.flatnonzero(np.diff(world_starts[1:])) + 1:
-                for index in range(*starts[group : group + 2]):
-                    if (matched := cloner.path.match(prim_path, templates[index])) is not None:
-                        matches.append((group, index, matched))
+            matches = [
+                (occurrence, matched)
+                for occurrence in cloner.path.get_world_prototype_asset_occurrences(plan)
+                if occurrence.group
+                and len(occurrence.worlds)
+                and (matched := cloner.path.match(prim_path, occurrence.template)) is not None
+            ]
         self._source_sites = []
         self._prims: list[Usd.Prim] = []
         root_worlds = cloner.path.get_root_worlds(plan, prim_path) if plan is not None else None
@@ -328,17 +326,17 @@ class OvPhysxFrameView(BaseFrameView):
             self._prims = [source]
             self._source_sites = [(str(source.GetPath()), plan.env_template, source, root_worlds)]
         elif matches:
-            suffix = min((matched.suffix for _, _, matched in matches), key=len)
-            for group, index, matched in matches:
+            suffix = min((matched.suffix for _, matched in matches), key=len)
+            for occurrence, matched in matches:
                 if matched.suffix != suffix:
                     continue
-                env_ids = worlds[world_starts[group] : world_starts[group + 1]]
+                env_ids = occurrence.worlds
                 env_ids = env_ids[
                     resolve_matching_names(matched.instance, env_ids.astype(str), raise_when_no_match=False)[0]
                 ]
                 if not len(env_ids):
                     continue
-                root, template = sources[plan.topology.world_prototypes[index]], templates[index]
+                root, template = occurrence.source, occurrence.template
                 prims = resolve_prim_path_mapping(root, template, stage, suffix_regex=suffix)
                 for prim, source_root, destination_root in prims:
                     self._prims.append(prim)

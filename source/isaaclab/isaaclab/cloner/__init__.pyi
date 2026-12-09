@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 __all__ = [
+    "AssetOccurrence",
     "CloneCfg",
     "ClonePlan",
     "InclusionSet",
@@ -29,7 +30,16 @@ __all__ = [
     "usd_replicate",
 ]
 
-from .clone_plan import ClonePlan, PrototypeWorldTopology, grid_transforms, make_clone_plan, path, query, to_warp
+from .clone_plan import (
+    AssetOccurrence,
+    ClonePlan,
+    PrototypeWorldTopology,
+    grid_transforms,
+    make_clone_plan,
+    path,
+    query,
+    to_warp,
+)
 from .cloner_cfg import CloneCfg, InclusionSet, add, expand_env_regex_ns, make_valid_clone_combinations
 from .cloner_strategies import random, sequential
 from .collision_filter import filter_collisions

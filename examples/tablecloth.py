@@ -106,12 +106,18 @@ TABLE_USD = (
     "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/"
     "ArchVis/Residential/Furniture/DiningSets/EastRural/EastRural_Table.usd"
 )
-BOWL_USD = f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Dishware/Bowl_G01/sm_kitchenware_bowl_g01_01.usd"
+BOWL_USD = (
+    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Dishware/Kitchenware_Bowl_G01/2026.10.09/"
+    "sm_kitchenware_bowl_g01_01.usd"
+)
 WINE_GLASS_USD = (
-    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Furnishing/Kitchen/Kitchenware/Dishware/Glass_Wine_A01/"
+    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Dishware/Dishware_Glass_Wine_A01/2026.10.09/"
     "sm_dishware_glass_wine_a01_01.usd"
 )
-FORK_USD = f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Utensils/Fork_K01/sm_kitchenware_fork_k01_01.usd"
+FORK_USD = (
+    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Utensils/Kitchenware_Fork_K01/2026.10.09/"
+    "sm_kitchenware_fork_k01_01.usd"
+)
 CANTINA_USD = f"{ISAACLAB_NUCLEUS_DIR}/Environments/TableClothPull/tablecloth_cantina.usdc"
 
 # Table coordinates are authored in centimeters; USD references do not convert stage units.

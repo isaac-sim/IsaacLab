@@ -219,6 +219,25 @@ class TemplateMatch(NamedTuple):
     suffix: str
 
 
+class AssetOccurrence(NamedTuple):
+    """One asset occurrence in a world prototype and the destination worlds that contain it."""
+
+    group: int
+    """World-prototype group: ``0`` is the shared world, ``g > 0`` is world prototype ``g - 1``."""
+
+    asset: int
+    """Asset-prototype ID of the occurrence."""
+
+    source: str | None
+    """Authored source path of the asset, as :meth:`path.get_asset_prototype_paths` returns it."""
+
+    template: str
+    """Destination template of the occurrence, with one ``"{}"`` instance slot outside the shared world."""
+
+    worlds: np.ndarray
+    """Destination world IDs, dtype int32: ``[-1]`` in the shared world, empty for an unused world prototype."""
+
+
 class path:
     """Stateless prim-path operations for clone plans.
 
@@ -363,6 +382,37 @@ class path:
         indices = np.r_[-1, np.argsort(topology.world_prototype_layout, kind="stable")].astype(np.int32)
         counts = np.bincount(topology.world_prototype_layout, minlength=len(starts) - 2)
         return tuple(templates), starts, indices, np.cumsum(np.r_[0, 1, counts], dtype=np.int64)
+
+    @staticmethod
+    def get_world_prototype_asset_occurrences(plan: ClonePlan) -> tuple[AssetOccurrence, ...]:
+        """Join every asset occurrence with the destination worlds that contain it.
+
+        :meth:`get_world_prototype_asset_templates` returns occurrence boundaries and world boundaries
+        separately; this returns their join, one entry per occurrence.
+
+        Args:
+            plan: Host declarations, topology, and naming template.
+
+        Returns:
+            One occurrence per entry of ``topology.world_prototypes``, in the same order. Shared
+            occurrences come first with world ``-1``; occurrences of unused world prototypes have no worlds.
+        """
+        sources = path.get_asset_prototype_paths(plan)
+        templates, starts, worlds, world_starts = path.get_world_prototype_asset_templates(
+            plan, include_world_indices=True
+        )
+        assets = plan.topology.world_prototypes
+        groups = np.repeat(np.arange(len(starts) - 1), np.diff(starts))
+        return tuple(
+            AssetOccurrence(
+                int(group),
+                int(asset),
+                sources[asset],
+                template,
+                worlds[world_starts[group] : world_starts[group + 1]],
+            )
+            for group, asset, template in zip(groups, assets, templates, strict=True)
+        )
 
     @staticmethod
     def get_parent_indices(paths: Sequence[str]) -> np.ndarray:
