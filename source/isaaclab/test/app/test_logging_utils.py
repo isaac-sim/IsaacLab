@@ -8,6 +8,7 @@
 import contextlib
 import logging
 import sys
+import tempfile
 
 import pytest
 
@@ -75,3 +76,22 @@ def test_other_handler_prints_warnings_once(monkeypatch, capsys, other_handler_f
     out, err = capsys.readouterr()
     assert out == "[INFO]: env created\n"
     assert err == "other: careful\n"
+
+
+def test_console_handlers_outlive_a_redirection(monkeypatch, capsys):
+    """Handlers installed while output is redirected to a file keep printing after that file is closed."""
+    with _isolated_root(monkeypatch):
+        # explore.ipynb hides simulation output in a temporary file while launch_simulation installs the handlers
+        with (
+            tempfile.TemporaryFile(mode="w+") as logs,
+            contextlib.redirect_stdout(logs),
+            contextlib.redirect_stderr(logs),
+        ):
+            logging_utils.configure_console_logging()
+
+        logging.getLogger("isaaclab.utils.assets").info("Loading local copy")
+        logging.getLogger("third_party").warning("careful")
+
+    out, err = capsys.readouterr()
+    assert out == "[INFO]: Loading local copy\n"
+    assert err == "[WARNING]: careful\n"

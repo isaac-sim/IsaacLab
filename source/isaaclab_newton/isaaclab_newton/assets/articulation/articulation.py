@@ -1506,7 +1506,7 @@ class Articulation(BaseArticulation):
         value_name: str,
         user_buffer: wp.array2d(dtype=wp.float32),
         backend_buffer: wp.array2d(dtype=wp.float32),
-        model_flags: ModelFlags = ModelFlags.JOINT_DOF_PROPERTIES,
+        model_flags: ModelFlags,
         joint_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
         env_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
     ) -> None:
@@ -1543,7 +1543,7 @@ class Articulation(BaseArticulation):
         value_name: str,
         user_buffer: wp.array2d(dtype=wp.float32),
         backend_buffer: wp.array2d(dtype=wp.float32),
-        model_flags: ModelFlags = ModelFlags.JOINT_DOF_PROPERTIES,
+        model_flags: ModelFlags,
         joint_mask: wp.array | None = None,
         env_mask: wp.array | None = None,
     ) -> None:
@@ -1598,6 +1598,7 @@ class Articulation(BaseArticulation):
             value_name="stiffness",
             user_buffer=self.data._joint_stiffness_user,
             backend_buffer=self.data._sim_bind_joint_stiffness_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_ids=joint_ids,
             env_ids=env_ids,
         )
@@ -1628,6 +1629,7 @@ class Articulation(BaseArticulation):
             value_name="stiffness",
             user_buffer=self.data._joint_stiffness_user,
             backend_buffer=self.data._sim_bind_joint_stiffness_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_mask=joint_mask,
             env_mask=env_mask,
         )
@@ -1658,6 +1660,7 @@ class Articulation(BaseArticulation):
             value_name="damping",
             user_buffer=self.data._joint_damping_user,
             backend_buffer=self.data._sim_bind_joint_damping_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_ids=joint_ids,
             env_ids=env_ids,
         )
@@ -1688,6 +1691,7 @@ class Articulation(BaseArticulation):
             value_name="damping",
             user_buffer=self.data._joint_damping_user,
             backend_buffer=self.data._sim_bind_joint_damping_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_mask=joint_mask,
             env_mask=env_mask,
         )
@@ -1765,7 +1769,7 @@ class Articulation(BaseArticulation):
                 "Some default joint positions are outside of the range of the new joint limits. Default joint positions"
                 " will be clamped to be within the new joint limits.",
             )
-        self._backend_manager.add_model_change(ModelFlags.JOINT_DOF_PROPERTIES)
+        self._backend_manager.add_model_change(ModelFlags.JOINT_DOF_FORCE_PROPERTIES)
 
     def write_joint_position_limit_to_sim_mask(
         self,
@@ -1840,7 +1844,7 @@ class Articulation(BaseArticulation):
                 "Some default joint positions are outside of the range of the new joint limits. Default joint positions"
                 " will be clamped to be within the new joint limits.",
             )
-        self._backend_manager.add_model_change(ModelFlags.JOINT_DOF_PROPERTIES)
+        self._backend_manager.add_model_change(ModelFlags.JOINT_DOF_FORCE_PROPERTIES)
 
     def write_joint_velocity_limit_to_sim_index(
         self,
@@ -1872,6 +1876,7 @@ class Articulation(BaseArticulation):
             value_name="limits",
             user_buffer=self.data._joint_vel_limits_user,
             backend_buffer=self.data._sim_bind_joint_vel_limits_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_ids=joint_ids,
             env_ids=env_ids,
         )
@@ -1906,6 +1911,7 @@ class Articulation(BaseArticulation):
             value_name="limits",
             user_buffer=self.data._joint_vel_limits_user,
             backend_buffer=self.data._sim_bind_joint_vel_limits_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_mask=joint_mask,
             env_mask=env_mask,
         )
@@ -2007,6 +2013,7 @@ class Articulation(BaseArticulation):
             value_name="armature",
             user_buffer=self.data._joint_armature_user,
             backend_buffer=self.data._sim_bind_joint_armature,
+            model_flags=ModelFlags.JOINT_DOF_INERTIAL_PROPERTIES,
             joint_ids=joint_ids,
             env_ids=env_ids,
         )
@@ -2040,6 +2047,7 @@ class Articulation(BaseArticulation):
             value_name="armature",
             user_buffer=self.data._joint_armature_user,
             backend_buffer=self.data._sim_bind_joint_armature,
+            model_flags=ModelFlags.JOINT_DOF_INERTIAL_PROPERTIES,
             joint_mask=joint_mask,
             env_mask=env_mask,
         )
@@ -2104,6 +2112,7 @@ class Articulation(BaseArticulation):
             value_name="joint_friction_coeff",
             user_buffer=self.data._joint_friction_coeff_user,
             backend_buffer=self.data._sim_bind_joint_friction_coeff,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_ids=joint_ids,
             env_ids=env_ids,
         )
@@ -2147,6 +2156,7 @@ class Articulation(BaseArticulation):
             value_name="joint_friction_coeff",
             user_buffer=self.data._joint_friction_coeff_user,
             backend_buffer=self.data._sim_bind_joint_friction_coeff,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_mask=joint_mask,
             env_mask=env_mask,
         )
@@ -2174,6 +2184,7 @@ class Articulation(BaseArticulation):
             value_name="joint_viscous_friction_coeff",
             user_buffer=self.data._joint_viscous_friction_user,
             backend_buffer=self.data._sim_bind_joint_viscous_friction_coeff,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_ids=joint_ids,
             env_ids=env_ids,
         )
@@ -2201,6 +2212,7 @@ class Articulation(BaseArticulation):
             value_name="joint_viscous_friction_coeff",
             user_buffer=self.data._joint_viscous_friction_user,
             backend_buffer=self.data._sim_bind_joint_viscous_friction_coeff,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_mask=joint_mask,
             env_mask=env_mask,
         )

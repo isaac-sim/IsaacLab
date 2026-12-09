@@ -2062,13 +2062,12 @@ class OVRTXRenderer(BaseRenderer):
         for data in self.backend.unrendered:
             if data.searches_split and len(data.products) > 1:
                 logger.warning(
-                    "The first frame failed while camera %s rendered all %d environments in one render product."
+                    "The first frame failed while camera %s rendered all %d environments in one render product;"
+                    " the renderer errors above came from that frame."
                     " A render product renders the images of a group of environments."
                     " The camera now uses %d render products with at most %d environments each."
                     " Set ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT=%d to skip this search."
                     " This saves startup time and gives the same groups on every GPU."
-                    " It can also save GPU memory,"
-                    " because the failed tries stay in the scene until the camera is removed."
                     " If several camera sensors warn, set the smallest value.",
                     data.spec.cfg.prim_path,
                     data.num_envs,

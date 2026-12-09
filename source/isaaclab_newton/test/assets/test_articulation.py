@@ -1129,7 +1129,7 @@ def test_articulation_joint_and_body_properties_round_trip(scene: _Scene, monkey
     torch.testing.assert_close(articulation.data.joint_friction_coeff.torch[:1], initial_friction[:1])
     torch.testing.assert_close(_model_attribute(articulation, "joint_friction")[env_ids][:, joint_ids], friction)
     torch.testing.assert_close(_model_attribute(articulation, "joint_friction")[:1], initial_friction[:1])
-    assert notifications == [ModelFlags.JOINT_DOF_PROPERTIES]
+    assert notifications == [ModelFlags.JOINT_DOF_FORCE_PROPERTIES]
 
     notifications.clear()
     initial_mass = articulation.data.body_mass.torch.clone()
