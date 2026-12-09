@@ -186,3 +186,13 @@ def test_stage_lifecycle_reads_commands_and_preserves_partial_gpu_resets(tmp_pat
         advance(sim, scene, T)
         assert FakeModel.resets[-1][0] == [0]
         assert camera.data.output["rgb"].torch[:, 0, 0, 0].tolist() == [23, 23]
+        # A second run in the same process: the camera updates before the run publishes, so it must not take the
+        # previous run's later episodes and times, which would hide the new run's frames.
+        manager.bind(N, J)
+        sim.reset()
+        scene.update(DT)
+        camera.data
+        manager.reset_envs(torch.ones(N, dtype=torch.bool, device=device))
+        sim.forward()
+        scene.update(DT)
+        assert camera.data.output["rgb"].torch[:, 0, 0, 0].tolist() == [200, 201]

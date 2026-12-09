@@ -115,6 +115,9 @@ class NeuralManager(PhysicsManager):
         if self._model_data is not None:
             self._model_data.close()
             self._model_data = None
+            # The previous run's outputs stay committed on the shared stage, where a camera would take their episodes
+            # and times for this run's; this run starts from an empty stage.
+            self._stage.reset()
         if self.model is not None:
             self.model.close()
         self.model = instantiate(self._cfg.model_cfg, num_envs, self._device)
