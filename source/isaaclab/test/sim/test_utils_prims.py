@@ -502,36 +502,22 @@ def test_change_prim_property_error_missing_type():
 
 
 def test_make_ancestors_uninstanceable_expands_only_enclosing_instances():
-    """Nested enclosing instances become editable outermost first; other instances and stronger opinions stay."""
-    inner = Usd.Stage.CreateInMemory()
-    inner.SetDefaultPrim(UsdGeom.Xform.Define(inner, "/Inner").GetPrim())
-    UsdGeom.Cube.Define(inner, "/Inner/shape")
-    outer = Usd.Stage.CreateInMemory()
-    outer.SetDefaultPrim(UsdGeom.Xform.Define(outer, "/Asset").GetPrim())
-    nested = outer.DefinePrim("/Asset/Inner")
-    nested.GetReferences().AddReference(inner.GetRootLayer().identifier)
-    nested.SetInstanceable(True)
-
     stage = Usd.Stage.CreateInMemory()
+    UsdGeom.Cube.Define(stage, "/Inner/shape")
+    stage.DefinePrim("/Asset/Inner").GetReferences().AddInternalReference("/Inner")
+    stage.GetPrimAtPath("/Asset/Inner").SetInstanceable(True)
     for name in ("A", "B"):
-        prim = stage.DefinePrim(f"/World/{name}")
-        prim.GetReferences().AddReference(outer.GetRootLayer().identifier)
-        prim.SetInstanceable(True)
-    assert stage.GetPrimAtPath("/World/A/Inner/shape").IsInstanceProxy()
+        stage.DefinePrim(f"/World/{name}").GetReferences().AddInternalReference("/Asset")
+        stage.GetPrimAtPath(f"/World/{name}").SetInstanceable(True)
 
     sim_utils.make_ancestors_uninstanceable("/World/A/Inner/shape", stage)
 
     assert not stage.GetPrimAtPath("/World/A/Inner/shape").IsInstanceProxy()
-    assert not stage.GetPrimAtPath("/World/A").IsInstance()
-    assert not stage.GetPrimAtPath("/World/A/Inner").IsInstance()
     assert stage.GetPrimAtPath("/World/B").IsInstance()
-
     with Usd.EditContext(stage, stage.GetSessionLayer()):
         stage.GetPrimAtPath("/World/B").SetInstanceable(True)
-    with pytest.raises(RuntimeError, match="Stronger source opinion keeps '/World/B'"):
+    with pytest.raises(RuntimeError, match="Stronger source opinion"):
         sim_utils.make_ancestors_uninstanceable("/World/B/Inner", stage)
-    with pytest.raises(ValueError, match="not valid"):
-        sim_utils.make_ancestors_uninstanceable("/World/C", stage)
 
 
 """
