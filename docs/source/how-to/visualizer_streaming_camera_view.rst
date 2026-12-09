@@ -296,7 +296,7 @@ Examples
 Running ``run_tiled_camera_visualizer.py`` demonstrates two ways to use the streaming camera
 view:
 
-- scene-declared cameras attached to AnymalD robot bases, shown in the Kit visualizer
+- scene-declared cameras attached to AnymalD robot bases, shown in the Newton visualizer with RTX
 - streaming from existing wrist-mounted robot cameras, shown in the Newton visualizer
 
 
@@ -326,16 +326,16 @@ The script adds a ``CameraCfg`` beneath each robot's base before constructing th
 Its offset defines the view relative to the base, so the camera follows the robot through the
 normal sensor lifecycle. Of the 256 environments, 12 are sampled for display.
 
+In the Newton sidebar, use **Camera Source** to switch between **Perspective** and
+**StreamingCamera (RGB sensor)**, which shows the tiled camera feed.
+
 .. raw:: html
 
-   <video autoplay loop muted playsinline controls preload="auto" style="width:100%; display:block;">
-     <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/streaming_kit_anymal_interactive.mp4" type="video/mp4">
+   <video autoplay loop muted playsinline controls preload="auto" style="width:100%; display:block;"
+          aria-label="Newton RTX viewer switching from the AnymalD perspective view to 12 robot-mounted camera feeds">
+     <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/streaming_newton_anymal.mp4" type="video/mp4">
    </video>
-   <p class="viz-cap">Kit visualizer: interactive viewport</p>
-   <video autoplay loop muted playsinline controls preload="auto" style="width:100%; display:block; margin-top:1em;">
-     <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/streaming_kit_anymal_tiled.mp4" type="video/mp4">
-   </video>
-   <p class="viz-cap">Kit visualizer: streaming camera view</p>
+   <p class="viz-cap">Newton visualizer: switching from the perspective view to the tiled camera feed</p>
 
 
 Example 2: Streaming from Robot-Mounted Cameras
