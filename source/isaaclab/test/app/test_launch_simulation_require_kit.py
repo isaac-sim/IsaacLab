@@ -358,7 +358,6 @@ def test_the_xr_environment_variable_launches_kit_without_the_deprecation_warnin
     assert kit_branch_taken == [True]
 
 
-@pytest.mark.kitless
 def test_dormant_presentation_does_not_launch_its_renderer(kit_branch_taken):
     """Training and direct Gym construction cannot activate an interactive renderer declaration."""
     from isaaclab.managers import ObservationPresentationCfg
@@ -377,7 +376,6 @@ def test_dormant_presentation_does_not_launch_its_renderer(kit_branch_taken):
     assert not kit_branch_taken
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize("caller_owns_cleanup", [False, True])
 def test_context_cleanup_respects_caller_ownership_after_drain_failure(monkeypatch, caller_owns_cleanup):
     """Fallback cleanup must not destroy a context its caller retained after an unproved input drain."""

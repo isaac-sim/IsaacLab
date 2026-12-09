@@ -213,7 +213,6 @@ def test_common_train_args_register_frontend_with_torch_default() -> None:
         parser.parse_args(["--frontend", "tensorflow"])
 
 
-@pytest.mark.kitless
 def test_playback_rejects_explicit_blank_dataset_before_launch(monkeypatch: pytest.MonkeyPatch) -> None:
     """A blank shell-expanded output path must not silently disable requested collection."""
     parser = argparse.ArgumentParser()

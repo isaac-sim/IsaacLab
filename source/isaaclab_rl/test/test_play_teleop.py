@@ -42,8 +42,6 @@ from isaaclab_rl.entrypoints.common import create_isaaclab_env, launch_playback,
 
 from isaaclab_tasks.utils import preset, resolve_task_config
 
-pytestmark = pytest.mark.kitless
-
 
 class _InputSource(TeleopSource):
     """Supply one input sample, then release control to the baseline policy."""
