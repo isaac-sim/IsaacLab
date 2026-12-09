@@ -19,6 +19,7 @@ from dataclasses import MISSING
 from typing import TYPE_CHECKING
 
 import torch
+import warp as wp
 
 from isaaclab.utils import configclass
 from isaaclab.utils.math import quat_from_euler_xyz, quat_mul
@@ -48,7 +49,7 @@ class ResetSampledConstantNoiseModel(NoiseModel):
         # per-environment, per-component noise; allocated by the first observation, which sets its shape
         self._sampled_noise: torch.Tensor | None = None
 
-    def reset(self, env_ids: Sequence[int] | slice | None = None):
+    def reset(self, env_ids: Sequence[int] | slice | None = None, env_mask: wp.array | None = None):
         """Reset the noise model by sampling NEW noise values.
 
         This method samples new noise for the specified environments using the configured noise function.
@@ -58,8 +59,15 @@ class ResetSampledConstantNoiseModel(NoiseModel):
         Args:
             env_ids: The environment ids to reset the noise model for. Defaults to None,
                 in which case all environments are considered.
+            env_mask: Boolean mask of the environments to reset. Shape is (num_envs,). Takes precedence over
+                ``env_ids``. Defaults to None.
         """
         if self._sampled_noise is None:
+            return
+        if env_mask is not None:
+            # sample every environment and keep the selected ones, so the mask is never compacted on the host
+            mask = wp.to_torch(env_mask).view(-1, *([1] * (self._sampled_noise.dim() - 1)))
+            torch.where(mask, self._sample_noise(self._sampled_noise), self._sampled_noise, out=self._sampled_noise)
             return
         # resolve the environment ids
         if env_ids is None:
@@ -78,8 +86,8 @@ class ResetSampledConstantNoiseModel(NoiseModel):
         Returns:
             The data with the noise applied. Shape is the same as the input data.
         """
-        # on first apply, or if the observation shape changes, sample an independent value per component
-        if self._sampled_noise is None or self._sampled_noise.shape != data.shape:
+        # on first apply, sample an independent value per component; each term has its own model, so the shape is fixed
+        if self._sampled_noise is None:
             self._sampled_noise = self._sample_noise(data)
 
         # apply the noise based on operation
