@@ -223,14 +223,13 @@ them. No policy runs and the simulation is not stepped:
 
    uv run python scripts/tools/generate_tabletop_tasks.py --num_tasks 16 --viz none
 
-The default output is ``datasets/heterogeneous_tasks/tasks.json``, which Git ignores. The file holds one record per
+The default output is ``datasets/heterogeneous_tasks/tasks.json``. The file holds one record per
 task under ``"tasks"``: the task family, the instruction, the catalog label of each object slot, the table variant
 and the start pose of each slot relative to the environment origin. A task's ID is its position in that list.
 ``--tasks`` restricts the families and ``--seed`` changes the sampled scenes.
 
 ``scripts/large_models/pi05_evaluate.py`` runs ``--trials`` trials of every saved task with the pi0.5
-vision-language-action policy. It requires Linux with an NVIDIA GPU, and its first run downloads OpenPI and a
-12.4 GB checkpoint:
+vision-language-action policy:
 
 .. code-block:: bash
 

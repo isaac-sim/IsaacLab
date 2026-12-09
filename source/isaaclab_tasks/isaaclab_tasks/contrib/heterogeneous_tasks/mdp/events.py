@@ -270,6 +270,8 @@ class reset_tabletop(ManagerTermBase):
             raise ValueError("Each world requires one task index.")
         for world, task in zip(env_ids, task_ids, strict=True):
             if isinstance(task, dict):
+                # Validate schema, current catalog/table bounds, and finite poses upfront so malformed or
+                # stale task records fail immediately here instead of mid-reset in simulation or indexing.
                 required = {"family", "instruction", "objects", "table", "poses"}
                 poses = np.asarray(task["poses"], dtype=np.float32) if required <= task.keys() else np.empty(0)
                 valid = (
