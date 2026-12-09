@@ -264,8 +264,8 @@ combinations. Contributed tasks are not included.
 Use ``--checkpoint pretrained`` to load a published policy for the resolved task
 configuration. If none is available, the command exits with a message. Train the
 task locally and use ``latest`` or an explicit checkpoint path instead.
-Checkpoints are published for each library's default agent configuration, except
-SKRL MAPPO on multi-agent tasks, so pass ``--agent skrl_mappo_cfg_entry_point`` to play those.
+Checkpoints are published for each library's default agent configuration. Multi-agent
+tasks publish SKRL MAPPO policies instead, so play them with ``--agent skrl_mappo_cfg_entry_point``.
 
 Maintainers can generate the preferred core-task checkpoint matrix with
 ``scripts/tools/train_and_publish_checkpoints.py``. Use ``--list --all --core``
