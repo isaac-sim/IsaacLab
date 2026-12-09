@@ -157,7 +157,7 @@ class NeuralManager(PhysicsManager):
         }
         self._targets = torch.zeros((num_envs, self.spec.chunk_length, num_joints), device=device)
         self._chunk_start = torch.zeros_like(self.joint_state)
-        # The buffers behind the model's inputs, written before every step.
+        # The buffers behind the model's inputs, written before every update.
         buffers = {
             WorldModelAttribute.JOINT_TARGETS: self._targets,
             WorldModelAttribute.START_JOINT_STATE: self._chunk_start,
