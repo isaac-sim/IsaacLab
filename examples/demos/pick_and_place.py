@@ -29,6 +29,7 @@ if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
 
 from isaaclab_isaacsim.assets import SurfaceGripperCfg
+from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 import isaaclab.sim as sim_utils
@@ -96,6 +97,7 @@ class PickAndPlaceEnvCfg(DirectRLEnvCfg):
     sim: SimulationCfg = SimulationCfg(
         dt=1 / 60,
         device="cpu",
+        physics=PhysxCfg(),
         render_interval=decimation,
         use_fabric=True,
         enable_scene_query_support=True,

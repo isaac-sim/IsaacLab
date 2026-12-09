@@ -9,13 +9,16 @@ No runtime is started: launch decisions are checked through :func:`~isaaclab.app
 """
 
 import argparse
+from types import SimpleNamespace
 
 import pytest
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.app.sim_launcher as sim_launcher
 from isaaclab.app import add_launcher_args
 from isaaclab.physics import PhysicsCfg
+from isaaclab.renderers import RendererCfg
 from isaaclab.sim import SimulationCfg
 
 
@@ -107,13 +110,26 @@ def test_visualizer_csv_does_not_swallow_hydra_overrides():
     assert hydra_args == ["presets=newton_mjwarp", "env.episode_length=10"]
 
 
-def test_physics_selector_selects_core_vbd():
+def test_physics_selector_preserves_matching_configs_and_replaces_other_selections() -> None:
+    """Root and nested physics selections preserve matching settings and replace other backends or solvers."""
     configs, kit_sources = sim_launcher.validate_launch(PhysicsCfg(), {"physics": "newton_vbd"})
 
     (physics_cfg,) = [cfg for cfg in configs if isinstance(cfg, PhysicsCfg)]
     assert isinstance(physics_cfg, NewtonCfg)
     assert isinstance(physics_cfg.solver_cfg, VBDSolverCfg)
     assert not kit_sources
+
+    for physics, selector, replacement in (
+        (OvPhysxCfg(enable_enhanced_determinism=True, gpu_max_rigid_contact_count=123456), "physx", None),
+        (NewtonCfg(num_substeps=4), "newton_mjwarp", None),
+        (NewtonCfg(solver_cfg=VBDSolverCfg(), num_substeps=4), "newton_vbd", None),
+        (NewtonCfg(), "physx", OvPhysxCfg()),
+        (NewtonCfg(num_substeps=4), "newton_vbd", NewtonCfg(solver_cfg=VBDSolverCfg())),
+    ):
+        cfg = SimulationCfg(physics=physics, device="cpu")
+        expected = (physics if replacement is None else replacement).to_dict()
+        sim_launcher.validate_launch(cfg, {"physics": selector})
+        assert cfg.physics.to_dict() == expected
 
 
 def test_livestream_rejects_invalid_environment_value(monkeypatch: pytest.MonkeyPatch):
@@ -126,6 +142,20 @@ def test_livestream_rejects_invalid_environment_value(monkeypatch: pytest.Monkey
 def test_selection_rejects_negative_max_visible_envs():
     with pytest.raises(ValueError, match="non-negative"):
         sim_launcher.validate_launch(PhysicsCfg(), {"visualizer": ["viser"], "max_visible_envs": -5})
+
+
+def test_validation_does_not_import_runtime_launchers():
+    """Validation accepts a backend whose launcher is not installed; only a launch imports the launcher."""
+    renderer = RendererCfg()
+    renderer.launcher_type = "_isaaclab_missing_backend.app:Launcher"
+    cfg = SimpleNamespace(sim=SimulationCfg(physics=PhysicsCfg(), device="cpu"), renderer=renderer)
+
+    configs, kit_sources = sim_launcher.validate_launch(cfg, {})
+    assert any(node is renderer for node in configs)
+    assert not kit_sources
+    with pytest.raises(ModuleNotFoundError) as error, sim_launcher.launch_simulation(cfg):
+        pytest.fail("A launch whose launcher is not installed reached user code")
+    assert error.value.name == "_isaaclab_missing_backend"
 
 
 @pytest.mark.parametrize(

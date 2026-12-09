@@ -39,7 +39,7 @@ from isaaclab_newton.assets import Articulation
 from isaaclab_newton.assets.articulation.actuator_control import NewtonActuatorControl
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonBuilderCfg
 from newton import JointTargetMode, JointType, ModelBuilder
-from newton.actuators import CommandInterfaceDelay
+from newton.actuators import CommandInterfaceDelay, DriveNeuralLSTM
 from newton.solvers import SolverMuJoCo
 from newton_test_utils import NUM_ENVS, local_usd, newton_sim_cfg, spawn_assets
 
@@ -70,13 +70,14 @@ from isaaclab.test.utils.actuator_equivalence import (
     build_dr_term,
     make_dummy_lstm_checkpoint,
     make_dummy_mlp_checkpoint,
+    make_newton_lstm_checkpoint,
 )
 from isaaclab.test.utils.articulation_ordering import assert_articulation_ordering_trace_matches
 from isaaclab.utils import replace
 
 from isaaclab_assets.robots.spot import joint_parameter_lookup as SPOT_KNEE_LOOKUP
 
-pytestmark = [pytest.mark.integration, pytest.mark.kitless]
+pytestmark = pytest.mark.integration
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -427,6 +428,62 @@ def _record_lab_state_reset(run: _Run) -> dict[str, tuple[torch.Tensor, torch.Te
     return recorded
 
 
+def _record_native_masked_reset(articulation: Articulation) -> dict[str, list[torch.Tensor]]:
+    """Reset the Newton LSTM state of environment 0 through the actuator collection, eagerly and from a CUDA graph.
+
+    Every reset starts from the rolled-out state. The graph is replayed with the recorded mask, then again after the
+    mask moves to environment 1. Each state array is recorded with the environment of each of its actuator columns.
+    """
+    adapter = articulation.newton_actuator_adapter
+    pairs = [
+        (actuator, state)
+        for states in (adapter._states_a, adapter._states_b)
+        for actuator, state in zip(adapter.actuators, states)
+        if isinstance(actuator.drive, DriveNeuralLSTM)
+    ]
+    assert pairs, "expected the ONNX network to run as a Newton LSTM drive"
+    arrays = [wp.to_torch(array) for _, state in pairs for array in (state.drive_state.hidden, state.drive_state.cell)]
+    columns_env = [
+        torch.as_tensor(actuator.indices.numpy().astype(np.int64), device=articulation.device) // adapter.num_joints
+        for actuator, _ in pairs
+        for _ in range(2)
+    ]
+
+    def snapshot() -> list[torch.Tensor]:
+        wp.synchronize()
+        return [array.clone() for array in arrays]
+
+    def restore(saved: list[torch.Tensor]) -> None:
+        for array, value in zip(arrays, saved):
+            array.copy_(value)
+        wp.synchronize()
+
+    env_mask = torch.arange(NUM_ENVS, device=articulation.device) == 0
+    mask = wp.from_torch(env_mask, dtype=wp.bool)
+    before = snapshot()
+    articulation.actuators.reset(env_mask=mask)
+    eager = snapshot()
+    restore(before)
+    with wp.ScopedCapture(device=articulation.device) as capture:
+        articulation.actuators.reset(env_mask=mask)
+    recorded = snapshot()
+    wp.capture_launch(capture.graph)
+    replayed = snapshot()
+    restore(before)
+    env_mask.copy_(torch.arange(NUM_ENVS, device=articulation.device) == 1)
+    wp.synchronize()
+    wp.capture_launch(capture.graph)
+    moved = snapshot()
+    return {
+        "columns_env": columns_env,
+        "before": before,
+        "eager": eager,
+        "recorded": recorded,
+        "replayed": replayed,
+        "moved": moved,
+    }
+
+
 @pytest.fixture(scope="module", params=test_devices(DeviceScope.CUDA))
 def device(request: pytest.FixtureRequest) -> str:
     """Simulation device of the actuator scenes."""
@@ -464,7 +521,51 @@ def decimated_runs(device: str) -> dict[str, dict]:
 
 
 @pytest.fixture(scope="module")
-def newton_run(device: str, lab_run: dict, decimated_runs: dict) -> Iterator[_Run]:
+def decimated_onnx_runs(device: str, tmp_path_factory) -> dict:
+    """Roll out an ONNX LSTM in Newton's layout with decimation 3 and CUDA-graph capture on both execution paths, then
+    record a masked reset of the Newton path's actuator state."""
+    runs = {}
+    # each failure is raised by the tests that read it, so the tests of the fixtures depending on this one still run
+    try:
+        onnx_path = make_newton_lstm_checkpoint(str(tmp_path_factory.mktemp("onnx_lstm")))
+        actuators = {
+            "lstm_legs": ActuatorNetLSTMCfg(
+                joint_names_expr=[".*HFE"],
+                network_file=onnx_path,
+                saturation_effort=120.0,
+                actuator_effort_limit=80.0,
+                actuator_velocity_limit=7.5,
+            ),
+            "pd_legs": IdealPDActuatorCfg(
+                joint_names_expr=[".*HAA", ".*KFE"], stiffness=40.0, damping=5.0, actuator_effort_limit=80.0
+            ),
+        }
+        for use_newton_actuators in (False, True):
+            sim_cfg = newton_sim_cfg(
+                device,
+                dt=1.0 / 100.0,
+                use_newton_actuators=use_newton_actuators,
+                solver_cfg=_solver_cfg(),
+                num_substeps=2,
+                use_cuda_graph=True,
+            )
+            with build_simulation_context(sim_cfg=sim_cfg) as sim:
+                islands = {"onnx_lstm": _Island(actuators, ramp_targets=True)}
+                run = _run(sim, islands, use_newton_actuators, dt=1.0 / 100.0, num_steps=5, decimation=3)
+                runs["newton" if use_newton_actuators else "lab"] = run.results["onnx_lstm"]
+                if use_newton_actuators:
+                    runs["graphs"] = sorted(map(str, sim.backend_manager.backend.graphs))
+                    try:
+                        runs["masked_reset"] = _record_native_masked_reset(run.articulations["onnx_lstm"])
+                    except Exception as error:
+                        runs["masked_reset"] = error
+    except Exception as error:
+        runs["error"] = error
+    return runs
+
+
+@pytest.fixture(scope="module")
+def newton_run(device: str, lab_run: dict, decimated_runs: dict, decimated_onnx_runs: dict) -> Iterator[_Run]:
     """Roll out every island on the Newton actuator path and keep the scene alive.
 
     Depends on the Lab-path and decimated runs so their scenes are built and closed first.
@@ -796,6 +897,35 @@ def test_newton_actuators_match_lab_actuators(lab_run: dict, newton_run: _Run, i
 def test_decimated_remotized_pd_matches_lab_actuators(decimated_runs: dict) -> None:
     """RemotizedPD with decimation 2 and CUDA-graph capture: Lab vs Newton."""
     _assert_equivalent(decimated_runs["lab"], decimated_runs["newton"])
+
+
+def test_decimated_onnx_lstm_runs_in_newton_step_graph_like_the_lab_actuator(decimated_onnx_runs: dict) -> None:
+    """An ONNX LSTM in Newton's layout runs inside Newton's step graph (decimation 3, recorded and replayed), and Isaac
+    Lab's actuator reading the same file reproduces its trajectories and torques."""
+    if "error" in decimated_onnx_runs:
+        raise decimated_onnx_runs["error"]
+    assert decimated_onnx_runs["graphs"] == ["('simulate', 3)"]
+    _assert_equivalent(decimated_onnx_runs["lab"], decimated_onnx_runs["newton"])
+
+
+def test_onnx_lstm_masked_reset_replays_from_a_cuda_graph_like_the_eager_reset(decimated_onnx_runs: dict) -> None:
+    """On the Newton path, the actuator collection's masked reset records into a CUDA graph without running. Each
+    replay zeroes the LSTM state of the environments the mask selects at replay time, as the eager reset does, and
+    keeps the other environments' state."""
+    if "error" in decimated_onnx_runs:
+        raise decimated_onnx_runs["error"]
+    reset = decimated_onnx_runs["masked_reset"]
+    if isinstance(reset, Exception):
+        raise reset
+    for i, columns_env in enumerate(reset["columns_env"]):
+        before = reset["before"][i]
+        env_0, env_1 = columns_env == 0, columns_env == 1
+        assert before[:, env_0].abs().sum() > 0 and before[:, env_1].abs().sum() > 0
+        torch.testing.assert_close(reset["recorded"][i], before, rtol=0, atol=0)
+        torch.testing.assert_close(reset["replayed"][i], reset["eager"][i], rtol=0, atol=0)
+        for state, reset_envs, kept_envs in ((reset["replayed"][i], env_0, env_1), (reset["moved"][i], env_1, env_0)):
+            assert torch.all(state[:, reset_envs] == 0)
+            torch.testing.assert_close(state[:, kept_envs], before[:, kept_envs], rtol=0, atol=0)
 
 
 def test_delayed_implicit_keeps_physics_step_delay_beside_native_articulation(newton_run: _Run) -> None:

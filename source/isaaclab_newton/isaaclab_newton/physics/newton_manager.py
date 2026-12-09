@@ -12,7 +12,6 @@ import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
 import warp as wp
 from newton import Axis, Contacts, ModelBuilder, ModelFlags, State
 from newton.selection import ArticulationView
@@ -99,26 +98,17 @@ class NewtonManager(PhysicsManager):
 
     @classmethod
     def setup_deformable_body(cls, prim: Any, deformable_type: str, sim_mesh_prim: Any, vis_mesh_prim: Any) -> None:
-        """Apply Newton's token deformable anchor schemas and sync the visual mesh geometry."""
+        """Apply Newton's deformable anchor schemas.
+
+        Volume visual meshes keep their authored topology; scene data embeds their vertices in the
+        simulation tetrahedra. Surface visual meshes take the simulation mesh topology.
+        """
         sim_mesh_path = sim_mesh_prim.GetPath().pathString
         token = "PhysicsVolumeDeformableSimAPI" if deformable_type == "volume" else "PhysicsSurfaceDeformableSimAPI"
         if not sim_mesh_prim.AddAppliedSchema(token):
             raise RuntimeError(f"Failed to set {deformable_type} deformable sim API on prim '{sim_mesh_path}'.")
-        # Newton renders the simulation mesh directly: overwrite the visual mesh geometry until
-        # separate visual/simulation meshes are supported.
-        vis_mesh = UsdGeom.Mesh(vis_mesh_prim)
-        if deformable_type == "volume":
-            tet_mesh = UsdGeom.TetMesh(sim_mesh_prim)
-            surface_indices = tet_mesh.GetSurfaceFaceVertexIndicesAttr().Get()
-            if surface_indices is None or len(surface_indices) == 0:
-                raise ValueError(
-                    f"Deformable body at '{prim.GetPath().pathString}' has no surface indices on its TetMesh"
-                    " prim; cannot sync to visual mesh."
-                )
-            vis_mesh.GetPointsAttr().Set(tet_mesh.GetPointsAttr().Get())
-            vis_mesh.GetFaceVertexIndicesAttr().Set(np.asarray(surface_indices).flatten())
-            vis_mesh.GetFaceVertexCountsAttr().Set([3] * len(surface_indices))
-        else:
+        if deformable_type == "surface":
+            vis_mesh = UsdGeom.Mesh(vis_mesh_prim)
             sim_mesh = UsdGeom.Mesh(sim_mesh_prim)
             vis_mesh.GetFaceVertexIndicesAttr().Set(sim_mesh.GetFaceVertexIndicesAttr().Get())
             vis_mesh.GetFaceVertexCountsAttr().Set(sim_mesh.GetFaceVertexCountsAttr().Get())
@@ -201,20 +191,18 @@ class NewtonManager(PhysicsManager):
             return super().capture(fn)
         return self.backend.capture(fn)
 
-    def step(self) -> None:
+    def step(self) -> int:
         """Advance physics by one environment step, or one physics step when the environment runs decimation."""
         sim = self._sim
         if sim is None or not sim.is_playing():
-            return
+            return 0
         self.backend.step()
-        self.after_replay(1)
+        return self.after_replay(1)
 
-    def after_replay(self, num_steps: int) -> None:
-        """Advance the simulation time by the steps, and publish that the bodies moved."""
-        backend = self.backend
-        physics_steps = backend.decimation if backend.handles_decimation() else 1
-        self._sim_time += backend.dt * physics_steps * num_steps
+    def after_replay(self, num_steps: int) -> int:
+        """Publish that the bodies moved, and return the physics steps of the decimation loops the calls ran."""
         self._mark_transforms_changed()
+        return num_steps * (self.backend.decimation if self.backend.handles_decimation() else 1)
 
     def close(self) -> None:
         """Clean up Newton physics resources."""

@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import logging
-import re
 
 import numpy as np
 import warp as wp
@@ -19,6 +18,7 @@ import isaaclab.sim as sim_utils
 from isaaclab import cloner
 from isaaclab.physics import PhysicsEvent
 from isaaclab.scene_data import SceneDataFormat
+from isaaclab.sim.utils.queries import resolve_prim_path_mapping
 from isaaclab.sim.views.base_frame_view import BaseFrameView
 from isaaclab.sim.views.usd_frame_view import UsdFrameView
 from isaaclab.sim.views.xform_space_writer import FrameViewLocalSpaceWriter, FrameViewWorldSpaceWriter
@@ -319,10 +319,7 @@ class OvPhysxFrameView(BaseFrameView):
             for group in np.flatnonzero(np.diff(world_starts[1:])) + 1:
                 for index in range(*starts[group : group + 2]):
                     if (matched := cloner.path.match(prim_path, templates[index])) is not None:
-                        source = sources[plan.topology.world_prototypes[index]]
-                        # A camera declaration can retain a regex path beneath its owning asset.
-                        if source is not None and Sdf.Path.IsValidPathString(source) and stage.GetPrimAtPath(source):
-                            matches.append((group, index, matched))
+                        matches.append((group, index, matched))
         self._source_sites = []
         self._prims: list[Usd.Prim] = []
         root_worlds = cloner.path.get_root_worlds(plan, prim_path) if plan is not None else None
@@ -342,12 +339,10 @@ class OvPhysxFrameView(BaseFrameView):
                 if not len(env_ids):
                     continue
                 root, template = sources[plan.topology.world_prototypes[index]], templates[index]
-                pattern = re.compile(root + suffix)
-                prims = sim_utils.get_all_matching_child_prims(
-                    root, lambda prim: pattern.fullmatch(prim.GetPath().pathString) is not None, stage=stage
-                )
-                self._prims.extend(prims)
-                self._source_sites.extend((root, template, prim, env_ids) for prim in prims)
+                prims = resolve_prim_path_mapping(root, template, stage, suffix_regex=suffix)
+                for prim, source_root, destination_root in prims:
+                    self._prims.append(prim)
+                    self._source_sites.append((source_root, destination_root, prim, env_ids))
         else:
             self._prims = sim_utils.find_matching_prims(prim_path, stage=stage)
         if not self._prims:

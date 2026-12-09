@@ -214,10 +214,11 @@ class ActuatorCollection(Mapping[str, "ActuatorBase | object"]):
         if self._control.compute_native_actuators(self, dt):
             return
 
-        if self._implicit_executor is not None:
-            self._implicit_executor.launch(self)
+        # reading the joint state refreshes the buffers the implicit executor's recorded launch reads
         joint_pos = self._control.joint_pos
         joint_vel = self._control.joint_vel
+        if self._implicit_executor is not None:
+            self._implicit_executor.launch(self)
         for actuator, joint_indices_wp in self._execution_actuators:
             joint_indices = actuator.joint_indices
             control_action = ArticulationActions(

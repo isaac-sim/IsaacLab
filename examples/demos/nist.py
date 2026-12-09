@@ -27,7 +27,6 @@ import random
 from typing import NamedTuple
 
 import torch
-from isaaclab_isaacsim.sim.schemas import PhysxCollisionCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg
 from isaaclab_newton.sim.schemas import (
     MujocoRigidBodyCfg,
@@ -36,6 +35,7 @@ from isaaclab_newton.sim.schemas import (
     NewtonSDFCollisionCfg,
 )
 from isaaclab_newton.sim.spawners.materials import NewtonMaterialCfg
+from isaaclab_ov.sim.schemas import PhysxCollisionCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 import isaaclab.sim as sim_utils
