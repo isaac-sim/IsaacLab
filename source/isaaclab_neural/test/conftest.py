@@ -50,19 +50,16 @@ class FakeModel(WorldModel):
     def write(self, name, value):
         self.inputs[name] = value
 
-    def step(self):
+    def update(self):
         joint_targets, start_joint_state = self.inputs["joint_targets"], self.inputs["start_joint_state"]
         FakeModel.chunks += 1
         FakeModel.steps.append((joint_targets.cpu().numpy().copy(), start_joint_state.cpu().numpy().copy()))
-        out = torch.zeros((self.num_envs, T, H, W, 3), dtype=torch.uint8, device=self.device)
+
+    def read(self, view, output):
+        rgb = torch.zeros((self.num_envs, T, H, W, 3), dtype=torch.uint8, device=self.device)
         for t in range(T):
-            out[:, t] = 10 * FakeModel.chunks + t
-        frames = {}
-        for v, view in enumerate(FakeModel.views):
-            rgb = out + 100 * v
-            frames[view] = {"rgb": rgb, "depth": rgb[..., :1].float() / 10}
-            frames[view] = {output: frames[view][output] for output in FakeModel.outputs}
-        return frames
+            rgb[:, t] = 10 * FakeModel.chunks + t + 100 * FakeModel.views.index(view)
+        return rgb if output == "rgb" else rgb[..., :1].float() / 10
 
     def close(self):
         FakeModel.closed += 1

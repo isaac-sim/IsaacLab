@@ -64,6 +64,6 @@ class Cosmos3Model(RemoteWorldModel):
     def step_controls(self, controls: np.ndarray) -> torch.Tensor:
         """Predict the next chunk from normalized ``unified_v1`` controls shaped ``(N, T, 59)``.
 
-        Replay of recorded controls uses this directly; the backend goes through :meth:`step`.
+        Replay of recorded controls uses this directly; the backend goes through :meth:`update`.
         """
         return self.step_inputs({"controls": np.asarray(controls, dtype=np.float32)})

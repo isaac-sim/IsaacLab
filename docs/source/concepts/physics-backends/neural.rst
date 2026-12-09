@@ -35,7 +35,7 @@ Components
      - Physics backend (``backend_name = "neural"``). Buffers one joint target per step, calls the model once per
        chunk, and keeps the predicted frames of each view.
    * - ``WorldModel``
-     - Abstract model: ``spec()``, ``reset()``, ``write()``, ``step()``, ``close()``.
+     - Abstract model: ``spec()``, ``reset()``, ``write()``, ``update()``, ``read()``, ``close()``.
    * - ``NeuralRendererCfg``
      - Selected as a camera's ``renderer_cfg``, with the model view the camera shows. Copies that view's frames into
        the camera, including its frame history.
@@ -130,13 +130,15 @@ as ``class_type(cfg, num_envs, device)`` with the simulation device, and the mod
        of the views and outputs.
    * - ``reset(env_ids, images, prompts, seeds)``
      - Restart the selected environments (host lists) from their start frames, ``{view: {output: (K, H, W, C)}}``.
-       Called right before ``step()``, for the environments that reset since the last chunk.
+       Called right before ``update()``, for the environments that reset since the last chunk.
    * - ``write(name, value)``
      - Set one of the inputs the spec lists, named by ``WorldModelAttribute``: the chunk's joint targets
        ``(N, T, J)`` (``JOINT_TARGETS``) or the joint state before the chunk ``(N, J)`` (``START_JOINT_STATE``).
-       Called before every ``step()``.
-   * - ``step()``
-     - Predict the next chunk from the inputs written, as frames ``{view: {output: (N, T, H, W, C)}}``.
+       Called before every ``update()``.
+   * - ``update()``
+     - Predict the next chunk from the inputs written.
+   * - ``read(view, output)``
+     - Return one output of one view from the last update, as frames ``(N, T, H, W, C)``.
    * - ``close()``
      - Release resources.
 
@@ -283,7 +285,7 @@ the chunk dimension. It declares dtype, units, coordinate frame and semantics (`
 these fields; they do not silently convert coordinates or units.
 
 Local models declare ``WorldModelSpec.input_specs``, ``output_specs`` and ``reset_specs``. Output and reset
-names have the form ``entity/attribute``; ``step()`` returns the corresponding nested dictionaries. A model
+names have the form ``entity/attribute``; ``read()`` returns each of them. A model
 can return different shapes and modalities for different entities, or state alone with ``image_size=None``.
 The legacy ``views``, ``outputs`` and ``image_size`` fields describe the articulation camera adapter.
 

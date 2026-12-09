@@ -56,15 +56,18 @@ class StateModel(WorldModel):
         INPUTS[name].check(value, len(self.position), name)
         self.inputs[name] = value
 
-    def step(self) -> dict:
+    def update(self) -> None:
         position = self.position[:, None] + self.inputs["root_delta"].cumsum(1)
         distance = (position - self.inputs["object_position"][:, None]).norm(dim=-1)
         self.position.copy_(position[:, -1])
-        result = {"robot": {"position": position}}
+        self.result = {"robot/position": position}
         for index, view in enumerate(("front", "wrist")):
             depth = (distance + index)[:, :, None, None, None].expand(-1, -1, H, W, 1).contiguous()
-            result[view] = {"depth": depth, "rgb": depth.expand(-1, -1, -1, -1, 3).to(torch.uint8).contiguous()}
-        return result
+            self.result[f"{view}/depth"] = depth
+            self.result[f"{view}/rgb"] = depth.expand(-1, -1, -1, -1, 3).to(torch.uint8).contiguous()
+
+    def read(self, view: str, output: str) -> torch.Tensor:
+        return self.result[f"{view}/{output}"]
 
     def close(self) -> None:
         pass
@@ -99,12 +102,8 @@ class StateService:
             def step(self, inputs):
                 for name, value in inputs.items():
                     model.write(name, torch.from_numpy(value))
-                result = {
-                    f"{entity}/{name}": value
-                    for entity, outputs in model.step().items()
-                    for name, value in outputs.items()
-                }
-                result = {name: result[name] for name in service.capabilities["outputs"]}
+                model.update()
+                result = {name: model.read(*name.split("/", 1)) for name in service.capabilities["outputs"]}
                 if service.invalid_output:
                     result["robot/position"] = result["robot/position"].to(torch.uint8)
                 return result
@@ -130,14 +129,16 @@ def test_state_and_multiview_chunks_preserve_partial_resets_locally_and_remotely
         delta[:, :, 0] = torch.tensor([[1.0, 1.0], [2.0, 2.0]])
         model.write("root_delta", delta)
         model.write("object_position", torch.zeros(2, 3))
-        result = model.step()
-        torch.testing.assert_close(result["robot"]["position"][:, :, 0], torch.tensor([[2.0, 3.0], [12.0, 14.0]]))
-        torch.testing.assert_close(result["front"]["depth"][:, :, 0, 0, 0], torch.tensor([[2.0, 3.0], [12.0, 14.0]]))
-        assert result["wrist"]["rgb"][:, :, 0, 0, 0].tolist() == [[3, 4], [13, 15]]
-        assert result["front"]["rgb"].dtype == torch.uint8 and result["wrist"]["depth"].dtype == torch.float32
+        model.update()
+        torch.testing.assert_close(model.read("robot", "position")[:, :, 0], torch.tensor([[2.0, 3.0], [12.0, 14.0]]))
+        torch.testing.assert_close(
+            model.read("front", "depth")[:, :, 0, 0, 0], torch.tensor([[2.0, 3.0], [12.0, 14.0]])
+        )
+        assert model.read("wrist", "rgb")[:, :, 0, 0, 0].tolist() == [[3, 4], [13, 15]]
+        assert model.read("front", "rgb").dtype == torch.uint8 and model.read("wrist", "depth").dtype == torch.float32
         model.reset([1], {"robot": {"position": torch.tensor([[20.0, 0, 0]])}}, [""], [2])
-        again = model.step()
-        torch.testing.assert_close(again["robot"]["position"][:, :, 0], torch.tensor([[4.0, 5.0], [22.0, 24.0]]))
+        model.update()
+        torch.testing.assert_close(model.read("robot", "position")[:, :, 0], torch.tensor([[4.0, 5.0], [22.0, 24.0]]))
 
 
 def test_services_reject_mismatched_output_contracts_before_opening() -> None:
@@ -163,13 +164,14 @@ def test_state_only_service_validates_output_before_publishing() -> None:
             model.write("root_delta", torch.ones(1, T, 3))
             model.write("object_position", torch.zeros(1, 3))
             assert model.spec().image_size is None
+            model.update()
             torch.testing.assert_close(
-                model.step()["robot"]["position"], torch.tensor([[[1.0, 1.0, 1.0], [2.0, 2.0, 2.0]]])
+                model.read("robot", "position"), torch.tensor([[[1.0, 1.0, 1.0], [2.0, 2.0, 2.0]]])
             )
             service.invalid_output = True
             with pytest.raises(RuntimeError, match="robot/position.*float32"):
-                model.step()
+                model.update()
             with pytest.raises(RuntimeError, match="closed or failed"):
-                model.step()
+                model.update()
         finally:
             model.close()
