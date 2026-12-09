@@ -198,19 +198,10 @@ class RigidObjectHasher:
                     h.update(np.float32(UsdGeom.Cube(prim).GetSizeAttr().Get()).tobytes())
                 elif prim_type == "Sphere":
                     h.update(np.float32(UsdGeom.Sphere(prim).GetRadiusAttr().Get()).tobytes())
-                elif prim_type == "Cylinder":
-                    c = UsdGeom.Cylinder(prim)
-                    h.update(np.float32(c.GetRadiusAttr().Get()).tobytes())
-                    h.update(np.float32(c.GetHeightAttr().Get()).tobytes())
-                elif prim_type == "Capsule":
-                    c = UsdGeom.Capsule(prim)
-                    h.update(c.GetAxisAttr().Get().encode("utf-8"))
-                    h.update(np.float32(c.GetRadiusAttr().Get()).tobytes())
-                    h.update(np.float32(c.GetHeightAttr().Get()).tobytes())
-                elif prim_type == "Cone":
-                    c = UsdGeom.Cone(prim)
-                    h.update(np.float32(c.GetRadiusAttr().Get()).tobytes())
-                    h.update(np.float32(c.GetHeightAttr().Get()).tobytes())
+                elif prim_type in ("Cylinder", "Capsule", "Cone"):
+                    h.update(prim.GetAttribute("axis").Get().encode("utf-8"))
+                    h.update(np.float32(prim.GetAttribute("radius").Get()).tobytes())
+                    h.update(np.float32(prim.GetAttribute("height").Get()).tobytes())
                 collider_hash = h.digest()
                 root_hash.update(collider_hash)
                 src_collider_hashes.append(int.from_bytes(collider_hash[:8], "little", signed=True))
