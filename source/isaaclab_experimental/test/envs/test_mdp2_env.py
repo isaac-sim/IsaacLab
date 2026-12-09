@@ -1146,3 +1146,36 @@ def test_tunables_switches_stages_variations_and_control_actions_run_in_the_capt
         assert env.state.revision.torch.tolist() == [2] * NUM_ENVS
     finally:
         env.close()
+
+
+def test_async_terms_hold_inside_the_graph_wait_between_graphs_and_post_to_the_step():
+    """A holding async term adds no graph to the captured step and a waiting one splits it; a function that a worker
+    posts runs where the next step starts; closing the environment stops the workers."""
+    posted = []
+
+    def double(joint_pos, post):
+        post(lambda env: posted.append(env.common_step_counter))
+        return 2.0 * joint_pos
+
+    graphs = {}
+    for missing in (mdp2.Missing.HOLD, mdp2.Missing.WAIT):
+        cfg = cartpole_cfg()
+        term = mdp2.AsyncTerm(compute=double, shape=("worlds", "joints"), on_missing=missing)
+        cfg.task.observations["model"] = {"double": mdp2.Observation(term, inputs={"joint_pos": robot.joint_pos})}
+        env = MDP2RLEnv(cfg)
+        try:
+            env.reset()
+            joint_pos = env.scene["robot"].data.joint_pos.torch
+            for _ in range(4):
+                observations, *_ = env.step(torch.ones(NUM_ENVS, 1, device=env.device))
+                if missing is mdp2.Missing.WAIT:
+                    # The observation is of the state that the replayed step reached.
+                    assert torch.equal(observations["model"], 2.0 * joint_pos)
+            assert env.is_captured
+            graphs[missing] = env.num_graphs
+            (worker,) = env._async
+        finally:
+            env.close()
+        assert not worker._thread.is_alive()
+    assert graphs == {mdp2.Missing.HOLD: 1, mdp2.Missing.WAIT: 2}
+    assert posted  # Each ran in the stepping thread, with the environment

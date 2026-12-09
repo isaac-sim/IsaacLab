@@ -8,6 +8,11 @@ __all__ = [
     "MISSING",
     "Action",
     "ActionRate",
+    "AsyncTerm",
+    "AsyncWorker",
+    "Executor",
+    "Missing",
+    "async_workers",
     "CapturedMDP",
     "Backend",
     "Columns",
@@ -134,6 +139,7 @@ from .config import (
     time_out,
     tunable,
 )
+from .async_term import AsyncTerm, AsyncWorker, Executor, Missing, async_workers
 from .eager import TermContext
 from .plan import ExecutionPlan, ObservationSlot, Segment, Step, StepKind, TaskNode, TaskTree, TunedValue
 from .rng import uniform

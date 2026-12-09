@@ -316,6 +316,47 @@ episode ended.
    success_rate = env.episode_records()["termination/success"].mean()
 
 
+Async terms
+-----------
+
+An :class:`~isaaclab_experimental.mdp2.AsyncTerm` is a term whose calculation runs off the step: a world model, a
+teleoperation device, a language model, a policy server. It is used like any other term, as an observation, a
+quantity, or an action, so it composes with ``when``, subtasks, and ``update_task``. Its ``compute`` gets copies of the
+inputs it names and returns the output of every world, or None when it has none yet. The environment runs it in a
+worker and stops the worker when it closes.
+
+.. code-block:: python
+
+   # A world model renders the observation of each step, from the action and the state that the step reached.
+   frames = mdp2.AsyncTerm(compute=world_model.generate, shape=("worlds", 3, 224, 224), start=world_model.load)
+   observations = {
+       "policy": {"frames": mdp2.Observation(frames, inputs={"action": mdp2.last_action, "joint_pos": robot.joint_pos})}
+   }
+
+   # A device drives the joint targets; the step waits, without stepping the physics, until it has a valid frame.
+   device = mdp2.AsyncTerm(compute=teleop.advance, shape=("worlds", 0), executor=mdp2.Executor.INLINE)
+   actions = {"teleop": mdp2.Action(device, outputs={"target": robot.joint_pos_target}, rate=mdp2.ActionRate.CONTROL)}
+
+- **Waiting or holding.** With ``on_missing=Missing.WAIT``, the default, the step blocks until the result of its own
+  request arrives: the physics does not advance and the viewer keeps rendering. ``timeout`` bounds the wait. With
+  ``Missing.HOLD``, the step goes on with the last result and takes a new one at the step after it arrives, so input
+  may come at any time.
+- **Where it waits.** An action waits where the step starts, before the physics. An observation or a quantity waits
+  where it is computed, such as after the cameras rendered, which splits the step's CUDA graph in two there. A holding
+  term only reads its buffer, inside the graph: it adds no graph and no host work but a check where the step starts.
+- **Resets.** A reset clears the output of a holding term in its worlds, and these worlds drop the result of a request
+  from their last episode.
+- **Executors.** ``Executor.THREAD`` runs ``compute`` in a thread of its own, for calls that wait on a device or a
+  network. ``Executor.INLINE`` runs it in the thread that steps, for devices that must be polled from it.
+- **Acting on the task.** A ``compute`` that names ``post`` gets a function that takes ``fn(env)`` to run where the next
+  step starts, such as ``post(lambda env: env.tune("rewards.track.weight", 3.0))``.
+  :meth:`~isaaclab_experimental.envs.MDP2Env.post` does the same from any thread.
+
+A waiting quantity that observations read is computed again after resets, so it waits twice per step, as does a waiting
+observation with ``compute_final_obs``: wait in an observation, without final observations. ``verify_capture`` starts
+the workers in its two runs, and compares equal only if ``compute`` gives the same results in both.
+
+
 Changing a task while it trains
 -------------------------------
 

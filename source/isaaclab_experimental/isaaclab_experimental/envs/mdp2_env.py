@@ -12,6 +12,7 @@ import dataclasses
 import functools
 import itertools
 import math
+from collections import deque
 from collections.abc import Callable, Sequence
 from typing import Any, ClassVar, Literal
 
@@ -133,6 +134,8 @@ class MDP2Env:
         self.extras: dict[str, Any] = {}
         self._capturable = cfg.capture and wp.get_device(self.device).is_cuda
         self._pool = torch.cuda.MemPool() if self._capturable else None  # Torch memory that the graphs use
+        self._async: list[mdp2.AsyncWorker] = []  # The workers of the task's async terms
+        self._posted: deque[Callable[[MDP2Env], None]] = deque()  # Functions to run where the next step starts
         self._build(cfg.task)
 
     def _build(self, task: mdp2.TaskCfg, previous: tuple[mdp2.MDP, mdp2.MDPState] | None = None) -> None:
@@ -163,6 +166,12 @@ class MDP2Env:
             mdp2.migrate(*previous, mdp, state)
         # The environment takes the new MDP only once it is valid, so that a rejected task leaves it as it was.
         self.mdp, self.state, self._cameras = mdp, state, cameras
+        # The async terms that both tasks have keep their workers; those of the uses that are gone stop.
+        workers = mdp2.async_workers(mdp, state, idle=self._idle, post=self.post)
+        for worker in self._async:
+            if worker not in workers:
+                worker.shutdown()
+        self._async = workers
         # OptiX, a subclass of the Newton Warp renderer, refits on the host, so it renders between the graphs.
         self._render_capturable = self._scene_capturable and all(
             type(camera.cfg.renderer_cfg) is NewtonWarpRendererCfg for camera in self._cameras
@@ -282,6 +291,11 @@ class MDP2Env:
         keep replaying. See :func:`~isaaclab_experimental.mdp2.tune`."""
         mdp2.tune(self.mdp, self.state, path, value, worlds, at)
 
+    def post(self, fn: Callable[[MDP2Env], None]) -> None:
+        """Run ``fn(env)`` where the next step starts, before its actions apply. Any thread may call it, such as the
+        worker of an :class:`~isaaclab_experimental.mdp2.AsyncTerm` that tunes a reward or updates the task."""
+        self._posted.append(fn)
+
     def checkpoint(self) -> dict[str, torch.Tensor]:
         """Return what a resumed training run continues from, such as the curricula's progress, by name. See
         :func:`~isaaclab_experimental.mdp2.checkpoint`."""
@@ -297,6 +311,8 @@ class MDP2Env:
         if not self._is_closed:
             # The captured steps reference scene buffers and solver hooks.
             self._runs = None
+            for worker in self._async:
+                worker.shutdown()
             self.sim.stop()
             self.scene.close()
             del self.state, self.transition, self.scene_data, self.scene
@@ -305,9 +321,15 @@ class MDP2Env:
 
     def _step_or_replay(self, action: torch.Tensor) -> None:
         """Run a control step: eagerly the first time, then as CUDA graphs. Render after it if rendering is on."""
+        # The posted functions run first: one that updates the task changes the actions that the step takes.
+        while self._posted:
+            self._posted.popleft()(self)
         if action.shape != self.actions.torch.shape:
             raise ValueError(f"Expected actions of shape {tuple(self.actions.torch.shape)}, got {tuple(action.shape)}.")
         self.actions.torch.copy_(action)
+        # The async terms exchange with their workers on the host, outside the graphs, and may wait for a result.
+        for worker in self._async:
+            worker.sync()
 
         if self._runs is None and self._capturable and self._stepped:
             # The first step loaded every kernel module, so capture records launches without advancing the clock.
@@ -330,6 +352,11 @@ class MDP2Env:
         interval, decimation = self.cfg.sim.render_interval, self.cfg.decimation
         physics_steps = self.common_step_counter * decimation
         if physics_steps // interval > (physics_steps - decimation) // interval and self.sim.is_rendering:
+            self.sim.render()
+
+    def _idle(self) -> None:
+        """Keep the viewer responsive while an async term waits."""
+        if self.sim.is_rendering:
             self.sim.render()
 
     def _step_work(self) -> list[tuple[bool, Callable[[], None]]]:

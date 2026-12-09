@@ -14,6 +14,9 @@ Terms and task configuration
    :nosignatures:
 
    Term
+   AsyncTerm
+   Missing
+   Executor
    Implementation
    State
    TermContext
@@ -82,6 +85,11 @@ Scene data
    FieldSchema
 
 .. autoclass:: Term
+.. autoclass:: AsyncTerm
+.. autoclass:: Missing
+   :members:
+.. autoclass:: Executor
+   :members:
 .. autoclass:: Implementation
 .. autoclass:: State
 .. autoclass:: TermContext
