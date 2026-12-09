@@ -23,8 +23,6 @@ import pytest
 import isaaclab.app._remote_greetings as remote
 from isaaclab.app._greeting_catalog import AssetReference, decode_greeting, select_assets
 
-pytestmark = pytest.mark.kitless
-
 
 def _encode(payload):
     blob = json.dumps(payload, ensure_ascii=False).encode()

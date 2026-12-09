@@ -7,44 +7,33 @@
 
 from __future__ import annotations
 
-import importlib.util
 from types import SimpleNamespace
 
 import pytest
 
-_REQUIRED_MODULES = ("isaaclab_ov", "pxr")
-_MISSING_MODULES = [module for module in _REQUIRED_MODULES if importlib.util.find_spec(module) is None]
+pytest.importorskip("isaaclab_ov", reason="requires optional isaaclab_ov package")
+pytest.importorskip("pxr", reason="requires optional USD bindings")
 
-pytestmark = [
-    pytest.mark.skipif(
-        bool(_MISSING_MODULES),
-        reason=f"requires optional modules: {', '.join(_MISSING_MODULES)}",
-    ),
-    pytest.mark.ov,
-]
+pytestmark = pytest.mark.ov
 
-if not _MISSING_MODULES:
-    from isaaclab_ov.renderers.ovrtx_usd import (  # noqa: E402
-        build_render_product_as_string,
-        get_render_var_configs,
-        render_var_prim_names_by_source,
-        render_var_prim_paths_by_source,
-    )
-    from isaaclab_ov.stage import export_stage_to_string  # noqa: E402
+from isaaclab_ov.renderers import (  # noqa: E402
+    OVRTXRendererCfg,
+    RtxMinimalShadingMode,
+    RtxRenderMode,
+)
+from isaaclab_ov.renderers.ovrtx_usd import (  # noqa: E402
+    build_render_product_as_string,
+    get_render_var_configs,
+    render_var_prim_names_by_source,
+    render_var_prim_paths_by_source,
+)
+from isaaclab_ov.stage import export_stage_to_string  # noqa: E402
 
-    from pxr import Gf, Sdf, Usd, UsdGeom, UsdRender  # noqa: E402
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdRender  # noqa: E402
 
-    from isaaclab.renderers.camera_render_spec import CameraRenderSpec  # noqa: E402
-    from isaaclab.sensors.camera import CameraCfg  # noqa: E402
-else:
-    Sdf = None
-    Usd = None
-    UsdGeom = None
-    build_render_product_as_string = None
-    export_stage_to_string = None
-    get_render_var_configs = None
-    render_var_prim_names_by_source = None
-    render_var_prim_paths_by_source = None
+from isaaclab.renderers.camera_render_spec import CameraRenderSpec  # noqa: E402
+from isaaclab.sensors.camera import CameraCfg  # noqa: E402
+from isaaclab.utils.tensor_processors import TensorProcessorCfg  # noqa: E402
 
 
 @pytest.fixture
@@ -69,13 +58,33 @@ def camera_spec():
 def render_data(camera_spec):
     return SimpleNamespace(
         render_scope_name="RenderCamera_0",
-        render_product_path="/RenderCamera_0/RenderProduct",
-        camera_paths=list(camera_spec.camera_prim_paths),
         width=16,
         height=8,
-        num_cols=2,
-        num_rows=2,
+        products=[
+            SimpleNamespace(
+                path="/RenderCamera_0/RenderProduct",
+                camera_paths=list(camera_spec.camera_prim_paths),
+                num_cols=2,
+                num_rows=2,
+            )
+        ],
     )
+
+
+def _make_render_data(camera_spec, max_envs_per_render_product):
+    """Build the real render data so the render product layout under test is the production one."""
+    pytest.importorskip("ovrtx")
+    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXCameraRenderData
+
+    return OVRTXCameraRenderData(
+        camera_spec, "RenderCamera_0", list(camera_spec.camera_prim_paths), max_envs_per_render_product
+    )
+
+
+def _open_layer(render_scope: str) -> Usd.Stage:
+    layer = Sdf.Layer.CreateAnonymous(".usda")
+    assert layer.ImportFromString(render_scope)
+    return Usd.Stage.Open(layer)
 
 
 def _make_multi_env_stage(num_envs: int) -> Usd.Stage:
@@ -153,11 +162,9 @@ def test_render_var_prim_paths_cover_every_authored_render_var(camera_spec, rend
     authored = get_render_var_configs(data_types, render_scope_name=render_scope_name)
     camera_spec.cfg.data_types = data_types
     render_data.render_scope_name = render_scope_name
-    render_data.render_product_path = f"/{render_scope_name}/RenderProduct"
-    render_scope = build_render_product_as_string(camera_spec, render_data, device_id=0)
-    layer = Sdf.Layer.CreateAnonymous(".usda")
-    assert layer.ImportFromString(render_scope)
-    stage = Usd.Stage.Open(layer)
+    (render_product,) = render_data.products
+    render_product.path = f"/{render_scope_name}/RenderProduct"
+    stage = _open_layer(build_render_product_as_string(camera_spec, render_data, device_id=0))
     assert stage.GetDefaultPrim().GetPath() == Sdf.Path(f"/{render_scope_name}")
     product = stage.GetPrimAtPath(f"/{render_scope_name}/RenderProduct")
     assert product.GetTypeName() == "RenderProduct"
@@ -171,6 +178,51 @@ def test_render_var_prim_paths_cover_every_authored_render_var(camera_spec, rend
         assert prim.GetAttribute("sourceName").Get() == source
         assert prim.GetParent().GetPath() == Sdf.Path(f"/{render_scope_name}/Vars")
         assert prim_paths[source] == path
+
+
+@pytest.mark.parametrize(
+    "max_envs, layout",
+    [
+        *[(max_envs, [("RenderProduct", 0, 3, 2)]) for max_envs in ("auto", "all", 5, 8)],
+        (2, [("RenderProduct_0", 0, 2, 1), ("RenderProduct_1", 2, 2, 1), ("RenderProduct_2", 4, 1, 1)]),
+    ],
+    ids=["auto", "all", "equal", "larger", "split"],
+)
+def test_render_products_author_one_tiled_image_per_environment_range(camera_spec, max_envs, layout):
+    """Each render product has a contiguous range of environments, its own tiled image and the RenderVars of the
+    sensor.
+    """
+    paths = [f"/World/envs/env_{i}/Robot/head_cam" for i in range(5)]
+    camera_spec = CameraRenderSpec(camera_spec.cfg, "cpu", 5, tuple(paths), 5)
+    camera_spec.cfg.render_settings = {"omni:rtx:quality": ("Int", 0)}
+    stage = _open_layer(
+        build_render_product_as_string(camera_spec, _make_render_data(camera_spec, max_envs), device_id=0)
+    )
+    products = [prim for prim in stage.Traverse() if prim.GetTypeName() == "RenderProduct"]
+    assert [str(prim.GetPath()) for prim in products] == [f"/RenderCamera_0/{name}" for name, *_ in layout]
+    for prim, (_, _, cols, rows) in zip(products, layout, strict=True):
+        # Every render product starts with the camera of environment zero as a placeholder.
+        assert prim.GetRelationship("camera").GetTargets() == [Sdf.Path(paths[0])]
+        # Each tile of the tiled image has the 16 x 8 pixels of the camera.
+        assert prim.GetAttribute("resolution").Get() == Gf.Vec2i(cols * 16, rows * 8)
+        assert prim.GetRelationship("orderedVars").GetTargets() == [Sdf.Path("/RenderCamera_0/Vars/LdrColor")]
+        assert prim.GetAttribute("omni:rtx:quality").Get() == 0
+    assert len([prim for prim in stage.Traverse() if prim.GetTypeName() == "RenderVar"]) == 1
+
+
+def test_split_render_data_rejects_incomplete_camera_paths(camera_spec):
+    """A sensor with only the prototype camera path cannot be split, because a split needs one camera path per
+    environment.
+    """
+    spec = CameraRenderSpec(
+        cfg=camera_spec.cfg,
+        device="cpu",
+        num_instances=2,
+        camera_prim_paths=camera_spec.camera_prim_paths[:1],
+        view_count=2,
+    )
+    with pytest.raises(ValueError, match="needs a camera prim in each environment"):
+        _make_render_data(spec, 1)
 
 
 def test_ovrtx_primary_render_var_follows_the_first_requested_data_type():
@@ -236,34 +288,61 @@ def test_ovrtx_rejects_missing_or_unsupported_outputs(data_types):
         get_render_var_configs(data_types, render_scope_name="RenderCamera_0")
 
 
-def test_ovrtx_rejects_color_combined_with_simple_shading():
-    """Color and simple shading both read LdrColor, so one render product cannot serve both."""
-    with pytest.raises(ValueError, match="simple shading"):
-        get_render_var_configs(["rgb", "simple_shading_full_mdl"], render_scope_name="RenderCamera_0")
-
-
-def test_ovrtx_rejects_multiple_simple_shading_data_types():
-    """RTX Minimal mode is per render product, so only one simple shading output is possible."""
-    with pytest.raises(ValueError, match="at most one simple shading"):
-        get_render_var_configs(
-            ["simple_shading_constant_diffuse", "simple_shading_full_mdl"], render_scope_name="RenderCamera_0"
-        )
+@pytest.mark.parametrize(
+    ("data_types", "mode", "level", "message"),
+    [
+        (
+            ["simple_shading_constant_diffuse", "simple_shading_full_mdl"],
+            RtxRenderMode.MINIMAL,
+            RtxMinimalShadingMode.CONSTANT_DIFFUSE,
+            "at most one",
+        ),
+        (["rgb_hdr"], RtxRenderMode.MINIMAL, RtxMinimalShadingMode.FULL_MDL, "does not support 'rgb_hdr'"),
+        (
+            ["rgb_hdr", "simple_shading_full_mdl"],
+            RtxRenderMode.REAL_TIME_PATH_TRACING,
+            RtxMinimalShadingMode.FULL_MDL,
+            "does not support 'rgb_hdr'",
+        ),
+        (["rgb"], "Unknown", RtxMinimalShadingMode.FULL_MDL, "Unsupported render mode"),
+        (["depth"], RtxRenderMode.MINIMAL, "no_color", "Minimal shading mode must be"),
+        (["rgb"], RtxRenderMode.MINIMAL, 0, "Unsupported Minimal shading mode"),
+    ],
+)
+def test_ovrtx_rejects_incompatible_mode_outputs(camera_spec, render_data, data_types, mode, level, message):
+    """Invalid mode/output requests fail at product creation rather than silently selecting a mode."""
+    camera_spec.cfg.data_types = data_types
+    camera_spec.cfg.render_settings = {
+        "omni:rtx:rendermode": ("Token", mode),
+        "omni:rtx:minimal:mode": ("Int", level),
+    }
+    with pytest.raises(ValueError, match=message):
+        build_render_product_as_string(camera_spec, render_data, device_id=0)
 
 
 @pytest.mark.parametrize(
-    ("data_type", "minimal_mode", "enable_shadows"),
+    ("data_type", "shading_mode", "minimal_mode", "enable_shadows"),
     [
-        ("simple_shading_constant_diffuse", 1, False),
-        ("simple_shading_diffuse_mdl", 2, True),
-        ("simple_shading_full_mdl", 3, False),
+        (
+            "simple_shading_constant_diffuse",
+            RtxMinimalShadingMode.FULL_MDL,
+            RtxMinimalShadingMode.CONSTANT_DIFFUSE,
+            False,
+        ),
+        ("simple_shading_diffuse_mdl", RtxMinimalShadingMode.FULL_MDL, RtxMinimalShadingMode.DIFFUSE_MDL, True),
+        ("simple_shading_full_mdl", RtxMinimalShadingMode.CONSTANT_DIFFUSE, RtxMinimalShadingMode.FULL_MDL, False),
     ],
 )
-def test_ovrtx_simple_shading_alone_uses_ldr_color(camera_spec, render_data, data_type, minimal_mode, enable_shadows):
-    """Simple shading selects LdrColor and the matching RTX Minimal mode with the configured shadows."""
+def test_ovrtx_simple_shading_alone_uses_ldr_color(
+    camera_spec, render_data, data_type, shading_mode, minimal_mode, enable_shadows
+):
+    """Simple shading overrides configured execution and shading modes, retaining the configured shadows."""
     assert get_render_var_configs([data_type], render_scope_name="RenderCamera_0") == [
         ("/RenderCamera_0/Vars/LdrColor", "LdrColor", "LdrColor")
     ]
     camera_spec.cfg.data_types = [data_type]
+    OVRTXRendererCfg.apply_render_mode(camera_spec.cfg, RtxRenderMode.REAL_TIME_PATH_TRACING)
+    OVRTXRendererCfg.apply_minimal_shading_mode(camera_spec.cfg, shading_mode)
     usd = build_render_product_as_string(camera_spec, render_data, device_id=0, enable_shadows=enable_shadows)
     layer = Sdf.Layer.CreateAnonymous(".usda")
     assert layer.ImportFromString(usd)
@@ -272,6 +351,19 @@ def test_ovrtx_simple_shading_alone_uses_ldr_color(camera_spec, render_data, dat
     assert (
         layer.GetAttributeAtPath("/RenderCamera_0/RenderProduct.omni:rtx:minimal:castShadows").default == enable_shadows
     )
+
+
+@pytest.mark.parametrize("reads_hdr", [False, True])
+def test_ovrtx_hdr_processor_tonemaps_gaussian_splats(camera_spec, render_data, reads_hdr):
+    """A tensor processor reading ``rgb_hdr``, as PPISP does, tonemaps Gaussian splats; the output alone does not."""
+    camera_spec.cfg.data_types = ["rgb_hdr"]
+    if reads_hdr:
+        camera_spec.cfg.tensor_processors = [TensorProcessorCfg(inputs=["rgb_hdr"], outputs=["rgb"])]
+    usd = build_render_product_as_string(camera_spec, render_data, device_id=0, enable_shadows=False)
+    layer = Sdf.Layer.CreateAnonymous(".usda")
+    assert layer.ImportFromString(usd)
+    attribute = layer.GetAttributeAtPath("/RenderCamera_0/RenderProduct.omni:rtx:gaussian:skipTonemapping:enabled")
+    assert (attribute.default is False) if reads_hdr else attribute is None
 
 
 def test_ovrtx_duplicate_simple_shading_data_types_collapse():
@@ -303,22 +395,6 @@ def test_render_product_pins_device_ids_to_the_requested_cuda_device(camera_spec
     assert device_ids is not None
     assert device_ids.typeName == Sdf.ValueTypeNames.UIntArray
     assert list(device_ids.default) == [1]
-
-
-@pytest.mark.parametrize("data_types", [["rgb"], ["rgb", "rgb_hdr"], []])
-def test_render_product_isp_requests_hdr_without_mutating_camera_outputs(camera_spec, render_data, data_types):
-    """ISP receives one HDR source while the camera's requested outputs remain unchanged."""
-    camera_spec.cfg.data_types = data_types.copy()
-    camera_spec.cfg.isp_cfg = object()
-    render_product = build_render_product_as_string(camera_spec, render_data, device_id=0)
-    layer = Sdf.Layer.CreateAnonymous(".usda")
-    assert layer.ImportFromString(render_product)
-    ordered_vars = layer.GetRelationshipAtPath("/RenderCamera_0/RenderProduct.orderedVars")
-    expected_vars = ("LdrColor", "HdrColor") if data_types else ("HdrColor",)
-    assert list(ordered_vars.targetPathList.explicitItems) == [
-        Sdf.Path(f"/RenderCamera_0/Vars/{name}") for name in expected_vars
-    ]
-    assert camera_spec.cfg.data_types == data_types
 
 
 def test_ovrtx_rgb_and_rgb_hdr_author_both_render_vars(camera_spec, render_data):
@@ -554,3 +630,95 @@ def test_export_stage_preserves_authored_scene(settings_path):
         assert settings.GetAttribute("resolution").Get() == (1280, 720)
     assert stage.ExportToString() == before
     assert not exported.GetPrimAtPath("/World/envs/env_1/Robot")
+
+
+@pytest.mark.parametrize(
+    ("data_types", "shading_mode", "native_mode"),
+    [
+        (["rgb"], RtxMinimalShadingMode.DIFFUSE_MDL, 2),
+        (["depth"], None, 3),
+        (["rgb", "simple_shading_diffuse_mdl"], RtxMinimalShadingMode.FULL_MDL, 2),
+    ],
+)
+def test_explicit_minimal_is_independent_of_outputs_and_other_products(
+    camera_spec, render_data, data_types, shading_mode, native_mode
+):
+    """Ordinary outputs retain settings, shortcuts override shading, and another product stays isolated."""
+    camera_spec.cfg.data_types = data_types
+    renderer_before = camera_spec.cfg.renderer_cfg.to_dict()
+    camera_spec.cfg.render_settings = {"omni:rtx:quality": ("Int", 0)}
+    if shading_mode is not None:
+        OVRTXRendererCfg.apply_minimal_shading_mode(camera_spec.cfg, shading_mode)
+    assert "omni:rtx:rendermode" not in camera_spec.cfg.render_settings
+    OVRTXRendererCfg.apply_render_mode(camera_spec.cfg, RtxRenderMode.MINIMAL)
+    assert camera_spec.cfg.renderer_cfg.to_dict() == renderer_before
+    minimal = build_render_product_as_string(camera_spec, render_data, device_id=0)
+    camera_spec.cfg.data_types = ["rgb"]
+    render_data.render_scope_name = "ColorCamera"
+    render_data.products[0].path = "/ColorCamera/RenderProduct"
+    OVRTXRendererCfg.apply_render_mode(camera_spec.cfg, RtxRenderMode.REAL_TIME_PATH_TRACING)
+    color = build_render_product_as_string(camera_spec, render_data, device_id=0)
+    stage = Usd.Stage.CreateInMemory()
+    layers = []
+    for usd in (minimal, color):
+        layer = Sdf.Layer.CreateAnonymous(".usda")
+        assert layer.ImportFromString(usd)
+        stage.GetRootLayer().subLayerPaths.append(layer.identifier)
+        layers.append(layer)  # Retain anonymous layers through composition.
+    product = stage.GetPrimAtPath("/RenderCamera_0/RenderProduct")
+    assert product.GetAttribute("omni:rtx:rendermode").Get() == "MinimalRendering"
+    assert product.GetAttribute("omni:rtx:minimal:mode").Get() == native_mode
+    assert product.GetAttribute("omni:rtx:quality").Get() == 0
+    color_product = stage.GetPrimAtPath("/ColorCamera/RenderProduct")
+    assert color_product.GetAttribute("omni:rtx:rendermode").Get() == "RealTimePathTracing"
+    assert not color_product.HasAttribute("omni:rtx:minimal:mode")
+
+
+@pytest.mark.parametrize(
+    ("helper", "value"),
+    [
+        (OVRTXRendererCfg.apply_render_mode, "Minimal"),
+        (OVRTXRendererCfg.apply_minimal_shading_mode, 2),
+    ],
+)
+def test_mode_helpers_require_enum_members(camera_spec, helper, value):
+    """Typed helpers reject raw inputs before modifying camera settings."""
+    before = camera_spec.cfg.render_settings.copy()
+    with pytest.raises(ValueError, match="must be a"):
+        helper(camera_spec.cfg, value)
+    assert camera_spec.cfg.render_settings == before
+
+
+@pytest.mark.parametrize(
+    ("name", "setting", "message"),
+    [
+        ("omni:rtx:rendermode", ("String", "Minimal"), "requires USD type 'Token'"),
+        ("omni:rtx:minimal:mode", ("Float", 2), "requires USD type 'Int'"),
+    ],
+)
+def test_raw_mode_settings_require_native_usd_types(camera_spec, render_data, name, setting, message):
+    camera_spec.cfg.render_settings[name] = setting
+    with pytest.raises(ValueError, match=message):
+        build_render_product_as_string(camera_spec, render_data, device_id=0)
+
+
+def test_explicit_minimal_rejects_implicit_isp_hdr(camera_spec, render_data):
+    """Minimal mode rejects HDR when the renderer must supply it to an ISP processor."""
+    camera_spec.cfg.data_types = ["rgb_hdr"]
+    camera_spec.cfg.tensor_processors = [TensorProcessorCfg(inputs=["rgb_hdr"], outputs=["rgb"])]
+    OVRTXRendererCfg.apply_render_mode(camera_spec.cfg, RtxRenderMode.MINIMAL)
+    with pytest.raises(ValueError, match="ISP, which requires HDR"):
+        build_render_product_as_string(camera_spec, render_data, device_id=0)
+
+
+def test_explicit_minimal_allows_processor_produced_hdr(camera_spec, render_data):
+    """A processor chain can consume RGB and pass HDR between processors in Minimal mode."""
+    camera_spec.cfg.tensor_processors = [
+        TensorProcessorCfg(inputs=["rgb"], outputs=["rgb_hdr"]),
+        TensorProcessorCfg(inputs=["rgb_hdr"], outputs=["processed_rgb"]),
+    ]
+    camera_spec.cfg.render_settings["omni:rtx:rendermode"] = ("Token", RtxRenderMode.MINIMAL.value)
+    usd = build_render_product_as_string(camera_spec, render_data, device_id=0)
+    layer = Sdf.Layer.CreateAnonymous(".usda")
+    assert layer.ImportFromString(usd)
+    assert layer.GetAttributeAtPath("/RenderCamera_0/RenderProduct.omni:rtx:rendermode").default == "MinimalRendering"

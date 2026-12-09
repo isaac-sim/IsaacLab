@@ -3,11 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-# note: need to enable cameras to be able to make replicator core available
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation(enable_cameras=True)
-
 import math
 
 import numpy as np
@@ -504,6 +499,25 @@ def test_change_prim_property_error_missing_type():
     assert result is False
     # property should not have been created
     assert prim.GetAttribute("nonExistentProperty").Get() is None
+
+
+def test_make_ancestors_uninstanceable_expands_only_enclosing_instances():
+    stage = Usd.Stage.CreateInMemory()
+    UsdGeom.Cube.Define(stage, "/Inner/shape")
+    stage.DefinePrim("/Asset/Inner").GetReferences().AddInternalReference("/Inner")
+    stage.GetPrimAtPath("/Asset/Inner").SetInstanceable(True)
+    for name in ("A", "B"):
+        stage.DefinePrim(f"/World/{name}").GetReferences().AddInternalReference("/Asset")
+        stage.GetPrimAtPath(f"/World/{name}").SetInstanceable(True)
+
+    sim_utils.make_ancestors_uninstanceable("/World/A/Inner/shape", stage)
+
+    assert not stage.GetPrimAtPath("/World/A/Inner/shape").IsInstanceProxy()
+    assert stage.GetPrimAtPath("/World/B").IsInstance()
+    with Usd.EditContext(stage, stage.GetSessionLayer()):
+        stage.GetPrimAtPath("/World/B").SetInstanceable(True)
+    with pytest.raises(RuntimeError, match="Stronger source opinion"):
+        sim_utils.make_ancestors_uninstanceable("/World/B/Inner", stage)
 
 
 """

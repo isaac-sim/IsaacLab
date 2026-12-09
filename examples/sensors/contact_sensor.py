@@ -19,11 +19,11 @@ parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this m
 parser.add_argument(
     "--physics",
     default="newton_mjwarp",
-    choices=["isaacsim_physx", "newton_mjwarp"],
+    choices=["newton_mjwarp"],
     help="Physics backend.",
 )
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_gl"])
+parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 if args_cli.log_interval < 1:
     parser.error("--log_interval must be at least 1.")
@@ -78,7 +78,7 @@ class ContactSensorSceneCfg(InteractiveSceneCfg):
         history_length=6,
         debug_vis=True,
         filter_prim_paths_expr=["{ENV_REGEX_NS}/Cube"],
-        track_friction_forces=args_cli.physics == "newton_mjwarp",
+        track_friction_forces=True,
     )
 
     contact_forces_RF = ContactSensorCfg(
@@ -87,7 +87,7 @@ class ContactSensorSceneCfg(InteractiveSceneCfg):
         history_length=6,
         debug_vis=True,
         filter_prim_paths_expr=["{ENV_REGEX_NS}/Cube"],
-        track_friction_forces=args_cli.physics == "newton_mjwarp",
+        track_friction_forces=True,
     )
 
     contact_forces_H = ContactSensorCfg(
@@ -95,7 +95,7 @@ class ContactSensorSceneCfg(InteractiveSceneCfg):
         update_period=0.0,
         history_length=6,
         debug_vis=True,
-        track_friction_forces=args_cli.physics == "newton_mjwarp",
+        track_friction_forces=True,
     )
 
 

@@ -71,7 +71,7 @@ Use these current import paths before searching for alternatives:
 | Tiled camera config | `from isaaclab.sensors import TiledCameraCfg` |
 | Implicit actuator config | `from isaaclab.actuators import ImplicitActuatorCfg` |
 | Core schema fragments and base cfgs | `from isaaclab.sim import schemas` |
-| PhysX schema cfgs | `from isaaclab_isaacsim.sim import schemas as physx_schemas` |
+| PhysX schema cfgs | `from isaaclab_ov.sim import schemas as physx_schemas` |
 | Newton schema cfgs | `from isaaclab_newton.sim import schemas as newton_schemas` |
 
 ## Authoring Rules

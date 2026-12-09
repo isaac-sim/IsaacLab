@@ -46,39 +46,15 @@ from __future__ import annotations
 
 import logging
 import math
-from fnmatch import fnmatchcase
 from typing import Any, ClassVar, Protocol
 
 import warp as wp
 from ovphysx.types import TensorType
 
-from isaaclab import cloner
-
 from isaaclab_ov._clone import ordered_clone_paths
 from isaaclab_ov.tensor_types import _CPU_ONLY_TYPES
 
 logger = logging.getLogger(__name__)
-
-
-def _expand_env_pattern(pattern: str, plan: cloner.ClonePlan | None) -> list[str]:
-    """Expand planned world instances in world order; leave other native globs unchanged."""
-    if plan is None:
-        return [pattern]
-    templates, starts, worlds, world_starts = cloner.path.get_world_prototype_asset_templates(
-        plan, include_world_indices=True
-    )
-    paths = []
-    for group in range(1, len(starts) - 1):
-        env_ids = worlds[world_starts[group] : world_starts[group + 1]]
-        for template in templates[starts[group] : starts[group + 1]]:
-            matched = cloner.path.match(pattern, template)
-            if matched is not None:
-                paths.extend(
-                    (int(env_id), template.format(env_id) + matched.suffix)
-                    for env_id in env_ids
-                    if fnmatchcase(str(env_id), matched.instance)
-                )
-    return list(dict.fromkeys(path for _, path in sorted(paths))) if paths else [pattern]
 
 
 # Tensor types that cannot be written. The first group is read-only by PhysX
@@ -505,6 +481,39 @@ class OvPhysxView:
         src = self._as_wp(values, device)
         self._check_device(src, device, attr, "source")
         binding.write(self._as_binding_view(src, binding, "source"), indices=indices, mask=mask)
+
+    def get_material_properties(self) -> wp.array:
+        """Read per-shape static friction, dynamic friction and restitution on the CPU.
+
+        The returned array has shape ``(num_instances, num_shapes, 3)``. Both
+        articulation and rigid-body views expose the same material interface.
+        """
+        return self.get_attribute(self._material_tensor_type())
+
+    def set_material_properties(self, values: wp.array, indices: wp.array | None = None) -> None:
+        """Write per-shape material properties for the selected instance rows.
+
+        Args:
+            values: Full CPU material tensor, shaped like :meth:`get_material_properties`.
+            indices: Optional CPU instance-row indices. If omitted, all rows are written.
+        """
+        self.set_attribute(self._material_tensor_type(), values, indices=indices)
+
+    def _material_tensor_type(self) -> TensorType:
+        """Resolve the native material binding for the prims owned by this view."""
+        for prefix, tensor_type in (
+            ("ARTICULATION_", TensorType.ARTICULATION_SHAPE_FRICTION_AND_RESTITUTION),
+            ("RIGID_BODY_", TensorType.RIGID_BODY_SHAPE_FRICTION_AND_RESTITUTION),
+        ):
+            if any(binding.tensor_type.name.startswith(prefix) for binding in self._bindings.values()):
+                return tensor_type
+        for tensor_type in (
+            TensorType.ARTICULATION_SHAPE_FRICTION_AND_RESTITUTION,
+            TensorType.RIGID_BODY_SHAPE_FRICTION_AND_RESTITUTION,
+        ):
+            if self.try_binding_for(tensor_type) is not None:
+                return tensor_type
+        raise self.AttributeUnavailable(f"No shape material binding exists for {self._target_repr()}.")
 
     # -- raw binding access (for asset/data-container adoption) ----------------
 

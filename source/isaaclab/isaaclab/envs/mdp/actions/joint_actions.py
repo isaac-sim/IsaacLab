@@ -194,7 +194,17 @@ class JointAction(ActionTerm):
             self._processed_actions.clamp_(min=self._clip[:, :, 0], max=self._clip[:, :, 1])
 
     def reset(self, env_ids: Sequence[int] | None = None) -> None:
+        if isinstance(env_ids, Sequence):
+            env_ids = list(env_ids)
+        env_ids = slice(None) if env_ids is None else env_ids
         index_fill_(self._raw_actions, env_ids, 0.0)
+        offset = self._default_offset(env_ids)
+        if offset is not None:
+            self._offset[env_ids] = offset
+
+    def _default_offset(self, env_ids: Sequence[int] | slice) -> torch.Tensor | None:
+        """Offset rows to restore on reset, since events may change asset defaults; None keeps the offset."""
+        return None
 
     """
     Chunks.
@@ -313,6 +323,11 @@ def _per_command(value: torch.Tensor | float) -> torch.Tensor | float:
     """Broadcast a per-joint scale or offset ``(N, J)`` over the commands of a chunk ``(N, K, J)``."""
     return value.unsqueeze(1) if isinstance(value, torch.Tensor) else value
 
+    def _default_offset(self, env_ids: Sequence[int] | slice) -> torch.Tensor | None:
+        if not self.cfg.use_default_offset:
+            return None
+        return self._asset.data.default_joint_pos.torch[env_ids][:, self._joint_ids]
+
 
 class RelativeJointPositionAction(JointAction):
     r"""Joint action term that applies the processed actions to the articulation's joints as relative position commands.
@@ -371,6 +386,11 @@ class JointVelocityAction(JointAction):
         target = self.processed_actions if self._chunk is None else self._next_command()
         # set joint velocity targets
         self._asset.set_joint_velocity_target_index(target=target, joint_ids=self._joint_ids)
+
+    def _default_offset(self, env_ids: Sequence[int] | slice) -> torch.Tensor | None:
+        if not self.cfg.use_default_offset:
+            return None
+        return self._asset.data.default_joint_vel.torch[env_ids][:, self._joint_ids]
 
 
 class JointEffortAction(JointAction):

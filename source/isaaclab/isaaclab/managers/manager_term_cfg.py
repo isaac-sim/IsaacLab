@@ -20,6 +20,8 @@ from ..utils.tensor_processors import TensorProcessorCfg
 from .scene_entity_cfg import SceneEntityCfg
 
 if TYPE_CHECKING:
+    from leapp import Axis
+
     from .action_manager import ActionTerm
     from .command_manager import CommandTerm
     from .manager_base import ManagerTermBase
@@ -130,7 +132,9 @@ class CommandTermCfg:
     cmd_kind: str | None = None
     """Type hint for the command for deployment."""
     element_names: list[str] | list[list[str]] | None = None
-    """Element names for the command for deployment."""
+    """Labels for non-environment dimensions. A flat list labels a vector command."""
+    axes: list[Axis | None] | None = None
+    """Advanced LEAPP layout, including the environment dimension. Overrides :attr:`element_names`."""
 
 
 ##
@@ -220,12 +224,11 @@ class ObservationTermCfg(ManagerTermBaseCfg):
     """
 
     delay_hold_prob: float = 1.0
-    """Probability of retaining the current lag on each recorded observation sample.
+    """Per-environment probability of keeping the current lag on each recorded sample.
 
-    Defaults to 1.0, keeping the reset-sampled lag for the episode. Zero redraws the lag on every recorded
-    sample. Intermediate values retain the lag independently per environment with this probability,
-    otherwise sampling uniformly from the configured bounds. Holding the lag keeps the latency constant
-    while observation frames continue to advance. Extra reads do not resample the lag.
+    Defaults to 1.0, which keeps the lag drawn at reset for the episode. A lag that is not kept is redrawn
+    uniformly within the bounds. Reads rise toward a higher lag by at most one per sample, so an observation
+    is never older than the previous one, and low values lower the average lag. Extra reads do not resample.
     """
 
     history_length: int = 0

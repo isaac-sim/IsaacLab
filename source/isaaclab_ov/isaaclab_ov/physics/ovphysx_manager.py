@@ -18,14 +18,16 @@ import logging
 import math
 import os
 import stat
-from collections.abc import Sequence
-from enum import Enum
+import weakref
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import ovphysx
 import ovstage
 import warp as wp
+from ovphysx.types import CompiledStageCacheMode, GlobalConfigKey
 
 from pxr import Plug, Sdf, Usd, UsdPhysics
 
@@ -56,6 +58,22 @@ if TYPE_CHECKING:
     from .ovphysx_manager_cfg import OvPhysxCfg
 
 __all__ = ["OvPhysxManager", "OvPhysxSceneDataBackend"]
+
+
+@contextmanager
+def _compiled_stage_cache_for_attach(disable: bool) -> Iterator[None]:
+    """Scope the runtime's process-wide cache mode to attach submission."""
+    if not disable:
+        yield
+        return
+    # OvPhysX captures the cache mode at submission during the synchronous simulation reset.
+    key = GlobalConfigKey.COMPILED_STAGE_CACHE
+    previous = CompiledStageCacheMode(ovphysx.get_global_config(key))
+    ovphysx.set_global_config(key, CompiledStageCacheMode.DISABLED)
+    try:
+        yield
+    finally:
+        ovphysx.set_global_config(key, previous)
 
 
 def _prepare_default_cache_dir(cache_dir: str) -> str:
@@ -224,13 +242,9 @@ class OvPhysxSceneDataBackend(SceneDataBackend):
                 tensor_types=[tensor_type],
                 eager=True,
             )
-            by_path = {path: entry for entry in entries for path in (entry.root_path, entry.sim_mesh_path)}
-            ordered = [by_path[path] for path in view.prim_paths]
-            if sorted(entry.root_path for entry in ordered) != sorted(entry.root_path for entry in entries):
-                raise RuntimeError("OVPhysX deformable binding does not cover the declared clone-plan entries.")
             if tuple(view.binding_for(tensor_type).shape) != (len(entries), count, 3):
                 raise RuntimeError("OVPhysX deformable node counts disagree with the clone plan.")
-            native_entries.extend(ordered)
+            native_entries.extend(entries)
             views.append((view, tensor_type, count))
 
         if not views:
@@ -324,11 +338,12 @@ class OvPhysxBackend:
         self.stage: Any = None
         self.rigid_body_view: Any = None
 
-    def load(self, stage_usda: str) -> None:
+    def load(self, stage_usda: str, *, disable_compiled_stage_cache: bool = False) -> None:
         """Replace the attached scene after draining its native bindings.
 
         Args:
             stage_usda: Exported USD scene to populate before physics attaches.
+            disable_compiled_stage_cache: Bypass the compiled-stage cache for this attachment.
         """
         if self.stage is not None:
             if self.rigid_body_view is not None:
@@ -343,15 +358,16 @@ class OvPhysxBackend:
             self.scene = instantiate(OvstageBackendCfg(populate_physics=True))
         try:
             self.scene.populate(stage_usda)
-            operation = self.physx.attach_ovstage(self.scene.stage, read_ordinal=self.scene.ordinal - 1)
+            with _compiled_stage_cache_for_attach(disable_compiled_stage_cache):
+                operation = self.physx.attach_ovstage(self.scene.stage, read_ordinal=self.scene.ordinal - 1)
+                # Accepted attach failures can retain native ownership. Keep the stage for cleanup.
+                self.stage = self.scene.stage
+            self.physx.wait_task(operation)
         except Exception:
-            if self.owns_scene:
+            if self.owns_scene and self.stage is None:
                 self.scene.close()
                 self.scene = None
             raise
-        self.stage = self.scene.stage
-        # Accepted attach failures can retain native ownership. Keep the stage for cleanup.
-        self.physx.wait_task(operation)
 
     def close(self) -> None:
         """Release bindings, the runtime, and its stage in native teardown order."""
@@ -395,16 +411,6 @@ class OvPhysxBackend:
                 self.stage = None
 
 
-class _OvPhysxEvent(Enum):
-    """Internal binding phase after native cloning and before render expansion.
-
-    It also initializes late consumers on ordinary resets, independently of MODEL_INIT's
-    construction callbacks, which run only during warmup or rebuild.
-    """
-
-    BINDINGS_READY = "ovphysx_bindings_ready"
-
-
 class OvPhysxManager(PhysicsManager):
     """Manages an ovphysx-backed physics simulation lifecycle.
 
@@ -417,6 +423,7 @@ class OvPhysxManager(PhysicsManager):
 
     def __init__(self, cfg: OvPhysxCfg):
         super().__init__(cfg)
+        self._physics_consumers: weakref.WeakValueDictionary[int, Any] = weakref.WeakValueDictionary()
         self._cfg: OvPhysxCfg = cfg
         self.backend: OvPhysxBackend | None = None
         """Native resource borrowed from the context registry after warmup."""
@@ -436,24 +443,6 @@ class OvPhysxManager(PhysicsManager):
     backend_name = "ovphysx"
     clone_context_type = OvPhysxReplicateContext
 
-    binding_init_event = _OvPhysxEvent.BINDINGS_READY
-    """Binding phase before render cloning and public readiness when a shared stage is borrowed.
-
-    Otherwise, its subscribers run with PHYSICS_READY subscribers in callback priority order.
-    """
-
-    def dispatch_event(self, event: PhysicsEvent, payload: Any = None) -> None:
-        """Resolve binding readiness using the stage ownership selected after callback registration.
-
-        Args:
-            event: Lifecycle event to dispatch.
-            payload: Optional data to pass to callbacks.
-        """
-        if event == PhysicsEvent.PHYSICS_READY and (self.backend is None or self.backend.owns_scene):
-            self._dispatch_events((self.binding_init_event, event), payload)
-        else:
-            super().dispatch_event(event, payload)
-
     def get_dt(self) -> float:
         """Get the physics timestep. Alias for get_physics_dt()."""
         return self.get_physics_dt()
@@ -467,7 +456,7 @@ class OvPhysxManager(PhysicsManager):
         """Fix and normalize an articulation root for the OVPhysX parser."""
         root = super().fix_articulation_root(articulation_prim, stage)
         if root.HasAPI(UsdPhysics.RigidBodyAPI):
-            return cls._relocate_articulation_root(
+            return cls.relocate_articulation_root(
                 root,
                 companion_schema="PhysxArticulationAPI",
                 companion_namespace="physxArticulation",
@@ -548,6 +537,22 @@ class OvPhysxManager(PhysicsManager):
         self._scene_data_backend = OvPhysxSceneDataBackend(self)
         self.kinematics_dirty = False
 
+    def _register_physics_consumer(self, consumer: Any) -> None:
+        """Track native consumers in registration order without retaining their lifetime."""
+        self._physics_consumers[consumer._initialize_handle.id] = consumer
+
+    def _initialize_physics_consumers(self) -> None:
+        """Prepare borrowed-stage consumers before render copies and public readiness.
+
+        Normal readiness subscriptions remain installed for owned stages. Initialization
+        is idempotent, so their later invocation on borrowed stages does no further work.
+        Looking up the live subscription also honors explicit callback deregistration.
+        """
+        for callback_id in list(self._physics_consumers):
+            registration = self._callbacks.get(callback_id)
+            if registration is not None:
+                registration[1]({})
+
     def reset(self, soft: bool = False) -> None:
         """Reset physics simulation.
 
@@ -567,8 +572,7 @@ class OvPhysxManager(PhysicsManager):
                     self.dispatch_event(PhysicsEvent.STOP, payload={})
                 self._warmup_and_load()
             elif not self.backend.owns_scene:
-                # Consumers added since the previous reset still need their binding callback.
-                self.dispatch_event(self.binding_init_event, payload={})
+                self._initialize_physics_consumers()
             self.dispatch_event(PhysicsEvent.PHYSICS_READY, payload={})
         self.kinematics_dirty = True
         self._scene_data_backend.transforms_timestamp += 1
@@ -592,17 +596,16 @@ class OvPhysxManager(PhysicsManager):
             self.backend.physx.update_articulations_kinematic()
             self.kinematics_dirty = False
 
-    def step(self) -> None:
+    def step(self) -> int:
         """Step the simulation by one physics timestep."""
         if self.backend is None or self.backend.physx is None:
-            return
-        dt = self.get_physics_dt()
-        self.backend.physx.step_sync(dt=dt)
+            return 0
+        self.backend.physx.step_sync(dt=self.get_physics_dt())
         self.kinematics_dirty = True
         self.update_kinematics()
         self._scene_data_backend.transforms_timestamp += 1
         self._scene_data_backend.geometry_timestamp += 1
-        self._sim_time += dt
+        return 1
 
     def close(self) -> None:
         """Release ovphysx resources and clean up."""
@@ -777,14 +780,16 @@ class OvPhysxManager(PhysicsManager):
         if not self._atexit_registered:
             atexit.register(self._close_at_exit)
             self._atexit_registered = True
-        self.backend.load(stage_usda)
+        self.backend.load(stage_usda, disable_compiled_stage_cache=self._cfg.disable_compiled_stage_cache)
         logger.info("OvPhysxManager: attached OVStage to ovphysx (device=%s)", ovphysx_device)
 
         for source, targets, transforms, env_ids, _ in native_clones:
             self.backend.physx.wait_task(self.backend.physx.clone(source, targets, transforms or None, env_ids=env_ids))
 
-        # Native metadata and bindings must see the newly attached bodies, including on CPU.
-        self.backend.physx.warmup()
+        # Pinned runtimes need explicit warmup before metadata and binding access, including on CPU.
+        # Newer runtimes finish construction and DirectGPU upload in the attach/clone tasks above.
+        if hasattr(self.backend.physx, "warmup"):
+            self.backend.physx.warmup()
 
         # The central SceneDataProvider can request these bindings later. Headless
         # training never consumes them, so avoid binding every rigid link here.
@@ -792,7 +797,7 @@ class OvPhysxManager(PhysicsManager):
 
         self.dispatch_event(PhysicsEvent.MODEL_INIT, payload={})
         if not self.backend.owns_scene:
-            self.dispatch_event(self.binding_init_event, payload={})
+            self._initialize_physics_consumers()
         if shared_scene is not None and shared_scene.render_copies_pending:
             # Acquire publication bindings while the stage still contains only originals.
             # Complete the reserved ordinal before public callbacks can author gravity or cameras.
@@ -835,8 +840,8 @@ class OvPhysxManager(PhysicsManager):
         """Apply the OVPhysX scene configuration to the simulation's physics scene prim.
 
         The schema, dynamics device and broadphase (see :func:`_set_scene_dynamics_device`),
-        scene-query-support, and solver-determinism/accuracy attributes are applied regardless of
-        device. The GPU buffer-capacity attributes are applied only to GPU scenes.
+        scene-query-support, solver-determinism/accuracy and selected contact attributes are applied
+        regardless of device. The GPU buffer-capacity attributes are applied only to GPU scenes.
 
         Args:
             scene_prim: The /World/PhysicsScene prim to configure.
@@ -862,6 +867,23 @@ class OvPhysxManager(PhysicsManager):
             scene_prim.CreateAttribute("physxScene:enableExternalForcesEveryIteration", Sdf.ValueTypeNames.Bool).Set(
                 cfg.enable_external_forces_every_iteration
             )
+            for attr, value_type, value in (
+                (
+                    "solverType",
+                    Sdf.ValueTypeNames.Token,
+                    None if cfg.solver_type is None else ("PGS", "TGS")[cfg.solver_type],
+                ),
+                ("minPositionIterationCount", Sdf.ValueTypeNames.UInt, cfg.min_position_iteration_count),
+                ("maxPositionIterationCount", Sdf.ValueTypeNames.UInt, cfg.max_position_iteration_count),
+                ("minVelocityIterationCount", Sdf.ValueTypeNames.UInt, cfg.min_velocity_iteration_count),
+                ("maxVelocityIterationCount", Sdf.ValueTypeNames.UInt, cfg.max_velocity_iteration_count),
+                ("bounceThreshold", Sdf.ValueTypeNames.Float, cfg.bounce_threshold_velocity),
+                ("frictionOffsetThreshold", Sdf.ValueTypeNames.Float, cfg.friction_offset_threshold),
+                ("frictionCorrelationDistance", Sdf.ValueTypeNames.Float, cfg.friction_correlation_distance),
+                ("solveArticulationContactLast", Sdf.ValueTypeNames.Bool, cfg.solve_articulation_contact_last),
+            ):
+                if value is not None:
+                    scene_prim.CreateAttribute(f"physxScene:{attr}", value_type).Set(value)
 
         if device == "gpu" and cfg is not None:
             for attr, val in [
@@ -873,3 +895,7 @@ class OvPhysxManager(PhysicsManager):
                 ("gpuCollisionStackSize", cfg.gpu_collision_stack_size),
             ]:
                 scene_prim.CreateAttribute(f"physxScene:{attr}", Sdf.ValueTypeNames.UInt).Set(val)
+            if cfg.gpu_max_num_partitions is not None:
+                scene_prim.CreateAttribute("physxScene:gpuMaxNumPartitions", Sdf.ValueTypeNames.UInt).Set(
+                    cfg.gpu_max_num_partitions
+                )
