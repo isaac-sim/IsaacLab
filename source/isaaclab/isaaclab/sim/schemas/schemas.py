@@ -2148,9 +2148,12 @@ def _setup_deformable_meshes(
                 raise ValueError(f"Mesh prim path '{sim_mesh_prim.GetPrimPath()}' is not valid.")
 
     matching_prims = get_all_matching_child_prims(prim_path, lambda p: p.GetTypeName() == "Mesh", stage=stage)
-    if len(matching_prims) == 0:
-        # with a TetMesh but no Mesh, the TetMesh surface becomes the visual mesh
-        if sim_mesh_prim is not None:
+    if len(matching_prims) == 0 and sim_mesh_prim is None:
+        raise ValueError(f"Could not find any visual mesh in '{prim_path}'. Please check asset.")
+    # with a TetMesh and no visual geometry, the TetMesh surface becomes the visual mesh
+    if sim_mesh_prim is not None and len(matching_prims) <= 1:
+        vis_mesh = UsdGeom.Mesh(matching_prims[0]) if matching_prims else None
+        if vis_mesh is None or not vis_mesh.GetPointsAttr().Get():
             tet_mesh_prim = UsdGeom.TetMesh(sim_mesh_prim)
             surface_indices = UsdGeom.TetMesh.ComputeSurfaceFaces(tet_mesh_prim, Usd.TimeCode.Default())
             if surface_indices is None or len(surface_indices) == 0:
@@ -2158,19 +2161,12 @@ def _setup_deformable_meshes(
                     f"Deformable body at '{prim_path}' has no surface indices on its TetMesh prim; "
                     "cannot sync to visual mesh."
                 )
-            vis_mesh_prim = create_prim(
-                prim_path + "/vis_mesh",
-                prim_type="Mesh",
-                attributes={
-                    "points": tet_mesh_prim.GetPointsAttr().Get(),
-                    "faceVertexIndices": np.asarray(surface_indices).flatten(),
-                    "faceVertexCounts": [3] * len(surface_indices),
-                },
-                stage=stage,
-            )
-            matching_prims = [vis_mesh_prim]
-        else:
-            raise ValueError(f"Could not find any visual mesh in '{prim_path}'. Please check asset.")
+            if vis_mesh is None:
+                vis_mesh = UsdGeom.Mesh.Define(stage, prim_path + "/vis_mesh")
+                matching_prims = [vis_mesh.GetPrim()]
+            vis_mesh.CreatePointsAttr(tet_mesh_prim.GetPointsAttr().Get())
+            vis_mesh.CreateFaceVertexIndicesAttr(np.asarray(surface_indices).flatten())
+            vis_mesh.CreateFaceVertexCountsAttr([3] * len(surface_indices))
     if len(matching_prims) > 1:
         mesh_paths = [p.GetPrimPath() for p in matching_prims]
         raise ValueError(
