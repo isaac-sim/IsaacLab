@@ -43,7 +43,7 @@ def test_parse_env_cfg_applies_explicit_device_override():
 
 
 def test_anymal_c_rough_uses_relocated_shingles_material():
-    """The Anymal-C rough terrain should use the Isaac Sim 6.2 material location."""
+    """The Anymal-C rough terrain should use the Isaac Sim 6.3 material location."""
     env_cfg = parse_env_cfg("IsaacContrib-Velocity-Rough-AnymalC-Direct")
 
     assert env_cfg.scene.terrain.visual_material.mdl_path == (

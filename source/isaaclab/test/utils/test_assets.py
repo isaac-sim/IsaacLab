@@ -133,7 +133,7 @@ def test_exported_asset_root_constants_follow_china_storage_profile(monkeypatch)
             patched_env.setenv("ISAACSIM_ASSET_REGION_PROFILE", "china")
             module = importlib.reload(assets_utils)
 
-            root = "https://simready-cn.s3.oss-cn-shanghai.aliyuncs.com/Assets/Isaac/6.2"
+            root = "https://simready-cn.s3.oss-cn-shanghai.aliyuncs.com/Assets/Isaac/6.3"
             assert root == module.NUCLEUS_ASSET_ROOT_DIR
             assert f"{root}/Isaac" == module.ISAAC_NUCLEUS_DIR
             assert f"{root}/Isaac/IsaacLab" == module.ISAACLAB_NUCLEUS_DIR
@@ -715,7 +715,7 @@ def test_newton_asset_dir_uses_environment_override(tmp_path, monkeypatch):
 def test_simready_search_maps_arguments_and_paths(monkeypatch):
     """Size, mass and features become service fields; hits keep service order under the asset root."""
     requests_sent = []
-    hits = [{"source": {"path": f"/Assets/Isaac/6.2/Isaac/SimReady/{name}.usd"}} for name in ("B/b", "A/a")]
+    hits = [{"source": {"path": f"/Assets/Isaac/6.3/Isaac/SimReady/{name}.usd"}} for name in ("B/b", "A/a")]
 
     def fake_post(url, json, timeout):
         requests_sent.append((url, json))
