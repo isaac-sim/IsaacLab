@@ -13,7 +13,7 @@ import sys
 import textwrap
 from contextlib import nullcontext
 from functools import partial
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, call
 
 import numpy as np
@@ -1610,3 +1610,45 @@ def test_newton_visualizer_shows_only_the_tracking_camera_env():
 
     visualizer._followers = {}  # Tracking Camera deselected: the HUD count applies again
     assert not visualizer.tracking_env_only and visualizer.visible_env_count == 8
+
+
+def test_import_implot_retries_with_bundled_glfw(monkeypatch, tmp_path):
+    """A GLFW without X11 support loaded first is worked around by loading the wheel's own GLFW."""
+    (tmp_path / "libglfw.so.3").touch()
+    attempts = []
+
+    class _FakeImguiBundle(ModuleType):
+        def __getattr__(self, name):
+            if name != "implot":
+                raise AttributeError(name)
+            attempts.append(name)
+            if len(attempts) == 1:
+                raise ImportError("_imgui_bundle.so: undefined symbol: glfwGetX11Window")
+            return "implot-module"
+
+    monkeypatch.setitem(sys.modules, "imgui_bundle", _FakeImguiBundle("imgui_bundle"))
+    monkeypatch.setattr(
+        newton_visualizer_module.importlib.util,
+        "find_spec",
+        lambda name: SimpleNamespace(submodule_search_locations=[str(tmp_path)]),
+    )
+    loaded = Mock()
+    monkeypatch.setattr(newton_visualizer_module.ctypes, "CDLL", loaded)
+
+    assert newton_visualizer_module._import_implot() == "implot-module"
+    loaded.assert_called_once_with(str(tmp_path / "libglfw.so.3"), mode=newton_visualizer_module.ctypes.RTLD_GLOBAL)
+    assert len(attempts) == 2
+
+
+def test_import_implot_reraises_unrelated_import_errors(monkeypatch):
+    class _FakeImguiBundle(ModuleType):
+        def __getattr__(self, name):
+            raise ImportError("libGL.so.1: cannot open shared object file")
+
+    monkeypatch.setitem(sys.modules, "imgui_bundle", _FakeImguiBundle("imgui_bundle"))
+    loaded = Mock()
+    monkeypatch.setattr(newton_visualizer_module.ctypes, "CDLL", loaded)
+
+    with pytest.raises(ImportError, match="libGL"):
+        newton_visualizer_module._import_implot()
+    loaded.assert_not_called()
