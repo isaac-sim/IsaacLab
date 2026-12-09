@@ -117,6 +117,11 @@ def hud_warning(imgui: Any, text: str) -> None:
     imgui.pop_style_color()
 
 
+_VIEW_SECTION_TIPS = {
+    "Rendering": "Choose the renderer, and adjust lighting and appearance",
+    "Camera": "Choose the camera source, and adjust the view, tracking camera and sensor channels",
+}
+
 _BUTTON_TINTS = {
     "pause": (0.26, 0.41, 0.6),
     "resume": (0.7, 0.46, 0.22),
@@ -843,6 +848,7 @@ class NewtonViewerGL(ViewerGL):
         self._install_workspace_layout(self.gui.workspace)
         widgets = self.gui.workspace.widgets
         with widgets.group("Simulation") as opened:
+            hover_tooltip(imgui, "Pause, resume, or reset the simulation")
             if opened:
                 imgui.text_disabled(f"Physics: {self._backend_display}")
                 if self.model is not None:  # the legacy sidebar listed these; Newton moved them to a tab we hide
@@ -857,6 +863,7 @@ class NewtonViewerGL(ViewerGL):
                 imgui.pop_item_width()
         if self.model is not None or self.marker_groups:
             with widgets.group("Debug Visuals") as opened:
+                hover_tooltip(imgui, "Task markers, and physics overlays such as joints, contacts and centers of mass")
                 if opened:
                     if self.marker_groups:
                         imgui.separator_text("Task Markers")
@@ -866,11 +873,13 @@ class NewtonViewerGL(ViewerGL):
                         self._draw_overlay_toggles(imgui)
         for title, draw in self._view_sections:
             with widgets.group(title) as opened:
+                hover_tooltip(imgui, _VIEW_SECTION_TIPS.get(title, ""))
                 if opened:
                     imgui.push_item_width(-110 * widgets.scale)  # leave room for the label after each field
                     draw(imgui)
                     imgui.pop_item_width()
         with widgets.group("Key Bindings", default_open=False) as opened:
+            hover_tooltip(imgui, "What each camera, keyboard, and mouse control does")
             if opened:
                 for title, lines in self._shortcut_sections():
                     if not lines:
