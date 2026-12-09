@@ -1128,7 +1128,7 @@ class TeleopSessionLifecycle:
     # ------------------------------------------------------------------
 
     def _on_request_required_extensions(self) -> list[str]:
-        """Callback for required extensions subscription.
+        """Collect the OpenXR extensions the teleop graphs require.
 
         Inspects the main pipeline, the ``teleop_control_pipeline`` (if
         configured), and the haptic sink (if configured) so that extensions
@@ -1672,7 +1672,3 @@ class TeleopSessionLifecycle:
 
         os.environ["NV_CXR_GPU_INDEX_CUDA"] = str(index)
         logger.info("Pinned the CloudXR runtime to CUDA device %d", index)
-
-    # ------------------------------------------------------------------
-    # OpenXR handle acquisition
-    # ------------------------------------------------------------------

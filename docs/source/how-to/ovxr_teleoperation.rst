@@ -262,7 +262,7 @@ Select up to three task cameras to show as head-locked panels in the headset:
   ``right_wrist_cam`` with ``presets=rgb``. SO-101 declares no panel camera; use the desktop mirror.
 * ``--ovxr_camera_feed_fps`` limits panel updates. The selection is fixed when the session starts.
 * Panels use the headset renderer and do not need a desktop display. They show no label; a feed's
-  ``label`` and DLSS settings apply to Kit panels only.
+  ``label`` only adds layout spacing.
 * Selected cameras feed the panels only. Their policy image observations are removed, even with
   ``presets=rgb``, so OVXR does not render each camera twice.
 
@@ -360,7 +360,6 @@ headset, and the G1 locomanipulation SDG task.
 Differences to plan for:
 
 * OVXR removes camera observations, so recorded demonstrations are state-only.
-* OVXR camera panels are head-locked and unlabelled; the former Kit Scene UI panel options, such as
-  DLSS settings and scene partitioning, do not apply.
+* OVXR camera panels are head-locked and unlabelled.
 * There is no local window by default; add ``--ovxr_desktop_mirror`` for one.
 * To restart an OVXR session, start the command again.

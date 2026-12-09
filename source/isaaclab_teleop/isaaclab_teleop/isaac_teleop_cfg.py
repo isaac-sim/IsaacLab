@@ -224,7 +224,8 @@ class IsaacTeleopCfg:
     """Whether teleoperation should be active by default when the session starts.
 
     When ``False`` (the default), the teleop session remains inactive until a
-    ``"START"`` command is received from xr_core via the message bus.
+    ``"START"`` command is received over the control channel or from
+    :meth:`~isaaclab_teleop.IsaacTeleopDevice.request_start`.
     """
 
     retargeters_to_tune: Callable[[], list[BaseRetargeter]] | None = None

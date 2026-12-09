@@ -1003,8 +1003,6 @@ cameras to show as picture-in-picture (PiP) panels in the headset, and
 enable PiP by default:
 
 * ``IsaacContrib-PickPlace-GR1T2-Abs``
-* ``IsaacContrib-NutPour-GR1T2-Pink-IK-Abs``
-* ``IsaacContrib-ExhaustPipe-GR1T2-Pink-IK-Abs``
 * ``IsaacContrib-PickPlace-Locomanipulation-G1-Abs``
 * ``IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs``
 
@@ -1025,9 +1023,7 @@ their policy image observations; see :ref:`ovxr-teleoperation-camera-panels`:
        --device cpu physics=ovphysx --ovxr_camera_feed robot_pov_cam
 
 OVXR runs exactly one environment, so ``--ovxr`` rejects ``--num_envs`` values other than ``1``.
-Without ``--ovxr``, camera feeds are not shown. For either G1 task, set
-``env.isaac_teleop.xr_camera_feeds=[]`` to disable the feeds and retain the camera sensor and any
-configured camera observations.
+Without ``--ovxr``, camera feeds are not shown.
 
 Camera selection
 ~~~~~~~~~~~~~~~~
