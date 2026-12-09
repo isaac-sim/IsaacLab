@@ -183,9 +183,9 @@ class MDP2Env:
         )
         if previous is None:
             mdp2.startup(self.mdp, self.state)
-            if self.mdp.startup_writes:
-                # Startup events write scene fields in place, which the scene commits to the solver.
-                self.scene_data.commit(self._all_envs.warp, self.mdp.startup_writes)
+            # Startup events write scene fields in place, which the scene commits to the solver, and change the model
+            # through the assets, such as centers of mass, which the commit's refresh then reads.
+            self.scene_data.commit(self._all_envs.warp, self.mdp.startup_writes)
         self.transition = transition
         self._observations = self._views(self.transition.observations)
         # The worlds that a step resets: those whose episodes ended, unless an episode budget restarts only some.

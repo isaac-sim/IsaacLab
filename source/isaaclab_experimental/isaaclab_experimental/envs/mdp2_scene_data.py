@@ -107,14 +107,12 @@ class InteractiveSceneData:
                 ),
             }
             names = {"bodies": tuple(asset.body_names)}
-            # The root writers write into the asset's data, the view itself, which OvPhysX first refreshes from the
-            # simulation if it is stale, so they write a copy.
             state = {
                 "root_link_pose_w": lambda mask, a=asset, v=views["root_link_pose_w"]: (
-                    a.write_root_link_pose_to_sim_mask(root_pose=wp.clone(v.warp), env_mask=mask)
+                    a.write_root_link_pose_to_sim_mask(root_pose=v.warp, env_mask=mask)
                 ),
                 "root_com_vel_w": lambda mask, a=asset, v=views["root_com_vel_w"]: (
-                    a.write_root_com_velocity_to_sim_mask(root_velocity=wp.clone(v.warp), env_mask=mask)
+                    a.write_root_com_velocity_to_sim_mask(root_velocity=v.warp, env_mask=mask)
                 ),
             }
 

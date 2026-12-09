@@ -526,7 +526,7 @@ class Articulation(BaseArticulation):
             shared_kernels.set_root_link_pose_to_sim_index_kernel(env_ids),
             dim=env_ids.shape[0],
             inputs=[root_pose, env_ids],
-            outputs=[self.data.root_link_pose_w, sim_env_ids],
+            outputs=[self.data._root_link_pose_w.data, sim_env_ids],
             device=self._device,
         )
         # Let the data class handle the invalidation of pose-dependent properties.
@@ -565,7 +565,7 @@ class Articulation(BaseArticulation):
             shared_kernels.set_root_link_pose_to_sim_mask,
             dim=self._num_instances,
             inputs=[root_pose, env_mask_wp],
-            outputs=[self.data.root_link_pose_w],
+            outputs=[self.data._root_link_pose_w.data],
             device=self._device,
         )
         # Let the data class handle the invalidation of pose-dependent properties.
@@ -608,7 +608,7 @@ class Articulation(BaseArticulation):
             shared_kernels.set_root_com_pose_to_sim_index_kernel(env_ids),
             dim=env_ids.shape[0],
             inputs=[root_pose, self.data._backend_body_com_pose_b, env_ids],
-            outputs=[self.data.root_com_pose_w, self.data.root_link_pose_w, sim_env_ids],
+            outputs=[self.data._root_com_pose_w.data, self.data._root_link_pose_w.data, sim_env_ids],
             device=self._device,
         )
         # Let the data class handle the invalidation of pose-dependent properties.
@@ -648,7 +648,7 @@ class Articulation(BaseArticulation):
             shared_kernels.set_root_com_pose_to_sim_mask,
             dim=self._num_instances,
             inputs=[root_pose, self.data._backend_body_com_pose_b, env_mask_wp],
-            outputs=[self.data.root_com_pose_w, self.data.root_link_pose_w],
+            outputs=[self.data._root_com_pose_w.data, self.data._root_link_pose_w.data],
             device=self._device,
         )
         # Let the data class handle the invalidation of pose-dependent properties.
@@ -752,7 +752,7 @@ class Articulation(BaseArticulation):
             shared_kernels.set_root_com_velocity_to_sim_index_kernel(env_ids),
             dim=env_ids.shape[0],
             inputs=[root_velocity, env_ids, self._num_bodies],
-            outputs=[self.data.root_com_vel_w, self.data.body_com_acc_w, sim_env_ids],
+            outputs=[self.data._root_com_vel_w.data, self.data.body_com_acc_w, sim_env_ids],
             device=self._device,
         )
         # Let the data class handle the invalidation of velocity-dependent properties.
@@ -796,7 +796,7 @@ class Articulation(BaseArticulation):
             shared_kernels.set_root_com_velocity_to_sim_mask,
             dim=self._num_instances,
             inputs=[root_velocity, env_mask_wp, self._num_bodies],
-            outputs=[self.data.root_com_vel_w, self.data.body_com_acc_w],
+            outputs=[self.data._root_com_vel_w.data, self.data.body_com_acc_w],
             device=self._device,
         )
         # Let the data class handle the invalidation of velocity-dependent properties.
@@ -847,7 +847,12 @@ class Articulation(BaseArticulation):
                 env_ids,
                 self._num_bodies,
             ],
-            outputs=[self.data.root_link_vel_w, self.data.root_com_vel_w, self.data.body_com_acc_w, sim_env_ids],
+            outputs=[
+                self.data._root_link_vel_w.data,
+                self.data._root_com_vel_w.data,
+                self.data.body_com_acc_w,
+                sim_env_ids,
+            ],
             device=self._device,
         )
         # Let the data class handle the invalidation of velocity-dependent properties.
@@ -897,7 +902,7 @@ class Articulation(BaseArticulation):
                 env_mask_wp,
                 self._num_bodies,
             ],
-            outputs=[self.data.root_link_vel_w, self.data.root_com_vel_w, self.data.body_com_acc_w],
+            outputs=[self.data._root_link_vel_w.data, self.data._root_com_vel_w.data, self.data.body_com_acc_w],
             device=self._device,
         )
         # Let the data class handle the invalidation of velocity-dependent properties.
