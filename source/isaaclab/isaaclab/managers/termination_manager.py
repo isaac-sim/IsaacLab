@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import torch
+import warp as wp
 from prettytable import PrettyTable
 
 from .manager_base import ManagerBase, ManagerTermBase
@@ -69,8 +70,9 @@ class TerminationManager(ManagerBase):
         # create buffer for managing termination per environment
         self._truncated_buf = torch.zeros(self.num_envs, device=self.device, dtype=torch.bool)
         self._terminated_buf = torch.zeros_like(self._truncated_buf)
-        # the net signal, written in place by each compute so its consumers may keep one view of it
+        # the net signal, written in place by each compute, and its Warp view, which resets select environments by
         self._dones_buf = torch.zeros_like(self._truncated_buf)
+        self._dones_wp = wp.from_torch(self._dones_buf, dtype=wp.bool)
 
     def __str__(self) -> str:
         """Returns: A string representation for termination manager."""
@@ -107,6 +109,14 @@ class TerminationManager(ManagerBase):
         The same tensor is returned on every call and written in place by :meth:`compute`.
         """
         return self._dones_buf
+
+    @property
+    def dones_wp(self) -> wp.array:
+        """The net termination signal of the last :meth:`compute` as a Warp boolean mask. Shape is (num_envs,).
+
+        A view of :attr:`dones`: the same array is returned on every call and follows each :meth:`compute`.
+        """
+        return self._dones_wp
 
     @property
     def time_outs(self) -> torch.Tensor:

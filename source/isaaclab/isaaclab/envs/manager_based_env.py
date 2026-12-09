@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import builtins
+import inspect
 import logging
 import math
 import sys
@@ -13,6 +14,7 @@ import warnings
 from typing import Any
 
 import torch
+import warp as wp
 
 from ..app.loading_screen import report_activity
 from ..managers import ActionManager, EventManager, ObservationManager, RecorderManager
@@ -22,6 +24,7 @@ from ..sim.utils.stage import use_stage
 from ..utils import validate
 from ..utils.seed import configure_seed
 from ..utils.timer import Timer
+from ..utils.warp.memory import resolve_1d_mask
 from .common import VecEnvObs, _apply_deprecated_viewer_cfg
 from .manager_based_env_cfg import ManagerBasedEnvCfg
 from .utils.io_descriptors import (
@@ -205,6 +208,11 @@ class ManagerBasedEnv:
                 self.scene = InteractiveScene(self.cfg.scene)
             self.sim.register_interactive_scene(self.scene)
         logger.info(f"Scene manager: {self.scene}")
+        # every environment as a mask, and the scratch mask that reset and reset_to convert their indices into, once;
+        # an override of _reset_idx without an env_mask parameter is called with the indices alone
+        self._ALL_ENV_MASK = wp.ones(self.num_envs, dtype=wp.bool, device=self.device)
+        self._reset_env_mask = wp.zeros(self.num_envs, dtype=wp.bool, device=self.device)
+        self._reset_idx_takes_mask = "env_mask" in inspect.signature(self._reset_idx).parameters
 
         # create event manager
         # note: this is needed here (rather than after simulation play) to allow USD-related randomization events
@@ -467,8 +475,12 @@ class ManagerBasedEnv:
         if seed is not None:
             self.seed(seed)
 
-        # reset state of scene
-        self._reset_idx(env_ids)
+        # reset state of scene, by a mask converted from the indices once
+        if self._reset_idx_takes_mask:
+            env_mask = resolve_1d_mask(ids=env_ids, all_mask=self._ALL_ENV_MASK, scratch_mask=self._reset_env_mask)
+            self._reset_idx(env_ids, env_mask)
+        else:
+            self._reset_idx(env_ids)
 
         # update articulation kinematics
         self.sim.forward()
@@ -529,7 +541,11 @@ class ManagerBasedEnv:
         if seed is not None:
             self.seed(seed)
 
-        self._reset_idx(env_ids)
+        if self._reset_idx_takes_mask:
+            env_mask = resolve_1d_mask(ids=env_ids, all_mask=self._ALL_ENV_MASK, scratch_mask=self._reset_env_mask)
+            self._reset_idx(env_ids, env_mask)
+        else:
+            self._reset_idx(env_ids)
         # set the state
         self.scene.reset_to(state, env_ids, is_relative=is_relative)
 
@@ -670,14 +686,17 @@ class ManagerBasedEnv:
     Helper functions.
     """
 
-    def _reset_idx(self, env_ids: torch.Tensor | slice):
+    def _reset_idx(self, env_ids: torch.Tensor | slice, env_mask: wp.array | None = None):
         """Reset environments based on specified indices.
 
         Args:
             env_ids: A slice or environment indices on the environment device.
+            env_mask: Boolean mask of the same environments, which the scene resets by. Shape is (num_envs,).
+                Defaults to None, in which case the scene resets by the indices. :meth:`reset` and :meth:`reset_to`
+                pass the mask they convert the indices into once.
         """
         # reset the internal buffers of the scene elements
-        self.scene.reset(env_ids)
+        self.scene.reset(env_ids, env_mask)
 
         # apply events such as randomization for environments that need a reset
         if "reset" in self.event_manager.active_terms:

@@ -13,6 +13,7 @@ import gymnasium as gym
 import numpy as np
 import pytest
 import torch
+import warp as wp
 
 from isaaclab.envs import DirectMARLEnv, DirectRLEnv, ManagerBasedRLEnv
 from isaaclab.managers import ObservationGroupCfg, ObservationManager, ObservationTermCfg
@@ -111,7 +112,8 @@ def test_obs_space_follows_clip_constraint():
 )
 def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind: str, rendering: bool) -> None:
     """Reset sources share one forward/render boundary and preserve only the current terminal sample; a manager-based
-    step passes its reset mask to a ``_reset_idx`` that takes one and the indices alone to one that does not."""
+    step, reset and reset_to pass one reset mask to a ``_reset_idx`` that takes one, the indices alone to one that does
+    not."""
     cls = {"manager": ManagerBasedRLEnv, "direct": DirectRLEnv, "marl": DirectMARLEnv}[env_kind]
     env = object.__new__(cls)
     env._is_closed = True
@@ -204,11 +206,14 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
             record_post_reset=lambda ids: torch.testing.assert_close((image if rendering else poses)[ids], state[ids]),
         )
         env.action_manager = SimpleNamespace(process_action=lambda action: None, apply_action=lambda: None)
-        env.termination_manager = SimpleNamespace(compute=lambda: done | timeout, terminated=done, time_outs=timeout)
+        env.termination_manager = SimpleNamespace(
+            compute=lambda: done | timeout, terminated=done, time_outs=timeout, dones_wp=object()
+        )
         env.reward_manager = SimpleNamespace(compute=lambda **kwargs: reward)
         env.command_manager = SimpleNamespace(compute=lambda **kwargs: None)
         env._reset_idx_takes_mask = rendering
-        env._termination_mask, env._ALL_ENV_MASK = object(), object()
+        env._ALL_ENV_MASK = wp.ones(2, dtype=wp.bool, device="cpu")
+        env._reset_env_mask = wp.zeros(2, dtype=wp.bool, device="cpu")
     else:
         env._pre_physics_step = lambda actions: None
         env._apply_action = lambda: None
@@ -240,7 +245,7 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     assert calls.count("reset") == calls.count("forward") == 1
     assert calls.count("render") == (3 if rendering else 0)  # one physics render, two configured reset renders
     takes_mask = getattr(env, "_reset_idx_takes_mask", False)
-    assert masks[-1] is (env._termination_mask if takes_mask else None)
+    assert masks[-1] is (env.termination_manager.dones_wp if takes_mask else None)
     # step 2 has no reset, so no terminal observation or image remains from step 1
     done[0] = False
     if env_kind != "marl":
@@ -259,6 +264,7 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     calls.clear()
     _, extras = env.reset()
     assert "write" not in calls
+    assert masks[-1] is (env._ALL_ENV_MASK if takes_mask else None)
     for agent in agents:
         assert "final_obs" not in extras_of(agent)
         assert "images" not in extras_of(agent)
@@ -288,3 +294,7 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         env.reset_to({}, None)
         assert "final_obs" not in env.extras
         assert env.extras["user"] is sentinel
+        # indices given alone are converted into the scratch mask once
+        env.reset(torch.tensor([1], dtype=torch.int32))
+        if takes_mask:
+            assert masks[-1] is env._reset_env_mask and masks[-1].numpy().tolist() == [False, True]
