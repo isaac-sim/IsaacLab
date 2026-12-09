@@ -89,6 +89,9 @@ def open_and_search(page, query: str):
     box = page.locator(LIST).bounding_box()
     assert page.evaluate("window.scrollX") == 0
     assert box["x"] >= 0 and box["x"] + box["width"] <= page.viewport_size["width"]
+    # On a phone the box moves to the top, so the list under it shows above the on-screen keyboard.
+    if page.screen == "phone":
+        assert page.locator(PICKER).bounding_box()["y"] < page.viewport_size["height"] / 4
     page.keyboard.type(query)
 
 
@@ -158,7 +161,9 @@ def test_escape_and_a_click_outside_close_the_list(page):
     open_and_search(page, "franka")
     page.keyboard.press("Escape")
     sync_api.expect(page.locator(LIST)).to_have_count(0)
-    open_and_search(page, "franka")
+    # Typing into the closed box opens the list again and keeps every letter.
+    page.keyboard.type("cart")
+    sync_api.expect(page.locator(f"{PICKER} input")).to_have_value("cart")
     page.locator(".environment-command-prefix").first.click()
     sync_api.expect(page.locator(LIST)).to_have_count(0)
 

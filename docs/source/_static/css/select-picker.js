@@ -233,6 +233,10 @@
                 list.hidden = false;
                 input.setAttribute("aria-expanded", "true");
                 render();
+                // On a touch screen the keyboard covers the lower half: the box goes to the top, the list under it.
+                if (matchMedia("(pointer: coarse)").matches) {
+                    root.scrollIntoView({block: "start"});
+                }
             }
         };
 
@@ -251,6 +255,8 @@
         };
 
         input.addEventListener("click", open);
+        // A closed list opens before an edit lands, so what is typed or pasted into the box is not cleared with it.
+        input.addEventListener("beforeinput", (event) => list.hidden && !event.isComposing && open());
         input.addEventListener("input", () => (list.hidden ? open() : render()));
         input.addEventListener("blur", close);
         input.addEventListener("keydown", (event) => {
