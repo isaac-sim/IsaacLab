@@ -5,16 +5,29 @@
 
 """Configurations shared by the direct and manager-based Humanoid environments."""
 
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, SteelSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.utils import configclass
+from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
 from isaaclab_tasks.utils import PresetCfg
+
+VISUALIZER_CFG = VisualizerCfg(
+    cameras=[
+        TrackingCameraCfg(
+            eye=(2.5, -3.5, 0.9),
+            lookat=(0.0, 0.0, -0.5),
+            focal_length=26.0,
+            track_path="robot",
+            follow_heading=True,
+            heading_smoothing_time_constant=0.5,
+        ),
+    ],
+)
+"""Recording view following the Humanoid with smoothed heading."""
 
 TERRAIN_CFG = TerrainImporterCfg(
     prim_path="/World/ground",
@@ -58,15 +71,13 @@ WALK_TARGET_POS: tuple[float, float, float] = (1000.0, 0.0, 0.0)
 class HumanoidPhysicsCfg(PresetCfg):
     """Physics backend presets for the Humanoid environments."""
 
-    isaacsim_physx: PhysxCfg = PhysxCfg(bounce_threshold_velocity=0.2)
     ovphysx: OvPhysxCfg = OvPhysxCfg()
-    physx: PhysxAutoCfg = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+    physx: OvPhysxCfg = ovphysx
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             njmax=80,
             nconmax=25,
             cone="pyramidal",
-            update_data_interval=2,
             integrator="implicitfast",
             impratio=1,
         ),

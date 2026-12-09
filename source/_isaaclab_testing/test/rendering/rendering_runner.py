@@ -11,15 +11,10 @@ import ast
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import torch
-import warp as wp
 from golden_image import camera_output_image, compare_to_golden, read_golden_range
-from isaaclab_newton.physics import reset_mpm_solver_state
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
-from isaaclab_ov.renderers import OVRTXRendererCfg
-from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
-from newton import StateFlags
+from isaaclab_ov.renderers import OVRTXRendererCfg, RtxMinimalShadingMode, RtxRenderMode
 from rendering_cases import RenderCase
 from rendering_runtime import build_rendering_scene
 from rendering_scene_cfgs import make_rendering_scene_spec
@@ -35,10 +30,9 @@ _NO_SSIM = {
     RenderBufferKind.DISTANCE_TO_CAMERA,
     RenderBufferKind.DISTANCE_TO_IMAGE_PLANE,
     RenderBufferKind.INSTANCE_SEGMENTATION,
-    RenderBufferKind.INSTANCE_ID_SEGMENTATION_FAST,
     RenderBufferKind.MOTION_VECTORS,
 }
-_ALPHA_ONLY_AOVS = {RenderBufferKind.INSTANCE_SEGMENTATION, RenderBufferKind.INSTANCE_ID_SEGMENTATION_FAST}
+_ALPHA_ONLY_AOVS = {RenderBufferKind.INSTANCE_SEGMENTATION}
 # Class colors in the synthetic scene's references; OVRTX's runtime IDs may arrive in another order.
 _OVRTX_SEMANTIC_COLORS = {
     "ground": (27, 186, 239, 255),
@@ -54,14 +48,12 @@ def run_rendering_case(
     case: RenderCase,
     request: Any,
     *,
-    golden_namespace: str | None = "kit",
     artifact_namespace: str | None = None,
 ) -> None:
     """Capture the declared scene state and all compatible camera outputs."""
     configure_seed(42, torch_deterministic=True)
     scene = make_rendering_scene_spec(case.scene, case.physics)
     scene.cfg.camera.renderer_cfg = {
-        "isaac_rtx": IsaacRtxRendererCfg(),
         "newton_warp": NewtonWarpRendererCfg(),
         "ovrtx": OVRTXRendererCfg(async_rendering=case.variant == "async"),
     }[case.renderer]
@@ -69,6 +61,7 @@ def run_rendering_case(
         # Explicit colors and shadows belong to this synthetic fixture, not every scene.
         if case.renderer == "ovrtx":
             scene.cfg.camera.renderer_cfg.enable_shadows = True
+            scene.cfg.camera.render_settings["omni:rtx:minimal:constantColor"] = ("Color3f", (0.5, 0.5, 0.5))
         else:
             scene.cfg.camera.renderer_cfg.semantic_filter = ["class"]
             scene.cfg.camera.renderer_cfg.semantic_segmentation_mapping = {
@@ -79,6 +72,21 @@ def run_rendering_case(
                 "class:cylinder": (239, 62, 54, 255),
                 "class:sphere": (65, 201, 87, 255),
             }
+    check_mode_isolation = case.scene == "rendering_scene" and case.aovs == (RenderBufferKind.SIMPLE_SHADING_FULL_MDL,)
+    if check_mode_isolation:
+        # Reuse the golden scene: one full-MDL camera, one constant Minimal RGB camera,
+        # and one path-traced RGB camera must render concurrently without changing one another.
+        scene.cfg.minimal_probe = scene.cfg.camera.copy()
+        scene.cfg.minimal_probe.prim_path = "{ENV_REGEX_NS}/MinimalProbe"
+        scene.cfg.minimal_probe.data_types = ["rgb"]
+        scene.cfg.camera.renderer_cfg.apply_render_mode(scene.cfg.minimal_probe, RtxRenderMode.MINIMAL)
+        scene.cfg.camera.renderer_cfg.apply_minimal_shading_mode(
+            scene.cfg.minimal_probe, RtxMinimalShadingMode.CONSTANT_DIFFUSE
+        )
+        scene.cfg.color_probe = scene.cfg.camera.copy()
+        scene.cfg.color_probe.prim_path = "{ENV_REGEX_NS}/ColorProbe"
+        scene.cfg.color_probe.data_types = ["rgb"]
+        scene.cfg.camera.renderer_cfg.apply_render_mode(scene.cfg.color_probe, RtxRenderMode.REAL_TIME_PATH_TRACING)
     with build_rendering_scene(
         scene.cfg,
         case.physics,
@@ -88,6 +96,12 @@ def run_rendering_case(
         dt=scene.dt,
         on_scene_created=scene.on_scene_created,
     ) as runtime:
+        if case.renderer == "newton_warp":
+            # These references isolate geometry, materials and AOVs under Newton's original lighting.
+            # Scene-authored lighting has its own pixel-level contract in test_scene_lighting.py.
+            sensor = runtime.sim.get_or_create_backend(scene.cfg.camera.renderer_cfg).newton_sensor
+            sensor.set_ambient_light((0.2, 0.2, 0.225), (0.05, 0.05, 0.06))
+            sensor.create_default_light(enable_shadows=scene.cfg.camera.renderer_cfg.enable_shadows)
         if case.scene == "shadow_hand":
             # A static image tests the declared pose, not contacts during PhysX's initialization steps.
             cube = runtime.scene["object"]
@@ -100,57 +114,21 @@ def run_rendering_case(
             robot.write_joint_position_to_sim_index(position=robot.data.default_joint_pos.torch)
             robot.write_joint_velocity_to_sim_index(velocity=robot.data.default_joint_vel.torch)
             robot.reset()
-        if case.scene == "mpm":
-            # Fixed reset inputs captured from the original 8c9b995 test; no runtime IK or RL managers.
-            with np.load(_GOLDEN_ROOT / "mpm/reset_state.npz") as state:
-                robot, media = runtime.scene["robot"], runtime.scene["media"]
-                assert robot.joint_names == state["joint_names"].tolist()
-                robot.write_root_pose_to_sim_index(
-                    root_pose=torch.tensor(state["root_pose"], device=runtime.sim.device)
-                )
-                robot.write_joint_position_to_sim_index(
-                    position=torch.tensor(state["joint_pos"], device=runtime.sim.device)
-                )
-                robot.write_joint_velocity_to_sim_index(velocity=torch.zeros_like(robot.data.joint_vel.torch))
-                particle_state = media.data.default_particle_state_w.torch.clone()
-                particle_state[..., :3] = torch.tensor(state["particle_pos"], device=runtime.sim.device)
-                particle_state[..., 3:] = 0.0
-                media.write_particle_state_to_sim_index(particle_state)
-            runtime.sim.backend_manager.backend.model.particle_max_velocity = 10.0
-            # The MPM reset snapshots the paddle transform after the joint writes.
-            runtime.sim.forward()
-            world_mask = wp.array([True] * runtime.scene.num_envs + [False], dtype=wp.bool, device=runtime.sim.device)
-            reset_mpm_solver_state(
-                runtime.sim.backend_manager.backend, world_mask=world_mask, flags=StateFlags.BODY | StateFlags.PARTICLE
-            )
         if scene.after_reset is not None:
             scene.after_reset(runtime)
         for step in range(scene.steps_before_capture):
-            if case.scene == "mpm" and step % 2 == 0:
-                robot = runtime.scene["robot"]
-                limits = robot.data.soft_joint_pos_limits.torch
-                targets = robot.data.joint_pos.torch.clamp(limits[..., 0] + 0.04, limits[..., 1] - 0.04)
-                robot.actuators.target_command.set_position_index(value=targets)
             if case.scene in ("franka_cloth", "franka_cable"):
                 robot = runtime.scene["robot"]
                 targets = robot.data.joint_pos.torch.clone()
                 fingers, _ = robot.find_joints("panda_finger_joint1")
                 targets[:, fingers] = robot.data.soft_joint_pos_limits.torch[:, fingers].mean(dim=-1)
                 robot.actuators.target_command.set_position_index(value=targets)
-            render_interval = 2 if case.scene == "mpm" else 4
-            runtime.step(render=(step + 1) % render_interval == 0)
+            runtime.step(render=(step + 1) % 4 == 0)
         if case.scene in ("rendering_scene", "kuka_materials"):
             runtime.stabilize_camera()
         if case.scene == "kuka_materials":
             before = runtime.camera.data.output["rgb"].torch.clone()
             materials = tuple(runtime.scene.visual_materials.values())
-            if case.renderer == "isaac_rtx":
-                usd_inputs = tuple(
-                    runtime.sim.stage.GetAttributeAtPath(f"{path}.inputs:{material._input_names['color']}")
-                    for material in materials
-                    for path in material._shader_paths
-                )
-                authored_colors = tuple(attribute.Get() for attribute in usd_inputs)
             generator = torch.Generator(device="cpu").manual_seed(42)
             colors = (torch.rand((len(materials), runtime.scene.num_envs, 3), generator=generator) * 0.9 + 0.05).to(
                 runtime.sim.device
@@ -158,8 +136,6 @@ def run_rendering_case(
             VisualMaterial.write_channels(materials, {"color": colors})
             runtime.stabilize_camera()
             assert (before != runtime.camera.data.output["rgb"].torch).any(), "Material writes did not reach pixels"
-            if case.renderer == "isaac_rtx":
-                assert tuple(attribute.Get() for attribute in usd_inputs) == authored_colors
         outputs, info = runtime.camera_outputs()
         # Preserve first-frame references; only wait when an RTX output has not been populated yet.
         for _ in range(10):
@@ -167,11 +143,16 @@ def run_rendering_case(
                 break
             runtime.render_camera()
             outputs, info = runtime.camera_outputs()
-        if case.scene == "mpm":
-            rgb = outputs["rgb"].to(torch.int16)
-            tan = (rgb[..., 0] - rgb[..., 2] > 50) & (rgb[..., 1] - rgb[..., 2] > 20)
-            assert tan.flatten(1).sum(dim=1).min() > 20, "Every camera must see simulated particles"
-            assert outputs["instance_id_segmentation_fast"][..., 3][tan].count_nonzero() > 20
+        if check_mode_isolation:
+            assert runtime.scene.sensors["minimal_probe"]._renderer is runtime.camera._renderer
+            assert runtime.scene.sensors["color_probe"]._renderer is runtime.camera._renderer
+            constant = runtime.scene.sensors["minimal_probe"].data.output["rgb"].torch
+            color = runtime.scene.sensors["color_probe"].data.output["rgb"].torch
+            full_mdl = outputs["simple_shading_full_mdl"]
+            assert constant.count_nonzero() and color.count_nonzero() and full_mdl.count_nonzero()
+            assert (constant != full_mdl).float().mean() > 0.01, "Cameras lost distinct Minimal shading levels"
+            assert (constant != color).float().mean() > 0.01, "Minimal camera changed path-traced color output"
+            assert (color != full_mdl).float().mean() > 0.01, "Path-traced camera lost its distinct execution mode"
         if RenderBufferKind.MOTION_VECTORS in case.aovs:
             step = runtime.sim.get_physics_step_count()
             runtime.step(render=False)
@@ -196,7 +177,7 @@ def run_rendering_case(
         failures = []
         for aov in case.golden_aovs:
             image_max_diff_pct, min_ssim = scene.image_tolerance(case.renderer, aov)
-            golden_filename = case.golden_filename(aov, golden_namespace)
+            golden_filename = case.golden_filename(aov)
             artifact_label = "-".join(
                 part for part in (case.scene, artifact_namespace, golden_filename.removesuffix(".png")) if part
             )
@@ -230,7 +211,7 @@ def run_kitless_rendering_case(stage_variant: str, case: RenderCase, request: An
     """Apply the ``stage_variant`` setting and run one kitless rendering case."""
     monkeypatch.delenv("ISAAC_LAB_SHARE_OVSTAGE", raising=False)
     monkeypatch.setenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", str(int(stage_variant == "ovstage")))
-    run_rendering_case(case, request, golden_namespace=None, artifact_namespace=stage_variant)
+    run_rendering_case(case, request, artifact_namespace=stage_variant)
 
 
 def validate_segmentation(

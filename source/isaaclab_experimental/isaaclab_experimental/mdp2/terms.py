@@ -23,6 +23,7 @@ class State:
     shape: tuple[str | int, ...] = ("worlds",)
     initial: float = 0.0  # Value at creation, and on reset when the term has no reset hook
     persistent: bool = False  # Whether it outlives episodes, such as data that the term's ``init`` fills once
+    checkpoint: bool = False  # Whether checkpoints keep it, as training progress that a resumed run continues
 
 
 @dataclass(frozen=True)
@@ -64,7 +65,9 @@ class Implementation:
 
     Event and command terms are ``compute(mask, **args)``, or a func ``compute(world, **args)`` run for the selected
     worlds, and write their outputs in place. A command gets its value as ``command``: ``compute`` resamples it and
-    writes the command's state, ``update`` may change it every step, and commands have no ``reset`` hook.
+    writes the command's state, ``update`` may change it every step, and commands have no ``reset`` hook. A reset
+    event's ``update`` runs once per step after the rewards, to observe the step without writing its outputs, such as
+    recording states to restart from.
     """
 
     compute: Callable
@@ -81,10 +84,12 @@ class Term:
     shape: tuple[str | int, ...] = ("worlds",)  # Output shape; other names are dimensions of inputs or int params
     state: dict[str, State] = field(default_factory=dict)
     random: bool = False  # Pass the use's per-world random stream as ``rng``, see :mod:`.rng`
+    params: dict[str, Any] = field(default_factory=dict)  # Defaults of params that a use may leave out
     init: Callable | None = None  # ``fn(ctx, **params)`` run on the host once by ``startup``, to fill the state
     # False for Python hooks that cannot run inside a CUDA graph, such as hooks that read values on the host. They run
     # between the graphs, which splits them.
     capturable: bool = True
+    dtype: type | None = None  # Output element type of an observation, such as wp.uint8; float32 if None
 
     def __post_init__(self) -> None:
         if self.torch is not None and not isinstance(self.torch, Implementation):
@@ -99,12 +104,13 @@ class Term:
 
 def hook_arguments(hook: Callable, arguments: Mapping[str, Any]) -> dict[str, Any]:
     """Return the arguments that a Python hook names, or all of them if it takes ``**kwargs``."""
-    names = _keyword_names(hook)
+    names = keyword_names(hook)
     return dict(arguments) if names is None else {name: arguments[name] for name in names if name in arguments}
 
 
 @functools.cache
-def _keyword_names(hook: Callable) -> frozenset[str] | None:
+def keyword_names(hook: Callable) -> frozenset[str] | None:
+    """Return the names of a Python hook's parameters, or None if it takes ``**kwargs``."""
     parameters = inspect.signature(hook).parameters.values()
     if any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters):
         return None

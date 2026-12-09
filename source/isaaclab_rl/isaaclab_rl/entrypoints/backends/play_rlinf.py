@@ -64,7 +64,7 @@ def run(argv: list[str]) -> None:
     """Launch RLinf evaluation."""
     args_cli = _parse_args(argv)
     config_name = args_cli.config_name
-    config_dir = cli_args.configure_rlinf_environment(config_name, args_cli.config_path)
+    config_dir = cli_args.configure_rlinf_environment(config_name, args_cli.config_path, args_cli.task)
 
     # rlinf reads RLINF_EXT_MODULE and RLINF_CONFIG_FILE at import time, so it is imported after the setup above
     import rlinf  # noqa: F401
@@ -79,6 +79,8 @@ def run(argv: list[str]) -> None:
     from rlinf.workers.env.env_worker import EnvWorker
     from rlinf.workers.rollout.hf.huggingface_worker import MultiStepRolloutWorker
 
+    from isaaclab_contrib.rl.rlinf.config import validate_image_config
+
     mp.set_start_method("spawn", force=True)
 
     logger.info(f"Using config: {config_name}")
@@ -87,17 +89,16 @@ def run(argv: list[str]) -> None:
     initialize_config_dir(config_dir=config_dir)
     cfg = compose(config_name=config_name)
 
-    task_id = cfg.env.eval.init_params.id
+    task_id = args_cli.task or cfg.env.eval.init_params.id
     if args_cli.teleop is not False:
         import gymnasium as gym
 
         import isaaclab_tasks  # noqa: F401
         from isaaclab_tasks.utils import resolve_task_config
 
-        selected_task = args_cli.task or task_id
-        task_spec = gym.registry.get(selected_task.split(":")[-1])
+        task_spec = gym.registry.get(task_id.split(":")[-1])
         if task_spec is not None and "env_cfg_entry_point" in task_spec.kwargs:
-            env_cfg, _ = resolve_task_config(selected_task, "", play_mode=True, overrides=[])
+            env_cfg, _ = resolve_task_config(task_id, "", play_mode=True, overrides=[])
             from ..common import has_play_teleop
 
             if has_play_teleop(env_cfg):
@@ -118,10 +119,11 @@ def run(argv: list[str]) -> None:
         if args_cli.model_path:
             cfg.rollout.model.model_path = args_cli.model_path
         if args_cli.checkpoint:
+            # training runs record env.train.init_params.id in their manifests, which may differ from the eval id
             cfg.runner.ckpt_path = cli_args.resolve_rlinf_checkpoint(
                 args_cli.checkpoint,
                 log_root_path=str(Path("logs") / "rlinf"),
-                task=args_cli.task or task_id,
+                task=args_cli.task or cfg.env.train.init_params.id,
                 config_name=config_name,
             )
         if args_cli.video:
@@ -137,12 +139,14 @@ def run(argv: list[str]) -> None:
         if args_cli.num_episodes is not None:
             cfg.algorithm.eval_rollout_epoch = args_cli.num_episodes
         for split in ("train", "eval"):
-            cfg.env[split].init_params.env_overrides = args_cli.env_overrides
+            configured = list(cfg.env[split].init_params.get("env_overrides") or ())
+            cfg.env[split].init_params.env_overrides = cli_args.merge_env_overrides(configured, args_cli.env_overrides)
         cfg.rollout.model = OmegaConf.merge(cfg.actor.model, cfg.rollout.model)
         # Ray workers may launch from a different working directory.
         for model in (cfg.actor.model, cfg.rollout.model):
             model.model_path = str(Path(model.model_path).expanduser().resolve())
 
+    validate_image_config(cfg)
     cfg = validate_cfg(cfg)
     fields = {
         "Task": cfg.env.eval.init_params.id,

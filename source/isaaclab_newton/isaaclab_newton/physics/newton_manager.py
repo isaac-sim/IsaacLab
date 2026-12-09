@@ -12,7 +12,6 @@ import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
 import warp as wp
 from newton import Axis, Contacts, ModelBuilder, ModelFlags, State
 from newton.selection import ArticulationView
@@ -99,26 +98,17 @@ class NewtonManager(PhysicsManager):
 
     @classmethod
     def setup_deformable_body(cls, prim: Any, deformable_type: str, sim_mesh_prim: Any, vis_mesh_prim: Any) -> None:
-        """Apply Newton's token deformable anchor schemas and sync the visual mesh geometry."""
+        """Apply Newton's deformable anchor schemas.
+
+        Volume visual meshes keep their authored topology; scene data embeds their vertices in the
+        simulation tetrahedra. Surface visual meshes take the simulation mesh topology.
+        """
         sim_mesh_path = sim_mesh_prim.GetPath().pathString
         token = "PhysicsVolumeDeformableSimAPI" if deformable_type == "volume" else "PhysicsSurfaceDeformableSimAPI"
         if not sim_mesh_prim.AddAppliedSchema(token):
             raise RuntimeError(f"Failed to set {deformable_type} deformable sim API on prim '{sim_mesh_path}'.")
-        # Newton renders the simulation mesh directly: overwrite the visual mesh geometry until
-        # separate visual/simulation meshes are supported.
-        vis_mesh = UsdGeom.Mesh(vis_mesh_prim)
-        if deformable_type == "volume":
-            tet_mesh = UsdGeom.TetMesh(sim_mesh_prim)
-            surface_indices = tet_mesh.GetSurfaceFaceVertexIndicesAttr().Get()
-            if surface_indices is None or len(surface_indices) == 0:
-                raise ValueError(
-                    f"Deformable body at '{prim.GetPath().pathString}' has no surface indices on its TetMesh"
-                    " prim; cannot sync to visual mesh."
-                )
-            vis_mesh.GetPointsAttr().Set(tet_mesh.GetPointsAttr().Get())
-            vis_mesh.GetFaceVertexIndicesAttr().Set(np.asarray(surface_indices).flatten())
-            vis_mesh.GetFaceVertexCountsAttr().Set([3] * len(surface_indices))
-        else:
+        if deformable_type == "surface":
+            vis_mesh = UsdGeom.Mesh(vis_mesh_prim)
             sim_mesh = UsdGeom.Mesh(sim_mesh_prim)
             vis_mesh.GetFaceVertexIndicesAttr().Set(sim_mesh.GetFaceVertexIndicesAttr().Get())
             vis_mesh.GetFaceVertexCountsAttr().Set(sim_mesh.GetFaceVertexCountsAttr().Get())
@@ -190,16 +180,29 @@ class NewtonManager(PhysicsManager):
         if self.backend.device.is_capturing:
             self.backend.transforms_may_change_on_graph_replay = True
 
-    def step(self) -> None:
+    def supports_step_capture(self) -> bool:
+        """Whether the step can be captured: :attr:`~isaaclab_newton.physics.NewtonCfg.use_cuda_graph` is on and
+        the solver supports capture."""
+        return self.backend is not None and self.backend.capture is not None
+
+    def capture(self, fn: Callable[[], None]) -> Any:
+        """Record ``fn`` as the physics step is captured: relaxed, on a stream of its own, while Kit renders."""
+        if not self.supports_step_capture():
+            return super().capture(fn)
+        return self.backend.capture(fn)
+
+    def step(self) -> int:
         """Advance physics by one environment step, or one physics step when the environment runs decimation."""
         sim = self._sim
         if sim is None or not sim.is_playing():
-            return
-        backend = self.backend
-        physics_steps = backend.decimation if backend.handles_decimation() else 1
-        backend.step()
-        self._sim_time += backend.dt * physics_steps
+            return 0
+        self.backend.step()
+        return self.after_replay(1)
+
+    def after_replay(self, num_steps: int) -> int:
+        """Publish that the bodies moved, and return the physics steps of the decimation loops the calls ran."""
         self._mark_transforms_changed()
+        return num_steps * (self.backend.decimation if self.backend.handles_decimation() else 1)
 
     def close(self) -> None:
         """Clean up Newton physics resources."""
@@ -237,16 +240,16 @@ class NewtonManager(PhysicsManager):
         self._requested_solver_observables: dict[object, set[str]] = {}
         self._handled_actions: tuple[ActionManager, InteractiveScene] | None = None
         # Site requests and replication outputs survive hard resets.
-        # (body_pattern, per_world, xform floats) -> (label, transform)
-        self._site_requests: dict[tuple[str | None, bool, tuple[float, ...]], tuple[str, wp.transform]] = {}
+        # (body_pattern, xform floats) -> (label, transform)
+        self._site_requests: dict[tuple[str | None, tuple[float, ...]], tuple[str, wp.transform]] = {}
         self._site_index_map: dict[str, SiteEntry] = {}
         self._clone: NewtonCloneRecord | None = None
         self.views.clear()
 
-    def register_site(self, body_pattern: str | None, xform: wp.transform, *, per_world: bool = False) -> str:
+    def register_site(self, body_pattern: str | None, xform: wp.transform) -> str:
         """Request a site for injection into prototypes before replication.
 
-        Sensors call this during ``__init__``. Identical ``(body_pattern, per_world, transform)`` requests share a site,
+        Sensors call this during ``__init__``. Identical ``(body_pattern, transform)`` requests share a site,
         and requests persist until :meth:`close`, so sites survive hard resets without being requested again.
         The pattern matches prototype-local body labels (e.g. ``"Robot/finger.*"``) during replication, and wildcard
         patterns create one site per matched body.
@@ -254,22 +257,19 @@ class NewtonManager(PhysicsManager):
         Args:
             body_pattern: Regex matched against body labels, or ``None`` for a global site.
             xform: Site transform relative to the body.
-            per_world: Create one bodyless site in each cloned world's frame. Requires ``body_pattern=None``.
 
         Returns:
             The assigned site label.
         """
-        if per_world and body_pattern is not None:
-            raise ValueError("per_world site registration requires body_pattern=None.")
         requests = self._site_requests
-        key = (body_pattern, per_world, tuple(xform))
+        key = (body_pattern, tuple(xform))
         if key not in requests:
             requests[key] = (f"ft_{len(requests)}", xform)
         return requests[key][0]
 
     def inject_sites(
         self, main_builder: ModelBuilder, source_builders: dict[str, ModelBuilder]
-    ) -> tuple[dict[str, int], dict[int, dict[str, list[int]]], dict[str, wp.transform]]:
+    ) -> tuple[dict[str, int], dict[int, dict[str, list[int]]]]:
         """Add unresolved sites to source builders, or to the main builder for global and shared-asset sites.
 
         Args:
@@ -277,17 +277,13 @@ class NewtonManager(PhysicsManager):
             source_builders: Source builders by source path.
 
         Returns:
-            ``(global_site_indices, source_site_indices, env_root_sites)``: global site shape indices by label,
-            builder-local site indices by ``id(builder)`` and label, and world-root site transforms by label.
+            ``(global_site_indices, source_site_indices)``: global site shape indices by label and
+            builder-local site indices by ``id(builder)`` and label.
         """
         global_sites: dict[str, int] = {}
         source_sites: dict[int, dict[str, list[int]]] = {}
-        root_sites: dict[str, wp.transform] = {}
-        for (body_pattern, per_world, _), (label, xform) in self._site_requests.items():
+        for (body_pattern, _), (label, xform) in self._site_requests.items():
             if label in self._site_index_map:
-                continue
-            if per_world:
-                root_sites[label] = xform
                 continue
             if body_pattern is None:
                 global_sites[label] = main_builder.add_site(body=-1, xform=xform, label=label)
@@ -307,7 +303,7 @@ class NewtonManager(PhysicsManager):
                 source_sites.setdefault(id(builder), {})[label] = sites
             if not matched_any:
                 raise ValueError(f"Site '{label}' with body_pattern '{body_pattern}' matched no builder bodies.")
-        return global_sites, source_sites, root_sites
+        return global_sites, source_sites
 
     def record_clone(self, record: NewtonCloneRecord, site_index_map: dict[str, SiteEntry]) -> None:
         """Record native replication outputs for model finalization and consumers.
@@ -336,22 +332,6 @@ class NewtonManager(PhysicsManager):
     def get_non_finite_worlds(self) -> wp.array:
         """Return faulted worlds; see :meth:`NewtonBackend.get_non_finite_worlds`."""
         return self.backend.get_non_finite_worlds()
-
-    def request_extended_state_attribute(self, attr: str) -> None:
-        """Request an extended state attribute (e.g. ``"body_qdd"``) from the builder before finalization.
-
-        Args:
-            attr: State attribute name (must be in ``State.EXTENDED_ATTRIBUTES``).
-        """
-        self.builder.request_state_attributes(attr)
-
-    def request_extended_contact_attribute(self, attr: str) -> None:
-        """Request an extended contact attribute (e.g. ``"force"``) from the builder before finalization.
-
-        Args:
-            attr: Contact attribute name.
-        """
-        self.builder.request_contact_attributes(attr)
 
     def add_model_change(self, change: ModelFlags) -> None:
         """Register a model change to notify the solver at the next step.
@@ -461,12 +441,10 @@ class NewtonManager(PhysicsManager):
         self.dispatch_event(PhysicsEvent.MODEL_INIT)
 
         # The builder survives hard resets, so sites already added to it are skipped.
-        global_sites, body_sites, root_sites = self.inject_sites(builder, {})
+        global_sites, body_sites = self.inject_sites(builder, {})
         site_map = self._site_index_map
         site_map.update((label, (index, None)) for label, index in global_sites.items())
         site_map.update((label, (None, [indices])) for label, indices in body_sites.get(id(builder), {}).items())
-        for label, xform in root_sites.items():
-            site_map[label] = (None, [[builder.add_site(body=-1, xform=xform, label=label)]])
 
         device = self._device
         logger.info(f"Finalizing model on device: {device}")

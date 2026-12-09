@@ -16,8 +16,6 @@ from isaaclab_teleop.source_cfg import TeleopSourceCfg
 from isaaclab.managers import ActionManager, ActionTerm, ActionTermCfg
 from isaaclab.utils import index_fill_
 
-pytestmark = pytest.mark.kitless
-
 
 class _Controller(ActionTerm):
     dimension = 2

@@ -4,19 +4,12 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 
-from isaaclab.test.utils import launch_test_simulation
-from isaaclab.utils import clone
-from isaaclab.visualizers import VisualizerCfg
-
-launch_test_simulation()
-
+import importlib.util
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import isaaclab_visualizers.newton.newton_visualization_markers as newton_markers
 import isaaclab_visualizers.newton.newton_visualizer as newton_visualizer
-import isaaclab_visualizers.rerun.rerun_visualizer as rerun_visualizer
-import isaaclab_visualizers.viser.viser_visualizer as viser_visualizer
 import numpy as np
 import pytest
 import torch
@@ -24,8 +17,20 @@ import warp as wp
 from isaaclab_visualizers.kit.kit_visualizer import KitVisualizer
 from isaaclab_visualizers.kit.kit_visualizer_cfg import KitBackendCfg
 from isaaclab_visualizers.newton.newton_visualizer_cfg import NewtonGLBackendCfg
-from isaaclab_visualizers.rerun.rerun_visualizer_cfg import RerunBackendCfg
-from isaaclab_visualizers.viser.viser_visualizer_cfg import ViserBackendCfg
+
+if importlib.util.find_spec("rerun") is not None:
+    import isaaclab_visualizers.rerun.rerun_visualizer as rerun_visualizer
+    from isaaclab_visualizers.rerun.rerun_visualizer_cfg import RerunBackendCfg
+else:
+    rerun_visualizer = None
+    RerunBackendCfg = None
+
+if importlib.util.find_spec("viser") is not None:
+    import isaaclab_visualizers.viser.viser_visualizer as viser_visualizer
+    from isaaclab_visualizers.viser.viser_visualizer_cfg import ViserBackendCfg
+else:
+    viser_visualizer = None
+    ViserBackendCfg = None
 
 import isaaclab.sim as sim_utils
 from isaaclab.cloner import make_clone_plan
@@ -33,10 +38,14 @@ from isaaclab.markers import VisualizationMarkers, VisualizationMarkersCfg
 from isaaclab.markers.config import FRAME_MARKER_CFG, POSITION_GOAL_MARKER_CFG
 from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
 from isaaclab.sim import SimulationCfg, SimulationContext
+from isaaclab.utils import clone
 from isaaclab.utils.math import random_orientation
-from isaaclab.visualizers import ImageView, ImageViewCfg, PerspectiveCameraCfg
+from isaaclab.visualizers import ImageView, ImageViewCfg, PerspectiveCameraCfg, VisualizerCfg
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 @pytest.fixture
@@ -46,8 +55,8 @@ def sim():
     dt = 0.01
     # Open a new stage
     sim_utils.create_new_stage()
-    # Load kit helper
-    sim_context = SimulationContext(SimulationCfg(dt=dt))
+    # Load simulation context
+    sim_context = SimulationContext(SimulationCfg(dt=dt, physics=OvPhysxCfg()))
     yield sim_context
     # Cleanup
     sim_context._disable_app_control_on_stop_handle = True  # prevent timeout
@@ -91,21 +100,27 @@ class _FakeMarkerVisualizer:
             [newton_visualizer.NewtonGLVisualizer(VisualizerCfg(backend=NewtonGLBackendCfg()))],
             ["newton"],
         ),
-        (
+        pytest.param(
             False,
             False,
             False,
             False,
-            [rerun_visualizer.RerunVisualizer(VisualizerCfg(backend=RerunBackendCfg()))],
+            [rerun_visualizer.RerunVisualizer(VisualizerCfg(backend=RerunBackendCfg()))]
+            if rerun_visualizer is not None
+            else [],
             ["newton"],
+            marks=pytest.mark.skipif(rerun_visualizer is None, reason="requires rerun"),
         ),
-        (
+        pytest.param(
             False,
             False,
             False,
             False,
-            [viser_visualizer.ViserVisualizer(VisualizerCfg(backend=ViserBackendCfg()))],
+            [viser_visualizer.ViserVisualizer(VisualizerCfg(backend=ViserBackendCfg()))]
+            if viser_visualizer is not None
+            else [],
             ["newton"],
+            marks=pytest.mark.skipif(viser_visualizer is None, reason="requires viser"),
         ),
     ],
 )
@@ -389,8 +404,18 @@ def test_newton_marker_backend_registers_and_updates_state_without_frame_capture
     "module, cfg_type, marker_error",
     [
         (newton_visualizer, NewtonGLBackendCfg, False),
-        (viser_visualizer, ViserBackendCfg, True),
-        (rerun_visualizer, RerunBackendCfg, True),
+        pytest.param(
+            viser_visualizer,
+            ViserBackendCfg,
+            True,
+            marks=pytest.mark.skipif(viser_visualizer is None, reason="requires viser"),
+        ),
+        pytest.param(
+            rerun_visualizer,
+            RerunBackendCfg,
+            True,
+            marks=pytest.mark.skipif(rerun_visualizer is None, reason="requires rerun"),
+        ),
     ],
     ids=["newton", "viser", "rerun"],
 )
@@ -408,6 +433,7 @@ def test_visualizer_step_renders_markers_and_closes_frame(monkeypatch, caplog, m
 
     class Viewer:
         show_contacts = False
+        show_lidar_hits = False
         _server = SimpleNamespace(get_clients=lambda: {0: object()})
 
         def is_paused(self):

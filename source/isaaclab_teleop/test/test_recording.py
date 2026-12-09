@@ -19,8 +19,6 @@ from isaaclab_teleop.source_cfg import TeleopSourceCfg
 from isaaclab.managers import ActionTermCfg, RecorderManager, RecorderManagerBaseCfg, RecorderTerm, RecorderTermCfg
 from isaaclab.utils import configclass
 
-pytestmark = pytest.mark.kitless
-
 
 class _TaskRecorder(RecorderTerm):
     def record_post_reset(self, env_ids):

@@ -1,3 +1,5 @@
+:orphan:
+
 .. _teleop-rl-env:
 
 Adding teleoperation to an RL task
@@ -217,8 +219,8 @@ Quest controller input
 ^^^^^^^^^^^^^^^^^^^^^^
 
 For Quest controllers, install the repository's ``ovxr`` extra as described in
-:doc:`kitless_xr_source` and complete its CloudXR prerequisites. This selection includes
-Capture 1.7.118rc1 and the standalone OVXR runtime on Linux x86-64 with Python 3.12;
+:ref:`ovxr-teleoperation` and complete its CloudXR prerequisites. This selection includes
+Capture 1.7.135 and the standalone OVXR runtime on Linux x86-64 with Python 3.12;
 no local dependency edits are required. Then use:
 
 .. code-block:: bash

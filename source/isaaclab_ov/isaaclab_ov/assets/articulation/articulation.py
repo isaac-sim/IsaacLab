@@ -20,11 +20,12 @@ import warp as wp
 from pxr import UsdPhysics
 
 import isaaclab.sim as sim_utils
+from isaaclab import cloner
 from isaaclab.actuators import ActuatorCollection
 from isaaclab.assets.articulation import ordering_kernels
 from isaaclab.assets.articulation.articulation_cfg import ArticulationCfg
 from isaaclab.assets.articulation.base_articulation import BaseArticulation
-from isaaclab.utils.buffers import TimestampedBuffer
+from isaaclab.utils.buffers import TimestampedBuffer, reset_timestamps
 from isaaclab.utils.string import resolve_matching_names
 from isaaclab.utils.warp import ProxyArray, memory
 from isaaclab.utils.warp import kernels as warp_kernels
@@ -34,8 +35,8 @@ from isaaclab.utils.wrench_composer import WrenchComposer
 
 from isaaclab_ov import tensor_types as TT
 from isaaclab_ov.assets import kernels as shared_kernels
-from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView, _expand_env_pattern
 
+from ...sim.views.ovphysx_view import OvPhysxView
 from .actuator_control import OvPhysxActuatorControl
 from .articulation_data import ArticulationData
 from .kernels import (
@@ -2632,12 +2633,15 @@ class Articulation(BaseArticulation):
             dtype=wp.float32,
             device=self._device,
         )
-        self._data._body_inertia.timestamp = self._data._sim_timestamp
         cpu_env_ids = self._get_cpu_env_ids(env_ids, sim_env_ids)
         wp.copy(self.data._cpu_body_inertia, body_inertia_backend)
         wp.synchronize_stream(self._device)
         self._root_view.set_attribute(TT.BODY_INERTIA, self.data._cpu_body_inertia, indices=cpu_env_ids)
-        self._data._reset_dynamics(mass_matrix=True)
+        # OVPhysX recomputes the principal-axis rotation when setting inertia, so the cached COM pose is stale.
+        # Its dependents include the inertia cache and the computed dynamics; the written inertia stays current.
+        reset_timestamps([self._data._body_com_pose_b, self._data._body_com_pose_b_backend])
+        self._data._reset_body_com_pose_b_dependents()
+        self._data._body_inertia.timestamp = self._data._sim_timestamp
 
     def set_inertias_mask(
         self,
@@ -2686,13 +2690,16 @@ class Articulation(BaseArticulation):
             dtype=wp.float32,
             device=self._device,
         )
-        self._data._body_inertia.timestamp = self._data._sim_timestamp
         wp.copy(self.data._cpu_body_inertia, body_inertia_backend)
         wp.synchronize_stream(self._device)
         self._root_view.set_attribute(
             TT.BODY_INERTIA, self.data._cpu_body_inertia, mask=self._get_cpu_env_mask(env_mask_wp)
         )
-        self._data._reset_dynamics(mass_matrix=True)
+        # OVPhysX recomputes the principal-axis rotation when setting inertia, so the cached COM pose is stale.
+        # Its dependents include the inertia cache and the computed dynamics; the written inertia stays current.
+        reset_timestamps([self._data._body_com_pose_b, self._data._body_com_pose_b_backend])
+        self._data._reset_body_com_pose_b_dependents()
+        self._data._body_inertia.timestamp = self._data._sim_timestamp
 
     """
     Operations - Tendons.
@@ -3940,7 +3947,7 @@ class Articulation(BaseArticulation):
             TT.BODY_COM_POSE,
             TT.BODY_INERTIA,
         ]
-        paths = _expand_env_pattern(pattern, self._sim.get_clone_plan())
+        paths = cloner.path.expand_env_pattern(pattern, self._sim.get_clone_plan())
         self._root_view = OvPhysxView(self._ovphysx, prim_paths=paths, device=self._device)
         # ``try_binding_for`` creates and caches each binding, returning ``None`` for tensor
         # types that do not apply to these prims (so a minimal articulation that lacks some

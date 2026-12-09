@@ -271,8 +271,8 @@ Pass each extra required by a command. For example:
 
 .. code-block:: bash
 
-   uv run --extra isaacsim isaaclab random_agent \
-      --task <TASK_NAME> physics=isaacsim_physx
+   uv run --extra ovphysx isaaclab random_agent \
+      --task <TASK_NAME> physics=ovphysx
 
    uv run --extra isaacsim --extra viser isaaclab play \
       --rl_library skrl --task <TASK_NAME> --viz viser
@@ -388,8 +388,8 @@ Use the remaining project commands as the task matures:
 
 The generator includes ``tests/test_registration.py`` to verify the task IDs,
 environment entry points, and default agent. Its ``pyproject.toml`` installs
-pytest for development and registers the ``unit``, ``integration``, ``smoke``,
-and ``kitless`` markers. Add project-owned behavioral tests under ``tests`` and
+pytest for development and registers the ``unit``, ``integration``, and
+``smoke`` markers. Add project-owned behavioral tests under ``tests`` and
 run them with:
 
 .. code-block:: bash

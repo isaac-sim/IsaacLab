@@ -27,7 +27,6 @@ from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR, retrieve_file_path
 
 pytestmark = [
     pytest.mark.integration,
-    pytest.mark.kitless,
     pytest.mark.filterwarnings("error:.*deprecated in Newton 1[.]6:DeprecationWarning"),
 ]
 

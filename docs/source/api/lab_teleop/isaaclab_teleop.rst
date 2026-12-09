@@ -74,8 +74,10 @@ XR Camera Feedback
 .. autoclass:: XrCameraFeedSession
     :members:
 
-Kitless OVXR Session
---------------------
+OVXR Session
+------------
+
+See :ref:`ovxr-teleoperation` for the workflow.
 
 Install the ``ovxr`` extra for the standalone XR runtime; see :ref:`kitless-xr`.
 The session uses the dedicated ``OvxrRendererCfg``. Optional operator panels are

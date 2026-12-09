@@ -34,7 +34,7 @@ import warnings
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import is_dataclass
 from types import SimpleNamespace
-from typing import ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import hydra
 from hydra.core.config_store import ConfigStore
@@ -53,7 +53,6 @@ from isaaclab.utils import (
     update_from_dict,
     validate,
 )
-from isaaclab.utils.backend_utils import warn_kit_selector
 from isaaclab.visualizers import VisualizerBackendCfg, VisualizerCfg
 from isaaclab.visualizers.visualizer_cfg import migrate_visualizer_cfgs
 
@@ -64,7 +63,6 @@ _LEGACY_PRESET_ALIASES = {
     "newton": "newton_mjwarp",
     "kamino": "newton_kamino",
     "ovrtx_renderer": "ovrtx",
-    "isaacsim_rtx_renderer": "isaacsim_rtx",
     "newton_renderer": "newton_warp",
 }
 
@@ -153,27 +151,15 @@ def _normalize_preset_name(
     return replacement
 
 
-def _kit_selectors_in_use(env_cfg) -> set[str]:
-    """Names of the Kit selectors whose backend the resolved *env_cfg* uses.
-
-    A preset named like a Kit selector can change an unrelated field, so the warning follows the resolved backend.
-    """
-    from isaaclab_isaacsim.physics import PhysxCfg
-    from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
-
-    from isaaclab.app.sim_launcher import _walk_runtime_configs
-
-    nodes = _walk_runtime_configs(env_cfg)
-    in_use = set()
-    if any(isinstance(node, PhysxCfg) for node in nodes):
-        in_use.add("isaacsim_physx")
-    if any(isinstance(node, IsaacRtxRendererCfg) for node in nodes):
-        in_use.add("isaacsim_rtx")
-    return in_use
+# Type checkers take a preset for the config that it resolves to, such as ``physics=ReachPhysicsCfg()``.
+if TYPE_CHECKING:
+    _Resolved = Any
+else:
+    _Resolved = object
 
 
 @configclass
-class PresetCfg:
+class PresetCfg(_Resolved):
     """Base class for declarative preset definitions.
 
     Subclass this and define fields as preset options.
@@ -519,6 +505,7 @@ def resolve_task_config(
     agent_cfg_entry_point: str | None,
     play_mode: bool = False,
     overrides: Sequence[str] | None = None,
+    env_cfg_entry_point: str = "env_cfg_entry_point",
 ):
     """Resolve env and agent configs with Hydra overrides, presets, scalars, and interpolations applied.
 
@@ -534,13 +521,14 @@ def resolve_task_config(
         overrides: Optional Hydra arguments to use instead of reading them from
             :data:`sys.argv`. This keeps programmatic task composition on the same
             path as command-line composition. Defaults to None.
+        env_cfg_entry_point: Registered environment configuration for this workflow.
 
     Returns:
         Tuple of (env_cfg, agent_cfg) fully resolved.
     """
     task = task_name.split(":")[-1]
     env_cfg, agent_cfg, hydra_args = register_task(
-        task, agent_cfg_entry_point, play_mode=play_mode, overrides=overrides
+        task, agent_cfg_entry_point, play_mode=play_mode, overrides=overrides, env_cfg_entry_point=env_cfg_entry_point
     )
     if not hydra_args:
         return replace_strings_with_env_cfg_spaces(env_cfg), agent_cfg
@@ -565,6 +553,7 @@ def register_task(
     agent_entry: str | None,
     play_mode: bool = False,
     overrides: Sequence[str] | None = None,
+    env_cfg_entry_point: str = "env_cfg_entry_point",
 ) -> tuple:
     """Load configs, collect presets recursively, register base config to Hydra.
 
@@ -578,6 +567,7 @@ def register_task(
             configuration's ``play_mode`` method after loading. Defaults to False.
         overrides: Optional Hydra arguments to compose instead of :data:`sys.argv`.
             Non-string literals replace resolved preset values; strings at preset paths select alternatives.
+        env_cfg_entry_point: Registered environment configuration for this workflow.
 
     Returns:
         Tuple of ``(env_cfg, agent_cfg, hydra_args)`` where presets have been
@@ -586,7 +576,7 @@ def register_task(
     """
     from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
-    env_cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
+    env_cfg = load_cfg_from_registry(task_name, env_cfg_entry_point)
     agent_cfg = load_cfg_from_registry(task_name, agent_entry) if agent_entry else None
 
     # CLI preset tokens: ``presets=NAME[,...]`` broadcasts (no typing claim),
@@ -713,12 +703,6 @@ def register_task(
                 vars(choices)[VISUALIZER_PRESET_FIELDS.get(backend.visualizer_type, backend.visualizer_type)] = backend
             viewer.backend = resolve_presets(choices, overrides={"": selectors[PresetTarget.VISUALIZER.matches]})
         env_cfg.sim.visualizer_cfgs = viewers
-
-    # A deprecated Kit backend warns once its selection resolved, so a rejected choice reports only its own error.
-    kit_selectors = _kit_selectors_in_use(env_cfg)
-    for name in dict.fromkeys(global_presets):
-        if name in consumed_presets and name in kit_selectors:
-            warn_kit_selector(name, stacklevel=user_stacklevel() - 1)
 
     # apply play-mode overrides after preset resolution so they act on the resolved
     # config, and before scalar overrides so explicit user values still win

@@ -48,16 +48,6 @@ from isaaclab.sim import SimulationContext
 from isaaclab.test.utils import test_devices
 
 
-def _model_stub(state_attributes=()) -> SimpleNamespace:
-    """Model stand-in carrying what solver construction reads before the Newton solver exists."""
-    return SimpleNamespace(
-        get_requested_state_attributes=lambda: list(state_attributes),
-        articulation_start=None,
-        articulation_end=None,
-        _has_body_variants=False,
-    )
-
-
 def test_solver_kwargs_include_configured_options_and_newton_deterministic_mode():
     """Solver construction receives the selected options and outer Newton determinism mode."""
     kwargs = solver_kwargs(SolverXPBD, XPBDSolverCfg(), wp.DeterministicMode.GPU_TO_GPU)
@@ -66,6 +56,11 @@ def test_solver_kwargs_include_configured_options_and_newton_deterministic_mode(
     steel_kwargs = solver_kwargs(newton.solvers.SolverSteel, SteelSolverCfg(), wp.DeterministicMode.GPU_TO_GPU)
     assert steel_kwargs["friction_anchor_beta"] == 0.0
     assert steel_kwargs["use_parallel_streams"] is False
+    assert steel_kwargs["contact_gap_gate"] is None
+    gated_kwargs = solver_kwargs(
+        newton.solvers.SolverSteel, SteelSolverCfg(contact_gap_gate=0.0), wp.DeterministicMode.GPU_TO_GPU
+    )
+    assert gated_kwargs["contact_gap_gate"] == 0.0
     parallel_kwargs = solver_kwargs(
         newton.solvers.SolverSteel,
         SteelSolverCfg(use_parallel_streams=True, parallel_tree=True),
@@ -163,42 +158,62 @@ def test_replicated_joint_properties_follow_schema_precedence(monkeypatch, solve
 
 
 @pytest.mark.parametrize("device", test_devices())
-def test_mjwarp_authored_reset_imports_only_selected_worlds(device):
-    """Authored state reaches MuJoCo for selected worlds, including during CUDA graph replay."""
+def test_mjwarp_reset_preserves_authored_state_and_clears_only_selected_history(device):
+    """Masked resets preserve joint writes for the next step, including during CUDA graph replay."""
+    cfg = MJWarpSolverCfg(use_mujoco_cpu=device == "cpu")
+    world_count = 1 if cfg.use_mujoco_cpu else 2
     builder = ModelBuilder(gravity=(0.0, 0.0, 0.0))
-    for _ in range(2):
+    for _ in range(world_count):
         builder.begin_world()
         body = builder.add_link(mass=1.0, inertia=wp.mat33(np.eye(3)))
         joint = builder.add_joint_revolute(parent=-1, child=body, axis=(0, 0, 1))
         builder.add_articulation([joint])
         builder.end_world()
     model = builder.finalize(device=device)
-    cfg = MJWarpSolverCfg(use_mujoco_cpu=device == "cpu", update_data_interval=2)
-    solver = SolverMuJoCo(model, use_mujoco_cpu=cfg.use_mujoco_cpu, separate_worlds=True, update_data_interval=2)
+    driver = MJWarpSolver(cfg, model, wp.DeterministicMode.NOT_GUARANTEED)
+    solver = driver.native
     state = model.state()
-    world_mask = wp.zeros(3, dtype=wp.bool, device=device)
+    control = model.control()
+    world_mask = wp.zeros(world_count + 1, dtype=wp.bool, device=device)
     data = solver.mj_data if cfg.use_mujoco_cpu else solver.mjw_data
     # Zero-copy views give native NumPy and Warp buffers the same fill/read interface.
-    qpos = wp.array(data.qpos, copy=False, device=device)
-    qvel = wp.array(data.qvel, copy=False, device=device)
-    qpos.fill_(1.25)
-    qvel.fill_(-0.75)
-    reset = functools.partial(solver_driver(MJWarpSolver, cfg, solver).reset, state, world_mask)
+    warmstart = wp.array(data.qacc_warmstart, copy=False, device=device)
+    state.joint_q.fill_(1.25)
+    state.joint_qd.fill_(-0.75)
+    reset = functools.partial(driver.reset, state, world_mask)
     reset()  # Warm the reset kernels with an empty mask before capture.
     if not cfg.use_mujoco_cpu:
         with wp.ScopedCapture(device=device) as capture:
             reset()
         reset = functools.partial(wp.capture_launch, capture.graph)
 
-    count = 1 if cfg.use_mujoco_cpu else 2  # Native MuJoCo exposes only template world 0.
-    for world, expected_q, expected_qd in ((1, [1.25, 0.25], [-0.75, 0.5]), (0, [-0.25, 0.25], [-0.5, 0.5])):
-        state.joint_q.fill_(expected_q[world])
-        state.joint_qd.fill_(expected_qd[world])
+    expected_q = np.full(world_count, 1.25)
+    expected_qd = np.full(world_count, -0.75)
+    for world in reversed(range(world_count)):
+        expected_q[world] = 0.25 if world else -0.25
+        expected_qd[world] = 0.5 if world else -0.5
+        state.joint_q[world : world + 1].fill_(expected_q[world])
+        state.joint_qd[world : world + 1].fill_(expected_qd[world])
+        warmstart.fill_(3.0)
         world_mask.zero_()
         world_mask[world : world + 1].fill_(True)
         reset()
-        np.testing.assert_allclose(qpos.numpy().ravel(), expected_q[:count])
-        np.testing.assert_allclose(qvel.numpy().ravel(), expected_qd[:count])
+        expected_history = np.full(world_count, 3.0)
+        expected_history[world] = 0.0
+        np.testing.assert_allclose(warmstart.numpy().ravel(), expected_history)
+        np.testing.assert_allclose(state.joint_q.numpy(), expected_q, rtol=1e-5)
+        np.testing.assert_allclose(state.joint_qd.numpy(), expected_qd, rtol=1e-5)
+        solver.step(state, state, control, None, 0.01)
+        expected_q += 0.01 * expected_qd
+        np.testing.assert_allclose(state.joint_q.numpy(), expected_q, rtol=1e-5)
+        np.testing.assert_allclose(state.joint_qd.numpy(), expected_qd, rtol=1e-5)
+
+
+@pytest.mark.parametrize("option", ["ls_parallel", "update_data_interval"])
+def test_mjwarp_removed_options_are_rejected(option):
+    """Removed solver options fail at configuration rather than being silently ignored."""
+    with pytest.raises(TypeError, match=option):
+        MJWarpSolverCfg(**{option: 1})
 
 
 @pytest.fixture
@@ -210,18 +225,14 @@ def recorded_mujoco_kwargs(monkeypatch) -> list[dict]:
     return constructed
 
 
-def test_mjwarp_determinism_disables_sensors_unless_a_sensor_needs_them(recorded_mujoco_kwargs):
-    """A guarantee builds MJWarp without its sensor stage, and refuses sensors that need that stage."""
+def test_mjwarp_determinism_disables_mujoco_sensor_stage(recorded_mujoco_kwargs):
+    """A guarantee disables MuJoCo sensors without changing the caller's solver configuration."""
     solver_cfg = MJWarpSolverCfg()
+    model = object()
 
-    MJWarpSolver(solver_cfg, _model_stub(), wp.DeterministicMode.NOT_GUARANTEED)
-    MJWarpSolver(solver_cfg, _model_stub(), wp.DeterministicMode.RUN_TO_RUN)
-    MJWarpSolver(solver_cfg, _model_stub({"body_qdd"}), wp.DeterministicMode.NOT_GUARANTEED)
-    for attr in ("body_qdd", "body_parent_f"):
-        with pytest.raises(ValueError, match="does not support deterministic physics"):
-            MJWarpSolver(solver_cfg, _model_stub({attr}), wp.DeterministicMode.RUN_TO_RUN)
-
-    assert [kwargs["disable_sensors"] for kwargs in recorded_mujoco_kwargs] == [False, True, False]
+    MJWarpSolver(solver_cfg, model, wp.DeterministicMode.NOT_GUARANTEED)
+    MJWarpSolver(solver_cfg, model, wp.DeterministicMode.RUN_TO_RUN)
+    assert [kwargs["disable_sensors"] for kwargs in recorded_mujoco_kwargs] == [False, True]
     assert solver_cfg.disable_sensors is False
 
 
@@ -242,7 +253,6 @@ _KAMINO_PADMM_FIELD_VALUES = [
     ("max_iterations", 13),
     ("primal_tolerance", 1.0e-5),
     ("dual_tolerance", 1.0e-5),
-    ("compl_tolerance", 1.0e-5),
     ("restart_tolerance", 0.5),
     ("rho_0", 0.5),
     ("rho_min", 1.0e-4),
@@ -288,6 +298,9 @@ def _assert_forwarded(config, field_values: list[tuple[str, object]]) -> None:
 
 def test_kamino_padmm_cfg_forwards_its_fields_and_not_isaac_lab_metadata():
     """Every tunable P-ADMM and dynamics field reaches Newton's config; Isaac Lab-only fields do not."""
+    with pytest.raises(TypeError, match="compl_tolerance"):
+        KaminoPADMMCfg(compl_tolerance=1.0e-5)
+
     solver_cfg = KaminoPADMMSolverCfg(
         sparse_jacobian=True,
         sparse_dynamics=True,
@@ -425,13 +438,12 @@ def test_mpm_prepare_builder_makes_kinematic_bodies_massless():
 
 
 @pytest.mark.skipif(not wp.get_cuda_device_count(), reason="CUDA is unavailable")
-def test_mpm_prepare_builder_converts_convex_meshes_before_solver_construction():
-    """Convex meshes become triangle meshes before implicit MPM consumes the model."""
+def test_mpm_solver_accepts_convex_hull_colliders():
+    """Convex hulls keep their geometry type, and implicit MPM is constructed with them as colliders."""
     builder = ModelBuilder()
     register_builder_attributes(builder, MPMSolverCfg())
-    mesh = newton.Mesh(vertices=[(-1.0, -1.0, 0.0), (1.0, -1.0, 0.0), (0.0, 1.0, 0.0)], indices=[0, 1, 2])
-    shape = builder.add_shape_mesh(builder.add_body(), mesh=mesh)
-    builder.shape_type[shape] = newton.GeoType.CONVEX_MESH
+    mesh = newton.Mesh.create_box(1.0, 1.0, 0.05)
+    shape = builder.add_shape_convex_hull(builder.add_body(), mesh=mesh)
     builder.add_particles(
         pos=[(0.0, 0.0, 0.1)],
         vel=[(0.0, 0.0, 0.0)],
@@ -444,7 +456,7 @@ def test_mpm_prepare_builder_converts_convex_meshes_before_solver_construction()
     solver_cfg = MPMSolverCfg(max_iterations=2, voxel_size=0.05)
     solver = MPMSolver(solver_cfg, builder.finalize(device="cuda:0"), wp.DeterministicMode.NOT_GUARANTEED).native
 
-    assert builder.shape_type[shape] == newton.GeoType.MESH
+    assert builder.shape_type[shape] == newton.GeoType.CONVEX_MESH
     assert isinstance(solver, SolverImplicitMPM)
 
 
@@ -499,7 +511,7 @@ def test_mpm_capture_supports_only_static_topology(overrides, expected):
     assert mpm_supports_graph_capture(SimpleNamespace(**(values | overrides))) is expected
 
 
-def test_mpm_checks_sparse_grid_status_only_after_a_graph_replay():
+def test_mpm_checks_sparse_grid_status_after_eager_and_replayed_steps():
     calls = []
     solver = object.__new__(SolverImplicitMPM)
     solver.check_sparse_grid_rebuild_status = lambda: calls.append("check")
@@ -508,7 +520,7 @@ def test_mpm_checks_sparse_grid_status_only_after_a_graph_replay():
     driver.check_step(False, False)
     driver.check_step(True, False)
 
-    assert calls == ["check"]
+    assert calls == ["check", "check"]
 
 
 def test_implicit_mpm_solvers_finds_mpm_entries_of_a_coupled_solver():

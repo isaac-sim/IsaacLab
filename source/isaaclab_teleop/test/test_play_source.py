@@ -19,7 +19,7 @@ from isaaclab_teleop.source import PlaybackStopped
 
 from isaaclab.utils import instantiate
 
-pytestmark = [pytest.mark.unit, pytest.mark.kitless]
+pytestmark = pytest.mark.unit
 
 
 @pytest.fixture

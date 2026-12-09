@@ -158,7 +158,9 @@ def run_live_workflow(monkeypatch):
         monkeypatch.setattr(
             agent,
             "args_cli",
-            agent._build_parser().parse_args(["--task", "Test", "--ovxr", "--ovxr_step_hz", str(step_hz)]),
+            agent._build_parser().parse_args(
+                ["--task", "Test", "--ovxr", *([] if step_hz is None else ["--ovxr_step_hz", str(step_hz)])]
+            ),
             raising=False,
         )
         monkeypatch.setattr(agent, "has_kit", lambda: False)
@@ -172,34 +174,35 @@ def run_live_workflow(monkeypatch):
     return run
 
 
-def test_teleop_se3_agent_yields_only_when_ovxr_is_idle(monkeypatch):
-    """A paused kitless loop must yield without slowing Kit or active physics frames."""
+def test_ovxr_pacing_helper_skips_unthrottled_work_and_waits_out_paused_polling(monkeypatch):
+    """No wait without OVXR or for unthrottled active control; paused polling waits out the environment step."""
     from isaaclab_teleop.entrypoints import _ovxr_runtime
 
     sleeps = []
     monkeypatch.setattr(time, "sleep", sleeps.append)
     monkeypatch.setattr(time, "perf_counter", lambda: 10.003)
-    yield_idle = _ovxr_runtime.pace_ovxr_control_loop
+    pace = _ovxr_runtime.pace_ovxr_control_loop
 
     timing = {"iteration_started_s": 10.0, "action_period_s": 0.02}
-    yield_idle(using_ovxr=False, action_applied=False, **timing)
-    yield_idle(using_ovxr=True, action_applied=True, **timing)
+    pace(using_ovxr=False, action_applied=False, **timing)
+    pace(using_ovxr=True, action_applied=True, step_hz=0.0, **timing)
     assert sleeps == []
 
-    yield_idle(using_ovxr=True, action_applied=False, **timing)
+    pace(using_ovxr=True, action_applied=False, **timing)
     assert sleeps == pytest.approx([0.017])
-    yield_idle(using_ovxr=True, action_applied=False, iteration_started_s=9.9, action_period_s=0.02)
-    assert sleeps == pytest.approx([0.017])  # Slow input work needs no added delay.
+    sleeps.clear()
+    pace(using_ovxr=True, action_applied=True, iteration_started_s=9.9, action_period_s=0.02)
+    assert sleeps == []  # Slow work needs no added delay.
 
 
 @pytest.mark.parametrize(
-    "active,step_hz,expected_polls",
-    [(False, 0.0, 6), (True, 25.0, 3), (None, 25.0, 3)],
+    "active,step_hz,step_dt,expected_polls",
+    [(False, 0.0, 0.02, 6), (True, 25.0, 0.02, 3), (None, 25.0, 0.02, 3), (True, None, 0.04, 3)],
 )
 def test_kitless_loop_respects_control_rate_and_processes_reset(
-    monkeypatch, run_live_workflow, active, step_hz, expected_polls
+    monkeypatch, run_live_workflow, active, step_hz, step_dt, expected_polls
 ):
-    """The real caller preserves idle pacing and applies an explicit active limit."""
+    """The real caller preserves idle pacing, applies an explicit active limit and defaults to the env step."""
     from types import SimpleNamespace
 
     import torch
@@ -236,7 +239,7 @@ def test_kitless_loop_respects_control_rate_and_processes_reset(
         nonlocal advances, clock
         assert anchor_ready, "Input cannot read an unseeded post-reset anchor"
         advances += 1
-        clock += 0.003  # Caller work consumes part of the independent 20ms action budget.
+        clock += 0.003  # Caller input work consumes part of each iteration.
         return torch.ones((1, 36)) if active or (sequence and advances != 4) else None
 
     def step(value):
@@ -258,7 +261,7 @@ def test_kitless_loop_respects_control_rate_and_processes_reset(
     )
     monkeypatch.setattr(agent, "time", SimpleNamespace(perf_counter=lambda: clock, sleep=sleep))
     run_live_workflow(
-        SimpleNamespace(sim=sim, reset=reset, step_dt=0.02, num_envs=1, step=step),
+        SimpleNamespace(sim=sim, reset=reset, step_dt=step_dt, num_envs=1, step=step),
         SimpleNamespace(
             advance=advance,
             reset=lambda: None,
@@ -566,7 +569,9 @@ def test_record_ovxr_loop_follows_live_presentation_and_shutdown_order(run_recor
         close=lambda: events.append("env-close"),
     )
     original = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
-    run_record_workflow(env, session, events, "--mcap_record_path", "session.mcap", create_device=create_device)
+    run_record_workflow(
+        env, session, events, "--mcap_record_path", "session.mcap", "--ovxr_step_hz", "0", create_device=create_device
+    )
 
     assert events == [
         "xr-prepare",
@@ -862,6 +867,7 @@ def test_require_hand_replay_data_option_is_off_by_default_and_documents_synchro
 def test_kitless_replay_without_ovxr_rejects_a_task_target_frame(monkeypatch, kitless, ovxr, rejected):
     """Only Kit or the OVXR session reads the task's target frame, so a headless kitless replay stops before launch."""
     import isaaclab_teleop
+    from isaaclab_isaacsim.physics import PhysxCfg
     from isaaclab_ov.physics import OvPhysxCfg
     from isaaclab_teleop.entrypoints import teleop_replay_agent as replay
 
@@ -877,8 +883,7 @@ def test_kitless_replay_without_ovxr_rejects_a_task_target_frame(monkeypatch, ki
     monkeypatch.setattr(replay, "hydra_overrides", None, raising=False)
     replay._parse_args()
     cfg = SimpleNamespace(
-        # An unset physics selection runs Isaac Sim PhysX, which needs Kit.
-        sim=SimulationCfg(physics=OvPhysxCfg() if kitless else None),
+        sim=SimulationCfg(physics=OvPhysxCfg() if kitless else PhysxCfg()),
         scene=SimpleNamespace(num_envs=1),
         isaac_teleop=isaaclab_teleop.IsaacTeleopCfg(target_frame_prim_path="{ENV_REGEX_NS}/Robot/base"),
         terminations=SimpleNamespace(),
@@ -1058,7 +1063,6 @@ def test_ovxr_rejects_task_conflicts_before_generic_launch_validation(monkeypatc
 @pytest.mark.parametrize(
     "task_name,physics",
     [
-        ("IsaacContrib-PickPlace-GR1T2-Abs", "isaacsim_physx"),
         ("IsaacContrib-PickPlace-GR1T2-Abs", "ovphysx"),
         ("IsaacContrib-PickPlace-GR1T2-Abs", "newton_mjwarp"),
         ("IsaacContrib-PickPlace-Locomanipulation-G1-Abs", "ovphysx"),
@@ -1070,10 +1074,9 @@ def test_ovxr_rejects_task_conflicts_before_generic_launch_validation(monkeypatc
 def test_teleop_launcher_prepares_humanoid_backends(monkeypatch, task_name, physics):
     """The entrypoint runs the task's preparation hook for the selected standalone backend."""
     # Standalone backends run under --ovxr, which removes the task cameras before launch validation.
-    ovxr = () if physics == "isaacsim_physx" else ("--ovxr",)
-    agent = _load_teleop_agent(monkeypatch, "--task", task_name, "--physics", physics, *ovxr)
+    agent = _load_teleop_agent(monkeypatch, "--task", task_name, "--physics", physics, "--ovxr")
     env_cfg, _teleop_cfg, _use_isaac_teleop, _selected_cameras = agent._resolve_env_cfg()
-    assert env_cfg._prepared_physics_backend == (None if physics == "isaacsim_physx" else physics)
+    assert env_cfg._prepared_physics_backend == physics
 
 
 def test_task_action_hook_validates_before_and_after_conditioning(monkeypatch):
@@ -1651,34 +1654,6 @@ def test_task_preparation_precedes_ovxr_simulation_context(monkeypatch, entrypoi
     assert calls == ["prepare", "launch", "context"]
 
 
-_UNSET_PHYSICS_TASK = "IsaacContrib-PickPlace-GR1T2-Abs"
-_UNSET_PHYSICS_OVXR_ERROR = rf"task '{_UNSET_PHYSICS_TASK}' leaves sim.physics unset.*Run this task with --xr"
-
-
-def _unset_task_physics(monkeypatch, module):
-    """Resolve the real task configuration, then leave ``sim.physics`` at its default ``None``."""
-    real_resolve = module.resolve_task_config
-
-    def resolve(*args, **kwargs):
-        env_cfg, agent_cfg = real_resolve(*args, **kwargs)
-        env_cfg.sim.physics = None
-        return env_cfg, agent_cfg
-
-    monkeypatch.setattr(module, "resolve_task_config", resolve)
-
-
-def test_live_unset_task_physics_keeps_simulation_default(monkeypatch):
-    """``physics=None`` must reach SimulationContext's PhysxCfg default and launch Kit for it."""
-    from isaaclab.app.sim_launcher import validate_launch
-
-    agent = _load_teleop_agent(monkeypatch, "--task", _UNSET_PHYSICS_TASK, "--disable_external_cameras")
-    _unset_task_physics(monkeypatch, agent)
-    env_cfg = agent._resolve_env_cfg()[0]
-    assert env_cfg.sim.physics is None
-    _configs, kit_sources = validate_launch(env_cfg, vars(agent.args_cli).copy())
-    assert kit_sources
-
-
 def test_ovxr_omitted_launch_options_match_documented_defaults(monkeypatch):
     """The shortened ``--ovxr`` command keeps the documented CloudXR profile, launch policy and visualizers."""
     from isaaclab.app.sim_launcher import validate_launch
@@ -1700,39 +1675,6 @@ def test_ovxr_omitted_launch_options_match_documented_defaults(monkeypatch):
     assert left_cfg.visualizer_cfgs == right_cfg.visualizer_cfgs == []
     assert parse("--ovxr", "--no-auto_launch_cloudxr").auto_launch_cloudxr is False
     assert parse("--ovxr", "--cloudxr_env", "none").cloudxr_env is None
-
-
-def test_live_ovxr_rejects_unset_task_physics_before_launch(monkeypatch):
-    agent = _load_teleop_agent(monkeypatch, "--task", _UNSET_PHYSICS_TASK, "--ovxr")
-    _unset_task_physics(monkeypatch, agent)
-    with pytest.raises(ValueError, match=_UNSET_PHYSICS_OVXR_ERROR):
-        agent._resolve_env_cfg()
-
-
-@pytest.mark.parametrize("ovxr", [False, True])
-def test_replay_unset_task_physics_keeps_simulation_default_or_rejects_ovxr(monkeypatch, ovxr):
-    from isaaclab_teleop.entrypoints import teleop_replay_agent as replay
-
-    from isaaclab_tasks.utils import parse_cfg
-
-    argv = ["teleop_replay_agent.py", "--task", _UNSET_PHYSICS_TASK, "--replay_file", "recording.mcap"]
-    if ovxr:
-        argv.append("--ovxr")
-    monkeypatch.setattr(sys, "argv", argv)
-    monkeypatch.setattr(replay, "args_cli", None, raising=False)
-    monkeypatch.setattr(replay, "hydra_overrides", None, raising=False)
-    replay._parse_args()
-    _unset_task_physics(monkeypatch, parse_cfg)
-    if ovxr:
-        with pytest.raises(ValueError, match=_UNSET_PHYSICS_OVXR_ERROR):
-            replay._prepare_env_cfg(_UNSET_PHYSICS_TASK, 1, None, overrides=replay.hydra_overrides)
-        return
-    env_cfg, _success, _cameras = replay._prepare_env_cfg(
-        _UNSET_PHYSICS_TASK, 1, None, overrides=replay.hydra_overrides
-    )
-    # No physics selection defaults to Isaac Sim PhysX, which launches Kit without a forced requirement.
-    assert env_cfg.sim.physics is None
-    assert not getattr(replay.args_cli, "require_kit", False)
 
 
 def test_rejected_ovxr_frame_does_not_render_on_the_control_thread(monkeypatch, run_live_workflow):

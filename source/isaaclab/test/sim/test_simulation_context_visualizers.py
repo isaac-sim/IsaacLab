@@ -59,6 +59,7 @@ class _FakePhysicsManager:
 
     def step(self):
         self.step_calls += 1
+        return 1
 
     def wait_for_playing(self):
         self.wait_for_playing_calls += 1
@@ -385,6 +386,9 @@ class _DummyViserSceneDataProvider:
         return 4
 
     def create_mapping(self, paths):
+        return None
+
+    def get_interactive_scene(self):
         return None
 
     def get_transforms(self, output, **kwargs):

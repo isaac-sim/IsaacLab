@@ -24,9 +24,9 @@ import pytest
         "IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs",
     ],
 )
-@pytest.mark.parametrize("physics", [None, "isaacsim_physx", "ovphysx", "newton_mjwarp"])
+@pytest.mark.parametrize("physics", [None, "ovphysx", "newton_mjwarp"])
 def test_registered_construction_prepares_only_standalone_backends(monkeypatch, task_name, physics):
-    """Registered humanoid construction prepares a standalone backend and leaves Kit physics unprepared."""
+    """Registered humanoid construction prepares the selected standalone backend."""
     import gymnasium as gym
 
     from isaaclab.envs import ManagerBasedRLEnv
@@ -43,7 +43,7 @@ def test_registered_construction_prepares_only_standalone_backends(monkeypatch, 
 
     def inspect_before_simulation(self, cfg, *args, **kwargs):
         self._is_closed = True
-        assert cfg._prepared_physics_backend == (physics if physics in ("ovphysx", "newton_mjwarp") else None)
+        assert cfg._prepared_physics_backend == ("ovphysx" if physics is None else physics)
         raise ConstructionReached
 
     monkeypatch.setattr(ManagerBasedRLEnv, "__init__", inspect_before_simulation)
@@ -128,10 +128,14 @@ def test_humanoid_preparation_preserves_caller_changes_and_rejects_backend_switc
             gym.make(task_name, cfg=prepared)
 
 
-def test_humanoid_preparation_resolves_directly_built_configs():
-    """A configuration built without task resolution is prepared with the default of every preset."""
-    from isaaclab_isaacsim.physics import PhysxCfg
-    from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
+@pytest.mark.parametrize("unset_physics", [False, True])
+def test_humanoid_preparation_resolves_directly_built_configs(unset_physics: bool) -> None:
+    """Direct construction prepares preset or simulation defaults with compatible RTX rendering."""
+    from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+    from isaaclab_ov.physics import OvPhysxCfg
+    from isaaclab_ov.renderers import OVRTXRendererCfg
+
+    from isaaclab.app import validate_launch
 
     from isaaclab_tasks.contrib.locomanip_pick_place.fixed_base_upper_body_ik_g1_env_cfg import (
         FixedBaseUpperBodyIKG1EnvCfg,
@@ -139,28 +143,15 @@ def test_humanoid_preparation_resolves_directly_built_configs():
     from isaaclab_tasks.contrib.teleop_physics_cfg import prepare_humanoid_teleop_environment
 
     cfg = FixedBaseUpperBodyIKG1EnvCfg()
+    if unset_physics:
+        cfg.sim.physics = None
     prepare_humanoid_teleop_environment(cfg)
-    assert type(cfg.sim.physics) is PhysxCfg
-    assert type(cfg.scene.robot_pov_cam.renderer_cfg) is IsaacRtxRendererCfg
-
-
-@pytest.mark.parametrize("kit", [False, True])
-def test_humanoid_preparation_resolves_the_physx_preset_like_the_simulation(monkeypatch, kit):
-    """``physics=physx`` prepares OvPhysX without Kit, as SimulationContext would later resolve it."""
-    from isaaclab_isaacsim.physics import PhysxCfg
-    from isaaclab_ov.physics import OvPhysxCfg
-
-    import isaaclab_tasks  # noqa: F401
-    from isaaclab_tasks.contrib import teleop_physics_cfg
-    from isaaclab_tasks.utils import parse_env_cfg
-
-    cfg = parse_env_cfg(
-        "IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs", device="cpu", num_envs=1, overrides=["physics=physx"]
-    )
-    monkeypatch.setattr(teleop_physics_cfg, "has_kit", lambda: kit)
-    teleop_physics_cfg.prepare_humanoid_teleop_environment(cfg)
-    assert type(cfg.sim.physics) is (PhysxCfg if kit else OvPhysxCfg)
-    assert cfg._prepared_physics_backend == (None if kit else "ovphysx")
+    assert type(cfg.sim.physics) is (NewtonCfg if unset_physics else OvPhysxCfg)
+    if unset_physics:
+        assert isinstance(cfg.sim.physics.solver_cfg, MJWarpSolverCfg)
+        assert cfg.sim.physics.solver_cfg.nconmax == 4096
+    validate_launch(cfg, {"visualizer": []})
+    assert type(cfg.scene.robot_pov_cam.renderer_cfg) is OVRTXRendererCfg
 
 
 def test_humanoid_preparation_rejects_an_unsupported_backend():

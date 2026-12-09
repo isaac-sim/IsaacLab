@@ -10,13 +10,13 @@ import logging
 import re
 import traceback
 import warnings
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import torch
 import warp as wp
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_newton.physics import NewtonCfg
 from isaaclab_visualizers.kit import KitBackendCfg
 
 from .. import cloner
@@ -25,7 +25,6 @@ from ..app.settings_manager import get_settings_manager
 from ..cloner.cloner_cfg import DEFAULT_ENV_TEMPLATE, expand_env_regex_ns
 from ..markers.vis_marker_registry import VisMarkerRegistry
 from ..physics import PhysicsCfg, PhysicsEvent, PhysicsManager
-from ..physics.physics_manager_cfg import _resolve_physx_auto_cfg
 from ..renderers.render_context import RenderContext
 from ..renderers.renderer_cfg import RendererCfg
 from ..scene_data import REQUIRES_STAGE_AND_MODEL, SceneDataProvider
@@ -36,7 +35,13 @@ from ..utils.string import clear_resolve_matching_names_cache, string_to_callabl
 from ..utils.version import has_kit
 from ..visualizers.base_visualizer import BaseVisualizer
 from ..visualizers.image_view import ImageView
-from ..visualizers.visualizer_cfg import PerspectiveCameraCfg, SceneCameraCfg, VisualizerCfg, migrate_visualizer_cfgs
+from ..visualizers.visualizer_cfg import (
+    PerspectiveCameraCfg,
+    SceneCameraCfg,
+    TrackingCameraCfg,
+    VisualizerCfg,
+    migrate_visualizer_cfgs,
+)
 from .utils import create_new_stage
 from .utils import stage as stage_utils
 
@@ -49,6 +54,27 @@ from .simulation_cfg import BackendCfg, SimulationCfg
 from .spawners import DomeLightCfg, GroundPlaneCfg
 
 logger = logging.getLogger(__name__)
+
+
+def _with_free_view(
+    cameras: list[PerspectiveCameraCfg | SceneCameraCfg],
+    eye: tuple[float, float, float],
+    lookat: tuple[float, float, float],
+    focal_length: float,
+) -> list[PerspectiveCameraCfg | SceneCameraCfg]:
+    """Return *cameras* with a free perspective view added when it has tracking cameras but no free view of its own.
+
+    A tracking camera follows a robot or frames an environment, so the interactive view that a user moves stays
+    available beside it, at the visualizer's own ``eye``, ``lookat`` and ``focal_length``. The free view goes
+    right before the first tracking camera, so scene cameras declared ahead of it stay first. This camera policy is
+    temporary here: the visualizers should resolve their own camera lists from ``VisualizerCfg.cameras``.
+    """
+    perspective = [camera for camera in cameras if isinstance(camera, PerspectiveCameraCfg)]
+    if perspective and all(isinstance(camera, TrackingCameraCfg) for camera in perspective):
+        free = PerspectiveCameraCfg(eye=eye, lookat=lookat, focal_length=focal_length)
+        first_tracking = next(i for i, camera in enumerate(cameras) if isinstance(camera, PerspectiveCameraCfg))
+        return [*cameras[:first_tracking], free, *cameras[first_tracking:]]
+    return cameras
 
 
 class SimulationContext:
@@ -121,13 +147,12 @@ class SimulationContext:
 
         use_isaac_sim = has_kit()
         if self.cfg.physics is None:
-            self.cfg.physics = PhysxCfg()
+            self.cfg.physics = NewtonCfg()
         elif not isinstance(self.cfg.physics, PhysicsCfg):
             raise TypeError(
                 f"SimulationCfg.physics must be a concrete PhysicsCfg, got {type(self.cfg.physics).__name__}."
             )
-        self._physics = _resolve_physx_auto_cfg(self.cfg.physics, use_isaac_sim=use_isaac_sim)
-        self.cfg.physics = self._physics
+        self._physics = self.cfg.physics
         self._physics.class_type._prepare_stage_creation()
 
         # Get or create stage based on config
@@ -231,7 +256,7 @@ class SimulationContext:
         self._is_playing = False
         self._is_stopped = True
 
-        # Monotonic physics-step counter used by camera sensors for data freshness checks.
+        # Physics steps integrated; the simulation time and the freshness checks of camera sensors derive from it.
         self._physics_step_count: int = 0
         # Monotonic render-generation counter. This increments whenever render()
         # is executed and lets downstream camera freshness logic distinguish
@@ -375,7 +400,7 @@ class SimulationContext:
         return self.cfg.dt
 
     def get_physics_step_count(self) -> int:
-        """Return the monotonic physics step counter (incremented each :meth:`step`)."""
+        """Return the physics steps integrated, counted after each :meth:`step` and :meth:`after_replay`."""
         return self._physics_step_count
 
     @property
@@ -426,12 +451,15 @@ class SimulationContext:
                         eye=visualizer.cfg.eye, lookat=visualizer.cfg.lookat, focal_length=visualizer.cfg.focal_length
                     )
                 ])  # fmt: skip
+            cameras = _with_free_view(cameras, visualizer.cfg.eye, visualizer.cfg.lookat, visualizer.cfg.focal_length)
             if visualizer.cfg.view is None and visualizer.cfg.streaming_view:
                 sensors = self._scene_data_provider.get_camera_sensors()
                 env_template = self._clone_plan.env_template if self._clone_plan is not None else DEFAULT_ENV_TEMPLATE
                 for gt_type in visualizer.cfg.streaming_gt_types:
                     sensor_key_for_gt_type(gt_type)
-                if visualizer.cfg.cameras is None:
+                # tracking cameras only add to the scene cameras the visualizer would find on its own
+                discovered = visualizer.cfg.cameras is None or visualizer.cfg.tracking_cameras_only()
+                if discovered:
                     if visualizer.cfg.streaming_sensor_prim_path is not None:
                         cameras.insert(0, SceneCameraCfg(prim_path=visualizer.cfg.streaming_sensor_prim_path))
                     else:
@@ -504,9 +532,15 @@ class SimulationContext:
                 return float(viz_dt)
         return self._viz_dt
 
-    def set_camera_view(self, eye: tuple, target: tuple) -> None:
-        """Set camera view on all visualizers that support it."""
-        self._pending_camera_view = (tuple(eye), tuple(target))
+    def set_camera_view(self, eye: Sequence[float], target: Sequence[float]) -> None:
+        """Set camera view on all visualizers that support it.
+
+        Args:
+            eye: Camera eye position in the world frame [m], as a three-element sequence.
+            target: Camera target position in the world frame [m], as a three-element sequence.
+        """
+        eye, target = tuple(eye), tuple(target)
+        self._pending_camera_view = (eye, target)
         for viz in self._visualizers:
             viz.set_camera_view(eye, target)
 
@@ -586,6 +620,13 @@ class SimulationContext:
         """
         # Block while the GUI timeline is paused so the entire training loop freezes.
         # See: https://github.com/isaac-sim/IsaacLab/issues/4279
+        self._wait_while_paused()
+        self._physics_step_count += self.backend_manager.step()
+        if render and self.is_rendering:
+            self.render()
+
+    def _wait_while_paused(self) -> None:
+        """Block while the timeline or a visualizer is paused, keeping the visualizers responsive."""
         self.backend_manager.wait_for_playing()
         visualizers_to_remove = []
         for viz in self._visualizers:
@@ -596,10 +637,19 @@ class SimulationContext:
                 logger.error("Error stepping visualizer '%s': %s", type(viz).__name__, exc)
                 visualizers_to_remove.append(viz)
         self._remove_visualizers(visualizers_to_remove)
-        self._physics_step_count += 1
-        self.backend_manager.step()
-        if render and self.is_rendering:
-            self.render()
+
+    def after_replay(self, num_steps: int) -> None:
+        """Do the host work of :meth:`step` for steps whose device work a CUDA graph replayed.
+
+        A replayed graph runs the physics steps it recorded, but not their host work: this blocks while the timeline
+        or a visualizer is paused, lets the physics backend account for the steps, and counts the physics steps they
+        integrated.
+
+        Args:
+            num_steps: Calls of :meth:`step` that the graph recorded.
+        """
+        self._wait_while_paused()
+        self._physics_step_count += self.backend_manager.after_replay(num_steps)
 
     def render(self, mode: int | None = None, skip_app_pumping: bool = False) -> None:
         """Update visualizers and render the scene.

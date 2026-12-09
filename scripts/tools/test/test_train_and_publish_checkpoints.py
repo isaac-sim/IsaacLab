@@ -13,6 +13,8 @@ from types import SimpleNamespace
 import gymnasium as gym
 import pytest
 
+from isaaclab_rl.utils.pretrained_checkpoint import get_pretrained_checkpoint_agent_variant
+
 from isaaclab_tasks.utils.hydra import PresetTarget, collect_presets, enumerate_task_presets
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
@@ -94,10 +96,10 @@ def test_job_commands_use_uv_run_isaaclab() -> None:
     job = CheckpointJob(
         workflow="rsl_rl",
         task_name="Isaac-Test",
-        physics_backend="physx",
+        physics_backend="newtonmjwarp",
         render_backend="none",
         preset_names=("depth",),
-        physics_selector="isaacsim_physx",
+        physics_selector="newton_mjwarp",
     )
     args = Namespace(max_iterations=None, num_envs=None)
 
@@ -106,8 +108,8 @@ def test_job_commands_use_uv_run_isaaclab() -> None:
 
     assert train_command[:4] == ["uv", "run", "isaaclab", "train"]
     assert play_command[:4] == ["uv", "run", "isaaclab", "play"]
-    assert train_command[-2:] == ["physics=isaacsim_physx", "presets=depth"]
-    assert play_command[-2:] == ["physics=isaacsim_physx", "presets=depth"]
+    assert train_command[-2:] == ["physics=newton_mjwarp", "presets=depth"]
+    assert play_command[-2:] == ["physics=newton_mjwarp", "presets=depth"]
 
 
 def test_build_core_jobs_includes_declared_checkpoint_presets(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -164,27 +166,16 @@ def test_build_core_jobs_includes_franka_holding_training_jobs(monkeypatch: pyte
     assert _training_command(holding_job, args, smoke=False)[-2:] == ["physics=newton_mjwarp", "presets=hold"]
 
 
-def test_select_physics_variants_uses_concrete_isaac_sim_physx() -> None:
-    """The normalized PhysX job must not resolve through the automatic selector."""
-    variants = ["physx", "isaacsim_physx", "ovphysx", "newton_mjwarp"]
-
-    selections = _select_physics_variants("Isaac-Test", variants, "physx", ["physx", "newtonmjwarp"])
-
-    assert selections == [("physx", "isaacsim_physx"), ("newtonmjwarp", "newton_mjwarp")]
-
-
 def test_select_physics_variants_includes_franka_osc_newton_mjwarp() -> None:
     """The effort-limited OSC task is supported by Newton MJWarp."""
-    selections = _select_physics_variants(
-        "Isaac-Reach-Franka-OSC", ["isaacsim_physx", "newton_mjwarp"], "physx", ["newtonmjwarp"]
-    )
+    selections = _select_physics_variants("Isaac-Reach-Franka-OSC", ["newton_mjwarp"], "physx", ["newtonmjwarp"])
 
     assert selections == [("newtonmjwarp", "newton_mjwarp")]
 
 
 def test_select_physics_variants_selects_coupled_newton_preset() -> None:
     """Coupled tasks must publish under the MJWarp backend using their proxy preset."""
-    variants = ["physx", "isaacsim_physx", "ovphysx", "newton_mjwarp_vbd_proxy"]
+    variants = ["physx", "ovphysx", "newton_mjwarp_vbd_proxy"]
 
     selections = _select_physics_variants("Isaac-Test", variants, "newtonmjwarp", ["newtonmjwarp"])
 
@@ -192,7 +183,7 @@ def test_select_physics_variants_selects_coupled_newton_preset() -> None:
 
 
 def test_select_physics_variants_does_not_fall_back_to_automatic_physx() -> None:
-    """A task without a concrete Isaac Sim selector must not run as OvPhysX."""
+    """A PhysX checkpoint job must not run as OvPhysX."""
     selections = _select_physics_variants("Isaac-Test", ["physx", "ovphysx"], "physx", ["physx"])
 
     assert selections == []
@@ -241,3 +232,20 @@ def test_publish_uses_collected_checkpoint_without_training_logs(
         f"Publishing {collected_path} -> omniverse://checkpoints/rsl_rl/Isaac-Test_depth_newtonmjwarp_none_rsl_rl.pt"
         in capsys.readouterr().out
     )
+
+
+@pytest.mark.parametrize("task_name", ["Isaac-Shadow-Handover-Direct", "Isaac-Reach-Franka"])
+def test_core_jobs_publish_the_agent_playback_resolves_unqualified(
+    monkeypatch: pytest.MonkeyPatch, task_name: str
+) -> None:
+    """Published checkpoints must keep the unqualified name that playback of the same agent fetches."""
+    task_spec = gym.spec(task_name)
+    monkeypatch.setattr("scripts.tools.train_and_publish_checkpoints.gym.registry", {task_spec.id: task_spec})
+    args = Namespace(physics_backends="newtonmjwarp", render_backends="newton")
+    env_cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
+
+    job = _build_core_jobs(args)[0]
+    agent = job.agent or f"{job.workflow}_cfg_entry_point"
+
+    assert get_pretrained_checkpoint_agent_variant(job.workflow, agent, env_cfg) is None
+    assert job.experiment_name == f"{task_name}_newtonmjwarp_none_{job.workflow}"

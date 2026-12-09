@@ -3,22 +3,20 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 import os
+from types import SimpleNamespace
 
 import pytest
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 from pxr import Usd, UsdGeom, UsdPhysics, UsdShade
 
 import isaaclab
 import isaaclab.sim as sim_utils
-from isaaclab.sim import SimulationCfg, SimulationContext
+from isaaclab.sim.spawners.from_files.from_files import spawn_from_usd_file
 from isaaclab.sim.spawners.materials.physics_materials_cfg import UsdPhysicsRigidBodyMaterialCfg
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
+from isaaclab.utils.version import standalone_importers_available
 
 pytestmark = pytest.mark.integration
 
@@ -26,18 +24,8 @@ pytestmark = pytest.mark.integration
 @pytest.fixture
 def sim():
     """Create a blank new stage for each test."""
-    # Create a new stage
-    sim_utils.create_new_stage()
-    # Simulation time-step
-    dt = 0.1
-    # Load kit helper
-    sim = SimulationContext(SimulationCfg(dt=dt))
-
-    yield sim
-
-    # cleanup after test
-    sim.stop()
-    sim.clear_instance()
+    stage = sim_utils.create_new_stage()
+    yield SimpleNamespace(stage=stage)
 
 
 @pytest.mark.isaacsim_ci
@@ -82,44 +70,6 @@ def test_spawn_usd_mesh_collision_props_target_colliders(sim, tmp_path):
 
 
 @pytest.mark.isaacsim_ci
-def test_spawn_usd_make_uninstanceable_applies_material_to_instance_colliders(sim, tmp_path):
-    """Test applying a physics material to colliders inside an instanceable USD asset."""
-    geometry_path = tmp_path / "geometry.usda"
-    geometry_stage = Usd.Stage.CreateNew(str(geometry_path))
-    geometry_root = UsdGeom.Xform.Define(geometry_stage, "/Geometry").GetPrim()
-    geometry_stage.SetDefaultPrim(geometry_root)
-    collider = UsdGeom.Cube.Define(geometry_stage, "/Geometry/Collider").GetPrim()
-    UsdPhysics.CollisionAPI.Apply(collider)
-    geometry_stage.GetRootLayer().Save()
-
-    asset_path = tmp_path / "asset.usda"
-    asset_stage = Usd.Stage.CreateNew(str(asset_path))
-    asset_root = UsdGeom.Xform.Define(asset_stage, "/Asset").GetPrim()
-    asset_stage.SetDefaultPrim(asset_root)
-    instance = UsdGeom.Xform.Define(asset_stage, "/Asset/collisions").GetPrim()
-    instance.GetReferences().AddReference(str(geometry_path), "/Geometry")
-    instance.SetInstanceable(True)
-    asset_stage.GetRootLayer().Save()
-
-    cfg = sim_utils.UsdFileCfg(
-        usd_path=str(asset_path),
-        make_uninstanceable=True,
-        physics_material=UsdPhysicsRigidBodyMaterialCfg(static_friction=0.73),
-    )
-    prim = cfg.func("/World/Asset", cfg)
-
-    assert prim.IsValid()
-    instance = sim.stage.GetPrimAtPath("/World/Asset/collisions")
-    collider = sim.stage.GetPrimAtPath("/World/Asset/collisions/Collider")
-    assert not instance.IsInstance()
-    assert not collider.IsInstanceProxy()
-    material = sim.stage.GetPrimAtPath("/World/Asset/material")
-    bound_material, _ = UsdShade.MaterialBindingAPI(collider).ComputeBoundMaterial(materialPurpose="physics")
-    assert bound_material.GetPath() == material.GetPath()
-    assert material.GetAttribute("physics:staticFriction").Get() == pytest.approx(0.73)
-
-
-@pytest.mark.isaacsim_ci
 def test_spawn_usd_fails(sim):
     """Test loading prim from Usd file fails when asset usd path is invalid."""
     # Spawn cone
@@ -132,6 +82,8 @@ def test_spawn_usd_fails(sim):
 @pytest.mark.isaacsim_ci
 def test_spawn_urdf(sim):
     """Test loading prim from URDF file."""
+    if not standalone_importers_available():
+        pytest.skip("isaacsim_urdf_importer is not installed in this environment.")
     # Spawn franka from the repository's URDF; the converter loads the importer itself
     cfg = sim_utils.UrdfFileCfg(
         asset_path=os.path.join(
@@ -203,24 +155,6 @@ def test_spawn_mesh_from_triangle_data(sim):
 
 
 @pytest.mark.isaacsim_ci
-def test_spawn_mesh_from_obj_file(sim, tmp_path):
-    """Test spawning an OBJ mesh file with a convex-hull collider."""
-    obj_path = tmp_path / "tetrahedron.obj"
-    obj_path.write_text(
-        "".join(f"v {x} {y} {z}\n" for x, y, z in _TET_VERTICES)
-        + "".join(f"f {a + 1} {b + 1} {c + 1}\n" for a, b, c in _TET_FACES)
-    )
-    cfg = sim_utils.MeshFileCfg(mesh=str(obj_path), **_CONVEX_HULL_COLLIDER)
-    prim = cfg.func("/World/FileMesh", cfg)
-
-    # the converted geometry is instanceable, so its meshes are instance proxies
-    meshes = [p for p in Usd.PrimRange(prim, Usd.TraverseInstanceProxies()) if p.IsA(UsdGeom.Mesh)]
-    assert meshes
-    assert all(p.HasAPI(UsdPhysics.CollisionAPI) for p in meshes)
-    assert all(UsdPhysics.MeshCollisionAPI(p).GetApproximationAttr().Get() == "convexHull" for p in meshes)
-
-
-@pytest.mark.isaacsim_ci
 def test_spawn_usd_with_compliant_contact_material(sim):
     """Test loading prim from USD file with physics material applied to a prim, several prims, or none."""
     usd_file_path = f"{ISAACLAB_NUCLEUS_DIR}/TacSL/gelsight_r15_finger/gelsight_r15_finger.usd"
@@ -253,3 +187,30 @@ def test_spawn_usd_with_compliant_contact_material(sim):
             assert material_prim.IsValid(), (prim_path, link_name)
             assert material_prim.GetAttribute("physxMaterial:compliantContactStiffness").Get() == 1000.0
             assert material_prim.GetAttribute("physxMaterial:compliantContactDamping").Get() == 100.0
+
+
+@pytest.mark.parametrize("cfg_type", [sim_utils.UsdFileCfg, sim_utils.MjcfFileCfg])
+def test_file_override_uninstances_colliders(tmp_path, cfg_type):
+    """Converted assets honor ``make_uninstanceable`` so overrides can author on their instanced prims."""
+    asset_path = str(tmp_path / "asset.usda")
+    asset = Usd.Stage.CreateNew(asset_path)
+    asset.SetDefaultPrim(UsdGeom.Xform.Define(asset, "/Robot").GetPrim())
+    UsdPhysics.CollisionAPI.Apply(UsdGeom.Cube.Define(asset, "/Prototypes/body/geom").GetPrim())
+    body = asset.DefinePrim("/Robot/body")
+    body.GetReferences().AddInternalReference("/Prototypes/body")
+    body.SetInstanceable(True)
+    asset.Save()
+    stage = Usd.Stage.CreateInMemory()
+
+    cfg = cfg_type(make_uninstanceable=True, physics_material=UsdPhysicsRigidBodyMaterialCfg(static_friction=0.73))
+    with sim_utils.use_stage(stage):
+        spawn_from_usd_file("/World/Robot", asset_path, cfg)
+
+    geom = stage.GetPrimAtPath("/World/Robot/body/geom")
+    assert geom.IsValid()
+    assert not geom.IsInstanceProxy()
+    assert not stage.GetPrimAtPath("/World/Robot/body").IsInstance()
+    material = stage.GetPrimAtPath("/World/Robot/material")
+    bound, _ = UsdShade.MaterialBindingAPI(geom).ComputeBoundMaterial(materialPurpose="physics")
+    assert bound.GetPath() == material.GetPath()
+    assert material.GetAttribute("physics:staticFriction").Get() == pytest.approx(0.73)

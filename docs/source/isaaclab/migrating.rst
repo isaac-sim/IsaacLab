@@ -61,7 +61,7 @@ Replace installation commands with ``uv sync`` and launcher commands with ``uv r
 
    uv sync --extra isaacsim
    uv run --extra isaacsim isaaclab train \
-      --rl_library rsl_rl --task Isaac-Cartpole physics=isaacsim_physx
+      --rl_library rsl_rl --task Isaac-Cartpole
 
 Use ``uv run isaaclab ...`` for Newton-only workflows, ``--extra ovphysx`` for OV PhysX, and
 ``--extra isaacsim`` for full Isaac Sim support. See :ref:`installation-method-uv` for platform-specific
@@ -100,8 +100,7 @@ Understand the new package boundaries first, then make environment configuration
 
          @configclass
          class PhysicsPresets(PresetCfg):
-             isaacsim_physx: PhysxCfg = PhysxCfg(...)
-             default: PhysxCfg = isaacsim_physx
+             default: PhysxCfg = PhysxCfg(...)
 
          self.sim.physics = PhysicsPresets()
 
@@ -245,7 +244,7 @@ If you need to import Newton implementations directly (e.g., for type hints or s
 
 In Isaac Lab 3.0, the spawner schema cfg classes are split into solver-common
 **base classes** (in ``isaaclab.sim.schemas``) and **backend-specific subclasses**
-in ``isaaclab_physx.sim.schemas`` and ``isaaclab_newton.sim.schemas``. This makes
+in ``isaaclab_ov.sim.schemas`` and ``isaaclab_newton.sim.schemas``. This makes
 the same asset cfg portable across PhysX and Newton backends, and adds slots
 for backend-specific asset-level knobs (e.g., MuJoCo gravity compensation).
 
@@ -272,27 +271,27 @@ the new location and will be removed in 3.2.
      - Isaac Lab 3.0
    * - ``RigidBodyPropertiesCfg``
      - :class:`~isaaclab.sim.schemas.RigidBodyBaseCfg` (solver-common fields) +
-       :class:`~isaaclab_physx.sim.schemas.PhysxRigidBodyPropertiesCfg` (PhysX-specific)
+       :class:`~isaaclab_ov.sim.schemas.PhysxRigidBodyPropertiesCfg` (PhysX-specific)
    * - ``JointDrivePropertiesCfg``
      - :class:`~isaaclab.sim.schemas.JointDriveBaseCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxJointDrivePropertiesCfg`
+       :class:`~isaaclab_ov.sim.schemas.PhysxJointDrivePropertiesCfg`
    * - ``CollisionPropertiesCfg``
      - :class:`~isaaclab.sim.schemas.CollisionBaseCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxCollisionPropertiesCfg`
+       :class:`~isaaclab_ov.sim.schemas.PhysxCollisionPropertiesCfg`
    * - ``ArticulationRootPropertiesCfg``
      - :class:`~isaaclab.sim.schemas.ArticulationRootBaseCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxArticulationRootPropertiesCfg`
+       :class:`~isaaclab_ov.sim.schemas.PhysxArticulationRootPropertiesCfg`
    * - ``RigidBodyMaterialCfg``
      - :class:`~isaaclab.sim.spawners.materials.RigidBodyMaterialBaseCfg` +
-       :class:`~isaaclab_physx.sim.spawners.materials.PhysxRigidBodyMaterialCfg`
+       :class:`~isaaclab_ov.sim.spawners.materials.PhysxRigidBodyMaterialCfg`
    * - ``MeshCollisionPropertiesCfg`` family (``ConvexHullPropertiesCfg``,
        ``ConvexDecompositionPropertiesCfg``, ``TriangleMeshPropertiesCfg``,
        ``TriangleMeshSimplificationPropertiesCfg``, ``SDFMeshPropertiesCfg``)
      - :class:`~isaaclab.sim.schemas.MeshCollisionBaseCfg` +
-       ``Physx*PropertiesCfg`` family in :mod:`isaaclab_physx.sim.schemas`
+       ``Physx*PropertiesCfg`` family in :mod:`isaaclab_ov.sim.schemas`
    * - ``FixedTendonPropertiesCfg``, ``SpatialTendonPropertiesCfg``
-     - :class:`~isaaclab_physx.sim.schemas.PhysxFixedTendonPropertiesCfg`,
-       :class:`~isaaclab_physx.sim.schemas.PhysxSpatialTendonPropertiesCfg`
+     - :class:`~isaaclab_ov.sim.schemas.PhysxFixedTendonPropertiesCfg`,
+       :class:`~isaaclab_ov.sim.schemas.PhysxSpatialTendonPropertiesCfg`
 
 **Code migration**
 
@@ -310,7 +309,7 @@ Recommended 3.0 pattern when targeting PhysX:
 .. code-block:: python
 
    # Isaac Lab 3.0 — PhysX backend
-   from isaaclab_physx.sim.schemas import PhysxRigidBodyPropertiesCfg
+   from isaaclab_ov.sim.schemas import PhysxRigidBodyPropertiesCfg
    rigid_props = PhysxRigidBodyPropertiesCfg(disable_gravity=True, linear_damping=0.1)
 
 Backend-portable 3.0 pattern (universal-physics fields only):
@@ -364,7 +363,7 @@ Recommended 3.0 pattern, PhysX-targeted:
 
 .. code-block:: python
 
-   from isaaclab_physx.sim.schemas import PhysxJointDrivePropertiesCfg
+   from isaaclab_ov.sim.schemas import PhysxJointDrivePropertiesCfg
    PhysxJointDrivePropertiesCfg(max_force=80.0, max_joint_velocity=5.0)
 
 **New Newton and MuJoCo cfg classes**
@@ -425,28 +424,28 @@ backend-specific fragment silently drops the inherited properties.
    * - ``RigidBodyBaseCfg``, ``PhysxRigidBodyPropertiesCfg``,
        ``RigidBodyPropertiesCfg``, ``NewtonRigidBodyPropertiesCfg``
      - :class:`~isaaclab.sim.schemas.UsdPhysicsRigidBodyCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxRigidBodyCfg`
+       :class:`~isaaclab_ov.sim.schemas.PhysxRigidBodyCfg`
    * - ``MujocoRigidBodyPropertiesCfg``
      - :class:`~isaaclab.sim.schemas.UsdPhysicsRigidBodyCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxRigidBodyCfg` +
+       :class:`~isaaclab_ov.sim.schemas.PhysxRigidBodyCfg` +
        :class:`~isaaclab_newton.sim.schemas.MujocoRigidBodyCfg`
    * - ``CollisionBaseCfg``, ``PhysxCollisionPropertiesCfg``,
        ``CollisionPropertiesCfg``
      - :class:`~isaaclab.sim.schemas.UsdPhysicsCollisionCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxCollisionCfg`
+       :class:`~isaaclab_ov.sim.schemas.PhysxCollisionCfg`
    * - ``JointDriveBaseCfg``, ``PhysxJointDrivePropertiesCfg``,
        ``JointDrivePropertiesCfg``, ``NewtonJointDrivePropertiesCfg``
      - :class:`~isaaclab.sim.schemas.UsdPhysicsDriveCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxJointCfg`
+       :class:`~isaaclab_ov.sim.schemas.PhysxJointCfg`
    * - ``MujocoJointDrivePropertiesCfg``
      - :class:`~isaaclab.sim.schemas.UsdPhysicsDriveCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxJointCfg` +
+       :class:`~isaaclab_ov.sim.schemas.PhysxJointCfg` +
        :class:`~isaaclab_newton.sim.schemas.MujocoJointCfg`
    * - ``ArticulationRootBaseCfg``, ``PhysxArticulationRootPropertiesCfg``,
        ``ArticulationRootPropertiesCfg``
-     - :class:`~isaaclab_physx.sim.schemas.PhysxArticulationCfg`
+     - :class:`~isaaclab_ov.sim.schemas.PhysxArticulationCfg`
    * - ``NewtonArticulationRootPropertiesCfg``
-     - :class:`~isaaclab_physx.sim.schemas.PhysxArticulationCfg` +
+     - :class:`~isaaclab_ov.sim.schemas.PhysxArticulationCfg` +
        :class:`~isaaclab_newton.sim.schemas.NewtonArticulationCfg`
    * - ``MeshCollisionBaseCfg``, ``MeshCollisionPropertiesCfg``,
        ``BoundingCubePropertiesCfg``, ``BoundingSpherePropertiesCfg``
@@ -455,25 +454,25 @@ backend-specific fragment silently drops the inherited properties.
    * - ``Physx*MeshPropertiesCfg`` cooking family (``PhysxConvexHullPropertiesCfg``,
        ``PhysxConvexDecompositionPropertiesCfg``, ``PhysxTriangleMeshPropertiesCfg``,
        ``PhysxTriangleMeshSimplificationPropertiesCfg``, ``PhysxSDFMeshPropertiesCfg``)
-     - ``Physx*Cfg`` cooking fragments (:class:`~isaaclab_physx.sim.schemas.PhysxConvexHullCfg`,
-       :class:`~isaaclab_physx.sim.schemas.PhysxConvexDecompositionCfg`,
-       :class:`~isaaclab_physx.sim.schemas.PhysxTriangleMeshCfg`,
-       :class:`~isaaclab_physx.sim.schemas.PhysxTriangleMeshSimplificationCfg`,
-       :class:`~isaaclab_physx.sim.schemas.PhysxSDFMeshCfg`), in the spawner's
+     - ``Physx*Cfg`` cooking fragments (:class:`~isaaclab_ov.sim.schemas.PhysxConvexHullCfg`,
+       :class:`~isaaclab_ov.sim.schemas.PhysxConvexDecompositionCfg`,
+       :class:`~isaaclab_ov.sim.schemas.PhysxTriangleMeshCfg`,
+       :class:`~isaaclab_ov.sim.schemas.PhysxTriangleMeshSimplificationCfg`,
+       :class:`~isaaclab_ov.sim.schemas.PhysxSDFMeshCfg`), in the spawner's
        ``mesh_collision_props`` slot
    * - ``NewtonCollisionPropertiesCfg``
      - :class:`~isaaclab.sim.schemas.UsdPhysicsCollisionCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxCollisionCfg` +
+       :class:`~isaaclab_ov.sim.schemas.PhysxCollisionCfg` +
        :class:`~isaaclab_newton.sim.schemas.NewtonCollisionCfg`
    * - ``NewtonMeshCollisionPropertiesCfg``
      - ``collision_props``: :class:`~isaaclab.sim.schemas.UsdPhysicsCollisionCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxCollisionCfg` +
+       :class:`~isaaclab_ov.sim.schemas.PhysxCollisionCfg` +
        :class:`~isaaclab_newton.sim.schemas.NewtonCollisionCfg`;
        ``mesh_collision_props``: :class:`~isaaclab.sim.schemas.UsdPhysicsMeshCollisionCfg` +
        :class:`~isaaclab_newton.sim.schemas.NewtonMeshCollisionCfg`
    * - ``NewtonSDFCollisionPropertiesCfg``
      - ``collision_props``: :class:`~isaaclab.sim.schemas.UsdPhysicsCollisionCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxCollisionCfg` +
+       :class:`~isaaclab_ov.sim.schemas.PhysxCollisionCfg` +
        :class:`~isaaclab_newton.sim.schemas.NewtonCollisionCfg`;
        ``mesh_collision_props``: :class:`~isaaclab_newton.sim.schemas.NewtonSDFCollisionCfg`
        (authors no ``physics:approximation`` token, like the deprecated class)
@@ -484,12 +483,12 @@ backend-specific fragment silently drops the inherited properties.
    * - ``OmniPhysicsDeformableBodyPropertiesCfg``
      - :class:`~isaaclab.sim.schemas.OmniPhysicsDeformableBodyCfg`
    * - ``PhysXDeformableBodyPropertiesCfg``
-     - :class:`~isaaclab_physx.sim.schemas.PhysxDeformableBodyCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxSurfaceDeformableBodyCfg` (surface only)
+     - :class:`~isaaclab_ov.sim.schemas.PhysxDeformableBodyCfg` +
+       :class:`~isaaclab_ov.sim.schemas.PhysxSurfaceDeformableBodyCfg` (surface only)
    * - ``PhysxDeformableBodyPropertiesCfg``, ``DeformableBodyPropertiesCfg``
      - :class:`~isaaclab.sim.schemas.OmniPhysicsDeformableBodyCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxDeformableBodyCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxSurfaceDeformableBodyCfg` (surface only)
+       :class:`~isaaclab_ov.sim.schemas.PhysxDeformableBodyCfg` +
+       :class:`~isaaclab_ov.sim.schemas.PhysxSurfaceDeformableBodyCfg` (surface only)
    * - ``NewtonDeformableBodyPropertiesCfg``
      - None: the class has no fields. Set the matching deformable slot to an empty list,
        for example ``volume_deformable_props=[]``
@@ -514,8 +513,8 @@ including on Newton. Add only the fragments whose values you need to set. The ac
 chooses the deformable schemas, whereas the legacy cfg type chose them previously.
 
 PhysX properties split into :class:`~isaaclab.sim.schemas.OmniPhysicsDeformableBodyCfg`
-for ``omniphysics:*``, :class:`~isaaclab_physx.sim.schemas.PhysxDeformableBodyCfg` for
-solver properties, and :class:`~isaaclab_physx.sim.schemas.PhysxSurfaceDeformableBodyCfg`
+for ``omniphysics:*``, :class:`~isaaclab_ov.sim.schemas.PhysxDeformableBodyCfg` for
+solver properties, and :class:`~isaaclab_ov.sim.schemas.PhysxSurfaceDeformableBodyCfg`
 for surface-only properties. Legacy PhysX cfgs explicitly authored
 ``kinematic_enabled=False`` and ``solver_position_iteration_count=16``; the fragment API
 uses the same schema defaults without authoring them. Set those values explicitly only
@@ -524,8 +523,8 @@ when preserving authored USD on a pre-authored asset matters.
 .. code-block:: python
 
    import isaaclab.sim as sim_utils
-   from isaaclab_physx.sim.schemas import PhysxCollisionCfg, PhysxDeformableBodyCfg
-   from isaaclab_physx.sim.spawners.materials import PhysxSurfaceDeformableBodyMaterialCfg
+   from isaaclab_ov.sim.schemas import PhysxCollisionCfg, PhysxDeformableBodyCfg
+   from isaaclab_ov.sim.spawners.materials import PhysxSurfaceDeformableBodyMaterialCfg
 
    cloth = sim_utils.MeshRectangleCfg(
        size=(0.2, 0.2),
@@ -546,7 +545,7 @@ when preserving authored USD on a pre-authored asset matters.
 
    # Recommended: one fragment per USD namespace, composed in the spawner slot
    from isaaclab.sim.schemas import UsdPhysicsRigidBodyCfg
-   from isaaclab_physx.sim.schemas import PhysxRigidBodyCfg
+   from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
    rigid_props = [
        UsdPhysicsRigidBodyCfg(kinematic_enabled=False),
@@ -587,7 +586,7 @@ only swaps cfg classes drops them:
 The renamed joint-drive fields keep working on the fragments as well:
 ``max_effort`` is a deprecated alias of
 :attr:`~isaaclab.sim.schemas.UsdPhysicsDriveCfg.max_force`, and ``max_velocity``
-of :attr:`~isaaclab_physx.sim.schemas.PhysxJointCfg.max_joint_velocity`.
+of :attr:`~isaaclab_ov.sim.schemas.PhysxJointCfg.max_joint_velocity`.
 
 **Schema writers**
 
@@ -690,23 +689,23 @@ when no CLI override is given. Other fields are named presets selectable with
 
 .. code-block:: python
 
-   from isaaclab.physics import PhysxAutoCfg
    from isaaclab.utils import configclass
+   from isaaclab_isaacsim.physics import PhysxCfg
+   from isaaclab_newton.physics import NewtonCfg
    from isaaclab_ov.physics import OvPhysxCfg
    from isaaclab_tasks.utils import PresetCfg
 
    @configclass
    class MyPhysicsCfg(PresetCfg):
-       isaacsim_physx: PhysxCfg = PhysxCfg(...)
        ovphysx: OvPhysxCfg = OvPhysxCfg()
-       physx: PhysxAutoCfg = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
-       default: PhysxCfg = isaacsim_physx  # used when no override is given
+       physx: OvPhysxCfg = ovphysx
+       default: PhysxCfg = PhysxCfg(...)  # used when no override is given
        newton_mjwarp:  NewtonCfg = NewtonCfg(...)  # selected by physics=newton_mjwarp
 
 **Selecting a preset at launch**
 
 Pass ``physics=newton_mjwarp`` on the CLI to swap the entire config section.
-Use ``physics=physx`` to opt into automatic PhysX-family selection. The legacy
+Use ``physics=ovphysx`` to select OvPhysX. The legacy
 ``presets=NAME`` form still works for the same values.
 
 .. code-block:: bash
@@ -715,7 +714,7 @@ Use ``physics=physx`` to opt into automatic PhysX-family selection. The legacy
    uv run --extra isaacsim isaaclab train --rl_library rsl_rl \
        --task Isaac-Open-Drawer-Franka-Direct physics=newton_mjwarp
 
-   # Run with default (concrete Isaac Sim PhysX) backend
+   # Run with the task's default backend
    uv run --extra isaacsim isaaclab train --rl_library rsl_rl \
        --task Isaac-Open-Drawer-Franka-Direct
 
@@ -740,24 +739,21 @@ subclass that carries both a PhysX and a Newton variant.
    uses Newton/MJWarp as its default. The ``Before`` snippet only illustrates the
    older single-backend form, so the default differs between the two snippets.
    When migrating a task that should retain PhysX by default, use
-   ``default: PhysxCfg = isaacsim_physx`` instead. Adding backend variants should
+   ``default: PhysxCfg = PhysxCfg(...)`` instead. Adding backend variants should
    not silently change a task's established default.
 
 *After:*
 
 .. code-block:: python
 
-   from isaaclab.physics import PhysxAutoCfg
    from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
    from isaaclab_ov.physics import OvPhysxCfg
-   from isaaclab_physx.physics import PhysxCfg
    from isaaclab_tasks.utils import PresetCfg
 
    @configclass
    class ReachPhysicsCfg(PresetCfg):
-       isaacsim_physx: PhysxCfg = PhysxCfg(bounce_threshold_velocity=0.2)
-       ovphysx: OvPhysxCfg = OvPhysxCfg()
-       physx: PhysxAutoCfg = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+       ovphysx: OvPhysxCfg = OvPhysxCfg(bounce_threshold_velocity=0.2)
+       physx: OvPhysxCfg = ovphysx
        newton_mjwarp:  NewtonCfg = NewtonCfg(
            solver_cfg=MJWarpSolverCfg(
                njmax=20, nconmax=20, ls_iterations=20,
@@ -1188,8 +1184,7 @@ The backend articulation methods ``write_actuator_stiffness_to_sim`` and
 updates actuator-owned gains, implicit solver drives, or native drive parameters as
 appropriate. For direct writes to a Newton-executed group's drive, use
 :func:`~isaaclab.actuators.newton.write_group_parameter` with the ``"drive"`` component. It was renamed
-from ``"controller"`` to follow the Newton 1.6 drive API. ``"controller"`` remains a deprecated alias that
-warns and will be removed in 3.2.
+from ``"controller"`` to follow Newton's drive API; the old alias has been removed.
 
 Named regular-expression groups retain their configuration behavior; use the canonical field
 names in each group.
@@ -2612,7 +2607,7 @@ policy:
 
 .. code-block:: bash
 
-   uv run --extra rlinf isaaclab play --rl_library rlinf \
+   uv run --no-sync isaaclab play --rl_library rlinf \
       --config_name isaaclab_ppo_gr00t_assemble_trocar \
       --model_path /path/to/base_model \
       --checkpoint /path/to/rlinf_checkpoint
@@ -2711,16 +2706,17 @@ Its ``backend`` contains only implementation-specific options. For example:
    )
 
 The old ``KitVisualizerCfg``, ``NewtonVisualizerCfg``, ``NewtonGLVisualizerCfg``,
-``RerunVisualizerCfg``, and ``ViserVisualizerCfg`` declarations are deprecated in Isaac Lab 3.2
+and ``ViserVisualizerCfg`` declarations are deprecated in Isaac Lab 3.2
 and remain available as configuration-only adapters. Launch translates their fields into ``VisualizerCfg``
 plus the corresponding ``KitBackendCfg``, ``NewtonGLBackendCfg``,
 ``RerunBackendCfg``, or ``ViserBackendCfg``. ``default_visualizer_cfg`` is also deprecated in Isaac Lab 3.2
 and translated once, preserving explicit per-view overrides. Both forms use the same runtime implementation.
 Deprecated declarations emit ``DeprecationWarning``; update the configuration at its declaration site.
 
-The Rerun visualizer (``--viz rerun``, ``RerunBackendCfg``) is deprecated in Isaac Lab 3.2 and will be removed in
-Isaac Lab 3.3. Creating it emits a ``FutureWarning``. Switch to the Viser visualizer, which is also web-based and
-supports recording and replay: use ``--viz viser`` or ``VisualizerCfg(backend=ViserBackendCfg())``.
+Rerun is handled separately: the Rerun visualizer (``--viz rerun``, ``RerunBackendCfg``, ``RerunVisualizerCfg``)
+is deprecated in Isaac Lab 3.1, and it and its configuration are removed in Isaac Lab 3.2.
+Creating it emits a ``FutureWarning``. Switch to the Viser visualizer, which is also web-based and supports recording and replay: use ``--viz viser`` or
+``VisualizerCfg(backend=ViserBackendCfg())``.
 
 Old Kit declarations retain their 1280-by-720 default. New shared declarations use
 ``WindowCfg(size=(1920, 1080))`` by default, independent of backend; specify ``window.size`` to
@@ -2779,7 +2775,7 @@ if it lists one:
 
 .. code-block:: bash
 
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Direct --video viz:kit
+   uv run --extra video isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Direct --video viz:kit
 
 See :ref:`the --video sources <record_video_cli>`.
 
@@ -3786,17 +3782,14 @@ has been validated for those solvers:
 
 .. code-block:: python
 
-   from isaaclab.physics import PhysxAutoCfg
    from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
    from isaaclab_ov.physics import OvPhysxCfg
-   from isaaclab_physx.physics import PhysxCfg
    from isaaclab_tasks.utils import PresetCfg
 
    @configclass
    class CartpolePhysicsCfg(PresetCfg):
-       isaacsim_physx: PhysxCfg = PhysxCfg()
        ovphysx: OvPhysxCfg = OvPhysxCfg()
-       physx: PhysxAutoCfg = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+       physx: OvPhysxCfg = ovphysx
        newton_mjwarp: NewtonCfg = NewtonCfg(
            solver_cfg=MJWarpSolverCfg(njmax=5, nconmax=3),
        )
@@ -3936,7 +3929,7 @@ including file path, simulation parameters, actuator properties, and initial sta
 Within the :class:`~assets.ArticulationCfg`, the ``spawn`` attribute can be used to add the robot to the scene by
 specifying the path to the robot file. Reuse an existing asset configuration when one is available, as shown above.
 For a custom asset, use backend-portable schema base classes from :mod:`isaaclab.sim.schemas` for common properties
-and backend-specific schema classes from :mod:`isaaclab_physx.sim.schemas` or
+and backend-specific schema classes from :mod:`isaaclab_ov.sim.schemas` or
 :mod:`isaaclab_newton.sim.schemas` only for solver-specific settings. See :ref:`schema-cfgs` for the current class
 mapping. Joint properties are specified in the ``actuators`` dictionary, for example with
 :class:`~actuators.ImplicitActuatorCfg`. Joints with the same properties can be grouped using regular expressions.
@@ -4580,14 +4573,14 @@ For detailed instructions, refer to the tuning documentation included with Isaac
 
 **Recording to OVD in Isaac Lab**
 
-To record an OVD simulation trace file in Isaac Lab, you must set the appropriate Isaac Sim Kit
-arguments. It is important that the ``omniPvdOvdRecordingDirectory`` variable is set **before**
+To record an OVD simulation trace file in Isaac Lab, run a task whose default physics is Isaac Sim
+PhysX and set the appropriate Isaac Sim Kit arguments. It is important that the ``omniPvdOvdRecordingDirectory`` variable is set **before**
 ``omniPvdOutputEnabled`` is set to ``true``.
 
 .. code-block:: bash
 
     uv run --extra isaacsim isaaclab benchmark runtime --task <task_name> \
-        --visualizer kit physics=isaacsim_physx \
+        --visualizer kit \
         --kit_args="--/persistent/physics/omniPvdOvdRecordingDirectory=/tmp/myovds/ \
         --/physics/omniPvdOutputEnabled=true"
 
@@ -5032,8 +5025,8 @@ API is deprecated and replaced by two distinct deformable types:
 
 The type is determined by the physics material assigned to the object:
 
-- :class:`~isaaclab_physx.sim.PhysxDeformableBodyMaterialCfg` for PhysX volume deformables.
-- :class:`~isaaclab_physx.sim.PhysxSurfaceDeformableBodyMaterialCfg` for PhysX surface deformables.
+- :class:`~isaaclab_ov.sim.spawners.materials.PhysxDeformableBodyMaterialCfg` for PhysX volume deformables.
+- :class:`~isaaclab_ov.sim.spawners.materials.PhysxSurfaceDeformableBodyMaterialCfg` for PhysX surface deformables.
 - :class:`~isaaclab_newton.sim.NewtonDeformableBodyMaterialCfg` for Newton volume deformables.
 - :class:`~isaaclab_newton.sim.NewtonSurfaceDeformableBodyMaterialCfg` for Newton surface deformables.
 
@@ -5058,17 +5051,17 @@ backend-specific and move to the backend package:
    * - Old Import (``isaaclab.sim``)
      - New Import
    * - ``DeformableBodyPropertiesCfg``
-     - ``isaaclab_physx.sim.PhysxDeformableBodyPropertiesCfg`` or
+     - ``isaaclab_ov.sim.schemas.PhysxDeformableBodyPropertiesCfg`` or
        ``isaaclab_newton.sim.NewtonDeformableBodyPropertiesCfg``
    * - ``DeformableBodyMaterialCfg``
-     - ``isaaclab_physx.sim.PhysxDeformableBodyMaterialCfg`` or
+     - ``isaaclab_ov.sim.spawners.materials.PhysxDeformableBodyMaterialCfg`` or
        ``isaaclab_newton.sim.NewtonDeformableBodyMaterialCfg``
    * - ``SurfaceDeformableBodyMaterialCfg``
-     - ``isaaclab_physx.sim.PhysxSurfaceDeformableBodyMaterialCfg`` or
+     - ``isaaclab_ov.sim.spawners.materials.PhysxSurfaceDeformableBodyMaterialCfg`` or
        ``isaaclab_newton.sim.NewtonSurfaceDeformableBodyMaterialCfg``
 
 :class:`~isaaclab.sim.DeformableBodyPropertiesBaseCfg` is now empty; the OmniPhysics deformable
-body fields are owned by :class:`~isaaclab_physx.sim.PhysxDeformableBodyPropertiesCfg`.
+body fields are owned by :class:`~isaaclab_ov.sim.schemas.PhysxDeformableBodyPropertiesCfg`.
 
 .. rubric:: Example: Volume Deformable
 
@@ -5094,11 +5087,12 @@ body fields are owned by :class:`~isaaclab_physx.sim.PhysxDeformableBodyProperti
 **After**:
 
 .. code-block:: python
-   :emphasize-lines: 3,9,11
+   :emphasize-lines: 3,4,10,12
 
    import isaaclab.sim as sim_utils
    from isaaclab.assets import DeformableObject, DeformableObjectCfg
-   from isaaclab_physx.sim import PhysxDeformableBodyMaterialCfg, PhysxDeformableBodyPropertiesCfg
+   from isaaclab_ov.sim.schemas import PhysxDeformableBodyPropertiesCfg
+   from isaaclab_ov.sim.spawners.materials import PhysxDeformableBodyMaterialCfg
 
    cfg = DeformableObjectCfg(
        prim_path="/World/Origin.*/Cube",
@@ -5134,12 +5128,12 @@ The following fields no longer exist:
      - ``elasticity_damping``
    * - ``contact_offset`` / ``rest_offset`` and ``PhysxDeformableCollisionPropertiesCfg``
      - Set them on the mesh spawner instead, using
-       :class:`~isaaclab_physx.sim.schemas.PhysxCollisionCfg`:
+       :class:`~isaaclab_ov.sim.schemas.PhysxCollisionCfg`:
        ``collision_props=[PhysxCollisionCfg(rest_offset=0.0005, contact_offset=0.005)]``.
        PhysX reads collision offsets off the collider, which for a deformable is its simulation
        mesh, so authoring them on the body prim never reached the solver.
 
-:class:`~isaaclab_physx.sim.PhysxDeformableBodyPropertiesCfg` also gained fields from the new
+:class:`~isaaclab_ov.sim.schemas.PhysxDeformableBodyPropertiesCfg` also gained fields from the new
 schema. See the class reference and the `PhysX deformable schema`_ for the current list.
 
 .. rubric:: Behavior Changes

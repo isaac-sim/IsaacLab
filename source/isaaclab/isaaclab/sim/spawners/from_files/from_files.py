@@ -701,17 +701,16 @@ def spawn_from_usd_file(
 
     from . import from_files_cfg  # noqa: PLC0415
 
-    # variant selection and instancing overrides only exist on USD file spawners
-    if isinstance(cfg, from_files_cfg.UsdFileCfg):
-        # modify variants
-        if cfg.variants is not None:
-            select_usd_variants(prim_path, cfg.variants)
-        # make instance proxies editable before any override tries to author properties on them
-        if cfg.make_uninstanceable:
-            make_uninstanceable(prim_path, stage=stage)
-        # TODO: Consider a generic asset reorganization mechanism for ill-formed assets in place of this option.
-        if cfg.move_rigid_body_to_root:
-            move_rigid_body_to_root(prim_path, stage=stage)
+    # variant selection and rigid-body relocation only exist on USD file spawners
+    is_usd_file = isinstance(cfg, from_files_cfg.UsdFileCfg)
+    if is_usd_file and cfg.variants is not None:
+        select_usd_variants(prim_path, cfg.variants)
+    # make instance proxies editable before any override tries to author properties on them
+    if cfg.make_uninstanceable:
+        make_uninstanceable(prim_path, stage=stage)
+    # TODO: Consider a generic asset reorganization mechanism for ill-formed assets in place of this option.
+    if is_usd_file and cfg.move_rigid_body_to_root:
+        move_rigid_body_to_root(prim_path, stage=stage)
 
     # author the deformable dict slot first so any collision_props keyed to the created sim mesh
     # (e.g. {"/sim_mesh": [...]}) can match it in _apply_body_schema_properties below
@@ -833,7 +832,7 @@ def spawn_from_usd_with_compliant_contact_material(
         prim_paths = cfg.physics_material_prim_path
 
     if stiff is not None or damp is not None:
-        from isaaclab_isaacsim.sim.spawners.materials import PhysxRigidBodyMaterialCfg  # noqa: PLC0415
+        from isaaclab_ov.sim.spawners.materials import PhysxRigidBodyMaterialCfg  # noqa: PLC0415
 
         material_kwargs = {}
         if stiff is not None:

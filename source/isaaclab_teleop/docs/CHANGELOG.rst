@@ -3,6 +3,172 @@ Changelog
 
 .. towncrier release notes start
 
+2.0.1 (2026-12-08)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Removed the ``--ovxr`` check that rejected tasks leaving ``sim.physics`` unset. Those tasks now run
+  Newton, which OVXR supports.
+* Changed the ``teleop`` extra to install the ``isaaccapture==1.7.135`` release.
+
+
+2.0.0 (2026-12-05)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Register OVXR camera panels with ``create_render_data(spec, data_path=path)``.
+  The caller supplies the absolute path, uses it for subsequent operations, and receives no return value.
+* Changed isolated XR camera picture-in-picture (``XrCameraFeedLayoutCfg(use_scene_partition=True)``) to be
+  unavailable, since it required the removed Isaac RTX camera renderer.
+
+
+1.0.0 (2026-12-04)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed OVXR camera panel registration to return a stable capture data path.
+  Pass it to pose updates and cleanup.
+
+
+0.12.0 (2026-12-03)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added task hooks to :class:`~isaaclab_teleop.IsaacTeleopCfg`: ``require_initial_bimanual_hand_tracking``
+  and the experimental ``action_conditioner`` and ``action_validator``. The live, replay and recording
+  agents apply them before each step.
+* Added the :attr:`~isaaclab_teleop.IsaacTeleopDevice.hand_tracking_presence` property, which
+  reports left and right hand presence in the latest input frame.
+* Added ``--require_hand_replay_data`` to the MCAP replay agent. It counts the capture's recorded hand
+  frames, retargets synchronously, and ends a run after that many frames without stepping the held last
+  action. The run is a success when the applied actions changed and a failure otherwise; its report
+  carries ``recorded_hand_frames``. A capture without a two-hand frame is rejected.
+* Added :class:`~isaaclab_teleop.OvLibrariesXrSession`, an OVXR application adapter and session
+  bootstrap that borrow the simulation-owned OVRTX engine and OVStage, publish scene updates,
+  and coordinate render-thread ownership and shutdown with Isaac Capture.
+  A failed scene publication stops further publication, and a session whose renderer cannot be
+  retired keeps its borrowed resources.
+* Added :class:`~isaaclab_teleop.OvxrRendererCfg`, which selects the OVXR session's renderer, a
+  :class:`~isaaclab.renderers.BaseRenderer` that publishes the simulation's scene to its own OVStage
+  and OVRTX engine on CUDA and CPU simulation devices. It lends them to Isaac Capture's render worker,
+  with a single-use render-thread ownership transfer, deferred Stage preparation, ordered scene
+  publication (including dirty visual materials) and ordered cleanup. It renders no camera sensors;
+  cameras keep their own renderers.
+* Added :class:`~isaaclab_teleop.OvLibrariesXrCfg` in :mod:`isaaclab_teleop.ovxr_cfg`, which
+  imports without the native OVXR packages.
+* Added tracking and debug-visualization markers to the OVXR eye views; they do not need an ordinary
+  visualizer.
+* Added optional OVXR camera panels and a desktop mirror as application-configured
+  Isaac Capture frame consumers using completed render products, with OVUI's default
+  Vulkan backend for the mirror. :class:`~isaaclab_teleop.OvLibrariesXrCameraFeedCfg` selects a panel, and
+  :class:`~isaaclab_teleop.OvLibrariesXrDesktopMirrorCfg` enables the mirror.
+  Selected cameras render through the session's :class:`~isaaclab_teleop.OvxrRendererCfg` renderer,
+  each with its own native update rate, and provide colour or depth outputs.
+* Added ``--ovxr_desktop_mirror`` to enable the local window in OVXR live teleoperation, recording and
+  MCAP replay.
+  The mirror is disabled by default; XR and camera-panel rendering remain independent.
+* Supported task-configured automatic layouts for head-locked panels
+  in live teleoperation, recording and replay. OVXR shows camera feeds head-locked, using the size,
+  gap and distance of the task's ``xr_camera_feed_layout``. Recording and replay accept the live
+  ``--ovxr_camera_feed_fps`` and ``--ovxr_desktop_mirror_fps`` options.
+* Added :attr:`~isaaclab_teleop.XrCfg.excluded_visual_meshes`, which hides matching visual meshes
+  from the OVXR render without changing the source scene's visibility.
+* Added the ``keep`` argument to :func:`~isaaclab_teleop.remove_camera_configs` to retain selected
+  cameras while removing their observation terms.
+* Added scene partitions to OVXR: tracking markers show in the eye views and the desktop mirror and stay out
+  of sensor camera images and camera panels, while task geometry and lighting are shared between them.
+* Added the ``retirement_complete`` property of :class:`~isaaclab_teleop.OvLibrariesXrSession` for
+  host-thread environment teardown. The session also retires on the simulation's
+  :attr:`~isaaclab.physics.PhysicsEvent.STOP` event before cameras, renderers and the OVStage close,
+  and keeps its renderer and OVStage alive when retirement cannot be proved.
+* Added :attr:`~isaaclab_teleop.OvxrRendererCfg.active_cuda_gpus` and the ``--ovrtx_active_cuda_gpus`` OVXR
+  option of live teleoperation and recording to render the session on GPUs other than the physics GPU.
+  Rigid transforms and deformable points from the simulation GPU are published through completed copies
+  on the first rendering GPU. Malformed values are rejected when the configuration is created. OVRTX
+  selects rendering GPUs once per process, so the OVXR renderer rejects a later session that requests a
+  different selection, including after teardown or failed startup. Ordinary OVRTX cameras still render on
+  the simulation device: a session that renders on other GPUs rejects one registered in the same
+  simulation, but not one in another simulation of the same process.
+* Added ``python -m isaaclab_teleop.tools.check_cuda_peer``, a preflight that checks the geometry publication
+  copy between two GPUs before splitting physics and rendering across them.
+* Added kitless OVXR teleoperation, HDF5 demonstration recording and MCAP replay with independently
+  paced rendering, backend-derived anchors, and ordered shutdown. ``record_demos.py`` accepts the
+  live agent's ``--ovxr`` and ``--ovxr_session_mode`` options. ``replay_demos.py`` replays HDF5
+  demonstrations on a kitless backend selected with ``--physics``, also when Isaac Sim is installed, and
+  the MCAP replay agent replays headless on a kitless backend without ``--ovxr``, reporting each run's
+  outcome without render timing; it rejects a task that sets ``target_frame_prim_path`` in that mode,
+  which needs ``--ovxr`` or Kit. A kitless MCAP replay consumes exactly one recorded frame per step, so
+  it runs as fast as the simulator allows.
+* Added a 20-minute bound on OVXR renderer startup in live teleoperation, recording and MCAP replay.
+  It covers a first start, which compiles shaders, and attachment on a GPU shared with other rendering
+  processes.
+* Added ``--ovxr_step_hz`` to the live teleoperation agent and the demonstration recorder. It caps
+  the host-control rate with ``--ovxr`` while XR rendering runs independently.
+* Added ``--start_on_replay`` to the MCAP replay agent. It starts playback at startup and after
+  each recorded RESET, for captures made without recorded START messages.
+* Added external OVXR inputs to :class:`~isaaclab_teleop.IsaacTeleopDevice`, together with the
+  ``target_frame_prim_path``, ``xr_render_anchor_path``, ``external_anchor_state``,
+  ``required_openxr_extensions`` and ``session_cleanup_failed`` properties.
+* Added the experimental ``prepare_environment`` task hook to :class:`~isaaclab_teleop.IsaacTeleopCfg`.
+  The live, replay and recording launchers run it once before creating simulation resources.
+* Added :meth:`~isaaclab_teleop.IsaacTeleopDevice.notify_reset`, which reports an environment reset
+  to the input pipeline: retargeters reset on their next execution and actions computed before the
+  reset are withheld, while operator control events are preserved.
+* Added OVXR launch validation that rejects dynamic ``CUSTOM`` XR anchors, whose callback needs a
+  previous head pose that OVXR does not supply. Kit keeps supporting them.
+* Added terminal handling of retargeting failures in live OVXR sessions. The borrowed XR session keeps
+  its attached input actions, so the failure ends the session instead of restarting input on it.
+* Added start-up status lines to the OVXR application log: a progress line every 30 s while the renderer
+  attaches the scene, and a ready line when it finishes. A first start compiles shaders for minutes
+  without logging, which looked like a hang, and no client can connect until attachment ends.
+
+Changed
+^^^^^^^
+
+* Changed ``run_teleoperation`` to own its cleanup: it no longer takes a ``cleanup`` stack, and
+  requires the keyword-only ``use_isaac_teleop`` argument.
+* Changed the live teleoperation agent and the demonstration recorder, also with Kit, to report
+  environment resets to the input pipeline with :meth:`~isaaclab_teleop.IsaacTeleopDevice.notify_reset`:
+  after an operator reset, and when environment 0 terminates or is truncated during a step. On such a
+  step the live agent resets a keyboard, gamepad or SpaceMouse device instead.
+* Changed MCAP replay, also with Kit, to end a run as a failure when a retargeting step fails. It
+  restarted the input session before, which replayed the recording from its start.
+* Changed the MCAP replay agent to rebuild the simulation with ``env.sim.reset()`` before a run and
+  after a recorded RESET only for Isaac Sim PhysX. Newton and OvPhysX keep their simulation, also with
+  Kit.
+* Changed the MCAP replay agent to raise when the CloudXR runtime it launched fails to stop. It logged
+  that failure before; no report is written now.
+* Changed ``--ovxr_step_hz`` in the live teleoperation agent and the demonstration recorder to default to
+  the environment step rate, ``1 / (sim.dt * decimation)``, instead of leaving active control unthrottled.
+  Simulation time targets real time, so recorded demonstrations keep the operator's pace. Pass
+  ``--ovxr_step_hz 0`` for the previous unthrottled behavior.
+* Changed the ``teleop`` extra to install ``isaaccapture==1.7.118rc1``, and added the ``ovxr`` extra, which
+  extends ``teleop`` with Capture's standalone OVXR runtime and desktop mirror. Overrode the older
+  ``websockets`` bounds of Isaac Sim and Viser with ``websockets>=17.3``, which Capture's CloudXR
+  extra requires.
+
+Fixed
+^^^^^
+
+* Fixed replay ending at a recorded RESET; it now resets and waits for the next recorded START.
+* Fixed teleoperation cleanup stopping at the first failure: a retargeting UI or XR anchor
+  cleanup failure no longer skips the Isaac Capture session and CloudXR shutdown, and a failed
+  device entry stops a runtime it already launched. The first failure is still reported.
+* Fixed demonstration recording without a Kit window dropping its instructions; they are now logged.
+* Fixed ``replay_demos.py --validate_states``, which raised a state shape mismatch on its first comparison
+  because recorded episode states keep their batch dimension.
+* Fixed ``isaaclab teleop run`` exiting with status 0 when the environment or the teleop device could not
+  be created. The original exception now propagates after cleanup.
+
+
 0.11.3 (2026-11-11)
 ~~~~~~~~~~~~~~~~~~~
 

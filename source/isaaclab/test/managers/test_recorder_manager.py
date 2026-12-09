@@ -264,9 +264,10 @@ def test_minimum_episode_steps_survives_partial_reset_and_export(tmp_path):
 
     assert manager.exported_failed_episode_count == 2
     with h5py.File(tmp_path / "dataset.hdf5") as dataset:
-        assert set(dataset["data"]) == {"demo_20", "demo_0"}
+        # Automatic IDs start at the episode count, so the explicit demo_20 makes the next one demo_1.
+        assert set(dataset["data"]) == {"demo_20", "demo_1"}
         assert dataset["data/demo_20/record_pre_step"].shape == (2, 4)
-        assert dataset["data/demo_0/record_pre_step"].shape == (3, 4)
+        assert dataset["data/demo_1/record_pre_step"].shape == (3, 4)
 
 
 def test_recorder_storage_boundary():

@@ -191,6 +191,19 @@ class randomize_rigid_body_material(ManagerTermBase):
     for engine-specific zero stiffness. Gains use force-based units and affect Newton
     solvers that consume ke/kd; OVPhysX runtime gain updates are unsupported.
 
+    The sampled values are per-shape material properties. The friction applied at a contact also depends
+    on the material of the other shape, such as the terrain, and on how the solver combines the two:
+
+    - **PhysX** and **OVPhysX**: Combined according to the materials' friction combine mode, see
+      :attr:`~isaaclab_ov.sim.spawners.materials.PhysxRigidBodyMaterialCfg.friction_combine_mode`.
+    - **Newton with the MuJoCo Warp solver**: When both shapes have the same MuJoCo contact priority
+      (``mjc:priority``, which defaults to 0), the solver uses the larger of the two friction coefficients.
+      If the terrain friction is at or above the upper end of ``static_friction_range``, every contact
+      between the asset and the terrain uses the terrain friction, so this randomization has no effect on
+      them. To make it effective, set the terrain friction below the sampled range, or give the asset's
+      colliders a higher priority with
+      :attr:`~isaaclab_newton.sim.schemas.MujocoCollisionCfg.priority` so that their friction is used.
+
     .. attention::
         On PhysX, this function uses CPU tensors to assign the material properties. It is recommended to
         use this function only during the initialization of the environment.
@@ -619,6 +632,8 @@ class randomize_physics_scene_gravity(ManagerTermBase):
 
     The distribution parameters are tuples of two lists with three floats each,
     representing the lower and upper bounds for the x, y, and z gravity components [m/s^2].
+    ``"add"`` and ``"scale"`` apply to the current ``env.sim.cfg.gravity`` on every call, so repeated calls
+    do not accumulate. Curricula can change the distribution parameters at runtime.
 
     Args:
         cfg: The configuration of the event term.
@@ -1985,7 +2000,7 @@ def _get_backend_events(env: ManagerBasedEnv) -> ModuleType:
 
 
 class _GravityRandomization(ManagerTermBase):
-    """Cache distribution bounds and sample gravity values."""
+    """Cache distribution bounds and sample gravity from the simulation's configured gravity."""
 
     def __init__(self, cfg: EventTermCfg, env: ManagerBasedEnv, device: str) -> None:
         super().__init__(cfg, env)
@@ -1996,23 +2011,31 @@ class _GravityRandomization(ManagerTermBase):
         if cfg.params["operation"] not in ("add", "scale", "abs"):
             raise NotImplementedError(f"Unknown gravity operation: {cfg.params['operation']!r}.")
         self._last_gravity_params = None
+        self._last_configured_gravity = None
 
     def _sample_gravity(
         self,
         gravity: torch.Tensor,
+        rows: torch.Tensor | slice,
         params: tuple[list[float], list[float]],
         operation: Literal["add", "scale", "abs"],
-    ) -> torch.Tensor:
+    ) -> None:
+        """Write configured gravity randomized by ``operation`` into ``gravity[rows]``, so calls never accumulate."""
+        if not isinstance(rows, slice):
+            rows = torch.as_tensor(rows, device=gravity.device)
+            if rows.dtype == torch.bool:
+                rows = torch.arange(gravity.shape[0], device=gravity.device)[rows]
         # Curricula can change bounds without rebuilding the term.
         key = (tuple(params[0]), tuple(params[1]))
         if key != self._last_gravity_params:
             self._last_gravity_params = key
             self._bounds = torch.tensor(params, device=self._sampling_device, dtype=torch.float32)
-        return _randomize_prop_by_op(
-            gravity.clone(),
-            (self._bounds[0], self._bounds[1]),
-            None,
-            slice(None),
-            operation=operation,
-            distribution=self._distribution,
+        # Runtime edits to the simulation config move the baseline.
+        configured = tuple(self._env.sim.cfg.gravity)
+        if configured != self._last_configured_gravity:
+            self._last_configured_gravity = configured
+            self._configured_gravity = torch.tensor(configured, device=self._sampling_device, dtype=torch.float32)
+        gravity[rows] = self._configured_gravity
+        _randomize_prop_by_op(
+            gravity, (self._bounds[0], self._bounds[1]), rows, slice(None), operation, self._distribution
         )

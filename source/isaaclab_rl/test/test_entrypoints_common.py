@@ -124,6 +124,22 @@ def test_capture_env_sensors_accepts_proxyarray_and_skips_missing_outputs(tmp_pa
         np.testing.assert_array_equal(np.asarray(image), pixels[0].numpy())
 
 
+def test_capture_env_sensors_logger_format_attaches_images_to_step_info(tmp_path: Path) -> None:
+    """The logger format hands each captured grid to the RL library once, next to the environment's own images."""
+    rgb = torch.full((1, 2, 2, 3), 7, dtype=torch.uint8)
+    env_image = torch.zeros(1, 1, 3, dtype=torch.uint8)
+    env = _FakeEnv({"front": _make_sensor({"rgb": rgb})})
+    env.step = lambda action: ({}, 0.0, False, False, {"images": {"env/heatmap": env_image}})
+    wrapper = _make_capture_wrapper(tmp_path, env=env, frame_count=1, interval=2, output_format="logger")
+
+    assert set(wrapper.step(None)[-1]["images"]) == {"env/heatmap"}
+    images = wrapper.step(None)[-1]["images"]
+    assert images["env/heatmap"] is env_image
+    assert images["front/rgb"].dtype == torch.uint8
+    torch.testing.assert_close(images["front/rgb"], rgb[0])
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_capture_env_sensors_rejects_unknown_output_format(tmp_path: Path) -> None:
     """Only tensorboard and file output formats are supported."""
     with pytest.raises(ValueError, match="Unsupported sensor capture output format"):
@@ -169,6 +185,14 @@ def test_wrap_sensor_capture_returns_env_when_disabled(tmp_path: Path) -> None:
     assert wrap_sensor_capture(env, str(tmp_path), args_cli) is env
 
 
+def test_wrap_sensor_capture_rejects_logger_format_without_library_support(tmp_path: Path) -> None:
+    """Only RL libraries that log step-info images accept the logger format."""
+    args_cli = argparse.Namespace(capture_env_sensors=1, capture_env_sensors_format="logger")
+
+    with pytest.raises(ValueError, match="only supported with RSL-RL"):
+        wrap_sensor_capture(_FakeEnv(), str(tmp_path), args_cli)
+
+
 def test_enable_cameras_for_video_enables_cameras_for_sensor_capture() -> None:
     """Sensor capture requires camera rendering even when normal video capture is disabled."""
     args_cli = argparse.Namespace(video=False, capture_env_sensors=1, enable_cameras=False)
@@ -189,7 +213,6 @@ def test_common_train_args_register_frontend_with_torch_default() -> None:
         parser.parse_args(["--frontend", "tensorflow"])
 
 
-@pytest.mark.kitless
 def test_playback_rejects_explicit_blank_dataset_before_launch(monkeypatch: pytest.MonkeyPatch) -> None:
     """A blank shell-expanded output path must not silently disable requested collection."""
     parser = argparse.ArgumentParser()
@@ -252,7 +275,7 @@ def test_create_isaaclab_env_uses_registered_torch_env_by_default(monkeypatch: p
 
 def test_create_isaaclab_env_uses_selected_warp_frontend(monkeypatch: pytest.MonkeyPatch) -> None:
     """The factory delegates Warp selection without activating declared action input."""
-    import isaaclab_experimental.envs.frontend as frontend_module
+    import isaaclab_experimental.deprecated.envs.frontend as frontend_module
 
     expected_env = object()
     env_cfg = ManagerBasedRLEnvCfg(actions={"robot": ActionTermCfg(input=ActionInputCfg(class_type=object))})
@@ -285,7 +308,6 @@ class _RecordingScreen:
     "selectors, expected_physics, expected_renderer",
     [
         (["physics=ovphysx", "renderer=rtx"], "ovphysx", "ovrtx"),
-        (["physics=isaacsim_physx", "renderer=rtx"], "isaacsim_physx", "isaacsim_rtx"),
         (["physics=physx", "renderer=rtx"], "ovphysx", "ovrtx"),
         ([], "newton_mjwarp", "newton_renderer"),
         (["physics=physx", "presets=depth"], "ovphysx", "newton_renderer"),

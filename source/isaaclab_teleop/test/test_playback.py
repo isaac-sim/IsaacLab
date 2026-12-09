@@ -43,7 +43,7 @@ from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationContext
 from isaaclab.visualizers import ImageViewCfg, SceneCameraCfg, VisualizerCfg
 
-pytestmark = [pytest.mark.unit, pytest.mark.kitless, pytest.mark.ov]
+pytestmark = [pytest.mark.unit, pytest.mark.ov]
 
 
 class _Controller(ActionTerm):
