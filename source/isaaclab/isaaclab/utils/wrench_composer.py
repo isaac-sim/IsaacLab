@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import warnings
+import weakref
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
@@ -58,7 +59,8 @@ class WrenchComposer:
         - ``out_torque_b``: Composed torque [N·m] in body frame.
 
         Args:
-            asset: Asset to use.
+            asset: Asset to use. The composer holds the asset weakly; the asset owns the composer
+                and must outlive it.
             supports_world_at_com: Whether the consumer can apply a world-frame wrench at the body's
                 center of mass. When False, :meth:`get_forces_and_torques` always returns a body-frame
                 wrench. Defaults to False.
@@ -68,7 +70,9 @@ class WrenchComposer:
         self.num_envs = asset.num_instances
         self.num_bodies = asset.num_bodies
         self.device = asset.device
-        self._asset = asset
+        # The asset owns this composer: hold it weakly so the pair does not form a reference cycle
+        # that defers releasing the asset, and its GPU buffers, to the cyclic garbage collector.
+        self._asset = weakref.proxy(asset)
         self._active = False
         self._dirty = False
         self._used = False
