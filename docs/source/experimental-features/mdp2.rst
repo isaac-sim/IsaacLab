@@ -10,16 +10,17 @@ MDP2: Compiled MDPs
 
 MDP2 describes a task's MDP (actions, observations, rewards, terminations, commands, events, and quantities) as
 configuration, and compiles it into a few kernels per step. With the Warp backend, a whole environment step, physics
-included, replays as one CUDA graph. :class:`~isaaclab_experimental.envs.MDP2RLEnv` runs an MDP2 task on Newton with
-the Gym interface of :class:`~isaaclab.envs.ManagerBasedRLEnv`, so the RL wrappers work unchanged. MDP2 tasks run on
-Newton only and do not import Isaac Sim.
+included, replays as one CUDA graph. :class:`~isaaclab_experimental.envs.MDP2RLEnv` runs an MDP2 task on Newton or OvPhysX with
+the Gym interface of :class:`~isaaclab.envs.ManagerBasedRLEnv`, so the RL wrappers work unchanged. MDP2 tasks do not
+import Isaac Sim.
 
 
 Quick Start
 -----------
 
 The tasks ``Isaac-Cartpole-MDP2``, ``Isaac-Velocity-Flat-UnitreeGo2-MDP2``,
-``Isaac-Velocity-Flat-WalkStand-UnitreeGo2-MDP2``, and ``Isaac-Lift-KukaAllegro-MDP2`` train with RSL-RL:
+``Isaac-Velocity-Flat-WalkStand-UnitreeGo2-MDP2``, ``Isaac-Lift-KukaAllegro-MDP2``, and ``Isaac-Lift-Franka-MDP2``
+train with RSL-RL:
 
 .. code-block:: bash
 
@@ -61,8 +62,9 @@ task. Inputs are named explicitly; nothing is gathered behind the term's back.
    )
 
 The built-in terms are in :mod:`isaaclab_experimental.mdp2.mdp` and keep the names of their counterparts in
-:mod:`isaaclab.envs.mdp`. A :class:`~isaaclab_experimental.mdp2.TaskCfg` groups the uses by role, and
-:class:`~isaaclab_experimental.envs.MDP2RLEnvCfg` holds the task with its scene and simulation. See
+:mod:`isaaclab.envs.mdp`, except :data:`~isaaclab_experimental.mdp2.mdp.reset_joints`, which joins
+``reset_joints_by_offset`` and ``reset_joints_by_scale``. A :class:`~isaaclab_experimental.mdp2.TaskCfg` groups the
+uses by role, and :class:`~isaaclab_experimental.envs.MDP2RLEnvCfg` holds the task with its scene and simulation. See
 ``isaaclab_tasks_experimental/mdp2/cartpole`` for a complete task.
 
 - **State.** A term can keep :class:`~isaaclab_experimental.mdp2.State` across steps, reset with its world's
@@ -79,7 +81,13 @@ The built-in terms are in :mod:`isaaclab_experimental.mdp2.mdp` and keep the nam
   joint velocities of joint accelerations. Fields that the simulation computes, such as body
   poses, contact forces, and joint accelerations, are read-only, and the builder rejects uses that write them.
 - **Randomness** comes from per-world streams that each use owns (``Term(random=True)`` passes ``rng``), so the Torch
-  and Warp backends draw the same numbers.
+  and Warp backends draw the same numbers. A stream starts from the seed, the use's name, and the world index, and
+  advances every step, so an episode's values depend on the world that runs it and on the lengths of that world's
+  earlier episodes. With ``MDP2EnvCfg.episode_streams`` (``finalize(episode_streams=True)``), episodes are numbered
+  in the order they start, and a reset restarts a world's streams from the number of the episode it starts instead:
+  episode ``k`` draws the same values in whichever world runs it, at any number of worlds, and
+  ``reset(options={"episode_number": k})`` reruns it. Episode records then join on ``episode_number``. Startup events
+  still draw per world.
 
 
 Building and inspecting
@@ -87,8 +95,9 @@ Building and inspecting
 
 :class:`~isaaclab_experimental.mdp2.MDPBuilder` turns a task into an immutable
 :class:`~isaaclab_experimental.mdp2.MDP`. Between adding the task and finalizing, the schedule can be inspected and
-reordered within a phase. ``finalize`` reports every error at once, and ``mdp.describe()`` prints each op's layout and
-each runtime function's steps.
+reordered within a phase. ``finalize`` reports every error at once, such as an input or param that no hook of the
+term takes, with the names it does take, and ``mdp.describe()`` prints each op's layout and each runtime function's
+steps.
 
 .. code-block:: python
 
@@ -206,21 +215,21 @@ between the graphs. An event that writes through an entity's methods declares it
 state once at startup, on the host, with ``fn(ctx, **params)``.
 
 **The step is a list.** ``MDP2EnvCfg.step`` holds the built-in work of a control step, and ``reset_step`` that of a
-reset, which a step's ``Step.RESET`` and ``reset()`` run. Insert a :class:`~isaaclab_experimental.envs.Stage` anywhere
+reset, which a step's ``Step.RESET`` and ``reset()`` run; ``reset()`` then renders and observes. Insert a :class:`~isaaclab_experimental.envs.Stage` anywhere
 in them; it calls ``fn(env)`` with full access to the environment, inside the step's graph unless
 ``capturable=False``:
 
 .. code-block:: python
 
-   cfg.step                # [Step.PHYSICS, Step.RENDER, Step.EVALUATE, Step.RESET]
-   cfg.reset_step          # [ResetStep.EVENTS, ResetStep.COMMIT, ResetStep.OBSERVE]
+   cfg.step                # [Step.PHYSICS, Step.EVALUATE, Step.RESET, Step.RENDER, Step.OBSERVE]
+   cfg.reset_step          # [ResetStep.EVENTS, ResetStep.COMMIT]
 
-   cfg.step.insert(cfg.step.index(Step.PHYSICS) + 1, Stage(update_height_map))         # after the physics
-   cfg.reset_step.insert(cfg.reset_step.index(ResetStep.OBSERVE), Stage(move_objects))  # after the commit
-   cfg.step.append(Stage(log_episode_length, capturable=False))                         # at the end, on the host
+   cfg.step.insert(cfg.step.index(Step.PHYSICS) + 1, Stage(update_height_map))  # after the physics
+   cfg.reset_step.append(Stage(move_objects))                                    # after the commit
+   cfg.step.append(Stage(log_episode_length, capturable=False))                  # at the end, on the host
 
-The built-in steps must each appear once, in this order, except the optional ``Step.RENDER`` and
-``ResetStep.RENDER``; the environment raises otherwise.
+The built-in steps must each appear once, in this order, except the optional ``Step.RENDER``; the environment raises
+otherwise.
 
 The fused ``wp.func`` path is what makes MDP2 fast: one kernel per statement instead of fused kernels costs Go2
 78 → 121 µs and Lift 234 → 293 µs per step at 4096 worlds, also inside a graph. Library terms use it; Python hooks and
@@ -236,7 +245,13 @@ they change:
   rather than assigning new ones.
 
 Values that change while training, such as a curriculum's difficulty, belong in term state or quantities, which
-terms read on the device: the Lift task's curriculum keeps its progress as the state of its ``adr`` event.
+terms read on the device: the Lift task's curriculum keeps its progress as the state of its ``adr`` event, and the
+Reach tasks' :data:`~isaaclab_experimental.mdp2.mdp.step_threshold` switches at the first reset after a number of
+``mdp2.steps``. Terms follow it by reading it: observation noise and a reward take a ``scale`` field, such as a
+quantity that :data:`~isaaclab_experimental.mdp2.mdp.interpolate` ramps with the curriculum, while ``weight`` stays the
+value that ``tune`` changes. A resumed run continues the curricula: ``MDP2Env.checkpoint`` returns ``mdp2.steps`` and
+the term state declared ``State(checkpoint=True)``, and ``MDP2Env.restore`` copies it back in place. RSL-RL training
+keeps it in its checkpoints and restores it on ``--resume``.
 
 ``MDP2EnvCfg.verify_capture = 20`` checks a task for such mistakes: before building, it steps the task uncaptured and
 captured from the same seed and actions, on reproducible physics where the backend offers it, and raises at the first
@@ -255,14 +270,23 @@ a vision-language-action model reads camera images and named observation terms, 
 episode ended.
 
 - **Cameras** are scene entities whose data types are fields, such as ``external_camera.rgb``. ``MDP2Env`` renders
-  the cameras that terms read once per control step at ``Step.RENDER``, after the physics, inside the step's CUDA
-  graph; a step without ``Step.RENDER`` is an error when terms read cameras. Insert ``ResetStep.RENDER`` before
-  ``ResetStep.OBSERVE`` in ``reset_step`` to render them again after the resets, so that new episodes start with
-  their own images.
+  the cameras that observations read once per control step at ``Step.RENDER``, after the resets, inside the step's
+  CUDA graph, so that new episodes start with their own images; a step without ``Step.RENDER`` is an error when
+  observations read cameras. Only observations may read cameras. With ``compute_final_obs``, the cameras also render
+  before the evaluation, for the final observations.
 - **Observation groups.** A group in :attr:`~isaaclab_experimental.mdp2.TaskCfg.observations` is a dict of uses,
   concatenated into one ``float32`` tensor, or an :class:`~isaaclab_experimental.mdp2.ObservationGroup`. With
   ``concatenate=False``, the group is observed as a dict of tensors with each term's own shape and type, such as
-  ``uint8`` images from :data:`~isaaclab_experimental.mdp2.mdp.image_rgb`.
+  ``uint8`` images. Histories are oldest first, or newest first with ``history_newest_first=True``, as some
+  deployment runtimes expect, and each term holds its whole history in turn. With ``history_by_step=True``, each step
+  of the history holds every term instead, as MDP1's ``history_order="time"`` does, so that
+  ``ObservationGroup(terms, shape=(history_length, columns), history_by_step=True)`` gives a sequence policy one row of
+  all terms per step. A concatenated group with a ``shape`` is observed in that shape: its terms stack along the first
+  dimension, or along the second by step. A convolutional policy takes the last two frames of
+  :data:`~isaaclab_experimental.mdp2.mdp.image_rgb`, channel first and normalized by a ``mean`` and ``std`` per
+  channel, from ``ObservationGroup({"image": image}, shape=(6, height, width))`` with ``history_length=2``.
+  :meth:`~isaaclab_experimental.mdp2.MDP.spec` gives the columns of each term's first step in the buffer and the
+  stride to its next step.
 - **Action terms.** A :class:`~isaaclab_experimental.mdp2.DirectAction` scales its columns of the action into a
   field. An :class:`~isaaclab_experimental.mdp2.Action` runs a term's hook on its columns instead, such as
   :data:`~isaaclab_experimental.mdp2.mdp.binary_joint_position` for a gripper, which closes on either side of a
@@ -270,7 +294,8 @@ episode ended.
   such as those that drew its task of a choice, and writes only there.
 - **Composition.** :func:`~isaaclab_experimental.mdp2.compose` merges partial task configs term by term, such as
   those of a scene, an embodiment, and a task, and reports uses that two of them define; a later part removes a use
-  by setting it to ``None``. Uses keep the order of the parts.
+  by setting it to ``None``. Uses keep the order of the parts. A base task leaves the uses that each task built on it
+  must set ``mdp2.MISSING``, as the Reach and Lift tasks do for each robot, and the builder reports those left unset.
 - **Success** is the completion of the task, built from milestones and subtasks (see `Subtasks and progress`_),
   which a :class:`~isaaclab_experimental.mdp2.Termination` ends the episode on.
 - **Episode budget.** With ``episode_budget``, ``MDP2RLEnv`` runs that many episodes over its worlds, then stops them,
@@ -368,8 +393,11 @@ Porting from Arena
 Limitations
 -----------
 
-- Newton only. Different robots in different worlds are not supported, since Newton's articulation views need
-  homogeneous worlds; different task configs on the same robot are.
+- OvPhysX reads and writes the scene with synchronizing calls, so its scene writes and the renders run between the
+  graphs of a step, and terms that write Newton's model, such as ``randomize_rigid_body_material`` and gravity
+  events, run on Newton only.
+- Different robots in different worlds are not supported, since Newton's articulation views need homogeneous worlds;
+  different task configs on the same robot are.
 - The environments support Isaac Lab actuators with :attr:`~isaaclab.actuators.ActuatorBase.capturable`, and
   Newton's own actuators, which run delayed, BAM, and network ones. Newton cannot capture networks loaded from
   TorchScript checkpoints, so with them the physics and the scene reset run between the graphs. Isaac Lab's own

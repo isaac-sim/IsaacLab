@@ -45,9 +45,16 @@ def test_view_raises_before_physics_ready():
             view.get_world_poses()
 
 
-@pytest.mark.parametrize("repeated", [False, True])
-def test_world_attached_source_prim_expands_from_clone_plan(repeated):
-    """Nested frames resolve every populated variant and repeated native name without cloned USD."""
+@pytest.mark.parametrize(
+    "repeated, source_name, expression",
+    [
+        (False, "WorldCamera", "WorldCamera"),
+        (True, "WorldCamera", "WorldCamera"),
+        (True, "Geometry/link/WorldCamera", "(Geometry/.*/)?WorldCamera"),
+    ],
+)
+def test_world_attached_source_prim_expands_from_clone_plan(repeated, source_name, expression):
+    """Nested frames resolve variants, repeated names, and regex sources without cloned USD."""
     from isaaclab_ov.sim.views import OvPhysxFrameView
 
     device = "cpu"
@@ -58,7 +65,7 @@ def test_world_attached_source_prim_expands_from_clone_plan(repeated):
         sim._app_control_on_stop_handle = None
         scene = InteractiveScene(InteractiveSceneCfg(num_envs=12, env_spacing=2.0))
         target_env_ids = tuple(range(scene.num_envs))
-        path = "/World/envs/env_[^/]+/WorldCamera"
+        path = f"/World/envs/env_[^/]+/{expression}"
         positions = np.zeros((scene.num_envs, 3), dtype=np.float32)
         positions[:, 0] = np.arange(scene.num_envs) * 3 + 2
         assets = (
@@ -73,12 +80,13 @@ def test_world_attached_source_prim_expands_from_clone_plan(repeated):
         for env_id, offset in ((0, 0.25), (10, 0.5)):
             root = stage.DefinePrim(f"/World/envs/env_{env_id}", "Xform")
             sim_utils.standardize_xform_ops(root, translation=tuple(map(float, positions[env_id])))
-            stage.DefinePrim(f"/World/envs/env_{env_id}/WorldCamera", "Xform")
-            prim = stage.DefinePrim(f"/World/envs/env_{env_id}/WorldCamera/Frame", "Xform")
+            stage.DefinePrim(f"/World/envs/env_{env_id}/{source_name}", "Xform")
+            prim = stage.DefinePrim(f"/World/envs/env_{env_id}/{source_name}/Frame", "Xform")
             sim_utils.standardize_xform_ops(prim, translation=(offset, -0.5, 1.0))
         sim.reset()
 
-        name = "WorldCamera_1/Frame" if repeated else "WorldCamera/Frame"
+        name = f"{expression}{'_1' if repeated else ''}/Frame"
+        destination_name = f"{source_name}{'_1' if repeated else ''}/Frame"
         view = FrameView(f"/World/envs/env_[^/]+/{name}", device=device)
         if not repeated:
             # the environment roots do not depend on the nested asset's repetition
@@ -88,20 +96,20 @@ def test_world_attached_source_prim_expands_from_clone_plan(repeated):
 
         assert isinstance(view, OvPhysxFrameView)
         assert not stage.GetPrimAtPath(f"/World/envs/env_{target_env_ids[1]}").IsValid()
-        assert not stage.GetPrimAtPath(f"/World/envs/env_{target_env_ids[1]}/WorldCamera").IsValid()
+        assert not stage.GetPrimAtPath(f"/World/envs/env_{target_env_ids[1]}/{source_name}").IsValid()
         assert view.count == scene.num_envs
         assert len(view.prims) == scene.num_envs
         assert {prim.GetPath().pathString for prim in view.prims} == {
-            f"/World/envs/env_{index}/WorldCamera/Frame" for index in (0, 10)
+            f"/World/envs/env_{index}/{source_name}/Frame" for index in (0, 10)
         }
-        assert view.prim_paths == [f"/World/envs/env_{i}/{name}" for i in target_env_ids]
+        assert view.prim_paths == [f"/World/envs/env_{i}/{destination_name}" for i in target_env_ids]
         positions, _ = view.get_world_poses()
         expected_positions = scene.env_origins + torch.tensor([0.25, -0.5, 1.0], device=device)
         expected_positions[10:, 0] += 0.25
         for world_expr, indices in (("11", [11]), ("[19]", [1, 9]), ("1[01]", [10, 11])):
             selected = FrameView(f"/World/envs/env_{world_expr}/{name}", device=device)
             assert selected.count == len(indices)
-            assert selected.prim_paths == [f"/World/envs/env_{index}/{name}" for index in indices]
+            assert selected.prim_paths == [f"/World/envs/env_{index}/{destination_name}" for index in indices]
             torch.testing.assert_close(selected.get_world_poses()[0].torch, expected_positions[indices])
             selected.close()
     torch.testing.assert_close(positions.torch, expected_positions)

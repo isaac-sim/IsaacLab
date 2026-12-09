@@ -78,7 +78,7 @@ Use a separate experiment name to keep its checkpoints together:
 
 .. code-block:: bash
 
-   MOTION_FILE="https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/Motions/G1/v1/g1_walk.npz"
+   MOTION_FILE="https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/Motions/G1/v1/g1_walk.npz"
    uv run isaaclab train --rl_library rsl_rl --task Isaac-Motion-Tracking-G1 \
        --experiment_name g1_motion_tracking_walk \
        env.commands.motion.motion_file="${MOTION_FILE}"

@@ -195,21 +195,50 @@ joint_deviation_l1 = Term(torch=_joint_deviation_l1_torch, warp=_joint_deviation
 
 
 @wp.func
+def _joint_deviation_l2(
+    world: int,
+    joint_pos: wp.array2d(dtype=float),
+    default_joint_pos: wp.array2d(dtype=float),
+    joint_ids: wp.array(dtype=wp.int32),
+) -> float:
+    total = float(0.0)
+    for k in range(joint_ids.shape[0]):
+        j = joint_ids[k]
+        deviation = joint_pos[world, j] - default_joint_pos[world, j]
+        total += deviation * deviation
+    return total
+
+
+def _joint_deviation_l2_torch(
+    joint_pos: torch.Tensor, default_joint_pos: torch.Tensor, joint_ids: torch.Tensor
+) -> torch.Tensor:
+    deviation = joint_pos[:, joint_ids] - default_joint_pos[:, joint_ids]
+    return deviation.square().sum(-1)
+
+
+joint_deviation_l2 = Term(torch=_joint_deviation_l2_torch, warp=_joint_deviation_l2)
+"""Sum of the squared deviations of the joint positions from their defaults."""
+
+
+@wp.func
 def _joint_pos_target_l2(
     world: int, joint_pos: wp.array2d(dtype=float), joint_ids: wp.array(dtype=wp.int32), target: float
 ) -> float:
     total = float(0.0)
     for k in range(joint_ids.shape[0]):
         error = joint_pos[world, joint_ids[k]] - target
+        error = wp.atan2(wp.sin(error), wp.cos(error))
         total += error * error
     return total
 
 
-joint_pos_target_l2 = Term(
-    torch=lambda joint_pos, joint_ids, *, target: (joint_pos[:, joint_ids] - target).square().sum(-1),
-    warp=_joint_pos_target_l2,
-)
-"""Sum of the squared errors of the joint positions from ``target``."""
+def _joint_pos_target_l2_torch(joint_pos: torch.Tensor, joint_ids: torch.Tensor, *, target: float) -> torch.Tensor:
+    return math_utils.wrap_to_pi(joint_pos[:, joint_ids] - target).square().sum(-1)
+
+
+joint_pos_target_l2 = Term(torch=_joint_pos_target_l2_torch, warp=_joint_pos_target_l2)
+"""Sum of the squared errors of the joint positions from ``target``, each wrapped to ``[-pi, pi]``, so that a joint
+that turned a full revolution is back at its target."""
 
 
 @wp.func
