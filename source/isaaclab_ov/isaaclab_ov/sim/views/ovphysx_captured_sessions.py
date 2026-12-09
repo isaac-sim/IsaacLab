@@ -301,8 +301,9 @@ class OvPhysxCapturedSessions:
     def _insert_child_graph(graph: wp.Graph, stream: wp.Stream) -> None:
         """Record ``graph`` as a child node of the graph being captured on ``stream``.
 
-        Warp has no public API for this: a capture cannot launch a graph, and :func:`warp.capture_if` rejects the event
-        waits of an ovphysx read in its conditional body.
+        ovphysx captures one read per query, so the caller's capture cannot record this read again; it takes our graph
+        as a child node. Warp has no public API for this (NVIDIA/warp#2543): a capture cannot launch a graph, and
+        :func:`warp.capture_if` rejects the event waits of an ovphysx read in its conditional body.
         """
         try:
             from warp._src.context import runtime
