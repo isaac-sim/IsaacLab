@@ -23,12 +23,15 @@ from isaaclab_newton.physics import NewtonManager
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 
 from isaaclab.envs.common import VecEnvObs, VecEnvStepReturn
+from isaaclab.envs.utils.video_recorder import VideoRecorder
+from isaaclab.envs.utils.video_recorder_cfg import parse_video_source
 from isaaclab.scene import InteractiveScene
 from isaaclab.sensors import Camera, CameraCfg, SensorBase
 from isaaclab.sim import SimulationContext
 from isaaclab.sim.utils import use_stage
 from isaaclab.utils.seed import configure_seed
 from isaaclab.utils.warp import ProxyArray
+from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.mdp2 import rng
@@ -134,6 +137,7 @@ class MDP2Env:
         self._capturable = cfg.capture and wp.get_device(self.device).is_cuda
         self._pool = torch.cuda.MemPool() if self._capturable else None  # Torch memory that the graphs use
         self._build(cfg.task)
+        self.video_recorders = [VideoRecorder(recorder, self) for recorder in cfg.video_recorders]
 
     def _build(self, task: mdp2.TaskCfg, previous: tuple[mdp2.MDP, mdp2.MDPState] | None = None) -> None:
         """Build the MDP of a task on the scene, and the step that runs it. Without a ``previous`` MDP, run its startup;
@@ -147,8 +151,9 @@ class MDP2Env:
             final_observations=self.final_observations,
             episode_streams=self.cfg.episode_streams,
         )
-        # The cameras that some term reads render, once per control step, after the resets: only observations see them.
-        read = set()
+        # The cameras that some term reads or a video records render, once per control step, after the resets: only
+        # observations see them.
+        read = set(_recorded_cameras(self.cfg.video_recorders))
         for op in mdp.term_ops:
             for selector in op.inputs.values():
                 name = selector.name if isinstance(selector, mdp2.Entity) else selector.entity
@@ -157,7 +162,9 @@ class MDP2Env:
                 read.add(name)
         cameras = [camera for name, camera in self._all_cameras.items() if name in read]
         if cameras and Step.RENDER not in self.cfg.step:
-            raise ValueError("The task reads cameras, so MDP2EnvCfg.step must hold Step.RENDER, or they never render.")
+            raise ValueError(
+                "Cameras are observed or recorded, so MDP2EnvCfg.step must hold Step.RENDER, or they never render."
+            )
         state = mdp.state(self.scene_data, seed=self._seed)
         if previous is not None:
             mdp2.migrate(*previous, mdp, state)
@@ -297,6 +304,8 @@ class MDP2Env:
         if not self._is_closed:
             # The captured steps reference scene buffers and solver hooks.
             self._runs = None
+            for recorder in self.video_recorders:
+                recorder.close()
             self.sim.stop()
             self.scene.close()
             del self.state, self.transition, self.scene_data, self.scene
@@ -333,6 +342,8 @@ class MDP2Env:
         physics_steps = self.common_step_counter * decimation
         if physics_steps // interval > (physics_steps - decimation) // interval and self.sim.is_rendering:
             self.sim.render()
+        for recorder in self.video_recorders:
+            recorder.step()
 
     def _step_work(self) -> list[tuple[bool, Callable[[], None]]]:
         """Return the work of a control step, in the order of the config's ``step``, each with whether a CUDA graph
@@ -486,6 +497,18 @@ class MDP2Env:
             sensor.reset(env_mask=mask.warp)
 
 
+def _recorded_cameras(recorders: Sequence[Any]) -> list[str]:
+    """Return the names of the scene cameras that video recorders record."""
+    names = []
+    for recorder in recorders:
+        if isinstance(recorder.source, ImageViewCfg):
+            names += [recorder.source.source] if isinstance(recorder.source.source, str) else []
+            continue
+        kind, name, _ = parse_video_source(recorder.source)
+        names += [name] if kind == "sensor" else []
+    return names
+
+
 def _without_renderer_graphs(scene_cfg: Any) -> dict[str, CameraCfg]:
     """Return the scene's Newton cameras with renderers that do not capture graphs of their own.
 
@@ -534,7 +557,9 @@ class MDP2RLEnv(MDP2Env, gym.Env):
     :meth:`step` returns copies of the observations after resets, and the rewards and the terminated and truncated
     flags of the step as Torch views of buffers that the next step overwrites. A world is truncated only if it did not
     terminate. ``extras["log"]`` holds, per term, the average over worlds of their last finished episode: the reward
-    sum per second, whether the term ended it, and the value that each recorded quantity had at its end. With
+    sum per second, whether the term ended it, and the value that each recorded quantity had at its end, as views of
+    values that the captured step updates. A logger reads their means over its iteration with :meth:`read_logs`, and
+    the images of :attr:`~MDP2RLEnvCfg.images` with :meth:`read_images`. With
     :attr:`~MDP2RLEnvCfg.compute_final_obs`, ``extras["final_obs"]`` holds the observations that the worlds that
     ended had before their reset, also as views; only the rows of the worlds that ended are of this step.
     """
@@ -554,6 +579,8 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         self.metadata = {**self.metadata, "render_fps": 1 / self.step_dt}
         self.obs_buf: VecEnvObs = {}
         self._bind()
+        self._images = {tag: self._camera_image(view) for tag, view in cfg.images.items()}
+        self._image_step = -cfg.image_interval  # The control step of the last images, so that the first read renders
 
     def _bind(self) -> None:
         """Bind the spaces, the final observations, and the episode statistics to the MDP."""
@@ -659,7 +686,7 @@ class MDP2RLEnv(MDP2Env, gym.Env):
             if op.record:
                 value = self.state.arrays[op.writes[0]]
                 array = argument(value, wp.array(dtype=value.warp.dtype))
-                names.append(f"Metrics/{op.name.split('.', 1)[1]}")
+                names.append(op.record)
                 columns.append(f"wp.where({member(op.worlds)}, float({array}[world]) * {share(op.worlds)!r}, 0.0)")
         # Progress, over the last finished episodes of the worlds that have each task, for a task of a choice of those
         # that drew it: a second column counts those episodes, so worlds that finished none do not count.
@@ -679,13 +706,19 @@ class MDP2RLEnv(MDP2Env, gym.Env):
             ratios.append((len(columns) - 1, len(columns)))
             columns.append(f"wp.where({ran}, 1.0, 0.0)")
 
-        self._log_names = names
         self._last_episodes = torch.zeros(len(columns), n, device=device)
+        # The sums of the columns over the worlds, which the logs view, and their sums over the steps since read_logs
+        self._log_values = torch.zeros(len(columns), device=device)
+        self._log_sums = torch.zeros(len(columns), device=device)
+        self._log_steps = 0
+        logged = list(range(len(columns)))
         self._log_ratios = None
         if ratios:
             done, ran = zip(*ratios)
-            logged = [k for k in range(len(columns)) if k not in ran]
-            self._log_ratios = tuple(torch.tensor(k, device=device) for k in (done, ran, logged))
+            logged = [k for k in logged if k not in ran]
+            self._log_ratios = tuple(torch.tensor(k, device=device) for k in (done, ran))
+        self._logged = dict(zip(names, logged))
+        self._logs = {name: self._log_values[k] for name, k in self._logged.items()}
         if columns:
             ended = self._ended if self.cfg.episode_budget is not None else transition.done
             last = argument(self._last_episodes, wp.array2d(dtype=wp.float32))
@@ -715,7 +748,7 @@ class MDP2RLEnv(MDP2Env, gym.Env):
                 ]
             code.world(*lines)
         self._log_kernels = code.steps()
-        self.extras["log"] = self._episode_log()
+        self.extras["log"] = dict(self._logs)
 
     @property
     def max_episode_length(self) -> int | float:
@@ -754,7 +787,9 @@ class MDP2RLEnv(MDP2Env, gym.Env):
     def step(self, action: torch.Tensor) -> VecEnvStepReturn:
         """Apply the actions, step the physics, evaluate the MDP, reset the worlds that ended, and observe."""
         self._step_or_replay(action)
-        self.extras["log"] = self._episode_log()
+        self._log_steps += 1
+        # A new dict, as learners may replace its entries: the tensors are the same views every step.
+        self.extras["log"] = dict(self._logs)
         self.obs_buf = _clone(self.observations)
 
         transition = self.transition
@@ -765,6 +800,37 @@ class MDP2RLEnv(MDP2Env, gym.Env):
             transition.truncated.torch,
             self.extras,
         )
+
+    def read_logs(self) -> dict[str, torch.Tensor]:
+        """Return the mean of each value of ``extras["log"]`` over the steps since the last call, or its value if no
+        step ran, and restart the means: for a logger that records once per training iteration."""
+        values = self._log_sums / self._log_steps if self._log_steps else self._log_values.clone()
+        self._log_sums.zero_()
+        self._log_steps = 0
+        return {name: values[k] for name, k in self._logged.items()}
+
+    def read_images(self) -> dict[str, torch.Tensor]:
+        """Render the images of :attr:`~MDP2RLEnvCfg.images`, as ``uint8`` ``(height, width, 3)`` tensors by tag, if
+        ``image_interval`` control steps passed since they last rendered, and return none otherwise."""
+        if not self._images or self.common_step_counter - self._image_step < self.cfg.image_interval:
+            return {}
+        self._image_step = self.common_step_counter
+        return {tag: image() for tag, image in self._images.items()}
+
+    def _camera_image(self, view: ImageViewCfg) -> Callable[[], torch.Tensor]:
+        """Return the function that composes the tiles of a scene camera's worlds. A camera that the step does not
+        render renders when it is read."""
+        camera = self.scene.sensors.get(view.source) if isinstance(view.source, str) else None
+        if not isinstance(camera, Camera):
+            raise ValueError(f"Image views read scene cameras; {view.source!r} is not one.")
+        image_view = self.sim.get_or_create_backend(view, camera=camera)
+
+        def read() -> torch.Tensor:
+            if camera not in self._cameras:
+                camera.update(self.step_dt, force_recompute=True)
+            return wp.to_torch(image_view.read(self.sim.get_physics_step_count()))[..., :3]
+
+        return read
 
     @property
     def episodes_completed(self) -> int:
@@ -894,24 +960,25 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         self._resets.torch.copy_(restarted)
 
     def _after_evaluate(self) -> None:
-        """Spend the episode budget, and keep the logged values of the episodes that ended, before their reset."""
+        """Spend the episode budget, keep the logged values of the episodes that ended, before their reset, and update
+        the logs."""
         if self.cfg.episode_budget is not None:
             self._spend_episode_budget()
         for kernel in self._log_kernels:
             kernel(None)
+        torch.sum(self._last_episodes, dim=1, out=self._log_values)
+        if self._log_ratios is not None:
+            done, ran = self._log_ratios
+            self._log_values.index_copy_(0, done, self._log_values[done] / self._log_values[ran].clamp(min=1.0))
+        self._log_sums.add_(self._log_values)
 
     def step_buffers(self) -> dict[str, torch.Tensor]:
-        return {"episode_rewards": self._episode_rewards, "last_episodes": self._last_episodes}
-
-    def _episode_log(self) -> dict[str, torch.Tensor]:
-        """Return the logs of the worlds' last finished episodes, a new tensor per step, as learners keep the logs of
-        the steps of a rollout."""
-        values = self._last_episodes.sum(dim=1)
-        if self._log_ratios is not None:
-            done, ran, logged = self._log_ratios
-            values[done] /= values[ran].clamp(min=1.0)
-            values = values[logged]
-        return dict(zip(self._log_names, values))
+        return {
+            "episode_rewards": self._episode_rewards,
+            "last_episodes": self._last_episodes,
+            "log_values": self._log_values,
+            "log_sums": self._log_sums,
+        }
 
 
 def _terminations(task: mdp2.TaskCfg) -> list[tuple[str, Any]]:

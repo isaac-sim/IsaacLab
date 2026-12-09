@@ -58,6 +58,9 @@ class ReachPhysicsCfg(PresetCfg):
     default: NewtonCfg = newton_mjwarp
 
 
+POSITION_TOLERANCE = 0.05  # [m]
+ORIENTATION_TOLERANCE = 0.2  # [rad]
+
 REACH_TASK = mdp2.TaskCfg(
     actions={"arm_action": MISSING},
     commands={"ee_pose": MISSING},
@@ -65,10 +68,22 @@ REACH_TASK = mdp2.TaskCfg(
         "position_error": MISSING,
         "orientation_error": MISSING,
         "action_rate_scale": mdp2.Quantity(
-            mdp.interpolate, inputs={"fraction": schedule}, params={"initial": 1.0, "final": 50.0}
+            mdp.interpolate,
+            inputs={"fraction": schedule},
+            params={"initial": 1.0, "final": 50.0},
+            record="Curriculum/action_rate_scale",
         ),
         "joint_vel_scale": mdp2.Quantity(
-            mdp.interpolate, inputs={"fraction": schedule}, params={"initial": 1.0, "final": 10.0}
+            mdp.interpolate,
+            inputs={"fraction": schedule},
+            params={"initial": 1.0, "final": 10.0},
+            record="Curriculum/joint_vel_scale",
+        ),
+        "success_rate": mdp2.Quantity(
+            mdp.reached,
+            inputs={"first": mdp2.quantities.position_error, "second": mdp2.quantities.orientation_error},
+            params={"first_max": POSITION_TOLERANCE, "second_max": ORIENTATION_TOLERANCE},
+            record=True,
         ),
     },
     observations={
@@ -123,7 +138,7 @@ REACH_TASK = mdp2.TaskCfg(
                 "position_error": mdp2.quantities.position_error,
                 "orientation_error": mdp2.quantities.orientation_error,
             },
-            params={"position_threshold": 0.05, "orientation_threshold": 0.2},
+            params={"position_threshold": POSITION_TOLERANCE, "orientation_threshold": ORIENTATION_TOLERANCE},
         ),
         "time_out": mdp2.TimeLimit(episode_length_s=12.0),
     },

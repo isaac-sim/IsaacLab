@@ -74,6 +74,12 @@ def _without_pushes(task: mdp2.TaskCfg) -> mdp2.TaskCfg:
     return replace(task, events={**task.events, "push_robot": None}, subtasks=subtasks)
 
 
+VELOCITY_ERROR_INPUTS = {
+    "command": mdp2.commands.base_velocity,
+    "root_link_pose_w": robot.root_link_pose_w,
+    "root_com_vel_w": robot.root_com_vel_w,
+}
+
 VELOCITY_TASK = mdp2.TaskCfg(
     actions={
         "joint_pos": mdp2.DirectAction(robot.joint_pos_target, scale=0.25, offset=robot.default_joint_pos),
@@ -92,6 +98,26 @@ VELOCITY_TASK = mdp2.TaskCfg(
                 "rel_heading_envs": 1.0,
                 "heading_control_stiffness": 0.5,
             },
+        ),
+    },
+    quantities={
+        "lin_vel_xy_error": mdp2.Quantity(mdp.lin_vel_xy_command_error, inputs=VELOCITY_ERROR_INPUTS),
+        "ang_vel_z_error": mdp2.Quantity(mdp.ang_vel_z_command_error, inputs=VELOCITY_ERROR_INPUTS),
+        "error_vel_xy": mdp2.Quantity(
+            mdp.episode_mean,
+            inputs={"value": mdp2.quantities.lin_vel_xy_error},
+            record="Metrics/base_velocity/error_vel_xy",
+        ),
+        "error_vel_yaw": mdp2.Quantity(
+            mdp.episode_mean,
+            inputs={"value": mdp2.quantities.ang_vel_z_error},
+            record="Metrics/base_velocity/error_vel_yaw",
+        ),
+        "success_rate": mdp2.Quantity(
+            mdp.below,
+            inputs={"first": mdp2.quantities.error_vel_xy, "second": mdp2.quantities.error_vel_yaw},
+            params={"first_max": 0.5, "second_max": 0.4},
+            record=True,
         ),
     },
     observations={

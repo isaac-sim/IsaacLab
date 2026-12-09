@@ -118,7 +118,7 @@ class TermOp:
     # Reset events: whether the scene commits the earlier events' writes before it runs, None to infer it
     commit: bool | None = False
     start: bool = False  # Events: a start event, which runs once its task starts, after the progress restarts
-    record: bool = False  # Quantities: whether the environment records it at the end of every episode
+    record: str | None = None  # Quantities: the tag that the environment logs it under, None if it is not recorded
     columns: slice | None = None  # Actions: the columns of the action that the term takes
     worlds: tuple[int, ...] | None = None  # Worlds where the op is active, None for every world
     slot: str = ""  # Actions: the name of its columns of the action, which the actions of the same name share

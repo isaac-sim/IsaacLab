@@ -1,0 +1,4 @@
+* **Breaking:** :attr:`~isaaclab_experimental.mdp2.Quantity.record` also takes the tag to log the quantity under, such
+  as ``"Curriculum/adr"``; ``True`` logs it under ``Metrics/<name>`` as before. ``Op.record`` holds the tag, or ``None``.
+* **Breaking:** Moved ``video_recorders`` from :class:`~isaaclab_experimental.envs.MDP2RLEnvCfg`, where it did nothing,
+  to :class:`~isaaclab_experimental.envs.MDP2EnvCfg`.

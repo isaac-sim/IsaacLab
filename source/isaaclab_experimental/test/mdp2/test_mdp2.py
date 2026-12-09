@@ -968,6 +968,17 @@ def test_captured_mdp_replays_like_eager_calls():
         assert torch.equal(runs[1], runs[0])
 
 
+def test_recorded_quantities_log_under_distinct_tags():
+    """Recorded quantities log under their own tags, which a quantity of another name may not repeat."""
+    builder = mdp2.MDPBuilder(PointMassScene(num_worlds=1).schema)
+    builder.add_quantity("reached", mdp2.Quantity(reached, inputs={"joint_pos": robot.joint_pos}, record=True))
+    builder.add_quantity(
+        "success", mdp2.Quantity(reached, inputs={"joint_pos": robot.joint_pos}, record="Metrics/reached")
+    )
+    with pytest.raises(ValueError, match=r"Several recorded quantities log under \['Metrics/reached'\]"):
+        builder.finalize(backend="warp")
+
+
 def test_world_configs_report_errors():
     """Replicated builders report extra uses, uncovered worlds, and differing time limits."""
     schema = PointMassScene(num_worlds=4).schema

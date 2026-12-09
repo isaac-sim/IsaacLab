@@ -43,6 +43,7 @@ joints = robot.joints(".*")
 fingertips = fingertip_contacts.bodies(".*")
 
 progress = mdp2.term_state("events.adr", "progress")
+fraction = mdp2.term_state("events.adr", "fraction")
 
 
 @configclass
@@ -165,6 +166,7 @@ LIFT_TASK = mdp2.TaskCfg(
                 "root_link_pose_w": robot.root_link_pose_w,
                 "object_pose_w": target.root_link_pose_w,
             },
+            record="Metrics/object_pose/position_error",
         ),
         "success": mdp2.Quantity(
             lift.succeeded,
@@ -174,10 +176,10 @@ LIFT_TASK = mdp2.TaskCfg(
                 "finger_force": mdp2.quantities.finger_force,
             },
             params={"distance": 0.05, "contact_threshold": 0.01},
-            record=True,
+            record="Metrics/success_rate",
         ),
         "abnormal_robot": MISSING,
-        "adr_progress": mdp2.Quantity(mdp.value, inputs={"value": progress}, record=True),
+        "adr_fraction": mdp2.Quantity(mdp.value, inputs={"value": fraction}, record="Curriculum/adr"),
     },
     observations={
         "policy": {

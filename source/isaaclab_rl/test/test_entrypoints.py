@@ -1063,6 +1063,58 @@ def test_skrl_play_restores_jax_backend(monkeypatch) -> None:
     assert not hasattr(skrl.config.jax, "backend")
 
 
+def test_rsl_rl_logger_records_the_iteration_logs_and_images_of_a_logged_env(tmp_path) -> None:
+    """The logger records the means that an environment reads out for the iteration instead of its step logs, and its
+    images."""
+    pytest.importorskip("rsl_rl")
+    from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+    from tensordict import TensorDict
+
+    from isaaclab_rl.entrypoints.backends.runner_rsl_rl import create_rsl_rl_runner
+
+    obs = TensorDict({"obs": torch.ones(1, 2)}, batch_size=[1])
+
+    class LoggedEnv:
+        """Step logs of 1, whose mean over the iteration the environment reads out as 5."""
+
+        def read_logs(self) -> dict[str, torch.Tensor]:
+            return {"Metrics/value": torch.tensor(5.0)}
+
+        def read_images(self) -> dict[str, torch.Tensor]:
+            return {"env/image": torch.full((4, 4, 3), 255, dtype=torch.uint8)}
+
+    env = SimpleNamespace(
+        get_observations=lambda: obs,
+        step=lambda actions: (obs, torch.zeros(1), torch.zeros(1), {"log": {"Metrics/value": torch.tensor(1.0)}}),
+        num_envs=1,
+        num_actions=1,
+        device="cpu",
+        cfg={},
+        unwrapped=LoggedEnv(),
+    )
+    cfg = {
+        "num_steps_per_env": 2,
+        "save_interval": 10,
+        "obs_groups": {"actor": ["obs"], "critic": ["obs"]},
+        "algorithm": {"class_name": "PPO", "num_mini_batches": 1},
+        "actor": {
+            "class_name": "MLPModel",
+            "hidden_dims": [4],
+            "distribution_cfg": {"class_name": "GaussianDistribution", "init_std": 1.0},
+        },
+        "critic": {"class_name": "MLPModel", "hidden_dims": [4]},
+    }
+    agent_cfg = SimpleNamespace(**cfg, class_name="rsl_rl.runners:OnPolicyRunner", device="cpu")
+    runner = create_rsl_rl_runner(env, agent_cfg, log_dir=str(tmp_path))
+    runner.learn(num_learning_iterations=1)
+    runner.logger.writer.flush()
+
+    events = EventAccumulator(str(tmp_path))
+    events.Reload()
+    assert [event.value for event in events.Scalars("Metrics/value")] == [5.0]
+    assert events.Tags()["images"] == ["env/image"]
+
+
 @pytest.mark.parametrize("resume_optimizer_state", [False, True])
 @pytest.mark.parametrize("runner_class", ["OnPolicyRunner", "DistillationRunner"])
 def test_rsl_rl_checkpoint_preserves_selected_optimizer_state(

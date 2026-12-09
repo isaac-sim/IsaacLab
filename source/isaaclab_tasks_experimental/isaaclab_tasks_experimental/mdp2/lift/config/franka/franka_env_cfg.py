@@ -24,6 +24,7 @@ from ...lift_env_cfg import (
     LiftEnvCfg,
     LiftSceneCfg,
     fingertip_contacts,
+    fraction,
     joints,
     noise,
     robot,
@@ -86,7 +87,6 @@ gripper = robot.joints("panda_finger_joint.*")
 hand = robot.bodies(".*finger")
 thumb = fingertip_contacts.bodies("panda_leftfinger")
 fingers = fingertip_contacts.bodies("panda_rightfinger")
-fraction = mdp2.term_state("events.adr", "fraction")
 motion_penalty = {"weight": -0.1, "scale": mdp2.quantities.motion_penalty_scale}
 
 
@@ -212,7 +212,10 @@ TASK = replace(
             params={"factor": 2.0},
         ),
         "motion_penalty_scale": mdp2.Quantity(
-            mdp.interpolate, inputs={"fraction": fraction}, params={"initial": 1e-3, "final": 1.0}, record=True
+            mdp.interpolate,
+            inputs={"fraction": fraction},
+            params={"initial": 1e-3, "final": 1.0},
+            record="Curriculum/motion_penalty_scale",
         ),
     },
     observations={
