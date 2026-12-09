@@ -565,7 +565,6 @@ class KitLauncher(SimulationLauncher):
             # this ensures processes do not take up all available threads and fight for resources
             num_cpu_cores = os.cpu_count()
             num_threads_per_process = num_cpu_cores // int(os.getenv("WORLD_SIZE", 1))
-            # set environment variable to limit CPU threads
             os.environ["OPENBLAS_NUM_THREADS"] = str(num_threads_per_process)
             sys.argv.append(f"--/plugins/carb.tasking.plugin/threadCount={num_threads_per_process}")
 
