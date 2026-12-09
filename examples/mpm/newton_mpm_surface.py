@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 from types import SimpleNamespace
 
+import warp as wp
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -119,6 +120,9 @@ def run_simulator(sim, scene) -> None:
     while sim.is_running() and (args_cli.max_steps < 0 or count < args_cli.max_steps):
         sim.step(render=False)
         scene.update(sim_dt)
+        # Wait for the step on the device. The loop would otherwise queue many steps between two displayed
+        # frames, and the view would freeze and then jump.
+        wp.synchronize_device(sim.device)
         if sim.is_rendering:
             sim.render()
         count += 1
