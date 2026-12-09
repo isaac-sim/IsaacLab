@@ -843,7 +843,8 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         if self.state.episode_number is not None:  # Recorded before the reset renumbers the world
             self._recorded.append(self.state.episode_number.torch)
             self._record_columns.append("episode_number")
-        self._records = torch.zeros(budget + 1, len(self._record_columns), device=device)
+        # Double precision holds episode numbers exactly, beyond the 2**24 that single precision does.
+        self._records = torch.zeros(budget + 1, len(self._record_columns), dtype=torch.float64, device=device)
         self._worlds = torch.arange(self.num_envs, device=device)
 
     def _restart_episode_budget(self) -> None:
@@ -869,16 +870,16 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         # Rows of the ended episodes, in world order after those of earlier steps; the others write the spare row.
         rows = torch.where(ended, self._completed + rank - 1, self._budget)
         values = [
-            self._worlds.float(),
+            self._worlds,
             self._episode_index,
-            self.state.episode_length.torch.float(),
-            transition.terminated.torch.float(),
-            transition.truncated.torch.float(),
+            self.state.episode_length.torch,
+            transition.terminated.torch,
+            transition.truncated.torch,
             *self._recorded[: self._num_quantities],
-            *transition.termination_terms.torch.float().unbind(1),
-            *(values.float() for values in self._recorded[self._num_quantities :]),
+            *transition.termination_terms.torch.unbind(1),
+            *self._recorded[self._num_quantities :],
         ]
-        self._records.index_copy_(0, rows, torch.stack(values, dim=1))
+        self._records.index_copy_(0, rows, torch.stack([value.double() for value in values], dim=1))
         self._completed.add_(rank[-1])
         self._episode_index.add_(ended.float())
 

@@ -154,7 +154,9 @@ def restore(mdp: MDP, state: MDPState, saved: dict[str, torch.Tensor]) -> None:
         if saved[clock].shape[0] != mdp.num_worlds:
             warnings.warn(
                 f"The checkpoint has {saved[clock].shape[0]} worlds and this MDP {mdp.num_worlds}: its term state,"
-                " such as the curricula's progress, starts over."
+                " such as the curricula's progress, starts over.",
+                UserWarning,
+                stacklevel=2,
             )
             return
     for name, key in _checkpointed(mdp).items():

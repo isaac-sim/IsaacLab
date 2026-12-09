@@ -271,7 +271,10 @@ class InteractiveSceneData:
                 self._model_changes[FieldSelector("scene", "gravity_w")] = newton.model_properties
         entities["scene"] = EntitySchema(names=scene_names, fields=scene_fields)
 
-        self.schema = SceneSchema(num_worlds=scene.num_envs, step_dt=step_dt, entities=entities)
+        # OvPhysX synchronizes on scene writes, so its commits run between the graphs.
+        self.schema = SceneSchema(
+            num_worlds=scene.num_envs, step_dt=step_dt, entities=entities, capturable_commit=newton is not None
+        )
 
     def data(self, entity: str, field: str) -> ProxyArray:
         """Return a live view of an entity field, of shape ``(num_envs, ...)``."""

@@ -351,7 +351,7 @@ def _emit(code: Fusion, mdp: MDP, steps: Iterable[Step], stepping: bool = False)
             case StepKind.RESET_STATE:
                 _reset_state(code, op, active)
             case StepKind.COMMIT:
-                code.call(lambda call: call.commit())
+                code.call(lambda call: call.commit(), step.capturable)
 
 
 def _reset_state(code: Fusion, op: TermOp, conditions: Sequence[str]) -> None:

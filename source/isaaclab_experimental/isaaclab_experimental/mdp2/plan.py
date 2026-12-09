@@ -293,13 +293,17 @@ class Step:
     kind: StepKind
     op: ActionOp | TermOp | tuple[TaskTree, ...] | ObservationSlot | tuple[TunedValue, ...] | tuple[TermOp, ...]
     entry: bool = False  # Whether it runs for the worlds whose task of the op just started, rather than for the mask
+    capturable_commit: bool = True  # Whether a CUDA graph can capture the scene's commit, for a COMMIT step
 
     @property
     def capturable(self) -> bool:
-        """Whether the step may run inside a CUDA graph. Only steps that call a non-capturable hook may not."""
+        """Whether the step may run inside a CUDA graph. Only steps that call a non-capturable hook may not: the op's,
+        or the scene's commit."""
+        if self.kind is StepKind.COMMIT:
+            return self.capturable_commit
         if not isinstance(self.op, TermOp) or self.op.capturable:
             return True
-        if self.kind in (StepKind.RESET_TIMER, StepKind.COMMIT):
+        if self.kind is StepKind.RESET_TIMER:
             return True
         return self.kind is StepKind.RESET_STATE and self.op.reset is None
 
@@ -413,7 +417,7 @@ def build_plan(
     for kind, event_ops in (("reset", reset_events), ("start", start_events)):
         for op in event_ops:
             if op.commit or op.commit is None and pending and _reads_stale(op, pending, schema):
-                events[kind].append(Step(StepKind.COMMIT, op))
+                events[kind].append(Step(StepKind.COMMIT, op, capturable_commit=schema.capturable_commit))
                 pending.clear()
             events[kind].append(Step(StepKind.COMPUTE, op))
             pending.update(selector for selector in op.writes if selector.scene)

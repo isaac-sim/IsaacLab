@@ -147,7 +147,8 @@ class ScheduleEntry:
         if not isinstance(self.cfg, TermCfg):
             return ()
         state = [term_state(str(self), name) for name in self.cfg.term.state]
-        tunables = [tunable(str(self), name) for name, value in self.cfg.params.items() if isinstance(value, Tunable)]
+        params = {**self.cfg.term.params, **self.cfg.params}
+        tunables = [tunable(str(self), name) for name, value in params.items() if isinstance(value, Tunable)]
         tunables += [self.when] if isinstance(self.cfg.when, Tunable) else []
         return (*(selector for selector in self.writes if not selector.scene), *state, *tunables)
 
@@ -327,6 +328,7 @@ class MDPBuilder:
         group: str,
         name: str,
         observation: Observation,
+        *,
         settings: ObservationGroup | None = None,
     ) -> ScheduleEntry:
         """Add an observation to a group with ``settings``, an :class:`ObservationGroup` whose terms are not used: by

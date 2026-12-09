@@ -603,15 +603,17 @@ def test_env_runs_the_tasks_of_a_sequence_in_turn_and_logs_their_progress():
 def test_progress_is_logged_over_the_episodes_that_ran():
     """Under an episode budget of one episode, the progress of each task is logged over that episode, not over every
     world, most of which finished none. A tracked task that is never done leaves the task's progress alone. Events are
-    recorded only on request."""
+    recorded only on request, and episode numbers beyond single precision are recorded exactly."""
     cfg = cartpole_cfg()
     cfg.task.terminations["cart_out_of_bounds"] = None
     late = replace(stage(10**6), tracked=True)
     cfg.task = mdp2.compose(cfg.task, steps=mdp2.sequence(warm=stage(3), hold=stage(6)), late=late)
     cfg.episode_budget = 1
+    cfg.episode_streams = True
+    first = 2**24 + 1
     env = MDP2RLEnv(cfg)
     try:
-        env.reset()
+        env.reset(options={"episode_number": first})
         for _ in range(2 * env.max_episode_length):
             _, _, _, _, extras = env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
             if env.episodes_completed:
@@ -622,6 +624,7 @@ def test_progress_is_logged_over_the_episodes_that_ran():
         assert log["Progress/task"] == 1.0 and log["Progress/late"] == 0.0
         records = env.episode_records()
         assert records["progress/late"].item() == -1 and records["progress/score"].item() == 1.0
+        assert records["episode_number"].item() == first + records["world"].item()
         with pytest.raises(RuntimeError, match="record_episode_events"):
             env.episode_events()
     finally:
@@ -769,8 +772,9 @@ def test_stages_that_write_the_scene_are_seen_by_later_work():
 
 
 def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes():
-    """Camera images are observed as uint8 terms and rendered by every replayed step, also with two cameras, and an
-    episode budget records each episode, then stops the worlds."""
+    """Camera images are observed and rendered by every replayed step, also with two cameras, and an episode budget
+    records each episode, then stops the worlds. A concatenated group with a shape observes a channel-first image with
+    its history as one stack of the camera's last two frames, scaled and shifted; play mode keeps the shape."""
     cfg = cartpole_cfg()
     # The Cartpole has no geometry to render, so the camera watches a cube fall in front of it.
     cfg.scene.cube = RigidObjectCfg(
@@ -813,6 +817,16 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes():
         },
         concatenate=False,
     )
+    stacked_rgb = mdp2.Observation(
+        mdp.image_rgb,
+        inputs={"image": mdp2.Entity("camera").rgb},
+        params={"mean": (0.5, 0.5, 0.5)},
+        history_length=2,
+    )
+    cfg.task.observations["image"] = mdp2.ObservationGroup(terms={"rgb": stacked_rgb}, shape=(6, 64, 96))
+    played = cfg.copy()
+    played.play_mode()
+    assert played.task.observations["image"].shape == (6, 64, 96)
     # Indexing with a 1-dimensional tensor, as a 0-dimensional one would be read on the host in the graph.
     cart_x = mdp2.Term(torch=lambda joint_pos, joint_ids: joint_pos[:, joint_ids][:, 0])
     cfg.task.quantities["cart_x"] = mdp2.Quantity(
@@ -835,16 +849,23 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes():
     env = MDP2RLEnv(cfg)
     try:
         assert env.single_observation_space["cameras"]["rgb"].shape == (3, 64, 96)
+        assert env.single_observation_space["image"].shape == (6, 64, 96)
         observations, _ = env.reset()
         assert observations["cameras"]["rgb"].shape == (NUM_ENVS, 3, 64, 96)
         assert observations["cameras"]["rgb"].dtype == torch.float32
         first = {name: image.clone() for name, image in observations["cameras"].items()}
-        images = []
+        images, frames = [], []
         for step in range(13):
             observations, *_ = env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
             if step >= 9:
                 images.append({name: image.clone() for name, image in observations["cameras"].items()})
+                frames.append(env.scene.sensors["camera"].data.output["rgb"].torch.permute(0, 3, 1, 2) / 255.0 - 0.5)
         assert env.is_captured and env.num_graphs == 1
+        stacked = observations["image"]
+        assert stacked.shape == (NUM_ENVS, 6, 64, 96) and stacked.dtype == torch.float32
+        # Oldest first: the frame of the step before, then this step's, which differ as the cube falls.
+        torch.testing.assert_close(stacked[:, :3], frames[-2])
+        torch.testing.assert_close(stacked[:, 3:], frames[-1])
         for name in ("rgb", "rgb_back"):
             # The cube falls by pixels per step by then, so every replayed step renders a new image.
             assert all(not torch.equal(before[name], after[name]) for before, after in zip(images, images[1:]))
@@ -922,54 +943,6 @@ def test_optix_cameras_render_between_the_graphs_of_a_step():
                 images.append(observations["cameras"]["rgb"].clone())
         assert env.is_captured and env.num_graphs == 2
         assert all(not torch.equal(before, after) for before, after in zip(images, images[1:]))
-    finally:
-        env.close()
-
-
-def test_shaped_group_observes_the_last_camera_frames_as_one_stack():
-    """A concatenated group with a shape is observed in it: a channel-first image with its history is one stack of
-    the camera's last two frames, scaled and shifted, through the captured step; play mode keeps the shape."""
-    cfg = cartpole_cfg()
-    cfg.scene.cube = RigidObjectCfg(
-        prim_path="{ENV_REGEX_NS}/Cube",
-        spawn=sim_utils.CuboidCfg(
-            size=(0.2, 0.2, 0.2), rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(), mass_props=sim_utils.MassCfg(mass=1.0)
-        ),
-        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 1.2)),
-    )
-    cfg.scene.camera = CameraCfg(
-        prim_path="{ENV_REGEX_NS}/Camera",
-        offset=CameraCfg.OffsetCfg(pos=(0.0, -1.0, 1.0), rot=(0.0, 0.0, 0.7071, 0.7071), convention="world"),
-        data_types=["rgb"],
-        width=96,
-        height=64,
-        spawn=sim_utils.PinholeCameraCfg(focal_length=2.0, horizontal_aperture=2.0, clipping_range=(0.01, 20.0)),
-        renderer_cfg=NewtonWarpRendererCfg(),
-    )
-    image = mdp2.Observation(
-        mdp.image_rgb,
-        inputs={"image": mdp2.Entity("camera").rgb},
-        params={"mean": (0.5, 0.5, 0.5)},
-        history_length=2,
-    )
-    cfg.task.observations["image"] = mdp2.ObservationGroup(terms={"rgb": image}, shape=(6, 64, 96))
-    cfg.play_mode()
-    assert cfg.task.observations["image"].shape == (6, 64, 96)
-    env = MDP2RLEnv(cfg)
-    try:
-        assert env.single_observation_space["image"].shape == (6, 64, 96)
-        env.reset()
-        frames = []
-        for _ in range(3):
-            observations, *_ = env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
-            camera = env.scene.sensors["camera"].data.output["rgb"].torch
-            frames.append(camera.permute(0, 3, 1, 2).float() / 255.0 - 0.5)
-        stacked = observations["image"]
-        assert stacked.shape == (NUM_ENVS, 6, 64, 96) and stacked.dtype == torch.float32
-        # Oldest first: the frame of the step before, then this step's, which differ as the cube falls.
-        torch.testing.assert_close(stacked[:, :3], frames[-2])
-        torch.testing.assert_close(stacked[:, 3:], frames[-1])
-        assert not torch.equal(frames[-2], frames[-1])
     finally:
         env.close()
 

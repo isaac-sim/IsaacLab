@@ -1766,6 +1766,19 @@ def test_reset_commits_before_events_that_read_derived_fields():
     assert commits == ["events.read_tip"]
 
 
+@pytest.mark.parametrize("backend", ["torch", "warp"])
+def test_reset_commits_run_between_graphs_where_the_scene_cannot_capture_them(backend):
+    """A scene whose commit a CUDA graph cannot capture, as OvPhysX's, keeps the inferred commits out of the graphs."""
+    scene = PointMassScene(num_worlds=1, device=DEVICE)
+    builder = mdp2.MDPBuilder(dataclasses.replace(scene.schema, capturable_commit=False))
+    builder.add_event("offset", mdp2.Event(reset_joints_by_offset, outputs={"joint_pos": robot.joint_pos}))
+    builder.add_event("read_tip", mdp2.Event(record_tip, inputs={"tip": robot.tip}))
+    mdp = builder.finalize(device=DEVICE, backend=backend)
+
+    assert [step.capturable for step in mdp.plan.reset if step.kind is mdp2.StepKind.COMMIT] == [False]
+    assert not all(launch.capturable for launch in mdp.launches.reset)
+
+
 def test_entity_outputs_write_every_writable_field_of_the_entity():
     """An event that writes through an entity covers its writable fields: events that read one run after it, the
     scene commits them, and fused wp.func hooks cannot take an entity."""
@@ -1884,7 +1897,7 @@ def test_groups_that_are_not_concatenated_keep_each_term_shape_and_type():
     builder = mdp2.MDPBuilder(image_scene(num_worlds=1).schema)
     builder.add_observation("policy", "rgb", mdp2.Observation(raw_rgb, inputs={"image": camera.rgb}))
     scaled = mdp2.Observation(raw_rgb, inputs={"image": camera.rgb}, scale=2.0)
-    builder.add_observation("cameras", "scaled", scaled, mdp2.ObservationGroup(concatenate=False))
+    builder.add_observation("cameras", "scaled", scaled, settings=mdp2.ObservationGroup(concatenate=False))
     with pytest.raises(ValueError) as error:
         builder.validate()
     for name in ("policy.rgb", "cameras.scaled"):
@@ -1923,12 +1936,12 @@ def test_shaped_groups_stack_channel_first_frames():
     joint = mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos})
     for shape, message in (((2,), "do not fit its shape"), ((1, 1), "must share the shape")):
         builder = mdp2.MDPBuilder(image_scene(num_worlds=1).schema)
-        builder.add_observation("policy", "joint_pos", joint, mdp2.ObservationGroup(shape=shape))
+        builder.add_observation("policy", "joint_pos", joint, settings=mdp2.ObservationGroup(shape=shape))
         with pytest.raises(ValueError, match=message):
             builder.validate()
     with pytest.raises(ValueError, match="only a concatenated group"):
         mdp2.MDPBuilder(image_scene(num_worlds=1).schema).add_observation(
-            "p", "j", joint, mdp2.ObservationGroup(concatenate=False, shape=(1,))
+            "p", "j", joint, settings=mdp2.ObservationGroup(concatenate=False, shape=(1,))
         )
 
 
@@ -2187,7 +2200,7 @@ def test_history_settings_rearrange_the_default_layout(settings):
             builder.add_action("joint_effort", mdp2.DirectAction(robot.joint_effort_target))
             for name, term in (("joint_pos", joint_pos), ("norm", joint_pos_l2)):
                 observation = mdp2.Observation(term, inputs={"joint_pos": robot.joint_pos}, history_length=3)
-                builder.add_observation("policy", name, observation, group)
+                builder.add_observation("policy", name, observation, settings=group)
             builder.add_termination("time_out", mdp2.TimeLimit(episode_length_s=1.0))
             mdp = builder.finalize(device=DEVICE, backend=backend, final_observations=True)
             state, transition = mdp.state(scene), mdp.transition()
@@ -2240,14 +2253,14 @@ def test_history_settings_rearrange_the_default_layout(settings):
     if by_step:
         builder = mdp2.MDPBuilder(PointMassScene(num_worlds=1).schema)
         builder.add_observation(
-            "policy", "a", mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos}), settings
+            "policy", "a", mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos}), settings=settings
         )
         recent = mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos}, history_length=2)
-        builder.add_observation("policy", "b", recent, settings)
+        builder.add_observation("policy", "b", recent, settings=settings)
         with pytest.raises(ValueError, match="must have the same history length"):
             builder.validate()
         with pytest.raises(ValueError, match="only a concatenated group can hold its history by step"):
-            builder.add_observation("own", "a", recent, dataclasses.replace(settings, concatenate=False))
+            builder.add_observation("own", "a", recent, settings=dataclasses.replace(settings, concatenate=False))
 
 
 def test_tasks_restart_their_state_timers_and_commands_when_they_start():
@@ -2388,6 +2401,24 @@ def outside_torch(joint_pos, *, bounds):
 
 
 outside = mdp2.Term(torch=outside_torch, warp=outside_warp)
+
+
+def test_terms_read_tunables_that_other_terms_declare_by_default():
+    """A tunable param of a term's defaults is a field that earlier uses can read, as one that a use declares is."""
+    gained = dataclasses.replace(scaled_sum, params={"gain": mdp2.Tunable(2.0)})
+    task = mdp2.TaskCfg(
+        quantities={
+            "gain": mdp2.Quantity(generated_commands, inputs={"command": mdp2.tunable("rewards.scaled", "gain")})
+        },
+        rewards={"scaled": mdp2.Reward(gained, inputs={"joint_pos": robot.joint_pos})},
+    )
+    scene = PointMassScene(num_worlds=2, device=DEVICE)
+    builder = mdp2.MDPBuilder(scene.schema)
+    builder.add_task(task)
+    mdp = builder.finalize(device=DEVICE, backend="torch")
+    state = mdp.state(scene)
+    mdp2.evaluate(mdp, state, mdp.transition())
+    assert (state.arrays[mdp2.quantities.gain].torch == 2.0).all()
 
 
 def test_tunable_values_change_at_resets_or_steps_while_graphs_replay():

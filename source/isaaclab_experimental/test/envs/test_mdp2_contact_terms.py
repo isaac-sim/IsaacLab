@@ -371,8 +371,9 @@ def test_terrain_levels_move_worlds_between_levels(robot_with_feet: Path):
         env = MDP2Env(replace(cfg, task=task))
         try:
             env.reset()
-            articulation, history = env.scene["robot"], []
-            for shift in (0.0, 1.0, 1.0):  # Stay at the origin, then end two episodes a meter away from it.
+            articulation = env.scene["robot"]
+            history = [env.state.arrays[mdp2.term_state("events.terrain_levels", "level")].torch.clone()]
+            for shift in (1.0, 1.0, 0.0):  # End two episodes a meter away from the origin, then one at it.
                 pose = articulation.data.root_link_pose_w.torch.clone()
                 pose[:, :2] = env.scene.env_origins[:, :2] + torch.tensor([shift, 0.0], device=env.device)
                 articulation.write_root_pose_to_sim_index(root_pose=pose)
@@ -386,7 +387,7 @@ def test_terrain_levels_move_worlds_between_levels(robot_with_feet: Path):
         finally:
             env.close()
     torch.testing.assert_close(levels["torch"], levels["warp"])
-    assert (levels["warp"][0] == 0).all() and (levels["warp"][1] == 1).all() and (levels["warp"][2] == 2).all()
+    assert levels["warp"].tolist() == [[level] * NUM_ENVS for level in (0, 1, 2, 1)]
 
 
 @pytest.mark.parametrize("backend", ["torch", "warp"])
