@@ -16,6 +16,7 @@ __all__ = [
     "heading_velocity_command_steered_on_resample",
     "uniform_pose_command",
     "uniform_velocity_command",
+    "commanded_distance",
     "difficulty_scheduler",
     "interpolate",
     "step_threshold",
@@ -103,7 +104,7 @@ from .commands import (
     uniform_pose_command,
     uniform_velocity_command,
 )
-from .curriculums import difficulty_scheduler, interpolate, step_threshold, terrain_levels
+from .curriculums import commanded_distance, difficulty_scheduler, interpolate, step_threshold, terrain_levels
 from .events import (
     push_by_setting_velocity,
     randomize_actuator_gains,

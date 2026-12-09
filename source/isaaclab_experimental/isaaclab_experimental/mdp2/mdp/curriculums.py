@@ -170,15 +170,15 @@ def _terrain_levels(
     distance: wp.array(dtype=float),
     level_origins: wp.array2d(dtype=wp.vec3f),
     env_origins: wp.array(dtype=wp.vec3f),
+    demote_distance: wp.array(dtype=float),
     level: wp.array(dtype=float),
     promote_distance: float,
-    demote_distance: float,
     rng: wp.int32,
 ):
     new_level = level[world]
     if distance[world] > promote_distance:
         new_level += 1.0
-    elif distance[world] < demote_distance:
+    elif distance[world] < demote_distance[world]:
         new_level -= 1.0
     num_levels = float(level_origins.shape[1])
     if new_level >= num_levels:
@@ -193,11 +193,11 @@ def _terrain_levels_torch(
     distance: torch.Tensor,
     level_origins: torch.Tensor,
     env_origins: torch.Tensor,
+    demote_distance: torch.Tensor,
     level: torch.Tensor,
     rng: torch.Tensor,
     *,
     promote_distance: float,
-    demote_distance: float,
 ) -> None:
     step = torch.where(distance > promote_distance, 1.0, torch.where(distance < demote_distance, -1.0, 0.0))
     num_levels = level_origins.shape[1]
@@ -222,6 +222,22 @@ terrain_levels = Term(
 )
 """Terrain curriculum, like MDP1's ``terrain_levels_vel``: a reset event that moves each world up a terrain level when
 the ``distance`` its robot covered in the episode that ended exceeds ``promote_distance``, and down one when it is
-below ``demote_distance``. Worlds that solve the last level go to a random one. Bind ``distance`` to a quantity, such
-as :data:`distance_from_origin`, ``level_origins=scene.level_origins``, and ``outputs={"env_origins":
+below the world's ``demote_distance``. Worlds that solve the last level go to a random one. Bind ``distance`` and
+``demote_distance`` to quantities, such as :data:`distance_from_origin` and :data:`commanded_distance`, which keeps a
+world commanded to stand where it is, ``level_origins=scene.level_origins``, and ``outputs={"env_origins":
 scene.env_origins}``. Its ``level`` state is each world's level."""
+
+
+@wp.func
+def _commanded_distance(world: int, command: wp.array2d(dtype=float), duration: float, fraction: float) -> float:
+    return wp.length(wp.vec2f(command[world, 0], command[world, 1])) * duration * fraction
+
+
+def _commanded_distance_torch(command: torch.Tensor, *, duration: float, fraction: float) -> torch.Tensor:
+    return torch.linalg.norm(command[:, :2], dim=1) * duration * fraction
+
+
+commanded_distance = Term(torch=_commanded_distance_torch, warp=_commanded_distance)
+"""The ``fraction`` of the distance that a velocity command asks for over ``duration`` [s], the norm of its planar
+velocity times the duration [m], as MDP1's ``terrain_levels_vel`` demotes with ``fraction=0.5`` and the episode's
+length. Bind ``command`` to a velocity command, ``mdp2.commands.<name>``."""

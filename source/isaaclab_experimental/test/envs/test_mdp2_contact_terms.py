@@ -351,7 +351,7 @@ def test_terrain_levels_move_worlds_between_levels(robot_with_feet: Path):
             size=(4.0, 4.0), num_rows=3, num_cols=2, curriculum=True, sub_terrains={"flat": MeshPlaneTerrainCfg()}
         )
         cfg.scene.terrain = TerrainImporterCfg(
-            prim_path="/World/ground", terrain_type="generator", terrain_generator=generator, max_init_terrain_level=1
+            prim_path="/World/ground", terrain_type="generator", terrain_generator=generator, max_init_terrain_level=0
         )
         # MuJoCo does not collide with flat mesh terrains, so Newton's collision pipeline handles the contacts.
         cfg.sim.physics = NewtonCfg(solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False))
@@ -359,13 +359,26 @@ def test_terrain_levels_move_worlds_between_levels(robot_with_feet: Path):
         distance = {"root_link_pose_w": robot.root_link_pose_w, "env_origins": scene.env_origins}
         curriculum = mdp2.Event(
             mdp.terrain_levels,
-            inputs={"distance": mdp2.quantities.distance, "level_origins": scene.level_origins},
+            inputs={
+                "distance": mdp2.quantities.distance,
+                "level_origins": scene.level_origins,
+                "demote_distance": mdp2.quantities.demote_distance,
+            },
             outputs={"env_origins": scene.env_origins},
-            params={"promote_distance": 0.5, "demote_distance": 0.1},
+            params={"promote_distance": 0.5},
+        )
+        # Commands of 0.5 to 1 m/s over 0.2 s demote worlds that move less than 0.1 to 0.2 m.
+        demote_distance = mdp2.Quantity(
+            mdp.commanded_distance,
+            inputs={"command": mdp2.commands.base_velocity},
+            params={"duration": 0.2, "fraction": 1.0},
         )
         task = replace(
             cfg.task,
-            quantities={"distance": mdp2.Quantity(mdp.distance_from_origin, inputs=distance)},
+            quantities={
+                "distance": mdp2.Quantity(mdp.distance_from_origin, inputs=distance),
+                "demote_distance": demote_distance,
+            },
             events={"terrain_levels": curriculum},
         )
         env = MDP2Env(replace(cfg, task=task))
