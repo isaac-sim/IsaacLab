@@ -280,18 +280,15 @@ step. As a result:
   return zero motion vectors.
 
 As a workaround, give each sensor its own engine by setting a different ``log_file_path`` in its
-``renderer_cfg``:
+``renderer_cfg``. Keep the sensor's other renderer settings; lidars need ``motion_bvh="auto"``,
+cameras do not:
 
 .. code-block:: python
 
-    from isaaclab.utils import replace
+    from isaaclab_ov.renderers import OVRTXRendererCfg
 
-    scene_cfg.front_lidar.renderer_cfg = replace(
-        scene_cfg.front_lidar.renderer_cfg, log_file_path="ovrtx_front_lidar.log"
-    )
-    scene_cfg.rear_lidar.renderer_cfg = replace(
-        scene_cfg.rear_lidar.renderer_cfg, log_file_path="ovrtx_rear_lidar.log"
-    )
+    scene_cfg.front_lidar.renderer_cfg = OVRTXRendererCfg(motion_bvh="auto", log_file_path="ovrtx_front_lidar.log")
+    scene_cfg.rear_lidar.renderer_cfg = OVRTXRendererCfg(motion_bvh="auto", log_file_path="ovrtx_rear_lidar.log")
 
 Each engine keeps its own copy of the scene, so every extra engine uses more GPU memory and
 startup time.
