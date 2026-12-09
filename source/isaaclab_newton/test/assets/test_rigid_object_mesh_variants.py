@@ -179,6 +179,12 @@ def test_masked_selection_takes_the_variant_ids_in_place_inside_a_graph(device: 
         torch.testing.assert_close(asset.data.body_mass.torch[:, 0].cpu(), torch.tensor([1.0, 8.0]))
         torch.testing.assert_close(ids.cpu(), torch.tensor([0, 1], dtype=torch.int32))
 
+        # Variants from another array leave the unmasked worlds alone.
+        selections = wp.array([1, 0], dtype=wp.int32, device=device)
+        asset.write_mesh_variant_to_sim_mask(selections, wp.array([True, False], dtype=wp.bool, device=device))
+        torch.testing.assert_close(asset.data.body_mass.torch[:, 0].cpu(), torch.tensor([8.0, 8.0]))
+        torch.testing.assert_close(ids.cpu(), torch.tensor([1, 1], dtype=torch.int32))
+
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
 def test_semantic_worlds_choose_initial_variants(device: str) -> None:
