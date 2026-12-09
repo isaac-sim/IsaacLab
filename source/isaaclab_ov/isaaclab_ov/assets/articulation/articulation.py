@@ -608,7 +608,7 @@ class Articulation(BaseArticulation):
             shared_kernels.set_root_com_pose_to_sim_index_kernel(env_ids),
             dim=env_ids.shape[0],
             inputs=[root_pose, self.data._backend_body_com_pose_b, env_ids],
-            outputs=[self.data._root_com_pose_w.data, self.data._root_link_pose_w.data, sim_env_ids],
+            outputs=[self.data.root_com_pose_w, self.data._root_link_pose_w.data, sim_env_ids],
             device=self._device,
         )
         # Let the data class handle the invalidation of pose-dependent properties.
@@ -648,7 +648,7 @@ class Articulation(BaseArticulation):
             shared_kernels.set_root_com_pose_to_sim_mask,
             dim=self._num_instances,
             inputs=[root_pose, self.data._backend_body_com_pose_b, env_mask_wp],
-            outputs=[self.data._root_com_pose_w.data, self.data._root_link_pose_w.data],
+            outputs=[self.data.root_com_pose_w, self.data._root_link_pose_w.data],
             device=self._device,
         )
         # Let the data class handle the invalidation of pose-dependent properties.
@@ -848,7 +848,7 @@ class Articulation(BaseArticulation):
                 self._num_bodies,
             ],
             outputs=[
-                self.data._root_link_vel_w.data,
+                self.data.root_link_vel_w,
                 self.data._root_com_vel_w.data,
                 self.data.body_com_acc_w,
                 sim_env_ids,
@@ -902,7 +902,7 @@ class Articulation(BaseArticulation):
                 env_mask_wp,
                 self._num_bodies,
             ],
-            outputs=[self.data._root_link_vel_w.data, self.data._root_com_vel_w.data, self.data.body_com_acc_w],
+            outputs=[self.data.root_link_vel_w, self.data._root_com_vel_w.data, self.data.body_com_acc_w],
             device=self._device,
         )
         # Let the data class handle the invalidation of velocity-dependent properties.
@@ -1267,6 +1267,16 @@ class Articulation(BaseArticulation):
         self._backend_manager.kinematics_dirty = True
         self._backend_manager._scene_data_backend.transforms_timestamp += 1
         self._root_view.set_attribute(TT.DOF_VELOCITY, joint_vel_backend, mask=env_mask_wp)
+
+    def invalidate_state_mask(self, *, env_mask: wp.array | None = None) -> None:
+        """Invalidate the cached data derived from the root and joint state. The caches hold every instance, so the mask
+        does not narrow it.
+
+        Args:
+            env_mask: Environment mask. Shape is (num_instances,).
+        """
+        self._data._reset_pose()
+        self._data._reset_velocity()
 
     """
     Operations - Simulation Parameters Writers.

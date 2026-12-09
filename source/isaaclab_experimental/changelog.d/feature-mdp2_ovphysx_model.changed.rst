@@ -4,3 +4,5 @@
 * Changed :class:`~isaaclab_experimental.envs.InteractiveSceneData` to commit the joint and root state on every
   backend through the assets' ``write_*_to_sim_mask`` methods, and ``gravity_w`` through
   :meth:`~isaaclab.physics.PhysicsManager.set_gravity_mask`, instead of writing Newton's solver state itself.
+* Changed :meth:`~isaaclab_experimental.envs.InteractiveSceneData.commit` to write each field with
+  ``skip_forward`` and invalidate each written asset once, through ``invalidate_state_mask``.

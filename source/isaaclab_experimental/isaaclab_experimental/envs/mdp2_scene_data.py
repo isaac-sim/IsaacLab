@@ -64,9 +64,10 @@ class InteractiveSceneData:
 
     Events and actions write fields in place, and :meth:`commit` passes the writes to the joint and root state of the
     masked worlds to the simulation through the asset's ``write_*_to_sim_mask`` methods, which take the asset's own
-    data as input. The default state, the joint targets, and ``env_origins`` are plain buffers that need no commit. A
-    commit of ``gravity_w`` sets the gravity of the masked worlds; on backends with one gravity for the scene, such as
-    OvPhysX, it sets every world's to that of the first masked world. Derived and sensor fields are read-only.
+    data as input, and then invalidates what each asset derives from them, once. The default state, the joint
+    targets, and ``env_origins`` are plain buffers that need no commit. A commit of ``gravity_w`` sets the gravity of
+    the masked worlds; on backends with one gravity for the scene, such as OvPhysX, it sets every world's to that of
+    the first masked world. Derived and sensor fields are read-only.
     """
 
     def __init__(self, scene: InteractiveScene, sim: SimulationContext, step_dt: float) -> None:
@@ -75,8 +76,10 @@ class InteractiveSceneData:
         assets = {**scene.articulations, **scene.rigid_objects}
         entities: dict[str, EntitySchema] = {}
         self._views: dict[str, dict[str, ProxyArray]] = {}
-        # How a commit passes the writes of each state field to the simulation.
+        # How a commit passes the writes of each state field to the simulation. The assets' writers skip their
+        # forward, which the commit does once per asset.
         self._writers: dict[FieldSelector, Callable[[wp.array], None]] = {}
+        self._assets = assets
         # Newton's asset data is the solver's own state, and its writes are kernels. Other backends, such as OvPhysX,
         # read asset data from the simulation when it is read and write it with synchronizing calls: terms read their
         # views in kernels, so :meth:`refresh` reads them, and commits run between the graphs.
@@ -105,10 +108,10 @@ class InteractiveSceneData:
             names = {"bodies": tuple(asset.body_names)}
             state = {
                 "root_link_pose_w": lambda mask, a=asset, v=views["root_link_pose_w"]: (
-                    a.write_root_link_pose_to_sim_mask(root_pose=v.warp, env_mask=mask)
+                    a.write_root_link_pose_to_sim_mask(root_pose=v.warp, env_mask=mask, skip_forward=True)
                 ),
                 "root_com_vel_w": lambda mask, a=asset, v=views["root_com_vel_w"]: (
-                    a.write_root_com_velocity_to_sim_mask(root_velocity=v.warp, env_mask=mask)
+                    a.write_root_com_velocity_to_sim_mask(root_velocity=v.warp, env_mask=mask, skip_forward=True)
                 ),
             }
 
@@ -145,10 +148,10 @@ class InteractiveSceneData:
                 names["joints"] = tuple(asset.joint_names)
                 state |= {
                     "joint_pos": lambda mask, a=asset, v=views["joint_pos"]: a.write_joint_position_to_sim_mask(
-                        position=v.warp, env_mask=mask
+                        position=v.warp, env_mask=mask, skip_forward=True
                     ),
                     "joint_vel": lambda mask, a=asset, v=views["joint_vel"]: a.write_joint_velocity_to_sim_mask(
-                        velocity=v.warp, env_mask=mask
+                        velocity=v.warp, env_mask=mask, skip_forward=True
                     ),
                 }
 
@@ -269,9 +272,11 @@ class InteractiveSceneData:
     def commit(self, mask: wp.array, fields: Collection[FieldSelector]) -> None:
         """Pass the written fields of the masked worlds to the simulation, and recompute their body poses. Safe to
         capture in a CUDA graph on Newton."""
-        for selector in fields:
-            if selector in self._writers:
-                self._writers[selector](mask)
+        written = [selector for selector in fields if selector in self._writers]
+        for selector in written:
+            self._writers[selector](mask)
+        for name in dict.fromkeys(selector.entity for selector in written if selector.entity in self._assets):
+            self._assets[name].invalidate_state_mask(env_mask=mask)
         self.sim.forward()
         self.refresh()
 

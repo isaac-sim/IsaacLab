@@ -1573,6 +1573,18 @@ class Articulation(BaseArticulation):
 
         self._backend_manager.add_model_change(model_flags)
 
+    def invalidate_state_mask(self, *, env_mask: wp.array | None = None) -> None:
+        """Invalidate the cached data derived from the root and joint state of the masked worlds, and schedule their
+        forward kinematics.
+
+        Args:
+            env_mask: Environment mask. If None, then all the instances are invalidated. Shape is (num_instances,).
+        """
+        self.data._reset_pose()
+        self.data._reset_velocity()
+        env_mask = self._resolve_mask(env_mask, self._ALL_ENV_MASK)
+        self._backend_manager.invalidate_fk(articulation_ids=self.root_view.articulation_ids, env_mask=env_mask)
+
     def write_joint_stiffness_to_sim_index(
         self,
         *,

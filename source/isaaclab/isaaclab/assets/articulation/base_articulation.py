@@ -1101,6 +1101,19 @@ class BaseArticulation(AssetBase):
         """
         raise NotImplementedError()
 
+    @abstractmethod
+    def invalidate_state_mask(self, *, env_mask: wp.array | None = None) -> None:
+        """Invalidate what the asset derives from the root and joint state of the masked worlds: its cached data,
+        and the kinematics, which the next forward recomputes.
+
+        This is the work that a state write skips with ``skip_forward``: after several such writes, one call does it
+        once for all of them.
+
+        Args:
+            env_mask: Environment mask. If None, then all the instances are invalidated. Shape is (num_instances,).
+        """
+        raise NotImplementedError()
+
     """
     Operations - Simulation Parameters Writers.
     """
