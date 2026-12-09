@@ -67,17 +67,18 @@ REACH_TASK = mdp2.TaskCfg(
     quantities={
         "position_error": MISSING,
         "orientation_error": MISSING,
-        "action_rate_scale": mdp2.Quantity(
+        # The weights of the action-rate and joint-velocity penalties, which the curriculum raises
+        "action_rate_weight": mdp2.Quantity(
             mdp.interpolate,
             inputs={"fraction": schedule},
-            params={"initial": 1.0, "final": 50.0},
-            record="Curriculum/action_rate_scale",
+            params={"initial": -0.0001, "final": -0.005},
+            record="Curriculum/action_rate",
         ),
-        "joint_vel_scale": mdp2.Quantity(
+        "joint_vel_weight": mdp2.Quantity(
             mdp.interpolate,
             inputs={"fraction": schedule},
-            params={"initial": 1.0, "final": 10.0},
-            record="Curriculum/joint_vel_scale",
+            params={"initial": -0.0001, "final": -0.001},
+            record="Curriculum/joint_vel",
         ),
         "success_rate": mdp2.Quantity(
             mdp.reached,
@@ -125,8 +126,8 @@ REACH_TASK = mdp2.TaskCfg(
         "action_rate": mdp2.Reward(
             mdp.action_rate_l2,
             inputs={"actions": mdp2.last_action},
-            weight=-0.0001,
-            scale=mdp2.quantities.action_rate_scale,
+            weight=1.0,
+            scale=mdp2.quantities.action_rate_weight,
         ),
         "action_magnitude": mdp2.Reward(mdp.action_l2, inputs={"actions": mdp2.last_action}, weight=-0.005),
         "joint_vel": MISSING,
