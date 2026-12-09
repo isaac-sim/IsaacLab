@@ -418,3 +418,18 @@ def test_automatic_rtx_preserves_camera_palette_and_kit_settings(kit):
     assert renderer.semantic_segmentation_mapping == palette
     if kit:
         assert renderer.global_settings.antialiasing_mode == "DLAA"
+
+
+def test_validation_does_not_import_runtime_launchers():
+    """Validation accepts a backend whose launcher is not installed; only a launch imports the launcher."""
+    renderer = RendererCfg()
+    renderer.launcher_type = "_isaaclab_missing_backend.app:Launcher"
+    cfg = types.SimpleNamespace(sim=SimulationCfg(physics=PhysicsCfg(), device="cpu"), renderer=renderer)
+
+    configs, kit_sources = sim_launcher.validate_launch(cfg, {})
+    assert any(node is renderer for node in configs)
+    assert not kit_sources
+    with pytest.raises(ModuleNotFoundError) as error, sim_launcher.launch_simulation(cfg):
+        pytest.fail("A launch whose launcher is not installed reached user code")
+    assert error.value.name == "_isaaclab_missing_backend"
+
