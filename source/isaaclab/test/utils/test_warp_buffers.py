@@ -22,7 +22,7 @@ from isaaclab.utils.buffers import (
     DelayBufferWarp,
 )
 
-pytestmark = [pytest.mark.unit, pytest.mark.kitless]
+pytestmark = pytest.mark.unit
 
 BATCH_SIZE = 6
 DIM = 3
