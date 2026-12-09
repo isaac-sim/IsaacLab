@@ -2137,7 +2137,7 @@ requires-dist = [
     { name = "myst-parser", marker = "extra == 'dev'" },
     { name = "newton", extras = ["optix"], marker = "extra == 'optix'" },
     { name = "newton", extras = ["sim"], git = "https://github.com/newton-physics/newton.git?rev=cdd7d297e9b185840c03b94002f4e235b8adf5f4" },
-    { name = "newton-neural", marker = "extra == 'newton-neural'", git = "https://github.com/newton-physics/newton-neural.git?rev=06da4d2a604f3dbb48127a9010c41511cdd37a32" },
+    { name = "newton-neural", marker = "extra == 'newton-neural'", specifier = "==0.1.0rc1", index = "https://pypi.org/simple" },
     { name = "newton-usd-schemas", specifier = ">=0.8.0" },
     { name = "numba", specifier = ">=0.63.1" },
     { name = "numpy", specifier = ">=2" },
@@ -3617,13 +3617,17 @@ sim = [
 
 [[package]]
 name = "newton-neural"
-version = "0.1.0.dev0"
-source = { git = "https://github.com/newton-physics/newton-neural.git?rev=06da4d2a604f3dbb48127a9010c41511cdd37a32#06da4d2a604f3dbb48127a9010c41511cdd37a32" }
+version = "0.1.0rc1"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "newton", extra = ["sim"] },
     { name = "numpy" },
     { name = "torch" },
     { name = "warp-lang" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/8d/5a/c443112e52ba1502556dfd33c1c983c05942184391e74f0ee90347ada609/newton_neural-0.1.0rc1.tar.gz", hash = "sha256:03db45062c054ab5d9ebcad8c05f1459ea5f06ddae4494b60bffa1ed46952415", size = 260743, upload-time = "2026-12-09T08:20:53.427Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/88/09/d50a8e90732f3683015eb280e5dae0c017ff038af3df37cf28e8b771aef6/newton_neural-0.1.0rc1-py3-none-any.whl", hash = "sha256:3cce9754bc4968571c77ab4f49b3c0ab5140b58713e4ea03b5e03ee8b5810942", size = 323423, upload-time = "2026-12-09T08:20:31.077Z" },
 ]
 
 [[package]]

@@ -465,6 +465,8 @@ have dedicated commands below.
        (``isaaclab_fovi``), with the `fovi <https://pypi.org/project/fovi/>`__ sampling library.
    * - ``tetrahedralization`` / ``video``
      - Mesh tetrahedralization / video recording.
+   * - ``newton-neural``
+     - :ref:`Learned robot dynamics <newton-neural-robot-dynamics>`.
    * - ``leapp``
      - LEAP model export support.
    * - ``importers``
@@ -477,14 +479,12 @@ have dedicated commands below.
 
 Use ``all`` for the curated list above. Isaac Sim, standalone importers, specialized extras
 (``optix``, ``skrl-jax``, ``rlinf``, ``mimic``, ``teleop``, ``fovi``, ``tetrahedralization``,
-``video``, ``leapp``, ``wandb``), and the developer ``test`` tooling remain opt-in.
+``video``, ``leapp``, ``newton-neural``, ``wandb``), and the developer ``test`` tooling remain opt-in.
 
 .. note::
 
-   RL-Games, Robomimic, and ``newton-neural`` are not included in the published wheel metadata because
-   the versions used by Isaac Lab are installed from Git and do not provide package-index wheels. To use
-   one of these integrations, install Isaac Lab from a source checkout and select the ``rl-games``,
-   ``mimic``, or ``newton-neural`` extra there.
+   To use RL-Games or Robomimic, install Isaac Lab from a source checkout and select the
+   ``rl-games`` or ``mimic`` extra, respectively. These integrations use Git dependencies.
 
 .. note::
 
