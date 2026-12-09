@@ -117,7 +117,7 @@ def _resolve_checkpoint(
     if args_cli.checkpoint == "pretrained":
         if isinstance(agent_cfg, (RslRlSacRunnerCfg, RslRlSuperMimicRunnerCfg)):
             raise ValueError("Published checkpoints are PPO policies and cannot be loaded by OffPolicyRunner agents.")
-        return resolve_published_checkpoint("rsl_rl", args_cli.task, env_cfg)
+        return resolve_published_checkpoint("rsl_rl", args_cli.task, env_cfg, args_cli.agent)
     if args_cli.checkpoint and os.path.isdir(args_cli.checkpoint):
         return get_checkpoint_path(
             os.path.dirname(args_cli.checkpoint), os.path.basename(args_cli.checkpoint), agent_cfg.load_checkpoint
