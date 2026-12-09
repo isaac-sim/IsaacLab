@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+3.0.2 (2026-12-09)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Updated the Asimov 1 USD path for the Isaac Sim 6.3 asset release.
+
+
 3.0.1 (2026-12-08)
 ~~~~~~~~~~~~~~~~~~
 
