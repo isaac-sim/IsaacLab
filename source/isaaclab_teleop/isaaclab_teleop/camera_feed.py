@@ -23,8 +23,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_DLSS_EXEC_MODES = frozenset({"performance", "balanced", "quality", "auto", "rtxaa", "manual"})
-
 
 def select_ovxr_camera_feeds(
     env_cfg: Any, names: Sequence[str], renderer_cfg: OvxrRendererCfg

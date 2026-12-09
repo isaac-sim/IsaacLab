@@ -500,8 +500,6 @@ class FixedBaseUpperBodyIKG1EnvCfg(ManagerBasedRLEnvCfg):
             head_feed = XrCameraFeedCfg(
                 camera_name="robot_pov_cam",
                 label="Head",
-                enable_dlss_ray_reconstruction=True,
-                dlss_exec_mode="quality",
                 offset_m=(0.0, -0.15),
                 max_update_hz=20.0,
             )

@@ -125,13 +125,8 @@ _restore_stubs()
 @pytest.fixture(autouse=True)
 def _stub_heavy_dependencies():
     """Keep CloudXR tests isolated from modules collected later in the suite."""
-    from pxr import Usd
-
-    from isaaclab.sim.utils.stage import use_stage
-
     _install_stubs()
-    with use_stage(Usd.Stage.CreateInMemory()):
-        yield
+    yield
     _restore_stubs()
 
 

@@ -54,8 +54,6 @@ def test_g1_xr_camera_uses_calibration_and_head_locked_panel(env_cfg_type):
     assert feed_cfg.offset_m == (0.0, -0.15)
     assert feed_cfg.panel_width_m == 0.48
     assert feed_cfg.distance_m == 0.8
-    assert feed_cfg.enable_dlss_ray_reconstruction is True
-    assert feed_cfg.dlss_exec_mode == "quality"
     assert feed_cfg.max_update_hz == (20.0 if env_cfg_type is FixedBaseUpperBodyIKG1EnvCfg else 0.0)
     assert camera_cfg.renderer_cfg == OVRTXRendererCfg()
 

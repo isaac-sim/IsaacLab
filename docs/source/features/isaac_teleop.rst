@@ -1040,11 +1040,7 @@ Tasks declare their default selection through ``IsaacTeleopCfg.xr_camera_feeds``
    self.isaac_teleop = IsaacTeleopCfg(
        pipeline_builder=_build_my_pipeline,
        xr_camera_feeds=[
-           XrCameraFeedCfg(
-               camera_name="left_wrist_camera",
-               enable_dlss_ray_reconstruction=True,
-               dlss_exec_mode="quality",
-           ),
+           XrCameraFeedCfg(camera_name="left_wrist_camera"),
            XrCameraFeedCfg(camera_name="overview_camera", enabled=False),
        ],
    )
@@ -1322,9 +1318,10 @@ How It Works
 :class:`~isaaclab_teleop.IsaacTeleopDevice` connects Isaac Capture to Isaac Lab
 through three components:
 
-* **ExternalXrAnchor** -- creates an XR anchor prim in the simulation and computes the
-  ``world_T_anchor`` transform matrix that maps XR tracking data into the simulation
-  coordinate frame.
+* **XrAnchorManager** and **ExternalXrAnchor** -- create an XR anchor prim in the simulation and
+  compute the ``world_T_anchor`` transform matrix that maps XR tracking data into the simulation
+  coordinate frame. OVXR sessions use ``ExternalXrAnchor``, which can follow a reference prim; other
+  sessions use the static ``XrAnchorManager``.
 
 * **TeleopSessionLifecycle** -- builds the retargeting pipeline, acquires OpenXR handles from the
   XR session that renders the scene (OVXR) or, in

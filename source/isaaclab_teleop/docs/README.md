@@ -10,19 +10,17 @@ XR anchor synchronization, retargeting pipelines, and action-tensor generation.
   context-manager interface. Returns a flat `torch.Tensor` action each frame.
 - **`IsaacTeleopCfg` / `XrCfg`** -- declarative configuration for retargeting pipelines, XR anchor
   placement, rotation modes, and tuning UI.
-- **Deferred session creation** -- if OpenXR handles are not yet available (e.g. the user has not
-  clicked *Start AR*), the session is created transparently on the first `advance()` call once
+- **Deferred session creation** -- if OpenXR handles are not yet available (e.g. the OVXR session
+  has not started yet), the session is created transparently on the first `advance()` call once
   handles appear.
 - **Teleop commands** -- register callbacks for `START`, `STOP`, and `RESET` commands dispatched via
   XR controller buttons or the Carbonite message bus.
 - **XR anchor rotation modes** -- `FIXED`, `FOLLOW_PRIM`, `FOLLOW_PRIM_SMOOTHED`, and `CUSTOM`
-  modes for controlling how the anchor orientation tracks the reference prim (`CUSTOM` requires Kit).
+  modes for controlling how the anchor orientation tracks the reference prim (OVXR does not support `CUSTOM` with a reference prim).
 - **Retargeting tuning UI** -- optional ImGui window for real-time adjustment of retargeter
   parameters when `retargeters_to_tune` is provided.
-- **XR camera feedback** -- selected scene cameras can be shown through Kit Scene UI using a
-  feed-owned CUDA view of their existing RTX render product, with camera-buffer fallback.
-  The [OVXR path](../../../docs/source/how-to/ovxr_teleoperation.rst) shows them as OpenXR quad layers; its desktop mirror
-  shows eye images without those layers.
+- **XR camera feedback** -- the [OVXR path](../../../docs/source/how-to/ovxr_teleoperation.rst) shows
+  selected scene cameras as OpenXR quad layers; its desktop mirror shows eye images without those layers.
 
 ## Architecture
 
@@ -30,7 +28,7 @@ XR anchor synchronization, retargeting pipelines, and action-tensor generation.
 
 | Component | Responsibility |
 |---|---|
-| `ExternalXrAnchor` | XR anchor prim setup, committed anchor publications, coordinate-frame transform computation |
+| `XrAnchorManager` / `ExternalXrAnchor` | XR anchor prim setup and coordinate-frame transform computation: static without OVXR, committed anchor publications with OVXR |
 | `TeleopSessionLifecycle` | Pipeline building, OpenXR handle acquisition, session create/destroy, action-tensor extraction |
 | `CommandHandler` | Callback registration and XR message-bus command dispatch |
 

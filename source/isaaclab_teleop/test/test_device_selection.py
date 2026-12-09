@@ -201,7 +201,7 @@ class _NativeDevice(DeviceBase):
         self.callbacks[key] = callback
 
 
-def test_creation_uses_the_resolved_config_for_both_implementations(monkeypatch):
+def test_creation_uses_the_resolved_config_for_both_implementations():
     """Native callbacks and explicitly supplied Capture windows reach the selected device."""
     cfg = DeviceCfg(class_type=_NativeDevice)
 
@@ -213,11 +213,6 @@ def test_creation_uses_the_resolved_config_for_both_implementations(monkeypatch)
 
     from isaaclab_teleop.isaac_teleop_device import IsaacTeleopDevice
 
-    from pxr import Usd
-
-    stage = Usd.Stage.CreateInMemory()
-    monkeypatch.setattr("isaaclab.sim.utils.stage.get_current_stage", lambda: stage)
-    monkeypatch.setattr("isaaclab.sim.utils.prims.get_current_stage", lambda: stage)
     windows = []
     cfg = IsaacTeleopCfg(target_frame_prim_path="{ENV_REGEX_NS}/Robot")
     cfg.xr_cfg.anchor_prim_path = "{ENV_REGEX_NS}/Robot"
@@ -270,3 +265,13 @@ def test_window_dependencies_and_device_creation_have_one_owner():
             assert sum(node.func.id == name for node in calls) == 1, (script, name)
         factory = next(node for node in calls if node.func.id == "create_teleop_device")
         assert {"visualizers", "env_prim_path"} <= {keyword.arg for keyword in factory.keywords}, script
+
+
+def test_deprecated_factory_rejects_missing_and_untyped_devices():
+    """The deprecated factory names a missing device and rejects a config without ``class_type``."""
+    from isaaclab_teleop.deprecated.teleop_device_factory import create_teleop_device as create_deprecated_device
+
+    with pytest.warns(DeprecationWarning), pytest.raises(ValueError, match="Device 'gamepad' not found"):
+        create_deprecated_device("gamepad", {"device": DeviceCfg()})
+    with pytest.warns(DeprecationWarning), pytest.raises(ValueError, match="does not declare class_type"):
+        create_deprecated_device("untyped", {"untyped": object()})

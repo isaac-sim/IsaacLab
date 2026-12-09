@@ -359,7 +359,6 @@ class TeleopSessionLifecycle:
         self._last_control_events = _NO_OP_EVENTS
         self._last_control_event_frame_id: int | None = None
         self._session_start_deferred_logged = False
-        # Monotonic deadline gating session re-creation after a step failure
         # Fallback for host-initiated resets when no control pipeline is configured
         self._pending_reset = False
         # Host notifications belong to the retargeting graph, not the control channel.

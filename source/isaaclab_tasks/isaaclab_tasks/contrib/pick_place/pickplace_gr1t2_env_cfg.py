@@ -128,7 +128,6 @@ def build_gr1t2_pickplace_pipeline():
     # -------------------------------------------------------------------------
     # DexHand Retargeters (left and right hands)
     # -------------------------------------------------------------------------
-    # The dex-retargeting YAML configs live next to this task
     _config_dir = os.path.join(os.path.dirname(__file__), "data")
     left_yaml_path = os.path.join(_config_dir, "fourier_hand_left_dexpilot.yml")
     right_yaml_path = os.path.join(_config_dir, "fourier_hand_right_dexpilot.yml")
@@ -698,8 +697,6 @@ class PickPlaceGR1T2EnvCfg(ManagerBasedRLEnvCfg):
                 xr_camera_feeds=[
                     XrCameraFeedCfg(
                         camera_name="robot_pov_cam",
-                        enable_dlss_ray_reconstruction=True,
-                        dlss_exec_mode="quality",
                         offset_m=(0.0, -0.15),
                         max_update_hz=0.0,
                     )

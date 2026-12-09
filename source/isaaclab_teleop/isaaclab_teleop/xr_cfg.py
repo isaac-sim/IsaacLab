@@ -83,8 +83,7 @@ class XrCfg:
     anchor_rotation_smoothing_time: float = 1.0
     """Time constant [s] for rotation smoothing in FOLLOW_PRIM_SMOOTHED mode.
 
-    Kit smoothing uses :meth:`isaaclab.sim.SimulationContext.get_rendering_dt`, which returns
-    the configured rendering timestep or a visualizer override. OVXR uses elapsed XR-frame time.
+    OVXR uses elapsed XR-frame time.
     The interpolation factor is
     clamped to [0.05, 1.0] per update.
     Smaller values (e.g., 0.1) result in faster/snappier response but less smoothing.

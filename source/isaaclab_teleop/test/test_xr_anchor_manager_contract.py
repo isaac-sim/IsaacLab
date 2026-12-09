@@ -72,6 +72,13 @@ def test_dynamic_external_anchor_commits_pose_before_input_and_preserves_reset(m
         manager.commit_external_pose(reference, 0.02, epoch, lambda _: pytest.fail("failed pair revived"))
 
 
+def test_standalone_replay_without_kit_xr_preserves_anchor_fallback(monkeypatch):
+    monkeypatch.setattr(xr_anchor_manager, "_xr_anchor_prim_exists", lambda _path: True)
+    cfg = XrCfg(anchor_prim_path="/World/Robot", anchor_pos=(1.0, 2.0, 3.0))
+    manager = xr_anchor_manager.XrAnchorManager(cfg)
+    np.testing.assert_allclose(manager.get_world_matrix()[:3, 3], cfg.anchor_pos)
+
+
 @pytest.mark.parametrize("capability", ["none", "live-handles", "recorded-input-viewer"])
 def test_public_device_exposes_dynamic_anchor_only_for_ovxr_session(monkeypatch, capability):
     from isaaclab_teleop import isaac_teleop_device
@@ -82,7 +89,7 @@ def test_public_device_exposes_dynamic_anchor_only_for_ovxr_session(monkeypatch,
     monkeypatch.setattr(isaac_teleop_device, "TeleopSessionLifecycle", lifecycle)
     cfg = IsaacTeleopCfg(
         pipeline_builder=lambda: None,
-        xr_cfg=XrCfg(anchor_prim_path="/World/Robot", anchor_pos=(1.0, 2.0, 3.0)),
+        xr_cfg=XrCfg(anchor_prim_path="/World/Robot"),
     )
     kwargs = dict()
     if capability == "live-handles":
@@ -91,9 +98,8 @@ def test_public_device_exposes_dynamic_anchor_only_for_ovxr_session(monkeypatch,
         kwargs.update(ovxr_session=True, mcap_replay_path="recording.mcap")
     with use_stage(Usd.Stage.CreateInMemory()):
         device = isaac_teleop_device.IsaacTeleopDevice(cfg, **kwargs)
-    assert cfg.xr_cfg.anchor_prim_path == "/World/Robot"
-    if capability == "none":
-        np.testing.assert_allclose(device._anchor_manager.get_world_matrix()[:3, 3], cfg.xr_cfg.anchor_pos)
+    expected_anchor = xr_anchor_manager.XrAnchorManager if capability == "none" else xr_anchor_manager.ExternalXrAnchor
+    assert type(device._anchor_manager) is expected_anchor
     assert (device.external_anchor_state is not None) == (capability != "none")
     lifecycle.assert_called_once()
     assert lifecycle.call_args.kwargs["ovxr_session"] == (capability != "none")
@@ -104,9 +110,9 @@ def test_replay_reuses_real_stage_scoped_anchors_without_kit(monkeypatch, caplog
     stage = Usd.Stage.CreateInMemory()
     cfg = XrCfg(anchor_pos=(1.0, 2.0, 3.0))
     with use_stage(stage):
-        first = xr_anchor_manager.ExternalXrAnchor(cfg)
+        first = xr_anchor_manager.XrAnchorManager(cfg)
         first.cleanup()
-        second = xr_anchor_manager.ExternalXrAnchor(cfg)
+        second = xr_anchor_manager.XrAnchorManager(cfg)
         second.cleanup()
     assert "Failed to create XR" not in caplog.text
     prim = stage.GetPrimAtPath("/World/XRAnchor")
