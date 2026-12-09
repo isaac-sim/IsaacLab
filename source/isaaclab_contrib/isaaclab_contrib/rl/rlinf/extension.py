@@ -439,8 +439,13 @@ def _register_isaaclab_envs() -> None:
             logger.debug(f"Task '{task_id}' already registered, skipping")
             continue
 
-        # Create a generic wrapper class for this task
-        env_class = _create_generic_env_wrapper(task_id)
+        # The tabletop pick/place tasks have their own environment; every other task gets a generic wrapper class.
+        if task_id == "IsaacContrib-TableTop-PickPlace-Franka":
+            from .tabletop_pick_place import create_env_class
+
+            env_class = create_env_class(task_id)
+        else:
+            env_class = _create_generic_env_wrapper(task_id)
         REGISTER_ISAACLAB_ENVS[task_id] = env_class
         logger.info(f"Registered IsaacLab task '{task_id}' for RLinf")
 

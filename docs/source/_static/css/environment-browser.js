@@ -158,7 +158,7 @@
             ["IsaacContrib-Stack-Cube-SO101-v0", "", "ovphysx", "", "", "environment-previews/so101_stack.jpg", false, {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
             ["IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel", "", "", "", "", "environment-previews/ur10_stack_surface_gripper.jpg", false, {}, {}, {"||": ["isaacsim"]}],
             ["IsaacContrib-Stack-Cube-UR10-Short-Suction-IK-Rel", "", "", "", "", "environment-previews/ur10_stack_surface_gripper.jpg", false, {}, {}, {"||": ["isaacsim"]}],
-            ["IsaacContrib-TableTop-PickPlace-Franka", "", "newton_mjwarp,newton_steel", "", "", "environment-previews/heterogeneous_tabletop.jpg", false, {}, {}, {"newton_mjwarp||": [], "newton_steel||": [], "||": []}],
+            ["IsaacContrib-TableTop-PickPlace-Franka", "rlinf", "newton_mjwarp,newton_steel", "", "", "environment-previews/heterogeneous_tabletop.jpg", false, {}, {}, {"newton_mjwarp||": [], "newton_steel||": [], "||": []}],
             ["IsaacContrib-TrackPositionNoObstacles-ARL-Robot-1", "rl_games,rsl_rl,skrl", "", "", "", "environments/previews/drone_arl/arl_robot_1_track_position_state_based.jpg", false, {}, {}, {"||": ["isaacsim"]}],
             ["IsaacContrib-Tracking-LocoManip-Digit", "rsl_rl", "newton_mjwarp,ovphysx", "", "", "environment-previews/agility_digit_loco_manip.jpg", false, {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
             ["IsaacContrib-UR10-Particle-Push", "rsl_rl", "", "", "", "environment-previews/ur10_particle_push.jpg", false, {}, {}, {"||": []}],

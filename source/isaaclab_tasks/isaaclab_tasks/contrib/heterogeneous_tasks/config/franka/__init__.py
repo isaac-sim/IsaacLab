@@ -13,7 +13,8 @@ gym.register(
     kwargs={
         "env_cfg_entry_point": (
             "isaaclab_tasks.contrib.heterogeneous_tasks.heterogeneous_tasks_env_cfg:TabletopPickPlaceEnvCfg"
-        )
+        ),
+        "rlinf_cfg_entry_point": f"{__name__}:rlinf_pi05_tabletop_pick_place_ppo_cfg.yaml",
     },
     disable_env_checker=True,
 )

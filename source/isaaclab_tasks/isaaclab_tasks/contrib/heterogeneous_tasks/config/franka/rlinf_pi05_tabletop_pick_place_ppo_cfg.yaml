@@ -1,0 +1,218 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+# PPO post-training of the pi0.5 DROID joint-position policy on the sampled tabletop pick/place tasks, with RLinf:
+#
+#   uv run --no-sync isaaclab train --rl_library rlinf --config_name rlinf_pi05_tabletop_pick_place_ppo_cfg \
+#       --model_path /path/to/pi05_droid_jointpos_pytorch
+#
+# Every reset samples new objects, a table and an instruction, and a success pays a reward of one.
+#
+# One iteration collects total_num_envs * rollout_epoch * max_steps_per_rollout_epoch / num_action_chunks action
+# chunks, which must be a multiple of global_batch_size; total_num_envs must be a multiple of the number of GPUs,
+# and global_batch_size of micro_batch_size times that number.
+
+defaults:
+  - override hydra/job_logging: stdout
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+
+cluster:
+  num_nodes: 1
+  component_placement:
+    actor,env,rollout: all
+
+runner:
+  task_type: embodied
+  logger:
+    log_path: "../results"
+    project_name: rlinf
+    experiment_name: "pi05_tabletop_pick_place"
+    logger_backends: ["tensorboard"]
+
+  max_epochs: 100
+  max_steps: -1
+
+  only_eval: False
+  val_check_interval: -1
+  save_interval: 10
+  weight_sync_interval: 1
+
+  resume_dir: null
+  ckpt_path: null
+
+algorithm:
+  normalize_advantages: True
+  kl_penalty: kl
+  group_size: 1
+
+  reward_type: chunk_level
+  logprob_type: chunk_level
+  entropy_type: token_level
+
+  update_epoch: 3
+  adv_type: gae
+  loss_type: actor_critic
+  loss_agg_func: "token-mean"
+  kl_beta: 0.0
+  entropy_bonus: 0
+  clip_ratio_high: 0.2
+  clip_ratio_low: 0.2
+  clip_ratio_c: 3.0
+  value_clip: 0.2
+  huber_delta: 10.0
+
+  gamma: 0.99
+  gae_lambda: 0.95
+
+env:
+  group_name: "EnvGroup"
+
+  train:
+    env_type: isaaclab
+    total_num_envs: 256
+    # Isaac Lab resets a world in the step in which its episode ends, and RLinf resets it again after the chunk.
+    auto_reset: True
+    ignore_terminations: False
+    use_rel_reward: False
+    seed: 0
+    group_size: 1
+    rollout_epoch: 1
+    max_steps_per_rollout_epoch: 450
+    # The environment ends an episode itself after 60 s, in steps of 1/15 s.
+    max_episode_steps: 900
+    video_cfg:
+      save_video: False
+      info_on_video: True
+      fps: 15
+      video_base_dir: ${runner.logger.log_path}/video/train
+    init_params: &init_params
+      id: "IsaacContrib-TableTop-PickPlace-Franka"
+      num_envs: null
+      # Every world follows the instruction sampled at its reset.
+      task_description: ""
+    isaaclab: &isaaclab
+      # A world that Isaac Lab reset inside an action chunk holds its start pose until the chunk ends. The states
+      # are the arm joint positions and the gripper opening, in the order and units of the actions.
+      hold_pose_on_midchunk_reset: True
+
+  eval:
+    env_type: isaaclab
+    total_num_envs: 256
+    # Every environment is evaluated on the one episode that it starts with.
+    auto_reset: False
+    ignore_terminations: False
+    use_rel_reward: False
+    seed: 0
+    group_size: 1
+    max_steps_per_rollout_epoch: 900
+    max_episode_steps: 900
+    video_cfg:
+      save_video: False
+      info_on_video: True
+      fps: 15
+      video_base_dir: ${runner.logger.log_path}/video/eval
+    init_params: *init_params
+    isaaclab: *isaaclab
+
+rollout:
+  group_name: "RolloutGroup"
+  backend: "huggingface"
+  enable_offload: True
+  pipeline_stage_num: 1
+
+  model:
+    model_path: ${actor.model.model_path}
+    precision: ${actor.model.precision}
+
+actor:
+  group_name: "ActorGroup"
+  training_backend: "fsdp"
+  micro_batch_size: 32
+  global_batch_size: 512
+  seed: 0
+  # The actor and the rollout model take turns on the GPU, which they share with the simulation.
+  enable_offload: True
+
+  model:
+    model_type: "openpi"
+    # The pi05_droid_jointpos checkpoint of openpi, converted to PyTorch, with its assets/droid/norm_stats.json.
+    model_path: "/path/to/pi05_droid_jointpos_pytorch"
+    precision: null
+    is_lora: False
+    # Arm joint position targets and the gripper command.
+    action_dim: 8
+    # Steps of 1/15 s that the environments take for every query of the policy, of the 15 that it predicts.
+    num_action_chunks: 15
+    num_steps: 10
+    add_value_head: True
+    openpi:
+      # RLinf's name of the DROID joint-position policy: two images, joint and gripper positions.
+      config_name: "pi05_droid_polaris"
+      num_images_in_input: 2
+      action_chunk: ${actor.model.num_action_chunks}
+      action_env_dim: ${actor.model.action_dim}
+      num_steps: ${actor.model.num_steps}
+      noise_method: "flow_sde"
+      noise_level: 0.5
+      joint_logprob: False
+      train_expert_only: True
+      add_value_head: ${actor.model.add_value_head}
+      value_after_vlm: True
+      value_vlm_mode: "mean_token"
+      detach_critic_input: True
+
+  optim:
+    lr: 5.0e-6
+    value_lr: 1.0e-4
+    adam_beta1: 0.9
+    adam_beta2: 0.95
+    adam_eps: 1.0e-08
+    clip_grad: 1.0
+    weight_decay: 0.01
+    critic_warmup_steps: 0
+
+  fsdp_config:
+    strategy: "fsdp"
+    sharding_strategy: "no_shard"
+    gradient_checkpointing: False
+    cpu_offload: False
+    offload_pin_memory: False
+    reshard_after_forward: True
+    enable_gradient_accumulation: True
+    forward_prefetch: False
+    limit_all_gathers: False
+    backward_prefetch: null
+    use_orig_params: False
+    use_liger_kernel: False
+    mixed_precision:
+      param_dtype: ${actor.model.precision}
+      reduce_dtype: ${actor.model.precision}
+      buffer_dtype: ${actor.model.precision}
+    amp_autocast:
+      enabled: False
+      precision: "bf16"
+    grad_scaler:
+      enabled: False
+
+weight_syncer:
+  type: patch
+  patch:
+    snapshot_device: cpu
+    delta_encoding: True
+    compression: none
+    init_sync:
+      enabled: True
+      prefixes: null
+      bucket_size: 134217728
+
+reward:
+  use_reward_model: False
+
+critic:
+  use_critic_model: False
