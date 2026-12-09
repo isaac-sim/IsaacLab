@@ -641,6 +641,9 @@ Live plots stream per-step scalar data into the visualizer.
 Live Plot windows start hidden or collapsed, except for Rerun, where the Live Plots can be
 collapsed by selecting the "eye" icon. Supported on Kit, Newton, Rerun, and Viser.
 
+In the Newton visualizer, plots live in the **Live Plots** tab of the right pane, next to **Controls**.
+They are grouped by manager, rewards and terminations share one graph, and every group starts collapsed.
+
 **What's plotted:** per-episode total reward and episode length, plus any active manager
 term for manager-based environments (e.g. ``joint_pos``).
 

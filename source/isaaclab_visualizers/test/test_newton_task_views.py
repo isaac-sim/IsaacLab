@@ -396,3 +396,25 @@ def test_a_window_that_forbids_the_rtx_camera_takes_no_viewer_camera():
     assert viz._is_viewer_camera("/World/viewer_camera_0")
     viz.cfg = SimpleNamespace(backend=SimpleNamespace(rtx_camera=False))
     assert not viz._is_viewer_camera("/World/viewer_camera_0")
+
+
+def test_rtx_overlays_read_contacts_from_the_backend():
+    """Switching an overlay on in the RTX view must not call a removed Newton manager API."""
+    viz = _switchable([_view(PerspectiveCameraCfg()), _rtx_view()])
+    viz.set_rtx_rendering(True)
+    viz._sim.backend_manager = SimpleNamespace(backend_name="newton")  # no get_contacts: Newton removed it
+    contacts, state, logged = object(), SimpleNamespace(body_q=None), []
+    viewer = SimpleNamespace(
+        show_joints=True, show_contacts=False, show_springs=False, show_com=False, show_inertia_boxes=False,
+        show_contact_disks=False, picking_enabled=False, picking=None, is_paused=lambda: False,
+        log_state=lambda s: logged.append(("state", s)), log_contacts=lambda c, s: logged.append(("contacts", c)),
+    )  # fmt: skip
+    publisher = SimpleNamespace(publish=lambda renderers: logged.append("publish"))
+    viz.__dict__.update(
+        _viewer=viewer, _overlay_publisher=publisher, _rtx_renderers=(), _rtx_overlay_flags=(),
+        backend=SimpleNamespace(contacts=contacts), _update_state=lambda: state,
+    )  # fmt: skip
+
+    viz._log_rtx_overlays()
+
+    assert ("contacts", contacts) in logged and logged[-1] == "publish"

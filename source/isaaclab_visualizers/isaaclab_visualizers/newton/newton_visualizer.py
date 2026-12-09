@@ -117,6 +117,41 @@ def hud_warning(imgui: Any, text: str) -> None:
     imgui.pop_style_color()
 
 
+_BUTTON_TINTS = {
+    "pause": (0.26, 0.41, 0.6),
+    "resume": (0.7, 0.46, 0.22),
+    "reset": (0.84, 0.52, 0.4),
+}
+"""Soft tints for the workspace playback buttons: blue pause, orange resume, peach reset."""
+
+_PLOT_SECTION_TITLES = {
+    "episode": "Episode",
+    "reward_manager": "Rewards",
+    "termination_manager": "Terminations",
+    "observation_manager": "Observations",
+    "action_manager": "Actions",
+    "command_manager": "Commands",
+    "curriculum_manager": "Curriculum",
+}
+"""Live-plot section titles by manager name, in display order."""
+
+_PLOT_Y_LABELS = {
+    "reward_manager": "Reward",
+    "termination_manager": "Done (0/1)",
+    "episode/mean_reward": "Reward",
+    "episode/episode_length": "Steps",
+}
+"""Y-axis labels by manager or plotted name; anything else is labelled ``Value``."""
+
+_PLOT_COMBINED = ("reward_manager", "termination_manager")
+"""Managers whose terms share a unit, so they also get one combined graph."""
+
+_PLOT_HEIGHT = 240
+"""Height of one live plot in points (before DPI scaling), axis ticks included."""
+
+_PLOT_X_AXIS_NOTE = "X axis: samples, newest on the right. One sample per live-plot update."
+
+
 def hover_tooltip(imgui: Any, text: str) -> None:
     """Show ``text`` while the last item is hovered, including when it is disabled."""
     if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
@@ -249,6 +284,7 @@ class NewtonViewerGL(ViewerGL):
         self._metadata = metadata or {}
         self.window_cfg = window_cfg
         self._live_plots_callback = None
+        self._live_plot_tooltip_fn = None
         self.marker_groups = ()
         self._close_requested = False
         backend = self._metadata.get("physics_backend", "Unknown")
@@ -262,9 +298,16 @@ class NewtonViewerGL(ViewerGL):
         draw_texture = getattr(self.renderer, "render_texture", None)
 
         def render_texture(texture_id, texture_width=0, texture_height=0, **kwargs):
-            screen = self.renderer._screen_width / max(self.renderer._screen_height, 1)
-            if self.image_matches_camera and texture_height and abs(texture_width / texture_height / screen - 1) < 0.1:
-                texture_width = texture_height = 0  # Stretch a nearly matching aspect instead of drawing black bars.
+            # The image is drawn into the scene area: the docked viewport in the workspace, not the whole window.
+            _x, _y, view_width, view_height = self.renderer._get_scene_viewport()
+            view_aspect = view_width / max(view_height, 1)
+            if (
+                self.image_matches_camera
+                and texture_height
+                and abs(texture_width / texture_height / view_aspect - 1) < 0.02
+            ):
+                texture_width = texture_height = 0  # Fill the area when the aspect matches to a rounding error.
+            # Otherwise Newton fits the image inside the area with margins, so a fixed-aspect camera never warps.
             draw_texture(texture_id, texture_width, texture_height, **kwargs)
 
         if draw_texture is not None:
@@ -634,8 +677,170 @@ class NewtonViewerGL(ViewerGL):
         """Whether Newton's docked workspace (not the legacy sidebar) is the active GUI."""
         return self.gui is not None and self.gui.workspace_enabled
 
+    def _install_workspace_layout(self, ws) -> None:
+        """Rearrange Newton's workspace panes.
+
+        Left pane: Scene on top, Properties below. Right pane: Controls (selected first) and Live Plots; the
+        Environment and Solver tabs are not shown. Newton hard-codes these tabs, so this swaps in ``_explorer`` and
+        ``_inspector`` replacements built from Newton's own panel methods, and keeps the docked Plots window closed.
+        """
+        if getattr(ws, "_isaaclab_layout", False):
+            return
+        ws._isaaclab_layout = True
+        dockspace, widgets, plot_logger = ws.dockspace, ws.widgets, ws.viewer._plot_logger
+        explorer, dock_draw = ws._explorer, dockspace.draw
+
+        def draw_explorer():
+            imgui = ws.gui.ui.imgui
+            height = imgui.get_content_region_avail().y
+            if imgui.begin_child("##explorer_scene", imgui.ImVec2(0, height * 0.55)):
+                explorer()
+            imgui.end_child()
+            if imgui.begin_child("##explorer_properties", imgui.ImVec2(0, 0)):
+                ws._focus_properties = False
+                imgui.separator_text("Properties")
+                ws._properties()
+            imgui.end_child()
+
+        def draw_inspector():
+            imgui = ws.gui.ui.imgui
+            if not imgui.begin_tab_bar("##inspector_tabs"):
+                return
+            callbacks = ws._custom_callbacks()
+            focus = bool(callbacks) and not ws._custom_tab_shown
+            ws._custom_tab_shown |= focus
+            if (
+                callbacks
+                and widgets.tab_item("Controls", accent=True, flags=imgui.TabItemFlags_.set_selected if focus else 0)[0]
+            ):
+                imgui.begin_disabled(ws.history is not None and ws.history.replaying)
+                for callback in callbacks:
+                    callback(imgui)
+                imgui.end_disabled()
+                imgui.end_tab_item()
+            if (plot_logger._scalar_buffers or plot_logger._array_buffers) and widgets.tab_item("Live Plots")[0]:
+                ws.gui.ui.draw_section("Plots", lambda: self._draw_workspace_plots(imgui))
+                imgui.end_tab_item()
+            imgui.end_tab_bar()
+
+        def draw_dockspace(rect):
+            dockspace._open[dockspace.plots_name] = False
+            return dock_draw(rect)
+
+        ws._explorer = draw_explorer
+        ws._inspector = draw_inspector
+        dockspace.draw = draw_dockspace
+
+    def _plot_signals(self, imgui, plot_id: str, title: str, signals: list[tuple[str, str]], y_label: str) -> None:
+        """Draw one graph with a line per ``(legend label, logged name)`` and a closed-by-default legend."""
+        plots, implot = self._plot_logger, self._implot
+        scale = self.gui.ui.dpi_scale
+        size = imgui.ImVec2(-1, _PLOT_HEIGHT * scale)
+        if not implot.begin_plot(f"##{plot_id}", size, implot.Flags_.no_legend.value):
+            return
+        auto = implot.AxisFlags_.auto_fit.value
+        implot.setup_axes("", y_label, auto, auto)
+        implot.setup_finish()
+        colors = []
+        for label, name in signals:
+            array = plots._scalar_arrays.get(name)
+            if array is None:
+                history = plots._scalar_buffers[name]
+                array = np.full(plots._plot_history_size, np.nan, dtype=np.float32)
+                array[len(array) - len(history) :] = history
+                plots._scalar_arrays[name] = array
+            implot.plot_line(label, array)
+            colors.append(implot.get_last_item_color())
+        implot.end_plot()
+        # A lone line is named by its section header; several lines get a legend that stays closed until
+        # asked for, since one row per line would eat the vertical space the graph needs.
+        if len(signals) > 1 and imgui.tree_node(f"{title} Legend###legend/{plot_id}"):
+            swatch, gap = 10 * scale, 14 * scale
+            used = 0.0
+            for i, ((label, _), color) in enumerate(zip(signals, colors)):
+                width = swatch + 4 * scale + imgui.calc_text_size(label).x + gap
+                if i and used + width <= imgui.get_content_region_avail().x:
+                    imgui.same_line()
+                else:
+                    used = 0.0
+                imgui.color_button(
+                    f"##swatch/{plot_id}/{i}",
+                    color,
+                    imgui.ColorEditFlags_.no_tooltip.value | imgui.ColorEditFlags_.no_drag_drop.value,
+                    imgui.ImVec2(swatch, swatch),
+                )
+                imgui.same_line(0, 4 * scale)
+                imgui.text(label)
+                used += width
+            imgui.tree_pop()
+
+    def _draw_workspace_plots(self, imgui) -> None:
+        """Draw the Live Plots tab: a sub-panel per manager, vector components sharing one graph.
+
+        Reward and termination terms share a unit, so those panels start with one combined graph.
+        """
+        plots = self._plot_logger
+        if self._implot is None:
+            plots.draw_content(self.gui.ui)
+            return
+        sections: dict[str, dict[str, list[str]]] = {}
+        for name in plots._scalar_buffers:
+            base, bracket, component = name.rpartition("[")
+            if not bracket or not component.endswith("]") or not component[:-1].isdigit():
+                base = name
+            sections.setdefault(base.partition("/")[0], {}).setdefault(base, []).append(name)
+        order = list(_PLOT_SECTION_TITLES)
+        for manager in sorted(sections, key=lambda m: order.index(m) if m in order else len(order)):
+            terms = sections[manager]
+            title = _PLOT_SECTION_TITLES.get(manager, manager.replace("_", " ").title())
+            imgui.set_next_item_open(False, imgui.Cond_.appearing)
+            shown = imgui.collapsing_header(f"{title} ({len(terms)})###plots/{manager}")
+            hover_tooltip(imgui, _PLOT_X_AXIS_NOTE)
+            if not shown:
+                continue
+            combined = manager in _PLOT_COMBINED and len(terms) > 1
+            if combined:
+                signals = [(name[len(manager) + 1 :], name) for names in terms.values() for name in names]
+                self._plot_signals(imgui, f"{manager}/all", title, signals, _PLOT_Y_LABELS[manager])
+            per_term = not combined or imgui.tree_node(f"Per Term Plots###plots/{manager}/terms")
+            if not per_term:
+                continue
+            for base, names in terms.items():
+                label = base.rsplit("/", 1)[-1]
+                imgui.set_next_item_open(False, imgui.Cond_.appearing)
+                shown = imgui.collapsing_header(f"{label}###plots/{base}")
+                if self._live_plot_tooltip_fn is not None:
+                    hover_tooltip(imgui, f"{self._live_plot_tooltip_fn(base)}\n{_PLOT_X_AXIS_NOTE}")
+                if shown:
+                    y_label = _PLOT_Y_LABELS.get(base, _PLOT_Y_LABELS.get(manager, "Value"))
+                    self._plot_signals(
+                        imgui, base, label, [(name[len(base) :] or label, name) for name in names], y_label
+                    )
+            if combined:
+                imgui.tree_pop()
+        width = imgui.get_content_region_avail().x
+        for name, array in plots._array_buffers.items():
+            if imgui.collapsing_header(name):
+                plots._render_array_heatmap(imgui, name, array, width - 20, dpi_scale=self.gui.ui.dpi_scale)
+
+    def _draw_overlay_toggles(self, imgui) -> None:
+        """Draw the model overlay toggles (joints, contacts, COM and so on), as the old sidebar did.
+
+        Newton's own copies live in the viewport's Guides menu, which is easy to miss.
+        """
+        if self._fullscreen_image_active and not self.image_matches_camera:
+            imgui.text_disabled("OpenGL only")
+            hover_tooltip(imgui, "Switch the Renderer to OpenGL to draw joints, contacts, and other overlays")
+        elif self.image_matches_camera:
+            self._draw_model_overlays(imgui, rtx=True)
+            imgui.text_disabled("Collision, visual, edges, and wireframes: OpenGL only")
+            hud_note(imgui, "Note: with RTX on, this also changes RTX sensor cameras.")
+        else:
+            self._draw_model_overlays(imgui)
+
     def _draw_workspace_controls(self, imgui) -> None:
         """Draw the Isaac Lab sections in the Controls tab of Newton's docked workspace."""
+        self._install_workspace_layout(self.gui.workspace)
         widgets = self.gui.workspace.widgets
         with widgets.group("Simulation") as opened:
             if opened:
@@ -645,21 +850,22 @@ class NewtonViewerGL(ViewerGL):
                 if self._has_environment_controls():
                     self._render_environment_controls(imgui)
                 imgui.pop_item_width()
+        if self.model is not None or self.marker_groups:
+            with widgets.group("Debug Visuals") as opened:
+                if opened:
+                    if self.marker_groups:
+                        imgui.separator_text("Task Markers")
+                        self._draw_marker_controls(imgui)
+                    if self.model is not None:
+                        imgui.separator_text("Physics Overlays")
+                        self._draw_overlay_toggles(imgui)
         for title, draw in self._view_sections:
             with widgets.group(title) as opened:
                 if opened:
                     imgui.push_item_width(-110 * widgets.scale)  # leave room for the label after each field
                     draw(imgui)
                     imgui.pop_item_width()
-        if self.marker_groups or self._lidar_available:
-            with widgets.group("Markers", default_open=False) as opened:
-                if opened:
-                    self._draw_marker_controls(imgui)
-                    if self._lidar_available:
-                        self.show_lidar_hits = _imgui_optional_checkbox(
-                            imgui, "Show Lidar Hits", self.show_lidar_hits, True, "", "Copy and draw lidar hits"
-                        )
-        with widgets.group("Shortcuts", default_open=False) as opened:
+        with widgets.group("Key Bindings", default_open=False) as opened:
             if opened:
                 for title, lines in self._shortcut_sections():
                     if not lines:
@@ -670,11 +876,33 @@ class NewtonViewerGL(ViewerGL):
                     for line in lines:
                         imgui.text_disabled(line)
 
+    @staticmethod
+    def _tinted_button(imgui, label: str, size: tuple, rgb: tuple[float, float, float] | None) -> bool:
+        """Draw a button, tinted with ``rgb`` (lighter on hover and press) when one is given."""
+        if rgb is None:
+            return imgui.button(label, *size)
+        for color, lift in (
+            (imgui.Col_.button, 0.0),
+            (imgui.Col_.button_hovered, 0.08),
+            (imgui.Col_.button_active, 0.16),
+        ):
+            imgui.push_style_color(color, imgui.ImVec4(*(min(1.0, c + lift) for c in rgb), 1.0))
+        try:
+            return imgui.button(label, *size)
+        finally:
+            imgui.pop_style_color(3)
+
     def _render_training_controls(self, imgui, full_width: bool = False):
-        """Render the Isaac Lab playback controls inside the Simulation section."""
+        """Render the Isaac Lab playback controls inside the Simulation section.
+
+        ``full_width`` is the docked workspace's styling: full-width buttons tinted by what they do.
+        """
         size = (imgui.ImVec2(-1, 0),) if full_width else ()
+        running, paused = _BUTTON_TINTS["pause"], _BUTTON_TINTS["resume"]
+
         pause_label = "Resume Simulation" if self._paused_training else "Pause Simulation"
-        if imgui.button(pause_label, *size):
+        tint = (paused if self._paused_training else running) if full_width else None
+        if self._tinted_button(imgui, pause_label, size, tint):
             self._paused_training = not self._paused_training
         hover_tooltip(
             imgui,
@@ -682,11 +910,12 @@ class NewtonViewerGL(ViewerGL):
         )
 
         rendering_label = "Resume Rendering" if self._paused else "Pause Rendering"
-        if imgui.button(rendering_label, *size):
+        tint = (paused if self._paused else running) if full_width else None
+        if self._tinted_button(imgui, rendering_label, size, tint):
             self._paused = not self._paused
         hover_tooltip(imgui, "Freeze or resume the window image (Space). The simulation keeps running")
 
-        if imgui.button("Reset Episode", *size):
+        if self._tinted_button(imgui, "Reset Episode", size, _BUTTON_TINTS["reset"] if full_width else None):
             self._reset_requested = True
         hover_tooltip(imgui, "Reset every environment on the next step")
 
@@ -1044,7 +1273,7 @@ class NewtonVisualizerBase(BaseVisualizer):
         hover_tooltip(
             imgui, "RTX adds an OVRTX camera, which costs some startup time and a little speed, so it is opt-in"
         )
-        hud_note(imgui, "Launch with --viz newton_rtx to enable the RTX toggle.")
+        hud_note(imgui, "Launch with --viz newton_rtx for RTX.")
 
     def _draw_streaming_view_controls(self, imgui) -> None:
         """Choose one declared display source without reading the other sensors."""
@@ -2267,7 +2496,7 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
             if overlays:
                 # Only the overlays are needed, not the per-shape instances that log_state also updates for OpenGL.
                 getattr(viewer, "_log_non_shape_state", viewer.log_state)(state)
-                contacts = self._sim.backend_manager.get_contacts() if self.physics_backend == "newton" else None
+                contacts = self.backend.contacts if self.physics_backend == "newton" else None
                 if contacts is not None:
                     viewer.log_contacts(contacts, state)
                 else:
@@ -2629,6 +2858,7 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         if not self._live_plot_sources or self._viewer is None:
             return
         self._viewer._live_plots_callback = self._live_plots_panel_imgui
+        self._viewer._live_plot_tooltip_fn = self._live_plot_tooltip
 
     def _live_plots_panel_imgui(self, imgui) -> None:
         """Render logged scalars and arrays in the Newton GL sidebar."""

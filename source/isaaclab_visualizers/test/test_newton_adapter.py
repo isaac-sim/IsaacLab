@@ -1640,14 +1640,20 @@ def _workspace_viewer(monkeypatch, *, marker_groups=()):
         drawn.append(title)
         yield True
 
-    gui.workspace = SimpleNamespace(widgets=SimpleNamespace(group=group, scale=1.0, accent=(1, 1, 1, 1)))
+    gui.workspace = SimpleNamespace(
+        widgets=SimpleNamespace(group=group, scale=1.0, accent=(1, 1, 1, 1), tab_item=None),
+        dockspace=SimpleNamespace(draw=None, _open={}, plots_name="plots"),
+        viewer=SimpleNamespace(_plot_logger=None),
+        _inspector=None,
+        _explorer=None,
+    )
     viewer.gui = gui
     fake_implot = SimpleNamespace(create_context=lambda: object(), set_imgui_context=lambda context: None)
     monkeypatch.setitem(sys.modules, "imgui_bundle", SimpleNamespace(implot=fake_implot))
     monkeypatch.setattr(ViewerGL, "__init__", lambda self, *args, **kwargs: None)
     NewtonViewerGL.__init__(viewer, window_cfg=WindowCfg())
     viewer.marker_groups = marker_groups
-    viewer.picking_enabled, viewer._paused = False, False  # set by Newton's constructor, which is stubbed here
+    viewer.picking_enabled, viewer._paused, viewer.model = False, False, None  # Newton's constructor sets these
     return viewer, gui, drawn
 
 
@@ -1662,15 +1668,28 @@ def test_newton_workspace_draws_isaac_lab_controls_as_cards(monkeypatch):
     imgui = Mock()
     viewer._draw_workspace_controls(imgui)
 
-    assert drawn == ["Simulation", "Rendering", "Camera", "Shortcuts"]
+    assert drawn == ["Simulation", "Rendering", "Camera", "Key Bindings"]
     assert all(section.call_count == 1 for _, section in viewer._view_sections)
     viewer._render_training_controls.assert_called_once_with(imgui, full_width=True)
 
 
 def test_newton_workspace_lists_markers_only_when_a_task_registers_them(monkeypatch):
-    """A Markers card appears for tasks that register marker groups."""
+    """Task markers get a section in the Debug Visuals card, only for tasks that register marker groups."""
     viewer, _, drawn = _workspace_viewer(monkeypatch, marker_groups=(object(),))
     viewer._draw_marker_controls = Mock()
     viewer._draw_workspace_controls(Mock())
-    assert "Markers" in drawn
+    assert drawn == ["Simulation", "Debug Visuals", "Key Bindings"]
     viewer._draw_marker_controls.assert_called_once()
+
+
+def test_newton_workspace_lists_physics_overlays_once_a_model_is_bound(monkeypatch):
+    """The overlay toggles sit in the Debug Visuals card, not only in Newton's Guides menu."""
+    viewer, _, drawn = _workspace_viewer(monkeypatch)
+    viewer._draw_overlay_toggles = Mock()
+    viewer._draw_workspace_controls(Mock())
+    assert "Debug Visuals" not in drawn
+
+    viewer.model = object()
+    viewer._draw_workspace_controls(Mock())
+    assert "Debug Visuals" in drawn
+    viewer._draw_overlay_toggles.assert_called_once()
