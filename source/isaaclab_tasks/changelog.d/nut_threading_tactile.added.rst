@@ -1,0 +1,1 @@
+* Added contributed kit-less Newton hydroelastic tactile nut-threading RL task (``IsaacContrib-Nut-Threading-Sharpa``) on Flexiv Rizon 4s + Sharpa Wave using :class:`~isaaclab_newton.sensors.TactileSensor`, with composable observation-modality (``tactile``, ``no_tactile``, ``privileged``) and contact-mode (``hydroelastic``, ``point``) presets.
