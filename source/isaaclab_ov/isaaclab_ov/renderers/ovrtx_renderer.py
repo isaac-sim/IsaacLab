@@ -1239,8 +1239,8 @@ class OVRTXRenderer(BaseRenderer):
     def render_lidar(self, render_data: OVRTXLidarRenderData, lidar_data: LidarData, *, env_mask: wp.array) -> None:
         """Capture one lidar and publish its point cloud.
 
-        The capture submits only this lidar. Another lidar's pose is written when that lidar
-        captures, so including it here would replace its buffers with a scan from a stale pose.
+        Initialization and capture submit only this lidar. Another lidar's pose is written when that
+        lidar captures, so including it here would replace its buffers with a scan from a stale pose.
         Camera products stay on the camera step. A lidar needs the point cloud immediately, so this
         submission waits. Each product traces every tile it owns; only the tiles in ``env_mask`` are written.
 
@@ -1272,20 +1272,19 @@ class OVRTXRenderer(BaseRenderer):
     def _render_lidar_once(self, render_data: OVRTXLidarRenderData) -> RenderProductSetOutputs:
         """Render one lidar attempt, including initialization and the OvStage commit.
 
-        The initialization step names every lidar that can still be stepped. The capture names only
-        this lidar's current products, so its clock advances once. A failed initialization leaves
+        Initialization and capture both name only this lidar's products. Naming another lidar would
+        replace its buffers from a stale pose, and a failed frame of that lidar would be latched on
+        this one. The capture advances this lidar's clock once. A failed initialization leaves
         :attr:`_needs_transform_initialization` set.
         """
         delta_time = render_data.sample_dt
-        products = self._steppable_lidar_products()
         requested = set(render_data.render_product_paths)
         material_writer = self._visual_material_writer_ref() if self._visual_material_writer_ref is not None else None
         try:
             if material_writer is not None:
                 material_writer.publish()
             if self._needs_transform_initialization:
-                # The first step initializes GPU transforms from authored poses and must not advance any lidar clock.
-                self.backend.renderer.step(render_products=products, delta_time=0.0)
+                self.backend.renderer.step(render_products=requested, delta_time=0.0)
                 self._needs_transform_initialization = False
             if self.backend.cfg.use_ovstage:
                 ordinal = self.scene.commit()
@@ -1304,10 +1303,6 @@ class OVRTXRenderer(BaseRenderer):
         if self.backend.cfg.use_ovstage:
             result = self.backend.renderer.step(render_products=requested, delta_time=delta_time, ordinal=ordinal)
         return result
-
-    def _steppable_lidar_products(self) -> set[str]:
-        """Return the lidar product paths that may still be stepped."""
-        return {path for data in self._lidars if data.first_frame_error is None for path in data.render_product_paths}
 
     def _publish_lidar_output(
         self,
