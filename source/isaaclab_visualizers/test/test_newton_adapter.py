@@ -1615,16 +1615,20 @@ def test_newton_visualizer_shows_only_the_tracking_camera_env():
 def test_import_implot_retries_with_bundled_glfw(monkeypatch, tmp_path):
     """A GLFW without X11 support loaded first is worked around by loading the wheel's own GLFW."""
     (tmp_path / "libglfw.so.3").touch()
-    attempts = []
+    state = {"glfw_loaded": False}
 
     class _FakeImguiBundle(ModuleType):
         def __getattr__(self, name):
             if name != "implot":
                 raise AttributeError(name)
-            attempts.append(name)
-            if len(attempts) == 1:
+            if not state["glfw_loaded"]:
                 raise ImportError("_imgui_bundle.so: undefined symbol: glfwGetX11Window")
             return "implot-module"
+
+    def _load(path, mode):
+        assert path == str(tmp_path / "libglfw.so.3")
+        assert mode == newton_visualizer_module.ctypes.RTLD_GLOBAL
+        state["glfw_loaded"] = True
 
     monkeypatch.setitem(sys.modules, "imgui_bundle", _FakeImguiBundle("imgui_bundle"))
     monkeypatch.setattr(
@@ -1632,12 +1636,24 @@ def test_import_implot_retries_with_bundled_glfw(monkeypatch, tmp_path):
         "find_spec",
         lambda name: SimpleNamespace(submodule_search_locations=[str(tmp_path)]),
     )
+    monkeypatch.setattr(newton_visualizer_module.ctypes, "CDLL", _load)
+
+    assert newton_visualizer_module._import_implot() == "implot-module"
+    assert state["glfw_loaded"]
+
+
+def test_import_implot_ignores_other_undefined_glfw_symbols(monkeypatch):
+    class _FakeImguiBundle(ModuleType):
+        def __getattr__(self, name):
+            raise ImportError("_imgui_bundle.so: undefined symbol: glfwGetWin32Adapter")
+
+    monkeypatch.setitem(sys.modules, "imgui_bundle", _FakeImguiBundle("imgui_bundle"))
     loaded = Mock()
     monkeypatch.setattr(newton_visualizer_module.ctypes, "CDLL", loaded)
 
-    assert newton_visualizer_module._import_implot() == "implot-module"
-    loaded.assert_called_once_with(str(tmp_path / "libglfw.so.3"), mode=newton_visualizer_module.ctypes.RTLD_GLOBAL)
-    assert len(attempts) == 2
+    with pytest.raises(ImportError, match="glfwGetWin32Adapter"):
+        newton_visualizer_module._import_implot()
+    loaded.assert_not_called()
 
 
 def test_import_implot_reraises_unrelated_import_errors(monkeypatch):
