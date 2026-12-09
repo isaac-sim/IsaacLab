@@ -47,6 +47,7 @@ def _author_output(prim, prefix: str, cfg: OVRTXLidarCfg, ray_type: str, *, harm
     coords_type = cfg.elements_coords_type.lower() if harmonized else cfg.elements_coords_type
     frame = cfg.output_frame_of_reference.lower() if harmonized else cfg.output_frame_of_reference
     prim.CreateAttribute(f"{prefix}:scanType", Sdf.ValueTypeNames.Token).Set(cfg.scan_type)
+    prim.CreateAttribute(f"{prefix}:returnProcessingMode", Sdf.ValueTypeNames.Token).Set(cfg.return_processing_mode)
     prim.CreateAttribute(f"{prefix}:rayType", Sdf.ValueTypeNames.Token).Set(ray_type)
     prim.CreateAttribute(f"{prefix}:elementsCoordsType", Sdf.ValueTypeNames.Token).Set(coords_type)
     prim.CreateAttribute(f"{prefix}:outputFrameOfReference", Sdf.ValueTypeNames.Token).Set(frame)

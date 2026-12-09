@@ -209,15 +209,17 @@ _MAX_ENVS_PER_RENDER_PRODUCT_ENV = "ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT"
 def _max_envs_per_render_product() -> int | Literal["auto", "all"]:
     """Return the shared render-product limit from the environment variable.
 
-    The renderer reads :data:`_MAX_ENVS_PER_RENDER_PRODUCT_ENV` once when it is constructed. Cameras and lidars both
-    use the value.
+    The renderer reads :data:`_MAX_ENVS_PER_RENDER_PRODUCT_ENV` once when it is constructed. Cameras use the value.
+    A waveform lidar uses it for the point-cloud split. Other lidar return modes stay one product.
 
     - Unset, empty, or ``auto``: A camera starts as one render product and searches after a failed first frame.
-      A lidar uses :func:`_lidar_point_cloud_env_cap` and does not search.
+      A waveform lidar uses :func:`_lidar_point_cloud_env_cap` and does not search. Other lidar return modes stay
+      one product.
     - ``all``: Always one render product.
-    - An integer of at least 1: At most this many environments in one render product. A lidar that stays one
-      product keeps the integer even when its point cloud exceeds the budget. A lidar that splits is limited
-      so the source lidar on later products still fits in the budget.
+    - An integer of at least 1: At most this many environments in one render product. A waveform lidar that stays
+      one product keeps the integer even when its point cloud exceeds the budget. A waveform lidar that splits is
+      limited so the source lidar on later products still fits in the budget. Other lidar return modes ignore the
+      integer and stay one product.
 
     Raises:
         ValueError: If the variable has another value.
@@ -1029,10 +1031,12 @@ class OVRTXRenderer(BaseRenderer):
     ) -> OVRTXLidarRenderData:
         """Register a tiled lidar product with one prim per environment.
 
-        When the render-product limit is ``auto``, the group size follows :func:`_lidar_point_cloud_env_cap`. A split
+        The point-cloud split applies only when ``cfg.return_processing_mode`` is ``waveform``. When the
+        render-product limit is ``auto``, that mode's group size follows :func:`_lidar_point_cloud_env_cap`. A split
         uses one fewer environment so the source lidar prepended on later products stays inside that cap. ``all``,
         and a limit of at least the environment count, keep one product and do not prepend. An integer that splits
-        is lowered the same way. A cap below 2 stays one product.
+        is lowered the same way. A cap below 2 stays one product. ``directDetector`` and ``directMaterial`` stay one
+        product for every environment, including when the limit is an integer.
         """
         prim_path = cfg.prim_path
         if not lidar_paths:
@@ -1051,8 +1055,12 @@ class OVRTXRenderer(BaseRenderer):
         update_period = float(cfg.update_period)
         limit = self._max_envs_per_render_product
         published_slots = cfg.num_rays()
-        cap = _lidar_point_cloud_env_cap(published_slots)
-        group = _lidar_envs_per_render_product(num_envs, limit, cap)
+        # The 4 GiB split and the prepended source lidar are the waveform buffer workaround.
+        if cfg.return_processing_mode == "waveform":
+            cap = _lidar_point_cloud_env_cap(published_slots)
+            group = _lidar_envs_per_render_product(num_envs, limit, cap)
+        else:
+            group = num_envs
         # A group smaller than the request is the point-cloud budget, including the prepended source lidar.
         requested = num_envs if not isinstance(limit, int) else min(limit, num_envs)
         if group < requested:

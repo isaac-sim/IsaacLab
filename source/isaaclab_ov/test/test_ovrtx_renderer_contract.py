@@ -798,6 +798,25 @@ def test_lidar_point_cloud_env_cap_follows_published_slots():
     assert cap((2**21) + 1) == 0
 
 
+def test_ovrtx_lidar_direct_return_stays_one_product(monkeypatch, caplog):
+    """A direct return pipeline does not use the waveform point-cloud split."""
+    # An integer limit would split a waveform lidar. The renderer reads it at construction.
+    monkeypatch.setenv("ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT", "2")
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
+    renderer._needs_transform_initialization = False
+    cfg = _lidar_cfg("/World/Lidar")
+    cfg.return_processing_mode = "directDetector"
+    # 600000 published slots would also split a waveform lidar into groups of 2.
+    cfg.num_rays = lambda: 600_000
+    paths = [f"/World/Lidar_{index}" for index in range(8)]
+    with caplog.at_level(logging.WARNING):
+        lidar = renderer.create_lidar_render_data(cfg, paths, 8)
+
+    assert [product.num_envs for product in lidar.products] == [8]
+    assert _lidar_camera_lists(renderer, lidar.render_scope_name) == [paths]
+    assert "at most" not in caplog.text
+
+
 def test_ovrtx_lidar_auto_uses_the_point_cloud_budget(monkeypatch, caplog):
     """auto authors groups that fit in the budget, and a failed frame does not choose another layout."""
     from isaaclab.sensors import LidarData
