@@ -12,6 +12,7 @@ import gc
 import logging
 import threading
 import weakref
+from contextlib import nullcontext
 from functools import partial as P
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,6 +27,7 @@ from isaaclab_newton.envs.mdp import solver_fault
 from isaaclab_newton.physics import (
     FeatherstoneSolverCfg,
     KaminoPADMMSolverCfg,
+    MJWarpOverflowMonitorCfg,
     MJWarpSolver,
     MJWarpSolverCfg,
     MPMSolverCfg,
@@ -38,6 +40,7 @@ from isaaclab_newton.physics import (
     NewtonShapeCfg,
     NewtonSolver,
     NewtonSolverCfg,
+    SolverResidualMonitorCfg,
     SteelSolverCfg,
     VBDSolverCfg,
     XPBDSolverCfg,
@@ -402,6 +405,9 @@ def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver
             solver_cfg=solver_cfg,
             use_cuda_graph=False,
             debug_mode=isinstance(solver_cfg, MJWarpSolverCfg) and solver_cfg.use_mujoco_cpu,
+            monitors={"residual": SolverResidualMonitorCfg(tolerance=1.0e6, interval=2)}
+            if solver_cls is SolverKamino
+            else {},
         ),
     )
 
@@ -448,6 +454,10 @@ def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver
         assert isinstance(sim.backend_manager, NewtonManager)
         assert isinstance(backend.solver, solver_cls)
         assert (backend.collision_pipeline is not None) is collision_pipeline
+        if solver_cls is SolverKamino:
+            residual = backend.solver_observables.solver_residual.numpy()
+            assert np.isfinite(residual).all() and (residual >= 0).all()
+            np.testing.assert_allclose(backend.monitors["residual"].accumulated.numpy(), residual)
 
 
 def test_step_after_a_hard_reset_never_reads_the_old_model():
@@ -836,15 +846,16 @@ class _Requester:
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-@pytest.mark.parametrize("replay", [False, True], ids=["eager", "replay"])
-def test_mjwarp_reports_nconmax_overflow_in_debug(device: str, replay: bool, caplog) -> None:
+@pytest.mark.parametrize("action,replay,interval", [("debug", False, 1), ("warn", True, 2), ("raise", True, 1)])
+def test_mjwarp_reports_nconmax_overflow(device: str, action: str, replay: bool, interval: int, caplog) -> None:
     """Diagnostics survive consumer release and a clean final substep, eagerly and on the first replay."""
     cfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False, nconmax=1, iterations=1, ls_iterations=1),
         collision_cfg=NewtonCollisionPipelineCfg(rigid_contact_max=64),
         num_substeps=2,
-        debug_mode=True,
+        monitors={} if action == "debug" else {"capacity": MJWarpOverflowMonitorCfg(action=action, interval=interval)},
     )
+    cfg.debug_mode = action != "raise"  # Explicit monitors take precedence over legacy debug reporting.
     with build_simulation_context(sim_cfg=SimulationCfg(dt=1.0 / 60.0, device=device, physics=cfg)) as sim:
         manager = sim.backend_manager
         owner = _Requester()
@@ -860,27 +871,47 @@ def test_mjwarp_reports_nconmax_overflow_in_debug(device: str, replay: bool, cap
         backend = manager.backend
         manager.register_post_solver_substep_callback(lambda contacts, *_: contacts.rigid_contact_count.zero_())
         outputs = manager.get_solver_observables()
-        assert outputs.kinds == {SolverBase.ObservableKind.BODY_QDD}
+        assert outputs.kinds == {SolverBase.ObservableKind.BODY_QDD, SolverMuJoCo.ObservableKind.OVERFLOW}
         assert manager.get_solver_observables() is outputs
         backend.add_contact_sensor(body_names_expr="ball_.*")
         manager.release_solver_observables(owner)
-        assert manager.get_solver_observables() is None
-        assert backend.solver_observables is None
+        assert manager.get_solver_observables().kinds == {SolverMuJoCo.ObservableKind.OVERFLOW}
 
-        with caplog.at_level(logging.WARNING, logger="isaaclab_newton.physics.mjwarp_solver"):
+        with caplog.at_level(logging.WARNING, logger="isaaclab_newton.physics.monitors"):
             if replay:
                 graph = manager.capture(lambda: sim.step(render=False))
-                assert sim.get_physics_step_count() == 0  # Recording does not advance time or inspect device data.
+                assert sim.get_physics_step_count() == 0
                 assert not caplog.records
-                wp.capture_launch(graph)
-                sim.after_replay(1)
-            else:
-                sim.step(render=False)
-            assert any("nconmax" in record.getMessage() for record in caplog.records)
+            with pytest.raises(RuntimeError, match="nconmax") if action == "raise" else nullcontext():
+                if replay:
+                    wp.capture_launch(graph)
+                    sim.after_replay(1)
+                else:
+                    sim.step(render=False)
+                if interval == 2:
+                    assert not any("capacity overflow" in record.getMessage() for record in caplog.records)
+                    wp.capture_launch(graph)
+                    sim.after_replay(1)
+            if action != "raise":
+                assert any("nconmax" in record.getMessage() for record in caplog.records)
 
         # Newton correctly publishes the final native substep; Isaac Lab must retain the earlier failure.
-        assert not int(backend.step_observables.overflow.numpy()[-1]) & int(SolverMuJoCo.OverflowBits.SOLVER_NCONMAX)
-        assert sim.get_physics_step_count() == 1
+        assert not int(backend.solver_observables.overflow.numpy()[-1]) & int(SolverMuJoCo.OverflowBits.SOLVER_NCONMAX)
+        assert sim.get_physics_step_count() == interval
+
+        backend.pre_actuator_callbacks.append(backend.contacts.rigid_contact_count.zero_)
+        backend.invalidate_graph()
+        caplog.clear()
+        for _ in range(interval):
+            sim.step(render=False)
+        assert not any("capacity overflow" in record.getMessage() for record in caplog.records)
+        sim.reset()
+        caplog.clear()
+        with pytest.raises(RuntimeError, match="nconmax") if action == "raise" else nullcontext():
+            for _ in range(interval):
+                sim.step(render=False)
+        if action != "raise":
+            assert any("nconmax" in record.getMessage() for record in caplog.records)
 
 
 def test_collision_cfg_is_rejected_when_the_solver_does_not_use_the_collision_pipeline():
@@ -920,7 +951,6 @@ def test_late_contact_sensor_registration_allocates_observables_and_invalidates_
         solver=solver,
         contacts=contacts,
         solver_observables=existing,
-        step_observables=existing,
         graphs={"simulate": object()},
     )
     backend.add_contact_sensor(body_names_expr="foot")
@@ -965,7 +995,7 @@ def test_solver_observables_reach_contact_sensors_once_per_step(decimation, grap
         update=lambda state, contacts, *, observables: events.append(("sensor", contacts, observables))
     )
     if substep_consumer:
-        backend.solver_observables = backend.step_observables = backend.contact_observables
+        backend.solver_observables = backend.contact_observables
         backend.post_solver_substep_callbacks.append(
             lambda contacts, outputs, state, dt: events.append(("substep", outputs, state.name))
         )

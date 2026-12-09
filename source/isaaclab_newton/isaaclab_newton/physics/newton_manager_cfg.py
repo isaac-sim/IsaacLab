@@ -15,6 +15,8 @@ from isaaclab.utils import configclass
 
 from isaaclab_newton.physics.newton_collision_cfg import NewtonCollisionPipelineCfg
 
+from .monitor_cfg import MJWarpOverflowMonitorCfg, NewtonMonitorCfg
+
 if TYPE_CHECKING:
     from isaaclab_newton.physics import NewtonManager, NewtonSolver
 
@@ -131,6 +133,9 @@ class NewtonCfg(PhysicsCfg):
 
     collision_decimation: int = 0
     """Re-collide every N solver substeps within a physics tick (``0`` = once per tick)."""
+
+    monitors: dict[str, NewtonMonitorCfg] = {}
+    """Named observable consumers, constructed before capture and recreated on a hard reset."""
 
     debug_mode: bool = False
     """Whether to enable debug mode for the solver."""
@@ -291,3 +296,17 @@ class NewtonCfg(PhysicsCfg):
                 self.collision_decimation,
                 self.num_substeps,
             )
+
+    def resolve_monitors(self) -> dict[str, NewtonMonitorCfg]:
+        """Resolve legacy debug reporting after solver selection, without mutating authored configuration."""
+        from .mjwarp_solver_cfg import MJWarpSolverCfg
+
+        monitors = self.monitors.copy()
+        if (
+            self.debug_mode
+            and isinstance(self.solver_cfg, MJWarpSolverCfg)
+            and not self.solver_cfg.use_mujoco_cpu
+            and not any(isinstance(cfg, MJWarpOverflowMonitorCfg) for cfg in monitors.values())
+        ):
+            monitors.setdefault("mjwarp_overflow", MJWarpOverflowMonitorCfg())
+        return monitors

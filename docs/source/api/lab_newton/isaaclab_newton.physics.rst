@@ -236,3 +236,18 @@ MPM Solver State
 ----------------
 
 .. autofunction:: reset_mpm_solver_state
+
+Observable monitoring
+---------------------
+
+.. autoclass:: isaaclab_newton.physics.monitors.NewtonMonitor
+    :members:
+
+.. autoclass:: isaaclab_newton.physics.NewtonMonitorCfg
+    :members:
+
+.. autoclass:: isaaclab_newton.physics.MJWarpOverflowMonitorCfg
+    :members:
+
+.. autoclass:: isaaclab_newton.physics.SolverResidualMonitorCfg
+    :members:

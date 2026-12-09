@@ -217,7 +217,12 @@ class NewtonManager(PhysicsManager):
     def check_step(self) -> None:
         """Check completed device work, including outer graph replays, after publishing state and time."""
         if self.backend is not None and not self.backend.device.is_capturing:
-            self.backend.solver_ops.check_step(self._cfg.debug_mode)
+            backend = self.backend
+            backend.solver_ops.check_step(self._cfg.debug_mode)
+            for name, monitor in backend.monitors.items():
+                if self._sim.get_physics_step_count() >= self._monitor_report_steps[name]:
+                    self._monitor_report_steps[name] = self._sim.get_physics_step_count() + monitor.cfg.interval
+                    monitor.report()
 
     def close(self) -> None:
         """Clean up Newton physics resources."""
@@ -241,6 +246,7 @@ class NewtonManager(PhysicsManager):
         """Clear all Newton-specific state (callbacks cleared by super().close())."""
         self._close_backend(dispatch_stop=False)
         self._decimation = 1
+        self._monitor_report_steps: dict[str, int] = {}
         # solver-output requests by owner; the owner is referenced weakly, so a removed asset or sensor is freed
         self._requested_solver_observables: list[tuple[weakref.ref, set[str]]] = []
         # IMU sensors by owner, which end together with the owner's request for the outputs they read
@@ -508,6 +514,9 @@ class NewtonManager(PhysicsManager):
                 observable_kinds=set().union(*(kinds for _, kinds in self._requested_solver_observables)),
                 initial_body_variants=() if self._clone is None else self._clone.initial_body_variants,
             )
+        self._monitor_report_steps = {
+            name: sim.get_physics_step_count() + monitor.cfg.interval for name, monitor in backend.monitors.items()
+        }
         if self._handled_actions is not None:
             self._handle_actions()
         self._mark_transforms_changed()
@@ -606,20 +615,16 @@ class NewtonManager(PhysicsManager):
         backend = self.backend
         if backend is None or backend.solver_observables is None:
             return
-        kinds = set().union(*(kinds for _, kinds in self._requested_solver_observables))
+        kinds = set().union(
+            *(kinds for _, kinds in self._requested_solver_observables),
+            *(monitor.observable_kinds for monitor in backend.monitors.values()),
+        )
         if kinds == backend.solver_observables.kinds:
             return
         backend.solver_observables = backend.solver_observables.select(kinds) if kinds else None
-        diagnostic = (
-            backend.solver_ops.diagnostic_kinds & backend.solver.supported_observables
-            if self._cfg.debug_mode
-            else frozenset()
-        )
-        step_kinds = kinds | diagnostic
-        backend.step_observables = backend.step_observables.select(step_kinds) if step_kinds else None
         if backend.contact_observables is not None:
             backend.contact_observables = backend.contact_observables.select(
-                step_kinds | SensorContact.solver_observable_kinds
+                kinds | SensorContact.solver_observable_kinds
             )
         backend.invalidate_graph()
 

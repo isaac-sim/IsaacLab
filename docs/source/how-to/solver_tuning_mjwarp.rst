@@ -67,15 +67,59 @@ rows per environment; contacts can consume multiple rows, and joint limits,
 drives, equality constraints, and mimic constraints also consume rows. Do not
 derive ``njmax`` directly from ``nconmax``.
 
-With ``NewtonCfg.debug_mode=True`` and the GPU MJWarp backend
-(``MJWarpSolverCfg.use_mujoco_cpu=False``), the MJWarp driver reports capacity
-overflow and names the exhausted buffer: ``nconmax``, ``njmax`` / ``njmax_nnz``,
-the collision pipeline's ``rigid_contact_max``, and MuJoCo Warp's broadphase,
-narrowphase, CCD, height-field, and related buffers. Each buffer is reported
-once per solver instance. Overflow flags accumulate across all solver substeps on
-the device and are checked on the host after a completed step or outer CUDA graph
-replay. This adds a device-to-host synchronization in debug mode. MJWarp entries
-inside coupled solvers are not covered.
+Declare monitoring separately from solver parameters:
+
+.. code-block:: python
+
+    from isaaclab_newton.physics import MJWarpOverflowMonitorCfg, MJWarpSolverCfg, NewtonCfg
+
+    physics = NewtonCfg(
+        solver_cfg=MJWarpSolverCfg(nconmax=64, njmax=128),
+        monitors={"capacity": MJWarpOverflowMonitorCfg(action="raise")},
+    )
+
+Monitors are consumers of Newton's existing solver observables, sharing output arrays with
+sensors and controllers. The capacity monitor accumulates overflow flags on the GPU after
+**every native substep**, then checks them after completed physics work. A captured graph
+finishes before the host reports its failures. ``action="raise"`` raises for each failing
+batch; ``action="warn"`` names each newly exhausted buffer once per solver lifetime.
+The message identifies ``nconmax``, ``njmax`` / ``njmax_nnz``, ``rigid_contact_max``, and the
+native collision buffers. Iteration-limit flags are not capacity overflows.
+
+``interval`` defaults to one completed physics step. Larger intervals retain failures across
+all intervening substeps and report at the first host completion boundary at or after the
+interval. They reduce host reads but delay warnings and exceptions. Soft resets retain pending
+failures; hard resets create fresh monitors bound to the new solver. The simulation clock advances
+before an exception is raised. Monitoring adds a device-to-host synchronization when reporting,
+but does not disable CUDA graphs.
+
+``NewtonCfg.debug_mode=True`` retains its existing behavior: the configuration adds a warning
+capacity monitor for GPU MJWarp. Explicit monitoring does not require debug mode. Unsupported
+observable requests fail at native output allocation; CPU MuJoCo and coupled MJWarp entries do
+not expose the required overflow observable.
+
+Other solvers can use the same monitoring lifecycle. For example, Kamino PADMM exposes a
+standard per-world residual:
+
+.. code-block:: python
+
+    from isaaclab_newton.physics import KaminoPADMMSolverCfg, SolverResidualMonitorCfg
+
+    physics = NewtonCfg(
+        solver_cfg=KaminoPADMMSolverCfg(),
+        monitors={"convergence": SolverResidualMonitorCfg(tolerance=1.0e-3, interval=100)},
+    )
+
+The residual monitor retains each world's maximum across substeps and treats nonfinite values
+as failures. Choose the tolerance for the selected solver: residual definitions and units are
+not comparable across solvers. Each monitor declares its required observable kinds once, in its
+implementation. Custom monitors implement the same graph-safe ``sample`` and host ``report``
+contract described by :class:`~isaaclab_newton.physics.monitors.NewtonMonitor`, and select their
+implementation through :class:`~isaaclab_newton.physics.NewtonMonitorCfg`.
+
+This interface does not collect all observables automatically, export full simulation state,
+or expose arbitrary private solver buffers. Buffer-occupancy telemetry requires a producer
+contract of its own; an overflow flag does not encode how much capacity was used.
 
 Increase the relevant capacity when diagnostics show an overflow, contacts
 disappear in dense states, or behavior changes with object count. Measure the

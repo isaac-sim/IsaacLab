@@ -95,7 +95,6 @@ def backend_stub(**fields):
     backend.contact_sensors = {}
     backend.contact_observables = None
     backend.solver_observables = None
-    backend.step_observables = None
     backend.__dict__.update(fields)
     return backend
 

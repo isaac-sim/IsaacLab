@@ -1,0 +1,1 @@
+* Added explicit Newton observable monitors with graph-safe substep accumulation and configurable host reporting intervals for MJWarp overflow and solver residuals. Monitors share output allocation with existing consumers.
