@@ -28,7 +28,7 @@ class ModelCfg:
 
 
 class WorldModelAttribute(StrEnum):
-    """Inputs the neural backend can write to a world model before each :meth:`WorldModel.step`."""
+    """Inputs the neural backend can write to a world model before each :meth:`WorldModel.update`."""
 
     JOINT_TARGETS = "joint_targets"
     """Joint position targets of the chunk [m or rad], shape ``(N, chunk_length, num_joints)``."""
@@ -42,7 +42,7 @@ class WorldModelSpec:
     """Static properties a model declares to the manager."""
 
     chunk_length: int
-    """Frames predicted by one :meth:`WorldModel.step`, and joint targets it consumes."""
+    """Frames predicted by one :meth:`WorldModel.update`, and joint targets it consumes."""
 
     fps: int
     """Frame rate of the predicted frames [Hz]."""
@@ -59,7 +59,8 @@ class WorldModelSpec:
 
     inputs: tuple[str, ...] = (WorldModelAttribute.JOINT_TARGETS, WorldModelAttribute.START_JOINT_STATE)
     """Inputs the model needs, from :class:`WorldModelAttribute`. The manager writes each with
-    :meth:`WorldModel.write` before every step, and rejects a model that needs an input the backend does not provide."""
+    :meth:`WorldModel.write` before every update, and rejects a model that needs an input the backend does not
+    provide."""
 
     outputs: tuple[str, ...] = ("rgb",)
     """Camera outputs the model predicts for each view, named as camera data types
