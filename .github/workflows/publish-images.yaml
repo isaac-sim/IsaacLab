@@ -6,8 +6,8 @@
 name: Publish Docker Images
 
 on:
-  # Nightly build + publish from the default branch and release/3.0.0. No push
-  # triggers — workflow_dispatch also accepts any publishable branch.
+  # Build and publish the branches listed in CRON_BRANCHES nightly.
+  # workflow_dispatch also accepts any publishable branch.
   schedule:
     - cron: '0 2 * * *'  # 6pm PST / 7pm PDT
   workflow_dispatch:
@@ -20,12 +20,10 @@ on:
 permissions:
   contents: read
 
-# Branches the nightly cron publishes. Single source of truth — include only
-# active branches that receive new commits. Mirrors CRON_BRANCHES in
-# nightly-changelog.yml. Whitespace per entry is stripped.
+# Branches the nightly image publisher builds. Whitespace per entry is stripped.
 env:
   NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
-  CRON_BRANCHES: ${{ github.event.repository.default_branch }},release/3.0.0
+  CRON_BRANCHES: ${{ github.event.repository.default_branch }},release/3.0.0,release/3.1.0
 
 jobs:
   resolve-branches:
