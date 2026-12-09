@@ -80,8 +80,8 @@ TASK = replace(
         "joint_vel": mdp2.Reward(
             mdp.joint_vel_l2,
             inputs={"joint_vel": robot.joint_vel, "joint_ids": so101_arm},
-            weight=-0.0001,
-            scale=mdp2.quantities.joint_vel_scale,
+            weight=1.0,
+            scale=mdp2.quantities.joint_vel_weight,
         ),
     },
     terminations={
