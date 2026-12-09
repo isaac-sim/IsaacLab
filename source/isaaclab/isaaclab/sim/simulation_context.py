@@ -628,34 +628,25 @@ class SimulationContext:
             self.render()
 
     def advance(
-        self,
-        decimation: int,
-        apply: Callable[[], None] | None = None,
-        update: Callable[[float], None] | None = None,
-        pump_app: bool = True,
+        self, decimation: int, apply: Callable[[], None], update: Callable[[float], None], pump_app: bool = True
     ) -> None:
-        """Run the physics steps of one environment step and render at the configured interval.
-
-        The physics backend runs the steps in as few :meth:`step` calls as it can. A render follows each call whose
-        steps cross a multiple of :attr:`SimulationCfg.render_interval`.
+        """Run the physics steps of one environment step, rendering whenever they cross a render interval.
 
         Args:
             decimation: Physics steps in the environment step.
-            apply: Called before each :meth:`step` call to write actions to the simulation.
+            apply: Called before each :meth:`step` call, which may run several physics steps, to write actions.
             update: Called after each :meth:`step` call with the simulated time it advanced.
             pump_app: Whether a render pumps the app loop. ``False`` still updates standalone visualizers.
         """
         steps = decimation if self.backend_manager.handles_decimation() else 1
         rendering = self.is_rendering
         for _ in range(decimation // steps):
-            if apply is not None:
-                apply()
+            apply()
             self.step(render=False)
             self._advanced_steps += steps
             if rendering and self._advanced_steps % self.cfg.render_interval < steps:
                 self.render(skip_app_pumping=not pump_app)
-            if update is not None:
-                update(self.cfg.dt * steps)
+            update(self.cfg.dt * steps)
 
     def _wait_while_paused(self) -> None:
         """Block while the timeline or a visualizer is paused, keeping the visualizers responsive."""
