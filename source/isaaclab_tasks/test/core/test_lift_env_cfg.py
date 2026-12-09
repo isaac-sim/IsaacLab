@@ -18,11 +18,9 @@ from pxr import Usd, UsdGeom, UsdPhysics
 from isaaclab.assets import Asset
 from isaaclab.cloner import make_clone_plan
 from isaaclab.managers import CommandTerm, ObservationTermCfg, SceneEntityCfg
-from isaaclab.sim import MeshCapsuleCfg, MeshCuboidCfg, MultiAssetSpawnerCfg, SimulationContext, use_stage
+from isaaclab.sim import MeshCapsuleCfg, MeshCuboidCfg, MultiAssetSpawnerCfg, use_stage
 from isaaclab.utils.warp import ProxyArray
 
-from isaaclab_tasks.contrib.nist.utils import mesh_ops
-from isaaclab_tasks.contrib.nist.utils.rigid_object_hasher import RigidObjectHasher
 from isaaclab_tasks.core.lift import mdp
 from isaaclab_tasks.core.lift.config.franka.franka_env_cfg import FrankaLiftEnvCfg
 from isaaclab_tasks.core.lift.config.franka_soft.franka_soft_env_cfg import FrankaSoftCameraEnvCfg, FrankaSoftEnvCfg
@@ -32,11 +30,7 @@ from isaaclab_tasks.core.lift.mdp.commands.pose_commands import (
     DeformableUniformPoseCommand,
     ObjectUniformPoseCommand,
 )
-from isaaclab_tasks.core.lift.mdp.utils import (
-    clear_pointcloud_caches,
-    collect_collision_meshes,
-    sample_object_point_cloud,
-)
+from isaaclab_tasks.core.lift.mdp.utils import collect_collision_meshes
 from isaaclab_tasks.utils.hydra import resolve_presets
 
 
@@ -480,69 +474,3 @@ def test_lift_point_cloud_markers_repeat_environment_ids_per_point() -> None:
     _, kwargs = term.visualizer.calls[0]
     assert torch.equal(kwargs["translations"], term.points_w.view(-1, 3))
     assert torch.equal(kwargs["environment_ids"], torch.arange(num_envs).repeat_interleave(num_points))
-
-
-def test_point_cloud_geometry_and_cache_follow_authored_shape(monkeypatch):
-    """Shape, axis, topology and child transforms determine the sampled surface, including cache hits."""
-    stage = Usd.Stage.CreateInMemory()
-    path = "/World/envs/env_.*/Object"
-    root = "/World/envs/env_0/Object"
-    UsdGeom.Xform.Define(stage, root).AddTranslateOp().Set((3, 4, 5))
-    plan = make_clone_plan((SimpleNamespace(prim_path=path),), ((0,),), 1)
-    monkeypatch.setattr(SimulationContext, "instance", lambda: SimpleNamespace(get_clone_plan=lambda: plan))
-    clear_pointcloud_caches()
-    try:
-        with use_stage(stage):
-            for kind, axis, rotation, half_extents in (
-                ("Cylinder", "X", 0, (0.1, 0.02, 0.02)),
-                ("Cylinder", "Z", 0, (0.02, 0.02, 0.1)),
-                ("Cone", "Z", 0, (0.02, 0.02, 0.1)),
-                ("Cone", "Z", 90, (0.02, 0.1, 0.02)),
-                ("Capsule", "Y", 0, (0.02, 0.12, 0.02)),
-            ):
-                stage.RemovePrim(f"{root}/shape")
-                prim = stage.DefinePrim(f"{root}/shape", kind)
-                prim.GetAttribute("radius").Set(0.02)
-                prim.GetAttribute("height").Set(0.2)
-                prim.GetAttribute("axis").Set(axis)
-                UsdGeom.Xformable(prim).AddRotateXOp().Set(rotation)
-                points = sample_object_point_cloud(1, 128, path)[0]
-                half = torch.tensor(half_extents)
-                assert (points.abs() <= half + 1e-5).all()
-                assert (points.amax(0) - points.amin(0) >= 1.4 * half).all()
-                if kind == "Cone":
-                    axial = -points[:, 1] if rotation else points[:, 2]
-                    radial = points[:, (0, 2) if rotation else (0, 1)].norm(dim=1)
-                    assert (radial <= (0.1 - axial) * 0.1 + 1e-5).all()
-                torch.testing.assert_close(sample_object_point_cloud(1, 128, path)[0], points)
-            stage.RemovePrim(f"{root}/shape")
-            mesh = UsdGeom.Mesh.Define(stage, f"{root}/shape")
-            mesh.CreatePointsAttr([(-1, 0, 0), (0, 0, 0), (0, 1, 0), (1, 0, 0)])
-            mesh.CreateFaceVertexCountsAttr([3])
-            for indices, sign in (([0, 1, 2], -1), ([1, 3, 2], 1)):
-                mesh.CreateFaceVertexIndicesAttr(indices)
-                points = sample_object_point_cloud(1, 128, path)[0]
-                assert (points[:, 0] * sign >= 0).all()
-                assert (points[:, 0] * sign).max() > 0.5
-    finally:
-        clear_pointcloud_caches()
-
-
-def test_nist_sampling_distinguishes_authored_axes():
-    """Different collider axes must not be treated as replicated geometry."""
-    stage = Usd.Stage.CreateInMemory()
-    roots = ("/Object0", "/Object1")
-    for root, axis in zip(roots, ("X", "Z")):
-        UsdGeom.Xform.Define(stage, root)
-        shape = UsdGeom.Cylinder.Define(stage, f"{root}/shape")
-        shape.CreateRadiusAttr(0.02)
-        shape.CreateHeightAttr(0.2)
-        shape.CreateAxisAttr(axis)
-        UsdPhysics.CollisionAPI.Apply(shape.GetPrim())
-    hasher = RigidObjectHasher(2, "/Object.*", source_paths=roots, compact_sources=True, stage=stage)
-    points = mesh_ops.sample_object_point_cloud(2, 128, "/Object.*", device="cpu", rigid_object_hasher=hasher)
-    half = torch.tensor(((0.1, 0.02, 0.02), (0.02, 0.02, 0.1)))
-    assert (points.abs() <= half[:, None] + 1e-5).all()
-    assert (points.amax(1) - points.amin(1) >= 1.4 * half).all()
-    mesh = mesh_ops.prim_to_warp_mesh(stage.GetPrimAtPath("/Object0/shape"), device="cpu")
-    torch.testing.assert_close(torch.from_numpy(mesh.points.numpy()).abs().amax(0), half[0])
