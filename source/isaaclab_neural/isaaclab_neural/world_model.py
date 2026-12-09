@@ -130,7 +130,7 @@ class WorldModel(ABC):
     ) -> None:
         """Restart the selected environments from their start images.
 
-        The manager calls it right before :meth:`step`, for the environments that reset since the last chunk. The
+        The manager calls it right before :meth:`update`, for the environments that reset since the last chunk. The
         start images are the environment's frames until that chunk's frames arrive.
 
         Args:
@@ -143,21 +143,29 @@ class WorldModel(ABC):
 
     @abstractmethod
     def write(self, name: str, value: torch.Tensor) -> None:
-        """Set one of the model's :attr:`~WorldModelSpec.inputs` for the next :meth:`step`.
+        """Set one of the model's :attr:`~WorldModelSpec.inputs` for the next :meth:`update`.
 
         Args:
             name: A :class:`WorldModelAttribute` the model lists in its spec.
             value: The input of every environment, on the simulation device. It is the manager's buffer, valid until
-                the step returns.
+                the update returns.
         """
 
     @abstractmethod
-    def step(self) -> dict[str, dict[str, torch.Tensor]]:
-        """Predict the next chunk of frames for all environments from the inputs written since the last step.
+    def update(self) -> None:
+        """Predict the next chunk for all environments from the inputs written since the last update."""
+
+    @abstractmethod
+    def read(self, view: str, output: str) -> torch.Tensor:
+        """Return one output of one view from the last :meth:`update`.
+
+        Args:
+            view: One of the model's :attr:`~WorldModelSpec.views`.
+            output: One of the model's :attr:`~WorldModelSpec.outputs`.
 
         Returns:
-            For each of the model's views and outputs, frames of shape ``(N, chunk_length, H, W, C)`` with the layout
-            of the start frames, on the simulation device.
+            Frames of shape ``(N, chunk_length, H, W, C)`` with the layout of the start frames, on the simulation
+            device, valid until the next update.
         """
 
     @abstractmethod

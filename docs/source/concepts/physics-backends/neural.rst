@@ -35,7 +35,7 @@ Components
      - Physics backend (``backend_name = "neural"``). Buffers one joint target per step, calls the model once per
        chunk, and keeps the predicted frames of each view.
    * - ``WorldModel``
-     - Abstract model: ``spec()``, ``reset()``, ``write()``, ``step()``, ``close()``.
+     - Abstract model: ``spec()``, ``reset()``, ``write()``, ``update()``, ``read()``, ``close()``.
    * - ``NeuralRendererCfg``
      - Selected as a camera's ``renderer_cfg``, with the model view the camera shows. Copies that view's frames into
        the camera, including its frame history.
