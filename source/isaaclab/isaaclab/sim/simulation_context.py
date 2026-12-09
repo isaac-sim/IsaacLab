@@ -609,6 +609,7 @@ class SimulationContext:
         # See: https://github.com/isaac-sim/IsaacLab/issues/4279
         self._wait_while_paused()
         self._physics_step_count += self.backend_manager.step()
+        self.backend_manager.check_step()
         if render and self.is_rendering:
             self.render()
 
@@ -637,6 +638,7 @@ class SimulationContext:
         """
         self._wait_while_paused()
         self._physics_step_count += self.backend_manager.after_replay(num_steps)
+        self.backend_manager.check_step()
 
     def render(self, mode: int | None = None, skip_app_pumping: bool = False) -> None:
         """Update visualizers and render the scene.

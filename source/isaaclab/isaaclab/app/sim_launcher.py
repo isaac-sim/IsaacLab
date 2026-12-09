@@ -31,9 +31,8 @@ from isaaclab_visualizers.viser import ViserBackendCfg
 from ..envs.utils.video_recorder_cfg import CAPTURE_VISUALIZER_TYPES, VideoRecorderCfg, parse_video_source
 from ..physics.physics_manager_cfg import PhysicsCfg
 from ..renderers.renderer_cfg import RendererCfg
-from ..renderers.rtx_renderer_cfg import RtxRenderMode, resolve_rtx_render_mode
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
-from ..sensors.camera.camera_cfg import CameraCfg, render_data_types
+from ..sensors.camera.camera_cfg import CameraCfg
 from ..sensors.sensor_base_cfg import SensorBaseCfg
 from ..sim.simulation_cfg import SimulationCfg
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
@@ -59,8 +58,9 @@ class SimulationLauncher:
     """Starts the process runtime a resolved simulation config requires, and stops it.
 
     A backend package subclasses this and names the subclass in its config's ``launcher_type``.
-    :func:`launch_simulation` constructs it, which starts the runtime, and calls :meth:`close` when the
-    simulation ends.
+    :func:`launch_simulation` calls :meth:`resolve_configs` on every required launcher, then constructs each
+    one, which starts its runtime, and calls :meth:`close` when the simulation ends. Validation alone, such as
+    :func:`validate_launch`, does not import launchers.
     """
 
     device: str | None = None
@@ -78,6 +78,19 @@ class SimulationLauncher:
 
         Args:
             exit_code: Exit status of the simulation, for runtimes that end the process.
+        """
+
+    @staticmethod
+    def resolve_configs(configs: tuple[Any, ...]) -> None:
+        """Derive this runtime's settings from every consumer the launch declares.
+
+        :func:`launch_simulation` calls this once per required runtime, after :func:`validate_launch` declares
+        every consumer, including implicit viewer cameras, and before any runtime starts. The default leaves the
+        configurations unchanged.
+
+        Args:
+            configs: Configurations collected from the launch, such as physics, renderer, visualizer, and
+                sensor configurations, including nested ones.
         """
 
 
@@ -417,28 +430,6 @@ def validate_launch(  # noqa: C901
                 f"Invalid backend combination: {conflict} cannot be used together with Isaac Sim / Kit "
                 f"({', '.join(kit_sources)}). Remove the Kit requirements and use a kitless renderer/visualizer."
             )
-    # Resolve process-wide render modes from all declarations, including nested and viewer cameras.
-    ovrtx_sensors = [
-        node
-        for node in configs
-        if isinstance(node, SensorBaseCfg) and isinstance(getattr(node, "renderer_cfg", None), OVRTXRendererCfg)
-    ]
-    ovrtx_renderers = [
-        cfg for cfg in configs if isinstance(cfg, RendererCfg) and cfg.launcher_type == OVRTXRendererCfg.launcher_type
-    ]
-    camera_modes = {
-        resolve_rtx_render_mode(sensor.render_settings, render_data_types(sensor))[0]
-        for sensor in ovrtx_sensors
-        if isinstance(sensor, CameraCfg)
-    }
-    minimal_only = (
-        camera_modes == {RtxRenderMode.MINIMAL}
-        and all(isinstance(sensor, CameraCfg) for sensor in ovrtx_sensors)
-        and all(any(sensor.renderer_cfg == renderer for sensor in ovrtx_sensors) for renderer in ovrtx_renderers)
-    )
-    for renderer in ovrtx_renderers:
-        if isinstance(renderer, OVRTXRendererCfg):
-            renderer._minimal_only = minimal_only
     launcher_args["livestream"] = livestream
 
     return configs, kit_sources
@@ -520,7 +511,11 @@ def launch_simulation(
         for node in configs
         if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)) and node.launcher_type
     ]
-    launchers = [string_to_callable(launcher_type)(launcher_args) for launcher_type in dict.fromkeys(launcher_types)]
+    launcher_classes = [string_to_callable(launcher_type) for launcher_type in dict.fromkeys(launcher_types)]
+    # Every runtime resolves its settings before the first one starts.
+    for launcher_class in launcher_classes:
+        launcher_class.resolve_configs(configs)
+    launchers = [launcher_class(launcher_args) for launcher_class in launcher_classes]
     # after the launchers, so a started Kit already backs the settings
     device = launcher_args.get("device")
     for launcher in launchers:

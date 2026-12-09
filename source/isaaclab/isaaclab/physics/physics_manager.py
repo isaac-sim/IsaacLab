@@ -560,8 +560,15 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
 
     @abstractmethod
     def step(self) -> int:
-        """Step physics (no rendering) and return the physics steps integrated."""
+        """Step physics (no rendering) and return the physics steps integrated, zero while recording a graph."""
         pass
+
+    def check_step(self) -> None:
+        """Report asynchronous physics failures after completed work and its clock have been published.
+
+        Called by the simulation context after stepping and graph replays. Capturable backends must skip device
+        reads while recording a graph. Backends without asynchronous diagnostics need no work here.
+        """
 
     def pre_render(self) -> None:
         """Sync deferred physics state to the rendering backend.

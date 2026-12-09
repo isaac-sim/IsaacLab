@@ -233,21 +233,27 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     assert calls.count("write") == 1
     assert calls.count("reset") == calls.count("forward") == 1
     assert calls.count("render") == (3 if rendering else 0)  # one physics render, two configured reset renders
-    # step 2 has no reset, so no terminal observation remains from step 1
+    # step 2 has no reset, so no terminal observation or image remains from step 1
     done[0] = False
+    if env_kind != "marl":
+        env.extras["images"] = {"tag": sentinel}
     env.step(actions)
     for agent in agents:
         assert "final_obs" not in extras_of(agent)
+        assert "images" not in extras_of(agent)
         assert extras_of(agent)["user"] is sentinel
     # an explicit reset after an autoreset step drops the terminal observation but keeps the reset's log
     done[0] = True
     env.step(actions)
     assert all("final_obs" in extras_of(agent) for agent in agents)
+    if env_kind != "marl":
+        env.extras["images"] = {"tag": sentinel}
     calls.clear()
     _, extras = env.reset()
     assert "write" not in calls
     for agent in agents:
         assert "final_obs" not in extras_of(agent)
+        assert "images" not in extras_of(agent)
         assert extras_of(agent)["log"] == {"episode": 1}
         assert extras_of(agent)["user"] is sentinel
     # Visualizer-only and simultaneous timeout/visualizer requests each complete one reset.

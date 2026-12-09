@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+18.0.1 (2026-12-09)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab_isaacsim.app.KitLauncher` leaving temporary rewritten USD layers behind when Kit
+  terminates the process on close.
+
+
 18.0.0 (2026-12-08)
 ~~~~~~~~~~~~~~~~~~~
 
