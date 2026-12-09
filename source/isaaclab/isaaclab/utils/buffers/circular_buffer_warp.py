@@ -188,7 +188,7 @@ class CircularBufferWarp:
             kernel = kernels.write_history_strided
         inputs = [data_view, self._head, self._num_pushes, slots]
         wp.launch(kernel, dim=(self._batch_size, slots.shape[2]), inputs=inputs, device=self._device)
-        count_inputs = [self._num_pushes, self._head, self._max_len, self._max_len]
+        count_inputs = [self._num_pushes, self._head, self._max_len, self._max_len, None, None]
         wp.launch(kernels.count_sample, dim=self._batch_size, inputs=count_inputs, device=self._device)
 
     def _word_views(

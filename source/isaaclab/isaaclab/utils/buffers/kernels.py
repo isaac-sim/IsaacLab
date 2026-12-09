@@ -16,13 +16,28 @@ Shared kernels.
 """
 
 
+@wp.func
+def _read_lag(time_lags: wp.array(dtype=wp.int32), read_lags: wp.array(dtype=wp.int32), pushes: int, batch_id: int):
+    """The lag a batch's new sample is read at: its lag, bounded by the samples recorded before it, and at most one
+    above the previous read lag, so no read is older than the previous one."""
+    return wp.min(wp.min(time_lags[batch_id], pushes), read_lags[batch_id] + 1)
+
+
 @wp.kernel(enable_backward=False)
 def count_sample(
-    num_pushes: wp.array(dtype=wp.int32), index: wp.array(dtype=wp.int32), length: wp.int32, limit: wp.int32
+    num_pushes: wp.array(dtype=wp.int32),
+    index: wp.array(dtype=wp.int32),
+    length: wp.int32,
+    limit: wp.int32,
+    time_lags: wp.array(dtype=wp.int32),
+    read_lags: wp.array(dtype=wp.int32),
 ):
     """Count the new sample of each batch, up to ``limit``, and advance the slot index that every batch shares over
-    ``length`` slots."""
+    ``length`` slots. A delay buffer, which passes its lags, first keeps the lag its new sample was read at
+    (:func:`_delayed`)."""
     batch_id = wp.tid()
+    if read_lags:
+        read_lags[batch_id] = _read_lag(time_lags, read_lags, num_pushes[batch_id], batch_id)
     if num_pushes[batch_id] < limit:
         num_pushes[batch_id] = num_pushes[batch_id] + 1
     if batch_id == 0:
@@ -167,17 +182,18 @@ def _delayed(
     write_index: wp.array(dtype=wp.int32),
     num_pushes: wp.array(dtype=wp.int32),
     time_lags: wp.array(dtype=wp.int32),
+    read_lags: wp.array(dtype=wp.int32),
     storage: wp.array(dtype=Any, ndim=3),
     batch_id: int,
     i: int,
     record: wp.int32,
 ):
-    """Element ``i`` of a batch's sample its lag before the newest one, or of the oldest one recorded since the
-    batch's reset; ``value`` is the input's element.
+    """Element ``i`` of a batch's sample its read lag (:func:`_read_lag`) before the newest one; ``value`` is the
+    input's element.
 
     With ``record``, first record the input at the write index, and lag zero returns the input; :func:`count_sample`
-    then advances the write index and the push counts. Otherwise the lag counts from the latest recorded sample, and a
-    batch with no sample since its reset returns the input.
+    then keeps the read lag and advances the write index and the push counts. Otherwise the latest read lag counts from
+    the latest recorded sample, and a batch with no sample since its reset returns the input.
     """
     length = storage.shape[0]
     pushes = num_pushes[batch_id]
@@ -185,12 +201,11 @@ def _delayed(
     if record:
         index = write_index[0]
         storage[index, batch_id, i] = value
-        lag = wp.min(time_lags[batch_id], pushes)
+        lag = _read_lag(time_lags, read_lags, pushes, batch_id)
         if lag > 0:
             delayed = storage[(index - lag + length) % length, batch_id, i]
     elif pushes > 0:
-        lag = wp.min(time_lags[batch_id], pushes - 1)
-        delayed = storage[(write_index[0] - 1 - lag + length) % length, batch_id, i]
+        delayed = storage[(write_index[0] - 1 - read_lags[batch_id] + length) % length, batch_id, i]
     return delayed
 
 
@@ -200,6 +215,7 @@ def write_delayed(
     write_index: wp.array(dtype=wp.int32),
     num_pushes: wp.array(dtype=wp.int32),
     time_lags: wp.array(dtype=wp.int32),
+    read_lags: wp.array(dtype=wp.int32),
     storage: wp.array(dtype=Any, ndim=3),
     out: wp.array(dtype=Any, ndim=2),
     record: wp.int32,
@@ -207,7 +223,9 @@ def write_delayed(
     """Write each batch's delayed sample (:func:`_delayed`) into ``out``, one element per thread. ``out`` may be
     ``data``."""
     batch_id, i = wp.tid()
-    out[batch_id, i] = _delayed(data[batch_id, i], write_index, num_pushes, time_lags, storage, batch_id, i, record)
+    out[batch_id, i] = _delayed(
+        data[batch_id, i], write_index, num_pushes, time_lags, read_lags, storage, batch_id, i, record
+    )
 
 
 @wp.kernel(enable_backward=False)
@@ -216,6 +234,7 @@ def write_delayed_strided(
     write_index: wp.array(dtype=wp.int32),
     num_pushes: wp.array(dtype=wp.int32),
     time_lags: wp.array(dtype=wp.int32),
+    read_lags: wp.array(dtype=wp.int32),
     storage: wp.array(dtype=Any, ndim=3),
     out: wp.array(dtype=Any, ndim=2),
     record: wp.int32,
@@ -224,7 +243,7 @@ def write_delayed_strided(
     through the input's strides."""
     batch_id, i = wp.tid()
     value = _element(data, batch_id, i)
-    out[batch_id, i] = _delayed(value, write_index, num_pushes, time_lags, storage, batch_id, i, record)
+    out[batch_id, i] = _delayed(value, write_index, num_pushes, time_lags, read_lags, storage, batch_id, i, record)
 
 
 @wp.kernel(enable_backward=False)

@@ -19,7 +19,9 @@ class DelayBufferWarp:
     :class:`~isaaclab.utils.buffers.DelayBuffer`.
 
     Each recording call writes one sample and writes each batch's sample its lag before it into an array the caller
-    owns; until enough samples exist since initialization or reset, the oldest one recorded since is written. The
+    owns; until enough samples exist since initialization or reset, the oldest one recorded since is written. Reads
+    stay in order: a lower lag applies at once, while a higher lag rises by at most one per sample and repeats the
+    previous sample meanwhile, so no read is older than the previous one. The
     storage is a ring of ``history_length + 1`` samples of ``sample_shape`` and ``dtype`` over a write index kept on the
     device, allocated at construction. Samples are arrays of shape (batch_size, *sample_shape); a strided input, such as
     a slice of a wider array, is read through its strides.
@@ -82,6 +84,8 @@ class DelayBufferWarp:
         self._write_index = wp.zeros(1, dtype=wp.int32, device=device)
         self._num_pushes = wp.zeros(batch_size, dtype=wp.int32, device=device)
         self._time_lags = wp.zeros(batch_size, dtype=wp.int32, device=device)
+        # the lag of each batch's latest read, which rises toward its lag in order
+        self._read_lags = wp.zeros(batch_size, dtype=wp.int32, device=device)
         # one random state per batch, built below when the buffer draws the lags
         self._rng_state: wp.array | None = None
         if hold_prob is not None:
@@ -121,8 +125,8 @@ class DelayBufferWarp:
     def time_lags(self) -> wp.array:
         """The lag of each batch, in samples. Shape is (batch_size,).
 
-        Callers may write lags into this device array in place, keeping every value in ``[0, history_length]``; the
-        buffer does not check them.
+        Reads approach this lag in order, as described in the class documentation. Callers may write lags into this
+        device array in place, keeping every value in ``[0, history_length]``; the buffer does not check them.
         """
         return self._time_lags
 
@@ -187,7 +191,14 @@ class DelayBufferWarp:
         kernel, inputs = self._delay_inputs(data, out)
         wp.launch(kernel, dim=inputs[-1].shape, inputs=[*inputs, 1], device=self._device)
         # counted as far as an int32 holds, as the Torch buffer's num_pushes counts every sample
-        count_inputs = [self._num_pushes, self._write_index, self._history_length + 1, 2147483647]
+        count_inputs = [
+            self._num_pushes,
+            self._write_index,
+            self._history_length + 1,
+            2147483647,
+            self._time_lags,
+            self._read_lags,
+        ]
         wp.launch(kernels.count_sample, dim=self._batch_size, inputs=count_inputs, device=self._device)
 
     def _write_delayed(self, data: wp.array, out: wp.array):
@@ -205,4 +216,4 @@ class DelayBufferWarp:
             kernel, data = kernels.write_delayed_strided, kernels.padded_view(data)
         else:
             kernel, data = kernels.write_delayed, data if data.ndim == 2 else data.reshape(flat)
-        return kernel, [data, self._write_index, self._num_pushes, self._time_lags, self._storage, out]
+        return kernel, [data, self._write_index, self._num_pushes, self._time_lags, self._read_lags, self._storage, out]
