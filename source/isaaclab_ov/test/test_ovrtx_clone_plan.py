@@ -82,9 +82,8 @@ def _make_multi_env_stage(num_envs: int, env_template: str = "/World/envs/env_{}
 @pytest.fixture(autouse=True)
 def _simulation(monkeypatch):
     sdp = SimpleNamespace(backend=SimpleNamespace(transform_paths=[]), get_geometry_points=lambda: {})
-    monkeypatch.setattr(
-        SimulationContext, "_instance", SimpleNamespace(device="cpu", get_scene_data_provider=lambda: sdp)
-    )
+    sim = SimpleNamespace(device="cpu", get_scene_data_provider=lambda: sdp, get_physics_step_count=lambda: 0)
+    monkeypatch.setattr(SimulationContext, "_instance", sim)
 
 
 def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
@@ -98,6 +97,7 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
         clone_positions=None,
         render_products=set(),
         unrendered={},
+        sync_idle_step=lambda step: None,
         cfg=OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=False, device="cpu"),
     )
     renderer.scene = renderer.backend
