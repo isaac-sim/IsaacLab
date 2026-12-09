@@ -291,13 +291,17 @@ def expand_deformable_entries(
     entries: dict[str, tuple[str, DeformableStageEntry]] = {}
     source_instances = defaultdict(list)
     source_worlds = {str(env_id): world for world, env_id in enumerate(env_ids)}
-    for occurrence in cloner_path.get_world_prototype_asset_occurrences(plan):
-        source = occurrence.source
-        if not occurrence.group or not len(occurrence.worlds):
-            continue
-        if imported_sources is not None and source not in imported_sources:
-            continue
-        source_instances[Sdf.Path(source)].append((source, occurrence.template, occurrence.worlds))
+    sources = cloner_path.get_asset_prototype_paths(plan)
+    templates, starts, world_ids, world_starts = cloner_path.get_world_prototype_asset_templates(
+        plan, include_world_indices=True
+    )
+    for group in np.flatnonzero(np.diff(world_starts[1:])) + 1:
+        columns = world_ids[world_starts[group] : world_starts[group + 1]]
+        for index in range(*starts[group : group + 2]):
+            source = sources[plan.topology.world_prototypes[index]]
+            if imported_sources is not None and source not in imported_sources:
+                continue
+            source_instances[Sdf.Path(source)].append((source, templates[index], columns))
     for entry in prototypes:
         # An imported parent and child can own this prototype in different world compositions.
         owners = [path for path in Sdf.Path(entry.root_path).GetPrefixes() if path in source_instances]

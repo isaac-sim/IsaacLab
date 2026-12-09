@@ -462,15 +462,19 @@ def resolve_matching_prims_from_source(
     plan = SimulationContext.instance().get_clone_plan()
     matches = []
     if plan is not None:
-        for occurrence in cloner.path.get_world_prototype_asset_occurrences(plan):
-            if not occurrence.group:
-                continue
-            matched = cloner.path.match(path_expr, occurrence.template)
-            if matched is not None and any(re.fullmatch(matched.instance, str(world)) for world in occurrence.worlds):
-                matches.append((occurrence, matched))
+        sources = cloner.path.get_asset_prototype_paths(plan)
+        templates, starts, worlds, world_starts = cloner.path.get_world_prototype_asset_templates(
+            plan, include_world_indices=True
+        )
+        for group in range(1, len(starts) - 1):
+            targets = worlds[world_starts[group] : world_starts[group + 1]]
+            for index in range(starts[group], starts[group + 1]):
+                matched = cloner.path.match(path_expr, templates[index])
+                if matched is not None and any(re.fullmatch(matched.instance, str(world)) for world in targets):
+                    matches.append((index, matched))
     if matches:
-        occurrence, matched = min(matches, key=lambda item: len(item[1].suffix))
-        source_path, destination = occurrence.source, occurrence.template
+        index, matched = min(matches, key=lambda item: len(item[1].suffix))
+        source_path, destination = sources[plan.topology.world_prototypes[index]], templates[index]
         # Keep a literal instance; normalize wildcards to the segment form the glob conversion handles.
         literal = re.escape(matched.instance) == matched.instance
         dest_expr = destination.format(matched.instance if literal else "[^/]+")

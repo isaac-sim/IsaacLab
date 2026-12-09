@@ -12,6 +12,7 @@ import logging
 import posixpath
 import sys
 
+import numpy as np
 import warp as wp
 
 from pxr import UsdPhysics
@@ -282,33 +283,33 @@ class NewtonSiteFrameView(BaseFrameView):
     def _resolve_site_specs(self, stage, validate_xform_ops: bool) -> list[tuple[int, _SiteSpec]]:
         """Resolve source prims into frame specs paired with their input expression index."""
         plan = sim_utils.SimulationContext.instance().get_clone_plan()
-        occurrences = ()
+        groups = ()
         if plan is not None:
-            occurrences = tuple(
-                occurrence
-                for occurrence in cloner.path.get_world_prototype_asset_occurrences(plan)
-                if occurrence.group and len(occurrence.worlds)
+            sources = cloner.path.get_asset_prototype_paths(plan)
+            templates, starts, worlds, world_starts = cloner.path.get_world_prototype_asset_templates(
+                plan, include_world_indices=True
             )
+            groups = np.flatnonzero(np.diff(world_starts[1:])) + 1
         specs: list[tuple[int, _SiteSpec]] = []
         for expression_index, path_expr in enumerate(self._prim_paths):
             # Resolve frame expressions through the closest declared asset, then inspect only its prototype subtree.
-            matches = [
-                (occurrence, matched)
-                for occurrence in occurrences
-                if (matched := cloner.path.match(path_expr, occurrence.template)) is not None
-            ]
+            matches = []
+            for group in groups:
+                for index in range(*starts[group : group + 2]):
+                    if (matched := cloner.path.match(path_expr, templates[index])) is not None:
+                        matches.append((group, index, matched))
             if matches:
-                suffix = min((matched.suffix for _, matched in matches), key=len)
-                for occurrence, matched in matches:
+                suffix = min((matched.suffix for _, _, matched in matches), key=len)
+                for group, index, matched in matches:
                     if matched.suffix != suffix:
                         continue
-                    env_ids = occurrence.worlds
+                    env_ids = worlds[world_starts[group] : world_starts[group + 1]]
                     env_ids = env_ids[
                         resolve_matching_names(matched.instance, env_ids.astype(str), raise_when_no_match=False)[0]
                     ]
                     if not len(env_ids):
                         continue
-                    root, template = occurrence.source, occurrence.template
+                    root, template = sources[plan.topology.world_prototypes[index]], templates[index]
                     prims = resolve_prim_path_mapping(root, template, stage, suffix_regex=suffix)
                     if not prims:
                         raise RuntimeError(f"FrameView '{path_expr}' could not resolve source prim '{root + suffix}'.")

@@ -72,25 +72,26 @@ class RigidObjectHasher:
             plan = SimulationContext.instance().get_clone_plan()
             matches = []
             if plan is not None:
-                matches = [
-                    (occurrence, matched)
-                    for occurrence in cloner.path.get_world_prototype_asset_occurrences(plan)
-                    if occurrence.group
-                    and len(occurrence.worlds)
-                    and (matched := cloner.path.match(prim_path_pattern, occurrence.template)) is not None
-                ]
+                prototype_paths = cloner.path.get_asset_prototype_paths(plan)
+                templates, starts, worlds, world_starts = cloner.path.get_world_prototype_asset_templates(
+                    plan, include_world_indices=True
+                )
+                for group in np.flatnonzero(np.diff(world_starts[1:])) + 1:
+                    for index in range(*starts[group : group + 2]):
+                        if (matched := cloner.path.match(prim_path_pattern, templates[index])) is not None:
+                            matches.append((group, index, matched))
             if matches:
-                suffix = min((matched.suffix for _, matched in matches), key=len)
+                suffix = min((matched.suffix for _, _, matched in matches), key=len)
                 source_worlds = {}
-                for occurrence, matched in matches:
+                for group, index, matched in matches:
                     if matched.suffix != suffix:
                         continue
-                    env_ids = occurrence.worlds
+                    env_ids = worlds[world_starts[group] : world_starts[group + 1]]
                     selected, _ = resolve_matching_names(
                         matched.instance, env_ids.astype(str), raise_when_no_match=False
                     )
                     if selected:
-                        path = occurrence.source + suffix
+                        path = prototype_paths[plan.topology.world_prototypes[index]] + suffix
                         source_worlds.setdefault(path, []).extend(env_ids[selected])
                 source_rows = list(source_worlds.items())
             else:

@@ -141,11 +141,16 @@ class OvPhysxReplicateContext(cloner.ReplicateContext):
             ValueError: If positions are malformed, a source or source anchor is invalid, or variants
                 for one destination differ in effective rotation axes or tendon layout.
         """
-        copies = [
-            ((occurrence.source, occurrence.template), occurrence.worlds)
-            for occurrence in cloner.path.get_world_prototype_asset_occurrences(plan)
-            if occurrence.group and len(occurrence.worlds) and occurrence.asset in asset_prototype_ids
-        ]
+        sources = cloner.path.get_asset_prototype_paths(plan)
+        templates, starts, world_ids, world_starts = cloner.path.get_world_prototype_asset_templates(
+            plan, include_world_indices=True
+        )
+        copies = []
+        for group in np.flatnonzero(np.diff(world_starts[1:])) + 1:
+            targets = world_ids[world_starts[group] : world_starts[group + 1]]
+            for index in range(*starts[group : group + 2]):
+                if (asset := plan.topology.world_prototypes[index]) in asset_prototype_ids:
+                    copies.append(((sources[asset], templates[index]), targets))
         env_ids = np.arange(len(plan.topology.world_prototype_layout))
         recipes = _clone_recipes(self._sim.stage, copies, env_ids, plan.positions, None)
         self._sim.backend_manager._clone_recipes.extend(recipes)
