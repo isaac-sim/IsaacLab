@@ -845,6 +845,11 @@ class NewtonViewerGL(ViewerGL):
         with widgets.group("Simulation") as opened:
             if opened:
                 imgui.text_disabled(f"Physics: {self._backend_display}")
+                if self.model is not None:  # the legacy sidebar listed these; Newton moved them to a tab we hide
+                    gravity = self._metadata.get("gravity")
+                    imgui.text_disabled(f"Up Axis: {'XYZ'[self.model.up_axis]}")
+                    if gravity is not None:
+                        imgui.text_disabled(f"Gravity: ({gravity[0]:.2f}, {gravity[1]:.2f}, {gravity[2]:.2f})")
                 imgui.push_item_width(-1)
                 self._render_training_controls(imgui, full_width=True)
                 if self._has_environment_controls():
@@ -875,6 +880,8 @@ class NewtonViewerGL(ViewerGL):
                     imgui.pop_style_color()
                     for line in lines:
                         imgui.text_disabled(line)
+        # Newton's articulation Selection API; the legacy sidebar drew it last, and the workspace has no copy.
+        self.gui._render_selection_panel()
 
     @staticmethod
     def _tinted_button(imgui, label: str, size: tuple, rgb: tuple[float, float, float] | None) -> bool:

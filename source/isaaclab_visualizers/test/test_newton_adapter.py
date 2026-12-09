@@ -1633,6 +1633,7 @@ def _workspace_viewer(monkeypatch, *, marker_groups=()):
     gui._viewer = viewer
     gui.workspace_enabled = True
     gui._ui_callbacks = {"side": [], "panel": []}
+    gui._render_selection_panel = Mock()
     drawn = []
 
     @contextmanager
@@ -1671,6 +1672,7 @@ def test_newton_workspace_draws_isaac_lab_controls_as_cards(monkeypatch):
     assert drawn == ["Simulation", "Rendering", "Camera", "Key Bindings"]
     assert all(section.call_count == 1 for _, section in viewer._view_sections)
     viewer._render_training_controls.assert_called_once_with(imgui, full_width=True)
+    gui._render_selection_panel.assert_called_once_with()  # Newton's Selection API stays reachable
 
 
 def test_newton_workspace_lists_markers_only_when_a_task_registers_them(monkeypatch):
@@ -1689,7 +1691,7 @@ def test_newton_workspace_lists_physics_overlays_once_a_model_is_bound(monkeypat
     viewer._draw_workspace_controls(Mock())
     assert "Debug Visuals" not in drawn
 
-    viewer.model = object()
+    viewer.model, viewer._metadata = SimpleNamespace(up_axis=2), {"gravity": (0.0, 0.0, -9.81)}
     viewer._draw_workspace_controls(Mock())
     assert "Debug Visuals" in drawn
     viewer._draw_overlay_toggles.assert_called_once()
