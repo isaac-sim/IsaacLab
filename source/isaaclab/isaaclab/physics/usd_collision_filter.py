@@ -19,7 +19,6 @@ for example ``physxScene:invertCollisionGroupFilter`` for PhysX.
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import TYPE_CHECKING, NamedTuple
 
 from ..cloner import path as clone_path
@@ -135,7 +134,9 @@ def author_collider_groups(
         RuntimeError: If the physics scene is missing, the generated namespace is occupied, a collider
             lies outside the planned worlds, or authored groups are already read through ``invert_attr``.
     """
-    from pxr import Sdf, Usd  # noqa: PLC0415
+    from pxr import Sdf, Usd, UsdPhysics  # noqa: PLC0415
+
+    from ..sim.utils.prims import make_ancestors_uninstanceable  # noqa: PLC0415
 
     scene_prim = stage.GetPrimAtPath(physics_scene_path)
     if not scene_prim.IsValid():
@@ -146,13 +147,22 @@ def author_collider_groups(
     collider_paths, groups = _discover(stage)
     if not collider_paths:
         return
+    memberships = _authored_memberships(groups, collider_paths)
+    held = sorted({group for members in memberships.values() for group in members})
     with Usd.EditContext(stage, Usd.EditTarget(stage.GetRootLayer())):
+        # An earlier isolation-only pass is recompiled here, so retire its groups and its scene inversion.
         if (previous := stage.GetPrimAtPath(ENVIRONMENT_COLLISION_ROOT)).IsValid():
             previous.SetActive(False)
             scene_prim.GetAttribute(invert_attr).Clear()
-        memberships, allows = _authored_policy(stage, groups, collider_paths)
-        if memberships and scene_prim.GetAttribute(invert_attr).Get():
+        if held and scene_prim.GetAttribute(invert_attr).Get():
             raise RuntimeError(f"Cannot compose authored collision groups that {invert_attr!r} already inverts.")
+        # Groups inside instances are read-only proxies that the rule table does not see; expand them.
+        for path in held:
+            make_ancestors_uninstanceable(path, stage)
+        rules = _AuthoredRules(stage)
+        # The generated groups replace the authored ones that hold a collider.
+        for path in held:
+            UsdPhysics.CollisionGroup.Get(stage, path).GetCollidersCollectionAPI().BlockCollection()
 
     colliders = _collider_worlds(plan, collider_paths)
     profiles: dict[_Profile, list[str]] = {}
@@ -176,7 +186,7 @@ def author_collider_groups(
             )
             for j in candidates:
                 other = profile_list[j]
-                if not filters_collision(policy or {}, profile.scene_groups, other.scene_groups) and allows(
+                if not filters_collision(policy or {}, profile.scene_groups, other.scene_groups) and rules.collide(
                     profile.authored_groups, other.authored_groups
                 ):
                     filtered.targetPathList.Append(paths[j])
@@ -221,45 +231,46 @@ def _collider_worlds(plan: ClonePlan, collider_paths: tuple[str, ...]) -> dict[s
     return worlds
 
 
-def _authored_policy(
-    stage: Usd.Stage, groups: dict[str, UsdPhysics.CollisionGroup], collider_paths: tuple[str, ...]
-) -> tuple[dict[str, tuple[str, ...]], Callable[[tuple[str, ...], tuple[str, ...]], bool]]:
-    """Snapshot authored group memberships and semantics, then empty the groups that hold a collider."""
-    from pxr import Sdf, UsdPhysics  # noqa: PLC0415
-
-    from ..sim.utils.prims import make_ancestors_uninstanceable  # noqa: PLC0415
-
+def _authored_memberships(
+    groups: dict[str, UsdPhysics.CollisionGroup], collider_paths: tuple[str, ...]
+) -> dict[str, tuple[str, ...]]:
+    """Map each collider that belongs to an authored group to the paths of all its groups."""
     queries = {path: group.GetCollidersCollectionAPI().ComputeMembershipQuery() for path, group in groups.items()}
     memberships = {}
     for collider in collider_paths:
         members = tuple(path for path, query in queries.items() if query.IsPathIncluded(collider))
         if members:
             memberships[collider] = members
-    relevant = sorted({path for members in memberships.values() for path in members})
-    # Read before expanding instances, which invalidates the proxy handles in ``groups``.
-    inverted_merges = {
-        group.GetMergeGroupNameAttr().Get() for group in groups.values() if group.GetInvertFilteredGroupsAttr().Get()
-    } - {None, ""}
-    inverted = {
-        path
-        for path, group in groups.items()
-        if group.GetInvertFilteredGroupsAttr().Get() or group.GetMergeGroupNameAttr().Get() in inverted_merges
-    }
-    for path in relevant:
-        make_ancestors_uninstanceable(path, stage)
+    return memberships
 
-    # The group table resolves merge groups, symmetric filters, and per-group inversion once groups are not proxies.
-    table = UsdPhysics.CollisionGroup.ComputeCollisionGroupTable(stage)
-    for path in relevant:
-        UsdPhysics.CollisionGroup.Get(stage, path).GetCollidersCollectionAPI().BlockCollection()
 
-    def allows(first: tuple[str, ...], second: tuple[str, ...]) -> bool:
+class _AuthoredRules:
+    """Whether colliders in two sets of authored groups collide, by standard ``UsdPhysics`` rules.
+
+    OpenUSD's group table decides a pair of groups, including merge groups and inverted groups. A collider
+    in no group collides with any group except an inverted one, which collides only with the groups it names.
+    Like the table, the rules read only groups that are not inside instances.
+    """
+
+    def __init__(self, stage: Usd.Stage):
+        from pxr import UsdPhysics  # noqa: PLC0415
+
+        self._table = UsdPhysics.CollisionGroup.ComputeCollisionGroupTable(stage)
+        groups = [UsdPhysics.CollisionGroup(prim) for prim in stage.Traverse() if prim.IsA(UsdPhysics.CollisionGroup)]
+        inverted_merges = {g.GetMergeGroupNameAttr().Get() for g in groups if g.GetInvertFilteredGroupsAttr().Get()}
+        self._inverted = {
+            str(g.GetPath())
+            for g in groups
+            if g.GetInvertFilteredGroupsAttr().Get() or g.GetMergeGroupNameAttr().Get() in inverted_merges - {None, ""}
+        }
+
+    def collide(self, first: tuple[str, ...], second: tuple[str, ...]) -> bool:
+        """Return whether colliders whose authored groups are *first* and *second* collide."""
+        from pxr import Sdf  # noqa: PLC0415
+
         if first and second:
-            return all(table.IsCollisionEnabled(Sdf.Path(a), Sdf.Path(b)) for a in first for b in second)
-        # an ungrouped collider collides with a group unless the group only allows the groups it names
-        return not any(path in inverted for path in first or second)
-
-    return memberships, allows
+            return all(self._table.IsCollisionEnabled(Sdf.Path(a), Sdf.Path(b)) for a in first for b in second)
+        return not any(group in self._inverted for group in first or second)
 
 
 def _define_scope(stage: Usd.Stage, physics_scene_path: str, invert_attr: str, root: str) -> Sdf.PrimSpec:
