@@ -432,4 +432,3 @@ def test_validation_does_not_import_runtime_launchers():
     with pytest.raises(ModuleNotFoundError) as error, sim_launcher.launch_simulation(cfg):
         pytest.fail("A launch whose launcher is not installed reached user code")
     assert error.value.name == "_isaaclab_missing_backend"
-

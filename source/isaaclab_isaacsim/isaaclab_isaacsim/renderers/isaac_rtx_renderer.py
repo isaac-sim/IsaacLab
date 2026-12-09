@@ -23,8 +23,8 @@ from pxr import Sdf, Usd, UsdGeom, UsdLux
 
 from isaaclab.app.settings_manager import get_settings_manager
 from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
-from isaaclab.renderers._rtx_renderer_cfg import _resolve_rtx_render_mode
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
+from isaaclab.renderers.rtx_renderer_cfg import RTX_MINIMAL_MODE_ATTR, RTX_RENDER_MODE_ATTR, resolve_rtx_render_mode
 from isaaclab.sim import SimulationContext
 from isaaclab.sim.utils import enable_extension
 from isaaclab.utils.warp.kernels import reshape_tiled_image
@@ -47,7 +47,7 @@ if TYPE_CHECKING:
     from isaaclab.sensors.camera.camera_data import CameraData
     from isaaclab.utils.warp import ProxyArray
 
-from .isaac_rtx_renderer_cfg import SIMPLE_SHADING_MODES, IsaacRtxRendererCfg, RtxRenderMode
+from .isaac_rtx_renderer_cfg import SIMPLE_SHADING_MODES, IsaacRtxRendererCfg
 
 # RTX simple-shading constants.
 #
@@ -64,8 +64,6 @@ SIMPLE_SHADING_AOV = "SimpleShadingSD"
 # settings onto (``OmniRtxSettingsCommonAPI_1`` and ``OmniRtxSettingsMinimalAPI_1``). Authoring
 # them per render product keeps the process-wide settings — and therefore every other camera and
 # the Kit viewport — on their configured render mode.
-RTX_RENDER_MODE_ATTR = "omni:rtx:rendermode"
-RTX_MINIMAL_MODE_ATTR = "omni:rtx:minimal:mode"
 
 _CAMERA_INTRINSIC_ATTRIBUTES = (
     "focalLength",
@@ -271,7 +269,7 @@ class IsaacRtxRenderer(BaseRenderer):
         data_types = list(spec.cfg.data_types)
         if spec.cfg.isp_cfg is not None and "rgb_hdr" not in data_types:
             data_types.append("rgb_hdr")
-        render_mode, shading_mode = _resolve_rtx_render_mode(spec.cfg.render_settings, data_types)
+        render_mode, shading_mode = resolve_rtx_render_mode(spec.cfg.render_settings, data_types)
         has_simple_shading = any(dt in SIMPLE_SHADING_MODES for dt in data_types)
         needs_color_render = any(dt in data_types for dt in ("rgb", "rgba", "rgb_hdr"))
 

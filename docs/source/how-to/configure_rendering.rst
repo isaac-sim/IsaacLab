@@ -107,12 +107,12 @@ training that only needs simplified color, select a ``simple_shading_*`` preset 
       physics=newton_mjwarp renderer=ovrtx \
       presets=simple_shading_diffuse_mdl
 
-When every OVRTX consumer of a simulation is a camera declared in its scene that renders in
-Minimal mode, OVRTX starts with only Minimal available. This avoids the memory that real-time path
+When every OVRTX consumer declared in the configuration passed to ``launch_simulation`` is a
+camera that renders in Minimal mode, OVRTX starts with only Minimal available. This avoids the memory that real-time path
 tracing and path tracing reserve even when no camera uses them. A scene with a camera that uses
 real-time path tracing keeps every mode, without this saving. A camera created after a
-Minimal-only start that requests real-time path tracing is demoted to Minimal mode with its
-configured Minimal settings, and a warning is logged; declare it in the scene to keep its mode.
+Minimal-only start that requests real-time path tracing is rejected; declare it in the launch
+configuration so its required mode is available at startup.
 A later simulation in the same process can use other modes after the earlier one closes.
 See OVRTX's :ovrtx-docs:`startup render mode availability <core/renderer_configuration.rst#startup-render-mode-availability>`
 for the native rules.

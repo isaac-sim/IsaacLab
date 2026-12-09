@@ -46,7 +46,6 @@ if not _MISSING_MODULES:
         OVRTXBackendCfg,
         OVRTXRendererCfg,
         RtxRenderMode,
-        ovrtx_compat,
     )
     from isaaclab_ov.renderers import ovrtx_renderer as ovrtx_renderer_module  # noqa: E402
     from isaaclab_ov.renderers.ovrtx_renderer import (  # noqa: E402
@@ -414,11 +413,11 @@ def test_minimal_only_engine_rejects_incompatible_late_cameras(monkeypatch):
     settings = dict(cfg.render_settings)
     paths = ("/World/envs/env_0/Late",)
     with pytest.raises(ValueError, match="Declare every camera in the launch configuration"):
-        _register_camera(renderer, CameraRenderSpec(cfg, "cpu", 1, paths, 1))
+        renderer.create_render_data(CameraRenderSpec(cfg, "cpu", 1, paths, 1))
     assert cfg.render_settings == settings
     assert not renderer._camera_render_data
     OVRTXRendererCfg.apply_render_mode(cfg, RtxRenderMode.MINIMAL)
-    assert _register_camera(renderer, CameraRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
+    assert renderer.create_render_data(CameraRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
 
 
 # Each missing output runs with and without batching; ``use_ovstage`` only changes the ordinal bookkeeping.
