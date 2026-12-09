@@ -66,7 +66,8 @@ def test_registered_construction_prepares_only_standalone_backends(monkeypatch, 
 def test_humanoid_preparation_preserves_caller_changes_and_rejects_backend_switch(monkeypatch, task_name, physics):
     """Teleop preparation, copies and registered construction share one completed preparation."""
     import gymnasium as gym
-    from isaaclab_isaacsim.physics import PhysxCfg
+    from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+    from isaaclab_ov.physics import OvPhysxCfg
 
     from isaaclab.envs import ManagerBasedRLEnv
     from isaaclab.utils.string import string_to_callable
@@ -123,7 +124,7 @@ def test_humanoid_preparation_preserves_caller_changes_and_rejects_backend_switc
             assert serialized["scene"]["robot"]["spawn"]["func"].endswith(":_spawn_and_condition")
         with pytest.raises(ConstructionReached):
             gym.make(task_name, cfg=prepared)
-        prepared.sim.physics = PhysxCfg()
+        prepared.sim.physics = NewtonCfg(solver_cfg=MJWarpSolverCfg()) if physics == "ovphysx" else OvPhysxCfg()
         with pytest.raises(ValueError, match="resolve a fresh task configuration"):
             gym.make(task_name, cfg=prepared)
 
@@ -155,7 +156,7 @@ def test_humanoid_preparation_resolves_directly_built_configs(unset_physics: boo
 
 
 def test_humanoid_preparation_rejects_an_unsupported_backend():
-    """A backend without task preparation fails instead of being treated as Kit PhysX."""
+    """A backend without task preparation fails."""
     from isaaclab_newton.physics import NewtonCfg, XPBDSolverCfg
 
     from isaaclab_tasks.contrib.locomanip_pick_place.fixed_base_upper_body_ik_g1_env_cfg import (
@@ -165,7 +166,7 @@ def test_humanoid_preparation_rejects_an_unsupported_backend():
 
     cfg = FixedBaseUpperBodyIKG1EnvCfg()
     cfg.sim.physics = NewtonCfg(solver_cfg=XPBDSolverCfg())
-    with pytest.raises(ValueError, match="supports Kit PhysX, OvPhysX and Newton with MJWarp"):
+    with pytest.raises(ValueError, match="supports OvPhysX and Newton with MJWarp"):
         prepare_humanoid_teleop_environment(cfg)
 
 
