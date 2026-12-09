@@ -18,3 +18,5 @@
 * Added a writable ``mesh_variant_ids`` field of rigid objects spawned with mesh variants on Newton, whose commit
   selects the variants of the masked worlds inside CUDA graphs, and the ``force_matrix_w`` field of contact sensors
   with filter objects, the total force against each filter object.
+* Added :attr:`~isaaclab_experimental.mdp2.MDP.final_reset_writes`, the scene fields that the reset events write
+  after their last inferred commit.

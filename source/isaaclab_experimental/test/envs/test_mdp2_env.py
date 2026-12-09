@@ -1052,6 +1052,53 @@ def test_play_mode_removes_observation_noise_and_keeps_each_group():
         assert all(use.noise is None for use in terms.values() if use is not None)
 
 
+def _select_second_variant(mask, mesh_variant_ids):
+    mesh_variant_ids.masked_fill_(mask, 1)
+
+
+def _double_masses(mask, cube):
+    masses = cube.data.body_mass.torch * 2.0
+    cube.set_masses_mask(masses=masses, env_mask=wp.from_torch(mask))
+
+
+def test_reset_events_change_the_properties_of_the_mesh_variants_they_select():
+    """A reset event that selects mesh variants, and one after it that changes the masses of the selected variants,
+    run inside the step's graph: the last commit takes only the fields written after the inferred one, so it does
+    not select the variants again, which would reload their masses."""
+    cfg = cartpole_cfg()
+    # MuJoCo Warp selects body variants with Newton's contacts only.
+    cfg.sim.physics.solver_cfg = MJWarpSolverCfg(use_mujoco_contacts=False)
+    cuboid = sim_utils.CuboidCfg(
+        size=(0.1, 0.1, 0.1),
+        rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+        collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+        mass_props=sim_utils.MassCfg(mass=1.0),
+    )
+    heavy = cuboid.replace(size=(0.2, 0.2, 0.2), mass_props=sim_utils.MassCfg(mass=8.0))
+    cfg.scene.cube = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Cube",
+        spawn=sim_utils.MultiAssetSpawnerCfg(assets_cfg=[cuboid, heavy], static=False),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 1.2)),
+    )
+    cube = mdp2.Entity("cube")
+    select = mdp2.Event(mdp2.Term(torch=_select_second_variant), outputs={"mesh_variant_ids": cube.mesh_variant_ids})
+    # Taking the cube, whose variants the first event wrote, commits them first.
+    double = mdp2.Event(mdp2.Term(torch=_double_masses), inputs={"cube": cube})
+    cfg.task.events = {**cfg.task.events, "select": select, "double": double}
+    env = MDP2RLEnv(cfg)
+    try:
+        assert cube.mesh_variant_ids not in env.mdp.final_reset_writes
+        env.reset()
+        for _ in range(env.max_episode_length + 1):  # Past the time-out of every world
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        assert env.is_captured and env.num_graphs == 1
+        asset = env.scene["cube"]
+        assert (asset.mesh_variant_ids.torch == 1).all()
+        torch.testing.assert_close(asset.data.body_mass.torch[:, 0], torch.full((NUM_ENVS,), 16.0, device=env.device))
+    finally:
+        env.close()
+
+
 @pytest.mark.skipif(importlib.util.find_spec("optix") is None, reason="needs the optix extra")
 def test_optix_cameras_render_between_the_graphs_of_a_step():
     """OptiX refits its acceleration structures on the host, so its cameras render between two graphs, and every

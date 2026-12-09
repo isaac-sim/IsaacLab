@@ -63,11 +63,14 @@ def evaluate(mdp: MDP, state: MDPState, transition: Transition) -> None:
         launch(call)
 
 
-def reset(mdp: MDP, state: MDPState, mask: ProxyArray, commit: Callable[[], None] | None = None) -> None:
+def reset(
+    mdp: MDP, state: MDPState, mask: ProxyArray, commit: Callable[[frozenset[FieldSelector]], None] | None = None
+) -> None:
     """Reset the masked worlds: restart timers, run reset events, resample commands, then reset term state.
 
-    ``commit`` makes the scene see the writes of the reset events so far. It is called before every event that asks
-    for it, and tasks without such events need none. The caller commits the writes once more after the reset.
+    ``commit`` makes the scene see the scene fields it is given, those that the reset events wrote since the last
+    commit. It is called before every event that asks for it, and tasks without such events need none. The caller
+    commits :attr:`~.compiled.MDP.final_reset_writes` after the reset.
     """
     call = Call(state, mask=mask, commit=commit)
     for launch in mdp.launches.reset:

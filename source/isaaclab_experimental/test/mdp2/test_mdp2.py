@@ -1733,7 +1733,8 @@ def test_uses_that_read_each_other_are_reported_as_a_cycle():
 
 def test_reset_commits_before_events_that_ask_for_it():
     """The scene commits the writes of the earlier reset events before an event that asks for it, and before an event
-    that takes the entity they wrote, which may read any of its data."""
+    that takes the entity they wrote, which may read any of its data. Each commit takes the fields written since the
+    last, and the caller's final commit only those written after it."""
     for backend in ("torch", "warp"):
         scene = PointMassScene(num_worlds=2, device=DEVICE)
         builder = mdp2.MDPBuilder(scene.schema)
@@ -1751,9 +1752,12 @@ def test_reset_commits_before_events_that_ask_for_it():
 
         committed = []
         mask = ProxyArray(wp.from_torch(torch.ones(2, dtype=torch.bool, device=DEVICE)))
-        mdp2.reset(mdp, state, mask, commit=lambda: committed.append(joint_velocities.clone()))
+        commit = lambda writes: committed.append((writes, joint_velocities.clone()))  # noqa: E731
+        mdp2.reset(mdp, state, mask, commit=commit)
 
-        assert len(committed) == 2 and (committed[0] == 1.0).all() and (committed[1] == 3.0).all()
+        assert [writes for writes, _ in committed] == [{robot.joint_vel}, {robot.joint_vel}]
+        assert (committed[0][1] == 1.0).all() and (committed[1][1] == 3.0).all()
+        assert mdp.final_reset_writes == set() and mdp.reset_writes == {robot.joint_vel}
         assert (joint_velocities == 3.0).all() and (seen[0] == 3.0).all()
 
 
@@ -1777,6 +1781,11 @@ def test_reset_commits_before_events_that_read_derived_fields():
 
     commits = [step.op.name for step in mdp.plan.reset if step.kind is mdp2.StepKind.COMMIT]
     assert commits == ["events.read_tip"]
+    # The commit takes the velocities and positions; only the positions written after it remain for the final one.
+    assert [step.writes for step in mdp.plan.reset if step.kind is mdp2.StepKind.COMMIT] == [
+        {robot.joint_vel, robot.joint_pos}
+    ]
+    assert mdp.final_reset_writes == {robot.joint_pos}
 
 
 @pytest.mark.parametrize("backend", ["torch", "warp"])

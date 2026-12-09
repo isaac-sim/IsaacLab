@@ -296,6 +296,7 @@ class Step:
     op: ActionOp | TermOp | tuple[TaskTree, ...] | ObservationSlot | tuple[TunedValue, ...] | tuple[TermOp, ...]
     entry: bool = False  # Whether it runs for the worlds whose task of the op just started, rather than for the mask
     capturable_commit: bool = True  # Whether a CUDA graph can capture the scene's commit, for a COMMIT step
+    writes: frozenset[FieldSelector] = frozenset()  # Scene fields that a COMMIT step commits
 
     @property
     def capturable(self) -> bool:
@@ -419,7 +420,8 @@ def build_plan(
     for kind, event_ops in (("reset", reset_events), ("start", start_events)):
         for op in event_ops:
             if op.commit or op.commit is None and pending and _reads_stale(op, pending, schema):
-                events[kind].append(Step(StepKind.COMMIT, op, capturable_commit=schema.capturable_commit))
+                capturable = schema.capturable_commit
+                events[kind].append(Step(StepKind.COMMIT, op, capturable_commit=capturable, writes=frozenset(pending)))
                 pending.clear()
             events[kind].append(Step(StepKind.COMPUTE, op))
             pending.update(selector for selector in op.writes if selector.scene)
@@ -493,7 +495,7 @@ class Call:
     mask: ProxyArray | None = None
     transition: Transition | None = None
     observations: dict[str, ProxyArray] | None = None
-    commit: Callable[[], None] | None = None  # Commits the scene writes of the reset events, see StepKind.COMMIT
+    commit: Callable[[frozenset[FieldSelector]], None] | None = None  # Commits scene fields, see StepKind.COMMIT
 
 
 @dataclass(frozen=True)

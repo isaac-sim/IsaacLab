@@ -1,3 +1,5 @@
+* **Breaking:** Removed ``MDP2RLEnv.episode_log``: a group of an :class:`~isaaclab_experimental.envs.MDP2SplitEnv` logs
+  as any environment does, read with :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_logs`.
 * Changed :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_material` to draw one value per world and
   body, which every shape of the body takes, from ``num_buckets`` evenly spaced values of each range, a required
   parameter as in MDP1, so that PhysX, which holds at most 64000 materials, can create them all. It sets the materials
@@ -25,5 +27,6 @@
 * **Breaking:** ``extras["log"]`` of :class:`~isaaclab_experimental.envs.MDP2RLEnv` holds the same tensors at every
   step, which the captured step updates in place, instead of new ones. A learner that keeps them across steps must
   copy them, or read their means with :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_logs`.
-* **Breaking:** Removed ``MDP2RLEnv.episode_log``: a group of an :class:`~isaaclab_experimental.envs.MDP2SplitEnv` logs
-  as any environment does, read with :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_logs`.
+* **Breaking:** The ``commit`` callback of :func:`~isaaclab_experimental.mdp2.reset` takes the scene fields to commit,
+  those written since the last commit, and environments commit only
+  :attr:`~isaaclab_experimental.mdp2.MDP.final_reset_writes` after a reset.

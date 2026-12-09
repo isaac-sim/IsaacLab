@@ -135,12 +135,12 @@ class StateGenerator:
         self.state, self.transition = self.mdp.state(scene_data, seed=seed), self.mdp.transition()
         startup(self.mdp, self.state)
         self._mask = ProxyArray(wp.ones(self.mdp.num_worlds, dtype=wp.bool, device=device))
-        self._commit = functools.partial(scene_data.commit, self._mask.warp, self.mdp.reset_writes)
+        self._commit = functools.partial(scene_data.commit, self._mask.warp)
 
     def roll(self) -> torch.Tensor:
         """Propose a state in every world and return which ones no termination rejects, ``(num_worlds,)``."""
         reset(self.mdp, self.state, self._mask, self._commit)
-        self._commit()
+        self._commit(self.mdp.final_reset_writes)
         evaluate(self.mdp, self.state, self.transition)
         return ~self.transition.terminated.torch
 

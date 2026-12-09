@@ -417,7 +417,7 @@ class MDP2Env:
 
     def _reset_work(self, mask: ProxyArray) -> list[tuple[bool, Callable[[], None]]]:
         """Return the work of resetting the masked worlds, in the order of the config's ``reset_step``."""
-        commit = functools.partial(self.scene_data.commit, mask.warp, self.mdp.reset_writes)
+        commit = functools.partial(self.scene_data.commit, mask.warp)
         reset = Call(self.state, mask=mask, commit=commit)
         work = []
         for item in self.cfg.reset_step:
@@ -524,13 +524,13 @@ class MDP2Env:
         return observations
 
     def _commit(self, mask: ProxyArray) -> None:
-        """Commit the writes of the reset events in the masked worlds, and of the interval events of the last step in
-        the worlds where they ran. Part of the captured step."""
+        """Commit the writes of the reset events since their last commit in the masked worlds, and of the interval
+        events of the last step in the worlds where they ran. Part of the captured step."""
         if self._event_worlds is None:
-            self.scene_data.commit(mask.warp, self.mdp.reset_writes)
+            self.scene_data.commit(mask.warp, self.mdp.final_reset_writes)
             return
         torch.logical_or(mask.torch, self._event_worlds.torch, out=self._commit_mask.torch)
-        self.scene_data.commit(self._commit_mask.warp, self.mdp.reset_writes | self.mdp.step_writes)
+        self.scene_data.commit(self._commit_mask.warp, self.mdp.final_reset_writes | self.mdp.step_writes)
 
     def _reset_scene(self, mask: ProxyArray) -> None:
         """Reset the assets and sensors of the masked worlds, before the MDP's reset events."""

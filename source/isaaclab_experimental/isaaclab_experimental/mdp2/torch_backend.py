@@ -193,7 +193,7 @@ def _run(mdp: MDP, step: Step, call: Call, stepping: bool, everywhere: bool = Fa
         case StepKind.RESET_TIMER:
             _restart(op, state, mask)
         case StepKind.COMMIT:
-            call.commit()
+            call.commit(step.writes)
         case StepKind.RESET_STATE if op.reset is not None:
             op.reset(mask=mask, **hook_arguments(op.reset, state.arguments[op.name]))
         case StepKind.RESET_STATE:

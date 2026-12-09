@@ -75,7 +75,10 @@ uses by role, and :class:`~isaaclab_experimental.envs.MDP2RLEnvCfg` holds the ta
   they ran, and after all reset events, the scene makes the simulation see the written fields: joint and root state,
   fixed-base root poses, and gravity. It also does before a reset event that reads a field derived from written
   ones, such as body poses after joint writes, or that takes an entity whose fields were written; ``commit=True``
-  forces it and ``commit=False`` skips it. Where a field is the solver's own state, as Newton's joint positions and
+  forces it and ``commit=False`` skips it. Each commit takes the fields written since the last, so the commit after
+  the reset events takes only those written after the last inferred one: a commit can reload what a later event
+  changed, as selecting a rigid object's ``mesh_variant_ids`` reloads the masses that an event then randomizes.
+  Where a field is the solver's own state, as Newton's joint positions and
   root state usually are, the commit only tells the solver which worlds changed; otherwise it passes them through the
   asset's ``write_*_to_sim_mask`` methods, which also update what the asset derives from them, such as the previous
   joint velocities of joint accelerations. Fields that the simulation computes, such as body
