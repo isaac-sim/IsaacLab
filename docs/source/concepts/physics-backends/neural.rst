@@ -130,13 +130,15 @@ as ``class_type(cfg, num_envs, device)`` with the simulation device, and the mod
        of the views and outputs.
    * - ``reset(env_ids, images, prompts, seeds)``
      - Restart the selected environments (host lists) from their start frames, ``{view: {output: (K, H, W, C)}}``.
-       Called right before ``step()``, for the environments that reset since the last chunk.
+       Called right before ``update()``, for the environments that reset since the last chunk.
    * - ``write(name, value)``
      - Set one of the inputs the spec lists, named by ``WorldModelAttribute``: the chunk's joint targets
        ``(N, T, J)`` (``JOINT_TARGETS``) or the joint state before the chunk ``(N, J)`` (``START_JOINT_STATE``).
-       Called before every ``step()``.
-   * - ``step()``
-     - Predict the next chunk from the inputs written, as frames ``{view: {output: (N, T, H, W, C)}}``.
+       Called before every ``update()``.
+   * - ``update()``
+     - Predict the next chunk from the inputs written.
+   * - ``read(view, output)``
+     - Return one output of one view from the last update, as frames ``(N, T, H, W, C)``.
    * - ``close()``
      - Release resources.
 
