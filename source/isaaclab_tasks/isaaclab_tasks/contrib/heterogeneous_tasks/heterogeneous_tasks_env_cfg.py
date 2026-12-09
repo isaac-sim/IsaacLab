@@ -71,6 +71,8 @@ class TableCfg(RigidObjectCfg):
     surface_holes: tuple[tuple[tuple[float, float], ...], ...] = ()
 
 
+_SIMREADY_ROOT = f"{ISAAC_NUCLEUS_DIR}/SimReady"
+
 FLOOR_HEIGHT = -0.850005
 """Measured floor height when the stainless table supports the robot base at Z=0."""
 
@@ -82,8 +84,8 @@ STAINLESS_TABLE_CFG = TableCfg(
     prim_path="{ENV_REGEX_NS}/work_table",
     spawn=sim_utils.UsdFileCfg(
         usd_path=(
-            f"{ISAAC_NUCLEUS_DIR}/SimReady/Industrial/Warehouse/Equipment/"
-            "Stainless_Metal_Table_A03/sm_table_metal_stainless_a03_01.usd"
+            f"{_SIMREADY_ROOT}/Industrial/Warehouse/Equipment/Tables/Sm_Table_Metal_Stainless_A03_01/2026.10.09/"
+            "sm_table_metal_stainless_a03_01.usd"
         ),
         func=mdp.spawn_table,
         make_uninstanceable=True,
@@ -102,8 +104,8 @@ STAINLESS_TABLE_CFG = TableCfg(
 PACKING_TABLE_C01_CFG = STAINLESS_TABLE_CFG.replace(
     spawn=STAINLESS_TABLE_CFG.spawn.replace(
         usd_path=(
-            f"{ISAAC_NUCLEUS_DIR}/SimReady/Industrial/Warehouse/Equipment/"
-            "Heavy_Duty_Packing_Table_C01/sm_table_packing_heavyduty_c01_01.usd"
+            f"{_SIMREADY_ROOT}/Industrial/Warehouse/Equipment/Tables/Sm_Table_Packing_Heavyduty_C01_01/2026.10.09/"
+            "sm_table_packing_heavyduty_c01_01.usd"
         )
     ),
     init_state=RigidObjectCfg.InitialStateCfg(
@@ -116,8 +118,8 @@ PACKING_TABLE_C01_CFG = STAINLESS_TABLE_CFG.replace(
 PACKING_TABLE_C02_CFG = STAINLESS_TABLE_CFG.replace(
     spawn=STAINLESS_TABLE_CFG.spawn.replace(
         usd_path=(
-            f"{ISAAC_NUCLEUS_DIR}/SimReady/Industrial/Warehouse/Equipment/"
-            "Heavy_Duty_Packing_Table_C02/sm_table_packing_heavyduty_c02_01.usd"
+            f"{_SIMREADY_ROOT}/Industrial/Warehouse/Equipment/Tables/Sm_Table_Packing_Heavyduty_C02_01/2026.10.09/"
+            "sm_table_packing_heavyduty_c02_01.usd"
         )
     ),
     init_state=RigidObjectCfg.InitialStateCfg(
@@ -130,8 +132,8 @@ PACKING_TABLE_C02_CFG = STAINLESS_TABLE_CFG.replace(
 DELUXE_PACKING_TABLE_CFG = STAINLESS_TABLE_CFG.replace(
     spawn=STAINLESS_TABLE_CFG.spawn.replace(
         usd_path=(
-            f"{ISAAC_NUCLEUS_DIR}/SimReady/Industrial/Warehouse/Equipment/"
-            "Deluxe_Packing_Table_A01/sm_table_deluxe_packing_a01_01.usd"
+            f"{_SIMREADY_ROOT}/Industrial/Warehouse/Equipment/Tables/Sm_Table_Deluxe_Packing_A01_01/2026.10.09/"
+            "sm_table_deluxe_packing_a01_01.usd"
         )
     ),
     init_state=RigidObjectCfg.InitialStateCfg(
@@ -144,8 +146,8 @@ DELUXE_PACKING_TABLE_CFG = STAINLESS_TABLE_CFG.replace(
 SCISSOR_LIFT_TABLE_CFG = STAINLESS_TABLE_CFG.replace(
     spawn=STAINLESS_TABLE_CFG.spawn.replace(
         usd_path=(
-            f"{ISAAC_NUCLEUS_DIR}/SimReady/Industrial/Equipment/"
-            "Scissor_Mobile_Lift_Table_A01/sm_equipment_liftTable_scissorMobile_a01_01.usd"
+            f"{_SIMREADY_ROOT}/Industrial/Warehouse/Equipment/Equipment_LiftTable_ScissorMobile_A01/2026.10.09/"
+            "sm_equipment_liftTable_scissorMobile_a01_01.usd"
         )
     ),
     init_state=RigidObjectCfg.InitialStateCfg(
@@ -157,9 +159,7 @@ SCISSOR_LIFT_TABLE_CFG = STAINLESS_TABLE_CFG.replace(
 
 METAL_TABLE_CFG = STAINLESS_TABLE_CFG.replace(
     spawn=STAINLESS_TABLE_CFG.spawn.replace(
-        usd_path=(
-            f"{ISAAC_NUCLEUS_DIR}/SimReady/Industrial/Warehouse/Equipment/Metal_Table_A02/sm_table_metal_a02_01.usd"
-        )
+        usd_path=(f"{_SIMREADY_ROOT}/Industrial/Equipment/Sm_Table_Metal_A02_01/2026.10.09/sm_table_metal_a02_01.usd")
     ),
     init_state=RigidObjectCfg.InitialStateCfg(pos=(0.680092, -0.000723, -0.850005), rot=(0.0, 0.0, 1.0, 0.0)),
     surface_outline=((-0.429456, -0.8), (0.423137, -0.8), (0.423137, 0.8), (-0.429456, 0.8)),
@@ -169,7 +169,7 @@ METAL_TABLE_CFG = STAINLESS_TABLE_CFG.replace(
 BEDSIDE_TABLE_CFG = STAINLESS_TABLE_CFG.replace(
     spawn=STAINLESS_TABLE_CFG.spawn.replace(
         usd_path=(
-            f"{ISAAC_NUCLEUS_DIR}/SimReady/Hospital/Room_and_Furniture/Table_Bedside_B01/sm_table_bedside_b01_01.usd"
+            f"{_SIMREADY_ROOT}/Residential/Furnishing/Tables/Table_Bedside_B01/2026.10.09/sm_table_bedside_b01_01.usd"
         )
     ),
     init_state=RigidObjectCfg.InitialStateCfg(
@@ -181,7 +181,9 @@ BEDSIDE_TABLE_CFG = STAINLESS_TABLE_CFG.replace(
 
 KITCHEN_ISLAND_CFG = STAINLESS_TABLE_CFG.replace(
     spawn=STAINLESS_TABLE_CFG.spawn.replace(
-        usd_path=(f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Counters/Island_A01/sm_fixture_island_a01_01.usd")
+        usd_path=(
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Counters/Fixture_Island_A01/2026.10.09/sm_fixture_island_a01_01.usd"
+        )
     ),
     init_state=RigidObjectCfg.InitialStateCfg(pos=(0.565646, 0.0, -0.850005), rot=(0.0, 0.0, 0.0, 1.0)),
     surface_outline=((-0.305646, -0.610446), (0.305646, -0.610446), (0.305646, 0.610446), (-0.305646, 0.610446)),
@@ -190,7 +192,7 @@ KITCHEN_ISLAND_CFG = STAINLESS_TABLE_CFG.replace(
 
 DESK_CFG = STAINLESS_TABLE_CFG.replace(
     spawn=STAINLESS_TABLE_CFG.spawn.replace(
-        usd_path=(f"{ISAAC_NUCLEUS_DIR}/SimReady/Hospital/Room_and_Furniture/Desk_A01/sm_desk_a01_01.usd")
+        usd_path=(f"{_SIMREADY_ROOT}/Residential/Furnishing/Tables/Desk_A01/2026.10.09/sm_desk_a01_01.usd")
     ),
     init_state=RigidObjectCfg.InitialStateCfg(pos=(0.651, 0.0, -0.85054), rot=(0.0, 0.0, 0.0, 1.0)),
     surface_outline=((-0.39445, -0.5), (0.39445, -0.5), (0.39445, 0.5), (-0.39445, 0.5)),
@@ -251,120 +253,621 @@ OBJECT_COLLISION_CFG = [
 """Native SDF collision with 0.75 mm voxels, preserving receiver cavities."""
 
 
+# The 6.3 asset tree does not contain these two serving trays. Keep using their 6.2 URLs.
+_SIMREADY_62_ROOT = "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/SimReady"
+
+
 ASSET_CATALOG = {
-    path.split("/")[-2]: sim_utils.UsdFileCfg(
-        usd_path=f"{ISAAC_NUCLEUS_DIR}/SimReady/{path}",
+    asset_name: sim_utils.UsdFileCfg(
+        usd_path=usd_path,
         make_uninstanceable=True,
         move_rigid_body_to_root=True,
         collision_props=CONTACT_CFG,
         mesh_collision_props=OBJECT_COLLISION_CFG,
         semantic_tags=[
             ("category", category),
-            *[("name", name) for name in (ASSET_NAMES.get(path.split("/")[-2]),) if name],
+            *[("name", name) for name in (ASSET_NAMES.get(asset_name),) if name],
         ],
     )
-    for path, category in {
-        "Residential/Kitchen/Food/Fruit/Granny_Smith_Apple_A01/sm_food_produce_apple_grannySmith_a01_01.usd": "food",
-        "Residential/Kitchen/Food/Fruit/Red_Delicious_Apple_A01/sm_food_produce_apple_redDelicous_a01_01.usd": "food",
-        "Residential/Kitchen/Food/Fruit/Banana_A01/sm_food_produce_banana_a01_01.usd": "food",
-        "Residential/Kitchen/Dishware/Plastic_Small_Plate_A01/sm_dishware_plastic_smallPlate_a01_01.usd": "plate",
-        "Residential/Kitchen/Dishware/Bowl_U01/sm_kitchenware_bowl_u01_01.usd": "container",
-        "Residential/Kitchen/Dishware/Bowl_H01/sm_kitchenware_bowl_h01_01.usd": "container",
-        "Industrial/Tools/Hand/Socket_B01_03/sm_handTool_socket_5_8in_b01_01.usd": "tool",
-        "Industrial/Tools/Hand/Socket_1_2in_B01/sm_handTool_socket_1_2in_b01_01.usd": "tool",
-        "Industrial/Tools/Hand/Socket_B01_07/sm_handTool_socket_9_16in_b01_01.usd": "tool",
-        "Residential/Kitchen/Cooking_Gear/Tray_A01/sm_kitchenware_tray_a01_01.usd": "tray",
-        "Residential/Kitchen/Dishware/Bowl_F01/sm_kitchenware_bowl_f01_01.usd": "container",
-        "Residential/Kitchen/Dishware/Bowl_N01/sm_kitchenware_bowl_n01_01.usd": "container",
-        "Residential/Kitchen/Dishware/Bowl_Q01/sm_kitchenware_bowl_q01_01.usd": "container",
-        "Residential/Kitchen/Dishware/Bowl_S01/sm_kitchenware_bowl_s01_01.usd": "container",
-        "Residential/Kitchen/Dishware/Kitchenware_Bowl_B01/sm_kitchenware_bowl_b01_01.usd": "container",
-        "Residential/Kitchen/Dishware/Kitchenware_Bowl_D01/sm_kitchenware_bowl_d01_01.usd": "container",
-        "Residential/Kitchen/Dishware/Plastic_Tray_A01/sm_dishware_plastic_tray_a01_01.usd": "tray",
-        "Residential/Kitchen/Food/Fruit/Orange_A01_02/sm_food_produce_orange_a01_01.usd": "food",
-        "Residential/Kitchen/Food/Fruit/Banana_Bunch_A01/sm_food_produce_banana_bunch_a01_01.usd": "food",
-        "Residential/Kitchen/Food/Vegetables/Eggplant_A01/sm_food_produce_eggplant_a01_01.usd": "food",
-        "Residential/Kitchen/Food/Vegetables/Garlic_Bulb_A01/sm_food_produce_garlic_bulb_a01_01.usd": "food",
-        "Residential/Kitchen/Food/Fruit/Lime_A01/sm_food_produce_lime_a01_01.usd": "food",
-        "Residential/Kitchen/Food/Vegetables/Onion_A01/sm_food_produce_onion_a01_01.usd": "food",
-        "Residential/Kitchen/Food/Fruit/Pear_A01/sm_food_produce_pear_a01_01.usd": "food",
-        "Residential/Kitchen/Food/Fruit/Strawberry_A01/sm_food_produce_strawberry_a01_01.usd": "food",
-        "Residential/Kitchen/Food/Fruit/Tangerine_A01/sm_food_produce_tangerine_a01_01.usd": "food",
-        "Residential/Kitchen/Food/Vegetables/Zucchini_A01/sm_food_produce_zucchini_a01_01.usd": "food",
-        "Residential/Kitchen/Food/Fruit/Lime_A02/sm_food_produce_lime_a02_01.usd": "food",
-        "Residential/Kitchen/Food/Breads/Bagel_B01/sm_food_prepared_bagel_b01_01.usd": "food",
-        "Residential/Kitchen/Food/Vegetables/Onion_B01/sm_food_produce_onion_b01_01.usd": "food",
-        "Residential/Kitchen/Food/Breads/Bagel_C01/sm_food_prepared_bagel_c01_01.usd": "food",
-        "Residential/Kitchen/Food/Fruit/Mango_C01/sm_food_produce_mango_c01_01.usd": "food",
-        "Residential/Kitchen/Food/Breads/Bagel_D01/sm_food_prepared_bagel_d01_01.usd": "food",
-        "Residential/Kitchen/Food/Breads/Bagel_E01/sm_food_prepared_bagel_e01_01.usd": "food",
-        "Residential/Kitchen/Food/Breads/Bagel_F01/sm_food_prepared_bagel_f01_01.usd": "food",
-        "Residential/Kitchen/Food/Breads/Bagel_G01/sm_food_prepared_bagel_g01_01.usd": "food",
-        "Residential/Kitchen/Food/Breads/Bagel_H01/sm_food_prepared_bagel_h01_01.usd": "food",
-        "Residential/Kitchen/Food/Breads/Bagel_I01/sm_food_prepared_bagel_i01_01.usd": "food",
-        "Residential/Kitchen/Food/Beverages/Beer_Bottle_A01/sm_food_beverage_beerBottle_a01_01.usd": "bottle",
-        "Residential/Kitchen/Food/Condiments/Ketchup_A01/sm_food_condiment_ketchup_a01_01.usd": "bottle",
-        "Residential/Kitchen/Food/Condiments/Ketchup_A02/sm_food_condiment_ketchup_a02_01.usd": "bottle",
-        "Residential/Kitchen/Food/Condiments/Ketchup_A03/sm_food_condiment_ketchup_a03_01.usd": "bottle",
-        "Residential/Kitchen/Food/Condiments/Jam_C01/sm_food_processed_jam_c01_01.usd": "bottle",
-        "Residential/Kitchen/Food/Beverages/Beer_Bottle_O01/sm_food_beverage_beerBottle_o01_01.usd": "bottle",
-        "Residential/Kitchen/Food/Canned_Goods/Can_B01/sm_food_beverage_can_b01_01.usd": "can",
-        "Residential/Kitchen/Food/Canned_Goods/Canned_Food_B01/sm_food_processed_cannedFood_b01_01.usd": "can",
-        "Residential/Kitchen/Food/Canned_Goods/Can_C01/sm_food_beverage_can_c01_01.usd": "can",
-        "Residential/Kitchen/Food/Canned_Goods/Canned_Food_C01/sm_food_processed_cannedFood_c01_01.usd": "can",
-        "Residential/Kitchen/Food/Canned_Goods/Can_D01/sm_food_beverage_can_d01_01.usd": "can",
-        "Residential/Kitchen/Food/Canned_Goods/Canned_Food_D01/sm_food_processed_cannedFood_d01_01.usd": "can",
-        "Residential/Kitchen/Food/Canned_Goods/Can_E01/sm_food_beverage_can_e01_01.usd": "can",
-        "Residential/Kitchen/Food/Canned_Goods/Canned_Food_E01/sm_food_processed_cannedFood_e01_01.usd": "can",
-        "Residential/Kitchen/Food/Canned_Goods/Canned_Food_F01/sm_food_processed_cannedFood_f01_01.usd": "can",
-        "Residential/Kitchen/Food/Canned_Goods/Can_G01/sm_food_beverage_can_g01_01.usd": "can",
-        "Residential/Kitchen/Food/Canned_Goods/Can_H01/sm_food_beverage_can_h01_01.usd": "can",
-        "Residential/Kitchen/Food/Canned_Goods/Can_I01/sm_food_beverage_can_i01_01.usd": "can",
-        "Residential/Kitchen/Food/Canned_Goods/Can_J01/sm_food_beverage_can_j01_01.usd": "can",
-        "Residential/Kitchen/Food/Canned_Goods/Canned_Food_J01/sm_food_processed_cannedFood_j01_01.usd": "can",
-        "Residential/Kitchen/Food/Canned_Goods/Can_K01/sm_food_beverage_can_k01_01.usd": "can",
-        "Residential/Kitchen/Food/Canned_Goods/Canned_Food_K01/sm_food_processed_cannedFood_k01_01.usd": "can",
-        "Residential/Kitchen/Food/Canned_Goods/Can_L01/sm_food_beverage_can_l01_01.usd": "can",
-        "Residential/Kitchen/Food/Canned_Goods/Canned_Food_L01/sm_food_processed_cannedFood_l01_01.usd": "can",
-        "Residential/Kitchen/Food/Canned_Goods/Can_M01/sm_food_beverage_can_m01_01.usd": "can",
-        "Residential/Kitchen/Food/Canned_Goods/Canned_Food_M01/sm_food_processed_cannedFood_m01_01.usd": "can",
-        "Residential/Kitchen/Food/Canned_Goods/Can_N01/sm_food_beverage_can_n01_01.usd": "can",
-        "Residential/Kitchen/Food/Canned_Goods/Canned_Food_N01/sm_food_processed_cannedFood_n01_01.usd": "can",
-        "Residential/Kitchen/Utensils/Cup_A01/sm_kitchenware_cup_a01_01.usd": "utensil",
-        "Residential/Kitchen/Utensils/Fork_A01/sm_kitchenware_fork_a01_01.usd": "utensil",
-        "Residential/Kitchen/Utensils/Ladle_A01/sm_kitchenware_ladle_a01_01.usd": "utensil",
-        "Residential/Kitchen/Utensils/Spoon_Wooden_A01/sm_utensil_spoon_wooden_a01_01.usda": "utensil",
-        "Residential/Kitchen/Utensils/Fork_B01/sm_kitchenware_fork_b01_01.usd": "utensil",
-        "Residential/Kitchen/Utensils/Fork_C01/sm_kitchenware_fork_c01_01.usd": "utensil",
-        "Residential/Kitchen/Utensils/Fork_D01/sm_kitchenware_fork_d01_01.usd": "utensil",
-        "Residential/Kitchen/Utensils/Fork_E01/sm_kitchenware_fork_e01_01.usd": "utensil",
-        "Residential/Kitchen/Utensils/Fork_F01/sm_kitchenware_fork_f01_01.usd": "utensil",
-        "Residential/Kitchen/Utensils/Fork_G01/sm_kitchenware_fork_g01_01.usd": "utensil",
-        "Residential/Kitchen/Utensils/Fork_H01/sm_kitchenware_fork_h01_01.usd": "utensil",
-        "Residential/Kitchen/Utensils/Fork_I01/sm_kitchenware_fork_i01_01.usd": "utensil",
-        "Industrial/Tools/Hand/Socket_B01_04/sm_handTool_socket_11_32in_b01_01.usd": "tool",
-        "Industrial/Tools/Hand/Socket_B01_05/sm_handTool_socket_15_32in_b01_01.usd": "tool",
-        "Industrial/Tools/Hand/Socket_B01_06/sm_handTool_socket_5_16in_b01_01.usd": "tool",
-        "Industrial/Tools/Hand/Socket_B01_08/sm_handTool_socket_21_32in_b01_01.usd": "tool",
-        "Industrial/Tools/Hand/Screwdriver_Phillips_Ph1_A01/sm_handTool_screwdriver_phillips_ph1_a01_01.usd": "tool",
-        "Industrial/Tools/Hand/Socket_1_3_16in_A01/sm_handTool_socket_1_3_16in_a01_01.usd": "tool",
-        "Industrial/Tools/Hand/Socket_1_5_16in_A01/sm_handTool_socket_1_5_16in_a01_01.usd": "tool",
-        "Industrial/Tools/Hand/Socket_3_4in_A01/sm_handTool_socket_3_4in_a01_01.usd": "tool",
-        "Industrial/Tools/Hand/Socket_3_8in_A01/sm_handTool_socket_3_8in_a01_01.usd": "tool",
-        "Industrial/Tools/Hand/Socket_5_16in_A01/sm_handTool_socket_5_16in_a01_01.usd": "tool",
-        "Industrial/Tools/Hand/Socket_5_8in_A01/sm_handTool_socket_5_8in_a01_01.usd": "tool",
-        "Residential/Kitchen/Dishware/Kitchenware_Bowl_C01/sm_kitchenware_bowl_c01_01.usd": "container",
-        "Residential/Kitchen/Dishware/Kitchenware_Bowl_E01/sm_kitchenware_bowl_e01_01.usd": "container",
-        "Residential/Kitchen/Dishware/Bowl_I01/sm_kitchenware_bowl_i01_01.usd": "container",
-        "Residential/Kitchen/Dishware/Bowl_J01/sm_kitchenware_bowl_j01_01.usd": "container",
-        "Residential/Kitchen/Dishware/Bowl_K01/sm_kitchenware_bowl_k01_01.usd": "container",
-        "Residential/Kitchen/Dishware/Bowl_L01/sm_kitchenware_bowl_l01_01.usd": "container",
-        "Residential/Kitchen/Dishware/Bowl_M01/sm_kitchenware_bowl_m01_01.usd": "container",
-        "Residential/Kitchen/Dishware/Bowl_O01/sm_kitchenware_bowl_o01_01.usd": "container",
-        "Residential/Kitchen/Dishware/Bowl_P01/sm_kitchenware_bowl_p01_01.usd": "container",
-        "Residential/Kitchen/Dishware/Bowl_R01/sm_kitchenware_bowl_r01_01.usd": "container",
-        "Residential/Personal_Items/Notebook_A02/sm_misc_notebook_a02_01.usd": "object",
-    }.items()
+    for asset_name, usd_path, category in (
+        (
+            "Granny_Smith_Apple_A01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Fruit/Food_Produce_Apple_GrannySmith_A01/2026.10.09/"
+            "sm_food_produce_apple_grannySmith_a01_01.usd",
+            "food",
+        ),
+        (
+            "Red_Delicious_Apple_A01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Fruit/Food_Produce_Apple_RedDelicous_A01/2026.10.09/"
+            "sm_food_produce_apple_redDelicous_a01_01.usd",
+            "food",
+        ),
+        (
+            "Banana_A01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Fruit/Food_Produce_Banana_A01/2026.10.09/"
+            "sm_food_produce_banana_a01_01.usd",
+            "food",
+        ),
+        (
+            "Plastic_Small_Plate_A01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Dishware/Dishware_Plastic_SmallPlate_A01/2026.10.09/"
+            "sm_dishware_plastic_smallPlate_a01_01.usd",
+            "plate",
+        ),
+        (
+            "Bowl_U01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Dishware/Kitchenware_Bowl_U01/2026.10.09/"
+            "sm_kitchenware_bowl_u01_01.usd",
+            "container",
+        ),
+        (
+            "Bowl_H01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Dishware/Kitchenware_Bowl_H01/2026.10.09/"
+            "sm_kitchenware_bowl_h01_01.usd",
+            "container",
+        ),
+        (
+            "Socket_B01_03",
+            f"{_SIMREADY_ROOT}/Industrial/Tools/Power_Tools/HandTool_Socket_5_8in_B01/2026.10.09/"
+            "sm_handTool_socket_5_8in_b01_01.usd",
+            "tool",
+        ),
+        (
+            "Socket_1_2in_B01",
+            f"{_SIMREADY_ROOT}/Industrial/Tools/Power_Tools/HandTool_Socket_1_2in_B01/2026.10.09/"
+            "sm_handTool_socket_1_2in_b01_01.usd",
+            "tool",
+        ),
+        (
+            "Socket_B01_07",
+            f"{_SIMREADY_ROOT}/Industrial/Tools/Power_Tools/HandTool_Socket_9_16in_B01/2026.10.09/"
+            "sm_handTool_socket_9_16in_b01_01.usd",
+            "tool",
+        ),
+        (
+            "Tray_A01",
+            f"{_SIMREADY_62_ROOT}/Residential/Kitchen/Cooking_Gear/Tray_A01/sm_kitchenware_tray_a01_01.usd",
+            "tray",
+        ),
+        (
+            "Bowl_F01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Dishware/Kitchenware_Bowl_F01/2026.10.09/"
+            "sm_kitchenware_bowl_f01_01.usd",
+            "container",
+        ),
+        (
+            "Bowl_N01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Dishware/Kitchenware_Bowl_N01/2026.10.09/"
+            "sm_kitchenware_bowl_n01_01.usd",
+            "container",
+        ),
+        (
+            "Bowl_Q01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Dishware/Kitchenware_Bowl_Q01/2026.10.09/"
+            "sm_kitchenware_bowl_q01_01.usd",
+            "container",
+        ),
+        (
+            "Bowl_S01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Dishware/Kitchenware_Bowl_S01/2026.10.09/"
+            "sm_kitchenware_bowl_s01_01.usd",
+            "container",
+        ),
+        (
+            "Kitchenware_Bowl_B01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Dishware/Kitchenware_Bowl_B01/2026.10.09/"
+            "sm_kitchenware_bowl_b01_01.usd",
+            "container",
+        ),
+        (
+            "Kitchenware_Bowl_D01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Dishware/Kitchenware_Bowl_D01/2026.10.10/"
+            "sm_kitchenware_bowl_d01_01.usd",
+            "container",
+        ),
+        (
+            "Plastic_Tray_A01",
+            f"{_SIMREADY_62_ROOT}/Residential/Kitchen/Dishware/Plastic_Tray_A01/sm_dishware_plastic_tray_a01_01.usd",
+            "tray",
+        ),
+        (
+            "Orange_A01_02",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Fruit/Food_Produce_Orange_A01/2026.10.09/"
+            "sm_food_produce_orange_a01_01.usd",
+            "food",
+        ),
+        (
+            "Banana_Bunch_A01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Fruit/Food_Produce_Banana_Bunch_A01/2026.10.10/"
+            "sm_food_produce_banana_bunch_a01_01.usd",
+            "food",
+        ),
+        (
+            "Eggplant_A01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Vegetables/Food_Produce_Eggplant_A01/2026.10.09/"
+            "sm_food_produce_eggplant_a01_01.usd",
+            "food",
+        ),
+        (
+            "Garlic_Bulb_A01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Vegetables/Food_Produce_Garlic_Bulb_A01/2026.10.09/"
+            "sm_food_produce_garlic_bulb_a01_01.usd",
+            "food",
+        ),
+        (
+            "Lime_A01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Fruit/Food_Produce_Lime_A01/2026.10.09/"
+            "sm_food_produce_lime_a01_01.usd",
+            "food",
+        ),
+        (
+            "Onion_A01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Vegetables/Food_Produce_Onion_A01/2026.10.09/"
+            "sm_food_produce_onion_a01_01.usd",
+            "food",
+        ),
+        (
+            "Pear_A01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Fruit/Food_Produce_Pear_A01/2026.10.09/"
+            "sm_food_produce_pear_a01_01.usd",
+            "food",
+        ),
+        (
+            "Strawberry_A01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Fruit/Food_Produce_Strawberry_A01/2026.10.09/"
+            "sm_food_produce_strawberry_a01_01.usd",
+            "food",
+        ),
+        (
+            "Tangerine_A01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Fruit/Food_Produce_Tangerine_A01/2026.10.09/"
+            "sm_food_produce_tangerine_a01_01.usd",
+            "food",
+        ),
+        (
+            "Zucchini_A01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Vegetables/Food_Produce_Zucchini_A01/2026.10.10/"
+            "sm_food_produce_zucchini_a01_01.usd",
+            "food",
+        ),
+        (
+            "Lime_A02",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Fruit/Food_Produce_Lime_A02/2026.10.10/"
+            "sm_food_produce_lime_a02_01.usd",
+            "food",
+        ),
+        (
+            "Bagel_B01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Breads/Food_Prepared_Bagel_B01/2026.10.09/"
+            "sm_food_prepared_bagel_b01_01.usd",
+            "food",
+        ),
+        (
+            "Onion_B01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Vegetables/Food_Produce_Onion_B01/2026.10.09/"
+            "sm_food_produce_onion_b01_01.usd",
+            "food",
+        ),
+        (
+            "Bagel_C01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Breads/Food_Prepared_Bagel_C01/2026.10.09/"
+            "sm_food_prepared_bagel_c01_01.usd",
+            "food",
+        ),
+        (
+            "Mango_C01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Fruit/Food_Produce_Mango_C01/2026.10.09/"
+            "sm_food_produce_mango_c01_01.usd",
+            "food",
+        ),
+        (
+            "Bagel_D01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Breads/Food_Prepared_Bagel_D01/2026.10.09/"
+            "sm_food_prepared_bagel_d01_01.usd",
+            "food",
+        ),
+        (
+            "Bagel_E01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Breads/Food_Prepared_Bagel_E01/2026.10.09/"
+            "sm_food_prepared_bagel_e01_01.usd",
+            "food",
+        ),
+        (
+            "Bagel_F01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Breads/Food_Prepared_Bagel_F01/2026.10.09/"
+            "sm_food_prepared_bagel_f01_01.usd",
+            "food",
+        ),
+        (
+            "Bagel_G01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Breads/Food_Prepared_Bagel_G01/2026.10.09/"
+            "sm_food_prepared_bagel_g01_01.usd",
+            "food",
+        ),
+        (
+            "Bagel_H01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Breads/Food_Prepared_Bagel_H01/2026.10.09/"
+            "sm_food_prepared_bagel_h01_01.usd",
+            "food",
+        ),
+        (
+            "Bagel_I01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Breads/Food_Prepared_Bagel_I01/2026.10.09/"
+            "sm_food_prepared_bagel_i01_01.usd",
+            "food",
+        ),
+        (
+            "Beer_Bottle_A01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Beverages/Food_Beverage_BeerBottle_A01/2026.10.13/"
+            "sm_food_beverage_beerBottle_a01_01.usd",
+            "bottle",
+        ),
+        (
+            "Ketchup_A01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Condiments/Food_Condiment_Ketchup_A01/2026.10.09/"
+            "sm_food_condiment_ketchup_a01_01.usd",
+            "bottle",
+        ),
+        (
+            "Ketchup_A02",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Condiments/Food_Condiment_Ketchup_A02/2026.10.10/"
+            "sm_food_condiment_ketchup_a02_01.usd",
+            "bottle",
+        ),
+        (
+            "Ketchup_A03",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Condiments/Food_Condiment_Ketchup_A03/2026.10.10/"
+            "sm_food_condiment_ketchup_a03_01.usd",
+            "bottle",
+        ),
+        (
+            "Jam_C01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Condiments/Food_Processed_Jam_C01/2026.10.09/"
+            "sm_food_processed_jam_c01_01.usd",
+            "bottle",
+        ),
+        (
+            "Beer_Bottle_O01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Beverages/Food_Beverage_BeerBottle_O01/2026.10.09/"
+            "sm_food_beverage_beerBottle_o01_01.usd",
+            "bottle",
+        ),
+        (
+            "Can_B01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Beverages/Food_Beverage_Can_B01/2026.10.09/"
+            "sm_food_beverage_can_b01_01.usd",
+            "can",
+        ),
+        (
+            "Canned_Food_B01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Canned_Goods/Food_Processed_CannedFood_B01/2026.10.09/"
+            "sm_food_processed_cannedFood_b01_01.usd",
+            "can",
+        ),
+        (
+            "Can_C01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Beverages/Food_Beverage_Can_C01/2026.10.09/"
+            "sm_food_beverage_can_c01_01.usd",
+            "can",
+        ),
+        (
+            "Canned_Food_C01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Canned_Goods/Food_Processed_CannedFood_C01/2026.10.09/"
+            "sm_food_processed_cannedFood_c01_01.usd",
+            "can",
+        ),
+        (
+            "Can_D01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Beverages/Food_Beverage_Can_D01/2026.10.09/"
+            "sm_food_beverage_can_d01_01.usd",
+            "can",
+        ),
+        (
+            "Canned_Food_D01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Canned_Goods/Food_Processed_CannedFood_D01/2026.10.09/"
+            "sm_food_processed_cannedFood_d01_01.usd",
+            "can",
+        ),
+        (
+            "Can_E01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Beverages/Food_Beverage_Can_E01/2026.10.09/"
+            "sm_food_beverage_can_e01_01.usd",
+            "can",
+        ),
+        (
+            "Canned_Food_E01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Canned_Goods/Food_Processed_CannedFood_E01/2026.10.09/"
+            "sm_food_processed_cannedFood_e01_01.usd",
+            "can",
+        ),
+        (
+            "Canned_Food_F01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Canned_Goods/Food_Processed_CannedFood_F01/2026.10.09/"
+            "sm_food_processed_cannedFood_f01_01.usd",
+            "can",
+        ),
+        (
+            "Can_G01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Beverages/Food_Beverage_Can_G01/2026.10.09/"
+            "sm_food_beverage_can_g01_01.usd",
+            "can",
+        ),
+        (
+            "Can_H01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Beverages/Food_Beverage_Can_H01/2026.10.09/"
+            "sm_food_beverage_can_h01_01.usd",
+            "can",
+        ),
+        (
+            "Can_I01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Beverages/Food_Beverage_Can_I01/2026.10.09/"
+            "sm_food_beverage_can_i01_01.usd",
+            "can",
+        ),
+        (
+            "Can_J01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Beverages/Food_Beverage_Can_J01/2026.10.09/"
+            "sm_food_beverage_can_j01_01.usd",
+            "can",
+        ),
+        (
+            "Canned_Food_J01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Canned_Goods/Food_Processed_CannedFood_J01/2026.10.09/"
+            "sm_food_processed_cannedFood_j01_01.usd",
+            "can",
+        ),
+        (
+            "Can_K01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Beverages/Food_Beverage_Can_K01/2026.10.09/"
+            "sm_food_beverage_can_k01_01.usd",
+            "can",
+        ),
+        (
+            "Canned_Food_K01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Canned_Goods/Food_Processed_CannedFood_K01/2026.10.09/"
+            "sm_food_processed_cannedFood_k01_01.usd",
+            "can",
+        ),
+        (
+            "Can_L01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Beverages/Food_Beverage_Can_L01/2026.10.09/"
+            "sm_food_beverage_can_l01_01.usd",
+            "can",
+        ),
+        (
+            "Canned_Food_L01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Canned_Goods/Food_Processed_CannedFood_L01/2026.10.09/"
+            "sm_food_processed_cannedFood_l01_01.usd",
+            "can",
+        ),
+        (
+            "Can_M01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Beverages/Food_Beverage_Can_M01/2026.10.09/"
+            "sm_food_beverage_can_m01_01.usd",
+            "can",
+        ),
+        (
+            "Canned_Food_M01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Canned_Goods/Food_Processed_CannedFood_M01/2026.10.09/"
+            "sm_food_processed_cannedFood_m01_01.usd",
+            "can",
+        ),
+        (
+            "Can_N01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Beverages/Food_Beverage_Can_N01/2026.10.09/"
+            "sm_food_beverage_can_n01_01.usd",
+            "can",
+        ),
+        (
+            "Canned_Food_N01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Food/Canned_Goods/Food_Processed_CannedFood_N01/2026.10.09/"
+            "sm_food_processed_cannedFood_n01_01.usd",
+            "can",
+        ),
+        (
+            "Cup_A01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Dishware/Kitchenware_Cup_A01/2026.10.09/"
+            "sm_kitchenware_cup_a01_01.usd",
+            "utensil",
+        ),
+        (
+            "Fork_A01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Utensils/Kitchenware_Fork_A01/2026.10.09/"
+            "sm_kitchenware_fork_a01_01.usd",
+            "utensil",
+        ),
+        (
+            "Ladle_A01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Utensils/Kitchenware_Ladle_A01/2026.10.09/"
+            "sm_kitchenware_ladle_a01_01.usd",
+            "utensil",
+        ),
+        (
+            "Spoon_Wooden_A01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Utensils/Utensil_Spoon_Wooden_A01/2026.10.09/"
+            "sm_utensil_spoon_wooden_a01_01.usd",
+            "utensil",
+        ),
+        (
+            "Fork_B01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Utensils/Kitchenware_Fork_B01/2026.10.09/"
+            "sm_kitchenware_fork_b01_01.usd",
+            "utensil",
+        ),
+        (
+            "Fork_C01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Utensils/Kitchenware_Fork_C01/2026.10.09/"
+            "sm_kitchenware_fork_c01_01.usd",
+            "utensil",
+        ),
+        (
+            "Fork_D01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Utensils/Kitchenware_Fork_D01/2026.10.09/"
+            "sm_kitchenware_fork_d01_01.usd",
+            "utensil",
+        ),
+        (
+            "Fork_E01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Utensils/Kitchenware_Fork_E01/2026.10.09/"
+            "sm_kitchenware_fork_e01_01.usd",
+            "utensil",
+        ),
+        (
+            "Fork_F01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Utensils/Kitchenware_Fork_F01/2026.10.09/"
+            "sm_kitchenware_fork_f01_01.usd",
+            "utensil",
+        ),
+        (
+            "Fork_G01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Utensils/Kitchenware_Fork_G01/2026.10.09/"
+            "sm_kitchenware_fork_g01_01.usd",
+            "utensil",
+        ),
+        (
+            "Fork_H01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Utensils/Kitchenware_Fork_H01/2026.10.09/"
+            "sm_kitchenware_fork_h01_01.usd",
+            "utensil",
+        ),
+        (
+            "Fork_I01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Utensils/Kitchenware_Fork_I01/2026.10.09/"
+            "sm_kitchenware_fork_i01_01.usd",
+            "utensil",
+        ),
+        (
+            "Socket_B01_04",
+            f"{_SIMREADY_ROOT}/Industrial/Tools/Power_Tools/HandTool_Socket_11_32in_B01/2026.10.09/"
+            "sm_handTool_socket_11_32in_b01_01.usd",
+            "tool",
+        ),
+        (
+            "Socket_B01_05",
+            f"{_SIMREADY_ROOT}/Industrial/Tools/Power_Tools/HandTool_Socket_15_32in_B01/2026.10.09/"
+            "sm_handTool_socket_15_32in_b01_01.usd",
+            "tool",
+        ),
+        (
+            "Socket_B01_06",
+            f"{_SIMREADY_ROOT}/Industrial/Tools/Power_Tools/HandTool_Socket_5_16in_B01/2026.10.09/"
+            "sm_handTool_socket_5_16in_b01_01.usd",
+            "tool",
+        ),
+        (
+            "Socket_B01_08",
+            f"{_SIMREADY_ROOT}/Industrial/Tools/Power_Tools/HandTool_Socket_21_32in_B01/2026.10.09/"
+            "sm_handTool_socket_21_32in_b01_01.usd",
+            "tool",
+        ),
+        (
+            "Screwdriver_Phillips_Ph1_A01",
+            f"{_SIMREADY_ROOT}/Industrial/Tools/Hand/HandTool_Screwdriver_Phillips_Ph1_A01/2026.10.09/"
+            "sm_handTool_screwdriver_phillips_ph1_a01_01.usd",
+            "tool",
+        ),
+        (
+            "Socket_1_3_16in_A01",
+            f"{_SIMREADY_ROOT}/Industrial/Tools/Power_Tools/HandTool_Socket_1_3_16in_A01/2026.10.09/"
+            "sm_handTool_socket_1_3_16in_a01_01.usd",
+            "tool",
+        ),
+        (
+            "Socket_1_5_16in_A01",
+            f"{_SIMREADY_ROOT}/Industrial/Tools/Power_Tools/HandTool_Socket_1_5_16in_A01/2026.10.09/"
+            "sm_handTool_socket_1_5_16in_a01_01.usd",
+            "tool",
+        ),
+        (
+            "Socket_3_4in_A01",
+            f"{_SIMREADY_ROOT}/Industrial/Tools/Power_Tools/HandTool_Socket_3_4in_A01/2026.10.09/"
+            "sm_handTool_socket_3_4in_a01_01.usd",
+            "tool",
+        ),
+        (
+            "Socket_3_8in_A01",
+            f"{_SIMREADY_ROOT}/Industrial/Tools/Power_Tools/HandTool_Socket_3_8in_A01/2026.10.09/"
+            "sm_handTool_socket_3_8in_a01_01.usd",
+            "tool",
+        ),
+        (
+            "Socket_5_16in_A01",
+            f"{_SIMREADY_ROOT}/Industrial/Tools/Power_Tools/HandTool_Socket_5_16in_A01/2026.10.09/"
+            "sm_handTool_socket_5_16in_a01_01.usd",
+            "tool",
+        ),
+        (
+            "Socket_5_8in_A01",
+            f"{_SIMREADY_ROOT}/Industrial/Tools/Power_Tools/HandTool_Socket_5_8in_A01/2026.10.09/"
+            "sm_handTool_socket_5_8in_a01_01.usd",
+            "tool",
+        ),
+        (
+            "Kitchenware_Bowl_C01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Dishware/Kitchenware_Bowl_C01/2026.10.09/"
+            "sm_kitchenware_bowl_c01_01.usd",
+            "container",
+        ),
+        (
+            "Kitchenware_Bowl_E01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Dishware/Kitchenware_Bowl_E01/2026.10.09/"
+            "sm_kitchenware_bowl_e01_01.usd",
+            "container",
+        ),
+        (
+            "Bowl_I01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Dishware/Kitchenware_Bowl_I01/2026.10.09/"
+            "sm_kitchenware_bowl_i01_01.usd",
+            "container",
+        ),
+        (
+            "Bowl_J01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Dishware/Kitchenware_Bowl_J01/2026.10.09/"
+            "sm_kitchenware_bowl_j01_01.usd",
+            "container",
+        ),
+        (
+            "Bowl_K01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Dishware/Kitchenware_Bowl_K01/2026.10.09/"
+            "sm_kitchenware_bowl_k01_01.usd",
+            "container",
+        ),
+        (
+            "Bowl_L01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Dishware/Kitchenware_Bowl_L01/2026.10.09/"
+            "sm_kitchenware_bowl_l01_01.usd",
+            "container",
+        ),
+        (
+            "Bowl_M01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Dishware/Kitchenware_Bowl_M01/2026.10.09/"
+            "sm_kitchenware_bowl_m01_01.usd",
+            "container",
+        ),
+        (
+            "Bowl_O01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Dishware/Kitchenware_Bowl_O01/2026.10.09/"
+            "sm_kitchenware_bowl_o01_01.usd",
+            "container",
+        ),
+        (
+            "Bowl_P01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Dishware/Kitchenware_Bowl_P01/2026.10.09/"
+            "sm_kitchenware_bowl_p01_01.usd",
+            "container",
+        ),
+        (
+            "Bowl_R01",
+            f"{_SIMREADY_ROOT}/Residential/Kitchen/Dishware/Kitchenware_Bowl_R01/2026.10.09/"
+            "sm_kitchenware_bowl_r01_01.usd",
+            "container",
+        ),
+        (
+            "Notebook_A02",
+            f"{_SIMREADY_ROOT}/Residential/Office/Supplies/Misc_Notebook_A02/2026.10.10/sm_misc_notebook_a02_01.usd",
+            "object",
+        ),
+    )
 }
 """100 NVIDIA-hosted SimReady props: relative USD paths, sampling categories and maximum world counts.
 
