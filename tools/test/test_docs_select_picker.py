@@ -93,9 +93,11 @@ def open_and_search(page, query: str):
     box = page.locator(LIST).bounding_box()
     assert page.evaluate("window.scrollX") == 0
     assert box["x"] >= 0 and box["x"] + box["width"] <= page.viewport_size["width"]
-    # On a phone the box moves to the top, so the list under it shows above the on-screen keyboard.
+    # On a phone the box moves to the top, so the list under it shows above the on-screen keyboard, and the list
+    # spans the whole row, from the label on.
     if page.screen == "phone":
-        assert page.locator(PICKER).bounding_box()["y"] < page.viewport_size["height"] / 4
+        picker = page.locator(PICKER).bounding_box()
+        assert picker["y"] < page.viewport_size["height"] / 4 and box["x"] < picker["x"]
     page.keyboard.type(query)
 
 

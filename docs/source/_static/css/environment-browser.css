@@ -867,6 +867,15 @@ html[data-theme="dark"] .environment-browser {
         width: 100%;
     }
 
+    /* The task list spans the whole row, label included, so its entries wrap less. */
+    .environment-task-field {
+        position: relative;
+    }
+
+    .environment-task-field .select-picker {
+        position: static;
+    }
+
     .environment-copy-button {
         margin-left: auto;
     }
