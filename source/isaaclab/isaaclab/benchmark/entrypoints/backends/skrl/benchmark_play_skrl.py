@@ -178,7 +178,7 @@ def run(argv: list[str]) -> BenchmarkResult:
                 )
             else:
                 resume_path = common.resolve_play_checkpoint(
-                    args_cli.checkpoint, "skrl", args_cli.task, env_cfg, algorithm
+                    args_cli.checkpoint, "skrl", args_cli.task, env_cfg, agent_cfg_entry_point
                 )
 
             cfg = capture.run_config_from_env_cfg(env_cfg)
