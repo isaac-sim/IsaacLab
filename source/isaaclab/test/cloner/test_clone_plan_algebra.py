@@ -149,6 +149,29 @@ def test_clone_ownership_and_import_boundaries():
         assert not literals, f"{file}:{literals[0].lineno}: use the declared clone template or bound paths"
 
 
+def test_asset_occurrences_join_each_occurrence_with_its_worlds():
+    """Each occurrence pairs with exactly the worlds whose prototype contains it, including unused prototypes."""
+    assets = tuple(AssetBaseCfg(prim_path=path, spawn=CuboidCfg(size=(1, 1, 1))) for path in ("/Banana", "/Franka"))
+    # two environments over three world prototypes leave one prototype unused
+    plan = make_clone_plan(assets, ((0, 1), (1, 1), (0,)), 2, shared_assets=(0,))
+    templates, starts = cloner.path.get_world_prototype_asset_templates(plan)
+    sources = cloner.path.get_asset_prototype_paths(plan)
+    layout = plan.topology.world_prototype_layout
+
+    occurrences = cloner.path.get_world_prototype_asset_occurrences(plan)
+
+    assert len(occurrences) == len(plan.topology.world_prototypes)
+    for index, occurrence in enumerate(occurrences):
+        group = int(np.searchsorted(starts, index, side="right")) - 1
+        expected_worlds = [-1] if group == 0 else np.flatnonzero(layout == group - 1)
+        assert occurrence.group == group
+        assert occurrence.asset == plan.topology.world_prototypes[index]
+        assert (occurrence.source, occurrence.template) == (sources[occurrence.asset], templates[index])
+        np.testing.assert_array_equal(occurrence.worlds, expected_worlds)
+    (unused,) = set(range(3)) - set(layout.tolist())
+    assert [len(occurrence.worlds) for occurrence in occurrences if occurrence.group == unused + 1] == [0, 0]
+
+
 @pytest.mark.parametrize("shared_assets", [(), (0,)])
 def test_world_topology_preserves_repeated_assets_and_shared_world(shared_assets):
     """One prototype declaration can belong to shared and replicated worlds more than once."""

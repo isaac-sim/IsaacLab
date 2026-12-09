@@ -35,18 +35,13 @@ class PhysxReplicateContext(cloner.ReplicateContext):
         # copies, so let PhysX discover the complete scene without a replicator hook.
         if any(isinstance(cfg, DeformableObjectCfg) for cfg in plan.asset_cfgs):
             return
-        sources = cloner.path.get_asset_prototype_paths(plan)
-        templates, starts, world_ids, world_starts = cloner.path.get_world_prototype_asset_templates(
-            plan, include_world_indices=True
-        )
         copies = {}
-        for group in np.flatnonzero(np.diff(world_starts[1:])) + 1:
-            targets = world_ids[world_starts[group] : world_starts[group + 1]]
-            for index in range(*starts[group : group + 2]):
-                if (asset := plan.topology.world_prototypes[index]) in asset_prototype_ids:
-                    copies.setdefault((sources[asset], templates[index]), []).append(targets)
+        for occurrence in cloner.path.get_world_prototype_asset_occurrences(plan):
+            if occurrence.group and len(occurrence.worlds) and occurrence.asset in asset_prototype_ids:
+                copies.setdefault((occurrence.source, occurrence.template), []).append(occurrence.worlds)
         copies = ((key, np.concatenate(groups)) for key, groups in copies.items())
         env_ids = np.arange(len(plan.topology.world_prototype_layout))
+        sources = cloner.path.get_asset_prototype_paths(plan)
         usd_only = any(i not in asset_prototype_ids for i, source in enumerate(sources) if source is not None)
         _replicate_instances(self._sim.stage, copies, env_ids, usd_only, exclude_self_replication=True)
 

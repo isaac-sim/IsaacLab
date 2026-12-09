@@ -211,27 +211,25 @@ class BaseMultiMeshRayCaster(BaseRayCaster):
         has_rigid_body_api = lambda p: p.HasAPI(UsdPhysics.RigidBodyAPI)  # noqa: E731
         # Prefer ClonePlan data for env-scoped targets; destination USD prims may not exist.
         if plan is not None:
-            sources = cloner.path.get_asset_prototype_paths(plan)
-            templates, starts, worlds, world_starts = cloner.path.get_world_prototype_asset_templates(
-                plan, include_world_indices=True
-            )
-            matches = []
-            # Match populated world prototypes, excluding the shared-world slice.
-            for group in np.flatnonzero(np.diff(world_starts[1:])) + 1:
-                for index in range(*starts[group : group + 2]):
-                    if (matched := cloner.path.match(target_cfg.prim_expr, templates[index])) is not None:
-                        matches.append((group, index, matched))
-            suffix = min((matched.suffix for _, _, matched in matches), key=len, default=None)
-            for group, index, matched in matches:
+            # Match populated world prototypes, excluding the shared world.
+            matches = [
+                (occurrence, matched)
+                for occurrence in cloner.path.get_world_prototype_asset_occurrences(plan)
+                if occurrence.group
+                and len(occurrence.worlds)
+                and (matched := cloner.path.match(target_cfg.prim_expr, occurrence.template)) is not None
+            ]
+            suffix = min((matched.suffix for _, matched in matches), key=len, default=None)
+            for occurrence, matched in matches:
                 if matched.suffix != suffix:
                     continue
-                env_ids = worlds[world_starts[group] : world_starts[group + 1]]
+                env_ids = occurrence.worlds
                 env_ids = env_ids[
                     resolve_matching_names(matched.instance, env_ids.astype(str), raise_when_no_match=False)[0]
                 ]
                 if not len(env_ids):
                     continue
-                source_root, destination_template = sources[plan.topology.world_prototypes[index]], templates[index]
+                source_root, destination_template = occurrence.source, occurrence.template
                 source_path = source_root + suffix
                 target_in_plan = True
 
