@@ -78,8 +78,8 @@ class TestSecurityDependencies(unittest.TestCase):
     def test_centralized_requirements_select_security_updates(self):
         with (REPO_ROOT / "pyproject.toml").open("rb") as file:
             project = tomllib.load(file)["project"]
-        self.assertIn("gitpython>=3.1.60", project["dependencies"])
-        self.assertIn("pillow>=12.3.0", project["dependencies"])
+        self.assertIn("gitpython>=3.2.1", project["dependencies"])
+        self.assertIn("pillow>=13.0.0", project["dependencies"])
         self.assertIn("urllib3>=2.8.0", project["dependencies"])
         self.assertIn("pyarrow==23.0.1", project["optional-dependencies"]["rerun"])
         self.assertIn("PyJWT[crypto]>=2.15.1,<3", project["optional-dependencies"]["isaacsim"])
@@ -102,8 +102,8 @@ class TestSecurityDependencies(unittest.TestCase):
             )
             with output.open("rb") as file:
                 project = tomllib.load(file)["project"]
-            self.assertIn("gitpython>=3.1.60", project["dependencies"])
-            self.assertIn("pillow>=12.3.0", project["dependencies"])
+            self.assertIn("gitpython>=3.2.1", project["dependencies"])
+            self.assertIn("pillow>=13.0.0", project["dependencies"])
             self.assertIn("urllib3>=2.8.0", project["dependencies"])
             self.assertIn("pyarrow==23.0.1", project["optional-dependencies"]["all"])
             self.assertIn("PyJWT[crypto]>=2.15.1,<3", project["optional-dependencies"]["isaacsim"])
@@ -113,9 +113,9 @@ class TestSecurityDependencies(unittest.TestCase):
         with (REPO_ROOT / "uv.lock").open("rb") as file:
             packages = {p["name"]: p["version"] for p in tomllib.load(file)["package"]}
         for name, version in {
-            "aiohttp": "3.14.3",
-            "gitpython": "3.1.60",
-            "pillow": "12.3.0",
+            "aiohttp": "3.14.5",
+            "gitpython": "3.2.1",
+            "pillow": "13.0.0",
             "pyarrow": "23.0.1",
             "pyjwt": "2.15.1",
             "urllib3": "2.8.0",
