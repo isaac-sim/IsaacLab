@@ -1404,7 +1404,7 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
     """Cameras preserve independent captures, GPU input lifetimes, and reset/cleanup boundaries."""
     from ovrtx import PrimMode
 
-    from pxr import Gf, Usd, UsdGeom, UsdLux
+    from pxr import Gf, UsdGeom, UsdLux
 
     from isaaclab.cloner import make_clone_plan, replicate
     from isaaclab.renderers.camera_render_spec import CameraRenderSpec
@@ -1417,7 +1417,7 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
     SimulationContext.instance().device = "cuda:0"
     monkeypatch.setenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", str(int(use_ovstage)))
     env_template = "/Lab/Cells/Cell{}" if use_ovstage else "/World/envs/env_{}"
-    stage = Usd.Stage.CreateInMemory()
+    stage = SimulationContext.instance().stage
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(stage, 1.0)
     UsdGeom.Xform.Define(stage, env_template.format(0))
@@ -1689,12 +1689,12 @@ def _make_live_scene(env_template: str, num_envs: int, num_env_xforms: int, cfg:
     The stage has a dome light and the environment roots ``env_template.format(0)`` to ``num_env_xforms - 1``. The
     caller adds the prims of the first environment and calls ``prepare_stage``.
     """
-    from pxr import Usd, UsdGeom, UsdLux
+    from pxr import UsdGeom, UsdLux
 
     from isaaclab.cloner import make_clone_plan, replicate
     from isaaclab.scene_data import SceneDataProvider
 
-    stage = Usd.Stage.CreateInMemory()
+    stage = SimulationContext.instance().stage
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(stage, 1.0)
     UsdLux.DomeLight.Define(stage, "/World/Light").CreateIntensityAttr(1000.0)
