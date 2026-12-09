@@ -486,7 +486,6 @@ class FixedBaseUpperBodyIKG1EnvCfg(ManagerBasedRLEnvCfg):
                 ControllerHapticFeedbackCfg,
                 IsaacTeleopCfg,
                 XrCameraFeedCfg,
-                XrCameraFeedLayoutCfg,
                 XrCfg,
             )
 
@@ -525,7 +524,6 @@ class FixedBaseUpperBodyIKG1EnvCfg(ManagerBasedRLEnvCfg):
                 # retargeters_to_tune=lambda: _build_g1_upper_body_pipeline()[1],
                 sim_device=self.sim.device,
                 xr_cfg=self.xr,
-                xr_camera_feed_layout=XrCameraFeedLayoutCfg(placement="head_locked"),
                 # Wrist panels follow the wrist cameras, which exist only with ``presets=rgb``.
                 xr_camera_feeds=preset(default=[head_feed], rgb=[head_feed, *wrist_feeds]),
             )

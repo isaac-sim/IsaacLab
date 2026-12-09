@@ -969,16 +969,10 @@ XR device's view.
         - Same as ``FOLLOW_PRIM`` with slerp interpolation. Controlled by
           ``anchor_rotation_smoothing_time`` (seconds, default 1.0). Reduces motion sickness from
           abrupt rotation changes. Typical range: 0.3--1.5 s.
-      * - ``CUSTOM``
-        - User-provided callable
-          ``anchor_rotation_custom_func(headpose, primpose) -> quaternion`` for fully custom logic.
 
 ``fixed_anchor_height``
    When ``True`` (default), keeps the anchor height at its initial value. Prevents vertical
    bobbing during locomotion.
-
-``near_plane``
-   Closest render distance for the XR device (default 0.15 m).
 
 .. note::
 
@@ -1006,7 +1000,7 @@ enable PiP by default:
 * ``IsaacContrib-PickPlace-Locomanipulation-G1-Abs``
 * ``IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs``
 
-Both G1 tasks present the calibrated head camera in a ``head_locked`` panel that follows headset
+Both G1 tasks present the calibrated head camera in a head-locked panel that follows headset
 position and orientation. Locomanipulation retains the head camera as a recorded policy
 observation. Fixed-base G1 keeps a state-only policy observation schema by default; add
 ``presets=rgb`` to add its left and right wrist cameras, shown in panels 0.43 m to either side of
@@ -1062,7 +1056,7 @@ Placement
 ~~~~~~~~~
 
 OVXR shows camera feeds head-locked: the panels follow the headset with the configured offsets and
-distance. It uses the layout's ``mode``, panel size, gap, and distance, and ignores ``placement``.
+distance, packed by the layout's ``mode``, panel size, and gap.
 
 .. code-block:: python
 
@@ -1070,14 +1064,13 @@ distance. It uses the layout's ``mode``, panel size, gap, and distance, and igno
 
    # Follow the headset and pack feeds left to right.
    self.isaac_teleop.xr_camera_feed_layout = XrCameraFeedLayoutCfg(
-       placement="head_locked",
        mode="horizontal",
        distance_m=0.8,
    )
 
 ``manual`` mode preserves each feed's ``offset_m`` and ``distance_m``. ``horizontal``, ``vertical``,
 and ``grid`` modes pack enabled feeds around ``center_offset_m`` using ``panel_gap_m``; grid mode
-also honors ``max_columns``. Offsets are measured in the selected layout plane, and ``distance_m``
+also honors ``max_columns``. Offsets are measured in the panel plane, and ``distance_m``
 places that plane in front of the viewer. In manual mode, feeds with identical offsets overlap;
 select an automatic mode or assign distinct feed offsets when showing multiple panels.
 
@@ -1529,8 +1522,8 @@ Key ``IsaacTeleopCfg`` fields:
 * ``xr_cfg`` -- :class:`~isaaclab_teleop.XrCfg` for anchor configuration (see :ref:`isaac-teleop-xr-anchor`).
 * ``xr_camera_feeds`` -- ordered selection and per-feed panel settings for existing task cameras.
   The list is empty by default, so tasks opt in to PiP explicitly.
-* ``xr_camera_feed_layout`` -- viewer reference, fixed world pose, and manual, horizontal, vertical,
-  or grid panel packing.
+* ``xr_camera_feed_layout`` -- manual, horizontal, vertical, or grid packing of the head-locked
+  panels.
 * ``plugins`` -- list of Isaac Capture plugin configurations (e.g. Manus).
 * ``sim_device`` -- torch device string (default ``"cuda:0"``).
 * ``retargeting_execution`` -- Isaac Capture retargeting execution settings.

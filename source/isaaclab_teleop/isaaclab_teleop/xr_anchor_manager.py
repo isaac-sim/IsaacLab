@@ -18,7 +18,7 @@ from isaaclab.sim.utils.stage import get_current_stage
 from isaaclab.sim.utils.transforms import convert_world_pose_to_local, standardize_xform_ops
 
 from .xr_anchor_utils import _XrAnchorPosePolicy
-from .xr_cfg import XrCfg
+from .xr_cfg import XrAnchorRotationMode, XrCfg
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +73,10 @@ class XrAnchorManager:
                 ``anchor_prim_path``, if set, only places the anchor prim under that prim.
         """
         self._xr_cfg = xr_cfg
+        if xr_cfg.anchor_prim_path is not None or xr_cfg.anchor_rotation_mode != XrAnchorRotationMode.FIXED:
+            logger.info(
+                "XR anchor is static without OVXR: it does not follow anchor_prim_path or anchor_rotation_mode."
+            )
 
         # Resolve the headset anchor path
         if self._xr_cfg.anchor_prim_path is not None:

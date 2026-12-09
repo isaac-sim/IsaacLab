@@ -14,9 +14,9 @@ XR anchor synchronization, retargeting pipelines, and action-tensor generation.
   has not started yet), the session is created transparently on the first `advance()` call once
   handles appear.
 - **Teleop commands** -- register callbacks for `START`, `STOP`, and `RESET` commands dispatched via
-  XR controller buttons or the Carbonite message bus.
-- **XR anchor rotation modes** -- `FIXED`, `FOLLOW_PRIM`, `FOLLOW_PRIM_SMOOTHED`, and `CUSTOM`
-  modes for controlling how the anchor orientation tracks the reference prim (OVXR does not support `CUSTOM` with a reference prim).
+  XR controller buttons or the control channel.
+- **XR anchor rotation modes** -- `FIXED`, `FOLLOW_PRIM`, and `FOLLOW_PRIM_SMOOTHED` modes for
+  controlling how the anchor orientation tracks the reference prim.
 - **Retargeting tuning UI** -- optional ImGui window for real-time adjustment of retargeter
   parameters when `retargeters_to_tune` is provided.
 - **XR camera feedback** -- the [OVXR path](../../../docs/source/how-to/ovxr_teleoperation.rst) shows
@@ -113,7 +113,7 @@ For OVXR teleoperation, installation, MCAP replay, camera panels and the
 optional desktop mirror, see the [OVXR teleoperation guide](../../../docs/source/how-to/ovxr_teleoperation.rst).
 
 See [XR Camera Feedback](../../../docs/source/features/isaac_teleop.rst#xr-camera-feedback) for
-reference tasks, camera selection, layout, placement, renderer, disable, and OVXR behavior.
+reference tasks, camera selection, layout, renderer, disable, and OVXR behavior.
 
 ### 4. Programmatic Usage
 
@@ -170,8 +170,6 @@ contend for the GIL at the start of the step.
 | `anchor_prim_path` | `str \| None` | `None` | Prim to attach anchor to for dynamic positioning; OVXR reads committed physics poses and shares the same anchor policy |
 | `anchor_rotation_mode` | `XrAnchorRotationMode` | `FIXED` | How anchor rotation tracks the reference prim |
 | `anchor_rotation_smoothing_time` | `float` | `1.0` | Slerp time constant (seconds) for `FOLLOW_PRIM_SMOOTHED` mode |
-| `anchor_rotation_custom_func` | `Callable` | identity | Custom rotation function for `CUSTOM` mode |
-| `near_plane` | `float` | `0.15` | Near clipping plane distance for the XR device |
 | `fixed_anchor_height` | `bool` | `True` | Fix anchor height to initial value of the reference prim |
 
 For single-environment OVXR, prefer `excluded_visual_meshes` for a robot

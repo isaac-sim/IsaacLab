@@ -50,7 +50,7 @@ class _XrAnchorPosePolicy:
             return None
         return self.__cached_world_pos.copy(), self.__cached_world_quat_xyzw.copy()
 
-    def update(self, world_T_reference, dt: float | Callable[[], float], previous_headpose=None):
+    def update(self, world_T_reference, dt: float | Callable[[], float]):
         # Let the selected runtime initialize USD before loading its native math types.
         # An eager standalone USD import can prevent Kit RTX startup.
         from pxr import Gf as pxrGf
@@ -100,26 +100,6 @@ class _XrAnchorPosePolicy:
                         alpha = min(1.0, max(0.05, alpha))
                         self.__smoothed_anchor_quat = pxrGf.Slerp(alpha, self.__smoothed_anchor_quat, pxr_anchor_quat)
                         pxr_anchor_quat = self.__smoothed_anchor_quat
-
-            elif self._xr_cfg.anchor_rotation_mode == XrAnchorRotationMode.CUSTOM:
-                if self._xr_cfg.anchor_rotation_custom_func is not None:
-                    rt_prim_quat = rt_matrix.ExtractRotationQuat()
-                    anchor_prim_pose = np.array(
-                        [
-                            rt_pos[0],
-                            rt_pos[1],
-                            rt_pos[2],
-                            rt_prim_quat.GetImaginary()[0],
-                            rt_prim_quat.GetImaginary()[1],
-                            rt_prim_quat.GetImaginary()[2],
-                            rt_prim_quat.GetReal(),
-                        ],
-                        dtype=np.float64,
-                    )
-                    prev_head = previous_headpose if previous_headpose is not None else np.zeros(7, dtype=np.float64)
-                    np_array_quat = self._xr_cfg.anchor_rotation_custom_func(prev_head, anchor_prim_pose)
-                    x, y, z, w = np_array_quat
-                    pxr_anchor_quat = pxrGf.Quatd(w, pxrGf.Vec3d(x, y, z))
 
         pxr_mat = pxrGf.Matrix4d()
         pxr_mat.SetTranslateOnly(pxr_anchor_pos)

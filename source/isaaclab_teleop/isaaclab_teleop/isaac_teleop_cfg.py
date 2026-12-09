@@ -55,14 +55,10 @@ class XrCameraFeedCfg:
     """Physical panel width [m]."""
 
     distance_m: float = 0.8
-    """Distance in front of the viewer anchor [m].
-
-    This value is unused when :attr:`XrCameraFeedLayoutCfg.placement` is
-    ``"world"``.
-    """
+    """Distance in front of the viewer [m]."""
 
     offset_m: tuple[float, float] = (0.0, 0.0)
-    """Horizontal and vertical panel offset in the selected placement frame [m]."""
+    """Horizontal and vertical panel offset in the head-locked panel plane [m]."""
 
     max_update_hz: float = 30.0
     """Maximum provider upload rate [Hz]. Set to zero to update after every rendered frame."""
@@ -73,62 +69,22 @@ class XrCameraFeedCfg:
 
 @configclass
 class XrCameraFeedLayoutCfg:
-    """Declarative placement and packing for enabled XR camera feeds."""
+    """Packing of enabled XR camera feeds into head-locked panels."""
 
     mode: Literal["manual", "horizontal", "vertical", "grid"] = "manual"
     """Layout mode. Manual preserves each feed's offset and distance."""
-
-    placement: Literal["viewer_start", "head_locked", "world"] = "viewer_start"
-    """Reference frame used to place the panels.
-
-    ``"viewer_start"`` captures the first valid viewer eye position and yaw,
-    then leaves the panels fixed in the world. ``"head_locked"`` follows the
-    viewer with full pose. ``"world"`` uses :attr:`world_position_m` and
-    :attr:`world_orientation_xyzw` as a fixed pose in the Isaac Lab USD stage
-    world.
-    """
 
     center_offset_m: tuple[float, float] = (0.0, 0.0)
     """Horizontal and vertical center of an automatic layout [m]."""
 
     distance_m: float = 0.8
-    """Distance of every automatically placed panel from the viewer anchor [m].
-
-    This value is unused when :attr:`placement` is ``"world"``.
-    """
+    """Distance of every automatically placed panel from the viewer [m]."""
 
     panel_gap_m: float = 0.04
     """Edge-to-edge gap between automatically placed panels [m]."""
 
     max_columns: int = 2
     """Maximum number of columns in grid mode."""
-
-    world_position_m: tuple[float, float, float] | None = None
-    """Layout-plane center in the Isaac Lab USD stage world [m].
-
-    Isaac Lab stages are Z-up. This value is required when :attr:`placement`
-    is ``"world"``.
-    """
-
-    world_orientation_xyzw: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
-    """Panel-local-to-world orientation as a quaternion in ``xyzw`` order.
-
-    Panel local +X is image right, +Y is image up, and +Z points from the
-    panel's readable side toward the viewer. Feed and layout offsets are
-    applied in the resulting local XY plane.
-    """
-
-    use_scene_partition: bool = False
-    """Isolate the entire SceneUI root from robot cameras. Defaults to False.
-
-    Preparation disables selected Isaac RTX cameras' environment partitioning before
-    environment construction. Binding sets ``showAllPartitionsByDefault=False`` after renderer
-    initialization and before creating panels. Other scene cameras must also disable partitioning.
-    Geometry starts as shared background; the presenter assigns
-    XR and ``/ui`` to the PiP partition and refreshes inheritance when SceneUI children appear.
-    Camera configuration is restored after the last prepared session closes; the global setting's
-    bind-time value is restored after the last bound session closes, unless changed externally.
-    """
 
 
 @configclass

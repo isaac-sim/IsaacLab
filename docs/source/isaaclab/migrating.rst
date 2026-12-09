@@ -3634,7 +3634,10 @@ The deprecated Kit XR API has been removed. Use the Isaac Teleop API shown above
 * The ``use_kit_xr_bridge`` argument of ``IsaacTeleopDevice`` and ``create_isaac_teleop_device``
 * The ``xr`` option of ``BenchmarkLauncherConfig``
 * The ``enable_dlss_ray_reconstruction`` and ``dlss_exec_mode`` fields of ``XrCameraFeedCfg``
-* The ``--xr`` launcher option and the ``XR`` environment variable; use ``--ovxr``
+* The ``placement``, ``world_position_m``, ``world_orientation_xyzw`` and ``use_scene_partition`` fields of
+  ``XrCameraFeedLayoutCfg``; OVXR panels are head-locked
+* ``XrCfg.near_plane``, ``XrCfg.anchor_rotation_custom_func`` and ``XrAnchorRotationMode.CUSTOM``
+* The ``--xr`` launcher option and the ``XR`` environment variable, which now logs a warning; use ``--ovxr``
 
 
 Getting Help

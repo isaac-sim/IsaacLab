@@ -434,6 +434,8 @@ class KitLauncher(SimulationLauncher):
             launcher_args: A dictionary of all input arguments passed to the class object.
         """
         self._kit_visualizer = launcher_args.get("kit_visualizer", "kit" in (launcher_args.get("visualizer") or ()))
+        if os.environ.get("XR", "0") != "0":
+            logger.warning("The XR environment variable is ignored: Kit XR was removed. Use --ovxr for teleoperation.")
         self._resolve_livestream_settings(launcher_args)
         self._resolve_headless_settings()
         self._resolve_camera_settings(launcher_args)
