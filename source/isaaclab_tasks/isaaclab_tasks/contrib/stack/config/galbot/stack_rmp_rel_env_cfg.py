@@ -25,7 +25,6 @@ from . import stack_joint_pos_env_cfg
 ##
 from isaaclab.controllers.config.rmp_flow import (  # isort: skip
     GALBOT_LEFT_ARM_RMPFLOW_CFG,
-    GALBOT_RIGHT_ARM_RMPFLOW_CFG,
 )
 from isaaclab.markers.config import FRAME_MARKER_CFG  # isort: skip
 
@@ -80,59 +79,6 @@ class RmpFlowGalbotLeftArmCubeStackEnvCfg(stack_joint_pos_env_cfg.GalbotLeftArmC
 
         self.decimation = 3
         self.episode_length_s = 30.0
-
-
-##
-# RmpFlow Controller for Galbot Right Arm Cube Stack Task (with Surface Gripper)
-##
-@configclass
-class RmpFlowGalbotRightArmCubeStackEnvCfg(stack_joint_pos_env_cfg.GalbotRightArmCubeStackEnvCfg):
-    def __post_init__(self):
-        # post init of parent
-        super().__post_init__()
-
-        # read use_relative_mode from environment variable
-        # True for record_demos, and False for replay_demos, annotate_demos and generate_demos
-        use_relative_mode_env = os.getenv("USE_RELATIVE_MODE", "True")
-        self.use_relative_mode = use_relative_mode_env.lower() in ["true", "1", "t"]
-
-        # Set actions for the specific robot type (Galbot)
-        self.actions.arm_action = RMPFlowActionCfg(
-            asset_name="robot",
-            joint_names=["right_arm_joint.*"],
-            body_name="right_suction_cup_tcp_link",
-            controller=GALBOT_RIGHT_ARM_RMPFLOW_CFG,
-            scale=1.0,
-            use_relative_mode=self.use_relative_mode,
-        )
-
-        # Relative mode uses legacy teleop (keyboard/spacemouse) instead of XR;
-        # absolute mode keeps the inherited XR isaac_teleop pipeline.
-        if self.use_relative_mode:
-            self.isaac_teleop = None
-            self.teleop_devices = DevicesCfg(
-                devices={
-                    "keyboard": Se3KeyboardCfg(
-                        pos_sensitivity=0.05,
-                        rot_sensitivity=0.05,
-                    ),
-                    "spacemouse": Se3SpaceMouseCfg(
-                        pos_sensitivity=0.05,
-                        rot_sensitivity=0.05,
-                    ),
-                }
-            )
-
-        # Set the simulation parameters
-        self.sim.dt = 1 / 120
-        self.sim.render_interval = 6
-
-        self.decimation = 6
-        self.episode_length_s = 30.0
-
-        # Enable CCD in the Isaac Sim PhysX options the parent sets for the surface gripper.
-        self.sim.physics.default.enable_ccd = True
-        self.sim.physics.physx.enable_ccd = True
 
 
 ##
