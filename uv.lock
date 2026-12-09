@@ -1958,6 +1958,7 @@ fovi = [
 ]
 importers = [
     { name = "isaacsim-asset-isolated" },
+    { name = "physx-usd-schemas" },
     { name = "tinyobjloader" },
 ]
 isaacsim = [
@@ -2154,6 +2155,7 @@ requires-dist = [
     { name = "packaging" },
     { name = "pandas", marker = "extra == 'rlinf'" },
     { name = "peft", marker = "extra == 'rlinf'", specifier = ">=0.17.0" },
+    { name = "physx-usd-schemas", marker = "extra == 'importers'", specifier = "==25.11.2.72696984", index = "https://pypi.org/simple" },
     { name = "physx-usd-schemas", marker = "extra == 'ov'", specifier = "==25.11.2.72696984", index = "https://pypi.org/simple" },
     { name = "physx-usd-schemas", marker = "extra == 'ovphysx'", specifier = "==25.11.2.72696984", index = "https://pypi.org/simple" },
     { name = "pillow", specifier = ">=12.3.0" },
