@@ -1024,9 +1024,10 @@ their policy image observations; see :ref:`ovxr-teleoperation-camera-panels`:
        --task IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs \
        --device cpu physics=ovphysx --ovxr_camera_feed robot_pov_cam
 
-XR camera PiP supports exactly one environment. When a task has enabled PiP feeds, startup
-rejects ``--num_envs`` values other than ``1``. For either G1 task, set ``env.isaac_teleop.xr_camera_feeds=[]`` to disable PiP and retain
-the camera sensor and any configured camera observations.
+OVXR runs exactly one environment, so ``--ovxr`` rejects ``--num_envs`` values other than ``1``.
+Without ``--ovxr``, camera feeds are not shown. For either G1 task, set
+``env.isaac_teleop.xr_camera_feeds=[]`` to disable the feeds and retain the camera sensor and any
+configured camera observations.
 
 Camera selection
 ~~~~~~~~~~~~~~~~

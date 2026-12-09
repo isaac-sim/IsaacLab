@@ -449,7 +449,7 @@ class IsaacTeleopDevice:
         Returns:
             A flattened action :class:`torch.Tensor` ready for the Isaac Lab
             environment, or ``None`` if the session has not started yet
-            (e.g. still waiting for the user to start AR).
+            (e.g. still waiting for OpenXR handles).
 
         Raises:
             RuntimeError: If called outside of a context manager or an external

@@ -50,18 +50,12 @@ _MODULES_TO_STUB = [
     "isaacteleop.teleop_session_manager.teleop_state_manager_types",
     "isaacsim",
     "isaacsim.kit",
-    "isaacsim.kit.xr",
-    "isaacsim.kit.xr.teleop",
-    "isaacsim.kit.xr.teleop.bridge",
     "carb",
     "carb.settings",
     "carb.eventdispatcher",
     "omni",
     "omni.kit",
     "omni.kit.app",
-    "omni.kit.xr",
-    "omni.kit.xr.system",
-    "omni.kit.xr.system.openxr",
 ]
 
 _stubs_installed: dict[str, ModuleType | MagicMock] = {}
@@ -395,7 +389,7 @@ def test_ui_cleanup_failure_still_drains_session_and_runtime(error_type):
 
 @pytest.mark.parametrize("replay", [False, True])
 def test_session_cleanup_error_without_borrowed_handles_is_suppressed(replay):
-    """Kit "Stop AR" invalidates the handles, so a failed exit still releases the session and runtime."""
+    """An externally torn-down session invalidates the handles; a failed exit still releases the session and runtime."""
     lifecycle = TeleopSessionLifecycle(_make_cfg(), mcap_replay_path="recording.mcap" if replay else None)
     session, launcher = MagicMock(), MagicMock()
     session.__exit__.side_effect = RuntimeError("XR_ERROR_HANDLE_INVALID")

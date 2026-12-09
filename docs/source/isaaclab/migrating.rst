@@ -3621,14 +3621,20 @@ field with ``IsaacTeleopCfg`` and a pipeline builder callable.
            )
 
 
-**Removed Classes**
+**Removed APIs**
 
-The deprecated Kit XR classes have been removed. Use the Isaac Teleop API shown above instead of:
+The deprecated Kit XR API has been removed. Use the Isaac Teleop API shown above instead of:
 
 * ``isaaclab.devices.openxr.OpenXRDevice`` and ``OpenXRDeviceCfg``
 * ``isaaclab.devices.openxr.ManusVive`` and ``ManusViveCfg``
 * All retargeters under ``isaaclab.devices.openxr.retargeters`` and
   ``isaaclab_teleop.deprecated.openxr.retargeters``
+* ``isaaclab_teleop.XrCameraFeedSession`` and ``isaaclab_teleop.XrAnchorSynchronizer``
+* ``isaaclab.ui.xr_widgets`` and ``PinkIKControllerCfg.xr_enabled``
+* The ``use_kit_xr_bridge`` argument of ``IsaacTeleopDevice`` and ``create_isaac_teleop_device``
+* The ``xr`` option of ``BenchmarkLauncherConfig``
+* The ``enable_dlss_ray_reconstruction`` and ``dlss_exec_mode`` fields of ``XrCameraFeedCfg``
+* The ``--xr`` launcher option and the ``XR`` environment variable; use ``--ovxr``
 
 
 Getting Help

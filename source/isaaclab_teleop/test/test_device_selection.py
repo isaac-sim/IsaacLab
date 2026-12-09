@@ -267,11 +267,11 @@ def test_window_dependencies_and_device_creation_have_one_owner():
         assert {"visualizers", "env_prim_path"} <= {keyword.arg for keyword in factory.keywords}, script
 
 
-def test_deprecated_factory_rejects_missing_and_untyped_devices():
-    """The deprecated factory names a missing device and rejects a config without ``class_type``."""
+def test_device_factories_reject_missing_and_untyped_devices():
+    """The deprecated factory names a missing device; device creation rejects a config without ``class_type``."""
     from isaaclab_teleop.deprecated.teleop_device_factory import create_teleop_device as create_deprecated_device
 
     with pytest.warns(DeprecationWarning), pytest.raises(ValueError, match="Device 'gamepad' not found"):
         create_deprecated_device("gamepad", {"device": DeviceCfg()})
     with pytest.warns(DeprecationWarning), pytest.raises(ValueError, match="does not declare class_type"):
-        create_deprecated_device("untyped", {"untyped": object()})
+        create_teleop_device(SimpleNamespace())

@@ -125,8 +125,8 @@ class TestConstructionWithoutAKitApp:
         assert lifecycle is not None
 
     def test_subscribes_when_a_dispatcher_exists(self, teleop, monkeypatch):
-        # The happy path must keep working: a real Kit app still gets the
-        # pre-shutdown observer that tears the session down before XRCore.
+        # The happy path must keep working: an app with an event dispatcher
+        # still gets the pre-shutdown observer that tears the session down.
         dispatcher = MagicMock()
         self._fake_kit_modules(monkeypatch, dispatcher=dispatcher)
 

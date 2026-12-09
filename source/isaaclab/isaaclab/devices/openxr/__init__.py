@@ -3,12 +3,11 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""XR anchor configuration (legacy).
+"""XR anchor configuration forwarded from :mod:`isaaclab_teleop` (legacy).
 
 .. deprecated::
-    Use :class:`~isaaclab_teleop.XrCfg` and :func:`~isaaclab_teleop.remove_camera_configs` from
-    :mod:`isaaclab_teleop`. The OpenXR devices and retargeters were removed with Kit XR; use
-    :class:`~isaaclab_teleop.IsaacTeleopDevice` instead.
+    Import :class:`~isaaclab_teleop.XrCfg`, ``XrAnchorRotationMode`` and
+    :func:`~isaaclab_teleop.remove_camera_configs` from :mod:`isaaclab_teleop`.
 """
 
 from ...utils.module import lazy_export

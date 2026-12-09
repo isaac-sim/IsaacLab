@@ -47,18 +47,12 @@ _MODULES_TO_STUB = [
     "isaacteleop.teleop_session_manager.teleop_state_manager_types",
     "isaacsim",
     "isaacsim.kit",
-    "isaacsim.kit.xr",
-    "isaacsim.kit.xr.teleop",
-    "isaacsim.kit.xr.teleop.bridge",
     "carb",
     "carb.settings",
     "carb.eventdispatcher",
     "omni",
     "omni.kit",
     "omni.kit.app",
-    "omni.kit.xr",
-    "omni.kit.xr.system",
-    "omni.kit.xr.system.openxr",
 ]
 
 _stubs_installed: dict[str, ModuleType | MagicMock] = {}
@@ -190,8 +184,8 @@ class TestStepFailureDiagnosis:
         assert lifecycle._session is None
         assert not lifecycle.session_cleanup_failed
 
-    def test_stop_ar_exit_error_without_borrowed_handles_allows_restart(self):
-        """Kit "Stop AR" invalidates the handles; a failed exit is suppressed so Start AR can restart."""
+    def test_external_teardown_exit_error_without_borrowed_handles_allows_restart(self):
+        """An externally torn-down session invalidates the handles; a failed exit is suppressed so it can restart."""
         lifecycle = _make_failing_lifecycle(RuntimeError("XR_ERROR_INSTANCE_LOST"))
         session = lifecycle._session
         session.__exit__.side_effect = RuntimeError("XR_ERROR_HANDLE_INVALID")

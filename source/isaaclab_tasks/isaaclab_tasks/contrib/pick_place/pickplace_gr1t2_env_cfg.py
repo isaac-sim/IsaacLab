@@ -107,8 +107,8 @@ def build_gr1t2_pickplace_pipeline():
     )
 
     # Right wrist: 180-degree Z rotation offset
-    # From GR1T2Retargeter._retarget_abs: the USD control frame is 180 degrees
-    # rotated around the Z axis w.r.t. the OpenXR frame.
+    # The USD control frame is 180 degrees rotated around the Z axis w.r.t.
+    # the OpenXR frame.
     right_se3_cfg = Se3RetargeterConfig(
         input_device=HandsSource.RIGHT,
         zero_out_xy_rotation=False,
@@ -679,7 +679,13 @@ class PickPlaceGR1T2EnvCfg(ManagerBasedRLEnvCfg):
         self.actions.upper_body_ik.controller.urdf_output_dir = self.temp_urdf_dir
 
         if ISAACLAB_TELEOP_AVAILABLE:
-            from isaaclab_teleop import GloveHapticFeedbackCfg, IsaacTeleopCfg, XrCameraFeedCfg, XrCfg
+            from isaaclab_teleop import (
+                GloveHapticFeedbackCfg,
+                IsaacTeleopCfg,
+                XrCameraFeedCfg,
+                XrCameraFeedLayoutCfg,
+                XrCfg,
+            )
 
             # Isaac Capture-based teleoperation pipeline.
             self.xr = XrCfg(
@@ -694,6 +700,7 @@ class PickPlaceGR1T2EnvCfg(ManagerBasedRLEnvCfg):
                 pipeline_builder=lambda: build_gr1t2_pickplace_pipeline()[0],
                 sim_device=self.sim.device,
                 xr_cfg=self.xr,
+                xr_camera_feed_layout=XrCameraFeedLayoutCfg(placement="head_locked"),
                 xr_camera_feeds=[
                     XrCameraFeedCfg(
                         camera_name="robot_pov_cam",

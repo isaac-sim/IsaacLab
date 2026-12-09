@@ -28,6 +28,7 @@ def test_xr_camera_reference_task_selects_recorded_camera():
     assert hasattr(cfg.observations.policy, camera_name)
     assert getattr(cfg.scene, camera_name).prim_path.startswith("{ENV_REGEX_NS}/Robot/")
     assert cfg.isaac_teleop.xr_camera_feed_layout.use_scene_partition is False
+    assert cfg.isaac_teleop.xr_camera_feed_layout.placement == "head_locked"
 
 
 @pytest.mark.parametrize("env_cfg_type", [LocomanipulationG1EnvCfg, FixedBaseUpperBodyIKG1EnvCfg])

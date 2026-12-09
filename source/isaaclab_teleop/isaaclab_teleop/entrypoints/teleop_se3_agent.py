@@ -521,7 +521,7 @@ def run_teleoperation(  # noqa: C901
 
                         auto_reset = False
                         # action is None when Isaac Capture session hasn't started yet
-                        # (e.g. waiting for user to click "Start AR")
+                        # (e.g. still waiting for OpenXR handles)
                         if action is None or not teleoperation_active:
                             update_idle_presentation(env, presentation, report_timing=False)
                             if haptic_driver is not None:

@@ -75,7 +75,7 @@ def _build_g1_upper_body_pipeline():
     # -------------------------------------------------------------------------
     # SE3 Absolute Pose Retargeters (left and right wrists)
     # -------------------------------------------------------------------------
-    # Rotation offsets from G1TriHandUpperBodyRetargeter._retarget_abs:
+    # Wrist rotation offsets applied to the controller poses:
     #   Left:  (-0.2706, 0.6533, 0.2706, 0.6533) xyzw  -- 90 deg about Y then -45 deg about X
     #   Right: (-0.7071, 0, 0.7071, 0) xyzw
 
