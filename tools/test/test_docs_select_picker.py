@@ -5,8 +5,8 @@
 
 """Browser tests for the searchable task picker of the docs (``docs/source/_static/css/select-picker*``).
 
-They drive the Environments page of a docs build in headless Chromium, on a desktop window and on a phone screen. Run
-them with::
+They drive the Environments page of a docs build in headless Chromium on a desktop window, and on a phone screen where
+a phone takes another path (taps, layout). Run them with::
 
     uv run --no-project --with playwright playwright install chromium
     uv run --no-project --with playwright --with pytest \
@@ -64,12 +64,16 @@ def browser():
         browser.close()
 
 
-@pytest.fixture(params=SCREENS, ids=SCREENS)
+# Runs a test on both screens; the others run on the desktop window only.
+ON_BOTH_SCREENS = pytest.mark.parametrize("page", SCREENS, indirect=True)
+
+
+@pytest.fixture
 def page(request, browser, docs_site):
     """The Environments page on one screen; fails the test on an error raised in the picker's scripts."""
-    context = browser.new_context(**SCREENS[request.param])
-    page = context.new_page()
-    page.screen = request.param
+    screen = getattr(request, "param", "desktop")
+    page = browser.new_context(**SCREENS[screen]).new_page()
+    page.screen = screen
     errors = []
     page.on("pageerror", lambda error: errors.append(error.stack or error.message))
     # Only the build is under test: a slow CDN script (twemoji, MathJax) must not hold up the page.
@@ -77,7 +81,7 @@ def page(request, browser, docs_site):
     page.goto(f"{docs_site}/{ENVIRONMENTS}")
     page.wait_for_selector(PICKER)
     yield page
-    context.close()
+    page.context.close()
     assert [error for error in errors if "select-picker" in error or "vendor/" in error] == []
 
 
@@ -111,6 +115,7 @@ def wait_until_shown(page, task: str):
     )
 
 
+@ON_BOTH_SCREENS
 def test_search_lists_matching_tasks_with_details_and_feeds_the_command(page):
     open_and_search(page, "anymal rough")
     entries = page.locator(f"{LIST} [role=option]")
@@ -157,6 +162,7 @@ def test_open_list_scrolls_to_its_last_entry_and_moves_with_the_page(page):
     sync_api.expect(page.locator(f"{LIST} [role=option]").last).to_be_in_viewport()
 
 
+@ON_BOTH_SCREENS
 def test_escape_and_a_click_outside_close_the_list(page):
     open_and_search(page, "franka")
     page.keyboard.press("Escape")
