@@ -209,8 +209,10 @@ so it must not copy data from the host or draw from Torch's random generators; u
 **Python hooks** can do anything Python can. A hook can take scene entities bound as inputs, such as
 ``inputs={"robot": robot}``, and call any of their methods (writers, setters) or launch its own kernels, and it can
 keep host objects in ``cache``. It runs inside the graphs unless the term is ``capturable=False``, for code that reads
-values on the host: the environment then captures the work before and after it, physics included, and runs it
-between the graphs. An event that writes through an entity's methods declares it as an output,
+values on the host, or the hook takes entities of a scene whose commit cannot be captured, such as OvPhysX's: the
+environment then captures the work before and after it, physics included, and runs it between the graphs. The
+physical property events write through the assets' masked setters, so on Newton they run inside the graphs, also on
+reset. An event that writes through an entity's methods declares it as an output,
 ``outputs={"robot": robot}``, so that the builder orders and commits around it. ``Term(init=fn)`` fills a term's
 state once at startup, on the host, with ``fn(ctx, **params)``.
 

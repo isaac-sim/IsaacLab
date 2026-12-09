@@ -14,3 +14,7 @@
   bind, on backends that read asset data from the simulation when it is read, such as OvPhysX.
 * Changed :data:`~isaaclab_experimental.mdp2.mdp.randomize_actuator_gains` to randomize the gains of explicit and
   Newton-executed actuator groups too, through :meth:`~isaaclab.actuators.ActuatorCollection.set_gains_mask`.
+* Changed :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_mass`,
+  :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_inertia` and
+  :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_com` to write through the assets' masked setters, so
+  that they run inside CUDA graphs on Newton, also as reset events.

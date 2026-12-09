@@ -11,6 +11,7 @@ import pytest
 import torch
 import warp as wp
 from isaaclab_experimental import mdp2
+from isaaclab_experimental.mdp2 import mdp
 
 from isaaclab.sim import SimulationContext
 from isaaclab.utils import replace
@@ -111,29 +112,40 @@ def test_ended_episodes_start_from_the_reset_state(physics):
         env.close()
 
 
-def test_reset_material_event_replays_in_the_graph_on_newton():
-    """On Newton, a reset material event runs inside the step's CUDA graph and draws new materials for the solver in
-    the worlds that reset, every step."""
+def test_reset_property_events_replay_in_the_graph_on_newton():
+    """On Newton, reset events that randomize materials, masses, inertias, and centers of mass run inside the step's
+    CUDA graph and reach the solver in the worlds that reset, every step."""
     task_name = "Isaac-Lift-Franka-MDP2"
     env_cfg, _ = resolve_task_config(task_name, None, overrides=["physics=newton"])
     env_cfg.sim.device = "cuda:0"
     env_cfg.scene.num_envs = 4
-    event = replace(env_cfg.task.events["robot_physics_material"], mode=mdp2.EventMode.RESET)
-    env_cfg.task = replace(env_cfg.task, events={**env_cfg.task.events, "robot_physics_material": event})
+    names = ("robot_physics_material", "object_physics_inertia", "object_scale_mass")
+    events = {name: replace(env_cfg.task.events[name], mode=mdp2.EventMode.RESET) for name in names}
+    target = mdp2.Entity("object")
+    events["object_com"] = mdp2.Event(
+        mdp.randomize_rigid_body_com,
+        mode=mdp2.EventMode.RESET,
+        inputs={"asset": target, "body_ids": target.bodies(".*")},
+        params={"com_range": ((-0.02, 0.02), (-0.02, 0.02), (-0.02, 0.02))},
+    )
+    env_cfg.task = replace(env_cfg.task, events={**env_cfg.task.events, **events})
     env = gym.make(task_name, cfg=env_cfg)
     try:
         env.reset(seed=0)
         unwrapped = env.unwrapped
         target = unwrapped.scene["object"]
-        friction = wp.to_torch(unwrapped.sim.backend_manager.backend.solver.mjw_model.geom_friction)
+        model = unwrapped.sim.backend_manager.backend.solver.mjw_model
+        arrays = (model.geom_friction, model.body_mass, model.body_inertia, model.body_ipos)
+        fields = [wp.to_torch(array) for array in arrays]
         for _ in range(3):
-            before = friction.clone()
+            before = [field.clone() for field in fields]
             pose = target.data.root_link_pose_w.torch.clone()
             pose[0, 0] = unwrapped.scene.env_origins[0, 0] + 1.0
             target.write_root_link_pose_to_sim_index(root_pose=pose[:1], env_ids=[0])
             _, _, terminated, _, _ = env.step(torch.zeros(env.action_space.shape, device=unwrapped.device))
             assert terminated.tolist() == [True, False, False, False]
-            assert (friction != before).flatten(1).any(-1).tolist() == [True, False, False, False]
+            for field, old in zip(fields, before):
+                assert (field != old).flatten(1).any(-1).tolist() == [True, False, False, False]
         assert unwrapped.num_graphs == 1
     finally:
         env.close()

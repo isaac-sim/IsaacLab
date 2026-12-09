@@ -198,8 +198,7 @@ push_by_setting_velocity = Term(torch=_push_by_setting_velocity_torch, warp=_pus
 
 # Physical properties. These events change the physics model through the asset, bound as the ``asset`` input. Like
 # MDP1, each call randomizes the values that the term's ``init`` stores at startup, so repeated calls do not compound.
-# Most select their worlds on the host and run between the CUDA graphs, so they are best run at startup;
-# ``randomize_joint_parameters`` writes through the asset's masked writers and runs inside them.
+# They write through the asset's masked setters, so they run inside the CUDA graphs where the scene's commit does.
 
 
 def _check_randomization(operation: str, distribution: str) -> None:
@@ -240,6 +239,11 @@ def _apply(values: torch.Tensor, samples: torch.Tensor, operation: str) -> torch
     return samples
 
 
+def _mask_of(ids: torch.Tensor, size: int) -> wp.array:
+    """Return a mask of ``size`` elements that selects ``ids``, built on the device."""
+    return wp.from_torch(torch.zeros(size, dtype=torch.bool, device=ids.device).index_fill_(0, ids.long(), True))
+
+
 def _init_body_defaults(ctx: TermContext, *, operation: str = "add", distribution: str = "uniform", **params) -> None:
     """Check the randomization and store the startup masses and inertias of the ``body_ids`` bodies.
 
@@ -273,22 +277,24 @@ def _randomize_rigid_body_mass(
     recompute_inertia: bool = True,
 ) -> None:
     body_ids = body_ids.long()
-    env_ids = mask.nonzero().squeeze(-1)
+    body_mask, env_mask = _mask_of(body_ids, asset.num_bodies), wp.from_torch(mask)
     # The inertias to scale are those at the event's first call, as in MDP1, so that an event before it at startup,
     # such as an inertia offset, stays in them.
-    first = env_ids[captured[env_ids] == 0.0]
-    inertia[first] = asset.data.body_inertia.torch[first][:, body_ids]
-    captured[first] = 1.0
+    first = mask & (captured == 0.0)
+    inertia.copy_(torch.where(first[:, None, None], asset.data.body_inertia.torch[:, body_ids], inertia))
+    captured.masked_fill_(mask, 1.0)
 
-    samples = _samples(rng, mass_distribution_params, distribution, (len(body_ids),))[env_ids]
-    masses = mass[env_ids]
-    new_masses = _apply(masses, samples, operation).clamp(min=1e-6)
-    asset.set_masses_index(masses=new_masses, body_ids=body_ids, env_ids=env_ids)
+    samples = _samples(rng, mass_distribution_params, distribution, (len(body_ids),))
+    new_masses = _apply(mass, samples, operation).clamp(min=1e-6)
+    masses = asset.data.body_mass.torch.clone()
+    masses[:, body_ids] = new_masses
+    asset.set_masses_mask(masses=masses, body_mask=body_mask, env_mask=env_mask)
 
     # Assume uniform density: the inertia scales with the mass.
     if recompute_inertia:
-        inertias = inertia[env_ids] * (new_masses / masses)[..., None]
-        asset.set_inertias_index(inertias=inertias, body_ids=body_ids, env_ids=env_ids)
+        inertias = asset.data.body_inertia.torch.clone()
+        inertias[:, body_ids] = inertia * (new_masses / mass)[..., None]
+        asset.set_inertias_mask(inertias=inertias, body_mask=body_mask, env_mask=env_mask)
 
 
 randomize_rigid_body_mass = Term(
@@ -296,7 +302,6 @@ randomize_rigid_body_mass = Term(
     init=_init_body_defaults,
     state={**_BODY_DEFAULTS, "captured": State(persistent=True)},
     random=True,
-    capturable=False,
 )
 """Add to, scale, or set (``operation`` ``"add"``, ``"scale"``, ``"abs"``) the masses of the ``body_ids`` bodies.
 
@@ -319,18 +324,20 @@ def _randomize_rigid_body_inertia(
     diagonal_only: bool = True,
 ) -> None:
     body_ids = body_ids.long()
-    env_ids = mask.nonzero().squeeze(-1)
-
-    # The inertia tensor is stored as 9 elements; the diagonal is elements 0, 4, and 8.
-    elements = [0, 4, 8] if diagonal_only else list(range(9))
-    samples = _samples(rng, inertia_distribution_params, distribution, (len(body_ids),))[env_ids]
-    inertias = inertia[env_ids]
-    inertias[..., elements] = _apply(inertias[..., elements], samples[..., None], operation)
-    asset.set_inertias_index(inertias=inertias, body_ids=body_ids, env_ids=env_ids)
+    # The inertia tensor is stored as 9 elements; the diagonal is every fourth, elements 0, 4, and 8.
+    elements = slice(None, None, 4) if diagonal_only else slice(None)
+    samples = _samples(rng, inertia_distribution_params, distribution, (len(body_ids),))
+    randomized = inertia.clone()
+    randomized[..., elements] = _apply(inertia[..., elements], samples[..., None], operation)
+    inertias = asset.data.body_inertia.torch.clone()
+    inertias[:, body_ids] = randomized
+    asset.set_inertias_mask(
+        inertias=inertias, body_mask=_mask_of(body_ids, asset.num_bodies), env_mask=wp.from_torch(mask)
+    )
 
 
 randomize_rigid_body_inertia = Term(
-    torch=_randomize_rigid_body_inertia, init=_init_body_defaults, state=_BODY_DEFAULTS, random=True, capturable=False
+    torch=_randomize_rigid_body_inertia, init=_init_body_defaults, state=_BODY_DEFAULTS, random=True
 )
 """Add to, scale, or set the inertias at startup of the ``body_ids`` bodies, one sample per world and body.
 
@@ -373,8 +380,8 @@ def _randomize_actuator_gains(
         samples = _samples(rng, damping_distribution_params, distribution, (num_joints,), offset=num_joints)
         gains["damping"] = actuators.damping
         gains["damping"][:, joint_ids] = _apply(damping, samples, operation)
-    joint_mask = torch.zeros(actuators.num_joints, dtype=torch.bool, device=mask.device).index_fill_(0, joint_ids, True)
-    actuators.set_gains_mask(**gains, joint_mask=wp.from_torch(joint_mask), env_mask=wp.from_torch(mask))
+    joint_mask = _mask_of(joint_ids, actuators.num_joints)
+    actuators.set_gains_mask(**gains, joint_mask=joint_mask, env_mask=wp.from_torch(mask))
 
 
 randomize_actuator_gains = Term(
@@ -466,12 +473,11 @@ def _randomize_rigid_body_com(
     com_range: tuple[tuple[float, float], ...],
 ) -> None:
     body_ids = body_ids.long()
-    env_ids = mask.nonzero().squeeze(-1)
-
     offset = torch.stack([uniform(rng, low, high, offset=axis) for axis, (low, high) in enumerate(com_range)], -1)
-    coms = com[env_ids]
-    coms[..., :3] += offset[env_ids, None]
-    asset.set_coms_index(coms=coms, body_ids=body_ids, env_ids=env_ids)
+    coms = asset.data.body_com_pose_b.torch.clone()
+    coms[:, body_ids] = com
+    coms[:, body_ids, :3] += offset[:, None]
+    asset.set_coms_mask(coms=coms, body_mask=_mask_of(body_ids, asset.num_bodies), env_mask=wp.from_torch(mask))
 
 
 randomize_rigid_body_com = Term(
@@ -479,7 +485,6 @@ randomize_rigid_body_com = Term(
     init=_init_rigid_body_com,
     state={"com": State(shape=("worlds", "body_ids", 7), persistent=True)},
     random=True,
-    capturable=False,
 )
 """Offset the startup centers of mass of the ``body_ids`` bodies by one uniform sample per world from ``com_range``.
 
@@ -500,12 +505,11 @@ def _randomize_rigid_body_material(
     num_bodies = asset.num_bodies
     friction = _material_samples(rng, friction_range, num_buckets, num_bodies, 0)
     restitution = _material_samples(rng, restitution_range, num_buckets, num_bodies, num_bodies)
-    body_mask = torch.zeros(num_bodies, dtype=torch.bool, device=mask.device).index_fill_(0, body_ids.long(), True)
     asset.set_materials_mask(
         static_friction=friction,
         dynamic_friction=friction,
         restitution=restitution,
-        body_mask=wp.from_torch(body_mask),
+        body_mask=_mask_of(body_ids, num_bodies),
         env_mask=wp.from_torch(mask),
     )
 
