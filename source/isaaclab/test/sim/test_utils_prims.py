@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import torch
 
-from pxr import Gf, Sdf, Usd, UsdGeom
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
 import isaaclab.sim as sim_utils
 from isaaclab.sim.utils.prims import _to_tuple  # type: ignore[reportPrivateUsage]
@@ -130,34 +130,62 @@ def test_create_prim_retries_after_missing_usd(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "file_units, stage_units, scale, translation, expected_size, expected_x",
+    "file_units, stage_units, scale, translation, expected_size, expected_x, expected_inertia, expected_limit",
     [
-        (0.001, 1.0, None, None, 1.0, 1.0),
-        (0.001, 0.01, (2.0, 2.0, 2.0), (5.0, 0.0, 0.0), 200.0, 5.0),
-        (None, 1.0, None, None, 1000.0, 1000.0),
+        (0.001, 1.0, None, None, 1.0, 1.0, 0.08, 0.1),
+        (0.001, 0.01, (2.0, 2.0, 2.0), (5.0, 0.0, 0.0), 200.0, 5.0, 800.0, 10.0),
+        (None, 1.0, None, None, 1000.0, 1000.0, 80000000.0, 100.0),
     ],
     ids=["millimeters", "scaled_with_explicit_placement", "unauthored"],
 )
-def test_create_prim_converts_reference_units(
-    tmp_path, file_units, stage_units, scale, translation, expected_size, expected_x
+def test_usd_reference_units(
+    tmp_path, file_units, stage_units, scale, translation, expected_size, expected_x, expected_inertia, expected_limit
 ):
-    """Source dimensions and placement convert once; explicit placement is already in stage units."""
+    """Prepare selected geometry and physics together before placement, without modifying the source."""
     usd_path = str(tmp_path / "cube.usda")
     file_stage = Usd.Stage.CreateNew(usd_path)
     if file_units is not None:
         UsdGeom.SetStageMetersPerUnit(file_stage, file_units)
+        UsdPhysics.SetStageKilogramsPerUnit(file_stage, 0.001)
     root = UsdGeom.Xform.Define(file_stage, "/Asset")
     root.AddTranslateOp().Set(Gf.Vec3d(1000.0, 0.0, 0.0))
     file_stage.SetDefaultPrim(root.GetPrim())
-    UsdGeom.Cube.Define(file_stage, "/Asset/Cube").GetSizeAttr().Set(1000.0)
+    body = UsdGeom.Cube.Define(file_stage, "/Asset/Cube")
+    UsdPhysics.RigidBodyAPI.Apply(body.GetPrim())
+    properties = UsdPhysics.MassAPI.Apply(body.GetPrim())
+    properties.CreateMassAttr(2000.0)
+    properties.CreateDiagonalInertiaAttr((80000000.0,) * 3)
+    variants = root.GetPrim().GetVariantSets().AddVariantSet("size")
+    for name, size in (("small", 500.0), ("large", 1000.0)):
+        variants.AddVariant(name)
+        variants.SetVariantSelection(name)
+        with variants.GetVariantEditContext():
+            body.CreateSizeAttr(size)
+            body.GetSizeAttr().Set(size * 2, 1)
+    variants.SetVariantSelection("small")
+    joint = UsdPhysics.PrismaticJoint.Define(file_stage, "/Asset/Slider")
+    joint.CreateUpperLimitAttr(100.0)
+    drive = UsdPhysics.DriveAPI.Apply(joint.GetPrim(), "linear")
+    drive.CreateStiffnessAttr(100000.0)
     file_stage.Save()
     stage = sim_utils.get_current_stage()
     UsdGeom.SetStageMetersPerUnit(stage, stage_units)
-    prim = sim_utils.create_prim("/World/Asset", usd_path=usd_path, scale=scale, translation=translation, stage=stage)
+    cfg = sim_utils.UsdFileCfg(usd_path=usd_path, scale=scale, variants={"size": "large"})
+    prim = cfg.func("/World/Asset", cfg, translation=translation)
 
     bound = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_]).ComputeWorldBound(prim)
     np.testing.assert_allclose(bound.ComputeAlignedRange().GetSize(), (expected_size,) * 3, rtol=1e-6)
     np.testing.assert_allclose(bound.ComputeAlignedRange().GetMidpoint(), (expected_x, 0, 0), atol=1e-9)
+    imported = stage.GetPrimAtPath("/World/Asset/Cube")
+    assert imported.GetAttribute("physics:mass").Get() == pytest.approx(2000.0 if file_units is None else 2.0)
+    np.testing.assert_allclose(imported.GetAttribute("physics:diagonalInertia").Get(), (expected_inertia,) * 3)
+    assert stage.GetAttributeAtPath("/World/Asset/Slider.physics:upperLimit").Get() == pytest.approx(expected_limit)
+    assert stage.GetAttributeAtPath("/World/Asset/Slider.drive:linear:physics:stiffness").Get() == pytest.approx(
+        100000.0 if file_units is None else 100.0
+    )
+    assert imported.GetAttribute("size").Get(1) == pytest.approx(expected_size * 2 / (scale[0] if scale else 1))
+    assert body.GetSizeAttr().Get() == 500.0
+    assert properties.GetMassAttr().Get() == 2000.0
 
 
 @pytest.mark.parametrize(

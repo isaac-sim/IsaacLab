@@ -676,6 +676,10 @@ def spawn_from_usd_file(
     deformable_values = (cfg.deformable_props, cfg.volume_deformable_props, cfg.surface_deformable_props)
     if cfg.mesh_collision_props is not None and any(value is not None for value in deformable_values):
         raise ValueError("Deformable bodies collide through their simulation mesh and take no 'mesh_collision_props'.")
+    from . import from_files_cfg  # noqa: PLC0415
+
+    is_usd_file = isinstance(cfg, from_files_cfg.UsdFileCfg)
+    variants = cfg.variants if is_usd_file else None
     # In distributed training, serialize asset download and USD stage composition
     # across ranks to prevent file I/O races. Concurrent mmap reads/writes on
     # the same cached USD files cause segfaults in Sdf_CrateFile::_MmapStream::Read.
@@ -691,6 +695,7 @@ def spawn_from_usd_file(
             create_prim(
                 prim_path,
                 usd_path=usd_path,
+                variants=variants,
                 translation=translation,
                 orientation=orientation,
                 scale=cfg.scale,
@@ -698,13 +703,8 @@ def spawn_from_usd_file(
             )
         else:
             logger.warning(f"A prim already exists at prim path: '{prim_path}'.")
-
-    from . import from_files_cfg  # noqa: PLC0415
-
-    # variant selection and rigid-body relocation only exist on USD file spawners
-    is_usd_file = isinstance(cfg, from_files_cfg.UsdFileCfg)
-    if is_usd_file and cfg.variants is not None:
-        select_usd_variants(prim_path, cfg.variants)
+            if variants:
+                select_usd_variants(prim_path, variants, stage=stage)
     # make instance proxies editable before any override tries to author properties on them
     if cfg.make_uninstanceable:
         make_uninstanceable(prim_path, stage=stage)

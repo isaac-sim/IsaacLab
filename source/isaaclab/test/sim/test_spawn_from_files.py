@@ -25,6 +25,7 @@ pytestmark = pytest.mark.integration
 def sim():
     """Create a blank new stage for each test."""
     stage = sim_utils.create_new_stage()
+    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
     yield SimpleNamespace(stage=stage)
 
 

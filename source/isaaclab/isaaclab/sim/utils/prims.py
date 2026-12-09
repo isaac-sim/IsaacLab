@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, Any, ParamSpec, overload
 import torch
 
 from ...utils import to_dict
-from ...utils.assets import retrieve_file_path
 from ...utils.string import to_camel_case
 from .queries import (
     find_matching_prim_paths,
@@ -56,6 +55,7 @@ def create_prim(
     semantic_type: str = "class",
     attributes: dict | None = None,
     stage: Usd.Stage | None = None,
+    variants: object | dict[str, str] | None = None,
 ) -> Usd.Prim:
     """Creates a prim in the provided USD stage.
 
@@ -70,12 +70,8 @@ def create_prim(
 
     The scale is always applied in the local frame.
 
-    A referenced USD file in other units (``metersPerUnit``) is converted to the stage's units:
-
-    * Its root prim is scaled by the ratio of the units, and so is its translation unless the caller gives one.
-    * A file without authored units counts as the stage's units.
-    * Physics values authored in the file (inertia, prismatic joint limits, drive gains), files it references
-      in turn, its up axis, and prims that reset the transform stack are not converted.
+    Referenced assets are prepared in stage units before placement. Geometry and standard USD physics
+    values are converted together; caller transforms then override the prepared root transform.
 
     The function handles various sequence types (list, tuple, numpy array, torch tensor)
     and converts them to properly-typed tuples for operations on the prim.
@@ -103,7 +99,7 @@ def create_prim(
             it is applied directly as local orientation. Defaults to None.
         scale:
             Scaling factor in x, y, z. Applied in local space. Defaults to None,
-            in which case a uniform scale of 1.0 is applied.
+            in which case the referenced asset's scale is preserved.
         usd_path:
             Path to the USD file that this prim will reference. Defaults to None.
         semantic_label:
@@ -114,6 +110,8 @@ def create_prim(
             Key-value pairs of prim attributes to set. Defaults to None, in which case no attributes are set.
         stage:
             The stage to create the prim in. Defaults to None, in which case the current stage is used.
+        variants:
+            Variant selections on the referenced asset before conversion and placement. Defaults to None.
 
     Returns:
         The created USD prim.
@@ -143,7 +141,7 @@ def create_prim(
         ... )
         Usd.Prim(</World/Parent/Sphere>)
     """
-    from pxr import Gf, Pcp, Usd, UsdGeom  # noqa: PLC0415
+    from pxr import UsdGeom  # noqa: PLC0415
 
     if position is not None and translation is not None:
         raise ValueError("Cannot provide both position and translation. Please provide only one.")
@@ -155,7 +153,7 @@ def create_prim(
     if usd_path is None:
         prim = stage.DefinePrim(prim_path, prim_type)
     else:
-        prim = add_usd_reference(prim_path=prim_path, usd_path=usd_path, prim_type=prim_type, stage=stage)
+        prim = add_usd_reference(prim_path, usd_path, prim_type, stage, variants)
     if not prim.IsValid():
         raise ValueError(f"Failed to create prim at path: '{prim_path}' of type: '{prim_type}'.")
     if attributes is not None:
@@ -179,31 +177,6 @@ def create_prim(
     # a world-frame pose is expressed relative to the parent before authoring
     if position is not None:
         translation, orientation = convert_world_pose_to_local(position, orientation, ref_prim=prim.GetParent())
-    if usd_path is not None:
-        # Resolve the source metrics before authoring the final transform. Caller positions use stage units.
-        arcs = Usd.PrimCompositionQuery(prim).GetCompositionArcs()
-        layer = next((arc.GetTargetLayer() for arc in arcs if arc.GetArcType() == Pcp.ArcTypeReference), None)
-        if layer is not None:
-            up_axis = layer.pseudoRoot.GetInfo(UsdGeom.Tokens.upAxis)
-            if layer.pseudoRoot.HasInfo(UsdGeom.Tokens.upAxis) and up_axis != UsdGeom.GetStageUpAxis(stage):
-                logger.warning(
-                    f"'{layer.identifier}' is {up_axis}-up and the stage is not; its up axis is not converted."
-                )
-            meters_per_unit = layer.pseudoRoot.GetInfo(UsdGeom.Tokens.metersPerUnit)
-            units = (
-                meters_per_unit / UsdGeom.GetStageMetersPerUnit(stage)
-                if layer.pseudoRoot.HasInfo(UsdGeom.Tokens.metersPerUnit)
-                else 1.0
-            )
-            if not math.isclose(units, 1.0):
-                transform = Gf.Transform(UsdGeom.Xformable(prim).GetLocalTransformation())
-                scale = tuple(value * units for value in (transform.GetScale() if scale is None else scale))
-                if translation is None:
-                    translation = tuple(transform.GetTranslation() * units)
-                logger.warning(
-                    f"Converting '{layer.identifier}' to stage units: scale {units:g} at '{prim.GetPath()}'. "
-                    "Inertia, prismatic joint limits and linear drive gains authored in the file are not converted."
-                )
     standardize_xform_ops(prim, translation, orientation, scale)
     return prim
 
@@ -983,20 +956,25 @@ USD References and Variants.
 
 
 def add_usd_reference(
-    prim_path: str, usd_path: str, prim_type: str = "Xform", stage: Usd.Stage | None = None
+    prim_path: str,
+    usd_path: str,
+    prim_type: str = "Xform",
+    stage: Usd.Stage | None = None,
+    variants: object | dict[str, str] | None = None,
 ) -> Usd.Prim:
     """Adds a USD reference at the specified prim path on the provided stage.
 
     This function adds a reference to an external USD file at the specified prim path on the provided stage.
     If the prim does not exist, it will be created with the specified type.
 
-    The file is localized in the stage's resolver context before any prim is authored.
+    The selected asset is resolved and prepared in the stage's units before any prim is authored.
 
     Args:
         prim_path: The prim path where the reference will be attached.
         usd_path: The path to USD file to reference.
         prim_type: The type of prim to create if it doesn't exist. Defaults to "Xform".
         stage: The stage to add the reference to. Defaults to None, in which case the current stage is used.
+        variants: Variant selections on the referenced asset before unit conversion. Defaults to None.
 
     Returns:
         The USD prim at the specified prim path.
@@ -1005,11 +983,10 @@ def add_usd_reference(
         FileNotFoundError: When the input USD file is not found at the specified path.
         RuntimeError: When retrieving the file or adding the USD reference fails.
     """
-    from pxr import Ar  # noqa: PLC0415
+    from ..converters.usd_converter import prepare_usd_asset  # noqa: PLC0415
 
     stage = get_current_stage() if stage is None else stage
-    with Ar.ResolverContextBinder(stage.GetPathResolverContext()):
-        usd_path = retrieve_file_path(usd_path)
+    usd_path = prepare_usd_asset(usd_path, stage, variants)
     prim = stage.GetPrimAtPath(prim_path)
     if not prim.IsValid():
         prim = stage.DefinePrim(prim_path, prim_type)

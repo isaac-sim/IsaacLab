@@ -253,28 +253,17 @@ class FileCfg(RigidObjectSpawnerCfg, DeformableObjectSpawnerCfg):
 
 @configclass
 class UsdFileCfg(FileCfg):
-    """USD file to spawn asset from.
+    """Spawn a USD asset after selecting variants and preparing it in stage units.
 
-    USD files are imported directly into the scene. However, given their complexity, there are various different
-    operations that can be performed on them. For example, selecting variants, applying materials, or modifying
-    existing properties.
+    Geometry and standard USD physics quantities are converted together before applying placement transforms.
+    Source files are unchanged. Files without authored units retain destination units. Conversion snapshots
+    the selected composition; assets already in destination units keep live references and variants.
+    Skeletal or backend-specific physics assets with different units require conversion in the authoring
+    pipeline. Up-axis differences warn without conversion.
 
-    To prevent the explosion of configuration parameters, the available operations are limited to the most common
-    ones. These include:
-
-    - **Selecting variants**: This is done by specifying the :attr:`variants` parameter.
-    - **Creating and applying materials**: This is done by specifying the :attr:`visual_material` parameter.
-    - **Modifying existing properties**: This is done by specifying the respective properties in the configuration
-      class. For instance, to modify the scale of the imported prim, set the :attr:`scale` parameter.
-
-    See :meth:`spawn_from_usd` for more information.
-
-    .. note::
-        The configuration parameters include various properties. If not `None`, these properties
-        are modified on the spawned prim in a nested manner.
-
-        If they are set to a value, then the properties are modified on the spawned prim in a nested manner.
-        This is done by calling the respective function with the specified properties.
+    Set :attr:`variants` before spawning. Placement uses :attr:`scale` and the spawn function's translation
+    and orientation arguments. Non-None material and physics property configurations are then applied to
+    the spawned hierarchy. See :func:`spawn_from_usd` for more information.
     """
 
     func: Callable | str = "{DIR}.from_files:spawn_from_usd"
