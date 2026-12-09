@@ -922,7 +922,8 @@ Choosing an image
      - Isaac Lab on the NVIDIA Isaac Sim image, with Kit and RTX rendering
      - You want the default environment, GUI rendering, or anything that needs Isaac Sim
    * - ``kitless``
-     - Ubuntu 24.04, Python 3.12, Newton and OVPhysX physics, OVRTX rendering, four RL libraries
+     - Ubuntu 24.04, Python 3.12, Newton and OVPhysX physics, OVRTX rendering, four RL libraries, and
+       the ``fovi``, ``mimic``, ``newton-neural``, ``teleop``, and ``tetrahedralization`` extras
      - You are training with Newton and want the smallest image; also the only one with no Isaac Sim EULA
 
 Building an image
@@ -994,7 +995,9 @@ Kit-less image
 The kit-less image drops Isaac Sim entirely and builds on Ubuntu 24.04 with Python 3.12. It carries
 Newton physics, OVPhysX physics, OVRTX rendering, and the four core RL frameworks: RL Games, RSL-RL,
 Stable-Baselines3, and SKRL. The ``newton``, ``viser``, and ``rerun`` visualizers are
-included. Use ``--viz newton`` for local visualization with a display available in the container.
+included, as are the ``teleop``, ``mimic``, ``fovi``, ``newton-neural``, and ``tetrahedralization``
+extras that the base image also installs. Use ``--viz newton`` for local visualization with a
+display available in the container.
 ``--viz newton`` opens the OpenGL rasterizer, and its Renderer selector switches the view to the OVRTX
 path tracer. Both can render offscreen without Isaac Sim. To open its window from a direct
 ``docker run``, run ``xhost +local:`` on the host and add ``-e DISPLAY`` and
