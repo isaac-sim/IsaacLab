@@ -77,7 +77,7 @@ from isaaclab_ov.renderers.ovrtx_annotator_utils import (
     decode_stable_id_map,
     decode_stable_id_semantic_id_map,
 )
-from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud
+from isaaclab_ov.renderers.ovrtx_lidar import _consuming_torch_stream, copy_tiled_point_cloud
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg, RtxRenderMode
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     accumulate_mesh_normals,
@@ -1322,7 +1322,9 @@ class OVRTXRenderer(BaseRenderer):
         Each render product is staged before any slice of ``lidar_data`` is written. A product after the
         first starts with the source lidar, and that tile is dropped before the piece is committed. A product
         with no usable frame, or a map error, leaves the previous returns unchanged. Only rows selected by
-        ``env_mask`` are written.
+        ``env_mask`` are written. On CUDA those slice writes are queued on the Warp stream that staged the
+        returns, after the mask check, so they follow that copy kernel. The caller's Torch stream then waits
+        for that Warp stream. CPU writes stay on the calling thread.
 
         A step can return several frames when the render steps across multiple lidar frame boundaries.
         OVRTX 0.8+ (published as 1.0+) does not return incomplete lidar scans, so the newest frame is
@@ -1335,7 +1337,9 @@ class OVRTXRenderer(BaseRenderer):
         """
         num_rays = lidar_data.points.torch.shape[1]
         device = str(lidar_data.points.warp.device)
-        staged: list[tuple[OVRTXLidarRenderProduct, LidarData]] = []
+        due_envs = wp.to_torch(env_mask).reshape(-1)
+        staged: list[tuple[slice, LidarData, torch.Tensor, bool]] = []
+
         for product in render_data.products:
             piece = self._stage_lidar_product(
                 products[product.path].frames,
@@ -1345,24 +1349,48 @@ class OVRTXRenderer(BaseRenderer):
                 device,
                 skip_leading_tiles=0 if product.env_offset == 0 else 1,
             )
+
+            # HDC_TODO: is the silent return good?
             if piece is None:
                 return
-            staged.append((product, piece))
-        for product, piece in staged:
-            stop = product.env_offset + product.num_envs
-            rows = slice(product.env_offset, stop)
-            due = wp.to_torch(env_mask).reshape(-1)[rows].to(device=piece.points.torch.device)
-            if bool(due.all()):
-                lidar_data.points.torch[rows].copy_(piece.points.torch)
-                lidar_data.intensity.torch[rows].copy_(piece.intensity.torch)
-                lidar_data.valid.torch[rows].copy_(piece.valid.torch)
-                continue
-            points = lidar_data.points.torch[rows]
-            intensity = lidar_data.intensity.torch[rows]
-            valid = lidar_data.valid.torch[rows]
-            points.copy_(torch.where(due.view(-1, 1, 1), piece.points.torch, points))
-            intensity.copy_(torch.where(due.view(-1, 1), piece.intensity.torch, intensity))
-            valid.copy_(torch.where(due.view(-1, 1), piece.valid.torch, valid))
+
+            rows = slice(product.env_offset, product.env_offset + product.num_envs)
+            due = due_envs[rows].to(device=piece.points.torch.device)
+            staged.append((rows, piece, due, bool(due.all())))
+
+        # Commit each staged product into its environment slice. A fully selected slice is copied.
+        # A partial mask writes only the selected rows and leaves the others on the previous returns.
+        # CUDA copies are queued on the Warp stream that filled each piece, so they read the staged
+        # returns after the copy kernel. The caller's stream waits for those copies without a host
+        # sync. A caller already on that stream is ordered.
+        on_cuda = lidar_data.points.torch.is_cuda and bool(staged)
+        caller_stream = torch.cuda.current_stream(lidar_data.points.torch.device) if on_cuda else None
+        commit_stream = _consuming_torch_stream(device) if on_cuda else contextlib.nullcontext()
+        with commit_stream:
+            for rows, piece, due, write_all in staged:
+                points = lidar_data.points.torch[rows]
+                intensity = lidar_data.intensity.torch[rows]
+                valid = lidar_data.valid.torch[rows]
+
+                if write_all:
+                    src_points = piece.points.torch
+                    src_intensity = piece.intensity.torch
+                    src_valid = piece.valid.torch
+                else:
+                    src_points = torch.where(due.view(-1, 1, 1), piece.points.torch, points)
+                    src_intensity = torch.where(due.view(-1, 1), piece.intensity.torch, intensity)
+                    src_valid = torch.where(due.view(-1, 1), piece.valid.torch, valid)
+
+                points.copy_(src_points)
+                intensity.copy_(src_intensity)
+                valid.copy_(src_valid)
+
+        # Slice copies ran on Warp's stream. Make later Torch reads of lidar_data wait for them
+        # without a host sync. Skip when Warp has no CUDA stream, or the caller is already on it.
+        if caller_stream is not None:
+            produced = wp.get_stream(device).cuda_stream
+            if produced is not None and int(produced) != int(caller_stream.cuda_stream):
+                caller_stream.wait_stream(torch.cuda.ExternalStream(produced, device=device))
 
     def _stage_lidar_product(
         self,
@@ -1386,6 +1414,7 @@ class OVRTXRenderer(BaseRenderer):
 
         if not frames:
             return None
+
         staged = LidarReturns(num_envs, num_rays, device)
 
         def copy_cloud(render_var) -> None:
