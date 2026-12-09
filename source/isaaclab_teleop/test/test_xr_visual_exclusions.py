@@ -94,3 +94,19 @@ def test_stronger_session_opinion_fails_closed_and_is_preserved(conflict):
         with exclude_visual_meshes(stage, [head]):
             pytest.fail("A stronger source opinion must not silently defeat the exclusion")
     assert stage.GetSessionLayer().ExportToString() == before
+
+
+def test_exclusion_reaches_a_mesh_inside_nested_instances():
+    stage = _scene()
+    UsdGeom.Mesh.Define(stage, "/HeadAsset/mesh")
+    head_root = stage.OverridePrim("/Asset/head")
+    stage.RemovePrim("/Asset/head/mesh")
+    head_root.GetReferences().AddInternalReference("/HeadAsset")
+    head_root.SetInstanceable(True)
+    head = "/World/envs/env_0/Robot/visuals/head/mesh"
+    assert stage.GetPrimAtPath(head).IsInstanceProxy()
+    session = stage.GetSessionLayer().ExportToString()
+    with exclude_visual_meshes(stage, [head]):
+        assert UsdGeom.Imageable(stage.GetPrimAtPath(head)).ComputeVisibility() == UsdGeom.Tokens.invisible
+    assert stage.GetSessionLayer().ExportToString() == session
+    assert stage.GetPrimAtPath(head).IsInstanceProxy()

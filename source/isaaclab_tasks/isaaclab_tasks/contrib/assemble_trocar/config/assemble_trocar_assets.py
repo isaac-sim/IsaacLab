@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from isaaclab.sim import SimulationContext
-from isaaclab.sim.utils import clone, get_current_stage, make_ancestors_uninstanceable
+from isaaclab.sim.utils import clone, get_current_stage, make_ancestors_uninstanceable, make_uninstanceable
 
 if TYPE_CHECKING:
     from pxr import Sdf, Usd
@@ -61,7 +61,9 @@ def _expand_merged_mesh_colliders(stage: Usd.Stage, root_path: Sdf.Path) -> int:
 
     num_meshes = 0
     for path in targets:
+        # The collider and every mesh below it are edited, so expand instances above and within its subtree.
         make_ancestors_uninstanceable(path, stage)
+        make_uninstanceable(path, stage)
         prim = stage.GetPrimAtPath(path)
         enabled = UsdPhysics.CollisionAPI(prim).GetCollisionEnabledAttr().Get()
         approximation = (
