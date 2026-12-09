@@ -55,8 +55,8 @@ copied:
 Per-prim physics properties are not part of ``PhysxCfg``. They are authored
 through the USD schema configurations described in
 :doc:`/source/concepts/schema_cfgs`. PhysX-only schema configurations, such as
-:class:`~isaaclab_isaacsim.sim.schemas.PhysxRigidBodyPropertiesCfg`, live in
-:mod:`isaaclab_isaacsim.sim.schemas`.
+:class:`~isaaclab_ov.sim.schemas.PhysxRigidBodyPropertiesCfg`, live in
+:mod:`isaaclab_ov.sim.schemas`.
 
 Fabric
 ^^^^^^
@@ -243,7 +243,7 @@ PhysX-specific and shared components
 
    * - Area
      - Shared (``isaaclab``)
-     - PhysX-specific (``isaaclab_isaacsim``)
+     - PhysX-specific
    * - Configuration
      - :class:`~isaaclab.sim.SimulationCfg` and ``PhysicsCfg``
      - ``PhysxCfg`` and ``PhysxBackendCfg``
@@ -262,7 +262,7 @@ PhysX-specific and shared components
      - ``PhysxReplicateContext``
    * - USD schemas
      - Shared schema configurations
-     - ``Physx*`` schema configurations in :mod:`isaaclab_isaacsim.sim.schemas`
+     - ``Physx*`` schema configurations in :mod:`isaaclab_ov.sim.schemas`
    * - Scene data
      - :class:`~isaaclab.scene_data.SceneDataProvider`
      - A scene-data backend that reads poses from the tensor view or Fabric

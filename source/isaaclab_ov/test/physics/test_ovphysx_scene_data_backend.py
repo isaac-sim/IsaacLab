@@ -125,9 +125,8 @@ def test_manager_supports_pinned_runtime_api(manager, monkeypatch, tmp_path, dev
     physx = backend.physx
     manager.backend.physx = physx
     monkeypatch.setattr(manager, "get_physics_dt", lambda: 0.02)
-    monkeypatch.setattr(manager, "_sim_time", 0.0)
     version = manager._scene_data_backend.transforms_timestamp
-    manager.step()
+    assert manager.step() == 1
 
     assert PinnedPhysX.cpu_mode is None
     assert physx.constructor["active_cuda_gpus"] == expected_active_cuda_gpus
@@ -135,7 +134,6 @@ def test_manager_supports_pinned_runtime_api(manager, monkeypatch, tmp_path, dev
     assert physx.constructor["config"].cooked_collider_cache_dir == cache_dir
     assert physx.constructor["config"].carbonite_overrides["/ovphysx/clone/useEnvIds"] is device.startswith("cuda")
     assert physx.calls == [("step_sync", 0.02), ("update_articulations_kinematic",)]
-    assert manager._sim_time == 0.02
     assert manager._scene_data_backend.transforms_timestamp > version
     assert not manager.kinematics_dirty
 
@@ -402,7 +400,6 @@ def test_population_dispatch_preserves_requested_data_and_write_ordinal(monkeypa
         assert calls == [(native_stage, "#usda 1.0", 7, 1)]
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize(
     "populate_physics, defer_render_copies",
     [(True, False), (True, True), (False, True)],

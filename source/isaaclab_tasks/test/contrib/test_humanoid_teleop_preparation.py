@@ -128,8 +128,10 @@ def test_humanoid_preparation_preserves_caller_changes_and_rejects_backend_switc
             gym.make(task_name, cfg=prepared)
 
 
-def test_humanoid_preparation_resolves_directly_built_configs():
-    """Direct construction resolves preset defaults and launches with compatible RTX rendering."""
+@pytest.mark.parametrize("unset_physics", [False, True])
+def test_humanoid_preparation_resolves_directly_built_configs(unset_physics: bool) -> None:
+    """Direct construction prepares preset or simulation defaults with compatible RTX rendering."""
+    from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
     from isaaclab_ov.physics import OvPhysxCfg
     from isaaclab_ov.renderers import OVRTXRendererCfg
 
@@ -141,8 +143,13 @@ def test_humanoid_preparation_resolves_directly_built_configs():
     from isaaclab_tasks.contrib.teleop_physics_cfg import prepare_humanoid_teleop_environment
 
     cfg = FixedBaseUpperBodyIKG1EnvCfg()
+    if unset_physics:
+        cfg.sim.physics = None
     prepare_humanoid_teleop_environment(cfg)
-    assert type(cfg.sim.physics) is OvPhysxCfg
+    assert type(cfg.sim.physics) is (NewtonCfg if unset_physics else OvPhysxCfg)
+    if unset_physics:
+        assert isinstance(cfg.sim.physics.solver_cfg, MJWarpSolverCfg)
+        assert cfg.sim.physics.solver_cfg.nconmax == 4096
     validate_launch(cfg, {"visualizer": []})
     assert type(cfg.scene.robot_pov_cam.renderer_cfg) is OVRTXRendererCfg
 

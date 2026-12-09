@@ -1097,7 +1097,6 @@ def test_dictionary_term_rejected(setup_env):
         ObservationManager({"policy": cfg}, setup_env)
 
 
-@pytest.mark.kitless
 def test_presentation_declarations_never_enter_tensor_observations(setup_env):
     """Operator views leave policy dimensions, groups, and recorded observation values unchanged."""
 

@@ -340,6 +340,7 @@ def test_clone_plan_reaches_the_session_stage_through_the_real_cloner(leased_ren
     lease = renderer.acquire_render_lease()
     lease.create_native_pair()
     cfgs = (AssetBaseCfg(prim_path="/World/envs/env_[^/]+/Robot", spawn=SpawnerCfg(spawn_path="/Sources/Robot")),)
+    sim.stage.DefinePrim("/Sources/Robot", "Xform")
     sim.plan = make_clone_plan(cfgs, ((0,),), 2, positions=np.zeros((2, 3), dtype=np.float32))
     replicate(sim.plan)
     assert isinstance(sim.clone_contexts[OvstageReplicateContext], OvstageReplicateContext)

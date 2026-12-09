@@ -77,7 +77,7 @@ For multi-backend tasks, keep backend-specific solver values in the preset wrapp
 
 The `physx` selector is OvPhysX: alias it to the `ovphysx` variant. Preserve explicit Newton and other backend defaults.
 
-For schema presets, import universal fragments and base cfgs from `isaaclab.sim.schemas`, PhysX-specific cfgs from `isaaclab_isaacsim.sim.schemas`, and Newton or MuJoCo cfgs from `isaaclab_newton.sim.schemas`.
+For schema presets, import universal fragments and base cfgs from `isaaclab.sim.schemas`, PhysX-specific cfgs from `isaaclab_ov.sim.schemas`, and Newton or MuJoCo cfgs from `isaaclab_newton.sim.schemas`.
 
 ## Validation Checklist
 

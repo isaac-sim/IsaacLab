@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import torch
 import warp as wp
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_newton.physics import NewtonCfg
 from isaaclab_visualizers.kit import KitBackendCfg
 
 from .. import cloner
@@ -147,7 +147,7 @@ class SimulationContext:
 
         use_isaac_sim = has_kit()
         if self.cfg.physics is None:
-            self.cfg.physics = PhysxCfg()
+            self.cfg.physics = NewtonCfg()
         elif not isinstance(self.cfg.physics, PhysicsCfg):
             raise TypeError(
                 f"SimulationCfg.physics must be a concrete PhysicsCfg, got {type(self.cfg.physics).__name__}."
@@ -256,7 +256,7 @@ class SimulationContext:
         self._is_playing = False
         self._is_stopped = True
 
-        # Monotonic physics-step counter used by camera sensors for data freshness checks.
+        # Physics steps integrated; the simulation time and the freshness checks of camera sensors derive from it.
         self._physics_step_count: int = 0
         # Monotonic render-generation counter. This increments whenever render()
         # is executed and lets downstream camera freshness logic distinguish
@@ -400,7 +400,7 @@ class SimulationContext:
         return self.cfg.dt
 
     def get_physics_step_count(self) -> int:
-        """Return the monotonic physics step counter (incremented each :meth:`step`)."""
+        """Return the physics steps integrated, counted after each :meth:`step` and :meth:`after_replay`."""
         return self._physics_step_count
 
     @property
@@ -621,8 +621,7 @@ class SimulationContext:
         # Block while the GUI timeline is paused so the entire training loop freezes.
         # See: https://github.com/isaac-sim/IsaacLab/issues/4279
         self._wait_while_paused()
-        self._physics_step_count += 1
-        self.backend_manager.step()
+        self._physics_step_count += self.backend_manager.step()
         if render and self.is_rendering:
             self.render()
 
@@ -643,15 +642,14 @@ class SimulationContext:
         """Do the host work of :meth:`step` for steps whose device work a CUDA graph replayed.
 
         A replayed graph runs the physics steps it recorded, but not their host work: this blocks while the timeline
-        or a visualizer is paused, counts the steps, and lets the physics backend account for them, such as its
-        simulation time.
+        or a visualizer is paused, lets the physics backend account for the steps, and counts the physics steps they
+        integrated.
 
         Args:
             num_steps: Calls of :meth:`step` that the graph recorded.
         """
         self._wait_while_paused()
-        self._physics_step_count += num_steps
-        self.backend_manager.after_replay(num_steps)
+        self._physics_step_count += self.backend_manager.after_replay(num_steps)
 
     def render(self, mode: int | None = None, skip_app_pumping: bool = False) -> None:
         """Update visualizers and render the scene.

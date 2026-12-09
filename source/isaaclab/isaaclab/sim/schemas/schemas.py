@@ -58,10 +58,10 @@ MESH_APPROXIMATION_TOKENS = {
 # Lazy accessors. These lists were used by the legacy ``usd_api`` / ``physx_api`` instance-
 # field dispatch in ``modify_mesh_collision_properties``. The new metadata-driven writer
 # does not consult them, but they are preserved as a public API so external code that
-# imported them keeps working. The PhysX leaves now live in ``isaaclab_isaacsim``; we resolve
-# them lazily so this module does not import ``isaaclab_isaacsim`` at load time.
+# imported them keeps working. The PhysX leaves now live in ``isaaclab_ov``; we resolve
+# them lazily so this module does not import ``isaaclab_ov`` at load time.
 def _get_physx_mesh_collision_cfgs() -> list:
-    from isaaclab_isaacsim.sim.schemas import schemas_cfg as _physx_cfg
+    from isaaclab_ov.sim.schemas import schemas_cfg as _physx_cfg
 
     return [
         _physx_cfg.PhysxConvexHullPropertiesCfg,
@@ -82,7 +82,7 @@ class _LazyList:
     """Lazy list whose contents are produced on first access.
 
     Used to keep the public ``PHYSX_MESH_COLLISION_CFGS`` / ``USD_MESH_COLLISION_CFGS`` symbols
-    resolvable for callers that imported them, without triggering an ``isaaclab_isaacsim`` import
+    resolvable for callers that imported them, without triggering an ``isaaclab_ov`` import
     at this module's load time.
     """
 
@@ -2148,9 +2148,12 @@ def _setup_deformable_meshes(
                 raise ValueError(f"Mesh prim path '{sim_mesh_prim.GetPrimPath()}' is not valid.")
 
     matching_prims = get_all_matching_child_prims(prim_path, lambda p: p.GetTypeName() == "Mesh", stage=stage)
-    if len(matching_prims) == 0:
-        # with a TetMesh but no Mesh, the TetMesh surface becomes the visual mesh
-        if sim_mesh_prim is not None:
+    if len(matching_prims) == 0 and sim_mesh_prim is None:
+        raise ValueError(f"Could not find any visual mesh in '{prim_path}'. Please check asset.")
+    # with a TetMesh and no visual geometry, the TetMesh surface becomes the visual mesh
+    if sim_mesh_prim is not None and len(matching_prims) <= 1:
+        vis_mesh = UsdGeom.Mesh(matching_prims[0]) if matching_prims else None
+        if vis_mesh is None or not vis_mesh.GetPointsAttr().Get():
             tet_mesh_prim = UsdGeom.TetMesh(sim_mesh_prim)
             surface_indices = UsdGeom.TetMesh.ComputeSurfaceFaces(tet_mesh_prim, Usd.TimeCode.Default())
             if surface_indices is None or len(surface_indices) == 0:
@@ -2158,19 +2161,12 @@ def _setup_deformable_meshes(
                     f"Deformable body at '{prim_path}' has no surface indices on its TetMesh prim; "
                     "cannot sync to visual mesh."
                 )
-            vis_mesh_prim = create_prim(
-                prim_path + "/vis_mesh",
-                prim_type="Mesh",
-                attributes={
-                    "points": tet_mesh_prim.GetPointsAttr().Get(),
-                    "faceVertexIndices": np.asarray(surface_indices).flatten(),
-                    "faceVertexCounts": [3] * len(surface_indices),
-                },
-                stage=stage,
-            )
-            matching_prims = [vis_mesh_prim]
-        else:
-            raise ValueError(f"Could not find any visual mesh in '{prim_path}'. Please check asset.")
+            if vis_mesh is None:
+                vis_mesh = UsdGeom.Mesh.Define(stage, prim_path + "/vis_mesh")
+                matching_prims = [vis_mesh.GetPrim()]
+            vis_mesh.CreatePointsAttr(tet_mesh_prim.GetPointsAttr().Get())
+            vis_mesh.CreateFaceVertexIndicesAttr(np.asarray(surface_indices).flatten())
+            vis_mesh.CreateFaceVertexCountsAttr([3] * len(surface_indices))
     if len(matching_prims) > 1:
         mesh_paths = [p.GetPrimPath() for p in matching_prims]
         raise ValueError(
@@ -2362,22 +2358,9 @@ def define_deformable_body_properties(
         sim_api = "PhysicsSurfaceDeformableSimAPI" if deformable_type == "surface" else "PhysicsVolumeDeformableSimAPI"
         if not sim_mesh_prim.AddAppliedSchema(sim_api):
             raise RuntimeError(f"Failed to set {deformable_type} deformable body API on prim '{sim_mesh_prim_path}'.")
-        # TODO: Temporary solution for Newton: Overwrite visual mesh with tet mesh surface points or copy
-        # surface sim mesh to vis mesh. In the future we can have separate visual from simulation mesh.
-        # This currently does not work if an asset is loaded where the visual mesh is not the simulation mesh surface.
-        vis_mesh = UsdGeom.Mesh(vis_mesh_prim)
-        if deformable_type == "volume":
-            tet_mesh_prim = UsdGeom.TetMesh(sim_mesh_prim)
-            surface_indices = tet_mesh_prim.GetSurfaceFaceVertexIndicesAttr().Get()
-            if surface_indices is None or len(surface_indices) == 0:
-                raise ValueError(
-                    f"Deformable body at '{prim_path}' has no surface indices on its TetMesh prim; "
-                    "cannot sync to visual mesh."
-                )
-            vis_mesh.GetPointsAttr().Set(tet_mesh_prim.GetPointsAttr().Get())
-            vis_mesh.GetFaceVertexIndicesAttr().Set(np.asarray(surface_indices).flatten())
-            vis_mesh.GetFaceVertexCountsAttr().Set([3] * len(surface_indices))
-        else:
+        # Volume visual meshes keep their authored topology; scene data embeds them in the tetrahedra.
+        if deformable_type == "surface":
+            vis_mesh = UsdGeom.Mesh(vis_mesh_prim)
             sim_mesh = UsdGeom.Mesh(sim_mesh_prim)
             vis_mesh.GetFaceVertexIndicesAttr().Set(sim_mesh.GetFaceVertexIndicesAttr().Get())
             vis_mesh.GetFaceVertexCountsAttr().Set(sim_mesh.GetFaceVertexCountsAttr().Get())

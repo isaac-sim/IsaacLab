@@ -112,9 +112,17 @@ The delay is sampled uniformly from ``[min_delay, max_delay]`` at reset.
 for linkages whose effective lever arm changes through their range of motion.
 
 **ActuatorNetMLP / ActuatorNetLSTM.** Learned torque models that use joint-position error and
-velocity history and clip output with the DC-motor envelope. ``network_file`` is an ONNX model, or a
-TorchScript checkpoint exported to ONNX when the actuator loads; the network runs with Warp-NN, so it must use
-operators that Warp-NN supports. See the :mod:`isaaclab.actuators` API reference for configuration details.
+velocity history and clip output with the DC-motor envelope. For Isaac Lab-managed actuators, the
+``network_file`` extension selects the runtime: an ``.onnx`` model runs with Warp-NN and can be
+recorded in a CUDA graph; a TorchScript checkpoint runs with Torch and cannot. There is no automatic
+fallback between the two. An unsupported ONNX operator or tensor shape fails during initialization.
+To keep Warp-NN for a legacy ANYdrive checkpoint, use ``anydrive_3_lstm.onnx`` in place of
+``anydrive_3_lstm_jit.pt`` in the same asset directory, as the standard ANYmal configuration already does.
+
+``use_newton_actuators`` selects the Newton-managed actuator path, which handles model files through
+Newton's neural drive. ONNX LSTM files use Newton's neural-drive layout, with scales and graph names
+in the model and metadata describing their roles and state size. See the
+:mod:`isaaclab.actuators` API reference for configuration details.
 
 **BamActuatorCfg.** A parameter-identified model of a small voltage-controlled servo, described in
 :ref:`actuators-bam`. Unlike the PD models it takes no stiffness or damping: its position loop is

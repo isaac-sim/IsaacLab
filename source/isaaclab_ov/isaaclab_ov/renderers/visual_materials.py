@@ -64,7 +64,7 @@ class OVRTXVisualMaterialWriter:
         self._event = wp.Event(device=self._device)
         with contextlib.ExitStack() as resources:
             for channel, attribute_name, shader_paths, rows, dtype, shape in groups:
-                if renderer._use_ovstage:
+                if renderer.backend.cfg.use_ovstage:
                     address = resources.enter_context(renderer.scene.query(shader_paths))
                 else:
                     address = renderer.backend.renderer.bind_attribute(
@@ -97,7 +97,7 @@ class OVRTXVisualMaterialWriter:
             for channel, address, attribute_name, rows in self._addresses:
                 if channel not in channels:
                     continue
-                if renderer._use_ovstage:
+                if renderer.backend.cfg.use_ovstage:
                     operation = renderer.scene.stage.write_attribute(
                         address,
                         attribute_name,

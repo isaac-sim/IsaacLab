@@ -13,8 +13,6 @@ import torch
 from isaaclab.managers import ActionInput, ActionInputCfg, ActionManager, ActionTerm, ActionTermCfg
 from isaaclab.utils import configclass
 
-pytestmark = pytest.mark.kitless
-
 
 class _Action(ActionTerm):
     def __init__(self, cfg, env):

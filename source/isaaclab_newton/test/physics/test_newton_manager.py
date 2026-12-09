@@ -25,6 +25,7 @@ from isaaclab_newton.envs.mdp import solver_fault
 from isaaclab_newton.physics import (
     FeatherstoneSolverCfg,
     KaminoPADMMSolverCfg,
+    MJWarpSolver,
     MJWarpSolverCfg,
     MPMSolverCfg,
     NewtonBackend,
@@ -90,6 +91,55 @@ def test_native_body_variants_have_one_geometry_owner():
         assert all(symbol not in path.read_text() for symbol in forbidden)
 
 
+@pytest.mark.kitless
+@pytest.mark.parametrize(
+    "binding, expected, use_authored_scales",
+    [
+        pytest.param(
+            ([2, 0, 1], False),
+            [[13, 17, 16], [7, 9.5, 12], [3, 4.5, 6.5], [5, 7, 13]],
+            False,
+            id="open",
+        ),
+        pytest.param(
+            ([2, 0, 1], True),
+            [[9, 12, 14.5], [7, 9.5, 12], [3, 4.5, 6.5]],
+            True,
+            id="closed_with_authored_scales",
+        ),
+    ],
+)
+def test_cable_geometry_preserves_open_ends_and_closes_periodic_seam(
+    binding: tuple[list[int], bool], expected: list[list[float]], use_authored_scales: bool
+) -> None:
+    """Open cables retain their endpoints and periodic cables use the authored capsule lengths."""
+    poses = wp.array(
+        [[1, 2, 3, 0, 0, 0, 1], [5, 7, 11, 0, 0, 0, 1], [13, 17, 19, 0, 0, 0, 1]],
+        dtype=wp.transformf,
+        device="cpu",
+    )
+    authored_scales = [(0.1, 1, 0.1), (0.1, 2, 0.1), (0.1, 3, 0.1)]
+    model_scales = [(1.0, 1.0, 1.0)] * 3 if use_authored_scales else authored_scales
+    model = SimpleNamespace(
+        device=wp.get_device("cpu"),
+        shape_body=wp.array([0, 1, 2], dtype=wp.int32, device="cpu"),
+        shape_transform=wp.array([wp.transform_identity()] * 3, dtype=wp.transformf, device="cpu"),
+        shape_scale=wp.array(model_scales, dtype=wp.vec3f, device="cpu"),
+    )
+    manager = SimpleNamespace(
+        backend=SimpleNamespace(
+            model=model, state_0=SimpleNamespace(body_q=poses), solver=None, transforms_may_change_on_graph_replay=False
+        )
+    )
+    backend = NewtonSceneDataBackend(manager)
+    cable_scales = (
+        {index: wp.vec3(*scale) for index, scale in enumerate(authored_scales)} if use_authored_scales else None
+    )
+    backend.initialize_geometry([], {"/Cable": binding}, cable_scales)
+    points = SceneDataProvider(backend).get_geometry_points()
+    np.testing.assert_allclose(points["/Cable"].numpy(), expected)
+
+
 @pytest.mark.parametrize(
     "num_substeps, collision_decimation, should_warn",
     [(8, 0, False), (8, 7, False), (8, 8, True), (8, 16, True)],
@@ -118,7 +168,6 @@ def test_collision_cfg_leaves_max_triangle_pairs_to_newton():
     assert args["include_static_kinematic_pairs"] is True
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_collision_cfg_filters_static_and_kinematic_pairs(device):
     """Disabling static/kinematic pairs drops immovable-immovable contacts while keeping dynamic contacts."""
@@ -207,7 +256,6 @@ def test_all_shapes_sdf_config_validates_after_update():
     cfg.validate()
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_all_shapes_sdf_provisions_analytic_colliders(device):
     """Ordinary and variant colliders have SDFs without overriding authored settings."""
@@ -275,7 +323,7 @@ def test_all_shapes_sdf_provisions_analytic_colliders(device):
     )
     assert (backend.model._shape_sdf_index.numpy() >= 0).all()
     scene_data = NewtonSceneDataBackend(SimpleNamespace(backend=backend))
-    scene_data.initialize_geometry([], {"cable": [cable]}, {cable: cable_scale})
+    scene_data.initialize_geometry([], {"cable": ([cable], False)}, {cable: cable_scale})
     source, _ = scene_data.get_geometry_batches()[0]
     assert backend.model.shape_scale.numpy()[cable, 1] == 1.0
     assert source.shape_scale.numpy()[cable, 1] == pytest.approx(0.13)
@@ -549,55 +597,37 @@ def test_deterministic_request_resolves_to_the_mode_the_solver_applies(
     assert newton_backend._resolve_deterministic_mode(cfg) == expected
 
 
-@pytest.mark.parametrize("collision_cfg", [None, NewtonCollisionPipelineCfg()], ids=["default", "configured"])
-def test_deterministic_collision_pipeline_grows_with_the_solver_contact_capacity(collision_cfg):
-    """Contact allocation can rebuild the pipeline but must leave solver output allocation to its caller."""
-    pipelines, prepared, observable_requests = [], [], []
-
-    class FakePipeline:
-        def __init__(self, **kwargs):
-            pipelines.append(kwargs)
-            self.rigid_contact_max = kwargs.get("rigid_contact_max") or 1
-
-        def contacts(self):
-            return SimpleNamespace(rigid_contact_max=self.rigid_contact_max)
-
-    class RecordingSolver(NewtonSolver):
-        def build(self, model, mode, env_template):
-            return SimpleNamespace(
-                get_max_contact_count=lambda: 2,
-                observables=lambda *args, **kwargs: observable_requests.append((args, kwargs)),
-            )
-
-        def create_collision_pipeline(self, **kwargs):
-            return FakePipeline(**kwargs)
-
-        def prepare_contacts(self, contacts, pipeline):
-            prepared.append(contacts)
-
-    solver_cfg = NewtonSolverCfg(class_type=RecordingSolver)
-    ops = RecordingSolver(solver_cfg, None, wp.DeterministicMode.GPU_TO_GPU)
-    backend = backend_stub(
-        cfg=NewtonCfg(collision_cfg=collision_cfg, solver_cfg=solver_cfg),
-        model=None,
-        solver=ops.native,
-        solver_ops=ops,
-        collision_pipeline=None,
-        contact_sensors={"foot": object()},
-        device="cpu",
-        deterministic_mode=wp.DeterministicMode.GPU_TO_GPU,
+@pytest.mark.parametrize(
+    ("configured", "model_capacity", "expected"), [(None, None, 8), (2, 16, 8), (16, None, 16), (None, 16, 16)]
+)
+def test_collision_pipeline_sizes_contacts_once_for_the_solver(configured, model_capacity, expected, monkeypatch):
+    """Allocate once at the solver capacity, honoring larger explicit pipeline or model capacities."""
+    builder = newton.ModelBuilder()
+    builder.add_shape_sphere(builder.add_body(), radius=0.1)
+    cfg = NewtonCfg(
+        solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False, nconmax=8),
+        collision_cfg=NewtonCollisionPipelineCfg(rigid_contact_max=configured),
     )
+    cfg.solver_cfg.class_type.prepare_builder(cfg.solver_cfg, builder)
+    backend = NewtonBackend(NewtonBackendCfg(physics_cfg=cfg, device="cpu"), builder, dt=0.01)
+    backend.model.rigid_contact_max = model_capacity
+    pipelines = []
+    create_pipeline = MJWarpSolver.create_collision_pipeline
 
-    backend._allocate_contacts()
+    def record_pipeline(self, **kwargs):
+        pipeline = create_pipeline(self, **kwargs)
+        pipelines.append(pipeline)
+        return pipeline
 
-    assert pipelines[1] == {**pipelines[0], "rigid_contact_max": 2}
-    assert pipelines[0]["deterministic"] is True
-    assert backend.contacts.rigid_contact_max == 2
-    assert prepared == [backend.contacts]
-    assert observable_requests == []
+    monkeypatch.setattr(MJWarpSolver, "create_collision_pipeline", record_pipeline)
+    backend.init_solver()
+    backend._allocate_contacts()  # Contact-sensor registration must reuse the existing pipeline.
+
+    assert len(pipelines) == 1
+    assert backend.contacts.rigid_contact_max == expected
+    assert backend.solver_observables is None
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_hydroelastic_contacts_keep_per_contact_stiffness_when_nconmax_grows(device: str) -> None:
     builder = newton.ModelBuilder(gravity=(0.0, 0.0, -9.81))

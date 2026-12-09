@@ -34,8 +34,6 @@ from isaaclab.sim import (
 )
 from isaaclab.utils.tensor_processors.tensor_processor_cfg import TensorProcessorCfg
 
-pytestmark = pytest.mark.kitless
-
 CAMERA_MODEL = {"model": "pinhole", "image_size": (480, 640), "intrinsics": (550.0, 550.0, 319.5, 239.5)}
 
 

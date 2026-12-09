@@ -17,7 +17,7 @@ from isaaclab.cloner import make_clone_plan, make_valid_clone_combinations
 from isaaclab_tasks.contrib.heterogeneous_tasks import heterogeneous_tasks_env_cfg as catalog
 from isaaclab_tasks.utils import resolve_task_config
 
-pytestmark = [pytest.mark.unit, pytest.mark.kitless]
+pytestmark = pytest.mark.unit
 
 
 def test_bounded_combinations_do_not_expand_the_object_product():

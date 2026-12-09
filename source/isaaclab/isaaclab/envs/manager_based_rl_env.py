@@ -224,8 +224,9 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         Returns:
             A tuple containing the observations, rewards, resets (terminated and truncated) and extras.
         """
-        # terminal observations belong to the step that captured them
+        # terminal observations and published images belong to the step that captured them
         self.extras.pop("final_obs", None)
+        self.extras.pop("images", None)
         self.action_manager.process_action(action.to(self.device))
         if self._physics_handles_actions is None:
             self._handle_physics_actions()
@@ -262,8 +263,9 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
 
         self.recorder_manager.record_post_step()
 
-        # Operator requests share the task reset boundary. reset_buf keeps reporting task
-        # outcomes only, so reset events can tell a finished episode from a requested one.
+        # Resolve automatic, operator and visualizer-requested resets before capturing or changing
+        # state. reset_buf keeps reporting task outcomes only, so reset events can tell a finished
+        # episode from a requested one.
         if self.sim.consume_reset_request():
             self.request_reset()
         reset_mask = self.reset_buf
@@ -271,26 +273,17 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
             self.reset_terminated |= self._requested_reset_buf & ~self.reset_buf
             reset_mask = self.reset_buf | self._requested_reset_buf
             self._requested_reset_buf = None
-
-        # -- reset envs that terminated/timed-out or were requested, and log the episode information
         reset_env_ids = reset_mask.nonzero(as_tuple=False).squeeze(-1).int()
         if len(reset_env_ids) > 0:
-            # capture the terminal observation before reset and expose it for Same-Step autoreset.
             if self.cfg.compute_final_obs:
                 self.extras["final_obs"] = self.observation_manager.compute()
             self.recorder_manager.record_pre_reset(reset_env_ids)
-
             self._reset_idx(reset_env_ids)
-
-            # if sensors are added to the scene, make sure we render to reflect changes in reset
-            if self.render_enabled and is_rendering and self.has_rtx_sensors and self.cfg.num_rerenders_on_reset > 0:
+            self.sim.forward()
+            if self.render_enabled and is_rendering and self.has_rtx_sensors:
                 for _ in range(self.cfg.num_rerenders_on_reset):
                     self.sim.render()
             self.recorder_manager.record_post_reset(reset_env_ids)
-
-        if len(reset_env_ids) > 0:
-            # Reset writes invalidate derived body poses used by observations and rewards.
-            self.sim.forward()
 
         self.command_manager.compute(dt=self.step_dt)
         if "interval" in self.event_manager.active_terms:

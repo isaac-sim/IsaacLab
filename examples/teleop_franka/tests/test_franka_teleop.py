@@ -20,7 +20,7 @@ from isaaclab.utils import to_dict, validate
 
 from isaaclab_tasks.utils import resolve_task_config
 
-pytestmark = [pytest.mark.unit, pytest.mark.kitless]
+pytestmark = pytest.mark.unit
 
 
 @pytest.mark.parametrize(
