@@ -624,11 +624,13 @@ def write_body_materials(
         body_mask: Body mask. If None, then all bodies are updated. Shape is (num_bodies,).
         env_mask: Environment mask. If None, then all the instances are updated. Shape is (num_instances,).
     """
-    current = wp.to_torch(view.get_material_properties())
     values = torch.stack([wp.to_torch(value) if isinstance(value, wp.array) else value for value in materials], -1)
+    rows = torch.arange(len(values)) if env_mask is None else wp.to_torch(env_mask).cpu().nonzero().squeeze(-1)
+    if not len(rows):
+        return
+    current = wp.to_torch(view.get_material_properties())
     values = values.cpu()[:, shape_bodies]
     values[..., 2] = torch.where(current[..., 2] < 0.0, current[..., 2], values[..., 2])
     shapes = slice(None) if body_mask is None else wp.to_torch(body_mask).cpu()[shape_bodies]
     current[:, shapes] = values[:, shapes]
-    rows = torch.arange(len(current)) if env_mask is None else wp.to_torch(env_mask).cpu().nonzero().squeeze(-1)
-    view.set_material_properties(wp.from_torch(current), indices=wp.from_torch(rows.int()))
+    view.set_material_properties(wp.from_torch(current), wp.from_torch(rows.int()))

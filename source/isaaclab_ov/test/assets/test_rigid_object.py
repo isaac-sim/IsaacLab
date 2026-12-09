@@ -396,6 +396,10 @@ def test_rigid_object_real_ovphysx_seams(scene: _RigidScene) -> None:
     expected_raw_materials = raw_materials_before.clone()
     expected_raw_materials[1] = torch.tensor([0.4, 0.2, 0.1])
     torch.testing.assert_close(wp.to_torch(rigid_object.root_view.get_material_properties()), expected_raw_materials)
+    rigid_object.set_materials_mask(
+        static_friction=values, dynamic_friction=values, restitution=values, env_mask=wp.zeros_like(env_mask)
+    )
+    torch.testing.assert_close(wp.to_torch(rigid_object.root_view.get_material_properties()), expected_raw_materials)
 
     initial_velocity = rigid_object.data.root_com_vel_w.torch.clone()
     forces = torch.zeros((_NUM_CUBES, 1, 3), device=device)
