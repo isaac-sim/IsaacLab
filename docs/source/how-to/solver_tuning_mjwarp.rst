@@ -67,15 +67,26 @@ rows per environment; contacts can consume multiple rows, and joint limits,
 drives, equality constraints, and mimic constraints also consume rows. Do not
 derive ``njmax`` directly from ``nconmax``.
 
-With ``NewtonCfg.debug_mode=True`` and the GPU MJWarp backend
-(``MJWarpSolverCfg.use_mujoco_cpu=False``), the MJWarp driver reports capacity
-overflow and names the exhausted buffer: ``nconmax``, ``njmax`` / ``njmax_nnz``,
+With ``NewtonCfg.debug_mode=True`` or ``MJWarpSolverCfg.overflow_action="warn"``,
+the standalone GPU MJWarp solver reports capacity overflows and names the
+exhausted buffer: ``nconmax``, ``njmax`` / ``njmax_nnz``,
 the collision pipeline's ``rigid_contact_max``, and MuJoCo Warp's broadphase,
 narrowphase, CCD, height-field, and related buffers. Each buffer is reported
-once per solver instance. Overflow flags accumulate across all solver substeps on
-the device and are checked on the host after a completed step or outer CUDA graph
-replay. This adds a device-to-host synchronization in debug mode. MJWarp entries
-inside coupled solvers are not covered.
+once per solver instance. ``overflow_action="raise"`` raises ``RuntimeError``
+for each completed batch containing an overflow. Flags accumulate across all
+solver substeps on the device and are checked after a completed step or outer
+CUDA graph replay. A graph finishes before the host reports its failures; these
+checks do not stop between captured physics steps. Enabled diagnostics add a
+device-to-host synchronization. Native CPU MuJoCo and MJWarp entries inside
+coupled solvers do not support these diagnostics.
+
+Set ``MJWarpSolverCfg.track_peak_usage=True`` to track buffer occupancy across
+every substep. :meth:`~isaaclab_newton.physics.MJWarpSolver.peak_usage` reads the
+lifetime maxima for total active contacts (``nacon``), per-world constraint rows
+(``nefc_max``), and total broadphase candidates (``ncollision``, for rigid-only
+scenes using MuJoCo contacts). MuJoCo reuses the candidate counter during flex
+collision. World resets preserve the maxima. Full buffers may clip counts, so
+check overflow flags as well when sizing capacities.
 
 Increase the relevant capacity when diagnostics show an overflow, contacts
 disappear in dense states, or behavior changes with object count. Measure the

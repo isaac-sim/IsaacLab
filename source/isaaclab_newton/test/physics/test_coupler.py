@@ -225,6 +225,8 @@ def test_config_validation_requires_newton_solver_config():
         ),
         (MPMSolverCfg(), {}, NotImplementedError, "must set in_place=True"),
         (MJWarpSolverCfg(use_mujoco_cpu=True), {}, NotImplementedError, "reset-mask lifecycle"),
+        (MJWarpSolverCfg(overflow_action="raise"), {}, NotImplementedError, "standalone solver"),
+        (MJWarpSolverCfg(track_peak_usage=True), {}, NotImplementedError, "standalone solver"),
     ],
 )
 def test_config_validation_rejects_unsupported_nested_lifecycle(solver_cfg, entry_kwargs, error_type, match):

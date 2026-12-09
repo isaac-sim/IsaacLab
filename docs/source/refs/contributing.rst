@@ -519,6 +519,10 @@ environment. Costs that are small for one environment can dominate a large batch
   transfers or scalar reads that synchronize the device in hot paths.
 * Allocate expensive optional buffers on first use when their lifecycle permits it. Account for graph
   capture: any required allocation must happen before capture when the allocator requires it.
+* Keep asynchronous diagnostics with their computation: accumulate failures on the device and report
+  them at the host completion boundary, after publishing state and time. Diagnostic options must not
+  disable graph capture just to run Python checks between captured steps. Document the reporting
+  boundary and exercise it with a real graph replay.
 
 Naming and Documentation
 ^^^^^^^^^^^^^^^^^^^^^^^^

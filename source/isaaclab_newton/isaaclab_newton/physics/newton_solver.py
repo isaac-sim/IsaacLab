@@ -114,9 +114,6 @@ class NewtonSolver:
     ignored_model_changes: ClassVar[Mapping[ModelFlags, str]] = {}
     """Model changes the solver does not apply after construction, mapped to the warning logged once."""
 
-    diagnostic_kinds: ClassVar[frozenset[str]] = frozenset()
-    """Solver outputs needed by :meth:`check_step` in debug mode, filtered by native support."""
-
     # ----- Before the model exists -----
 
     @classmethod
@@ -172,7 +169,7 @@ class NewtonSolver:
         """Initialize enabled, supported diagnostics before capture.
 
         Args:
-            observables: Step outputs containing the supported :attr:`diagnostic_kinds`, supplied to every
+            observables: Step outputs containing the supported :meth:`diagnostic_kinds`, supplied to every
                 :meth:`step` call.
         """
 
@@ -265,6 +262,10 @@ class NewtonSolver:
     def eval_fk(self, state: State, world_mask: wp.array | None, fk_mask: wp.array | None) -> None:
         """Update body state from the joint coordinates of the masked articulations; ``None`` selects everything."""
         eval_fk(self.native.model, state.joint_q, state.joint_qd, state, fk_mask)
+
+    def diagnostic_kinds(self, debug: bool) -> frozenset[str]:
+        """Native solver outputs needed by the configured diagnostics."""
+        return frozenset()
 
     def check_step(self, debug: bool) -> None:
         """Raise asynchronous solver failures after completed work, and log diagnostics when ``debug`` is set."""

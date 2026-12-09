@@ -548,7 +548,7 @@ class NewtonBackend:
         if not ops.single_state:
             ops.init_state(self.state_1)
         self._allocate_contacts()
-        diagnostic = ops.diagnostic_kinds & solver.supported_observables if self.cfg.debug_mode else frozenset()
+        diagnostic = ops.diagnostic_kinds(self.cfg.debug_mode) & solver.supported_observables
         step_kinds = set(observable_kinds or ()) | diagnostic
         requested = set(step_kinds)
         if self.contact_sensors:

@@ -245,6 +245,13 @@ def test_mujoco_cpu_reports_an_explicit_mode_instead_of_applying_it(caplog):
 
     assert mode == wp.DeterministicMode.NOT_GUARANTEED
     assert any("already reproducible" in record.getMessage() for record in caplog.records)
+    for cfg in (
+        MJWarpSolverCfg(overflow_action="invalid"),
+        MJWarpSolverCfg(use_mujoco_cpu=True, overflow_action="raise"),
+        MJWarpSolverCfg(use_mujoco_cpu=True, track_peak_usage=True),
+    ):
+        with pytest.raises(ValueError):
+            cfg.validate()
 
 
 def test_mjwarp_reports_only_new_capacity_overflows(recorded_mujoco_kwargs, caplog) -> None:
@@ -266,6 +273,7 @@ def test_mjwarp_reports_only_new_capacity_overflows(recorded_mujoco_kwargs, capl
         assert not caplog.records
         masks.assign(np.array([nconmax | limits, constraints, 0], dtype=np.int32))
         driver.check_step(True)
+        masks.assign(np.array([nconmax | limits, constraints, 0], dtype=np.int32))
         driver.check_step(True)
         assert len(caplog.records) == 1
         first = caplog.records[0].getMessage()
@@ -278,6 +286,35 @@ def test_mjwarp_reports_only_new_capacity_overflows(recorded_mujoco_kwargs, capl
     second = caplog.records[1].getMessage()
     assert "rigid_contact_max" in second and "nconmax" not in second
     assert "1 local worlds; global world: True" in second
+
+
+@pytest.mark.parametrize("nflex", [0, 1], ids=["rigid", "flex"])
+def test_mjwarp_peak_usage_retains_independent_maxima(monkeypatch, nflex):
+    """Counters can peak in different substeps; flex scenes do not expose the reused broadphase counter."""
+    native = SimpleNamespace(
+        mjw_data=SimpleNamespace(
+            nacon=wp.array([128], dtype=wp.int32, device="cpu"),
+            nefc=wp.array([12, 45, 30], dtype=wp.int32, device="cpu"),
+            ncollision=wp.array([140], dtype=wp.int32, device="cpu"),
+        ),
+        mjw_model=SimpleNamespace(nflex=nflex),
+        step=lambda *_: None,
+    )
+    monkeypatch.setattr(MJWarpSolver, "build", lambda *_: native)
+    model = SimpleNamespace(device=wp.get_device("cpu"))
+    driver = MJWarpSolver(MJWarpSolverCfg(track_peak_usage=True), model, wp.DeterministicMode.NOT_GUARANTEED)
+    driver.step(None, None, None, None, 0.01)
+    native.mjw_data.nacon.fill_(1)
+    native.mjw_data.nefc.fill_(50)
+    native.mjw_data.ncollision.fill_(2)
+    driver.step(None, None, None, None, 0.01)
+    expected = {"nacon": 128, "nefc_max": 50}
+    if nflex == 0:
+        expected["ncollision"] = 140
+    assert driver.peak_usage() == expected
+    disabled = MJWarpSolver(MJWarpSolverCfg(), model, wp.DeterministicMode.NOT_GUARANTEED)
+    with pytest.raises(RuntimeError, match="track_peak_usage=True"):
+        disabled.peak_usage()
 
 
 # ----- Kamino ------------------------------------------------------------------------------

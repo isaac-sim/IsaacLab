@@ -32,6 +32,9 @@ from isaaclab_neural.physics import NeRDSolverCfg, MJWarpNeRDSolverCfg
 from isaaclab_neural.record.recording_cfg import NeRDRecorderCfg
 for cfg in (NeRDCfg, NeRDTrainingCfg, NeRDSolverCfg, MJWarpNeRDSolverCfg, NeRDRecorderCfg):
     cfg()
+import pytest
+with pytest.raises(ValueError, match='overflow_action'):
+    MJWarpNeRDSolverCfg(overflow_action='invalid').validate_config()
 """,
         ],
         capture_output=True,

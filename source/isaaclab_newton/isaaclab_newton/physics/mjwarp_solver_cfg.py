@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from isaaclab.utils import configclass
 
 from .newton_manager_cfg import NewtonSolverCfg
@@ -120,3 +122,22 @@ class MJWarpSolverCfg(NewtonSolverCfg):
     satisfaction at the cost of more iterations.  MuJoCo default is ``1e-8``;
     Newton default is ``1e-6``.
     """
+
+    overflow_action: Literal["debug", "warn", "raise"] = "debug"
+    """Capacity overflow handling for a standalone GPU MJWarp solver.
+
+    ``"debug"`` warns only when :attr:`NewtonCfg.debug_mode` is enabled. ``"warn"`` always warns once per newly
+    exhausted buffer. ``"raise"`` raises :class:`RuntimeError` for each completed batch containing an overflow.
+    Flags accumulate across substeps and are read after a completed step or outer CUDA graph replay. Enabled
+    diagnostics add a device-to-host synchronization. A graph finishes before the host reports its failures.
+    """
+
+    track_peak_usage: bool = False
+    """Track lifetime buffer occupancy maxima across every substep of a standalone GPU MJWarp solver."""
+
+    def validate_config(self) -> None:
+        """Validate the overflow policy and native diagnostic capabilities."""
+        if self.overflow_action not in ("debug", "warn", "raise"):
+            raise ValueError("MJWarpSolverCfg.overflow_action must be 'debug', 'warn', or 'raise'.")
+        if self.use_mujoco_cpu and (self.overflow_action != "debug" or self.track_peak_usage):
+            raise ValueError("MJWarp capacity diagnostics require use_mujoco_cpu=False.")

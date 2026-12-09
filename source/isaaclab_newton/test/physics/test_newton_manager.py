@@ -11,6 +11,7 @@ from __future__ import annotations
 import gc
 import logging
 import threading
+from contextlib import nullcontext
 from functools import partial as P
 from pathlib import Path
 from types import SimpleNamespace
@@ -501,7 +502,10 @@ def _recording_backend(
 
     class RecordingSolver(NewtonSolver):
         def build(self, model, mode, env_template):
-            return SimpleNamespace(notify_model_changed=lambda flags: events.append(("notify", flags)))
+            return SimpleNamespace(
+                supported_observables=frozenset(),
+                notify_model_changed=lambda flags: events.append(("notify", flags)),
+            )
 
         def supports_capture(self):
             return captures
@@ -673,14 +677,21 @@ def test_hydroelastic_contacts_keep_per_contact_stiffness_when_nconmax_grows(dev
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-@pytest.mark.parametrize("replay", [False, True], ids=["eager", "replay"])
-def test_mjwarp_reports_nconmax_overflow_in_debug(device: str, replay: bool, caplog) -> None:
+@pytest.mark.parametrize("action,replay", [("debug", False), ("warn", True), ("raise", False), ("raise", True)])
+def test_mjwarp_reports_nconmax_overflow(device: str, action: str, replay: bool, caplog) -> None:
     """Diagnostics survive consumer release and a clean final substep, eagerly and on the first replay."""
     cfg = NewtonCfg(
-        solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False, nconmax=1, iterations=1, ls_iterations=1),
+        solver_cfg=MJWarpSolverCfg(
+            use_mujoco_contacts=False,
+            nconmax=1,
+            iterations=1,
+            ls_iterations=1,
+            overflow_action=action,
+            track_peak_usage=True,
+        ),
         collision_cfg=NewtonCollisionPipelineCfg(rigid_contact_max=64),
         num_substeps=2,
-        debug_mode=True,
+        debug_mode=action == "debug",
     )
     with build_simulation_context(sim_cfg=SimulationCfg(dt=1.0 / 60.0, device=device, physics=cfg)) as sim:
         manager = sim.backend_manager
@@ -709,15 +720,28 @@ def test_mjwarp_reports_nconmax_overflow_in_debug(device: str, replay: bool, cap
                 graph = manager.capture(lambda: sim.step(render=False))
                 assert sim.get_physics_step_count() == 0  # Recording does not advance time or inspect device data.
                 assert not caplog.records
-                wp.capture_launch(graph)
-                sim.after_replay(1)
-            else:
-                sim.step(render=False)
-            assert any("nconmax" in record.getMessage() for record in caplog.records)
+            with pytest.raises(RuntimeError, match="nconmax") if action == "raise" else nullcontext():
+                if replay:
+                    wp.capture_launch(graph)
+                    sim.after_replay(1)
+                else:
+                    sim.step(render=False)
+            if action != "raise":
+                assert any("nconmax" in record.getMessage() for record in caplog.records)
 
         # Newton correctly publishes the final native substep; Isaac Lab must retain the earlier failure.
         assert not int(backend.step_observables.overflow.numpy()[-1]) & int(SolverMuJoCo.OverflowBits.SOLVER_NCONMAX)
         assert sim.get_physics_step_count() == 1
+
+        peaks = backend.solver_ops.peak_usage()
+        assert peaks["nacon"] > 0 and peaks["nefc_max"] > 0
+        backend.solver_ops.reset(backend.state_0, wp.ones(backend.model.world_count + 1, dtype=wp.bool, device=device))
+        backend.pre_actuator_callbacks.append(backend.contacts.rigid_contact_count.zero_)
+        backend.invalidate_graph()
+        caplog.clear()
+        sim.step(render=False)  # A clean step must not report the previous batch's overflow.
+        assert not any("capacity overflow" in record.getMessage() for record in caplog.records)
+        assert backend.solver_ops.peak_usage() == peaks
 
 
 def test_collision_cfg_is_rejected_when_the_solver_does_not_use_the_collision_pipeline():

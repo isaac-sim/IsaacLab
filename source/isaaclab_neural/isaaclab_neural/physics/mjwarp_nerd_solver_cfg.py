@@ -54,6 +54,7 @@ class MJWarpNeRDSolverCfg(MJWarpSolverCfg):
 
     def validate_config(self) -> None:
         """Raise ``ValueError`` if :attr:`checkpoint` is empty or does not exist, with training instructions."""
+        super().validate_config()
         require_checkpoint(self.checkpoint)
 
     @classmethod

@@ -76,6 +76,7 @@ Solvers
   :members:
 
 .. autoclass:: MJWarpSolver
+  :members: peak_usage
   :show-inheritance:
 
 .. autoclass:: VBDSolver
