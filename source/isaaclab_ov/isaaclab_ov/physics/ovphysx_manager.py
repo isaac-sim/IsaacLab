@@ -160,7 +160,7 @@ class OvPhysxManager(PhysicsManager):
     @classmethod
     def _ensure_physx_schemas_registered(cls) -> None:
         """Register the USD schemas consumed by the OVPhysX runtime."""
-        ovphysx_backend._ensure_physx_schemas_registered()
+        ovphysx_backend.ensure_physx_schemas_registered()
 
     def initialize(self, sim_context: SimulationContext) -> None:
         """Initialize the physics manager with simulation context.

@@ -5,3 +5,5 @@
   cache paths. A conflicting startup setting now raises an error naming the fixed value.
 * Rejected premature scene-data reads without consuming their deferred setup, allowing
   publication to initialize after warmup or the first simulation step.
+* Rejected live gravity updates for a path that holds no physics scene with a ``ValueError``,
+  instead of reporting a gravity vector the simulation never received.

@@ -26,7 +26,7 @@ def manager(monkeypatch):
     from isaaclab_ov.physics.ovphysx_manager import OvPhysxManager
     from isaaclab_ov.physics.ovphysx_scene_data import OvPhysxSceneDataBackend
 
-    monkeypatch.setattr(ovphysx_backend, "_ensure_physx_schemas_registered", lambda: None)
+    monkeypatch.setattr(ovphysx_backend, "ensure_physx_schemas_registered", lambda: None)
     backend = OvPhysxBackend.__new__(OvPhysxBackend)
     backend.physx = None
     backend.device = "cpu"

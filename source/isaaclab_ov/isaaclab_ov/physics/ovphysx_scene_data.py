@@ -30,7 +30,7 @@ __all__ = ["OvPhysxSceneDataBackend"]
 
 
 class OvPhysxSceneDataBackend(SceneDataBackend):
-    """Scene-data backend for the OVPhysX physics manager.
+    """Scene-data publication of one OvPhysX backend's attached stage.
 
     The runtime's rigid-body view fills one pose buffer directly. Deformable views
     fill their native slices without an intermediate packing pass.
@@ -46,7 +46,7 @@ class OvPhysxSceneDataBackend(SceneDataBackend):
                 stacklevel=2,
             )
         self.backend: OvPhysxBackend | None = None
-        """Native resource borrowed from the context registry after warmup."""
+        """Native runtime this publication reads, bound on the first read after its stage is ready."""
         self._transforms = TimestampedBuffer(SceneDataFormat.Transform())
         self.transforms_timestamp = 0
         self.geometry_timestamp = 0

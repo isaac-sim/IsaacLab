@@ -58,9 +58,10 @@ def Xform "World" {
             .replace("gravityMagnitude = 10", f"gravityMagnitude = {gravity}")
         )
 
-    def height(backend):
-        # Refresh even an idle instance so cached values cannot hide cross-instance writes.
-        backend.forward()
+    def height(backend, *, idle=False):
+        if idle:
+            # Refresh an instance that did not step, so cached values cannot hide cross-instance writes.
+            backend.forward()
         return float(backend.scene_data.transforms.transforms.numpy()[0, 2])
 
     host_pxr = sys.modules["pxr"]
@@ -92,20 +93,22 @@ def Xform "World" {
             first.step(0.01)
         before_gravity_change = height(first)
         assert before_gravity_change < 9.96
-        assert height(second) == pytest.approx(20.0, abs=1.0e-4)
+        assert height(second, idle=True) == pytest.approx(20.0, abs=1.0e-4)
 
         for _ in range(10):
             second.step(0.01)
         assert height(second) == pytest.approx(20.0, abs=1.0e-4)
-        assert height(first) == before_gravity_change
+        assert height(first, idle=True) == before_gravity_change
 
         first.set_gravity((0.0, 0.0, 30.0), physics_prim_path="/World/physicsScene")
-        assert first.gravity["/World/physicsScene"] == (0.0, 0.0, 30.0)
+        with pytest.raises(ValueError, match="no physics scene"):
+            first.set_gravity((0.0, 0.0, -1.0), physics_prim_path="/World/missingScene")
+        assert first.gravity == {"/World/physicsScene": (0.0, 0.0, 30.0)}
         for _ in range(30):
             first.step(0.01)
         after_gravity_change = height(first)
         assert after_gravity_change > before_gravity_change + 0.5
-        assert height(second) == pytest.approx(20.0, abs=1.0e-4)
+        assert height(second, idle=True) == pytest.approx(20.0, abs=1.0e-4)
 
         second.set_gravity((0.0, 0.0, -5.0), physics_prim_path="/World/physicsScene")
         assert second.gravity["/World/physicsScene"] == (0.0, 0.0, -5.0)
@@ -114,14 +117,14 @@ def Xform "World" {
             second.step(0.01)
         second_falling_height = height(second)
         assert second_falling_height < 19.99
-        assert height(first) == after_gravity_change
+        assert height(first, idle=True) == after_gravity_change
 
         first.load(scene(device, height=30))
         first.warmup()
         assert first_publication.transform_count == 1
         assert first_publication.transform_paths == ["/World/Body"]
         assert height(first) == pytest.approx(30.0, abs=1.0e-4)
-        assert height(second) == second_falling_height
+        assert height(second, idle=True) == second_falling_height
         first.close()
         assert first_publication.transform_count == 0
         with pytest.raises(RuntimeError, match="closed"):

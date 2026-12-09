@@ -258,19 +258,25 @@ def test_set_gravity_writes_and_releases_ovstage_control_resources(monkeypatch, 
         def destroy_path_list(self, paths):
             calls.append(("destroy_paths", paths))
 
-    class FakeQuery:
+        def intern_token(self, name):
+            return name
+
+    class FakeQuery(str):
         def __enter__(self):
-            return "physics-scene-query"
+            return self
 
         def __exit__(self, exc_type, exc_value, traceback):
-            calls.append(("release_query", "physics-scene-query"))
+            calls.append(("release_query", self))
+
+        def result(self):
+            return SimpleNamespace(attributes=["physics:gravityMagnitude"])
 
     class FakeStage:
         def query_from_path_list(self, paths):
             calls.append(("query", paths))
             if failure == "query":
                 raise RuntimeError("query failed")
-            return FakeQuery()
+            return FakeQuery("physics-scene-query")
 
         def write_attribute(self, query, attribute, ordinal, tensors, *, is_array):
             calls.append(("write", query, attribute, ordinal, tensors.tolist(), is_array))
@@ -593,11 +599,16 @@ def test_construct_physx_forwards_native_configuration(
 
 
 @pytest.mark.parametrize(
-    ("current", "requested", "applied"),
-    [(None, "/cache", "/cache"), ("/cache", "/cache/", None), ("/cache", "/other", "/other"), (8, 8, None)],
+    ("name", "current", "requested", "applied"),
+    [
+        ("COOKED_COLLIDER_CACHE_DIRECTORY", None, "/cache", "/cache"),
+        ("COOKED_COLLIDER_CACHE_DIRECTORY", "/cache", "/cache/", None),
+        ("COOKED_COLLIDER_CACHE_DIRECTORY", "/cache", "/other", "/other"),
+        ("NUM_THREADS", 8, 8, None),
+    ],
 )
 def test_startup_config_skips_equivalent_values_and_names_fixed_conflicts(
-    monkeypatch, backend_module, current, requested, applied
+    monkeypatch, backend_module, name, current, requested, applied
 ):
     """Equivalent startup settings are not reapplied; a fixed conflicting setting raises a clear error."""
     applied_values = []
@@ -608,14 +619,14 @@ def test_startup_config_skips_equivalent_values_and_names_fixed_conflicts(
             raise RuntimeError("Startup-only process-global configuration cannot change after instance creation")
 
     fake = SimpleNamespace(
-        GlobalConfigKey=SimpleNamespace(NUM_THREADS="key"),
+        GlobalConfigKey=SimpleNamespace(**{name: "key"}),
         get_global_config=lambda key: current,
         set_global_config=set_global_config,
     )
     monkeypatch.setattr(backend_module, "ovphysx", fake)
-    expected_error = "NUM_THREADS is already '/cache'"
+    expected_error = "COOKED_COLLIDER_CACHE_DIRECTORY is already '/cache'"
     with pytest.raises(RuntimeError, match=expected_error) if current is not None and applied else nullcontext():
-        backend_module._apply_startup_config("NUM_THREADS", requested)
+        backend_module._apply_startup_config(name, requested)
 
     assert applied_values == ([] if applied is None else [applied])
 

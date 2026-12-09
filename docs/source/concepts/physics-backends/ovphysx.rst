@@ -80,7 +80,7 @@ backend ready. Requesting a scene-data publication before either operation raise
 closing clears the old publication and readiness.
 
 ``backend.set_gravity()`` requires the ``physics_prim_path`` keyword argument naming
-a physics scene in the attached stage; OVStage does not report unknown paths.
+a physics scene in the attached stage, and raises ``ValueError`` for a path without one.
 Successfully applied vectors are stored in ``backend.gravity`` by physics-scene
 path; editing one scene does not replace another scene's entry, and ``load()``
 clears the cache. Repeating a vector that is already applied creates no control update. The manager's ``get_gravity()`` reads its configured scene's

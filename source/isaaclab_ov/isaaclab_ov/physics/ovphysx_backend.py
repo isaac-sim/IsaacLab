@@ -102,7 +102,7 @@ class OvPhysxBackend:
         self.stage: Any = None
         self.rigid_body_view: Any = None
         self.scene_data = OvPhysxSceneDataBackend()
-        """Publication of this stage's poses and geometry, refreshed by :meth:`step` and :meth:`forward`."""
+        """Publication of this stage's poses and geometry; :meth:`step` and :meth:`forward` mark it stale."""
         self.kinematics_dirty = False
         self.is_ready = False
         self.gravity: dict[str, tuple[float, float, float]] = {}
@@ -130,7 +130,7 @@ class OvPhysxBackend:
         """
         if self.physx is None:
             raise RuntimeError("The OVPhysX backend has closed.")
-        _ensure_physx_schemas_registered()
+        ensure_physx_schemas_registered()
         self.is_ready = False
         self.kinematics_dirty = False
         # Cached gravity describes the outgoing stage, even if replacing it fails.
@@ -173,7 +173,7 @@ class OvPhysxBackend:
         self.is_ready = True
 
     def step(self, dt: float) -> None:
-        """Advance the attached stage synchronously by ``dt`` [s] and publish its state."""
+        """Advance the attached stage synchronously by ``dt`` [s] and mark its publication stale."""
         if self.physx is None:
             raise RuntimeError("The OVPhysX backend has closed.")
         self.physx.step_sync(dt=dt)
@@ -204,12 +204,11 @@ class OvPhysxBackend:
 
         Args:
             gravity: Three finite world-frame acceleration components [m/s^2].
-            physics_prim_path: Path of a physics scene in the attached stage. OVStage does not
-                report unknown paths, so a path without a scene leaves the simulation unchanged.
+            physics_prim_path: Path of a physics scene in the attached stage.
 
         Raises:
             RuntimeError: If the backend has no attached stage.
-            ValueError: If gravity does not contain three finite values.
+            ValueError: If gravity does not contain three finite values, or the path holds no physics scene.
         """
         if self.physx is None or self.stage is None:
             raise RuntimeError("The OVPhysX backend has no attached stage.")
@@ -226,12 +225,16 @@ class OvPhysxBackend:
         else:
             direction = (gravity_array / magnitude).reshape(1, 3)
         scene = self.scene
-        # A failed native update may apply partially, so the next request must run even if it repeats the cache.
-        self._gravity_retry.add(physics_prim_path)
         # Consume only this edit, excluding pending rendering/output writes.
         scene.commit()
         ordinal = scene.ordinal
         with scene.query([physics_prim_path]) as query:
+            # OVStage creates the attributes on any path, so reject one without a physics scene before writing.
+            if scene.paths.intern_token("physics:gravityMagnitude") not in query.result().attributes:
+                raise ValueError(f"The attached stage has no physics scene at '{physics_prim_path}'.")
+            # A failed native update may apply partially, so the next request must run even if it repeats
+            # the cache.
+            self._gravity_retry.add(physics_prim_path)
             scene.stage.write_attribute(query, "physics:gravityDirection", ordinal, direction, is_array=False).wait()
             scene.stage.write_attribute(
                 query, "physics:gravityMagnitude", ordinal, np.array([magnitude], dtype=np.float32), is_array=False
@@ -340,7 +343,7 @@ def _prepare_default_cache_dir(cache_dir: str) -> str:
     return cache_dir
 
 
-def _ensure_physx_schemas_registered() -> None:
+def ensure_physx_schemas_registered() -> None:
     """Register process-wide USD schemas before either host or native population."""
     global _physx_schemas_registered
     if _physx_schemas_registered:

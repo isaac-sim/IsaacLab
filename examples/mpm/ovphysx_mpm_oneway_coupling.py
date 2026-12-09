@@ -19,6 +19,8 @@ different lane every two seconds, and the sand resets once every lane is plowed.
 from __future__ import annotations
 
 import argparse
+import logging
+from typing import TYPE_CHECKING
 
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
@@ -27,6 +29,14 @@ from isaaclab.visualizers import VisualizerCfg
 
 from isaaclab_tasks.utils import resolve_presets
 from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
+
+if TYPE_CHECKING:
+    from isaaclab_ov.physics import OvPhysxBackend
+
+    from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
+    from isaaclab.sim import SimulationCfg, SimulationContext
+
+logger = logging.getLogger("isaaclab.examples.mpm.ovphysx_mpm_oneway_coupling")
 
 parser = argparse.ArgumentParser(description="OvPhysX rigid ball to Newton MPM sand one-way coupling example.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
@@ -86,7 +96,7 @@ def Xform "World" {{
 """
 
 
-def create_sim_cfg():
+def create_sim_cfg() -> SimulationCfg:
     """Create the Newton MPM simulation that owns the sand."""
     from isaaclab_newton.physics import MPMSolverCfg, NewtonCfg
 
@@ -115,7 +125,7 @@ def create_sim_cfg():
     )
 
 
-def create_scene_cfg():
+def create_scene_cfg() -> InteractiveSceneCfg:
     """Create the sand bed and the kinematic sphere that mirrors the OvPhysX ball."""
     from isaaclab_newton.assets import MPMObjectCfg
     from isaaclab_newton.sim.spawners.mpm import MPMGridCfg
@@ -170,7 +180,7 @@ def create_scene_cfg():
     return SandSceneCfg(num_envs=1, env_spacing=0.0)
 
 
-def run_simulator(sim, scene, rigid) -> None:
+def run_simulator(sim: SimulationContext, scene: InteractiveScene, rigid: OvPhysxBackend) -> None:
     """Step OvPhysX, copy the ball pose into Newton, then step the sand."""
     ball, sand = scene["ball"], scene["sand"]
     step = 0
@@ -207,7 +217,7 @@ def main() -> None:
         sim.reset()
         sand = scene["sand"]
         particle_count = sand.num_instances * sand.particles_per_object
-        print(f"[INFO]: OvPhysX to MPM example ready. Spawned {particle_count} particles.", flush=True)
+        logger.info(f"OvPhysX to MPM example ready. Spawned {particle_count} particles.")
         rigid = OvPhysxBackend(OvPhysxBackendCfg(device=sim.device))
         try:
             run_simulator(sim, scene, rigid)
